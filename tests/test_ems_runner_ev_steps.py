@@ -139,3 +139,135 @@ def test_malformed_outage_data_is_unconfigured(monkeypatch):
     runner, coordinator = _patched_runner(monkeypatch, None)
     coordinator.data = {"outage": "oops"}
     assert _with_ev(runner, coordinator).problem.loads == (CHARGER,)
+
+
+# --- frozen car SoC: estimate as plan input (#4170) -------------------------
+
+_RUN = T0 - timedelta(minutes=17)
+_EST_OPTS = {
+    "ev_soc_entity": "sensor.soc",
+    "ev_battery_kwh": 60,
+    "ev_charge_efficiency": 1.0,
+}
+
+
+def _soc_state(**kw):
+    from custom_components.alpha_ems_manager.ems.planner.ev_inputs import EvState
+
+    base = {
+        "connected": True,
+        "soc": 65.0,
+        "soc_health": "ok",
+        "soc_age_min": 300.0,
+        "soc_changed_at": _RUN - timedelta(hours=5),
+        "charging_now": True,
+        "running_since": _RUN,
+        "energy_kwh": 3.0,
+        "energy_health": "ok",
+        "energy_changed_at": _RUN + timedelta(minutes=1),
+        "delivered_kwh": 2.0,
+    }
+    return EvState(**{**base, **kw})
+
+
+def _est(runner, state):
+    return runner._with_soc_estimate(state, _EST_OPTS, T0)
+
+
+def test_frozen_soc_gives_estimate_and_zero_delivered():
+    out = _est(ems_runner.ShadowRunner(), _soc_state())
+    assert out.soc_estimated_pct == pytest.approx(65.0 + 3.0 / 0.6)
+    assert out.soc_reason == "ok"
+    assert out.delivered_kwh == 0.0
+    assert out.soc_age_min == 300.0
+
+
+def test_stale_frozen_soc_is_estimated_from_the_raw_value():
+    st = _soc_state(soc=None, soc_health="stale", soc_raw=65.0)
+    out = _est(ems_runner.ShadowRunner(), st)
+    assert out.soc_estimated_pct == pytest.approx(70.0)
+    parked = _soc_state(soc=None, soc_health="stale", soc_raw=65.0, charging_now=False)
+    assert _est(ems_runner.ShadowRunner(), parked).soc_estimated_pct is None
+
+
+def test_unavailable_soc_is_not_estimated():
+    st = _soc_state(soc=None, soc_health="implausible")
+    assert _est(ems_runner.ShadowRunner(), st) is st
+
+
+def test_estimated_need_equals_need_at_the_estimated_soc():
+    from custom_components.alpha_ems_manager.ems.planner.ev_inputs import (
+        ev_spec_from_state,
+    )
+
+    opts = {**_EST_OPTS, "ev_target_soc": 0.9, "ev_planning_enabled": True}
+    out = _est(ems_runner.ShadowRunner(), _soc_state())
+    base = _soc_state(soc=out.soc_estimated_pct, delivered_kwh=0.0)
+    kw = {"steps": 8, "step_hours": 0.25}
+    a = ev_spec_from_state(opts, out, T0, **kw)
+    b = ev_spec_from_state(opts, base, T0, **kw)
+    assert a.spec is not None and b.spec is not None
+    assert a.spec.required_kwh == pytest.approx(b.spec.required_kwh)
+
+
+@pytest.mark.parametrize(("offset_s", "expected"), [(-61, None), (-60, 3.0), (0, 3.0)])
+def test_energy_counter_60_second_boundary(offset_s, expected):
+    runner = ems_runner.ShadowRunner()
+    st = _soc_state(energy_changed_at=_RUN + timedelta(seconds=offset_s))
+    assert runner._session_energy_kwh(st) == expected
+    assert runner._session_energy_kwh(_soc_state(energy_changed_at=None)) is None
+
+
+def test_counter_drop_suppresses_until_a_new_running_since():
+    runner = ems_runner.ShadowRunner()
+    assert runner._session_energy_kwh(_soc_state(energy_kwh=3.0)) == 3.0
+    # Within the tolerance: still counted.
+    assert runner._session_energy_kwh(_soc_state(energy_kwh=2.6)) == 2.6
+    # Reset: suppressed, also when the counter later grows again.
+    assert runner._session_energy_kwh(_soc_state(energy_kwh=0.1)) is None
+    assert runner._session_energy_kwh(_soc_state(energy_kwh=4.0)) is None
+    new = _RUN + timedelta(minutes=30)
+    st = _soc_state(
+        running_since=new,
+        energy_kwh=4.0,
+        energy_changed_at=new + timedelta(seconds=5),
+    )
+    assert runner._session_energy_kwh(st) == 4.0
+
+
+def test_restart_takes_the_first_reading_at_face_value():
+    runner = ems_runner.ShadowRunner()
+    assert runner._ev_energy_last is None
+    assert runner._session_energy_kwh(_soc_state(energy_kwh=0.2)) == 0.2
+    stopped = _soc_state(charging_now=False)
+    assert runner._session_energy_kwh(stopped) is None
+    assert runner._ev_energy_session is None
+
+
+def test_with_ev_sets_source_and_reason(monkeypatch):
+    runner, coordinator = _patched_runner(monkeypatch, None)
+    coordinator.hass = None
+    from custom_components.alpha_ems_manager.ems.planner import ev_inputs
+
+    monkeypatch.setattr(ems_runner, "_soc_fraction", ev_inputs._soc_fraction)
+    monkeypatch.setattr(
+        ems_runner, "ev_options", lambda c: {**_EST_OPTS, "ev_planning_enabled": True}
+    )
+    monkeypatch.setattr(ems_runner, "read_ev_state", lambda *a: _soc_state())
+    _with_ev(runner, coordinator)
+    assert runner._ev_soc_source == "estimated_from_session"
+    assert runner._ev_soc_reason == "ok"
+    assert runner._ev_delivered_kwh == 0.0
+    monkeypatch.setattr(
+        ems_runner, "read_ev_state", lambda *a: _soc_state(running_since=None)
+    )
+    _with_ev(runner, coordinator)
+    assert runner._ev_soc_source == "measured"
+
+
+def test_with_ev_tolerates_spec_without_target_fields(monkeypatch):
+    """A minimal spec object (no car_limit_pct / planned_target_pct) must not raise."""
+    runner, coordinator = _patched_runner(monkeypatch, None)
+    _with_ev(runner, coordinator)
+    assert runner._ev_car_limit_pct is None
+    assert runner._ev_planned_target_pct is None

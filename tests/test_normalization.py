@@ -19,6 +19,8 @@ from custom_components.alpha_ems_manager.const import (
     SIGN_GRID_POSITIVE_IS_IMPORT,
 )
 from custom_components.alpha_ems_manager.normalization import (
+    PowerFlows,
+    assess_flow_plausibility,
     is_energy_unit,
     is_power_unit,
     normalize_energy_kwh,
@@ -241,3 +243,88 @@ def test_classify_sensor(unit, device_class, state_class, expected) -> None:
     from custom_components.alpha_ems_manager.validation import classify_sensor
 
     assert classify_sensor(unit, device_class, state_class) == expected
+
+
+def _flows(house, charge=0.0, discharge=0.0, imp=0.0, exp=0.0, pv=0.0):
+    return PowerFlows(
+        house_load_w=house,
+        pv_w=pv,
+        battery_charge_w=charge,
+        battery_discharge_w=discharge,
+        grid_import_w=imp,
+        grid_export_w=exp,
+    )
+
+
+_OK = (True, None)
+_RATING = (False, "exceeds_inverter_rating")
+_BALANCE = (False, "balance_mismatch")
+
+
+# Rounded synthetic samples. Expected: (a) 10 kW, (b) 5 kW, (c) no rating.
+# The 5 kW rating is synthetic, not the owner's. Four of the five spike samples
+# balance on their own, so they are only caught through the rating.
+@pytest.mark.parametrize(
+    ("flows", "a", "b", "c"),
+    [
+        (_flows(505, charge=650, imp=1155), _OK, _OK, _OK),
+        (_flows(530, discharge=530), _OK, _OK, _OK),
+        (_flows(531, discharge=530), _OK, _OK, _OK),
+        (_flows(7589, discharge=7300, imp=285), _OK, _RATING, _OK),
+        (_flows(5593, discharge=10700, exp=5121), _OK, _RATING, _OK),
+        (_flows(1017, discharge=7479, exp=9697), _BALANCE, _BALANCE, _BALANCE),
+        (_flows(5091, discharge=11450, exp=6359), _OK, _RATING, _OK),
+        (_flows(7850, discharge=7788, imp=62), _OK, _RATING, _OK),
+    ],
+)
+def test_plausibility_synthetic_samples(flows, a, b, c) -> None:
+    assert assess_flow_plausibility(flows, 10.0) == a
+    assert assess_flow_plausibility(flows, 5.0) == b
+    assert assess_flow_plausibility(flows, None) == c
+
+
+def test_plausibility_pv_none_skips_balance() -> None:
+    flows = PowerFlows(
+        house_load_w=505,
+        pv_w=None,
+        battery_charge_w=650,
+        battery_discharge_w=0,
+        grid_import_w=1155,
+        grid_export_w=0,
+    )
+    assert assess_flow_plausibility(flows, 10.0) == _OK
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "battery_charge_w",
+        "battery_discharge_w",
+        "grid_import_w",
+        "grid_export_w",
+        "house_load_w",
+    ],
+)
+def test_plausibility_rating_breach_per_field(field) -> None:
+    # Only the field under test is set; the others are None, so no balance verdict.
+    over = PowerFlows(**{field: 6001.0})
+    assert assess_flow_plausibility(over, 5.0) == _RATING
+    assert assess_flow_plausibility(over, None) == _OK
+    at_limit = PowerFlows(**{field: 6000.0})
+    assert assess_flow_plausibility(at_limit, 5.0) == _OK
+
+
+def test_plausibility_all_missing_is_plausible() -> None:
+    assert assess_flow_plausibility(PowerFlows(), 5.0) == _OK
+    assert assess_flow_plausibility(PowerFlows(), None) == _OK
+
+
+def test_plausibility_balance_tolerance_edge() -> None:
+    # Largest term 4000 W -> tolerance max(500, 1000) = 1000 W.
+    at_edge = _flows(4000, discharge=3000)  # residual 1000
+    assert assess_flow_plausibility(at_edge, None) == _OK
+    over = _flows(4000, discharge=2999)  # residual 1001
+    assert assess_flow_plausibility(over, None) == _BALANCE
+    # Small flows use the 500 W floor.
+    assert assess_flow_plausibility(_flows(500), None) == _OK
+    assert assess_flow_plausibility(_flows(501), None) == _BALANCE

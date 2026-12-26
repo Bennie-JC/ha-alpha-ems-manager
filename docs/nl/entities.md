@@ -388,7 +388,11 @@ een onleesbare, verouderde of onbruikbare SoC is en het plan het minimumdoel geb
 prijs onbekend is), `running_since`, `target_source` (waar het doel-SoC vandaan komt:
 `car_limit`, `option` of `override`; leeg als onbekend) en `need_source` (waar de energiebehoefte
 vandaan komt: `soc`, `learned_efficiency`, `manual_kwh`, `manual_km`, `unknown_soc_min_target`, of
-`energy_option` voor de vaste energie-optie; leeg zonder EV-plan). Zolang `ev_control_stage` op `shadow` staat (de
+`energy_option` voor de vaste energie-optie; leeg zonder EV-plan), `soc_source` (`measured`,
+`estimated_from_session` of leeg als de SoC onbekend is), `soc_reason`, `car_limit_pct` en
+`planned_target_pct` (de eigen laadlimiet van de auto en het doel dat het plan gebruikt, in procent;
+leeg als onbekend), `target_mismatch` (waar als ze meer dan 0,5 punt verschillen) en
+`target_mismatch_reason` (`car_limit_above_plan` of `car_limit_below_plan`; leeg zonder mismatch). Zolang `ev_control_stage` op `shadow` staat (de
 standaard) toont de sensor alleen het plan en schrijft hij niets.
 
 ### Verwachtingssensoren

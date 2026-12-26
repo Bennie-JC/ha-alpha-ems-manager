@@ -251,3 +251,53 @@ class PowerFlows:
     battery_discharge_w: float | None = None
     grid_import_w: float | None = None
     grid_export_w: float | None = None
+
+
+# Plausibility marker (diagnostics only; it steers nothing).
+PLAUSIBILITY_RATING_FACTOR = 1.2
+PLAUSIBILITY_BALANCE_FLOOR_W = 500
+PLAUSIBILITY_BALANCE_FRACTION = 0.25
+REASON_BALANCE_MISMATCH = "balance_mismatch"
+REASON_EXCEEDS_INVERTER_RATING = "exceeds_inverter_rating"
+
+
+def assess_flow_plausibility(
+    flows: PowerFlows, max_ac_kw: float | None
+) -> tuple[bool, str | None]:
+    """Return ``(plausible, reason)`` for one flow sample.
+
+    Implausible when the sample breaks the energy balance beyond a tolerance
+    (checked first, only when all six fields are present), or when battery,
+    grid or house load exceeds 1.2 x the inverter's rated AC power (skipped
+    without a rating). Missing data never counts as implausible. The raw
+    values are not changed and nothing acts on the verdict.
+    """
+    terms = (
+        flows.house_load_w,
+        flows.pv_w,
+        flows.battery_charge_w,
+        flows.battery_discharge_w,
+        flows.grid_import_w,
+        flows.grid_export_w,
+    )
+    if all(term is not None for term in terms):
+        house, pv, charge, discharge, imp, exp = terms
+        residual = abs(house - (pv + discharge + imp - charge - exp))
+        tolerance = max(
+            PLAUSIBILITY_BALANCE_FLOOR_W,
+            PLAUSIBILITY_BALANCE_FRACTION * max(abs(t) for t in terms),
+        )
+        if residual > tolerance:
+            return False, REASON_BALANCE_MISMATCH
+    if max_ac_kw is not None:
+        limit_w = PLAUSIBILITY_RATING_FACTOR * max_ac_kw * 1000.0
+        checked = (
+            flows.battery_charge_w,
+            flows.battery_discharge_w,
+            flows.grid_import_w,
+            flows.grid_export_w,
+            flows.house_load_w,
+        )
+        if any(v is not None and v > limit_w for v in checked):
+            return False, REASON_EXCEEDS_INVERTER_RATING
+    return True, None

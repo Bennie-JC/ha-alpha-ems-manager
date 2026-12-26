@@ -169,3 +169,17 @@ LEARN_WINDOW_TOLERANCE_MIN: Final = 45
 #: Accepted median range, as factors of the configured model value.
 LEARN_RANGE_LOW: Final = 0.5
 LEARN_RANGE_HIGH: Final = 1.5
+
+# Frozen car SoC detection (pure helper ``soc_estimate``).
+SOC_SOURCE_MEASURED: Final = "measured"
+SOC_SOURCE_ESTIMATED: Final = "estimated_from_session"
+#: Minutes into a session before an unchanged car SoC counts as frozen.
+FROZEN_MIN_AFTER_START_MIN: Final = 10.0
+#: Minimum session energy (kWh) before an estimate is trusted.
+MIN_SESSION_KWH: Final = 0.5
+SOC_ESTIMATE_OK: Final = "ok"
+SOC_ESTIMATE_NOT_FROZEN: Final = "not_frozen"
+SOC_ESTIMATE_NO_SESSION: Final = "no_session"
+SOC_ESTIMATE_CHANGED_IN_SESSION: Final = "soc_changed_in_session"
+SOC_ESTIMATE_NO_ENERGY: Final = "no_energy"
+SOC_ESTIMATE_NO_BATTERY: Final = "no_battery"

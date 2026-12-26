@@ -100,6 +100,18 @@ class EvState:
     #: Where ``soc_age_min`` came from: ``car`` (the age entity) or
     #: ``last_changed`` (the SoC entity's state age), else None.
     soc_age_source: str | None = None
+    #: Minutes since the SoC entity last changed (always ``last_changed``, also
+    #: when the car age entity supplies ``soc_age_min``); None when unknown.
+    soc_unchanged_min: float | None = None
+    #: The SoC value kept when its health is ``stale`` (plausible, only old).
+    soc_raw: float | None = None
+    #: ``last_changed`` of the SoC entity and of the energy counter entity.
+    soc_changed_at: datetime | None = None
+    energy_changed_at: datetime | None = None
+    #: SoC (percent) estimated from the session energy while the car SoC is
+    #: frozen (plan input only), and the estimator's reason.
+    soc_estimated_pct: float | None = None
+    soc_reason: str | None = None
     #: The car's own plug state from ``ev_plug_entity`` (informational only; it
     #: never decides ``connected``), None when unset or unknown.
     plug_connected: bool | None = None
@@ -134,6 +146,11 @@ class EvInputs:
     #: The charger waits for authorization (only set when the spec was built
     #: with ``plan_while_awaiting_authorization``); ``reason`` keeps its meaning.
     awaiting_authorization: bool = False
+    #: The car's own charge limit (percent) and the target the plan finally uses,
+    #: ``min(target, ev_charge_limit)`` (percent); ``None`` when unknown or no
+    #: soft mode. Read-only: they only feed the ``target_mismatch`` diagnostics.
+    car_limit_pct: float | None = None
+    planned_target_pct: float | None = None
 
 
 def resolve_target_soc(
@@ -155,6 +172,20 @@ def resolve_target_soc(
     if limit is None or not 0.0 < limit <= 100.0:
         return stored, ev_c.TARGET_SOURCE_OPTION, ev_c.REASON_CAR_LIMIT_UNAVAILABLE
     return limit / 100.0, ev_c.TARGET_SOURCE_CAR_LIMIT, None
+
+
+def _car_limit_pct(value: Any) -> float | None:
+    limit = _number(value)
+    return limit if limit is not None and 0.0 < limit <= 100.0 else None
+
+
+def _planned_target_pct(target: Any, charge_limit: Any) -> float | None:
+    """``min(target, charge_limit)`` (both fractions) in percent, as the need uses."""
+    t = _number(target)
+    cap = _number(charge_limit)
+    if t is None or cap is None:
+        return None
+    return min(t, cap) * 100.0
 
 
 def effective_power_max_w(
@@ -293,6 +324,8 @@ def _soc_fraction(
     """The SoC as a fraction and the reason a configured SoC is not used."""
     if not options.get(ev_c.CONF_EV_SOC_ENTITY):
         return None, None
+    if state.soc_estimated_pct is not None:
+        return state.soc_estimated_pct / 100.0, None
     if state.soc_health == ev_c.HEALTH_STALE:
         return None, ev_c.REASON_SOC_STALE
     if state.soc_health == ev_c.HEALTH_IMPLAUSIBLE:
@@ -300,6 +333,24 @@ def _soc_fraction(
     if state.soc is None or state.soc_health not in (None, ev_c.HEALTH_OK):
         return None, ev_c.REASON_SOC_UNAVAILABLE
     return state.soc / 100.0, None
+
+
+def soc_source_of(options: Mapping[str, Any], state: EvState) -> str | None:
+    """``measured``, ``estimated_from_session`` or ``None`` when the SoC is unknown."""
+    fraction = _soc_fraction(options, state)[0]
+    if fraction is None:
+        return None
+    if state.soc_estimated_pct is not None:
+        return ev_c.SOC_SOURCE_ESTIMATED
+    return ev_c.SOC_SOURCE_MEASURED
+
+
+def soc_reason_of(options: Mapping[str, Any], state: EvState) -> str | None:
+    """Why the SoC is not used, else the estimator's reason (``None`` if unset)."""
+    fraction, reason = _soc_fraction(options, state)
+    if fraction is None:
+        return reason
+    return state.soc_reason
 
 
 def _unknown_soc_fallback_kwh(
@@ -530,4 +581,13 @@ def ev_spec_from_state(
         per_pct,
         target_source if soft_mode else None,
         awaiting_authorization=state.awaiting_authorization,
+        car_limit_pct=_car_limit_pct(state.car_limit) if soft_mode else None,
+        planned_target_pct=(
+            _planned_target_pct(
+                target_soc,
+                options.get(ev_c.CONF_EV_CHARGE_LIMIT, ev_c.DEFAULT_EV_CHARGE_LIMIT),
+            )
+            if soft_mode
+            else None
+        ),
     )
