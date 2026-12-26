@@ -656,3 +656,108 @@ def test_ratio2_quarter_metrics_present_with_base_quarters():
     assert row["ratio2_wape_corrected_pct"] == expect["wape_pct"]
     assert row["ratio2_under_corrected_pct"] == expect["under_pct"]
     assert not any(k.startswith("ratio2_") and "raw" in k for k in row)
+
+
+ABS_DAY = date(2026, 3, 1)
+
+
+def _abs_rows(history, recent, flags=None):
+    """7 days of ``history`` ratios then ``recent`` (oldest first) ending day-1."""
+    ratios = list(history) + list(recent)
+    rows = []
+    for i, ratio in enumerate(ratios):
+        offset = len(ratios) - i
+        rows.append(
+            {
+                "day": (ABS_DAY - timedelta(days=offset)).isoformat(),
+                "lp_base_kwh": 10.0,
+                "actual_base_kwh": 10.0 * ratio,
+            }
+        )
+    for offset, value in (flags or {}).items():
+        rows[len(rows) - offset]["absence_flag"] = value
+    return rows
+
+
+_HIST = [0.83] * 7
+
+
+@pytest.mark.parametrize(
+    ("recent", "flag", "days"),
+    [
+        ([0.83] * 5 + [0.60, 0.62], True, 2),
+        ([0.83] * 6 + [0.60], False, 0),
+        ([0.83] * 4 + [0.60, 0.60, 0.60], True, 3),
+        ([0.83] * 7, False, 0),
+        ([0.78, 0.88, 0.80, 0.86, 0.79, 0.88, 0.78], False, 0),
+        ([0.83] * 5 + [0.60, 0.84], False, 0),
+    ],
+)
+def test_absence_flag_table(recent, flag, days) -> None:
+    got = fs.absence_flag(_abs_rows(_HIST, recent), ABS_DAY)
+    assert got[0] is flag
+    assert got[1] == days
+
+
+def test_absence_ratio_is_relative_latest() -> None:
+    _, _, ratio = fs.absence_flag(_abs_rows(_HIST, [0.83] * 5 + [0.60, 0.62]), ABS_DAY)
+    assert ratio == pytest.approx(0.62 / 0.83, abs=1e-3)
+
+
+def test_absence_hysteresis_release_and_keep() -> None:
+    base = [0.83] * 5
+    rows = _abs_rows(_HIST, [*base, 0.60, 0.80], {1: True})
+    assert fs.absence_flag(rows, ABS_DAY)[0] is False
+    rows = _abs_rows(_HIST, [*base, 0.60, 0.70], {1: True})
+    assert fs.absence_flag(rows, ABS_DAY)[0] is True
+    # Dead band (0.85-0.93 relative) keeps a held flag.
+    rows = _abs_rows(_HIST, [*base, 0.60, 0.73], {1: True})
+    assert fs.absence_flag(rows, ABS_DAY)[0] is True
+
+
+def test_absence_flagged_rows_excluded_from_baseline() -> None:
+    # Long flagged run at 0.60 must not pull the baseline down.
+    recent = [0.83] * 2 + [0.60] * 12
+    flags = dict.fromkeys(range(1, 13), True)
+    rows = _abs_rows([0.83] * 7, recent, flags)
+    flag, _days, ratio = fs.absence_flag(rows, ABS_DAY)
+    assert flag is True
+    assert ratio == pytest.approx(0.60 / 0.83, abs=1e-3)
+
+
+@pytest.mark.parametrize("bad", ["x", None, float("nan"), True, -1.0, 0.0])
+def test_absence_flag_bad_inputs_never_raise(bad) -> None:
+    rows = _abs_rows(_HIST, [0.83] * 5 + [0.60, 0.62])
+    for row in rows:
+        row["lp_base_kwh"] = bad
+    assert fs.absence_flag(rows, ABS_DAY) == (False, 0, None)
+    assert fs.absence_flag([None, "x", {"day": 5}], ABS_DAY) == (False, 0, None)
+    assert fs.absence_flag([], ABS_DAY) == (False, 0, None)
+
+
+def test_absence_needs_five_baseline_rows_and_both_days() -> None:
+    few = _abs_rows([0.83] * 2, [0.83, 0.83, 0.60, 0.62])
+    assert fs.absence_flag(few, ABS_DAY)[0] is False
+    rows = _abs_rows(_HIST, [0.83] * 5 + [0.60, 0.62])
+    gap = [r for r in rows if r["day"] != "2026-02-27"]
+    assert fs.absence_flag(gap, ABS_DAY)[0] is False
+
+
+def test_shadow_day_row_carries_absence_fields_and_keeps_ratios() -> None:
+    align = {
+        "day": ABS_DAY.isoformat(),
+        "lp_load_kwh": 12.0,
+        "addback_kwh": 2.0,
+        "actual_base_kwh": 8.0,
+    }
+    prior = _abs_rows(_HIST, [0.83] * 5 + [0.60, 0.62])
+    row = fs.shadow_day_row(align, [], prior)
+    assert row["absence_flag"] is True
+    assert row["absence_days"] == 2
+    assert row["absence_ratio"] == pytest.approx(0.62 / 0.83, abs=1e-3)
+    plain = fs.shadow_day_row(align, [], [])
+    assert plain["absence_flag"] is False
+    assert plain["absence_days"] == 0
+    assert plain["absence_ratio"] is None
+    for key in ("factor", "ratio_factor", "ratio2_factor"):
+        assert key in row

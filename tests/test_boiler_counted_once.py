@@ -10,7 +10,7 @@ learner phase only (two finalised days here, so the flat role mean applies).
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -212,3 +212,44 @@ def test_exactly_one_carrier_per_state(state):
     assert asset == (state == "active")
     assert added is (not asset)
     assert quarters is (not asset)
+
+
+def _immature_coord(state: str):
+    """Same set-up, but every learner bucket is immature (young learner)."""
+    from tests.test_ems_load_addback_immature import _young_state
+
+    coord = _coord(state, weather=False)
+    thermal = coord.ems_learned.thermal
+    coord.ems_learned = LearnedState(load=_young_state(range(3, 4)), thermal=thermal)
+    return coord
+
+
+@pytest.mark.parametrize("state", list(STATES))
+def test_immature_buckets_carry_the_boiler_exactly_once(state):
+    """All buckets immature: the series is the legacy total (boiler inside).
+
+    Active: the boiler is an LP asset, so its mean leaves the series (floored
+    at 0). Any other state: no asset, so the total keeps the boiler once.
+    """
+    coord = _immature_coord(state)
+    legacy = ems_runner.snapshot_from_refresh(coord, NOW, _view()).load_forecast
+    series, source = ems_runner._load_series_unscaled(coord, NOW, _view(), legacy)
+    assert source == ems_runner.LOAD_SOURCE_LEARNED
+    skipped = coord._ems_addback_skipped
+    step = timedelta(minutes=legacy.step_minutes)
+    immature = [
+        i
+        for i in range(len(legacy.p50))
+        if (legacy.start + i * step).astimezone(UTC).isoformat() in skipped
+    ]
+    assert len(immature) > 180  # only the single mature hour is left out
+    for i in immature:
+        role = _expected(i, legacy.start)
+        for got, raw in (
+            (series.p10, legacy.p10),
+            (series.p50, legacy.p50),
+            (series.p90, legacy.p90),
+        ):
+            want = max(0.0, raw[i] - role) if state == "active" else raw[i]
+            assert got[i] == pytest.approx(want)
+            assert got[i] >= 0.0

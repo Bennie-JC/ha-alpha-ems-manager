@@ -21,6 +21,10 @@ A third, faster shadow estimator uses the same function with a
 shares the raw baselines (``bias_raw_pct``, ``wape_raw_pct``) and never steers
 the forecast.
 
+``absence_flag`` marks a run of closed days whose measured base load is clearly
+below the learned baseline ratio (absence or holiday-like low load). It only
+writes the ``absence_*`` row fields and never changes a forecast.
+
 Allowed importers: ``ems_runtime/learned.py`` and ``diagnostics.py`` only. The
 LP path (``ems_runner.py``, ``_bias_scaled``) must never import it.
 """
@@ -38,6 +42,11 @@ SHADOW_GATE_MAX_WORSE_KWH = 0.5
 SHADOW_RATIO_WINDOW_DAYS = 7
 SHADOW_FAST_WINDOW_DAYS = 2
 SHADOW_RATIO_MIN_FACTOR = 0.5
+ABSENCE_BASELINE_DAYS = 28
+ABSENCE_TEST_DAYS = 2
+ABSENCE_MIN_BASELINE_ROWS = 5
+ABSENCE_RELATIVE_MAX = 0.85
+ABSENCE_RELATIVE_RELEASE = 0.93
 PROMOTION_MIN_DAYS = 7
 PROMOTION_MAX_ABS_BIAS_PCT = 10.0
 PROMOTION_MIN_WAPE_GAIN_PP = 5.0
@@ -139,6 +148,86 @@ def ratio_shadow_factor(
         return 1.0
 
 
+def _day_ratio(row: Mapping[str, Any]) -> float | None:
+    lp = _number(row.get("lp_base_kwh"))
+    actual = _number(row.get("actual_base_kwh"))
+    if lp is None or actual is None or lp <= 0:
+        return None
+    return actual / lp
+
+
+def absence_flag(
+    prior_rows: Iterable[Mapping[str, Any]], day: date
+) -> tuple[bool, int, float | None]:
+    """Detect absence-like low base load before ``day``: (flag, days, ratio).
+
+    Baseline: pooled ``actual_base / lp_base`` of rows in the
+    ``ABSENCE_BASELINE_DAYS`` calendar days before ``day``, excluding the
+    ``ABSENCE_TEST_DAYS`` most recent days and rows that carry
+    ``absence_flag`` true (at least ``ABSENCE_MIN_BASELINE_ROWS`` rows, else no
+    flag). A tested day is low below ``ABSENCE_RELATIVE_MAX`` times the baseline
+    and back from ``ABSENCE_RELATIVE_RELEASE``. The flag needs both tested days
+    low; once the previous row is flagged it stays until the latest day is
+    back. ``days`` counts the consecutive low days ending the day before
+    ``day``; ``ratio`` is the latest day's ratio relative to the baseline.
+    Never raises.
+    """
+    none: tuple[bool, int, float | None] = (False, 0, None)
+    try:
+        by_day: dict[date, Mapping[str, Any]] = {}
+        for row in prior_rows:
+            if not isinstance(row, Mapping):
+                continue
+            d = _parse_day(row.get("day"))
+            if d is not None and d < day:
+                by_day[d] = row
+        first = day - timedelta(days=ABSENCE_BASELINE_DAYS)
+        last = day - timedelta(days=ABSENCE_TEST_DAYS + 1)
+        lp_sum = actual_sum = 0.0
+        count = 0
+        for d, row in by_day.items():
+            if not first <= d <= last or row.get("absence_flag") is True:
+                continue
+            if _day_ratio(row) is None:
+                continue
+            lp_sum += _number(row.get("lp_base_kwh")) or 0.0
+            actual_sum += _number(row.get("actual_base_kwh")) or 0.0
+            count += 1
+        if count < ABSENCE_MIN_BASELINE_ROWS or lp_sum <= 0 or actual_sum <= 0:
+            return none
+        baseline = actual_sum / lp_sum
+
+        def relative(offset: int) -> float | None:
+            row = by_day.get(day - timedelta(days=offset))
+            ratio = _day_ratio(row) if row is not None else None
+            return None if ratio is None else ratio / baseline
+
+        latest = relative(1)
+        if latest is None:
+            return none
+        held = by_day.get(day - timedelta(days=1), {}).get("absence_flag") is True
+        # While held, a day in the dead band (below release) still counts.
+        limit = ABSENCE_RELATIVE_RELEASE if held else ABSENCE_RELATIVE_MAX
+        days = 0
+        for offset in range(1, ABSENCE_BASELINE_DAYS):
+            rel = relative(offset)
+            if rel is None or rel >= limit:
+                break
+            days += 1
+        previous = relative(2)
+        if held:
+            flag = latest < ABSENCE_RELATIVE_RELEASE
+        else:
+            flag = (
+                latest < ABSENCE_RELATIVE_MAX
+                and previous is not None
+                and previous < ABSENCE_RELATIVE_MAX
+            )
+        return flag, (days if flag else 0), round(latest, 4)
+    except Exception:
+        return none
+
+
 def quarter_metrics(pairs: Any, factor: float = 1.0) -> dict[str, float | None]:
     """Bias, WAPE and under-forecast (percent) of ``factor * lp_base`` per quarter.
 
@@ -211,6 +300,7 @@ def shadow_day_row(
         ratio2_factor = ratio_shadow_factor(
             prior_rows, day, window_days=SHADOW_FAST_WINDOW_DAYS
         )
+        absent, absent_days, absent_ratio = absence_flag(prior_rows, day)
         row = {
             "day": day.isoformat(),
             "factor": round(factor, 4),
@@ -226,6 +316,9 @@ def shadow_day_row(
             "ratio2_factor": round(ratio2_factor, 4),
             "ratio2_shadow_kwh": round(ratio2_factor * lp_base + addback, 4),
             "day_type": "weekend" if day.weekday() >= 5 else "workday",
+            "absence_flag": absent,
+            "absence_days": absent_days,
+            "absence_ratio": absent_ratio,
         }
         pairs = alignment_row.get("base_quarters")
         if isinstance(pairs, list) and pairs:
