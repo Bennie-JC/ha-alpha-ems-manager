@@ -11,7 +11,10 @@ settled against the realised export prices per quarter:
 Both legs use the finance day row's assumptions: ``accounting.
 stored_value_eur_kwh`` (price floored at zero, times the one-way efficiency)
 less the wear per discharged DC kWh. Incomplete data gives ``None`` and a reason
-code of at most ``MAX_REASON_CHARS`` characters, never 0. Display and shadow
+code of at most ``MAX_REASON_CHARS`` characters, never 0. ``hold_kwh`` is measured
+above the active floor (the emergency reserve when set, else the physical floor);
+rows sealed before that change measured from the physical floor and are not
+comparable. Display and shadow
 only: nothing here steers the inverter or the reserve. No I/O, never raises.
 """
 
