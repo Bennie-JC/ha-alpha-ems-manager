@@ -423,6 +423,58 @@ def test_margin_applies_when_apply_limits_raises():
     assert (charge, discharge) == (pytest.approx(5.0 * KEEP), 5.0)
 
 
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("learned", [None, 2.5, 9.0])
+@pytest.mark.parametrize("soc", [1.0, 5.0, 9.5])
+def test_discharge_margin_follows_write_budget_option(option, learned, soc):
+    """AC-1/2/3: discharge margin only with the option; charge never changes."""
+    state = _state(charge=3.0, discharge=learned) if learned else AchievablePowerState()
+    coord = _coord(state)
+    coord.config.write_budget_constraint = option
+    cfg = coord.config
+    percent = 100.0 * soc / float(cfg.battery_capacity_kwh)
+    ref_charge, ref_discharge = state.apply_limits(
+        percent, cfg.battery_max_charge_kw, cfg.battery_max_discharge_kw, NOW
+    )
+    charge, discharge = ems_runner._planner_power_limits(coord, cfg, soc, NOW)
+    assert charge == pytest.approx(ref_charge * KEEP)
+    if option:
+        assert discharge == pytest.approx(ref_discharge * KEEP)
+    else:
+        assert discharge == ref_discharge
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_discharge_margin_without_achievable_power_state(option):
+    coord = _coord(None)
+    coord.config.write_budget_constraint = option
+    charge, discharge = ems_runner._planner_power_limits(coord, coord.config, 5.0, NOW)
+    assert charge == pytest.approx(5.0 * KEEP)
+    assert discharge == pytest.approx(5.0 * KEEP if option else 5.0)
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_discharge_margin_when_apply_limits_raises(option):
+    class Boom:
+        def apply_limits(self, *a):
+            raise RuntimeError
+
+    coord = _coord(Boom())
+    coord.config.write_budget_constraint = option
+    _, discharge = ems_runner._planner_power_limits(coord, coord.config, 5.0, NOW)
+    assert discharge == pytest.approx(5.0 * KEEP if option else 5.0)
+
+
+def test_charge_ceiling_bands_identical_with_option_on_and_off():
+    state = _state(charge=3.0, discharge=2.5)
+    bands = []
+    for option in (False, True):
+        coord = _coord(state)
+        coord.config.write_budget_constraint = option
+        bands.append(ems_runner._charge_ceiling_bands(coord, coord.config, NOW))
+    assert bands[0] == bands[1]
+
+
 def test_the_margin_is_small_and_named():
     assert 0.0 < CHARGE_POWER_MARGIN_FRACTION <= 0.1
 
