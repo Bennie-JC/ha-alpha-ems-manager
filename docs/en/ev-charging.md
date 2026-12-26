@@ -174,6 +174,7 @@ The other EV plan sensors are unknown while planning is off. Example cards are o
 
 - **Stale or odd readings.** A reading older than 30 minutes, an impossible value or an
   unavailable entity is not trusted; the plan reports the reason instead of guessing.
+- **Restart.** The shadow EV plan is stored and restored after a Home Assistant restart, so `planned_start` and `expected_end` do not move. The restored plan stays in place while the car stays connected and nothing changes. It is dropped when the car is unplugged, the departure, the charger limits or the efficiency change, or the energy need differs by more than 1.5 kWh; a changed price series replans it as usual.
 - **Conflicts.** If the charger charges when no charge was planned, or someone changes it
   by hand, Alpha EMS does not write over it. After an external change it yields for 4 hours.
 - **A session that is already running.** If the car is already charging when Alpha EMS
