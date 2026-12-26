@@ -588,7 +588,7 @@ def test_shadow_plans_while_awaiting_with_a_learned_efficiency(monkeypatch):
 # --- #4208: shadow actual follows the running charge run ---------------------
 
 
-def _actual_coord(monkeypatch, closed, open_run):
+def _actual_coord(monkeypatch, closed, open_run, prices=None):
     monkeypatch.setattr(ems_runner, "ev_options", lambda c: {})
     monkeypatch.setattr(
         ems_runner,
@@ -602,11 +602,14 @@ def _actual_coord(monkeypatch, closed, open_run):
         return open_run
 
     return SimpleNamespace(
-        hass=None, ev_sessions=closed, price_history={}, ev_open_run=_open
+        hass=None,
+        ev_sessions=closed,
+        price_history=prices or {},
+        ev_open_run=_open,
     )
 
 
-def _charge(start, kwh, minutes):
+def _charge(start, kwh, minutes, quarter_kwh=None):
     from custom_components.alpha_ems_manager.ems.ev.sessions import ChargeSession
 
     return ChargeSession(
@@ -618,16 +621,24 @@ def _charge(start, kwh, minutes):
         "w",
         run_end=start + timedelta(minutes=minutes),
         charging_min=float(minutes),
+        quarter_kwh=quarter_kwh,
     )
 
 
 def test_shadow_actual_prefers_the_open_run(monkeypatch) -> None:
     old = _charge(NOW - timedelta(days=2), 0.6, 375)
-    running = _charge(NOW - timedelta(hours=2), 9.0, 120)
-    coord = _actual_coord(monkeypatch, [old], running)
+    began = NOW - timedelta(hours=2)
+    running = _charge(began, 9.0, 120, quarter_kwh=(1.0,) * 8)
+    # Prices only for the running run's quarters: a closed-session report
+    # could not produce a cost at all.
+    prices = {began + timedelta(minutes=15 * i): 0.10 + 0.01 * i for i in range(8)}
+    coord = _actual_coord(monkeypatch, [old], running, prices)
     actual = ems_runner.ShadowRunner._shadow_actual(coord, NOW)
     assert actual["kwh"] == pytest.approx(9.0)
     assert actual["quarters"] == 8
+    assert actual["cost_basis"] == "weighted"
+    assert actual["cost_eur"] == pytest.approx(sum(prices.values()))
+    assert actual["unknown_reason"] is None
 
 
 def test_shadow_actual_keeps_the_newest_closed_session_without_open_run(
