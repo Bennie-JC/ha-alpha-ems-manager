@@ -671,7 +671,7 @@ def _record_shadow_rows(coord: Any) -> None:
         for alignment in load_alignment_rows(coord):
             if not isinstance(alignment, Mapping) or alignment.get("day") in known:
                 continue
-            row = shadow_day_row(alignment, evidence)
+            row = shadow_day_row(alignment, evidence, rows)
             if row is None:
                 continue
             rows.append(row)

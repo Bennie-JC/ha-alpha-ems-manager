@@ -115,3 +115,53 @@ def test_block_carries_read_only_gate() -> None:
     assert block["gate"]["status"] in {"collecting", "passed", "blocked"}
     assert block["gate"]["required_days"] == 7
     assert learned_mod.flex_shadow_block(coord, flex=False)["gate"]["streak_days"] == 0
+
+
+def test_recorder_stores_ratio_fields_once_per_day(monkeypatch) -> None:
+    coord = SimpleNamespace(runtime_store=None)
+    rows = [
+        {
+            "day": (DAY + timedelta(days=i)).isoformat(),
+            "lp_load_kwh": 16.0,
+            "addback_kwh": 2.0,
+            "actual_base_kwh": 10.0,
+        }
+        for i in range(3)
+    ]
+    monkeypatch.setattr(learned_mod, "load_alignment_rows", lambda c: rows)
+    learned_mod._record_shadow_rows(coord)
+    learned_mod._record_shadow_rows(coord)
+    stored = learned_mod.flex_shadow_days(coord)
+    assert [r["day"] for r in stored] == [r["day"] for r in rows]
+    assert stored[0]["ratio_factor"] == 1.0
+    assert stored[1]["ratio_factor"] == round(10 / 14, 4)
+    assert stored[1]["lp_base_kwh"] == 14.0
+    assert all(r["factor"] == 1.0 for r in stored)
+
+
+def test_old_rows_without_ratio_fields_load_and_are_skipped(monkeypatch) -> None:
+    old = {
+        "day": (DAY - timedelta(days=1)).isoformat(),
+        "factor": 1.0,
+        "lp_kwh": 20.0,
+        "shadow_kwh": 20.0,
+        "target_kwh": 18.0,
+        "improvement_kwh": 0.0,
+    }
+    store = SimpleNamespace(get=lambda k: {"v": 1, "days": [old]})
+    coord = SimpleNamespace(runtime_store=store)
+    assert learned_mod.flex_shadow_days(coord) == [old]
+    monkeypatch.setattr(
+        learned_mod,
+        "load_alignment_rows",
+        lambda c: [
+            {
+                "day": DAY.isoformat(),
+                "lp_load_kwh": 16.0,
+                "addback_kwh": 2.0,
+                "actual_base_kwh": 10.0,
+            }
+        ],
+    )
+    learned_mod._record_shadow_rows(coord)
+    assert learned_mod.flex_shadow_days(coord)[-1]["ratio_factor"] == 1.0
