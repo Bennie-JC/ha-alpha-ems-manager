@@ -292,3 +292,27 @@ def test_recorder_stores_ratio2_fields_and_leaves_old_row_untouched(
     assert stored[-1]["ratio2_shadow_kwh"] == 16.0
     assert "ratio2_bias_corrected_pct" in stored[-1]
     assert not any(k.startswith("ratio2_") and "raw" in k for k in stored[-1])
+
+
+def test_recorder_row_has_absence_fields_and_old_rows_load(monkeypatch) -> None:
+    old = {"day": (DAY - timedelta(days=1)).isoformat(), "factor": 1.0}
+    store = SimpleNamespace(get=lambda k: {"v": 1, "days": [old]})
+    coord = SimpleNamespace(runtime_store=store)
+    monkeypatch.setattr(
+        learned_mod,
+        "load_alignment_rows",
+        lambda c: [
+            {
+                "day": DAY.isoformat(),
+                "lp_load_kwh": 16.0,
+                "addback_kwh": 2.0,
+                "actual_base_kwh": 10.0,
+            }
+        ],
+    )
+    learned_mod._record_shadow_rows(coord)
+    stored = learned_mod.flex_shadow_days(coord)
+    assert "absence_flag" not in stored[0]
+    assert stored[-1]["absence_flag"] is False
+    assert stored[-1]["absence_days"] == 0
+    assert stored[-1]["absence_ratio"] is None
