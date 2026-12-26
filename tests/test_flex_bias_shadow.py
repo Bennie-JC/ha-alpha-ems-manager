@@ -316,3 +316,36 @@ def test_recorder_row_has_absence_fields_and_old_rows_load(monkeypatch) -> None:
     assert stored[-1]["absence_flag"] is False
     assert stored[-1]["absence_days"] == 0
     assert stored[-1]["absence_ratio"] is None
+
+
+def test_recorder_stores_intraday_fields_and_old_rows_load(monkeypatch) -> None:
+    old = {"day": (DAY - timedelta(days=1)).isoformat(), "factor": 1.0}
+    store = SimpleNamespace(get=lambda k: {"v": 1, "days": [old]})
+    coord = SimpleNamespace(runtime_store=store)
+    monkeypatch.setattr(
+        learned_mod,
+        "load_alignment_rows",
+        lambda c: [
+            {
+                "day": DAY.isoformat(),
+                "lp_load_kwh": 96.0,
+                "addback_kwh": 0.0,
+                "actual_base_kwh": 96.0,
+                "base_quarters": [[1.0, 1.0]] * 96,
+            },
+            {
+                "day": (DAY + timedelta(days=1)).isoformat(),
+                "lp_load_kwh": 16.0,
+                "addback_kwh": 2.0,
+                "actual_base_kwh": 10.0,
+                "base_quarters": [[7.0, 5.0], [7.0, 5.0]],
+            },
+        ],
+    )
+    learned_mod._record_shadow_rows(coord)
+    stored = learned_mod.flex_shadow_days(coord)
+    assert "intraday_wape_corrected_pct" not in stored[0]
+    by_day = {r["day"]: r for r in stored}
+    assert "intraday_wape_corrected_pct" in by_day[DAY.isoformat()]
+    short = by_day[(DAY + timedelta(days=1)).isoformat()]
+    assert not any(k.startswith("intraday_") for k in short)
