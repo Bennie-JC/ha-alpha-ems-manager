@@ -12,7 +12,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.alpha_ems_manager import async_migrate_entry
+from custom_components.alpha_ems_manager import _MINOR_STEPS, async_migrate_entry
 from custom_components.alpha_ems_manager.config_flow import AlphaEmsConfigFlow
 from custom_components.alpha_ems_manager.const import (
     CONF_CONTRACT_ID,
@@ -72,7 +72,9 @@ def _entry(hass, *, version=2, minor=1, data=None, options=None):
 
 def test_versions_are_declared() -> None:
     assert CONFIG_ENTRY_VERSION == 2
-    assert CONFIG_ENTRY_MINOR_VERSION == CONFIG_ENTRY_MINOR_VERSION
+    assert CONFIG_ENTRY_MINOR_VERSION == 16
+    # A constant bump without a migration step (or a step without a bump) fails.
+    assert max(minor for _, minor in _MINOR_STEPS) + 1 == CONFIG_ENTRY_MINOR_VERSION
     assert AlphaEmsConfigFlow.VERSION == 2
     assert AlphaEmsConfigFlow.MINOR_VERSION == CONFIG_ENTRY_MINOR_VERSION
 
