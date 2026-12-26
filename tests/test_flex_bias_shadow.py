@@ -255,3 +255,40 @@ def test_block_promotion_indicative_eur_aligned_with_window() -> None:
     assert bare["promotion"]["indicative_eur"]["total_saving_eur"] is None
     empty = learned_mod.flex_shadow_block(coord, flex=False)
     assert empty["promotion"]["indicative_eur"]["days"] == []
+
+
+def test_recorder_stores_ratio2_fields_and_leaves_old_row_untouched(
+    monkeypatch,
+) -> None:
+    old = {
+        "day": (DAY - timedelta(days=1)).isoformat(),
+        "factor": 1.0,
+        "lp_kwh": 20.0,
+        "shadow_kwh": 20.0,
+        "target_kwh": 18.0,
+        "improvement_kwh": 0.0,
+    }
+    snapshot = dict(old)
+    store = SimpleNamespace(get=lambda k: {"v": 1, "days": [old]})
+    coord = SimpleNamespace(runtime_store=store)
+    monkeypatch.setattr(
+        learned_mod,
+        "load_alignment_rows",
+        lambda c: [
+            {
+                "day": DAY.isoformat(),
+                "lp_load_kwh": 16.0,
+                "addback_kwh": 2.0,
+                "actual_base_kwh": 10.0,
+                "base_quarters": [[7.0, 5.0], [7.0, 5.0]],
+            }
+        ],
+    )
+    learned_mod._record_shadow_rows(coord)
+    stored = learned_mod.flex_shadow_days(coord)
+    assert stored[0] == snapshot
+    assert "ratio2_factor" not in stored[0]
+    assert stored[-1]["ratio2_factor"] == 1.0
+    assert stored[-1]["ratio2_shadow_kwh"] == 16.0
+    assert "ratio2_bias_corrected_pct" in stored[-1]
+    assert not any(k.startswith("ratio2_") and "raw" in k for k in stored[-1])
