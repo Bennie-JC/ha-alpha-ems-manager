@@ -962,6 +962,28 @@ def _bound_gap_per_quarter(gap: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _boiler_settlement_day(iso: Any, item: Any) -> dict[str, Any]:
+    """One window day of the boiler shadow comparison; unknown values are None."""
+
+    def num(key: str) -> float | None:
+        value = item.get(key) if isinstance(item, dict) else None
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return round(value, 4) if math.isfinite(value) else None
+
+    reason = item.get("reason") if isinstance(item, dict) else "not_settled"
+    return {
+        "day": str(iso),
+        "planned_kwh": num("planned_kwh"),
+        "measured_kwh": num("measured_kwh"),
+        "planned_eur": num("planned_eur"),
+        "measured_eur": num("measured_eur"),
+        "delta_eur": num("delta_eur"),
+        "coverage": num("coverage"),
+        "reason": reason if isinstance(reason, str) else None,
+    }
+
+
 def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
     """Planned against measured boiler energy and cost, last 7 stored days.
 
@@ -973,7 +995,9 @@ def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
     comparison, never a saving claim. Never raises; ``None`` (not 0) without
     a covered day. ``reasons`` counts the window days without settlement per
     reason code and ``last_reason`` is the newest such day's reason; both are
-    labels and never enter an average.
+    labels and never enter an average. ``days`` lists every window day, oldest
+    first, with its planned and measured figures, coverage and reason
+    (``not_settled`` without a settlement); missing values are ``None``.
     """
     out: dict[str, Any] = {
         "window_days": BOILER_SETTLEMENT_DAYS,
@@ -987,6 +1011,7 @@ def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
         "measured_eur_avg": None,
         "delta_eur_avg": None,
         "overlap_kwh_avg": None,
+        "days": [],
     }
     try:
         store = getattr(coordinator, "finance_day_store", None)
@@ -995,15 +1020,18 @@ def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
         days = store.days()[-BOILER_SETTLEMENT_DAYS:]
         covered = []
         reasons: dict[str, int] = {}
+        per_day: list[dict[str, Any]] = []
         for iso in days:
             row = store.get_row(iso) or {}
             item = row.get("boiler_settlement")
+            per_day.append(_boiler_settlement_day(iso, item))
             if isinstance(item, dict) and item.get("coverage") is not None:
                 covered.append(item)
             elif isinstance(item, dict) and isinstance(item.get("reason"), str):
                 reasons[item["reason"]] = reasons.get(item["reason"], 0) + 1
                 out["last_reason"] = item["reason"]
         out["reasons"] = reasons
+        out["days"] = per_day
         keys = {
             "planned_kwh_avg": "planned_kwh",
             "measured_kwh_avg": "measured_kwh",
