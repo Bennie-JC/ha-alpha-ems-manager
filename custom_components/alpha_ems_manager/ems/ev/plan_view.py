@@ -83,6 +83,34 @@ class EvPlanView:
     #: why the SoC is not used or how the estimate came about.
     soc_source: str | None = None
     soc_reason: str | None = None
+    #: The car's own charge limit and the target the plan uses, both percent;
+    #: ``None`` when unknown.
+    car_limit_pct: float | None = None
+    planned_target_pct: float | None = None
+
+
+#: Largest difference (percentage points) that still counts as equal.
+TARGET_MISMATCH_TOLERANCE_PCT = 0.5
+REASON_CAR_LIMIT_ABOVE_PLAN = "car_limit_above_plan"
+REASON_CAR_LIMIT_BELOW_PLAN = "car_limit_below_plan"
+
+
+def target_mismatch(
+    car_limit_pct: float | None, planned_target_pct: float | None
+) -> tuple[bool, str | None]:
+    """Whether the car's charge limit differs from the planned target.
+
+    Unknown on either side is no mismatch.
+    """
+    if car_limit_pct is None or planned_target_pct is None:
+        return False, None
+    diff = car_limit_pct - planned_target_pct
+    if abs(diff) <= TARGET_MISMATCH_TOLERANCE_PCT:
+        return False, None
+    return (
+        True,
+        REASON_CAR_LIMIT_ABOVE_PLAN if diff > 0 else REASON_CAR_LIMIT_BELOW_PLAN,
+    )
 
 
 #: Need source of the legacy path: a spec without ``EvInputs.source`` is the

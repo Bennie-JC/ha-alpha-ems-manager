@@ -137,6 +137,16 @@ written.
 options update, so the form shows the new value and the entry reloads once to apply it.
 The form and the entities share one stored value: the last write wins.
 
+The target the plan uses is decided in this order: (1) `ev_target_soc` when
+`ev_target_soc_override` is on, (2) the car's own charge limit when it is readable, (3)
+`ev_target_soc`. The result is then capped by `ev_charge_limit`. When the car's limit
+differs from that final target by more than 0.5 point, the `ev_status` attributes and the
+`ev_shadow` diagnostics show `car_limit_pct`, `planned_target_pct`, `target_mismatch` and
+`target_mismatch_reason` (`car_limit_above_plan` or `car_limit_below_plan`). In shadow mode
+the charger's own schedule decides when the car stops, so with `car_limit_above_plan` the
+car may charge beyond the plan; `shadow_note` then says `shadow_car_may_exceed_target`.
+All of these are read-only and never change what is written.
+
 ---
 
 ## Outage interplay
@@ -251,6 +261,7 @@ See [Control and safety](control-and-safety.md) for the modes.
 
 While the gate is closed, the Diagnostics `ev_shadow` block records what would have been
 sent (see [Diagnostics](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`, `soc_unchanged_min`, `soc_source`, `soc_reason`, `soc_energy_entity`,
+`car_limit_pct`, `planned_target_pct`, `target_mismatch`, `target_mismatch_reason`, `shadow_note`,
 `power_cap_source`, `power_cap_w`, `window_source`, `need_kwh_per_pct`, `connected_source`, `connection_mismatch_s`, `source_disagreement`, `expected_cost_eur`, `registered_kwh_today`, `counter_delta_kwh_today` and `counter_delta_reason`.
 The steering status shows the blocker `ev.shadow` when the charger is permitted but the gate is closed.
 

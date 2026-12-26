@@ -140,6 +140,16 @@ tonen en wijzigen dezelfde opties als het EV-optieformulier (`ev_target_soc` en
 het formulier toont de nieuwe waarde en de entry herlaadt eenmaal om hem toe te passen. Formulier
 en entiteiten delen één opgeslagen waarde: de laatste schrijfactie wint.
 
+Het doel dat het plan gebruikt volgt deze volgorde: (1) `ev_target_soc` als
+`ev_target_soc_override` aan staat, (2) de eigen laadlimiet van de auto als die leesbaar is,
+(3) `ev_target_soc`. Het resultaat wordt daarna begrensd door `ev_charge_limit`. Wijkt de
+limiet van de auto meer dan 0,5 punt af van dat einddoel, dan tonen de `ev_status`-attributen
+en de `ev_shadow`-diagnostiek `car_limit_pct`, `planned_target_pct`, `target_mismatch` en
+`target_mismatch_reason` (`car_limit_above_plan` of `car_limit_below_plan`). In schaduwmodus
+bepaalt het eigen schema van de lader wanneer de auto stopt, dus bij `car_limit_above_plan`
+kan de auto verder laden dan het plan; `shadow_note` meldt dan `shadow_car_may_exceed_target`.
+Dit is alleen-lezen en verandert niets aan wat er wordt geschreven.
+
 ---
 
 ## Samenhang met stroomstoringen
@@ -260,6 +270,7 @@ het entiteitsdomein. Zie [Veiligheid en bediening](control-and-safety.md) voor d
 
 Zolang de poort dicht is, legt het `ev_shadow`-blok in de Diagnostiek vast wat er verstuurd zou
 zijn (zie [Diagnostiek](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`, `soc_unchanged_min`, `soc_source`, `soc_reason`, `soc_energy_entity`,
+`car_limit_pct`, `planned_target_pct`, `target_mismatch`, `target_mismatch_reason`, `shadow_note`,
 `power_cap_source`, `power_cap_w`, `window_source`, `need_kwh_per_pct`, `connected_source`, `connection_mismatch_s`, `source_disagreement`, `expected_cost_eur`, `registered_kwh_today`, `counter_delta_kwh_today` en `counter_delta_reason`.
 De sturingsstatus toont de blokkade `ev.shadow` als de lader toestemming heeft maar de poort dicht is.
 

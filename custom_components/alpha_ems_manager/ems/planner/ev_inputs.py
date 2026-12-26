@@ -146,6 +146,11 @@ class EvInputs:
     #: The charger waits for authorization (only set when the spec was built
     #: with ``plan_while_awaiting_authorization``); ``reason`` keeps its meaning.
     awaiting_authorization: bool = False
+    #: The car's own charge limit (percent) and the target the plan finally uses,
+    #: ``min(target, ev_charge_limit)`` (percent); ``None`` when unknown or no
+    #: soft mode. Read-only: they only feed the ``target_mismatch`` diagnostics.
+    car_limit_pct: float | None = None
+    planned_target_pct: float | None = None
 
 
 def resolve_target_soc(
@@ -167,6 +172,20 @@ def resolve_target_soc(
     if limit is None or not 0.0 < limit <= 100.0:
         return stored, ev_c.TARGET_SOURCE_OPTION, ev_c.REASON_CAR_LIMIT_UNAVAILABLE
     return limit / 100.0, ev_c.TARGET_SOURCE_CAR_LIMIT, None
+
+
+def _car_limit_pct(value: Any) -> float | None:
+    limit = _number(value)
+    return limit if limit is not None and 0.0 < limit <= 100.0 else None
+
+
+def _planned_target_pct(target: Any, charge_limit: Any) -> float | None:
+    """``min(target, charge_limit)`` (both fractions) in percent, as the need uses."""
+    t = _number(target)
+    cap = _number(charge_limit)
+    if t is None or cap is None:
+        return None
+    return min(t, cap) * 100.0
 
 
 def effective_power_max_w(
@@ -562,4 +581,13 @@ def ev_spec_from_state(
         per_pct,
         target_source if soft_mode else None,
         awaiting_authorization=state.awaiting_authorization,
+        car_limit_pct=_car_limit_pct(state.car_limit) if soft_mode else None,
+        planned_target_pct=(
+            _planned_target_pct(
+                target_soc,
+                options.get(ev_c.CONF_EV_CHARGE_LIMIT, ev_c.DEFAULT_EV_CHARGE_LIMIT),
+            )
+            if soft_mode
+            else None
+        ),
     )

@@ -193,6 +193,7 @@ from .ems.ev.plan_view import (
     build_view,
     decision_reason,
     expected_cost_eur,
+    target_mismatch,
 )
 from .ems.ev.running import RunningEnergy
 from .ems.ev.soc_estimate import estimate_frozen_soc
@@ -3728,6 +3729,8 @@ class ShadowRunner:
     suspended: bool = False
     ev_source: str | None = None
     _ev_target_source: str | None = None
+    _ev_car_limit_pct: float | None = None
+    _ev_planned_target_pct: float | None = None
     #: Shadow record of the last cycle with EV planning on; ``None`` otherwise.
     ev_plan: EvDevicePlan | None = None
     #: What the EV sensors show (charge plan, expected SoC, reason); ``None`` off.
@@ -5546,6 +5549,8 @@ class ShadowRunner:
                 detail,
                 self._ev_soc_age_min,
                 target_source=self._ev_target_source,
+                car_limit_pct=self._ev_car_limit_pct,
+                planned_target_pct=self._ev_planned_target_pct,
                 need_source=need_source,
                 soc_unchanged_min=self._ev_soc_unchanged_min,
                 soc_source=self._ev_soc_source,
@@ -5579,6 +5584,8 @@ class ShadowRunner:
             soc_age_min=self._ev_soc_age_min,
             expected_cost_eur=cost,
             target_source=self._ev_target_source,
+            car_limit_pct=self._ev_car_limit_pct,
+            planned_target_pct=self._ev_planned_target_pct,
             need_source=need_source,
             soc_unchanged_min=self._ev_soc_unchanged_min,
             soc_source=self._ev_soc_source,
@@ -5626,8 +5633,20 @@ class ShadowRunner:
                 _LOGGER.debug("EV reconciliation failed", exc_info=True)
         if not isinstance(recon, Mapping):
             recon = {}
+        car_limit_pct = getattr(view, "car_limit_pct", None)
+        planned_target_pct = getattr(view, "planned_target_pct", None)
+        mismatch, mismatch_reason = target_mismatch(car_limit_pct, planned_target_pct)
         block.update(
             {
+                "car_limit_pct": car_limit_pct,
+                "planned_target_pct": planned_target_pct,
+                "target_mismatch": mismatch,
+                "target_mismatch_reason": mismatch_reason,
+                "shadow_note": (
+                    "shadow_car_may_exceed_target"
+                    if stage == "shadow" and mismatch_reason == "car_limit_above_plan"
+                    else None
+                ),
                 "mode": stage if isinstance(stage, str) else None,
                 "limit_readback": self._ev_readback(coordinator),
                 "write_attempts_blocked": self.write_attempts_blocked,
@@ -6671,6 +6690,8 @@ class ShadowRunner:
                 self.ev_reason = REASON_OUTAGE
                 self.ev_source = None
                 self._ev_target_source = None
+                self._ev_car_limit_pct = None
+                self._ev_planned_target_pct = None
                 self._ev_spec = None
                 self._ev_awaiting_authorization = False
                 self._ev_need_kwh_per_pct = None
@@ -6767,6 +6788,8 @@ class ShadowRunner:
             _LOGGER.debug("EV inputs failed", exc_info=True)
             self.ev_reason = "state_unknown"
             self._ev_target_source = None
+            self._ev_car_limit_pct = None
+            self._ev_planned_target_pct = None
             self._ev_spec = None
             self._ev_awaiting_authorization = False
             self._ev_need_kwh_per_pct = None
@@ -6783,6 +6806,8 @@ class ShadowRunner:
         )
         self.ev_source = ev.source
         self._ev_target_source = ev.target_source
+        self._ev_car_limit_pct = ev.car_limit_pct
+        self._ev_planned_target_pct = ev.planned_target_pct
         self._ev_spec = ev.spec
         self._ev_soc = _soc_fraction(options, state)[0] if state is not None else None
         self._ev_soc_age_min = (
