@@ -64,6 +64,7 @@ from .ems.forecast.efficiency_resolve import (
 from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.capacity_trend import CapacityTrendState
+from .ems.insight.day_history import UNRESOLVED_EFFICIENCY_SOURCE
 from .ems.insight.decision_benefit import (
     ActionCost,
     decision_benefit,
@@ -1915,7 +1916,9 @@ def settlement_assumptions(coordinator: Any) -> dict[str, Any]:
 
     Read from the planner's own resolvers; the wear with ``WEAR_APPLY_RAISE``,
     the same as the applied rate shown now.
-    Total: a failing resolver leaves its two fields ``None``.
+    Total: a failing efficiency resolver labels the day ``unresolved`` (never
+    ``None``, so a sealed row always carries a source); a failing wear
+    resolver leaves its two fields ``None``.
     """
     out: dict[str, Any] = {
         "round_trip_percent": None,
@@ -1927,8 +1930,9 @@ def settlement_assumptions(coordinator: Any) -> dict[str, Any]:
         eff = resolve_coordinator_efficiency(coordinator)
         out["round_trip_percent"] = float(eff.value_pct)
         out["round_trip_source"] = str(eff.source)
-    except Exception:
-        pass
+    except Exception as err:
+        _LOGGER.debug("Settlement efficiency unresolved: %r", err, exc_info=True)
+        out["round_trip_source"] = UNRESOLVED_EFFICIENCY_SOURCE
     try:
         wear = resolved_wear_dc(coordinator, apply_raise=WEAR_APPLY_RAISE)
         out["wear_eur_per_dc_kwh"] = float(wear.eur_per_dc_kwh)
