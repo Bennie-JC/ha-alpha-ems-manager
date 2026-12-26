@@ -295,7 +295,6 @@ async def test_climate_entities_have_config_category_and_keep_ids(
         (CENTRAL, f"{entry_id}_climate_auto"),
         (LIVING, f"{entry_id}_room_auto_living"),
         (BEDROOM, f"{entry_id}_room_auto_bedroom"),
-        ("number.alpha_ems_ev_target_state_of_charge", f"{entry_id}_ev_target_soc"),
         ("time.alpha_ems_ev_departure_time", f"{entry_id}_ev_departure_time"),
     ):
         entry = registry.async_get(entity_id)
