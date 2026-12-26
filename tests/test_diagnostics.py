@@ -107,6 +107,7 @@ async def test_diagnostics_report_every_documented_section(
         "achievable_power",
         # Admitted LP charge quarters at the margin-adjusted ceiling.
         "charge_ceiling",
+        "dwell_smoothing",
         # Plan against the learned power ceiling plus skipped holds (#4149).
         "planned_vs_feasible",
         # Write-budget feasibility of the planned holds (shadow, #4150).
