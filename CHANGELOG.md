@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Diagnostics: a read-only `dwell_smoothing` block compares the LP charge total with the published one, counts the `battery_dwell_smoothed` rows with the kWh they lost, and gives the SoC peak of both plans. Numbers only; no plan behaviour changes (#4317).
+
 ### Fixed
 
 - `ems_shadow.shadow_evidence.last_verdict` reads `skipped_gate_open` instead of a stale `not_recognised` when recognition holds and the shadow solve is skipped because the extended dispatch gate is open. Diagnostics only; `refreshes` and the gate are unchanged (#4314).
