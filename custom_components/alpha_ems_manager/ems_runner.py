@@ -204,6 +204,7 @@ from .ems.execution.decision import (
 )
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.ev_executor import (
+    EV_PLAN_RESTORE_NEED_TOLERANCE_KWH,
     REPLAN_DEVIATION,
     REPLAN_NONE,
     executor_decision,
@@ -3617,6 +3618,9 @@ def _next_executable_moment(coordinator: Any, now: datetime | None) -> str | Non
     return dt_util.as_local(best).strftime("%Y-%m-%d %H:%M")
 
 
+EV_PLAN_SNAPSHOT_VERSION = 1
+
+
 @dataclass
 class ShadowRunner:
     """Holds the planner loop, the last outcome and the solve timings."""
@@ -3800,8 +3804,11 @@ class ShadowRunner:
     #: Last side plan: (plan time, kW per quarter, price signature, spec key,
     #: delivered kWh at plan time); reused until a replan trigger fires.
     _ev_side_cache: tuple[Any, ...] | None = None
-    #: Plan dict loaded from the EV plan store at setup (kept, not yet used).
+    #: Plan dict loaded from the EV plan store at setup; tried once by
+    #: ``_ev_side_plan`` and then dropped.
     _ev_plan_stored: dict[str, Any] | None = None
+    #: Last EV plan snapshot written to, or restored from, the store.
+    _ev_plan_saved: dict[str, Any] | None = None
     #: Set when the EV plan snapshot changed and must be saved.
     _ev_plan_dirty: bool = False
     #: Delivered EV kWh of the current session as read this cycle (None unknown).
@@ -5242,7 +5249,7 @@ class ShadowRunner:
                 self.ev_plan = None
                 self._ev_intent = None
                 self._ev_plan = None
-                self._ev_side_cache = None
+                self._clear_ev_side_cache(persisted=True)
                 self.ev_view = None
                 return
             self._ev_cycles += 1
@@ -6089,9 +6096,83 @@ class ShadowRunner:
         """Keep the loaded EV plan dict; restoring it comes later."""
         self._ev_plan_stored = data
 
+    def _clear_ev_side_cache(self, persisted: bool) -> None:
+        """Drop the side plan cache; mark the stored plan for removal.
+
+        Dirty is set only when a cache existed, so a stored plan that is still
+        waiting for its first restore attempt is never destroyed.
+        """
+        if self._ev_side_cache is not None and persisted:
+            self._ev_plan_dirty = True
+        self._ev_side_cache = None
+
     def _ev_plan_snapshot(self) -> dict[str, Any]:
-        """The EV plan as stored; empty until planning marks it dirty."""
-        return {}
+        """The EV plan as stored; empty without a cached side plan."""
+        cache = self._ev_side_cache
+        spec = self._ev_spec
+        if cache is None or spec is None:
+            return {}
+        at, kw, sig, key, dep, delivered0 = cache
+        return {
+            "version": EV_PLAN_SNAPSHOT_VERSION,
+            "at": at.isoformat(),
+            "plan": [round(float(v), 6) for v in kw],
+            "price_signature": list(sig),
+            "key": [float(v) for v in key],
+            "departure_step": int(dep),
+            "delivered0": None if delivered0 is None else float(delivered0),
+            "required_kwh": float(spec.required_kwh),
+        }
+
+    def _restore_ev_side_cache(
+        self, stored: dict[str, Any], spec: Any, state: Any, now: datetime
+    ) -> tuple[Any, ...] | None:
+        """Cache tuple from a stored snapshot, or ``None`` when it no longer fits."""
+        try:
+            if stored.get("version") != EV_PLAN_SNAPSHOT_VERSION:
+                return None
+            at = datetime.fromisoformat(stored["at"])
+            if at.tzinfo is None:
+                return None
+            kw = tuple(float(v) for v in stored["plan"])
+            sig = tuple(
+                None if v is None else float(v) for v in stored["price_signature"]
+            )
+            key = tuple(float(v) for v in stored["key"])
+            dep = int(stored["departure_step"])
+            raw0 = stored["delivered0"]
+            delivered0 = None if raw0 is None else float(raw0)
+            need = float(stored["required_kwh"])
+            elapsed = now - at
+            if elapsed < timedelta(0):
+                return None
+            index = int(elapsed / _STEP)
+            if index >= len(kw):
+                return None
+            if key != tuple(
+                float(v)
+                for v in (spec.power_min_kw, spec.power_max_kw, spec.efficiency)
+            ):
+                return None
+            if dep - index != spec.departure_step:
+                return None
+            if getattr(state, "connected", None) is False:
+                return None
+            if (
+                abs(float(spec.required_kwh) - need)
+                > EV_PLAN_RESTORE_NEED_TOLERANCE_KWH
+            ):
+                return None
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return None
+        return (
+            at,
+            kw,
+            sig,
+            (spec.power_min_kw, spec.power_max_kw, spec.efficiency),
+            dep,
+            delivered0,
+        )
 
     async def _persist_ev_plan(self, coordinator: Any) -> None:
         """Save the EV plan snapshot when it changed; never raises."""
@@ -6100,11 +6181,16 @@ class ShadowRunner:
         store = getattr(coordinator, "ev_plan_store", None)
         if store is None:
             return
+        snapshot = self._ev_plan_snapshot()
+        if snapshot == (self._ev_plan_saved or {}):
+            self._ev_plan_dirty = False
+            return
         try:
-            await store.async_save(self._ev_plan_snapshot())
+            await store.async_save(snapshot)
         except Exception:
             _LOGGER.debug("EV plan not persisted", exc_info=True)
             return
+        self._ev_plan_saved = snapshot
         self._ev_plan_dirty = False
 
     def _ev_device_plan(self, now: datetime, outcome: Any) -> EvDevicePlan:
@@ -6162,6 +6248,18 @@ class ShadowRunner:
         deviating beyond ``REPLAN_DEVIATION_KWH``. Otherwise the cached plan is
         reused from the current quarter on.
         """
+        if self._ev_side_cache is None and self._ev_plan_stored is not None:
+            stored, self._ev_plan_stored = self._ev_plan_stored, None
+            restored = (
+                self._restore_ev_side_cache(stored, spec, state, now)
+                if isinstance(stored, dict)
+                else None
+            )
+            if restored is not None:
+                self._ev_side_cache = restored
+                self._ev_plan_saved = stored
+            else:
+                self._ev_plan_dirty = True  # no stale plan stays on disk
         raw = getattr(state, "delivered_kwh", None)
         delivered = (
             float(raw)
@@ -6205,13 +6303,14 @@ class ShadowRunner:
         self.ev_last_replan = reason
         plan = shadow_side_plan(spec, prices)
         self._ev_side_cache = (
-            now,
+            now.replace(minute=now.minute // 15 * 15, second=0, microsecond=0),
             plan,
             signature,
             key,
             spec.departure_step,
             getattr(state, "delivered_kwh", None),
         )
+        self._ev_plan_dirty = True
         return plan
 
     def _ev_power_median(self, state: Any, options: Mapping[str, Any]) -> float | None:
@@ -6382,7 +6481,11 @@ class ShadowRunner:
             else None
         )
         if ev.spec is None:
-            self._ev_side_cache = None
+            # Unplugged clears the stored plan too; an unknown car state only
+            # drops the memory copy and keeps the disk copy.
+            self._clear_ev_side_cache(
+                persisted=state is not None and state.connected is False
+            )
             return inputs
         if not ev_write_allowed(options):
             # Shadow is LP-neutral (D-0435): plan beside the LP from a copy of

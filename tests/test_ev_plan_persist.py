@@ -39,6 +39,7 @@ def test_not_dirty_does_not_save() -> None:
 def test_dirty_saves_once_and_clears_flag() -> None:
     store, runner = _Store(), ShadowRunner()
     runner._ev_plan_dirty = True
+    runner._ev_plan_saved = {"old": 1}
     _run(store, runner)
     assert store.saved == [{}]
     assert runner._ev_plan_dirty is False
@@ -51,6 +52,7 @@ def test_failing_save_is_swallowed_with_debug_log(
 ) -> None:
     runner = ShadowRunner()
     runner._ev_plan_dirty = True
+    runner._ev_plan_saved = {"old": 1}
     with caplog.at_level(logging.DEBUG, logger=ems_runner.__name__):
         _run(_Store(fail=True), runner)
     assert any(
@@ -81,3 +83,11 @@ def test_awaited_at_every_ev_write_persist_site() -> None:
     for owner, indent in sites:
         assert f"{indent}await {owner}._persist_ev_plan(coordinator)\n" in src
     assert src.count("._persist_ev_plan(coordinator)") == 3
+
+
+def test_snapshot_equal_to_saved_is_not_saved_again() -> None:
+    store, runner = _Store(), ShadowRunner()
+    runner._ev_plan_saved = {}
+    runner._ev_plan_dirty = True
+    _run(store, runner)
+    assert store.saved == [] and runner._ev_plan_dirty is False
