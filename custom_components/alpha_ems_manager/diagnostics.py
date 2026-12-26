@@ -154,7 +154,11 @@ from .ems.insight.recurring_faults import recurring_faults
 from .ems.insight.regret_attribution import SECTION_ATTRIBUTION
 from .ems.insight.report import insight_report
 from .ems.insight.reserve_raise import ReserveRaiseState
-from .ems.insight.return_levels import REALISED_SAVING_BASIS, return_levels
+from .ems.insight.return_levels import (
+    REALISED_SAVING_BASIS,
+    return_levels,
+    savings_reconciliation,
+)
 from .ems.insight.shadow_joint_report import shadow_joint_block
 from .ems.insight.shadow_log import COMPONENT_CLIMATE, summarise
 from .ems.insight.value_labels import LABEL_DERIVED, not_computed
@@ -3185,6 +3189,53 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     return block
 
 
+def _savings_reconciliation_block(
+    coordinator: Any, finance_days: dict[str, Any]
+) -> dict[str, Any]:
+    """Per-date ledger saving versus evaluation saving; never raises.
+
+    Sums stored figures only (``ems.insight.return_levels.savings_reconciliation``):
+    the sensor path (sealed ledger days) next to the finance day path.
+    """
+    from .sensor_provider import (
+        SAVINGS_SELF_CONSUMPTION_KEY,
+        measured_sealed_days,
+        realised_savings,
+        realised_savings_attributes,
+    )
+
+    try:
+        ledger = measured_sealed_days(coordinator) or ()
+        decoded = [
+            d
+            for d in map(decode_finance_row, finance_days.get("rows") or [])
+            if d is not None
+        ]
+        ledger_headline: dict[str, Any] = {}
+        with contextlib.suppress(Exception):
+            attrs = realised_savings_attributes(
+                coordinator, SAVINGS_SELF_CONSUMPTION_KEY
+            )
+            ledger_headline = {
+                "value": realised_savings(
+                    coordinator, SAVINGS_SELF_CONSUMPTION_KEY
+                ).value,
+                "days": attrs["sealed_days"],
+                "window": attrs["period"],
+            }
+        week = (finance_days.get("return_levels") or {}).get("last_7_days") or {}
+        evaluation_headline = {
+            "value": week.get("realised_saving_eur"),
+            "days": week.get("days"),
+            "window": week.get("window"),
+        }
+        return savings_reconciliation(
+            ledger, decoded, ledger_headline, evaluation_headline
+        )
+    except Exception as err:
+        return {"rows": [], "reason": f"could not be built: {type(err).__name__}"}
+
+
 def _savings_definitions_block(
     coordinator: Any, finance_days: dict[str, Any]
 ) -> dict[str, Any]:
@@ -4813,6 +4864,9 @@ async def async_get_config_entry_diagnostics(
     report["plan_meta"] = _plan_meta_block(coordinator)
     report["finance_days"] = _finance_days_block(coordinator)
     report["savings_definitions"] = _savings_definitions_block(
+        coordinator, report["finance_days"]
+    )
+    report["savings_reconciliation"] = _savings_reconciliation_block(
         coordinator, report["finance_days"]
     )
     report["cycle_settlements"] = _cycle_settlements_block(coordinator)

@@ -144,6 +144,7 @@ async def test_diagnostics_report_every_documented_section(
         # Stored finance day rows and their aggregates (#2824).
         "finance_days",
         "savings_definitions",
+        "savings_reconciliation",
         # Most recent charge cycles with their settled net yield (display only).
         "cycle_settlements",
         # Compact decision rows of the newest closed days (O-0125).
@@ -4932,6 +4933,27 @@ def test_diagnostics_finance_days_rows() -> None:
     assert set(block["return_levels"]) == {"day", "last_7_days", "month"}
     assert block["return_levels"]["day"]["realised_cost_eur"] == 4.0
     json.dumps(block)
+
+
+def test_diagnostics_savings_reconciliation_block_degrades_and_serialises() -> None:
+    """The block never raises and is JSON-serialisable, also without a ledger."""
+    import json
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _finance_days_block,
+        _savings_reconciliation_block,
+    )
+
+    coord = SimpleNamespace(finance_day_store=_FakeFinanceStore(_FINANCE_ROWS))
+    block = _savings_reconciliation_block(coord, _finance_days_block(coord))
+    json.dumps(block)
+    assert block["rows"] == []
+    assert block["reason"] == "no date present in both sources"
+    assert len(block["only_in_evaluation"]) == len(_FINANCE_ROWS)
+    assert block["ledger_headline"]["value_eur"] is None
+    broken = _savings_reconciliation_block(SimpleNamespace(), {"rows": 5})
+    assert broken["rows"] == [] and "could not be built" in broken["reason"]
 
 
 def test_diagnostics_savings_definitions_block_key_set() -> None:

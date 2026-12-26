@@ -5,11 +5,11 @@ from __future__ import annotations
 from datetime import date
 
 from custom_components.alpha_ems_manager.ems.insight.day_history import FinanceDay
-from custom_components.alpha_ems_manager.sensor_provider import (
-    SAVINGS_LEVEL_INCL_STORED_VALUE,
-)
 from custom_components.alpha_ems_manager.ems.insight.return_levels import (
     return_levels,
+)
+from custom_components.alpha_ems_manager.sensor_provider import (
+    SAVINGS_LEVEL_INCL_STORED_VALUE,
 )
 
 
