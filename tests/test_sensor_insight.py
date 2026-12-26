@@ -1312,3 +1312,107 @@ def test_next_planned_action_charge_without_energy_is_none_with_a_reason() -> No
     assert attrs["planned_kwh"] is None
     assert attrs["planned_kwh_reason"] == "no_planned_energy_in_window"
     assert attrs["expected_value_eur"] == 0.0
+
+
+def _live_shape_view():
+    """Real StepPlan rows: 12.395 kWh AC from 40.4 % to 91.65 % of 22.8 kWh.
+
+    The target room to 100 % is (1 - 0.404) * 22.8 / 0.9428 = 14.41 kWh.
+    """
+    from custom_components.alpha_ems_manager.ems.optimizer.result import (
+        PlanResult,
+        StepPlan,
+    )
+    from custom_components.alpha_ems_manager.ems_plan_view import LpPlanView
+    from tests.test_battery_plan_lp_parity import ANCHOR
+
+    cap, eta, ac = 22.8, 0.9428, 12.395
+    soc0 = 0.404 * cap
+    per_q = ac / 4
+    soc, steps = soc0, []
+    for i in range(8):
+        charging = 1 <= i <= 4
+        if charging:
+            soc += per_q * eta
+        steps.append(
+            StepPlan(
+                step=i,
+                import_kwh=per_q if charging else 0.0,
+                export_kwh=0.0,
+                charge_ac_kwh=per_q if charging else 0.0,
+                discharge_ac_kwh=0.0,
+                pv_used_kwh=0.0,
+                curtailed_kwh=0.0,
+                spill_kwh=0.0,
+                soc_kwh=soc,
+                stored_energy_value_eur_kwh=0.0,
+            )
+        )
+    view = LpPlanView(
+        anchor=ANCHOR,
+        step_h=0.25,
+        plan=PlanResult(
+            status="optimal",
+            objective_eur=0.0,
+            breakdown=None,
+            steps=tuple(steps),
+            simultaneous_steps=(),
+            end_soc_kwh=soc,
+            curtailed_kwh=0.0,
+            forced_spill_kwh=0.0,
+        ),
+        load_kwh=[0.0] * 8,
+        pv_kwh=[0.0] * 8,
+        import_price=[0.157] * 8,
+        export_price=[0.05] * 8,
+        soc0_kwh=soc0,
+    )
+    return view, cap, eta, soc0
+
+
+def _live_shape_attrs(view, window):
+    from datetime import UTC, datetime, timedelta
+
+    from custom_components.alpha_ems_manager import sensor as sensor_module
+
+    coordinator, _ = _next_action_coordinator((1, 0, 0), held=False)
+    coordinator.display_plan_view = coordinator.lp_plan_view = lambda: view
+    first, last = window
+    base = datetime(2030, 1, 10, tzinfo=UTC)
+    coordinator.execution_targets = [
+        {
+            **_LP_TARGET,
+            "window_start": (base + timedelta(minutes=15 * first)).isoformat(),
+            "window_end": (base + timedelta(minutes=15 * last)).isoformat(),
+            "battery_target_kwh": 14.41,
+        }
+    ]
+    return sensor_module._next_planned_action_attributes(coordinator)
+
+
+@pytest.mark.usefixtures("_frozen_now")
+def test_live_shape_planned_kwh_is_the_lp_energy_not_the_room_to_full() -> None:
+    from custom_components.alpha_ems_manager.ems_plan_view import lp_series_rows
+
+    view, cap, eta, soc0 = _live_shape_view()
+    rows = lp_series_rows(view, None, True)
+    charged = sum(r["battery_kw"] * 0.25 for r in rows if r["battery_kw"] > 0)
+    end_pct = 100 * view.plan.steps[4].soc_kwh / cap
+    room = (cap - soc0) / eta
+    assert (round(charged, 3), round(end_pct, 2), round(room, 2)) == (
+        12.395,
+        91.65,
+        14.41,
+    )
+    attrs = _live_shape_attrs(view, (1, 5))
+    assert attrs["planned_kwh"] == pytest.approx(12.395, abs=0.01)
+    assert attrs["expected_value_eur"] == pytest.approx(-0.157 * 12.395, abs=1e-3)
+
+
+@pytest.mark.usefixtures("_frozen_now")
+def test_live_shape_window_off_the_charge_rows_is_not_the_room_to_full() -> None:
+    """A window that misses the plan's charge rows used to show 14.41."""
+    view, *_ = _live_shape_view()
+    attrs = _live_shape_attrs(view, (6, 7))
+    assert attrs["planned_kwh"] is None
+    assert attrs["planned_kwh_reason"] == "no_planned_energy_in_window"
