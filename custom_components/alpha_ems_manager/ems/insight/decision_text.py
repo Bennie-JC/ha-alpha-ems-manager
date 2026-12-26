@@ -264,12 +264,14 @@ _REFUSED_PHRASE_EN = {
     "precautionary_buy_blocked": (
         "the planned top-up is too small to buy while the reserve is already met"
     ),
+    "below_minimum_delivery": "the planned charge is too small to deliver",
     "purchase_without_reason": "buying has no financial reason",
 }
 _REFUSED_PHRASE_NL = {
     "precautionary_buy_blocked": (
         "de geplande bijlading is te klein om in te kopen nu de reserve al op peil is"
     ),
+    "below_minimum_delivery": "de geplande lading is te klein om te leveren",
     "purchase_without_reason": "inkopen heeft geen financiële reden",
 }
 
