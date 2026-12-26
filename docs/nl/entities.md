@@ -369,7 +369,7 @@ Wanneer het volgende geplande laadblok begint. **Attributen:** `next_start`, `ne
 De laadtoestand die het plan bij vertrek bereikt. Onbekend, niet 0, als de SoC van de auto
 of de accugrootte niet bekend is.
 
-**Onbekend-redenen.** De vier EV-plansensoren (`ev_charge_plan`, `ev_expected_cost`, `ev_expected_soc_at_departure` en `expected_ev_need`) blijven onbekend, nooit 0, en noemen de reden in het attribuut `unavailable_reason`: `not_connected` (er is geen auto verbonden, dus geen EV-plan), `not_planned` (er is een auto verbonden maar voor deze periode is niets gepland) of `ev_shadow_only` (EV draait in de schaduwfase en er is een schaduwtotaal boven 0, dus het live plan bevat geen EV-behoefte; het attribuut `shadow_planned_kwh` bevat dat totaal). `not_configured` betekent dat er geen EV-lader is ingesteld.
+**Onbekend-redenen.** De vier EV-plansensoren (`ev_charge_plan`, `ev_expected_cost`, `ev_expected_soc_at_departure` en `expected_ev_need`) blijven onbekend, nooit 0, en noemen de reden in het attribuut `unavailable_reason`: `not_connected` (er is geen auto verbonden, dus geen EV-plan), `not_planned` (er is een auto verbonden maar voor deze periode is niets gepland) of `ev_shadow_only` (EV draait in de schaduwfase en er is een schaduwtotaal boven 0, dus het live plan bevat geen EV-behoefte; het attribuut `shadow_planned_kwh` bevat dat totaal). `not_configured` betekent dat er geen EV-lader is ingesteld. Zolang de reden `not_connected` is, dragen deze vier sensoren en `expected_ev_today` en `expected_ev_tomorrow` ook `applicable: false` en `not_applicable_reason: ev_not_connected`; de status blijft onbekend en de attributen ontbreken zolang er een auto verbonden is.
 
 `sensor.alpha_ems_ev_decision_reason` — enum
 

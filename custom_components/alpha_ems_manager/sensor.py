@@ -226,6 +226,7 @@ from .data_provider.measured import measured_load_today
 from .data_provider.reasons import (
     REASON_DESTINATION_EXPLANATION_MISSING,
     REASON_EV_SHADOW_ONLY,
+    REASON_NOT_CONNECTED,
     REASON_NOT_PLANNED,
     REASON_SHADOW_JOINT_FAILED,
     REASON_SHADOW_JOINT_PENDING,
@@ -314,6 +315,8 @@ from .entity_cleanup import remove_sensor_registry_entries
 from .plan import BatteryPlan
 from .realized import _basis_map
 from .sensor_provider import (
+    EV_EXPECTED_KEYS,
+    EV_PLAN_KEYS,
     SAVINGS_LEVEL_AFTER_WEAR,
     _applied_wear_rate_now,
     battery_efficiency,
@@ -2880,7 +2883,28 @@ def _with_value_reason(
     if value_fn(coordinator) is None:
         reason = unavailable_reason(coordinator, key)
     _write_reason(attrs, reason)
+    _mark_ev_not_applicable(key, attrs, reason)
     return attrs
+
+
+#: Reason code of the ``not_applicable_reason`` attribute of the EV sensors.
+EV_NOT_APPLICABLE_REASON = "ev_not_connected"
+
+
+def _mark_ev_not_applicable(
+    key: str, attrs: dict[str, Any], reason: dict[str, str] | None
+) -> None:
+    """Say ``applicable: false`` on an unknown EV sensor while no car is connected.
+
+    State and types stay as they are; connected, the attributes are absent.
+    """
+    if (
+        reason is not None
+        and reason["code"] == REASON_NOT_CONNECTED
+        and (key in EV_EXPECTED_KEYS or key in EV_PLAN_KEYS)
+    ):
+        attrs["applicable"] = False
+        attrs["not_applicable_reason"] = EV_NOT_APPLICABLE_REASON
 
 
 def _with_reason(

@@ -381,7 +381,7 @@ energy of that block) and `planned_total_kwh` (grid energy of the plan until dep
 The state of charge the plan reaches at departure. It is unknown, not 0, when the car's
 SoC or the battery size is not known.
 
-**Unknown reasons.** The four EV plan sensors (`ev_charge_plan`, `ev_expected_cost`, `ev_expected_soc_at_departure` and `expected_ev_need`) stay unknown, never 0, and name why in the attribute `unavailable_reason`: `not_connected` (no car is connected, so there is no EV plan), `not_planned` (a car is connected but nothing is planned for this period) or `ev_shadow_only` (EV runs in the shadow stage and a shadow total above 0 exists, so the live plan holds no EV need; the attribute `shadow_planned_kwh` carries it). `not_configured` means no EV charger is set up.
+**Unknown reasons.** The four EV plan sensors (`ev_charge_plan`, `ev_expected_cost`, `ev_expected_soc_at_departure` and `expected_ev_need`) stay unknown, never 0, and name why in the attribute `unavailable_reason`: `not_connected` (no car is connected, so there is no EV plan), `not_planned` (a car is connected but nothing is planned for this period) or `ev_shadow_only` (EV runs in the shadow stage and a shadow total above 0 exists, so the live plan holds no EV need; the attribute `shadow_planned_kwh` carries it). `not_configured` means no EV charger is set up. While the reason is `not_connected`, these four sensors and `expected_ev_today` and `expected_ev_tomorrow` also carry `applicable: false` and `not_applicable_reason: ev_not_connected`; the state stays unknown and the attributes are absent while a car is connected.
 
 `sensor.alpha_ems_ev_decision_reason` — enum
 
