@@ -224,7 +224,9 @@ def test_settlement_7d_reasons_count_days_and_keep_averages_none() -> None:
 def test_settlement_7d_days_lists_every_window_day_with_reason() -> None:
     rows = {
         "2026-12-01": {"boiler_settlement": _settlement(2.0, 3.0)},
-        "2026-12-02": {"boiler_settlement": {"coverage": None, "reason": "no_coverage"}},
+        "2026-12-02": {
+            "boiler_settlement": {"coverage": None, "reason": "no_coverage"}
+        },
         "2026-12-03": {},
     }
     block = _boiler_plan_report(_with_store(_coord(SIGNAL), rows))["settlement_7d"]
