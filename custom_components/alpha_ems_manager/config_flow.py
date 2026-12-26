@@ -383,6 +383,7 @@ from .ems.ev.const import (
     DEFAULT_EV_TARGET_SOC_OVERRIDE,
     EV_DEPARTURE_DAY_KEYS,
 )
+from .ems.ev.detect import is_home_battery_counter
 from .ems.execution.room_block import RoomBlockState, set_auto_included, set_central
 from .ems.execution.rooms import read_rooms, validate_room
 from .ems.outage.const import (
@@ -5235,6 +5236,18 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 # An absent field keeps its stored value, so it still counts.
                 checked[CONF_EV_KWH_PER_100KM] = entry.options[CONF_EV_KWH_PER_100KM]
             errors.update(_validate_ev_vehicle(checked))
+            energy_entity = (
+                user_input[CONF_EV_ENERGY_ADDED_ENTITY]
+                if CONF_EV_ENERGY_ADDED_ENTITY in user_input
+                else entry.options.get(CONF_EV_ENERGY_ADDED_ENTITY)
+            )
+            if energy_entity and isinstance(energy_entity, str):
+                energy_state = self.hass.states.get(energy_entity)
+                energy_attrs = getattr(energy_state, "attributes", None) or {}
+                if is_home_battery_counter(
+                    energy_entity, energy_attrs.get("friendly_name"), energy_attrs
+                ):
+                    errors[CONF_EV_ENERGY_ADDED_ENTITY] = "ev_energy_is_battery_counter"
             if not errors:
                 submitted = {
                     k: v

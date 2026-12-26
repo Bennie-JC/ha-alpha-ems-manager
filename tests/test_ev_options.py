@@ -496,3 +496,64 @@ async def test_energy_field_is_optional_and_suggested_without_a_soc_entity(
     result = await hass.config_entries.options.async_configure(result["flow_id"], {})
     assert result["type"].name == "CREATE_ENTRY"
     assert setup_integration.options[CONF_EV_REQUIRED_ENERGY_KWH] == 42.0
+
+
+async def _submit_energy_entity(hass, entry, value):
+    result, _ = await _ev_fields(hass, entry.entry_id)
+    # The frontend omits an emptied entity field.
+    data = {} if value is None else {CONF_EV_ENERGY_ADDED_ENTITY: value}
+    return await hass.config_entries.options.async_configure(result["flow_id"], data)
+
+
+async def test_battery_counter_is_rejected_as_energy_added_entity(
+    hass, setup_integration
+) -> None:
+    hass.states.async_set(
+        "sensor.inverter_today_s_energy_charge_battery",
+        "5",
+        {"unit_of_measurement": "kWh", "device_class": "energy"},
+    )
+    result = await _submit_energy_entity(
+        hass, setup_integration, "sensor.inverter_today_s_energy_charge_battery"
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {
+        CONF_EV_ENERGY_ADDED_ENTITY: "ev_energy_is_battery_counter"
+    }
+    assert CONF_EV_ENERGY_ADDED_ENTITY not in setup_integration.options
+    # The re-shown form still serialises like the frontend does.
+    json_dumps(
+        voluptuous_serialize.convert(
+            result["data_schema"], custom_serializer=cv.custom_serializer
+        )
+    )
+
+
+async def test_stored_battery_counter_is_validated_when_absent_from_input(
+    hass, setup_integration
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            CONF_EV_ENERGY_ADDED_ENTITY: "sensor.house_battery_energy_charge",
+        },
+    )
+    result, _ = await _ev_fields(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["errors"] == {
+        CONF_EV_ENERGY_ADDED_ENTITY: "ev_energy_is_battery_counter"
+    }
+
+
+@pytest.mark.parametrize("value", ["sensor.charger_energy_session", None])
+async def test_charger_session_sensor_and_empty_value_are_accepted(
+    hass, setup_integration, value
+) -> None:
+    hass.states.async_set(
+        "sensor.charger_energy_session", "1", {"unit_of_measurement": "kWh"}
+    )
+    result = await _submit_energy_entity(hass, setup_integration, value)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    if value:
+        assert setup_integration.options[CONF_EV_ENERGY_ADDED_ENTITY] == value

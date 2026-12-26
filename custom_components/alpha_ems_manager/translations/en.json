@@ -153,6 +153,7 @@
       "invalid_outage_assumption": "Enter a value inside the allowed range. P90 may not be shorter than P50.",
       "phase_voltages_incomplete": "Choose three different voltage sensors, one per phase, or leave all three empty.",
       "ev_min_soc_above_target": "The minimum state of charge cannot be higher than the target.",
+      "ev_energy_is_battery_counter": "This looks like a home-battery energy counter. Choose the charger or car session-energy sensor instead.",
       "ev_target_soc_above_limit": "The target state of charge cannot be higher than the car's charge limit.",
       "ev_consumption_required": "Enter the consumption in kWh/100 km when you enter a distance.",
       "room_name_required": "Give the room a name."
