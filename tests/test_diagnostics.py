@@ -44,6 +44,7 @@ async def test_diagnostics_report_every_documented_section(
     assert set(payload) == {
         "ems_shadow",
         "ev_sessions",
+        "ev_shadow_exit_checks",
         "climate_rooms",
         "shadow_log",
         "ev_write",
@@ -4842,8 +4843,13 @@ def test_quarter_history_block_shape_with_and_without_a_store() -> None:
     assert _quarter_history_block(SimpleNamespace(evidence_store=store)) == {
         "quarters": rows,
         "limit": 96,
+        "battery_discharge_during_ev_quarters": 0,
     }
-    empty = {"quarters": [], "limit": 96}
+    empty = {
+        "quarters": [],
+        "limit": 96,
+        "battery_discharge_during_ev_quarters": 0,
+    }
     assert _quarter_history_block(SimpleNamespace(evidence_store=None)) == empty
     assert _quarter_history_block(SimpleNamespace()) == empty
 
@@ -5633,6 +5639,7 @@ async def test_diagnostics_report_carries_the_performance_windows(
             "missing_stored_value_rate_eur_kwh",
             "missing_efficiency_source",
             "tuple_mismatch_days",
+            "backfilled_days",
             "days_short_of_min",
         }
         assert len(window["kpis"]) == 10
@@ -5962,6 +5969,7 @@ _PVF_KEYS = {
     "excess_kwh",
     "measured_kwh",
     "hold_leak_kwh",
+    "hold_leak_kwh_excluded",
     "quarters",
     "hold_skips",
 }
@@ -6210,3 +6218,117 @@ async def test_flex_bias_shadow_indicative_eur_in_diagnostics(
     ind = payload["flex_bias_shadow"]["promotion"]["indicative_eur"]
     assert len(ind["days"]) == 7
     assert ind["total_saving_eur"] is None
+
+
+def test_practice_evidence_block_marks_plan_hold_after_restart():
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import practice_evidence_block
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        QuarterTrace,
+    )
+
+    armed = datetime(2026, 1, 10, 8, tzinfo=UTC)
+
+    def trace(slot):
+        return QuarterTrace(
+            slot_start=slot,
+            planned_battery_kwh=0.0,
+            measured_battery_kwh=0.0,
+            samples=15,
+            planned_action="hold",
+            command_written=True,
+            soc_start_pct=40.4,
+            soc_end_pct=40.4,
+            reserve_pct=40.0,
+            hold_active=True,
+            battery_held=True,
+        )
+
+    inside, late = armed + timedelta(minutes=15), armed + timedelta(hours=3)
+
+    def build(source):
+        coordinator = SimpleNamespace(
+            backup_reserve=None,
+            ems_shadow=SimpleNamespace(
+                non_steerable_source=source,
+                plan_execution=SimpleNamespace(traces=[trace(inside), trace(late)]),
+            ),
+        )
+        return practice_evidence_block(coordinator)
+
+    block = build(SimpleNamespace(marker_honoured=True, armed_at=armed))
+    holds = [e for e in block["events"] if e["kind"] == "hold_kept_after_restart"]
+    assert [e["at"] for e in holds] == [inside.isoformat()]
+    assert holds[0]["evidence"]["reason"] == "below_reserve"
+    for source in (
+        SimpleNamespace(marker_honoured=False, armed_at=armed),
+        SimpleNamespace(marker_honoured=True, armed_at=None),
+        SimpleNamespace(),
+        None,
+    ):
+        assert not [
+            e for e in build(source)["events"] if e["kind"] == "hold_kept_after_restart"
+        ]
+
+
+async def test_ev_shadow_block_carries_the_connection_disagreement_keys(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The prolonged-disagreement keys reach the payload (null before a cycle)."""
+    from custom_components.alpha_ems_manager import ems_runner
+    from custom_components.alpha_ems_manager.ems.execution.ev import EvIntent
+
+    runner = setup_integration.runtime_data.ems_shadow
+    from datetime import UTC, datetime
+
+    now = datetime(2026, 12, 26, 3, 0, tzinfo=UTC)
+    runner.ev_plan = ems_runner.EvDevicePlan(
+        EvIntent(True, 3000.0, 4.3, now), 3.0, 3000.0, None, 1
+    )
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "ev_shadow"
+    ]
+    assert block["connection_disagreement_s"] is None
+    assert block["connection_disagreement_flag"] is None
+    runner._ev_mismatch_s = 1801.0
+    runner._ev_disagreement_flag = True
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "ev_shadow"
+    ]
+    assert block["connection_disagreement_s"] == 1801.0
+    assert block["connection_disagreement_flag"] is True
+
+
+async def test_flexible_load_lists_the_ev_energy_correction(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-4: the EV block pins its key set and shows the 2.16 correction."""
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["flexible_load"]
+    assert set(block) == {
+        "kind",
+        "configured",
+        "entity",
+        "available_now",
+        "current_power_w",
+        "open_interval_coverage",
+        "intervals_without_valid_data",
+        "intervals_without_valid_data_by_reason",
+        "ev_energy_correction",
+        "baseline_rule",
+    }
+    assert block["ev_energy_correction"] is None
+    correction = {
+        "entity": "sensor.alphaess_today_s_energy_charge_battery",
+        "action": "remapped",
+        "replacement": "sensor.easee_sessie_energie",
+        "reason": "known_entity",
+    }
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "ev_energy_correction": correction},
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["flexible_load"]["ev_energy_correction"] == correction

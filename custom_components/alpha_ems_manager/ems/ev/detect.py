@@ -82,6 +82,36 @@ def is_home_battery_counter(
     return not (_has(tokens, _CAR_SIDE_TOKENS) or _has(tokens, _SESSION_ENERGY_TOKENS))
 
 
+#: Registry platforms of home-battery inverter integrations (never a car).
+BATTERY_INVERTER_PLATFORMS = ("alphaess",)
+#: Entities known to be a home-battery counter that no name rule catches.
+KNOWN_BATTERY_COUNTERS = ("sensor.alphaess_today_s_energy_charge_battery",)
+
+
+def home_battery_counter_reason(
+    entity_id: str,
+    platform: str | None = None,
+    friendly_name: str | None = None,
+) -> str | None:
+    """Return why an EV energy entity is a home-battery counter, else None.
+
+    Pure: plain inputs only. Reasons: ``known_entity``, ``battery_name`` (the
+    name predicate) or ``battery_platform`` (the registry platform is a
+    battery inverter integration and no car-side or session token is in the
+    name). ``device_class``/``state_class`` are not decisive.
+    """
+    eid = str(entity_id or "")
+    if eid in KNOWN_BATTERY_COUNTERS:
+        return "known_entity"
+    if is_home_battery_counter(eid, friendly_name):
+        return "battery_name"
+    if str(platform or "").lower() in BATTERY_INVERTER_PLATFORMS:
+        tokens = _tokens(eid, friendly_name or "")
+        if not (_has(tokens, _CAR_SIDE_TOKENS) or _has(tokens, _SESSION_ENERGY_TOKENS)):
+            return "battery_platform"
+    return None
+
+
 def _score(
     domain: str, entity_id: str, attrs: dict[str, Any], tokens: list[str]
 ) -> dict[str, int]:

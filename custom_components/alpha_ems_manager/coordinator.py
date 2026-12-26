@@ -643,7 +643,7 @@ from .ems.ev.const import (
     COUNTER_DELTA_REASON_ENERGY_ENTITY_UNSET,
     COUNTER_DELTA_REASON_NO_READING_TODAY,
 )
-from .ems.ev.plan_compare import PLAN_KEYS
+from .ems.ev.plan_compare import PLAN_KEYS, START_PLAN_KEY
 from .ems.ev.sessions import (
     MIN_CHARGING_KW,
     ChargeSession,
@@ -708,6 +708,7 @@ from .ems.insight.cycle_detection import (
 from .ems.insight.cycle_detection import feed as feed_cycle
 from .ems.insight.daily_evaluation import read_record as read_evaluation_record
 from .ems.insight.day_history import (
+    BACKFILL_PREFIX,
     build_day_row,
     encode_row,
     fault_causes_from_sections,
@@ -794,6 +795,7 @@ from .ems_runner import (
     RefreshView,
     ShadowRunner,
     _planner_power_limits,
+    boiler_effective_power_kw,
     ev_options,
     observed_indoor_c,
     observed_outdoor_c,
@@ -888,6 +890,7 @@ from .energy_balance import (
     measure_coherence,
 )
 from .ev_adapter import ev_phase_count
+from .ev_energy_entity import usable_ev_energy_entity
 from .execution import (
     ADMISSION_REANCHORED_NEXT_QUARTER,
     ADMISSION_REFUSED_ABANDONED,
@@ -941,6 +944,7 @@ from .history_store import ForecastHistoryStore
 from .log_throttle import ThrottledLogger as _ThrottledLogger
 from .net_return import DAY_FLOW_FIELDS, discharge_saving_parts
 from .normalization import (
+    PLAUSIBILITY_RATING_FACTOR,
     PowerFlows,
     describe_power_problem,
     normalize_energy_kwh,
@@ -1031,6 +1035,8 @@ from .storage import (
 from .storage_dual_write import _RUNTIME_KEYS, dual_write_sealed_day
 
 _LOGGER = logging.getLogger(__name__)
+#: Resolver sources that may label a backfilled ``efficiency_source``.
+_BACKFILL_SOURCES = ("last_trusted", "learned", "override")
 
 #: Rate limit and registry debounce window of the voltage-triggered outage step.
 OUTAGE_VOLTAGE_WINDOW_S: float = 3.0
@@ -1194,6 +1200,9 @@ def _surplus_export_missed_day(
             if isinstance(max_a, (int, float)) and not isinstance(max_a, bool)
             else None
         )
+        configured_boiler_kw = float(
+            options.get(CONF_BOILER_POWER_MAX_KW, DEFAULT_BOILER_POWER_MAX_KW)
+        )
         result = settle_surplus_export(
             [record.grid_export_at(i) for i in range(count)],
             getattr(record, "boiler_planned_kwh", None),
@@ -1203,9 +1212,11 @@ def _surplus_export_missed_day(
             resolved[0],
             resolved[1],
             count,
-            boiler_max_kw=float(
-                options.get(CONF_BOILER_POWER_MAX_KW, DEFAULT_BOILER_POWER_MAX_KW)
-            ),
+            # Same effective power as the planner. The learned peak is a
+            # quarter average (a lower bound), so this is slightly
+            # conservative; a past day uses today's learned peak. The option
+            # itself is never changed.
+            boiler_max_kw=boiler_effective_power_kw(coordinator, configured_boiler_kw),
             ev_min_current_a=min_a,
             ev_phases=phases,
             ev_max_kw=max_kw,
@@ -3215,6 +3226,23 @@ def _stored_hold_benefit(writer: Any) -> float | None:
     return None
 
 
+def _efficiency_backfill_label(coordinator: Any) -> tuple[str | None, str]:
+    """``(backfill:<source>, "")`` from today's resolution, else ``(None, why)``.
+
+    Only a ``last_trusted``, ``learned`` or ``override`` resolution is
+    labelled; a ``default`` (or a failing resolver) leaves the row ``None``.
+    An expired ``last_trusted`` resolves to another source in the resolver.
+    """
+    try:
+        source = str(resolve_coordinator_efficiency(coordinator).source)
+    except Exception as err:
+        _LOGGER.debug("Efficiency backfill unresolved: %r", err)
+        return None, "efficiency_unresolved"
+    if source not in _BACKFILL_SOURCES:
+        return None, f"backfill_source_not_trusted:{source}"
+    return f"{BACKFILL_PREFIX}{source}", ""
+
+
 class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Learns household load and publishes derived forecasts."""
 
@@ -4991,7 +5019,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else None
         )
         self.raw_battery_flow_meter = (
-            BatteryFlowMeter(tz, self.config.battery_power_entity)
+            BatteryFlowMeter(
+                tz, self.config.battery_power_entity, self._battery_limits_w
+            )
             if self.config.battery_power_entity
             else None
         )
@@ -5021,6 +5051,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry.async_on_unload(self._stop_outage_work_mode_watch)
         self._resubscribe_outage_work_mode()
         self.entry.async_on_unload(self._stop_price_watch)
+        self._start_ev_car_limit_watch()
         self.entry.async_on_unload(self._price_refresh_debouncer.async_shutdown)
         self.entry.async_on_unload(self.ems_shadow.cancel_retry)
         self.entry.async_on_unload(self._cancel_quarter_watchdog_handle)
@@ -13236,7 +13267,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     result.day, 0.0
                 ) + max(0.0, result.energy_kwh)
         today = dt_util.as_local(moment).date()
-        entity_id = self.config.ev_energy_added_entity
+        entity_id = usable_ev_energy_entity(
+            self.hass, self.config.ev_energy_added_entity
+        )
         if entity_id:
             state = self.hass.states.get(entity_id)
             value: float | None = None
@@ -13306,6 +13339,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             tuple(sorted((d, round(v, 2)) for d, v in self._ev_registered_kwh.items())),
         )
 
+    def ev_start_plan_snapshot(self) -> Mapping[str, Any] | None:
+        """The frozen plan snapshot of the open plug-in window, or ``None``."""
+        try:
+            window = self._ev_tracker.open_window()
+            if window is None or window.plug_in is None:
+                return None
+            return self._ev_plan_snapshots.get(window.plug_in.isoformat())
+        except Exception:
+            return None
+
     def note_ev_plan(self, plan: Mapping[str, Any] | None) -> None:
         """Keep the first shadow plan of the open plug-in window (never raises).
 
@@ -13321,7 +13364,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             key = window.plug_in.isoformat()
             if key in self._ev_plan_snapshots:
                 return
-            self._ev_plan_snapshots[key] = {k: plan.get(k) for k in PLAN_KEYS}
+            snapshot = {k: plan.get(k) for k in PLAN_KEYS}
+            if plan.get(START_PLAN_KEY):
+                snapshot[START_PLAN_KEY] = plan[START_PLAN_KEY]
+            self._ev_plan_snapshots[key] = snapshot
             while len(self._ev_plan_snapshots) > EV_PENDING_LIMIT:
                 del self._ev_plan_snapshots[next(iter(self._ev_plan_snapshots))]
         except Exception:
@@ -13415,7 +13461,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if delta is None:
             reason = (
                 COUNTER_DELTA_REASON_NO_READING_TODAY
-                if self.config.ev_energy_added_entity
+                if usable_ev_energy_entity(
+                    self.hass, self.config.ev_energy_added_entity
+                )
                 else COUNTER_DELTA_REASON_ENERGY_ENTITY_UNSET
             )
         return {
@@ -14324,6 +14372,36 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if old is not None and new is not None and old.state == new.state:
             return
         self.hass.async_create_task(self._async_outage_voltage_update(dt_util.now()))
+
+    def _start_ev_car_limit_watch(self) -> None:
+        """Replan on every change of the car charge limit entity (read-only).
+
+        Registered at setup; an options change reloads the entry, so the
+        listener follows the configured entity. Unsubscribed on unload.
+        """
+        try:
+            entity = entry_options(self).get("ev_charge_limit_entity")
+        except Exception as err:
+            _LOGGER.debug("EV car limit watch failed (%s)", type(err).__name__)
+            return
+        if not entity or not isinstance(entity, str):
+            return
+        self.entry.async_on_unload(
+            async_track_state_change_event(
+                self.hass, [entity], self._handle_ev_car_limit_change
+            )
+        )
+
+    @callback
+    def _handle_ev_car_limit_change(self, event: Event) -> None:
+        """Request one refresh per real change; the Debouncer coalesces bursts."""
+        new = event.data.get("new_state")
+        if new is None or new.state in ("unavailable", "unknown"):
+            return
+        old = event.data.get("old_state")
+        if old is not None and old.state == new.state:
+            return
+        self.hass.async_create_task(self.async_request_refresh())
 
     def _outage_voltage_set(self) -> tuple[str, ...]:
         """The effective phase-voltage entities: configured, else discovered."""
@@ -19031,11 +19109,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if store is None:
             return 0
         done = 0
+        backfill: list[tuple[str | None, str]] = []
         try:
             for iso in store.days():
                 row = store.get_row(iso)
                 if row is None:
                     continue
+                if row.get("efficiency_source") is None:
+                    if not backfill:
+                        backfill.append(_efficiency_backfill_label(self))
+                    label, why = backfill[0]
+                    if store.complete_efficiency_source(iso, label, why):
+                        done += 1
                 wear_open = any(
                     row.get(name) is None for name in WEAR_COMPLETION_FIELDS
                 )
@@ -20029,6 +20114,28 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ):
             flags.append(PV_FLAG_SOURCE_CORRECTION_CHANGED)
         return tuple(flags)
+
+    def _battery_limits_w(self) -> tuple[float, float] | None:
+        """``(discharge_w, charge_w)`` physical battery limits, or ``None``.
+
+        Evidence only (over-limit samples of the raw flow meter). Each direction
+        is its configured ``battery_max_*_kw``, else 1.2 x the inverter AC limit
+        (the bound of ``assess_flow_plausibility``); ``None`` when either is
+        unknown. Never feeds control.
+        """
+        try:
+            fallback_kw = self.inverter_max_ac_kw
+        except Exception:
+            fallback_kw = None
+        if fallback_kw is not None:
+            fallback_kw *= PLAUSIBILITY_RATING_FACTOR
+        discharge = self.config.battery_max_discharge_kw
+        charge = self.config.battery_max_charge_kw
+        discharge = fallback_kw if discharge is None else discharge
+        charge = fallback_kw if charge is None else charge
+        if not discharge or not charge or discharge <= 0 or charge <= 0:
+            return None
+        return float(discharge) * 1000.0, float(charge) * 1000.0
 
     @property
     def inverter_max_ac_kw(self) -> float | None:

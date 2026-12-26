@@ -291,6 +291,24 @@ def append_hold(raw: Any, hold: Mapping[str, Any]) -> list[dict[str, Any]]:
     )
 
 
+def replace_hold(raw: Any, hold: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """``raw`` holds with the entry of ``hold``'s ``start_quarter`` replaced.
+
+    The match keeps its position; without a match ``hold`` is appended. Never
+    duplicates a ``start_quarter``; same normalisation and cap as ``append_hold``.
+    """
+    holds = normalise_holds(raw) or []
+    new = normalise_holds([hold])
+    if not new:
+        return holds
+    entry = new[0]
+    for i, old in enumerate(holds):
+        if old["start_quarter"] == entry["start_quarter"]:
+            holds[i] = entry
+            return holds[-MAX_HOLDS_PER_DAY:]
+    return [*holds, entry][-MAX_HOLDS_PER_DAY:]
+
+
 def encode_row(row: Mapping[str, Any]) -> dict[str, Any]:
     """The row with the fixed key set only (missing keys ``None``), JSON-safe."""
     out: dict[str, Any] = {name: row.get(name) for name in FIELDS}

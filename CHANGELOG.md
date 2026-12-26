@@ -7,10 +7,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.111]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.111.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.111.md). Publish as a full release (Latest) with `prerelease` set to false.
+
+### Changed
+
+- `return_levels` relabels the `realised_saving` basis from `realised_cash` to `realised_incl_stored_value` (#4301).
+- Hold settlement measures `hold_kwh` above the active reserve (capped at the ceiling), not above the 10 % physical floor; without a reserve the physical floor is still used. Measurement only, no reserve or cutoff changes (#4307).
+
+### Added
+
+- Diagnostics block `savings_reconciliation`: per-date ledger saving next to the evaluation saving, from stored figures only (#4302).
+
 ### Fixed
 
 - Restart: a config-entry migration that changes the options no longer makes the first start cold. The migration leaves a one-shot in-memory token, so the first restart arm honours an otherwise valid marker (age and profile checks and the four gate guards stay). `restart_gate` now shows `marker_present` and `marker_invalid_reason`, and an INFO log names the reason (#4304).
 - `next_action` no longer shows `native` during restart recovery (`lp_gate_pending`, `lp_recovering`, `recovery_timeout`) when the reserve read-back is missing or stale: it shows the last known intent (else the LP row action, else `native`) with new attributes `recovery`, `recovery_reason` and `readback_age_s`. Display only; no write path changes (#4305).
+
+## [1.0.0-beta.110]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.110.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.110.md). Publish as a full release (Latest) with `prerelease` set to false.
+
+### Added
+
+- Insight: per-quarter over-limit battery sample evidence (#4252).
+- EV: a read-only shadow-exit readiness checklist in diagnostics (#4276).
+- EV connection: one verdict from Easee and Audi with its source, plus a diagnostic on prolonged disagreement (#4275).
+- `quarter_history` records the per-quarter EV charger power next to `measured_battery_kwh` (#4283).
+- EV session: session kWh and session cost (counter, quarter price, coverage) are persisted across restarts (#4277).
+- EV shadow: the full per-quarter shadow plan is stored at session start next to the `ev_q` rows (#4297).
+- Practice evidence counts a plan-execution hold in the first quarters after a restart (with its reason) as `hold_kept_after_restart` (#4285).
+- Expected house load today lists the measured EV in its includes and exposes `measured_ev_so_far_kwh` (#4292).
+- Diagnostics: the effective boiler power and its source are reported in the boiler power diagnostics (#4293).
+- Diagnostics for the EV charge-limit replan trigger (#4287) and for the home-battery counter remap (#4291).
+
+### Changed
+
+- EV plan: the readable car charge limit is the only target; the EMS cap is removed from planning (#4278).
+- The `ev_charge_limit` option and the EV target number (`ev_doelladingsniveau`) as a limit setting are removed (#4286).
+- Config migration 2.15 to 2.16: existing entries end with no EV cap (`ev_charge_limit` is dropped) (#4288).
+- EV: every change of the car charge limit triggers a replan through a state listener (#4287).
+- Hold settlement: the result is labelled as a price comparison and the measured leak loss is shown separately in kWh and EUR (#4271).
+- Boiler: the surplus-export settlement uses the effective boiler power, not the raw option (#4272).
+- Expected boiler: quarters with a modelled (unpublished) price are left out of the boiler expectation and plan rows, and this is stated (#4289).
+
+### Fixed
+
+- Hold leak: over-limit battery samples are excluded from the `hold_leak` evidence only, never from the control path (#4253).
+- Sealed finance rows: `efficiency_source` is resolved reliably and a labelled source is backfilled for already sealed days (#4284).
+- Migration: an `ev_energy_added_entity` that is a home-battery counter is detected and remapped (#4291).
+- Runtime guard: a home-battery counter is never read as EV session energy (#4294).
+- A fault while building the airco, boiler or EV input for the battery plan is isolated (#4295).
+- Stepwise planner fallback without airco and without EV before giving up on the battery plan (#4290).
+- The 'Nu laden' stop check uses the session-energy estimate and the car limit, not only the lagging car SoC (#4296).
+
+### Tests
+
+- Regression test: shadow boiler data stays usable across store migration, restart and pruning (#4274).
 
 ## [1.0.0-beta.109]
 

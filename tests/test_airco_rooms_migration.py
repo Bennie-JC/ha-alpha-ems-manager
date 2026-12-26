@@ -16,6 +16,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
     CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
     CONF_ROOMS,
+    CONFIG_ENTRY_MINOR_VERSION,
     DOMAIN,
     ROOM_STAGE_SHADOW,
 )
@@ -147,7 +148,7 @@ async def _run_2_14(hass: HomeAssistant, options: dict) -> MockConfigEntry:
     )
     entry.add_to_hass(hass)
     assert await async_migrate_entry(hass, entry) is True
-    assert (entry.version, entry.minor_version) == (2, 15)
+    assert (entry.version, entry.minor_version) == (2, CONFIG_ENTRY_MINOR_VERSION)
     return entry
 
 

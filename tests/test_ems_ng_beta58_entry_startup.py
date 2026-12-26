@@ -24,6 +24,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager.const import (
     CONF_CONTROL_MODE,
+    CONFIG_ENTRY_MINOR_VERSION,
     DOMAIN,
     FORECAST_STORAGE_MINOR_VERSION,
     FORECAST_STORAGE_VERSION,
@@ -233,7 +234,7 @@ async def _assert_intact(
     expected: dict,
 ) -> None:
     assert entry.state is ConfigEntryState.LOADED
-    assert (entry.version, entry.minor_version) == (2, 15)
+    assert (entry.version, entry.minor_version) == (2, CONFIG_ENTRY_MINOR_VERSION)
 
     # Every original key and value survived; the 2.2 options were added.
     stored = {**entry.data, **entry.options}

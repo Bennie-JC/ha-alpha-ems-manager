@@ -34,6 +34,7 @@ REPLAN_DEVIATION = "deviation"
 REPLAN_SPEC = "spec"
 REPLAN_EXHAUSTED = "exhausted"
 REPLAN_NEED = "need"
+REPLAN_TARGET = "target"
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +104,7 @@ def replan_reason(
     delivered_kwh: float | None,
     threshold_kwh: float = REPLAN_DEVIATION_KWH,
     need_changed: bool = False,
+    target_changed: bool = False,
 ) -> str:
     """Why the plan must be recomputed now, or ``REPLAN_NONE``.
 
@@ -116,6 +118,8 @@ def replan_reason(
         return REPLAN_SPEC
     if need_changed:
         return REPLAN_NEED
+    if target_changed:
+        return REPLAN_TARGET
     if exhausted:
         return REPLAN_EXHAUSTED
     if delivered_kwh is not None and abs(planned_kwh - delivered_kwh) > threshold_kwh:

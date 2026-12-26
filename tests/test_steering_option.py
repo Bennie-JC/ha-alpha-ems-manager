@@ -12,6 +12,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
     CONF_STEERING,
+    CONFIG_ENTRY_MINOR_VERSION,
     DEFAULT_STEERING,
     STEERING_OPTIONS,
 )
@@ -84,7 +85,7 @@ async def test_fresh_entry_shows_ems_lp(
 ) -> None:
     # The fixture entry is at minor version 1, so setup migrates it to (2, 5),
     # which adds the defaulted option.
-    assert setup_integration.minor_version == 15
+    assert setup_integration.minor_version == CONFIG_ENTRY_MINOR_VERSION
     assert setup_integration.options[CONF_STEERING] == DEFAULT_STEERING
     result = await open_options(hass, setup_integration.entry_id, "preferences")
     assert result["step_id"] == "preferences"
