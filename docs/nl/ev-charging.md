@@ -214,7 +214,7 @@ De andere EV-plansensoren zijn onbekend zolang plannen uit staat. Voorbeeldkaart
 - **Verouderde of vreemde metingen.** Een meting ouder dan 30 minuten, een onmogelijke waarde
   of een niet-beschikbare entiteit wordt niet vertrouwd; het plan meldt de reden in plaats van
   te gokken.
-- **Herstart.** Het EV-schaduwplan wordt opgeslagen en na een herstart van Home Assistant teruggezet, zodat `planned_start` en `expected_end` niet verschuiven. Het teruggezette plan blijft staan zolang de auto aangesloten blijft en er niets verandert. Het vervalt bij loskoppelen, een andere vertrektijd, andere laderlimieten of rendement, of een energiebehoefte die meer dan 1,5 kWh afwijkt; een gewijzigde prijsreeks herplant zoals gewoonlijk.
+- **Herstart.** Het EV-schaduwplan wordt opgeslagen en na een herstart van Home Assistant teruggezet, zodat `planned_start` en `expected_end` niet verschuiven. Het teruggezette plan blijft staan zolang de auto aangesloten blijft en er niets verandert. Het vervalt bij loskoppelen, een andere vertrektijd, andere laderlimieten of rendement, of een gepland doel dat meer dan 0,5 procentpunt verschuift (een SoC-stap van de auto alleen laat het plan staan; is het doel onbekend, dan moet de energiebehoefte binnen 1,5 kWh blijven); een behoefte die meer dan 0,5 kWh verschoof herplant het plan na het terugzetten. De uitkomst staat als `plan_restore` in het `ev_shadow`-blok; een gewijzigde prijsreeks herplant zoals gewoonlijk.
 - **Conflicten.** Laadt de lader terwijl er geen lading gepland was, of wijzigt iemand hem
   met de hand, dan schrijft Alpha EMS er niet overheen. Na een externe wijziging geeft het 4
   uur voorrang.
