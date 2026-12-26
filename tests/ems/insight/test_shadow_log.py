@@ -88,3 +88,15 @@ def test_summarise_counts_unknowns_days_and_keeps_last_eight() -> None:
     assert (
         out["recent"][-1]["quarter_start_utc"] > out["recent"][0]["quarter_start_utc"]
     )
+
+
+def test_ev_q_is_the_last_component_and_a_valid_row() -> None:
+    from custom_components.alpha_ems_manager.ems.insight import shadow_log
+
+    assert shadow_log.COMPONENT_EV_QUARTER == "ev_q"
+    assert shadow_log.COMPONENTS[-1] == "ev_q"
+    assert shadow_log.COMPONENTS[:3] == ("ev", "climate", "boiler")
+    row = build_row(T0, "ev_q", 0.5, 0.4, 0.2)
+    assert valid_row(row) and row["c"] == "ev_q"
+    unknown = build_row(T0, "ev_q", None, None, 0.2)
+    assert unknown["wk"] is None and unknown["ak"] is None and valid_row(unknown)

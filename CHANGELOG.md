@@ -7,9 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.109]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.109.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.109.md). Publish as a full release (Latest) with `prerelease` set to false.
+
+### Added
+
+- Prices: estimated prices are marked explicitly with `prices_estimated` and the first estimated quarter, and `price_source` is correct when there are no prices (#4231, via #4234).
+- Flex shadow: a pooled-ratio shadow factor for the base-load part, independent of eligibility (#4237, via #4243).
+- Flex shadow: per-quarter WAPE, bias and under-forecast are recorded per closed day (#4238, via #4244).
+- Flex shadow: promotion criterion status in diagnostics (`flex_bias_shadow.promotion`) (#4239, via #4245).
+- Flex shadow: an indicative euro effect of the corrected base series, from regret attribution (#4240, via #4246).
+
 ### Fixed
 
-- Health repair issues: after a cold restart, the first health sync now deletes stale `health_*` registry entries whose check is not failing (Home Assistant reloads a non-persistent issue as an inactive stub that only `async_delete_issue` removes) (#4236).
+- Boiler: no LP boiler intents are issued in a modelled-price quarter; the TTL fallback restores the base (#4232, via #4235).
+- Health repair issues: after a cold restart, the first health sync now deletes stale `health_*` registry entries whose check is not failing (Home Assistant reloads a non-persistent issue as an inactive stub that only `async_delete_issue` removes) (#4236). (#4236, via #4242).
+
+### Tests
+
+- The no-prices skip is proven: the `last_failure` reason is visible in diagnostics and nothing is written (#4233, via #4241).
+
+
+## [1.0.0-beta.108]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.108.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.108.md). Publish as a full release (Latest) with `prerelease` set to false.
+
+### Added
+
+- Boiler: the element peak power is also learned from today's quarters, before the day is closed. The stored peak is never lowered, and the minimum-quarters rule still applies. Diagnostics show the counts and a reason code when no peak is learned, and the plan report notes when the legionella fallback drops the cap. The option value is never changed (#4202, via #4224).
+- Diagnostics: the boiler shadow settlement block has a per-day `days` list with planned versus measured energy, coverage and a reason (#4204, via #4227).
+- Shadow log: an EV row per quarter during a charging session, with planned versus measured kWh (#4209, via #4221).
+- Diagnostics: each `data.health.failing[]` item carries `reason` and `params` (#4222, via #4223).
+
+### Fixed
+
+- The boiler plan display models the temperature like the planner: element steps at efficiency 1.0, the learned heat-pump rate, COP otherwise. The shown temperature is clamped at `t_max_c` plus 1.0 K. Display only; the LP is unchanged (#4203, via #4226).
+- Shadow joint actual charge uses the running EV charge run, not only the newest closed session (#4208, via #4220).
+- Plan-derived insight sensors (plan net cost, solve time) go unknown when a planner round fails, instead of keeping the last plan (#4213, via #4228).
+
+### Documentation
+
+- `docs/ems-ng/FINANCIAL_DEFINITIONS.md` explains why the savings versus self-consumption figure and the 7-day realised saving differ for the same week, pinned by a fixture test (#4214, via #4225).
+- `docs/ems-ng/HEALTH_DIAGNOSTICS_FIELDS.md`, `docs/en/diagnostics.md` and `docs/nl/diagnostics.md` describe the new diagnostics fields.
 
 ## [1.0.0-beta.107]
 

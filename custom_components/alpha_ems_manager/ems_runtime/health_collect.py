@@ -292,21 +292,52 @@ def worst_severity(results: Iterable[CheckResult]) -> str:
     return next((s for s in STATUS_ORDER if s in found), SEVERITY_OK)
 
 
+def _plain(value: object) -> str | int | float | bool:
+    """A JSON scalar: str/int/float/bool stay, anything else becomes ``str``."""
+    if isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
+
+
 def summarize(results: Iterable[CheckResult] | None) -> dict[str, Any] | None:
-    """Status, counts and failing check ids; ``None`` before the first run."""
+    """Status, counts and failing checks with reason and params.
+
+    ``None`` before the first run. Each failing item carries ``group``,
+    ``check``, ``severity``, ``reason`` (the check's message key) and
+    ``params`` (plain scalars).
+    """
     if results is None:
         return None
     listed = list(results)
     counts = Counter(r.severity for r in listed)
     failing = sorted(
-        {(r.group, r.check_id, r.severity) for r in listed if r.severity != SEVERITY_OK}
+        {
+            (
+                r.group,
+                r.check_id,
+                r.severity,
+                r.fix_key,
+                tuple(sorted((str(k), _plain(v)) for k, v in r.params.items())),
+            )
+            for r in listed
+            if r.severity != SEVERITY_OK
+        }
     )
     return {
         "status": worst_severity(listed),
         "ok": counts.get(SEVERITY_OK, 0),
         "warning": counts.get(SEVERITY_WARNING, 0),
         "problem": counts.get(SEVERITY_PROBLEM, 0),
-        "failing": [{"group": g, "check": c, "severity": s} for g, c, s in failing],
+        "failing": [
+            {
+                "group": g,
+                "check": c,
+                "severity": s,
+                "reason": reason,
+                "params": dict(params),
+            }
+            for g, c, s, reason, params in failing
+        ],
     }
 
 

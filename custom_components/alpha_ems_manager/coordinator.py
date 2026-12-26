@@ -13254,6 +13254,30 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for day in stale:
             del self._ev_registered_kwh[day]
 
+    def ev_open_run(self) -> ChargeSession | None:
+        """The charge run still open at the last sample, or ``None``.
+
+        A read-only view: it folds a copy of the accepted samples after
+        ``_ev_folded_until`` and writes nothing (not ``ev_sessions``, not
+        ``_ev_samples``). The minimum-run rules of ``fold_sessions`` apply.
+        """
+        since = self._ev_folded_until
+        samples = [s for s in self._ev_samples if since is None or s[0] >= since]
+        if not samples:
+            return None
+        last = max(s[0] for s in samples)
+        closed = fold_sessions(samples, timedelta(minutes=15))
+        everything = fold_sessions(samples, timedelta(minutes=15), include_open=True)
+        known = {s.start for s in closed}
+        return next(
+            (
+                s
+                for s in everything
+                if s.start not in known and s.run_end == last + timedelta(minutes=15)
+            ),
+            None,
+        )
+
     def _with_power_profile(self, item: ChargeSession) -> ChargeSession:
         """``item`` with the power profile of the samples inside its run."""
         end = item.run_end

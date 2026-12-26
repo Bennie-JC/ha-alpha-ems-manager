@@ -485,3 +485,50 @@ def test_savings_sensors_expose_baseline_level_wear_and_stored_value():
     for attrs in (no_bat, own):
         assert attrs["days"] == attrs["sealed_days"] == 1
         assert attrs["window"] == attrs["period"]
+
+
+def test_self_consumption_figure_and_last_7_days_differ_through_days_not_baseline():
+    """Issue #4214: same baseline, different days covered (synthetic fixture).
+
+    Ledger: 10 sealed days 03-01..03-10, the first three without a baseline
+    total (legacy). Finance rows: the same dates, but 03-08 has no row.
+    """
+    from custom_components.alpha_ems_manager.ems.insight.day_history import (
+        FinanceDay,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.return_levels import (
+        return_levels,
+    )
+
+    dates = [f"2026-03-{n:02d}" for n in range(1, 11)]
+    ledger = [
+        _day(d, 2.0, 0.5, -0.25, sc=1.0, sc_total=None if i < 3 else 1.0)
+        for i, d in enumerate(dates)
+    ]
+    coord = _coordinator(ledger)
+    attrs = SENSOR_BY_KEY[SAVINGS_SELF_CONSUMPTION_KEY].attributes_fn(coord)
+    assert attrs["days"] == 7
+    assert attrs["window"] == "2026-03-04/2026-03-10"
+    assert attrs["legacy_baseline_days_excluded"] == 3
+    # Each kept day: (2.0 + 0.5 - 0.25) system minus 1.0 plain = 1.25.
+    value = realised_savings(coord, SAVINGS_SELF_CONSUMPTION_KEY).value
+    assert value == pytest.approx(7 * 1.25)
+
+    rows = [
+        FinanceDay(
+            date=d,
+            actual_net_cost_eur=-2.25,
+            cash_saving_eur=2.5,
+            plain_self_consumption_cost_eur=-1.0,
+        )
+        for d in dates
+        if d != "2026-03-08"
+    ]
+    scope = return_levels(rows)["last_7_days"]
+    # 7 calendar dates 03-04..03-10; the date without a row is a gap.
+    assert scope["window"] == "2026-03-04/2026-03-10"
+    assert scope["days"] == 6
+    assert scope["saving_days_excluded"] == []
+    assert scope["saving_vs_plain_self_consumption_eur"] == pytest.approx(6 * 1.25)
+    # Same window text, same per-day saving, different days: the totals differ.
+    assert value != pytest.approx(scope["saving_vs_plain_self_consumption_eur"])

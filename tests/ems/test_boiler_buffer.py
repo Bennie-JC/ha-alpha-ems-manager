@@ -199,3 +199,35 @@ def test_next_temp_element_step_uses_efficiency_one():
     assert load._next_temp(0, 50.0, 2.0) == pytest.approx(50.0 + 2.0 * 0.25 / CAP)
     cop = cop_heating(15.0, DEFAULT_COP_HEATING)
     assert load._next_temp(1, 50.0, 2.0) == pytest.approx(50.0 + cop * 2.0 * 0.25 / CAP)
+
+
+def test_step_temperature_is_the_load_formula_for_element_and_pump_steps() -> None:
+    """#4203: the shared helper equals ``BoilerBufferLoad._next_temp``."""
+    from custom_components.alpha_ems_manager.ems.assets.boiler_buffer import (
+        step_temperature,
+    )
+
+    load = BoilerBufferLoad(
+        steps=4,
+        step_hours=0.25,
+        power_max_kw=2.0,
+        volume_l=200.0,
+        t_min_c=45.0,
+        t_max_c=65.0,
+        start_temp_c=50.0,
+        loss_per_step=0.003,
+        t_amb_c=(15.0,) * 4,
+        draw_kwh_th=(0.0, 0.2, 0.0, 0.0),
+        element_steps=frozenset({0, 1}),
+        heat_kwh_el_per_k=0.05,
+    )
+    for k in range(4):
+        assert step_temperature(load, k, 52.0, 1.5) == load._next_temp(k, 52.0, 1.5)
+    # Element step: efficiency 1.0; later steps use the learned rate.
+    cap = 200.0 * 4.186 / 3600.0
+    assert step_temperature(load, 0, 50.0, 2.0) == pytest.approx(
+        50.0 - 0.003 * 35.0 + 0.5 / cap
+    )
+    assert step_temperature(load, 2, 50.0, 2.0) == pytest.approx(
+        50.0 - 0.003 * 35.0 + 0.5 / 0.05
+    )
