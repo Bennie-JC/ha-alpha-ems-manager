@@ -866,7 +866,7 @@ The `ems_shadow` block holds a `last_replan` block next to `last_trigger`: `trig
 to the replan; only set for a `price_set` replan, otherwise `null`). Diagnostics only: no
 entity and no notification. It also holds a `last_failure` block with the latest round that
 produced no plan: `at`, `status` (`skipped`, `timeout`, `infeasible`, `error` or `no_solver`),
-`reason` and `input_reason`. It is `null` when no round failed since start and it is kept
+`reason` and `input_reason`, plus `price_state` (`none`) on a `no_prices` skip. It is `null` when no round failed since start and it is kept
 when later rounds succeed.
 
 `ems_shadow.shadow_evidence` also carries `recognition_evaluated` (`false` until the first

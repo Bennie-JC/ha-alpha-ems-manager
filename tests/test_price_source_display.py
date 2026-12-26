@@ -27,8 +27,8 @@ def with_fill(fill):
         ({"filled_quarters": 0, "total_quarters": 96}, "published", 0),
         ({"filled_quarters": 30, "total_quarters": 96}, "mixed", 30),
         ({"filled_quarters": 96, "total_quarters": 96}, "local_forecast", 96),
-        ({"filled_quarters": 0, "total_quarters": 0}, "local_forecast", 0),
-        (None, "local_forecast", 0),
+        ({"filled_quarters": 0, "total_quarters": 0}, "none", 0),
+        (None, "none", 0),
     ],
 )
 def test_price_source_and_forecast_quarters(key, fill, source, count):
@@ -74,3 +74,46 @@ def test_dashboard_note_is_conditional_on_forecast_quarters(language):
     note = TITLES[language]["card_price_source_note"]
     assert note in content
     assert "confirmed" in note or "bevestigde" in note
+
+
+@pytest.mark.parametrize(
+    ("fill", "estimated", "first"),
+    [
+        ({"filled_quarters": 0, "total_quarters": 96}, False, None),
+        (
+            {
+                "filled_quarters": 30,
+                "total_quarters": 96,
+                "prices_estimated": True,
+                "first_estimated_start": "2027-01-05T10:00:00+00:00",
+            },
+            True,
+            "2027-01-05T10:00:00+00:00",
+        ),
+        (
+            {
+                "filled_quarters": 96,
+                "total_quarters": 96,
+                "prices_estimated": True,
+                "first_estimated_start": "2027-01-05T00:00:00+00:00",
+            },
+            True,
+            "2027-01-05T00:00:00+00:00",
+        ),
+        (
+            {
+                "filled_quarters": 0,
+                "total_quarters": 0,
+                "prices_estimated": True,
+                "first_estimated_start": "x",
+            },
+            False,
+            None,
+        ),
+        (None, False, None),
+    ],
+)
+def test_estimated_attributes_are_scalars(fill, estimated, first):
+    attrs = attrs_of("import_price", with_fill(fill))
+    assert attrs["prices_estimated"] is estimated
+    assert attrs["first_estimated_start"] == first

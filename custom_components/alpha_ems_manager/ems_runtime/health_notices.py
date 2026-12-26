@@ -51,6 +51,19 @@ def _placeholders(results: list[CheckResult]) -> dict[str, str]:
     return out
 
 
+def _sweep_registry(hass: Any, keep: Iterable[str]) -> None:
+    """Delete stored ``health_*`` issues that are not in ``keep``.
+
+    Home Assistant stores a non-persistent issue as an inactive stub and reloads
+    it after a restart; only ``async_delete_issue`` removes it. The in-memory
+    tracking is empty after a restart, so without this sweep such a stub stays.
+    """
+    keep = set(keep)
+    for domain, issue_id in list(ir.async_get(hass).issues):
+        if domain == DOMAIN and issue_id.startswith("health_") and issue_id not in keep:
+            ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
 def sync_health_issues(
     hass: Any, entry_id: str, results: Iterable[CheckResult]
 ) -> None:
@@ -64,6 +77,11 @@ def sync_health_issues(
         if r.severity != SEVERITY_OK:
             by_issue.setdefault(health_issue_id(r.group, r.check_id), []).append(r)
     tracked: dict[str, set[str]] = hass.data.setdefault(_TRACKED_KEY, {})
+    if entry_id not in tracked:
+        # First sync of this entry in this process (cold start or reload): drop
+        # stale registry entries. Issue ids carry no entry id, so this is
+        # integration-wide; another entry recreates its own at its next sync.
+        _sweep_registry(hass, by_issue.keys())
     previous = tracked.get(entry_id, set())
     for issue_id in previous - by_issue.keys():
         ir.async_delete_issue(hass, DOMAIN, issue_id)

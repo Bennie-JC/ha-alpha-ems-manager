@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.109]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.109.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.109.md). Publish as a full release (Latest) with `prerelease` set to false.
+
+### Added
+
+- Prices: estimated prices are marked explicitly with `prices_estimated` and the first estimated quarter, and `price_source` is correct when there are no prices (#4231, via #4234).
+- Flex shadow: a pooled-ratio shadow factor for the base-load part, independent of eligibility (#4237, via #4243).
+- Flex shadow: per-quarter WAPE, bias and under-forecast are recorded per closed day (#4238, via #4244).
+- Flex shadow: promotion criterion status in diagnostics (`flex_bias_shadow.promotion`) (#4239, via #4245).
+- Flex shadow: an indicative euro effect of the corrected base series, from regret attribution (#4240, via #4246).
+
+### Fixed
+
+- Boiler: no LP boiler intents are issued in a modelled-price quarter; the TTL fallback restores the base (#4232, via #4235).
+- Health repair issues: after a cold restart, the first health sync now deletes stale `health_*` registry entries whose check is not failing (Home Assistant reloads a non-persistent issue as an inactive stub that only `async_delete_issue` removes) (#4236). (#4236, via #4242).
+
+### Tests
+
+- The no-prices skip is proven: the `last_failure` reason is visible in diagnostics and nothing is written (#4233, via #4241).
+
+
 ## [1.0.0-beta.108]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.108.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.108.md). Publish as a full release (Latest) with `prerelease` set to false.

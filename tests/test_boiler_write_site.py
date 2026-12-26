@@ -505,3 +505,150 @@ def test_suspended_nothing_written_by_the_ems_writes_nothing():
     runner, hass = ems_runner.ShadowRunner(), _hass()
     _suspended_cycle(runner, hass, NOW + timedelta(seconds=BOILER_WRITE_TTL_S))
     hass.services.async_call.assert_not_awaited()
+
+
+# --- modelled-price quarter (no new LP intent) --------------------------------
+
+from custom_components.alpha_ems_manager.ems_runner import (  # noqa: E402
+    InputGuard,
+    _quarter_floor,
+)
+
+from .test_ems_shadow_runner import no_registry_cache  # noqa: E402,F401
+
+
+def _modelled_guard(now=NOW):
+    return InputGuard(modelled_starts=frozenset({_quarter_floor(now).astimezone(UTC)}))
+
+
+def _modelled_cycle(
+    runner, now=NOW, kw=2.0, fallback_only=False, guard=None, hass=None
+):
+    """Run ``_write_boiler`` once; return hass and the values sent to the writer."""
+    runner.input_guard = guard
+    hass = hass or _hass()
+    coord = SimpleNamespace(
+        hass=hass,
+        control_mode=CONTROL_MODE_ACTIVE,
+        entry=SimpleNamespace(data={}, options=OPTIONS),
+        boiler_write_store=None,
+    )
+    inputs = SimpleNamespace(boiler=SimpleNamespace(t_min_c=45.0, t_max_c=60.0))
+    outcome = SimpleNamespace(
+        status="ok", plan=SimpleNamespace(loads={"boiler_buffer": [kw, kw]})
+    )
+    real = ems_runner.async_write_boiler_setpoint
+    seen = []
+
+    async def spy(hass_, value, *a, **k):
+        seen.append(value)
+        return await real(hass_, value, *a, **k)
+
+    orig = ems_runner.async_write_boiler_setpoint
+    ems_runner.async_write_boiler_setpoint = spy
+    try:
+        asyncio.run(
+            runner._write_boiler(
+                coord, now, inputs, outcome, fallback_only=fallback_only
+            )
+        )
+    finally:
+        ems_runner.async_write_boiler_setpoint = orig
+    return hass, seen
+
+
+def test_modelled_quarter_passes_none_and_records_reason():
+    runner = ems_runner.ShadowRunner()
+    hass, seen = _modelled_cycle(runner, guard=_modelled_guard())
+    assert seen == [None]
+    hass.services.async_call.assert_not_called()
+    assert runner.would_write["boiler"] == {
+        "would_write": False,
+        "mode": CONTROL_MODE_ACTIVE,
+        "blocked_reason": "modelled_price",
+    }
+
+
+def test_modelled_quarter_keeps_written_setpoint_until_ttl_fallback():
+    runner = ems_runner.ShadowRunner()
+    hass0 = _hass()  # follows its own writes, so the read-back stays consistent
+    _modelled_cycle(runner, hass=hass0)  # published quarter: writes 60
+    assert runner.boiler_write.last_written_c == 60.0
+    soon = NOW + timedelta(minutes=10)
+    hass, seen = _modelled_cycle(
+        runner, now=soon, guard=_modelled_guard(soon), hass=hass0
+    )
+    assert seen == [None]
+    assert hass is hass0
+    assert hass0.services.async_call.await_count == 1  # only the first write
+    assert runner.boiler_write.last_written_c == 60.0
+    late = NOW + timedelta(seconds=BOILER_WRITE_TTL_S + 1)
+    hass, seen = _modelled_cycle(
+        runner, now=late, guard=_modelled_guard(late), hass=hass0
+    )
+    assert seen == [None]
+    assert hass0.services.async_call.await_count == 2
+    assert hass0.services.async_call.await_args.args[2]["temperature"] == BASE
+
+
+def test_published_quarter_is_unchanged_and_has_no_blocked_reason():
+    other = NOW + timedelta(hours=5)
+    runner = ems_runner.ShadowRunner()
+    hass, seen = _modelled_cycle(runner, guard=_modelled_guard(other))
+    assert seen == [60.0]
+    assert hass.services.async_call.await_args.args[2]["temperature"] == 60.0
+    assert runner.would_write["boiler"] == {
+        "would_write": True,
+        "mode": CONTROL_MODE_ACTIVE,
+    }
+
+
+def test_modelled_quarter_still_advances_the_hysteresis_state():
+    runner = ems_runner.ShadowRunner()
+    _modelled_cycle(runner, guard=_modelled_guard(), kw=2.0)
+    held = runner._boiler_intent
+    assert held is not None and held.setpoint_c == 60.0
+    # The reference state equals what an unguarded runner computes from the row.
+    ref = ems_runner.ShadowRunner()
+    _modelled_cycle(ref, kw=2.0)
+    assert held == ref._boiler_intent
+    # First published quarter afterwards continues from that state.
+    nxt = NOW + timedelta(minutes=15)
+    _, seen = _modelled_cycle(runner, now=nxt, guard=_modelled_guard(NOW), kw=2.0)
+    assert seen == [runner._boiler_intent.setpoint_c]
+    assert seen[0] is not None
+
+
+def test_fallback_only_has_no_intent_and_no_blocked_reason():
+    runner = ems_runner.ShadowRunner()
+    _, seen = _modelled_cycle(runner, fallback_only=True, guard=_modelled_guard())
+    assert seen == [None]
+    assert "boiler" not in runner.would_write
+
+
+@pytest.mark.usefixtures("no_registry_cache")
+def test_no_prices_skip_never_reaches_write_boiler(monkeypatch):
+    from .test_ems_price_fill import (
+        CONFIG_FIELDS,
+        TARIFF,
+        LearnedState,
+        _view_with_supplier,
+        dataclasses,
+    )
+    from .test_ems_price_fill import (
+        NOW as PF_NOW,
+    )
+    from .test_ems_shadow_runner import _coordinator
+
+    coord = _coordinator()
+    coord.entry = SimpleNamespace(entry_id="test-entry", data={}, options={})
+    coord.config = SimpleNamespace(**{**CONFIG_FIELDS, **TARIFF})
+    coord.ems_learned = LearnedState()
+    monkeypatch.setattr(ems_runner, "async_call_later", lambda *a, **k: lambda: None)
+    runner = coord.ems_shadow
+    write = AsyncMock()
+    monkeypatch.setattr(runner, "_write_boiler", write)
+    view = dataclasses.replace(_view_with_supplier(7), price_history={})
+    asyncio.run(runner.async_run(coord, PF_NOW, view))
+    assert runner.last_reason == "no_prices"
+    write.assert_not_called()
