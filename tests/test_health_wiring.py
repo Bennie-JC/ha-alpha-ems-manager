@@ -54,7 +54,15 @@ def test_the_summary_counts_and_lists_only_failing_checks() -> None:
         "ok": 1,
         "warning": 2,
         "problem": 0,
-        "failing": [{"group": "inputs", "check": "b", "severity": "warning"}],
+        "failing": [
+            {
+                "group": "inputs",
+                "check": "b",
+                "severity": "warning",
+                "reason": "health.b",
+                "params": {},
+            }
+        ],
     }
     assert summarize(None) is None
 
@@ -82,7 +90,13 @@ async def test_the_status_sensor_reflects_the_worst_result(
     assert state.state == "warning"
     assert state.attributes["warning"] == 1
     assert state.attributes["failing"] == [
-        {"group": "inputs", "check": "b", "severity": "warning"}
+        {
+            "group": "inputs",
+            "check": "b",
+            "severity": "warning",
+            "reason": "health.b",
+            "params": {},
+        }
     ]
 
     coordinator.health_results = (_r("b", SEVERITY_WARNING), _r("c", SEVERITY_PROBLEM))
