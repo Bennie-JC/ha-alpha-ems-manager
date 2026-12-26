@@ -17,6 +17,7 @@ from custom_components.alpha_ems_manager import ems_runner
 from custom_components.alpha_ems_manager.diagnostics import (
     async_get_config_entry_diagnostics,
 )
+from custom_components.alpha_ems_manager.ems.ev.connection import DISAGREEMENT_FLAG_S
 from custom_components.alpha_ems_manager.ems.execution.ev import EvIntent
 
 from .test_ems_ev_bridge import OPTS
@@ -44,6 +45,8 @@ _SHADOW_FIELDS = (
     "connected_source",
     "connection_mismatch_s",
     "source_disagreement",
+    "connection_disagreement_s",
+    "connection_disagreement_flag",
     "expected_cost_eur",
     "registered_kwh_today",
     "counter_delta_kwh_today",
@@ -195,6 +198,8 @@ async def test_diagnostics_block_only_when_planning_on(
     assert block["connected_source"] is None
     assert block["connection_mismatch_s"] is None
     assert block["source_disagreement"] is None
+    assert block["connection_disagreement_s"] is None
+    assert block["connection_disagreement_flag"] is None
     assert block["expected_cost_eur"] is None
     assert block["counter_delta_kwh_today"] is None
     json.dumps(payload["ev_shadow"])
@@ -684,3 +689,103 @@ def test_ev_quarter_shadow_row_builder() -> None:
     bare = ev_quarter_shadow_row(slot, None, None, 0.2)
     assert bare["wk"] is None and bare["ak"] is None
     assert bare["r"] == "no_plan,no_actual"
+
+
+def test_runner_round_flags_prolonged_disagreement_and_clears(monkeypatch):
+    coord = _plug_coord(monkeypatch, "off")
+    _run(coord)
+    block = _age_diag(coord)
+    assert block["connected_source"] == "ev_state_entity"
+    assert block["connection_disagreement_flag"] is False
+    _run(coord, NOW + timedelta(seconds=DISAGREEMENT_FLAG_S))
+    block = _age_diag(coord)
+    assert block["connection_disagreement_s"] == DISAGREEMENT_FLAG_S
+    assert block["connection_disagreement_flag"] is False  # not above yet
+    _run(coord, NOW + timedelta(seconds=DISAGREEMENT_FLAG_S + 1))
+    block = _age_diag(coord)
+    assert block["connection_disagreement_flag"] is True
+    assert coord.ems_shadow._ev_spec is not None  # the charger verdict still wins
+    coord.hass.states.get.side_effect = lambda e, r=coord.hass.states.get.side_effect: (
+        SimpleNamespace(state="on", attributes={}, last_changed=NOW)
+        if e == "sensor.plug"
+        else r(e)
+    )
+    _run(coord, NOW + timedelta(seconds=DISAGREEMENT_FLAG_S + 60))
+    block = _age_diag(coord)
+    assert block["connection_disagreement_s"] == 0.0
+    assert block["connection_disagreement_flag"] is False
+
+
+def test_runner_round_plug_only_verdict_is_agreement(monkeypatch):
+    coord = _plug_coord(monkeypatch, "on")
+    coord.entry.options["ev_state_entity"] = "sensor.status"
+    real = coord.hass.states.get.side_effect
+    coord.hass.states.get.side_effect = lambda e: (
+        SimpleNamespace(state="unavailable", attributes={}, last_changed=NOW)
+        if e == "sensor.status"
+        else real(e)
+    )
+    _run(coord)
+    _run(coord, NOW + timedelta(seconds=DISAGREEMENT_FLAG_S + 60))
+    block = _age_diag(coord)
+    assert block["connected_source"] == "ev_plug_entity"
+    assert block["connection_disagreement_s"] == 0.0
+    assert block["connection_disagreement_flag"] is False
+
+
+_PLUG_KEYS = {
+    "connection_mismatch_s",
+    "source_disagreement",
+    "connection_disagreement_s",
+    "connection_disagreement_flag",
+}
+
+
+def _full_round(monkeypatch, status, plug_word):
+    """Two real rounds; returns the whole EV decision output and the sends."""
+    coord = _session_coord(monkeypatch, 6.0, word=status)
+    if plug_word is not None:
+        coord.entry.options["ev_plug_entity"] = "sensor.plug"
+        real = coord.hass.states.get.side_effect
+        plug = SimpleNamespace(state=plug_word, attributes={}, last_changed=NOW)
+        coord.hass.states.get.side_effect = lambda e: (
+            plug if e == "sensor.plug" else real(e)
+        )
+    _run(coord)
+    _run(coord, NOW + timedelta(seconds=120))
+    runner = coord.ems_shadow
+    diag = {
+        k: v
+        for k, v in runner.ev_shadow_diagnostics(coord).items()
+        if k not in _PLUG_KEYS
+    }
+    return {
+        "plan": runner.ev_plan,
+        "spec": runner._ev_spec,
+        "diag": diag,
+        "connected_source": runner._ev_connected_source,
+        "shadow_outcome": runner.diagnostics(),
+        "sends": coord.hass.services.mock_calls,
+    }
+
+
+@pytest.mark.parametrize(
+    ("status", "plug_word"),
+    [
+        ("charging", "on"),
+        ("awaiting_start", "on"),
+        ("awaiting_authorization", "on"),
+        ("disconnected", "off"),
+        ("charging", "banana"),
+        ("disconnected", "banana"),
+    ],
+)
+def test_agreement_cases_leave_the_full_ev_decision_unchanged(
+    monkeypatch, status, plug_word
+):
+    """AC-4: plan, SHADOW outcome, source and sends equal those without a plug."""
+    before = _full_round(monkeypatch, status, None)
+    after = _full_round(monkeypatch, status, plug_word)
+    assert after == before
+    assert after["connected_source"] == "ev_state_entity"
+    assert after["sends"] == []
