@@ -182,6 +182,7 @@ from .ems.ev.const import (
     HEALTH_STALE,
     REASON_ALREADY_AT_TARGET,
 )
+from .ems.ev.detect import usable_ev_energy_entity
 from .ems.ev.expectation import session_expectation
 from .ems.ev.health import assess_reading
 from .ems.ev.learn import learned_kwh_per_pct
@@ -1630,10 +1631,14 @@ def read_ev_state(
             soc_age_min = round(max(0.0, (now - changed).total_seconds()) / 60.0, 1)
             soc_age_source = "last_changed"
     power, power_health = _read_entity(hass, options, "ev_power_entity", "power", now)
+    energy_id = usable_ev_energy_entity(hass, options.get("ev_energy_added_entity"))
     energy, energy_health = _read_entity(
-        hass, options, "ev_energy_added_entity", "energy", now
+        hass,
+        {"ev_energy_added_entity": energy_id},
+        "ev_energy_added_entity",
+        "energy",
+        now,
     )
-    energy_id = options.get("ev_energy_added_entity")
     energy_changed = (
         getattr(hass.states.get(energy_id), "last_changed", None) if energy_id else None
     )
@@ -7364,7 +7369,9 @@ class ShadowRunner:
         self._ev_soc_unchanged_min = (
             state.soc_unchanged_min if state is not None else None
         )
-        self._ev_soc_energy_entity = options.get("ev_energy_added_entity") or None
+        self._ev_soc_energy_entity = usable_ev_energy_entity(
+            getattr(coordinator, "hass", None), options.get("ev_energy_added_entity")
+        )
         self._ev_soc_age_source = (
             state.soc_age_source
             if state is not None and self._ev_soc is not None
