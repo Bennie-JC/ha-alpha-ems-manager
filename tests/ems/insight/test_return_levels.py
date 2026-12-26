@@ -5,6 +5,9 @@ from __future__ import annotations
 from datetime import date
 
 from custom_components.alpha_ems_manager.ems.insight.day_history import FinanceDay
+from custom_components.alpha_ems_manager.sensor_provider import (
+    SAVINGS_LEVEL_INCL_STORED_VALUE,
+)
 from custom_components.alpha_ems_manager.ems.insight.return_levels import (
     return_levels,
 )
@@ -117,7 +120,8 @@ def test_scopes_name_baseline_level_wear_and_stored_value() -> None:
     empty = return_levels([])
     for block in (*levels.values(), *empty.values()):
         assert block["baseline"] == "plain_self_consumption"
-        assert block["level"] == "realised_cash"
+        assert block["level"] == "realised_incl_stored_value"
+        assert block["level"] == SAVINGS_LEVEL_INCL_STORED_VALUE
         assert block["wear_included"] is True
         assert block["stored_value_included"] is True
 

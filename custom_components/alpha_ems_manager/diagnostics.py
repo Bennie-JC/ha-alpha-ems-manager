@@ -3260,7 +3260,7 @@ def _savings_definitions_block(
     levels = finance_days.get("return_levels") or {}
     for scope, block in levels.items():
         figures[f"return_levels_{scope}_realised_saving"] = entry(
-            SAVINGS_LEVEL_REALISED_CASH,
+            SAVINGS_LEVEL_INCL_STORED_VALUE,
             block.get("days"),
             block.get("window"),
             block.get("realised_saving_eur"),

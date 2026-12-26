@@ -47,7 +47,7 @@ BASELINE_PLAIN_SELF_CONSUMPTION = "plain_self_consumption"
 #: What ``realised_saving_eur`` of a scope is measured against and includes.
 REALISED_SAVING_BASIS: dict[str, Any] = {
     "baseline": BASELINE_PLAIN_SELF_CONSUMPTION,
-    "level": "realised_cash",
+    "level": "realised_incl_stored_value",
     "wear_included": True,
     "stored_value_included": True,
 }

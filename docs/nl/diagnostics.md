@@ -473,7 +473,7 @@ Besparingen worden altijd gemeten tegen `plain_self_consumption_cost_eur`. Elk b
 | `saving_days_used`, `saving_days_excluded` | Datums die voor beide besparingen zijn gebruikt, en de uitgesloten dagen als `{date, reasons}` (bijvoorbeeld `cash_saving_eur missing`). |
 | `plan_gap_eur` | Gerealiseerde min haalbare kosten: wat de uitvoering verloor tegenover het uitgegeven plan. |
 | `baseline` | Basis-id van de besparing per periode: `plain_self_consumption`. |
-| `level` | Besparingsniveau van `realised_saving_eur`: `realised_cash`. |
+| `level` | Besparingsniveau van `realised_saving_eur`: `realised_incl_stored_value`. |
 | `wear_included` | `true`: slijtage zit in de besparing van de periode. |
 | `stored_value_included` | `true`: waarde van opgeslagen energie zit in de besparing. |
 | `days` | Afgesloten dagen in het bereik. |

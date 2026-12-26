@@ -320,7 +320,7 @@ The sensors and diagnostics show several savings figures that differ **by defini
 | Sensor `savings_versus_self_consumption` | `realised_incl_stored_value` | yes | included | sealed days that carry a baseline total (`sealed_days`, `period`) |
 | Sensor `net_return_after_wear` | `after_wear` | no | included | sealed days kept (`sealed_days`, `period`) |
 | `finance_days` aggregate `net_result_eur` | `realised_incl_stored_value` | yes | included | the aggregate period (week, month, year, version) |
-| `finance_days.return_levels` `realised_saving_eur` | `realised_cash` (label only) | yes | included (net) | scope `day`, `last_7_days` or `month` (`days`, `window`) |
+| `finance_days.return_levels` `realised_saving_eur` | `realised_incl_stored_value` | yes | included (net) | scope `day`, `last_7_days` or `month` (`days`, `window`) |
 
 Both savings sensors also carry `baseline`, `wear_included`, `stored_value_included`, `days` and `window` attributes.
 
@@ -334,8 +334,8 @@ The authoritative table is "Comparison basis" in `docs/ems-ng/FINANCIAL_DEFINITI
 (basis of order O-0114). In short: `savings_vs_no_battery` and `cash_saving_eur` are
 gross of wear and exclude stored value; `savings_vs_self_consumption` and the
 diagnostics figures `return_levels_*_realised_saving` (plain self-consumption cost
-minus actual net cost) are net of wear and include stored value, although the latter
-carries the label `realised_cash`. `cost_without_battery_eur` is a cash level on the AC
+minus actual net cost) are net of wear and include stored value, and the
+latter carries the same level `realised_incl_stored_value`. `cost_without_battery_eur` is a cash level on the AC
 load and is never subtracted from a return; `load_basis_offset_eur` is the bridge
 between the house-load and AC-load zero-lines. No new formula is introduced.
 

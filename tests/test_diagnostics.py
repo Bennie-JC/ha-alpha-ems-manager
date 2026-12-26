@@ -4975,7 +4975,7 @@ def test_diagnostics_savings_definitions_block_key_set() -> None:
     assert no_bat["stored_value_included"] is False
     for scope in ("day", "last_7_days", "month"):
         rl = figures[f"return_levels_{scope}_realised_saving"]
-        assert rl["level"] == "realised_cash"
+        assert rl["level"] == "realised_incl_stored_value"
         assert rl["wear_included"] is True and rl["stored_value_included"] is True
         assert rl["baseline"] == "plain_self_consumption"
         assert rl["baseline"] != no_bat["baseline"]
