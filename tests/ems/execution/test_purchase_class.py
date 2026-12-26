@@ -87,10 +87,16 @@ def test_one_vocabulary_and_old_names_alias_to_it():
     assert canonical_reserve_reason("financial") == "financial"
 
 
-def test_module_reads_only_the_tariff_break_even():
+def test_module_reads_only_the_tariff_break_even_and_the_shortfall_helper():
     tree = ast.parse(Path(purchase_class.__file__).read_text(encoding="utf-8"))
     names = {n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
-    assert names <= {"__future__", "const", "dataclasses", "tariffs.model"}
+    assert names <= {
+        "__future__",
+        "const",
+        "dataclasses",
+        "emergency_reserve.shortfall",
+        "tariffs.model",
+    }
 
 
 # --- price-aware rule: eta 0.9/0.9, wear 0.03, hurdle 0.01 -------------------

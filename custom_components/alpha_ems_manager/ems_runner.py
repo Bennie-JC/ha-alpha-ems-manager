@@ -167,6 +167,7 @@ from .ems.emergency_reserve.runtime import (
     EmergencyReserveRuntime,
     physical_floor_percent,
 )
+from .ems.emergency_reserve.shortfall import reserve_shortfall_kwh
 from .ems.ev import const as ev_c
 from .ems.ev.capabilities import choose_control
 from .ems.ev.conflict import detect_conflict
@@ -7504,6 +7505,13 @@ def lp_target(
     return lp_target_classified(rows, now, reserve_floor_kwh, start_soc_kwh)[0]
 
 
+def _shortfall(floor_kwh: float, soc_kwh: float, capacity_kwh: float | None) -> float:
+    """Reserve shortfall; with a capacity, a gap inside the tolerance is 0."""
+    if capacity_kwh is None:
+        return max(0.0, floor_kwh - soc_kwh)
+    return reserve_shortfall_kwh(floor_kwh, soc_kwh, capacity_kwh)
+
+
 def lp_target_classified(
     rows: Iterable[RowSpec],
     now: datetime,
@@ -7512,6 +7520,7 @@ def lp_target_classified(
     *,
     klass: str | None = None,
     trade_market: PurchaseMarket | None = None,
+    capacity_kwh: float | None = None,
 ) -> tuple[dict[str, Any] | None, PurchaseClass | None]:
     """``lp_target`` plus the purchase class (``None`` when there is no charge row).
 
@@ -7543,7 +7552,7 @@ def lp_target_classified(
     )
     if marked and klass == "recovery":
         shortfall = (
-            max(0.0, reserve_floor_kwh - start_soc_kwh)
+            _shortfall(reserve_floor_kwh, start_soc_kwh, capacity_kwh)
             if start_soc_kwh is not None and math.isfinite(start_soc_kwh)
             else energy
         )
@@ -7559,6 +7568,7 @@ def lp_target_classified(
             reserve_floor_kwh,
             energy,
             trading=trading,
+            capacity_kwh=capacity_kwh,
         )
     if purchase_class is PurchaseClass.PRECAUTIONARY_BLOCKED:
         return None, purchase_class
@@ -8283,7 +8293,13 @@ class LiveSelector:
         with no charge row is left out.
         """
         if not any(r.recovery for r in rows):
-            pair = lp_target_classified(rows, now, reserve_floor_kwh, start_soc)
+            pair = lp_target_classified(
+                rows,
+                now,
+                reserve_floor_kwh,
+                start_soc,
+                capacity_kwh=self._capacity_kwh(),
+            )
             return [] if pair[1] is None else [pair]
         markets = self._purchase_markets(anchor) if anchor is not None else {}
         first_trade = next(
@@ -8302,6 +8318,7 @@ class LiveSelector:
                 reserve_floor_kwh,
                 start_soc,
                 klass=klass,
+                capacity_kwh=self._capacity_kwh(),
                 trade_market=None
                 if first_trade is None
                 else markets.get(first_trade.start),
@@ -8360,6 +8377,14 @@ class LiveSelector:
         except Exception:
             _LOGGER.debug("hold value failed", exc_info=True)
             return None
+
+    def _capacity_kwh(self) -> float | None:
+        """Battery capacity of the current problem (for the shortfall tolerance)."""
+        problem = self.problem
+        if problem is None:
+            return None
+        cap = getattr(getattr(problem, "battery", None), "capacity_kwh", None)
+        return float(cap) if cap is not None and math.isfinite(cap) else None
 
     def _hold_rounded(
         self,
@@ -8790,7 +8815,7 @@ class LiveSelector:
                 self._own_mode(simultaneous)
                 return ()
             shortfall = (
-                max(0.0, reserve_floor_kwh - measured_soc_kwh)
+                _shortfall(reserve_floor_kwh, measured_soc_kwh, self._capacity_kwh())
                 if measured_soc_kwh is not None
                 and math.isfinite(measured_soc_kwh)
                 and math.isfinite(reserve_floor_kwh)
@@ -8827,7 +8852,10 @@ class LiveSelector:
             if start_soc is not None and math.isfinite(start_soc):
                 # Recovery rows (the earliest, up to the shortfall) never share a
                 # target with trade rows.
-                rows = mark_recovery_rows(rows, max(0.0, reserve_floor_kwh - start_soc))
+                rows = mark_recovery_rows(
+                    rows,
+                    _shortfall(reserve_floor_kwh, start_soc, self._capacity_kwh()),
+                )
             # One frozen decision per quarter; consumers still read the targets.
             first_charge = next(
                 (r for r in rows if r.action == ACTION_CHARGE and not r.not_executable),
@@ -8847,6 +8875,7 @@ class LiveSelector:
                     and outcome.trigger != RESTORED_TRIGGER
                     else None
                 ),
+                capacity_kwh=self._capacity_kwh(),
             )
             self.quarter_decisions = tuple(r.decision for r in rows if r.decision)
             charge_pairs = self._charge_targets(
