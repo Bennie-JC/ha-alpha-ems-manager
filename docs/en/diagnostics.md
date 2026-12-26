@@ -348,8 +348,8 @@ shows `ha_stop` with `start: cold`. It is shown here only and raises no notifica
 
 The `health` block summarises the installation health checks: `status` (`ok`, `warning`
 or `problem`, the worst result, the same value as the System status sensor), the counts
-per severity, and `failing`, the group, check id and severity of every check that is not
-ok. It is `null` until the first run. Checks run at startup (so also after an options
+per severity, and `failing`, the group, check id, severity, reason (message key) and params of every
+check result that is not ok (see `docs/ems-ng/HEALTH_DIAGNOSTICS_FIELDS.md`). It is `null` until the first run. Checks run at startup (so also after an options
 change) and every full hour. It holds no entity ids and no error text.
 
 ---
