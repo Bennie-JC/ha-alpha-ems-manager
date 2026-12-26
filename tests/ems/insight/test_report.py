@@ -386,8 +386,16 @@ def test_price_fill_detail_is_whitelisted() -> None:
         "forecast_mode": "flat",
         "forecast_history_days": 5,
         "forecast_quality": "sensor.secret_entity",
+        "prices_estimated": True,
+        "first_estimated_start": "2027-01-05T10:00:00+00:00",
     }
     out = insight_report(None, None, None, price_fill=fill)["price_fill"]
+    assert out["prices_estimated"] is True
+    assert out["first_estimated_start"] == "2027-01-05T10:00:00+00:00"
+    bad = {**fill, "prices_estimated": "yes", "first_estimated_start": "free text"}
+    bad_out = insight_report(None, None, None, price_fill=bad)["price_fill"]
+    assert bad_out["prices_estimated"] is None
+    assert bad_out["first_estimated_start"] is None
     assert out["forecast_mode"] == "flat"
     assert out["forecast_history_days"] == 5
     assert out["forecast_quality"] is None
