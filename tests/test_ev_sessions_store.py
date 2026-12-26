@@ -464,3 +464,22 @@ def test_payload_without_registered_kwh_still_loads() -> None:
     assert sessions_to_payload([], None, None, {}, _NOW).keys() == {"sessions"}
     assert sessions_from_payload(payload) == []
     assert registered_kwh_from_payload(payload, _NOW, _TODAY) == {}
+
+
+def test_start_plan_round_trips_capped_and_old_records_load() -> None:
+    from custom_components.alpha_ems_manager.ems.ev.plan_compare import (
+        start_plan_from_side,
+    )
+
+    plan = start_plan_from_side([1.0] * 120, [0.2, None] * 60, T0, 0.25)
+    assert len(plan) == 96 and plan[1]["price"] is None
+    s = replace(_session(1), plan={**_PLAN, "start_plan": plan})
+    back = sessions_from_payload(sessions_to_payload([s], {}))[0]
+    assert back.plan["start_plan"] == plan
+    # a stored list longer than the cap is cut on load; junk entries are dropped
+    raw = s.to_dict()
+    raw["plan"]["start_plan"] = plan + plan + [{"slot": "x", "kwh": 1.0}, 5]
+    assert len(sessions_from_payload([raw])[0].plan["start_plan"]) == 96
+    # old records without the field load with start_plan absent
+    old = replace(_session(1), plan=dict(_PLAN))
+    assert "start_plan" not in sessions_from_payload([old.to_dict()])[0].plan

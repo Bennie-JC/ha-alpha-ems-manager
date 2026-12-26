@@ -328,7 +328,9 @@ def _session(gap=120, kwh=3.0):
     }
 
 
-def _with_ev_runner(monkeypatch, stored, charging=True, since=None):
+def _with_ev_runner(
+    monkeypatch, stored, charging=True, since=None, power_kw=0.0, price_history=None
+):
     opts = {
         "ev_planning_enabled": True,
         "ev_departure_time": "23:00:00",
@@ -344,12 +346,14 @@ def _with_ev_runner(monkeypatch, stored, charging=True, since=None):
         soc=None,
         charging_now=charging,
         running_since=since if charging else None,
-        power_kw=0.0,
+        power_kw=power_kw,
     )
     monkeypatch.setattr(ems_runner, "read_ev_state", lambda *a: state)
     runner = ShadowRunner()
     runner.restore_ev_plan(stored)
-    coordinator = SimpleNamespace(data=None, ev_charge_now=False, hass=None)
+    coordinator = SimpleNamespace(
+        data=None, ev_charge_now=False, hass=None, price_history=price_history
+    )
 
     @dataclass(frozen=True)
     class P:
@@ -364,7 +368,7 @@ def _with_ev_runner(monkeypatch, stored, charging=True, since=None):
         problem: P
         fallback_problem: object = None
 
-    runner._cycle = lambda: runner._with_ev(coordinator, SNOW, Inp(P()))
+    runner._cycle = lambda at=SNOW: runner._with_ev(coordinator, at, Inp(P()))
     return runner
 
 
@@ -375,6 +379,86 @@ def test_session_restored_after_restart(monkeypatch):  # AC-1, AC-2
     assert runner._ev_energy.anchor == S0
     assert runner._ev_delivered_kwh == pytest.approx(3.0)
     assert runner._ev_session["running_since"] == S0.isoformat()
+
+
+def test_session_cost_and_kwh_continue_after_restart(monkeypatch):  # AC-2
+    stored = {
+        **_session(),
+        "session_kwh": 4.0,
+        "session_cost_eur": 1.0,
+        "priced_kwh": 4.0,
+        "coverage": 1.0,
+    }
+    runner = _with_ev_runner(monkeypatch, {"session": stored})
+    runner._cycle()
+    assert runner._ev_energy.session_kwh == pytest.approx(4.0)
+    assert runner._ev_energy.session_cost_eur == pytest.approx(1.0)
+    snap = runner._ev_session
+    assert snap["session_kwh"] == pytest.approx(4.0)
+    assert snap["session_cost_eur"] == pytest.approx(1.0)
+    assert snap["coverage"] == 1.0
+    assert runner._ev_session_figure("session_kwh") == pytest.approx(4.0)
+
+
+def test_old_session_record_loads_with_defaults(monkeypatch):  # AC-4
+    runner = _with_ev_runner(monkeypatch, {"session": _session()})
+    runner._cycle()
+    assert runner._ev_energy.kwh == pytest.approx(3.0)
+    assert runner._ev_session["session_kwh"] == 0.0
+    assert runner._ev_session["session_cost_eur"] == 0.0
+    assert runner._ev_session["coverage"] is None
+
+
+def test_malformed_session_totals_ignore_record(monkeypatch):  # AC-4
+    bad = {**_session(), "session_cost_eur": "x"}
+    runner = _with_ev_runner(monkeypatch, {"session": bad})
+    runner._cycle()
+    assert runner._ev_energy.kwh == 0.0
+
+
+def test_runner_cycles_accumulate_session_cost_and_coverage(monkeypatch):  # AC-1, AC-3
+    q0 = SNOW.replace(minute=0)
+    # Quarter 23:00 priced, quarter 23:15 (the third cycle) unknown.
+    runner = _with_ev_runner(
+        monkeypatch, {}, power_kw=6.0, price_history={q0: 0.25}, since=S0
+    )
+    runner._cycle(SNOW)  # starts the counter
+    runner._cycle(SNOW + timedelta(seconds=120))  # 6 kW * 120 s = 0.2 kWh, priced
+    runner._cycle(SNOW + timedelta(minutes=16))  # capped 300 s = 0.5 kWh, unknown
+    energy = runner._ev_energy
+    assert energy.session_kwh == pytest.approx(0.7)
+    assert energy.session_cost_eur == pytest.approx(0.2 * 0.25)
+    assert energy.priced_kwh == pytest.approx(0.2)
+    # The persisted dict and the diagnostics accessors carry the same figures.
+    snap = runner._ev_session
+    assert snap["session_kwh"] == pytest.approx(0.7)
+    assert snap["session_cost_eur"] == pytest.approx(0.05)
+    assert snap["coverage"] == pytest.approx(0.2 / 0.7, abs=1e-3)
+    assert runner._ev_session_figure("session_kwh") == pytest.approx(0.7)
+    assert runner._ev_session_figure("session_cost_eur") == pytest.approx(0.05)
+    assert runner._ev_session_figure("coverage") == snap["coverage"]
+
+
+def test_runner_without_prices_counts_kwh_but_no_cost(monkeypatch):  # AC-3
+    runner = _with_ev_runner(monkeypatch, {}, power_kw=6.0, price_history={}, since=S0)
+    runner._cycle(SNOW)
+    runner._cycle(SNOW + timedelta(seconds=120))
+    runner._cycle(SNOW + timedelta(minutes=16))
+    assert runner._ev_energy.session_kwh == pytest.approx(0.7)
+    assert runner._ev_energy.session_cost_eur == 0.0
+    assert runner._ev_session["coverage"] == 0.0
+
+
+def test_runner_prices_quarter_from_history():  # AC-1, AC-3
+    from custom_components.alpha_ems_manager.ems_runner import ShadowRunner as R
+
+    q = SNOW.replace(minute=0)
+    coord = SimpleNamespace(price_history={q: 0.25})
+    assert R._ev_session_price(coord, SNOW + timedelta(minutes=7)) == 0.25
+    assert R._ev_session_price(coord, SNOW + timedelta(minutes=20)) is None
+    assert R._ev_session_price(SimpleNamespace(), SNOW) is None
+    bad = SimpleNamespace(price_history={q: float("nan")})
+    assert R._ev_session_price(bad, SNOW) is None
 
 
 def test_session_restore_keeps_running_since_for_soc_estimate(monkeypatch):  # AC-1

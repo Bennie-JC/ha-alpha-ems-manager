@@ -8,6 +8,11 @@ from zoneinfo import ZoneInfo
 import pytest
 from homeassistant.core import HomeAssistant
 
+from custom_components.alpha_ems_manager.const import MAX_HISTORY_DAYS
+from custom_components.alpha_ems_manager.ems.insight.boiler_cost import (
+    BOILER_MIN_COVERAGE,
+    boiler_day_cost,
+)
 from custom_components.alpha_ems_manager.storage import (
     DayRecord,
     LearningStore,
@@ -136,3 +141,77 @@ def test_store_never_rewrites_a_started_quarter() -> None:
     assert record.boiler_planned_kwh[9] is None
     assert record.boiler_planned_kwh[10] == pytest.approx(0.1)
     assert not record.note_boiler_plan({}, 0, "c")
+
+
+# --- #4255: a usable shadow-boiler day survives migration, restart and pruning ---
+
+_USABLE_QUARTERS = 77  # ceil(BOILER_MIN_COVERAGE * 96)
+
+
+def _usable_record(day: date, covered: int = _USABLE_QUARTERS) -> DayRecord:
+    """Synthetic day: ``covered`` measured boiler quarters plus a full shadow plan."""
+    record = DayRecord(day=day, tz_key=TZ_KEY, interval_count=96)
+    record.role_kwh["boiler"] = [0.2 + 0.001 * i for i in range(covered)] + [None] * (
+        96 - covered
+    )
+    record.boiler_planned_kwh = [0.1 + 0.002 * i for i in range(96)]
+    record.boiler_planned_at = "2027-01-04T10:00:00+00:00"
+    return record
+
+
+def _assert_usable(record: DayRecord, expected: DayRecord) -> None:
+    assert record.role_kwh["boiler"] == expected.role_kwh["boiler"]
+    assert record.boiler_planned_kwh == expected.boiler_planned_kwh
+    assert record.boiler_planned_at == expected.boiler_planned_at
+    kwh, cost, flat = boiler_day_cost(record.role_kwh["boiler"], [0.25] * 96, 96)
+    assert kwh == pytest.approx(sum(v for v in expected.role_kwh["boiler"] if v))
+    assert cost is not None and flat is not None
+    covered = sum(v is not None for v in record.role_kwh["boiler"])
+    assert covered == _USABLE_QUARTERS
+    assert covered >= BOILER_MIN_COVERAGE * 96
+
+
+async def test_usable_day_survives_restart_migration_and_pruning(
+    hass: HomeAssistant,
+) -> None:
+    """AC-1/2/3: 77 boiler quarters and the plan stay intact end to end."""
+    day = date(2027, 1, 4)
+    original = _usable_record(day)
+    store = LearningStore(hass, "entry-4255")
+    store.days[day] = _usable_record(day)
+    await store.async_save_now()
+
+    # AC-1: restart with a new store instance.
+    reloaded = LearningStore(hass, "entry-4255")
+    await reloaded.async_load(TZ_KEY)
+    assert reloaded.reset_by_migration is False
+    _assert_usable(reloaded.days[day], original)
+
+    # AC-2: the migration hook hands a v2 document back as the same object.
+    document = reloaded.to_dict()
+    backend = reloaded._store
+    assert await backend._async_migrate_func(2, 1, document) is document
+    assert backend.discarded_legacy_document is False
+    migrated = DayRecord.from_dict(day, document["days"][day.isoformat()], TZ_KEY)
+    assert migrated is not None
+    _assert_usable(migrated, original)
+    # The one lossy case: a major-1 document is discarded.
+    assert await backend._async_migrate_func(1, 1, document) == {
+        "days": {},
+        "balance": {},
+        "last_finalized": None,
+    }
+    assert backend.discarded_legacy_document is True
+
+    # AC-3: inside the window the day stays and is usable; outside it is pruned.
+    old_day = day - timedelta(days=MAX_HISTORY_DAYS + 5)
+    reloaded.days[old_day] = _usable_record(old_day)
+    reloaded.prune(reference=day)
+    assert old_day not in reloaded.days
+    _assert_usable(reloaded.days[day], original)
+    # One more restart after pruning: still unchanged.
+    await reloaded.async_save_now()
+    again = LearningStore(hass, "entry-4255")
+    await again.async_load(TZ_KEY)
+    assert old_day not in again.days
+    _assert_usable(again.days[day], original)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -382,3 +382,93 @@ def test_manual_charge_now_is_unchanged_while_awaiting_authorization():
             )
         )
     assert outcomes[0] == outcomes[1]
+
+
+# --- #4266: the stop check sees the session-energy SoC estimate -------------
+
+SINCE = datetime(2027, 1, 5, 8, 0, tzinfo=TZ)  # session start, 127 min before NOW
+FROZEN_AT = datetime(2027, 1, 5, 6, 0, tzinfo=TZ)  # car SoC unchanged since then
+_EST_OPTS = {
+    **OPTS,
+    "ev_soc_entity": "sensor.x",
+    "ev_battery_kwh": 50.0,
+    "ev_charge_efficiency": 1.0,  # 0.5 kWh per SoC point
+    "ev_charge_limit_entity": "number.limit",
+    "ev_target_soc": 0.8,
+}
+
+
+def _frozen_state(*, soc=60.0, limit=80.0, session_kwh=11.0, charging=True):
+    return EvState(
+        True,
+        soc=soc,
+        soc_health="ok",
+        car_limit=limit,
+        charging_now=charging,
+        running_since=SINCE if charging else None,
+        soc_changed_at=FROZEN_AT,
+        energy_kwh=session_kwh,
+        energy_changed_at=NOW,
+        energy_health="ok",
+        power_kw=7.0,
+        power_health="ok",
+    )
+
+
+def _run_stop_check(monkeypatch, state, options=_EST_OPTS):
+    runner, coordinator = _runner(monkeypatch, options=options)
+    monkeypatch.setattr(ems_runner, "read_ev_state", lambda *a: state)
+    runner._with_ev(coordinator, NOW, _Inp(_P()))
+    return runner, coordinator
+
+
+def test_4266_ac1_frozen_soc_estimate_reaching_car_limit_clears_flag(monkeypatch):
+    # Car SoC frozen at 60 %; 11 kWh in the session is +22 points: 82 % >= 80 %.
+    runner, coordinator = _run_stop_check(monkeypatch, _frozen_state())
+    assert coordinator.ev_charge_now is False
+    assert runner._ev_spec.required_kwh == 0.0
+
+
+def test_4266_ac1_frozen_soc_without_enough_energy_keeps_flag(monkeypatch):
+    # 5 kWh is +10 points: 70 % < 80 %, charging continues.
+    _, coordinator = _run_stop_check(monkeypatch, _frozen_state(session_kwh=5.0))
+    assert coordinator.ev_charge_now is True
+
+
+def test_4266_ac2_car_limit_100_never_stops_at_80(monkeypatch):
+    # Estimate 80 % exactly (10 kWh), car limit 100 %: still charging.
+    runner, coordinator = _run_stop_check(
+        monkeypatch, _frozen_state(limit=100.0, session_kwh=10.0)
+    )
+    assert coordinator.ev_charge_now is True
+    assert runner._ev_spec.required_kwh > 0.0
+
+
+@pytest.mark.parametrize("soc", [60.0, 80.0, 90.0])
+@pytest.mark.parametrize("with_required_kwh", [True, False])
+@pytest.mark.parametrize("with_limit", [True, False])
+def test_4266_ac3_no_estimate_equals_unchanged_function(
+    monkeypatch, soc, with_required_kwh, with_limit
+):
+    # No session energy: no estimate. The flag and the reason must equal what the
+    # unchanged ev_spec_from_state gives for the same state.
+    options = dict(_EST_OPTS)
+    if not with_required_kwh:
+        options.pop("ev_required_energy_kwh")
+    if not with_limit:
+        options.pop("ev_charge_limit_entity")
+    state = _frozen_state(soc=soc, session_kwh=0.0, charging=False)
+    runner, coordinator = _run_stop_check(monkeypatch, state, options)
+    ref = ev_spec_from_state(
+        {**options, "ev_control_stage": "live"},
+        replace(state, charge_now=True),
+        NOW,
+        steps=96,
+        step_hours=0.25,
+        plan_while_awaiting_authorization=False,
+    )
+    stops = ref.reason == ev_c.REASON_ALREADY_AT_TARGET or (
+        ref.spec is not None and ref.spec.required_kwh <= 1e-6
+    )
+    assert coordinator.ev_charge_now is (not stops)
+    assert runner.ev_reason == ref.reason

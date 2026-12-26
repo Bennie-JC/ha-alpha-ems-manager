@@ -345,3 +345,26 @@ def test_4100_view_carries_target_and_need_source_through_the_runner():
     optioned = _limit_run("unavailable", "%", extra={"ev_target_soc": 0.6})
     assert optioned.ev_view.target_source == "option"
     assert optioned.ev_view.need_source == "soc"
+
+
+BATTERY_COUNTER = "sensor.alphaess_today_s_energy_charge_battery"
+CAR_ENERGY = "sensor.easee_session_energy"
+
+
+@pytest.mark.parametrize(
+    ("entity", "want"), [(BATTERY_COUNTER, None), (CAR_ENERGY, 4.5)]
+)
+def test_read_ev_state_ignores_battery_counter_energy(entity, want):
+    """#4270 site read_ev_state: a rejected entity is not read, a genuine one is."""
+    from datetime import UTC, datetime
+
+    now = datetime(2027, 1, 5, 12, 0, tzinfo=UTC)
+    hass = MagicMock()
+    hass.states.get.side_effect = _entity_states(
+        {
+            "binary_sensor.stub_charger": ("on", now),
+            entity: ("4.5", now),
+        }
+    )
+    st = ems_runner.read_ev_state(hass, {**OPTS, "ev_energy_added_entity": entity}, now)
+    assert st.energy_kwh == want

@@ -87,6 +87,9 @@ class EvPlanView:
     #: ``None`` when unknown.
     car_limit_pct: float | None = None
     planned_target_pct: float | None = None
+    #: The car limit and target source the current plan was made with.
+    plan_car_limit_pct: float | None = None
+    plan_target_source: str | None = None
 
 
 #: Largest difference (percentage points) that still counts as equal.

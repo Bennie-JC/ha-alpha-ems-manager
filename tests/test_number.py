@@ -1,119 +1,57 @@
-"""EV target SoC number: shows and writes the ``ev_target_soc`` option."""
+"""The EV target number is gone: setup adds nothing and drops its registry entry."""
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.alpha_ems_manager import _reload_unless_mode_only
-from custom_components.alpha_ems_manager.const import PLATFORMS
-from custom_components.alpha_ems_manager.ems.ev.const import (
-    CONF_EV_CHARGE_LIMIT,
-    CONF_EV_MIN_SOC,
-    CONF_EV_TARGET_SOC,
-    DEFAULT_EV_TARGET_SOC,
+from custom_components.alpha_ems_manager import config_flow
+from custom_components.alpha_ems_manager.config_flow import (
+    _ev_vehicle_schema,
+    _validate_ev_vehicle,
 )
-from custom_components.alpha_ems_manager.number import AlphaEmsEvTargetSocNumber
+from custom_components.alpha_ems_manager.const import DOMAIN
+from custom_components.alpha_ems_manager.number import async_setup_entry
 
 
-def _number(options: dict) -> AlphaEmsEvTargetSocNumber:
-    entry = SimpleNamespace(entry_id="e1", title="EMS", options=dict(options))
-    hass = MagicMock()
-
-    def update(target, *, options):
-        target.options = dict(options)
-
-    hass.config_entries.async_update_entry.side_effect = update
-    coord = SimpleNamespace(entry=entry, hass=hass)
-    number = object.__new__(AlphaEmsEvTargetSocNumber)
-    number.coordinator = coord
-    return number
+@pytest.mark.parametrize("target", [0.2, 0.8, 0.95, 1.0])
+def test_any_target_at_or_above_minimum_is_accepted(target):
+    """AC-1: no charge-limit rule is left; only min <= target remains."""
+    assert _validate_ev_vehicle({"ev_min_soc": 0.2, "ev_target_soc": target}) == {}
 
 
-def test_number_platform_registered():
-    assert "number" in PLATFORMS
+def test_target_below_minimum_is_still_refused():
+    errors = _validate_ev_vehicle({"ev_min_soc": 0.5, "ev_target_soc": 0.4})
+    assert errors == {"ev_min_soc": "ev_min_soc_above_target"}
 
 
-def test_shows_option_as_percent_and_default():
-    assert _number({CONF_EV_TARGET_SOC: 0.65}).native_value == 65.0
-    assert _number({}).native_value == DEFAULT_EV_TARGET_SOC * 100
-    assert _number({CONF_EV_TARGET_SOC: "bad"}).native_value is None
-
-
-def test_range_is_0_to_100():
-    number = _number({})
-    assert number.native_min_value == 0.0
-    assert number.native_max_value == 100.0
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("value", "stored"), [(70, 0.7), (0, 0.0), (100, 1.0), (150, 1.0), (-5, 0.0)]
-)
-async def test_set_writes_option_once_clamped(value, stored):
-    number = _number({"other": 1, CONF_EV_MIN_SOC: 0.0})
-    await number.async_set_native_value(value)
-    update = number.coordinator.hass.config_entries.async_update_entry
-    assert update.call_count == 1
-    assert number.coordinator.entry.options == {
-        "other": 1,
-        CONF_EV_MIN_SOC: 0.0,
-        CONF_EV_TARGET_SOC: stored,
+def test_form_has_no_charge_limit_field():
+    keys = {
+        str(k) for k in _ev_vehicle_schema(lambda key, default=None: default).schema
     }
+    assert "ev_charge_limit" not in keys
+    assert "ev_target_soc" in keys
+    assert "ev_charge_limit" not in config_flow._EV_VEHICLE_KEYS
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("options", "value"),
-    [
-        ({CONF_EV_CHARGE_LIMIT: 0.8}, 90),  # above the charge limit
-        ({CONF_EV_MIN_SOC: 0.5}, 40),  # below the minimum SoC
-        ({}, 10),  # below the default minimum (20 %)
-    ],
-)
-async def test_set_refuses_what_the_form_rejects(options, value):
-    number = _number(options)
-    with pytest.raises(ServiceValidationError):
-        await number.async_set_native_value(value)
-    number.coordinator.hass.config_entries.async_update_entry.assert_not_called()
-    assert number.coordinator.entry.options == options
-
-
-@pytest.mark.asyncio
-async def test_set_accepts_value_at_the_bounds():
-    number = _number({CONF_EV_MIN_SOC: 0.5, CONF_EV_CHARGE_LIMIT: 0.9})
-    await number.async_set_native_value(50)
-    await number.async_set_native_value(90)
-    assert number.coordinator.entry.options[CONF_EV_TARGET_SOC] == 0.9
-
-
-@pytest.mark.asyncio
-async def test_write_reaches_the_real_listener_and_reloads_once():
-    """AC-3: the option write goes through the real update listener."""
-    from unittest.mock import AsyncMock, patch
-
-    number = _number({"a": 1})
-    entry = number.coordinator.entry
-    entry.entry_id = "e1"
-    entry.data = {}
-    hass_data: dict = {}
-    listener = _reload_unless_mode_only(dict(entry.options), dict(entry.data))
-    pending: list = []
-    hass = number.coordinator.hass
-
-    def update(target, *, options):
-        target.options = dict(options)
-        pending.append(listener(SimpleNamespace(data=hass_data), target))
-
-    hass.config_entries.async_update_entry.side_effect = update
-    import custom_components.alpha_ems_manager as integ
-
-    with patch.object(integ, "async_reload_entry", new=AsyncMock()) as reload:
-        await number.async_set_native_value(70)
-        for task in pending:
-            await task
-    assert reload.await_count == 1
-    assert entry.options[CONF_EV_TARGET_SOC] == 0.7
+async def test_setup_adds_nothing_and_removes_stale_registry_entry(hass):
+    """AC-2: no entity is created; the old registry entry is removed once."""
+    entry = MockConfigEntry(domain=DOMAIN, entry_id="e1")
+    entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    stale = registry.async_get_or_create(
+        "number", DOMAIN, "e1_ev_target_soc", config_entry=entry
+    )
+    other = registry.async_get_or_create(
+        "number", DOMAIN, "e1_something_else", config_entry=entry
+    )
+    add = MagicMock()
+    await async_setup_entry(hass, entry, add)
+    add.assert_not_called()
+    assert registry.async_get(stale.entity_id) is None
+    assert registry.async_get(other.entity_id) is not None
+    # A second setup with nothing left is a no-op.
+    await async_setup_entry(hass, entry, add)

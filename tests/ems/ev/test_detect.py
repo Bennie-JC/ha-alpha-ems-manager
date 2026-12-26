@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from custom_components.alpha_ems_manager.ems.ev.detect import (
+    home_battery_counter_reason,
     is_home_battery_counter,
     suggest_ev_entities,
 )
@@ -210,3 +211,19 @@ def test_is_home_battery_counter_reads_the_friendly_name_attribute() -> None:
     assert is_home_battery_counter(
         "sensor.x_1", None, {"friendly_name": "House battery"}
     )
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "platform", "reason"),
+    [
+        ("sensor.alphaess_today_s_energy_charge_battery", None, "known_entity"),
+        ("sensor.house_battery_charged", None, "battery_name"),
+        ("sensor.inverter_energy_charge", "alphaess", "battery_platform"),
+        ("sensor.easee_sessie_energie", "easee", None),
+        ("sensor.car_energy_added", "alphaess", None),
+        ("sensor.wallbox_energy", "alphaess", None),
+        ("sensor.inverter_energy_charge", "easee", None),
+    ],
+)
+def test_home_battery_counter_reason(entity_id, platform, reason) -> None:
+    assert home_battery_counter_reason(entity_id, platform) == reason

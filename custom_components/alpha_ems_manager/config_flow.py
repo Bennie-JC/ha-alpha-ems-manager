@@ -356,7 +356,6 @@ from .const import (
 from .ems.ev.const import (
     CONF_EV_BATTERY_KWH,
     CONF_EV_CHARGE_EFFICIENCY,
-    CONF_EV_CHARGE_LIMIT,
     CONF_EV_CHARGE_LIMIT_ENTITY,
     CONF_EV_CHARGE_SWITCH_ENTITY,
     CONF_EV_CURRENT_NUMBER_ENTITY,
@@ -378,7 +377,6 @@ from .ems.ev.const import (
     CONF_EV_WINDOW_END,
     CONF_EV_WINDOW_START,
     DEFAULT_EV_CHARGE_EFFICIENCY,
-    DEFAULT_EV_CHARGE_LIMIT,
     DEFAULT_EV_MIN_SOC,
     DEFAULT_EV_PHASES,
     DEFAULT_EV_TARGET_SOC,
@@ -1081,7 +1079,7 @@ def _ev_soc_max_age_default(value: Any) -> float:
     return minutes
 
 
-_EV_SOC_KEYS = (CONF_EV_MIN_SOC, CONF_EV_TARGET_SOC, CONF_EV_CHARGE_LIMIT)
+_EV_SOC_KEYS = (CONF_EV_MIN_SOC, CONF_EV_TARGET_SOC)
 _EV_VEHICLE_KEYS = (
     CONF_EV_BATTERY_KWH,
     *_EV_SOC_KEYS,
@@ -1122,16 +1120,12 @@ _EV_CLEARABLE = (
 def _validate_ev_vehicle(fields: dict[str, Any]) -> dict[str, str]:
     """Return the vehicle validation errors of the non-empty vehicle fields."""
     errors: dict[str, str] = {}
-    soc = (CONF_EV_MIN_SOC, CONF_EV_TARGET_SOC, CONF_EV_CHARGE_LIMIT)
-    if all(key in fields for key in soc) and not (
-        fields[CONF_EV_MIN_SOC]
-        <= fields[CONF_EV_TARGET_SOC]
-        <= fields[CONF_EV_CHARGE_LIMIT]
+    if (
+        CONF_EV_MIN_SOC in fields
+        and CONF_EV_TARGET_SOC in fields
+        and fields[CONF_EV_MIN_SOC] > fields[CONF_EV_TARGET_SOC]
     ):
-        if fields[CONF_EV_MIN_SOC] > fields[CONF_EV_TARGET_SOC]:
-            errors[CONF_EV_MIN_SOC] = "ev_min_soc_above_target"
-        else:
-            errors[CONF_EV_TARGET_SOC] = "ev_target_soc_above_limit"
+        errors[CONF_EV_MIN_SOC] = "ev_min_soc_above_target"
     if fields.get(CONF_EV_MANUAL_KM) and CONF_EV_KWH_PER_100KM not in fields:
         errors[CONF_EV_KWH_PER_100KM] = "ev_consumption_required"
     return errors
@@ -1152,7 +1146,7 @@ def _ev_vehicle_storage(fields: dict[str, Any]) -> dict[str, Any]:
 def _ev_vehicle_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
     """Return the EV vehicle schema.
 
-    SoC, charge limit and efficiency are percent in the form and fractions in
+    SoC and efficiency are percent in the form and fractions in
     storage. Optional fields (weekday times, fallback need, import limit) carry
     only a suggested value, so leaving one empty stores nothing for it.
     """
@@ -1184,10 +1178,6 @@ def _ev_vehicle_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
                     current(CONF_EV_TARGET_SOC_OVERRIDE, DEFAULT_EV_TARGET_SOC_OVERRIDE)
                 ),
             ): selector.BooleanSelector(),
-            vol.Required(
-                CONF_EV_CHARGE_LIMIT,
-                default=pct(CONF_EV_CHARGE_LIMIT, DEFAULT_EV_CHARGE_LIMIT),
-            ): percent,
             vol.Required(
                 CONF_EV_CHARGE_EFFICIENCY,
                 default=pct(CONF_EV_CHARGE_EFFICIENCY, DEFAULT_EV_CHARGE_EFFICIENCY),
