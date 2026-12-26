@@ -1072,6 +1072,14 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
         "solver_status": summary.get("solver_status"),
         "boiler_dropped": summary.get("boiler_dropped") is True,
         "boiler_dropped_reason": summary.get("boiler_dropped_reason"),
+        "element_peak_cap_dropped": (
+            getattr(coordinator, "_boiler_peak_cap_dropped", False) is True
+        ),
+        "element_peak_cap_dropped_reason": (
+            "legionella_unreachable"
+            if getattr(coordinator, "_boiler_peak_cap_dropped", False) is True
+            else None
+        ),
         "settlement_7d": _boiler_settlement_7d(coordinator),
         "draw_profile": boiler_draw_profile_summary(),
     }
@@ -2208,8 +2216,18 @@ def _boiler_power_levels_report(
             "heat_pump_quarters",
             "element_quarters",
             "element_peak_kw",
+            "quarters_seen",
+            "quarters_above_split",
+            "days_seen",
         )
     }
+    peak_value = report["element_peak_kw"]
+    if not raw:
+        report["element_peak_reason"] = "no_boiler_series"
+    elif isinstance(peak_value, (int, float)) and not isinstance(peak_value, bool):
+        report["element_peak_reason"] = "learned"
+    else:
+        report["element_peak_reason"] = "no_quarter_above_split"
     if configured_kw is not None:
         peak = report["element_peak_kw"]
         measured = (
