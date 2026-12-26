@@ -1,4 +1,4 @@
-"""Regression: a boiler above t_max_c at the legionella step must not make the LP infeasible.
+"""Regression: boiler above t_max_c at the legionella step stays solvable.
 
 The legionella-step row used to bound ``T[k] <= t_max_c``; with a start above
 ``t_max_c`` (a legionella peak of 61 C, t_max 60 C) that was infeasible and the
