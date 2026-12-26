@@ -6998,8 +6998,8 @@ class ShadowRunner:
         )
         self.ev_source = ev.source
         self._ev_target_source = ev.target_source
-        self._ev_car_limit_pct = ev.car_limit_pct
-        self._ev_planned_target_pct = ev.planned_target_pct
+        self._ev_car_limit_pct = getattr(ev, "car_limit_pct", None)
+        self._ev_planned_target_pct = getattr(ev, "planned_target_pct", None)
         self._ev_spec = ev.spec
         self._ev_soc = _soc_fraction(options, state)[0] if state is not None else None
         self._ev_soc_age_min = (

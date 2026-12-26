@@ -263,3 +263,11 @@ def test_with_ev_sets_source_and_reason(monkeypatch):
     )
     _with_ev(runner, coordinator)
     assert runner._ev_soc_source == "measured"
+
+
+def test_with_ev_tolerates_spec_without_target_fields(monkeypatch):
+    """A minimal spec object (no car_limit_pct / planned_target_pct) must not raise."""
+    runner, coordinator = _patched_runner(monkeypatch, None)
+    _with_ev(runner, coordinator)
+    assert runner._ev_car_limit_pct is None
+    assert runner._ev_planned_target_pct is None
