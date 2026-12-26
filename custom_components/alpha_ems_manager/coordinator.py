@@ -670,6 +670,11 @@ from .ems.execution.financial_reserve_target import (
 )
 from .ems.execution.room_block import RoomBlockState
 from .ems.execution.translate import ACTION_HOLD
+from .ems.execution.write_feasibility import (
+    AssessConfig,
+    assess,
+    holds_from_rows,
+)
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.boiler_temp_filter import BoilerTempFilter
 from .ems.forecast.error_trend import ErrorTrend
@@ -1693,6 +1698,45 @@ def _charge_protect_horizon_s(now: datetime) -> float:
     )
     left = (midnight.astimezone(UTC) - local_now.astimezone(UTC)).total_seconds()
     return max(0.0, min(FINANCIAL_CHARGE_PROTECT_HORIZON_S, left - 1e-6))
+
+
+def _shadow_write_feasibility(
+    self: Any, rows: list[dict[str, Any]], now: datetime
+) -> None:
+    """Shadow: replay the hold gate over the plan; steers and writes nothing."""
+    try:
+        writer = getattr(self, "backup_reserve", None)
+        if writer is None or not rows:
+            self.write_feasibility_shadow = None
+            return
+        horizon = _charge_protect_horizon_s(now)
+        held = getattr(self, "holding_benefit", None)
+        plan_benefit = getattr(
+            getattr(self, "decision_explanation", None), "benefit_eur", None
+        )
+        holds, charges = holds_from_rows(
+            rows,
+            now,
+            now + timedelta(seconds=horizon),
+            plan_benefit if isinstance(plan_benefit, float) else None,
+            held.get("benefit_eur") if isinstance(held, dict) else None,
+        )
+        used, reasserts, age = writer.write_counters(now.date().isoformat())
+        result = assess(
+            holds,
+            charges,
+            used,
+            AssessConfig(
+                hold_value_worthy=bool(self.config.hold_value_worthy),
+                day_end_ts=now.timestamp() + horizon,
+                seconds_since_last_write=age,
+                reasserts_used_today=reasserts,
+                now_ts=now.timestamp(),
+            ),
+        )
+        self.write_feasibility_shadow = result.to_dict()
+    except Exception:  # shadow only: never disturb the handover
+        self.write_feasibility_shadow = None
 
 
 def _keep_restored_anchor(coordinator: Any, now: datetime) -> bool:
@@ -3362,6 +3406,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.holding_benefit: dict[str, Any] | None = None
         # Shadow of the last-slot worthy rule with the hold value (display only).
         self.hold_value_shadow: dict[str, Any] | None = None
+        # Write-budget feasibility of the planned holds (shadow, memory only).
+        self.write_feasibility_shadow: dict[str, Any] | None = None
         self._insight_day: date | None = None
         #: Picks the LP's targets when steering is ``ems_lp``; data only.
         self.ems_live = LiveSelector()
@@ -4267,6 +4313,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             None,
             bool(getattr(self.config, "allow_grid_charging", True)),
         )
+        _shadow_write_feasibility(self, rows, now)
         if not rows and _keep_restored_anchor(self, now):
             # Plan not built yet: the restored anchor waits, and the writer
             # keeps its restored raise to the stored end when it gets the SoC.

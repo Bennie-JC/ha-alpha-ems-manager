@@ -106,6 +106,8 @@ async def test_diagnostics_report_every_documented_section(
         "charge_ceiling",
         # Plan against the learned power ceiling plus skipped holds (#4149).
         "planned_vs_feasible",
+        # Write-budget feasibility of the planned holds (shadow, #4150).
+        "write_feasibility",
         # Wear exposure counter: cycles, C-rate, SoC dwell hours, temperature.
         "wear_exposure",
         # Capacity trend: band, expectation, status and the wear raise factor.
@@ -5771,3 +5773,45 @@ def test_planned_vs_feasible_changes_nothing_in_writer_or_learner_state() -> Non
     diagnostics._planned_vs_feasible_block(coord)
     assert writer.snapshot() == before
     assert (dict(state.guards), state.dirty, state.to_dict()) == state_before
+
+
+# --- write_feasibility (#4150) ------------------------------------------------
+
+_WF_KEYS = {
+    "available",
+    "holds_planned",
+    "writes_needed",
+    "writes_used_today",
+    "feasible",
+    "infeasible_total",
+    "infeasible_by_reason",
+    "infeasible",
+}
+
+
+def test_write_feasibility_default_has_exact_keys_and_is_safe() -> None:
+    for coord in (SimpleNamespace(), SimpleNamespace(write_feasibility_shadow=None)):
+        block = diagnostics._write_feasibility_block(coord)
+        assert set(block) == _WF_KEYS
+        assert block["available"] is False
+        assert block["feasible"] is True
+        json.dumps(block)
+
+
+def test_write_feasibility_passes_the_shadow_through() -> None:
+    shadow = {
+        "available": True,
+        "holds_planned": 5,
+        "writes_needed": 3,
+        "writes_used_today": 0,
+        "feasible": False,
+        "infeasible_total": 2,
+        "infeasible_by_reason": {"hold_budget_spent": 2},
+        "infeasible": [{"start_ts": 1.0, "reason": "hold_budget_spent"}],
+        "extra": "dropped",
+    }
+    block = diagnostics._write_feasibility_block(
+        SimpleNamespace(write_feasibility_shadow=shadow)
+    )
+    assert set(block) == _WF_KEYS
+    assert block["infeasible_by_reason"] == {"hold_budget_spent": 2}

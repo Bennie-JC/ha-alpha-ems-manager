@@ -1677,6 +1677,26 @@ def _planned_vs_feasible_block(coordinator: Any) -> dict[str, Any]:
     return block
 
 
+def _write_feasibility_block(coordinator: Any) -> dict[str, Any]:
+    """Write-budget feasibility of the planned holds (shadow, read only)."""
+    block: dict[str, Any] = {
+        "available": False,
+        "holds_planned": 0,
+        "writes_needed": 0,
+        "writes_used_today": 0,
+        "feasible": True,
+        "infeasible_total": 0,
+        "infeasible_by_reason": {},
+        "infeasible": [],
+    }
+    shadow = getattr(coordinator, "write_feasibility_shadow", None)
+    if isinstance(shadow, dict):
+        for key in block:
+            if key in shadow:
+                block[key] = shadow[key]
+    return block
+
+
 def configured_ceiling(direction: str, configured: dict[str, Any]) -> float | None:
     """Configured power with the charge margin, when nothing is learned."""
     value = configured.get(direction)
@@ -4551,6 +4571,7 @@ async def async_get_config_entry_diagnostics(
     )
     report["charge_ceiling"] = _charge_ceiling_block(coordinator)
     report["planned_vs_feasible"] = _planned_vs_feasible_block(coordinator)
+    report["write_feasibility"] = _write_feasibility_block(coordinator)
     wear_state = getattr(coordinator, "wear_exposure", None)
     report["wear_exposure"] = (
         None
