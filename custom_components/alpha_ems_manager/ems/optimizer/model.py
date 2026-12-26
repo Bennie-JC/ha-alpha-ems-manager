@@ -281,6 +281,9 @@ class RawSolution:
     # LP cost per load name plus "battery" (EUR); empty without loads. See
     # ``_per_load_costs`` for the allocation rule.
     per_load_eur: dict[str, float] = field(default_factory=dict)
+    # Summed slack penalty (EUR) of the columns loads report as penalty columns;
+    # kept out of ``per_load_eur`` and of the total (reporting only).
+    penalty_eur: float = 0.0
     # Unmet soft comfort energy (kWh) per load name; empty without requirements.
     comfort_slack_kwh: dict[str, float] = field(default_factory=dict)
 
@@ -783,6 +786,33 @@ def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.n
     }
 
 
+def _penalty_offsets(load: LoadModule, n_cols: int) -> list[int]:
+    """Column offsets within ``load`` that it reports as penalty columns."""
+    fn = getattr(load, "penalty_columns", None)
+    if fn is None:
+        return []
+    return [int(c) for c in fn(load.steps) if 0 <= int(c) < n_cols]
+
+
+def _non_penalty_offsets(load: LoadModule, n_cols: int) -> np.ndarray:
+    pen = set(_penalty_offsets(load, n_cols))
+    return np.asarray([c for c in range(n_cols) if c not in pen], dtype=int)
+
+
+def _penalty_total(
+    problem: Problem, idx: dict, x: np.ndarray, cost: np.ndarray
+) -> float:
+    """Summed slack penalty (EUR) over the penalty columns of every load."""
+    total = 0.0
+    for load in problem.loads:
+        cols = idx[_load_key(load)]
+        pen = _penalty_offsets(load, len(cols))
+        if pen:
+            sel = cols[pen]
+            total += float(cost[sel] @ x[sel])
+    return total
+
+
 def _per_load_costs(
     problem: Problem,
     idx: dict,
@@ -817,7 +847,8 @@ def _per_load_costs(
         draw = np.maximum(
             np.asarray(load.contribution_kwh(list(x[cols])), dtype=float), 0.0
         )
-        out[load.spec.name] = float(cost[cols] @ x[cols]) + share(draw)
+        keep = _non_penalty_offsets(load, len(cols))
+        out[load.spec.name] = float(cost[cols[keep]] @ x[cols[keep]]) + share(draw)
     for k, req in enumerate(problem.comfort):
         if req.load in out:
             out[req.load] += float(req.slack_eur_per_kwh * x[idx["comfort_slack"][k]])
@@ -1270,6 +1301,7 @@ def build_and_solve(
         forced_spill_kwh=x[idx["spill"]],
         term_values={k: float(v @ x) for k, v in terms.items()},
         per_load_eur=_per_load_costs(problem, idx, x, terms, cost),
+        penalty_eur=_penalty_total(problem, idx, x, cost),
         simultaneous_steps=tuple(int(i) for i in np.flatnonzero(both)),
         soc_balance_dual=np.asarray(h.getSolution().row_dual, dtype=float)[soc_rows],
         load_kw={

@@ -27,6 +27,9 @@ class ObjectiveBreakdown:
     # Cost per load name and "battery" plus the "house" remainder, so the
     # parts add up to ``total_eur``. Empty without loads.
     per_load_eur: Mapping[str, float] = field(default_factory=dict)
+    # Slack penalty of loads (EUR): reported only, not part of ``total_eur``
+    # and not of the per-load parts.
+    penalty_eur: float = 0.0
 
     @property
     def total_eur(self) -> float:
@@ -150,6 +153,8 @@ class PlanResult:
         }
         if self.breakdown.per_load_eur:
             out["breakdown"]["per_load_eur"] = dict(self.breakdown.per_load_eur)
+        if self.breakdown.penalty_eur:
+            out["breakdown"]["penalty_eur"] = self.breakdown.penalty_eur
         if self.comfort_slack_kwh:
             out["comfort_slack_kwh"] = dict(self.comfort_slack_kwh)
         return out
@@ -173,6 +178,7 @@ def to_plan(problem: Problem, raw: RawSolution) -> PlanResult:
         margin_eur=tv.get("margin", 0.0),
         terminal_eur=tv.get("terminal", 0.0),
         spill_penalty_eur=tv.get("spill", 0.0),
+        penalty_eur=raw.penalty_eur,
     )
     if raw.per_load_eur:
         breakdown = with_house_remainder(breakdown, raw.per_load_eur)

@@ -240,6 +240,7 @@ def round_to_hold(
         margin_eur=problem.hurdle_eur_kwh * grid_charge,
         terminal_eur=terminal_eur,
         spill_penalty_eur=old.spill_penalty_eur,
+        penalty_eur=old.penalty_eur,
     )
     if old.per_load_eur:
         # Battery share follows the rounded plan only approximately: keep the
