@@ -15,6 +15,14 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.105.md`](docs/ems-ng/
 
 - EV plan sensors: unknown with reason `not_connected` when no car is connected, and the stale EV plan is dropped (#4139).
 - Battery wear today: the DC discharge basis is exposed and the cost per cycle definition is clarified (#4140).
+- EV plan: `planned_start` and `expected_end` of the plan view land on quarter boundaries (#4145).
+- EV plan: the shadow plan is restored after a Home Assistant restart and stays pinned while the car stays connected and nothing changes; it is dropped when the car is unplugged, the departure, charger limits or efficiency change, or the energy need differs by more than 1.5 kWh (#4147).
+
+### Added
+
+- EV plan store: the shadow EV plan is persisted in its own store (`ev_plan`), backed up and never migrated, with the write site on the safety checklist (#4146).
+- Diagnostics: new read-only `planned_vs_feasible` block compares the plan with the learned power ceiling per quarter and passes through the day's skipped-hold counts and last 10 entries (#4149).
+- Diagnostics: new shadow-only `write_feasibility` block replays the writer's hold gate (daily budget, reserved slots, spacing, minimum quarters and benefit, last-slot rule) over the planned holds and reports which ones could not be carried out; nothing steers on it and no write changes (#4150).
 
 ## [1.0.0-beta.104]
 

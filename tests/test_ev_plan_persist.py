@@ -1,0 +1,93 @@
+"""``ShadowRunner._persist_ev_plan``: dirty-flag gated save of the EV plan."""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import logging
+import re
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from custom_components.alpha_ems_manager import ems_runner
+from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
+
+
+class _Store:
+    def __init__(self, fail: bool = False) -> None:
+        self.saved: list[dict[str, Any]] = []
+        self.fail = fail
+
+    async def async_save(self, data: dict[str, Any]) -> None:
+        if self.fail:
+            raise OSError("disk full")
+        self.saved.append(data)
+
+
+def _run(store: _Store | None, runner: ShadowRunner) -> None:
+    asyncio.run(runner._persist_ev_plan(SimpleNamespace(ev_plan_store=store)))
+
+
+def test_not_dirty_does_not_save() -> None:
+    store, runner = _Store(), ShadowRunner()
+    _run(store, runner)
+    assert store.saved == []
+
+
+def test_dirty_saves_once_and_clears_flag() -> None:
+    store, runner = _Store(), ShadowRunner()
+    runner._ev_plan_dirty = True
+    runner._ev_plan_saved = {"old": 1}
+    _run(store, runner)
+    assert store.saved == [{}]
+    assert runner._ev_plan_dirty is False
+    _run(store, runner)
+    assert len(store.saved) == 1
+
+
+def test_failing_save_is_swallowed_with_debug_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    runner = ShadowRunner()
+    runner._ev_plan_dirty = True
+    runner._ev_plan_saved = {"old": 1}
+    with caplog.at_level(logging.DEBUG, logger=ems_runner.__name__):
+        _run(_Store(fail=True), runner)
+    assert any(
+        r.levelno == logging.DEBUG and "EV plan not persisted" in r.getMessage()
+        for r in caplog.records
+    )
+    assert runner._ev_plan_dirty is True  # retried on the next cycle
+
+
+def test_missing_store_is_a_noop() -> None:
+    runner = ShadowRunner()
+    runner._ev_plan_dirty = True
+    _run(None, runner)
+    assert runner._ev_plan_dirty is True
+
+
+def test_restore_ev_plan_only_keeps_the_dict() -> None:
+    runner = ShadowRunner()
+    runner.restore_ev_plan({"a": 1})
+    assert runner._ev_plan_stored == {"a": 1}
+    assert runner._ev_plan_dirty is False
+
+
+def test_awaited_at_every_ev_write_persist_site() -> None:
+    src = inspect.getsource(ems_runner)
+    sites = re.findall(r"await (\w+)\._persist_ev_write\(coordinator\)\n(\s+)", src)
+    assert len(sites) == 3
+    for owner, indent in sites:
+        assert f"{indent}await {owner}._persist_ev_plan(coordinator)\n" in src
+    assert src.count("._persist_ev_plan(coordinator)") == 3
+
+
+def test_snapshot_equal_to_saved_is_not_saved_again() -> None:
+    store, runner = _Store(), ShadowRunner()
+    runner._ev_plan_saved = {}
+    runner._ev_plan_dirty = True
+    _run(store, runner)
+    assert store.saved == [] and runner._ev_plan_dirty is False

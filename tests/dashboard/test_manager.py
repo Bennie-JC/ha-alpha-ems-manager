@@ -999,6 +999,7 @@ def patch_remove_stores():
         "LearningStore",
         "EmsLearnedStore",
         "EvWriteStore",
+        "EvPlanStore",
         "OutageApprovalStore",
         "BoilerWriteStore",
         "AircoWriteStore",
