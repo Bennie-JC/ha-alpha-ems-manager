@@ -104,6 +104,7 @@ from .const import (
     EXECUTION_STOP_TIMER_NOT_REFRESHED,
     EXECUTION_STOP_WINDOW_ENDED,
     EXECUTION_TARGET_STALE_MINUTES,
+    EXECUTION_TARGET_TOLERANCE_KWH,
     INHIBIT_OWN_DISPATCH_RELEASING,
     MIN_SAFETY_BUY_KWH,
     OWNERSHIP_DEGRADED,
@@ -135,7 +136,7 @@ from .control import ControlIntent
 #: One state-space bucket. Chasing the last fraction of a bucket would keep a
 #: dispatch armed for energy the lattice cannot express, and the plan was quantised
 #: on that grid in the first place.
-TARGET_TOLERANCE_KWH: float = 0.25
+TARGET_TOLERANCE_KWH: float = EXECUTION_TARGET_TOLERANCE_KWH
 
 #: How far ahead a run may start and still be worth arming for, in minutes.
 #:
