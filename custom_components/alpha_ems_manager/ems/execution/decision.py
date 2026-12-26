@@ -15,6 +15,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from ...const import (
+    EXECUTION_TARGET_TOLERANCE_KWH,
     HOLD_NOT_EXECUTABLE,
     MIN_SAFETY_BUY_KWH,
     REASON_BELOW_RESERVE,
@@ -26,6 +27,7 @@ from .translate import (
     ACTION_DISCHARGE,
     ACTION_EXPORT,
     ACTION_HOLD,
+    BELOW_MINIMUM,
     STEP_H,
 )
 
@@ -93,6 +95,57 @@ def mark_recovery_rows(
                 remaining = 0.0
         out.append(row)
     return tuple(out)
+
+
+def _hold_met_runs(
+    rows: list[RowSpec], *, floor_kwh: float, soc_kwh: float | None
+) -> tuple[RowSpec, ...]:
+    """Second pass: a charge run execution treats as target met becomes a hold.
+
+    Runs are grouped like ``lp_target_classified`` (with a recovery row: the
+    recovery rows and the rest apart, else one group). A recovery run is cut to
+    the shortfall; another run is the sum of its pass-1 kept energy. At or below
+    ``EXECUTION_TARGET_TOLERANCE_KWH`` (same ``<=`` as ``demand_for``) every
+    decision of the run is a ``below_minimum_delivery`` hold of 0 kW; the
+    purchase class stays for diagnostics. Refused rows are not part of a run.
+    """
+    charging = [
+        i
+        for i, r in enumerate(rows)
+        if r.action == ACTION_CHARGE
+        and not r.not_executable
+        and r.decision is not None
+        and r.decision.action == ACTION_CHARGE
+        and r.decision.refusal is None
+    ]
+    marked = any(rows[i].recovery for i in charging)
+    groups: dict[bool, list[int]] = {}
+    for i in charging:
+        groups.setdefault(rows[i].recovery if marked else False, []).append(i)
+    floor = max(0.0, _finite(floor_kwh) or 0.0)
+    soc = _finite(soc_kwh)
+    for recovery, indexes in groups.items():
+        if recovery:
+            energy = sum(rows[i].battery_kwh for i in indexes)
+            if soc is not None:
+                energy = min(energy, max(0.0, floor - soc))
+        else:
+            energy = sum(rows[i].decision.power_kw * STEP_H for i in indexes)
+        if energy > EXECUTION_TARGET_TOLERANCE_KWH:
+            continue
+        for i in indexes:
+            old = rows[i].decision
+            rows[i] = replace(
+                rows[i],
+                decision=replace(
+                    old,
+                    action=ACTION_HOLD,
+                    power_kw=0.0,
+                    reason=BELOW_MINIMUM,
+                    refusal=None,
+                ),
+            )
+    return tuple(rows)
 
 
 def decide_quarter(
@@ -190,7 +243,7 @@ def attach_decisions(
                 ),
             )
         out.append(row)
-    return tuple(out)
+    return _hold_met_runs(out, floor_kwh=floor_kwh, soc_kwh=soc_kwh)
 
 
 def decision_at(
