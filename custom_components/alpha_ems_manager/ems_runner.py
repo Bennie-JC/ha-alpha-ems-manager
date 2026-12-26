@@ -3027,6 +3027,42 @@ def _period_start(cfg: Any) -> tuple[int, int]:
     return month, day
 
 
+def _airco_inputs_guarded(
+    coordinator: Any,
+    options: Mapping[str, Any],
+    horizon_steps: int,
+    now: datetime,
+    view: Any,
+    plan_starts: Any,
+    failed: list[str],
+) -> tuple[list[Any], Any]:
+    """Airco room inputs and fallback input; a fault leaves the airco out."""
+    try:
+        room_inputs = airco_room_inputs(
+            coordinator,
+            options,
+            horizon_steps,
+            now=now,
+            weather=getattr(coordinator, "weather", None),
+            step_times=plan_starts,
+            tz=view.tz,
+        )
+        if room_inputs:
+            return room_inputs, room_inputs[0][1]
+        airco = airco_from_options(
+            coordinator,
+            options,
+            horizon_steps,
+            now=now,
+            weather=getattr(coordinator, "weather", None),
+        )
+        return room_inputs, airco
+    except Exception as err:
+        _LOGGER.warning("Airco inputs left out of the plan: %s", type(err).__name__)
+        failed.append("airco")
+        return [], None
+
+
 def snapshot_from_refresh(
     coordinator: Any,
     now: datetime,
@@ -3178,25 +3214,10 @@ def snapshot_from_refresh(
         market = []
     learned = getattr(coordinator, "learned_battery", None)
     learned_confidence = getattr(learned, "confidence", None)
-    room_inputs = airco_room_inputs(
-        coordinator,
-        options,
-        horizon_steps,
-        now=now,
-        weather=getattr(coordinator, "weather", None),
-        step_times=plan_starts,
-        tz=view.tz,
+    airco_failed: list[str] = []
+    room_inputs, airco = _airco_inputs_guarded(
+        coordinator, options, horizon_steps, now, view, plan_starts, airco_failed
     )
-    if room_inputs:
-        airco = room_inputs[0][1]
-    else:
-        airco = airco_from_options(
-            coordinator,
-            options,
-            horizon_steps,
-            now=now,
-            weather=getattr(coordinator, "weather", None),
-        )
     # A reason of the window-wide assessment that no step carries covers every
     # quarter; otherwise a confirmed leading prefix is planned and steered alone.
     window_wide = bool(by_step.global_reasons) or bool(
@@ -3320,6 +3341,7 @@ def snapshot_from_refresh(
         steering=str(parse_steering(options.get(CONF_STEERING))),
         airco=airco,
         aircos=tuple(i for _, i in room_inputs) or _airco_units(airco, options),
+        input_build_failed=tuple(airco_failed),
         airco_room_ids=tuple(r for r, _ in room_inputs),
         boiler=boiler_from_options(coordinator, options, horizon_steps),
         later_outlook=outlook,
@@ -4017,6 +4039,10 @@ class ShadowRunner:
     #: Summary of the boiler row of the last solve (memory only); see
     #: ``last_boiler_plan_summary``.
     _last_boiler_plan_summary: dict[str, Any] | None = None
+    #: Devices left out of this round's plan after a build fault (per round).
+    _snapshot_build_failed: tuple[str, ...] = ()
+    _bridge_build_failed: tuple[str, ...] = ()
+    _ev_build_failed: bool = False
     #: Last-written airco setpoint, the yield window (memory only) and intent.
     airco_write: AircoWriteState = field(default_factory=AircoWriteState)
     airco_ownership: OwnershipState = field(default_factory=OwnershipState)
@@ -4173,6 +4199,13 @@ class ShadowRunner:
             ),
             "dropped_devices": list(getattr(outcome, "dropped_devices", ()) or ()),
             "dropped_reasons": dict(getattr(outcome, "dropped_reasons", {}) or {}),
+            "input_build_failed": sorted(
+                {
+                    *self._snapshot_build_failed,
+                    *self._bridge_build_failed,
+                    *(("ev",) if self._ev_build_failed else ()),
+                }
+            ),
             "solved_at": dt_util.utcnow().isoformat(),
             "rows": None,
             "first_quarter": None,
@@ -4329,7 +4362,11 @@ class ShadowRunner:
             - timedelta(hours=1),
             now,
         )
+        self._snapshot_build_failed = ()
+        self._bridge_build_failed = ()
+        self._ev_build_failed = False
         snapshot = snapshot_from_refresh(coordinator, now, view, sources, year_points)
+        self._snapshot_build_failed = tuple(snapshot.input_build_failed)
         self.year_totals = snapshot.year_totals
         self.netting_headroom = snapshot.netting_headroom
         from .ems_runtime.weather_notice import sync_weather_issue
@@ -4383,6 +4420,7 @@ class ShadowRunner:
         self.strategy_season = getattr(snapshot, "strategy_season", None)
         self.curtail_reason = curtail_decision(snapshot)[1]
         result = build_problem_inputs(snapshot)
+        self._bridge_build_failed = tuple(result.device_build_failed)
         self.last_reason = result.reason
         self.netting = result.netting
         self.measured_soc_kwh = None
@@ -7241,6 +7279,7 @@ class ShadowRunner:
 
     def _with_ev(self, coordinator: Any, now: datetime, inputs: Any) -> Any:
         """Add the EV to the problem when planned; never raises, never writes."""
+        self._ev_build_failed = False
         try:
             if not ev_allowed_by_outage(_outage_state_of(coordinator)):
                 # Outage management has priority: no EV load, intent stays off.
@@ -7417,32 +7456,40 @@ class ShadowRunner:
         if limit is not None:
             problem = replace(problem, max_import_kw=limit)
         ev_rows = ev_phase_indices(ev_phase_count(options))
-        problem = JointProblemBuilder(problem).add_ev(ev.spec, phases=ev_rows).build()
-        fallback = inputs.fallback_problem
-        if fallback is not None:
-            try:
-                short = ev_spec_from_state(
-                    options,
-                    state,
-                    now,
-                    steps=fallback.steps,
-                    step_hours=fallback.step_h,
-                ).spec
-            except Exception:
-                short = None
-            # Without a matching EV spec the fallback would plan another problem.
-            fallback = (
-                JointProblemBuilder(fallback).add_ev(short, phases=ev_rows).build()
-                if short is not None
-                else None
+        try:
+            problem = (
+                JointProblemBuilder(problem).add_ev(ev.spec, phases=ev_rows).build()
             )
-            if fallback is not None and limit is not None:
-                fallback = replace(fallback, max_import_kw=limit)
-        return replace(
-            inputs,
-            problem=problem,
-            fallback_problem=fallback,
-        )
+            fallback = inputs.fallback_problem
+            if fallback is not None:
+                try:
+                    short = ev_spec_from_state(
+                        options,
+                        state,
+                        now,
+                        steps=fallback.steps,
+                        step_hours=fallback.step_h,
+                    ).spec
+                except Exception:
+                    short = None
+                # Without a matching EV spec the fallback would plan another problem.
+                fallback = (
+                    JointProblemBuilder(fallback).add_ev(short, phases=ev_rows).build()
+                    if short is not None
+                    else None
+                )
+                if fallback is not None and limit is not None:
+                    fallback = replace(fallback, max_import_kw=limit)
+            return replace(
+                inputs,
+                problem=problem,
+                fallback_problem=fallback,
+            )
+        except Exception as err:
+            # A fault while joining the EV load: plan without the EV.
+            _LOGGER.warning("EV load left out of the plan: %s", type(err).__name__)
+            self._ev_build_failed = True
+            return inputs
 
     def note_price_event(self, at: datetime) -> None:
         """Remember when a changed price signature was seen (first one wins)."""
