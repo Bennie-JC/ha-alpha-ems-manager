@@ -204,6 +204,7 @@ from .ems_runner import (
     boiler_draw_profile_summary,
     boiler_legionella_report,
     boiler_planning_state,
+    effective_boiler_power,
     ev_options,
     observed_outdoor_c,
 )
@@ -2247,7 +2248,10 @@ def _boiler_power_levels_report(
     """Learned boiler heat-pump and element level (kW) with quarter counts.
 
     With ``configured_kw`` it adds the configured maximum against the measured
-    element peak and a text advice line (the setting is never changed).
+    element peak and a text advice line (the setting is never changed). It also
+    adds ``effective_kw`` and ``source`` (``learned_peak`` or ``option``), the
+    value the planner derives; the legionella reachability fallback only exists
+    during a plan, so it is not reflected here (see ``element_peak_cap_dropped``).
     """
     raw = (
         state.extra.get("boiler_power_levels")
@@ -2287,19 +2291,35 @@ def _boiler_power_levels_report(
         )
         report["configured_max_kw"] = configured_kw
         report["measured_max_kw"] = measured
-        if measured is not None and measured < configured_kw:
+        hp = report["heat_pump_kw"]
+        hp_kw = (
+            float(hp)
+            if isinstance(hp, (int, float)) and not isinstance(hp, bool)
+            else None
+        )
+        effective = effective_boiler_power(configured_kw, measured, hp_kw)
+        learned = effective < configured_kw
+        report["effective_kw"] = effective
+        report["source"] = "learned_peak" if learned else "option"
+        if learned:
             report["advice"] = (
                 f"The measured element peak ({measured:g} kW) is below the "
                 f"configured maximum ({configured_kw:g} kW): planning uses the "
                 "measured value; consider lowering the setting."
             )
-        elif measured is not None:
+        elif measured is None:
+            report["advice"] = "No measured element peak yet: the setting is used."
+        elif measured >= configured_kw:
             report["advice"] = (
                 f"The configured maximum ({configured_kw:g} kW) is at or below "
                 f"the measured element peak ({measured:g} kW): the setting is used."
             )
         else:
-            report["advice"] = "No measured element peak yet: the setting is used."
+            report["advice"] = (
+                f"The measured element peak ({measured:g} kW) is at or below the "
+                "learned heat-pump level, so it is not treated as the element: "
+                f"the setting ({configured_kw:g} kW) is used."
+            )
     return report
 
 

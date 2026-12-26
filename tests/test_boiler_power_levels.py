@@ -434,3 +434,47 @@ def test_peak_cap_drop_is_noted_for_the_plan_report() -> None:
         "legionella_unreachable"
     )
     r._boiler_build(_coord(_lv(2.4), tracker=_due_tracker()), OPTS, 192, T0)
+
+
+# --- effective power and source in the report (issue 4257) -------------------
+
+
+@pytest.mark.parametrize(
+    ("levels", "effective", "source"),
+    [
+        ({"heat_pump_kw": 0.55, "element_peak_kw": 2.3}, 2.3, "learned_peak"),
+        ({"heat_pump_kw": 2.3, "element_peak_kw": 2.3}, 4.0, "option"),
+        ({"heat_pump_kw": 0.55, "element_peak_kw": None}, 4.0, "option"),
+        ({"heat_pump_kw": 0.55, "element_peak_kw": 4.0}, 4.0, "option"),
+        ({"heat_pump_kw": 0.55, "element_peak_kw": 5.0}, 4.0, "option"),
+    ],
+)
+def test_report_effective_power_matches_runner(levels, effective, source) -> None:
+    import copy
+
+    from custom_components.alpha_ems_manager import diagnostics as d
+
+    coord = _coord(levels)
+    calls: list = []
+    coord.hass.services = SimpleNamespace(async_call=lambda *a, **k: calls.append(a))
+    opts = dict(OPTS)
+    before = copy.deepcopy(opts)
+    rep = d._boiler_power_levels_report(coord.ems_learned, 4.0)
+    assert rep["effective_kw"] == pytest.approx(effective)
+    assert rep["source"] == source
+    assert rep["effective_kw"] == pytest.approx(r.boiler_effective_power_kw(coord, 4.0))
+    assert opts == before  # test_effective_power_does_not_write_options
+    assert calls == []
+
+
+def test_peak_at_heat_pump_level_advice_does_not_claim_measured() -> None:
+    from custom_components.alpha_ems_manager import diagnostics as d
+
+    coord = _coord({"heat_pump_kw": 2.3, "element_peak_kw": 2.3})
+    rep = d._boiler_power_levels_report(coord.ems_learned, 4.0)
+    assert "planning uses the measured value" not in rep["advice"]
+    assert "setting" in rep["advice"] and "heat-pump" in rep["advice"]
+    learned = d._boiler_power_levels_report(
+        _coord({"heat_pump_kw": 0.55, "element_peak_kw": 2.3}).ems_learned, 4.0
+    )
+    assert "2.3" in learned["advice"] and "measured value" in learned["advice"]

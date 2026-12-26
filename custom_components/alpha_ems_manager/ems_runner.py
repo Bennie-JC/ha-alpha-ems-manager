@@ -769,6 +769,21 @@ def _note_peak_cap_dropped(coordinator: Any, dropped: bool) -> None:
         coordinator._boiler_peak_cap_dropped = dropped
 
 
+def effective_boiler_power(
+    power: float, peak: float | None, hp_kw: float | None
+) -> float:
+    """``min(power, peak)`` when the peak is above the heat-pump level, else ``power``.
+
+    A peak at or below the learned heat-pump level means the element was never
+    seen and is ignored; no peak or a peak at or above ``power`` keeps ``power``.
+    """
+    if peak is None or peak >= power:
+        return power
+    if hp_kw is not None and peak <= hp_kw:
+        return power
+    return peak
+
+
 def boiler_effective_power_kw(coordinator: Any, power: float) -> float:
     """``min(configured maximum, measured element peak)`` for planning.
 
@@ -776,13 +791,11 @@ def boiler_effective_power_kw(coordinator: Any, power: float) -> float:
     (a peak at heat-pump level means the element was never seen). The option
     itself is never changed.
     """
-    peak = _learned_element_peak_kw(coordinator)
-    if peak is None or peak >= power:
-        return power
-    hp_kw = _learned_heat_pump_kw(coordinator)
-    if hp_kw is not None and peak <= hp_kw:
-        return power
-    return peak
+    return effective_boiler_power(
+        power,
+        _learned_element_peak_kw(coordinator),
+        _learned_heat_pump_kw(coordinator),
+    )
 
 
 def _learned_boiler_thermal(coordinator: Any) -> tuple[float | None, float | None]:
