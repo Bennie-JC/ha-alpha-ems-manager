@@ -643,7 +643,6 @@ from .ems.ev.const import (
     COUNTER_DELTA_REASON_ENERGY_ENTITY_UNSET,
     COUNTER_DELTA_REASON_NO_READING_TODAY,
 )
-from .ems.ev.detect import usable_ev_energy_entity
 from .ems.ev.plan_compare import PLAN_KEYS, START_PLAN_KEY
 from .ems.ev.sessions import (
     MIN_CHARGING_KW,
@@ -891,6 +890,7 @@ from .energy_balance import (
     measure_coherence,
 )
 from .ev_adapter import ev_phase_count
+from .ev_energy_entity import usable_ev_energy_entity
 from .execution import (
     ADMISSION_REANCHORED_NEXT_QUARTER,
     ADMISSION_REFUSED_ABANDONED,

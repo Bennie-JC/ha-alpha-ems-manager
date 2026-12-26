@@ -265,7 +265,11 @@ def _record(coordinator: Any) -> None:
 async def test_open_run_gives_one_ev_q_row_per_quarter_no_duplicate(
     hass: Any,
 ) -> None:
-    run = _open_run({"kwh": 3.0, "quarter_kwh": [1.0, 1.0]}, (1.0, 0.5, 0.25))
+    start_plan = [
+        {"slot": "2030-01-01T08:00:00+00:00", "kwh": 1.0},
+        {"slot": "2030-01-01T08:15:00+00:00", "kwh": 1.0},
+    ]
+    run = _open_run({"start_plan": start_plan}, (1.0, 0.5, 0.25))
     coordinator, log = await _ev_q_coordinator(hass, run)
     coordinator.price_history = {run.start: 0.2}
     for _ in range(3):

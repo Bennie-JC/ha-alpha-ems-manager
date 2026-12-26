@@ -131,11 +131,15 @@ async def test_async_run_writes_only_when_not_suspended(state, writes) -> None:
     snapshot = SimpleNamespace(
         price_low_confidence=(),
         year_totals=None,
+        input_build_failed=(),
         netting_headroom=None,
         pv_curtail_supported=False,
     )
     built = SimpleNamespace(
-        reason=ems_runner.OK, inputs=SimpleNamespace(problem=None), netting=None
+        reason=ems_runner.OK,
+        inputs=SimpleNamespace(problem=None),
+        netting=None,
+        device_build_failed=(),
     )
     base = "custom_components.alpha_ems_manager.ems_runtime."
     with (

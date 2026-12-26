@@ -182,7 +182,6 @@ from .ems.ev.const import (
     HEALTH_STALE,
     REASON_ALREADY_AT_TARGET,
 )
-from .ems.ev.detect import usable_ev_energy_entity
 from .ems.ev.expectation import session_expectation
 from .ems.ev.health import assess_reading
 from .ems.ev.learn import learned_kwh_per_pct
@@ -547,6 +546,7 @@ from .ev_adapter import (
     ev_readback_status,
     ev_write_allowed,
 )
+from .ev_energy_entity import usable_ev_energy_entity
 from .forecast import blend_slot
 from .net_return import (
     _STEP,
