@@ -5837,6 +5837,13 @@ class ShadowRunner:
         except Exception:
             return None
 
+    def ev_exit_check_inputs(self) -> tuple[dict[str, Any], str | None]:
+        """Plain inputs of the shadow-exit checklist: persisted write state, outcome.
+
+        Read-only: the same snapshot that is persisted, no write and no service call.
+        """
+        return self.ev_write.snapshot(), self._ev_plan_restore_outcome
+
     def ev_shadow_diagnostics(self, coordinator: Any) -> dict[str, Any] | None:
         """The ``ev_shadow`` diagnostics block; unknown values are ``None``.
 
