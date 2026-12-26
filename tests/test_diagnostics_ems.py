@@ -950,6 +950,8 @@ async def test_device_demand_exposes_learned_boiler_power_levels(
         "element_peak_reason": "no_boiler_series",
         "configured_max_kw": block["configured_max_kw"],
         "measured_max_kw": None,
+        "effective_kw": block["configured_max_kw"],
+        "source": "option",
     }
     assert isinstance(block["configured_max_kw"], float)
     levels = {
@@ -973,6 +975,9 @@ async def test_device_demand_exposes_learned_boiler_power_levels(
     assert got["element_peak_reason"] == "learned"
     assert got["configured_max_kw"] == block["configured_max_kw"]
     assert "2.9" in got["advice"]
+    # default option 2.0 is below the learned peak 2.9: the option is used
+    assert got["configured_max_kw"] == 2.0
+    assert got["source"] == "option" and got["effective_kw"] == 2.0
 
 
 async def test_device_demand_exposes_learned_boiler_thermal(

@@ -306,3 +306,10 @@ def test_boiler_dropped_keeps_solver_failed_and_exposes_the_marker() -> None:
     assert block["boiler_dropped_reason"] == "boiler_infeasible"
     assert all(block[k] is None for k in NUMERIC)
     json.dumps(block)
+
+
+def test_plan_report_still_carries_peak_cap_dropped_reason() -> None:
+    coord = SimpleNamespace(_boiler_peak_cap_dropped=True)
+    assert _boiler_plan_report(coord)["element_peak_cap_dropped_reason"] == (
+        "legionella_unreachable"
+    )
