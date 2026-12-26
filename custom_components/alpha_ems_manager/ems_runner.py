@@ -280,6 +280,7 @@ from .ems.forecast.device_demand_resolve import (
 )
 from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.error_trend import apply_bias_factor, apply_intraday_factors
+from .ems.forecast.holidays import is_dutch_public_holiday
 from .ems.forecast.load import BiasCorrectedLoadForecaster
 from .ems.forecast.load_components import (
     BOILER_OK,
@@ -2851,7 +2852,13 @@ def _extended_load(
     if view is not None and history:
         try:
             modelled = extend_load_days(
-                view.tz, now, load, view.today + timedelta(days=2), 2, history
+                view.tz,
+                now,
+                load,
+                view.today + timedelta(days=2),
+                2,
+                history,
+                is_holiday=is_dutch_public_holiday,
             )
         except Exception:
             _LOGGER.debug("Day-type load extension failed", exc_info=True)
