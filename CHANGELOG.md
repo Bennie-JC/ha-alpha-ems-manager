@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Diagnostics: new read-only `planned_vs_feasible` block compares the plan with the learned power ceiling per quarter and passes through the day's skipped-hold counts and last 10 entries (#4149).
+
 ## [1.0.0-beta.103]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.103.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.103.md). Published as a full release (Latest) with the `release.yml` default.
