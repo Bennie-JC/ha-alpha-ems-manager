@@ -417,7 +417,13 @@ def test_runner_hands_side_plan_to_coordinator_as_plan_dict(monkeypatch) -> None
     coordinator = SimpleNamespace(note_ev_plan=notes.append)
     runner._note_ev_plan_snapshot(coordinator)
     (plan,) = notes
-    assert set(plan) == set(PLAN)
+    assert set(plan) == set(PLAN) | {"start_plan"}
+    assert [(e["kwh"], e["price"]) for e in plan["start_plan"]] == [
+        (0.0, 0.3),
+        (1.0, 0.1),
+        (2.75, 0.2),
+    ]
+    assert plan["start_plan"][1]["slot"] == (at + timedelta(minutes=15)).isoformat()
     assert plan["start"] == (at + timedelta(minutes=15)).isoformat()
     assert plan["kwh"] == pytest.approx(3.75)
     assert plan["kwh_per_pct"] == pytest.approx(60.0 / 100 / 0.9)
@@ -533,3 +539,31 @@ async def test_registered_kwh_saved_and_restored(
     store.async_load = AsyncMock(side_effect=OSError("x"))
     await coordinator.async_prepare()
     assert coordinator._ev_registered_kwh == {}
+
+
+async def test_start_plan_is_frozen_for_the_session_and_capped(
+    hass, setup_integration, monkeypatch
+) -> None:
+    """AC-1, AC-2: the first start plan is kept (cut to 96); a replan is ignored."""
+    from custom_components.alpha_ems_manager.ems.ev.plan_compare import (
+        start_plan_from_side,
+    )
+
+    coordinator, start = await _setup(hass, setup_integration, monkeypatch)
+    at = datetime(2026, 6, 2, 10, 0)
+    first = start_plan_from_side([1.0] * 120, [0.2] * 120, at, 0.25)
+    assert len(first) == 96
+    replan = start_plan_from_side([4.0] * 10, [0.9] * 10, at, 0.25)
+    set_sensor(hass, HOUSE_LOAD, "500", "W")
+    for minute in range(16):
+        moment = start + timedelta(minutes=minute)
+        set_sensor(hass, EV_POWER, str(_power(minute)), "W")
+        coordinator._sample(moment)
+        coordinator.record_ev_connection(moment, minute >= 10)
+        if minute == 12:
+            coordinator.note_ev_plan({**PLAN, "start_plan": first})
+        if minute == 14:
+            coordinator.note_ev_plan({**PLAN_B, "start_plan": replan})
+    snapshot = coordinator.ev_start_plan_snapshot()
+    assert snapshot["start_plan"] == first and len(snapshot["start_plan"]) == 96
+    assert snapshot["kwh"] == PLAN["kwh"]

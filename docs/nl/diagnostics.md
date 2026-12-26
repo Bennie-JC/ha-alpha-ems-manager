@@ -751,7 +751,7 @@ Altijd aanwezig: een lijst van drie checks, elk `{name, status, evidence}` met `
 
 ## Welke EV-sessies zijn vastgelegd? (`ev_sessions`-blok)
 
-Altijd aanwezig, ook zonder sessies of als de coordinator er geen heeft (dan zijn de tellers 0 en is `newest` leeg). Velden: `total` (bewaarde sessies), `window_known` en `window_unknown` (sessies met en zonder bekend aansluitvenster) en `newest` (hoogstens 5 sessies, nieuwste eerst). Elke genoemde sessie heeft `start`, `plug_in`, `unplug`, `available_min` (minuten van aansluiten tot loskoppelen), `charging_min` (minuten dat er echt geladen is binnen dat venster), `kwh` en `window_known`. Is het venster onbekend, dan is `window_known` `false` en zijn de velden voor aansluiten, loskoppelen en minuten `null`, nooit 0: onbekend blijft onbekend.
+Altijd aanwezig, ook zonder sessies of als de coordinator er geen heeft (dan zijn de tellers 0 en is `newest` leeg). Velden: `total` (bewaarde sessies), `window_known` en `window_unknown` (sessies met en zonder bekend aansluitvenster) en `newest` (hoogstens 5 sessies, nieuwste eerst). Elke genoemde sessie heeft `start`, `plug_in`, `unplug`, `available_min` (minuten van aansluiten tot loskoppelen), `charging_min` (minuten dat er echt geladen is binnen dat venster), `kwh` en `window_known`. `start_plan` toont `entries` en `total_kwh` van het per kwartier vastgelegde plan bij de start van de open aansluitsessie (hoogstens 96 kwartieren; beide `null` zonder plan). Is het venster onbekend, dan is `window_known` `false` en zijn de velden voor aansluiten, loskoppelen en minuten `null`, nooit 0: onbekend blijft onbekend.
 
 ## Wat zou de EV-lader doen? (`ev_shadow`-blok)
 

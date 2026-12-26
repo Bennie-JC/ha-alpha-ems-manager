@@ -798,3 +798,52 @@ def test_agreement_cases_leave_the_full_ev_decision_unchanged(
     assert after == before
     assert after["connected_source"] == "ev_state_entity"
     assert after["sends"] == []
+
+
+def _ev_q_rows(plan, snapshot=None):
+    from datetime import UTC, datetime
+
+    start = datetime(2030, 1, 1, 8, 0, tzinfo=UTC)
+    run = SimpleNamespace(start=start, quarter_kwh=(1.0, 2.0, 3.0), plan=plan)
+    rows = []
+
+    class _Log:
+        def put(self, row):
+            rows.append(row)
+            return True
+
+    coordinator = SimpleNamespace(
+        ev_open_run=lambda: run, ev_start_plan_snapshot=lambda: snapshot
+    )
+    ems_runner.ShadowRunner._record_shadow_ev_quarter_rows(
+        coordinator,
+        _Log(),
+        set(),
+        {start + timedelta(minutes=15 * i): 0.2 for i in range(3)},
+    )
+    return rows
+
+
+def test_ev_q_planned_kwh_comes_from_the_start_plan_entry_of_the_slot() -> None:
+    """AC-3: kwh of the matching entry; no plan or no slot gives None / no_plan."""
+    from datetime import UTC, datetime, timedelta
+
+    start = datetime(2030, 1, 1, 8, 0, tzinfo=UTC)
+    entries = [
+        {
+            "slot": (start + timedelta(minutes=15 * i)).isoformat(),
+            "kwh": k,
+            "price": 0.2,
+        }
+        for i, k in ((0, 0.5), (2, 0.0))
+    ]
+    rows = _ev_q_rows(None, {"start_plan": entries})
+    assert [r["wk"] for r in rows] == [0.5, None, 0.0]
+    assert [r["r"] for r in rows] == [None, "no_plan", None]
+    for snapshot in (None, {}, {"start_plan": []}):
+        rows = _ev_q_rows(None, snapshot)
+        assert [r["wk"] for r in rows] == [None] * 3
+        assert {r["r"] for r in rows} == {"no_plan"}
+    # a run plan that carries the start plan is used first
+    rows = _ev_q_rows({"start_plan": entries}, None)
+    assert rows[0]["wk"] == 0.5

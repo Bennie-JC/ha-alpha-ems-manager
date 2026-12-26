@@ -301,7 +301,13 @@ async def test_diagnostics_ev_sessions_section(
     coordinator = setup_integration.runtime_data
     coordinator.ev_sessions = []
     before = await async_get_config_entry_diagnostics(hass, setup_integration)
-    empty = {"total": 0, "window_known": 0, "window_unknown": 0, "newest": []}
+    empty = {
+        "total": 0,
+        "window_known": 0,
+        "window_unknown": 0,
+        "newest": [],
+        "start_plan": {"entries": None, "total_kwh": None},
+    }
     assert before["ev_sessions"] == empty
     del coordinator.ev_sessions  # a coordinator without the attribute
     missing = await async_get_config_entry_diagnostics(hass, setup_integration)
@@ -2038,3 +2044,19 @@ def test_gap_per_quarter_is_bounded_to_the_newest_rows_with_a_total() -> None:
     assert out["per_day"] == []
     assert len(rows) == 192  # the input is not mutated
     assert _bound_gap_per_quarter({"per_quarter": []})["per_quarter_total"] == 0
+
+
+async def test_diagnostics_ev_sessions_show_start_plan_count_and_total(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-5: entry count and total kWh of the frozen start plan."""
+    coordinator = setup_integration.runtime_data
+    plan = {
+        "start_plan": [
+            {"slot": f"2030-01-01T08:{m:02d}:00+00:00", "kwh": 1.5, "price": 0.2}
+            for m in (0, 15, 30)
+        ]
+    }
+    coordinator.ev_start_plan_snapshot = lambda: plan
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["ev_sessions"]["start_plan"] == {"entries": 3, "total_kwh": 4.5}

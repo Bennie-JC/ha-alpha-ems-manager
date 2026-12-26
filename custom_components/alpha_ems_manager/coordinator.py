@@ -644,7 +644,7 @@ from .ems.ev.const import (
     COUNTER_DELTA_REASON_NO_READING_TODAY,
 )
 from .ems.ev.detect import usable_ev_energy_entity
-from .ems.ev.plan_compare import PLAN_KEYS
+from .ems.ev.plan_compare import PLAN_KEYS, START_PLAN_KEY
 from .ems.ev.sessions import (
     MIN_CHARGING_KW,
     ChargeSession,
@@ -13339,6 +13339,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             tuple(sorted((d, round(v, 2)) for d, v in self._ev_registered_kwh.items())),
         )
 
+    def ev_start_plan_snapshot(self) -> Mapping[str, Any] | None:
+        """The frozen plan snapshot of the open plug-in window, or ``None``."""
+        try:
+            window = self._ev_tracker.open_window()
+            if window is None or window.plug_in is None:
+                return None
+            return self._ev_plan_snapshots.get(window.plug_in.isoformat())
+        except Exception:
+            return None
+
     def note_ev_plan(self, plan: Mapping[str, Any] | None) -> None:
         """Keep the first shadow plan of the open plug-in window (never raises).
 
@@ -13354,7 +13364,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             key = window.plug_in.isoformat()
             if key in self._ev_plan_snapshots:
                 return
-            self._ev_plan_snapshots[key] = {k: plan.get(k) for k in PLAN_KEYS}
+            snapshot = {k: plan.get(k) for k in PLAN_KEYS}
+            if plan.get(START_PLAN_KEY):
+                snapshot[START_PLAN_KEY] = plan[START_PLAN_KEY]
+            self._ev_plan_snapshots[key] = snapshot
             while len(self._ev_plan_snapshots) > EV_PENDING_LIMIT:
                 del self._ev_plan_snapshots[next(iter(self._ev_plan_snapshots))]
         except Exception:
