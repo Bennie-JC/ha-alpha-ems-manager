@@ -13,11 +13,12 @@ an empty state and stays available for a fixed version or manual inspection.
 from __future__ import annotations
 
 import logging
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from .const import (
     AIRCO_WRITE_STORAGE_KEY,
@@ -35,6 +36,7 @@ from .const import (
 from .ems.ev.sessions import (
     ChargeSession,
     plan_snapshots_from_payload,
+    registered_kwh_from_payload,
     sessions_from_payload,
     sessions_to_payload,
     sessions_tracker_from_payload,
@@ -429,11 +431,31 @@ class EvSessionStore(Store[dict[str, Any]]):
             return {}
         return plan_snapshots_from_payload(raw)
 
+    async def async_load_registered_kwh(
+        self, now: datetime, today: date
+    ) -> dict[date, float]:
+        """Stored per-day EV kWh (today, yesterday; fresh save only), else ``{}``."""
+        try:
+            raw = await self.async_load()
+        except Exception:
+            return {}
+        return registered_kwh_from_payload(raw, now, today)
+
     async def async_save_sessions(
         self,
         sessions: list[ChargeSession],
         tracker: dict[str, Any] | None = None,
         plan_snapshots: dict[str, dict[str, Any]] | None = None,
+        registered_kwh: dict[date, float] | None = None,
     ) -> None:
-        """Write sessions (pruned to the newest bound), tracker and snapshots."""
-        await self.async_save(sessions_to_payload(sessions, tracker, plan_snapshots))
+        """Write sessions (pruned to the newest bound), tracker, snapshots and
+        the per-day registered kWh (stamped with the save time)."""
+        await self.async_save(
+            sessions_to_payload(
+                sessions,
+                tracker,
+                plan_snapshots,
+                registered_kwh,
+                dt_util.utcnow() if registered_kwh else None,
+            )
+        )

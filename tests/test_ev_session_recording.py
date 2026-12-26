@@ -102,6 +102,10 @@ async def test_save_only_when_changed(hass, setup_integration, monkeypatch) -> N
     coordinator, start = await _setup(hass, setup_integration, monkeypatch)
     conn = lambda m: 10 <= m < 130  # noqa: E731
     _cycles(hass, coordinator, start, 100, _power, conn)
+    # The registered kWh is part of the saved payload (#4205): the settling
+    # refresh prunes the synthetic past day, so let that change be saved first.
+    await hass.async_block_till_done()
+    coordinator.record_ev_connection(start + timedelta(minutes=100), True)
     await hass.async_block_till_done()
     saves = coordinator._ev_session_store.async_save_sessions
     count = saves.await_count
@@ -481,3 +485,49 @@ async def test_shadow_actual_reads_the_real_coordinator_open_run(
     assert actual["cost_basis"] == "weighted"
     assert actual["cost_eur"] == pytest.approx(run.kwh * 0.20, abs=1e-3)
     assert coordinator.ev_sessions == [old]
+
+
+async def test_registered_kwh_saved_and_restored(
+    hass, setup_integration, monkeypatch
+) -> None:
+    """AC-1/AC-4: accumulation is saved, and a restart restores it."""
+    from datetime import date
+
+    coordinator, start = await _setup(hass, setup_integration, monkeypatch)
+    saves = coordinator._ev_session_store.async_save_sessions
+    coordinator._ev_registered_kwh = {date(2026, 6, 2): 3.0}
+    coordinator._ev_saved_payload = coordinator._ev_payload_key()
+    base = coordinator._ev_payload_key()
+    coordinator._ev_registered_kwh[date(2026, 6, 2)] = 3.004
+    assert coordinator._ev_payload_key() == base  # under 0.01 kWh: same key
+    coordinator._ev_registered_kwh[date(2026, 6, 2)] = 3.02
+    assert coordinator._ev_payload_key() != base
+    before = saves.await_count
+    coordinator.record_ev_connection(start, False)
+    await hass.async_block_till_done()
+    assert saves.await_count == before + 1
+    assert saves.await_args.args[3] == {date(2026, 6, 2): 3.02}
+    coordinator.record_ev_connection(start + timedelta(seconds=1), False)
+    await hass.async_block_till_done()
+    assert saves.await_count == before + 1  # unchanged: no extra save
+
+    store = coordinator._ev_session_store
+    fresh = dt_util.utcnow() - timedelta(seconds=30)
+    payload = sessions_to_payload(
+        [], None, None, {dt_util.now().date(): 4.5, date(2000, 1, 1): 9.0}, fresh
+    )
+    store.async_load = AsyncMock(return_value=payload)
+    await coordinator.async_prepare()
+    assert coordinator._ev_registered_kwh == {dt_util.now().date(): 4.5}
+    assert coordinator.ev_counter_reconciliation()["registered_kwh_today"] == 4.5
+
+    stale = sessions_to_payload(
+        [], None, None, {dt_util.now().date(): 4.5}, fresh - timedelta(hours=1)
+    )
+    store.async_load = AsyncMock(return_value=stale)
+    await coordinator.async_prepare()
+    assert coordinator._ev_registered_kwh == {}
+
+    store.async_load = AsyncMock(side_effect=OSError("x"))
+    await coordinator.async_prepare()
+    assert coordinator._ev_registered_kwh == {}

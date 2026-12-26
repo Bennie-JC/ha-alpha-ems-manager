@@ -17,6 +17,10 @@ from custom_components.alpha_ems_manager.ems.emergency_reserve.runtime import (
 from custom_components.alpha_ems_manager.ems.execution.decision import (
     attach_decisions,
     decide_quarter,
+    signed_power_kw,
+)
+from custom_components.alpha_ems_manager.ems.execution.purchase_class import (
+    PurchaseMarket,
 )
 from custom_components.alpha_ems_manager.ems.execution.translate import (
     ACTION_CHARGE,
@@ -128,3 +132,65 @@ def test_exactly_one_frozen_decision_per_quarter():
     assert [r.decision for r in again] == [r.decision for r in out]
     with pytest.raises(FrozenInstanceError):
         out[0].decision = None  # type: ignore[misc]
+
+
+def _run(kwhs, *, floor, soc, recovery=True):
+    rows = [_row(i, kwh=k, recovery=recovery) for i, k in enumerate(kwhs)]
+    return [r.decision for r in attach_decisions(rows, floor_kwh=floor, soc_kwh=soc)]
+
+
+def _is_hold(d):
+    return (
+        d.action == ACTION_HOLD
+        and d.power_kw == 0.0
+        and d.reason == "below_minimum_delivery"
+        and d.refusal is None
+        and signed_power_kw(d) == 0.0
+    )
+
+
+def test_recovery_run_below_tolerance_becomes_a_hold():
+    (d,) = _run([0.1451], floor=9.348, soc=9.2112)
+    assert _is_hold(d)
+    assert d.purchase_class is PurchaseClass.RESERVE_RECOVERY
+
+
+def test_two_rows_of_the_same_short_run_both_hold():
+    first, second = _run([0.1451, 0.1451], floor=9.348, soc=9.2112)
+    assert _is_hold(first) and _is_hold(second)
+
+
+def test_second_row_as_trade_row_also_holds():
+    rows = [_row(0, kwh=0.1451, recovery=True), _row(1, kwh=0.1451)]
+    out = attach_decisions(rows, floor_kwh=9.348, soc_kwh=9.2112)
+    assert all(_is_hold(r.decision) for r in out)
+
+
+def test_run_is_judged_as_a_whole_not_per_row():
+    long = _run([0.2, 0.2, 0.2], floor=2.6, soc=2.0)
+    assert [d.action for d in long] == [ACTION_CHARGE] * 3
+    assert [d.power_kw for d in long] == [pytest.approx(0.8)] * 3
+    short = _run([0.2, 0.2, 0.2], floor=2.2, soc=2.0)
+    assert all(_is_hold(d) for d in short)
+
+
+@pytest.mark.parametrize(("shortfall", "held"), [(0.25, True), (0.2501, False)])
+def test_tolerance_boundary_is_inclusive(shortfall, held):
+    (d,) = _run([1.0], floor=2.0 + shortfall, soc=2.0)
+    assert _is_hold(d) is held
+
+
+@pytest.mark.parametrize(("kwh", "held"), [(0.25, True), (0.2501, False)])
+def test_trade_run_boundary_is_inclusive(kwh, held):
+    market = PurchaseMarket(
+        import_price=0.0, best_later_price=1.0, eta_charge=1.0, eta_discharge=1.0
+    )
+    out = attach_decisions(
+        [_row(0, kwh=kwh)],
+        floor_kwh=1.0,
+        soc_kwh=5.0,
+        markets={T0: market},
+    )
+    d = out[0].decision
+    assert d.purchase_class is not PurchaseClass.PRECAUTIONARY_BLOCKED
+    assert _is_hold(d) is held

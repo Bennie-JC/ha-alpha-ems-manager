@@ -4812,6 +4812,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ev_plan_snapshots = (
             await self._ev_session_store.async_load_plan_snapshots()
         )
+        now = dt_util.now()
+        self._ev_registered_kwh = (
+            await self._ev_session_store.async_load_registered_kwh(now, now.date())
+        )
         self._ev_saved_payload = self._ev_payload_key()
         self._start_register_probe()
         await self.runtime_store.async_load()
@@ -13299,6 +13303,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # ``last`` moves every cycle and is not worth a write on its own.
             repr({k: v for k, v in self._ev_tracker.snapshot().items() if k != "last"}),
             repr(self._ev_plan_snapshots),
+            tuple(sorted((d, round(v, 2)) for d, v in self._ev_registered_kwh.items())),
         )
 
     def note_ev_plan(self, plan: Mapping[str, Any] | None) -> None:
@@ -13385,6 +13390,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         merged,
                         self._ev_tracker.snapshot(),
                         dict(self._ev_plan_snapshots),
+                        dict(self._ev_registered_kwh),
                     )
                 )
         except Exception:

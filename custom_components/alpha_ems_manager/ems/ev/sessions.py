@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Final
 
 from .connection import ConnectionWindow
@@ -493,8 +493,13 @@ def sessions_to_payload(
     sessions: Iterable[ChargeSession],
     tracker: dict[str, Any] | None = None,
     plan_snapshots: Mapping[str, Mapping[str, Any]] | None = None,
+    registered_kwh: Mapping[date, float] | None = None,
+    saved_at: datetime | None = None,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {"sessions": [s.to_dict() for s in prune_sessions(sessions)]}
+    if registered_kwh and saved_at is not None:
+        out["registered_kwh"] = {d.isoformat(): v for d, v in registered_kwh.items()}
+        out["registered_kwh_saved_at"] = saved_at.isoformat()
     if tracker is not None:
         out["tracker"] = tracker
     if plan_snapshots:
@@ -513,6 +518,49 @@ def plan_snapshots_from_payload(raw: Any) -> dict[str, dict[str, Any]]:
         if isinstance(key, str) and plan is not None:
             out[key] = plan
     return out
+
+
+#: A stored per-day EV energy older than this is not restored (partial day).
+EV_REGISTERED_RESTORE_MAX_GAP_S: Final = 900.0
+
+
+def registered_kwh_from_payload(
+    raw: Any, now: datetime, today: date
+) -> dict[date, float]:
+    """Stored per-day integrated EV kWh for today and yesterday; never raises.
+
+    Empty when the key is absent, the save is older than
+    ``EV_REGISTERED_RESTORE_MAX_GAP_S`` (or in the future), or the value is
+    malformed. Negative, non-finite or badly keyed entries are dropped.
+    """
+    try:
+        if not isinstance(raw, Mapping):
+            return {}
+        items = raw.get("registered_kwh")
+        saved = raw.get("registered_kwh_saved_at")
+        if not isinstance(items, Mapping) or not isinstance(saved, str):
+            return {}
+        saved_at = datetime.fromisoformat(saved)
+        if saved_at.tzinfo is None or now.tzinfo is None:
+            return {}
+        gap = (now - saved_at).total_seconds()
+        if gap < 0 or gap > EV_REGISTERED_RESTORE_MAX_GAP_S:
+            return {}
+        out: dict[date, float] = {}
+        for key, value in items.items():
+            try:
+                day = date.fromisoformat(key)
+            except (TypeError, ValueError):
+                continue
+            if day < today - timedelta(days=1) or day > today:
+                continue
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            if math.isfinite(value) and value >= 0:
+                out[day] = float(value)
+        return out
+    except Exception:
+        return {}
 
 
 def sessions_tracker_from_payload(raw: Any) -> dict[str, Any] | None:

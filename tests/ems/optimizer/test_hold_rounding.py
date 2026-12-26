@@ -16,6 +16,7 @@ from custom_components.alpha_ems_manager.ems.optimizer import (
     PlanResult,
     Problem,
     StepPlan,
+    solve_plan,
 )
 from custom_components.alpha_ems_manager.ems.optimizer.hold_rounding import (
     round_to_hold,
@@ -291,3 +292,19 @@ def test_charge_beyond_the_shortfall_budget_keeps_the_minimum() -> None:
         plan, CAP, _problem(), min_campaign_kwh=1.0, recovery_kwh=0.86
     )
     assert reasons == {2: BELOW_MINIMUM}
+
+
+def test_hold_rounding_keeps_penalty_eur_and_per_load_sum() -> None:
+    from dataclasses import replace
+
+    from tests.ems.test_joint_flexible_loads import N, _boiler
+    from tests.ems.test_joint_flexible_loads import _problem as _joint_problem
+
+    boiler = replace(_boiler(), start_temp_c=61.0, t_max_c=60.0)
+    problem = _joint_problem([boiler], import_price=[IMPORT] * N, pv_kwh=[0.0] * N)
+    plan = solve_plan(problem)
+    assert plan.breakdown.penalty_eur > 100.0
+    rounded, _ = round_to_hold(plan, CAP, problem)
+    b = rounded.breakdown
+    assert b.penalty_eur == plan.breakdown.penalty_eur
+    assert sum(b.per_load_eur.values()) == pytest.approx(b.total_eur, abs=1e-6)

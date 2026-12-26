@@ -123,6 +123,7 @@ async def test_option_on_ok_has_all_fields_and_keeps_existing_keys(
         "quarters_above_limit": None,
         "phase_limit_binding_quarters": None,
         "per_load_eur": None,
+        "penalty_eur": None,
         "surplus_routed_kwh": None,
         "surplus_export_after_kwh": None,
         "joint": {

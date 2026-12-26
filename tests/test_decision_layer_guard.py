@@ -24,6 +24,7 @@ from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.dispatch import quantise_kw
 from custom_components.alpha_ems_manager.ems.execution.decision import (
     as_view,
+    attach_decisions,
     decide_quarter,
     decision_at,
     signed_power_kw,
@@ -39,8 +40,19 @@ PKG = Path(__file__).parent.parent / "custom_components" / "alpha_ems_manager"
 T0 = datetime(2027, 1, 5, 2, 0, tzinfo=UTC)
 
 
-def _row(action=ACTION_CHARGE, kwh=1.0) -> RowSpec:
-    return RowSpec(T0, T0 + timedelta(minutes=15), action, kwh, kwh, 0.0, 0.0, 1.0)
+def _row(action=ACTION_CHARGE, kwh=1.0, *, i=0, recovery=False) -> RowSpec:
+    start = T0 + timedelta(minutes=15 * i)
+    return RowSpec(
+        start,
+        start + timedelta(minutes=15),
+        action,
+        kwh,
+        kwh,
+        0.0,
+        0.0,
+        1.0,
+        recovery=recovery,
+    )
 
 
 def _intent(action, kw, *, holds=False) -> ControlIntent:
@@ -88,6 +100,24 @@ def test_below_floor_with_recovery_shows_charge_everywhere():
     assert executed is not None and executed.action == ACTION_CHARGE
     assert quantise_kw(executed.average_power_kw) == quantise_kw(d.power_kw)
     assert align_with_decision(_intent(ACTION_DISCHARGE, 1.0), d) is None
+
+
+def test_charge_intent_beside_a_run_above_the_tolerance_is_unchanged():
+    rows = [_row(kwh=0.2, i=i, recovery=True) for i in range(3)]
+    d = attach_decisions(rows, floor_kwh=2.6, soc_kwh=2.0)[0].decision
+    assert d.action == ACTION_CHARGE
+    charge = _intent(ACTION_CHARGE, d.power_kw)
+    assert align_with_decision(charge, d) is charge
+
+
+def test_held_run_gets_no_charge_intent():
+    rows = [_row(kwh=0.2, i=i, recovery=True) for i in range(3)]
+    d = attach_decisions(rows, floor_kwh=2.2, soc_kwh=2.0)[0].decision
+    assert d.action == ACTION_HOLD and d.power_kw == 0.0
+    # Execution asks for 0 kW (rest, passes unchanged); a moving charge is dropped.
+    rest = _intent(ACTION_CHARGE, 0.0)
+    assert align_with_decision(rest, d) is rest
+    assert align_with_decision(_intent(ACTION_CHARGE, 0.8), d) is None
 
 
 def test_a_charge_beside_a_hold_decision_is_dropped():

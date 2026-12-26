@@ -283,8 +283,12 @@ class BoilerBufferLoad:
         for t in range(n + 1):
             if k is not None and t == k:
                 # Hard target: the lower bound sits on the column, no slack.
+                # The upper bound never sits below the current tank temperature:
+                # a tank already above t_max_c (e.g. a legionella peak) cools
+                # only slowly, so T <= t_max_c would make the LP infeasible.
                 tcol = (offset + self._temp(n, t),)
-                rows.append(LoadRow(tcol, (1.0,), -_INF, self.t_max_c))
+                upper = max(self.t_max_c, self.start_temp_c)
+                rows.append(LoadRow(tcol, (1.0,), -_INF, upper))
                 continue
             cols = (offset + self._temp(n, t), offset + self._slack(n, t))
             rows.append(LoadRow(cols, (1.0, 1.0), self.t_min_c, _INF))
@@ -307,6 +311,10 @@ class BoilerBufferLoad:
         return (
             [0.0] * (2 * n + 1) + [self.slack_penalty_eur_per_c] * (n + 1) + [0.0] * n
         )
+
+    def penalty_columns(self, n: int) -> list[int]:
+        """Column offsets of the slack columns (reported apart from the cost)."""
+        return [self._slack(n, t) for t in range(n + 1)]
 
     def price_costs(self, n: int, import_price: Sequence[float]) -> list[float]:
         """EUR per K above the band per step: ``factor * el_kwh_per_k * price``."""

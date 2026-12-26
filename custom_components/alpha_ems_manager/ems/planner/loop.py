@@ -6,14 +6,21 @@ measures the solve are passed in. No Home Assistant imports.
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
+from ..assets.boiler_buffer import BoilerBufferLoad
 from ..optimizer.model import Problem, SolveError, SolveTimeout
 from ..optimizer.result import PlanResult
 from ..optimizer.solver import highspy_available
+
+_LOGGER = logging.getLogger(__name__)
+
+# Reason of the plan-level marker when the plan was solved without the boiler.
+BOILER_INFEASIBLE = "boiler_infeasible"
 
 QUARTER = "quarter"
 PRICE_SET = "price_set"
@@ -70,6 +77,18 @@ class PlannerOutcome:
     horizon_fallback: bool = False
     # Idle only: seconds left of the debounce window when an event was held back.
     retry_after_s: float | None = None
+    # True when the LP was infeasible with the boiler and this plan comes from
+    # a retry without it; ``boiler_dropped_reason`` is then ``boiler_infeasible``.
+    boiler_dropped: bool = False
+    boiler_dropped_reason: str | None = None
+
+
+def _without_boiler(problem: Problem) -> Problem | None:
+    """Copy of ``problem`` without the boiler load, or None when it has none."""
+    kept = tuple(m for m in problem.loads if not isinstance(m, BoilerBufferLoad))
+    if len(kept) == len(problem.loads):
+        return None
+    return replace(problem, loads=kept)
 
 
 def _quarter_index(t: datetime) -> int:
@@ -165,6 +184,7 @@ class PlannerLoop:
         plan: PlanResult | None = None
         detail: str | None = None
         horizon_fallback = False
+        boiler_dropped = False
         try:
             plan = self._solve_fn(inputs.problem, self._time_limit_s)
             status = "ok"
@@ -183,6 +203,19 @@ class PlannerLoop:
                     status, detail = "error", type(exc).__name__
         except SolveError:
             status = "infeasible"
+            retry_problem = _without_boiler(inputs.problem)
+            if retry_problem is not None:
+                t0 = self._clock()
+                try:
+                    plan = self._solve_fn(retry_problem, self._time_limit_s)
+                    status, boiler_dropped = "ok", True
+                    _LOGGER.warning(
+                        "Planner solve infeasible with the boiler; "
+                        "using the plan without it (%s)",
+                        BOILER_INFEASIBLE,
+                    )
+                except Exception:
+                    pass
         except Exception as exc:
             status, detail = "error", type(exc).__name__
         solve_ms = (self._clock() - t0) * 1000.0
@@ -205,4 +238,8 @@ class PlannerLoop:
             trigger,
             detail,
             horizon_fallback,
+            boiler_dropped=boiler_dropped and status == "ok",
+            boiler_dropped_reason=(
+                BOILER_INFEASIBLE if boiler_dropped and status == "ok" else None
+            ),
         )
