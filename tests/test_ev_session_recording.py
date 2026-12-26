@@ -424,3 +424,60 @@ def test_runner_hands_side_plan_to_coordinator_as_plan_dict(monkeypatch) -> None
     runner._ev_side = None
     runner._note_ev_plan_snapshot(coordinator)
     assert len(notes) == 2
+
+
+async def test_ev_open_run_is_a_pure_read_only_view(
+    hass, setup_integration, monkeypatch
+) -> None:
+    """#4208: the open run is reported without touching any stored state."""
+    coordinator, start = await _setup(hass, setup_integration, monkeypatch)
+    assert coordinator.ev_open_run() is None
+    # Still charging at the last cycle: the run is open, nothing is recorded.
+    _cycles(hass, coordinator, start, 50, _power, lambda m: m >= 10)
+    sessions = list(coordinator.ev_sessions)
+    samples = list(coordinator._ev_samples)
+    folded = coordinator._ev_folded_until
+    key = coordinator._ev_payload_key()
+    run = coordinator.ev_open_run()
+    assert run is not None
+    assert run.kwh > 0
+    assert run.start == start + timedelta(minutes=10)
+    assert coordinator.ev_open_run() == run  # repeatable
+    assert coordinator.ev_sessions == sessions
+    assert coordinator._ev_samples == samples
+    assert coordinator._ev_folded_until == folded
+    assert coordinator._ev_payload_key() == key
+    coordinator.svc.assert_not_called()
+    # Charging stopped: the run closes and no run is open any more.
+    _cycles(hass, coordinator, start + timedelta(minutes=51), 40, _power_zero, _unp)
+    assert coordinator.ev_open_run() is None
+
+
+async def test_shadow_actual_reads_the_real_coordinator_open_run(
+    hass, setup_integration, monkeypatch
+) -> None:
+    """#4208: through the real ``ev_open_run`` hook of a real coordinator."""
+    coordinator, start = await _setup(hass, setup_integration, monkeypatch)
+    _cycles(hass, coordinator, start, 50, _power, lambda m: m >= 10)
+    run = coordinator.ev_open_run()
+    assert run is not None
+    old = ChargeSession(start - timedelta(days=2), 0, 9, 0.6, 1.0, "w")
+    coordinator.ev_sessions = [old]
+    coordinator.price_history = {
+        run.start + timedelta(minutes=15 * i): 0.20 for i in range(len(run.quarter_kwh))
+    }
+    now = start + timedelta(minutes=50)
+    # Only the EV state read is stubbed (a healthy power sensor); the open-run
+    # hook and the ChargeSession it returns are the coordinator's own.
+    monkeypatch.setattr(
+        ems_runner,
+        "read_ev_state",
+        lambda *a: SimpleNamespace(energy_kwh=None, power_health="ok"),
+    )
+    actual = ems_runner.ShadowRunner._shadow_actual(coordinator, now)
+    assert actual["kwh"] == pytest.approx(run.kwh, abs=1e-3)
+    assert actual["kwh"] > 2 * old.kwh
+    assert actual["quarters"] == len(run.quarter_kwh)
+    assert actual["cost_basis"] == "weighted"
+    assert actual["cost_eur"] == pytest.approx(run.kwh * 0.20, abs=1e-3)
+    assert coordinator.ev_sessions == [old]

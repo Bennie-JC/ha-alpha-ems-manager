@@ -251,12 +251,14 @@ def fold_sessions(
     *,
     min_kw: float = MIN_CHARGING_KW,
     min_kwh: float = MIN_SESSION_KWH,
+    include_open: bool = False,
 ) -> list[ChargeSession]:
     """Fold ``(interval start, kWh in that interval)`` samples into sessions.
 
     A run is consecutive samples (no gap longer than ``interval``) whose rate
     is at least ``min_kw``. The run still open at the last sample is not
-    closed, so it is returned by a later call once more data arrived. The run
+    closed (unless ``include_open``, a read-only view of the running charge),
+    so it is returned by a later call once more data arrived. The run
     end is the last sample start plus ``interval``; the charging minutes are the
     sample count times the interval.
     """
@@ -296,7 +298,7 @@ def fold_sessions(
         else:
             close()
     # The trailing run may still be charging: leave it open.
-    if run and ordered and ordered[-1][0] == run[-1][0]:
+    if run and ordered and ordered[-1][0] == run[-1][0] and not include_open:
         run.clear()
     else:
         close()
