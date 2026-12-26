@@ -4842,8 +4842,13 @@ def test_quarter_history_block_shape_with_and_without_a_store() -> None:
     assert _quarter_history_block(SimpleNamespace(evidence_store=store)) == {
         "quarters": rows,
         "limit": 96,
+        "battery_discharge_during_ev_quarters": 0,
     }
-    empty = {"quarters": [], "limit": 96}
+    empty = {
+        "quarters": [],
+        "limit": 96,
+        "battery_discharge_during_ev_quarters": 0,
+    }
     assert _quarter_history_block(SimpleNamespace(evidence_store=None)) == empty
     assert _quarter_history_block(SimpleNamespace()) == empty
 

@@ -7176,10 +7176,14 @@ class ShadowRunner:
             )
             if state is not None:
                 record = getattr(coordinator, "record_ev_connection", None)
+                healthy_power = (
+                    state.power_kw if state.power_health == HEALTH_OK else None
+                )
+                try:
+                    self.plan_execution.ev_sample(now, healthy_power)
+                except Exception:
+                    _LOGGER.debug("EV charger power sample failed", exc_info=True)
                 if record is not None:
-                    healthy_power = (
-                        state.power_kw if state.power_health == HEALTH_OK else None
-                    )
                     healthy_soc = (
                         state.soc if state.soc_health in (None, HEALTH_OK) else None
                     )
