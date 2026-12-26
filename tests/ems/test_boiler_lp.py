@@ -252,3 +252,66 @@ def test_element_deadline_eight_quarters_reaches_sixty() -> None:
     assert raw.status.lower() == "optimal"
     _, temp, _ = split(raw)
     assert temp[8] >= 60.0 - 1e-6
+
+
+def _legionella_row_upper(load) -> float:
+    k = load.legionella_by_step
+    rows = [r for r in load.rows(N, 0) if r.columns == (load._temp(N, k),)]
+    assert len(rows) == 1
+    return rows[0].upper
+
+
+def test_legionella_step_feasible_when_start_above_t_max() -> None:
+    load = boiler(
+        start_temp_c=61.0, t_max_c=60.0, legionella_min_c=60.0, legionella_by_step=1
+    )
+    raw = solve(load)
+    assert raw.status.lower() == "optimal"
+    _, temp, _ = split(raw)
+    assert temp[1] >= 60.0 - 1e-6
+
+
+@pytest.mark.parametrize(
+    ("start", "step"), [(58.0, 1), (60.0, 1), (61.0, 6), (61.0, 1)]
+)
+def test_legionella_step_variants_are_optimal(start: float, step: int) -> None:
+    load = boiler(
+        start_temp_c=start,
+        t_max_c=60.0,
+        legionella_min_c=60.0,
+        legionella_by_step=step,
+    )
+    assert solve(load).status.lower() == "optimal"
+
+
+@pytest.mark.parametrize("start", [50.0, 58.0, 60.0])
+def test_legionella_upper_bound_unchanged_for_start_at_or_below_t_max(
+    start: float,
+) -> None:
+    load = boiler(
+        start_temp_c=start, t_max_c=60.0, legionella_min_c=60.0, legionella_by_step=4
+    )
+    assert _legionella_row_upper(load) == 60.0
+
+
+def test_legionella_upper_bound_follows_start_above_t_max() -> None:
+    load = boiler(
+        start_temp_c=61.5, t_max_c=60.0, legionella_min_c=60.0, legionella_by_step=4
+    )
+    assert _legionella_row_upper(load) == 61.5
+
+
+def test_legionella_lower_bound_stays_hard_and_unreachable_still_refused() -> None:
+    load = boiler(
+        start_temp_c=61.0, t_max_c=60.0, legionella_min_c=60.0, legionella_by_step=4
+    )
+    assert load.bounds(N)[N + 4][0] == 60.0
+    # 55 C with too little capacity: the constructor still refuses the target.
+    with pytest.raises(ValueError, match="not reachable"):
+        boiler(
+            start_temp_c=55.0,
+            t_max_c=60.0,
+            legionella_min_c=60.0,
+            legionella_by_step=1,
+            power_max_kw=0.5,
+        )
