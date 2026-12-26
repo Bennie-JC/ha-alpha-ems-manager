@@ -5882,6 +5882,9 @@ class ShadowRunner:
                 "planner_calls": self.ev_planner_calls,
                 "last_replan": self.ev_last_replan,
                 "plan_restore": self._ev_plan_restore_outcome,
+                "session_kwh": self._ev_session_figure("session_kwh"),
+                "session_cost_eur": self._ev_session_figure("session_cost_eur"),
+                "session_coverage": self._ev_session_figure("coverage"),
                 "soc_age_min": self._ev_soc_age_min,
                 "soc_age_source": self._ev_soc_age_source,
                 "soc_unchanged_min": self._ev_soc_unchanged_min,
@@ -6668,6 +6671,11 @@ class ShadowRunner:
             out["session"] = dict(self._ev_session)
         return out
 
+    def _ev_session_figure(self, key: str) -> float | None:
+        """A figure of the persisted running session; ``None`` without one."""
+        value = (self._ev_session or {}).get(key)
+        return value if isinstance(value, int | float) else None
+
     def _ev_plan_part(self, cache: tuple[Any, ...], spec: Any) -> dict[str, Any]:
         at, kw, sig, key, dep, delivered0, _need_total = cache
         return {
@@ -6700,6 +6708,17 @@ class ShadowRunner:
         self._ev_energy = probe
         return replace(state, running_since=since)
 
+    @staticmethod
+    def _ev_session_price(coordinator: Any, now: datetime) -> float | None:
+        """Price of the current quarter (the basis of the shadow cost) or ``None``."""
+        history = getattr(coordinator, "price_history", None)
+        if not isinstance(history, Mapping):
+            return None
+        price = history.get(_quarter_floor(now))
+        if isinstance(price, bool) or not isinstance(price, int | float):
+            return None
+        return float(price) if _finite(price) else None
+
     def _note_ev_session(self, state: Any, now: datetime) -> None:
         """Keep the session part of the store current; mark dirty on change."""
         snap = self._ev_energy.snapshot() if state.charging_now else None
@@ -6711,10 +6730,17 @@ class ShadowRunner:
             return
         since = state.running_since.isoformat()
         try:
-            moved = abs(float(snap["kwh"]) - float(old["kwh"])) >= 0.5  # type: ignore[index]
+            moved = (
+                abs(float(snap["kwh"]) - float(old["kwh"])) >= 0.5  # type: ignore[index]
+                or abs(
+                    float(snap["session_kwh"]) - float(old.get("session_kwh", 0.0))  # type: ignore[union-attr]
+                )
+                >= 0.5
+            )
             age = (now - datetime.fromisoformat(old["saved_at"])).total_seconds()  # type: ignore[index]
             fresh = (
                 old["running_since"] == since
+                and "session_kwh" in old  # an older record is rewritten once
                 and not moved
                 and 0 <= age < (EV_SESSION_SAVE_INTERVAL_S)
             )
@@ -7088,6 +7114,7 @@ class ShadowRunner:
                     state.running_since if state.charging_now else None,
                     state.power_kw,
                     state.soc_age_min,
+                    self._ev_session_price(coordinator, now),
                 )
                 state = replace(
                     state,

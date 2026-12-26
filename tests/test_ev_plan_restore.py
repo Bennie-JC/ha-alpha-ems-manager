@@ -377,6 +377,53 @@ def test_session_restored_after_restart(monkeypatch):  # AC-1, AC-2
     assert runner._ev_session["running_since"] == S0.isoformat()
 
 
+def test_session_cost_and_kwh_continue_after_restart(monkeypatch):  # AC-2
+    stored = {
+        **_session(),
+        "session_kwh": 4.0,
+        "session_cost_eur": 1.0,
+        "priced_kwh": 4.0,
+        "coverage": 1.0,
+    }
+    runner = _with_ev_runner(monkeypatch, {"session": stored})
+    runner._cycle()
+    assert runner._ev_energy.session_kwh == pytest.approx(4.0)
+    assert runner._ev_energy.session_cost_eur == pytest.approx(1.0)
+    snap = runner._ev_session
+    assert snap["session_kwh"] == pytest.approx(4.0)
+    assert snap["session_cost_eur"] == pytest.approx(1.0)
+    assert snap["coverage"] == 1.0
+    assert runner._ev_session_figure("session_kwh") == pytest.approx(4.0)
+
+
+def test_old_session_record_loads_with_defaults(monkeypatch):  # AC-4
+    runner = _with_ev_runner(monkeypatch, {"session": _session()})
+    runner._cycle()
+    assert runner._ev_energy.kwh == pytest.approx(3.0)
+    assert runner._ev_session["session_kwh"] == 0.0
+    assert runner._ev_session["session_cost_eur"] == 0.0
+    assert runner._ev_session["coverage"] is None
+
+
+def test_malformed_session_totals_ignore_record(monkeypatch):  # AC-4
+    bad = {**_session(), "session_cost_eur": "x"}
+    runner = _with_ev_runner(monkeypatch, {"session": bad})
+    runner._cycle()
+    assert runner._ev_energy.kwh == 0.0
+
+
+def test_runner_prices_quarter_from_history():  # AC-1, AC-3
+    from custom_components.alpha_ems_manager.ems_runner import ShadowRunner as R
+
+    q = SNOW.replace(minute=0)
+    coord = SimpleNamespace(price_history={q: 0.25})
+    assert R._ev_session_price(coord, SNOW + timedelta(minutes=7)) == 0.25
+    assert R._ev_session_price(coord, SNOW + timedelta(minutes=20)) is None
+    assert R._ev_session_price(SimpleNamespace(), SNOW) is None
+    bad = SimpleNamespace(price_history={q: float("nan")})
+    assert R._ev_session_price(bad, SNOW) is None
+
+
 def test_session_restore_keeps_running_since_for_soc_estimate(monkeypatch):  # AC-1
     runner = _with_ev_runner(monkeypatch, {"session": _session()})
     seen = []
