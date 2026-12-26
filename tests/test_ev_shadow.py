@@ -431,7 +431,8 @@ def test_target_mismatch_reaches_view_and_diagnostics_through_a_runner_round(
     options = {
         **coord.entry.options,
         "ev_charge_limit_entity": "sensor.car_limit",
-        "ev_charge_limit": 0.7,
+        "ev_target_soc": 0.7,
+        "ev_target_soc_override": True,
         "ev_control_stage": "shadow",
     }
     coord.entry = SimpleNamespace(data={}, options=options)
