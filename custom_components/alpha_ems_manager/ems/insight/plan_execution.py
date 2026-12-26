@@ -8,6 +8,7 @@ Sign convention: charge positive.
 
 from __future__ import annotations
 
+import math
 from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
@@ -170,6 +171,12 @@ class QuarterTrace:
     over_limit_charge_kwh: float | None = None
     peak_w: float | None = None
     over_limit_reason: str | None = None
+    #: Mean healthy EV charger power (kW) and its energy (kW * 0.25 h) over the
+    #: quarter; None with ``ev_charger_reason`` when no healthy sample arrived
+    #: (never 0 for unknown). Evidence only.
+    ev_charger_kw: float | None = None
+    ev_charger_kwh: float | None = None
+    ev_charger_reason: str | None = None
 
     @property
     def executed_basis(self) -> str | None:
@@ -349,6 +356,8 @@ class PlanExecutionTrace:
     _soc_last: float | None = None
     _reserve_pct: float | None = None
     _hold_active: bool | None = None
+    #: Per quarter: (sum, count) of healthy EV charger power readings in kW.
+    _ev_power: dict[datetime, tuple[float, int]] = field(default_factory=dict)
     #: Per local day: flagged hold-leak quarters (in memory only).
     _hold_leaks: dict[date, list[dict[str, Any]]] = field(default_factory=dict)
     #: Per local day: counters of quarters without a battery command.
@@ -475,6 +484,20 @@ class PlanExecutionTrace:
                 self._response_s = (now - max(command[0], slot)).total_seconds()
         return closed
 
+    def ev_sample(self, now: datetime, power_kw: float | None) -> None:
+        """Add one healthy EV charger power reading (kW) to its quarter.
+
+        Keyed by the quarter of ``now`` so a reading that arrives before the
+        flow sample that closes the previous quarter lands in the right one.
+        Unhealthy or unknown readings (None) are never added.
+        """
+        if power_kw is None or not math.isfinite(power_kw):
+            return
+        total, count = self._ev_power.get(_floor(now), (0.0, 0))
+        self._ev_power[_floor(now)] = (total + float(power_kw), count + 1)
+        for old in sorted(self._ev_power)[:-_PLAN_KEEP]:
+            del self._ev_power[old]
+
     def close(
         self, now: datetime, soc_end_pct: float | None = None
     ) -> QuarterTrace | None:
@@ -493,6 +516,7 @@ class PlanExecutionTrace:
         if self._slot is None or _floor(now) <= self._slot:
             return None
         slot = self._slot
+        ev_total, ev_count = self._ev_power.pop(slot, (0.0, 0))
         record = self._planned.pop(slot, None)
         planned = None if record is None else record.battery_kwh
         trace = None
@@ -503,6 +527,7 @@ class PlanExecutionTrace:
                 slot, None, self._samples, REASON_PENDING, steering, battery_held
             )
         if planned is not None:
+            ev_kw = ev_total / ev_count if ev_count else None
             command = self._commands.get(slot)
             trace = QuarterTrace(
                 slot,
@@ -529,6 +554,9 @@ class PlanExecutionTrace:
                 ),
                 reserve_pct=self._reserve_pct,
                 hold_active=self._hold_active,
+                ev_charger_kw=ev_kw,
+                ev_charger_kwh=None if ev_kw is None else ev_kw * 0.25,
+                ev_charger_reason=None if ev_kw is not None else "no_samples",
             )
             self.traces.append(trace)
             if (
