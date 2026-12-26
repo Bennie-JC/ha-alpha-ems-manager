@@ -362,6 +362,8 @@ class BridgeSnapshot:
     extended_dispatch_open: bool = False
     # Insight only: a day+2 PV total or a later outlook fed the plan.
     day2_pv_used: bool = False
+    # Devices whose input derivation raised and was left out of the plan.
+    input_build_failed: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -373,6 +375,8 @@ class BridgeResult:
     # Netting budget the LP used (see ``_netting_exports``), or None when no
     # marginal-export result applied (no netting window, flat haircut).
     netting: dict[str, Any] | None = None
+    # Devices whose load could not be built (left out of the problem).
+    device_build_failed: tuple[str, ...] = ()
 
 
 # Row kind the control path must be able to execute before the LP may be told
@@ -993,6 +997,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
             _slice_series(snap.load_forecast, start, steps),
             _slice_series(snap.pv_forecast, start, steps),
         )
+    device_failed: list[str] = []
     problem = _make_problem(
         snap,
         steps,
@@ -1007,6 +1012,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         scenario_bands,
         export_margins,
         limit_reason,
+        device_failed,
     )
     fallback = None
     if steps > MAX_STEPS:
@@ -1042,6 +1048,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         OK,
         export_clamped_steps=clamped,
         netting=netting_report or None,
+        device_build_failed=tuple(sorted(set(device_failed))),
     )
 
 
@@ -1059,6 +1066,7 @@ def _make_problem(
     scenario_bands: tuple[ForecastSeries | None, ForecastSeries | None] | None = None,
     export_margin: Sequence[float] | None = None,
     horizon_limit_reason: str = "none",
+    device_failed: list[str] | None = None,
 ) -> Problem:
     """``scenario_bands`` (extended horizon) selects the scenario terminal value."""
     terminal: TerminalValue | None = None
@@ -1099,7 +1107,7 @@ def _make_problem(
             terminal_basis = "scenario_tail"
     if terminal is None and terminal_basis != "none_unconfirmed_tariffs":
         terminal_basis = "none"
-    devices = snapshot_devices(snap, steps, pv)
+    devices = snapshot_devices(snap, steps, pv, device_failed)
     cap = snap.actuator_capability
     cap_fields: dict[str, Any] = {}
     if cap is not None:
@@ -1353,17 +1361,36 @@ def airco_load_name(index: int) -> str:
 
 
 def snapshot_devices(
-    snap: BridgeSnapshot, steps: int, pv: Sequence[float] | None
+    snap: BridgeSnapshot,
+    steps: int,
+    pv: Sequence[float] | None,
+    failed: list[str] | None = None,
 ) -> list[JointDevice]:
-    """Enabled airco units (own load each, in unit order) and the boiler."""
+    """Enabled airco units (own load each, in unit order) and the boiler.
+
+    A fault while building one device leaves that device out; its kind is
+    appended to ``failed`` (when given) and the rest of the plan goes on.
+    """
     units = snap.aircos or ((snap.airco,) if snap.airco is not None else ())
     devices: list[JointDevice] = []
     for i, unit in enumerate(units):
         name = airco_load_name(i)
-        load = _airco_load(unit, steps, pv, name)
+        try:
+            load = _airco_load(unit, steps, pv, name)
+        except Exception as err:
+            _LOGGER.warning("Airco load left out of the plan: %s", type(err).__name__)
+            if failed is not None:
+                failed.append("airco")
+            continue
         if load is not None:
             devices.append(JointDevice("airco", load))
-    boiler = _boiler_load(snap.boiler, steps)
+    try:
+        boiler = _boiler_load(snap.boiler, steps)
+    except Exception as err:
+        _LOGGER.warning("Boiler load left out of the plan: %s", type(err).__name__)
+        if failed is not None:
+            failed.append("boiler")
+        boiler = None
     if boiler is not None:
         devices.append(JointDevice("boiler", boiler))
     return devices

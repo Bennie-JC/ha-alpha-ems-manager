@@ -1120,6 +1120,7 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
         "boiler_dropped_reason": summary.get("boiler_dropped_reason"),
         "dropped_devices": list(summary.get("dropped_devices") or ()),
         "dropped_reasons": dict(summary.get("dropped_reasons") or {}),
+        "input_build_failed": list(summary.get("input_build_failed") or ()),
         "element_peak_cap_dropped": (
             getattr(coordinator, "_boiler_peak_cap_dropped", False) is True
         ),
