@@ -271,3 +271,23 @@ def test_with_ev_tolerates_spec_without_target_fields(monkeypatch):
     _with_ev(runner, coordinator)
     assert runner._ev_car_limit_pct is None
     assert runner._ev_planned_target_pct is None
+
+
+@pytest.mark.parametrize(
+    ("entity", "want"),
+    [
+        ("sensor.alphaess_today_s_energy_charge_battery", None),
+        ("sensor.easee_session_energy", "sensor.easee_session_energy"),
+    ],
+)
+def test_soc_energy_entity_skips_battery_counter(monkeypatch, entity, want):
+    """#4270 site _with_ev: the diagnostics energy entity is never a battery counter."""
+    runner, coordinator = _patched_runner(monkeypatch, None)
+    coordinator.hass = SimpleNamespace()
+    monkeypatch.setattr(
+        ems_runner,
+        "ev_options",
+        lambda c: {"ev_control_stage": "live", "ev_energy_added_entity": entity},
+    )
+    _with_ev(runner, coordinator)
+    assert runner._ev_soc_energy_entity == want

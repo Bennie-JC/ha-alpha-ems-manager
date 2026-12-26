@@ -643,6 +643,7 @@ from .ems.ev.const import (
     COUNTER_DELTA_REASON_ENERGY_ENTITY_UNSET,
     COUNTER_DELTA_REASON_NO_READING_TODAY,
 )
+from .ems.ev.detect import usable_ev_energy_entity
 from .ems.ev.plan_compare import PLAN_KEYS
 from .ems.ev.sessions import (
     MIN_CHARGING_KW,
@@ -13266,7 +13267,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     result.day, 0.0
                 ) + max(0.0, result.energy_kwh)
         today = dt_util.as_local(moment).date()
-        entity_id = self.config.ev_energy_added_entity
+        entity_id = usable_ev_energy_entity(
+            self.hass, self.config.ev_energy_added_entity
+        )
         if entity_id:
             state = self.hass.states.get(entity_id)
             value: float | None = None
@@ -13445,7 +13448,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if delta is None:
             reason = (
                 COUNTER_DELTA_REASON_NO_READING_TODAY
-                if self.config.ev_energy_added_entity
+                if usable_ev_energy_entity(
+                    self.hass, self.config.ev_energy_added_entity
+                )
                 else COUNTER_DELTA_REASON_ENERGY_ENTITY_UNSET
             )
         return {
