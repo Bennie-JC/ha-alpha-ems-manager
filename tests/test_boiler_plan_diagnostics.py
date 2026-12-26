@@ -219,3 +219,29 @@ def test_settlement_7d_reasons_count_days_and_keep_averages_none() -> None:
     assert mixed["reasons"] == {"no_plan": 2, "no_prices": 1}
     empty = _boiler_plan_report(_coord(SIGNAL))["settlement_7d"]
     assert empty["reasons"] == {} and empty["last_reason"] is None
+
+
+def test_boiler_dropped_keeps_solver_failed_and_exposes_the_marker() -> None:
+    coord = _coord(SIGNAL, boiler=None)
+    _solve(coord)
+    block = _boiler_plan_report(coord)
+    assert block["boiler_dropped"] is False
+    assert block["boiler_dropped_reason"] is None
+
+    coord.ems_shadow._note_boiler_plan(
+        NOW,
+        SimpleNamespace(problem=SimpleNamespace(step_h=0.25)),
+        SimpleNamespace(
+            status="ok",
+            plan=_plan(96, None),
+            boiler_dropped=True,
+            boiler_dropped_reason="boiler_infeasible",
+        ),
+    )
+    block = _boiler_plan_report(coord)
+    assert block["reason"] == "solver_failed"
+    assert block["solver_status"] == "infeasible"
+    assert block["boiler_dropped"] is True
+    assert block["boiler_dropped_reason"] == "boiler_infeasible"
+    assert all(block[k] is None for k in NUMERIC)
+    json.dumps(block)

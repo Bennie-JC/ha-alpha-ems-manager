@@ -279,3 +279,148 @@ def test_quarter_tick_and_initial_carry_no_retry_request() -> None:
     quarter = loop.step(T0 + timedelta(minutes=15), _inputs(price_set_id="b"))
     assert (first.trigger, first.retry_after_s) == ("initial", None)
     assert (quarter.trigger, quarter.retry_after_s) == ("quarter", None)
+
+
+# --- retry without the boiler after an infeasible solve (#4196) -----------------
+
+
+def _boiler(n: int, **kw):
+    from custom_components.alpha_ems_manager.ems.assets.boiler_buffer import (
+        BoilerBufferLoad,
+    )
+
+    base = {
+        "steps": n,
+        "step_hours": 0.25,
+        "power_max_kw": 2.0,
+        "volume_l": 200.0,
+        "t_min_c": 45.0,
+        "t_max_c": 60.0,
+        "start_temp_c": 50.0,
+        "loss_per_step": 0.002,
+        "t_amb_c": (15.0,) * n,
+        "draw_kwh_th": (0.0,) * n,
+    }
+    base.update(kw)
+    return BoilerBufferLoad(**base)
+
+
+def _boiler_problem(n: int = 8, *, impossible: bool = False) -> Problem:
+    # Boiler above t_max with a legionella step at 1 is infeasible in the LP.
+    boiler = (
+        _boiler(n, start_temp_c=61.0, legionella_by_step=1)
+        if impossible
+        else _boiler(n)
+    )
+    return Problem(**{**_problem(n).__dict__, "loads": (boiler,)})
+
+
+def _real_solve(calls: list[Problem]):
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+
+    def solve(problem, limit):
+        calls.append(problem)
+        return solve_plan(problem, time_limit_s=limit)
+
+    return solve
+
+
+def test_impossible_boiler_constraint_still_gives_the_battery_plan() -> None:
+    pytest.importorskip("highspy")
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+
+    calls: list[Problem] = []
+
+    def solve(problem, limit):
+        # The legionella upper bound no longer makes this problem infeasible
+        # (#4198), so the boiler-infeasible LP is stubbed: the first solve, with
+        # the boiler, fails; the retry without it uses the real solver.
+        calls.append(problem)
+        if problem.loads:
+            raise SolveError("boiler infeasible")
+        return solve_plan(problem, time_limit_s=limit)
+
+    problem = _boiler_problem(impossible=True)
+    out = _loop(solve).step(T0, _inputs(problem=problem))
+    assert out.status == "ok"
+    assert out.plan is not None
+    assert (out.boiler_dropped, out.boiler_dropped_reason) == (
+        True,
+        "boiler_infeasible",
+    )
+    assert len(calls) == 2
+    assert calls[1].loads == ()
+    assert "boiler_buffer" not in out.plan.loads
+
+
+def test_non_boiler_infeasibility_is_not_hidden_by_the_retry() -> None:
+    pytest.importorskip("highspy")
+    calls: list[Problem] = []
+    problem = _boiler_problem()
+    # An empty battery, no PV and a zero import limit cannot serve the load.
+    problem = Problem(**{**problem.__dict__, "soc0_kwh": 0.0, "max_import_kw": 0.0})
+    out = _loop(_real_solve(calls)).step(T0, _inputs(problem=problem))
+    assert (out.status, out.plan, out.boiler_dropped) == ("infeasible", None, False)
+    assert len(calls) == 2
+
+
+def test_no_boiler_means_no_retry() -> None:
+    calls: list[Problem] = []
+
+    def solve(problem, limit):
+        calls.append(problem)
+        raise SolveError("x")
+
+    out = _loop(solve).step(T0, _inputs())
+    assert out.status == "infeasible"
+    assert len(calls) == 1
+
+
+def test_feasible_boiler_problem_solves_once_and_keeps_the_boiler() -> None:
+    pytest.importorskip("highspy")
+    calls: list[Problem] = []
+    out = _loop(_real_solve(calls)).step(T0, _inputs(problem=_boiler_problem()))
+    assert out.status == "ok"
+    assert (out.boiler_dropped, out.boiler_dropped_reason) == (False, None)
+    assert len(calls) == 1
+    assert "boiler_buffer" in out.plan.loads
+
+
+def test_timeout_with_a_boiler_does_not_retry_without_it() -> None:
+    calls: list[Problem] = []
+    problem = _boiler_problem()
+    short = _boiler_problem(4)
+
+    def solve(p, limit):
+        calls.append(p)
+        if p is problem:
+            raise SolveTimeout("t")
+        return "PLAN"
+
+    out = _loop(solve).step(T0, _inputs(problem=problem, fallback_problem=short))
+    assert (out.status, out.horizon_fallback, out.boiler_dropped) == (
+        "ok",
+        True,
+        False,
+    )
+    assert calls == [problem, short]
+
+
+def test_timeout_with_a_boiler_and_no_fallback_stays_timeout() -> None:
+    calls: list[Problem] = []
+
+    def solve(p, limit):
+        calls.append(p)
+        raise SolveTimeout("t")
+
+    out = _loop(solve).step(T0, _inputs(problem=_boiler_problem()))
+    assert out.status == "timeout"
+    assert len(calls) == 1
+
+
+def test_failed_boiler_retry_keeps_infeasible() -> None:
+    def solve(p, limit):
+        raise SolveError("x")
+
+    out = _loop(solve).step(T0, _inputs(problem=_boiler_problem()))
+    assert (out.status, out.plan, out.boiler_dropped) == ("infeasible", None, False)

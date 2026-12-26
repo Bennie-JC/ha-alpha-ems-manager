@@ -4070,8 +4070,15 @@ class ShadowRunner:
 
     def _note_boiler_plan(self, now: datetime, inputs: Any, outcome: Any) -> None:
         """Keep a small summary of the boiler row of this solve; never raises."""
+        # A plan solved without the boiler (retry after an infeasible LP): the
+        # boiler solve itself failed, so its status stays ``infeasible``.
+        dropped = getattr(outcome, "boiler_dropped", False) is True
         summary: dict[str, Any] = {
-            "solver_status": str(outcome.status),
+            "solver_status": "infeasible" if dropped else str(outcome.status),
+            "boiler_dropped": dropped,
+            "boiler_dropped_reason": (
+                getattr(outcome, "boiler_dropped_reason", None) if dropped else None
+            ),
             "solved_at": dt_util.utcnow().isoformat(),
             "rows": None,
             "first_quarter": None,

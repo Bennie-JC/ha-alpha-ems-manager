@@ -12,6 +12,7 @@ from custom_components.alpha_ems_manager import sensor as sensor_module
 from custom_components.alpha_ems_manager.const import PurchaseClass
 from custom_components.alpha_ems_manager.ems.execution.decision import (
     QuarterDecision,
+    attach_decisions,
     decide_quarter,
 )
 from custom_components.alpha_ems_manager.ems.execution.purchase_class import (
@@ -105,7 +106,16 @@ def wire(monkeypatch):
     return build
 
 
+def _below_minimum() -> QuarterDecision:
+    """Fixture C: a recovery run execution treats as target met (held in pass 2)."""
+    row = replace(_row(TOP_UP_KWH), recovery=True)
+    held = attach_decisions([row], floor_kwh=9.348, soc_kwh=9.2112)[0].decision
+    assert held.reason == "below_minimum_delivery"
+    return held
+
+
 REFUSED = [
+    pytest.param(_below_minimum, "below_minimum_delivery", id="below_minimum"),
     pytest.param(_tiny_top_up, "precautionary_buy_blocked", id="tiny_top_up"),
     pytest.param(_refused_financial, "purchase_without_reason", id="financial"),
 ]

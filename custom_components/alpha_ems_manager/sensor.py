@@ -254,6 +254,7 @@ from .ems.execution.translate import (
     ACTION_EXPORT,
     ACTION_HOLD,
     ACTION_SELF_CONSUME,
+    BELOW_MINIMUM,
     MIN_DELIVERY_KWH,
     plan_to_quarter_rows,
 )
@@ -650,7 +651,8 @@ def _refused_charge_decision(
     """The frozen decision and its displayed reason when execution refused a charge.
 
     Only while the LP row of the current quarter is a charge and the decision is a
-    hold with the blocked purchase class. ``refusal`` is ``None`` for the tiny
+    hold with the blocked purchase class or the ``below_minimum_delivery`` reason
+    (a run execution treats as target met). ``refusal`` is ``None`` for the tiny
     top-up, so the reason is ``decision.refusal or decision.reason``. Display only.
     """
     if _lp_not_steering(coordinator):
@@ -663,7 +665,10 @@ def _refused_charge_decision(
     if (
         decision is None
         or decision.action != "hold"
-        or decision.purchase_class is not PurchaseClass.PRECAUTIONARY_BLOCKED
+        or (
+            decision.purchase_class is not PurchaseClass.PRECAUTIONARY_BLOCKED
+            and decision.reason != BELOW_MINIMUM
+        )
     ):
         return None
     return decision, str(decision.refusal or decision.reason)

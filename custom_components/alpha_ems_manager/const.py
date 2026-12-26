@@ -4449,7 +4449,7 @@ CONTROL_TICK_ENERGY_HORIZON_SECONDS: Final = 90.0
 
 #: How close to an admitted quarter's objective counts as having reached it.
 #:
-#: **Deliberately not** :data:`execution.TARGET_TOLERANCE_KWH`, which is ``0.25``
+#: **Deliberately not** :data:`EXECUTION_TARGET_TOLERANCE_KWH`, which is ``0.25``
 #: kWh. That figure is calibrated against a whole run's target and would call a
 #: half-kilowatt-hour quarter finished when half of it had been delivered. A
 #: quarter needs a quarter-scale figure.
@@ -4460,6 +4460,14 @@ CONTROL_TICK_ENERGY_HORIZON_SECONDS: Final = 90.0
 #: correction that could chase it, and no quarter can sit forever a few watt-hours
 #: from done.
 QUARTER_TARGET_TOLERANCE_KWH: Final = 0.01
+
+#: How close to a whole run's target counts as having reached it, in kWh.
+#:
+#: Not :data:`QUARTER_TARGET_TOLERANCE_KWH`: that is a quarter-scale 0.01 kWh,
+#: this is the whole-run 0.25 kWh state-space bucket. Execution stops a run
+#: once the remainder is at or below it, so any layer that shows or judges
+#: that remainder must import this constant instead of repeating the figure.
+EXECUTION_TARGET_TOLERANCE_KWH: Final = 0.25
 
 #: Why a Live ``net_export`` was not authorised. **A separate vocabulary from the
 #: ``INHIBIT_*`` reasons on purpose**: those describe the reserve-guard discharge

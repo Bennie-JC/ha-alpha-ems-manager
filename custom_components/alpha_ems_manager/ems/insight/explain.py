@@ -36,6 +36,7 @@ REASON_KEYS: tuple[str, ...] = (
     "blocked_unconfirmed_tariffs",
     "reserve_recovery_buy",
     "precautionary_buy_blocked",
+    "below_minimum_delivery",
     "purchase_without_reason",
     "reserve_source_fresh",
     "reserve_source_last_good",

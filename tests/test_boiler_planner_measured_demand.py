@@ -124,3 +124,23 @@ def test_ac5_shadow_only_no_new_inputs():
     inputs = _build(_coord(override=3.0))
     assert inputs.legionella_min_c == 60.0
     assert inputs.t_amb_c == (BOILER_AMBIENT_C,) * 96
+
+
+def test_a_45_minute_own_legionella_run_makes_the_cycle_not_overdue():
+    overdue = _build(_coord(), 192)
+    tracker = LegionellaTracker()
+    start = NOW - timedelta(hours=3)
+    temps = [60.5, 61.5, 62.0, 61.5, 61.0, 61.0, 60.5, 60.5, 61.0, 55.0, 50.0, 50.0]
+    # 5-minute samples: 45 min above 60 C, then a drop below 60 C
+    closed = [
+        tracker.observe(start + timedelta(minutes=5 * k), t, 2000.0)
+        for k, t in enumerate(temps)
+    ]
+    closed.append(tracker.observe(start + timedelta(minutes=5 * 13), 50.0, 0.0))
+    assert any(closed) and tracker.last_cycle == start
+    after = _build(_coord(tracker=tracker), 192)
+    assert overdue.legionella_by_step is not None
+    assert after.legionella_by_step != 1
+    assert after.legionella_by_step is None or (
+        after.legionella_by_step > overdue.legionella_by_step
+    )

@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from custom_components.alpha_ems_manager.ems.ev.detect import suggest_ev_entities
+import pytest
+
+from custom_components.alpha_ems_manager.ems.ev.detect import (
+    is_home_battery_counter,
+    suggest_ev_entities,
+)
 
 
 def st(entity_id: str, **attrs: str) -> SimpleNamespace:
@@ -132,3 +137,76 @@ def test_own_entities_are_not_suggested_for_the_new_keys() -> None:
     own = build_own_context(["e1"])
     states = [st("number.alpha_ems_ev_charge_limit", unit_of_measurement="%")]
     assert suggest_ev_entities(states, own=own) == {}
+
+
+def _energy(entity_id: str, **extra: str) -> SimpleNamespace:
+    return st(
+        entity_id,
+        device_class="energy",
+        unit_of_measurement="kWh",
+        state_class="total_increasing",
+        **extra,
+    )
+
+
+BATTERY_COUNTER = "sensor.inverter_today_s_energy_charge_battery"
+
+
+def test_battery_counter_alone_is_never_suggested_as_energy_added() -> None:
+    assert "ev_energy_added_entity" not in suggest_ev_entities(
+        [_energy(BATTERY_COUNTER)]
+    )
+
+
+def test_charger_session_sensor_wins_over_a_battery_counter() -> None:
+    result = suggest_ev_entities(
+        [
+            _energy(BATTERY_COUNTER),
+            st(
+                "sensor.charger_energy_session",
+                device_class="energy",
+                unit_of_measurement="kWh",
+            ),
+        ]
+    )
+    assert result["ev_energy_added_entity"] == "sensor.charger_energy_session"
+
+
+def test_wallbox_sensor_with_battery_in_its_name_is_not_excluded() -> None:
+    result = suggest_ev_entities([_energy("sensor.wallbox_battery_energy_added")])
+    assert result["ev_energy_added_entity"] == "sensor.wallbox_battery_energy_added"
+
+
+def test_battery_soc_suggestion_is_unchanged() -> None:
+    result = suggest_ev_entities(
+        [
+            st("sensor.car_battery", device_class="battery", unit_of_measurement="%"),
+            _energy(BATTERY_COUNTER),
+        ]
+    )
+    assert result["ev_soc_entity"] == "sensor.car_battery"
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "name", "expected"),
+    [
+        (BATTERY_COUNTER, "", True),
+        ("sensor.x", "Home Battery Charge Energy", True),
+        ("sensor.wallbox_battery_energy", "", False),
+        ("sensor.ev_battery_charged", "", False),
+        ("sensor.battery_session_energy", "", False),
+        ("sensor.car_energy", "", False),
+        ("sensor.charge_total", "", False),
+        ("sensor.x", None, False),
+    ],
+)
+def test_is_home_battery_counter(
+    entity_id: str, name: str | None, expected: bool
+) -> None:
+    assert is_home_battery_counter(entity_id, name, {}) is expected
+
+
+def test_is_home_battery_counter_reads_the_friendly_name_attribute() -> None:
+    assert is_home_battery_counter(
+        "sensor.x_1", None, {"friendly_name": "House battery"}
+    )
