@@ -39,7 +39,7 @@ page, so existing installations keep working unchanged.
 | Power limits | `ev_power_min_w`, `ev_power_max_w` | Lowest and highest charge power the charger accepts. |
 | Phases | `ev_phases` | One or three phases (default 1). |
 | Charge efficiency | `ev_charge_efficiency` | Share of grid energy that reaches the battery (default 0.9). |
-| Session energy sensor | `ev_energy_added_entity` | Optional sensor with the energy of the current charge session in kWh, for example the charger's own session energy sensor. It must be a per-session counter that resets to zero at the start of each session: a lifetime total does not work with the SoC estimate. The entity in use is shown as `soc_energy_entity` in the `ev_shadow` diagnostics (`None` when unset). |
+| Session energy sensor | `ev_energy_added_entity` | Optional sensor with the energy of the current charge session in kWh, for example the charger's own session energy sensor. It must be a per-session counter that resets to zero at the start of each session: a lifetime total does not work with the SoC estimate. The entity in use is shown as `soc_energy_entity` in the `ev_shadow` diagnostics (`None` when unset or when the entity is a home-battery counter). A configured entity that is recognised as a home-battery counter is ignored at runtime, as if the option were unset: the charger counter or the power integration is used instead. |
 | Grid import limit | `ev_grid_import_limit_kw` | Optional ceiling for the whole house; the plan stays below it. |
 | Minimum target when SoC unknown | `ev_unknown_soc_min_target` | Optional, off by default. See below. |
 | Wait for a fresh SoC | `ev_unknown_soc_wait_min` | Minutes after plug-in before the fallback below applies (default 30). |
@@ -260,7 +260,7 @@ See [Control and safety](control-and-safety.md) for the modes.
 
 While the gate is closed, the Diagnostics `ev_shadow` block records what would have been
 sent (see [Diagnostics](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`, `soc_unchanged_min`, `soc_source`, `soc_reason`, `soc_energy_entity`, `plan_restore`, `session_kwh`, `session_cost_eur`, `session_coverage`,
-`car_limit_pct`, `planned_target_pct`, `target_mismatch`, `target_mismatch_reason`, `shadow_note`,
+`car_limit_pct`, `planned_target_pct`, `plan_car_limit_pct`, `plan_target_source`, `target_mismatch`, `target_mismatch_reason`, `shadow_note`,
 `power_cap_source`, `power_cap_w`, `window_source`, `need_kwh_per_pct`, `connected_source`, `connection_mismatch_s`, `source_disagreement`, `connection_disagreement_s`, `connection_disagreement_flag`, `expected_cost_eur`, `registered_kwh_today`, `counter_delta_kwh_today` and `counter_delta_reason`.
 The steering status shows the blocker `ev.shadow` when the charger is permitted but the gate is closed.
 

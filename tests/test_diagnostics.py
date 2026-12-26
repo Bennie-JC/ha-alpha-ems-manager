@@ -6200,3 +6200,36 @@ async def test_ev_shadow_block_carries_the_connection_disagreement_keys(
     ]
     assert block["connection_disagreement_s"] == 1801.0
     assert block["connection_disagreement_flag"] is True
+
+
+async def test_flexible_load_lists_the_ev_energy_correction(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-4: the EV block pins its key set and shows the 2.16 correction."""
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["flexible_load"]
+    assert set(block) == {
+        "kind",
+        "configured",
+        "entity",
+        "available_now",
+        "current_power_w",
+        "open_interval_coverage",
+        "intervals_without_valid_data",
+        "intervals_without_valid_data_by_reason",
+        "ev_energy_correction",
+        "baseline_rule",
+    }
+    assert block["ev_energy_correction"] is None
+    correction = {
+        "entity": "sensor.alphaess_today_s_energy_charge_battery",
+        "action": "remapped",
+        "replacement": "sensor.easee_sessie_energie",
+        "reason": "known_entity",
+    }
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "ev_energy_correction": correction},
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["flexible_load"]["ev_energy_correction"] == correction

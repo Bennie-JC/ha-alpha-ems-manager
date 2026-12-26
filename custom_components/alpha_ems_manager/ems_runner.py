@@ -182,6 +182,7 @@ from .ems.ev.const import (
     HEALTH_STALE,
     REASON_ALREADY_AT_TARGET,
 )
+from .ems.ev.detect import usable_ev_energy_entity
 from .ems.ev.expectation import session_expectation
 from .ems.ev.health import assess_reading
 from .ems.ev.learn import learned_kwh_per_pct
@@ -1643,10 +1644,14 @@ def read_ev_state(
             soc_age_min = round(max(0.0, (now - changed).total_seconds()) / 60.0, 1)
             soc_age_source = "last_changed"
     power, power_health = _read_entity(hass, options, "ev_power_entity", "power", now)
+    energy_id = usable_ev_energy_entity(hass, options.get("ev_energy_added_entity"))
     energy, energy_health = _read_entity(
-        hass, options, "ev_energy_added_entity", "energy", now
+        hass,
+        {"ev_energy_added_entity": energy_id},
+        "ev_energy_added_entity",
+        "energy",
+        now,
     )
-    energy_id = options.get("ev_energy_added_entity")
     energy_changed = (
         getattr(hass.states.get(energy_id), "last_changed", None) if energy_id else None
     )
@@ -3992,6 +3997,10 @@ class ShadowRunner:
     #: How often the side planner ran, and why the last replan happened.
     ev_planner_calls: int = 0
     ev_last_replan: str | None = None
+    #: Planned target, car limit and target source the current side plan used.
+    _ev_plan_target_pct: float | None = None
+    _ev_plan_car_limit_pct: float | None = None
+    _ev_plan_target_source: str | None = None
     # Weekly EV insight: one step per planned quarter, newest plan wins.
     ev_steps: deque[EvStep] = field(default_factory=lambda: deque(maxlen=672))
     ev_charger: Any = None
@@ -5904,6 +5913,8 @@ class ShadowRunner:
                 target_source=self._ev_target_source,
                 car_limit_pct=self._ev_car_limit_pct,
                 planned_target_pct=self._ev_planned_target_pct,
+                plan_car_limit_pct=self._ev_plan_car_limit_pct,
+                plan_target_source=self._ev_plan_target_source,
                 need_source=need_source,
                 soc_unchanged_min=self._ev_soc_unchanged_min,
                 soc_source=self._ev_soc_source,
@@ -5939,6 +5950,8 @@ class ShadowRunner:
             target_source=self._ev_target_source,
             car_limit_pct=self._ev_car_limit_pct,
             planned_target_pct=self._ev_planned_target_pct,
+            plan_car_limit_pct=self._ev_plan_car_limit_pct,
+            plan_target_source=self._ev_plan_target_source,
             need_source=need_source,
             soc_unchanged_min=self._ev_soc_unchanged_min,
             soc_source=self._ev_soc_source,
@@ -6012,6 +6025,8 @@ class ShadowRunner:
                 "write_attempts_blocked": self.write_attempts_blocked,
                 "planner_calls": self.ev_planner_calls,
                 "last_replan": self.ev_last_replan,
+                "plan_car_limit_pct": self._ev_plan_car_limit_pct,
+                "plan_target_source": self._ev_plan_target_source,
                 "plan_restore": self._ev_plan_restore_outcome,
                 "session_kwh": self._ev_session_figure("session_kwh"),
                 "session_cost_eur": self._ev_session_figure("session_cost_eur"),
@@ -6821,6 +6836,8 @@ class ShadowRunner:
             "delivered0": None if delivered0 is None else float(delivered0),
             "required_kwh": float(spec.required_kwh),
             "target_pct": _num(self._ev_planned_target_pct),
+            "plan_car_limit_pct": _num(self._ev_plan_car_limit_pct),
+            "plan_target_source": self._ev_plan_target_source,
             "need_total_kwh": float(_need_total),
         }
 
@@ -7079,6 +7096,14 @@ class ShadowRunner:
                 pass  # only the session part was stored: nothing to restore or clean
             elif restored is not None:
                 self._ev_side_cache = restored
+                self._ev_plan_target_pct = _num(stored.get("target_pct"))
+                # The limit and source the stored plan was made with, not the
+                # current ones; legacy snapshots without them stay unknown.
+                self._ev_plan_car_limit_pct = _num(stored.get("plan_car_limit_pct"))
+                source = stored.get("plan_target_source")
+                self._ev_plan_target_source = (
+                    source if isinstance(source, str) else None
+                )
                 self._ev_plan_saved = stored
             else:
                 self._ev_plan_dirty = True  # no stale plan stays on disk
@@ -7098,6 +7123,7 @@ class ShadowRunner:
         # subtracts it), so delivery alone never counts as a changed need.
         need_total = spec.required_kwh + max(0.0, delivered or 0.0) * spec.efficiency
         need_changed = False
+        target_changed = False
         cache = self._ev_side_cache
         planned = 0.0
         index = 0
@@ -7107,6 +7133,14 @@ class ShadowRunner:
         if cache is not None:
             at, kw, old_sig, old_key, old_dep, delivered0, old_need = cache
             need_changed = abs(need_total - old_need) > REPLAN_NEED_KWH
+            # A car-limit move of a point or two stays below REPLAN_NEED_KWH;
+            # the planned target itself carries the limit into the reuse check.
+            planned_target = _num(self._ev_planned_target_pct)
+            target_changed = (
+                planned_target is not None
+                and self._ev_plan_target_pct is not None
+                and abs(planned_target - self._ev_plan_target_pct) > 1e-6
+            )
             index = max(0, int((now - at) / _STEP))
             prices_changed = _prices_changed(old_sig, signature, index)
             spec_changed = old_key != key or old_dep != spec.departure_step + index
@@ -7128,11 +7162,15 @@ class ShadowRunner:
             planned_kwh=planned,
             delivered_kwh=delivered,
             need_changed=need_changed,
+            target_changed=target_changed,
         )
         if reason == REPLAN_NONE and cache is not None:
             return cache[1][index:]
         self.ev_planner_calls += 1
         self.ev_last_replan = reason
+        self._ev_plan_target_pct = _num(self._ev_planned_target_pct)
+        self._ev_plan_car_limit_pct = self._ev_car_limit_pct
+        self._ev_plan_target_source = self._ev_target_source
         plan = shadow_side_plan(spec, prices)
         self._ev_side_cache = (
             now.replace(minute=now.minute // 15 * 15, second=0, microsecond=0),
@@ -7344,7 +7382,9 @@ class ShadowRunner:
         self._ev_soc_unchanged_min = (
             state.soc_unchanged_min if state is not None else None
         )
-        self._ev_soc_energy_entity = options.get("ev_energy_added_entity") or None
+        self._ev_soc_energy_entity = usable_ev_energy_entity(
+            getattr(coordinator, "hass", None), options.get("ev_energy_added_entity")
+        )
         self._ev_soc_age_source = (
             state.soc_age_source
             if state is not None and self._ev_soc is not None

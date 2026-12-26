@@ -82,6 +82,59 @@ def is_home_battery_counter(
     return not (_has(tokens, _CAR_SIDE_TOKENS) or _has(tokens, _SESSION_ENERGY_TOKENS))
 
 
+#: Registry platforms of home-battery inverter integrations (never a car).
+BATTERY_INVERTER_PLATFORMS = ("alphaess",)
+#: Entities known to be a home-battery counter that no name rule catches.
+KNOWN_BATTERY_COUNTERS = ("sensor.alphaess_today_s_energy_charge_battery",)
+
+
+def home_battery_counter_reason(
+    entity_id: str,
+    platform: str | None = None,
+    friendly_name: str | None = None,
+) -> str | None:
+    """Return why an EV energy entity is a home-battery counter, else None.
+
+    Pure: plain inputs only. Reasons: ``known_entity``, ``battery_name`` (the
+    name predicate) or ``battery_platform`` (the registry platform is a
+    battery inverter integration and no car-side or session token is in the
+    name). ``device_class``/``state_class`` are not decisive.
+    """
+    eid = str(entity_id or "")
+    if eid in KNOWN_BATTERY_COUNTERS:
+        return "known_entity"
+    if is_home_battery_counter(eid, friendly_name):
+        return "battery_name"
+    if str(platform or "").lower() in BATTERY_INVERTER_PLATFORMS:
+        tokens = _tokens(eid, friendly_name or "")
+        if not (_has(tokens, _CAR_SIDE_TOKENS) or _has(tokens, _SESSION_ENERGY_TOKENS)):
+            return "battery_platform"
+    return None
+
+
+def usable_ev_energy_entity(hass: Any, entity_id: Any) -> str | None:
+    """Return the configured EV energy entity id, or None when it is unusable.
+
+    Unset or rejected by ``home_battery_counter_reason`` (a home-battery
+    counter that a not yet migrated entry may still hold) gives None, so the
+    caller behaves as for an unset option. One registry lookup per call.
+    """
+    eid = str(entity_id or "")
+    if not eid:
+        return None
+    platform: str | None = None
+    try:
+        from homeassistant.helpers import entity_registry as er
+
+        reg = er.async_get(hass).async_get(eid)
+        platform = reg.platform if reg is not None else None
+    except Exception:  # registry unavailable: judge by name only
+        platform = None
+    if home_battery_counter_reason(eid, platform) is not None:
+        return None
+    return eid
+
+
 def _score(
     domain: str, entity_id: str, attrs: dict[str, Any], tokens: list[str]
 ) -> dict[str, int]:

@@ -1392,6 +1392,12 @@ def _source_attributes(
     if day_offset == 0:
         split = _today_split(coordinator)
         assert split is not None
+        if split["ev"] > 0 and "ev" not in attrs["includes"]:
+            # The measured total contains the EV, so the scope says so.
+            attrs["includes"] = sorted([*attrs["includes"], "ev"])
+        attrs["measured_ev_so_far_kwh"] = _round(
+            max(0.0, household_load_today(coordinator).ev_kwh or 0.0)
+        )
         attrs["plan_remaining_kwh"] = _round(day.total_kwh)
         attrs["state_actual_so_far_kwh"] = _round(split["measured"])
         attrs["base_kwh"] = _round(split["base"])
@@ -2548,6 +2554,8 @@ def _ev_status_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "target_source": view.target_source,
         "car_limit_pct": view.car_limit_pct,
         "planned_target_pct": view.planned_target_pct,
+        "plan_car_limit_pct": view.plan_car_limit_pct,
+        "plan_target_source": view.plan_target_source,
         "target_mismatch": _mismatch[0],
         "target_mismatch_reason": _mismatch[1],
         "need_source": view.need_source,

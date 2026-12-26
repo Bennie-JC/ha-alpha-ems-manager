@@ -98,6 +98,11 @@ LP plan it falls back to the legacy forecast (`source: legacy_forecast`). This t
 definition from the plan's baseline total and the adapted forecast total in
 `battery_plan.forecast.today` (`baseline_total_kwh`, `adapted_total_kwh`; see Diagnostics).
 
+The `includes` attribute lists `ev` whenever EV energy is part of the state (the measured
+total contains it). `measured_ev_so_far_kwh` is the EV part of the measured total so far.
+`state_actual_so_far_kwh + plan_remaining_kwh = state`. The EV-excluded sibling is
+`expected_base_today`.
+
 **Shares:** `base_kwh`, `ev_kwh` and `components` (other planned loads, by name) add up to
 the state. `source` is `lp` or `legacy_forecast`.
 
@@ -403,7 +408,7 @@ implausible SoC and the plan uses the minimum target), `planned_start`, `expecte
 for the fixed energy option; empty without an EV plan), `soc_source` (`measured`,
 `estimated_from_session` or empty when the SoC is unknown), `soc_reason`, `car_limit_pct` and
 `planned_target_pct` (the car's own charge limit and the target the plan uses, in percent; empty when
-unknown), `target_mismatch` (true when they differ by more than 0.5 point) and
+unknown), `plan_car_limit_pct` and `plan_target_source` (the car limit and target source the current plan was made with), `target_mismatch` (true when they differ by more than 0.5 point) and
 `target_mismatch_reason` (`car_limit_above_plan` or `car_limit_below_plan`; empty without a mismatch). While `ev_control_stage` is `shadow` (the default) the sensor only
 shows the plan and writes nothing.
 
