@@ -887,11 +887,7 @@ def _ng_decision_explanation_attributes(
         **(
             {}
             if decision is None
-            else {
-                "decision": decision_view(
-                    decision, _effective_hold(coordinator, decision)
-                )
-            }
+            else {"decision": _decision_display(coordinator, decision)}
         ),
     }
 
@@ -1672,6 +1668,23 @@ def _planned_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
     return _round(signed_power_kw(decision), BATTERY_KW_PRECISION)
 
 
+def _decision_display(
+    coordinator: AlphaEmsCoordinator, decision: Any
+) -> dict[str, object]:
+    """Return the decision view plus the floor its ``below_reserve`` compares.
+
+    Display only: names the rounded write floor (what the inverter stops at),
+    never ``effective_min_soc_percent``, so ``below_reserve`` at a SoC above
+    the policy reserve is explained. Reason, action and power stay unchanged.
+    """
+    view = decision_view(decision, _effective_hold(coordinator, decision))
+    _limits, floor_pct = _plan_limits_and_executed_floor(coordinator)
+    if floor_pct is not None:
+        view["floor_pct"] = floor_pct
+        view["floor_basis"] = "rounded_write_floor"
+    return view
+
+
 def _planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the decision's power facts, or only the conventions without one."""
     decision = _quarter_decision(coordinator)
@@ -1688,7 +1701,7 @@ def _planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
         **_plan_meta(coordinator),
         "estimated_self_consume_kw": _self_consume_power_kw(coordinator),
         "estimated_self_consume_basis": _SELF_CONSUME_POWER_BASIS,
-        "decision": decision_view(decision, _effective_hold(coordinator, decision)),
+        "decision": _decision_display(coordinator, decision),
         **_display_only_meta(coordinator),
     }
 
