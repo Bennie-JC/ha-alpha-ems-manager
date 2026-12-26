@@ -852,6 +852,8 @@ DEFAULT_EV_PLANNING_ENABLED: Final = False
 #: (same keys as ``ems/ev/const.py``, which the planner reads).
 CONF_EV_CHARGE_LIMIT_ENTITY: Final = "ev_charge_limit_entity"
 CONF_EV_TARGET_SOC_OVERRIDE: Final = "ev_target_soc_override"
+#: Diagnostics-only record of the 2.16 correction of a wrong energy entity.
+CONF_EV_ENERGY_CORRECTION: Final = "ev_energy_correction"
 CONF_EV_SHADOW_JOINT_ENABLED: Final = "ev_shadow_joint_enabled"
 DEFAULT_EV_SHADOW_JOINT_ENABLED: Final = False
 #: ``time_to_live`` (minutes, the service accepts 0-1080) sent with every EV

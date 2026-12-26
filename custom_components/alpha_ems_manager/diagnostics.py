@@ -46,6 +46,7 @@ from .const import (
     CONF_EMERGENCY_LONGITUDE,
     CONF_EMERGENCY_POSTCODE,
     CONF_ENTSOE_TOKEN,
+    CONF_EV_ENERGY_CORRECTION,
     CONF_FRANK_ENTRY_ID,
     CONFIG_ENTRY_VERSION,
     CONTROL_MODE_ACTIVE,
@@ -4481,6 +4482,9 @@ async def async_get_config_entry_diagnostics(
             "intervals_without_valid_data": coordinator.invalid_ev_quarters,
             "intervals_without_valid_data_by_reason": dict(
                 coordinator.invalid_ev_quarters_by_reason
+            ),
+            "ev_energy_correction": ev_options(coordinator).get(
+                CONF_EV_ENERGY_CORRECTION
             ),
             "baseline_rule": (
                 "baseline = max(measured - flexible, 0); an interval with a "

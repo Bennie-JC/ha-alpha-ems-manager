@@ -76,3 +76,80 @@ async def test_newer_minor_version_is_left_untouched(hass: HomeAssistant) -> Non
     assert await async_migrate_entry(hass, entry) is True
     assert entry.minor_version == 17
     assert dict(entry.options) == options
+
+
+WRONG = "sensor.alphaess_today_s_energy_charge_battery"
+EASEE = "sensor.easee_sessie_energie"
+
+
+def _register(hass, entity_id: str, platform: str, with_state: bool = True) -> None:
+    from homeassistant.helpers import entity_registry as er
+
+    domain, object_id = entity_id.split(".")
+    er.async_get(hass).async_get_or_create(
+        domain, platform, entity_id, suggested_object_id=object_id
+    )
+    if with_state:
+        hass.states.async_set(
+            entity_id,
+            "1",
+            {"device_class": "energy", "unit_of_measurement": "kWh"},
+        )
+
+
+async def test_battery_counter_is_remapped_to_easee_session_energy(
+    hass: HomeAssistant,
+) -> None:
+    """AC-1 (and AC-5 for the new options key)."""
+    _register(hass, WRONG, "alphaess")
+    _register(hass, EASEE, "easee")
+    entry = _entry(hass, {"ev_energy_added_entity": WRONG, "x": 1})
+    assert await async_migrate_entry(hass, entry) is True
+    assert entry.options["ev_energy_added_entity"] == EASEE
+    assert entry.options["ev_energy_correction"] == {
+        "entity": WRONG,
+        "action": "remapped",
+        "replacement": EASEE,
+        "reason": "known_entity",
+    }
+    assert entry.options["x"] == 1
+
+
+async def test_battery_counter_is_cleared_without_a_charger_sensor(
+    hass: HomeAssistant,
+) -> None:
+    """AC-2: no Easee sensor (a non-Easee session sensor does not count)."""
+    _register(hass, WRONG, "alphaess")
+    _register(hass, "sensor.other_session_energy", "other")
+    entry = _entry(hass, {"ev_energy_added_entity": WRONG})
+    await async_migrate_entry(hass, entry)
+    assert "ev_energy_added_entity" not in entry.options
+    assert entry.options["ev_energy_correction"] == {
+        "entity": WRONG,
+        "action": "cleared",
+        "replacement": None,
+        "reason": "known_entity",
+    }
+
+
+async def test_platform_signal_catches_an_unlisted_inverter_counter(
+    hass: HomeAssistant,
+) -> None:
+    _register(hass, "sensor.inverter_energy_charge", "alphaess")
+    entry = _entry(hass, {"ev_energy_added_entity": "sensor.inverter_energy_charge"})
+    await async_migrate_entry(hass, entry)
+    assert "ev_energy_added_entity" not in entry.options
+    assert entry.options["ev_energy_correction"]["reason"] == "battery_platform"
+
+
+@pytest.mark.parametrize("good", [EASEE, "sensor.audi_energy_added"])
+async def test_genuine_charger_or_car_entity_is_unchanged(
+    hass: HomeAssistant, good: str
+) -> None:
+    """AC-3."""
+    _register(hass, good, "easee")
+    _register(hass, EASEE, "easee")
+    entry = _entry(hass, {"ev_energy_added_entity": good})
+    await async_migrate_entry(hass, entry)
+    assert entry.options["ev_energy_added_entity"] == good
+    assert "ev_energy_correction" not in entry.options
