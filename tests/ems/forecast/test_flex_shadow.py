@@ -338,3 +338,73 @@ def test_ratio_shadow_beats_lp_from_second_day_while_factor_stays_one():
             assert abs(r["ratio_shadow_kwh"] - r["target_kwh"]) < abs(
                 r["lp_kwh"] - r["target_kwh"]
             )
+
+
+def test_quarter_metrics_wape_bias_under():
+    pairs = [[12.0, 10.0], [8.0, 10.0]]
+    m = fs.quarter_metrics(pairs, 1.0)
+    assert m == {"bias_pct": 0.0, "wape_pct": 20.0, "under_pct": 0.0}
+    m = fs.quarter_metrics([[14.0, 10.0], [14.0, 10.0]], 1.0)
+    assert m["bias_pct"] == 40.0 and m["under_pct"] == -40.0
+    assert m["wape_pct"] == 40.0
+
+
+@pytest.mark.parametrize("pairs", [[], [[1.0, 0.0]], [[1.0, -2.0]], [["x", 1]], None])
+def test_quarter_metrics_unusable_input_gives_none(pairs):
+    assert fs.quarter_metrics(pairs, 1.0) == {
+        "bias_pct": None,
+        "wape_pct": None,
+        "under_pct": None,
+    }
+
+
+def _metric_row(pairs, prior_ratio_days=2):
+    lp = sum(p[0] for p in pairs)
+    act = sum(p[1] for p in pairs)
+    prior = [
+        {
+            "day": (date(2026, 1, 10) - timedelta(days=i)).isoformat(),
+            "lp_base_kwh": 14.0,
+            "actual_base_kwh": 10.0,
+        }
+        for i in range(1, prior_ratio_days + 1)
+    ]
+    align = {
+        "day": "2026-01-10",
+        "lp_load_kwh": lp + 1.0,
+        "addback_kwh": 1.0,
+        "actual_base_kwh": act,
+        "base_quarters": pairs,
+    }
+    return fs.shadow_day_row(align, [], prior)
+
+
+def test_shadow_row_metrics_constant_overforecast_corrected():
+    row = _metric_row([[1.4, 1.0], [2.8, 2.0], [0.7, 0.5]])
+    assert row["ratio_factor"] == round(1 / 1.4, 4)
+    assert row["bias_raw_pct"] == 40.0
+    assert abs(row["bias_corrected_pct"]) < 0.01
+    assert row["wape_corrected_pct"] < row["wape_raw_pct"]
+    assert abs(row["under_corrected_pct"]) < 0.01
+
+
+def test_shadow_row_under_corrected_sign():
+    over = _metric_row([[1.4, 1.0]] * 3)
+    assert over["under_corrected_pct"] == pytest.approx(0.0, abs=0.01)
+    under = _metric_row([[1.0, 1.4]] * 3)  # factor 1/1.4 -> corrected below actual
+    assert under["under_corrected_pct"] > 0
+    high = _metric_row([[1.4, 0.5]] * 3)  # corrected above actual
+    assert high["under_corrected_pct"] < 0
+
+
+def test_shadow_row_without_base_quarters_has_no_metric_fields():
+    row = fs.shadow_day_row(
+        {
+            "day": "2026-01-10",
+            "lp_load_kwh": 16.0,
+            "addback_kwh": 2.0,
+            "actual_base_kwh": 10.0,
+        },
+        [],
+    )
+    assert row is not None and "wape_raw_pct" not in row
