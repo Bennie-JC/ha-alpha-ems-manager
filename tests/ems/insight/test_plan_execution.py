@@ -1281,3 +1281,77 @@ def test_resolve_without_over_limit_leaves_the_fields_none() -> None:
     q = trace.resolve(T0, 1.0, 0.25, "integrated", None, 1.0, 1.0)
     assert q.over_limit_samples is None and q.over_limit_reason is None
     assert q.peak_w is None
+
+
+# --- window leak (#4249) ---------------------------------------------------
+
+
+def _wl_trace(slot, kwh=-0.5, reason=None):
+    return pe.QuarterTrace(
+        slot, 0.0, kwh, 1, measured_reason=reason if kwh is None else None
+    )
+
+
+def _wl_leak(slot, lost, excluded=0.0):
+    return {
+        "quarter_start": slot.isoformat(),
+        "kwh_lost": lost,
+        "kwh_excluded": excluded,
+        "adjustment": "applied",
+        "price_eur_kwh": None,
+        "soc_start_pct": 60.0,
+        "soc_end_pct": 59.0,
+    }
+
+
+def _wl_trace_obj(slots, leaks=()):
+    trace = pe.PlanExecutionTrace()
+    for slot in slots:
+        trace.traces.append(_wl_trace(slot))
+    for slot, lost in leaks:
+        trace._hold_leaks.setdefault(slot.date(), []).append(_wl_leak(slot, lost, 0.2))
+    return trace
+
+
+def test_window_leak_sums_the_leaks_and_counts_measured_quarters_as_zero() -> None:
+    slots = [T0 + timedelta(minutes=15 * i) for i in range(3)]
+    trace = _wl_trace_obj(slots, [(slots[0], 0.3), (slots[2], 0.25)])
+    got = trace.window_leak(slots[0].isoformat(), (T0 + 3 * pe.QUARTER).isoformat())
+    assert got.complete and got.reason is None
+    assert sum(k for _q, k in got.quarters) == pytest.approx(0.55)
+    assert got.excluded_kwh == pytest.approx(0.4)
+    # The end quarter is not part of the window.
+    short = trace.window_leak(slots[0].isoformat(), slots[2].isoformat())
+    assert short.complete and [k for _q, k in short.quarters] == [0.3]
+    clean = _wl_trace_obj(slots).window_leak(slots[0].isoformat(), slots[2].isoformat())
+    assert clean.complete and clean.quarters == ()
+
+
+def test_window_leak_over_midnight_sums_both_days() -> None:
+    before = datetime(2030, 1, 1, 23, 45, tzinfo=UTC)
+    after = before + timedelta(minutes=15)
+    trace = _wl_trace_obj([before, after], [(before, 0.2), (after, 0.4)])
+    got = trace.window_leak(before.isoformat(), (after + pe.QUARTER).isoformat())
+    assert got.complete
+    assert sum(k for _q, k in got.quarters) == pytest.approx(0.6)
+
+
+def test_window_leak_unresolved_and_unmeasured_are_never_zero() -> None:
+    slots = [T0, T0 + pe.QUARTER]
+    end = (T0 + 2 * pe.QUARTER).isoformat()
+    missing = _wl_trace_obj(slots[:1], [(slots[0], 0.3)])
+    got = missing.window_leak(T0.isoformat(), end)
+    assert (got.complete, got.reason, got.quarters) == (
+        False,
+        "window_unresolved",
+        (),
+    )
+    pending = _wl_trace_obj(slots)
+    pending.traces[1] = _wl_trace(slots[1], None, pe.REASON_PENDING)
+    assert pending.window_leak(T0.isoformat(), end).reason == "window_unresolved"
+    unmeasured = _wl_trace_obj(slots)
+    unmeasured.traces[1] = _wl_trace(slots[1], None, "no_meter")
+    got = unmeasured.window_leak(T0.isoformat(), end)
+    assert (got.complete, got.reason) == (False, "window_unmeasured")
+    for bad in (("junk", end), (end, T0.isoformat()), (T0.isoformat(), T0.isoformat())):
+        assert pending.window_leak(*bad).reason == "window_unresolved"
