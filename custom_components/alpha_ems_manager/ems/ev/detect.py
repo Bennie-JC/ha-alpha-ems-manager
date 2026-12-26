@@ -63,7 +63,28 @@ def _has(tokens: list[str], wanted: tuple[str, ...]) -> bool:
     return any(w in tokens or (len(w) > 4 and w in joined) for w in wanted)
 
 
-def _score(domain: str, attrs: dict[str, Any], tokens: list[str]) -> dict[str, int]:
+_CAR_SIDE_TOKENS = ("ev", "car", "vehicle", "wallbox", "charger")
+
+
+def is_home_battery_counter(
+    entity_id: str, friendly_name: str | None, attrs: dict[str, Any] | None = None
+) -> bool:
+    """Return True when the name marks a home-battery counter, not the car's.
+
+    The tokens must contain "battery" and neither a car/charger token (other
+    than the generic "charge"/"charging") nor a session-energy phrase. Pure:
+    name based, no Home Assistant access.
+    """
+    name = friendly_name or str((attrs or {}).get("friendly_name") or "")
+    tokens = _tokens(str(entity_id or ""), name)
+    if "battery" not in tokens:
+        return False
+    return not (_has(tokens, _CAR_SIDE_TOKENS) or _has(tokens, _SESSION_ENERGY_TOKENS))
+
+
+def _score(
+    domain: str, entity_id: str, attrs: dict[str, Any], tokens: list[str]
+) -> dict[str, int]:
     dc = str(attrs.get("device_class") or "").lower()
     unit = str(attrs.get("unit_of_measurement") or "")
     scores: dict[str, int] = {}
@@ -91,7 +112,9 @@ def _score(domain: str, attrs: dict[str, Any], tokens: list[str]) -> dict[str, i
                 scores[CONF_EV_SOC_ENTITY] = s + 2
         if unit in ("W", "kW") or dc == "power":
             scores[_KEY_POWER] = (2 if dc == "power" else 0) + 2
-        if unit in ("kWh", "Wh") or dc == "energy":
+        if (unit in ("kWh", "Wh") or dc == "energy") and not is_home_battery_counter(
+            entity_id, str(attrs.get("friendly_name") or ""), attrs
+        ):
             bonus = 0
             if attrs.get("state_class") == "total_increasing" or _has(
                 tokens, _LIFETIME_TOKENS
@@ -130,7 +153,8 @@ def suggest_ev_entities(
         tokens = _tokens(entity_id, name)
         if not (_has(tokens, _EV_TOKENS) or _has(tokens, _STRONG_TOKENS)):
             continue
-        for key, score in _score(entity_id.split(".", 1)[0], attrs, tokens).items():
+        domain = entity_id.split(".", 1)[0]
+        for key, score in _score(domain, entity_id, attrs, tokens).items():
             # Ties keep the first (lowest entity id after sorting) for stability.
             cur = best.get(key)
             if (
