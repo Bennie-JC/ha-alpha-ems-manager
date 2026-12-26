@@ -1731,15 +1731,18 @@ class BackupReserveWriter:
     def snapshot(self, now: float | None = None) -> dict[str, Any]:
         """The ``backup_reserve`` diagnostics block (no entity ids, no secrets)."""
         ref = now if now is not None else self._now
+        # Clamp at 0: the read-only refresh runs between steps and stamps
+        # ``_readback_at`` later than the last step's ``_now``. The inverter
+        # clock offset is handled separately (F-528).
         age = (
-            round(ref - self._readback_at, 1)
+            max(0.0, round(ref - self._readback_at, 1))
             if ref is not None and self._readback_at is not None
             else None
         )
         guard, guard_reason = self.guard(now)
         differs = self._readback_differs(ref)
         differs_since = (
-            round(ref - self._differs_since, 1)
+            max(0.0, round(ref - self._differs_since, 1))
             if differs and ref is not None and self._differs_since is not None
             else None
         )
