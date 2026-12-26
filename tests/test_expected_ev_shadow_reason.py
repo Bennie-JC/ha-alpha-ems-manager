@@ -242,3 +242,28 @@ def test_total_consumption_input_ignores_the_not_connected_view(offset):
     same = sensor_module._ev_expectation(_plan_coordinator(_NOT_CONNECTED), offset)
     assert held == same
     assert offset == 1 or held.kwh > 0
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "ev_charge_plan",
+        "ev_expected_cost",
+        "ev_expected_soc_at_departure",
+        "expected_ev_need",
+    ],
+)
+def test_connected_plan_sensors_carry_no_not_applicable_attributes(key):
+    view = SimpleNamespace(
+        reason="planned",
+        total_kwh=0.0,
+        next_start=None,
+        next_kwh=None,
+        running_since=None,
+        expected_cost_eur=None,
+        expected_soc_percent=None,
+    )
+    attrs = _description(key).attributes_fn(_plan_coordinator(view))
+    assert attrs["unavailable_reason"] == "not_planned"
+    assert "applicable" not in attrs
+    assert "not_applicable_reason" not in attrs
