@@ -31,6 +31,7 @@ _SHADOW_FIELDS = (
     "soc_source",
     "soc_reason",
     "soc_energy_entity",
+    "plan_restore",
     "car_limit_pct",
     "planned_target_pct",
     "target_mismatch",
@@ -190,6 +191,7 @@ async def test_diagnostics_block_only_when_planning_on(
     assert block["soc_source"] is None
     assert block["soc_reason"] is None
     assert block["soc_energy_entity"] is None
+    assert block["plan_restore"] is None
     assert block["connected_source"] is None
     assert block["connection_mismatch_s"] is None
     assert block["source_disagreement"] is None

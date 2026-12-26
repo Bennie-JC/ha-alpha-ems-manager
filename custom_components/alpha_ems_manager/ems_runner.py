@@ -214,6 +214,7 @@ from .ems.execution.decision import (
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.ev_executor import (
     EV_PLAN_RESTORE_NEED_TOLERANCE_KWH,
+    EV_PLAN_RESTORE_TARGET_TOLERANCE_PCT,
     REPLAN_DEVIATION,
     REPLAN_NEED_KWH,
     REPLAN_NONE,
@@ -3880,6 +3881,8 @@ class ShadowRunner:
     _ev_plan_saved: dict[str, Any] | None = None
     #: Set when the EV plan snapshot changed and must be saved.
     _ev_plan_dirty: bool = False
+    #: Outcome of the stored plan restore: restored, rejected:<reason>, empty.
+    _ev_plan_restore_outcome: str | None = None
     #: Delivered EV kWh of the current session as read this cycle (None unknown).
     _ev_delivered_kwh: float | None = None
     #: Delivered kWh when the live LP plan in ``_ev_plan`` was solved; set only
@@ -5709,6 +5712,7 @@ class ShadowRunner:
                 "write_attempts_blocked": self.write_attempts_blocked,
                 "planner_calls": self.ev_planner_calls,
                 "last_replan": self.ev_last_replan,
+                "plan_restore": self._ev_plan_restore_outcome,
                 "soc_age_min": self._ev_soc_age_min,
                 "soc_age_source": self._ev_soc_age_source,
                 "soc_unchanged_min": self._ev_soc_unchanged_min,
@@ -6480,18 +6484,48 @@ class ShadowRunner:
             "departure_step": int(dep),
             "delivered0": None if delivered0 is None else float(delivered0),
             "required_kwh": float(spec.required_kwh),
+            "target_pct": _num(self._ev_planned_target_pct),
+            "need_total_kwh": float(_need_total),
         }
+
+    def _log_ev_plan_rejected(self, stored: dict[str, Any], spec: Any, outcome: str):
+        """One INFO line with the reason and the compared figures."""
+        try:
+            stored_need = _num(stored.get("required_kwh"))
+            need_delta = (
+                None
+                if stored_need is None
+                else round(float(spec.required_kwh) - stored_need, 3)
+            )
+            _LOGGER.info(
+                "EV plan restore %s (stored departure step %s, current %s, "
+                "need delta %s kWh, stored target %s, current target %s)",
+                outcome,
+                stored.get("departure_step"),
+                spec.departure_step,
+                need_delta,
+                stored.get("target_pct"),
+                self._ev_planned_target_pct,
+            )
+        except Exception:  # logging must never break the plan
+            _LOGGER.info("EV plan restore %s", outcome)
 
     def _restore_ev_side_cache(
         self, stored: dict[str, Any], spec: Any, state: Any, now: datetime
-    ) -> tuple[Any, ...] | None:
-        """Cache tuple from a stored snapshot, or ``None`` when it no longer fits."""
+    ) -> tuple[tuple[Any, ...] | None, str]:
+        """Cache tuple from a stored snapshot plus the outcome.
+
+        The outcome is ``restored`` or ``rejected:<reason>`` (``version``,
+        ``malformed``, ``clock_back``, ``plan_exhausted``, ``key``,
+        ``departure_step``, ``not_connected``, ``target_changed``,
+        ``need_delta``); the cache is ``None`` when rejected.
+        """
         try:
             if stored.get("version") != EV_PLAN_SNAPSHOT_VERSION:
-                return None
+                return None, "rejected:version"
             at = datetime.fromisoformat(stored["at"])
             if at.tzinfo is None:
-                return None
+                return None, "rejected:malformed"
             kw = tuple(float(v) for v in stored["plan"])
             sig = tuple(
                 None if v is None else float(v) for v in stored["price_signature"]
@@ -6503,33 +6537,44 @@ class ShadowRunner:
             need = float(stored["required_kwh"])
             elapsed = now - at
             if elapsed < timedelta(0):
-                return None
+                return None, "rejected:clock_back"
             index = int(elapsed / _STEP)
             if index >= len(kw):
-                return None
+                return None, "rejected:plan_exhausted"
             if key != tuple(
                 float(v)
                 for v in (spec.power_min_kw, spec.power_max_kw, spec.efficiency)
             ):
-                return None
+                return None, "rejected:key"
             if dep - index != spec.departure_step:
-                return None
+                return None, "rejected:departure_step"
             if getattr(state, "connected", None) is False:
-                return None
-            if (
+                return None, "rejected:not_connected"
+            stored_target = _num(stored.get("target_pct"))
+            current_target = _num(self._ev_planned_target_pct)
+            if stored_target is not None and current_target is not None:
+                # The target does not move with the car SoC, the need does.
+                if (
+                    abs(current_target - stored_target)
+                    > EV_PLAN_RESTORE_TARGET_TOLERANCE_PCT
+                ):
+                    return None, "rejected:target_changed"
+            elif (
                 abs(float(spec.required_kwh) - need)
                 > EV_PLAN_RESTORE_NEED_TOLERANCE_KWH
             ):
-                return None
-            # Same total-need figure as ``_ev_side_plan`` keeps in its cache: a
-            # restored plan starts from the current need, so only a later move
-            # beyond ``REPLAN_NEED_KWH`` replans it.
-            raw_now = getattr(state, "delivered_kwh", None)
-            need_total = float(spec.required_kwh) + max(
-                0.0, float(raw_now) if raw_now is not None else 0.0
-            ) * float(spec.efficiency)
+                return None, "rejected:need_delta"
+            # Same total-need figure as ``_ev_side_plan`` keeps in its cache. A
+            # stored total keeps a moved need beyond ``REPLAN_NEED_KWH`` a
+            # replan trigger; legacy snapshots start from the current need.
+            need_total = _num(stored.get("need_total_kwh"))
+            if need_total is None:
+                raw_now = getattr(state, "delivered_kwh", None)
+                need_total = float(spec.required_kwh) + max(
+                    0.0, float(raw_now) if raw_now is not None else 0.0
+                ) * float(spec.efficiency)
         except (KeyError, TypeError, ValueError, AttributeError):
-            return None
+            return None, "rejected:malformed"
         return (
             at,
             kw,
@@ -6538,7 +6583,7 @@ class ShadowRunner:
             dep,
             delivered0,
             need_total,
-        )
+        ), "restored"
 
     async def _persist_ev_plan(self, coordinator: Any) -> None:
         """Save the EV plan snapshot when it changed; never raises."""
@@ -6617,16 +6662,22 @@ class ShadowRunner:
         """
         if self._ev_side_cache is None and self._ev_plan_stored is not None:
             stored, self._ev_plan_stored = self._ev_plan_stored, None
-            restored = (
-                self._restore_ev_side_cache(stored, spec, state, now)
-                if isinstance(stored, dict)
-                else None
-            )
+            if isinstance(stored, dict) and stored:
+                restored, outcome = self._restore_ev_side_cache(
+                    stored, spec, state, now
+                )
+            else:
+                restored, outcome = None, "empty"
+            self._ev_plan_restore_outcome = outcome
             if restored is not None:
                 self._ev_side_cache = restored
                 self._ev_plan_saved = stored
             else:
                 self._ev_plan_dirty = True  # no stale plan stays on disk
+                if outcome != "empty":
+                    self._log_ev_plan_rejected(stored, spec, outcome)
+        elif self._ev_plan_restore_outcome is None:
+            self._ev_plan_restore_outcome = "empty"
         raw = getattr(state, "delivered_kwh", None)
         delivered = (
             float(raw)

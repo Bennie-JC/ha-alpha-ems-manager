@@ -214,7 +214,7 @@ De andere EV-plansensoren zijn onbekend zolang plannen uit staat. Voorbeeldkaart
 - **Verouderde of vreemde metingen.** Een meting ouder dan 30 minuten, een onmogelijke waarde
   of een niet-beschikbare entiteit wordt niet vertrouwd; het plan meldt de reden in plaats van
   te gokken.
-- **Herstart.** Het EV-schaduwplan wordt opgeslagen en na een herstart van Home Assistant teruggezet, zodat `planned_start` en `expected_end` niet verschuiven. Het teruggezette plan blijft staan zolang de auto aangesloten blijft en er niets verandert. Het vervalt bij loskoppelen, een andere vertrektijd, andere laderlimieten of rendement, of een energiebehoefte die meer dan 1,5 kWh afwijkt; een gewijzigde prijsreeks herplant zoals gewoonlijk.
+- **Herstart.** Het EV-schaduwplan wordt opgeslagen en na een herstart van Home Assistant teruggezet, zodat `planned_start` en `expected_end` niet verschuiven. Het teruggezette plan blijft staan zolang de auto aangesloten blijft en er niets verandert. Het vervalt bij loskoppelen, een andere vertrektijd, andere laderlimieten of rendement, of een gepland doel dat meer dan 0,5 procentpunt verschuift (een SoC-stap van de auto alleen laat het plan staan; is het doel onbekend, dan moet de energiebehoefte binnen 1,5 kWh blijven); een behoefte die meer dan 0,5 kWh verschoof herplant het plan na het terugzetten. De uitkomst staat als `plan_restore` in het `ev_shadow`-blok; een gewijzigde prijsreeks herplant zoals gewoonlijk.
 - **Conflicten.** Laadt de lader terwijl er geen lading gepland was, of wijzigt iemand hem
   met de hand, dan schrijft Alpha EMS er niet overheen. Na een externe wijziging geeft het 4
   uur voorrang.
@@ -269,7 +269,7 @@ select-entiteit aanroept met een vaste servicetabel; het servicedomein moet geli
 het entiteitsdomein. Zie [Veiligheid en bediening](control-and-safety.md) voor de modi.
 
 Zolang de poort dicht is, legt het `ev_shadow`-blok in de Diagnostiek vast wat er verstuurd zou
-zijn (zie [Diagnostiek](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`, `soc_unchanged_min`, `soc_source`, `soc_reason`, `soc_energy_entity`,
+zijn (zie [Diagnostiek](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`, `soc_unchanged_min`, `soc_source`, `soc_reason`, `soc_energy_entity`, `plan_restore`,
 `car_limit_pct`, `planned_target_pct`, `target_mismatch`, `target_mismatch_reason`, `shadow_note`,
 `power_cap_source`, `power_cap_w`, `window_source`, `need_kwh_per_pct`, `connected_source`, `connection_mismatch_s`, `source_disagreement`, `expected_cost_eur`, `registered_kwh_today`, `counter_delta_kwh_today` en `counter_delta_reason`.
 De sturingsstatus toont de blokkade `ev.shadow` als de lader toestemming heeft maar de poort dicht is.

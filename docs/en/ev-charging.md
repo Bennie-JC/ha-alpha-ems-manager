@@ -209,7 +209,7 @@ The other EV plan sensors are unknown while planning is off. Example cards are o
 
 - **Stale or odd readings.** A reading older than 30 minutes, an impossible value or an
   unavailable entity is not trusted; the plan reports the reason instead of guessing.
-- **Restart.** The shadow EV plan is stored and restored after a Home Assistant restart, so `planned_start` and `expected_end` do not move. The restored plan stays in place while the car stays connected and nothing changes. It is dropped when the car is unplugged, the departure, the charger limits or the efficiency change, or the energy need differs by more than 1.5 kWh; a changed price series replans it as usual.
+- **Restart.** The shadow EV plan is stored and restored after a Home Assistant restart, so `planned_start` and `expected_end` do not move. The restored plan stays in place while the car stays connected and nothing changes. It is dropped when the car is unplugged, the departure, the charger limits or the efficiency change, or the planned target moves by more than 0.5 percentage points (a car SoC step alone does not drop it; when the target is unknown the energy need must stay within 1.5 kWh); a need that moved by more than 0.5 kWh replans it after the restore. The outcome is shown as `plan_restore` in the `ev_shadow` block; a changed price series replans it as usual.
 - **Conflicts.** If the charger charges when no charge was planned, or someone changes it
   by hand, Alpha EMS does not write over it. After an external change it yields for 4 hours.
 - **A session that is already running.** If the car is already charging when Alpha EMS
@@ -260,7 +260,7 @@ select entity with a fixed service table; the service domain must match the enti
 See [Control and safety](control-and-safety.md) for the modes.
 
 While the gate is closed, the Diagnostics `ev_shadow` block records what would have been
-sent (see [Diagnostics](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`, `soc_unchanged_min`, `soc_source`, `soc_reason`, `soc_energy_entity`,
+sent (see [Diagnostics](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`, `soc_unchanged_min`, `soc_source`, `soc_reason`, `soc_energy_entity`, `plan_restore`,
 `car_limit_pct`, `planned_target_pct`, `target_mismatch`, `target_mismatch_reason`, `shadow_note`,
 `power_cap_source`, `power_cap_w`, `window_source`, `need_kwh_per_pct`, `connected_source`, `connection_mismatch_s`, `source_disagreement`, `expected_cost_eur`, `registered_kwh_today`, `counter_delta_kwh_today` and `counter_delta_reason`.
 The steering status shows the blocker `ev.shadow` when the charger is permitted but the gate is closed.
