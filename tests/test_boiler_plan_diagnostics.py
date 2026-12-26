@@ -279,6 +279,8 @@ def test_boiler_dropped_keeps_solver_failed_and_exposes_the_marker() -> None:
     block = _boiler_plan_report(coord)
     assert block["boiler_dropped"] is False
     assert block["boiler_dropped_reason"] is None
+    assert block["dropped_devices"] == []
+    assert block["dropped_reasons"] == {}
 
     coord.ems_shadow._note_boiler_plan(
         NOW,
@@ -288,9 +290,16 @@ def test_boiler_dropped_keeps_solver_failed_and_exposes_the_marker() -> None:
             plan=_plan(96, None),
             boiler_dropped=True,
             boiler_dropped_reason="boiler_infeasible",
+            dropped_devices=("boiler", "airco"),
+            dropped_reasons={
+                "boiler": "boiler_infeasible",
+                "airco": "airco_infeasible",
+            },
         ),
     )
     block = _boiler_plan_report(coord)
+    assert block["dropped_devices"] == ["boiler", "airco"]
+    assert block["dropped_reasons"]["airco"] == "airco_infeasible"
     assert block["reason"] == "solver_failed"
     assert block["solver_status"] == "infeasible"
     assert block["boiler_dropped"] is True

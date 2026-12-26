@@ -1077,7 +1077,9 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
     no_temperature_signal, legionella_unreachable, no_solve_yet, solver_failed,
     zero_rows and planned. ``boiler_dropped`` is true when the plan was solved
     without the boiler after an infeasible LP (``boiler_dropped_reason`` is then
-    ``boiler_infeasible``; ``reason`` stays ``solver_failed``). The numeric fields are
+    ``boiler_infeasible``; ``reason`` stays ``solver_failed``).
+    ``dropped_devices``/``dropped_reasons`` list every device (boiler, airco, ev)
+    removed by the retry ladder, empty when none. The numeric fields are
     ``None`` unless planned.
     """
     state = boiler_planning_state(coordinator, entry_options(coordinator))
@@ -1111,6 +1113,8 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
         "solver_status": summary.get("solver_status"),
         "boiler_dropped": summary.get("boiler_dropped") is True,
         "boiler_dropped_reason": summary.get("boiler_dropped_reason"),
+        "dropped_devices": list(summary.get("dropped_devices") or ()),
+        "dropped_reasons": dict(summary.get("dropped_reasons") or {}),
         "element_peak_cap_dropped": (
             getattr(coordinator, "_boiler_peak_cap_dropped", False) is True
         ),
