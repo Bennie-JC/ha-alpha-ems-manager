@@ -424,3 +424,30 @@ def test_runner_hands_side_plan_to_coordinator_as_plan_dict(monkeypatch) -> None
     runner._ev_side = None
     runner._note_ev_plan_snapshot(coordinator)
     assert len(notes) == 2
+
+
+async def test_ev_open_run_is_a_pure_read_only_view(
+    hass, setup_integration, monkeypatch
+) -> None:
+    """#4208: the open run is reported without touching any stored state."""
+    coordinator, start = await _setup(hass, setup_integration, monkeypatch)
+    assert coordinator.ev_open_run() is None
+    # Still charging at the last cycle: the run is open, nothing is recorded.
+    _cycles(hass, coordinator, start, 50, _power, lambda m: m >= 10)
+    sessions = list(coordinator.ev_sessions)
+    samples = list(coordinator._ev_samples)
+    folded = coordinator._ev_folded_until
+    key = coordinator._ev_payload_key()
+    run = coordinator.ev_open_run()
+    assert run is not None
+    assert run.kwh > 0
+    assert run.start == start + timedelta(minutes=10)
+    assert coordinator.ev_open_run() == run  # repeatable
+    assert coordinator.ev_sessions == sessions
+    assert coordinator._ev_samples == samples
+    assert coordinator._ev_folded_until == folded
+    assert coordinator._ev_payload_key() == key
+    coordinator.svc.assert_not_called()
+    # Charging stopped: the run closes and no run is open any more.
+    _cycles(hass, coordinator, start + timedelta(minutes=51), 40, _power_zero, _unp)
+    assert coordinator.ev_open_run() is None

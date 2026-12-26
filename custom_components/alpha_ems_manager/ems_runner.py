@@ -7509,7 +7509,10 @@ class ShadowRunner:
 
     @staticmethod
     def _shadow_actual(coordinator: Any, now: datetime) -> dict[str, Any]:
-        """Actual charge of the last recorded session; read-only, never raises."""
+        """Actual charge of the running run, else the last recorded session.
+
+        Read-only, never raises.
+        """
         try:
             sessions = [
                 s
@@ -7517,6 +7520,15 @@ class ShadowRunner:
                 if isinstance(getattr(s, "start", None), datetime)
             ]
             session = max(sessions, key=lambda s: s.start, default=None)
+            open_run = None
+            accessor = getattr(coordinator, "ev_open_run", None)
+            if callable(accessor):
+                try:
+                    open_run = accessor()
+                except Exception:  # fall back to the newest closed session
+                    _LOGGER.debug("open EV run unreadable", exc_info=True)
+            if isinstance(getattr(open_run, "start", None), datetime):
+                session = open_run
             state = read_ev_state(coordinator.hass, ev_options(coordinator), now)
             history = getattr(coordinator, "price_history", None)
             kwh, cost, quarters, reason, basis = actual_session_charge_basis(
