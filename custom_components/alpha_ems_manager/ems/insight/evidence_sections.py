@@ -15,7 +15,13 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
 from .meter_basis import meter_basis_eur
-from .plan_execution import ACTION_HOLD, ACTION_NATIVE, QuarterTrace, hold_leak_kwh
+from .plan_execution import (
+    ACTION_HOLD,
+    ACTION_NATIVE,
+    QuarterTrace,
+    hold_adjustment,
+    hold_leak_kwh,
+)
 from .value_labels import LABEL_MEASURED, LABEL_MODEL, not_computed
 
 SECTION_PLANS = "plans"
@@ -163,6 +169,22 @@ def execution_entry(trace: QuarterTrace) -> dict[str, Any]:
         "execution_gap": execution_gap(trace),
         "measured_source": trace.measured_source,
         **over_limit_fields(trace),
+        **hold_leak_adjustment_fields(trace),
+    }
+
+
+def hold_leak_adjustment_fields(trace: QuarterTrace) -> dict[str, Any]:
+    """Over-limit energy kept out of the hold-leak evidence (never control).
+
+    Both fields are ``None`` for a quarter the hold-leak rule does not look at;
+    ``hold_leak_adjustment`` is ``applied``, ``counter_basis`` or
+    ``no_over_limit_data``. ``hold_leak_kwh_excluded`` is the over-limit energy
+    as measured, also when it is larger than the loss.
+    """
+    found = hold_adjustment(trace.planned_action or "", trace)
+    return {
+        "hold_leak_kwh_excluded": None if found is None else round(found[1], 4),
+        "hold_leak_adjustment": None if found is None else found[2],
     }
 
 

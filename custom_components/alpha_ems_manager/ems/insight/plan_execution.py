@@ -168,13 +168,31 @@ class UnplannedQuarter:
     battery_held: bool | None = None
 
 
-def hold_leak_kwh(action: str, trace: QuarterTrace) -> float | None:
-    """Energy (positive kWh) a planned hold quarter lost, or None if no leak.
+#: ``adjustment`` codes of a hold quarter's leak evidence.
+ADJUSTMENT_APPLIED = "applied"
+ADJUSTMENT_COUNTER_BASIS = "counter_basis"
+ADJUSTMENT_NO_OVER_LIMIT_DATA = "no_over_limit_data"
 
-    A leak needs a hold plan, no written command, no active hold, known
-    reserve, SoC and measured battery energy, a loss strictly above
-    HOLD_LEAK_KWH_THRESHOLD and an end SoC more than
-    HOLD_LEAK_RESERVE_MARGIN_PCT above the reserve.
+
+def hold_adjustment(
+    action: str, trace: QuarterTrace
+) -> tuple[float, float, str] | None:
+    """Adjusted loss of a hold quarter before the threshold test.
+
+    Returns ``(kwh_lost, kwh_excluded, adjustment)``, or None when a gate of
+    ``hold_leak_evidence`` (other than the loss threshold) fails.
+
+    Evidence and settlement only, never control. A leak needs a hold plan, no
+    written command, no active hold, known reserve, SoC and measured battery
+    energy, an (adjusted) loss strictly above HOLD_LEAK_KWH_THRESHOLD and an end
+    SoC more than HOLD_LEAK_RESERVE_MARGIN_PCT above the reserve.
+
+    Only when ``measured_source`` is ``integrated`` and the over-limit
+    discharge energy is known is that energy (raw meter, same basis) taken off
+    the loss: ``kwh_lost = max(0, loss - over_limit)``; ``kwh_excluded`` is the
+    over-limit energy as measured (it may exceed the loss). Otherwise nothing
+    is excluded and ``adjustment`` is ``counter_basis`` or
+    ``no_over_limit_data``.
     """
     end = trace.soc_end_pct
     kwh = trace.measured_battery_kwh
@@ -187,11 +205,43 @@ def hold_leak_kwh(action: str, trace: QuarterTrace) -> float | None:
         or end is None
         or kwh is None
         or kwh >= 0
-        or -kwh <= HOLD_LEAK_KWH_THRESHOLD
         or end - trace.reserve_pct <= HOLD_LEAK_RESERVE_MARGIN_PCT
     ):
         return None
-    return -kwh
+    over = trace.over_limit_discharge_kwh
+    if trace.measured_source != "integrated":
+        lost, excluded, adjustment = -kwh, 0.0, ADJUSTMENT_COUNTER_BASIS
+    elif over is None:
+        lost, excluded, adjustment = -kwh, 0.0, ADJUSTMENT_NO_OVER_LIMIT_DATA
+    else:
+        lost = max(0.0, -kwh - over)
+        excluded, adjustment = over, ADJUSTMENT_APPLIED
+    return lost, excluded, adjustment
+
+
+def hold_leak_evidence(
+    action: str, trace: QuarterTrace
+) -> tuple[float, float, str] | None:
+    """Leak of a planned hold quarter as ``(kwh_lost, kwh_excluded, adjustment)``.
+
+    Evidence and settlement only, never control. A leak needs a hold plan, no
+    written command, no active hold, known reserve, SoC and measured battery
+    energy, an adjusted loss strictly above HOLD_LEAK_KWH_THRESHOLD and an end
+    SoC more than HOLD_LEAK_RESERVE_MARGIN_PCT above the reserve.
+    """
+    found = hold_adjustment(action, trace)
+    if found is None or found[0] <= HOLD_LEAK_KWH_THRESHOLD:
+        return None
+    return found
+
+
+def hold_leak_kwh(action: str, trace: QuarterTrace) -> float | None:
+    """Energy (positive kWh) a planned hold quarter lost, or None if no leak.
+
+    Over-limit energy is already excluded; see ``hold_leak_evidence``.
+    """
+    found = hold_leak_evidence(action, trace)
+    return None if found is None else found[0]
 
 
 def planned_vs_ceiling(
@@ -209,7 +259,8 @@ def planned_vs_ceiling(
     """
     rows: list[dict[str, Any]] = []
     quarters = 0
-    planned_total = ceiling_total = excess_total = measured_total = leak_total = 0.0
+    planned_total = ceiling_total = excess_total = measured_total = 0.0
+    leak_total = excluded_total = 0.0
     for trace in traces:
         if trace.slot_start.astimezone(tz).date() != day:
             continue
@@ -218,8 +269,9 @@ def planned_vs_ceiling(
         measured = trace.measured_battery_kwh
         direction = "charge" if planned > 0 else "discharge"
         ceiling = ceiling_kw(trace, direction) if planned else None
-        leak = hold_leak_kwh(trace.planned_action or "", trace)
-        leak_total += leak or 0.0
+        found = hold_leak_evidence(trace.planned_action or "", trace)
+        leak_total += found[0] if found else 0.0
+        excluded_total += found[1] if found else 0.0
         if measured is not None:
             measured_total += abs(measured)
         if ceiling is None or not planned:
@@ -249,6 +301,7 @@ def planned_vs_ceiling(
         "excess_kwh": round(excess_total, 3),
         "measured_kwh": round(measured_total, 3),
         "hold_leak_kwh": round(leak_total, 3),
+        "hold_leak_kwh_excluded": round(excluded_total, 3),
         "quarters": rows,
     }
 
@@ -574,15 +627,18 @@ class PlanExecutionTrace:
         self, day: date, record: _PlanRecord, trace: QuarterTrace
     ) -> None:
         """Flag a hold quarter that lost battery energy with no command or raise."""
-        lost = hold_leak_kwh(record.action, trace)
-        if lost is None:
+        found = hold_leak_evidence(record.action, trace)
+        if found is None:
             return
+        lost, excluded, adjustment = found
         start, end = trace.soc_start_pct, trace.soc_end_pct
         quarters = self._hold_leaks.setdefault(day, [])
         quarters.append(
             {
                 "quarter_start": trace.slot_start.isoformat(),
                 "kwh_lost": round(lost, 4),
+                "kwh_excluded": round(excluded, 4),
+                "adjustment": adjustment,
                 "price_eur_kwh": trace.price,
                 "soc_start_pct": start,
                 "soc_end_pct": end,
@@ -600,6 +656,10 @@ class PlanExecutionTrace:
                     "quarters": [dict(q) for q in qs],
                     "count": len(qs),
                     "kwh_lost_total": round(sum(q["kwh_lost"] for q in qs), 4),
+                    "kwh_excluded_total": round(sum(q["kwh_excluded"] for q in qs), 4),
+                    "quarters_adjusted": sum(
+                        1 for q in qs if q["adjustment"] == ADJUSTMENT_APPLIED
+                    ),
                 }
                 for d, qs in sorted(self._hold_leaks.items())
             },

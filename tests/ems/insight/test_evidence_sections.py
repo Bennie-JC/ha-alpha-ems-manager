@@ -658,6 +658,44 @@ def test_execution_gap_hold_leak_matches_predicate(kw, expected) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("kw", "gap", "excluded", "adjustment"),
+    [
+        # AC-1: all of the loss is over-limit energy, so no hold leak.
+        (
+            {"measured_battery_kwh": -0.12, "over_limit_discharge_kwh": 0.12},
+            None,
+            0.12,
+            "applied",
+        ),
+        # AC-2: still a leak after the exclusion.
+        (
+            {"measured_battery_kwh": -0.3, "over_limit_discharge_kwh": 0.05},
+            "hold_leak",
+            0.05,
+            "applied",
+        ),
+        (
+            {"measured_battery_kwh": -0.3, "measured_source": "counter"},
+            "hold_leak",
+            0.0,
+            "counter_basis",
+        ),
+        ({"measured_battery_kwh": -0.3}, "hold_leak", 0.0, "no_over_limit_data"),
+        ({"planned_action": "lp"}, None, None, None),
+    ],
+)
+def test_execution_entry_reports_the_excluded_hold_energy(
+    kw, gap, excluded, adjustment
+) -> None:
+    base = {"measured_source": "integrated"}
+    base.update(kw)
+    row = execution_entry(_hold(**base))
+    assert row["execution_gap"] == gap
+    assert row["hold_leak_kwh_excluded"] == excluded
+    assert row["hold_leak_adjustment"] == adjustment
+
+
 def test_charge_codes_unchanged_next_to_hold_leak() -> None:
     charge = _hold(
         planned_action="lp", planned_battery_kwh=0.87, measured_battery_kwh=-0.15
