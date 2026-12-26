@@ -4893,7 +4893,12 @@ async def async_get_config_entry_diagnostics(
         flex=bool(flex_roles(resolve_device_roles(entry_options(coordinator)))),
     )
     alignment_rows = load_alignment_rows(coordinator)
-    report["load_forecast_alignment"] = alignment_rows
+    report["load_forecast_alignment"] = [
+        {k: v for k, v in row.items() if k != "base_quarters"}
+        if isinstance(row, dict)
+        else row
+        for row in alignment_rows
+    ]
     report["load_double_count_check"] = double_count_verdict(
         alignment_rows, rejections=load_alignment_rejections(coordinator)
     )

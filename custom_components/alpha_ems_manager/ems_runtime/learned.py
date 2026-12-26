@@ -1034,7 +1034,7 @@ def _alignment_row(
         _reject_day(
             state, day, "immature_addback" if immature else "non_positive_denominator"
         )
-    return {
+    row = {
         "day": day.isoformat(),
         "lp_load_kwh": round(lp, 4),
         "actual_base_kwh": round(actual, 4),
@@ -1056,6 +1056,13 @@ def _alignment_row(
             else None
         ),
     }
+    if isinstance(quarters, dict):
+        # Per-quarter [lp_base, actual_base] pairs for the flex shadow metrics.
+        row["base_quarters"] = [
+            [round(mine[k][0] - mine[k][1], 3), round(float(quarters[k]), 3)]
+            for k in sorted(mine)
+        ]
+    return row
 
 
 def _accumulate_alignment(

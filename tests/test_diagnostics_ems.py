@@ -689,7 +689,36 @@ async def test_diagnostics_double_count_check_uses_recorded_alignment_rows(
     assert block["days_needed"] == 3 and block["provisional_verdict"] is None
     assert block["days_valid"] == 3
     assert block["verdict"] in {"consistent", "suspect"}
-    assert report["load_forecast_alignment"] == rows
+    assert report["load_forecast_alignment"] == [
+        {k: v for k, v in r.items() if k != "base_quarters"} for r in rows
+    ]
+
+
+async def test_diagnostics_alignment_rows_drop_base_quarters(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
+        double_count_verdict,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime import learned
+    from tests.test_ems_load_alignment import _three_closed_days
+
+    recorded = await hass.async_add_executor_job(_three_closed_days)
+    rows = learned.load_alignment_rows(recorded)
+    assert all("base_quarters" in r for r in rows)
+    plain = [{k: v for k, v in r.items() if k != "base_quarters"} for r in rows]
+    # A legacy row without the key is reported unchanged.
+    legacy = [*rows[:2], dict(plain[2])]
+    coordinator = setup_integration.runtime_data
+    coordinator.load_alignment = recorded.load_alignment
+    report = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert report["load_forecast_alignment"] == plain
+    assert all("base_quarters" not in r for r in report["load_forecast_alignment"])
+    assert report["load_double_count_check"] == double_count_verdict(
+        plain, rejections=learned.load_alignment_rejections(recorded)
+    )
+    assert double_count_verdict(rows) == double_count_verdict(plain)
+    assert double_count_verdict(legacy) == double_count_verdict(plain)
 
 
 OUTAGE_KEYS = {

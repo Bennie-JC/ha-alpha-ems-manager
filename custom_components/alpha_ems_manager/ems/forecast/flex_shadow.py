@@ -116,6 +116,42 @@ def ratio_shadow_factor(prior_rows: Iterable[Mapping[str, Any]], day: date) -> f
         return 1.0
 
 
+def quarter_metrics(pairs: Any, factor: float = 1.0) -> dict[str, float | None]:
+    """Bias, WAPE and under-forecast (percent) of ``factor * lp_base`` per quarter.
+
+    ``pairs`` are ``[lp_base, actual_base]``. ``wape_pct = 100 * sum|f - a| /
+    sum a``; ``bias_pct = 100 * (sum f - sum a) / sum a``; ``under_pct`` is
+    ``100 * (sum a - sum f) / sum a`` (positive when under-forecast). All are
+    ``None`` without usable pairs or with a non-positive actual total.
+    """
+    empty: dict[str, float | None] = {
+        "bias_pct": None,
+        "wape_pct": None,
+        "under_pct": None,
+    }
+    try:
+        factor = float(factor)
+        f_sum = a_sum = abs_err = 0.0
+        for pair in pairs:
+            f = _number(pair[0])
+            a = _number(pair[1])
+            if f is None or a is None:
+                continue
+            f *= factor
+            f_sum += f
+            a_sum += a
+            abs_err += abs(f - a)
+        if a_sum <= 0 or a_sum != a_sum:
+            return empty
+        return {
+            "bias_pct": round(100 * (f_sum - a_sum) / a_sum, 2),
+            "wape_pct": round(100 * abs_err / a_sum, 2),
+            "under_pct": round(100 * (a_sum - f_sum) / a_sum, 2),
+        }
+    except Exception:
+        return empty
+
+
 def shadow_day_row(
     alignment_row: Mapping[str, Any],
     evidence_rows: Iterable[Mapping[str, Any]],
@@ -148,7 +184,7 @@ def shadow_day_row(
         target = actual + addback
         lp_base = lp - addback
         ratio_factor = ratio_shadow_factor(prior_rows, day)
-        return {
+        row = {
             "day": day.isoformat(),
             "factor": round(factor, 4),
             "lp_kwh": round(lp, 4),
@@ -162,6 +198,16 @@ def shadow_day_row(
             "ratio_shadow_kwh": round(ratio_factor * lp_base + addback, 4),
             "day_type": "weekend" if day.weekday() >= 5 else "workday",
         }
+        pairs = alignment_row.get("base_quarters")
+        if isinstance(pairs, list) and pairs:
+            raw = quarter_metrics(pairs, 1.0)
+            corrected = quarter_metrics(pairs, ratio_factor)
+            row["bias_raw_pct"] = raw["bias_pct"]
+            row["bias_corrected_pct"] = corrected["bias_pct"]
+            row["wape_raw_pct"] = raw["wape_pct"]
+            row["wape_corrected_pct"] = corrected["wape_pct"]
+            row["under_corrected_pct"] = corrected["under_pct"]
+        return row
     except Exception:
         return None
 

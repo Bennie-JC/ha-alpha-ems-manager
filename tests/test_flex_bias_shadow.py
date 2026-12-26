@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import timedelta
 from types import SimpleNamespace
 
+import pytest
+
 from custom_components.alpha_ems_manager.ems_runtime import learned as learned_mod
 from custom_components.alpha_ems_manager.ems_runtime_store import EmsRuntimeStore
 from tests.test_bias_evidence_flex import _all_regret, _flex_coord, _run_days
@@ -165,3 +167,42 @@ def test_old_rows_without_ratio_fields_load_and_are_skipped(monkeypatch) -> None
     )
     learned_mod._record_shadow_rows(coord)
     assert learned_mod.flex_shadow_days(coord)[-1]["ratio_factor"] == 1.0
+
+
+def test_closed_flex_day_stores_base_quarters_and_metrics() -> None:
+    coord = _flex_coord(_all_regret(3))
+    _run_days(coord, 3)
+    align = {r["day"]: r for r in learned_mod.load_alignment_rows(coord)}
+    rows = learned_mod.flex_shadow_days(coord)
+    assert rows
+    for r in rows:
+        pairs = align[r["day"]]["base_quarters"]
+        assert pairs and all(len(p) == 2 for p in pairs)
+        assert round(sum(p[1] for p in pairs), 1) == pytest.approx(
+            align[r["day"]]["actual_base_kwh"], abs=0.5
+        )
+        for key in (
+            "bias_raw_pct",
+            "bias_corrected_pct",
+            "wape_raw_pct",
+            "wape_corrected_pct",
+            "under_corrected_pct",
+        ):
+            assert key in r
+
+
+def test_legacy_accumulator_closes_without_base_quarters() -> None:
+    from datetime import UTC, datetime
+
+    coord = _flex_coord(_all_regret(1))
+    tz = UTC
+    day = DAY
+    state = learned_mod._alignment_for_basis(coord, "native")
+    start = datetime(day.year, day.month, day.day, tzinfo=UTC)
+    for i in range(96):
+        key = (start + timedelta(minutes=15 * i)).isoformat()
+        state["buffer"][key] = [0.2, 0.05]
+    acc = {"day": day.isoformat(), "n": 96, "actual_kwh": 9.6, "last": None}
+    row = learned_mod._alignment_row(coord, state, acc, tz)
+    assert row is not None and "base_quarters" not in row
+    assert row["n_quarters"] == 96
