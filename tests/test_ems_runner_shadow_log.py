@@ -234,3 +234,99 @@ async def test_closed_quarter_hook_writes_the_climate_rows(hass: Any) -> None:
     coordinator.evidence_store = store
     ShadowRunner()._record_closed_quarter(coordinator, _trace(slot_start=T0), UTC)
     assert {r["rm"] for r in log.rows if r["c"] == "climate"} == {"a", "b"}
+
+
+def _open_run(plan: Any, quarter_kwh: tuple[float, ...]) -> SimpleNamespace:
+    start = datetime(2030, 1, 1, 8, 0, tzinfo=UTC)
+    return SimpleNamespace(
+        start=start,
+        run_end=start + timedelta(minutes=15 * len(quarter_kwh)),
+        kwh=sum(quarter_kwh),
+        quarter_kwh=quarter_kwh,
+        plan=plan,
+    )
+
+
+async def _ev_q_coordinator(hass: Any, run: Any) -> tuple[Any, Any]:
+    store = EmsEvidenceStore(hass, "e", now=lambda: T0)
+    await store.async_load()
+    log = ShadowLogStore(hass, "e")
+    await log.async_load()
+    coordinator = _coordinator(store, log)
+    coordinator.ev_sessions = []
+    coordinator.ev_open_run = lambda: run
+    return coordinator, log
+
+
+def _record(coordinator: Any) -> None:
+    ShadowRunner()._record_closed_quarter(coordinator, _trace(slot_start=T0), UTC)
+
+
+async def test_open_run_gives_one_ev_q_row_per_quarter_no_duplicate(
+    hass: Any,
+) -> None:
+    run = _open_run({"kwh": 3.0, "quarter_kwh": [1.0, 1.0]}, (1.0, 0.5, 0.25))
+    coordinator, log = await _ev_q_coordinator(hass, run)
+    coordinator.price_history = {run.start: 0.2}
+    for _ in range(3):
+        _record(coordinator)
+    rows = sorted((r for r in log.rows if r["c"] == "ev_q"), key=lambda r: r["q"])
+    assert len(rows) == 3
+    q0 = int(run.start.timestamp() // 60)
+    assert [r["q"] for r in rows] == [q0, q0 + 15, q0 + 30]
+    assert [r["ak"] for r in rows] == [1.0, 0.5, 0.25]
+    assert [r["wk"] for r in rows] == [1.0, 1.0, None]
+    assert rows[0]["p"] == 0.2 and rows[0]["r"] is None
+    assert rows[2]["r"] == "no_plan,no_prices"
+    # the run grows by one quarter: only the new quarter is added
+    run.quarter_kwh = (1.0, 0.5, 0.25, 0.75)
+    _record(coordinator)
+    assert len([r for r in log.rows if r["c"] == "ev_q"]) == 4
+    assert [r["c"] for r in log.rows if r["c"] == "ev"] == []
+
+
+async def test_open_run_without_plan_or_measurement_stays_none(hass: Any) -> None:
+    run = _open_run(None, (1.0,))
+    coordinator, log = await _ev_q_coordinator(hass, run)
+    _record(coordinator)
+    (row,) = [r for r in log.rows if r["c"] == "ev_q"]
+    assert row["wk"] is None and "no_plan" in row["r"]
+    # a run without quarter kWh writes nothing rather than a zero
+    run.quarter_kwh = None
+    run.start += timedelta(hours=2)
+    _record(coordinator)
+    assert len([r for r in log.rows if r["c"] == "ev_q"]) == 1
+
+
+async def test_closing_run_keeps_ev_q_rows_and_writes_ev_row_once(hass: Any) -> None:
+    run = _open_run({"kwh": 2.0}, (1.0, 0.5))
+    coordinator, log = await _ev_q_coordinator(hass, run)
+    _record(coordinator)
+    assert [r["c"] for r in log.rows].count("ev_q") == 2
+    closed = SimpleNamespace(
+        start=run.start,
+        run_end=run.run_end,
+        kwh=1.5,
+        charging_min=30.0,
+        quarter_kwh=run.quarter_kwh,
+        plan={"kwh": 2.0},
+    )
+    coordinator.ev_sessions = [closed]
+    coordinator.ev_open_run = lambda: None
+    for _ in range(2):
+        _record(coordinator)
+    cs = [r["c"] for r in log.rows]
+    assert cs.count("ev") == 1 and cs.count("ev_q") == 2
+    keys = [(r["q"], r["c"]) for r in log.rows]
+    assert len(keys) == len(set(keys))
+
+
+async def test_failing_open_run_accessor_never_raises(hass: Any) -> None:
+    coordinator, log = await _ev_q_coordinator(hass, None)
+
+    def _boom() -> None:
+        raise RuntimeError("boom")
+
+    coordinator.ev_open_run = _boom
+    _record(coordinator)
+    assert not [r for r in log.rows if r["c"] == "ev_q"]

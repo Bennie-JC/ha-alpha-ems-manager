@@ -161,6 +161,18 @@ def test_net_return_attributes_expose_discharge_basis() -> None:
     assert _sensor("ng_net_return_today", old).native_value == 2.75
 
 
+def test_plan_cost_and_solve_time_go_unknown_after_a_failed_round() -> None:
+    live = _snapshot(plan_net_cost_eur=-1.5, solve_time_ms=120.0)
+    assert _sensor("ng_plan_net_cost", live).native_value == -1.5
+    assert _sensor("ng_solve_time", live).native_value == 120.0
+    cleared = replace(live, plan_net_cost_eur=None, solve_time_ms=None)
+    assert _sensor("ng_plan_net_cost", cleared).native_value is None
+    assert _sensor("ng_solve_time", cleared).native_value is None
+    recovered = replace(cleared, plan_net_cost_eur=-2.5, solve_time_ms=80.0)
+    assert _sensor("ng_plan_net_cost", recovered).native_value == -2.5
+    assert _sensor("ng_solve_time", recovered).native_value == 80.0
+
+
 def test_unknown_values_are_none_not_zero() -> None:
     snap = _snapshot(
         plan_horizon_h=None,

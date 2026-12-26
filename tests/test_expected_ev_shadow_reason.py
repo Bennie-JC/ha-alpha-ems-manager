@@ -28,6 +28,15 @@ def _no_ev_in_live_plan(monkeypatch):
     )
 
 
+_NOW = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _fixed_clock(monkeypatch):
+    """The plan fixture starts on 2026-12-25: pin "today" to that day."""
+    monkeypatch.setattr(sensor_module.dt_util, "now", lambda *a, **k: _NOW)
+
+
 def _attrs(coordinator) -> dict:
     description = next(d for d in DESCRIPTIONS if d.key == "expected_ev_need")
     assert description.value_fn(coordinator) is None

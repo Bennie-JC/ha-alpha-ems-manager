@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -11,7 +12,10 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from custom_components.alpha_ems_manager import ems_runner
-from custom_components.alpha_ems_manager.ems.insight.snapshot import build_snapshot
+from custom_components.alpha_ems_manager.ems.insight.snapshot import (
+    InsightSnapshot,
+    build_snapshot,
+)
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerLoop
 from custom_components.alpha_ems_manager.ems_runtime.shadow import live_targets
 from custom_components.alpha_ems_manager.normalization import PowerFlows
@@ -667,3 +671,70 @@ def test_terminal_share_and_breakeven_reach_the_diagnostics_insight_block(
     # Without a gain in the stored reports the share is absent.
     coord.insight_reports = {}
     assert _insight_report(coord)["plan_terminal_share"] is None
+
+
+# -- a failed round clears the plan-only fields ------------------------------
+
+
+def _fail_next_round(coord):
+    """Make the planner answer ``no_solver`` (plan None, not idle)."""
+    coord.ems_shadow.loop._highspy_available = lambda: False
+
+
+def test_failed_round_clears_plan_fields_and_keeps_the_rest():
+    coord = _live_coordinator("ems_lp")
+    _cycle(coord)
+    before = coord.insight
+    assert before.plan_net_cost_eur is not None
+    assert before.solve_time_ms is not None
+    _fail_next_round(coord)
+    _cycle(coord, NOW + timedelta(hours=1))
+    out = coord.ems_shadow.last_outcome
+    assert out.plan is None and out.status == "no_solver"
+    after = coord.insight
+    for name in ems_runner._PLAN_FIELDS_CLEARED:
+        assert getattr(after, name) is None, name
+    assert after.plan_net_cost_eur is None and after.solve_time_ms is None
+    # Strategy fields follow the live selector, not the plan: not cleared.
+    assert after.active_strategy == "native"
+    assert after.fallback_reason == "no_solver"
+    assert after.start_advice == before.start_advice
+    assert after.start_advice_at == before.start_advice_at
+
+
+def test_failed_round_still_refreshes_the_totals():
+    coord = _live_coordinator("ems_lp")
+    _cycle(coord)
+    coord.insight = ems_runner.replace(
+        coord.insight, net_today_eur=99.0, net_month_eur=99.0
+    )
+    _fail_next_round(coord)
+    _cycle(coord, NOW + timedelta(hours=1))
+    expected_today, expected_month = coord.ems_shadow.net_totals
+    assert coord.insight.net_today_eur == expected_today
+    assert coord.insight.net_month_eur == expected_month
+    assert coord.insight.net_today_eur != 99.0 or expected_today == 99.0
+    assert coord.insight.plan_net_cost_eur is None
+
+
+def test_idle_round_keeps_every_plan_field():
+    coord = _live_coordinator("ems_lp")
+    _cycle(coord)
+    before = coord.insight
+    _cycle(coord, NOW)
+    assert coord.ems_shadow.last_outcome.status == "idle"
+    for name in ems_runner._PLAN_FIELDS_CLEARED:
+        assert getattr(coord.insight, name) == getattr(before, name), name
+    assert coord.insight.plan_net_cost_eur is not None
+
+
+def test_cleared_set_covers_every_plan_only_snapshot_field():
+    names = {f.name for f in dataclasses.fields(InsightSnapshot)}
+    plan_only = {n for n in names if n.startswith("plan_")} | {
+        "next_action",
+        "next_action_reason",
+        "solve_time_ms",
+    }
+    assert plan_only <= set(ems_runner._PLAN_FIELDS_CLEARED)
+    assert set(ems_runner._PLAN_FIELDS_CLEARED) <= names
+    assert all(v is None for v in ems_runner._PLAN_FIELDS_CLEARED.values())

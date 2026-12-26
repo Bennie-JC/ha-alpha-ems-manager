@@ -583,3 +583,103 @@ def test_shadow_plans_while_awaiting_with_a_learned_efficiency(monkeypatch):
     )
     coord = _awaiting("shadow")
     assert coord.ems_shadow._ev_spec is not None
+
+
+# --- #4208: shadow actual follows the running charge run ---------------------
+
+
+def _actual_coord(monkeypatch, closed, open_run, prices=None):
+    monkeypatch.setattr(ems_runner, "ev_options", lambda c: {})
+    monkeypatch.setattr(
+        ems_runner,
+        "read_ev_state",
+        lambda *a: SimpleNamespace(energy_kwh=None, power_health="ok"),
+    )
+
+    def _open():
+        if isinstance(open_run, Exception):
+            raise open_run
+        return open_run
+
+    return SimpleNamespace(
+        hass=None,
+        ev_sessions=closed,
+        price_history=prices or {},
+        ev_open_run=_open,
+    )
+
+
+def _charge(start, kwh, minutes, quarter_kwh=None):
+    from custom_components.alpha_ems_manager.ems.ev.sessions import ChargeSession
+
+    return ChargeSession(
+        start,
+        start.weekday(),
+        start.hour,
+        kwh,
+        kwh,
+        "w",
+        run_end=start + timedelta(minutes=minutes),
+        charging_min=float(minutes),
+        quarter_kwh=quarter_kwh,
+    )
+
+
+def test_shadow_actual_prefers_the_open_run(monkeypatch) -> None:
+    old = _charge(NOW - timedelta(days=2), 0.6, 375)
+    began = NOW - timedelta(hours=2)
+    running = _charge(began, 9.0, 120, quarter_kwh=(1.0,) * 8)
+    # Prices only for the running run's quarters: a closed-session report
+    # could not produce a cost at all.
+    prices = {began + timedelta(minutes=15 * i): 0.10 + 0.01 * i for i in range(8)}
+    coord = _actual_coord(monkeypatch, [old], running, prices)
+    actual = ems_runner.ShadowRunner._shadow_actual(coord, NOW)
+    assert actual["kwh"] == pytest.approx(9.0)
+    assert actual["quarters"] == 8
+    assert actual["cost_basis"] == "weighted"
+    assert actual["cost_eur"] == pytest.approx(sum(prices.values()))
+    assert actual["unknown_reason"] is None
+
+
+def test_shadow_actual_keeps_the_newest_closed_session_without_open_run(
+    monkeypatch,
+) -> None:
+    old = _charge(NOW - timedelta(days=2), 0.6, 375)
+    newest = _charge(NOW - timedelta(days=1), 4.0, 60)
+    coord = _actual_coord(monkeypatch, [old, newest], None)
+    actual = ems_runner.ShadowRunner._shadow_actual(coord, NOW)
+    assert actual["kwh"] == pytest.approx(4.0)
+    assert actual["quarters"] == 4
+
+
+def test_shadow_actual_without_any_session_reports_no_session(monkeypatch) -> None:
+    coord = _actual_coord(monkeypatch, [], None)
+    actual = ems_runner.ShadowRunner._shadow_actual(coord, NOW)
+    assert actual["kwh"] is None
+    assert actual["unknown_reason"] == "no_session"
+
+
+def test_shadow_actual_survives_a_failing_open_run_accessor(monkeypatch) -> None:
+    newest = _charge(NOW - timedelta(days=1), 4.0, 60)
+    coord = _actual_coord(monkeypatch, [newest], RuntimeError("boom"))
+    actual = ems_runner.ShadowRunner._shadow_actual(coord, NOW)
+    assert actual["kwh"] == pytest.approx(4.0)
+    broken = SimpleNamespace(hass=None, ev_sessions=object())
+    assert ems_runner.ShadowRunner._shadow_actual(broken, NOW) == {}
+
+
+def test_ev_quarter_shadow_row_builder() -> None:
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.insight.ev_metrics import (
+        ev_quarter_shadow_row,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.shadow_log import valid_row
+
+    slot = datetime(2030, 1, 1, 8, 0, tzinfo=UTC)
+    full = ev_quarter_shadow_row(slot, 1.5, 1.25, 0.2)
+    assert full["c"] == "ev_q" and full["wk"] == 1.5 and full["ak"] == 1.25
+    assert full["r"] is None and valid_row(full)
+    bare = ev_quarter_shadow_row(slot, None, None, 0.2)
+    assert bare["wk"] is None and bare["ak"] is None
+    assert bare["r"] == "no_plan,no_actual"
