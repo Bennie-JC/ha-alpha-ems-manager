@@ -4373,6 +4373,7 @@ def _boiler_plan_rows(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
         return []
     inputs = boiler_from_options(coordinator, entry_options(coordinator), len(kw))
     h = view.step_h
+    modelled = getattr(view, "modelled_price", ())
     now = dt_util.now()
     today = now.date()
     temp = None if inputs is None else inputs.start_temp_c
@@ -4391,7 +4392,8 @@ def _boiler_plan_rows(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
             )
         else:
             temp = None
-        heating = power > 0.05 and end > now
+        # A quarter with a modelled price is not shown as heating (display only).
+        heating = power > 0.05 and end > now and not (k < len(modelled) and modelled[k])
         if run is not None and (not heating or start != run["end_dt"]):
             rows.append(run)
             run = None
@@ -4451,9 +4453,36 @@ def _boiler_plan_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         rows = _boiler_plan_rows(coordinator)
     except Exception:  # an attribute never breaks the sensor
         rows = []
-    return {
+    attrs: dict[str, Any] = {
         "plan_rows": rows,
         "actual_kwh_today": _boiler_actual_kwh_today(coordinator),
+    }
+    attrs.update(_boiler_modelled_attributes(coordinator))
+    return attrs
+
+
+def _boiler_modelled_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Quarters with a modelled price and the boiler energy left out for them.
+
+    Per day (``today``, ``tomorrow``); ``None`` for a day without a plan. A day
+    whose quarters are all modelled shows 0.0 kWh in the state, not ``None``.
+    """
+    quarters: dict[str, int | None] = {"today": None, "tomorrow": None}
+    excluded: dict[str, float | None] = {"today": None, "tomorrow": None}
+    try:
+        for offset, name in ((0, "today"), (1, "tomorrow")):
+            day = _expectation_day_or_forecast(coordinator, offset)
+            if day is None:
+                continue
+            quarters[name] = getattr(day, "modelled_quarters", 0)
+            excluded[name] = _round(getattr(day, "boiler_kwh_excluded_modelled", 0.0))
+    except Exception:  # an attribute never breaks the sensor
+        pass
+    if all(v is None for v in quarters.values()):
+        return {}
+    return {
+        "modelled_price_quarters": quarters,
+        "boiler_kwh_excluded_modelled": excluded,
     }
 
 

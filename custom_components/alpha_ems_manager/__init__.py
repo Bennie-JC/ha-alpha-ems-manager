@@ -627,6 +627,16 @@ def _migrate_2_14_to_2_15(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> No
     hass.config_entries.async_update_entry(entry, options=options, minor_version=15)
 
 
+def _migrate_2_15_to_2_16(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Drop the retired ``ev_charge_limit`` option: nothing caps the EV target now.
+
+    ``ev_target_soc`` stays: it is only the fallback target. Writes options only.
+    """
+    options = dict(entry.options)
+    options.pop("ev_charge_limit", None)
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=16)
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
 _MINOR_STEPS = {
     (2, 1): _migrate_2_1_to_2_2,
@@ -643,6 +653,7 @@ _MINOR_STEPS = {
     (2, 12): _migrate_2_12_to_2_13,
     (2, 13): _migrate_2_13_to_2_14,
     (2, 14): _migrate_2_14_to_2_15,
+    (2, 15): _migrate_2_15_to_2_16,
 }
 
 
