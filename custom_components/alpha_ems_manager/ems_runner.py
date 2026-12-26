@@ -3425,6 +3425,25 @@ def _apply_totals(
     coordinator.insight = replace(current, **changes)
 
 
+#: Plan-only ``InsightSnapshot`` fields reset when a round fails without a plan.
+_PLAN_FIELDS_CLEARED: Mapping[str, None] = dict.fromkeys(
+    (
+        "plan_horizon_end",
+        "plan_horizon_h",
+        "next_action",
+        "next_action_reason",
+        "plan_net_cost_eur",
+        "plan_terminal_value_eur",
+        "solve_time_ms",
+        "plan_terminal_slope_eur_kwh",
+        "plan_terminal_basis",
+        "plan_horizon_steps",
+        "plan_horizon_limit_reason",
+        "plan_day2_pv_used",
+        "plan_terminal_breakeven_avoided_ac_eur_kwh",
+    )
+)
+
 #: A quarter of the deferrable sub-meter above this many kWh counts as running.
 START_ADVICE_THRESHOLD_KWH = 0.05
 #: The device role whose learned run profile the start advice is for.
@@ -4473,8 +4492,11 @@ class ShadowRunner:
         """Set ``coordinator.insight`` from the LP plan; never raises.
 
         The strategy fields follow the live selector's last choice (``native``
-        until it chose otherwise). A run without a plan keeps the previous
-        plan fields and only refreshes the totals.
+        until it chose otherwise). A deliberately idle run without a plan keeps
+        the previous plan fields and only refreshes the totals. A failed run
+        (no plan, status other than ``idle``) clears the plan-only fields
+        (``_PLAN_FIELDS_CLEARED``) so they go unknown instead of showing a
+        stale plan; strategy and start-advice fields stay as they were.
         """
         try:
             problem = inputs.problem
@@ -4486,7 +4508,10 @@ class ShadowRunner:
                     today,
                     month,
                     incomplete,
-                    self.net_return.snapshot_fields(),
+                    {
+                        **(_PLAN_FIELDS_CLEARED if outcome.status != "idle" else {}),
+                        **self.net_return.snapshot_fields(),
+                    },
                 )
                 return
             recovery_ctx = _recovery_context(problem)
