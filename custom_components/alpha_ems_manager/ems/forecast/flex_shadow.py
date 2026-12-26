@@ -32,6 +32,18 @@ SHADOW_GATE_DAYS = 7
 SHADOW_GATE_MAX_WORSE_KWH = 0.5
 SHADOW_RATIO_WINDOW_DAYS = 7
 SHADOW_RATIO_MIN_FACTOR = 0.5
+PROMOTION_MIN_DAYS = 7
+PROMOTION_MAX_ABS_BIAS_PCT = 10.0
+PROMOTION_MIN_WAPE_GAIN_PP = 5.0
+PROMOTION_MIN_DAYS_BETTER = 5
+PROMOTION_MAX_UNDER_PCT = 5.0
+_PROMOTION_METRICS = (
+    "bias_raw_pct",
+    "bias_corrected_pct",
+    "wape_raw_pct",
+    "wape_corrected_pct",
+    "under_corrected_pct",
+)
 
 
 def _parse_day(value: Any) -> date | None:
@@ -264,4 +276,98 @@ def shadow_gate(
         "required_days": min_days,
         "worst_kwh": None if worst is None else round(worst, 4),
         "mean_improvement_kwh": (round(sum(streak) / days, 4) if days else None),
+    }
+
+
+def promotion_thresholds() -> dict[str, float | int]:
+    """The promotion constants, echoed in the diagnostics block."""
+    return {
+        "min_days": PROMOTION_MIN_DAYS,
+        "max_abs_bias_pct": PROMOTION_MAX_ABS_BIAS_PCT,
+        "min_wape_gain_pp": PROMOTION_MIN_WAPE_GAIN_PP,
+        "min_days_better": PROMOTION_MIN_DAYS_BETTER,
+        "max_under_pct": PROMOTION_MAX_UNDER_PCT,
+    }
+
+
+def promotion_status(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """Read-only: has the ratio-corrected base series earned activation?
+
+    Uses rows with the per-quarter metric fields, a valid ``day_type`` and a
+    positive ``actual_base_kwh`` (one per calendar day, the last wins). The
+    window is the newest run of consecutive calendar days, capped at
+    ``PROMOTION_MIN_DAYS``. Pooled values weight each day by
+    ``actual_base_kwh``. Nothing reads ``criterion_met``; it only reports.
+    Never raises.
+    """
+    by_day: dict[date, dict[str, Any]] = {}
+    try:
+        for row in rows:
+            if not isinstance(row, Mapping):
+                continue
+            day = _parse_day(row.get("day"))
+            weight = _number(row.get("actual_base_kwh"))
+            if day is None or weight is None or weight <= 0:
+                continue
+            if row.get("day_type") not in ("workday", "weekend"):
+                continue
+            metrics = {k: _number(row.get(k)) for k in _PROMOTION_METRICS}
+            if any(v is None for v in metrics.values()):
+                continue
+            by_day[day] = {"w": weight, "type": row["day_type"], **metrics}
+    except Exception:
+        by_day = {}
+    window: list[date] = []
+    if by_day:
+        cur = max(by_day)
+        while cur in by_day:
+            window.append(cur)
+            cur -= timedelta(days=1)
+    run = len(window)
+    window = sorted(window[:PROMOTION_MIN_DAYS])
+    items = [by_day[d] for d in window]
+    total = sum(i["w"] for i in items)
+
+    def pooled(key: str) -> float | None:
+        if not items:
+            return None
+        return round(sum(i["w"] * i[key] for i in items) / total, 2)
+
+    bias_raw = pooled("bias_raw_pct")
+    bias_corr = pooled("bias_corrected_pct")
+    wape_raw = pooled("wape_raw_pct")
+    wape_corr = pooled("wape_corrected_pct")
+    days_better = sum(1 for i in items if i["wape_corrected_pct"] < i["wape_raw_pct"])
+    worst_under = max((i["under_corrected_pct"] for i in items), default=None)
+    workdays = sum(1 for i in items if i["type"] == "workday")
+    weekend = sum(1 for i in items if i["type"] == "weekend")
+    thresholds = promotion_thresholds()
+    if run < PROMOTION_MIN_DAYS:
+        reason = "collecting_days"
+    elif workdays == 0 or weekend == 0:
+        reason = "missing_day_type"
+    elif abs(bias_corr) > PROMOTION_MAX_ABS_BIAS_PCT:
+        reason = "bias_too_high"
+    elif wape_raw - wape_corr < PROMOTION_MIN_WAPE_GAIN_PP:
+        reason = "wape_gain_too_small"
+    elif days_better < PROMOTION_MIN_DAYS_BETTER:
+        reason = "too_few_days_better"
+    elif worst_under > PROMOTION_MAX_UNDER_PCT:
+        reason = "under_forecast_risk"
+    else:
+        reason = "met"
+    return {
+        "days": run,
+        "window_days": [d.isoformat() for d in window],
+        "workdays": workdays,
+        "weekend_days": weekend,
+        "bias_raw": bias_raw,
+        "bias_corrected": bias_corr,
+        "wape_raw": wape_raw,
+        "wape_corrected": wape_corr,
+        "days_better": days_better,
+        "worst_under_pct": worst_under,
+        "thresholds": thresholds,
+        "criterion_met": reason == "met",
+        "reason": reason,
     }

@@ -982,6 +982,12 @@ async def test_flex_bias_shadow_block_carries_gate_and_is_never_applied(
     assert block["gate"]["status"] == "passed"
     assert block["gate"]["streak_days"] == 7
     assert block["gate"]["required_days"] == 7
+    promo = block["promotion"]
+    assert promo["criterion_met"] is False
+    assert promo["reason"] == "collecting_days"
+    assert promo["days"] == 0
+    assert promo["thresholds"]["max_under_pct"] == 5.0
+    assert "promotion" not in payload.get("bias_correction", {})
 
 
 async def test_bias_correction_load_reason_follows_flex_role_options(

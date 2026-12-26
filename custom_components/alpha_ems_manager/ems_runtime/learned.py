@@ -53,7 +53,11 @@ from ..ems.forecast.error_trend import (
     collect_flex_evidence,
     forecast_day_eligible,
 )
-from ..ems.forecast.flex_shadow import shadow_day_row, shadow_gate
+from ..ems.forecast.flex_shadow import (
+    promotion_status,
+    shadow_day_row,
+    shadow_gate,
+)
 from ..ems.forecast.indoor_obs import IndoorBuffer
 from ..ems.forecast.inverter_profiles import (
     SOURCE_DEFAULT,
@@ -654,6 +658,7 @@ def flex_shadow_block(coord: Any, *, flex: bool) -> dict[str, Any]:
         "days": [dict(r) for r in rows],
         "applied": False,
         "gate": shadow_gate(rows),
+        "promotion": promotion_status(rows),
         "sign_convention": (
             "improvement_kwh = |lp - target| - |shadow - target|: positive "
             "means the shadow total was closer to actual base plus add-back"

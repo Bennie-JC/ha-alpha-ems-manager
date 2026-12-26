@@ -408,3 +408,147 @@ def test_shadow_row_without_base_quarters_has_no_metric_fields():
         [],
     )
     assert row is not None and "wape_raw_pct" not in row
+
+
+# --- promotion_status (#4239) -------------------------------------------------
+
+
+def _prow(i, *, w=10.0, **over):
+    day = START + timedelta(days=i)
+    row = {
+        "day": day.isoformat(),
+        "day_type": "weekend" if day.weekday() >= 5 else "workday",
+        "actual_base_kwh": w,
+        "bias_raw_pct": 40.0,
+        "bias_corrected_pct": 2.0,
+        "wape_raw_pct": 45.0,
+        "wape_corrected_pct": 20.0,
+        "under_corrected_pct": 1.0,
+    }
+    row.update(over)
+    return row
+
+
+def _good(n=7):
+    return [_prow(i) for i in range(n)]
+
+
+def test_promotion_met_on_good_window():
+    out = fs.promotion_status(_good())
+    assert out["criterion_met"] is True
+    assert out["reason"] == "met"
+    assert out["days"] == 7
+    assert out["window_days"][0] == START.isoformat()
+    assert out["workdays"] + out["weekend_days"] == 7
+    assert out["thresholds"] == fs.promotion_thresholds()
+    assert set(out) >= {
+        "bias_raw",
+        "bias_corrected",
+        "wape_raw",
+        "wape_corrected",
+        "days_better",
+        "worst_under_pct",
+    }
+
+
+@pytest.mark.parametrize("n", [0, 1, 6])
+def test_promotion_collecting_days(n):
+    out = fs.promotion_status(_good(n))
+    assert out["criterion_met"] is False
+    assert out["reason"] == "collecting_days"
+    assert out["days"] == n
+
+
+def test_promotion_gap_ends_run():
+    rows = [_prow(i) for i in range(9) if i != 3]
+    out = fs.promotion_status(rows)
+    assert out["reason"] == "collecting_days"
+    assert out["days"] == 5
+
+
+def test_promotion_window_capped_at_min_days():
+    out = fs.promotion_status(_good(10))
+    assert out["days"] == 10
+    assert len(out["window_days"]) == 7
+    assert out["window_days"][-1] == (START + timedelta(days=9)).isoformat()
+
+
+@pytest.mark.parametrize("kind", ["workday", "weekend"])
+def test_promotion_missing_day_type(kind):
+    rows = [_prow(i, day_type=kind) for i in range(7)]
+    assert fs.promotion_status(rows)["reason"] == "missing_day_type"
+
+
+@pytest.mark.parametrize(
+    ("over", "reason"),
+    [
+        ({"bias_corrected_pct": 10.5}, "bias_too_high"),
+        ({"bias_corrected_pct": -10.5}, "bias_too_high"),
+        ({"wape_corrected_pct": 42.0}, "wape_gain_too_small"),
+        (None, "too_few_days_better"),
+        ({"under_corrected_pct": 5.5}, "under_forecast_risk"),
+    ],
+)
+def test_promotion_one_failing_threshold(over, reason):
+    rows = _good()
+    if over is None:
+        # 3 days no better than raw, pooled gain stays above the minimum
+        for i in (0, 1, 2):
+            rows[i] = _prow(i, wape_corrected_pct=46.0, wape_raw_pct=45.0, w=1.0)
+    else:
+        rows[3] = _prow(3, **over)
+        if "wape_corrected_pct" in over:
+            rows = [_prow(i, **over) for i in range(7)]
+        if "bias_corrected_pct" in over:
+            rows = [_prow(i, **over) for i in range(7)]
+    out = fs.promotion_status(rows)
+    assert out["criterion_met"] is False
+    assert out["reason"] == reason
+
+
+def test_promotion_single_under_day_blocks_with_fine_pooled_bias():
+    rows = _good()
+    rows[2] = _prow(2, under_corrected_pct=6.0, bias_corrected_pct=-6.0)
+    out = fs.promotion_status(rows)
+    assert abs(out["bias_corrected"]) <= fs.PROMOTION_MAX_ABS_BIAS_PCT
+    assert out["worst_under_pct"] == 6.0
+    assert out["reason"] == "under_forecast_risk"
+
+
+def test_promotion_pooled_values_weighted_by_actual_base():
+    rows = [
+        _prow(0, w=10.0, bias_raw_pct=40.0),
+        _prow(1, w=30.0, bias_raw_pct=0.0),
+    ]
+    assert fs.promotion_status(rows)["bias_raw"] == 10.0
+
+
+def test_promotion_never_raises_on_malformed_rows():
+    bad = [
+        None,
+        "x",
+        {},
+        {"day": "nope"},
+        _prow(0, actual_base_kwh=0),
+        _prow(1, actual_base_kwh=None),
+        _prow(2, day_type="holiday"),
+        _prow(3, bias_raw_pct="a"),
+        _prow(4, wape_raw_pct=float("nan")),
+        {"day": "2026-01-06", "improvement_kwh": 1.0},
+    ]
+    out = fs.promotion_status(bad)
+    assert out["days"] == 0
+    assert out["reason"] == "collecting_days"
+    assert fs.promotion_status(None)["criterion_met"] is False
+
+
+def test_promotion_last_row_per_day_wins():
+    rows = [_prow(0, bias_raw_pct=90.0), _prow(0, bias_raw_pct=5.0)]
+    assert fs.promotion_status(rows)["bias_raw"] == 5.0
+
+
+def test_criterion_met_is_not_read_outside_diagnostics_code():
+    for path in PKG.rglob("*.py"):
+        text = path.read_text()
+        if "criterion_met" in text:
+            assert path.name in {"flex_shadow.py"}, path
