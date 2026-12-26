@@ -250,6 +250,10 @@ class AircoLoad:
         out = [0.0] * (3 * n + 1)
         return out + [self.slack_penalty_eur_per_c] * (n + 1)
 
+    def penalty_columns(self, n: int) -> list[int]:
+        """Column offsets of the slack columns (reported apart from the cost)."""
+        return [self._slack(n, t) for t in range(n + 1)]
+
     def contribution_kwh(self, solution: Sequence[float]) -> list[float]:
         """Per-step electrical energy (kWh) from the thermal variables."""
         n = self.steps
