@@ -14,6 +14,7 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.107.md`](docs/ems-ng/
 ### Fixed
 
 - Planner: when the LP is infeasible during a boiler legionella cycle (the boiler legionella-step upper bound made the problem infeasible), the planner retries once without the boiler load and keeps the battery plan instead of losing it (#4196). The plan outcome carries `boiler_dropped` and `boiler_dropped_reason` (`boiler_infeasible`), the `boiler_plan` diagnostics block shows `boiler_dropped`, and a warning is logged.
+- EV entity discovery never suggests a home-battery energy counter as the charger energy sensor, and the options flow rejects such a counter as `ev_energy_added_entity` with a new error string in en and nl (#4206, #4207, via #4216).
 
 ### Changed
 

@@ -1,6 +1,6 @@
 # Release notes 1.0.0-beta.107
 
-This hotfix release keeps the battery plan during a boiler legionella cycle. In 1.0.0-beta.106 (and 105) the boiler legionella-step upper bound could make the LP infeasible, so the solve failed and the battery plan disappeared. The planner now retries once without the boiler load and keeps the battery plan. It also contains three small execution and display changes that were merged on the line after 1.0.0-beta.106.
+This hotfix release keeps the battery plan during a boiler legionella cycle. In 1.0.0-beta.106 (and 105) the boiler legionella-step upper bound could make the LP infeasible, so the solve failed and the battery plan disappeared. The planner now retries once without the boiler load and keeps the battery plan. It also contains an EV entity discovery fix and three small execution and display changes that were merged on the line after 1.0.0-beta.106.
 
 1.0.0-beta.107 is a full release (Latest, prerelease false). That keeps the Home Assistant update entity from offering an older version as an update.
 
@@ -23,6 +23,7 @@ other. `release.yml` is dispatched only when they are green.
 ## What changed for you
 
 - **Boiler infeasible hotfix (#4196):** when the LP is infeasible with the boiler (the legionella-step upper bound), the plan is solved again without the boiler, so the battery plan stays. The `boiler_plan` diagnostics block shows `boiler_dropped`, and a warning with the reason `boiler_infeasible` is logged. The boiler plan of that round is empty.
+- **EV charger energy sensor (#4206, #4207, via #4216):** EV entity discovery never suggests a home-battery energy counter as the charger energy sensor, and the options flow rejects such a counter as `ev_energy_added_entity`.
 - **Execution target tolerance (#4189):** one shared constant in `const.py`.
 - **Charge run treated as target met (#4190):** shown as hold, 0 kW, reason `below_minimum_delivery`, so the displayed power agrees with execution.
 - **Consistency test (#4191):** displayed power versus execution for a run.
