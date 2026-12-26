@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Health repair issues: after a cold restart, the first health sync now deletes stale `health_*` registry entries whose check is not failing (Home Assistant reloads a non-persistent issue as an inactive stub that only `async_delete_issue` removes) (#4236).
+
 ## [1.0.0-beta.107]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.107.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.107.md). Publish as a full release (Latest) with `prerelease` set to false.
