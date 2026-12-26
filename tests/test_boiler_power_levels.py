@@ -478,3 +478,19 @@ def test_peak_at_heat_pump_level_advice_does_not_claim_measured() -> None:
         _coord({"heat_pump_kw": 0.55, "element_peak_kw": 2.3}).ems_learned, 4.0
     )
     assert "2.3" in learned["advice"] and "measured value" in learned["advice"]
+
+
+def test_effective_power_does_not_write_options() -> None:
+    import copy
+
+    from custom_components.alpha_ems_manager import diagnostics as d
+
+    coord = _coord({"heat_pump_kw": 0.55, "element_peak_kw": 2.3})
+    calls: list = []
+    coord.hass.services = SimpleNamespace(async_call=lambda *a, **k: calls.append(a))
+    coord.hass.states.async_set = lambda *a, **k: calls.append(a)
+    opts = dict(OPTS)
+    before = copy.deepcopy(opts)
+    d._boiler_power_levels_report(coord.ems_learned, opts[CONF_BOILER_POWER_MAX_KW])
+    r.boiler_effective_power_kw(coord, opts[CONF_BOILER_POWER_MAX_KW])
+    assert opts == before and calls == []
