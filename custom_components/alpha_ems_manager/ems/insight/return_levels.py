@@ -47,7 +47,7 @@ BASELINE_PLAIN_SELF_CONSUMPTION = "plain_self_consumption"
 #: What ``realised_saving_eur`` of a scope is measured against and includes.
 REALISED_SAVING_BASIS: dict[str, Any] = {
     "baseline": BASELINE_PLAIN_SELF_CONSUMPTION,
-    "level": "realised_cash",
+    "level": "realised_incl_stored_value",
     "wear_included": True,
     "stored_value_included": True,
 }
@@ -198,4 +198,100 @@ def return_levels(
                 if (k.year, k.month) == (newest.year, newest.month)
             ]
         ),
+    }
+
+
+def _headline(figure: Any, days: Any, window: Any) -> dict[str, Any]:
+    num = _num(figure)
+    return {
+        "value_eur": num,
+        "days": days if isinstance(days, int) else 0,
+        "window": window,
+    }
+
+
+def savings_reconciliation(
+    ledger_days: Iterable[Any] | None,
+    finance_days: Iterable[FinanceDay],
+    ledger_headline: dict[str, Any] | None = None,
+    evaluation_headline: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Per date: sensor-path saving next to evaluation-path saving (pure).
+
+    ``ledger_saving_eur`` is the sealed ledger day ``total_eur`` minus
+    ``self_consumption_total_eur``; ``evaluation_saving_eur`` is
+    ``plain_self_consumption_cost_eur`` minus ``actual_net_cost_eur``. Only stored
+    figures are subtracted, nothing is recomputed. A date that lacks a figure has
+    ``None`` (never 0) and a ``reason``. ``common_total_*`` sum only the dates
+    where both savings exist. ``ledger_headline`` and ``evaluation_headline``
+    (``value``, ``days``, ``window``) are the figures each path reports today.
+    """
+    ledger: dict[str, tuple[float | None, str | None]] = {}
+    for d in ledger_days or ():
+        key = getattr(d, "date", None)
+        if not isinstance(key, str):
+            continue
+        total = _num(getattr(d, "total_eur", None))
+        plain = _num(getattr(d, "self_consumption_total_eur", None))
+        if total is None:
+            ledger[key] = (None, "total_eur missing")
+        elif plain is None:
+            ledger[key] = (None, "self_consumption_total_eur missing")
+        else:
+            ledger[key] = (total - plain, None)
+    evaluation: dict[str, tuple[float | None, str | None]] = {}
+    for f in finance_days or ():
+        key = getattr(f, "date", None)
+        if not isinstance(key, str):
+            continue
+        base = _num(getattr(f, _BASELINE, None))
+        real = _num(getattr(f, "actual_net_cost_eur", None))
+        if base is None:
+            evaluation[key] = (None, f"{_BASELINE} missing")
+        elif real is None:
+            evaluation[key] = (None, "actual_net_cost_eur missing")
+        else:
+            evaluation[key] = (base - real, None)
+    rows: list[dict[str, Any]] = []
+    total_ledger = total_eval = 0.0
+    counted: list[str] = []
+    for key in sorted(set(ledger) & set(evaluation)):
+        led, led_reason = ledger[key]
+        ev, ev_reason = evaluation[key]
+        reasons = [r for r in (led_reason, ev_reason) if r]
+        diff = None if led is None or ev is None else led - ev
+        if diff is not None:
+            total_ledger += led  # type: ignore[operator]
+            total_eval += ev  # type: ignore[operator]
+            counted.append(key)
+        rows.append(
+            {
+                "date": key,
+                "ledger_saving_eur": led,
+                "evaluation_saving_eur": ev,
+                "difference_eur": diff,
+                "reason": "; ".join(reasons) or None,
+            }
+        )
+    ledger_headline = ledger_headline or {}
+    evaluation_headline = evaluation_headline or {}
+    return {
+        "rows": rows,
+        "only_in_ledger": sorted(set(ledger) - set(evaluation)),
+        "only_in_evaluation": sorted(set(evaluation) - set(ledger)),
+        "common_days": len(counted),
+        "common_total_ledger_eur": total_ledger if counted else None,
+        "common_total_evaluation_eur": total_eval if counted else None,
+        "common_total_difference_eur": total_ledger - total_eval if counted else None,
+        "ledger_headline": _headline(
+            ledger_headline.get("value"),
+            ledger_headline.get("days"),
+            ledger_headline.get("window"),
+        ),
+        "evaluation_headline": _headline(
+            evaluation_headline.get("value"),
+            evaluation_headline.get("days"),
+            evaluation_headline.get("window"),
+        ),
+        "reason": None if rows else "no date present in both sources",
     }

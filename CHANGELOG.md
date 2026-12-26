@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.111]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.111.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.111.md). Publish as a full release (Latest) with `prerelease` set to false.
+
+### Changed
+
+- `return_levels` relabels the `realised_saving` basis from `realised_cash` to `realised_incl_stored_value` (#4301).
+- Hold settlement measures `hold_kwh` above the active reserve (capped at the ceiling), not above the 10 % physical floor; without a reserve the physical floor is still used. Measurement only, no reserve or cutoff changes (#4307).
+
+### Added
+
+- Diagnostics block `savings_reconciliation`: per-date ledger saving next to the evaluation saving, from stored figures only (#4302).
+
+### Fixed
+
+- Restart: a config-entry migration that changes the options no longer makes the first start cold. The migration leaves a one-shot in-memory token, so the first restart arm honours an otherwise valid marker (age and profile checks and the four gate guards stay). `restart_gate` now shows `marker_present` and `marker_invalid_reason`, and an INFO log names the reason (#4304).
+- `next_action` no longer shows `native` during restart recovery (`lp_gate_pending`, `lp_recovering`, `recovery_timeout`) when the reserve read-back is missing or stale: it shows the last known intent (else the LP row action, else `native`) with new attributes `recovery`, `recovery_reason` and `readback_age_s`. Display only; no write path changes (#4305).
+
 ## [1.0.0-beta.110]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.110.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.110.md). Publish as a full release (Latest) with `prerelease` set to false.

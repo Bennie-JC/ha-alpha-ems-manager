@@ -35,7 +35,7 @@ Each of the first three carries a `level` attribute: `realised_cash`,
 `realised_incl_stored_value` and `after_wear` respectively. The window of each is
 `period` over `sealed_days`; the `finance_days` aggregate `net_result_eur`
 (`realised_incl_stored_value`) covers its aggregate period, and
-`return_levels.realised_saving_eur` (`realised_cash`) its scope `window`. The
+`return_levels.realised_saving_eur` (`realised_incl_stored_value`) its scope `window`. The
 diagnostics block `savings_definitions` lists them with `days` and `window`.
 
 Read `savings_vs_no_battery` as the gross figure and `net_return_after_wear`
@@ -56,15 +56,16 @@ every figure is the one named in the table above (`sealed_days` and `period`, or
 |---|---|---|---|---|---|
 | `savings_vs_no_battery` | no battery, no smart boiler (`accounting.baseline_step`) | return (`realised_cash`) | no (gross) | no | `sealed_days` over `period` |
 | `savings_vs_self_consumption` | plain self-consumption total of the same flows | return (`realised_incl_stored_value`) | yes | yes | sealed days with a baseline total |
-| `return_levels_*_realised_saving` (diagnostics, per scope `day`, `last_7_days`, `month`) | `plain_self_consumption_cost_eur` minus `actual_net_cost_eur` (evaluation path) | return (labelled `realised_cash`) | yes | yes | scope `window` and `days` |
+| `return_levels_*_realised_saving` (diagnostics, per scope `day`, `last_7_days`, `month`) | `plain_self_consumption_cost_eur` minus `actual_net_cost_eur` (evaluation path) | return (`realised_incl_stored_value`) | yes | yes | scope `window` and `days` |
 | `cost_without_battery_eur` | no battery, cash on the AC load | cash level | no | no | the day row window |
 | `cash_saving_eur` | no battery, on the P1 meter (`baseline_meter_basis` = `p1`) or the house load for earlier days | return (a saving) | no (conversion loss inside) | no | the day row window |
 | `plain_self_consumption_cost_eur` | simulated plain self-consumption, evaluation path | negative of a net return | yes | yes | the day row window |
 
 Conversion loss is inside the realised grid flows of every figure above and is never
-subtracted again. The label `realised_cash` is carried by both `savings_vs_no_battery`
-and `return_levels_*_realised_saving`, but they have different baselines and different
-wear and stored-value terms: read the table, not the label.
+subtracted again. `return_levels_*_realised_saving` carries the same level as
+`savings_vs_self_consumption` (`realised_incl_stored_value`): the same basis. It has a
+different baseline and different wear and stored-value terms than `savings_vs_no_battery`
+(`realised_cash`): read the table as well as the label.
 
 ### Why `savings_vs_self_consumption` and `last_7_days` can differ
 
