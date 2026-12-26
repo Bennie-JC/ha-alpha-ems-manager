@@ -121,7 +121,10 @@ restart and a load-basis change and keeps the last 7 days.
 bias correction. House load and grid import are context only. It reports windows of 7, 14
 and 30 closed days (today is never included). A window with fewer than
 `LOAD_METRIC_MIN_DAYS` (3) complete days is `unknown` with reason `insufficient_days`,
-never an estimate.
+never an estimate. The issued champion is stored on the same base-load basis (classified
+flex role means subtracted, floored at 0) and the window `bias_pct` is pooled: sum predicted
+minus sum measured, over sum measured, across the closed days. Days stored before this
+change stay on the old basis, so the first days mix both.
 
 - `bias_pct` and `quarters` come from the champion error trend (base load).
 - `wape_pct` comes from the forecast history (house load without EV, `wape_basis`),

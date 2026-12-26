@@ -726,23 +726,40 @@ def _load_learner(coord: Any) -> BiasCorrectedLoadForecaster:
 
 
 def record_issued_champion(coord: Any, issued: Mapping[Any, float], tz: tzinfo) -> None:
-    """Store ``issued * bucket correction`` per quarter at issue time; never raises.
+    """Store the base-load champion per quarter at issue time; never raises.
 
     The issued load is the legacy baseline (``issued_base_by_quarter``: EV
-    removed only, so it still contains boiler and airco), scaled here by the
-    bucket correction of the learner, which is trained on the base load. It is
-    recorded on either basis. A value stored earlier is kept, so the champion
-    is the one issued before its quarter.
+    removed only, so it still contains boiler and airco). With classified
+    flexible roles their quarter means are subtracted first (floored at 0), so
+    the champion is on the base-load basis the measured actual uses; without
+    flexible roles the issued load is kept as is. The result is scaled by the
+    bucket correction of the learner, which is trained on the base load. A
+    value stored earlier is kept, so the champion is the one issued before its
+    quarter. Days stored before this basis change stay on the old basis.
     """
     try:
         store = getattr(coord, "_ems_issued_champion", None)
         if store is None:
             return
         learner = _load_learner(coord)
+        try:
+            flex_means = _flex_slot_means(coord)
+        except Exception as err:
+            # Keep recording (old basis) rather than lose the champion.
+            _LOGGER.warning(
+                "EMS champion flex roles not subtracted (%s: %s)",
+                type(err).__name__,
+                err,
+            )
+            flex_means = {}
         remember_issued(
             store,
             [
-                (key, value * learner.correction_for(key.astimezone(tz)))
+                (
+                    key,
+                    _base_part(value, key.astimezone(tz), flex_means)
+                    * learner.correction_for(key.astimezone(tz)),
+                )
                 for key, value in issued.items()
             ],
         )
@@ -751,6 +768,23 @@ def record_issued_champion(coord: Any, issued: Mapping[Any, float], tz: tzinfo) 
             "EMS champion load not recorded (%s: %s)", type(err).__name__, err
         )
     _record_shadow_base_native(coord, issued, tz)
+
+
+def _flex_slot_means(coord: Any) -> dict[str, Any]:
+    """Quarter-of-day means per classified flexible role; empty without roles."""
+    flex = flex_roles(resolve_device_roles(entry_options(coord)))
+    if not flex:
+        return {}
+    days = learned_days(coord)
+    return {role: role_quarter_means(days, role) for role in sorted(flex)}
+
+
+def _base_part(value: float, local: datetime, means: Mapping[str, Any]) -> float:
+    """``value`` minus the flexible role means of its quarter, floored at 0."""
+    if not means:
+        return value
+    slot = local.hour * 4 + local.minute // 15
+    return max(0.0, float(value) - sum(series[slot] for series in means.values()))
 
 
 def _record_shadow_base_native(
