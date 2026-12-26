@@ -383,7 +383,7 @@ herstart, of een mislukte EV-planronde). De sensor bestaat altijd en is nooit on
 bij `fault` de blokkade of de mislukte schrijfactie, bijvoorbeeld
 `awaiting_authorization`, `capped` of `soc_unavailable`), `soc_fallback` (waar als de reden
 een onleesbare, verouderde of onbruikbare SoC is en het plan het minimumdoel gebruikt),
-`planned_start`, `expected_end`, `energy_needed_kwh` (netenergie van het plan tot vertrek),
+`planned_start`, `expected_end` (beide op een kwartiergrens: :00, :15, :30, :45), `energy_needed_kwh` (netenergie van het plan tot vertrek),
 `expected_cost_eur` (dezelfde waarde als `sensor.alpha_ems_ev_expected_cost`, leeg als een
 prijs onbekend is) en `running_since`. Zolang `ev_control_stage` op `shadow` staat (de
 standaard) toont de sensor alleen het plan en schrijft hij niets.

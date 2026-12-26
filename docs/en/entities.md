@@ -394,7 +394,7 @@ failed EV planning cycle). It is always created and never unknown. **Attributes:
 `reason` (the raw reason code; `not_configured` or `no_ev_plan` without a plan; for
 `fault` the block or the failed write, for example `awaiting_authorization`, `capped` or
 `soc_unavailable`), `soc_fallback` (true when the reason is an unreadable, stale or
-implausible SoC and the plan uses the minimum target), `planned_start`, `expected_end`,
+implausible SoC and the plan uses the minimum target), `planned_start`, `expected_end` (both on a quarter boundary: :00, :15, :30, :45),
 `energy_needed_kwh` (grid energy of the plan until departure), `expected_cost_eur`
 (the same value as `sensor.alpha_ems_ev_expected_cost`, empty when a price is unknown) and
 `running_since`. While `ev_control_stage` is `shadow` (the default) the sensor only
