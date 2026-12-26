@@ -1818,3 +1818,13 @@ def test_cpy_exception_is_logged_once_with_type_and_returns_none(caplog):
             assert b._cpy_estimate(coord) == (None, None)
     msgs = [r for r in caplog.records if "ValueError" in r.getMessage()]
     assert len(msgs) == 1
+
+
+def test_settlement_assumptions_labels_a_failing_efficiency_resolver():
+    def boom(_c):
+        raise RuntimeError("learned battery not ready")
+
+    with patch.object(b, "resolve_coordinator_efficiency", boom):
+        out = b.settlement_assumptions(_wear_coordinator(_exposure(40, 12.0)))
+    assert out["round_trip_source"] == "unresolved"
+    assert out["round_trip_percent"] is None

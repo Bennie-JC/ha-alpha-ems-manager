@@ -53,7 +53,6 @@ DASHBOARD_EV_SUFFIXES = {
     "ev_decision_reason",
     "ev_status",
     "ev_charge_now",
-    "ev_target_soc",
     "ev_departure_time",
 }
 
@@ -200,8 +199,6 @@ async def test_the_ev_stays_off_without_entities_or_service_calls(
             if unique_id.endswith("ev_status"):
                 # Never unknown on an install without an EV (#3952).
                 expected = "not_configured"
-            if unique_id.endswith("ev_target_soc"):
-                expected = "80.0"  # the default target, shown without planning
             if unique_id.endswith("ev_departure_time"):
                 expected = "07:00:00"  # the default departure time
             assert hass.states.get(entity_id).state == expected
