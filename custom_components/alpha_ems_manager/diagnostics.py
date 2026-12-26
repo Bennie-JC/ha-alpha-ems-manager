@@ -97,6 +97,7 @@ from .ems.emergency_reserve.runtime import (
 )
 from .ems.ev.const import CONF_EV_GRID_IMPORT_LIMIT_KW
 from .ems.ev.exit_checks import build_shadow_exit_checks
+from .ems.ev.plan_compare import start_plan_summary
 from .ems.execution.decision import QuarterDecision, effective_hold_label
 from .ems.execution.decision import as_view as decision_view
 from .ems.execution.room_block import RoomBlockState, block_reason
@@ -595,7 +596,18 @@ def _ev_sessions_block(coordinator: Any) -> dict[str, Any]:
         "window_known": len(known),
         "window_unknown": len(sessions) - len(known),
         "newest": newest,
+        "start_plan": _ev_start_plan_summary(coordinator),
     }
+
+
+def _ev_start_plan_summary(coordinator: Any) -> dict[str, Any]:
+    """Entry count and total kWh of the open window's frozen start plan."""
+    accessor = getattr(coordinator, "ev_start_plan_snapshot", None)
+    try:
+        snapshot = accessor() if callable(accessor) else None
+    except Exception:
+        snapshot = None
+    return start_plan_summary(snapshot)
 
 
 def _cop_status(coordinator: Any) -> str:

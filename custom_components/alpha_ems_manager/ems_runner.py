@@ -188,7 +188,13 @@ from .ems.ev.health import assess_reading
 from .ems.ev.learn import learned_kwh_per_pct
 from .ems.ev.limits import max_deliverable_kwh
 from .ems.ev.outage_rule import REASON_OUTAGE, ev_allowed_by_outage
-from .ems.ev.plan_compare import plan_snapshot_from_side, session_actual_cost
+from .ems.ev.plan_compare import (
+    START_PLAN_KEY,
+    plan_snapshot_from_side,
+    session_actual_cost,
+    start_plan_from_side,
+    start_plan_kwh,
+)
 from .ems.ev.plan_view import (
     NEED_SOURCE_ENERGY_OPTION,
     EvPlanView,
@@ -5773,9 +5779,9 @@ class ShadowRunner:
     ) -> None:
         """One ``ev_q`` row per finished quarter of the open charge run.
 
-        Measured kWh is the run's quarter kWh; planned kWh comes from a
-        per-quarter plan in the run's snapshot (``plan["quarter_kwh"]``, aligned
-        with the run start) and is ``None`` (``no_plan``) without one. A quarter
+        Measured kWh is the run's quarter kWh; planned kWh is the ``kwh`` of the
+        ``start_plan`` entry for the same slot (the plan frozen at session start)
+        and is ``None`` (``no_plan``) without a plan or a matching slot. A quarter
         already in ``known`` is skipped. Read-only for the EV; never raises.
         """
         try:
@@ -5786,9 +5792,9 @@ class ShadowRunner:
                 return
             actual = getattr(run, "quarter_kwh", None) or ()
             plan = getattr(run, "plan", None)
-            planned = plan.get("quarter_kwh") if isinstance(plan, Mapping) else None
-            if not isinstance(planned, (list, tuple)):
-                planned = ()
+            if not isinstance(plan, Mapping):
+                snapshot = getattr(coordinator, "ev_start_plan_snapshot", None)
+                plan = snapshot() if callable(snapshot) else None
             for index, kwh in enumerate(actual):
                 moment = start + timedelta(minutes=15 * index)
                 slot = moment.replace(
@@ -5801,7 +5807,7 @@ class ShadowRunner:
                 price = prices.get(slot) if prices is not None else None
                 row = ev_quarter_shadow_row(
                     slot,
-                    planned[index] if index < len(planned) else None,
+                    start_plan_kwh(plan, slot),
                     kwh,
                     price,
                 )
@@ -5908,16 +5914,21 @@ class ShadowRunner:
                     need = float(battery) / 100.0 / float(eff)
                 except (TypeError, ValueError, ZeroDivisionError):
                     need = None
-            note(
-                plan_snapshot_from_side(
-                    self._ev_side[0],
-                    self._ev_side[1],
-                    self._ev_plan[0],
-                    need,
-                    source,
-                    spec.step_hours,
-                )
+            snapshot = plan_snapshot_from_side(
+                self._ev_side[0],
+                self._ev_side[1],
+                self._ev_plan[0],
+                need,
+                source,
+                spec.step_hours,
             )
+            # Frozen per-quarter plan; the coordinator keeps only the first one.
+            start_plan = start_plan_from_side(
+                self._ev_side[0], self._ev_side[1], self._ev_plan[0], spec.step_hours
+            )
+            if start_plan:
+                snapshot[START_PLAN_KEY] = start_plan
+            note(snapshot)
         except Exception:
             _LOGGER.debug("EV plan snapshot failed", exc_info=True)
 
