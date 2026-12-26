@@ -54,6 +54,7 @@ from ..ems.forecast.error_trend import (
     forecast_day_eligible,
 )
 from ..ems.forecast.flex_shadow import (
+    indicative_eur_block,
     promotion_status,
     shadow_day_row,
     shadow_gate,
@@ -650,15 +651,24 @@ def flex_shadow_days(coord: Any) -> list[dict[str, Any]]:
     return out
 
 
-def flex_shadow_block(coord: Any, *, flex: bool) -> dict[str, Any]:
+def flex_shadow_block(
+    coord: Any,
+    *,
+    flex: bool,
+    forecast_load_eur: Mapping[str, float] | None = None,
+) -> dict[str, Any]:
     """Diagnostics view of the shadow measurement; never applied."""
     rows = flex_shadow_days(coord) if flex else []
+    promotion = promotion_status(rows)
+    promotion["indicative_eur"] = indicative_eur_block(
+        rows, promotion["window_days"], forecast_load_eur
+    )
     return {
         "route": "flex" if flex else "standard",
         "days": [dict(r) for r in rows],
         "applied": False,
         "gate": shadow_gate(rows),
-        "promotion": promotion_status(rows),
+        "promotion": promotion,
         "sign_convention": (
             "improvement_kwh = |lp - target| - |shadow - target|: positive "
             "means the shadow total was closer to actual base plus add-back"

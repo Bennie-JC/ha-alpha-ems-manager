@@ -3460,6 +3460,25 @@ def _regret_attribution_block(coordinator: Any) -> dict[str, Any]:
     return block
 
 
+def _forecast_load_eur_by_day(coordinator: Any) -> dict[str, float]:
+    """Stored ``forecast_load`` regret euro per day; {} without data. Never raises."""
+    store = getattr(coordinator, "evidence_store", None)
+    if store is None:
+        return {}
+    out: dict[str, float] = {}
+    try:
+        for day in store.days():
+            section = (store.get_day(day) or {}).get(SECTION_ATTRIBUTION)
+            if section is None:
+                continue
+            value = day_summary(section, day)["categories"]["forecast_load"]
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                out[str(day)] = float(value)
+    except Exception:
+        return {}
+    return out
+
+
 def _outage_work_mode_block(coordinator: Any, hass: HomeAssistant) -> dict[str, Any]:
     """Effective work-mode entity, scope, last value and whether code 2 counts."""
     try:
@@ -4891,6 +4910,7 @@ async def async_get_config_entry_diagnostics(
     report["flex_bias_shadow"] = flex_shadow_block(
         coordinator,
         flex=bool(flex_roles(resolve_device_roles(entry_options(coordinator)))),
+        forecast_load_eur=_forecast_load_eur_by_day(coordinator),
     )
     alignment_rows = load_alignment_rows(coordinator)
     report["load_forecast_alignment"] = [

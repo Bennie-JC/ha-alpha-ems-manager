@@ -552,3 +552,57 @@ def test_criterion_met_is_not_read_outside_diagnostics_code():
         text = path.read_text()
         if "criterion_met" in text:
             assert path.name in {"flex_shadow.py"}, path
+
+
+def test_indicative_eur_apportions_by_error_ratio():
+    assert fs.indicative_eur(0.40, 10.0, 4.0) == pytest.approx(0.24)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [(0.4, 0.0, 1.0), (None, 10.0, 4.0), (0.4, None, 4.0), (0.4, 10.0, None)],
+)
+def test_indicative_eur_none_for_zero_raw_or_missing(args):
+    assert fs.indicative_eur(*args) is None
+
+
+def test_day_errors_from_shadow_row_fields():
+    row = {
+        "lp_base_kwh": 20.0,
+        "ratio_shadow_kwh": 17.0,
+        "addback_kwh": 2.0,
+        "actual_base_kwh": 10.0,
+    }
+    # raw |20 - 10| = 10; corrected |(17 - 2) - 10| = 5
+    assert fs.day_errors(row) == (10.0, 5.0)
+    assert fs.day_errors({**row, "addback_kwh": None}) is None
+    assert fs.day_errors({}) is None
+
+
+def test_indicative_eur_block_aligned_with_window_and_skips_missing():
+    def row(day, shadow):
+        return {
+            "day": day,
+            "lp_base_kwh": 20.0,
+            "ratio_shadow_kwh": shadow,
+            "addback_kwh": 0.0,
+            "actual_base_kwh": 10.0,
+        }
+
+    rows = [row("2027-01-01", 14.0), row("2027-01-02", 15.0), row("2027-01-03", 14.0)]
+    window = ["2027-01-01", "2027-01-02", "2027-01-03"]
+    out = fs.indicative_eur_block(rows, window, {"2027-01-01": 0.4, "2027-01-02": 0.2})
+    assert out["label"] == "indicative, apportioned"
+    assert [d["day"] for d in out["days"]] == window
+    assert out["days"][0]["saving_eur"] == pytest.approx(0.24)
+    assert out["days"][1]["saving_eur"] == pytest.approx(0.1)
+    assert out["days"][2] == {
+        "day": "2027-01-03",
+        "forecast_load_eur": None,
+        "saving_eur": None,
+    }
+    assert out["total_saving_eur"] == pytest.approx(0.34)
+    none = fs.indicative_eur_block(rows, window, None)
+    assert none["total_saving_eur"] is None
+    assert all(d["saving_eur"] is None for d in none["days"])
+    assert fs.indicative_eur_block(rows, [], {"x": 1.0})["days"] == []

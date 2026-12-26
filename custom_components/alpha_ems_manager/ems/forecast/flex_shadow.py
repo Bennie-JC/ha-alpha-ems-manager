@@ -371,3 +371,73 @@ def promotion_status(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         "criterion_met": reason == "met",
         "reason": reason,
     }
+
+
+def day_errors(row: Mapping[str, Any]) -> tuple[float, float] | None:
+    """Daily-total (raw, corrected) absolute base errors of one shadow row.
+
+    raw = ``|lp_base - actual_base|``; corrected =
+    ``|(ratio_shadow - addback) - actual_base|``. None if a field is missing.
+    """
+    try:
+        lp_base = _number(row.get("lp_base_kwh"))
+        shadow = _number(row.get("ratio_shadow_kwh"))
+        addback = _number(row.get("addback_kwh"))
+        actual = _number(row.get("actual_base_kwh"))
+        if None in (lp_base, shadow, addback, actual):
+            return None
+        return abs(lp_base - actual), abs((shadow - addback) - actual)
+    except Exception:
+        return None
+
+
+def indicative_eur(
+    day_forecast_load_eur: Any, raw_abs_err_kwh: Any, corrected_abs_err_kwh: Any
+) -> float | None:
+    """Apportioned euro saving of the corrected base series for one day.
+
+    Indicative only: the regret attribution apportions regret per cause, it is
+    not an exact counterfactual. The ``forecast_load`` euro share is scaled by
+    ``corrected_err / raw_err``; the saving is the share minus that value.
+    None when the raw error is 0 or any input is missing.
+    """
+    eur = _number(day_forecast_load_eur)
+    raw = _number(raw_abs_err_kwh)
+    corrected = _number(corrected_abs_err_kwh)
+    if eur is None or raw is None or corrected is None or raw == 0:
+        return None
+    return round(eur - eur * corrected / raw, 4)
+
+
+def indicative_eur_block(
+    rows: Iterable[Mapping[str, Any]],
+    window_days: Sequence[str],
+    forecast_load_eur: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Per-window-day indicative euro effect; read-only, never raises."""
+    by_day: dict[str, Mapping[str, Any]] = {}
+    try:
+        for row in rows:
+            if isinstance(row, Mapping) and isinstance(row.get("day"), str):
+                by_day[row["day"]] = row
+    except Exception:
+        by_day = {}
+    eur_map = forecast_load_eur if isinstance(forecast_load_eur, Mapping) else {}
+    days: list[dict[str, Any]] = []
+    for day in window_days:
+        eur = _number(eur_map.get(day))
+        errors = day_errors(by_day[day]) if day in by_day else None
+        saving = indicative_eur(eur, *errors) if errors is not None else None
+        days.append(
+            {
+                "day": day,
+                "forecast_load_eur": eur if saving is not None else None,
+                "saving_eur": saving,
+            }
+        )
+    savings = [d["saving_eur"] for d in days if d["saving_eur"] is not None]
+    return {
+        "label": "indicative, apportioned",
+        "days": days,
+        "total_saving_eur": round(sum(savings), 4) if savings else None,
+    }
