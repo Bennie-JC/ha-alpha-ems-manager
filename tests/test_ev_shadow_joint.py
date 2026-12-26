@@ -151,6 +151,55 @@ def test_no_ev_spec_skips(monkeypatch):
     assert not [p for p in calls if _has_ev(p)]
 
 
+def test_not_connected_names_the_real_ev_reason(monkeypatch):
+    calls = _spy(monkeypatch)
+    coord, _ = _coord(ON, state="off")
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    assert (res.reason, res.ev_reason) == ("no_ev_spec", "not_connected")
+    assert not [p for p in calls if _has_ev(p)]
+
+
+@pytest.mark.parametrize("cause", ["soc_stale", "disabled", "state_unknown"])
+def test_ev_reason_passes_the_ev_inputs_reason_on(monkeypatch, cause):
+    from custom_components.alpha_ems_manager.ems.planner.ev_inputs import EvInputs
+
+    monkeypatch.setattr(
+        ems_runner,
+        "ev_spec_from_state",
+        lambda *a, **k: EvInputs(spec=None, reason=cause),
+    )
+    coord, _ = _coord(ON)
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    assert (res.reason, res.ev_reason) == ("no_ev_spec", cause)
+
+
+def test_missing_spec_without_reason_leaves_ev_reason_none(monkeypatch):
+    from custom_components.alpha_ems_manager.ems.insight.shadow_joint_report import (
+        shadow_joint_block,
+    )
+    from custom_components.alpha_ems_manager.ems.planner.ev_inputs import EvInputs
+
+    monkeypatch.setattr(
+        ems_runner,
+        "ev_spec_from_state",
+        lambda *a, **k: EvInputs(spec=None, reason=None),
+    )
+    coord, _ = _coord(ON)
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    assert res.reason == "no_ev_spec" and res.ev_reason is None
+    assert "ev_reason" not in shadow_joint_block(res)
+
+
+def test_recognition_not_ok_skip_has_no_ev_reason():
+    coord, _ = _coord(ON, state="off")
+    coord.ems_shadow.recognition_ok = False
+    _run(coord)
+    assert coord.ems_shadow.shadow_joint.ev_reason is None
+
+
 def test_ev_plan_and_pv_only_counter_are_separate_attributes():
     coord, _ = _coord(ON)
     _run(coord)
@@ -929,3 +978,85 @@ def test_shadow_only_test_goes_red_when_the_diagnostic_steers(monkeypatch):
 
     _, seen, _ = _shadow_only_round(monkeypatch, limit, leaky)
     assert seen[0].problem != ref_seen[0].problem
+
+
+def test_joint_solve_runs_while_awaiting_authorization(monkeypatch):
+    calls = _spy(monkeypatch)
+    coord, _ = _coord(
+        {**ON, "ev_control_stage": "shadow"}, state="awaiting_authorization"
+    )
+    _run(coord)
+    assert coord.ems_shadow.shadow_joint.status != "skipped"
+    assert [p for p in calls if _has_ev(p)]
+
+
+def _counter_session(plan=None):
+    from datetime import UTC, datetime
+
+    start = datetime(2026, 1, 5, 0, 0, tzinfo=UTC)
+    session = SimpleNamespace(
+        kwh=61.0,
+        start=start,
+        charging_min=30.0,
+        run_end=None,
+        quarter_kwh=(40.0, 21.0),
+        plan=plan,
+    )
+    return start, session
+
+
+def _with_counter(monkeypatch, kwh, health="ok"):
+    real_read = ems_runner.read_ev_state
+
+    def _read(*args, **kwargs):
+        return replace(real_read(*args, **kwargs), energy_kwh=kwh, power_health=health)
+
+    monkeypatch.setattr(ems_runner, "read_ev_state", _read)
+
+
+@pytest.mark.parametrize("recognition", [True, False])
+def test_skipped_joint_reports_the_measured_counter_charge(monkeypatch, recognition):
+    calls = _spy(monkeypatch)
+    _with_counter(monkeypatch, 61.5)
+    coord, _ = _coord(ON, state="off")
+    coord.ems_shadow.recognition_ok = recognition
+    start, session = _counter_session()
+    coord.ev_sessions = [session]
+    coord.price_history = {start: 0.2, start.replace(minute=15): 0.4}
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    assert res.status == "skipped"
+    assert res.reason == ("no_ev_spec" if recognition else "recognition_not_ok")
+    assert res.actual["kwh"] == 61.5
+    assert res.actual["cost_eur"] is not None
+    assert not [p for p in calls if _has_ev(p)]
+
+
+def test_skipped_joint_without_counter_names_the_reason(monkeypatch):
+    _spy(monkeypatch)
+    coord, _ = _coord(ON, state="off")
+    _, session = _counter_session()
+    coord.ev_sessions = [session]
+    _run(coord)
+    actual = coord.ems_shadow.shadow_joint.actual
+    assert actual["kwh"] is None
+    assert actual["unknown_reason"] in {"no_energy_counter", "power_sensor_stale"}
+
+
+@pytest.mark.parametrize(
+    ("recognition", "reason"),
+    [(True, "no_ev_spec"), (False, "recognition_not_ok")],
+)
+def test_skipped_joint_actual_failure_names_the_skip_reason(
+    monkeypatch, recognition, reason
+):
+    _spy(monkeypatch)
+    coord, _ = _coord(ON, state="off")
+    coord.ems_shadow.recognition_ok = recognition
+    monkeypatch.setattr(
+        ems_runner.ShadowRunner, "_shadow_actual", staticmethod(lambda c, n: {})
+    )
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    assert res.reason == reason
+    assert res.actual == {"unknown_reason": reason}

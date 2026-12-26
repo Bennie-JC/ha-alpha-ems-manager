@@ -41,7 +41,13 @@ def test_constant_bias_is_recovered_within_half_a_point():
 def test_all_sources_and_both_windows_are_reported():
     days = _days(40, temp=lambda k: 5.0 + (k % 9))
     out = bt.run_backtest(days)
-    assert set(out["sources"]) == {"legacy", "learned", "weather"}
+    assert set(out["sources"]) == {
+        "legacy",
+        "learned",
+        "weather",
+        "champion_as_issued",
+        "base_native",
+    }
     for src in out["sources"].values():
         assert set(src) == {"7d", "28d"}
     assert out["sources"]["legacy"]["28d"]["scored_quarters"] == 28 * 96
@@ -287,3 +293,139 @@ def test_diagnostics_weather_diagnosis_without_history(monkeypatch):
         "backtest_rows",
         "backtest_scored_quarters",
     }
+
+
+# --- champion_as_issued vs base_native ---------------------------------------
+
+import random  # noqa: E402
+
+BOILER = 0.15  # constant kWh per quarter in the legacy total, not in the base
+
+
+def _champ_days(n, boiler=BOILER, ratio=None, seed=7, noise=0.01):
+    rng = random.Random(seed)
+    out = []
+    for k in range(n):
+        base = tuple(max(0.05, v + rng.uniform(-noise, noise)) for v in _profile())
+        if ratio is None:
+            legacy = tuple(v + boiler for v in base)
+        else:
+            legacy = tuple(v * ratio for v in base)
+        out.append(bt.BacktestDay(START + timedelta(days=k), base, None, legacy))
+    return out
+
+
+def test_new_sources_report_28d_fields_with_four_blocks():
+    out = bt.run_backtest(_champ_days(30))["sources"]
+    for name in ("champion_as_issued", "base_native"):
+        w = out[name]["28d"]
+        assert w["bias_pct"] is not None and w["mae_kwh"] is not None
+        assert len(w["mae_kwh_by_6h_block"]) == 4
+        assert len(w["bias_pct_by_6h_block"]) == 4
+    for name in ("legacy", "learned", "weather"):
+        assert len(out[name]["7d"]["bias_pct_by_6h_block"]) == 4
+
+
+def test_forecasts_ignore_the_target_day_and_later_days():
+    days = _champ_days(20)
+    for fn in (bt.champion_as_issued_forecast, bt.base_native_forecast):
+        ref = fn(days[:15], days[15])
+        for k in (15, 16, 19):
+            d = days[k]
+            days2 = list(days)
+            days2[k] = bt.BacktestDay(
+                d.day,
+                tuple(v * 3 for v in d.base),
+                None,
+                tuple(v * 3 for v in d.legacy_total),
+            )
+            assert fn(days2[:15], days2[15]) == ref
+    # run_backtest hands each builder only the days before the target
+    seen = []
+
+    def spy(prior, target):
+        seen.append((len(prior), target.day))
+        return [0.0] * 96
+
+    bt.run_backtest(days, {"champion_as_issued": spy})
+    assert all(n == (d - START).days for n, d in seen)
+
+
+def test_champion_correction_converges_to_inverse_ratio_within_clamp():
+    days = _champ_days(70, ratio=1.5, noise=0.0)
+    target = days[-1]
+    fc = bt.champion_as_issued_forecast(days[:-1], target)
+    leg = bt._mean_profile(days[:-1], "legacy_total")
+    corr = [f / g for f, g in zip(fc, leg, strict=True)]
+    for c in corr:
+        assert 0.5 <= c <= 2.0
+        assert abs(c - 1 / 1.5) < 0.01
+
+
+def test_champion_correction_stays_within_clamp_for_extreme_ratio():
+    days = _champ_days(40, ratio=10.0, noise=0.0)
+    fc = bt.champion_as_issued_forecast(days[:-1], days[-1])
+    legacy = bt._mean_profile(days[:-1], "legacy_total")
+    assert all(abs(f / g - 0.5) < 1e-9 for f, g in zip(fc, legacy, strict=True))
+
+
+def test_base_native_beats_champion_with_embedded_boiler_load():
+    out = bt.run_backtest(_champ_days(29, seed=3, noise=0.01))
+    c = out["sources"]["champion_as_issued"]["28d"]
+    n = out["sources"]["base_native"]["28d"]
+    assert n["mae_kwh"] < c["mae_kwh"]
+    assert abs(n["bias_pct"]) < abs(c["bias_pct"])
+    assert out["comparison"]["winner"] == "base_native"
+    assert out["comparison"]["margin_mae_kwh"] > 0
+
+
+def test_comparison_tie_within_two_percent():
+    days = _champ_days(29, boiler=0.0005, noise=0.01, seed=3)
+    out = bt.run_backtest(days)
+    comp = out["comparison"]
+    assert abs(comp["margin_pct"]) < 2.0
+    assert comp["winner"] is None
+    assert comp["reason"] == "tie_within_2_percent"
+
+
+def test_comparison_needs_fourteen_scored_days_per_source():
+    out = bt.run_backtest(_champ_days(14))  # 13 scored days
+    comp = out["comparison"]
+    assert comp["winner"] is None
+    assert comp["reason"] == "fewer_than_14_scored_days"
+    # a champion without legacy totals scores nothing: no fake winner
+    plain = bt.run_backtest(_days(30))
+    assert plain["sources"]["champion_as_issued"]["28d"]["days_scored"] == 0
+    assert plain["comparison"]["winner"] is None
+    assert plain["comparison"]["reason"] == "fewer_than_14_scored_days"
+
+
+def test_comparison_winner_can_be_the_champion():
+    days = _champ_days(29, boiler=0.0, noise=0.0)
+    # candidate base shifts level each day, the legacy total tracks it
+    days = [bt.BacktestDay(d.day, d.base, None, d.legacy_total) for d in days]
+    sources = {
+        "champion_as_issued": lambda p, t: list(t.base),
+        "base_native": bt.base_native_forecast,
+    }
+    shifted = [
+        bt.BacktestDay(d.day, tuple(v * (1 + 0.3 * (k % 2)) for v in d.base))
+        for k, d in enumerate(days)
+    ]
+    comp = bt.run_backtest(shifted, sources)["comparison"]
+    assert comp["winner"] == "champion_as_issued"
+    assert comp["margin_mae_kwh"] < 0
+
+
+def test_build_days_without_legacy_of_leaves_legacy_total_none():
+    recs = [
+        SimpleNamespace(day=START + timedelta(days=k), interval_count=96, v=1.0)
+        for k in range(3)
+    ]
+    days, _ = bt.build_days(recs, lambda r, i: r.v)
+    assert all(d.legacy_total is None for d in days)
+    assert bt.base_error_spread(days) is None
+    days, _ = bt.build_days(
+        recs, lambda r, i: r.v, None, lambda r, i: None if i == 0 else 2.0
+    )
+    assert math.isnan(days[0].legacy_total[0]) and days[0].legacy_total[1] == 2.0

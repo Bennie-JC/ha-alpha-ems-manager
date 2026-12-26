@@ -30,6 +30,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from custom_components.alpha_ems_manager.activity import (
+    _ERROR_REASONS,
     ActivityState,
     ExecutionView,
     PlanIdentity,
@@ -117,6 +118,7 @@ def dispatch(
     activation_confirmed: bool = False,
     running: bool = True,
     stop_reason: str | None = None,
+    stop_run_id: str | None = None,
     start: datetime = NOW,
 ) -> ExecutionView:
     """Return Stage B's narrow view, matched to a plan by direction and end."""
@@ -129,6 +131,7 @@ def dispatch(
         objective_realized_kwh=objective_realized_kwh,
         intent=intent,
         stop_reason=stop_reason,
+        stop_run_id=stop_run_id,
         run_id=run_id,
         activation_confirmed=activation_confirmed,
     )
@@ -649,6 +652,80 @@ def test_refreshes_after_completion_produce_nothing() -> None:
         ECONOMIC_EVENT_STARTED,
         ECONOMIC_EVENT_FINISHED,
     ], lines
+
+
+def _new_campaign_with_standing_reason(reason: str, **stale: object):
+    """Run-1 started; the next refresh is run-2 still carrying a reason."""
+    end = NOW + 4 * QUARTER
+    run = run_at(start=NOW + QUARTER, end=end)
+    return feed(
+        [
+            (NOW, (run,), None),
+            (NOW + QUARTER, (run,), dispatch(end=end, activation_confirmed=True)),
+            (
+                NOW + 2 * QUARTER,
+                (run,),
+                dispatch(
+                    end=end,
+                    run_id="run-2",
+                    objective_realized_kwh=2.22,
+                    running=True,
+                    stop_reason=reason,
+                    **stale,
+                ),
+            ),
+        ]
+    )
+
+
+@pytest.mark.parametrize("stop_run_id", ["run-1", None])
+def test_a_previous_runs_success_reason_does_not_finish_the_new_campaign(
+    stop_run_id: str | None,
+) -> None:
+    """AC-1: a standing success reason of run-1 must not close running run-2."""
+    lines = _new_campaign_with_standing_reason(
+        EXECUTION_STOP_TARGET_REACHED, stop_run_id=stop_run_id
+    )
+    assert ECONOMIC_EVENT_FINISHED not in [kind for kind, _ in lines], lines
+
+
+@pytest.mark.parametrize("stop_run_id", ["run-1", None])
+def test_a_previous_runs_error_reason_does_not_fail_the_new_campaign(
+    stop_run_id: str | None,
+) -> None:
+    """AC-3: the same for an error reason."""
+    reason = next(iter(_ERROR_REASONS))
+    lines = _new_campaign_with_standing_reason(reason, stop_run_id=stop_run_id)
+    assert ECONOMIC_EVENT_ERROR not in [kind for kind, _ in lines], lines
+
+
+@pytest.mark.parametrize(
+    ("stop_run_id", "running"), [("run-1", True), ("run-1", False), (None, False)]
+)
+def test_a_reason_of_the_current_run_finishes_exactly_once(
+    stop_run_id: str | None, running: bool
+) -> None:
+    """AC-2: matching run id (or none, not running) still yields one Finished."""
+    end = NOW + 4 * QUARTER
+    run = run_at(start=NOW + QUARTER, end=end)
+    done = dispatch(
+        end=end,
+        objective_realized_kwh=2.22,
+        running=running,
+        stop_reason=EXECUTION_STOP_TARGET_REACHED,
+        stop_run_id=stop_run_id,
+    )
+    lines = feed(
+        [
+            (NOW, (run,), None),
+            (NOW + QUARTER, (run,), dispatch(end=end, activation_confirmed=True)),
+            (NOW + 2 * QUARTER, (run,), done),
+            (NOW + 3 * QUARTER, (run,), done),
+        ]
+    )
+    kinds = [kind for kind, _ in lines]
+    assert kinds.count(ECONOMIC_EVENT_FINISHED) == 1, lines
+    assert "2.22" in lines[-1][1], lines
 
 
 def test_a_plan_replaced_mid_execution_ends_once_and_the_next_is_separate() -> None:
@@ -1313,3 +1390,94 @@ def test_a_plan_that_never_started_is_cancelled_without_figures() -> None:
     assert entry is not None
     assert entry.kind == ECONOMIC_EVENT_CANCELLED
     assert "kWh" not in entry.message
+
+
+# ===========================================================================
+# stale stop reason: the sensor wiring that fills ``stop_run_id``
+# ===========================================================================
+
+
+def _sensor_view(
+    *,
+    run_id: str,
+    stop_reason: str | None,
+    last_ended: dict | None,
+    window_end: datetime,
+    state: str = "running",
+):
+    """Return ``_execution_view`` of a coordinator report, as the sensor does."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.sensor import _execution_view
+
+    report = {
+        "intent": EXECUTION_INTENT_GRID_CHARGE,
+        "purpose": ECONOMIC_ACTION_CHARGE,
+        "state": state,
+        "window_start": NOW.isoformat(),
+        "window_end": window_end.isoformat(),
+        "target": {"battery_target_kwh": 2.22},
+        "progress": {"battery_realized_kwh": 2.22},
+        "power": {"executed": True},
+        "result": {"stop_reason": stop_reason},
+        "carried": {"run": {"run_id": run_id}, "last_ended": last_ended},
+    }
+    coordinator = SimpleNamespace(
+        data={"control": {"execution": report}}, activation_confirmed=False
+    )
+    return _execution_view(coordinator)
+
+
+def test_the_sensor_names_the_run_a_matching_last_ended_reason_belongs_to() -> None:
+    end = NOW + 4 * QUARTER
+    ended = {"reason": EXECUTION_STOP_TARGET_REACHED, "run_id": "run-1"}
+    view = _sensor_view(
+        run_id="run-2",
+        stop_reason=EXECUTION_STOP_TARGET_REACHED,
+        last_ended=ended,
+        window_end=end,
+    )
+    assert view is not None and view.stop_run_id == "run-1"
+
+
+@pytest.mark.parametrize(
+    "last_ended",
+    [
+        None,
+        {"reason": EXECUTION_STOP_PLAN_REPLACED, "run_id": "run-1"},
+    ],
+)
+def test_the_sensor_names_no_run_without_a_matching_last_ended(
+    last_ended: dict | None,
+) -> None:
+    view = _sensor_view(
+        run_id="run-2",
+        stop_reason=EXECUTION_STOP_TARGET_REACHED,
+        last_ended=last_ended,
+        window_end=NOW + 4 * QUARTER,
+    )
+    assert view is not None and view.stop_run_id is None
+
+
+def test_a_stale_reason_from_the_sensor_report_does_not_finish_the_new_run() -> None:
+    """End to end: sensor view of run-2 carrying run-1's reason -> no Finished."""
+    end = NOW + 4 * QUARTER
+    run = run_at(start=NOW + QUARTER, end=end)
+    ended = {"reason": EXECUTION_STOP_TARGET_REACHED, "run_id": "run-1"}
+    started = dispatch(end=end, activation_confirmed=True)
+    stale = _sensor_view(
+        run_id="run-2",
+        stop_reason=EXECUTION_STOP_TARGET_REACHED,
+        last_ended=ended,
+        window_end=end,
+        # Not running: only the run id can tell this reason is run-1's.
+        state="idle",
+    )
+    lines = feed(
+        [
+            (NOW, (run,), None),
+            (NOW + QUARTER, (run,), started),
+            (NOW + 2 * QUARTER, (run,), stale),
+        ]
+    )
+    assert ECONOMIC_EVENT_FINISHED not in [kind for kind, _ in lines], lines

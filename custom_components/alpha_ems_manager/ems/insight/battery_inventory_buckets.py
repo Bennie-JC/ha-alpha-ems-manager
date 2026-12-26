@@ -11,7 +11,10 @@ Builds on the average-cost ``InventoryState`` of ``charge_cost_inventory``.
   The unknown cost state is sticky; the missed export value has its own
   unknown state and never affects the cost state.
 
-Shadow and display use only. Pure: no I/O, no Home Assistant, no writers.
+Shadow and display use only. This is the purchase-value valuation
+(``VALUATION_INVENTORY_AVERAGE_COST``); realised figures use the stored-value
+rate of the day row (``VALUATION_STORED_VALUE_RATE``) and never read this module.
+Pure: no I/O, no Home Assistant, no writers.
 """
 
 from __future__ import annotations
@@ -31,6 +34,13 @@ from .charge_cost_inventory import (
 REASON_UNKNOWN_SOC_STEP = "unknown_soc_step"
 
 _EPS = 1e-9
+
+
+#: Ids of the two valuations, named per figure in the diagnostics
+#: ``valuation_basis`` block. Purchase value (shadow) versus stored value
+#: (realised accounting): never mixed and never added together.
+VALUATION_INVENTORY_AVERAGE_COST = "inventory_average_cost"
+VALUATION_STORED_VALUE_RATE = "stored_value_rate"
 
 
 @dataclass(frozen=True)

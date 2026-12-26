@@ -128,9 +128,11 @@ def test_flag_resets_when_the_soc_returns():
 
 
 #: Reads that are not defined in the coordinator class body: inherited from
-#: DataUpdateCoordinator (data, hass), attached by __init__.py (net_return_store)
-#: or optional with nothing setting them yet (outage_shadow).
-_ALLOWED_MISSING = frozenset({"data", "hass", "net_return_store", "outage_shadow"})
+#: DataUpdateCoordinator (data, hass), attached by __init__.py (net_return_store,
+#: shadow_log_store) or optional with nothing setting them yet (outage_shadow).
+_ALLOWED_MISSING = frozenset(
+    {"data", "hass", "net_return_store", "shadow_log_store", "outage_shadow"}
+)
 
 
 def _defined_names(path: Path, class_name: str) -> set[str]:

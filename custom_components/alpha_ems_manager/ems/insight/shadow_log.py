@@ -1,0 +1,161 @@
+"""Pure row builder and summary of the per-quarter shadow log.
+
+One compact row per quarter and component (``ev``, ``climate``, ``boiler``)::
+
+    {"q": epoch minutes UTC of the quarter start, "c": component,
+     "wk": kWh the shadow would have used, "ak": kWh measured,
+     "p": price EUR/kWh, "r": reason code or None}
+
+A climate row also carries ``"rm"``, the room id: one row per quarter and room.
+
+An unknown input is ``None`` and the reason names it, never 0. Derived values
+are computed at read time by :func:`expand` and stay ``None`` when an input is
+``None``. Nothing here touches storage or Home Assistant.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable, Mapping
+from datetime import UTC as _UTC
+from datetime import datetime
+from typing import Any
+
+COMPONENT_EV = "ev"
+COMPONENT_CLIMATE = "climate"
+COMPONENT_BOILER = "boiler"
+COMPONENTS = (COMPONENT_EV, COMPONENT_CLIMATE, COMPONENT_BOILER)
+
+#: Reason codes of the boiler component (shared vocabulary of the boiler
+#: settlement).
+REASON_NO_PLAN = "no_plan"
+REASON_NO_MEASURED_SERIES = "no_measured_series"
+REASON_NO_PRICES = "no_prices"
+
+#: Several unknown inputs are joined in this fixed order.
+_REASON_ORDER = (REASON_NO_PLAN, REASON_NO_MEASURED_SERIES, REASON_NO_PRICES)
+
+#: Number of expanded rows shown in the diagnostics summary.
+RECENT_ROWS = 8
+
+_MINUTES_PER_DAY = 1440
+
+
+def _number(value: Any) -> float | None:
+    """A finite float, or None for anything else (bool included)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return round(number, 6) if math.isfinite(number) else None
+
+
+def quarter_minutes(slot_start: datetime) -> int:
+    """Epoch minutes (UTC) of a timezone-aware quarter start."""
+    return int(slot_start.timestamp() // 60)
+
+
+def build_row(
+    slot_start: datetime,
+    component: str,
+    would_kwh: Any,
+    actual_kwh: Any,
+    price_eur_per_kwh: Any,
+    *,
+    reasons: Mapping[str, str] | None = None,
+    room: str | None = None,
+) -> dict[str, Any]:
+    """Build one compact row; an unknown field is ``None`` and sets ``r``.
+
+    ``reasons`` maps an unknown field (``wk``, ``ak``, ``p``) to its reason code;
+    an unknown field without one gets the boiler default of that field.
+    """
+    values = {
+        "wk": _number(would_kwh),
+        "ak": _number(actual_kwh),
+        "p": _number(price_eur_per_kwh),
+    }
+    defaults = {
+        "wk": REASON_NO_PLAN,
+        "ak": REASON_NO_MEASURED_SERIES,
+        "p": REASON_NO_PRICES,
+    }
+    given = reasons or {}
+    codes = {given.get(f) or defaults[f] for f, v in values.items() if v is None}
+    ordered = [c for c in _REASON_ORDER if c in codes]
+    ordered += sorted(codes - set(_REASON_ORDER))
+    row: dict[str, Any] = {
+        "q": quarter_minutes(slot_start),
+        "c": component,
+        **values,
+        "r": ",".join(ordered) or None,
+    }
+    if room is not None:
+        row["rm"] = room
+    return row
+
+
+def row_key(row: Mapping[str, Any]) -> tuple[int, str, str]:
+    """Identity of a row: quarter, component and room (empty without a room)."""
+    return (row["q"], row["c"], row.get("rm") or "")
+
+
+def valid_row(row: Any) -> bool:
+    """Whether a stored row has the compact shape."""
+    return (
+        isinstance(row, dict)
+        and isinstance(row.get("q"), int)
+        and not isinstance(row.get("q"), bool)
+        and row.get("c") in COMPONENTS
+        and all(
+            row.get(k) is None or _number(row.get(k)) is not None
+            for k in ("wk", "ak", "p")
+        )
+        and (row.get("r") is None or isinstance(row.get("r"), str))
+        and (row.get("rm") is None or isinstance(row.get("rm"), str))
+    )
+
+
+def expand(row: Mapping[str, Any]) -> dict[str, Any]:
+    """The readable row; derived values are ``None`` when an input is."""
+    wk, ak, price = row.get("wk"), row.get("ak"), row.get("p")
+    would_cost = None if wk is None or price is None else wk * price
+    actual_cost = None if ak is None or price is None else ak * price
+    out = {
+        "quarter_start_utc": datetime.fromtimestamp(row["q"] * 60, tz=_UTC).isoformat(),
+        "component": row.get("c"),
+        "would_kwh": wk,
+        "would_kw": None if wk is None else wk * 4,
+        "actual_kwh": ak,
+        "price_eur_per_kwh": price,
+        "would_cost_eur": would_cost,
+        "actual_cost_eur": actual_cost,
+        "delta_kwh": None if wk is None or ak is None else ak - wk,
+        "delta_eur": (
+            None
+            if would_cost is None or actual_cost is None
+            else actual_cost - would_cost
+        ),
+        "reason": row.get("r"),
+    }
+    if row.get("rm") is not None:
+        out["room"] = row["rm"]
+    return out
+
+
+def summarise(
+    rows: Iterable[Mapping[str, Any]], retention_days_effective: float
+) -> dict[str, Any]:
+    """Entries, days covered, unknown reasons and the last expanded rows."""
+    rows = sorted(rows, key=row_key)
+    unknown: dict[str, int] = {}
+    for row in rows:
+        for code in (row.get("r") or "").split(","):
+            if code:
+                unknown[code] = unknown.get(code, 0) + 1
+    return {
+        "entries": len(rows),
+        "days_covered": len({r["q"] // _MINUTES_PER_DAY for r in rows}),
+        "unknown": unknown,
+        "retention_days_effective": retention_days_effective,
+        "recent": [expand(r) for r in rows[-RECENT_ROWS:]],
+    }

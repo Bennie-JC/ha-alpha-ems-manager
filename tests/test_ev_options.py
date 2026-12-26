@@ -442,3 +442,57 @@ async def test_car_limit_options_serialise_and_round_trip(
     await hass.async_block_till_done()
     assert setup_integration.options["ev_charge_limit_entity"] == "number.car_limit"
     assert setup_integration.options["ev_target_soc_override"] is True
+
+
+async def _ev_fields(hass, entry_id):
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    from .test_config_flow import open_options
+
+    result = await open_options(hass, entry_id, "ev")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    return result, {f["name"]: f for f in fields}
+
+
+async def test_energy_field_is_hidden_when_a_soc_entity_is_linked(
+    hass, setup_integration
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            CONF_EV_REQUIRED_ENERGY_KWH: 100,
+            "ev_soc_entity": "sensor.car_soc",
+        },
+    )
+    result, fields = await _ev_fields(hass, setup_integration.entry_id)
+    assert CONF_EV_REQUIRED_ENERGY_KWH not in fields
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"].name == "CREATE_ENTRY"
+    assert setup_integration.options[CONF_EV_REQUIRED_ENERGY_KWH] == 100
+
+
+async def test_energy_field_is_optional_and_suggested_without_a_soc_entity(
+    hass, setup_integration
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            CONF_EV_REQUIRED_ENERGY_KWH: 42.0,
+            "ev_soc_entity": None,
+        },
+    )
+    result, fields = await _ev_fields(hass, setup_integration.entry_id)
+    energy = fields[CONF_EV_REQUIRED_ENERGY_KWH]
+    assert energy["optional"] is True
+    assert energy["description"]["suggested_value"] == 42.0
+    # Frontend-style submit that omits the field keeps the stored value.
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"].name == "CREATE_ENTRY"
+    assert setup_integration.options[CONF_EV_REQUIRED_ENERGY_KWH] == 42.0

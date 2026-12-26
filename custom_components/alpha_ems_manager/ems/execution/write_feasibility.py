@@ -17,6 +17,7 @@ this case).
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -34,6 +35,7 @@ REASON_LAST_SLOT_RESERVED = "hold_last_slot_reserved"
 REASON_BELOW_MIN_BENEFIT = "hold_below_min_benefit"
 REASON_TOO_SHORT = "hold_too_short"
 REASON_INTERVAL_BLOCKED = "hold_interval_blocked"
+REASON_BENEFIT_UNKNOWN = "hold_benefit_unknown"
 
 _QUARTER_S = 15 * 60.0
 
@@ -102,6 +104,18 @@ class FeasibilityResult:
         }
 
 
+def _gate_benefit(hold: PlannedHold) -> float | None:
+    """Benefit the writer's gate judges: the plan benefit, else the holding figure."""
+    for value in (hold.benefit_eur, hold.hold_value_eur):
+        if (
+            isinstance(value, float | int)
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+        ):
+            return float(value)
+    return None
+
+
 def assess(
     plan_holds: Sequence[PlannedHold],
     charges: Sequence[float],
@@ -139,6 +153,8 @@ def assess(
             worthy = would_be_worthy(
                 protects, hold.benefit_eur, hold.hold_value_eur, hold.window_s
             )["would_be_worthy"]
+        # The gate's benefit: the plan benefit, else the holding figure.
+        gate_benefit = _gate_benefit(hold)
         slots = financial_plan_slots(ahead, protects)
         available = used + reasserts < rules.raise_cap_per_day and used < slots
         reason: str | None = None
@@ -146,10 +162,13 @@ def assess(
             reason = REASON_BUDGET_SPENT
         elif not worthy and used >= slots - 1:
             reason = REASON_LAST_SLOT_RESERVED
-        elif hold.benefit_eur is not None and hold.benefit_eur < rules.min_benefit_eur:
+        elif gate_benefit is not None and gate_benefit < rules.min_benefit_eur:
             reason = REASON_BELOW_MIN_BENEFIT
         elif hold.window_s < rules.min_quarters * _QUARTER_S:
             reason = REASON_TOO_SHORT
+        elif gate_benefit is None:
+            # Fail closed like the writer's gate: an unknown benefit never writes.
+            reason = REASON_BENEFIT_UNKNOWN
         write_ts = hold.start_ts
         if reason is None and last_write_ts is not None:
             write_ts = max(hold.start_ts, last_write_ts + rules.min_interval_s)

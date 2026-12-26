@@ -1102,30 +1102,47 @@ def _boiler_day_cost(coordinator: Any, record: Any, day: date) -> BoilerDayCost:
         return None, None, None
 
 
-def _boiler_day_settlement(
-    coordinator: Any, record: Any, day: date
-) -> dict[str, Any] | None:
-    """Planned against measured boiler kWh and EUR of one day, or ``None``.
+_BOILER_SETTLEMENT_WARNED: set[str] = set()
+
+
+def _no_boiler_settlement(reason: str) -> dict[str, Any]:
+    """The stored stand-in of a day without settlement: no coverage, a reason."""
+    return {"coverage": None, "reason": reason}
+
+
+def _boiler_day_settlement(coordinator: Any, record: Any, day: date) -> dict[str, Any]:
+    """Planned against measured boiler kWh and EUR of one day.
 
     Prices come from the integration's own store (``_prices_for_day``), never a
-    supplier sensor. ``None`` without a plan, a boiler series, prices or
-    coverage. Never raises.
+    supplier sensor. A day that cannot be settled returns
+    ``{"coverage": None, "reason": ...}`` with ``reason`` one of ``no_prices``,
+    ``no_measured_series``, ``no_plan``, ``no_coverage`` or ``error``; the
+    reason is a label and never enters a sum or average. Never raises.
     """
     try:
         resolved = coordinator._prices_for_day(day, record.interval_count)
+        if resolved is None:
+            return _no_boiler_settlement("no_prices")
         measured = (getattr(record, "role_kwh", None) or {}).get("boiler")
+        if measured is None:
+            return _no_boiler_settlement("no_measured_series")
         planned = getattr(record, "boiler_planned_kwh", None)
-        if resolved is None or measured is None or planned is None:
-            return None
+        if planned is None:
+            return _no_boiler_settlement("no_plan")
         result = settle_boiler_day(
             planned, measured, resolved[0], record.interval_count
         )
         if result.coverage is None:
-            return None
+            return _no_boiler_settlement("no_coverage")
         return result.summary()
     except Exception as err:
-        _LOGGER.debug("Boiler settlement of day %s unavailable: %s", day, err)
-        return None
+        iso = day.isoformat()
+        if iso not in _BOILER_SETTLEMENT_WARNED:
+            _BOILER_SETTLEMENT_WARNED.add(iso)
+            _LOGGER.warning(
+                "Boiler settlement of day %s failed: %s", iso, type(err).__name__
+            )
+        return _no_boiler_settlement("error")
 
 
 def _surplus_export_missed_day(
@@ -3122,6 +3139,27 @@ def _quarter_bookkeeping(coord: Any, now: datetime) -> None:
         step("run_health", lambda: run_health(coord))  # hourly
 
 
+def _hold_gate_benefit(coordinator: Any) -> float | None:
+    """Hold benefit for the write gate and the write log.
+
+    The decision explanation first, then the holding figure, else None.
+    """
+    benefit = getattr(
+        getattr(coordinator, "decision_explanation", None), "benefit_eur", None
+    )
+    if isinstance(benefit, float):
+        return benefit
+    held = getattr(coordinator, "holding_benefit", None)
+    value = held.get("benefit_eur") if isinstance(held, dict) else None
+    if (
+        isinstance(value, float | int)
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    ):
+        return float(value)
+    return None
+
+
 def _stored_hold_benefit(writer: Any) -> float | None:
     """The persisted last hold benefit, the fallback when none is live."""
     stored = getattr(writer, "last_hold_benefit", None)
@@ -4486,14 +4524,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # skipped. A raise already in place is never touched here.
         needs_write = getattr(writer, "financial_target_needs_write", None)
         if not restoration and needs_write is not None and needs_write(target, soc):
-            benefit = getattr(
-                getattr(self, "decision_explanation", None), "benefit_eur", None
-            )
+            benefit = _hold_gate_benefit(self)
             skip: str | None = None
-            if isinstance(benefit, float) and benefit < FINANCIAL_HOLD_MIN_BENEFIT_EUR:
+            if benefit is not None and benefit < FINANCIAL_HOLD_MIN_BENEFIT_EUR:
                 skip = "hold_below_min_benefit"
             elif hold_window_seconds(rows, now) < FINANCIAL_HOLD_MIN_QUARTERS * 900:
                 skip = "hold_too_short"
+            elif benefit is None:
+                # Fail closed: an unknown benefit never writes the reserve.
+                skip = "hold_benefit_unknown"
             if skip is not None:
                 loss_eur = (
                     benefit
@@ -4554,21 +4593,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         previous = getattr(self, "_financial_last", None)
         self._financial_last = (target, until)
         note = getattr(self, "_note_reserve_decision", None)
-        benefit = getattr(
-            getattr(self, "decision_explanation", None), "benefit_eur", None
-        )
-        handover_benefit = benefit if isinstance(benefit, float) else None
-        if handover_benefit is None:
-            # A hold step carries its benefit in the holding figure, not in
-            # the decision explanation: use it for the write log when known.
-            held = getattr(self, "holding_benefit", None)
-            held_value = held.get("benefit_eur") if isinstance(held, dict) else None
-            if (
-                isinstance(held_value, float | int)
-                and not isinstance(held_value, bool)
-                and math.isfinite(held_value)
-            ):
-                handover_benefit = float(held_value)
+        # Same figure the write gate used above.
+        handover_benefit = _hold_gate_benefit(self)
         note_benefit = getattr(writer, "note_hold_benefit", None)
         if note_benefit is not None and handover_benefit is not None:
             note_benefit(target, handover_benefit, now.isoformat())
@@ -5330,6 +5356,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await finance_store.async_flush()
             except Exception:
                 _LOGGER.exception("Finance day store could not be flushed to disk")
+        shadow_store = getattr(self, "shadow_log_store", None)
+        if shadow_store is not None:
+            try:
+                await shadow_store.async_flush()
+            except Exception:
+                _LOGGER.exception("Shadow log store could not be flushed to disk")
         decision_store = getattr(self, "decision_day_store", None)
         if decision_store is not None:
             try:

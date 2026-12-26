@@ -48,7 +48,7 @@ The charger itself is controlled through up to four entities, all optional: a ch
 switch (`ev_charge_switch_entity`), a current number (`ev_current_number_entity`), a power
 number (`ev_power_number_entity`) and a mode select (`ev_mode_select_entity`). Alpha EMS
 picks the finest control the entities allow: current, then power, then plain on/off.
-Suggestions for these entities are offered in the form; you can always change them.
+Suggestions for these entities are offered in the form; you can always change them. The car charge limit, plug state, SoC age and session energy entities are suggested from their names (for example `charge_target`, `plug_state`, `vehicle_data_age`, `sessie_energie`). A suggestion only pre-fills the form: nothing is saved until you submit, and a field you cleared is never suggested again.
 
 For a charger device (`ev_charger_device`, no generic entities) the EMS verifies each write
 by reading the charger's present per-phase limit back. `ev_limit_readback_entity` (optional,
@@ -121,7 +121,8 @@ from the charger device's Easee status sensor (found through the entity registry
 300 seconds the charger must really charge (status `charging` and power above 0). If not, the
 EMS writes limit 0 and turns the switch off. The switch attribute `takeover_failure` and the
 last EV write result show the reason: `takeover_failed` (it did not start charging, or the
-limit write failed after the resume) or `status_unavailable` (the status could not be read at
+limit write failed after the resume), `authorization_required` (the charger was still
+awaiting authorization at the deadline; authorize it with its RFID or app) or `status_unavailable` (the status could not be read at
 the deadline). If the status is unknown at switch-on, no resume is sent and the limit is
 written.
 
@@ -188,7 +189,10 @@ The other EV plan sensors are unknown while planning is off. Example cards are o
   it lives in memory only. In the shadow stage it is reported but nothing is sent.
 - **Waiting for authorization.** A car whose charger reports `awaiting_authorization` counts
   as connected but not charging; the plan reason is `awaiting_authorization` and nothing is
-  written.
+  written. In the shadow stage the side plan and the shadow joint solve still run while the
+  charger waits, so the plan (next start, energy, cost) shows beside the unchanged
+  `awaiting_authorization` reason; in the `live` stage and for manual charge now nothing changes.
+  Authorization itself stays an open point: Alpha EMS does not authorize the charger.
 - **Min on and min off.** A charge block is not switched off again within 5 minutes of
   starting, and not switched on within 2 minutes of stopping, to protect the car and relay.
 - **Writes on change only.** A value is sent only when it differs from the last one sent.

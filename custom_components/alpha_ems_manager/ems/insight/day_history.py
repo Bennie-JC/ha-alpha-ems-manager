@@ -804,7 +804,8 @@ def build_day_row(
     no-battery counterfactual net cost of the realised window (import cost minus
     export revenue of the same load and PV without a battery), or ``None`` with
     ``no_battery_reason``. ``plan_cost`` is the planned net cost at window
-    start. ``assumptions`` may carry ``efficiency_source``. ``wear_rate`` and
+    start. ``assumptions`` may carry ``efficiency_source`` or, as
+    ``settlement_assumptions`` emits it, ``round_trip_source``. ``wear_rate`` and
     ``wear_cpy_known`` record the sealed wear rate and its basis (optional).
     The SoC endpoints and the stored-value rate are optional information.
     The last four are the sealed LP day's components and the information-only
@@ -939,7 +940,8 @@ def build_day_row(
     if not causes and fault_causes_reason:
         reasons["fault_causes"] = fault_causes_reason
 
-    source = (assumptions or {}).get("efficiency_source")
+    given = assumptions or {}
+    source = given.get("efficiency_source") or given.get("round_trip_source")
     return FinanceDay(
         date=date.isoformat() if isinstance(date, date_type) else str(date),
         version=version,

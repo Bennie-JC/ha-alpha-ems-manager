@@ -59,6 +59,11 @@ def _coord(
         (50.0, 0.0, 50.0, True),
         (49.6, 0.0, 50.0, True),  # rounds to 50
         (40.0, 0.0, 50.0, False),
+        (46.0, 0.0, 46.0, True),
+        (46.0, 0.0, 46.4, True),  # floor(46.4) == 46
+        (46.0, 0.0, 46.99, True),
+        (45.0, 0.0, 46.4, False),
+        (47.0, 0.0, 46.4, True),
         (60.0, 10_000.0, 50.0, None),  # stale
         (None, 0.0, 50.0, None),  # absent
         (60.0, 0.0, None, None),  # unknown SoC
@@ -104,6 +109,18 @@ def test_hold_with_fresh_readback_at_soc() -> None:
     assert s._ng_next_action_value(c) == "hold"
     assert s._ng_reason_attributes(c)["reserve_held"] is True
     assert s._decision_explanation(c).held_at_reserve is True
+
+
+def test_hold_when_readback_is_floor_of_soc() -> None:
+    c = _coord(_writer(46.0), 46.4)
+    assert s._ng_next_action_value(c) == "hold"
+    assert s._ng_reason_attributes(c)["reserve_held"] is True
+
+
+def test_native_when_readback_below_floor_of_soc() -> None:
+    c = _coord(_writer(45.0), 46.4)
+    assert s._ng_next_action_value(c) == "native"
+    assert s._ng_reason_attributes(c)["reserve_held"] is False
 
 
 def test_explanation_ignores_stale_held_text() -> None:

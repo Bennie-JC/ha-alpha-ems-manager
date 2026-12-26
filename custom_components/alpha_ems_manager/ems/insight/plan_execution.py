@@ -125,7 +125,7 @@ class QuarterTrace:
     #: Who steered the battery in the quarter (``lp``, ``own_mode`` or
     #: ``recovery_gate``); None when unknown.
     steering: str | None = None
-    #: True when the managed reserve's fresh read-back was at or above the SoC;
+    #: True when the managed reserve's fresh read-back was at or above floor(SoC);
     #: None when unknown.
     battery_held: bool | None = None
     #: Hold value in EUR/kWh of the plan step of the quarter; None when unknown.

@@ -192,6 +192,13 @@ STATUS_CASES = [
         "below_min",
     ),
     ("planned", _status_view("charging", (8.0, 8.0)), None, "planned", None),
+    (
+        "awaiting_authorization",
+        _status_view("awaiting_authorization", (0.0,)),
+        None,
+        "awaiting_authorization",
+        "awaiting_authorization",
+    ),
     ("charging", _status_view("charging", running=True), None, "charging", None),
     (
         "target",
@@ -266,6 +273,18 @@ async def test_status_sensor_attributes_start_end_energy_cost(hass, setup_integr
     assert attrs["expected_end"] == datetime(2027, 1, 5, 22, 45, tzinfo=UTC).isoformat()
     assert attrs["energy_needed_kwh"] == 4.0
     assert attrs["expected_cost_eur"] == 1.23
+    assert attrs["target_source"] is None and attrs["need_source"] is None
+    coord.ems_shadow.ev_view = replace(
+        view, target_source="car_limit", need_source="energy_option"
+    )
+    coord.async_update_listeners()
+    await hass.async_block_till_done()
+    attrs = hass.states.get(STATUS_ID).attributes
+    assert attrs["target_source"] == "car_limit"
+    assert attrs["need_source"] == "energy_option"
+    coord.ems_shadow.ev_view = view
+    coord.async_update_listeners()
+    await hass.async_block_till_done()
     # Unknown stays None, never 0.
     coord.ems_shadow.ev_view = replace(view, expected_cost_eur=None)
     coord.async_update_listeners()
@@ -288,9 +307,9 @@ def test_status_sensor_fault_reason_includes_soc_fallback():
     attrs = sensor_module._ev_status_attributes(coord)
     assert attrs["reason"] == "soc_fallback_min_target"
     assert attrs["soc_fallback"] is True
-    # A blocked charger (awaiting authorization) is a fault with that reason.
+    # A charger awaiting authorization is its own state, not a fault.
     blocked = _coordinator(_status_view("awaiting_authorization", (0.0,)))
-    assert sensor_module._ev_status_value(blocked) == "fault"
+    assert sensor_module._ev_status_value(blocked) == "awaiting_authorization"
     assert (
         sensor_module._ev_status_attributes(blocked)["reason"]
         == "awaiting_authorization"

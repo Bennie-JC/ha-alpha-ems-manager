@@ -17,6 +17,7 @@ from .ev import MAX_CHARGER_A, MIN_CHARGER_A, EvIntent
 
 #: Planned-versus-delivered energy (kWh) beyond which the EV plan is recomputed.
 REPLAN_DEVIATION_KWH = 1.5
+REPLAN_NEED_KWH = 0.5
 
 #: Largest energy-need difference (kWh) at which a stored EV plan is restored.
 EV_PLAN_RESTORE_NEED_TOLERANCE_KWH = 1.5
@@ -30,6 +31,7 @@ REPLAN_PRICES = "prices"
 REPLAN_DEVIATION = "deviation"
 REPLAN_SPEC = "spec"
 REPLAN_EXHAUSTED = "exhausted"
+REPLAN_NEED = "need"
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +100,7 @@ def replan_reason(
     planned_kwh: float,
     delivered_kwh: float | None,
     threshold_kwh: float = REPLAN_DEVIATION_KWH,
+    need_changed: bool = False,
 ) -> str:
     """Why the plan must be recomputed now, or ``REPLAN_NONE``.
 
@@ -109,6 +112,8 @@ def replan_reason(
         return REPLAN_PRICES
     if spec_changed:
         return REPLAN_SPEC
+    if need_changed:
+        return REPLAN_NEED
     if exhausted:
         return REPLAN_EXHAUSTED
     if delivered_kwh is not None and abs(planned_kwh - delivered_kwh) > threshold_kwh:

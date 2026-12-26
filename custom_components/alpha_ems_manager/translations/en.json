@@ -62,14 +62,14 @@
           "boiler_t_min_c": "Minimum boiler temperature (°C)",
           "boiler_t_max_c": "Maximum boiler temperature (°C)",
           "ev_departure_time": "EV departure time",
-          "ev_required_energy_kwh": "Energy to charge the EV (kWh)"
+          "ev_required_energy_kwh": "Fallback energy (only without a SoC sensor)"
         },
         "data_description": {
           "savings_vs_comfort": "0 to 100. From 50 upwards the optimiser steers the battery for savings; below 50 the inverter keeps its own control.",
           "boiler_t_min_c": "Lowest acceptable water temperature.",
           "boiler_t_max_c": "Highest water temperature the boiler may be heated to.",
           "ev_departure_time": "When the EV must be ready.",
-          "ev_required_energy_kwh": "How much energy the EV should have charged by departure."
+          "ev_required_energy_kwh": "Optional. Only used when no EV SoC sensor is linked: the energy the EV should have charged by departure."
         }
       },
       "supplier_terms": {
@@ -476,7 +476,7 @@
           "ev_control_stage": "Control stage",
           "ev_soc_max_age_min": "Parked SoC maximum age",
           "ev_departure_time": "Default departure time (weekdays)",
-          "ev_required_energy_kwh": "Required energy",
+          "ev_required_energy_kwh": "Fallback energy (no SoC sensor)",
           "ev_battery_kwh": "Net battery capacity",
           "ev_min_soc": "Minimum state of charge",
           "ev_target_soc": "Target state of charge",
@@ -532,7 +532,7 @@
           "ev_control_stage": "Shadow only records what EV control would do. Real control is a separate decision.",
           "ev_soc_max_age_min": "How old, in minutes, a car battery level may be while parked before it is no longer trusted. Default 1440 (24 hours).",
           "ev_departure_time": "The time of day by which the vehicle should be charged.",
-          "ev_required_energy_kwh": "The energy, in kWh, the vehicle needs by the departure time.",
+          "ev_required_energy_kwh": "Optional, in kWh. Used only when no EV SoC sensor is linked; hidden once one is.",
           "ev_battery_kwh": "Usable (net) battery capacity of the car, in kWh.",
           "ev_min_soc": "Never plan the battery below this state of charge, in %.",
           "ev_target_soc": "The state of charge to reach by departure, in %.",
@@ -1920,6 +1920,7 @@
           "charging": "Charging now",
           "target_reached": "Target reached",
           "fault": "Fault or block",
+          "awaiting_authorization": "Waiting for charger authorization",
           "not_configured": "Not configured",
           "no_plan": "No plan yet"
         }

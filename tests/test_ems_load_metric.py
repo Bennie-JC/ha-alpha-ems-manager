@@ -5,6 +5,8 @@ from __future__ import annotations
 import copy
 from datetime import date, timedelta
 
+import pytest
+
 from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
     LOAD_CHAMPION_ID,
     ErrorTrend,
@@ -180,3 +182,165 @@ def test_min_quarters_scale_with_the_day_length() -> None:
     )
 
     assert [min_quarters_for_day(n) for n in (92, 96, 100)] == [85, 88, 92]
+
+
+def _gap_rows():
+    return [
+        {
+            "day": "2030-01-01",
+            "champion_kwh": 10.0,
+            "lp_load_kwh": 12.0,
+            "addback_kwh": 1.0,
+            "actual_base_kwh": 8.0,
+            "bias_pct": 50.0,
+            "n_quarters": 90,
+            "n_expected": 96,
+        },
+        {
+            "day": "2030-01-02",
+            "champion_kwh": None,
+            "lp_load_kwh": 9.0,
+            "addback_kwh": 0.0,
+            "actual_base_kwh": 9.0,
+            "bias_pct": 0.0,
+            "n_quarters": 96,
+            "n_expected": 96,
+        },
+    ]
+
+
+def test_gap_breakdown_per_quarter_per_day_and_delta() -> None:
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
+        build_gap_breakdown,
+    )
+
+    t0 = datetime(2030, 1, 1, tzinfo=UTC)
+    champion = {t0 + timedelta(minutes=15 * i): 0.1 for i in range(250)}
+    for key in list(champion)[:58]:  # emulate the store cap of 192
+        del champion[key]
+    legacy = dict.fromkeys(list(champion)[:10], 0.2)
+    rows = _gap_rows()
+    rows_before = copy.deepcopy(rows)
+    out = build_gap_breakdown(rows, champion, legacy, {"buckets": 3}, 5.0)
+    assert out["retention"] == "in_memory_capped"
+    assert out["retention_cap_quarters"] == 192
+    assert len(out["per_quarter"]) == 192
+    assert out["per_quarter"][0]["legacy_total_kwh"] == 0.2
+    assert out["per_quarter"][-1]["legacy_total_kwh"] is None
+    assert [d["quarters_skipped"] for d in out["per_day"]] == [6, 0]
+    assert out["per_day"][1]["champion_kwh"] is None
+    assert out["counters"] == {"buckets": 3, "quarters_skipped_total": 6}
+    assert out["delta_pct_points"] == 20.0  # mean 25.0 - 5.0
+    assert rows == rows_before
+
+
+def test_gap_breakdown_delta_is_none_when_a_side_is_missing() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
+        build_gap_breakdown,
+    )
+
+    assert (
+        build_gap_breakdown(_gap_rows(), {}, {}, None, None)["delta_pct_points"] is None
+    )
+    assert build_gap_breakdown([], {}, {}, None, 5.0)["delta_pct_points"] is None
+
+
+def test_shadow_base_native_scores_shadow_and_champion_on_the_same_rows() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
+        build_shadow_base_native,
+    )
+
+    rows = [
+        {"actual_base_kwh": 10.0, "shadow_base_native_kwh": 11.0, "champion_kwh": 12.0},
+        {"actual_base_kwh": 10.0, "shadow_base_native_kwh": 8.0, "champion_kwh": None},
+        {"actual_base_kwh": 10.0, "shadow_base_native_kwh": None, "champion_kwh": 9.0},
+    ]
+    out = build_shadow_base_native(rows)
+    assert out["days"] == 2
+    assert out["bias_pct"] == -5.0  # (1 - 2) / 20
+    assert out["mae_kwh_per_day"] == 1.5
+    assert out["champion"] == {"days": 1, "bias_pct": 20.0, "mae_kwh_per_day": 2.0}
+
+
+def test_shadow_base_native_uses_at_most_seven_rows_and_empty_is_none() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
+        build_shadow_base_native,
+    )
+
+    rows = [
+        {
+            "actual_base_kwh": 10.0,
+            "shadow_base_native_kwh": 10.0 + i,
+            "champion_kwh": 10,
+        }
+        for i in range(10)
+    ]
+    assert build_shadow_base_native(rows)["days"] == 7
+    empty = build_shadow_base_native([])
+    assert empty["days"] == 0 and empty["bias_pct"] is None
+    assert empty["mae_kwh_per_day"] is None
+
+
+def _ratio_rows(*ratios):
+    return [{"lp_over_actual_plus_addback": r} for r in ratios]
+
+
+@pytest.mark.parametrize(
+    ("ratios", "provisional", "verdict"),
+    [
+        ([], None, "unknown"),
+        ([1.0], "consistent", "unknown"),
+        ([1.4], "suspect", "unknown"),
+        ([1.0, 1.5], "suspect", "unknown"),
+        ([1.0, 1.01], "consistent", "unknown"),
+        ([1.0, 1.0, 1.0], None, "consistent"),
+        ([1.5, 1.5, 1.5], None, "suspect"),
+    ],
+)
+def test_provisional_verdict_only_for_one_or_two_valid_days(
+    ratios, provisional, verdict
+) -> None:
+    out = double_count_verdict(_ratio_rows(*ratios))
+    assert out["provisional_verdict"] == provisional
+    assert out["verdict"] == verdict
+    assert out["days_needed"] == 3
+    if verdict == "unknown":
+        assert out["reason"] == "insufficient_days"
+
+
+def test_rejections_are_counted_and_the_dominant_one_is_named() -> None:
+    reasons = ["no_plan", "no_actual", "no_plan", "immature_addback"]
+    out = double_count_verdict([], rejections=[{"reason": r} for r in reasons])
+    assert out["rejections"] == {
+        "no_actual": 1,
+        "no_plan": 2,
+        "immature_addback": 1,
+        "non_positive_denominator": 0,
+    }
+    assert out["dominant_rejection"] == "no_plan"
+
+
+def test_no_rejections_gives_all_zero_and_no_dominant() -> None:
+    out = double_count_verdict([])
+    assert set(out["rejections"]) == {
+        "no_actual",
+        "no_plan",
+        "immature_addback",
+        "non_positive_denominator",
+    }
+    assert not any(out["rejections"].values())
+    assert out["dominant_rejection"] is None
+
+
+def test_rejection_ties_resolve_in_the_documented_order() -> None:
+    out = double_count_verdict(
+        [],
+        rejections=[
+            {"reason": "non_positive_denominator"},
+            {"reason": "immature_addback"},
+            {"reason": "bogus"},
+        ],
+    )
+    assert out["dominant_rejection"] == "immature_addback"

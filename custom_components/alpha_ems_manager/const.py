@@ -296,6 +296,14 @@ FINANCE_DAY_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.finance_days"
 FINANCE_DAY_STORAGE_VERSION: Final = 2
 FINANCE_DAY_SAVE_DELAY: Final = 30
 FINANCE_DAY_RETENTION_DAYS: Final = 400
+
+# Shadow quarter log (EV, climate, boiler): one compact row per quarter.
+SHADOW_LOG_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.shadow_log"
+SHADOW_LOG_STORAGE_VERSION: Final = 1
+SHADOW_LOG_SAVE_DELAY: Final = 30
+SHADOW_LOG_RETENTION_DAYS: Final = 14
+#: Hard cap of the serialised document (14 days x 96 x 3 rows is about 280 KB).
+SHADOW_LOG_MAX_BYTES: Final = 384 * 1024
 DECISION_DAY_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.decision_days"
 DECISION_DAY_STORAGE_VERSION: Final = 1
 DECISION_DAY_SAVE_DELAY: Final = 30
