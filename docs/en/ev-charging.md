@@ -174,6 +174,21 @@ the minutes since the SoC entity's `last_changed`, so a frozen SoC stays visible
 reports a fresh age; it is `None` when that is unknown. It is an attribute of `ev_status` and a
 key of the `ev_shadow` diagnostics block.
 
+**Frozen SoC.** Some cars keep reporting the old SoC while they charge. When a session runs
+(`running_since` set, charging now), the SoC entity last changed before the session started, at
+least 10 minutes have passed and the charger's energy counter shows at least 0.5 kWh for this
+session, the plan uses an estimate: the SoC plus the counter energy divided by the grid kWh per
+SoC point (battery size and efficiency), clamped at 100 %. The old SoC may also be older than
+`ev_soc_max_age_min`; with no running session such a SoC stays `soc_stale`. An implausible or
+unavailable SoC is never estimated. The estimate already contains the session energy, so the
+energy delivered since the reading is not subtracted again in that cycle. `soc_source` is
+`measured`, `estimated_from_session`, or `None` when the SoC is unknown; `soc_reason` says why
+the SoC is not used or why no estimate was made. `soc_age_source` keeps describing the measured
+reading. The energy counter counts only when its `last_changed` is not more than 60 seconds
+before `running_since` (otherwise it still holds the previous session), and a drop of more than
+0.5 kWh within one session is a counter reset that switches the estimate off for that session.
+This is plan input only: nothing is written to the car or the charger.
+
 The other EV plan sensors are unknown while planning is off. Example cards are on the
 [dashboard page](dashboard.md).
 
@@ -233,7 +248,7 @@ select entity with a fixed service table; the service domain must match the enti
 See [Control and safety](control-and-safety.md) for the modes.
 
 While the gate is closed, the Diagnostics `ev_shadow` block records what would have been
-sent (see [Diagnostics](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`, `soc_unchanged_min`,
+sent (see [Diagnostics](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`, `soc_unchanged_min`, `soc_source`, `soc_reason`,
 `power_cap_source`, `power_cap_w`, `window_source`, `need_kwh_per_pct`, `connected_source`, `connection_mismatch_s`, `source_disagreement`, `expected_cost_eur`, `registered_kwh_today`, `counter_delta_kwh_today` and `counter_delta_reason`.
 The steering status shows the blocker `ev.shadow` when the charger is permitted but the gate is closed.
 

@@ -178,6 +178,7 @@ from .ems.ev.const import (
     DEFAULT_PARKED_SOC_MAX_AGE_S,
     EV_POWER_SAMPLES,
     HEALTH_OK,
+    HEALTH_STALE,
     REASON_ALREADY_AT_TARGET,
 )
 from .ems.ev.expectation import session_expectation
@@ -194,6 +195,7 @@ from .ems.ev.plan_view import (
     expected_cost_eur,
 )
 from .ems.ev.running import RunningEnergy
+from .ems.ev.soc_estimate import estimate_frozen_soc
 from .ems.execution.airco import (
     BASE_SETPOINT_MAX_C,
     BASE_SETPOINT_MIN_C,
@@ -409,6 +411,8 @@ from .ems.planner.ev_inputs import (
     charger_power_kw,
     ev_spec_from_state,
     import_limit_kw,
+    soc_reason_of,
+    soc_source_of,
 )
 from .ems.planner.fallback import (
     RECOVERY_CYCLES,
@@ -1578,6 +1582,13 @@ def read_ev_state(
         soc_unchanged_min = round(
             max(0.0, (now - soc_changed).total_seconds()) / 60.0, 1
         )
+    soc_raw = None
+    if soc_health == HEALTH_STALE and soc_id:
+        # Stale only by age: keep the plausible value for the session estimate.
+        raw_state = hass.states.get(soc_id)
+        raw_value = getattr(raw_state, "state", None)
+        if assess_reading(raw_value, None, now, kind="soc") == HEALTH_OK:
+            soc_raw = float(raw_value)
     if soc is not None:
         changed = soc_changed
         soc_age_min = _car_soc_age_min(hass, options, now)
@@ -1589,6 +1600,10 @@ def read_ev_state(
     power, power_health = _read_entity(hass, options, "ev_power_entity", "power", now)
     energy, energy_health = _read_entity(
         hass, options, "ev_energy_added_entity", "energy", now
+    )
+    energy_id = options.get("ev_energy_added_entity")
+    energy_changed = (
+        getattr(hass.states.get(energy_id), "last_changed", None) if energy_id else None
     )
     plug_id = options.get("ev_plug_entity")
     plug_word = _ev_word(hass, plug_id) if plug_id else ""
@@ -1605,6 +1620,11 @@ def read_ev_state(
         "soc_age_min": soc_age_min,
         "soc_age_source": soc_age_source,
         "soc_unchanged_min": soc_unchanged_min,
+        "soc_raw": soc_raw,
+        "soc_changed_at": soc_changed if isinstance(soc_changed, datetime) else None,
+        "energy_changed_at": (
+            energy_changed if isinstance(energy_changed, datetime) else None
+        ),
         "car_limit": _car_charge_limit_pct(hass, options),
         "power_kw": power,
         "power_health": power_health,
@@ -3798,6 +3818,13 @@ class ShadowRunner:
     _ev_connected_since: datetime | None = None
     _ev_soc_age_source: str | None = None
     _ev_soc_unchanged_min: float | None = None
+    _ev_soc_source: str | None = None
+    _ev_soc_reason: str | None = None
+    #: Last energy counter reading and the ``running_since`` it belongs to, and
+    #: whether that session's counter was reset (estimate suppressed).
+    _ev_energy_last: float | None = None
+    _ev_energy_session: datetime | None = None
+    _ev_energy_reset: bool = False
     #: Charger says the car is charging, and since when (shadow plan view).
     _ev_charging: bool = False
     _ev_running_since: datetime | None = None
@@ -5508,6 +5535,8 @@ class ShadowRunner:
                 target_source=self._ev_target_source,
                 need_source=need_source,
                 soc_unchanged_min=self._ev_soc_unchanged_min,
+                soc_source=self._ev_soc_source,
+                soc_reason=self._ev_soc_reason,
             )
         at, kw = self._ev_plan
         index = max(0, int((now - at) / _STEP))
@@ -5539,6 +5568,8 @@ class ShadowRunner:
             target_source=self._ev_target_source,
             need_source=need_source,
             soc_unchanged_min=self._ev_soc_unchanged_min,
+            soc_source=self._ev_soc_source,
+            soc_reason=self._ev_soc_reason,
         )
 
     def _ev_readback(self, coordinator: Any) -> str | None:
@@ -5592,6 +5623,8 @@ class ShadowRunner:
                 "soc_age_min": self._ev_soc_age_min,
                 "soc_age_source": self._ev_soc_age_source,
                 "soc_unchanged_min": self._ev_soc_unchanged_min,
+                "soc_source": self._ev_soc_source,
+                "soc_reason": self._ev_soc_reason,
                 "power_cap_source": self._ev_power_cap_source,
                 "power_cap_w": self._ev_power_cap_w,
                 "window_source": self._ev_window_source,
@@ -6533,6 +6566,12 @@ class ShadowRunner:
                         self._ev_connected_since = now
                 elif state.connected is False:
                     self._ev_connected_since = None
+                delivered = self._ev_energy.update(
+                    now,
+                    state.running_since if state.charging_now else None,
+                    state.power_kw,
+                    state.soc_age_min,
+                )
                 state = replace(
                     state,
                     connected_since=self._ev_connected_since,
@@ -6541,13 +6580,9 @@ class ShadowRunner:
                     power_median_kw=(
                         None if lowered else self._ev_power_median(state, options)
                     ),
-                    delivered_kwh=self._ev_energy.update(
-                        now,
-                        state.running_since if state.charging_now else None,
-                        state.power_kw,
-                        state.soc_age_min,
-                    ),
+                    delivered_kwh=delivered,
                 )
+                state = self._with_soc_estimate(state, options, now)
             raw_delivered = getattr(state, "delivered_kwh", None)
             self._ev_delivered_kwh = (
                 float(raw_delivered)
@@ -6624,6 +6659,12 @@ class ShadowRunner:
             state.soc_age_source
             if state is not None and self._ev_soc is not None
             else None
+        )
+        self._ev_soc_source = (
+            soc_source_of(options, state) if state is not None else None
+        )
+        self._ev_soc_reason = (
+            soc_reason_of(options, state) if state is not None else None
         )
         if ev.spec is None:
             self._ev_side_cache = None
@@ -6838,6 +6879,69 @@ class ShadowRunner:
             return
         self.shadow_evidence.observe(verdict)
         self.shadow_value = self._shadow_value(problem, plan, live_plan)
+
+    def _session_energy_kwh(self, state: Any) -> float | None:
+        """The energy counter of the running session, else ``None``.
+
+        The counter counts only when it changed no earlier than a minute before
+        ``running_since`` (else it still holds the previous session). A drop
+        beyond the tolerance inside one ``running_since`` is a counter reset
+        and suppresses the estimate for the rest of that session.
+        """
+        since = state.running_since if state.charging_now else None
+        if since is None:
+            self._ev_energy_last = self._ev_energy_session = None
+            self._ev_energy_reset = False
+            return None
+        if self._ev_energy_session != since:
+            self._ev_energy_session = since
+            self._ev_energy_last = None
+            self._ev_energy_reset = False
+        kwh = state.energy_kwh
+        if kwh is not None and state.energy_health == HEALTH_OK:
+            last = self._ev_energy_last
+            if last is not None and kwh < last - ev_c.ENERGY_DROP_TOLERANCE_KWH:
+                self._ev_energy_reset = True
+            self._ev_energy_last = kwh
+        else:
+            kwh = None
+        if self._ev_energy_reset or kwh is None:
+            return None
+        changed = state.energy_changed_at
+        try:
+            if changed is None or changed < since - timedelta(seconds=60):
+                return None
+        except TypeError:
+            return None
+        return kwh
+
+    def _with_soc_estimate(
+        self, state: Any, options: Mapping[str, Any], now: datetime
+    ) -> Any:
+        """Plan input: the estimated SoC of a frozen car SoC; never raises."""
+        soc = state.soc if state.soc_health in (None, HEALTH_OK) else state.soc_raw
+        if soc is None or not options.get(ev_c.CONF_EV_SOC_ENTITY):
+            return state
+        since = state.running_since if state.charging_now else None
+        eff = options.get(ev_c.CONF_EV_CHARGE_EFFICIENCY)
+        est = estimate_frozen_soc(
+            soc_pct=soc,
+            soc_changed_at=state.soc_changed_at,
+            running_since=since,
+            now=now,
+            session_kwh=self._session_energy_kwh(state),
+            battery_kwh=options.get(ev_c.CONF_EV_BATTERY_KWH),
+            efficiency=ev_c.DEFAULT_EV_CHARGE_EFFICIENCY if eff is None else eff,
+        )
+        if est.source != ev_c.SOC_SOURCE_ESTIMATED or est.soc_pct is None:
+            return replace(state, soc_reason=est.reason)
+        # The estimate already holds the session energy: do not count it twice.
+        return replace(
+            state,
+            soc_estimated_pct=est.soc_pct,
+            soc_reason=est.reason,
+            delivered_kwh=0.0,
+        )
 
     @staticmethod
     def _learned_kwh_per_pct(

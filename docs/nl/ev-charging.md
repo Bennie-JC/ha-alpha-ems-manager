@@ -178,6 +178,21 @@ aantal minuten sinds de `last_changed` van de SoC-entiteit, zodat een bevroren S
 blijft terwijl de auto een verse leeftijd meldt; het is `None` als dat onbekend is. Het is een
 attribuut van `ev_status` en een sleutel van het `ev_shadow`-diagnostiekblok.
 
+**Bevroren SoC.** Sommige auto's blijven de oude SoC melden terwijl ze laden. Als een sessie
+loopt (`running_since` gezet, laadt nu), de SoC-entiteit voor de start van de sessie voor het
+laatst veranderde, er minstens 10 minuten voorbij zijn en de energieteller van de lader voor deze
+sessie minstens 0,5 kWh toont, gebruikt het plan een schatting: de SoC plus de tellerenergie
+gedeeld door de net-kWh per SoC-punt (accugrootte en rendement), begrensd op 100 %. De oude SoC
+mag ook ouder zijn dan `ev_soc_max_age_min`; zonder lopende sessie blijft zo'n SoC `soc_stale`.
+Een onwaarschijnlijke of niet beschikbare SoC wordt nooit geschat. De schatting bevat de
+sessie-energie al, dus de sinds de meting geleverde energie wordt in die cyclus niet nogmaals
+afgetrokken. `soc_source` is `measured`, `estimated_from_session` of `None` als de SoC onbekend
+is; `soc_reason` zegt waarom de SoC niet wordt gebruikt of waarom er geen schatting kwam.
+`soc_age_source` beschrijft nog steeds de gemeten meting. De teller telt alleen mee als zijn
+`last_changed` niet meer dan 60 seconden voor `running_since` ligt (anders bevat hij nog de vorige
+sessie), en een daling van meer dan 0,5 kWh binnen één sessie is een tellerreset die de schatting
+voor die sessie uitzet. Dit is alleen planinvoer: er wordt niets naar de auto of lader geschreven.
+
 De andere EV-plansensoren zijn onbekend zolang plannen uit staat. Voorbeeldkaarten staan op de
 [dashboardpagina](dashboard.md).
 
@@ -242,7 +257,7 @@ select-entiteit aanroept met een vaste servicetabel; het servicedomein moet geli
 het entiteitsdomein. Zie [Veiligheid en bediening](control-and-safety.md) voor de modi.
 
 Zolang de poort dicht is, legt het `ev_shadow`-blok in de Diagnostiek vast wat er verstuurd zou
-zijn (zie [Diagnostiek](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`, `soc_unchanged_min`,
+zijn (zie [Diagnostiek](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`, `soc_unchanged_min`, `soc_source`, `soc_reason`,
 `power_cap_source`, `power_cap_w`, `window_source`, `need_kwh_per_pct`, `connected_source`, `connection_mismatch_s`, `source_disagreement`, `expected_cost_eur`, `registered_kwh_today`, `counter_delta_kwh_today` en `counter_delta_reason`.
 De sturingsstatus toont de blokkade `ev.shadow` als de lader toestemming heeft maar de poort dicht is.
 
