@@ -794,7 +794,7 @@ def _penalty_offsets(load: LoadModule, n_cols: int) -> list[int]:
     return [int(c) for c in fn(load.steps) if 0 <= int(c) < n_cols]
 
 
-def _non_penalty_offsets(load: Any, n_cols: int) -> np.ndarray:
+def _non_penalty_offsets(load: LoadModule, n_cols: int) -> np.ndarray:
     pen = set(_penalty_offsets(load, n_cols))
     return np.asarray([c for c in range(n_cols) if c not in pen], dtype=int)
 
