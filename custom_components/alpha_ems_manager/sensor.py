@@ -2540,6 +2540,8 @@ def _ev_status_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "target_source": view.target_source,
         "need_source": view.need_source,
         "soc_unchanged_min": view.soc_unchanged_min,
+        "soc_source": view.soc_source,
+        "soc_reason": view.soc_reason,
     }
     return _with_value_reason(coordinator, SENSOR_EV_STATUS, attrs, _ev_status_value)
 

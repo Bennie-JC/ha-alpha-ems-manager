@@ -441,3 +441,15 @@ def test_status_attributes_carry_soc_unchanged_min():
     assert attrs["soc_unchanged_min"] is None
     coord = _coordinator(replace(view, soc_unchanged_min=120.0))
     assert sensor_module._ev_status_attributes(coord)["soc_unchanged_min"] == 120.0
+
+
+def test_status_attributes_carry_soc_source_and_reason():
+    view = _status_view("charging", running=True)
+    attrs = sensor_module._ev_status_attributes(_coordinator(view))
+    assert attrs["soc_source"] is None and attrs["soc_reason"] is None
+    coord = _coordinator(
+        replace(view, soc_source="estimated_from_session", soc_reason="ok")
+    )
+    attrs = sensor_module._ev_status_attributes(coord)
+    assert attrs["soc_source"] == "estimated_from_session"
+    assert attrs["soc_reason"] == "ok"
