@@ -1742,11 +1742,17 @@ def _plan_view_with_expectation(
     now: datetime,
     tz: tzinfo,
     actual_so_far_kwh: float = 0.0,
+    modelled_price: Sequence[bool] | None = None,
 ) -> LpPlanView:
     """Plan view with its expectation; a failing expectation keeps the plan."""
     try:
         return build_plan_view(
-            plan, problem, now, tz, actual_so_far_kwh=actual_so_far_kwh
+            plan,
+            problem,
+            now,
+            tz,
+            actual_so_far_kwh=actual_so_far_kwh,
+            modelled_price=modelled_price,
         )
     except Exception:
         _LOGGER.debug("Energy expectation failed", exc_info=True)
@@ -4147,6 +4153,8 @@ class ShadowRunner:
             "boiler_dropped_reason": (
                 getattr(outcome, "boiler_dropped_reason", None) if dropped else None
             ),
+            "dropped_devices": list(getattr(outcome, "dropped_devices", ()) or ()),
+            "dropped_reasons": dict(getattr(outcome, "dropped_reasons", {}) or {}),
             "solved_at": dt_util.utcnow().isoformat(),
             "rows": None,
             "first_quarter": None,
@@ -4438,6 +4446,7 @@ class ShadowRunner:
                 now,
                 view.tz,
                 _measured_so_far_kwh(coordinator),
+                modelled_price=snapshot.price_low_confidence,
             )
         if outcome.horizon_fallback:
             _LOGGER.info(

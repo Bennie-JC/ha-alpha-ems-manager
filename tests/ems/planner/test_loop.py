@@ -424,3 +424,133 @@ def test_failed_boiler_retry_keeps_infeasible() -> None:
 
     out = _loop(solve).step(T0, _inputs(problem=_boiler_problem()))
     assert (out.status, out.plan, out.boiler_dropped) == ("infeasible", None, False)
+
+
+def _airco(n: int = 8):
+    from custom_components.alpha_ems_manager.ems.assets.airco import AircoLoad
+
+    return AircoLoad(
+        steps=n,
+        t_out_c=(5.0,) * n,
+        start_temp_c=21.0,
+        a=0.9,
+        b=0.05,
+        c=0.0,
+        power_max_kw=2.0,
+    )
+
+
+def _ev(n: int = 8):
+    from custom_components.alpha_ems_manager.ems.assets.ev import EvCharger
+
+    return EvCharger(
+        steps=n,
+        plugged_in=True,
+        departure_step=n,
+        required_kwh=1.0,
+        power_min_kw=1.4,
+        power_max_kw=7.0,
+    )
+
+
+def _with_loads(*loads) -> Problem:
+    return Problem(**{**_problem(8).__dict__, "loads": tuple(loads)})
+
+
+def _kinds(problem: Problem) -> tuple[str, ...]:
+    return tuple(type(m).__name__ for m in problem.loads)
+
+
+def _failing_while(*bad: str, calls: list | None = None):
+    log = calls if calls is not None else []
+
+    def solve(problem, limit):
+        log.append(_kinds(problem))
+        if any(k in bad for k in _kinds(problem)):
+            raise SolveError("x")
+        return "PLAN"
+
+    return solve
+
+
+def test_airco_failure_drops_boiler_then_airco() -> None:
+    calls: list = []
+    problem = _with_loads(_boiler(8), _airco(), _airco())
+    out = _loop(_failing_while("AircoLoad", calls=calls)).step(
+        T0, _inputs(problem=problem)
+    )
+    assert out.status == "ok"
+    assert out.dropped_devices == ("boiler", "airco")
+    assert out.dropped_reasons == {
+        "boiler": "boiler_infeasible",
+        "airco": "airco_infeasible",
+    }
+    assert out.boiler_dropped is True
+    assert calls[-1] == ()
+
+
+def test_ev_failure_drops_the_ev() -> None:
+    calls: list = []
+    problem = _with_loads(_boiler(8), _airco(), _ev())
+    out = _loop(_failing_while("EvCharger", calls=calls)).step(
+        T0, _inputs(problem=problem)
+    )
+    assert out.status == "ok"
+    assert out.dropped_devices == ("boiler", "airco", "ev")
+    assert out.dropped_reasons["ev"] == "ev_infeasible"
+    assert calls[-1] == ()
+
+
+def test_boiler_only_failure_keeps_two_solves() -> None:
+    calls: list = []
+    problem = _with_loads(_boiler(8), _airco(), _ev())
+    out = _loop(_failing_while("BoilerBufferLoad", calls=calls)).step(
+        T0, _inputs(problem=problem)
+    )
+    assert out.status == "ok"
+    assert len(calls) == 2
+    assert out.boiler_dropped is True
+    assert out.boiler_dropped_reason == "boiler_infeasible"
+    assert out.dropped_devices == ("boiler",)
+    assert out.dropped_reasons == {"boiler": "boiler_infeasible"}
+
+
+def test_ladder_order_and_stop_rule() -> None:
+    calls: list = []
+    problem = _with_loads(_boiler(8), _airco(), _ev())
+    _loop(_failing_while("EvCharger", calls=calls)).step(T0, _inputs(problem=problem))
+    assert calls == [
+        ("BoilerBufferLoad", "AircoLoad", "EvCharger"),
+        ("AircoLoad", "EvCharger"),
+        ("EvCharger",),
+        (),
+    ]
+
+
+def test_battery_only_infeasible_stays_infeasible() -> None:
+    problem = _with_loads(_boiler(8), _airco(), _ev())
+
+    def solve(p, limit):
+        raise SolveError("x")
+
+    out = _loop(solve).step(T0, _inputs(problem=problem))
+    assert (out.status, out.plan) == ("infeasible", None)
+    assert out.dropped_devices == ()
+    assert out.dropped_reasons == {}
+    assert out.boiler_dropped is False
+
+
+def test_ev_only_problem_solves_at_most_twice() -> None:
+    calls: list = []
+    out = _loop(_failing_while("EvCharger", calls=calls)).step(
+        T0, _inputs(problem=_with_loads(_ev()))
+    )
+    assert out.status == "ok"
+    assert calls == [("EvCharger",), ()]
+    assert out.dropped_devices == ("ev",)
+    assert out.boiler_dropped is False
+
+
+def test_nothing_dropped_has_empty_markers() -> None:
+    out = _loop(_ok).step(T0, _inputs(problem=_with_loads(_boiler(8))))
+    assert (out.dropped_devices, out.dropped_reasons) == ((), {})
