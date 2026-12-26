@@ -274,6 +274,7 @@ from .ems.insight.destination_explainer import (
     explain_destination,
 )
 from .ems.insight.explain import REASON_KEYS
+from .ems.insight.plan_execution import STEERING_RECOVERY_GATE
 from .ems.insight.shadow_joint import (
     REASON_NO_EV_SPEC as SHADOW_JOINT_REASON_NO_EV_SPEC,
 )
@@ -306,7 +307,7 @@ from .ems_plan_view import (
     lp_series_rows,
 )
 from .ems_purchase_value_store import purchase_value_view
-from .ems_runner import ev_options
+from .ems_runner import _live_steering, ev_options
 from .ems_runtime.health_collect import summarize
 from .ems_runtime.tariff_applied import candidate_version, last_applied
 from .entity_cleanup import remove_sensor_registry_entries
@@ -623,14 +624,57 @@ def _modelled_display_action(coordinator: AlphaEmsCoordinator) -> str | None:
     return None
 
 
+def _recovery_reason(coordinator: AlphaEmsCoordinator) -> str | None:
+    """The live reason while the selector is in a restart-recovery gate, else None."""
+    if _live_steering(coordinator) != STEERING_RECOVERY_GATE:
+        return None
+    return str(getattr(getattr(coordinator, "ems_live", None), "reason", None))
+
+
+def _recovery_marker(coordinator: AlphaEmsCoordinator) -> str | None:
+    """The recovery reason while the read-back does not (freshly) hold the SoC.
+
+    Display only: the ``recovery`` marker of ``next_action``.
+    """
+    reason = _recovery_reason(coordinator)
+    if reason is None or _reserve_held(coordinator) is True:
+        return None
+    return reason
+
+
 def _ng_next_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
     """The effective action: ``native`` while the LP does not steer.
 
-    ``hold`` only when the reserve's fresh read-back holds the SoC.
+    ``hold`` only when the reserve's fresh read-back holds the SoC. During a
+    recovery gate without a fresh read-back, the last known intent (display
+    only, in memory) instead of ``native``.
 
     Otherwise the leading plan's translated row of the current quarter, and
     without an LP plan view the insight's action.
     """
+    if _recovery_marker(coordinator) is not None:
+        return _last_known_intent(coordinator)
+    value = _ng_next_action_normal(coordinator)
+    if _recovery_reason(coordinator) is None:
+        # Outside recovery: remember it; this also clears the recovery state.
+        with contextlib.suppress(AttributeError, TypeError):
+            coordinator._next_action_last_intent = value
+    return value
+
+
+def _last_known_intent(coordinator: AlphaEmsCoordinator) -> str:
+    """Last value published outside recovery, else the LP row action, else native."""
+    last = getattr(coordinator, "_next_action_last_intent", None)
+    if isinstance(last, str) and last:
+        return last
+    lp_view = getattr(coordinator, "lp_plan_view", None)
+    row = _lp_current_row(coordinator, lp_view() if callable(lp_view) else None)
+    if row is not None:
+        return advice_action(row.action)
+    return "native"
+
+
+def _ng_next_action_normal(coordinator: AlphaEmsCoordinator) -> str | None:
     if _lp_not_steering(coordinator):
         return "hold" if _reserve_held(coordinator) is True else "native"
     lp_view = getattr(coordinator, "lp_plan_view", None)
@@ -1874,14 +1918,33 @@ def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
 
 def _ng_next_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """``planned_battery_kw`` (self_consume row, negative) and ``held_at_reserve``."""
+    marker = _recovery_marker(coordinator)
+    recovery = {
+        "recovery": marker is not None,
+        "recovery_reason": marker,
+        "readback_age_s": _readback_age_s(coordinator),
+    }
     if not callable(getattr(coordinator, "display_plan_view", None)):
-        return {"planned_battery_kw": None, "held_at_reserve": False}
+        return {"planned_battery_kw": None, "held_at_reserve": False, **recovery}
     held = _ng_next_action_held(coordinator)
     return {
         "planned_battery_kw": None if held else _self_consume_power_kw(coordinator),
         "held_at_reserve": held,
+        **recovery,
         **_lp_row_attributes(coordinator),
     }
+
+
+def _readback_age_s(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Age of the managed reserve's last read-back in seconds, None when unknown."""
+    snapshot = getattr(getattr(coordinator, "backup_reserve", None), "snapshot", None)
+    if not callable(snapshot):
+        return None
+    try:
+        age = snapshot().get("readback_age_s")
+    except Exception:
+        return None
+    return age if isinstance(age, (int, float)) else None
 
 
 def _ng_next_action_held(coordinator: AlphaEmsCoordinator) -> bool:

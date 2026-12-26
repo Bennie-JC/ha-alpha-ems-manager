@@ -1971,6 +1971,15 @@
         "state_attributes": {
           "held_at_reserve": {
             "name": "Vastgehouden op reserve"
+          },
+          "recovery": {
+            "name": "Herstel"
+          },
+          "recovery_reason": {
+            "name": "Herstelreden"
+          },
+          "readback_age_s": {
+            "name": "Leeftijd reserve-uitlezing"
           }
         }
       },

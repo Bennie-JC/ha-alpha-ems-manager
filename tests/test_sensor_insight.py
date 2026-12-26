@@ -1120,7 +1120,13 @@ def test_next_action_is_hold_while_held(triple) -> None:
     coordinator, _ = _next_action_coordinator(triple, held=True)
     assert sensor_module._ng_next_action_value(coordinator) == "hold"
     attrs = sensor_module._ng_next_action_attributes(coordinator)
-    assert attrs == {"planned_battery_kw": None, "held_at_reserve": True}
+    assert attrs == {
+        "planned_battery_kw": None,
+        "held_at_reserve": True,
+        "recovery": False,
+        "recovery_reason": None,
+        "readback_age_s": None,
+    }
 
 
 @pytest.mark.usefixtures("_frozen_now")
@@ -1152,6 +1158,9 @@ def test_next_action_attributes_without_a_plan_view() -> None:
     assert sensor_module._ng_next_action_attributes(SimpleNamespace()) == {
         "planned_battery_kw": None,
         "held_at_reserve": False,
+        "recovery": False,
+        "recovery_reason": None,
+        "readback_age_s": None,
     }
 
 
