@@ -98,6 +98,11 @@ LP plan it falls back to the legacy forecast (`source: legacy_forecast`). This t
 definition from the plan's baseline total and the adapted forecast total in
 `battery_plan.forecast.today` (`baseline_total_kwh`, `adapted_total_kwh`; see Diagnostics).
 
+The `includes` attribute lists `ev` whenever EV energy is part of the state (the measured
+total contains it). `measured_ev_so_far_kwh` is the EV part of the measured total so far.
+`state_actual_so_far_kwh + plan_remaining_kwh = state`. The EV-excluded sibling is
+`expected_base_today`.
+
 **Shares:** `base_kwh`, `ev_kwh` and `components` (other planned loads, by name) add up to
 the state. `source` is `lp` or `legacy_forecast`.
 
