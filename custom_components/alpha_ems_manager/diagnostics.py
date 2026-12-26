@@ -237,6 +237,7 @@ from .frank_source import discover as discover_frank
 from .log_capture import log_summary
 from .metrics import compute_window, window_from_summaries
 from .migration import MIGRATION_BACKUP_KEY
+from .normalization import assess_flow_plausibility
 from .option_suggestions import suggest_battery_capacity
 from .plan import plan_as_dict
 from .policy import DEFAULT_POLICY, SHIPPED_POLICIES
@@ -586,6 +587,17 @@ def _cop_status(coordinator: Any) -> str:
     cop = thermal.get("cop") if isinstance(thermal, dict) else None
     status = cop.get("status") if isinstance(cop, dict) else None
     return status if status in ("default", "partial", "learned") else "default"
+
+
+def _flows_with_plausibility(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Raw normalised flows plus the diagnostics-only plausibility marker."""
+    flows = coordinator.read_flows()
+    plausible, reason = assess_flow_plausibility(flows, coordinator.inverter_max_ac_kw)
+    return {
+        **asdict(flows),
+        "plausible": plausible,
+        "implausible_reason": reason,
+    }
 
 
 def _source_report(hass: HomeAssistant, entity_id: str | None) -> dict[str, Any]:
@@ -4112,7 +4124,7 @@ async def async_get_config_entry_diagnostics(
                 "battery_discharge >= 0, grid_import >= 0, grid_export >= 0"
             ),
         },
-        "normalized_flows_now": asdict(coordinator.read_flows()),
+        "normalized_flows_now": _flows_with_plausibility(coordinator),
         "daily_validation_kwh": coordinator.read_daily_house_load_kwh(),
         # Cross-check only. The validation entity is read here and nowhere else
         # in the integration: it cannot affect interval acceptance, day

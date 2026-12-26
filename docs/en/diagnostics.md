@@ -229,6 +229,19 @@ than at a mistake you made.
 **This check can never reject a learned interval.** It is a quality signal feeding the
 confidence score; it influences no battery decision at all.
 
+## Is a flow sample plausible?
+
+**Look in:** `normalized_flows_now`
+
+Next to the raw flow values the block carries a marker for a sample that is probably a sensor spike:
+
+| Field | Meaning |
+|---|---|
+| `plausible` | `true` unless the sample is implausible. Missing data never makes a sample implausible |
+| `implausible_reason` | `null` when plausible, else `balance_mismatch` (the flows break the energy balance by more than a generous tolerance) or `exceeds_inverter_rating` (battery, grid or house load above 1.2 times the inverter's rated AC power; skipped when no rating is known) |
+
+The balance is checked first, so a sample that fails both shows `balance_mismatch`. The raw values stay unchanged. **The marker is diagnostics only:** it influences no planner, dispatch, reserve or register-write decision.
+
 ---
 
 ## Why is Battery Return standing still?

@@ -306,7 +306,13 @@ async def test_normalised_flows_use_the_canonical_convention(
     assert flows["grid_import_w"] == 0.0
     assert flows["grid_export_w"] == 336.0
 
+    # The fixture balances (pv 3000 = house 2000 + charge 664 + export 336).
+    assert flows["plausible"] is True
+    assert flows["implausible_reason"] is None
+
     for key, value in flows.items():
+        if key in ("plausible", "implausible_reason"):
+            continue
         assert value is None or value >= 0, f"{key} is negative"
 
 
