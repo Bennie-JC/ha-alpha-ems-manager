@@ -674,6 +674,8 @@ niet voor nodig.
 | **UIT** | Het plan is zoals voorheen: één berekening. De planner kent het dagelijkse schrijfbudget niet, dus een geplande hold kan door de uitvoerlaag worden overgeslagen (de batterij dekt dan het huis). |
 | **AAN** | Na de eerste berekening toetst de planner de geplande holds aan het schrijfbudget (de schaduw `write_feasibility`). Kon een hold niet worden uitgevoerd, dan mag die kwartieren niet meer vasthouden: ze worden self-consume-kwartieren en het plan wordt nog eens berekend. Hooguit 2 berekeningen; mislukt de tweede, of laat die niet minder onhaalbare holds over, dan blijft het eerste plan. |
 
+Met de optie aan krijgt ook de ontlaadlimiet van het plan dezelfde marge van 5 % die laden al heeft (de limiet wordt met 0,95 vermenigvuldigd, bovenop een eventueel geleerde limiet). Ontwerpkeuze: alleen een marge, er is geen ontlaad-SoC-bandentabel. Met de optie uit blijft de ontlaadlimiet ongewijzigd.
+
 De optie haalt alleen holds weg. De noodreservevloer, de eigen 10 %-afschakeling van de omvormer en de omvormerregisters worden nooit aangepast. De twee kosten staan in `write_feasibility.lp_constraint` van de diagnostiek.
 
 ### Battery investment (gross)

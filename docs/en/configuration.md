@@ -687,6 +687,8 @@ not needed for that.
 | **OFF** | The plan is as before: one solve. The planner does not know the daily write budget, so a hold it plans may be skipped by the execution layer (the battery then covers the house). |
 | **ON** | After the first solve the planner checks the planned holds against the write budget (the `write_feasibility` shadow). When some holds could not be carried out, those quarters may not hold: they become self-consume quarters and the plan is solved once more. At most 2 solves; when the second solve fails, or does not leave fewer infeasible holds, the first plan is kept. |
 
+With the option on, the plan's discharge power limit also gets the same 5 % margin that charge already has (the limit is multiplied by 0.95, on top of any learned limit). Design choice: margin only, there is no discharge SoC band table. With the option off the discharge limit is unchanged.
+
 The option only removes holds. The emergency reserve floor, the inverter's own 10 % discharge cutoff and the inverter registers are never changed. The two costs are shown in `write_feasibility.lp_constraint` of the diagnostics.
 
 ### Battery investment (gross)

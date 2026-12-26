@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Option `write_budget_constraint` ("Write budget in plan", advanced options, off by default): after the first solve the holds the daily write budget cannot carry out are forbidden and the plan is solved once more (2 solves at most; the first plan is kept when the second fails or does not improve). With the option off the plan is identical and only one solve runs. The cost with and without the constraint is in `write_feasibility.lp_constraint` of the diagnostics (#4151).
+- With `write_budget_constraint` on, the LP discharge limit gets the same 5 % margin as charge (`discharge * (1 - CHARGE_POWER_MARGIN_FRACTION)`, margin only, no discharge band table). With the option off nothing changes (#4152).
 
 ## [1.0.0-beta.105]
 

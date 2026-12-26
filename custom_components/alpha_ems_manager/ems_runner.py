@@ -2885,6 +2885,13 @@ def _margin_charge(charge: Any) -> Any:
     return charge * (1.0 - CHARGE_POWER_MARGIN_FRACTION)
 
 
+def _margin_discharge(coordinator: Any, discharge: Any) -> Any:
+    """Discharge bound with the same margin, only with ``write_budget_constraint``."""
+    if not bool(getattr(coordinator.config, "write_budget_constraint", False)):
+        return discharge
+    return _margin_charge(discharge)
+
+
 def _planner_power_limits(
     coordinator: Any, cfg: Any, soc_kwh: Any, now: datetime
 ) -> tuple[Any, Any]:
@@ -2892,13 +2899,15 @@ def _planner_power_limits(
 
     Charge: ``min(configured, active learned limit) * (1 - margin)``, the margin
     being ``CHARGE_POWER_MARGIN_FRACTION``; it applies with or without a learned
-    limit. Discharge: exactly what ``apply_limits`` returns. The band follows the
-    current SoC. SoC floors are not touched here.
+    limit. Discharge: exactly what ``apply_limits`` returns, or, with the option
+    ``write_budget_constraint`` on, that value times ``(1 - margin)`` (margin only,
+    no discharge band table). The band follows the current SoC. SoC floors are not
+    touched here.
     """
     charge, discharge = cfg.battery_max_charge_kw, cfg.battery_max_discharge_kw
     state = getattr(coordinator, "achievable_power", None)
     if state is None or not hasattr(state, "apply_limits"):
-        return _margin_charge(charge), discharge
+        return _margin_charge(charge), _margin_discharge(coordinator, discharge)
     try:
         capacity = float(cfg.battery_capacity_kwh)
         percent = (
@@ -2909,10 +2918,12 @@ def _planner_power_limits(
         limited_charge, limited_discharge = state.apply_limits(
             percent, charge, discharge, now
         )
-        return _margin_charge(limited_charge), limited_discharge
+        return _margin_charge(limited_charge), _margin_discharge(
+            coordinator, limited_discharge
+        )
     except Exception:
         _LOGGER.debug("Learned power limit not applied", exc_info=True)
-        return _margin_charge(charge), discharge
+        return _margin_charge(charge), _margin_discharge(coordinator, discharge)
 
 
 def _charge_ceiling_bands(
