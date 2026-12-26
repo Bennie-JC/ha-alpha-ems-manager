@@ -153,6 +153,7 @@
       "invalid_outage_assumption": "Vul een waarde binnen het toegestane bereik in. P90 mag niet korter zijn dan P50.",
       "phase_voltages_incomplete": "Kies drie verschillende spanningssensoren, één per fase, of laat alle drie leeg.",
       "ev_min_soc_above_target": "Het minimale laadniveau mag niet hoger zijn dan het doel.",
+      "ev_energy_is_battery_counter": "Dit lijkt een energieteller van de thuisbatterij. Kies de sessie-energiesensor van de lader of auto.",
       "ev_target_soc_above_limit": "Het doelniveau mag niet hoger zijn dan de laadlimiet van de auto.",
       "ev_consumption_required": "Vul het verbruik in kWh/100 km in als je een afstand invult.",
       "room_name_required": "Geef de ruimte een naam."
