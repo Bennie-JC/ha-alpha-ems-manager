@@ -34,7 +34,6 @@ page, so existing installations keep working unchanged.
 | Target SoC | `ev_target_soc` | The charge you would like at departure (soft target, default 80 %). |
 | Car charge limit sensor | `ev_charge_limit_entity` | Optional number or sensor of the car integration with the car's own charge limit (percent; a value of 1 or less without a `%` unit counts as a fraction; above 100 is clamped to 100). When readable it is the target SoC, so there is nothing to set per session. When it is set but unreadable, `ev_target_soc` is used and the plan reason is `car_limit_unavailable`. Read only: nothing is ever written to the car. |
 | Use target instead of car limit | `ev_target_soc_override` | Off by default. When on, `ev_target_soc` wins over the car's limit. |
-| Charge limit | `ev_charge_limit` | Not used by the plan any more: the car's own limit is the target (kept until the option is removed). |
 | Charger window | `ev_window_start`, `ev_window_end` | Optional local times. When both are set, the shadow plan schedules charging steps only inside the window (it may run past midnight). With none or only one set there is no window. `ev_shadow` diagnostics show `window_source` (`option` or `none`). A window with too little room gives the `capped` reason. |
 | Departure times | `ev_departure_mon` … `ev_departure_sun` | One optional time per weekday. A day without a time falls back to `ev_departure_time`, and without that there is no departure. |
 | Power limits | `ev_power_min_w`, `ev_power_max_w` | Lowest and highest charge power the charger accepts. |
@@ -129,13 +128,13 @@ written.
 
 ---
 
-## Target SoC and departure time entities
+## Departure time entity and the target
 
-`number.alpha_ems_ev_target_state_of_charge` (0-100 %) and
-`time.alpha_ems_ev_departure_time` show and set the same options as the EV options form
-(`ev_target_soc` and `ev_departure_time`). A change from the entity is written through the
-options update, so the form shows the new value and the entry reloads once to apply it.
-The form and the entities share one stored value: the last write wins.
+`time.alpha_ems_ev_departure_time` shows and sets the same option as the EV options form
+(`ev_departure_time`). A change from the entity is written through the options update, so the
+form shows the new value and the entry reloads once to apply it. There is no number entity for
+the target any more: the car's own charge limit is the only limit, and `ev_target_soc` is only
+the fallback target in the options form.
 
 The target the plan uses is decided in this order: (1) `ev_target_soc` when
 `ev_target_soc_override` is on, (2) the car's own charge limit when it is readable, (3)
