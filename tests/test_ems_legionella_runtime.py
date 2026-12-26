@@ -40,6 +40,11 @@ async def _no_plan_snapshots():
     return {}
 
 
+async def _no_registered_kwh(*_args):
+    """The registered kWh of a fresh install (#4212): nothing stored."""
+    return {}
+
+
 class _Store:
     def __init__(self, data=None):
         self.data = dict(data or {})
@@ -366,6 +371,7 @@ def test_setup_schedules_the_backfill_and_returns_while_the_read_is_pending() ->
             _ev_session_store=SimpleNamespace(
                 async_load_state=_no_ev_sessions,
                 async_load_plan_snapshots=_no_plan_snapshots,
+                async_load_registered_kwh=_no_registered_kwh,
             ),
             _ev_payload_key=lambda: (),
         )

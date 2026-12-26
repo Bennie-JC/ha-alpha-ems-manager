@@ -327,9 +327,21 @@ def _real_solve(calls: list[Problem]):
 
 def test_impossible_boiler_constraint_still_gives_the_battery_plan() -> None:
     pytest.importorskip("highspy")
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+
     calls: list[Problem] = []
+
+    def solve(problem, limit):
+        # The legionella upper bound no longer makes this problem infeasible
+        # (#4198), so the boiler-infeasible LP is stubbed: the first solve, with
+        # the boiler, fails; the retry without it uses the real solver.
+        calls.append(problem)
+        if problem.loads:
+            raise SolveError("boiler infeasible")
+        return solve_plan(problem, time_limit_s=limit)
+
     problem = _boiler_problem(impossible=True)
-    out = _loop(_real_solve(calls)).step(T0, _inputs(problem=problem))
+    out = _loop(solve).step(T0, _inputs(problem=problem))
     assert out.status == "ok"
     assert out.plan is not None
     assert (out.boiler_dropped, out.boiler_dropped_reason) == (
