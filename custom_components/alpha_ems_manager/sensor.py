@@ -2682,6 +2682,7 @@ _IMPORT_COL = 2
 PRICE_SOURCE_PUBLISHED = "published"
 PRICE_SOURCE_MIXED = "mixed"
 PRICE_SOURCE_LOCAL_FORECAST = "local_forecast"
+PRICE_SOURCE_NONE = "none"
 _EXPORT_COL = 3
 
 
@@ -2718,13 +2719,22 @@ def _price_source_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]
     fill = getattr(getattr(coordinator, "ems_shadow", None), "price_fill", None)
     total = int(fill.get("total_quarters") or 0) if isinstance(fill, dict) else 0
     filled = int(fill.get("filled_quarters") or 0) if total else 0
-    if total == 0 or filled >= total:
+    if total == 0:
+        source = PRICE_SOURCE_NONE
+    elif filled >= total:
         source = PRICE_SOURCE_LOCAL_FORECAST
     elif filled == 0:
         source = PRICE_SOURCE_PUBLISHED
     else:
         source = PRICE_SOURCE_MIXED
-    return {"price_source": source, "forecast_quarters": filled}
+    estimated = fill.get("prices_estimated") is True if total else False
+    first = fill.get("first_estimated_start") if total else None
+    return {
+        "price_source": source,
+        "forecast_quarters": filled,
+        "prices_estimated": estimated,
+        "first_estimated_start": first if isinstance(first, str) else None,
+    }
 
 
 def _price_attributes(coordinator: AlphaEmsCoordinator, column: int) -> dict[str, Any]:

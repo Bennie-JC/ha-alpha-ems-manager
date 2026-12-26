@@ -53,7 +53,12 @@ from ..ems.forecast.error_trend import (
     collect_flex_evidence,
     forecast_day_eligible,
 )
-from ..ems.forecast.flex_shadow import shadow_day_row, shadow_gate
+from ..ems.forecast.flex_shadow import (
+    indicative_eur_block,
+    promotion_status,
+    shadow_day_row,
+    shadow_gate,
+)
 from ..ems.forecast.indoor_obs import IndoorBuffer
 from ..ems.forecast.inverter_profiles import (
     SOURCE_DEFAULT,
@@ -646,14 +651,24 @@ def flex_shadow_days(coord: Any) -> list[dict[str, Any]]:
     return out
 
 
-def flex_shadow_block(coord: Any, *, flex: bool) -> dict[str, Any]:
+def flex_shadow_block(
+    coord: Any,
+    *,
+    flex: bool,
+    forecast_load_eur: Mapping[str, float] | None = None,
+) -> dict[str, Any]:
     """Diagnostics view of the shadow measurement; never applied."""
     rows = flex_shadow_days(coord) if flex else []
+    promotion = promotion_status(rows)
+    promotion["indicative_eur"] = indicative_eur_block(
+        rows, promotion["window_days"], forecast_load_eur
+    )
     return {
         "route": "flex" if flex else "standard",
         "days": [dict(r) for r in rows],
         "applied": False,
         "gate": shadow_gate(rows),
+        "promotion": promotion,
         "sign_convention": (
             "improvement_kwh = |lp - target| - |shadow - target|: positive "
             "means the shadow total was closer to actual base plus add-back"
@@ -671,7 +686,7 @@ def _record_shadow_rows(coord: Any) -> None:
         for alignment in load_alignment_rows(coord):
             if not isinstance(alignment, Mapping) or alignment.get("day") in known:
                 continue
-            row = shadow_day_row(alignment, evidence)
+            row = shadow_day_row(alignment, evidence, rows)
             if row is None:
                 continue
             rows.append(row)
@@ -1034,7 +1049,7 @@ def _alignment_row(
         _reject_day(
             state, day, "immature_addback" if immature else "non_positive_denominator"
         )
-    return {
+    row = {
         "day": day.isoformat(),
         "lp_load_kwh": round(lp, 4),
         "actual_base_kwh": round(actual, 4),
@@ -1056,6 +1071,13 @@ def _alignment_row(
             else None
         ),
     }
+    if isinstance(quarters, dict):
+        # Per-quarter [lp_base, actual_base] pairs for the flex shadow metrics.
+        row["base_quarters"] = [
+            [round(mine[k][0] - mine[k][1], 3), round(float(quarters[k]), 3)]
+            for k in sorted(mine)
+        ]
+    return row
 
 
 def _accumulate_alignment(

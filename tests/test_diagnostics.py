@@ -982,6 +982,12 @@ async def test_flex_bias_shadow_block_carries_gate_and_is_never_applied(
     assert block["gate"]["status"] == "passed"
     assert block["gate"]["streak_days"] == 7
     assert block["gate"]["required_days"] == 7
+    promo = block["promotion"]
+    assert promo["criterion_met"] is False
+    assert promo["reason"] == "collecting_days"
+    assert promo["days"] == 0
+    assert promo["thresholds"]["max_under_pct"] == 5.0
+    assert "promotion" not in payload.get("bias_correction", {})
 
 
 async def test_bias_correction_load_reason_follows_flex_role_options(
@@ -6021,3 +6027,87 @@ def test_write_feasibility_passes_the_shadow_through() -> None:
     assert block["infeasible_by_reason"] == {"hold_budget_spent": 2}
     # The shadow never supplies the pre-pass record.
     assert block["lp_constraint"]["solves"] == 0
+
+
+async def test_insight_price_fill_carries_the_estimated_keys(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The whitelisted price_fill block exposes the estimated-price markers."""
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_shadow.price_fill = {
+        "filled_quarters": 4,
+        "total_quarters": 10,
+        "source": "local_forecast",
+        "prices_estimated": True,
+        "first_estimated_start": "2027-01-05T10:00:00+00:00",
+    }
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["insight"]["price_fill"]
+    assert block["prices_estimated"] is True
+    assert block["first_estimated_start"] == "2027-01-05T10:00:00+00:00"
+
+
+def test_diagnostics_forecast_load_eur_by_day_never_raises() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _forecast_load_eur_by_day,
+    )
+
+    section = _computed_attribution(1.0)
+    section["categories"]["forecast_load"] = {"value": 0.37}
+    coord = _attribution_coord(
+        {"2026-03-01": {"attribution": section}, "2026-03-02": {}}
+    )
+    assert _forecast_load_eur_by_day(coord) == {"2026-03-01": 0.37}
+    for bad in (
+        SimpleNamespace(),
+        SimpleNamespace(evidence_store=None),
+        SimpleNamespace(evidence_store=object()),
+    ):
+        assert _forecast_load_eur_by_day(bad) == {}
+
+
+async def test_flex_bias_shadow_indicative_eur_in_diagnostics(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """promotion.indicative_eur is labelled and renders with and without a store."""
+    from unittest.mock import patch
+
+    coordinator = setup_integration.runtime_data
+    days = [f"2027-01-{d:02d}" for d in range(1, 8)]
+    coordinator.flex_bias_shadow_rows = [
+        {
+            "day": d,
+            "day_type": "weekend" if i >= 5 else "workday",
+            "actual_base_kwh": 10.0,
+            "bias_raw_pct": 40.0,
+            "bias_corrected_pct": 2.0,
+            "wape_raw_pct": 45.0,
+            "wape_corrected_pct": 20.0,
+            "under_corrected_pct": 1.0,
+            "lp_base_kwh": 20.0,
+            "ratio_shadow_kwh": 14.0,
+            "addback_kwh": 0.0,
+        }
+        for i, d in enumerate(days)
+    ]
+    options = {const.CONF_DEVICE_ROLES: {"sensor.synthetic_boiler": "boiler"}}
+    section = _computed_attribution(1.0)
+    section["categories"]["forecast_load"] = {"value": 0.4}
+    coordinator.evidence_store.merge_section(days[-1], "attribution", section)
+    with patch.object(diagnostics_module, "entry_options", return_value=options):
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    ind = payload["flex_bias_shadow"]["promotion"]["indicative_eur"]
+    assert ind["label"] == "indicative, apportioned"
+    assert [d["day"] for d in ind["days"]] == days
+    assert ind["days"][-1]["saving_eur"] == pytest.approx(0.24)
+    assert ind["days"][0]["saving_eur"] is None
+    assert ind["total_saving_eur"] == pytest.approx(0.24)
+
+    coordinator.evidence_store = None
+    with patch.object(diagnostics_module, "entry_options", return_value=options):
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    ind = payload["flex_bias_shadow"]["promotion"]["indicative_eur"]
+    assert len(ind["days"]) == 7
+    assert ind["total_saving_eur"] is None
