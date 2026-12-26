@@ -7,10 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.106]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.106.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.106.md). Published as a full release (Latest) with `prerelease` set to false.
+
 ### Added
 
 - Option `write_budget_constraint` ("Write budget in plan", advanced options, off by default): after the first solve the holds the daily write budget cannot carry out are forbidden and the plan is solved once more (2 solves at most; the first plan is kept when the second fails or does not improve). With the option off the plan is identical and only one solve runs. The cost with and without the constraint is in `write_feasibility.lp_constraint` of the diagnostics (#4151).
 - With `write_budget_constraint` on, the LP discharge limit gets the same 5 % margin as charge (`discharge * (1 - CHARGE_POWER_MARGIN_FRACTION)`, margin only, no discharge band table). With the option off nothing changes (#4152).
+- Diagnostics: `normalized_flows_now` carries a `plausible` flag and an `implausible_reason`, computed from the flows and the inverter AC limit; diagnostics only, nothing steers on it (#4160).
+- EV: pure helper `soc_estimate` that detects a frozen car SoC and estimates the SoC from the session energy (#4169).
+- EV plan sensor: new attribute `soc_unchanged_min`, the minutes since the SoC entity last changed (#4168).
+- EV plan sensor: new attributes `soc_source` (`measured` or `estimated_from_session`) and `soc_reason` (#4170).
+- EV plan sensor: new attributes `car_limit_pct`, `planned_target_pct`, `target_mismatch` and its reason (`car_limit_above_plan` or `car_limit_below_plan`, tolerance 0.5 point); unknown on either side is no mismatch (#4172).
+- EV diagnostics: `soc_energy_entity` names the energy entity (`ev_energy_added_entity`) that feeds the SoC estimate (#4171).
+- EV diagnostics: `plan_restore` reports the outcome of the plan restore (`restored`, `empty` or `rejected:` plus a reason code) and a rejected restore is logged with its reason (#4178).
+
+### Changed
+
+- Reserve recovery: the LP and the execution side (`decide_quarter`, `purchase_verdict`) share one shortfall tolerance of 1 % of the battery capacity (`reserve_shortfall_kwh`); a gap inside it is no recovery buy. A larger gap is still recovered in full (#4161).
+- LP hard reserve floor: a floor above the start SoC by no more than that tolerance is held at the start SoC, so it forces no charge (#4163).
+- EV: when the car SoC is frozen, the session-based SoC estimate is the plan input (#4170).
+- EV plan restore: a stored plan is rejected when the planned target moved by more than 0.5 point, and a stored total need is kept so a later move beyond the replan threshold still replans (#4179).
+- EV session: the energy-counter snapshot and `running_since` are stored with the session start and restored after a restart when the stored save is at most 900 s old; an invalid or older snapshot starts the counter at 0 as before (#4180).
+
+### Fixed
+
+- Reserve decision log: an entry without an anchor key no longer raises KeyError in the repeat check (#4162).
 
 ## [1.0.0-beta.105]
 
