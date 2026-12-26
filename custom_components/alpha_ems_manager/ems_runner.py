@@ -6345,7 +6345,7 @@ class ShadowRunner:
         spec = self._ev_spec
         if cache is None or spec is None:
             return {}
-        at, kw, sig, key, dep, delivered0 = cache
+        at, kw, sig, key, dep, delivered0, _need_total = cache
         return {
             "version": EV_PLAN_SNAPSHOT_VERSION,
             "at": at.isoformat(),
@@ -6396,6 +6396,13 @@ class ShadowRunner:
                 > EV_PLAN_RESTORE_NEED_TOLERANCE_KWH
             ):
                 return None
+            # Same total-need figure as ``_ev_side_plan`` keeps in its cache: a
+            # restored plan starts from the current need, so only a later move
+            # beyond ``REPLAN_NEED_KWH`` replans it.
+            raw_now = getattr(state, "delivered_kwh", None)
+            need_total = float(spec.required_kwh) + max(
+                0.0, float(raw_now) if raw_now is not None else 0.0
+            ) * float(spec.efficiency)
         except (KeyError, TypeError, ValueError, AttributeError):
             return None
         return (
@@ -6405,6 +6412,7 @@ class ShadowRunner:
             (spec.power_min_kw, spec.power_max_kw, spec.efficiency),
             dep,
             delivered0,
+            need_total,
         )
 
     async def _persist_ev_plan(self, coordinator: Any) -> None:
