@@ -213,12 +213,26 @@ def test_runner_solves_the_forced_problem_and_counts_only_the_counter():
     assert runner.shadow_evidence.last_verdict is not None
 
 
-def test_runner_skips_the_solve_without_recognition_or_with_the_flag_open():
+def test_runner_skips_the_solve_without_recognition():
     problem = b.build_problem_inputs(_snap()).inputs.problem
-    for runner in (_runner(recognised=False), _runner(open_=True)):
-        with patch.object(ems_runner, "solve_joint", side_effect=AssertionError):
-            _run(runner, _coord(0.0), problem)
-        assert runner.shadow_evidence.last_verdict is None
+    runner = _runner(recognised=False)
+    runner.shadow_evidence.refreshes = 2
+    with patch.object(ems_runner, "solve_joint", side_effect=AssertionError):
+        _run(runner, _coord(0.0), problem)
+    assert runner.shadow_evidence.last_verdict is None
+    assert runner.shadow_evidence.refreshes == 2
+
+
+def test_runner_notes_a_skipped_solve_with_the_flag_open_and_keeps_refreshes():
+    problem = b.build_problem_inputs(_snap()).inputs.problem
+    runner = _runner(open_=True)
+    runner.shadow_evidence.refreshes = 2
+    runner.shadow_evidence.last_verdict = "not_recognised"
+    with patch.object(ems_runner, "solve_joint", side_effect=AssertionError):
+        _run(runner, _coord(0.0), problem)
+    assert runner.shadow_evidence.last_verdict == "skipped_gate_open"
+    assert runner.shadow_evidence.refreshes == 2
+    assert not runner.shadow_evidence.ok
 
 
 def test_runner_unreadable_cutoff_gives_no_evidence():
@@ -407,3 +421,16 @@ def test_diagnostics_show_the_counter_and_the_evidence_flag():
     block = runner.diagnostics()["shadow_evidence"]
     assert block["refreshes"] == N
     assert block["shadow_evidence_ok"] is True
+
+
+def test_a_real_solve_replaces_a_skipped_verdict_and_counts_refreshes():
+    problem = b.build_problem_inputs(_snap()).inputs.problem
+    runner = _runner()
+    runner.shadow_evidence.note_skipped("skipped_gate_open")
+    _run(runner, _coord(floor_pct=0.0), problem)
+    assert runner.shadow_evidence.last_verdict in {
+        "in_limits",
+        "out_of_limits",
+        "no_would_be_rows",
+        "floor_unreadable",
+    }
