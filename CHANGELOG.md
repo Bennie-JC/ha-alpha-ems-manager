@@ -17,6 +17,10 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.112.md`](docs/ems-ng/
 - Savings reconciliation: each `rows` entry of the `savings_reconciliation` block now also carries the stored term figures of both days (stored-value rate, SoC start and end, `soc_adjust_eur`, `stored_value_eur`, `load_basis_offset_eur`, `day_path_gap_eur`; `None` when missing) and the plain differences `stored_value_rate_diff_eur_kwh` and `soc_end_diff_kwh`. Nothing is recomputed and no cause is claimed; diagnostics only (#4322).
 - Diagnostics: each dispatch-start probe sample publishes `deltas_to_now_s`, the offset of every candidate to the sample's own HA time, next to `deltas_to_claim_written_s`. Read-only; no decision reads it (#4323).
 
+### Changed
+
+- Plan translation: when dwell smoothing removes a charge quarter and exactly one plain hold quarter sits before it, `plan_to_quarter_rows` moves that energy into the hold quarter (price-neutral). `battery_transition_issues` is re-run and the smoothed rows are kept if the fill adds an issue. `lp_series_rows` shows the filled row with reason `battery_dwell_gap_filled`. Production change only in `translate.py` and `ems_plan_view.py`; no write path, floor or reserve change. (#4318; PR #4328)
+
 ### Fixed
 
 - `ems_shadow.shadow_evidence.last_verdict` reads `skipped_gate_open` instead of a stale `not_recognised` when recognition holds and the shadow solve is skipped because the extended dispatch gate is open. Diagnostics only; `refreshes` and the gate are unchanged (#4314).
