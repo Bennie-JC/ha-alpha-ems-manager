@@ -4024,6 +4024,8 @@ def _ev_manual_mode_blocked(coordinator: Any) -> str | None:
     """
     code = ev_permission(coordinator.control_mode, True, None).blocker_code
     return code if code == BLOCKER_MODE_TRIAL else None
+
+
 def _plan_energy(plan: Any) -> dict[str, float]:
     return {
         "charge_kwh": round(sum(float(s.charge_ac_kwh) for s in plan.steps), 3),
