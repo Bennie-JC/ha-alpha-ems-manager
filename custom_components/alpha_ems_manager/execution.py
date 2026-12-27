@@ -130,6 +130,7 @@ from .const import (
     PurchaseClass,
 )
 from .control import ControlIntent
+from .ems.execution.translate import NO_CHARGE, OTHER_INTENT
 
 #: How close to the target counts as reaching it, in kWh.
 #:
@@ -1744,6 +1745,62 @@ def carry_quarter(
             purchase_reason=target.purchase_reason,
         )
     return None
+
+
+def _next_quarter_boundary(now: datetime) -> datetime:
+    """Return the first quarter boundary strictly after ``now``."""
+    floor = now.replace(minute=now.minute - now.minute % 15, second=0, microsecond=0)
+    return floor + timedelta(minutes=15)
+
+
+def _hold_row(start: datetime, end: datetime) -> QuarterRow:
+    """Return an explicit hold row: no energy and no charge or export to execute."""
+    return QuarterRow(
+        start=start,
+        end=end,
+        battery_kwh=0.0,
+        grid_authorised_kwh=0.0,
+        grid_export_target_kwh=0.0,
+        grid_export_caused_kwh=0.0,
+        desired_grid_kw=0.0,
+        not_executable=NO_CHARGE,
+    )
+
+
+def splice_plan(
+    carried: AdmittedPlan,
+    published: AdmittedPlan | tuple[QuarterRow, ...] | list[QuarterRow],
+    now: datetime,
+) -> AdmittedPlan:
+    """Return ``carried`` with every row from the next quarter boundary replaced.
+
+    Pure and not wired in anywhere yet. The past and the currently open quarter
+    (every carried row starting before the next boundary) stay frozen. Each later
+    row comes from ``published``, whatever its plan id. ``run_id``, ``plan_id`` and
+    ``admitted_at`` (so the admission key) are kept. A published row marked
+    ``lp_other_intent`` and every quarter the publication does not cover before its
+    last row becomes an explicit hold row. The plan end follows from the spliced
+    rows. An empty publication, or one that ends before the boundary, leaves the
+    carried plan unchanged.
+    """
+    rows = published.rows if isinstance(published, AdmittedPlan) else published
+    boundary = _next_quarter_boundary(now)
+    later = sorted((r for r in rows if r.start >= boundary), key=lambda r: r.start)
+    if not later:
+        return carried
+    frozen = tuple(r for r in carried.rows if r.start < boundary)
+    spliced: list[QuarterRow] = []
+    cursor = boundary
+    for row in later:
+        if row.start < cursor:
+            continue
+        if row.start > cursor:
+            spliced.append(_hold_row(cursor, row.start))
+        if row.not_executable == OTHER_INTENT:
+            row = _hold_row(row.start, row.end)
+        spliced.append(row)
+        cursor = row.end
+    return replace(carried, rows=frozen + tuple(spliced))
 
 
 @dataclass(frozen=True, slots=True)
