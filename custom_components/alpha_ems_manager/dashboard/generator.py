@@ -394,6 +394,37 @@ def _fill(template: str, values: dict[str, str]) -> str:
     return template
 
 
+def _expected_ev_cards(
+    e: Callable[[str], str | None], t: TitleLookup, ev_expected: bool
+) -> list[dict[str, Any]]:
+    """Reason card of the expected-EV day sensors (unknown on purpose, #4535)."""
+    rows = [
+        _fill(
+            _PAYBACK_ROW,
+            {
+                "LABEL": t(label),
+                "E": entity,
+                "NO_REASON": t("expected_ev_no_reason"),
+                "YEARS": "kWh",
+            },
+        )
+        for key, label in (
+            (const.SENSOR_EXPECTED_EV_TODAY, "expected_ev_today"),
+            (const.SENSOR_EXPECTED_EV_TOMORROW, "expected_ev_tomorrow"),
+        )
+        if ev_expected and (entity := e(key)) is not None
+    ]
+    if not rows:
+        return []
+    return [
+        {
+            "type": "markdown",
+            "title": t("card_expected_ev"),
+            "content": "\n\n".join(rows),
+        }
+    ]
+
+
 _ENERGY_QUANTITIES = ("pv", "house", "charge", "discharge", "import", "export")
 _ENERGY_PERIODS = ("rest_of_today", "tomorrow", "horizon")
 
@@ -941,6 +972,7 @@ def build_dashboard(
             "mdi:calendar-today",
             [
                 _entities(keys(*expected), t("card_expected_today_tomorrow")),
+                *_expected_ev_cards(e, t, ev_expected),
                 *_energy_cards(e, t),
             ],
         )
