@@ -951,6 +951,7 @@ from .execution import (
     quarter_intent_for,
     recovery_row_open,
     remaining_authorised_kwh,
+    splice_affirmed_plan,
     stale_marker,
     supersede_dropped_rows,
     supersede_schedule,
@@ -4146,6 +4147,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._admission_refusal: str | None = None
         #: Why no run is carried, when a publication was declined. Diagnostics.
         self._carry_refusal: str | None = None
+        self._splice_state: dict[str, Any] | None = None
         self._reserve_breach: str = "no"
         #: Why an armed dispatch is commanding nothing this refresh, if it is.
         self._hold_reason: str | None = None
@@ -7147,6 +7149,48 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             forward,
             delivered_since_kwh=self._battery_delivered_since(forward.forward_from),
         )
+
+    @callback
+    def _splice_affirmed_schedule(self, outcome: Any, now: datetime) -> None:
+        """Splice the affirming publication into the frozen schedule.
+
+        Only with ``execution_single_authority`` ON. The newest publication that
+        re-affirms the carried run replaces every row from the next quarter
+        boundary; the open quarter, ``run_id``, ``admission_key`` and the accepted
+        figures are untouched, so the claim and the abandonment latch stay intact.
+        The tick and ``_refresh_executing_quarter`` both read ``self._plan``, so
+        they see the same spliced plan. With the option OFF nothing runs.
+        """
+        if not self.config.execution_single_authority:
+            return
+        state: dict[str, Any] = {
+            "ran": False,
+            "from_plan_id": None,
+            "from_revision": None,
+            "at": None,
+            "rows_changed": False,
+        }
+        plan = self._plan
+        carried = self._carried
+        if (
+            outcome.affirmed
+            and plan is not None
+            and carried is not None
+            and plan.run_id == carried.run_id
+        ):
+            published = self._affirming_target(carried)
+            if published is not None:
+                spliced, changed = splice_affirmed_plan(plan, published, now)
+                state.update(
+                    ran=True,
+                    from_plan_id=published.plan_id,
+                    from_revision=published.revision,
+                    at=now.isoformat(),
+                    rows_changed=changed,
+                )
+                if changed:
+                    self._plan = spliced
+        self._splice_state = state
 
     @callback
     def _affirming_target(self, carried: Any) -> Any:
@@ -17089,6 +17133,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 or self._carried.intent == self._plan.intent
             ),
         )
+        self._splice_affirmed_schedule(outcome, now)
         quarter_start = containing_quarter_start(now)
         if (
             self._plan is not None
@@ -17325,6 +17370,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "dry_run_commands": self._dry_run_commands,
         }
         report["execution_single_authority"] = self.config.execution_single_authority
+        report["execution_splice"] = self._splice_state
         # "Last command sent", not "confirmed": see ``_live_execution_overlay``.
         report["last_successful_write"] = (
             None
