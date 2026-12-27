@@ -215,3 +215,22 @@ def test_prefix_is_normalised(tmp_path):
     assert module.main(["--prefix", "Alpha EMS Manager", "--output", str(out)]) == 0
     text = out.read_text(encoding="utf-8")
     assert "sensor.alpha_ems_manager_decision_explanation" in text
+
+
+@pytest.mark.parametrize("value", ["", "   ", "___"])
+def test_empty_prefix_is_a_parser_error(tmp_path, value):
+    module = _load_script()
+    out = tmp_path / "o.yaml"
+    with pytest.raises(SystemExit) as exc:
+        module.main(["--prefix", value, "--output", str(out)])
+    assert exc.value.code == 2
+    assert not out.exists()
+
+
+def test_header_and_docs_describe_prefix_and_output():
+    module = _load_script()
+    assert "--prefix" in module.HEADER and "--output" in module.HEADER
+    for lang in ("en", "nl"):
+        text = (ROOT / "docs" / lang / "dashboard.md").read_text(encoding="utf-8")
+        assert "export_dashboard.py --prefix" in text, lang
+        assert "--output" in text, lang

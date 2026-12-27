@@ -157,7 +157,8 @@ def write_json(path: Path, prefix: str = ID_PREFIX) -> Path:
 def normalize_prefix(value: str) -> str:
     """Slugify a user prefix and ensure one trailing underscore."""
     slug = slugify(value)
-    if not slug:
+    # slugify turns text without any usable character into "unknown".
+    if not slug or (slug == "unknown" and "unknown" not in value.lower()):
         raise ValueError("empty prefix")
     return slug + "_"
 
