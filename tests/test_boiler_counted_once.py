@@ -28,6 +28,7 @@ from tests.test_ems_load_wiring import (
     BASE,
     HEATING_OK,
     _boiler_day,
+    _gate,
     _trained_state,
     _wcoord,
 )
@@ -74,7 +75,11 @@ def _coord(state: str, weather: bool):
     days = [_boiler_day(2, KWH), _boiler_day(1, KWH)]
     coord.store.learned_days.return_value = days
     thermal = {"base": BASE, "heating": dict(HEATING_OK)}
-    coord.ems_learned = LearnedState(load=_trained_state(), thermal=thermal)
+    # The weather load steers only after its promotion gate is met (#4357).
+    extra = {"challenger": _gate(True)} if weather else {}
+    coord.ems_learned = LearnedState(
+        load=_trained_state(), thermal=thermal, extra=extra
+    )
     return coord
 
 
