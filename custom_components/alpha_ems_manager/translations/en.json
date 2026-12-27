@@ -346,7 +346,7 @@
           "grid_phase_power_entity_l3": "Optional. P1 phase 3 power sensor. With the per-phase connection set, the guard also keeps this phase under its limit.",
           "allow_grid_charging": "Lets the plan buy grid energy for the battery in cheap hours. Off by default. Own solar needs no permission.",
           "allow_battery_export": "Lets the plan sell stored energy to the grid. Off by default. It only sells if the price beats its value to your home.",
-          "dwell_run_shift": "Lets a charge run that dwell smoothing would cut start one quarter earlier, so planned charge energy is kept. The cost: charging begins one quarter earlier, possibly at a slightly higher price. Off by default.",
+          "dwell_run_shift": "A cut charge run may start a quarter earlier to keep its energy. Costs a quarter of earlier charging. Default off.",
           "battery_investment_eur": "Battery cost in euros before subsidy. Optional. Feeds the wear cost, not the dispatch directly.",
           "battery_subsidy_eur": "Subsidy received, in euros. Subtracted from the investment. Feeds the wear cost, not the dispatch.",
           "battery_expected_life_cycles": "Technical life in full cycles. Default 10000. Wins over the legacy warranty cycles. Warranty terms stay.",

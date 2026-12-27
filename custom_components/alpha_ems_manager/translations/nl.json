@@ -346,7 +346,7 @@
           "grid_phase_power_entity_l3": "Optioneel. P1-fase 3 vermogenssensor. Met de aansluitwaarde per fase bewaakt de limiet ook deze fase.",
           "allow_grid_charging": "Laat het plan in goedkope uren netenergie inkopen voor de accu. Standaard uit. Eigen zon vraagt geen toestemming.",
           "allow_battery_export": "Laat het plan opgeslagen energie aan het net verkopen. Standaard uit. Alleen bij een prijs boven de waarde voor je huis.",
-          "dwell_run_shift": "Laat een laadblok dat door dwell-afvlakking zou worden ingekort een kwartier eerder starten, zodat geplande laadenergie behouden blijft. Kosten: het laden begint een kwartier eerder, mogelijk tegen een iets hogere prijs. Standaard uit.",
+          "dwell_run_shift": "Ingekort laadblok mag een kwartier eerder starten (behoudt energie). Kost een kwartier eerder laden. Standaard uit.",
           "battery_investment_eur": "Kosten van de batterij in euro voor subsidie. Optioneel. Voedt de slijtagekosten, niet direct de aansturing.",
           "battery_subsidy_eur": "Ontvangen subsidie in euro. Wordt van de investering afgetrokken. Voedt de slijtagekosten, niet de aansturing.",
           "battery_expected_life_cycles": "Technische levensduur in volle cycli. Standaard 10000. Wint van de oude garantiecycli. Garantie blijft.",
