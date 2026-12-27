@@ -241,7 +241,7 @@ def test_upcoming_template_renders_and_skips_idle_rows():
     assert "t1" not in lines[0]
     assert "Charge from grid, 1.00 kWh, 0.250 EUR/kWh" in lines[0]
     assert "Charge from solar" in lines[1]
-    assert "Export, 1.00 kWh, 0.300 EUR/kWh" in lines[2]
+    assert "Export (battery discharge), 1.00 kWh, 0.300 EUR/kWh" in lines[2]
 
 
 def _soc_states(soc, reserve, action="charge"):
@@ -1016,7 +1016,7 @@ def test_now_line_shows_hold_and_the_export_only_in_the_next_actions():
 def test_now_line_shows_the_current_export_with_power_and_not_in_the_list():
     quarters = [_row(0, "export", -3.0), _row(900, "hold", 0.0)]
     now_line, lines = _render_cards(quarters, now=899)
-    assert now_line == f"**{NOW_LABEL}:** Export, 3.0 kW"
+    assert now_line == f"**{NOW_LABEL}:** Export (battery discharge), 3.0 kW"
     assert lines == []
 
 
