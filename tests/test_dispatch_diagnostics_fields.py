@@ -142,3 +142,68 @@ def test_no_setpoint_leaves_the_history_untouched() -> None:
     fake, fn = _clamp_fake(None, tracker)
     assert fn(fake, NOW) is None
     assert tracker._dispatch == {}
+
+
+# --- issue #4512: written versus read-back duration and the tolerance verdict
+def _review_fake(readback_s: float, minutes: float = 2.5):
+    from datetime import timedelta
+
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    fake = SimpleNamespace(
+        _deadman_pending=(minutes, NOW),
+        _deadman_unlanded=False,
+        _deadman_fallback_since=None,
+        _deadman_last_check=None,
+        _deadman_write_times=__import__("collections").deque(maxlen=240),
+        _deadman_readback=AlphaEmsCoordinator._deadman_readback,
+    )
+    fake._deadman_check = AlphaEmsCoordinator._deadman_check
+    fake._deadman_not_applied = AlphaEmsCoordinator._deadman_not_applied
+    snapshot = SimpleNamespace(dispatch_time_s=readback_s)
+    AlphaEmsCoordinator._deadman_review(fake, snapshot, NOW + timedelta(minutes=2))
+    return fake, AlphaEmsCoordinator.dispatch_diagnostics(fake)
+
+
+@pytest.mark.parametrize(
+    ("readback_s", "delta_s", "inside", "applied"),
+    [(180.0, 30.0, True, True), (240.0, 90.0, False, False)],
+)
+def test_the_judged_write_shows_written_readback_delta_and_verdict(
+    readback_s: float, delta_s: float, inside: bool, applied: bool
+) -> None:
+    _fake, block = _review_fake(readback_s)
+    assert block["written_duration_min"] == 2.5
+    assert block["readback_duration_min"] == readback_s / 60
+    assert block["delta_s"] == delta_s
+    assert block["delta_within_tolerance"] is inside
+    assert block["deadman_applied"] is (applied if inside else False)
+
+
+def test_no_judged_write_leaves_the_fields_empty() -> None:
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    block = AlphaEmsCoordinator.dispatch_diagnostics(SimpleNamespace())
+    assert block["written_duration_min"] is None
+    assert block["delta_within_tolerance"] is None
+    assert block["dispatch_writes_last_hour"] == 0
+
+
+def test_dispatch_writes_in_the_last_hour_are_counted(freezer) -> None:
+    from datetime import timedelta
+
+    from custom_components.alpha_ems_manager.alphaess_device import DISPATCH_DURATION
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    freezer.move_to(NOW)
+    fake, _ = _review_fake(150.0)
+    old = NOW - timedelta(minutes=90)
+    for when in (old, NOW - timedelta(minutes=10), NOW):
+        AlphaEmsCoordinator._deadman_write_landed(
+            fake, [SimpleNamespace(entity_id=DISPATCH_DURATION, value=3.0)], when
+        )
+    other = [SimpleNamespace(entity_id="number.other", value=1.0)]
+    AlphaEmsCoordinator._deadman_write_landed(fake, other, NOW)
+    assert (
+        AlphaEmsCoordinator.dispatch_diagnostics(fake)["dispatch_writes_last_hour"] == 2
+    )
