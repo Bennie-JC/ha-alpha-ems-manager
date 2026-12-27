@@ -41,8 +41,9 @@ from .evidence_sections import SECTION_EXECUTION, SECTION_QUARTER_HISTORY
 from .findings import SECTION_FINDINGS
 from .hold_settlement import decode_settlement, encode_settlement
 from .regret_attribution import CATEGORIES, SECTION_ATTRIBUTION, SPLIT_COMPUTED
+from .utilisation import day_utilisation
 
-SCHEMA: Final = 1
+SCHEMA: Final = 2
 MAX_REASON_CHARS: Final = 48
 #: Settled holds kept per day; the oldest is dropped first.
 MAX_HOLDS_PER_DAY: Final = 24
@@ -72,6 +73,9 @@ FIELDS: Final = (
     "pv_forecast_bias_pct",
     "pv_forecast_wape_pct",
     "regime",
+    "utilisation_ratio",
+    "utilisation_numerator_eur",
+    "utilisation_denominator_eur",
     "tariff",
     "signals",
     "regret_categories",
@@ -194,6 +198,17 @@ def _finance_fields(row: dict[str, Any], finance: Any) -> None:
         else:
             row[name] = value
     row["reasons"]["unnecessary_eur"] = REASON_NO_SOURCE
+    util = day_utilisation(finance)
+    row["utilisation_ratio"] = util["ratio"]
+    row["utilisation_numerator_eur"] = util["numerator_eur"]
+    row["utilisation_denominator_eur"] = util["denominator_eur"]
+    for name in (
+        "utilisation_ratio",
+        "utilisation_numerator_eur",
+        "utilisation_denominator_eur",
+    ):
+        if row[name] is None:
+            row["reasons"][name] = util["reason"] or REASON_NO_SOURCE
 
 
 def _attribution(row: dict[str, Any], section: Any) -> None:

@@ -456,6 +456,8 @@ The `purchase_value` block shows what the energy in the battery originally cost 
 
 Rows are schema 2. Two stored row fields feed the blocks below: `hindsight_cost_eur` (the theoretical cost of the day) and `fault_causes` (execution cost in EUR per fault cause: `not_commanded`, `not_executed`, `discharged_instead`, `hold_leak`). Rows sealed before schema 2 carry `null` (or an empty `fault_causes`) with a reason in `reasons`; they are never read as 0.
 
+`finance_days.utilisation` holds the 7 and 30 day utilisation of the perfect-foresight optimum, `(plain_self_consumption_cost_eur - actual_net_cost_eur) / (plain_self_consumption_cost_eur - hindsight_cost_eur)` summed over the window (sum/sum) per regime (`netting_2026` and `post_netting_2027`, never mixed): `{"7d": {regime: cell}, "30d": {...}}`, each cell with `numerator_eur`, `denominator_eur`, `ratio` (`null` with `reason` `denominator_too_small` below 0.05 EUR), `days`, `days_end_inventory_unequal` and `end_soc_basis` (`minimum_equal`). The 2026 netting ratio is not comparable with 2027. The decision rows carry `utilisation_ratio`, `utilisation_numerator_eur` and `utilisation_denominator_eur` (schema 2; older rows read `null`). See `docs/ems-ng/UTILISATION_FIELDS.md`.
+
 `finance_days.return_levels` puts three levels of the same day side by side, for the scopes `day`, `last_7_days` and `month`:
 
 - THEORETICAL: the hindsight optimum with perfect prices and forecasts (`hindsight_cost_eur`).

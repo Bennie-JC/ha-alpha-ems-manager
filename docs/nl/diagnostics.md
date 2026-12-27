@@ -459,6 +459,8 @@ Het blok `purchase_value` toont wat de energie in de batterij oorspronkelijk kos
 
 Rijen hebben schema 2. Twee opgeslagen rijvelden voeden de onderstaande blokken: `hindsight_cost_eur` (de theoretische kosten van de dag) en `fault_causes` (uitvoeringskosten in EUR per foutoorzaak: `not_commanded`, `not_executed`, `discharged_instead`, `hold_leak`). Rijen van vóór schema 2 hebben `null` (of een lege `fault_causes`) met een reden in `reasons`; ze worden nooit als 0 gelezen.
 
+`finance_days.utilisation` bevat de benutting van het perfect-foresight-optimum over 7 en 30 dagen, `(plain_self_consumption_cost_eur - actual_net_cost_eur) / (plain_self_consumption_cost_eur - hindsight_cost_eur)` opgeteld over het venster (som/som) per regime (`netting_2026` en `post_netting_2027`, nooit gemengd): `{"7d": {regime: cel}, "30d": {...}}`, elke cel met `numerator_eur`, `denominator_eur`, `ratio` (`null` met `reason` `denominator_too_small` onder 0,05 EUR), `days`, `days_end_inventory_unequal` en `end_soc_basis` (`minimum_equal`). De netting-ratio van 2026 is niet vergelijkbaar met 2027. De beslisrijen bevatten `utilisation_ratio`, `utilisation_numerator_eur` en `utilisation_denominator_eur` (schema 2; oudere rijen lezen `null`). Zie `docs/ems-ng/UTILISATION_FIELDS.md`.
+
 `finance_days.return_levels` zet drie niveaus van dezelfde dag naast elkaar, voor de bereiken `day`, `last_7_days` en `month`:
 
 - THEORETICAL (theoretisch): het optimum achteraf met perfecte prijzen en voorspellingen (`hindsight_cost_eur`).
