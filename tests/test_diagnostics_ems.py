@@ -5,12 +5,14 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.diagnostics import (
@@ -375,22 +377,106 @@ def test_ev_sessions_fields_are_documented() -> None:
         assert name in inventory, name
 
 
-async def test_diagnostics_load_gate_section(
-    hass: HomeAssistant, setup_integration: MockConfigEntry
-) -> None:
-    import dataclasses
+def _gate_record(day: date, chal: float = 0.9) -> dict[str, Any]:
+    return {
+        "day": day.isoformat(),
+        "champion_mae_kwh": 1.0,
+        "challenger_mae_kwh": chal,
+        "champion_bias_pct": 2.0,
+        "challenger_bias_pct": 2.0,
+        "n": 10,
+    }
 
-    coordinator = setup_integration.runtime_data
-    before = await async_get_config_entry_diagnostics(hass, setup_integration)
-    assert "ems_load_gate" not in before
-    gate = {"streak": 4, "last_day": "2026-03-02", "switched": False}
+
+def _set_gate(coordinator: Any, gate: dict[str, Any]) -> None:
     coordinator.ems_learned = dataclasses.replace(
         coordinator.ems_learned,
         extra={**coordinator.ems_learned.extra, "challenger": gate},
     )
+
+
+async def test_diagnostics_load_gate_section(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    before = await async_get_config_entry_diagnostics(hass, setup_integration)
+    fresh = before["ems_load_gate"]
+    assert fresh["promotion"]["reason"] == "collecting_days"
+    assert fresh["promotion"]["days"] == 0
+    assert fresh["streak"] == 0
+    assert fresh["last_day"] is None
+    assert fresh["switched"] is False
+    assert fresh["active_source"] == getattr(
+        coordinator.ems_shadow, "load_source", None
+    )
+    gate = {"streak": 4, "last_day": "2026-03-02", "switched": False}
+    _set_gate(coordinator, gate)
+    coordinator.ems_shadow.load_source = "temperature"
     after = await async_get_config_entry_diagnostics(hass, setup_integration)
-    assert after["ems_load_gate"] == gate
-    assert set(after) == set(before) | {"ems_load_gate"}
+    block = after["ems_load_gate"]
+    assert {k: block[k] for k in gate} == gate
+    assert block["active_source"] == "temperature"
+    assert set(block["promotion"]) >= {
+        "reason",
+        "criterion_met",
+        "days",
+        "thresholds",
+        "champion_mae",
+        "challenger_mae",
+        "champion_bias",
+        "challenger_bias",
+    }
+    assert set(after) == set(before)
+    json.dumps(after["ems_load_gate"])
+
+
+@pytest.mark.parametrize(
+    ("chal", "reason", "met"),
+    [(0.9, "met", True), (0.99, "mae_gain_too_small", False)],
+)
+async def test_diagnostics_load_gate_promotion_records(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    chal: float,
+    reason: str,
+    met: bool,
+) -> None:
+    coordinator = setup_integration.runtime_data
+    today = dt_util.now().date()
+    recent = [_gate_record(today - timedelta(days=i), chal) for i in range(14)]
+    _set_gate(
+        coordinator,
+        {
+            "streak": 14,
+            "last_day": today.isoformat(),
+            "switched": False,
+            "recent": recent,
+        },
+    )
+    out = await async_get_config_entry_diagnostics(hass, setup_integration)
+    promo = out["ems_load_gate"]["promotion"]
+    assert promo["reason"] == reason
+    assert promo["criterion_met"] is met
+    assert promo["days"] == 14
+    assert promo["champion_mae"] == pytest.approx(1.0)
+    assert promo["challenger_mae"] == pytest.approx(chal)
+    json.dumps(out["ems_load_gate"])
+
+
+async def test_diagnostics_load_gate_promotion_failure_is_contained(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(*_args: Any, **_kw: Any) -> Any:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.diagnostics.promotion_status", boom
+    )
+    out = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert out["ems_load_gate"]["promotion"] == {"reason": "unavailable"}
+    assert out["ems_load_gate"]["streak"] == 0
 
 
 async def test_cop_status_in_diagnostics(
