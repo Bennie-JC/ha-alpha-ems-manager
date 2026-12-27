@@ -64,15 +64,13 @@ def test_ac1_anchor_on_starts_row_zero_at_quarter_start():
     assert r.inputs.soc_kwh == pytest.approx(QSTART)
     plan = solve_plan(p)
     assert plan.status == "Optimal"
-    live_plan = solve_plan(_build(_snap()).inputs.problem)
-    # Row 0 starts from the anchor: with the same flows its end SoC moves by the
-    # same offset as the start does.
-    s0, l0 = plan.steps[0], live_plan.steps[0]
-    flow0 = (
-        s0.charge_ac_kwh - l0.charge_ac_kwh + s0.discharge_ac_kwh - l0.discharge_ac_kwh
-    )
-    if abs(flow0) < 1e-9:
-        assert s0.soc_kwh - l0.soc_kwh == pytest.approx(QSTART - LIVE, abs=1e-6)
+    # Night fixture: row 0 is a hold (no flows, no standby loss), so its end SoC
+    # equals its start SoC, which must be the quarter-start SoC (not the live one).
+    s0 = plan.steps[0]
+    assert s0.charge_ac_kwh == 0.0 and s0.discharge_ac_kwh == 0.0
+    assert s0.soc_kwh == pytest.approx(QSTART, abs=1e-6)
+    live0 = solve_plan(_build(_snap()).inputs.problem).steps[0]
+    assert live0.soc_kwh == pytest.approx(LIVE, abs=1e-6)
 
 
 def test_ac2_option_off_is_identical_to_no_anchor_fields():
