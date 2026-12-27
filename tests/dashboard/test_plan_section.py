@@ -59,16 +59,19 @@ def _all_text(obj):
     return json.dumps(obj)
 
 
-def test_plan_section_has_the_five_cards():
+def test_plan_section_has_the_six_cards():
+    # The planned-versus-executed card (#4490) sits after the upcoming card.
     cards = _plan_section()
     assert [c["type"] for c in cards] == [
+        "markdown",
         "markdown",
         "markdown",
         "conditional",
         "markdown",
         "entities",
     ]
-    assert cards[4]["entities"] == [
+    assert cards[2]["title"] == TITLES["en"]["card_plan_vs_executed"]
+    assert cards[5]["entities"] == [
         f"sensor.reg_{const.SENSOR_IMPORT_PRICE}",
         f"sensor.reg_{const.SENSOR_EXPORT_PRICE}",
         f"sensor.reg_{const.SENSOR_BATTERY_PLANNED_POWER}",
@@ -83,7 +86,7 @@ def test_plan_is_the_first_view():
 
 def test_explanation_absent_drops_its_card_and_every_reference():
     cards = _plan_section(absent={const.SENSOR_NG_DECISION_EXPLANATION})
-    assert len(cards) == 3
+    assert len(cards) == 4
     assert EXPLANATION not in _all_text(cards)
 
 
@@ -112,7 +115,7 @@ def test_only_core_cards_in_the_section():
 
 def test_blocking_card_uses_the_real_reason_key_in_both_languages():
     assert generator.BLOCKED_UNCONFIRMED_TARIFFS in REASON_KEYS
-    blocked = _plan_section()[2]
+    blocked = _plan_section()[3]
     assert blocked["conditions"] == [
         {
             "condition": "state",
@@ -742,7 +745,7 @@ def test_upcoming_finds_the_natural_deficit_block_in_real_lp_series_rows():
 
 
 def _fallback():
-    return _plan_section()[3]
+    return _plan_section()[4]
 
 
 def test_fallback_card_is_gated_on_unconfirmed_tariffs_and_names_the_fields():

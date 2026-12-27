@@ -142,6 +142,35 @@ views:
         **Reserve:** {{ reserve | round(0) | int }} %{% endif %}'
   - type: grid
     cards:
+    - type: markdown
+      title: Planned and executed per quarter
+      content: '{% set d = state_attr(''sensor.alpha_ems_lp_plan_series'', ''plan_vs_executed'')
+        -%}
+
+        {% if d is mapping and d[''quarter_start''] | length > 0 -%}
+
+        | Quarter | Planned (kWh) | Executed (kWh) |
+
+        |---|---:|---:|
+
+        {% set n = d[''quarter_start''] | length -%}
+
+        {% for i in range([n - 12, 0] | max, n) -%}
+
+        {% set x = d[''executed_kwh''][i] -%}
+
+        | {{ d[''quarter_start''][i][11:16] }} | {{ ''%.2f'' | format(d[''planned_kwh''][i])
+        }} | {{ ''%.2f'' | format(x) if x is number else ''-'' }} |
+
+        {% endfor -%}
+
+        {%- else -%}
+
+        No closed quarters yet.
+
+        {%- endif %}'
+  - type: grid
+    cards:
     - type: conditional
       conditions:
       - condition: state
