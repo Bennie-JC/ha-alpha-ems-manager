@@ -173,6 +173,9 @@ def test_learned_path_adds_back_through_load_series_unscaled(state, monkeypatch)
 def test_weather_path_boiler_part_is_never_summed_with_the_add_back(state, monkeypatch):
     """AC-4: exactly one of the two carries the boiler, in every state."""
     coord = _coord(state, weather=True)
+    # Promotion is its own gate (tests/test_load_promotion*.py): met here so the
+    # weather path is the one under test.
+    monkeypatch.setattr(ems_runner, "_promotion_met", lambda *a, **k: True)
     seen = {}
     real = ems_runner.compose_load
 
