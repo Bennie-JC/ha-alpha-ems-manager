@@ -1010,12 +1010,14 @@ def _payback_empty_reason(coordinator: Any) -> str:
 
 
 def _summed_net(days: tuple[Any, ...]) -> NetReturn:
+    # A day sealed without a price has no stored-value term: it adds its cash
+    # and wear only (``realized_eur``), never an invented SoC value.
     return NetReturn(
         math.fsum(d.import_saving_eur for d in days),
         math.fsum(d.export_gain_eur for d in days),
         math.fsum(d.wear_eur for d in days),
-        math.fsum(d.soc_adjust_eur for d in days),
-        math.fsum(d.total_eur for d in days),
+        math.fsum(d.soc_adjust_eur or 0.0 for d in days),
+        math.fsum(d.realized_eur if d.total_eur is None else d.total_eur for d in days),
     )
 
 
@@ -1375,8 +1377,8 @@ def realised_savings(coordinator: Any, key: str) -> Reading:
         math.fsum(d.import_saving_eur for d in used),
         math.fsum(d.export_gain_eur for d in used),
         math.fsum(d.wear_eur for d in used),
-        math.fsum(d.soc_adjust_eur for d in used),
-        math.fsum(d.total_eur for d in used),
+        math.fsum(d.soc_adjust_eur or 0.0 for d in used),
+        math.fsum(d.realized_eur if d.total_eur is None else d.total_eur for d in used),
     )
     period = f"{used[0].date}/{used[-1].date}"
     if key != SAVINGS_SELF_CONSUMPTION_KEY:
