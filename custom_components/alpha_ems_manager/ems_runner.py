@@ -8209,6 +8209,7 @@ class ShadowRunner:
                 **self._shadow_comparison(plan, problem, spec),
                 **self._shadow_peak_sum(plan, problem, limit),
                 **self._shadow_phase_binding(plan, problem),
+                **self._shadow_negative_price(coordinator, now, plan, problem),
                 **self._surplus_routing(coordinator, now, plan, problem, spec),
                 actual=self._shadow_actual(coordinator, now),
             )
@@ -8348,6 +8349,24 @@ class ShadowRunner:
             }
         except Exception:  # a diagnostic must never stop the planning run
             _LOGGER.debug("surplus routing failed", exc_info=True)
+            return {}
+
+    def _shadow_negative_price(
+        self, coordinator: Any, now: datetime, plan: Any, problem: Any
+    ) -> dict[str, Any]:
+        """Negative bare / all-in quarter counters; diagnostics only, never raises."""
+        try:
+            first = _quarter_floor(now)
+            market: dict[datetime, Any] = {}
+            for start, bare, _imp, _exp in coordinator.priced_quarters():
+                market[start] = bare
+            bare = [
+                market.get(first + timedelta(minutes=15 * t))
+                for t in range(problem.steps)
+            ]
+            return sj.negative_price_counts(plan, problem, bare)
+        except Exception:  # a diagnostic must never stop the planning run
+            _LOGGER.debug("shadow negative price counters failed", exc_info=True)
             return {}
 
     @staticmethod
