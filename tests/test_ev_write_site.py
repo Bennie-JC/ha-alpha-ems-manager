@@ -1330,3 +1330,98 @@ def test_start_failure_and_missing_service_are_reported(released, monkeypatch):
     hass.services.async_call.side_effect = RuntimeError("boom")
     r = _write_manual(hass, _intent(10.0), _options(), manual=False)
     assert r.detail == "resume_failed"
+
+
+# -- Hold outside planned quarters when nothing was ever written (#4436) ------
+
+HOLD = {"ev_hold_when_idle_enabled": True}
+
+
+def test_off_intent_never_written_charging_sends_one_zero_write(released, monkeypatch):
+    _status(monkeypatch, "charging")
+    hass = _hass()
+    state = EvWriteState()
+    r = _write(hass, _intent(0.0, on=False), _options(**HOLD), state=state)
+    assert r.status == "written"
+    assert hass.services.async_call.await_count == 1
+    assert hass.services.async_call.await_args.args[1] == "set_charger_dynamic_limit"
+    assert hass.services.async_call.await_args.args[2]["current"] == 0.0
+    assert state.last_written == 0.0
+    assert state.last_readback == 0.0
+
+
+@pytest.mark.parametrize(
+    "word", ["ready_to_charge", "awaiting_start", "paused", "disconnected", None]
+)
+def test_off_intent_never_written_not_charging_sends_nothing(
+    released, monkeypatch, word
+):
+    _status(monkeypatch, word)
+    hass = _hass()
+    r = _write(hass, _intent(0.0, on=False), _options(**HOLD))
+    assert (r.status, r.detail) == ("unchanged", "never_written")
+    hass.services.async_call.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow"])
+def test_hold_never_reads_status_or_sends_in_shadow_or_off(released, monkeypatch, mode):
+    def boom(hass, options):
+        raise AssertionError("status read before the gates")
+
+    monkeypatch.setattr(easee_write, "read_easee_status", boom)
+    hass = _hass()
+    r = _write(
+        hass, _intent(0.0, on=False), _options(**HOLD, ev_control_stage="shadow")
+    )
+    assert r.status == "skipped"
+    r = _write(hass, _intent(0.0, on=False), _options(**HOLD), mode=mode)
+    assert r.status == "skipped"
+    hass.services.async_call.assert_not_called()
+
+
+def test_hold_readback_mismatch_is_recorded_not_looped(released, monkeypatch):
+    _status(monkeypatch, "charging")
+    hass = _hass()
+    state = EvWriteState()
+
+    async def stuck():
+        return 10.0
+
+    r = _write(hass, _intent(0.0, on=False), _options(**HOLD), state=state, read=stuck)
+    # The mismatch is recorded (bounded actuator retry, then fallback), never
+    # counted as written and never looped.
+    assert (r.status, r.detail) == ("fallback", "verify_failed")
+    assert hass.services.async_call.await_count == 2
+    assert all(
+        c.args[2]["current"] == 0.0 for c in hass.services.async_call.await_args_list
+    )
+    assert state.last_readback == 10.0
+    assert state.last_written is None
+
+
+@pytest.mark.parametrize("opts", [{}, {"ev_hold_when_idle_enabled": False}])
+def test_hold_option_off_keeps_never_written_even_when_charging(
+    released, monkeypatch, opts
+):
+    def boom(hass, options):
+        raise AssertionError("status read with the hold option off")
+
+    monkeypatch.setattr(easee_write, "read_easee_status", boom)
+    hass = _hass()
+    state = EvWriteState()
+    r = _write(hass, _intent(0.0, on=False), _options(**opts), state=state)
+    assert (r.status, r.detail) == ("unchanged", "never_written")
+    hass.services.async_call.assert_not_called()
+    assert state.last_written is None
+
+
+def test_hold_option_defaults_off_and_planned_limit_write_unchanged(released):
+    from custom_components.alpha_ems_manager.const import (
+        DEFAULT_EV_HOLD_WHEN_IDLE_ENABLED,
+    )
+
+    assert DEFAULT_EV_HOLD_WHEN_IDLE_ENABLED is False
+    hass = _hass()
+    r = _write(hass, _intent(10.0), _options())
+    assert r.status == "written"
+    assert hass.services.async_call.await_args.args[2]["current"] == 10.0
