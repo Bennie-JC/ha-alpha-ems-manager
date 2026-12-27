@@ -404,3 +404,16 @@ def test_state_text_unchanged_without_a_positive_best_alternative() -> None:
             assert _text(Action.DISCHARGE, ben, CONFIRMED, lang, None, best) == _text(
                 Action.DISCHARGE, ben, CONFIRMED, lang
             )
+
+
+def test_state_text_skips_a_best_alternative_that_rounds_to_zero() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.decision_benefit import (
+        DecisionBenefit,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.decision_text import _text
+
+    ben = DecisionBenefit(0.3, "hold", ())
+    tiny = DecisionBenefit(0.001, "self_consume", ())
+    assert "Best rejected" not in _text(
+        Action.DISCHARGE, ben, CONFIRMED, "en", None, tiny
+    )

@@ -223,7 +223,13 @@ def _text(
             "is calculated."
         )
     alts = _ALT_NL if nl else _ALT_EN
-    if best is not None and best.benefit_eur is not None and best.benefit_eur > 0:
+    # A self-consume step claims no euro figure in the text (the card shows it).
+    if (
+        best is not None
+        and action is not Action.SELF_CONSUME
+        and best.benefit_eur is not None
+        and round(best.benefit_eur, 2) > 0
+    ):
         best_alt = alts.get(best.alternative, best.alternative)
         best_amount = _euro(best.benefit_eur, lang)
         return (

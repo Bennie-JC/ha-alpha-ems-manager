@@ -1234,10 +1234,11 @@ def test_decision_card_unknown_best_alternative_reason_has_fallback():
 
 
 def test_every_reason_code_p2246_emits_is_in_decision_reason_codes():
+    import importlib
+
     from custom_components.alpha_ems_manager.dashboard.titles import (
         DECISION_REASON_CODES,
     )
-    import importlib
 
     db = importlib.import_module(
         "custom_components.alpha_ems_manager.ems.insight.decision_benefit"
