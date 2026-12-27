@@ -542,8 +542,9 @@ ondergrens de waarde is), `soh_percent` (schatting: geleerde capaciteit, een med
 `residual_value_percent` en `product_family`, elk met `value`, `source` en `status`
 (`confirmed` of `assumption`). Een in de opties ingesteld aantal cycli toont bron
 `user option` en status `assumption`. `parameter_provenance.wear` heeft ook
-`investment_basis` (`full_installation_upper_bound`): de standaardinvestering dekt de
-hele installatie, dus de afgeleide slijtage is een bovengrens voor alleen de accumodules.
+`investment_basis` (`full_installation_upper_bound`): de standaardinvestering (11.000 bruto, 9.750 netto) is
+alleen de thuisbatterij-installatie, zonder de hybride boiler. De labelwaarde blijft
+behouden voor compatibiliteit; ze betekent niet de hele installatie.
 
 `wear_cost` benoemt zijn eenheden: `unit` (`eur_per_kwh_discharged_dc`, de eenheid van `value`),
 `eur_per_dc_kwh_discharged` (gelijk aan `value`), `eur_per_kwh_throughput` (dezelfde slijtage
@@ -585,6 +586,32 @@ garantiecycli gedeeld door de lopende cycli per jaar, waarbij de garantiecycli d
 (1 - restwaarde) x kalenderaandeel / (garantiejaren x 365)), `calendar_share`, `source` en
 `status` (`confirmed` of `aanname`; het aandeel is een aanname, dus `aanname`). Dit is alleen
 weergave: de kalenderkosten komen nooit in de slijtagewaarde per kWh of in de LP.
+
+Het blok `wear_cost.wear_derivation_chain` toont elk cijfer achter de toegepaste slijtage (EUR per
+DC-kWh ontladen) met precies een bron. Elk veld is `{value, source, confirmed}`. `source` is
+`option` (expliciete optiewaarde), `default` (standaardwaarde in de code), `learned` (geschat uit
+metingen) of `derived` (berekend uit andere velden van het blok). `confirmed` is alleen `true`
+voor `option`-waarden; `default` en `derived` zijn `confirmed: false` tenzij elke invoer bevestigd
+is; `learned` is altijd `false`. Het blok is alleen weergave: het verandert de toegepaste
+slijtage, het plan en de opties niet. De 17 velden:
+
+- `battery_investment_eur`, `battery_subsidy_eur`: `option` of `default`.
+- `residual_value_percent`: `option` of `default`.
+- `net_investment_eur`: `derived`; vóór het restwaardeaandeel, dat binnen het gemiddelde wordt toegepast.
+- `learned_capacity_kwh`: `learned`, altijd `confirmed: false` (een schatting, geen feit).
+- `usable_fraction`: `derived`; gebruikte capaciteit gedeeld door geleerde capaciteit.
+- `used_capacity_kwh`: `derived`; het capaciteitsvenster dat de slijtage gebruikt.
+- `expected_life_cycles`: alleen `option` of `default`.
+- `wear_basis`: `current`, `marginal` of `throughput_bound`; `option` of `default`.
+- `average_eur_per_dc_kwh`: `derived`; netto investering x (1 - restwaarde) / (cycli x capaciteit).
+- `marginal_factor`: `derived`; `null` voor de bases `marginal` en `throughput_bound`.
+- `marginal_factor_binding`: `floor`, `calendar`, `cycles` of `not_applicable`
+  (`not_applicable` voor de bases `marginal` en `throughput_bound`, die de kalenderfactor negeren).
+- `wear_basis_eur_per_dc_kwh`: `derived`; bij basis `current` is het `average_eur_per_dc_kwh` x `marginal_factor`.
+- `capacity_raise_factor`: `learned`; `null` zonder verhoging.
+- `floor_eur_per_dc_kwh`: de opgeslagen doorvoerkosten-optie omgerekend naar DC (`option`; `null` zonder optie).
+- `floor_binding`: `derived`; `true` als de ondergrens de toegepaste waarde is.
+- `applied_eur_per_dc_kwh`: `derived`; `max(floor, wear_basis_eur_per_dc_kwh x capacity_raise_factor)`.
 
 Het blok `wear_cost.wear_rate_audit` controleert het slijtagetarief achter de financiële cijfers.
 Het heeft `applied_now` (gelijk aan `wear_cost.value`), `sealed_days` en `evaluation_days` (elk
