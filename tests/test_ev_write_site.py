@@ -1330,3 +1330,61 @@ def test_start_failure_and_missing_service_are_reported(released, monkeypatch):
     hass.services.async_call.side_effect = RuntimeError("boom")
     r = _write_manual(hass, _intent(10.0), _options(), manual=False)
     assert r.detail == "resume_failed"
+
+
+# -- Hold outside planned quarters when nothing was ever written (#4436) ------
+
+
+def test_off_intent_never_written_charging_sends_one_zero_write(released, monkeypatch):
+    _status(monkeypatch, "charging")
+    hass = _hass()
+    state = EvWriteState()
+    r = _write(hass, _intent(0.0, on=False), _options(), state=state)
+    assert r.status == "written"
+    assert hass.services.async_call.await_count == 1
+    assert hass.services.async_call.await_args.args[1] == "set_charger_dynamic_limit"
+    assert hass.services.async_call.await_args.args[2]["current"] == 0.0
+    assert state.last_written == 0.0
+    assert state.last_readback == 0.0
+
+
+@pytest.mark.parametrize(
+    "word", ["ready_to_charge", "awaiting_start", "paused", "disconnected", None]
+)
+def test_off_intent_never_written_not_charging_sends_nothing(
+    released, monkeypatch, word
+):
+    _status(monkeypatch, word)
+    hass = _hass()
+    r = _write(hass, _intent(0.0, on=False), _options())
+    assert (r.status, r.detail) == ("unchanged", "never_written")
+    hass.services.async_call.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow"])
+def test_hold_never_reads_status_or_sends_in_shadow_or_off(released, monkeypatch, mode):
+    def boom(hass, options):
+        raise AssertionError("status read before the gates")
+
+    monkeypatch.setattr(easee_write, "read_easee_status", boom)
+    hass = _hass()
+    r = _write(hass, _intent(0.0, on=False), _options(ev_control_stage="shadow"))
+    assert r.status == "skipped"
+    r = _write(hass, _intent(0.0, on=False), _options(), mode=mode)
+    assert r.status == "skipped"
+    hass.services.async_call.assert_not_called()
+
+
+def test_hold_readback_mismatch_is_recorded_not_looped(released, monkeypatch):
+    _status(monkeypatch, "charging")
+    hass = _hass()
+    state = EvWriteState()
+
+    async def stuck():
+        return 10.0
+
+    r = _write(hass, _intent(0.0, on=False), _options(), state=state, read=stuck)
+    assert r.status != "unchanged"
+    assert r.status != "written"
+    assert hass.services.async_call.await_count <= 4
+    assert state.last_readback == 10.0

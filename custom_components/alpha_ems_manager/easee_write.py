@@ -53,7 +53,12 @@ from .const import (
     DEFAULT_EV_MAX_CURRENT_A,
     EV_WRITE_TIME_TO_LIVE_MINUTES,
 )
-from .easee_status import STATUS_RELEASABLE, STATUS_RESUMABLE, read_easee_status
+from .easee_status import (
+    STATUS_CHARGING,
+    STATUS_RELEASABLE,
+    STATUS_RESUMABLE,
+    read_easee_status,
+)
 from .ems.execution.actuator import Capabilities, Command
 from .ems.execution.ev import EvIntent
 from .ems.execution.ownership import Decision, OwnershipState, decide
@@ -361,8 +366,15 @@ async def async_write_ev_limit(
             renew = age >= _TTL / 2
     if current == state.last_written and not renew:
         return _result(state, WriteResult(UNCHANGED))
-    if state.last_written is None and not intent.on and not state.resume_sent:
-        # Nothing (live) was written: an off intent leaves the charger alone.
+    # Nothing (live) was written: an off intent leaves an idle charger alone.
+    # Only an explicit charging status falls through to the normal limit write
+    # of 0 (hold); the status is read here, after every gate.
+    if (
+        state.last_written is None
+        and not intent.on
+        and not state.resume_sent
+        and read_easee_status(hass, options) != STATUS_CHARGING
+    ):
         return _result(state, WriteResult(UNCHANGED, "never_written"))
     written = state.last_written
     read = None
