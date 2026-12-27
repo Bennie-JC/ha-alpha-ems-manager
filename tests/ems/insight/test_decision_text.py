@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 from custom_components.alpha_ems_manager.ems.insight.decision_text import (
     MAX_STATE_CHARS,
@@ -232,3 +233,128 @@ def test_terminal_share_texts_define_share_without_claiming_the_gain_is_built_fr
         text.format(share="6.1", breakeven="0.159")
     assert "not built from" in TERMINAL_SHARE_TEXT_EN
     assert "niet opgebouwd" in TERMINAL_SHARE_TEXT_NL
+
+
+# --- best rejected alternative (display only, #4525) -------------------------
+
+_BA = {"soc0_kwh": 5.0, "wear_eur_per_ac_kwh": 0.01}
+
+
+def test_best_alternative_export_is_self_consume() -> None:
+    # I=0 X=1.5 D=2.0 dS=-2 pi=.30 pe=.25 w=.01 v=.10
+    # chosen = 0 + 0.02 - 0.375 + 0.20 = -0.155
+    # hold: n = 0-1.5-0+2.0 = 0.5 -> cost 0.5*0.30 = 0.15
+    # self_consume: D'=min(2,0.5)=0.5, g=0 -> 0.005 + 0.05 (v*dS*D'/D) = 0.055
+    # best = self_consume, benefit = 0.055 + 0.155 = 0.21
+    step = _step(
+        export_kwh=1.5,
+        discharge_ac_kwh=2.0,
+        soc_kwh=3.0,
+        stored_energy_value_eur_kwh=0.10,
+    )
+    out = _explain(
+        step, Action.DISCHARGE, CONFIRMED, import_price=0.30, export_price=0.25, **_BA
+    )
+    assert out.best_alternative == "self_consume"
+    assert out.best_alternative_benefit_eur == 0.21
+    assert out.best_alternative_cost_eur == 0.055
+    assert out.best_alternative_reason is None
+    # existing fields: hold comparison, 0.15 + 0.155 = 0.305 (float 0.30499.. -> 0.3)
+    assert out.alternative == "hold"
+    assert out.benefit_eur == 0.3
+    assert out.alternative_cost_eur == 0.15
+
+
+def test_best_alternative_is_hold_without_house_import_need() -> None:
+    # n = 0 - 1.0 - 0 + 1.0 = 0 -> D'=0: self_consume cost = 0 + 0 - v*dS*0 = 0
+    # hold cost = 0; tie goes to hold.
+    step = _step(
+        export_kwh=1.0,
+        discharge_ac_kwh=1.0,
+        soc_kwh=4.0,
+        stored_energy_value_eur_kwh=0.10,
+    )
+    out = _explain(
+        step, Action.DISCHARGE, CONFIRMED, import_price=0.30, export_price=0.25, **_BA
+    )
+    assert out.best_alternative == "hold"
+
+
+def test_best_alternative_discharge_to_import() -> None:
+    # I=0 X=0 D=1.5, dS=-1.5, pi=.30, w=.01, v=.10, chosen action discharge
+    # chosen = 0.015 + 0.15 = 0.165 ; hold: n=1.5 -> 0.45
+    # self_consume: D'=1.5 same as chosen -> cost 0.165 ; best = self_consume, benefit 0
+    step = _step(discharge_ac_kwh=1.5, soc_kwh=3.5, stored_energy_value_eur_kwh=0.10)
+    out = _explain(step, Action.DISCHARGE, CONFIRMED, import_price=0.30, **_BA)
+    assert out.best_alternative == "self_consume"
+    assert out.best_alternative_benefit_eur == 0.0
+    assert out.best_alternative_cost_eur == 0.165
+
+
+def test_best_alternative_self_consume_names_hold() -> None:
+    # D=1 dS=-1 pi=.30 w=.01 v=.10: chosen = 0.01 + 0.10 = 0.11; hold = 0.30
+    step = _step(discharge_ac_kwh=1.0, soc_kwh=4.0, stored_energy_value_eur_kwh=0.10)
+    out = _explain(step, Action.SELF_CONSUME, CONFIRMED, import_price=0.30, **_BA)
+    assert out.best_alternative == "hold"
+    assert out.best_alternative_benefit_eur == 0.19
+    assert out.best_alternative_cost_eur == 0.3
+
+
+def test_best_alternative_charge_names_hold() -> None:
+    # I=2 C=2 dS=+2 pi=.10 v=.25: chosen = 0.20 - 0.50 = -0.30; hold n=0 -> 0
+    step = _step(
+        import_kwh=2.0, charge_ac_kwh=2.0, soc_kwh=7.0, stored_energy_value_eur_kwh=0.25
+    )
+    out = _explain(step, Action.CHARGE, CONFIRMED, import_price=0.10, **_BA)
+    assert out.best_alternative == "hold"
+    assert out.best_alternative_benefit_eur == 0.30
+    assert out.best_alternative_cost_eur == 0.0
+
+
+def test_best_alternative_pure_hold_has_no_alternative() -> None:
+    out = _explain(_step(), Action.HOLD, CONFIRMED, **_BA)
+    assert out.best_alternative is None
+    assert out.best_alternative_benefit_eur is None
+    assert out.best_alternative_cost_eur is None
+    assert out.best_alternative_reason == "no_alternative"
+
+
+def test_best_alternative_unconfirmed_tariffs_give_no_figure() -> None:
+    step = _step(discharge_ac_kwh=1.0, soc_kwh=4.0, stored_energy_value_eur_kwh=0.10)
+    out = _explain(step, Action.DISCHARGE, UNCONFIRMED, import_price=0.30, **_BA)
+    assert out.best_alternative_benefit_eur is None
+    assert out.best_alternative_cost_eur is None
+    assert out.best_alternative_reason == "energy_tax_unconfirmed"
+
+
+def test_best_alternative_recovery_charge_has_reason_only() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.recovery_label import (
+        RecoveryStep,
+    )
+
+    step = _step(import_kwh=2.0, charge_ac_kwh=2.0, soc_kwh=7.0)
+    out = _explain(step, Action.CHARGE, CONFIRMED, recovery=RecoveryStep(2.0, 2.0))
+    assert out.best_alternative_benefit_eur is None
+    assert out.best_alternative_cost_eur is None
+    assert out.best_alternative_reason == "recovery_charge"
+
+
+def test_best_alternative_negative_benefit_keeps_reason_and_number() -> None:
+    # charge at pi=.30 with v=0: chosen 0.60... hold 0 -> benefit -0.60
+    step = _step(import_kwh=2.0, charge_ac_kwh=2.0, soc_kwh=7.0)
+    out = _explain(step, Action.CHARGE, CONFIRMED, import_price=0.30, **_BA)
+    assert out.best_alternative_benefit_eur == -0.6
+    assert out.best_alternative_reason == "chosen_worse_than_alternative"
+
+
+def test_explain_decision_best_alternative_leaves_old_fields_and_step_alone() -> None:
+    step = _step(export_kwh=1.5, discharge_ac_kwh=2.0, soc_kwh=3.0)
+    snapshot = repr(step)
+    out = _explain(
+        step, Action.DISCHARGE, CONFIRMED, import_price=0.30, export_price=0.25
+    )
+    assert repr(step) == snapshot
+    assert out.alternative == "hold"
+    import custom_components.alpha_ems_manager.ems.insight.decision_text as mod
+
+    assert "optimizer.model" not in Path(mod.__file__).read_text()

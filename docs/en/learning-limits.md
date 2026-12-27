@@ -183,12 +183,16 @@ ten KPIs.
 - `recurring_cause`: the cause codes flagged by `recurring_faults` with the window as its
   parameter (default stays 7 days); `n_days` excludes days with an unknown cause.
 
-- **Forecast-error KPIs** come from the champion error trend (`load_champion`, `pv_correction`)
-  over the same closed days and do not depend on the finance assumptions:
-  `load_bias_pct`, `pv_bias_pct` (sample-weighted mean of the daily bias) and `load_wape_pct`,
-  `pv_wape_pct` (100 x sum of absolute error / sum of actual). A day stored before the sum of
-  actuals was kept is not counted. WAPE is `unknown` with `mixed_actuals` when a day carries an
-  actual for only part of its samples, and with `zero_actual` when the actual sum is 0.
+- **Forecast-error KPIs** do not depend on the finance assumptions. `load_bias_pct` and
+  `load_wape_pct` come from the forecast history (house load without EV, pooled over the closed
+  days of the window), with the same definition as `load_forecast_metric`
+  (`pooled_bias_pct`, `window_from_summaries`); each carries `definition`
+  (`house_load_without_ev_pooled`). Their reasons are `insufficient_days`, `not_recorded` (no
+  history rows) and `zero_actual` (the actual sum is 0). `pv_bias_pct` (sample-weighted mean of
+  the daily bias) and `pv_wape_pct` (100 x sum of absolute error / sum of actual) still come from
+  the champion error trend (`pv_correction`); a day stored before the sum of actuals was kept
+  is not counted, and PV WAPE is `unknown` with `mixed_actuals` when a day carries an actual for
+  only part of its samples, and with `zero_actual` when the actual sum is 0.
 - `forecast_regret_share`: sum of `missed_forecast_eur` / sum of `missed_eur` over the equal-assumption
   days where both are present (a row without `missed_forecast_eur` is not counted; `zero_regret`
   when the sum of `missed_eur` is 0).
