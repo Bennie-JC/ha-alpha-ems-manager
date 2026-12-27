@@ -1324,6 +1324,11 @@ CONF_PERMIT_BOILER: Final = "permit_boiler"
 CONF_PERMIT_AIRCO: Final = "permit_airco"
 CONF_PERMIT_PV_CURTAIL: Final = "permit_pv_curtail"
 
+#: Plan-authority switch (default off). Plumbing only: nothing reads it yet, so
+#: the executed plan and the inverter writes do not depend on it.
+CONF_EXECUTION_SINGLE_AUTHORITY: Final = "execution_single_authority"
+DEFAULT_EXECUTION_SINGLE_AUTHORITY: Final = False
+
 #: Who steers the battery (the planner), a different axis from the control mode
 #: above, which is only the permission to send. An entry without the key means
 #: the default steering.

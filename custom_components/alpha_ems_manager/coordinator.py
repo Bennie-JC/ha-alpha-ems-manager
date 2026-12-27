@@ -228,6 +228,7 @@ from .const import (
     CONF_EV_KWH_DAY_OVERRIDE,
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_POWER_ENTITY,
+    CONF_EXECUTION_SINGLE_AUTHORITY,
     CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
@@ -334,6 +335,7 @@ from .const import (
     DEFAULT_EMERGENCY_TARGET_WINTER,
     DEFAULT_EMERGENCY_WINTER_END_MONTH,
     DEFAULT_EMERGENCY_WINTER_START_MONTH,
+    DEFAULT_EXECUTION_SINGLE_AUTHORITY,
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_POWER_SIGN,
@@ -2285,6 +2287,8 @@ class SourceConfig:
     price_retention_days: int = DEFAULT_PRICE_RETENTION_DAYS
     #: Log and count the command list at the send site instead of writing.
     dry_run: bool = DEFAULT_DRY_RUN
+    #: Plan-authority switch (default off). Plumbing only: nothing reads it yet.
+    execution_single_authority: bool = DEFAULT_EXECUTION_SINGLE_AUTHORITY
     #: Install and update the managed dashboard (off: leave it as it is).
     auto_dashboard: bool = DEFAULT_AUTO_DASHBOARD
     #: ``model|firmware`` entries the extended dispatch gate accepts; empty = none.
@@ -2515,6 +2519,12 @@ class SourceConfig:
             ),
             price_retention_days=_retention_days(value(CONF_PRICE_RETENTION_DAYS)),
             dry_run=bool(value(CONF_DRY_RUN, DEFAULT_DRY_RUN)),
+            execution_single_authority=(
+                value(
+                    CONF_EXECUTION_SINGLE_AUTHORITY, DEFAULT_EXECUTION_SINGLE_AUTHORITY
+                )
+                is True
+            ),
             auto_dashboard=bool(value(CONF_AUTO_DASHBOARD, DEFAULT_AUTO_DASHBOARD)),
             alphaess_extended_allowlist=str(
                 value(
@@ -17302,6 +17312,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "enabled": self.config.dry_run,
             "dry_run_commands": self._dry_run_commands,
         }
+        report["execution_single_authority"] = self.config.execution_single_authority
         # "Last command sent", not "confirmed": see ``_live_execution_overlay``.
         report["last_successful_write"] = (
             None

@@ -137,6 +137,11 @@ de regelaar vroeg, en waarom hij niet méér vroeg.
 fout die het melden waard is. Het `plan_id` van Stage A hoort wél elke vijftien minuten te
 veranderen — dat is de schuivende horizon.
 
+**Staat de optie enkele plan-autoriteit aan?** Het controlerapport bevat
+`execution_single_authority` (`false`, tenzij je het in de opties aanzet, pagina
+*Regelmodus en toestemmingen*). Standaard uit, en niets leest de optie nog: het uitgevoerde plan en de
+schrijfacties zijn hetzelfde, hoe je hem ook zet.
+
 ---
 
 ## Is een run gestopt voordat zijn rij afliep? (`early_stop`-records)

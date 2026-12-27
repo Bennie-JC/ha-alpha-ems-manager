@@ -140,6 +140,7 @@ from .const import (
     CONF_EV_SHADOW_JOINT_ENABLED,
     CONF_EV_SOC_AGE_ENTITY,
     CONF_EV_SOC_MAX_AGE_MIN,
+    CONF_EXECUTION_SINGLE_AUTHORITY,
     CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
@@ -259,6 +260,7 @@ from .const import (
     DEFAULT_EV_POWER_MIN_W,
     DEFAULT_EV_REQUIRED_ENERGY_KWH,
     DEFAULT_EV_SHADOW_JOINT_ENABLED,
+    DEFAULT_EXECUTION_SINGLE_AUTHORITY,
     DEFAULT_EXPORT_FLOOR_EUR_KWH,
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
@@ -2890,6 +2892,15 @@ def _control_mode_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
         fields[vol.Required(key, default=current(key, False) is True)] = (
             selector.BooleanSelector()
         )
+    fields[
+        vol.Required(
+            CONF_EXECUTION_SINGLE_AUTHORITY,
+            default=current(
+                CONF_EXECUTION_SINGLE_AUTHORITY, DEFAULT_EXECUTION_SINGLE_AUTHORITY
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
     devices = current(CONF_AIRCO_DEVICES, None)
     fields[
         vol.Optional(

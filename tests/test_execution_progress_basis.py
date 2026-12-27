@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -77,3 +78,19 @@ async def test_without_a_plan_efficiency_the_basis_says_unconverted(
     block = await _progress_block(hass, setup_integration, monkeypatch, plan=None)
     assert block["ahead_or_behind_basis"] == "unconverted"
     assert block["ahead_or_behind_kwh"] < -0.1
+
+
+async def test_the_stage_b_report_shows_the_single_authority_option(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The report carries the option: False by default, True once stored."""
+    coordinator = await stage_b_coordinator(hass, setup_integration)
+
+    def run() -> dict:
+        return coordinator._stage_b_report(
+            plan=None, snapshot=None, now=WINDOW_START, mode=CONTROL_MODE_TRIAL
+        )
+
+    assert run()["execution_single_authority"] is False
+    coordinator.config = replace(coordinator.config, execution_single_authority=True)
+    assert run()["execution_single_authority"] is True

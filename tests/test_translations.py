@@ -120,6 +120,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "permit_boiler",
         "permit_airco",
         "permit_pv_curtail",
+        "execution_single_authority",
         "airco_devices",
     ],
     "energy": ["energy_prefill_sources"],

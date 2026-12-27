@@ -972,6 +972,7 @@
           "permit_boiler": "Toestemming: boiler",
           "permit_airco": "Toestemming: airco",
           "permit_pv_curtail": "Toestemming: PV-begrenzing",
+          "execution_single_authority": "Uitvoering: één plan-autoriteit",
           "airco_devices": "Airco-apparaten"
         },
         "data_description": {
@@ -981,6 +982,7 @@
           "permit_boiler": "Standaard uit. Staat opdrachten aan de boiler toe.",
           "permit_airco": "Standaard uit. Staat opdrachten aan de airco-apparaten toe.",
           "permit_pv_curtail": "Standaard uit. Staat PV-begrenzingsopdrachten toe.",
+          "execution_single_authority": "Standaard uit. Gereserveerd voor een latere plan-autoriteit-fix; het verandert nu niets.",
           "airco_devices": "De airco-apparaten (met een climate-entiteit) die een setpoint mogen krijgen. Optioneel; zonder wordt niets verstuurd."
         }
       },

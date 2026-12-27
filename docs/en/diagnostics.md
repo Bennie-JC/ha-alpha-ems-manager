@@ -138,6 +138,10 @@ controller asked for, and why it did not ask for more.
 That is a bug worth reporting. Stage A's `plan_id` *should* change every fifteen minutes —
 that is the rolling horizon.
 
+**Is the single-authority option on?** The control report carries `execution_single_authority`
+(`false` unless you switched it on in the options, page *Control mode and permits*). It is off by default and
+nothing reads it yet: the executed plan and the writes are the same whichever way it is set.
+
 ---
 
 ## Was a run stopped before its row ended? (`early_stop` records)
