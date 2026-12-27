@@ -99,6 +99,7 @@ from .ems.emergency_reserve.runtime import (
 from .ems.ev.const import CONF_EV_GRID_IMPORT_LIMIT_KW
 from .ems.ev.exit_checks import build_shadow_exit_checks
 from .ems.ev.plan_compare import start_plan_summary
+from .ems.ev.switch_over import build_switch_over
 from .ems.execution.decision import QuarterDecision, effective_hold_label
 from .ems.execution.decision import as_view as decision_view
 from .ems.execution.room_block import RoomBlockState, block_reason
@@ -4710,6 +4711,15 @@ def _ev_shadow_exit_checks(coordinator: Any, ems_shadow: Any) -> list[dict[str, 
     return build_shadow_exit_checks(write_state, outcome, limit)
 
 
+def _ev_switch_over(coordinator: Any, checks: list[dict[str, Any]]) -> dict[str, Any]:
+    """Read-only shadow-to-live order and state; names the blocking check."""
+    try:
+        stage = ev_options(coordinator).get("ev_control_stage")
+    except Exception:
+        stage = None
+    return build_switch_over(stage, checks, EV_WRITE_TIME_TO_LIVE_MINUTES)
+
+
 def _boiler_shadow_exit_checks(
     coordinator: Any, ems_shadow: Any, settlement: dict[str, Any]
 ) -> list[dict[str, Any]]:
@@ -5561,6 +5571,9 @@ async def async_get_config_entry_diagnostics(
             getattr(ems_shadow, "shadow_joint", None)
         )
     report["ev_shadow_exit_checks"] = _ev_shadow_exit_checks(coordinator, ems_shadow)
+    report["ev_switch_over"] = _ev_switch_over(
+        coordinator, report["ev_shadow_exit_checks"]
+    )
     report["boiler_shadow_exit_checks"] = _boiler_shadow_exit_checks(
         coordinator, ems_shadow, _boiler_settlement_7d(coordinator)
     )

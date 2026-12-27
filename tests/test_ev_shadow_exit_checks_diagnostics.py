@@ -58,3 +58,56 @@ async def test_checks_unknown_when_runner_lacks_hook(
     statuses = {c["name"]: c["status"] for c in payload["ev_shadow_exit_checks"]}
     assert statuses["charger_write_readback"] == "unknown"
     assert statuses["plan_restore_after_restart"] == "unknown"
+
+
+async def test_switch_over_names_the_blocking_check(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "ev_grid_import_limit_kw": 9.0},
+    )
+    shadow = setup_integration.runtime_data.ems_shadow
+    shadow._ev_plan_restore_outcome = "restored"
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["ev_switch_over"]
+    assert block["ready_for_live"] is False
+    assert block["blocking_check"] == "charger_write_readback"
+    assert block["blocking_status"] == "unknown"
+    assert block["order"][0] == "exit_checks_green"
+    assert block["dead_man_ttl_min"] == 30
+    json.dumps(block)
+
+
+async def test_switch_over_ready_when_every_check_is_ok(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from datetime import UTC, datetime
+
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "ev_grid_import_limit_kw": 9.0},
+    )
+    shadow = setup_integration.runtime_data.ems_shadow
+    shadow._ev_plan_restore_outcome = "restored"
+    shadow.ev_write.last_written = 10.0
+    shadow.ev_write.written_at = datetime.now(UTC)
+    shadow.ev_write.readback_matches_write = True
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "ev_switch_over"
+    ]
+    assert block["ready_for_live"] is True
+    assert block["blocking_check"] is None
+
+
+def test_switch_over_builder_edge_cases() -> None:
+    from custom_components.alpha_ems_manager.ems.ev.switch_over import (
+        build_switch_over,
+    )
+
+    assert build_switch_over("shadow", None, 30)["ready_for_live"] is False
+    assert build_switch_over(None, [], 30)["blocking_check"] is None
+    block = build_switch_over(
+        "live", [{"name": "a", "status": "ok"}, {"name": "b", "status": "missing"}], 30
+    )
+    assert (block["blocking_check"], block["blocking_status"]) == ("b", "missing")

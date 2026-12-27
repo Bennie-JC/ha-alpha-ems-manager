@@ -277,6 +277,16 @@ The steering status shows the blocker `ev.shadow` when the charger is permitted 
 
 Unknown EV plan sensors name the reason in `unavailable_reason` (`not_connected`, `not_planned`, `ev_shadow_only`); with `not_connected` they also carry `applicable: false` and `not_applicable_reason: ev_not_connected`; see [Sensors and entities](entities.md#ev-sensors).
 
+## Switching from shadow to live: order and fallback
+
+Go live in this order:
+
+1. Every check of the Diagnostics `ev_shadow_exit_checks` block is `ok`. The read-only `ev_switch_over` block shows this: `ready_for_live`, and while it is `false` the name and status of the first blocking check in `blocking_check` and `blocking_status`. It never switches the stage itself; you set `ev_control_stage` to `live` yourself.
+2. The first live cycle reads the charger status before it sends anything (the same status read the writer always uses, no second read). Only then does the release command or the limit write follow.
+3. Every limit write carries `time_to_live` (30 minutes) and is renewed at half of it.
+
+Fallback when Alpha EMS stops (dead-man): the charger drops the limit by itself when the time to live ends and returns to its own behaviour. After a restart a restored write that is already past its time to live is treated as expired and cleared, and an off intent then sends nothing. `ev_switch_over` also shows `dead_man_ttl_min`.
+
 ---
 
 ## Further reading

@@ -1488,3 +1488,47 @@ def test_shadow_read_test_keeps_verdict_when_charger_unreadable(released):
     runner = _runner(_intent(10.0))
     asyncio.run(runner._write_ev(coord))
     assert runner.ev_write.readback_matches_write is None
+
+
+# -- switch-over order and dead-man fallback ----------------------------------
+
+
+def test_first_live_cycle_reads_status_before_any_write(released, monkeypatch):
+    order: list[str] = []
+    hass = _hass()
+    inner = hass.services.async_call.side_effect
+
+    async def call(domain, service, data, **kw):
+        order.append(f"write:{service}")
+        return await inner(domain, service, data, **kw)
+
+    hass.services.async_call = AsyncMock(side_effect=call)
+    hass.services.has_service = lambda *_: True
+
+    def status(_hass, _options):
+        order.append("read_status")
+        return "awaiting_start"
+
+    monkeypatch.setattr(easee_write, "read_easee_status", status)
+    r = _write(hass, _intent(10.0), _options())
+    assert r.status == "written"
+    assert order[0] == "read_status"
+    assert order.index("read_status") < min(
+        i for i, e in enumerate(order) if e.startswith("write:")
+    )
+
+
+def test_restored_entry_past_ttl_is_expired_and_off_intent_sends_nothing(released):
+    written = _written_state(NOW)
+    later = NOW + timedelta(minutes=EV_WRITE_TIME_TO_LIVE_MINUTES)
+    restored = EvWriteState()
+    assert restored.restore(written.snapshot(), later) is False
+    assert restored.last_written is None
+    # An entry that expires after the restore is cleared by the next cycle.
+    held = EvWriteState()
+    assert held.restore(written.snapshot(), NOW + timedelta(minutes=1))
+    hass = _hass()
+    r = _write(hass, _intent(0.0, on=False), _options(), state=held, now=later)
+    assert r.status == "unchanged"
+    assert held.last_written is None and held.written_at is None
+    hass.services.async_call.assert_not_called()

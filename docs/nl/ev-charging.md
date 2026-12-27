@@ -284,6 +284,16 @@ De sturingsstatus toont de blokkade `ev.shadow` als de lader toestemming heeft m
 
 Onbekende EV-plansensoren noemen de reden in `unavailable_reason` (`not_connected`, `not_planned`, `ev_shadow_only`); bij `not_connected` dragen ze ook `applicable: false` en `not_applicable_reason: ev_not_connected`; zie [Sensoren en entiteiten](entities.md#ev-sensoren).
 
+## Van shadow naar live: volgorde en terugval
+
+Ga in deze volgorde live:
+
+1. Elke controle van het Diagnostics-blok `ev_shadow_exit_checks` is `ok`. Het alleen-lezen blok `ev_switch_over` toont dit: `ready_for_live`, en zolang dat `false` is de naam en status van de eerste blokkerende controle in `blocking_check` en `blocking_status`. Het schakelt zelf nooit de stage om; jij zet `ev_control_stage` zelf op `live`.
+2. De eerste live cyclus leest de laadpaalstatus voordat er iets wordt verstuurd (dezelfde statuslezing die de schrijver altijd gebruikt, geen tweede lezing). Pas daarna volgt het release-commando of de limietwrite.
+3. Elke limietwrite draagt `time_to_live` (30 minuten) en wordt op de helft vernieuwd.
+
+Terugval als Alpha EMS stopt (dead-man): de laadpaal laat de limiet zelf vallen als de time to live afloopt en keert terug naar zijn eigen gedrag. Een na een herstart teruggezette write die al voorbij de time to live is, geldt als verlopen en wordt gewist; een uit-intentie verstuurt dan niets. `ev_switch_over` toont ook `dead_man_ttl_min`.
+
 ## Verder lezen
 
 [Configuratie](configuration.md) · [Veiligheid en bediening](control-and-safety.md) ·
