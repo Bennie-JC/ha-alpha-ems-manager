@@ -556,6 +556,88 @@ def test_criterion_met_is_not_read_outside_diagnostics_code():
             assert path.name in {"flex_shadow.py"}, path
 
 
+def test_criterion_met_only_in_flex_shadow_module():
+    hits = {
+        path.relative_to(PKG).as_posix()
+        for path in PKG.rglob("*.py")
+        if "criterion_met" in path.read_text()
+    }
+    assert hits == {"ems/forecast/flex_shadow.py"}
+
+
+def _prefixed(prefix, i, **over):
+    row = _prow(i)
+    for k in ("bias", "wape", "under"):
+        row[f"{prefix}{k}_corrected_pct"] = row.pop(f"{k}_corrected_pct")
+    if prefix:
+        # the plain corrected fields must be ignored for a prefixed gate
+        row.update(bias_corrected_pct=99.0, wape_corrected_pct=99.0)
+        row.update(under_corrected_pct=99.0)
+    row.update(over)
+    return row
+
+
+@pytest.mark.parametrize("prefix", ["", "ratio2_", "intraday_"])
+def test_promotion_prefix_pass_and_fails(prefix):
+    good = [_prefixed(prefix, i) for i in range(7)]
+    assert fs.promotion_status(good, prefix=prefix)["criterion_met"] is True
+    bias = [
+        _prefixed(prefix, i, **{f"{prefix}bias_corrected_pct": 15.0}) for i in range(7)
+    ]
+    assert fs.promotion_status(bias, prefix=prefix)["reason"] == "bias_too_high"
+    under = [_prefixed(prefix, i) for i in range(7)]
+    under[3][f"{prefix}under_corrected_pct"] = 6.0
+    out = fs.promotion_status(under, prefix=prefix)
+    assert out["reason"] == "under_forecast_risk"
+    assert out["thresholds"] == fs.promotion_thresholds()
+
+
+def test_promotion_default_prefix_identical_to_explicit_empty():
+    rows = _good()
+    assert fs.promotion_status(rows) == fs.promotion_status(rows, prefix="")
+
+
+@pytest.mark.parametrize("prefix", ["ratio2_", "intraday_"])
+def test_promotion_prefixed_fields_missing_collects_days(prefix):
+    out = fs.promotion_status(_good(), prefix=prefix)
+    assert out["reason"] == "collecting_days"
+    assert out["criterion_met"] is False
+    assert out["days"] == 0
+
+
+def _frow(day, flag, fast, slow):
+    row = {"day": day, "absence_flag": flag}
+    if fast is not None:
+        row["ratio2_wape_corrected_pct"] = fast
+    if slow is not None:
+        row["wape_corrected_pct"] = slow
+    return row
+
+
+def test_flagged_days_counts_only_complete_flagged_rows():
+    rows = [
+        _frow("2026-02-03", True, 10.0, 20.0),
+        _frow("2026-02-01", True, 5.0, 8.0),
+        _frow("2026-02-02", True, 5.0, None),
+        _frow("2026-02-04", False, 1.0, 9.0),
+    ]
+    out = fs.flagged_days_summary(rows)
+    assert out["count"] == 2 == len(out["days"])
+    assert out["fast_better"] == 2
+    assert [d["day"] for d in out["days"]] == ["2026-02-01", "2026-02-03"]
+    assert out["days"][0] == {
+        "day": "2026-02-01",
+        "fast_wape_pct": 5.0,
+        "slow_wape_pct": 8.0,
+    }
+
+
+def test_flagged_days_empty_form():
+    empty = {"count": 0, "fast_better": 0, "days": []}
+    assert fs.flagged_days_summary([]) == empty
+    assert fs.flagged_days_summary([_frow("2026-02-01", False, 1.0, 2.0)]) == empty
+
+
 def test_indicative_eur_apportions_by_error_ratio():
     assert fs.indicative_eur(0.40, 10.0, 4.0) == pytest.approx(0.24)
 
