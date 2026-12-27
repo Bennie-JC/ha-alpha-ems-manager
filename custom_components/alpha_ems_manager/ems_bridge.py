@@ -382,6 +382,9 @@ class BridgeResult:
     # Netting budget the LP used (see ``_netting_exports``), or None when no
     # marginal-export result applied (no netting window, flat haircut).
     netting: dict[str, Any] | None = None
+    # Which SoC started row 0: ``live``, ``quarter_start`` or ``fallback`` (the
+    # quarter-start anchor was on but unusable). None when no problem was built.
+    soc0_anchor: str | None = None
     # Devices whose load could not be built (left out of the problem).
     device_build_failed: tuple[str, ...] = ()
 
@@ -992,10 +995,9 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
     netting_report: dict[str, Any] = {}
     if netted:
         exports = _netting_exports(snap, imports, exports, off, ac, netting_report)
-    soc = min(
-        max(snap.soc_kwh, 0.0),
-        battery.capacity_kwh * battery.max_soc_frac,
-    )
+    soc_hi = battery.capacity_kwh * battery.max_soc_frac
+    live_soc = min(max(snap.soc_kwh, 0.0), soc_hi)
+    soc, soc0_anchor = _soc0_with_anchor(snap, live_soc, soc_hi)
     hurdle, battery = _hurdle_and_wear(snap, battery)
     export_margins = _export_margins(snap, start, steps, imports)
     scenario_bands = None
@@ -1055,8 +1057,38 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         OK,
         export_clamped_steps=clamped,
         netting=netting_report or None,
+        soc0_anchor=soc0_anchor,
         device_build_failed=tuple(sorted(set(device_failed))),
     )
+
+
+def _soc0_with_anchor(
+    snap: BridgeSnapshot, live_soc: float, soc_hi: float
+) -> tuple[float, str]:
+    """The SoC that starts row 0 and the anchor label.
+
+    Row 0 is a full quarter step, so with ``plan_quarter_start_soc_anchor`` on it
+    starts at the quarter-start SoC instead of the live one. An unknown anchor, an
+    unknown power limit or an anchor further from the live SoC than the battery
+    can move in one quarter falls back to the live SoC.
+    """
+    if not snap.plan_quarter_start_soc_anchor:
+        return live_soc, "live"
+    anchor = snap.quarter_start_soc_kwh
+    powers = [
+        x
+        for x in (snap.battery_max_charge_kw, snap.battery_max_discharge_kw)
+        if _fin(x)
+    ]
+    max_kw = max(powers) if powers else 0.0
+    if (
+        not _fin(anchor)
+        or not _fin(snap.soc_kwh)
+        or max_kw <= 0
+        or abs(anchor - snap.soc_kwh) > max_kw * STEP_H
+    ):
+        return live_soc, "fallback"
+    return min(max(float(anchor), 0.0), soc_hi), "quarter_start"
 
 
 def _make_problem(
