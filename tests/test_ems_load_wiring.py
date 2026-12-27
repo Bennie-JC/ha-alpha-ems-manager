@@ -201,14 +201,41 @@ def _day(offset: int) -> DayRecord:
     )
 
 
-def _wcoord(enabled: bool = True, extra: dict | None = None, base=BASE):
+def _gate(promoted: bool, switched: bool = False) -> dict:
+    """Synthetic challenger gate: 14 closed days, challenger 20% better or not."""
+    chal = 0.8 if promoted else 1.2
+    recent = [
+        {
+            "day": (NOW.date() - timedelta(days=d)).isoformat(),
+            "champion_mae_kwh": 1.0,
+            "challenger_mae_kwh": chal,
+            "champion_bias_pct": 1.0,
+            "challenger_bias_pct": 1.0,
+            "n": 96,
+        }
+        for d in range(1, 15)
+    ]
+    return {"streak": 0, "last_day": None, "switched": switched, "recent": recent}
+
+
+def _wcoord(
+    enabled: bool = True,
+    extra: dict | None = None,
+    base=BASE,
+    promoted: bool = True,
+    switched: bool = False,
+):
     coord = _coord(_trained_state())
     options = {"weather_load_enabled": enabled, **(extra or {})}
     coord.entry = SimpleNamespace(data={}, options=options)
     coord.weather = WeatherState(primary=_fetch())
     coord.store.learned_days.return_value = [_day(2), _day(1)]
     thermal = {"base": base, "heating": dict(HEATING_OK)} if base is not None else {}
-    coord.ems_learned = LearnedState(load=_trained_state(), thermal=thermal)
+    coord.ems_learned = LearnedState(
+        load=_trained_state(),
+        thermal=thermal,
+        extra={"challenger": _gate(promoted, switched)},
+    )
     return coord
 
 
@@ -221,15 +248,71 @@ def _load(coord, legacy="view"):
     return ems_runner._load_series(coord, NOW, view, legacy)
 
 
-def test_explicit_off_keeps_learned_and_absent_option_uses_default_on():
-    off, source = _load(_wcoord(enabled=False))
+def _absent(coord):
+    coord.entry = SimpleNamespace(data={}, options={})
+    return coord
+
+
+@pytest.mark.parametrize("option", ["absent", True])
+def test_not_promoted_keeps_learned_even_when_allowed(option):
+    coord = _wcoord(promoted=False)
+    if option == "absent":
+        _absent(coord)
+    series, source = _load(coord)
     assert source == "learned"
-    absent_coord = _wcoord()
-    absent_coord.entry = SimpleNamespace(data={}, options={})
-    absent, absent_source = _load(absent_coord)
-    # Default is on: an install without the option uses the composed model.
-    assert absent_source == "weather"
-    assert absent != off
+    assert series.p50 == _load(_wcoord(enabled=False))[0].p50
+    assert coord._ems_load_fallback == "shadow_not_promoted"
+
+
+def test_promoted_uses_weather_and_absent_option_is_allowed():
+    off, _ = _load(_wcoord(enabled=False))
+    series, source = _load(_absent(_wcoord(promoted=True)))
+    assert source == "weather"
+    assert series.p50 != off.p50
+
+
+def test_stored_switched_without_promotion_does_not_activate():
+    assert _load(_wcoord(promoted=False, switched=True))[1] == "learned"
+
+
+def test_explicit_off_never_uses_weather_even_when_promoted():
+    coord = _wcoord(enabled=False, promoted=True, switched=True)
+    coord._ems_issued_challenger = {}
+    assert _load(coord)[1] == "learned"
+    assert coord._ems_issued_challenger == {}
+
+
+def test_shadow_is_scored_while_not_promoted():
+    coord = _wcoord(promoted=False)
+    coord._ems_issued_challenger = {}
+    coord._ems_issued_components = {}
+    assert _load(coord)[1] == "learned"
+    assert coord._ems_issued_challenger
+    # Shadow composition does not change what other consumers see.
+    assert coord._ems_issued_components == {}
+
+
+def test_control_returns_to_learned_after_promotion_is_lost():
+    coord = _wcoord(promoted=True)
+    assert _load(coord)[1] == "weather"
+    coord.ems_learned = LearnedState(
+        load=_trained_state(),
+        thermal=coord.ems_learned.thermal,
+        extra={"challenger": _gate(False, switched=True)},
+    )
+    assert _load(coord)[1] == "learned"
+
+
+def test_promotion_error_falls_back_to_shadow(monkeypatch):
+    coord = _wcoord(promoted=True)
+    coord._ems_issued_challenger = {}
+
+    def boom(*a, **k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(ems_runner, "promotion_status", boom)
+    assert _load(coord)[1] == "learned"
+    assert coord._ems_issued_challenger
 
 
 def test_weather_source_selected():
@@ -306,7 +389,11 @@ def _hcoord(heating=HEATING_OK, temp: float = 5.0, extra: dict | None = None):
     thermal = {"base": BASE}
     if heating is not None:
         thermal["heating"] = heating
-    coord.ems_learned = LearnedState(load=_trained_state(), thermal=thermal)
+    coord.ems_learned = LearnedState(
+        load=_trained_state(),
+        thermal=thermal,
+        extra={"challenger": _gate(True)},
+    )
     return coord
 
 

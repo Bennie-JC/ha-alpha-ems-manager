@@ -295,6 +295,7 @@ from .ems.forecast.load_components import (
     heating_energy_kwh,
     learn_heating_pattern,
 )
+from .ems.forecast.load_promotion import promotion_status
 from .ems.forecast.multiday import extend_days, extend_load_days
 from .ems.forecast.price import PriceForecaster
 from .ems.forecast.run_profile import learn_run_profile
@@ -2457,6 +2458,10 @@ def _boiler_quarters(
     return [profile[slot] for slot in slots]
 
 
+#: Runner reason while the weather load is scored in shadow, not yet promoted.
+FALLBACK_NOT_PROMOTED = "shadow_not_promoted"
+
+
 def _weather_load(
     coordinator: Any,
     now: datetime,
@@ -2465,22 +2470,14 @@ def _weather_load(
 ) -> ForecastSeries | None:
     """The weather-driven house load, or ``None`` to use the next source.
 
-    ``None`` when neither the option is on nor the challenger gate has
-    switched, the airco is modelled (the series is a whole-house total), an
-    input is missing or anything raises.
+    The series is composed (and scored in shadow) whenever the owner has not
+    switched the option off, but it is returned only once the promotion
+    criterion is met on the same-basis gate records. ``None`` also when the
+    airco is modelled (the series is a whole-house total), an input is missing
+    or anything raises. The latched ``switched`` flag never steers.
     """
     options = entry_options(coordinator)
-    try:
-        enabled = (
-            options.get(CONF_WEATHER_LOAD_ENABLED, DEFAULT_WEATHER_LOAD_ENABLED) is True
-            or read_gate(coordinator.ems_learned)["switched"] is True
-        )
-    except Exception as err:
-        _LOGGER.debug("EMS challenger gate not readable (%s)", err)
-        enabled = (
-            options.get(CONF_WEATHER_LOAD_ENABLED, DEFAULT_WEATHER_LOAD_ENABLED) is True
-        )
-    if not enabled:
+    if options.get(CONF_WEATHER_LOAD_ENABLED, DEFAULT_WEATHER_LOAD_ENABLED) is False:
         _set_comparison_disabled(coordinator, True)
         return None
     try:
@@ -2545,10 +2542,24 @@ def _weather_load(
         return None
     if len(series.p50) != steps:
         return None
+    _remember_challenger(coordinator, series, start)
+    if not _promotion_met(coordinator, now, view):
+        _set_fallback(coordinator, FALLBACK_NOT_PROMOTED)
+        return None
     _set_fallback(coordinator, reason)
     _remember_components(coordinator, series, components)
-    _remember_challenger(coordinator, series, start)
     return series
+
+
+def _promotion_met(coordinator: Any, now: datetime, view: RefreshView) -> bool:
+    """Whether the weather load has proven itself; ``False`` on any error."""
+    try:
+        records = read_gate(coordinator.ems_learned)["recent"]
+        today = now.astimezone(view.tz).date()
+        return promotion_status(records, today)["criterion_met"] is True
+    except Exception as err:
+        _LOGGER.debug("EMS weather load promotion not readable (%s)", err)
+        return False
 
 
 def _set_fallback(coordinator: Any, reason: str) -> None:

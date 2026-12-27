@@ -6,9 +6,10 @@ where ``recent`` holds up to ``RECORD_WINDOW_DAYS`` same-basis per-day records
 (MAE and bias of both forecasters). Unknown extra
 keys survive unchanged, so no schema version bump is needed.
 
-Once ``switched`` is true the runner chooses the weather load series even when
-the ``CONF_WEATHER_LOAD_ENABLED`` option is switched off explicitly; the option
-is on by default.
+The latched ``switched`` flag is informational only: the runner uses the weather
+load series solely when ``load_promotion.promotion_status`` is met on ``recent``.
+``CONF_WEATHER_LOAD_ENABLED`` is an owner permission (explicit off keeps the
+model in shadow forever; on, the default, means allowed once proven).
 """
 
 from __future__ import annotations

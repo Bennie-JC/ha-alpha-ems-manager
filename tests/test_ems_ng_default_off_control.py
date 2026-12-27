@@ -268,5 +268,5 @@ def test_only_the_six_classified_modules_call_a_service() -> None:
 
 
 def test_weather_load_model_is_on_by_default() -> None:
-    """The temperature-aware load model is on by default."""
+    """The temperature-aware load model is allowed by default (used once proven)."""
     assert const.DEFAULT_WEATHER_LOAD_ENABLED is True
