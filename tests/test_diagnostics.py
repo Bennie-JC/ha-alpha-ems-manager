@@ -45,6 +45,7 @@ async def test_diagnostics_report_every_documented_section(
         "ems_shadow",
         "ev_sessions",
         "ev_shadow_exit_checks",
+        "boiler_shadow_exit_checks",
         "climate_rooms",
         "shadow_log",
         "ev_write",
@@ -143,6 +144,8 @@ async def test_diagnostics_report_every_documented_section(
         "hold_value_shadow",
         # When the current LP plan was computed (#2823).
         "plan_meta",
+        # Why the plan may leave energy above reserve unused (#4511).
+        "plan_residual_explain",
         # Stored finance day rows and their aggregates (#2824).
         "finance_days",
         "savings_definitions",
@@ -3796,6 +3799,19 @@ async def test_options_block_is_the_redacted_effective_merge(
     json.dumps(block)
 
 
+async def test_options_block_shows_the_ev_charge_stop_time(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    for stored in ("03:00:00", None):
+        hass.config_entries.async_update_entry(
+            setup_integration,
+            options={**setup_integration.options, "ev_charge_stop_time": stored},
+        )
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+        assert payload["options"]["ev_charge_stop_time"] == stored
+        json.dumps(payload["options"])
+
+
 async def test_unloaded_entry_reports_the_options_block(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -4989,6 +5005,9 @@ def _assert_populated_reconciliation(block: dict) -> None:
     # Ledger: total_eur - self_consumption_total_eur; evaluation: plain - actual.
     assert (first["ledger_saving_eur"], first["evaluation_saving_eur"]) == (4.0, 0.5)
     assert first["difference_eur"] == 3.5
+    assert set(first["terms"]) == {"ledger_soc_adjust_eur", "load_basis_offset_eur"}
+    assert "explained_eur" in first and "unexplained_eur" in first
+    assert "common_total_explained_eur" in block
     assert (second["ledger_saving_eur"], second["evaluation_saving_eur"]) == (0.5, 0.5)
     assert second["difference_eur"] == 0.0
     assert block["only_in_ledger"] == ["2026-11-30"]
@@ -6424,3 +6443,20 @@ def test_boiler_energy_decomposition_sub_keys_are_pinned() -> None:
         "heat_up_kwh_el",
         "legionella_extra_kwh_el",
     }
+
+
+def test_ev_shadow_joint_block_pins_the_nested_negative_price_keys() -> None:
+    """``ev_shadow_joint.negative_price`` has exactly the three counters (#4428)."""
+    from custom_components.alpha_ems_manager.ems.insight import shadow_joint as sj
+    from custom_components.alpha_ems_manager.ems.insight.shadow_joint_report import (
+        shadow_joint_block,
+    )
+
+    block = shadow_joint_block(sj.ShadowJointResult(status="ok"))
+    assert set(block["negative_price"]) == {
+        "negative_bare_quarters",
+        "negative_all_in_quarters",
+        "exception_quarters_used",
+    }
+    assert all(v is None for v in block["negative_price"].values())
+    json.dumps(block)

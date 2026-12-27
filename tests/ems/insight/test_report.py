@@ -518,3 +518,20 @@ def test_report_tolerates_a_snapshot_with_every_plan_field_cleared() -> None:
         assert out[key] is None, key
     assert out["fallback_reason"] == "no_solver"
     json.dumps(out)
+
+
+def test_hindsight_worse_flag_and_gap_are_shown() -> None:
+    gaps = {"cost_gap_eur": 0.06, "end_soc_gap_kwh": 3.0}
+    cmp = _settle(
+        {
+            **_SETTLED,
+            "flags": ["hindsight_worse_than_baseline"],
+            "hindsight_vs_baseline": gaps,
+        },
+        assumptions=_SET,
+    )
+    assert "hindsight_worse_than_baseline" in cmp["flags"]
+    assert cmp["hindsight_vs_baseline"] == gaps
+    old = _settle(_SETTLED, assumptions=_SET)
+    assert old["hindsight_vs_baseline"] is None
+    assert "hindsight_worse_than_baseline" not in old["flags"]

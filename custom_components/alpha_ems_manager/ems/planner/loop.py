@@ -25,6 +25,9 @@ _LOGGER = logging.getLogger(__name__)
 BOILER_INFEASIBLE = "boiler_infeasible"
 AIRCO_INFEASIBLE = "airco_infeasible"
 EV_INFEASIBLE = "ev_infeasible"
+# Last resort: the plan could only be solved without the grid import cap.
+IMPORT_LIMIT_INFEASIBLE = "import_limit_infeasible"
+IMPORT_LIMIT = "import_limit"
 
 # Cumulative retry ladder after an infeasible LP: (device key, reason, load
 # type). The last step (battery only) drops every remaining load as well.
@@ -197,6 +200,8 @@ class PlannerLoop:
     ) -> tuple[PlanResult | None, tuple[str, ...]]:
         """Solve cumulative variants without boiler, airco, EV, then battery only.
 
+        When the problem has an import cap, a final variant also drops the cap.
+
         Stops at the first success; a variant that removes nothing new is
         skipped without a solve. Returns ``(None, ())`` when none succeeds.
         """
@@ -208,8 +213,16 @@ class PlannerLoop:
             variants.append((key, current if key in _present(problem) else None))
         # Battery only: also removes any other remaining load.
         variants.append((None, replace(current, loads=()) if current.loads else None))
+        if problem.max_import_kw is not None:
+            # Last resort: battery only and without the import cap.
+            variants.append(
+                (
+                    IMPORT_LIMIT,
+                    replace(current, loads=(), max_import_kw=None),
+                )
+            )
         for key, variant in variants:
-            if key is not None and key in _present(problem):
+            if key == IMPORT_LIMIT or (key is not None and key in _present(problem)):
                 removed.append(key)
             if variant is None:
                 continue
@@ -289,6 +302,8 @@ class PlannerLoop:
                 now, self._last.price_set_id, self._last.forecast_stamp
             )
         reasons = {key: why for key, why, _t in _LADDER if key in dropped}
+        if IMPORT_LIMIT in dropped:
+            reasons[IMPORT_LIMIT] = IMPORT_LIMIT_INFEASIBLE
         boiler_dropped = status == "ok" and "boiler" in dropped
         return PlannerOutcome(
             plan if status == "ok" else None,

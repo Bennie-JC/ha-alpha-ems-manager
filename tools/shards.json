@@ -184,6 +184,9 @@
    "tests/test_reserve_model.py",
    "tests/test_reserve_published.py",
    "tests/test_shadow_diagnostic_fixes.py",
+   "tests/test_simulation_bundle.py",
+   "tests/test_simulation_dump_reader.py",
+   "tests/test_simulation_replan.py",
    "tests/test_source_availability_visibility.py",
    "tests/test_stage_b_mutations.py",
    "tests/test_strategy_sim.py"

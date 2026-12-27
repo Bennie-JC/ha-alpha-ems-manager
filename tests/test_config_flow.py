@@ -3007,3 +3007,19 @@ def test_write_budget_constraint_config_default_is_off() -> None:
     from custom_components.alpha_ems_manager.coordinator import SourceConfig
 
     assert SourceConfig.__dataclass_fields__["write_budget_constraint"].default is False
+
+
+@pytest.mark.parametrize("bad", ["25:99:00", "junk", "2:30pm"])
+async def test_the_ev_page_rejects_an_invalid_charge_stop_time(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, bad: str
+) -> None:
+    """An unparsable stop time never reaches the stored options."""
+    result = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "ev"}
+    )
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], {"ev_charge_stop_time": bad}
+        )
+    assert setup_integration.options.get("ev_charge_stop_time") != bad

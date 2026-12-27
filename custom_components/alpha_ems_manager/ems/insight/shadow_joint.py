@@ -61,6 +61,10 @@ class ShadowJointResult:
     battery_to_car_kwh: float | None = None
     battery_to_car_quarters: int | None = None
     need_source: str | None = None
+    #: Car charge stop time (local ``HH:MM``, ``None`` = bound off) and the kWh
+    #: the bound removes from the reachable need; set by the runner.
+    stop_time_local: str | None = None
+    stop_shortfall_kwh: float | None = None
     import_limit_kw: float | None = None
     import_limit_source: str | None = None
     #: Joint and side plan priced on one basis (``price_plan_kw`` dicts) and the
@@ -94,6 +98,10 @@ class ShadowJointResult:
     #: Real EV cause (``EvInputs.reason``, e.g. ``not_connected``) beside
     #: ``reason == no_ev_spec``; ``None`` otherwise. Set by the runner.
     ev_reason: str | None = None
+    #: Negative-price counters (``negative_bare_quarters``,
+    #: ``negative_all_in_quarters``, ``exception_quarters_used``); set by the
+    #: runner, memory only. ``None`` without them.
+    negative_price: dict[str, int | None] | None = None
 
 
 def skipped(reason: str) -> ShadowJointResult:
@@ -251,6 +259,8 @@ def executed_import_check(
     limit_kw: float | None,
     shadow: Any,
     cause: str | None,
+    cap_dropped: bool = False,
+    ev_load_deducted_kw: float = 0.0,
 ) -> dict[str, Any]:
     """Would the import limit bind the plan that is actually executed? Read-only.
 
@@ -275,6 +285,9 @@ def executed_import_check(
         "limit_kw": limit_kw,
         "quarters_over": len(over),
         "max_excess_kw": max(over) if over else 0.0,
+        "cap_applied": getattr(problem, "max_import_kw", None) is not None,
+        "cap_dropped": bool(cap_dropped),
+        "ev_load_deducted_kw": float(ev_load_deducted_kw),
     }
     if limit_kw is None:
         out["status"] = EXECUTED_IMPORT_NO_LIMIT
@@ -289,6 +302,44 @@ def executed_import_check(
     else:
         out["status"] = EXECUTED_IMPORT_OK
     return out
+
+
+def negative_price_counts(
+    plan: Any, problem: Any, bare_prices: Any = None
+) -> dict[str, Any]:
+    """Quarters with a negative bare and a negative all-in price, and the used ones.
+
+    ``exception_quarters_used`` counts the negative-all-in quarters in which the
+    plan runs two or more of grid charge, EV and boiler. ``bare_prices`` is the
+    market price per step (``None`` entries or ``None``: not known, reported as
+    ``None``). Diagnostics only.
+    """
+    all_in = getattr(problem, "all_in_import_price", None)
+    if all_in is None:
+        return {}
+    negative = {t for t, p in enumerate(all_in) if float(p) < 0.0}
+    used = 0
+    for t in negative:
+        if t >= len(plan.steps):
+            continue
+        count = int(plan.steps[t].grid_charge_kwh > 1e-5)
+        for kind in ("ev", "boiler"):
+            series = plan.loads.get(kind)
+            if series is not None and t < len(series) and series[t] > 1e-5:
+                count += 1
+        used += int(count >= 2)
+    bare = None
+    if bare_prices is not None:
+        known = [p for p in bare_prices if p is not None]
+        if len(known) == len(bare_prices):
+            bare = sum(1 for p in known if float(p) < 0.0)
+    return {
+        "negative_price": {
+            "negative_bare_quarters": bare,
+            "negative_all_in_quarters": len(negative),
+            "exception_quarters_used": used,
+        }
+    }
 
 
 def phase_limit_binding(plan: Any, problem: Any) -> dict[str, Any]:

@@ -722,7 +722,11 @@ def test_executed_run_is_identical_with_the_connection_option_set():
     on, solved_on = _coord({**ON, "grid_connection_a_per_phase": 25})
     _run(off)
     _run(on)
-    assert solved_on == solved_off
+    # The connection limit now caps the executed problem (P-2143): only that
+    # field differs, and no write happens.
+    assert len(solved_on) == len(solved_off) == 1
+    assert solved_on[0].max_import_kw is not None
+    assert replace(solved_on[0], max_import_kw=None) == solved_off[0]
     assert on.ems_shadow.shadow_evidence == off.ems_shadow.shadow_evidence
     on.hass.services.async_call.assert_not_called()
 
@@ -812,6 +816,117 @@ def _exec_coord(options, state="on", writes=None):
 def _series(coord):
     plan = coord.ems_shadow.last_outcome.plan
     return [s.import_kwh / 0.25 for s in plan.steps]  # 0, 1, 2, 3 kW repeating
+
+
+def test_runner_reports_cap_dropped_when_the_planner_drops_the_cap():
+    """Through the real runner and loop: an infeasible capped solve is retried."""
+    from custom_components.alpha_ems_manager.ems.optimizer.model import SolveError
+
+    from .test_ems_ev_bridge import _coordinator
+
+    seen = []
+
+    def solver(problem, seconds):
+        seen.append(problem.max_import_kw)
+        if problem.max_import_kw is not None:
+            raise SolveError("capped problem is infeasible")
+        steps = tuple(
+            SimpleNamespace(import_kwh=0.25, export_kwh=0.0)
+            for _ in range(problem.steps)
+        )
+        return SimpleNamespace(steps=steps)
+
+    coord = _coordinator(solver)
+    states = MagicMock()
+    states.get.return_value = SimpleNamespace(state="on")
+    coord.hass.states = states
+    coord.hass.services = MagicMock()
+    coord.entry = SimpleNamespace(
+        data={}, options={**ON, "ev_grid_import_limit_kw": 2.5}
+    )
+    coord.ems_shadow.recognition_ok = True
+    _run(coord)
+    out = coord.ems_shadow.executed_import
+    assert seen[0] == 2.5 and seen[-1] is None
+    assert (out["cap_applied"], out["cap_dropped"]) == (True, True)
+    assert coord.ems_shadow.last_outcome.dropped_devices[-1] == "import_limit"
+    coord.hass.services.async_call.assert_not_called()
+
+
+def _battery_rows(plan):
+    return [
+        (
+            round(st.charge_ac_kwh, 9),
+            round(st.discharge_ac_kwh, 9),
+            round(st.soc_kwh, 9),
+        )
+        for st in plan.steps
+    ]
+
+
+@pytest.mark.parametrize("options", [OPTS, ON])
+def test_default_config_keeps_the_executed_battery_plan(monkeypatch, options):
+    """No limit configured: the wrapper changes nothing (rule 73043559).
+
+    The same round is solved for real with the wrapper and with the stage body
+    alone (the behaviour before the cap); the battery rows and the problem the
+    solver sees must be identical.
+    """
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+
+    from .test_ems_ev_bridge import _coordinator
+
+    def round_plan():
+        solved = []
+
+        def solver(problem, seconds):
+            solved.append(problem)
+            return solve_plan(problem, time_limit_s=seconds)
+
+        coord = _coordinator(solver)
+        states = MagicMock()
+        states.get.return_value = SimpleNamespace(state="on")
+        coord.hass.states = states
+        coord.hass.services = MagicMock()
+        coord.entry = SimpleNamespace(data={}, options=options)
+        coord.ems_shadow.recognition_ok = True
+        _run(coord)
+        return coord.ems_shadow.last_outcome, solved
+
+    with_wrapper, solved_new = round_plan()
+    monkeypatch.setattr(
+        ems_runner.ShadowRunner,
+        "_with_ev",
+        lambda self, c, n, i: self._with_ev_stage(c, n, i),
+    )
+    before, solved_old = round_plan()
+    assert with_wrapper.status == before.status == "ok"
+    assert solved_new[0].max_import_kw is None
+    assert solved_new == solved_old
+    assert _battery_rows(with_wrapper.plan) == _battery_rows(before.plan)
+    assert any(c or d for c, d, _soc in _battery_rows(with_wrapper.plan))
+
+
+def test_runner_reports_cap_applied_without_a_drop():
+    coord, _ = _exec_coord({**ON, "ev_grid_import_limit_kw": 2.5})
+    _run(coord)
+    out = coord.ems_shadow.executed_import
+    assert (out["cap_applied"], out["cap_dropped"]) == (True, False)
+
+
+def test_executed_import_check_cap_flags():
+    from types import SimpleNamespace as NS
+
+    plan = NS(steps=[NS(import_kwh=0.25)])
+    done = sj.ShadowJointResult(status="ok")
+    capped = NS(step_h=0.25, max_import_kw=3.0)
+    out = sj.executed_import_check(plan, capped, 3.0, done, None)
+    assert (out["cap_applied"], out["cap_dropped"]) == (True, False)
+    out = sj.executed_import_check(plan, capped, 3.0, done, None, cap_dropped=True)
+    assert (out["cap_applied"], out["cap_dropped"]) == (True, True)
+    out = sj.executed_import_check(plan, NS(step_h=0.25), 3.0, done, None)
+    assert out["cap_applied"] is False
+    assert out["status"] == "ok"
 
 
 def test_executed_import_check_pure_statuses():
@@ -957,8 +1072,9 @@ def test_runner_executed_import_is_shadow_only(monkeypatch):
     assert seen[0].fallback_problem is not None
     assert seen[0].fallback_problem == ref_seen[0].fallback_problem
     assert seen[0].problem.max_import_kw == ref_seen[0].problem.max_import_kw
-    assert seen[0].problem.max_import_kw != limit  # the limit never reaches it
-    assert getattr(seen[0].fallback_problem, "max_import_kw", None) != limit
+    # The effective limit now caps the executed problems (P-2143).
+    assert seen[0].problem.max_import_kw == limit
+    assert seen[0].fallback_problem.max_import_kw == limit
     # no EV was added to the executed problem and nothing was written
     assert not _has_ev(seen[0].problem)
     coord.hass.services.async_call.assert_not_called()
@@ -1060,3 +1176,98 @@ def test_skipped_joint_actual_failure_names_the_skip_reason(
     res = coord.ems_shadow.shadow_joint
     assert res.reason == reason
     assert res.actual == {"unknown_reason": reason}
+
+
+def test_executed_import_check_reports_the_deducted_ev_load():
+    from types import SimpleNamespace as NS
+
+    plan = NS(steps=[NS(import_kwh=0.25)])
+    problem = NS(step_h=0.25, max_import_kw=5.125)
+    done = sj.ShadowJointResult(status="ok")
+    assert (
+        sj.executed_import_check(plan, problem, 15.5, done, None)["ev_load_deducted_kw"]
+        == 0.0
+    )
+    out = sj.executed_import_check(
+        plan, problem, 15.5, done, None, ev_load_deducted_kw=10.4
+    )
+    assert out["ev_load_deducted_kw"] == 10.4
+    assert out["cap_applied"] is True
+
+
+class _EveryQuarter(dict):
+    """Price lookup that answers every quarter start with the same pair."""
+
+    def get(self, key, default=None):
+        return (0.77, 0.0)
+
+
+def test_shadow_solve_gets_the_all_in_prices_of_the_price_service(monkeypatch):
+    calls = _spy(monkeypatch)
+    monkeypatch.setattr(
+        ems_runner.ShadowRunner,
+        "_quarter_prices",
+        staticmethod(lambda coordinator: _EveryQuarter()),
+    )
+    coord, _ = _coord(ON)
+    _run(coord)
+    problem = next(p for p in calls if _has_ev(p))
+    assert problem.all_in_import_price == (0.77,) * problem.steps
+
+
+def test_shadow_solve_falls_back_to_the_problem_import_price(monkeypatch):
+    calls = _spy(monkeypatch)
+    monkeypatch.setattr(
+        ems_runner.ShadowRunner, "_quarter_prices", staticmethod(lambda c: {})
+    )
+    coord, _ = _coord(ON)
+    _run(coord)
+    problem = next(p for p in calls if _has_ev(p))
+    assert problem.all_in_import_price == tuple(problem.import_price)
+
+
+def test_executed_problem_never_carries_the_exclusivity_field(monkeypatch):
+    # The executed path (``_with_ev``) is untouched: the field stays None there.
+    calls = _spy(monkeypatch)
+    coord, _ = _coord(ON)
+    _run(coord)
+    others = [p for p in calls if not _has_ev(p)]
+    assert all(p.all_in_import_price is None for p in others)
+
+
+def _negative_price_rows(first, bare, all_in):
+    from datetime import timedelta
+
+    return [
+        (first + timedelta(minutes=15 * i), bare(i), all_in(i), 0.0) for i in range(400)
+    ]
+
+
+def test_runner_counts_negative_bare_and_all_in_quarters(monkeypatch):
+    # Through the real call site: bare -0.05 (positive all-in) on quarters 0-3,
+    # all-in negative on quarters 2-5, so the two counters differ.
+    first = ems_runner._quarter_floor(NOW)
+    _spy(monkeypatch)
+    coord, _ = _coord(ON)
+    coord.priced_quarters = lambda: _negative_price_rows(
+        first,
+        lambda i: -0.05 if i < 4 else 0.1,
+        lambda i: -0.01 if 2 <= i < 6 else 0.2,
+    )
+    monkeypatch.setattr(
+        ems_runner.ShadowRunner,
+        "_quarter_prices",
+        staticmethod(lambda c: {r[0]: (r[2], r[3]) for r in coord.priced_quarters()}),
+    )
+    _run(coord)
+    block = coord.ems_shadow.shadow_joint.negative_price
+    assert block["negative_bare_quarters"] == 4
+    assert block["negative_all_in_quarters"] == 4
+    assert block["exception_quarters_used"] >= 0
+
+
+def test_negative_price_counters_stay_none_without_a_price_service():
+    coord, _ = _coord(ON)
+    _run(coord)
+    block = coord.ems_shadow.shadow_joint.negative_price
+    assert block is None or block.get("negative_bare_quarters") is None

@@ -126,3 +126,39 @@ def test_cost_card_titles_exist_in_en_and_nl() -> None:
     for language in ("en", "nl"):
         lookup = titles.title_lookup(language)
         assert lookup("card_ev_expected_cost") != "card_ev_expected_cost"
+
+
+STOP = "ev_charge_stop_time"
+
+
+async def test_stop_time_field_defaults_to_0230_and_round_trips(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await _open_ev(hass, setup_integration.entry_id)
+    fields = _serialised(result)
+    assert fields[STOP]["description"]["suggested_value"] == "02:30"
+    assert "clear_" + STOP in fields
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {STOP: "03:15:00"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[STOP] == "03:15:00"
+
+
+@pytest.mark.parametrize("stored", ["01:45:00", None, "junk"])
+async def test_stop_time_stored_values_serialise_and_clear_switches_off(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: Any
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, STOP: stored}
+    )
+    result = await _open_ev(hass, setup_integration.entry_id)
+    fields = _serialised(result)
+    assert fields[STOP]["description"]["suggested_value"] == stored
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"clear_" + STOP: True}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    # An explicit None (not a removed key) so the 02:30 default does not return.
+    assert STOP in setup_integration.options
+    assert setup_integration.options[STOP] is None

@@ -225,12 +225,10 @@ def _tariff(peak: float, offpeak: float | None, hour: int, args) -> float:
 # ------------------------------------------------------------------ simulation
 
 
-def build_problems(day: dict, soc0: float, p: argparse.Namespace) -> dict:
-    """One ``Problem`` per strategy for one day (reusing ``ems.optimizer``)."""
-    model = import_integration("ems.optimizer.model")
+def build_specs(p: argparse.Namespace) -> tuple[Any, Any]:
+    """``(BatterySpec, InverterSpec)`` from the simulation parameters."""
     battery_mod = import_integration("ems.assets.battery")
     pv_mod = import_integration("ems.assets.pv")
-    export, _ = model.clamp_exports(day["import"], day["export"])
     battery = battery_mod.BatterySpec(
         capacity_kwh=p.capacity_kwh,
         min_soc_frac=p.min_soc,
@@ -240,6 +238,15 @@ def build_problems(day: dict, soc0: float, p: argparse.Namespace) -> dict:
         bands=(battery_mod.EfficiencyBand(p.max_kw, p.eta, p.eta),),
         wear_eur_per_dc_kwh=p.wear_eur_per_kwh,
     )
+    inverter = pv_mod.InverterSpec(max_ac_kw=p.inverter_kw, curtail_supported=False)
+    return battery, inverter
+
+
+def build_problems(day: dict, soc0: float, p: argparse.Namespace) -> dict:
+    """One ``Problem`` per strategy for one day (reusing ``ems.optimizer``)."""
+    model = import_integration("ems.optimizer.model")
+    export, _ = model.clamp_exports(day["import"], day["export"])
+    battery, inverter = build_specs(p)
     base = {
         "steps": STEPS_PER_DAY,
         "step_h": STEP_H,
@@ -248,9 +255,7 @@ def build_problems(day: dict, soc0: float, p: argparse.Namespace) -> dict:
         "load_kwh": day["load"],
         "pv_kwh": day["pv"],
         "battery": battery,
-        "inverter": pv_mod.InverterSpec(
-            max_ac_kw=p.inverter_kw, curtail_supported=False
-        ),
+        "inverter": inverter,
     }
     reserve = (p.reserve_frac,) * STEPS_PER_DAY
 

@@ -20,6 +20,8 @@ from custom_components.alpha_ems_manager.ems.planner.ev_inputs import (
 TZ = ZoneInfo("Europe/Amsterdam")
 NOW = datetime(2027, 1, 5, 10, 7, tzinfo=TZ)
 OPTS = {
+    # The charge stop bound is off here: these tests pin the pre-bound planning.
+    "ev_charge_stop_time": "",
     "ev_planning_enabled": True,
     "ev_departure_time": "17:00:00",
     "ev_required_energy_kwh": 10.0,

@@ -221,6 +221,7 @@ def _comparison(
         "assumptions_mismatch": False,
         "assumptions_mismatch_fields": [],
         "flags": [],
+        "hindsight_vs_baseline": None,
         "reason": None,
         "coverage_quarters": None,
         "planning_regret_drivers": None,
@@ -273,6 +274,13 @@ def _comparison(
     stored_flags = stored_record.get("flags")
     if isinstance(stored_flags, list) and "partial_coverage" in stored_flags:
         out["flags"].append("partial_coverage")
+    if (
+        isinstance(stored_flags, list)
+        and "hindsight_worse_than_baseline" in stored_flags
+    ):
+        out["flags"].append("hindsight_worse_than_baseline")
+    gaps = stored_record.get("hindsight_vs_baseline")
+    out["hindsight_vs_baseline"] = dict(gaps) if isinstance(gaps, dict) else None
     fig_sources = {
         "realised": stored_record,
         "baseline": stored_record,

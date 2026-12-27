@@ -136,6 +136,7 @@ from .ems.insight.battery_inventory_buckets import (
     VALUATION_INVENTORY_AVERAGE_COST,
     VALUATION_STORED_VALUE_RATE,
 )
+from .ems.insight.boiler_exit_checks import build_boiler_shadow_exit_checks
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.climate_settlement import settle_room_window
 from .ems.insight.counter_side import (
@@ -156,6 +157,7 @@ from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.hold_settlement import SCHEMA as HOLD_SETTLEMENT_SCHEMA
 from .ems.insight.performance_windows import build_performance_windows, hold_counts
 from .ems.insight.plan_execution import planned_vs_ceiling
+from .ems.insight.plan_residual import build as build_plan_residual
 from .ems.insight.practice_evidence import (
     PRACTICE_RESTART_WINDOW_QUARTERS,
     build_practice_evidence,
@@ -211,6 +213,7 @@ from .ems_runner import (
     _planner_power_limits,
     airco_planning_state,
     boiler_draw_profile_summary,
+    boiler_legionella_due_in_horizon,
     boiler_legionella_report,
     boiler_planning_state,
     effective_boiler_power,
@@ -3447,6 +3450,10 @@ def _savings_definitions_block(
     Reads the existing readers and the finance days block; computes nothing new.
     ``figures`` is keyed by figure name; each entry has ``level``, ``days`` and
     ``window`` (``days`` 0 and ``window`` None while nothing is counted).
+
+    The reconciliation block's "stored-term sum" is the ledger ``soc_adjust_eur``
+    plus the finance ``load_basis_offset_eur`` of a day; the rest of the ledger
+    versus evaluation difference stays unexplained. No cause is claimed.
     """
     from .sensor_provider import (
         SAVINGS_BASIS,
@@ -3947,6 +3954,37 @@ def _hold_value_shadow_block(coordinator: Any) -> dict[str, Any]:
             "steers_nothing": True,
         }
     return dict(shadow)
+
+
+def _plan_residual_explain_block(coordinator: Any) -> dict[str, Any]:
+    """Why the plan may leave energy above reserve unused overnight (#4511).
+
+    Read-only; any failure gives null fields, never an error.
+    """
+    view = reserve_kwh = rows = raw = hurdle = None
+    try:
+        view = coordinator.display_plan_view()
+        if view is not None:
+            allow = bool(getattr(coordinator.config, "allow_grid_charging", True))
+            rows = plan_to_quarter_rows(view.plan, view.anchor, allow)
+            raw = plan_to_quarter_rows(view.plan, view.anchor, allow, False)
+        plan = getattr(coordinator, "battery_plan", None)
+        limits = getattr(getattr(plan, "state", None), "limits", None)
+        reserve = getattr(plan, "reserve", None)
+        if limits is not None and reserve is not None:
+            reserve_kwh = limits.energy_for_soc(reserve.write_floor_percent)
+        hurdle = hurdle_report(coordinator, dt_util.now())
+    except Exception:  # a diagnostics block never breaks the report
+        view = rows = raw = hurdle = None
+    insight = getattr(coordinator, "insight", None)
+    return build_plan_residual(
+        view=view,
+        raw_rows=raw or (),
+        smoothed_rows=rows or (),
+        reserve_kwh=reserve_kwh,
+        hurdle=hurdle,
+        terminal_basis=getattr(insight, "plan_terminal_basis", None),
+    )
 
 
 def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
@@ -4496,6 +4534,41 @@ def _ev_shadow_exit_checks(coordinator: Any, ems_shadow: Any) -> list[dict[str, 
     except Exception:
         limit = object()  # unreadable options: reported as an invalid value
     return build_shadow_exit_checks(write_state, outcome, limit)
+
+
+def _boiler_shadow_exit_checks(
+    coordinator: Any, ems_shadow: Any, settlement: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Read-only boiler release checklist; an unavailable source is unknown."""
+    now = dt_util.utcnow()
+    write_state: Any = None
+    ownership: Any = None
+    try:
+        writer = ems_shadow.boiler_write
+        result = writer.last_result
+        write_state = {
+            "last_written_c": writer.last_written_c,
+            "last_status": None if result is None else result.status,
+        }
+        ownership = {"yield_until": ems_shadow.boiler_ownership.yield_until}
+    except Exception:  # diagnostics never fail on the checklist
+        pass
+    report: Any = None
+    due: bool | None = None
+    try:
+        options = entry_options(coordinator)
+        report = boiler_legionella_report(coordinator, options, now)
+        due = boiler_legionella_due_in_horizon(coordinator, options, now)
+    except Exception:
+        pass
+    return build_boiler_shadow_exit_checks(
+        settlement_days=settlement.get("days"),
+        write_state=write_state,
+        ownership=ownership,
+        legionella_report=report,
+        now=now,
+        legionella_due_in_horizon=due,
+    )
 
 
 async def async_get_config_entry_diagnostics(
@@ -5109,6 +5182,7 @@ async def async_get_config_entry_diagnostics(
     report["wear_cost"] = _wear_cost_block(coordinator)
     report["hold_value_shadow"] = _hold_value_shadow_block(coordinator)
     report["plan_meta"] = _plan_meta_block(coordinator)
+    report["plan_residual_explain"] = _plan_residual_explain_block(coordinator)
     report["finance_days"] = _finance_days_block(coordinator)
     report["savings_definitions"] = _savings_definitions_block(
         coordinator, report["finance_days"]
@@ -5308,6 +5382,9 @@ async def async_get_config_entry_diagnostics(
             getattr(ems_shadow, "shadow_joint", None)
         )
     report["ev_shadow_exit_checks"] = _ev_shadow_exit_checks(coordinator, ems_shadow)
+    report["boiler_shadow_exit_checks"] = _boiler_shadow_exit_checks(
+        coordinator, ems_shadow, _boiler_settlement_7d(coordinator)
+    )
     executed_import = getattr(ems_shadow, "executed_import", None)
     if isinstance(executed_import, dict):
         report["ev_executed_import"] = dict(executed_import)
