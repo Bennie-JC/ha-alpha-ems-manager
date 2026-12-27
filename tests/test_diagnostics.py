@@ -4317,6 +4317,19 @@ def test_return_levels_and_recurring_faults_fields_are_documented(
         )
     )
     names.update(FAULT_CAUSES)
+    names.update(
+        (
+            "numerator_eur",
+            "denominator_eur",
+            "days_end_inventory_unequal",
+            "end_soc_basis",
+            "minimum_equal",
+            "denominator_too_small",
+            "utilisation_ratio",
+            "utilisation_numerator_eur",
+            "utilisation_denominator_eur",
+        )
+    )
     text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
         encoding="utf-8"
     )
@@ -4936,6 +4949,7 @@ def test_diagnostics_finance_days_rows() -> None:
         "missing_days",
         "baseline_meter_basis_by_day",
         "return_levels",
+        "utilisation",
         "recurring_faults",
         "planned_cost_by_day",
         "planned_cost_reason_counts",
@@ -4943,6 +4957,7 @@ def test_diagnostics_finance_days_rows() -> None:
     assert block["baseline_meter_basis_by_day"] == {}
     assert set(block["return_levels"]) == {"day", "last_7_days", "month"}
     assert block["return_levels"]["day"]["realised_cost_eur"] == 4.0
+    assert set(block["utilisation"]) == {"7d", "30d"}
     json.dumps(block)
 
 
@@ -5264,6 +5279,7 @@ def test_diagnostics_finance_days_lists_the_new_row_fields() -> None:
         "missing_days",
         "baseline_meter_basis_by_day",
         "return_levels",
+        "utilisation",
         "recurring_faults",
         "planned_cost_by_day",
         "planned_cost_reason_counts",
@@ -5389,6 +5405,7 @@ def test_diagnostics_finance_days_sealed_unchanged_by_unsealed_detail() -> None:
         "missing_days",
         "baseline_meter_basis_by_day",
         "return_levels",
+        "utilisation",
         "recurring_faults",
         "planned_cost_by_day",
         "planned_cost_reason_counts",

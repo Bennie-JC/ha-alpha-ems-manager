@@ -171,6 +171,7 @@ from .ems.insight.return_levels import (
 )
 from .ems.insight.shadow_joint_report import shadow_joint_block
 from .ems.insight.shadow_log import COMPONENT_CLIMATE, summarise
+from .ems.insight.utilisation import rolling_utilisation
 from .ems.insight.value_labels import LABEL_DERIVED, not_computed
 from .ems.insight.wear_exposure import (
     calendar_ageing_report,
@@ -235,6 +236,7 @@ from .ems_runtime.learned import (
     load_alignment_rows,
 )
 from .ems_runtime.load_challenge import LoadScoreDay
+from .ems_runtime.missed import regime_of
 from .ems_runtime.price_options import resolve_price_options
 from .ems_runtime.registry_notice import (
     async_load_registry,
@@ -3274,6 +3276,12 @@ def _missing_finance_days(rows: list[Any]) -> list[str]:
     ]
 
 
+def _utilisation_block(rows: list[Any]) -> dict[str, Any]:
+    """Utilisation windows (7/30 days, per regime) up to yesterday, stored rows only."""
+    yesterday = dt_util.now().date() - timedelta(days=1)
+    return rolling_utilisation(rows, yesterday, regime_of)
+
+
 def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     """The stored finance day rows and their week/month/year/version sums.
 
@@ -3290,6 +3298,7 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
         "missing_days": [],
         "baseline_meter_basis_by_day": {},
         "return_levels": return_levels([]),
+        "utilisation": {"7d": {}, "30d": {}},
         "recurring_faults": recurring_faults([]),
         "planned_cost_by_day": [],
         "planned_cost_reason_counts": {},
@@ -3332,6 +3341,7 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
         by: aggregate_finance_days(decoded, by) for by in AGGREGATE_BY
     }
     block["return_levels"] = return_levels(decoded)
+    block["utilisation"] = _utilisation_block(rows)
     block["recurring_faults"] = recurring_faults(decoded)
     return block
 

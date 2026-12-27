@@ -325,6 +325,11 @@ def _regime_of(local_date: date) -> str:
     )
 
 
+def regime_of(local_date: date) -> str:
+    """Tariff regime of ``local_date`` (public wrapper for the diagnostics)."""
+    return _regime_of(local_date)
+
+
 def complete_finance_row(coord: Any, day: date | str) -> bool:
     """Fill the open evaluation figures of the sealed finance row of ``day``.
 
