@@ -171,13 +171,13 @@ Hoeveel AC-energie de batterij nog kan leveren boven de **schrijfvloer**
 stap naar boven afgerond: het niveau waarop de omvormer echt stopt met
 ontladen). De waarde kan daarom iets lager zijn dan in de diagnostics, en 0,0
 zolang de laadtoestand op of onder de afgeronde vloer ligt.
-`usable_above_min_soc_kwh` is de AC-energie boven de vloer zelf, vóór die
+`usable_above_resolved_floor_kwh` is de AC-energie boven de vloer zelf, vóór die
 afrondingsstap; die komt overeen met `deliverable_energy_ac_kwh` in de
 diagnostics.
 
 **Attributen:** `battery_soc_percent`, `capacity_kwh`, `stored_energy_kwh`,
 `resolved_floor_percent` (de vloer die plan en schrijver gebruiken), `effective_min_soc_percent`, `reserve_source`,
-`usable_above_min_soc_kwh`, `coverage_hours`, `basis`.
+`usable_above_resolved_floor_kwh`, `coverage_hours`, `basis`.
 
 ⚠️ **Dit is een bovengrens.** Er wordt één rendementsgetal gebruikt en het eigen
 verbruik van de omvormer zit er niet in, dus het cijfer is iets optimistisch.
