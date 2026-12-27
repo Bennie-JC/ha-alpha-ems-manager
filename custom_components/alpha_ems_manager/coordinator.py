@@ -1486,6 +1486,8 @@ QUARTER_WATCHDOG_SECONDS = 30
 _HOLD_ROW_REFRESH_GRACE_S = 30
 #: Cooldown of the debounced plan refresh requested by a new own price day.
 _PRICE_REFRESH_COOLDOWN_S = 10.0
+#: Coalesces refreshes requested by battery SoC changes (0.1 % steps while charging).
+_BATTERY_SOC_REFRESH_COOLDOWN_S = 60.0
 
 #: Shape version of the persisted open-quarter snapshot. beta.50.
 #:
@@ -3294,6 +3296,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             immediate=False,
             function=self.async_refresh,
         )
+        #: Refreshes the plan after a real change of the battery SoC entity.
+        self._battery_soc_refresh_debouncer: Debouncer[None] = Debouncer(
+            hass,
+            _LOGGER,
+            cooldown=_BATTERY_SOC_REFRESH_COOLDOWN_S,
+            immediate=False,
+            function=self.async_refresh,
+        )
         #: Emergency reserve decision; set by the wiring, ``None`` while off.
         self.emergency_reserve: ReserveDecision | None = None
         #: Retry state, block reason and repair notice of the reserve floor
@@ -5052,7 +5062,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._resubscribe_outage_work_mode()
         self.entry.async_on_unload(self._stop_price_watch)
         self._start_ev_car_limit_watch()
+        self._start_battery_soc_watch()
         self.entry.async_on_unload(self._price_refresh_debouncer.async_shutdown)
+        self.entry.async_on_unload(self._battery_soc_refresh_debouncer.async_shutdown)
         self.entry.async_on_unload(self.ems_shadow.cancel_retry)
         self.entry.async_on_unload(self._cancel_quarter_watchdog_handle)
 
@@ -14411,6 +14423,32 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if old is not None and old.state == new.state:
             return
         self.hass.async_create_task(self.async_request_refresh())
+
+    def _start_battery_soc_watch(self) -> None:
+        """Refresh the plan (debounced) on every change of the battery SoC entity.
+
+        Read-only: it only triggers the existing plan rebuild. Unsubscribed on
+        unload.
+        """
+        entity = getattr(self.config, "battery_soc_entity", None)
+        if not entity or not isinstance(entity, str):
+            return
+        self.entry.async_on_unload(
+            async_track_state_change_event(
+                self.hass, [entity], self._handle_battery_soc_change
+            )
+        )
+
+    @callback
+    def _handle_battery_soc_change(self, event: Event) -> None:
+        """Schedule one debounced refresh per real SoC change."""
+        new = event.data.get("new_state")
+        if new is None or new.state in ("unavailable", "unknown"):
+            return
+        old = event.data.get("old_state")
+        if old is not None and old.state == new.state:
+            return
+        self.hass.async_create_task(self._battery_soc_refresh_debouncer.async_call())
 
     def _outage_voltage_set(self) -> tuple[str, ...]:
         """The effective phase-voltage entities: configured, else discovered."""
