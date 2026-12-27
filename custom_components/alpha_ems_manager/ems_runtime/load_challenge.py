@@ -116,6 +116,9 @@ class LoadScoreDay:
             challenger_mae_kwh=s_chall.mae_kwh,
             champion_n=s_champ.n,
             challenger_n=s_chall.n,
+            champion_bias_pct=s_champ.bias_pct,
+            challenger_bias_pct=s_chall.bias_pct,
+            record=not self.split,
         )
 
 
