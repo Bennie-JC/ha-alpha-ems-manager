@@ -11386,6 +11386,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # the same one the LP planned with. ``decide_export`` converts it to a
             # battery-side bound with the live house load and PV.
             "grid_export_limit_kw": self.config.max_export_kw,
+            # The inverter AC limit on battery + PV (config, default 10 kW).
+            "inverter_ac_max_kw": self.config.inverter_ac_max_kw,
         }
 
     @callback
