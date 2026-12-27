@@ -1,0 +1,22 @@
+{
+  "file": "prices_2026-12-24_27.csv",
+  "source": "Energy-Charts (Fraunhofer ISE) day-ahead price, bidding zone NL",
+  "source_url": "https://api.energy-charts.info/price?bzn=NL&start=2026-12-24&end=2026-12-27",
+  "licence": "CC BY 4.0",
+  "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": "CC BY 4.0 (creativecommons.org/licenses/by/4.0) from Bundesnetzagentur | SMARD.de",
+  "fetch_date": "2026-12-27",
+  "unit_source": "EUR/MWh",
+  "unit_file": "EUR/kWh",
+  "resolution_minutes": 15,
+  "rows": 384,
+  "period_utc": [
+    "2026-12-23T23:00:00+00:00",
+    "2026-12-27T22:45:00+00:00"
+  ],
+  "period_days": [
+    "2026-12-24",
+    "2026-12-27"
+  ],
+  "sha256": "94fea49b2a44f8f5e1579fda05a7e318876433cd230141e277cf80125aed1e17"
+}

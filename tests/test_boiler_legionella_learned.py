@@ -123,7 +123,7 @@ def test_relearning_is_idempotent_and_keeps_value_without_windows() -> None:
     assert coord.ems_learned is first
 
 
-def test_due_day_draw_uses_the_learned_value() -> None:
+def test_due_day_draw_ignores_the_learned_extra_value() -> None:
     plain = _legionella_coord(_DUE_TOMORROW)
     learned = _legionella_coord(_DUE_TOMORROW)
     learned.ems_learned = LearnedState(
@@ -131,9 +131,8 @@ def test_due_day_draw_uses_the_learned_value() -> None:
     )
     base = r.boiler_from_options(plain, SIGNAL, now=T0)
     got = r.boiler_from_options(learned, SIGNAL, now=T0)
-    assert sum(got.draw_kwh_th) - sum(base.draw_kwh_th) == pytest.approx(
-        (3.0 - 1.6) * r.BOILER_ELEMENT_EFFICIENCY
-    )
+    # The extra is no longer added to the draw (counted once, as LP heat-up).
+    assert got.draw_kwh_th == base.draw_kwh_th
 
 
 def test_report_shows_learned_and_default() -> None:

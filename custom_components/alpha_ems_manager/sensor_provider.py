@@ -1197,6 +1197,7 @@ def payback_attributes(
                 if _known_investment(a) and d not in MEASURED_RETURN_DEVICES
             ),
             "residual_value_eur": _total_residual(returns, investments, sealed),
+            "recovered_pct": _total_recovered_pct(returns, investments, sealed),
             **_provenance(returns.values()),
             "sealed_days": sealed,
             **_seasonal_attributes(
@@ -1220,6 +1221,10 @@ def payback_attributes(
         "residual_value_eur": None if residual is None else residual.value,
         **_provenance([one] if one is not None else []),
         "recovered": _recovered(payback),
+        "recovered_pct": _recovered_pct(
+            one.cumulative_net_eur if one is not None else None,
+            investments.get(device),
+        ),
         "sealed_days": sealed,
         **_seasonal_attributes(one, investments.get(device)),
     }
@@ -1258,6 +1263,35 @@ def _seasonal_attributes(
 def _recovered(payback: Reading | None) -> bool | None:
     basis = None if payback is None else payback.basis
     return basis.get("recovered") if isinstance(basis, dict) else None
+
+
+def _recovered_pct(
+    cumulative_net: float | None, investment: float | None
+) -> float | None:
+    """Cumulative net return as a percentage of the net investment (not clamped)."""
+    if cumulative_net is None or investment is None or investment <= 0:
+        return None
+    return round(cumulative_net / investment * 100.0, 1)
+
+
+def _total_recovered_pct(
+    returns: dict[str, DeviceReturn],
+    investments: dict[str, float | None],
+    sealed: int,
+) -> float | None:
+    if not returns or not sealed:
+        return None
+    if not all(_known_investment(investments[d]) for d in returns):
+        return None
+    summary = summarize(
+        returns.values(),
+        {d: investments[d] for d in returns},
+        period_days=float(sealed),
+    )
+    return _recovered_pct(
+        summary.total.cumulative_net_eur,
+        math.fsum(investments[d] or 0.0 for d in returns),
+    )
 
 
 def _total_residual(

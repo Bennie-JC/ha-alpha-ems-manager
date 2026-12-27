@@ -1507,6 +1507,33 @@ def test_hold_below_the_minimum_benefit_is_skipped_and_logged(monkeypatch) -> No
     assert kw["benefit_eur"] == FINANCIAL_HOLD_MIN_BENEFIT_EUR - 0.005
 
 
+@pytest.mark.parametrize("worthy", [False, True])
+def test_zero_plan_benefit_yields_to_the_holding_value_only_when_worthy(
+    monkeypatch, worthy
+) -> None:
+    # #4444: a zero plan benefit must not mask a holding value above the hurdle.
+    h = _hold_gate(monkeypatch, _HOLD_TWO, 0.0)
+    h.coord.holding_benefit = {"benefit_eur": 0.5}
+    h.coord.config.hold_value_worthy = worthy
+    out = h.run(START)
+    reasons = [kw["reason"] for k, kw in h.coord.notes if k == "hold_skipped"]
+    if worthy:
+        assert reasons == []
+        assert out["financial_benefit_eur"] == 0.5  # handover_benefit
+        logged = [kw for k, kw in h.coord.notes if k == "financial_decision"]
+        assert logged and logged[0]["benefit_eur"] == 0.5
+    else:
+        assert out == {}
+        assert reasons == ["hold_below_min_benefit"]
+
+
+def test_positive_plan_benefit_wins_with_the_option_on(monkeypatch) -> None:
+    h = _hold_gate(monkeypatch, _HOLD_TWO, 0.3)
+    h.coord.holding_benefit = {"benefit_eur": 0.9}
+    h.coord.config.hold_value_worthy = True
+    assert h.run(START)["financial_benefit_eur"] == 0.3
+
+
 def _with_holding(h, value):
     h.coord.holding_benefit = {"benefit_eur": value}
     return h
