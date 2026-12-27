@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Observe-only diagnostics: `post_write_peak` now also records `write_kind` (`emergency`, `financial`, `financial_end`, `financial_reassert`), `peak_export_kw`, `samples_above_ceiling` and `seconds_above_ceiling` for the 60 s after a real backup-reserve write (#4598). Mode: shadow. The sample cadence is the coordinator cadence, so a transient shorter than one cycle may be missed or under-counted. The cause of the observed discharge transient after a reserve drop is an unproven assumption; no write, plan or decision changes.
+- Option `dwell_run_shift` (off by default) now also reaches the display callers of `plan_to_quarter_rows`: the plan series (`lp_series_rows`, including the sensor memo key), `charge_ceiling_report`, the current-row and next-self-consume sensors and the coordinator's reserve handover and schedule-row check, so display and execution agree when it is on (#4576). Mode: off by default (option dwell_run_shift). Diagnostics and executed rows follow separately.
 
 ### Changed
 
