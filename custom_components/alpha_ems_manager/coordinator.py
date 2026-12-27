@@ -15339,7 +15339,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 built_at=now,
                 gated_open=False,  # D-0387: no run in mode 1
             )
-        governing = self._plan
+        # ``getattr``: the same tolerance as ``_boundary_adoption_allowed`` for a
+        # coordinator built without ``__init__``; absent means no governing plan.
+        governing = getattr(self, "_plan", None)
         if governing is not None and now < governing.ends_at and self._quarter is None:
             # **#4400 AC-5: no order without a row.** The governing schedule is
             # open and has no executable row for this quarter, so a run built from
