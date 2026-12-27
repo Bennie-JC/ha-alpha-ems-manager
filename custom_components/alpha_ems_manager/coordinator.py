@@ -904,6 +904,7 @@ from .execution import (
     ReserveBreach,
     action_for_intent,
     actionable_target,
+    adopt_newest_publication,
     affirms,
     carried_from_record,
     carry_forward,
@@ -916,6 +917,7 @@ from .execution import (
     ownership_of,
     parse_target,
     quarter_intent_for,
+    recovery_row_open,
     remaining_authorised_kwh,
     stale_marker,
     target_as_published,
@@ -16303,6 +16305,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ):
                     reserve_breach = ReserveBreach.YES
         self._reserve_breach = str(reserve_breach)
+        if (
+            self._carried is not None
+            and self._plan is not None
+            and self._plan.has_opened(now)
+            and now < self._plan.ends_at
+            and not recovery_row_open(self._plan, now)
+        ):
+            # #4400: at a quarter boundary the newest publication governs.
+            self._carried = adopt_newest_publication(
+                self._carried, self.execution_targets, now
+            )
         outcome = carry_forward(
             self._carried,
             self.execution_targets,

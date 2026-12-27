@@ -1563,6 +1563,79 @@ def carry_plan(
     return plan
 
 
+def is_boundary_refresh(now: datetime) -> bool:
+    """Return whether ``now`` is within the admission lookback of a quarter start.
+
+    The schedule of a quarter is fixed by the first refresh at or after its start,
+    inside this window. A first refresh that arrives later does not change the
+    schedule of the quarter in progress.
+    """
+    start = now.replace(minute=now.minute // 15 * 15, second=0, microsecond=0)
+    return (now - start).total_seconds() <= PLAN_ADMISSION_LOOKBACK_SECONDS
+
+
+def recovery_row_open(plan: AdmittedPlan | None, now: datetime) -> bool:
+    """Return whether ``plan`` has an executable reserve-recovery charge row at ``now``.
+
+    The exception to "the newest publication governs": a recovery charge that is
+    running keeps its schedule, because the newer plan moves its own recovery row
+    one quarter ahead on every cycle and would otherwise stop it (#2113, #4400).
+    """
+    if plan is None:
+        return False
+    quarter = plan.executing_quarter(now)
+    return (
+        quarter is not None
+        and quarter.intent == EXECUTION_INTENT_GRID_CHARGE
+        and quarter.purchase_reason == str(PurchaseClass.RESERVE_RECOVERY)
+    )
+
+
+def adopt_newest_publication(
+    run: CarriedRun,
+    targets: tuple[dict[str, Any], ...] | list[dict[str, Any]],
+    now: datetime,
+) -> CarriedRun:
+    """Return ``run`` re-pointed at the newest publication of the same intent.
+
+    Only on a boundary refresh (:func:`is_boundary_refresh`). The run keeps its
+    ``run_id`` and ``admitted_at``; it takes the new target, so its window, energy
+    figures and persisted record follow the governing schedule. Without a newer
+    publication of the same intent the run is returned unchanged: a failed cycle
+    or another intent does not replace the current schedule.
+    """
+    if not is_boundary_refresh(now):
+        return run
+    newest: Target | None = None
+    for raw in targets:
+        target = parse_target(raw)
+        if (
+            target is None
+            or target.intent != run.intent
+            or target.plan_id == run.plan_id
+            or now >= target.window_end
+            or (
+                target.campaign_id is not None
+                and run.target.campaign_id is not None
+                and target.campaign_id != run.target.campaign_id
+            )
+        ):
+            continue
+        key = (target.issued_at or now, target.revision)
+        if newest is None or key > (newest.issued_at or now, newest.revision):
+            newest = target
+    if newest is None:
+        return run
+    return replace(
+        run,
+        plan_id=newest.plan_id,
+        target=newest,
+        revision=run.revision + 1,
+        affirmed_at=now,
+        stale_after=newest.stale_after or (now + timedelta(minutes=STALE_MINUTES)),
+    )
+
+
 def carry_plan_verbose(
     current: AdmittedPlan | None,
     targets: tuple[dict[str, Any], ...] | list[dict[str, Any]],
@@ -1593,8 +1666,20 @@ def carry_plan_verbose(
     """
     if current is not None:
         if current.has_opened(now) and now < current.ends_at:
-            return current, None
-        if now >= current.ends_at:
+            if not (
+                run is not None
+                and run.plan_id != current.plan_id
+                and run.intent in executable_intents
+                and is_boundary_refresh(now)
+                and not recovery_row_open(current, now)
+            ):
+                return current, None
+            # **#4400: between quarters the newest publication governs.** The
+            # boundary refresh re-derives the schedule from the run, which has
+            # taken the newest publication (:func:`adopt_newest_publication`), so
+            # the tick and the refresh steer from one plan. Inside a quarter the
+            # opened schedule stays untouched (the branch above).
+        elif now >= current.ends_at:
             current = None
 
     if run is None:

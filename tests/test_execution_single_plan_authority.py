@@ -1,3 +1,4 @@
+# ruff: noqa: F811, E501, C408, PT006
 """One plan authority between quarters (#4400).
 
 A frozen schedule A and a newer publication B that disagree: B acts where A has
@@ -12,7 +13,9 @@ from datetime import timedelta
 import pytest
 from homeassistant.core import HomeAssistant
 
-from custom_components.alpha_ems_manager.alphaess_device import DISPATCH_ENABLE, DISPATCH_POWER
+from custom_components.alpha_ems_manager.alphaess_device import (
+    DISPATCH_ENABLE,
+)
 from custom_components.alpha_ems_manager.ems.execution.decision import QuarterDecision
 from custom_components.alpha_ems_manager.execution import QuarterRow
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
@@ -35,7 +38,7 @@ def t(h, m, s=0):
     return local(NORMAL, h, m) + timedelta(seconds=s)
 
 
-def pub(start, end, exec_rows, intent="grid_charge", pid="A"):
+def pub(start, end, exec_rows, intent="grid_charge", pid="A", **overrides):
     """A publication with one row per quarter; exec_rows = {start: kWh}."""
     rows, q = [], start
     while q < end:
@@ -69,6 +72,7 @@ def pub(start, end, exec_rows, intent="grid_charge", pid="A"):
         max_end_energy_kwh=None,
         headroom_until=None,
         **extra,
+        **overrides,
     )
 
 
@@ -125,9 +129,16 @@ async def tick(hass, c, surface, moment):
     return state(hass, c)
 
 
-@pytest.mark.parametrize("case", ["earlier_higher_power", "no_earlier_run", "control_no_frozen_plan"])
+@pytest.mark.parametrize(
+    "case", ["earlier_higher_power", "no_earlier_run", "control_no_frozen_plan"]
+)
 async def test_planned_charge_survives_tick(
-    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface, case
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    case,
 ):
     """AC-1: A has no executable row at 10:15, newer B has one; the charge survives the tick."""
     earlier_run = case == "earlier_higher_power"
@@ -136,7 +147,13 @@ async def test_planned_charge_survives_tick(
         config_data,
         frank,
         live_surface,
-        lambda now: ("charge", 6.965) if now >= t(10, 15) else ("charge", 9.0) if earlier_run else ("hold", 0.0),
+        lambda now: (
+            ("charge", 6.965)
+            if now >= t(10, 15)
+            else ("charge", 9.0)
+            if earlier_run
+            else ("hold", 0.0)
+        ),
     )
     first = t(9, 0) if earlier_run else t(9, 30)
     a = pub(t(9, 0), t(14, 0), {first: 2.25, t(12, 0): 2.0}, pid="A")
@@ -157,8 +174,12 @@ async def test_planned_charge_survives_tick(
     assert await tick(hass, c, live_surface, t(10, 29, 10)) == "on"
 
 
-@pytest.mark.parametrize("intent,move", [("grid_charge", "charge"), ("net_export", "export")])
-@pytest.mark.parametrize("with_decision", [True, False], ids=["decision_hold", "no_decision"])
+@pytest.mark.parametrize(
+    "intent,move", [("grid_charge", "charge"), ("net_export", "export")]
+)
+@pytest.mark.parametrize(
+    "with_decision", [True, False], ids=["decision_hold", "no_decision"]
+)
 @pytest.mark.parametrize("continuing", [False, True], ids=["fresh", "continuing"])
 async def test_old_plan_against_new_hold(
     hass: HomeAssistant,
@@ -188,8 +209,77 @@ async def test_old_plan_against_new_hold(
     if continuing:
         await tick(hass, c, live_surface, t(10, 1, 10))
         assert await tick(hass, c, live_surface, t(10, 14, 10)) == "on"
-    box["targets"] = (pub(t(10, 30), t(14, 0), {t(12, 0): 2.0}, intent=intent, pid="B"),)
+    box["targets"] = (
+        pub(t(10, 30), t(14, 0), {t(12, 0): 2.0}, intent=intent, pid="B"),
+    )
     await refresh(hass, c, live_surface, t(10, 15, 5))
     await tick(hass, c, live_surface, t(10, 15, 9))
     a2 = await tick(hass, c, live_surface, t(10, 16, 10))
     assert a2 == "off", f"old plan still {move}s while new plan holds"
+
+
+async def _continuing_charge(hass, c, box, surface, a_overrides):
+    """Run A charging in 10:00-10:15 and 10:15-10:30, B (newer) with no row at 10:15."""
+    rows = {t(10, 0): 2.0, t(10, 15): 2.0, t(12, 0): 2.0}
+    box["targets"] = (pub(t(10, 0), t(14, 0), rows, pid="A", **a_overrides),)
+    await refresh(hass, c, surface, t(9, 45, 5))
+    await refresh(hass, c, surface, t(10, 0, 5))
+    await tick(hass, c, surface, t(10, 1, 10))
+    assert await tick(hass, c, surface, t(10, 14, 10)) == "on"
+    box["targets"] = (pub(t(10, 30), t(14, 0), {t(12, 0): 2.0}, pid="B"),)
+
+
+async def test_open_recovery_row_keeps_running_recovery_charge(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+):
+    """Recovery rule: an open recovery row of the governing schedule keeps charging."""
+    c, box = await setup(
+        hass,
+        config_data,
+        frank,
+        live_surface,
+        lambda now: ("charge", 9.0) if now < t(10, 15) else ("hold", 0.0),
+    )
+    await _continuing_charge(
+        hass, c, box, live_surface, {"purchase_class": "reserve_recovery_buy"}
+    )
+    await refresh(hass, c, live_surface, t(10, 15, 5))
+    assert await tick(hass, c, live_surface, t(10, 16, 10)) == "on"
+    assert c._plan.plan_id == "A"
+
+
+async def test_without_recovery_row_the_old_charge_stops(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+):
+    """Counter-proof of the recovery rule: the same run without a recovery row stops."""
+    c, box = await setup(
+        hass,
+        config_data,
+        frank,
+        live_surface,
+        lambda now: ("charge", 9.0) if now < t(10, 15) else ("hold", 0.0),
+    )
+    await _continuing_charge(hass, c, box, live_surface, {})
+    await refresh(hass, c, live_surface, t(10, 15, 5))
+    assert await tick(hass, c, live_surface, t(10, 16, 10)) == "off"
+
+
+async def test_late_first_refresh_does_not_change_the_open_quarter(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+):
+    """Clarification (a): a first refresh later than the lookback keeps the schedule."""
+    c, box = await setup(
+        hass,
+        config_data,
+        frank,
+        live_surface,
+        lambda now: ("charge", 9.0) if now < t(10, 15) else ("hold", 0.0),
+    )
+    await _continuing_charge(hass, c, box, live_surface, {})
+    # 5 min after the boundary: beyond PLAN_ADMISSION_LOOKBACK_SECONDS (120 s).
+    await refresh(hass, c, live_surface, t(10, 20, 5))
+    assert c._plan.plan_id == "A"
+    assert await tick(hass, c, live_surface, t(10, 21, 10)) == "on"
+    # The next boundary refresh adopts the newest publication.
+    await refresh(hass, c, live_surface, t(10, 30, 5))
+    assert c._plan.plan_id == "B"
