@@ -84,6 +84,29 @@ EXPLANATION_ATTRS = (
 )
 #: Number of planned actions listed.
 UPCOMING_ACTIONS = 8
+#: Plan-series attribute of the plan-versus-executed card and the number of
+#: latest closed quarters it lists.
+PLAN_VS_EXECUTED_ATTR = "plan_vs_executed"
+PLAN_VS_EXECUTED_ROWS = 12
+
+#: Table of the latest closed quarters: planned versus executed battery kWh
+#: (charge positive); a quarter without a measurement shows a dash.
+_PLAN_VS_EXECUTED_TEMPLATE = (
+    "{% set d = state_attr('@E@', '@ATTR@') -%}\n"
+    "{% if d is mapping and d['quarter_start'] | length > 0 -%}\n"
+    "| @QUARTER@ | @PLANNED@ | @EXECUTED@ |\n"
+    "|---|---:|---:|\n"
+    "{% set n = d['quarter_start'] | length -%}\n"
+    "{% for i in range([n - @ROWS@, 0] | max, n) -%}\n"
+    "{% set x = d['executed_kwh'][i] -%}\n"
+    "| {{ d['quarter_start'][i][11:16] }} "
+    "| {{ '%.2f' | format(d['planned_kwh'][i]) }} "
+    "| {{ '%.2f' | format(x) if x is number else '-' }} |\n"
+    "{% endfor -%}\n"
+    "{%- else -%}\n"
+    "@NONE@\n"
+    "{%- endif %}"
+)
 
 _DECISION_TEMPLATE = """\
 {{ states('@E@') }}
@@ -349,6 +372,24 @@ def _plan_cards(
                 },
             ),
         }
+    plan_vs_executed = None
+    if plan is not None:
+        plan_vs_executed = {
+            "type": "markdown",
+            "title": t("card_plan_vs_executed"),
+            "content": _fill(
+                _PLAN_VS_EXECUTED_TEMPLATE,
+                {
+                    "E": plan,
+                    "ATTR": PLAN_VS_EXECUTED_ATTR,
+                    "ROWS": str(PLAN_VS_EXECUTED_ROWS),
+                    "QUARTER": t("plan_vs_executed_quarter"),
+                    "PLANNED": t("plan_vs_executed_planned"),
+                    "EXECUTED": t("plan_vs_executed_executed"),
+                    "NONE": t("plan_vs_executed_none"),
+                },
+            ),
+        }
     blocked = None
     if reason is not None:
         blocked = {
@@ -378,7 +419,14 @@ def _plan_cards(
         ],
         t("card_plan_prices"),
     )
-    return [decision, upcoming, blocked, _fallback_card(explanation, t), prices]
+    return [
+        decision,
+        upcoming,
+        plan_vs_executed,
+        blocked,
+        _fallback_card(explanation, t),
+        prices,
+    ]
 
 
 #: Maps a sensor key to the registry entity id, or ``None`` when absent.
