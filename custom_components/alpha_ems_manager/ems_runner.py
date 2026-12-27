@@ -153,6 +153,7 @@ from .easee_write import (
     EvWriteState,
     WriteResult,
     async_write_ev_limit,
+    record_shadow_readback,
 )
 from .ems.assets.boiler_buffer import WATER_KWH_PER_L_K, step_temperature
 from .ems.assets.boiler_legionella import (
@@ -6626,6 +6627,20 @@ class ShadowRunner:
             self.ev_write.last_result = WriteResult(SKIPPED, "ev_shadow")
             self._ev_planned_release_reset()
             self.write_attempts_blocked += 1
+            # Shadow read test: one read of the charger limit, no service call.
+            try:
+                changed = record_shadow_readback(
+                    self.ev_write,
+                    shadow.intent,
+                    ev_options(coordinator),
+                    await _read_ev_limit(coordinator),
+                )
+            except Exception:
+                changed = False
+                _LOGGER.debug("EV shadow read test failed", exc_info=True)
+            if changed:
+                await self._persist_ev_write(coordinator)
+                await self._persist_ev_plan(coordinator)
             # Shadow never writes the charger, so no write site persists the
             # side plan: save it here (dirty-gated) for a restart restore.
             await self._persist_ev_plan(coordinator)
