@@ -235,7 +235,8 @@ def savings_reconciliation(
     the baseline's own SoC-change value. ``common_total_explained_eur`` and
     ``common_total_unexplained_eur`` sum only rows where both exist. The sum is a
     reading instrument, not a proven cause. ``ledger_headline`` and
-    ``evaluation_headline`` (``value``, ``days``, ``window``) are the figures each path reports today.
+    ``evaluation_headline`` (``value``, ``days``, ``window``) are the figures each
+    path reports today.
     """
     ledger: dict[str, tuple[float | None, str | None]] = {}
     ledger_src: dict[str, Any] = {}
