@@ -9,6 +9,9 @@ Usage: ``python scripts/export_dashboard.py`` rewrites the committed file;
 ``--check`` only reports whether it is up to date. ``--json PATH`` also writes the
 same dashboard as JSON (the parsed YAML document: views and cards with entity ids,
 no states and no owner data), for the release and the restart-cycle artifact.
+``--prefix PREFIX --output PATH`` writes a copy for a renamed device (for example
+``--prefix alpha_ems_manager_``); the committed file is not touched. ``--check``
+cannot be combined with ``--prefix`` or ``--output``.
 """
 
 from __future__ import annotations
@@ -51,13 +54,14 @@ HEADER = (
     "# Do not edit by hand.\n"
     "# Recommended: use the automatic dashboard (option auto_dashboard). It finds\n"
     "# your entities through the entity registry, so it works with any name.\n"
-    "# This manual file hardcodes the prefix alpha_ems_ in every id, but the real\n"
-    '# prefix follows the device name: a device named "Alpha EMS Manager" gives\n'
-    "# alpha_ems_manager_* ids. Older sensors can also have translated object\n"
-    "# ids (for example in Dutch).\n"
+    "# This manual file uses the prefix alpha_ems_ of a default install (device\n"
+    '# name "Alpha EMS"). The real prefix follows the device name: a device named\n'
+    '# "Alpha EMS Manager" gives alpha_ems_manager_* ids. Older sensors can also\n'
+    "# have translated object ids (for example in Dutch).\n"
     "# To find your ids: Settings > Devices & services > Alpha EMS > entities, or\n"
-    "# Developer tools > States filtered on the device name. Then search and\n"
-    "# replace the prefix in this YAML.\n"
+    "# Developer tools > States filtered on the device name. For a renamed device\n"
+    "# generate a matching file: python scripts/export_dashboard.py\n"
+    "# --prefix alpha_ems_manager_ --output <file>\n"
 )
 FULL_PROFILE = InstallationProfile(
     has_pv=True,
@@ -94,7 +98,7 @@ FULL_PROFILE = InstallationProfile(
 )
 
 
-def default_entity_ids() -> dict[str, str]:
+def default_entity_ids(prefix: str = ID_PREFIX) -> dict[str, str]:
     """Map every sensor key to its default entity id.
 
     The default id is ``sensor.alpha_ems_`` plus the slug of the sensor name, which
@@ -115,22 +119,22 @@ def default_entity_ids() -> dict[str, str]:
             if not isinstance(label, str):
                 label = translated.get(description.translation_key, {}).get("name")
             if label:
-                ids[description.key] = f"sensor.{ID_PREFIX}{slugify(label)}"
-    ids[BINARY_SENSOR_PROBLEM] = f"binary_sensor.{ID_PREFIX}{BINARY_SENSOR_PROBLEM}"
+                ids[description.key] = f"sensor.{prefix}{slugify(label)}"
+    ids[BINARY_SENSOR_PROBLEM] = f"binary_sensor.{prefix}{BINARY_SENSOR_PROBLEM}"
     return ids
 
 
-def render() -> str:
+def render(prefix: str = ID_PREFIX) -> str:
     """Return the YAML text of the full-equipment export."""
     config = build_dashboard(
-        FULL_PROFILE, resolve=default_entity_ids().get, language="en"
+        FULL_PROFILE, resolve=default_entity_ids(prefix).get, language="en"
     )
     return HEADER + yaml.safe_dump(config, sort_keys=False, allow_unicode=True)
 
 
-def document() -> dict:
+def document(prefix: str = ID_PREFIX) -> dict:
     """Return the export as a plain dict, equal to the parsed YAML file."""
-    return yaml.safe_load(render())
+    return yaml.safe_load(render(prefix))
 
 
 def is_current() -> bool:
@@ -139,31 +143,60 @@ def is_current() -> bool:
     return current == render()
 
 
-def write_json(path: Path) -> Path:
+def write_json(path: Path, prefix: str = ID_PREFIX) -> Path:
     """Write the export as JSON to ``path`` and return it."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        json.dumps(document(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        json.dumps(document(prefix), indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
     )
     return path
+
+
+def normalize_prefix(value: str) -> str:
+    """Slugify a user prefix and ensure one trailing underscore."""
+    slug = slugify(value)
+    if not slug:
+        raise ValueError("empty prefix")
+    return slug + "_"
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="do not write")
     parser.add_argument("--json", type=Path, help="also write the dashboard as JSON")
+    parser.add_argument(
+        "--prefix",
+        help="entity id prefix of a renamed device, e.g. alpha_ems_manager_ "
+        "(requires --output)",
+    )
+    parser.add_argument(
+        "--output", type=Path, help="write the YAML here instead of the committed file"
+    )
     args = parser.parse_args(argv)
-    text = render()
+    if args.check and (args.prefix is not None or args.output is not None):
+        parser.error("--check cannot be combined with --prefix or --output")
+    if args.prefix is not None and args.output is None:
+        parser.error("--prefix requires --output")
+    prefix = ID_PREFIX
+    if args.prefix is not None:
+        try:
+            prefix = normalize_prefix(args.prefix)
+        except ValueError:
+            parser.error("--prefix must not be empty")
+    text = render(prefix)
     if args.json:
-        write_json(args.json)
+        write_json(args.json, prefix)
     if args.check:
         current = TARGET.read_text(encoding="utf-8") if TARGET.exists() else ""
         if current != text:
             print(f"{TARGET} is out of date; run scripts/export_dashboard.py")
             return 1
         return 0
-    TARGET.write_text(text, encoding="utf-8")
+    output = args.output or TARGET
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(text, encoding="utf-8")
     return 0
 
 
