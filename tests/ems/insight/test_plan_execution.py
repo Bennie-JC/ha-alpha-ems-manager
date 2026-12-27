@@ -16,8 +16,11 @@ from custom_components.alpha_ems_manager.ems.insight.battery_flow_meter import (
 from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
     ACTION_NATIVE,
     HOLD_LEAK_KWH_THRESHOLD,
+    NOT_EXECUTED_MIN_PLANNED_KWH,
     REASON_PENDING,
     PlanExecutionTrace,
+    QuarterTrace,
+    daily_not_executed,
     hold_leak_kwh,
 )
 
@@ -289,6 +292,7 @@ def test_signed_bias_and_summary_keys() -> None:
         "executed_basis",
         "hold_divergence",
         "hold_leak",
+        "daily_not_executed",
     }
     assert summary["mean_signed_bias_kwh"] == pytest.approx(-0.5, abs=0.02)
 
@@ -1355,3 +1359,82 @@ def test_window_leak_unresolved_and_unmeasured_are_never_zero() -> None:
     assert (got.complete, got.reason) == (False, "window_unmeasured")
     for bad in (("junk", end), (end, T0.isoformat()), (T0.isoformat(), T0.isoformat())):
         assert pending.window_leak(*bad).reason == "window_unresolved"
+
+
+def _nq(minutes: int, planned: float, measured: float | None) -> QuarterTrace:
+    return QuarterTrace(
+        slot_start=T0 + timedelta(minutes=15 * minutes),
+        planned_battery_kwh=planned,
+        measured_battery_kwh=measured,
+        samples=15,
+    )
+
+
+def test_daily_not_executed_splits_directions_and_gaps() -> None:
+    traces = [
+        _nq(0, 1.0, 0.1),  # charge, not executed, gap 0.9
+        _nq(1, 1.0, 0.9),  # charge, executed
+        _nq(2, -0.8, 0.0),  # discharge, not executed, gap 0.8
+        _nq(3, -0.8, -0.7),  # discharge, executed
+    ]
+    out = daily_not_executed(traces, T0.date(), UTC)
+    assert out["charge"] == {
+        "planned_quarters": 2,
+        "not_executed_quarters": 1,
+        "gap_kwh": 0.9,
+    }
+    assert out["discharge"] == {
+        "planned_quarters": 2,
+        "not_executed_quarters": 1,
+        "gap_kwh": 0.8,
+    }
+    assert out["no_data_quarters"] == 0
+
+
+def test_daily_not_executed_opposite_direction_counts_full_gap() -> None:
+    out = daily_not_executed([_nq(0, 1.0, -0.5)], T0.date(), UTC)
+    assert out["charge"]["not_executed_quarters"] == 1
+    assert out["charge"]["gap_kwh"] == 1.0
+
+
+def test_daily_not_executed_fully_executed_day_is_zero() -> None:
+    traces = [_nq(0, 1.0, 1.0), _nq(1, -0.5, -0.5)]
+    out = daily_not_executed(traces, T0.date(), UTC)
+    for key in ("charge", "discharge"):
+        assert out[key]["not_executed_quarters"] == 0
+        assert out[key]["gap_kwh"] == 0.0
+
+
+def test_daily_not_executed_no_data_and_tiny_plans_and_other_days() -> None:
+    traces = [
+        _nq(0, 1.0, None),
+        _nq(1, 0.05, 0.0),
+        _nq(2, -0.05, None),
+        _nq(3, 1.0, 0.0),
+        _nq(24 * 4, 1.0, 0.0),  # next day
+    ]
+    out = daily_not_executed(traces, T0.date(), UTC)
+    assert out["no_data_quarters"] == 1
+    assert out["charge"]["planned_quarters"] == 1
+    assert out["charge"]["not_executed_quarters"] == 1
+    assert out["discharge"]["planned_quarters"] == 0
+
+
+def test_daily_not_executed_threshold_boundaries() -> None:
+    # exactly the minimum counts; exactly the fraction is executed
+    out = daily_not_executed(
+        [_nq(0, NOT_EXECUTED_MIN_PLANNED_KWH, 0.0), _nq(1, 1.0, 0.5)], T0.date(), UTC
+    )
+    assert out["charge"]["planned_quarters"] == 2
+    assert out["charge"]["not_executed_quarters"] == 1
+
+
+def test_summary_daily_not_executed_follows_the_latest_plan_day() -> None:
+    trace = _Metered()
+    assert trace.summary()["daily_not_executed"] is None
+    trace.plan(T0, 1.0)
+    _feed(trace, T0, 14, 0.0)
+    trace.close(T0 + timedelta(minutes=15))
+    block = trace.summary()["daily_not_executed"]
+    assert block["day"] == T0.date().isoformat()
+    assert block["charge"]["not_executed_quarters"] == 1

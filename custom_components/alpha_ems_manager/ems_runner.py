@@ -4590,6 +4590,7 @@ class ShadowRunner:
                     action=action,
                     price=price,
                     hold_value_eur_kwh=hold_value,
+                    tz=view.tz,
                 )
             except Exception:
                 _LOGGER.debug("Plan-execution plan failed", exc_info=True)
