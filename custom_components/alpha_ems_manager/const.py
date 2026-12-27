@@ -861,6 +861,9 @@ CONF_EV_TARGET_SOC_OVERRIDE: Final = "ev_target_soc_override"
 CONF_EV_ENERGY_CORRECTION: Final = "ev_energy_correction"
 CONF_EV_SHADOW_JOINT_ENABLED: Final = "ev_shadow_joint_enabled"
 DEFAULT_EV_SHADOW_JOINT_ENABLED: Final = False
+#: Live hold of a charger that charges although nothing was ever written (#4436).
+CONF_EV_HOLD_WHEN_IDLE_ENABLED: Final = "ev_hold_when_idle_enabled"
+DEFAULT_EV_HOLD_WHEN_IDLE_ENABLED: Final = False
 #: ``time_to_live`` (minutes, the service accepts 0-1080) sent with every EV
 #: charger limit write: a few write intervals long, so a live integration keeps
 #: renewing the limit (at half this age) and a stopped one lets it expire on the

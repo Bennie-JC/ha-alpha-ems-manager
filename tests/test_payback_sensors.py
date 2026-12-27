@@ -31,6 +31,7 @@ from custom_components.alpha_ems_manager.data_provider.reasons import (
 from custom_components.alpha_ems_manager.ems.insight.returns import DAYS_PER_YEAR
 from custom_components.alpha_ems_manager.net_return import SealedDay
 from custom_components.alpha_ems_manager.sensor import (
+    PAYBACK_DEVICE_SENSORS,
     PAYBACK_TOTAL_SENSOR,
     SENSORS,
     _payback_descriptions,
@@ -673,3 +674,21 @@ def test_recovered_pct_is_none_for_a_device_without_realised_benefit():
     for key in PAYBACK_DEVICE_KEYS.values():
         if key != "payback_battery":
             assert payback_attributes(coord, key, TODAY)["recovered_pct"] is None
+
+
+@pytest.mark.parametrize(
+    "key", sorted({PAYBACK_TOTAL_KEY, *PAYBACK_DEVICE_KEYS.values()})
+)
+def test_every_unknown_payback_key_has_a_reason(key):
+    # No investment amounts and no history: every payback key, including the
+    # total, must be unknown and say why (the dashboard prints the reason).
+    coord = _coordinator([], config={})
+    description = {
+        **SENSOR_BY_KEY,
+        **{d.key: d for d in PAYBACK_DEVICE_SENSORS.values()},
+    }[key]
+    assert description.value_fn(coord) is None
+    payload = unavailable_reason(coord, key)
+    assert payload is not None and payload["code"]
+    attrs = description.attributes_fn(coord)
+    assert attrs["unavailable_reason"] == payload["code"]
