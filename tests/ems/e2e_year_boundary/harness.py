@@ -189,6 +189,7 @@ class YearBoundaryHarness:
         price_scale: float = 1.0,
         tomorrow_hour: int = TOMORROW_PUBLISHED_HOUR,
         start: dt.datetime = START,
+        price_days: dict[dt.date, dt.date] | None = None,
     ) -> None:
         self.hass = hass
         self.freezer = freezer
@@ -202,6 +203,9 @@ class YearBoundaryHarness:
         self.price_scale = price_scale
         self.tomorrow_hour = tomorrow_hour
         self.start = start
+        #: target local day -> public source day whose prices it publishes
+        #: (``inputs.relabel``); default ``inputs.DAY_MAP`` (31-12 .. 3-1).
+        self.price_days = dict(inputs.DAY_MAP if price_days is None else price_days)
         self.now = start
         self.round_index = 0
         self.log: list[RoundRecord] = []
@@ -299,7 +303,7 @@ class YearBoundaryHarness:
                 return None
             if day == tomorrow and local.hour < self.tomorrow_hour:
                 return None
-            return _price_blocks(day, self.price_scale)
+            return _price_blocks(day, self.price_scale, self.price_days)
 
         self.frank.publish(
             today=blocks(today),
@@ -489,9 +493,16 @@ def _retail(day: dt.date, local: dt.datetime) -> float:
     return round(0.30 + 0.0001 * local.hour, 4)
 
 
-def _price_blocks(day: dt.date, scale: float = 1.0) -> list[dict[str, Any]]:
+def _price_blocks(
+    day: dt.date, scale: float = 1.0, price_days: dict[dt.date, dt.date] | None = None
+) -> list[dict[str, Any]]:
     """The day's 96 published quarters in the price source's block shape."""
-    prices = inputs.prices_for(day)
+    if price_days is None:
+        prices = inputs.prices_for(day)
+    elif day in price_days:
+        prices = inputs.relabel(price_days[day], day)
+    else:
+        raise ValueError(f"{day} has no public source day")
     return [
         synthetic_block(
             start.astimezone(AMS).isoformat(),

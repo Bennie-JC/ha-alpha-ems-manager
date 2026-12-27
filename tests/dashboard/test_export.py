@@ -6,6 +6,8 @@ import importlib.util
 import re
 from pathlib import Path
 
+import pytest
+
 from tests.entity_ids import (
     ALL_ENTITY_IDS,
     DEFERRABLE_DEVICE_ENTITY_IDS,
@@ -118,3 +120,117 @@ def test_export_contains_the_devices_view_with_generic_names():
     assert "path: devices" in text
     for generic in ("Washing machine", "Living room", "No area"):
         assert generic in text
+
+
+def _decision_labels():
+    from custom_components.alpha_ems_manager.dashboard.titles import title_lookup
+
+    t = title_lookup("en")
+    return t("plan_label_alternative"), t("plan_label_benefit"), t("card_plan_decision")
+
+
+def _decision_card(config):
+    for view in config["views"]:
+        stack = [view]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, dict):
+                if node.get("title") == _decision_labels()[2]:
+                    return node
+                stack.extend(node.values())
+            elif isinstance(node, list):
+                stack.extend(node)
+    raise AssertionError("decision card not found")
+
+
+def test_decision_card_pins_entity_attributes_and_labels():
+    import yaml
+
+    module = _load_script()
+    alt, benefit, _title = _decision_labels()
+    content = _decision_card(yaml.safe_load(module.render()))["content"]
+    entity = "sensor.alpha_ems_decision_explanation"
+    assert f"state_attr('{entity}', 'alternative')" in content
+    assert f"state_attr('{entity}', 'benefit_eur')" in content
+    assert f"**{alt}:**" in content
+    assert f"**{benefit}:**" in content
+    assert (alt, benefit) == ("Best alternative", "Benefit (estimate)")
+
+
+def test_render_with_a_custom_prefix_uses_it_everywhere():
+    module = _load_script()
+    text = module.render("alpha_ems_manager_")
+    assert "sensor.alpha_ems_manager_decision_explanation" in text
+    stray = re.findall(r"(?:binary_)?sensor\.alpha_ems_(?!manager_)\w+", text)
+    assert stray == []
+
+
+def test_prefix_without_output_is_a_parser_error(tmp_path):
+    module = _load_script()
+    module.TARGET = tmp_path / "alpha-ems.yaml"
+    module.TARGET.write_text("keep\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        module.main(["--prefix", "x_"])
+    assert exc.value.code == 2
+    assert module.TARGET.read_text(encoding="utf-8") == "keep\n"
+
+
+@pytest.mark.parametrize("extra", [["--prefix", "x_"], ["--output", "OUT"]])
+def test_check_with_prefix_or_output_is_a_parser_error(tmp_path, extra):
+    module = _load_script()
+    module.TARGET = tmp_path / "alpha-ems.yaml"
+    out = tmp_path / "out.yaml"
+    args = [a.replace("OUT", str(out)) for a in extra]
+    with pytest.raises(SystemExit) as exc:
+        module.main(["--check", *args])
+    assert exc.value.code == 2
+    assert not out.exists()
+    assert not module.TARGET.exists()
+
+
+@pytest.mark.parametrize("prefix", [None, "alpha_ems_manager_"])
+def test_json_equals_parsed_yaml_for_default_and_custom_prefix(tmp_path, prefix):
+    import json
+
+    import yaml
+
+    module = _load_script()
+    module.TARGET = tmp_path / "alpha-ems.yaml"
+    yml, js = tmp_path / "a.yaml", tmp_path / "a.json"
+    args = ["--output", str(yml), "--json", str(js)]
+    if prefix:
+        args = ["--prefix", prefix, *args]
+    assert module.main(args) == 0
+    assert yaml.safe_load(yml.read_text(encoding="utf-8")) == json.loads(
+        js.read_text(encoding="utf-8")
+    )
+    assert not module.TARGET.exists()
+    expected = module.render(prefix) if prefix else module.render()
+    assert yml.read_text(encoding="utf-8") == expected
+
+
+def test_prefix_is_normalised(tmp_path):
+    module = _load_script()
+    out = tmp_path / "o.yaml"
+    assert module.main(["--prefix", "Alpha EMS Manager", "--output", str(out)]) == 0
+    text = out.read_text(encoding="utf-8")
+    assert "sensor.alpha_ems_manager_decision_explanation" in text
+
+
+@pytest.mark.parametrize("value", ["", "   ", "___"])
+def test_empty_prefix_is_a_parser_error(tmp_path, value):
+    module = _load_script()
+    out = tmp_path / "o.yaml"
+    with pytest.raises(SystemExit) as exc:
+        module.main(["--prefix", value, "--output", str(out)])
+    assert exc.value.code == 2
+    assert not out.exists()
+
+
+def test_header_and_docs_describe_prefix_and_output():
+    module = _load_script()
+    assert "--prefix" in module.HEADER and "--output" in module.HEADER
+    for lang in ("en", "nl"):
+        text = (ROOT / "docs" / lang / "dashboard.md").read_text(encoding="utf-8")
+        assert "export_dashboard.py --prefix" in text, lang
+        assert "--output" in text, lang

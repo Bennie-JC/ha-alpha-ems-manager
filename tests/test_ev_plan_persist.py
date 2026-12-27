@@ -79,11 +79,12 @@ def test_restore_ev_plan_only_keeps_the_dict() -> None:
 def test_awaited_at_every_ev_write_persist_site() -> None:
     src = inspect.getsource(ems_runner)
     sites = re.findall(r"await (\w+)\._persist_ev_write\(coordinator\)\n(\s+)", src)
-    assert len(sites) == 3
+    assert len(sites) == 4
     for owner, indent in sites:
         assert f"{indent}await {owner}._persist_ev_plan(coordinator)\n" in src
-    # Three write sites plus the shadow branch of ``_write_ev`` (no write there).
-    assert src.count("._persist_ev_plan(coordinator)") == 4
+    # Three write sites plus the shadow branch of ``_write_ev``: a changed
+    # read-test verdict is saved there with the plan, then the plan alone.
+    assert src.count("._persist_ev_plan(coordinator)") == 5
 
 
 def test_snapshot_equal_to_saved_is_not_saved_again() -> None:
