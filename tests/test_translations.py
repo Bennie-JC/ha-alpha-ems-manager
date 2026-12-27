@@ -263,9 +263,13 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "battery_min_soc_percent",
         "battery_max_charge_kw",
         "battery_max_discharge_kw",
+        "inverter_ac_max_kw",
+        "inverter_model",
         "clear_battery_capacity_kwh",
         "clear_battery_max_charge_kw",
         "clear_battery_max_discharge_kw",
+        "clear_inverter_ac_max_kw",
+        "clear_inverter_model",
     ],
     # Phase 4. Two fields, both with defaults. The execution-enable key is
     # deliberately absent: while the release barrier makes it unable to change
