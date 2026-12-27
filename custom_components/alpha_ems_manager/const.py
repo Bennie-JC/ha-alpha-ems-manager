@@ -354,7 +354,7 @@ CONFIG_ENTRY_VERSION: Final = 2
 #: Minor 8 fills source sensors that were never stored from discovery.
 #: Minor 12 stores ``ev_control_stage`` explicitly as shadow when absent.
 #: Minor 13 moves the unread ``control_horizon_minutes`` into ``_retired_options``.
-CONFIG_ENTRY_MINOR_VERSION: Final = 16
+CONFIG_ENTRY_MINOR_VERSION: Final = 17
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -1008,6 +1008,16 @@ CONF_BATTERY_MIN_SOC_PERCENT: Final = "battery_min_soc_percent"
 #: Maximum charge and discharge power, **AC side**.
 CONF_BATTERY_MAX_CHARGE_KW: Final = "battery_max_charge_kw"
 CONF_BATTERY_MAX_DISCHARGE_KW: Final = "battery_max_discharge_kw"
+#: Continuous AC rating of the inverter, in kW (AlphaESS SMILE-G3-T10: 10 kW).
+#: Never above 10: the 15 kW peak (30 s or less) is never planned. Configuration
+#: only; read by no planner or dispatch code yet.
+CONF_INVERTER_AC_MAX_KW: Final = "inverter_ac_max_kw"
+DEFAULT_INVERTER_AC_MAX_KW: Final = 10.0
+MIN_INVERTER_AC_MAX_KW: Final = 1.0
+MAX_INVERTER_AC_MAX_KW: Final = 10.0
+#: Display-only inverter model text; read by nothing but the UI.
+CONF_INVERTER_MODEL: Final = "inverter_model"
+DEFAULT_INVERTER_MODEL: Final = "SMILE-G3-T10"
 #: Round-trip efficiency, **AC to AC**, as a percentage.
 CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT: Final = (
     "battery_round_trip_efficiency_percent"

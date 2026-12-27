@@ -244,7 +244,9 @@ from .const import (
     CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_HOLD_VALUE_WORTHY,
     CONF_HOUSE_LOAD_ENTITY,
+    CONF_INVERTER_AC_MAX_KW,
     CONF_INVERTER_GUARDS_RESERVE,
+    CONF_INVERTER_MODEL,
     CONF_MANAGED_BACKUP_RESERVE,
     CONF_MARGINAL_WEAR_FLOOR,
     CONF_MAX_EXPORT_KW,
@@ -335,7 +337,9 @@ from .const import (
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_HOLD_VALUE_WORTHY,
+    DEFAULT_INVERTER_AC_MAX_KW,
     DEFAULT_INVERTER_GUARDS_RESERVE,
+    DEFAULT_INVERTER_MODEL,
     DEFAULT_MARGINAL_WEAR_FLOOR,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
@@ -2147,6 +2151,9 @@ class SourceConfig:
     battery_capacity_kwh: float | None
     battery_max_charge_kw: float | None
     battery_max_discharge_kw: float | None
+    #: Inverter AC continuous limit (kW, 1-10, default 10) and display-only model.
+    inverter_ac_max_kw: float
+    inverter_model: str
     #: These two do have defaults, which are choices rather than measurements of
     #: this particular battery. See ``const.py``.
     battery_min_soc_percent: float
@@ -2347,6 +2354,10 @@ class SourceConfig:
             battery_max_discharge_kw=_optional_number(
                 value(CONF_BATTERY_MAX_DISCHARGE_KW)
             ),
+            inverter_ac_max_kw=_number(
+                value(CONF_INVERTER_AC_MAX_KW), DEFAULT_INVERTER_AC_MAX_KW
+            ),
+            inverter_model=str(value(CONF_INVERTER_MODEL) or DEFAULT_INVERTER_MODEL),
             battery_min_soc_percent=_number(
                 value(CONF_BATTERY_MIN_SOC_PERCENT),
                 DEFAULT_BATTERY_MIN_SOC_PERCENT,

@@ -159,7 +159,9 @@ from .const import (
     CONF_HOLD_VALUE_WORTHY,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_HOUSE_LOAD_ENTITY,
+    CONF_INVERTER_AC_MAX_KW,
     CONF_INVERTER_GUARDS_RESERVE,
+    CONF_INVERTER_MODEL,
     CONF_MANAGED_BACKUP_RESERVE,
     CONF_MARGINAL_WEAR_FLOOR,
     CONF_MAX_EXPORT_KW,
@@ -265,7 +267,9 @@ from .const import (
     DEFAULT_HOLD_VALUE_WORTHY,
     DEFAULT_HORIZON_EXTENDED_ENABLED,
     DEFAULT_INSTANCE_NAME,
+    DEFAULT_INVERTER_AC_MAX_KW,
     DEFAULT_INVERTER_GUARDS_RESERVE,
+    DEFAULT_INVERTER_MODEL,
     DEFAULT_MANAGED_BACKUP_RESERVE,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
@@ -317,6 +321,7 @@ from .const import (
     MAX_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     MAX_GRID_CHARGE_BUDGET_KWH,
     MAX_GRID_CHARGE_MARGIN_EUR_PER_KWH,
+    MAX_INVERTER_AC_MAX_KW,
     MAX_MARGINAL_WEAR_FLOOR,
     MAX_MIN_CHARGE_NET_BENEFIT_EUR,
     MAX_MINIMUM_TRADE_GAIN_EUR,
@@ -340,6 +345,7 @@ from .const import (
     MIN_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     MIN_GRID_CHARGE_BUDGET_KWH,
     MIN_GRID_CHARGE_MARGIN_EUR_PER_KWH,
+    MIN_INVERTER_AC_MAX_KW,
     MIN_MARGINAL_WEAR_FLOOR,
     MIN_MIN_CHARGE_NET_BENEFIT_EUR,
     MIN_MINIMUM_TRADE_GAIN_EUR,
@@ -547,6 +553,12 @@ _CAPACITY_SELECTOR = _number_selector(
 _BATTERY_POWER_SELECTOR = _number_selector(
     minimum=MIN_BATTERY_POWER_KW,
     maximum=MAX_BATTERY_POWER_KW,
+    step=0.1,
+    unit="kW",
+)
+_INVERTER_AC_SELECTOR = _number_selector(
+    minimum=MIN_INVERTER_AC_MAX_KW,
+    maximum=MAX_INVERTER_AC_MAX_KW,
     step=0.1,
     unit="kW",
 )
@@ -2258,7 +2270,17 @@ BATTERY_HARDWARE_KEYS = (
     CONF_BATTERY_CAPACITY_KWH,
     CONF_BATTERY_MAX_CHARGE_KW,
     CONF_BATTERY_MAX_DISCHARGE_KW,
+    CONF_INVERTER_AC_MAX_KW,
+    CONF_INVERTER_MODEL,
 )
+
+
+def _stored_inverter_ac_max(current: Callable[[str, Any], Any]) -> float:
+    """Stored AC limit as the form default; a cleared or stale value shows 10."""
+    raw = current(CONF_INVERTER_AC_MAX_KW, None)
+    if not _in_range(raw, MIN_INVERTER_AC_MAX_KW, MAX_INVERTER_AC_MAX_KW):
+        return DEFAULT_INVERTER_AC_MAX_KW
+    return float(raw)
 
 
 def _battery_planning_schema(
@@ -2289,6 +2311,12 @@ def _battery_planning_schema(
                 ): _MIN_SOC_SELECTOR,
                 vol.Required(CONF_BATTERY_MAX_CHARGE_KW): _BATTERY_POWER_SELECTOR,
                 vol.Required(CONF_BATTERY_MAX_DISCHARGE_KW): _BATTERY_POWER_SELECTOR,
+                vol.Optional(
+                    CONF_INVERTER_AC_MAX_KW, default=DEFAULT_INVERTER_AC_MAX_KW
+                ): _INVERTER_AC_SELECTOR,
+                vol.Optional(
+                    CONF_INVERTER_MODEL, default=DEFAULT_INVERTER_MODEL
+                ): selector.TextSelector(),
             }
         )
     # With the emergency reserve ON the reserve sets the floor, so the manual
@@ -2340,6 +2368,17 @@ def _battery_planning_schema(
                     )
                 },
             ): _BATTERY_POWER_SELECTOR,
+            vol.Optional(
+                CONF_INVERTER_AC_MAX_KW,
+                default=_stored_inverter_ac_max(current),
+            ): _INVERTER_AC_SELECTOR,
+            vol.Optional(
+                CONF_INVERTER_MODEL,
+                description={
+                    "suggested_value": current(CONF_INVERTER_MODEL, None)
+                    or DEFAULT_INVERTER_MODEL
+                },
+            ): selector.TextSelector(),
         }
     )
 
@@ -2548,6 +2587,11 @@ def _validate_battery(user_input: dict[str, Any]) -> dict[str, str]:
         and minimum >= BATTERY_MAX_SOC_PERCENT
     ):
         errors[CONF_BATTERY_MIN_SOC_PERCENT] = "min_soc_not_below_max"
+    ac_max = user_input.get(CONF_INVERTER_AC_MAX_KW)
+    if ac_max is not None and not _in_range(
+        ac_max, MIN_INVERTER_AC_MAX_KW, MAX_INVERTER_AC_MAX_KW
+    ):
+        errors[CONF_INVERTER_AC_MAX_KW] = "out_of_range"
     return errors
 
 

@@ -687,6 +687,17 @@ def _migrate_2_15_to_2_16(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> No
     hass.config_entries.async_update_entry(entry, options=options, minor_version=16)
 
 
+def _migrate_2_16_to_2_17(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Add ``inverter_ac_max_kw`` (10.0) and ``inverter_model`` when missing.
+
+    A stored value is kept; data and every other option stay untouched.
+    """
+    options = dict(entry.options)
+    options.setdefault("inverter_ac_max_kw", 10.0)
+    options.setdefault("inverter_model", "SMILE-G3-T10")
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=17)
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
 _MINOR_STEPS = {
     (2, 1): _migrate_2_1_to_2_2,
@@ -704,6 +715,7 @@ _MINOR_STEPS = {
     (2, 13): _migrate_2_13_to_2_14,
     (2, 14): _migrate_2_14_to_2_15,
     (2, 15): _migrate_2_15_to_2_16,
+    (2, 16): _migrate_2_16_to_2_17,
 }
 
 
