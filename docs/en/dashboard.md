@@ -163,12 +163,15 @@ boiler, outage management). The recommended route is the automatic dashboard
 by the device name or by translated entity ids. Use the manual export only if you switch
 `auto_dashboard` off. Paste it into a dashboard in raw configuration mode.
 
-The export hardcodes the prefix `sensor.alpha_ems_`, but the real prefix follows the device
-name: a device named "Alpha EMS Manager" gives `sensor.alpha_ems_manager_*`. Older sensors
+The export uses the prefix `sensor.alpha_ems_` of a default install (device name "Alpha EMS"),
+but the real prefix follows the device name: a device named "Alpha EMS Manager" gives `sensor.alpha_ems_manager_*`. Older sensors
 can also have translated object ids (for example in Dutch). If cards show "entity not found",
 find your real ids under Settings > Devices & services > Alpha EMS > entities, or in
-Developer tools > States filtered on the device name, then search and replace the prefix in
-the YAML. Remove the cards for equipment you do not have.
+Developer tools > States filtered on the device name. For a renamed device, generate a matching
+file instead of editing the YAML:
+`python scripts/export_dashboard.py --prefix alpha_ems_manager_ --output my-dashboard.yaml`
+(`--prefix` requires `--output`, the committed file is not touched, and `--check` cannot be
+combined with either option). Add `--json <path>` for the same dashboard as JSON. Remove the cards for equipment you do not have.
 
 The file is generated: do not edit it by hand. Run `python scripts/export_dashboard.py` to
 rewrite it after the generator changes; a test checks that the committed file equals the

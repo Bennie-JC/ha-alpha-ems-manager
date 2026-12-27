@@ -2701,6 +2701,40 @@ async def test_parameter_provenance_reports_the_derived_wear(
     )
 
 
+@pytest.mark.parametrize("basis", ["current", "marginal", "throughput_bound"])
+async def test_wear_derivation_chain_matches_resolved_wear(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, basis: str
+) -> None:
+    """The chain reads the same resolution as ``wear_cost.value``."""
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "battery_wear_basis": basis,
+            "battery_investment_eur": 10000.0,
+            "battery_subsidy_eur": 0.0,
+        },
+    )
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "wear_cost"
+    ]
+    chain = block["wear_derivation_chain"]
+    assert len(chain) == 17
+    assert chain["applied_eur_per_dc_kwh"]["value"] == block["value"]
+    assert chain["wear_basis"]["value"] == basis
+    assert chain["net_investment_eur"]["value"] == block["inputs"]["net_investment_eur"]
+    assert chain["average_eur_per_dc_kwh"]["value"] == block["average_eur_per_dc_kwh"]
+    assert (
+        chain["wear_basis_eur_per_dc_kwh"]["value"]
+        == block["wear_basis_eur_per_dc_kwh"]
+    )
+    if basis == "current":
+        assert chain["marginal_factor"]["value"] == block["marginal_factor"]
+    else:
+        assert chain["marginal_factor"]["value"] is None
+        assert chain["marginal_factor_binding"]["value"] == "not_applicable"
+
+
 async def test_wear_cost_block_shape_and_value(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -2769,6 +2803,7 @@ async def test_wear_cost_block_shape_and_value(
         "basis",
         "time_bound",
         "calendar_ageing",
+        "wear_derivation_chain",
         "wear_rate_audit",
     }
     assert block["wear_rate_audit"]["applied_now"] == block["value"]
@@ -6431,6 +6466,51 @@ def test_practice_evidence_block_marks_plan_hold_after_restart():
         ]
 
 
+def _executed_quarter_block(monkeypatch, action, kwh=-1.78, reason=None):
+    """Drive one quarter through the real trace path into the diagnostics block."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import practice_evidence_block
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        PlanExecutionTrace,
+    )
+
+    slot = datetime(2026, 12, 27, 18, 0, tzinfo=UTC)
+    now = datetime(2026, 12, 27, 18, 30, tzinfo=UTC)
+    monkeypatch.setattr(diagnostics.dt_util, "utcnow", lambda: now)
+    tracker = PlanExecutionTrace()
+    tracker.plan(slot, -2.0, action=action)
+    tracker.sample(slot + timedelta(minutes=5), 0.0, 7120.0, soc_pct=60.0)
+    closed = tracker.sample(slot + timedelta(minutes=16), 0.0, 7120.0, soc_pct=58.0)
+    assert closed is not None and closed.planned_action == action
+    tracker.resolve(slot, -7.12, kwh, "meter", reason, 1.0)
+    coordinator = SimpleNamespace(
+        backup_reserve=None,
+        ems_shadow=SimpleNamespace(non_steerable_source=None, plan_execution=tracker),
+    )
+    return practice_evidence_block(coordinator)
+
+
+def test_practice_evidence_counts_executed_export_quarter(monkeypatch):
+    block = _executed_quarter_block(monkeypatch, "export")
+    assert block["counts_today"]["planned_discharge_executed"] == 1
+    event = block["events"][0]
+    assert event["kind"] == "planned_discharge_executed"
+    assert event["evidence"]["planned_action"] == "export"
+
+
+def test_practice_evidence_still_counts_discharge_and_skips_others(monkeypatch):
+    block = _executed_quarter_block(monkeypatch, "discharge")
+    assert block["counts_today"]["planned_discharge_executed"] == 1
+    assert block["events"][0]["evidence"]["planned_action"] == "discharge"
+    for action in ("hold", "charge", "native", "self_consume"):
+        block = _executed_quarter_block(monkeypatch, action)
+        assert block["counts_today"]["planned_discharge_executed"] == 0
+    pending = _executed_quarter_block(monkeypatch, "export", reason="pending")
+    assert pending["counts_today"]["planned_discharge_executed"] == 0
+
+
 async def test_ev_shadow_block_carries_the_connection_disagreement_keys(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -6592,6 +6672,8 @@ async def test_grid_import_guard_block_only_while_a_limit_exists(
         "allowed_charge_kw": 3.1,
         "reduction_kw": 2.9,
         "limited": True,
+        "phase_import_kw": [1.0, 1.0, 5.0],
+        "binding_phase": 3,
     }
     coordinator._grid_import_guard = guard
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)

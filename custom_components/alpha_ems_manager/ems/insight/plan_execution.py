@@ -106,6 +106,9 @@ class _PlanRecord:
     price: float | None = None
     #: Hold value in EUR/kWh of the plan step of the quarter, when known.
     hold_value_eur_kwh: float | None = None
+    #: The executable row's planned fields (diagnostics only).
+    grid_export_target_kwh: float | None = None
+    row_battery_kwh: float | None = None
 
 
 @dataclass(frozen=True)
@@ -182,6 +185,14 @@ class QuarterTrace:
     ev_charger_kw: float | None = None
     ev_charger_kwh: float | None = None
     ev_charger_reason: str | None = None
+    #: The executable row's meter export target and battery energy (kWh) of the
+    #: quarter, and the ``DISPATCH_LIMIT_*`` reason that last bounded the
+    #: setpoint with the value before that clamp (kW). Diagnostics only; None
+    #: when unknown, ``dispatch_limit_reason`` None when no clamp applied.
+    grid_export_target_kwh: float | None = None
+    row_battery_kwh: float | None = None
+    dispatch_limit_reason: str | None = None
+    dispatch_pre_clamp_kw: float | None = None
 
     @property
     def executed_basis(self) -> str | None:
@@ -411,6 +422,8 @@ class PlanExecutionTrace:
     _hold_leaks: dict[date, list[dict[str, Any]]] = field(default_factory=dict)
     #: Per local day: counters of quarters without a battery command.
     _hold_days: dict[date, dict[str, int]] = field(default_factory=dict)
+    #: Per quarter slot: (last clamp reason, pre-clamp kW); see ``note_dispatch``.
+    _dispatch: dict[datetime, tuple[str, float | None]] = field(default_factory=dict)
     #: Plan records of closed no-command quarters awaiting ``resolve``.
     _hold_pending: dict[datetime, _PlanRecord] = field(default_factory=dict)
     #: The last quarter closed without a plan; see ``take_unplanned``.
@@ -441,6 +454,24 @@ class PlanExecutionTrace:
         unplanned, self.last_unplanned = self.last_unplanned, None
         return unplanned
 
+    def note_dispatch(
+        self, now: datetime, limited_by: str | None, pre_clamp_kw: float | None
+    ) -> None:
+        """Remember the clamp that last bounded the setpoint in the quarter of now.
+
+        A tick without a clamp (``none``) leaves an earlier clamp of the quarter
+        in place. The reason is truncated and the value kept finite so a row stays
+        small. Diagnostics only: nothing here reaches a setpoint or a write.
+        """
+        if not limited_by or limited_by == "none":
+            return
+        value = None
+        if isinstance(pre_clamp_kw, (int, float)) and math.isfinite(pre_clamp_kw):
+            value = round(float(pre_clamp_kw), 3)
+        self._dispatch[_floor(now)] = (str(limited_by)[:64], value)
+        for old in sorted(self._dispatch)[:-_PLAN_KEEP]:
+            del self._dispatch[old]
+
     def command(self, now: datetime, battery_kw: float | None) -> None:
         """Record the battery power (kW, charge positive) published for now."""
         if battery_kw is None:
@@ -467,6 +498,8 @@ class PlanExecutionTrace:
         price: float | None = None,
         hold_value_eur_kwh: float | None = None,
         tz: tzinfo | None = None,
+        grid_export_target_kwh: float | None = None,
+        row_battery_kwh: float | None = None,
     ) -> None:
         """Record (or replace) the plan of a quarter.
 
@@ -489,6 +522,8 @@ class PlanExecutionTrace:
             action,
             None if price is None else float(price),
             None if hold_value_eur_kwh is None else float(hold_value_eur_kwh),
+            None if grid_export_target_kwh is None else float(grid_export_target_kwh),
+            None if row_battery_kwh is None else float(row_battery_kwh),
         )
         for old in sorted(self._planned)[:-_PLAN_KEEP]:
             if old != self._slot:
@@ -575,6 +610,7 @@ class PlanExecutionTrace:
         trace = None
         self.last_unplanned = None
         steering, battery_held = self.steering_of(slot)
+        clamp = self._dispatch.pop(slot, None)
         if planned is None and self._samples >= 1:
             self.last_unplanned = UnplannedQuarter(
                 slot, None, self._samples, REASON_PENDING, steering, battery_held
@@ -610,6 +646,12 @@ class PlanExecutionTrace:
                 ev_charger_kw=ev_kw,
                 ev_charger_kwh=None if ev_kw is None else ev_kw * 0.25,
                 ev_charger_reason=None if ev_kw is not None else "no_samples",
+                grid_export_target_kwh=(
+                    None if record is None else record.grid_export_target_kwh
+                ),
+                row_battery_kwh=None if record is None else record.row_battery_kwh,
+                dispatch_limit_reason=None if clamp is None else clamp[0],
+                dispatch_pre_clamp_kw=None if clamp is None else clamp[1],
             )
             self.traces.append(trace)
             if (

@@ -3357,6 +3357,16 @@ CONF_MAX_EXPORT_KW: Final = "max_export_kw"
 #: Optional grid connection value per phase, in A (three phases). Empty means no
 #: per-phase limit. Only the shadow joint solve reads it; the executed LP never does.
 CONF_GRID_CONNECTION_A_PER_PHASE: Final = "grid_connection_a_per_phase"
+#: Optional per-phase grid power sensors (P1 phase 1, 2, 3). When set, the grid
+#: import guard also keeps each phase under the connection value per phase.
+CONF_GRID_PHASE_POWER_ENTITY_L1: Final = "grid_phase_power_entity_l1"
+CONF_GRID_PHASE_POWER_ENTITY_L2: Final = "grid_phase_power_entity_l2"
+CONF_GRID_PHASE_POWER_ENTITY_L3: Final = "grid_phase_power_entity_l3"
+GRID_PHASE_POWER_ENTITIES: Final = (
+    CONF_GRID_PHASE_POWER_ENTITY_L1,
+    CONF_GRID_PHASE_POWER_ENTITY_L2,
+    CONF_GRID_PHASE_POWER_ENTITY_L3,
+)
 #: Assumed phase voltage that turns the connection value into a kW limit.
 GRID_PHASE_VOLTAGE_V: Final = 230.0
 DEFAULT_GRID_CHARGE_BUDGET_KWH: Final = 0.0

@@ -153,6 +153,7 @@ from .easee_write import (
     EvWriteState,
     WriteResult,
     async_write_ev_limit,
+    record_shadow_readback,
 )
 from .ems.assets.boiler_buffer import WATER_KWH_PER_L_K, step_temperature
 from .ems.assets.boiler_legionella import (
@@ -1877,6 +1878,13 @@ class EvDevicePlan:
             "conflict": self.conflict,
             "executor": asdict(executor_decision(self.intent)),
         }
+
+
+def _wear_eur_per_ac_kwh(problem: Any) -> float:
+    """Battery wear per AC kWh discharged (DC wear divided by the discharge eta)."""
+    segments = problem.battery.discharge_segments(problem.step_h)
+    eta = segments[0].eta_discharge if segments else 1.0
+    return problem.battery.wear_eur_per_dc_kwh / eta
 
 
 def _plan_view_with_expectation(
@@ -4873,13 +4881,20 @@ class ShadowRunner:
             self.shadow_joint = None
         self._note_executed_import(coordinator, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
-            self.last_plan_view = _plan_view_with_expectation(
+            plan_view = _plan_view_with_expectation(
                 outcome.plan,
                 result.inputs.problem,
                 now,
                 view.tz,
                 _measured_so_far_kwh(coordinator),
                 modelled_price=snapshot.price_low_confidence,
+            )
+            # Display only: the cost inputs of this solve, for the per-quarter
+            # alternative and benefit in the plan series.
+            self.last_plan_view = replace(
+                plan_view,
+                wear_eur_per_ac_kwh=_wear_eur_per_ac_kwh(result.inputs.problem),
+                tariff_assessment=self.tariff_assessment or TariffAssessment(False),
             )
         if outcome.horizon_fallback:
             _LOGGER.info(
@@ -4928,10 +4943,13 @@ class ShadowRunner:
                     _LOGGER.debug("No-battery-command check failed", exc_info=True)
                 action: str | None = None
                 price: float | None = None
+                row_export_kwh: float | None = None
+                row_battery_kwh: float | None = None
                 try:
-                    action = str(
-                        plan_to_quarter_rows(outcome.plan, now, allow_grid)[0].action
-                    )
+                    first_row = plan_to_quarter_rows(outcome.plan, now, allow_grid)[0]
+                    action = str(first_row.action)
+                    row_export_kwh = float(first_row.grid_export_target_kwh)
+                    row_battery_kwh = float(first_row.battery_kwh)
                 except Exception:
                     _LOGGER.debug("Plan-execution action read failed", exc_info=True)
                 try:
@@ -4960,6 +4978,8 @@ class ShadowRunner:
                     price=price,
                     hold_value_eur_kwh=hold_value,
                     tz=view.tz,
+                    grid_export_target_kwh=row_export_kwh,
+                    row_battery_kwh=row_battery_kwh,
                 )
             except Exception:
                 _LOGGER.debug("Plan-execution plan failed", exc_info=True)
@@ -5377,7 +5397,7 @@ class ShadowRunner:
             soc0_kwh=problem.soc0_kwh,
             import_price=problem.import_price[0],
             export_price=problem.export_price[0],
-            wear_eur_per_ac_kwh=problem.battery.wear_eur_per_dc_kwh / eta,
+            wear_eur_per_ac_kwh=_wear_eur_per_ac_kwh(problem),
             recovery=recovery,
         )
         gate = getattr(outcome.plan, "charge_gate", None)
@@ -5408,7 +5428,7 @@ class ShadowRunner:
                 for i in range(len(outcome.plan.steps))
             ]
             kw = {
-                "wear_eur_per_ac_kwh": problem.battery.wear_eur_per_dc_kwh / eta,
+                "wear_eur_per_ac_kwh": _wear_eur_per_ac_kwh(problem),
                 "efficiency": eta,
             }
             args = (outcome.plan.steps, problem.import_price, dates)
@@ -6626,6 +6646,20 @@ class ShadowRunner:
             self.ev_write.last_result = WriteResult(SKIPPED, "ev_shadow")
             self._ev_planned_release_reset()
             self.write_attempts_blocked += 1
+            # Shadow read test: one read of the charger limit, no service call.
+            try:
+                changed = record_shadow_readback(
+                    self.ev_write,
+                    shadow.intent,
+                    ev_options(coordinator),
+                    await _read_ev_limit(coordinator),
+                )
+            except Exception:
+                changed = False
+                _LOGGER.debug("EV shadow read test failed", exc_info=True)
+            if changed:
+                await self._persist_ev_write(coordinator)
+                await self._persist_ev_plan(coordinator)
             # Shadow never writes the charger, so no write site persists the
             # side plan: save it here (dirty-gated) for a restart restore.
             await self._persist_ev_plan(coordinator)
@@ -9181,6 +9215,25 @@ def _shortfall(floor_kwh: float, soc_kwh: float, capacity_kwh: float | None) -> 
     return reserve_shortfall_kwh(floor_kwh, soc_kwh, capacity_kwh)
 
 
+def _leading_run(executable: list[RowSpec], rows: Iterable[RowSpec]) -> list[RowSpec]:
+    """Return the executable rows up to the first gap in the planned timeline.
+
+    A gap is a stretch with no row at all. Rows of another action between two
+    executable rows are no gap: they stay in the schedule, marked as such. Rows
+    after the first gap are left for a later planning cycle.
+    """
+    end_by_start = {r.start: r.end for r in rows}
+    run = executable[:1]
+    for row in executable[1:]:
+        cursor = run[-1].end
+        while cursor < row.start and cursor in end_by_start:
+            cursor = end_by_start[cursor]
+        if cursor != row.start:
+            break
+        run.append(row)
+    return run
+
+
 def lp_target_classified(
     rows: Iterable[RowSpec],
     now: datetime,
@@ -9215,6 +9268,8 @@ def lp_target_classified(
         charging = [r for r in charging if r.recovery == (klass == "recovery")]
     if not executable:
         return (None, PurchaseClass.PRECAUTIONARY_BLOCKED) if charging else (None, None)
+    # The window ends at the first gap; the purchase is classified on that run.
+    executable = _leading_run(executable, rows)
     energy = sum(r.battery_kwh for r in executable)
     trading = any(
         r.grid_export_target_kwh > 0 or r.grid_export_caused_kwh > 0 for r in executable
@@ -9291,6 +9346,7 @@ def lp_export_target(
     executable = [r for r in rows if r.action == ACTION_EXPORT and not r.not_executable]
     if not executable:
         return None
+    executable = _leading_run(executable, rows)
     intent = EXECUTION_INTENT_NET_EXPORT
     start, end = executable[0].start, executable[-1].end
     schedule = [

@@ -58,10 +58,31 @@ def test_readback_unknown_when_unreadable(state: object) -> None:
 
 
 def test_readback_unknown_when_snapshot_lacks_evidence() -> None:
-    """The persisted snapshot carries no read-back verdict today."""
+    """A snapshot without a verdict key stays unknown."""
     check = charger_write_readback_check({"last_written": [10.0], "written_at": "t"})
     assert check["status"] == "unknown"
     assert check["evidence"]["reason"] == "readback_not_persisted"
+
+
+def test_readback_ok_for_true_verdict_from_a_real_snapshot() -> None:
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.easee_write import EvWriteState
+
+    state = EvWriteState(
+        last_written=10.0,
+        written_at=datetime(2026, 1, 1, tzinfo=UTC),
+        readback_matches_write=True,
+    )
+    check = charger_write_readback_check(state.snapshot())
+    assert check["status"] == "ok"
+
+
+def test_readback_missing_for_false_verdict() -> None:
+    check = charger_write_readback_check(
+        {"last_written": [10.0], "readback_matches_write": False}
+    )
+    assert check["status"] == "missing"
 
 
 def test_readback_unknown_when_verdict_invalid() -> None:

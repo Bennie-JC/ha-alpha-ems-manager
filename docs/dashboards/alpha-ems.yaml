@@ -2,13 +2,14 @@
 # Do not edit by hand.
 # Recommended: use the automatic dashboard (option auto_dashboard). It finds
 # your entities through the entity registry, so it works with any name.
-# This manual file hardcodes the prefix alpha_ems_ in every id, but the real
-# prefix follows the device name: a device named "Alpha EMS Manager" gives
-# alpha_ems_manager_* ids. Older sensors can also have translated object
-# ids (for example in Dutch).
+# This manual file uses the prefix alpha_ems_ of a default install (device
+# name "Alpha EMS"). The real prefix follows the device name: a device named
+# "Alpha EMS Manager" gives alpha_ems_manager_* ids. Older sensors can also
+# have translated object ids (for example in Dutch).
 # To find your ids: Settings > Devices & services > Alpha EMS > entities, or
-# Developer tools > States filtered on the device name. Then search and
-# replace the prefix in this YAML.
+# Developer tools > States filtered on the device name. For a renamed device
+# generate a matching file: python scripts/export_dashboard.py
+# --prefix alpha_ems_manager_ --output <file>
 title: Alpha EMS
 views:
 - type: sections
@@ -357,12 +358,6 @@ views:
       title: 'Forecast: solar production'
       entities:
       - sensor.alpha_ems_expected_pv
-    - type: markdown
-      title: Expected EV charging
-      content: |-
-        **EV charging today:** {% if states('sensor.alpha_ems_expected_ev_charging_today') in ['unknown', 'unavailable', 'none', ''] -%}{{ state_attr('sensor.alpha_ems_expected_ev_charging_today', 'unavailable_reason_text') | default(state_attr('sensor.alpha_ems_expected_ev_charging_today', 'unavailable_reason'), true) | default('Not calculated (no reason reported)', true) }}{%- else -%}{{ states('sensor.alpha_ems_expected_ev_charging_today') }} kWh{%- endif %}
-
-        **EV charging tomorrow:** {% if states('sensor.alpha_ems_expected_ev_charging_tomorrow') in ['unknown', 'unavailable', 'none', ''] -%}{{ state_attr('sensor.alpha_ems_expected_ev_charging_tomorrow', 'unavailable_reason_text') | default(state_attr('sensor.alpha_ems_expected_ev_charging_tomorrow', 'unavailable_reason'), true) | default('Not calculated (no reason reported)', true) }}{%- else -%}{{ states('sensor.alpha_ems_expected_ev_charging_tomorrow') }} kWh{%- endif %}
   - type: grid
     cards:
     - type: conditional

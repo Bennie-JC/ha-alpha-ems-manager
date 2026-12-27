@@ -187,6 +187,7 @@ from .ems.insight.wear_exposure import (
 )
 from .ems.optimizer.params import WEAR_UNIT, provenance_report
 from .ems.optimizer.wear_derivation import (
+    build_wear_derivation_chain,
     resolve_expected_life_cycles,
     warranty_terms,
 )
@@ -4249,6 +4250,10 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
         "basis": "dc_discharge",
         "time_bound": _time_bound_block(coordinator),
         "calendar_ageing": _calendar_ageing_block(coordinator, inputs),
+        # Display only: one source per figure behind the applied wear.
+        "wear_derivation_chain": build_wear_derivation_chain(
+            inputs, inputs.get("applied_eur_per_dc_kwh")
+        ),
         "wear_rate_audit": _wear_rate_audit(coordinator, wear.eur_per_dc_kwh),
     }
 

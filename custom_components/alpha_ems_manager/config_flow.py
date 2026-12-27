@@ -297,6 +297,7 @@ from .const import (
     EMERGENCY_DSO_CHOICES,
     EV_CONTROL_STAGE_LIVE,
     EV_CONTROL_STAGE_SHADOW,
+    GRID_PHASE_POWER_ENTITIES,
     GRID_SIGN_OPTIONS,
     MAX_AIRCO_POWER_MAX_KW,
     MAX_BATTERY_CAPACITY_KWH,
@@ -909,6 +910,7 @@ def _page_clearable(schema: vol.Schema) -> tuple[str, ...]:
 _ECONOMICS_CLEARABLE: tuple[str, ...] = (
     CONF_MAX_EXPORT_KW,
     CONF_GRID_CONNECTION_A_PER_PHASE,
+    *GRID_PHASE_POWER_ENTITIES,
     CONF_BATTERY_INVESTMENT_EUR,
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
@@ -1603,6 +1605,14 @@ def _economics_schema(
                     "suggested_value": current(CONF_GRID_CONNECTION_A_PER_PHASE, None)
                 },
             ): _GRID_CONNECTION_A_SELECTOR,
+            **{
+                vol.Optional(
+                    key, description={"suggested_value": current(key, None)}
+                ): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain=["sensor"])
+                )
+                for key in GRID_PHASE_POWER_ENTITIES
+            },
             vol.Optional(
                 CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
                 description={

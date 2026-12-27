@@ -534,6 +534,8 @@ De opgeslagen plan-invoerrecords (evidence-store-sectie `plan_inputs`, schema `v
 
 De `quarter_history`-rij van de evidence-store (één per afgesloten kwartier) bevat ook de velden voor negatieve prijzen, altijd aanwezig en `null` als onbekend: `export_price_eur_kwh` en `market_price_eur_kwh` (uit de geprijsde kwartieren, opgezocht op kwartierstart), `grid_net_kwh` (`measured_grid_kw * 0.25`, import positief, export negatief; een netto gemiddelde van momentmetingen, dus bij benadering en bedoeld om op teken te classificeren, niet als aparte import- en export-kWh), `price_estimated` (1 lokale voorspelling, 0 gepubliceerd; uit het plan-invoerrecord dat het kwartier dekte) en `price_estimated_reason` (`no_plan_input_record`, `plan_input_v1` of `no_flag` als de vlag onbekend is; een `null` geldt nooit als gepubliceerd). Rijen van vóór deze wijziging missen de sleutels en gelden als onbekend.
 
+Dezelfde rij bevat ook vier velden, alleen voor diagnose, over de dispatch van het kwartier, `null` als onbekend: `grid_export_target_kwh` en `battery_kwh` (het export-doel op de meter en de batterij-energie van de geplande uitvoerbare rij), `dispatch_limit_reason` (de `DISPATCH_LIMIT_*`-waarde die het setpoint in het kwartier het laatst begrensde, `null` als er geen begrenzing was) en `dispatch_pre_clamp_kw` (het berekende setpoint vóór die begrenzing). Ze wijzigen geen setpoint en geen schrijfactie. Rijen van vóór deze wijziging missen de sleutels en gelden als onbekend.
+
 `ems_runtime_store.forecast_archive` vat dat plan-invoerarchief samen (alleen in HA-opslag, nooit in git): `retention_days`, `max_records_per_day`, `max_bytes_per_day` (het bytebudget per dag: de oudste records van een dag vallen eerst weg, het nieuwste blijft altijd, en een enkel record boven het budget wordt geweigerd en geteld in `refused_over_budget`), `days`, `records`, `approx_bytes`, `oldest`, `newest`, `schema_counts` (records per schema `v`, bijvoorbeeld `{"1": 3, "2": 12}`; v1- en v2-records blijven beide bewaard na een herstart of upgrade), `price_estimated_quarters`, `price_published_quarters`, `price_unknown_quarters` (v1-rijen), `temperature_known_quarters` en `temperature_missing_quarters` (beide van het nieuwste record). De enige reeks is `latest_quarters`: maximaal 96 rijen `{start, price, market, estimated, temperature_c}` van het nieuwste record. Zonder evidence-store is het blok `{"reason": ...}`.
 
 `regret_attribution.recurring` markeert categorieën die terugkomen, over de laatste 7 kalenderdagen eindigend op de nieuwste dag:
@@ -565,8 +567,9 @@ ondergrens de waarde is), `soh_percent` (schatting: geleerde capaciteit, een med
 `residual_value_percent` en `product_family`, elk met `value`, `source` en `status`
 (`confirmed` of `assumption`). Een in de opties ingesteld aantal cycli toont bron
 `user option` en status `assumption`. `parameter_provenance.wear` heeft ook
-`investment_basis` (`full_installation_upper_bound`): de standaardinvestering dekt de
-hele installatie, dus de afgeleide slijtage is een bovengrens voor alleen de accumodules.
+`investment_basis` (`full_installation_upper_bound`): de standaardinvestering (11.000 bruto, 9.750 netto) is
+alleen de thuisbatterij-installatie, zonder de hybride boiler. De labelwaarde blijft
+behouden voor compatibiliteit; ze betekent niet de hele installatie.
 
 `wear_cost` benoemt zijn eenheden: `unit` (`eur_per_kwh_discharged_dc`, de eenheid van `value`),
 `eur_per_dc_kwh_discharged` (gelijk aan `value`), `eur_per_kwh_throughput` (dezelfde slijtage
@@ -608,6 +611,32 @@ garantiecycli gedeeld door de lopende cycli per jaar, waarbij de garantiecycli d
 (1 - restwaarde) x kalenderaandeel / (garantiejaren x 365)), `calendar_share`, `source` en
 `status` (`confirmed` of `aanname`; het aandeel is een aanname, dus `aanname`). Dit is alleen
 weergave: de kalenderkosten komen nooit in de slijtagewaarde per kWh of in de LP.
+
+Het blok `wear_cost.wear_derivation_chain` toont elk cijfer achter de toegepaste slijtage (EUR per
+DC-kWh ontladen) met precies een bron. Elk veld is `{value, source, confirmed}`. `source` is
+`option` (expliciete optiewaarde), `default` (standaardwaarde in de code), `learned` (geschat uit
+metingen) of `derived` (berekend uit andere velden van het blok). `confirmed` is alleen `true`
+voor `option`-waarden; `default` en `derived` zijn `confirmed: false` tenzij elke invoer bevestigd
+is; `learned` is altijd `false`. Het blok is alleen weergave: het verandert de toegepaste
+slijtage, het plan en de opties niet. De 17 velden:
+
+- `battery_investment_eur`, `battery_subsidy_eur`: `option` of `default`.
+- `residual_value_percent`: `option` of `default`.
+- `net_investment_eur`: `derived`; vóór het restwaardeaandeel, dat binnen het gemiddelde wordt toegepast.
+- `learned_capacity_kwh`: `learned`, altijd `confirmed: false` (een schatting, geen feit).
+- `usable_fraction`: `derived`; gebruikte capaciteit gedeeld door geleerde capaciteit.
+- `used_capacity_kwh`: `derived`; het capaciteitsvenster dat de slijtage gebruikt.
+- `expected_life_cycles`: alleen `option` of `default`.
+- `wear_basis`: `current`, `marginal` of `throughput_bound`; `option` of `default`.
+- `average_eur_per_dc_kwh`: `derived`; netto investering x (1 - restwaarde) / (cycli x capaciteit).
+- `marginal_factor`: `derived`; `null` voor de bases `marginal` en `throughput_bound`.
+- `marginal_factor_binding`: `floor`, `calendar`, `cycles` of `not_applicable`
+  (`not_applicable` voor de bases `marginal` en `throughput_bound`, die de kalenderfactor negeren).
+- `wear_basis_eur_per_dc_kwh`: `derived`; bij basis `current` is het `average_eur_per_dc_kwh` x `marginal_factor`.
+- `capacity_raise_factor`: `learned`; `null` zonder verhoging.
+- `floor_eur_per_dc_kwh`: de opgeslagen doorvoerkosten-optie omgerekend naar DC (`option`; `null` zonder optie).
+- `floor_binding`: `derived`; `true` als de ondergrens de toegepaste waarde is.
+- `applied_eur_per_dc_kwh`: `derived`; `max(floor, wear_basis_eur_per_dc_kwh x capacity_raise_factor)`.
 
 Het blok `wear_cost.wear_rate_audit` controleert het slijtagetarief achter de financiële cijfers.
 Het heeft `applied_now` (gelijk aan `wear_cost.value`), `sealed_days` en `evaluation_days` (elk
