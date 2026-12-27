@@ -205,6 +205,9 @@ from .ems_plan_view import advice_action, charge_ceiling_report, lp_series_rows
 from .ems_price_service import RefreshStatus
 from .ems_purchase_value_store import purchase_value_view
 from .ems_runner import (
+    LOAD_SOURCE_LEARNED,
+    LOAD_SOURCE_LEGACY,
+    LOAD_SOURCE_WEATHER,
     _day_mean_temps,
     _planner_power_limits,
     airco_planning_state,
@@ -1151,6 +1154,26 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
     }
 
 
+def _load_source_report(coordinator: Any, fallback: Any) -> dict[str, Any]:
+    """The load source the last plan used; read-only, never raises."""
+    source = getattr(getattr(coordinator, "ems_shadow", None), "load_source", None)
+    if source not in (LOAD_SOURCE_WEATHER, LOAD_SOURCE_LEARNED, LOAD_SOURCE_LEGACY):
+        source = None
+    learned = getattr(coordinator, "ems_learned", None)
+    switched: bool | None = None
+    if isinstance(learned, LearnedState):
+        try:
+            value = read_gate(learned)["switched"]
+            switched = value if isinstance(value, bool) else None
+        except Exception:
+            switched = None
+    return {
+        "source": source,
+        "fallback_reason": fallback,
+        "promotion_gate_switched": switched,
+    }
+
+
 def _load_components_report(coordinator: Any) -> dict[str, Any]:
     """Per-component load forecast, bias and fit status; aggregates only.
 
@@ -1218,6 +1241,7 @@ def _load_components_report(coordinator: Any) -> dict[str, Any]:
         per_day = {}
     return {
         "fallback_reason": fallback,
+        "load_source": _load_source_report(coordinator, fallback),
         # Flex add-back skipped on immature learner buckets: this plan, then a
         # persistent per-day counter (distinct quarters, kWh not added).
         "addback_skipped_immature": {

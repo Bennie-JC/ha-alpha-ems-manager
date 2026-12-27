@@ -795,6 +795,16 @@ gebeurt: `quarters` en `kwh` voor het huidige plan (de terugtelling die niet is 
 plan overschrijft hetzelfde kwartier, dus een dag telt nooit dubbel). De teller overleeft
 een herstart en een wissel van de lastbasis en bewaart de laatste 7 dagen.
 
+## Welke lastbron gebruikte het plan? (`load_components.load_source`)
+
+`forecast_history.provenance.load_components.load_source` noemt de lastreeks waarop het laatste plan is gebouwd. Het veld is altijd aanwezig en alleen-lezen. De veldnamen en waarden zijn stabiel. Sleutels:
+
+- `source`: `weather` (weergestuurde last), `learned` (het geleerde lastmodel) of `legacy` (de oude basisprognose). Vóór de eerste planverversing is het `null`.
+- `fallback_reason`: dezelfde waarde als `load_components.fallback_reason` (de laatste samenstellingsterugval).
+- `promotion_gate_switched`: of de weerpromotiepoort is omgeschakeld (`true` of `false`); `null` als de geleerde staat of de poort niet gelezen kan worden.
+
+De `source` en `plan_source` van de plannersensoren noemen de planner (`lp`), niet de lastbron: gebruik dit veld daarvoor.
+
 ## Wat er níet in de diagnostiek staat
 
 Geen inloggegevens (geredigeerd in het `entry`-blok), geen volledige leergeschiedenis, en geen prijsreeksen. Het `price`-blok

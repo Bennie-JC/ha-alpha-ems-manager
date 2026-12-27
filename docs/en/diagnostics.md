@@ -823,6 +823,16 @@ Always present: a list of three checks, each `{name, status, evidence}` with `st
 
 Always present, also when there are no sessions or the coordinator has none (then the counts are 0 and `newest` is empty). Fields: `total` (sessions held), `window_known` and `window_unknown` (sessions with and without a known plug-in window) and `newest` (at most 5 sessions, newest first). Each listed session has `start`, `plug_in`, `unplug`, `available_min` (minutes from plug-in to unplug), `charging_min` (minutes actually charging inside that window), `kwh` and `window_known`. `start_plan` holds `entries` and `total_kwh` of the per-quarter plan frozen at the start of the open plug-in session (at most 96 quarters; both `null` when there is none). When the window is unknown, `window_known` is `false` and the plug-in, unplug and minute fields are `null`, never 0: unknown stays unknown.
 
+## Which load source did the plan use? (`load_components.load_source`)
+
+`forecast_history.provenance.load_components.load_source` names the load series the last plan was built on. It is always present and read-only. The field names and values are stable. Keys:
+
+- `source`: `weather` (weather-driven load), `learned` (the learned load model) or `legacy` (the legacy baseline forecast). It is `null` before the first plan refresh.
+- `fallback_reason`: the same value as `load_components.fallback_reason` (the last composition fallback).
+- `promotion_gate_switched`: whether the weather promotion gate has switched (`true` or `false`); `null` when the learned state or the gate cannot be read.
+
+The planner sensors' `source` and `plan_source` name the planner (`lp`), not the load source: use this field for that.
+
 ## What is not in diagnostics
 
 No credentials (redacted in the `entry` block), no full learning history, and no price series. The `price` block carries
