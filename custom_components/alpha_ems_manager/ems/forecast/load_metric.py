@@ -51,9 +51,11 @@ def min_quarters_for_day(full: int) -> int:
 
 LEADING_BASIS = "base_load"
 BASIS_DEFINITION = (
-    "house load minus EV minus classified flex roles; this is the series the "
-    "LP and the bias correction use. House load and grid import are context "
-    "only and are not measured here"
+    "house load minus EV minus classified flex roles; the issued champion is "
+    "stored on this same basis (flex role means subtracted) and the window "
+    "bias is pooled (sum predicted - sum measured) / sum measured over the "
+    "closed days. This is the series the LP and the bias correction use. "
+    "House load and grid import are context only and are not measured here"
 )
 WAPE_BASIS = "house_load_without_ev"
 
@@ -69,6 +71,7 @@ def _bias_pooled(rows: list[dict[str, object]]) -> float | None:
 
 def _window(
     days_a: Mapping[date, tuple[int, float]],
+    pooled: Mapping[date, tuple[float, float]],
     history: Mapping[date, Mapping[str, Any]],
     today: date,
     span: int,
@@ -86,9 +89,17 @@ def _window(
     }
     if len(closed) < LOAD_METRIC_MIN_DAYS or quarters <= 0:
         return out
-    out["bias_pct"] = round(
-        sum(days_a[d][0] * days_a[d][1] for d in closed) / quarters, 2
-    )
+    usable = [d for d in closed if d in pooled]
+    actual_sum = sum(pooled[d][1] for d in usable)
+    if len(usable) >= LOAD_METRIC_MIN_DAYS and actual_sum > 0:
+        # Pooled: sum predicted / sum measured, so a low-load day weighs less.
+        predicted_sum = sum(pooled[d][0] for d in usable)
+        out["bias_pct"] = round(100.0 * (predicted_sum - actual_sum) / actual_sum, 2)
+    else:
+        # Days stored without an actual sum: quarter-weighted mean of days.
+        out["bias_pct"] = round(
+            sum(days_a[d][0] * days_a[d][1] for d in closed) / quarters, 2
+        )
     rows = [
         history[d]
         for d in sorted(history)
@@ -161,12 +172,19 @@ def build_load_forecast_metric(
         days_a = {
             d: (n, bias) for d, n, bias in trend.day_biases("load", LOAD_CHAMPION_ID)
         }
+    pooled: dict[date, tuple[float, float]] = {}
+    if trend is not None:
+        for day, n, _abs, bias, actual, actual_n in trend.day_errors(
+            "load", LOAD_CHAMPION_ID
+        ):
+            if bias is not None and actual_n == n and actual > 0:
+                pooled[day] = (actual * (1.0 + bias / 100.0), actual)
     return {
         "leading_basis": LEADING_BASIS,
         "basis_definition": BASIS_DEFINITION,
         "min_days": LOAD_METRIC_MIN_DAYS,
         "windows": {
-            str(span): _window(days_a, history_days, today, span)
+            str(span): _window(days_a, pooled, history_days, today, span)
             for span in LOAD_METRIC_WINDOWS
         },
         "cross_check": _cross_check(days_a, history_days, today),

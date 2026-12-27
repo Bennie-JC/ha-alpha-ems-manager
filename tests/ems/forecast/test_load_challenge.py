@@ -93,6 +93,29 @@ def test_causality_later_data_does_not_change_an_earlier_day():
     assert changed.to_daily_input() != alone
 
 
+def test_bias_passed_and_split_day_is_not_recorded():
+    acc = make_day(0, champ_err=0.2, chall_err=0.1)
+    di = acc.to_daily_input()
+    s_champ, s_chall = acc.scores()
+    assert di.champion_bias_pct == s_champ.bias_pct is not None
+    assert di.challenger_bias_pct == s_chall.bias_pct is not None
+    assert di.record is True
+    split = make_day(0, champ_err=0.2, chall_err=0.1)
+    split.split = True
+    sd = split.to_daily_input()
+    assert sd.record is False
+    assert (sd.champion_mae_kwh, sd.challenger_mae_kwh, sd.champion_n) == (
+        di.champion_mae_kwh,
+        di.challenger_mae_kwh,
+        di.champion_n,
+    )
+    state = LearnedState.from_dict({"version": 2})
+    g = read_gate(advance_gate(state, split))
+    assert g["streak"] == 1 and g["recent"] == []
+    g = read_gate(advance_gate(state, acc))
+    assert g["recent"][0]["day"] == "2026-01-01"
+
+
 def test_ragged_or_empty_gives_no_input():
     acc = LoadScoreDay(D0)
     assert acc.to_daily_input() is None

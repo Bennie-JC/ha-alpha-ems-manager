@@ -738,3 +738,30 @@ def test_cleared_set_covers_every_plan_only_snapshot_field():
     assert plan_only <= set(ems_runner._PLAN_FIELDS_CLEARED)
     assert set(ems_runner._PLAN_FIELDS_CLEARED) <= names
     assert all(v is None for v in ems_runner._PLAN_FIELDS_CLEARED.values())
+
+
+@pytest.mark.parametrize("expected", ["weather", "learned", "legacy"])
+def test_load_source_reaches_diagnostics_from_the_real_refresh(expected, monkeypatch):
+    """The source the runner chose in a real cycle is what diagnostics reports."""
+    from custom_components.alpha_ems_manager import diagnostics
+    from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+
+    coord = _live_coordinator("ems_lp")
+    coord.ems_learned = LearnedState()
+    if expected == "weather":
+        monkeypatch.setattr(ems_runner, "_weather_load", lambda c, n, v, legacy: legacy)
+    elif expected == "learned":
+        coord.ems_learned = dataclasses.replace(coord.ems_learned, load=object())
+        monkeypatch.setattr(ems_runner, "flex_roles", lambda roles: frozenset())
+        monkeypatch.setattr(ems_runner, "learned_days", lambda *a, **k: [])
+        monkeypatch.setattr(ems_runner, "history_from_days", lambda *a, **k: ())
+        monkeypatch.setattr(
+            ems_runner, "learned_load_series", lambda state, legacy, *a: legacy
+        )
+        monkeypatch.setattr(ems_runner, "_record_alignment", lambda *a: None)
+    _cycle(coord)
+
+    assert coord.ems_shadow.load_source == expected
+    report = diagnostics._load_components_report(coord)
+    assert report["load_source"]["source"] == expected
+    assert report["load_source"]["promotion_gate_switched"] is False

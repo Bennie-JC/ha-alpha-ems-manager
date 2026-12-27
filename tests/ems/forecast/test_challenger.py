@@ -103,7 +103,7 @@ def test_pause_can_complete_gate_after_outage():
 
 
 def test_stored_gate_loads_unchanged():
-    stored = {"streak": 7, "last_day": "2026-01-07", "switched": False}
+    stored = {"streak": 7, "last_day": "2026-01-07", "switched": False, "recent": []}
     assert ch._parse(stored) == stored
     assert update(stored, None, date(2026, 1, 8)) == stored
 
@@ -126,7 +126,11 @@ def test_malformed_prev_is_fresh():
         {"streak": 3, "switched": False, "last_day": 5},
     ):
         g = update(bad, day(0)[1], day(0)[0])
-        assert g == {"streak": 1, "last_day": "2026-01-01", "switched": False}
+        assert {k: g[k] for k in ("streak", "last_day", "switched")} == {
+            "streak": 1,
+            "last_day": "2026-01-01",
+            "switched": False,
+        }
 
 
 def test_update_does_not_mutate():
@@ -145,6 +149,98 @@ def test_state_round_trip_keeps_other_extra():
     assert again == state2 and again.extra["other"] == {"a": 1}
     assert read_gate(again) == gate
     assert read_gate(state) == ch.fresh_gate()
+
+
+def rec(i, champ=2.0, chall=1.0, cb=1.5, hb=None, n=24, record=True):
+    d = D0 + timedelta(days=i)
+    return d, DailyInput(d, champ, chall, n, n, cb, hb, record)
+
+
+def test_recent_records_day_values():
+    g = update(None, rec(0, cb=1.5, hb=None)[1], D0)
+    assert g["recent"] == [
+        {
+            "day": "2026-01-01",
+            "champion_mae_kwh": 2.0,
+            "challenger_mae_kwh": 1.0,
+            "champion_bias_pct": 1.5,
+            "challenger_bias_pct": None,
+            "n": 24,
+        }
+    ]
+
+
+def test_recent_capped_newest_kept():
+    g = run([rec(i) for i in range(40)])
+    days = [r["day"] for r in g["recent"]]
+    assert len(days) == ch.RECORD_WINDOW_DAYS == 28
+    assert days[0] == (D0 + timedelta(days=12)).isoformat()
+    assert days[-1] == (D0 + timedelta(days=39)).isoformat()
+
+
+def test_same_day_replaces_record():
+    g = update(None, rec(0, champ=2.0)[1], D0)
+    g = update(g, rec(0, champ=3.0)[1], D0)
+    assert [r["champion_mae_kwh"] for r in g["recent"]] == [3.0]
+
+
+def test_split_day_moves_streak_but_adds_no_record():
+    a = run([rec(0), rec(1, record=False), rec(2)])
+    b = run([rec(0), rec(1), rec(2)])
+    assert {k: a[k] for k in ("streak", "last_day", "switched")} == {
+        k: b[k] for k in ("streak", "last_day", "switched")
+    }
+    assert [r["day"] for r in a["recent"]] == ["2026-01-01", "2026-01-03"]
+    w = update(run([rec(0)]), rec(1, chall=9.0, record=False)[1], D0 + timedelta(1))
+    assert w["streak"] == 0 and len(w["recent"]) == 1
+
+
+def test_recent_survives_pause_and_gap_reset():
+    g = run([rec(0), rec(1)])
+    recent = g["recent"]
+    assert update(g, None, D0 + timedelta(2))["recent"] == recent
+    assert update(g, rec(5)[1], D0 + timedelta(2))["recent"] == recent
+    bad = DailyInput(D0 + timedelta(2), 1.0, 0.5, 3, 3)
+    assert update(g, bad, D0 + timedelta(2))["recent"] == recent
+    reset = update(g, None, D0 + timedelta(10))
+    assert reset["streak"] == 0 and reset["recent"] == recent
+
+
+def test_malformed_recent_is_empty_or_filtered_and_never_raises():
+    base = {"streak": 2, "last_day": "2026-01-02", "switched": False}
+    good = {
+        "day": "2026-01-01",
+        "champion_mae_kwh": 1.0,
+        "challenger_mae_kwh": 0.5,
+        "champion_bias_pct": None,
+        "challenger_bias_pct": 2.0,
+        "n": 10,
+    }
+    for bad in (None, "x", 5, {"a": 1}):
+        assert ch._parse({**base, "recent": bad})["recent"] == []
+    assert "recent" not in base
+    assert ch._parse(base)["recent"] == []
+    items = [
+        good,
+        "x",
+        {**good, "day": "nope"},
+        {**good, "day": 5},
+        {**good, "champion_mae_kwh": float("nan")},
+        {**good, "challenger_mae_kwh": float("inf")},
+        {**good, "challenger_mae_kwh": "1"},
+        {**good, "n": True},
+        {**good, "n": -1},
+        {**good, "n": 1.5},
+    ]
+    assert ch._parse({**base, "recent": items})["recent"] == [good]
+
+
+def test_with_gate_keeps_recent_and_other_extra():
+    state = LearnedState.from_dict({"version": 2, "other": {"a": 1}})
+    gate = run([rec(i) for i in range(3)])
+    again = LearnedState.from_dict(with_gate(state, gate).to_dict())
+    assert again.extra["other"] == {"a": 1}
+    assert read_gate(again)["recent"] == gate["recent"]
 
 
 def test_no_homeassistant_import():

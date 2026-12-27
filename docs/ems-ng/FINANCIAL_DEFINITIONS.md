@@ -367,3 +367,11 @@ over the same sealed days (`saving_days_used`). A day lacking either input is li
 in `saving_days_excluded` with its reasons. `cost_without_battery_eur` (a cash level)
 is never subtracted from a return. Bridge between the two zero-lines:
 `cash_saving_eur = cost_without_battery_eur - realised cash cost + load_basis_offset_eur`.
+
+## Utilisation of the perfect-foresight optimum
+
+Utilisation = (`plain_self_consumption_cost_eur` - `actual_net_cost_eur`) /
+(`plain_self_consumption_cost_eur` - `hindsight_cost_eur`) per closed day. Windows
+of 7 and 30 days sum numerator and denominator (sum/sum) separately per regime;
+the 2026 netting ratio is not comparable with 2027. The hindsight end-SoC is a
+minimum (`end_soc_basis` `minimum_equal`). Field names: `UTILISATION_FIELDS.md`.
