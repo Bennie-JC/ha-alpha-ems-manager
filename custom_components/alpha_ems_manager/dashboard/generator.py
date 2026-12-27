@@ -222,7 +222,48 @@ _SOC = (
     ", @SOC@ {{ r['soc_pct'] | round(0) | int }} %"
     "{% endif %}"
 )
-_ROW = "- {{ as_timestamp(r['start']) | timestamp_custom('%H:%M') }} @TEXT@" + _SOC
+# Best rejected alternative and its benefit (#4529), read from the row keys the
+# plan series publishes (#4501): the alternative with its euro benefit, or "not
+# calculated" with the translated ``benefit_reason`` (an unknown code is shown
+# after the generic text, like the decision card). Display only.
+_REASON_TEXT = (
+    "{{ reason_texts[code] if code in reason_texts else "
+    "('@REASON_OTHER@' ~ (' (' ~ code ~ ')' if code else '')) }}"
+)
+_ALT_ROW = (
+    "{% if r['best_alternative_benefit_eur'] is number %}"
+    " | {{ r['best_alternative'] or '-' }}: "
+    "{{ '%.2f' | format(r['best_alternative_benefit_eur']) }} EUR"
+    "{% else %}{% set code = r['benefit_reason'] or '' %}"
+    " | @NOT_CALC@ (" + _REASON_TEXT + "){% endif %}"
+)
+# The same for a collapsed run: the summed benefit, or "not calculated" with the
+# reason of the first row without a benefit (never a partial sum).
+_ALT_RUN = (
+    "{% if ns.bnone %}{% set code = ns.breason or '' %}"
+    " | @NOT_CALC@ (" + _REASON_TEXT + ")"
+    "{% else %} | {{ ns.balt or '-' }}: {{ '%.2f' | format(ns.bsum) }} EUR"
+    "{% endif %}"
+)
+_RUN_START_ALT = (
+    "{% set ns.balt = r['best_alternative'] %}"
+    "{% set ns.bsum = r['best_alternative_benefit_eur'] "
+    "if r['best_alternative_benefit_eur'] is number else 0 %}"
+    "{% set ns.bnone = r['best_alternative_benefit_eur'] is not number %}"
+    "{% set ns.breason = r['benefit_reason'] %}"
+)
+_RUN_NEXT_ALT = (
+    "{% if r['best_alternative'] != ns.balt %}{% set ns.balt = '' %}{% endif %}"
+    "{% if r['best_alternative_benefit_eur'] is number %}"
+    "{% set ns.bsum = ns.bsum + r['best_alternative_benefit_eur'] %}"
+    "{% elif not ns.bnone %}{% set ns.bnone = true %}"
+    "{% set ns.breason = r['benefit_reason'] %}{% endif %}"
+)
+_ROW = (
+    "- {{ as_timestamp(r['start']) | timestamp_custom('%H:%M') }} @TEXT@"
+    + _SOC
+    + _ALT_ROW
+)
 # The kWh estimate of one quarter; the only place the formula is written.
 _KWH = "(r['battery_kw'] | abs) * h"
 _IN_FUTURE = "as_timestamp(r['start']) >= as_timestamp(now())"
@@ -234,6 +275,7 @@ _RUN_LINE = (
     "\u2013{{ ns.end | timestamp_custom('%H:%M') }} @SELF_CONSUME@, "
     "\u2248 {{ '%.2f' | format(ns.kwh) }} kWh"
     + _SOC.replace("r['soc_pct']", "ns.soc")
+    + _ALT_RUN
     + "\n{% set ns.run = false %}{% endif %}"
 )
 # The quarter that covers now (start <= now < start + step) as one line, so the
@@ -263,20 +305,22 @@ _NOW_LINE = (
 )
 _UPCOMING_TEMPLATE = (
     "{% set h = (state_attr('@E@', '@STEP@') | float(15)) / 60 %}\n"
-    "{% set ns = namespace(n=0, run=false, start=0, end=0, kwh=0, soc=none) %}\n"
+    "{% set ns = namespace(n=0, run=false, start=0, end=0, kwh=0, soc=none, "
+    "balt='', bsum=0, bnone=false, breason='') %}"
+    "{% set reason_texts = {@REASON_TEXTS@} %}\n"
     "{% for r in state_attr('@E@', '@QUARTERS@') | default([], true) %}\n"
     "{% set sc = " + _IN_FUTURE + " and r['action'] == 'self_consume' "
     "and r['battery_kw'] is number and r['battery_kw'] < 0 %}"
     "{% if sc and ns.run %}"
     "{% set ns.end = as_timestamp(r['start']) + h * 3600 %}"
     "{% set ns.kwh = ns.kwh + " + _KWH + " %}"
-    "{% set ns.soc = r['soc_pct'] %}\n"
+    "{% set ns.soc = r['soc_pct'] %}" + _RUN_NEXT_ALT + "\n"
     "{% elif sc and ns.n < @MAX@ %}"
     "{% set ns.run = true %}"
     "{% set ns.start = as_timestamp(r['start']) %}"
     "{% set ns.end = ns.start + h * 3600 %}"
     "{% set ns.kwh = " + _KWH + " %}"
-    "{% set ns.soc = r['soc_pct'] %}\n"
+    "{% set ns.soc = r['soc_pct'] %}" + _RUN_START_ALT + "\n"
     "{% else %}" + _RUN_LINE + "{% if ns.n < @MAX@ and " + _IN_FUTURE + " %}\n"
     "{% set kwh = " + _KWH + " %}\n"
     "{% if r['action'] == 'charge' and r['import_kw'] > 0 %}"
@@ -471,6 +515,12 @@ def _plan_cards(
                     "EXPORT": t("plan_action_export"),
                     "SELF_CONSUME": t("plan_action_self_consume"),
                     "NONE": t("plan_no_actions"),
+                    "REASON_TEXTS": ", ".join(
+                        f"'{c}': '{t('decision_reason_' + c)}'"
+                        for c in DECISION_REASON_CODES
+                    ),
+                    "REASON_OTHER": t("decision_reason_other"),
+                    "NOT_CALC": t("decision_not_calculated"),
                     "SOC": t("plan_label_soc_expected"),
                     "RESERVE": PLAN_RESERVE_ATTR,
                     "LABEL_RESERVE": t("plan_label_reserve_floor"),
