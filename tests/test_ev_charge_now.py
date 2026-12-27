@@ -103,6 +103,62 @@ def test_runner_plans_charge_now(monkeypatch):
     assert coordinator.ev_charge_now is True
 
 
+def _capped_runner(monkeypatch, stage, options=None, **kw):
+    opts = {**OPTS, "grid_connection_a_per_phase": 25, **(options or {})}
+    runner, coordinator = _runner(monkeypatch, options=opts, **kw)
+    monkeypatch.setattr(
+        ems_runner,
+        "ev_options",
+        lambda c: {**opts, "ev_control_stage": stage},
+    )
+    return runner, coordinator
+
+
+@pytest.mark.parametrize("stage", ["off", "shadow", "live"])
+@pytest.mark.parametrize("connected", [True, False])
+def test_cap_applies_in_every_stage(monkeypatch, stage, connected):
+    runner, coordinator = _capped_runner(monkeypatch, stage, connected=connected)
+    result = runner._with_ev(coordinator, NOW, _Inp(_P(), _P(steps=4)))
+    limit = ems_runner.effective_grid_import_limit_kw(
+        {"grid_connection_a_per_phase": 25}
+    )
+    assert limit is not None
+    assert result.problem.max_import_kw == limit
+    assert result.fallback_problem.max_import_kw == limit
+
+
+def test_cap_applies_without_ev_spec_and_in_outage(monkeypatch):
+    runner, coordinator = _capped_runner(monkeypatch, "shadow", outage="outage")
+    result = runner._with_ev(coordinator, NOW, _Inp(_P(), _P(steps=4)))
+    assert result.problem.max_import_kw is not None
+    assert result.fallback_problem.max_import_kw == result.problem.max_import_kw
+    runner, coordinator = _capped_runner(
+        monkeypatch, "live", options={"ev_planning_enabled": False}
+    )
+    result = runner._with_ev(coordinator, NOW, _Inp(_P(), _P(steps=4)))
+    assert runner._ev_spec is None
+    assert result.problem.max_import_kw is not None
+
+
+def test_no_limit_returns_the_same_objects(monkeypatch):
+    for stage in ("off", "shadow", "live"):
+        runner, coordinator = _runner(monkeypatch)
+        monkeypatch.setattr(
+            ems_runner, "ev_options", lambda c, s=stage: {**OPTS, "ev_control_stage": s}
+        )
+        inputs = _Inp(_P(loads=("x",)), _P(steps=4))
+        result = runner._with_ev(coordinator, NOW, inputs)
+        if stage != "live":
+            assert result is inputs
+
+
+def test_live_with_only_ev_limit_uses_it(monkeypatch):
+    opts = {**OPTS, ev_c.CONF_EV_GRID_IMPORT_LIMIT_KW: 5.0}
+    runner, coordinator = _runner(monkeypatch, options=opts)
+    result = runner._with_ev(coordinator, NOW, _Inp(_P(), _P(steps=4)))
+    assert result.problem.max_import_kw == 5.0
+
+
 def test_cable_removal_clears_charge_now(monkeypatch):
     runner, coordinator = _runner(monkeypatch, connected=False)
     runner._with_ev(coordinator, NOW, _Inp(_P()))

@@ -722,7 +722,11 @@ def test_executed_run_is_identical_with_the_connection_option_set():
     on, solved_on = _coord({**ON, "grid_connection_a_per_phase": 25})
     _run(off)
     _run(on)
-    assert solved_on == solved_off
+    # The connection limit now caps the executed problem (P-2143): only that
+    # field differs, and no write happens.
+    assert len(solved_on) == len(solved_off) == 1
+    assert solved_on[0].max_import_kw is not None
+    assert replace(solved_on[0], max_import_kw=None) == solved_off[0]
     assert on.ems_shadow.shadow_evidence == off.ems_shadow.shadow_evidence
     on.hass.services.async_call.assert_not_called()
 
@@ -812,6 +816,21 @@ def _exec_coord(options, state="on", writes=None):
 def _series(coord):
     plan = coord.ems_shadow.last_outcome.plan
     return [s.import_kwh / 0.25 for s in plan.steps]  # 0, 1, 2, 3 kW repeating
+
+
+def test_executed_import_check_cap_flags():
+    from types import SimpleNamespace as NS
+
+    plan = NS(steps=[NS(import_kwh=0.25)])
+    done = sj.ShadowJointResult(status="ok")
+    capped = NS(step_h=0.25, max_import_kw=3.0)
+    out = sj.executed_import_check(plan, capped, 3.0, done, None)
+    assert (out["cap_applied"], out["cap_dropped"]) == (True, False)
+    out = sj.executed_import_check(plan, capped, 3.0, done, None, cap_dropped=True)
+    assert (out["cap_applied"], out["cap_dropped"]) == (True, True)
+    out = sj.executed_import_check(plan, NS(step_h=0.25), 3.0, done, None)
+    assert out["cap_applied"] is False
+    assert out["status"] == "ok"
 
 
 def test_executed_import_check_pure_statuses():
@@ -957,8 +976,9 @@ def test_runner_executed_import_is_shadow_only(monkeypatch):
     assert seen[0].fallback_problem is not None
     assert seen[0].fallback_problem == ref_seen[0].fallback_problem
     assert seen[0].problem.max_import_kw == ref_seen[0].problem.max_import_kw
-    assert seen[0].problem.max_import_kw != limit  # the limit never reaches it
-    assert getattr(seen[0].fallback_problem, "max_import_kw", None) != limit
+    # The effective limit now caps the executed problems (P-2143).
+    assert seen[0].problem.max_import_kw == limit
+    assert seen[0].fallback_problem.max_import_kw == limit
     # no EV was added to the executed problem and nothing was written
     assert not _has_ev(seen[0].problem)
     coord.hass.services.async_call.assert_not_called()
