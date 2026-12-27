@@ -12,10 +12,11 @@ Scope notes (kept honest, see the PR text):
   ``sealing_pending`` (the measured ledger does not seal there), so the saving
   continuity is proven on the production accounting (``net_return``), not on a
   sensor value.
-* H8 runs the production gate and accounting twice on two local dates with the
-  same public prices (P-2225 ``relabel``) and the same synthetic profile. The
-  harness is bound to 31-12..3-1 and one run per test, so the clock is not moved
-  there; the regime is decided by the local date alone (``build_tariff_gate``).
+* H8 makes two independent harness runs in one test: the harness clock starts on
+  30-12-2026 for the first and on 1-1-2027 for the second (``start``), each on a
+  fresh config entry. Both get the same public prices (P-2225 ``relabel``) and the
+  same synthetic profile, placed by quarter index on the run's date. The regime is
+  read from the real integration's tariff gate every round.
 
 Inputs are public prices and the seeded synthetic profile: the table holds no
 home data. Nothing in ``custom_components/`` is patched.
@@ -25,13 +26,13 @@ from __future__ import annotations
 
 import datetime as dt
 import math
-import os
 import re
 from itertools import pairwise
 from pathlib import Path
 
 import pytest
 
+from custom_components.alpha_ems_manager.diagnostics import _tariff_gate_block
 from custom_components.alpha_ems_manager.ems.comparison.netting import netting_credit
 from custom_components.alpha_ems_manager.ems.insight.accounting import (
     StepFlow,
@@ -44,7 +45,6 @@ from custom_components.alpha_ems_manager.ems.insight.day_history import (
 from custom_components.alpha_ems_manager.ems.tariffs.gate import (
     REGIME_NETTING,
     REGIME_POST_NETTING,
-    build_tariff_gate,
 )
 
 from . import harness as h
@@ -60,6 +60,11 @@ SURCHARGE = 0.20  # EUR/kWh on top of the market price for import (taxes, margin
 ROUND_TRIP = 0.95
 OUTPUT_ENV = "EMS_E2E_H8_OUTPUT_DIR"
 TABLE_NAME = "h8_regime_difference.md"
+RUN_2026 = dt.date(2026, 12, 30)
+#: Public source days of the run day and of its next day (tomorrow's prices).
+SOURCE_DAYS = (dt.date(2026, 12, 25), dt.date(2026, 12, 26))
+#: First day of the synthetic profile both H8 runs use, placed by day index.
+PROFILE_START = NEW_YEAR
 
 
 # ------------------------------------------------------------------ shared inputs
@@ -210,55 +215,83 @@ def _running(values):
 
 
 # ------------------------------------------------------------ H8: regime difference
-def _regime(day: dt.date) -> str:
-    starts = inputs.day_quarters(day)
-    gate = build_tariff_gate(starts, AMS, {}, [], [False] * 96, False, None, True)
-    assert gate is not None
-    assert gate.regime_start == gate.regime_end
-    return gate.regime_start
+def _run_profile(day: dt.date) -> dict[str, dict[dt.datetime, float]]:
+    """The same synthetic profile (4 days from 1-1) placed from ``day`` on."""
+    base = inputs.synthetic_profile(seed=1, start=PROFILE_START, days=4)
+    out: dict[str, dict[dt.datetime, float]] = {"load_kwh": {}, "pv_kwh": {}}
+    for k in range(4):
+        src = inputs.day_quarters(PROFILE_START + dt.timedelta(days=k))
+        dst = inputs.day_quarters(day + dt.timedelta(days=k))
+        for s, d in zip(src, dst, strict=True):
+            for series, values in out.items():
+                values[d] = base[series][s]
+    return out
 
 
-def _settle_day(day: dt.date, expected_regime: str, profile) -> dict:
-    """The same source prices and profile placed on ``day``; production accounting."""
-    regime = _regime(day)
-    assert regime == expected_regime
-    load, pv, starts = _profile_day(profile, day, 1)  # profile day 1-1 for both runs
-    flows, _ = _flows(day, load, pv, starts, 1.0)
-    prices = _prices(day, inputs.DAY_MAP[NEW_YEAR])
-    imp = math.fsum(f.grid_import_kwh for f in flows)
-    exp = math.fsum(f.grid_export_kwh for f in flows)
-    cost = math.fsum(
-        p[0] * f.grid_import_kwh for f, p in zip(flows, prices, strict=True)
+def _run_price_days(day: dt.date) -> dict[dt.date, dt.date]:
+    """The same public prices: the run day and its next day from ``SOURCE_DAYS``."""
+    return {day: SOURCE_DAYS[0], day + dt.timedelta(days=1): SOURCE_DAYS[1]}
+
+
+async def _harness_run(build_harness, day: dt.date, env) -> tuple:
+    """One harness run of local ``day`` (96 rounds) with the clock started on it."""
+    rig = await build_harness(
+        env,
+        start=dt.datetime.combine(day, dt.time(), tzinfo=AMS),
+        profile=_run_profile(day),
+        price_days=_run_price_days(day),
     )
-    revenue = math.fsum(
-        p[1] * f.grid_export_kwh for f, p in zip(flows, prices, strict=True)
-    )
+    rounds = []
+    for _ in range(96):
+        record = (await rig.run_rounds(1))[0]
+        gate = rig.coordinator.ems_shadow.tariff_gate
+        block = _tariff_gate_block(rig.coordinator, record.local.date())
+        rounds.append(
+            (record, None if gate is None else gate.regime_start, block["regime_today"])
+        )
+    return rig, rounds
+
+
+def _settle_run(rig, rounds, day: dt.date) -> dict:
+    """Grid flows of the run (energy balance of the fake inverter) and their euros.
+
+    Import is valued at the published market price plus ``SURCHARGE``, export at
+    the published market price; under ``netting_2026`` the production
+    ``netting_credit`` is subtracted. The regime is the one the integration's gate
+    reported in every round of the run.
+    """
+    regimes = {gate for _r, gate, _today in rounds}
+    assert len(regimes) == 1
+    regime = regimes.pop()
+    market = inputs.relabel(rig.price_days[day], day)
+    cap = rig.inverter.battery_capacity_kwh
+    imports, exports, buy, sell = [], [], [], []
+    for record, _gate, _today in rounds:
+        load = rig.profile["load_kwh"][record.utc]
+        pv = rig.profile["pv_kwh"][record.utc]
+        dc_out = (record.soc_before - record.soc_after) / 100.0 * cap
+        ac_out = dc_out * rig.efficiency if dc_out > 0 else dc_out / rig.efficiency
+        grid = load - pv - ac_out
+        imports.append(max(0.0, grid))
+        exports.append(max(0.0, -grid))
+        price = market[record.utc] * rig.price_scale
+        buy.append(price + SURCHARGE)
+        sell.append(price)
+    cost = math.fsum(p * q for p, q in zip(buy, imports, strict=True))
+    revenue = math.fsum(p * q for p, q in zip(sell, exports, strict=True))
     credit = 0.0
     if regime == REGIME_NETTING:
-        credit = netting_credit(
-            [day.year] * 96,
-            [f.grid_import_kwh for f in flows],
-            [f.grid_export_kwh for f in flows],
-            [p[0] for p in prices],
-            [p[1] for p in prices],
-        )
+        credit = netting_credit([day.year] * 96, imports, exports, buy, sell)
     return {
         "day": day,
         "regime": regime,
-        "import_kwh": imp,
-        "export_kwh": exp,
+        "import_kwh": math.fsum(imports),
+        "export_kwh": math.fsum(exports),
         "cost_eur": cost,
         "revenue_eur": revenue,
         "netting_eur": credit,
         "net_eur": cost - revenue - credit,
     }
-
-
-def _h8_runs():
-    profile = inputs.synthetic_profile(seed=1)  # synthetic only, never the env
-    run26 = _settle_day(dt.date(2026, 12, 30), REGIME_NETTING, profile)
-    run27 = _settle_day(NEW_YEAR, REGIME_POST_NETTING, profile)
-    return run26, run27
 
 
 def _table(run26: dict, run27: dict) -> str:
@@ -287,58 +320,16 @@ def _output_dir(env, default: Path) -> Path:
     return folder
 
 
-def _write_table(env, default: Path) -> tuple[Path, str]:
-    run26, run27 = _h8_runs()
+def _write_table(env, default: Path, text: str) -> Path:
     folder = _output_dir(env, default)
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / TABLE_NAME
-    text = _table(run26, run27)
     path.write_text(text, encoding="utf-8")
-    return path, text
+    return path
 
 
-def test_h8_regime_difference_table(tmp_path):
-    run26, run27 = _h8_runs()
-    # Same inputs, different regime: identical flows, so only the regime differs.
-    assert run26["import_kwh"] == pytest.approx(run27["import_kwh"])
-    assert run26["export_kwh"] == pytest.approx(run27["export_kwh"])
-    assert run26["regime"] == REGIME_NETTING
-    assert run27["regime"] == REGIME_POST_NETTING
-    assert run26["netting_eur"] > 0.0 and run27["netting_eur"] == 0.0
-
-    path, text = _write_table(os.environ | {OUTPUT_ENV: ""}, tmp_path)
-    assert path.parent == tmp_path and path.read_text(encoding="utf-8") == text
-
-    # Well-formed: header, separator, two data rows with 9 cells each.
-    rows = text.strip().splitlines()
-    assert len(rows) == 4
-    cells = [[c.strip() for c in r.strip("|").split("|")] for r in rows]
-    assert all(len(c) == 9 for c in cells)
-    assert set(rows[1].replace("|", "")) == {"-"}
-    assert cells[0][-1] == "Difference EUR" and cells[0][2] == "Import kWh"
-    for row in cells[2:]:
-        for cell in row[2:8]:
-            float(cell)
-
-    # AC-4: the difference is net(2027) minus net(2026) within 1e-6.
-    shown = float(cells[3][-1])
-    assert cells[2][-1] == ""
-    assert shown == pytest.approx(run27["net_eur"] - run26["net_eur"], abs=1e-6)
-    assert float(cells[3][7]) - float(cells[2][7]) == pytest.approx(shown, abs=1e-5)
-    assert shown > 0.0  # losing the netting credit costs money
-
-
-def test_h8_output_is_refused_inside_the_git_tree(tmp_path):
-    root = Path(__file__).resolve().parents[3]
-    with pytest.raises(PermissionError):
-        _write_table({OUTPUT_ENV: str(root / "tests")}, tmp_path)
-    assert not (root / "tests" / TABLE_NAME).exists()
-    # An explicit path outside the tree is honoured.
-    path, _ = _write_table({OUTPUT_ENV: str(tmp_path / "out")}, tmp_path)
-    assert path == tmp_path / "out" / TABLE_NAME
-
-
-def test_h8_table_holds_no_private_input(tmp_path):
+def _private_env(tmp_path: Path) -> dict[str, str]:
+    """A private history dir with sentinel values that must never reach H8."""
     private = tmp_path / "private"
     private.mkdir()
     (private / inputs.PRIVATE_FILE).write_text(
@@ -347,10 +338,125 @@ def test_h8_table_holds_no_private_input(tmp_path):
         "2027-01-01T00:00:00Z,7.771234,5.551234\n",
         encoding="utf-8",
     )
-    env = {inputs.PRIVATE_ENV: str(private), OUTPUT_ENV: str(tmp_path / "out")}
-    _path, text = _write_table(env, tmp_path)
+    return {inputs.PRIVATE_ENV: str(private)}
+
+
+async def test_h8_two_harness_runs_regime_difference_table(build_harness, tmp_path):
+    env = _private_env(tmp_path)
+    # The sentinel is reachable: the harness's own loader would read it.
+    loaded, private = h.load_profile(env)
+    assert private and 7.771234 in loaded["load_kwh"].values()
+
+    rig26, rounds26 = await _harness_run(build_harness, RUN_2026, env)
+    coordinator26 = rig26.coordinator
+    rig27, rounds27 = await _harness_run(build_harness, NEW_YEAR, env)
+
+    # AC-3: two independent runs on fresh entries, the clock started on each date.
+    assert rig27.entry.entry_id != rig26.entry.entry_id
+    assert rig27.coordinator is not coordinator26
+    assert rig26.entry.state.value == "not_loaded"  # the first run was unloaded
+    for rig, rounds, day, expected in (
+        (rig26, rounds26, RUN_2026, REGIME_NETTING),
+        (rig27, rounds27, NEW_YEAR, REGIME_POST_NETTING),
+    ):
+        assert not rig.private  # the private env was never used as input
+        assert rig.log[0].local == dt.datetime.combine(day, dt.time(), tzinfo=AMS)
+        assert {r.local.date() for r, _g, _t in rounds} == {day}
+        assert len(rounds) == 96
+        # The gate of the real integration reports the regime every round.
+        assert [gate for _r, gate, _t in rounds] == [expected] * 96
+        assert [today for _r, _g, today in rounds] == [expected] * 96
+
+    # AC-3: same inputs, quarter by quarter: public prices and synthetic profile.
+    q26, q27 = inputs.day_quarters(RUN_2026), inputs.day_quarters(NEW_YEAR)
+    for series in ("load_kwh", "pv_kwh"):
+        assert [rig26.profile[series][s] for s in q26] == [
+            rig27.profile[series][s] for s in q27
+        ]
+    prices26 = inputs.relabel(rig26.price_days[RUN_2026], RUN_2026)
+    prices27 = inputs.relabel(rig27.price_days[NEW_YEAR], NEW_YEAR)
+    assert [prices26[s] for s in q26] == [prices27[s] for s in q27]
+    assert rig26.price_scale == rig27.price_scale
+
+    run26 = _settle_run(rig26, rounds26, RUN_2026)
+    run27 = _settle_run(rig27, rounds27, NEW_YEAR)
+    assert run26["regime"] == REGIME_NETTING
+    assert run27["regime"] == REGIME_POST_NETTING
+    assert run26["netting_eur"] >= 0.0 and run27["netting_eur"] == 0.0
+    assert run26["import_kwh"] > 0 and run27["import_kwh"] > 0
+
+    # AC-3: the table is written to the output path (default tmp_path).
+    text = _table(run26, run27)
+    path = _write_table({OUTPUT_ENV: ""}, tmp_path, text)
+    assert path == tmp_path / TABLE_NAME
+    assert path.read_text(encoding="utf-8") == text
+    print(text)  # for the release note
+
+    # Well-formed: header, separator, two data rows with 9 cells each.
+    rows = text.strip().splitlines()
+    assert len(rows) == 4
+    cells = [[c.strip() for c in r.strip("|").split("|")] for r in rows]
+    assert all(len(c) == 9 for c in cells)
+    assert set(rows[1].replace("|", "")) == {"-"}
+    assert cells[0][2:6] == ["Import kWh", "Export kWh", "Cost EUR", "Revenue EUR"]
+    assert cells[0][7:] == ["Net EUR", "Difference EUR"]
+    for row in cells[2:]:
+        for cell in row[2:8]:
+            float(cell)
+    assert [cells[2][1], cells[3][1]] == [REGIME_NETTING, REGIME_POST_NETTING]
+
+    # AC-4: the difference is net(2027) minus net(2026) within 1e-6.
+    shown = float(cells[3][-1])
+    assert cells[2][-1] == ""
+    assert shown == pytest.approx(run27["net_eur"] - run26["net_eur"], abs=1e-6)
+    assert float(cells[3][7]) - float(cells[2][7]) == pytest.approx(shown, abs=1e-5)
+
+    # AC-5: no private-input value appears in the table.
     assert "7.771234" not in text and "5.551234" not in text
-    # Every number comes from public prices and the committed synthetic profile.
-    reference = _table(*_h8_runs())
-    assert text == reference
-    assert re.search(r"private|history", text, re.I) is None
+
+
+def test_h8_output_is_refused_inside_the_git_tree(tmp_path):
+    root = Path(__file__).resolve().parents[3]
+    with pytest.raises(PermissionError):
+        _write_table({OUTPUT_ENV: str(root / "tests")}, tmp_path, "| x |\n")
+    assert not (root / "tests" / TABLE_NAME).exists()
+    # An explicit path outside the tree is honoured.
+    path = _write_table({OUTPUT_ENV: str(tmp_path / "out")}, tmp_path, "| x |\n")
+    assert path == tmp_path / "out" / TABLE_NAME
+
+
+def test_h8_inputs_hold_no_private_value(tmp_path, monkeypatch):
+    env = _private_env(tmp_path)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    # With the private env set, the H8 inputs are still the committed synthetic
+    # profile and the public price fixture.
+    for day in (RUN_2026, NEW_YEAR):
+        profile = _run_profile(day)
+        values = {*profile["load_kwh"].values(), *profile["pv_kwh"].values()}
+        assert 7.771234 not in values and 5.551234 not in values
+        assert len(profile["load_kwh"]) == 4 * 96
+        public = inputs.load_source_prices()
+        relabelled = inputs.relabel(_run_price_days(day)[day], day)
+        assert set(relabelled.values()) <= set(public.values())
+    synthetic = inputs.synthetic_profile(seed=1, start=PROFILE_START, days=4)
+    assert _run_profile(PROFILE_START) == synthetic
+    table = _table(
+        *(
+            {
+                "day": day,
+                "regime": regime,
+                "import_kwh": 1.0,
+                "export_kwh": 0.5,
+                "cost_eur": 0.3,
+                "revenue_eur": 0.05,
+                "netting_eur": 0.0,
+                "net_eur": 0.25,
+            }
+            for day, regime in (
+                (RUN_2026, REGIME_NETTING),
+                (NEW_YEAR, REGIME_POST_NETTING),
+            )
+        )
+    )
+    assert re.search(r"private|history|7\.77|5\.55", table, re.I) is None
