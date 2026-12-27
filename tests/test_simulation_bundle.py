@@ -107,6 +107,8 @@ def test_assumptions_round_trip_and_every_field(tmp_path):
     data = json.loads(out.read_text())
     assert data == {
         "schema_version": 1,
+        "end_soc_value_eur_kwh": 0.1,
+        "price_known_until_hour": 13,
         "capacity_kwh": 10.0,
         "tariff_regime": "flat",
         "wear_eur_per_kwh": 0.03,
