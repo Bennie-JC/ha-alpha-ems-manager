@@ -146,3 +146,52 @@ def test_battery_plan_is_unchanged_by_the_per_day_rate() -> None:
     before = solve()
     _seal_one_day(PRICE_A, PRICE_B)  # sealing runs between the two solves
     assert solve() == before
+
+
+def _restored_before_midnight():
+    """Accumulator restored after a restart: ledger kept, price cache empty."""
+    acc = NetReturnAccumulator()
+    t0 = datetime(2026, 12, 31, 22, 40, tzinfo=TZ)
+    prices = _quarters(t0.replace(minute=30), 2, PRICE_A)
+    _add(acc, t0, 5.0, PRICE_A, prices)
+    _add(acc, t0 + timedelta(minutes=5), 4.9, PRICE_A, prices)
+    at = t0 + timedelta(minutes=5)
+    doc = acc.to_dict(at, TZ)
+    fresh = NetReturnAccumulator()
+    assert fresh.restore(doc, at, TZ) is True
+    return fresh, at
+
+
+def test_unpriced_quarter_after_restart_is_incomplete_not_borrowed() -> None:
+    fresh, at = _restored_before_midnight()
+    key = datetime(2026, 12, 31, 22, 45, tzinfo=TZ)
+    assert key not in fresh._known_prices
+    flows_before = len(fresh._flows)
+    before = fresh.incomplete_minutes(at, TZ)[0]
+    # The refresh only carries 2027 prices (PRICE_B of 1-1).
+    jan = {datetime(2027, 1, 1, 0, 0, tzinfo=TZ): PRICE_B}
+    now = at + timedelta(minutes=10)  # 22:55: the quarter 22:45 is unpriced
+    _add(fresh, now, 4.8, PRICE_B, jan)
+    assert len(fresh._flows) == flows_before
+    assert "2026-12-31" in fresh._ledger_incomplete_days
+    assert fresh._incomplete_minutes["2026-12-31"] > 0
+    assert fresh.incomplete_minutes(now, TZ)[0] >= before + 10.0 - 1e-9
+
+
+def test_refresh_with_every_quarter_price_keeps_the_day_complete() -> None:
+    fresh, at = _restored_before_midnight()
+    day = _quarters(datetime(2026, 12, 31, 22, 45, tzinfo=TZ), 4, PRICE_A)
+    before = dict(fresh._incomplete_minutes)
+    _add(fresh, at + timedelta(minutes=10), 4.8, PRICE_A, day)
+    assert "2026-12-31" not in fresh._ledger_incomplete_days
+    assert fresh._incomplete_minutes == before
+    assert fresh._prices[-1] == PRICE_A
+
+
+def test_runner_style_refresh_never_values_with_the_refresh_price() -> None:
+    acc = NetReturnAccumulator()
+    t0 = datetime(2026, 12, 31, 22, 45, tzinfo=TZ)
+    _add(acc, t0, 5.0, PRICE_B, {})
+    _add(acc, t0 + timedelta(minutes=5), 4.9, PRICE_B, {})
+    assert acc._flows == []
+    assert acc._incomplete_minutes["2026-12-31"] == 5.0
