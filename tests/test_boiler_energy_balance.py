@@ -274,3 +274,46 @@ def test_ac3_report_carries_next_24h_and_last_settled_day():
     store.days = lambda: ["2020-01-01"]
     other = _boiler_plan_report(coord)["energy_decomposition"]["last_settled_day"]
     assert other["components"] is None
+
+
+def _battery_rows(coord, options):
+    """Battery rows of the real joint solve on a synthetic cheap-night fixture."""
+    from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
+    from tests.test_ems_bridge_boiler import _loads, _snap
+
+    prices = tuple(0.10 if (i % 96) < 24 else 0.30 for i in range(192))
+    inputs = r.boiler_from_options(coord, options, 192, NOW)
+    problem = _loads(_snap(boiler=inputs, import_prices=prices))
+    plan = solve_plan(problem)
+    rows = [(s.charge_ac_kwh, s.discharge_ac_kwh, s.soc_kwh) for s in plan.steps]
+    return inputs, problem, rows
+
+
+def test_default_off_battery_rows_and_reserve_are_identical_with_or_without_history():
+    """D-0479: boiler planning is off by default, so the change cannot reach the plan.
+
+    The measured boiler days are the only new input of this change. With the
+    option off (its default) the boiler adds no load, so the joint Problem
+    (battery bounds and reserve included) and the battery rows are the same
+    with and without that history.
+    """
+    from custom_components.alpha_ems_manager.const import (
+        DEFAULT_BOILER_PLANNING_ENABLED,
+    )
+
+    assert DEFAULT_BOILER_PLANNING_ENABLED is False
+    off = {**OPTIONS, CONF_BOILER_PLANNING_ENABLED: DEFAULT_BOILER_PLANNING_ENABLED}
+    in_a, prob_a, rows_a = _battery_rows(_coord(_days(8, 2.0)), off)
+    in_b, prob_b, rows_b = _battery_rows(_coord([]), off)
+    assert in_a is None and in_b is None
+    assert prob_a == prob_b
+    assert rows_a == rows_b
+    assert any(c > 0 for c, _, _ in rows_a)  # the night fixture does charge
+
+
+def test_planning_on_the_boiler_is_part_of_the_joint_plan():
+    """With the option on, the boiler load shapes the battery rows (by design)."""
+    on_a = _battery_rows(_coord(_days(8, 2.0)), OPTIONS)
+    on_b = _battery_rows(_coord([]), OPTIONS)
+    assert on_a[0] is not None and on_b[0] is not None
+    assert on_a[2] != on_b[2]
