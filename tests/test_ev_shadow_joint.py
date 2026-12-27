@@ -1193,3 +1193,43 @@ def test_executed_import_check_reports_the_deducted_ev_load():
     )
     assert out["ev_load_deducted_kw"] == 10.4
     assert out["cap_applied"] is True
+
+
+class _EveryQuarter(dict):
+    """Price lookup that answers every quarter start with the same pair."""
+
+    def get(self, key, default=None):
+        return (0.77, 0.0)
+
+
+def test_shadow_solve_gets_the_all_in_prices_of_the_price_service(monkeypatch):
+    calls = _spy(monkeypatch)
+    monkeypatch.setattr(
+        ems_runner.ShadowRunner,
+        "_quarter_prices",
+        staticmethod(lambda coordinator: _EveryQuarter()),
+    )
+    coord, _ = _coord(ON)
+    _run(coord)
+    problem = next(p for p in calls if _has_ev(p))
+    assert problem.all_in_import_price == (0.77,) * problem.steps
+
+
+def test_shadow_solve_falls_back_to_the_problem_import_price(monkeypatch):
+    calls = _spy(monkeypatch)
+    monkeypatch.setattr(
+        ems_runner.ShadowRunner, "_quarter_prices", staticmethod(lambda c: {})
+    )
+    coord, _ = _coord(ON)
+    _run(coord)
+    problem = next(p for p in calls if _has_ev(p))
+    assert problem.all_in_import_price == tuple(problem.import_price)
+
+
+def test_executed_problem_never_carries_the_exclusivity_field(monkeypatch):
+    # The executed path (``_with_ev``) is untouched: the field stays None there.
+    calls = _spy(monkeypatch)
+    coord, _ = _coord(ON)
+    _run(coord)
+    others = [p for p in calls if not _has_ev(p)]
+    assert all(p.all_in_import_price is None for p in others)
