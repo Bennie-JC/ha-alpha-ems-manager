@@ -184,3 +184,55 @@ def test_builder_is_display_only():
         if "build_wear_derivation_chain" in p.read_text()
     ]
     assert sorted(users) == ["diagnostics.py", "wear_derivation.py"]
+
+
+def _plan_rows(plan):
+    return [
+        (
+            s.step,
+            round(s.charge_ac_kwh, 9),
+            round(s.discharge_ac_kwh, 9),
+            round(s.soc_kwh, 9),
+            round(s.import_kwh, 9),
+            round(s.export_kwh, 9),
+        )
+        for s in plan.steps
+    ]
+
+
+def test_plan_and_wear_unchanged_with_and_without_the_builder(monkeypatch):
+    """Real runner path + real ``solve_plan`` (default config): the same battery
+    rows, reserve and wear whether the chain builder exists or not."""
+    from custom_components.alpha_ems_manager import ems_bridge, ems_runner
+    from custom_components.alpha_ems_manager.ems.optimizer import wear_derivation
+    from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
+    from tests.test_boiler_shadow_pin import _coord, _opts
+    from tests.test_ems_shadow_runner import NOW, _view
+
+    def boom(*_a, **_k):
+        raise AssertionError("the plan path must not call the chain builder")
+
+    # Builder patched out everywhere it is imported: the plan path must not need it.
+    monkeypatch.setattr(wear_derivation, "build_wear_derivation_chain", boom)
+    from custom_components.alpha_ems_manager import diagnostics
+
+    monkeypatch.setattr(diagnostics, "build_wear_derivation_chain", boom)
+    coord = _coord(_opts(False, False))
+    snapshot = ems_runner.snapshot_from_refresh(coord, NOW, _view())
+    problem = ems_runner.build_problem_inputs(snapshot).inputs.problem
+    without = solve_plan(problem)
+    wear_without = ems_bridge.resolved_wear_dc(coord)
+    monkeypatch.undo()
+
+    # Builder live: build the chain from the same wear inputs, then plan again.
+    coord = _coord(_opts(False, False))
+    snapshot = ems_runner.snapshot_from_refresh(coord, NOW, _view())
+    problem = ems_runner.build_problem_inputs(snapshot).inputs.problem
+    wear_with = ems_bridge.resolved_wear_dc(coord)
+    build_wear_derivation_chain(wear_with.inputs, wear_with.eur_per_dc_kwh)
+    with_builder = solve_plan(problem)
+
+    assert _plan_rows(with_builder) == _plan_rows(without)
+    assert with_builder.end_soc_kwh == without.end_soc_kwh
+    assert wear_with.eur_per_dc_kwh == wear_without.eur_per_dc_kwh
+    assert wear_with.inputs == wear_without.inputs
