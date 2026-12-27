@@ -109,6 +109,7 @@ from .ems.optimizer.wear_derivation import (
     WearResolution,
     resolve_wear_dc,
 )
+from .ems.planner.grid_limit import effective_import_limit_kw
 from .ems.planner.loop import PlannerInputs
 from .ems.reserve_model.recovery_mode import resolve_recovery_mode
 from .ems.reserve_model.rounding import rounded_cutoff_percent
@@ -1184,6 +1185,11 @@ def phase_limit_from_amps(
         return None
     kw = value * voltage_v / 1000.0
     return (kw, kw, kw)
+
+
+def effective_grid_import_limit_kw(options: Mapping[str, Any]) -> float | None:
+    """Effective total grid import limit in kW (see ``ems.planner.grid_limit``)."""
+    return effective_import_limit_kw(options, GRID_PHASE_VOLTAGE_V)
 
 
 def shadow_joint_problem(
