@@ -215,7 +215,7 @@ The former `dp`, `dp_plan` and `dp_ledger` values are retired in beta.60.
 | Sensor key | Attributes | Source |
 |---|---|---|
 | `next_planned_action` | `plan_source`, `basis` (`lp` / `lp_plan`), `starts_at`, `ends_at` | LP plan |
-| `battery_planned_power` | `plan_source`, `basis`, `sign_convention` (`lp` / `lp_plan`) | LP plan, current step |
+| `battery_planned_power` | `plan_source`, `basis`, `sign_convention` (`lp` / `lp_plan`), `admitted_power_kw` | LP plan, current step; `admitted_power_kw` from the admitted plan |
 | `economic_action` | `plan_source`, `basis` (`lp` / `lp_plan`) | LP plan |
 | `economic_value` | `plan_source`, `basis` (`lp` / `lp_ledger`), `realised_export_value_eur`, `realised_self_consumption_value_eur`, `realised_energy_value_eur` | LP ledger |
 | `battery_roi` (entity `battery_return`) | `plan_source`, `basis` (`lp` / `lp_ledger`), `lp_sealed_days`, `lp_incomplete_days`, `daily_delta_eur` | LP ledger, sealed days only |
@@ -226,6 +226,17 @@ The former `dp`, `dp_plan` and `dp_ledger` values are retired in beta.60.
 
 Notes:
 
+- **LP power versus admitted power.** On `battery_planned_power`, the state and
+  `planned_power_kw` are the LP power: what the latest solve wants in the current quarter.
+  Execution follows the admitted plan, which is frozen when its run is admitted, so after a
+  new solve the two can differ. `admitted_power_kw` is the average power of the admitted
+  plan's row for the same quarter: the row's battery energy divided by its duration,
+  positive for `grid_charge` and negative for `net_export`. It is a planned figure, not a
+  measurement. It is `null` without an admitted plan, without a row for this quarter, when
+  that row is not executable or for another intent, and it can be `null` briefly at a
+  quarter boundary. When a plan is resumed partway through a quarter, that row holds only
+  the energy for the time left, so the figure is lower than the power for the rest of the
+  quarter. The attribute is absent without an LP decision for the quarter.
 - **`battery_kw` sign.** In the `quarters` of `lp_plan_series`, `battery_kw` is positive
   when the battery charges and negative when it discharges. It is the AC energy of the
   step (charge minus discharge, kWh) divided by the step length in hours. The same
