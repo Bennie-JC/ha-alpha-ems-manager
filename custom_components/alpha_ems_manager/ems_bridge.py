@@ -1199,8 +1199,17 @@ def shadow_joint_problem(
     max_import_kw: float | None = None,
     phase_limit_kw: Sequence[float] | None = None,
     all_in_prices: Sequence[float] | None = None,
+    *,
+    boiler_before_ev: bool = False,
+    element_peak_kw: float | None = None,
 ) -> Problem:
     """EV-free ``base`` (boiler already in its loads) plus the shadow EV spec.
+
+    ``boiler_before_ev`` orders the boiler ahead of the EV (``Problem``
+    flag, set only when both loads are present). With a learned
+    ``element_peak_kw`` the boiler then heats at the element level on every step
+    (the scalar ``power_max_kw``) instead of the heat-pump level; without one the
+    per-step heat-pump bound stays.
 
     ``all_in_prices`` (EUR/kWh per step) switches on the joint exclusivity rule
     of ``Problem.all_in_import_price``; None leaves the plain joint LP.
@@ -1214,10 +1223,21 @@ def shadow_joint_problem(
         base = replace(base, max_import_kw=max_import_kw)
     if phase_limit_kw is not None:
         base = replace(base, phase_limit_kw=tuple(phase_limit_kw))
+    if boiler_before_ev and element_peak_kw is not None:
+        base = replace(
+            base,
+            loads=tuple(
+                replace(x, power_max_kw_by_step=None)
+                if isinstance(x, BoilerBufferLoad)
+                else x
+                for x in base.loads
+            ),
+        )
     return (
         JointProblemBuilder(base)
         .add_ev(ev_spec, phases=phases)
         .with_all_in_prices(all_in_prices)
+        .with_boiler_before_ev(boiler_before_ev)
         .build()
     )
 
@@ -1424,6 +1444,15 @@ class JointProblemBuilder:
         self._problem = problem
         self._devices: list[JointDevice] = []
         self._all_in_prices: tuple[float, ...] | None = None
+        self._boiler_before_ev = False
+
+    def with_boiler_before_ev(self, on: bool) -> JointProblemBuilder:
+        """Order the boiler ahead of the EV (``Problem.boiler_before_ev``).
+
+        Takes effect only when the boiler and the EV load are both present.
+        """
+        self._boiler_before_ev = bool(on)
+        return self
 
     def with_all_in_prices(self, prices: Sequence[float] | None) -> JointProblemBuilder:
         """Set ``Problem.all_in_import_price`` (None clears it).
@@ -1483,6 +1512,10 @@ class JointProblemBuilder:
             )
             if self._all_in_prices is not None:
                 changes["all_in_import_price"] = self._all_in_prices
+            if self._boiler_before_ev and any(
+                isinstance(x, BoilerBufferLoad) for x in changes["loads"]
+            ):
+                changes["boiler_before_ev"] = True
         return replace(problem, **changes)
 
     def solve(self, *, time_limit_s: float | None = None) -> PlanResult:

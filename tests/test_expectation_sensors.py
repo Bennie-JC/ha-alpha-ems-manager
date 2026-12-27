@@ -71,6 +71,17 @@ def _provider_from_forecast(monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def _fixed_clock(monkeypatch):
+    """The LP-series totals read the clock: pin it to the fixed NOW."""
+    real = sensor_module.period_totals
+    monkeypatch.setattr(
+        sensor_module,
+        "period_totals",
+        lambda view, rows, tz, now: real(view, rows, TZ, NOW),
+    )
+
+
 def _view(loads: dict[str, tuple[float, ...]] | None = None):
     steps = tuple(StepPlan(i, 0.3, 0.0, 0, 0, 0.2, 0, 0, 0, 0) for i in range(N))
     plan = PlanResult(
@@ -88,7 +99,7 @@ def _view(loads: dict[str, tuple[float, ...]] | None = None):
         import_price=[0.3] * N,
         export_price=[0.05] * N,
         load_kwh=[0.1] * N,
-        pv_kwh=[0.0] * N,
+        pv_kwh=[0.2] * N,
         soc0_kwh=1.0,
     )
     return build_plan_view(plan, problem, NOW, TZ)
@@ -298,7 +309,7 @@ def _view_with_flows(import_kwh: float, export_kwh: float, pv: float = 0.0):
         import_price=[0.3] * N,
         export_price=[0.05] * N,
         load_kwh=[0.1] * N,
-        pv_kwh=[0.0] * N,
+        pv_kwh=[0.2] * N,
         soc0_kwh=1.0,
     )
     return build_plan_view(plan, problem, NOW, TZ)

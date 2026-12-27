@@ -6479,3 +6479,23 @@ async def test_grid_import_guard_block_only_while_a_limit_exists(
     coordinator._grid_import_guard = guard
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert payload["grid_import_guard"] == guard
+
+
+def test_ev_shadow_joint_block_pins_the_boiler_ordering_keys() -> None:
+    """``ev_shadow_joint`` always carries both ordering keys, null before a run."""
+    from custom_components.alpha_ems_manager.ems.insight import shadow_joint as sj
+    from custom_components.alpha_ems_manager.ems.insight.shadow_joint_report import (
+        shadow_joint_block,
+    )
+
+    block = shadow_joint_block(sj.ShadowJointResult(status="ok"))
+    assert block["boiler_ordering_extra_eur"] is None
+    assert block["boiler_ordering_relaxed"] is None
+    filled = shadow_joint_block(
+        sj.ShadowJointResult(
+            status="ok", boiler_ordering_extra_eur=0.04, boiler_ordering_relaxed=True
+        )
+    )
+    assert filled["boiler_ordering_extra_eur"] == 0.04
+    assert filled["boiler_ordering_relaxed"] is True
+    json.dumps(filled)

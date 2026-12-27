@@ -444,7 +444,7 @@ When the last supplier period was applied automatically or confirmed by you in t
 
 `sensor.alpha_ems_expected_pv` — kWh
 
-The PV energy the plan expects to use.
+The PV energy the plan expects for the rest of today, summed from the same active plan series that `sensor.alpha_ems_lp_plan_series` shows (quarters from now on). Without a plan series it falls back to the plan expectation.
 
 `sensor.alpha_ems_expected_heating_cooling`, `sensor.alpha_ems_expected_boiler` and
 `sensor.alpha_ems_expected_ev_need` — kWh Quarters whose price is only modelled (not published, for example tomorrow before the day-ahead prices are out) are left out of the boiler figure: their boiler energy is not in the state, `tomorrow_kwh`, `plan_rows` or the expected-house-load totals and shares (total = base + components still holds). The attributes `modelled_price_quarters` and `boiler_kwh_excluded_modelled` (each with `today` and `tomorrow`) say how many quarters and how much kWh were left out; a fully modelled day shows 0.0, while `null` means no plan. `cost_eur`, `import_kwh` and `export_kwh` are the plan's grid figures and are not changed, so they still include that boiler energy. Display and forecast only: the boiler write path and the planner are unchanged.
@@ -478,7 +478,18 @@ What the plan still expects from now to midnight; never negative.
 `sensor.alpha_ems_expected_net_import` and `sensor.alpha_ems_expected_net_export` — kWh
 
 The plan's net import or net export for the rest of today (never negative). Without PV they
-are unknown: no import or export is claimed.
+are unknown: no import or export is claimed. Both are taken from the same active plan
+series as `sensor.alpha_ems_lp_plan_series` (import minus export over the quarters from now
+on) and fall back to the plan expectation when there is no plan series.
+
+`sensor.alpha_ems_expected_net_import` also carries the display-only attributes
+`plan_totals`, `horizon_start`, `horizon_end` and `prices_estimated_from`. `plan_totals`
+maps each period (`rest_of_today`, `tomorrow`, `after_tomorrow` and `horizon`) to the kWh
+of `pv`, `house`, `charge`, `discharge`, `import` and `export`; `rest_of_today` +
+`tomorrow` + `after_tomorrow` equal `horizon`. Charge and discharge are the positive and
+negative parts of the planned battery power. `horizon_start` and `horizon_end` bound the
+series; `prices_estimated_from` is the start of the first quarter whose price is modelled
+(`null` when none is).
 
 `sensor.alpha_ems_expected_energy_cost` — EUR
 

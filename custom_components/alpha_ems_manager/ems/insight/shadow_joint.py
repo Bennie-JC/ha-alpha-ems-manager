@@ -102,6 +102,12 @@ class ShadowJointResult:
     #: ``negative_all_in_quarters``, ``exception_quarters_used``); set by the
     #: runner, memory only. ``None`` without them.
     negative_price: dict[str, int | None] | None = None
+    #: Boiler-before-EV ordering: extra cost of the ordered plan against the same
+    #: problem solved without the ordering (EUR; ``None`` when no ordering applied
+    #: or the counterfactual solve failed) and whether the ordering had to be
+    #: dropped as infeasible (``None`` without an ordering). Set by the runner.
+    boiler_ordering_extra_eur: float | None = None
+    boiler_ordering_relaxed: bool | None = None
 
 
 def skipped(reason: str) -> ShadowJointResult:
