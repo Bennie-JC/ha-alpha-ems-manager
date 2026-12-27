@@ -401,6 +401,8 @@ def test_runtime_store_diagnostics_report_loaded_and_trend_samples():
             "not computed: evidence store not available",
         ),
         "plan_inputs": {"reason": "not computed: plan inputs not available"},
+        # #4365: forecast archive block, degraded without an evidence store
+        "forecast_archive": {"reason": "not computed: evidence store not available"},
     }
     empty = diagnostics.runtime_store_diagnostics(SimpleNamespace())
     assert empty["loaded"] is None and empty["load_error_trend_samples"] == 0

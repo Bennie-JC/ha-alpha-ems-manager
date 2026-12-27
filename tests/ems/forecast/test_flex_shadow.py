@@ -103,6 +103,8 @@ def test_ac5_lp_path_does_not_reference_flex_shadow():
     # Allowed importers (later issues): ems_runtime/learned.py and diagnostics.py.
     runner = (PKG / "ems_runner.py").read_text()
     assert "flex_shadow" not in runner
+    assert "ratio2_" not in runner
+    assert "intraday_replay_factors" not in runner
     tree = ast.parse(runner)
     fn = next(
         n
@@ -547,11 +549,104 @@ def test_promotion_last_row_per_day_wins():
     assert fs.promotion_status(rows)["bias_raw"] == 5.0
 
 
+#: #4357 lets the weather load promotion (load_promotion.py) steer the plan
+#: source through ems_runner.py; the flex shadow criterion stays report-only.
+_CRITERION_READERS = {"flex_shadow.py", "load_promotion.py", "ems_runner.py"}
+
+
 def test_criterion_met_is_not_read_outside_diagnostics_code():
     for path in PKG.rglob("*.py"):
         text = path.read_text()
         if "criterion_met" in text:
-            assert path.name in {"flex_shadow.py"}, path
+            assert path.name in _CRITERION_READERS, path
+
+
+def test_criterion_met_only_in_flex_shadow_and_load_promotion_modules():
+    hits = {
+        path.relative_to(PKG).as_posix()
+        for path in PKG.rglob("*.py")
+        if "criterion_met" in path.read_text()
+    }
+    assert hits == {
+        "ems/forecast/flex_shadow.py",
+        "ems/forecast/load_promotion.py",
+        "ems_runner.py",
+    }
+    # The flex shadow module itself is still never read by the runner.
+    assert "flex_shadow" not in (PKG / "ems_runner.py").read_text()
+
+
+def _prefixed(prefix, i, **over):
+    row = _prow(i)
+    for k in ("bias", "wape", "under"):
+        row[f"{prefix}{k}_corrected_pct"] = row.pop(f"{k}_corrected_pct")
+    if prefix:
+        # the plain corrected fields must be ignored for a prefixed gate
+        row.update(bias_corrected_pct=99.0, wape_corrected_pct=99.0)
+        row.update(under_corrected_pct=99.0)
+    row.update(over)
+    return row
+
+
+@pytest.mark.parametrize("prefix", ["", "ratio2_", "intraday_"])
+def test_promotion_prefix_pass_and_fails(prefix):
+    good = [_prefixed(prefix, i) for i in range(7)]
+    assert fs.promotion_status(good, prefix=prefix)["criterion_met"] is True
+    bias = [
+        _prefixed(prefix, i, **{f"{prefix}bias_corrected_pct": 15.0}) for i in range(7)
+    ]
+    assert fs.promotion_status(bias, prefix=prefix)["reason"] == "bias_too_high"
+    under = [_prefixed(prefix, i) for i in range(7)]
+    under[3][f"{prefix}under_corrected_pct"] = 6.0
+    out = fs.promotion_status(under, prefix=prefix)
+    assert out["reason"] == "under_forecast_risk"
+    assert out["thresholds"] == fs.promotion_thresholds()
+
+
+def test_promotion_default_prefix_identical_to_explicit_empty():
+    rows = _good()
+    assert fs.promotion_status(rows) == fs.promotion_status(rows, prefix="")
+
+
+@pytest.mark.parametrize("prefix", ["ratio2_", "intraday_"])
+def test_promotion_prefixed_fields_missing_collects_days(prefix):
+    out = fs.promotion_status(_good(), prefix=prefix)
+    assert out["reason"] == "collecting_days"
+    assert out["criterion_met"] is False
+    assert out["days"] == 0
+
+
+def _frow(day, flag, fast, slow):
+    row = {"day": day, "absence_flag": flag}
+    if fast is not None:
+        row["ratio2_wape_corrected_pct"] = fast
+    if slow is not None:
+        row["wape_corrected_pct"] = slow
+    return row
+
+
+def test_flagged_days_counts_only_complete_flagged_rows():
+    rows = [
+        _frow("2026-02-03", True, 10.0, 20.0),
+        _frow("2026-02-01", True, 5.0, 8.0),
+        _frow("2026-02-02", True, 5.0, None),
+        _frow("2026-02-04", False, 1.0, 9.0),
+    ]
+    out = fs.flagged_days_summary(rows)
+    assert out["count"] == 2 == len(out["days"])
+    assert out["fast_better"] == 2
+    assert [d["day"] for d in out["days"]] == ["2026-02-01", "2026-02-03"]
+    assert out["days"][0] == {
+        "day": "2026-02-01",
+        "fast_wape_pct": 5.0,
+        "slow_wape_pct": 8.0,
+    }
+
+
+def test_flagged_days_empty_form():
+    empty = {"count": 0, "fast_better": 0, "days": []}
+    assert fs.flagged_days_summary([]) == empty
+    assert fs.flagged_days_summary([_frow("2026-02-01", False, 1.0, 2.0)]) == empty
 
 
 def test_indicative_eur_apportions_by_error_ratio():
@@ -606,3 +701,236 @@ def test_indicative_eur_block_aligned_with_window_and_skips_missing():
     assert none["total_saving_eur"] is None
     assert all(d["saving_eur"] is None for d in none["days"])
     assert fs.indicative_eur_block(rows, [], {"x": 1.0})["days"] == []
+
+
+def test_ratio2_window_clamp_and_empty():
+    d = date(2026, 1, 20)
+    rows = [
+        _prior("2026-01-17", 10.0, 1.0),  # 3 days back: outside
+        _prior("2026-01-18", 10.0, 6.0),  # 2 days back: inside
+        _prior("2026-01-19", 10.0, 8.0),
+        _prior("2026-01-20", 10.0, 1.0),  # same day: ignored
+    ]
+    fast = fs.ratio_shadow_factor(rows, d, window_days=fs.SHADOW_FAST_WINDOW_DAYS)
+    assert fast == pytest.approx(0.7)
+    assert fs.ratio_shadow_factor(rows, d) == pytest.approx(
+        fs.ratio_shadow_factor(rows, d, window_days=fs.SHADOW_RATIO_WINDOW_DAYS)
+    )
+    above = [_prior("2026-01-19", 10.0, 20.0)]
+    assert fs.ratio_shadow_factor(above, d, window_days=2) == 1.0
+    low = [_prior("2026-01-19", 10.0, 1.0)]
+    assert fs.ratio_shadow_factor(low, d, window_days=2) == 0.5
+    assert fs.ratio_shadow_factor([], d, window_days=2) == 1.0
+    assert fs.ratio_shadow_factor(None, d, window_days=2) == 1.0
+
+
+def test_ratio2_reacts_faster_than_ratio_after_load_drop():
+    rows = [_prior(f"2026-01-{13 + i}", 10.0, 10.0) for i in range(5)]
+    rows += [_prior("2026-01-18", 10.0, 6.0), _prior("2026-01-19", 10.0, 6.0)]
+    row = fs.shadow_day_row(_align(), [], rows)
+    assert row["ratio2_factor"] == 0.6
+    assert row["ratio2_factor"] < row["ratio_factor"]
+    assert row["ratio2_shadow_kwh"] == round(0.6 * row["lp_base_kwh"] + 4.0, 4)
+
+
+def test_ratio2_row_without_prior_and_without_quarters():
+    row = fs.shadow_day_row(_align(), [])
+    assert row["ratio2_factor"] == 1.0
+    assert row["ratio2_shadow_kwh"] == row["lp_kwh"]
+    assert not any(k.startswith("ratio2_") and "raw" in k for k in row)
+    assert "ratio2_bias_corrected_pct" not in row
+
+
+def test_ratio2_quarter_metrics_present_with_base_quarters():
+    align = {**_align(), "base_quarters": [[10.0, 8.0], [6.0, 4.0]]}
+    row = fs.shadow_day_row(align, [], [_prior("2026-01-19", 10.0, 5.0)])
+    assert row["ratio2_factor"] == 0.5
+    expect = fs.quarter_metrics(align["base_quarters"], 0.5)
+    assert row["ratio2_bias_corrected_pct"] == expect["bias_pct"]
+    assert row["ratio2_wape_corrected_pct"] == expect["wape_pct"]
+    assert row["ratio2_under_corrected_pct"] == expect["under_pct"]
+    assert not any(k.startswith("ratio2_") and "raw" in k for k in row)
+
+
+ABS_DAY = date(2026, 3, 1)
+
+
+def _abs_rows(history, recent, flags=None):
+    """7 days of ``history`` ratios then ``recent`` (oldest first) ending day-1."""
+    ratios = list(history) + list(recent)
+    rows = []
+    for i, ratio in enumerate(ratios):
+        offset = len(ratios) - i
+        rows.append(
+            {
+                "day": (ABS_DAY - timedelta(days=offset)).isoformat(),
+                "lp_base_kwh": 10.0,
+                "actual_base_kwh": 10.0 * ratio,
+            }
+        )
+    for offset, value in (flags or {}).items():
+        rows[len(rows) - offset]["absence_flag"] = value
+    return rows
+
+
+_HIST = [0.83] * 7
+
+
+@pytest.mark.parametrize(
+    ("recent", "flag", "days"),
+    [
+        ([0.83] * 5 + [0.60, 0.62], True, 2),
+        ([0.83] * 6 + [0.60], False, 0),
+        ([0.83] * 4 + [0.60, 0.60, 0.60], True, 3),
+        ([0.83] * 7, False, 0),
+        ([0.78, 0.88, 0.80, 0.86, 0.79, 0.88, 0.78], False, 0),
+        ([0.83] * 5 + [0.60, 0.84], False, 0),
+    ],
+)
+def test_absence_flag_table(recent, flag, days) -> None:
+    got = fs.absence_flag(_abs_rows(_HIST, recent), ABS_DAY)
+    assert got[0] is flag
+    assert got[1] == days
+
+
+def test_absence_ratio_is_relative_latest() -> None:
+    _, _, ratio = fs.absence_flag(_abs_rows(_HIST, [0.83] * 5 + [0.60, 0.62]), ABS_DAY)
+    assert ratio == pytest.approx(0.62 / 0.83, abs=1e-3)
+
+
+def test_absence_hysteresis_release_and_keep() -> None:
+    base = [0.83] * 5
+    rows = _abs_rows(_HIST, [*base, 0.60, 0.80], {1: True})
+    assert fs.absence_flag(rows, ABS_DAY)[0] is False
+    rows = _abs_rows(_HIST, [*base, 0.60, 0.70], {1: True})
+    assert fs.absence_flag(rows, ABS_DAY)[0] is True
+    # Dead band (0.85-0.93 relative) keeps a held flag.
+    rows = _abs_rows(_HIST, [*base, 0.60, 0.73], {1: True})
+    assert fs.absence_flag(rows, ABS_DAY)[0] is True
+
+
+def test_absence_flagged_rows_excluded_from_baseline() -> None:
+    # Long flagged run at 0.60 must not pull the baseline down.
+    recent = [0.83] * 2 + [0.60] * 12
+    flags = dict.fromkeys(range(1, 13), True)
+    rows = _abs_rows([0.83] * 7, recent, flags)
+    flag, _days, ratio = fs.absence_flag(rows, ABS_DAY)
+    assert flag is True
+    assert ratio == pytest.approx(0.60 / 0.83, abs=1e-3)
+
+
+@pytest.mark.parametrize("bad", ["x", None, float("nan"), True, -1.0, 0.0])
+def test_absence_flag_bad_inputs_never_raise(bad) -> None:
+    rows = _abs_rows(_HIST, [0.83] * 5 + [0.60, 0.62])
+    for row in rows:
+        row["lp_base_kwh"] = bad
+    assert fs.absence_flag(rows, ABS_DAY) == (False, 0, None)
+    assert fs.absence_flag([None, "x", {"day": 5}], ABS_DAY) == (False, 0, None)
+    assert fs.absence_flag([], ABS_DAY) == (False, 0, None)
+
+
+def test_absence_needs_five_baseline_rows_and_both_days() -> None:
+    few = _abs_rows([0.83] * 2, [0.83, 0.83, 0.60, 0.62])
+    assert fs.absence_flag(few, ABS_DAY)[0] is False
+    rows = _abs_rows(_HIST, [0.83] * 5 + [0.60, 0.62])
+    gap = [r for r in rows if r["day"] != "2026-02-27"]
+    assert fs.absence_flag(gap, ABS_DAY)[0] is False
+
+
+def test_shadow_day_row_carries_absence_fields_and_keeps_ratios() -> None:
+    align = {
+        "day": ABS_DAY.isoformat(),
+        "lp_load_kwh": 12.0,
+        "addback_kwh": 2.0,
+        "actual_base_kwh": 8.0,
+    }
+    prior = _abs_rows(_HIST, [0.83] * 5 + [0.60, 0.62])
+    row = fs.shadow_day_row(align, [], prior)
+    assert row["absence_flag"] is True
+    assert row["absence_days"] == 2
+    assert row["absence_ratio"] == pytest.approx(0.62 / 0.83, abs=1e-3)
+    plain = fs.shadow_day_row(align, [], [])
+    assert plain["absence_flag"] is False
+    assert plain["absence_days"] == 0
+    assert plain["absence_ratio"] is None
+    for key in ("factor", "ratio_factor", "ratio2_factor"):
+        assert key in row
+
+
+def _day(ratio, n=96, base=1.0):
+    return [[base, base * ratio] for _ in range(n)]
+
+
+def test_intraday_no_lookahead():
+    pairs = _day(1.0)
+    ref = fs.intraday_replay_factors(pairs)
+    k = 40
+    changed = [list(p) for p in pairs]
+    changed[k] = [1.0, 50.0]
+    got = fs.intraday_replay_factors(changed)
+    assert got[: k + 1] == ref[: k + 1]
+    assert got[k + 1] != ref[k + 1]
+
+
+def test_intraday_first_eight_quarters_are_one():
+    assert fs.intraday_replay_factors(_day(0.5))[:8] == [1.0] * 8
+
+
+@pytest.mark.parametrize("i", [8, 48])
+def test_intraday_formula_and_clamp(i):
+    got = fs.intraday_replay_factors(_day(1.2))
+    assert got[i] == pytest.approx(1 + i / (i + 16) * 0.2)
+    low = fs.intraday_replay_factors(_day(0.6))
+    for q in range(8, 96):
+        expected = max(0.5, 1 + q / (q + 16) * (0.6 - 1))
+        assert low[q] == pytest.approx(expected)
+        assert low[q] > 0.5  # the formula never reaches the bound at 0.6
+    extreme = fs.intraday_replay_factors(_day(0.1))
+    assert extreme[8] == pytest.approx(0.7) and extreme[95] == 0.5
+    assert fs.intraday_replay_factors(_day(3.0))[95] == 1.5
+
+
+def test_intraday_skips_invalid_pairs():
+    pairs = _day(1.2)
+    pairs[0] = [None, 1.0]
+    pairs[1] = [0.0, 1.0]
+    got = fs.intraday_replay_factors(pairs)
+    assert got[9] == 1.0  # only 7 valid pairs seen
+    assert got[10] == pytest.approx(1 + 8 / 24 * 0.2)
+
+
+def _row(pairs):
+    return fs.shadow_day_row(
+        {
+            "day": "2026-03-02",
+            "lp_load_kwh": 96.0,
+            "addback_kwh": 0.0,
+            "actual_base_kwh": 96.0,
+            "base_quarters": pairs,
+        },
+        [],
+    )
+
+
+def test_intraday_row_fields_and_skip():
+    keys = (
+        "intraday_bias_corrected_pct",
+        "intraday_wape_corrected_pct",
+        "intraday_under_corrected_pct",
+    )
+    row = _row(_day(1.0))
+    assert all(k in row for k in keys)
+    for bad in (_day(1.0, 80), None, [*_day(1.0)[:-1], [1.0, None]]):
+        assert not any(k in _row(bad) for k in keys)
+    for n in (92, 100):
+        assert keys[0] in _row(_day(1.0, n))
+
+
+def test_intraday_wape_improves_on_high_start_and_equal_on_correct_day():
+    # 25 % too high: forecast 1.25 vs actual 1.0
+    high = _row([[1.25, 1.0] for _ in range(96)])
+    assert high["intraday_wape_corrected_pct"] < high["wape_raw_pct"]
+    ok = _row(_day(1.0))
+    assert ok["intraday_wape_corrected_pct"] == pytest.approx(
+        ok["wape_raw_pct"], abs=0.01
+    )

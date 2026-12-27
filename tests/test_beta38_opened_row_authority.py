@@ -387,7 +387,12 @@ async def test_an_affirming_publication_may_not_shrink_the_accepted_work(
     accepted = run.target.battery_target_kwh
 
     publish(coordinator, monkeypatch, (shrunk_but_overlapping(intent),))
-    report = await step_once(hass, coordinator, live_surface, **step_clock(0))
+    # #4400: on the boundary refresh the newest publication governs, so the
+    # guarantee is pinned for a refresh *inside* the opened quarter (past the
+    # admission lookback), where the opened schedule and accepted figures stay.
+    mid_quarter = step_clock(0)
+    mid_quarter["minute"] += 7
+    report = await step_once(hass, coordinator, live_surface, **mid_quarter)
 
     # The witness: it really did affirm, so this is the adoption path and not the
     # withdrawal one.

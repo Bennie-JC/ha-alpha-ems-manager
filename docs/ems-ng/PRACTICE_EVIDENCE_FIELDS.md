@@ -59,3 +59,14 @@ A closed quarter with a charge plan (`planned_action` `charge`, or a positive
 rise of at least `PRACTICE_CHARGE_SOC_RISE_MIN_PCT` (0.5 percentage points).
 Evidence: `planned_kwh`, `soc_start_pct`, `soc_end_pct`, `soc_rise_pct`,
 `min_rise_pct`. `at` is the quarter start.
+
+## Quarter history: price and grid fields
+
+The stored `quarter_history` row (evidence store, not part of this block) has
+`export_price_eur_kwh`, `market_price_eur_kwh`, `grid_net_kwh`, `price_estimated`
+and `price_estimated_reason`. All are always present and `null` when unknown.
+`grid_net_kwh` is `measured_grid_kw * 0.25` (import positive, export negative),
+a net mean of instant samples: approximate, classify by sign only.
+`price_estimated` is 1 (local forecast) or 0 (published) from the plan-input
+archive; `price_estimated_reason` is `no_plan_input_record`, `plan_input_v1` or
+`no_flag` when it is unknown.

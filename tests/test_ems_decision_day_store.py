@@ -229,7 +229,12 @@ async def test_old_rows_decode_unchanged_with_holds_none(
     old = {"date": "2026-03-01", "schema": 1, "cycles": 2.0, "reasons": {"a": "b"}}
     decoded = decode_row(old)
     assert decoded["holds"] is None
-    assert {k: v for k, v in decoded.items() if k != "holds" and v is not None} == old
+    # decode re-stamps the current schema; the new utilisation keys read None
+    assert {k: v for k, v in decoded.items() if k != "holds" and v is not None} == {
+        **old,
+        "schema": 3,
+    }
+    assert decoded["utilisation_ratio"] is None
 
 
 async def test_settled_hold_survives_flush_and_reload(hass: HomeAssistant) -> None:

@@ -112,7 +112,7 @@ _DECISION_TEMPLATE = """\
 {{ states('@E@') }}
 
 **@LABEL_ACTION@:** {{ state_attr('@E@', 'action') }}
-
+@NOW@
 **@LABEL_ALT@:** {{ state_attr('@E@', 'alternative') }}
 
 {% set b = state_attr('@E@', 'benefit_eur') -%}
@@ -194,7 +194,7 @@ _SOC = (
 _ROW = "- {{ as_timestamp(r['start']) | timestamp_custom('%H:%M') }} @TEXT@" + _SOC
 # The kWh estimate of one quarter; the only place the formula is written.
 _KWH = "(r['battery_kw'] | abs) * h"
-_IN_RANGE = "as_timestamp(r['start']) >= as_timestamp(now()) - h * 3600"
+_IN_FUTURE = "as_timestamp(r['start']) >= as_timestamp(now())"
 # A run of consecutive ``self_consume`` quarters with negative battery power
 # (the battery covers the house load) is one line, written when the run ends.
 _RUN_LINE = (
@@ -205,11 +205,36 @@ _RUN_LINE = (
     + _SOC.replace("r['soc_pct']", "ns.soc")
     + "\n{% set ns.run = false %}{% endif %}"
 )
+# The quarter that covers now (start <= now < start + step) as one line, so the
+# action of this quarter is never confused with a later planned one. Rendered
+# only when the plan series entity resolved; "-" when no row covers now.
+_NOW_LINE = (
+    "\n{% set nh = (state_attr('@P@', '@STEP@') | float(15)) / 60 %}"
+    "{% set nw = namespace(row=none) %}"
+    "{% for r in state_attr('@P@', '@QUARTERS@') | default([], true) %}"
+    "{% if nw.row is none and as_timestamp(r['start']) <= as_timestamp(now()) "
+    "and as_timestamp(now()) < as_timestamp(r['start']) + nh * 3600 %}"
+    "{% set nw.row = r %}{% endif %}{% endfor %}"
+    "**@LABEL_NOW@:** "
+    "{% if nw.row is none %}-"
+    "{% else %}{% set a = nw.row['action'] %}"
+    "{% set kw = (nw.row['battery_kw'] | abs) "
+    "if nw.row['battery_kw'] is number else 0 %}"
+    "{% if a == 'charge' and nw.row['import_kw'] is number "
+    "and nw.row['import_kw'] > 0 %}@GRID@"
+    "{% elif a == 'charge' %}@PV@"
+    "{% elif a == 'discharge' %}@DISCHARGE@"
+    "{% elif a == 'export' %}@EXPORT@"
+    "{% elif a == 'self_consume' and kw > 0 %}@SELF_CONSUME@"
+    "{% else %}@HOLD@{% endif %}"
+    "{% if kw > 0 and a != 'hold' %}, {{ '%.1f' | format(kw) }} kW{% endif %}"
+    "{% endif %}\n"
+)
 _UPCOMING_TEMPLATE = (
     "{% set h = (state_attr('@E@', '@STEP@') | float(15)) / 60 %}\n"
     "{% set ns = namespace(n=0, run=false, start=0, end=0, kwh=0, soc=none) %}\n"
     "{% for r in state_attr('@E@', '@QUARTERS@') | default([], true) %}\n"
-    "{% set sc = " + _IN_RANGE + " and r['action'] == 'self_consume' "
+    "{% set sc = " + _IN_FUTURE + " and r['action'] == 'self_consume' "
     "and r['battery_kw'] is number and r['battery_kw'] < 0 %}"
     "{% if sc and ns.run %}"
     "{% set ns.end = as_timestamp(r['start']) + h * 3600 %}"
@@ -221,7 +246,7 @@ _UPCOMING_TEMPLATE = (
     "{% set ns.end = ns.start + h * 3600 %}"
     "{% set ns.kwh = " + _KWH + " %}"
     "{% set ns.soc = r['soc_pct'] %}\n"
-    "{% else %}" + _RUN_LINE + "{% if ns.n < @MAX@ and " + _IN_RANGE + " %}\n"
+    "{% else %}" + _RUN_LINE + "{% if ns.n < @MAX@ and " + _IN_FUTURE + " %}\n"
     "{% set kwh = " + _KWH + " %}\n"
     "{% if r['action'] == 'charge' and r['import_kw'] > 0 %}"
     "{% set ns.n = ns.n + 1 %}"
@@ -274,6 +299,74 @@ def _fill(template: str, values: dict[str, str]) -> str:
     return template
 
 
+_ENERGY_QUANTITIES = ("pv", "house", "charge", "discharge", "import", "export")
+_ENERGY_PERIODS = ("rest_of_today", "tomorrow", "horizon")
+
+
+def _energy_cell(expr: str) -> str:
+    """One table cell: the number rounded to one decimal, else a dash."""
+    return (
+        "{% set v = " + expr + " %}"
+        "{% if v is number %}{{ v | round(1) }}{% else %}-{% endif %}"
+    )
+
+
+def _energy_expectation_card(totals: str, cost: str, t: TitleLookup) -> dict[str, Any]:
+    """Markdown table: quantity x period, plus the horizon bounds as footer.
+
+    Reads ``plan_totals`` (and the horizon fields) of ``totals`` and the
+    ``tomorrow_eur`` / ``horizon_eur`` attributes of ``cost``. An unavailable
+    sensor gives ``None`` from ``state_attr``, so every cell shows a dash.
+    """
+    head = "| | " + " | ".join(t(f"energy_col_{p}") for p in _ENERGY_PERIODS) + " |"
+    lines = [
+        "{% set pt = state_attr('" + totals + "', 'plan_totals') %}",
+        head,
+        "|---|---:|---:|---:|",
+    ]
+    for q in _ENERGY_QUANTITIES:
+        cells = [
+            _energy_cell(f"pt['{p}']['{q}'] if pt else none") for p in _ENERGY_PERIODS
+        ]
+        lines.append(f"| {t(f'energy_row_{q}')} | " + " | ".join(cells) + " |")
+    today = "states('" + cost + "') | float(none)"
+    cost_exprs = (
+        today,
+        "state_attr('" + cost + "', 'tomorrow_eur')",
+        "state_attr('" + cost + "', 'horizon_eur')",
+    )
+    lines.append(
+        f"| {t('energy_row_cost')} | "
+        + " | ".join(_energy_cell(x) for x in cost_exprs)
+        + " |"
+    )
+    footer = []
+    for label, attr in (
+        ("energy_horizon_start", "horizon_start"),
+        ("energy_horizon_end", "horizon_end"),
+        ("energy_prices_estimated_from", "prices_estimated_from"),
+    ):
+        footer.append(
+            f"**{t(label)}:** "
+            f"{{{{ state_attr('{totals}', '{attr}') | default('-', true) }}}}"
+        )
+    return {
+        "type": "markdown",
+        "title": t("card_energy_expectation"),
+        "content": "\n".join(lines) + "\n\n" + " \u00b7 ".join(footer),
+    }
+
+
+def _energy_cards(
+    e: Callable[[str], str | None], t: TitleLookup
+) -> list[dict[str, Any]]:
+    totals = e(const.SENSOR_EXPECTED_NET_IMPORT)
+    cost = e(const.SENSOR_EXPECTED_ENERGY_COST)
+    if totals is None or cost is None:
+        return []
+    return [_energy_expectation_card(totals, cost, t)]
+
+
 def _plan_cards(
     e: Callable[[str], str | None], t: TitleLookup, has_battery: bool
 ) -> list[dict[str, Any] | None]:
@@ -286,6 +379,23 @@ def _plan_cards(
         if reason is not None
         else ""
     )
+    now_line = ""
+    if plan is not None:
+        now_line = _fill(
+            _NOW_LINE,
+            {
+                "P": plan,
+                "STEP": PLAN_STEP_MINUTES_ATTR,
+                "QUARTERS": PLAN_QUARTERS_ATTR,
+                "LABEL_NOW": t("plan_label_now"),
+                "GRID": t("plan_action_charge_grid"),
+                "PV": t("plan_action_charge_pv"),
+                "DISCHARGE": t("plan_action_discharge"),
+                "EXPORT": t("plan_action_export"),
+                "SELF_CONSUME": t("plan_action_self_consume"),
+                "HOLD": t("plan_action_hold"),
+            },
+        )
     decision = None
     if explanation is not None:
         decision = {
@@ -295,6 +405,7 @@ def _plan_cards(
                 _DECISION_TEMPLATE,
                 {
                     "E": explanation,
+                    "NOW": now_line,
                     "LABEL_ACTION": t("plan_label_action"),
                     "LABEL_ALT": t("plan_label_alternative"),
                     "LABEL_BENEFIT": t("plan_label_benefit"),
@@ -716,7 +827,10 @@ def build_dashboard(
             "expectations",
             t("view_expectations"),
             "mdi:calendar-today",
-            [_entities(keys(*expected), t("card_expected_today_tomorrow"))],
+            [
+                _entities(keys(*expected), t("card_expected_today_tomorrow")),
+                *_energy_cards(e, t),
+            ],
         )
     )
 
