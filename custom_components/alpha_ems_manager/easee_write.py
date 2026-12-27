@@ -153,6 +153,9 @@ class EvWriteState:
     #: The last limit read back from the charger and when; memory only.
     last_readback: float | None = None
     readback_at: datetime | None = None
+    #: Whether the charger limit read back matched the written (live) or planned
+    #: (shadow read test) limit; ``None`` until a verdict exists. Persisted.
+    readback_matches_write: bool | None = None
     #: A resume command was sent for the manual switch-on and no stop (limit 0)
     #: has been written since; memory only.
     resume_sent: bool = False
@@ -170,6 +173,8 @@ class EvWriteState:
         if self.max_written is not None or self.writes_over_limit:
             data["max_written"] = self.max_written
             data["writes_over_limit"] = self.writes_over_limit
+        if self.readback_matches_write is not None:
+            data["readback_matches_write"] = self.readback_matches_write
         if self.last_written is None or self.written_at is None:
             return data
         data["last_written"] = [self.last_written]
@@ -198,6 +203,8 @@ class EvWriteState:
         leaves the state empty. The evidence counters are restored regardless.
         """
         self._restore_counters(data)
+        verdict = data.get("readback_matches_write") if isinstance(data, dict) else None
+        self.readback_matches_write = verdict if isinstance(verdict, bool) else None
         try:
             written_at = datetime.fromisoformat(data["written_at"])
             raw = data["last_written"]
@@ -453,6 +460,7 @@ async def async_write_ev_limit(
             raise ValueError("charger limit unreadable")
         state.last_readback = float(read)
         state.readback_at = now
+        compared.append(float(read))
         return read
 
     def observe(_: Any, observed: Any) -> list[float]:
@@ -461,6 +469,7 @@ async def async_write_ev_limit(
             raise ValueError("charger limit not finite")
         return [value]
 
+    compared: list[float] = []
     commands_sent = [Command("current", current)]
     actuator = ChargerActuator(
         loop=asyncio.get_running_loop(),
@@ -472,6 +481,12 @@ async def async_write_ev_limit(
     )
     result = await async_actuate(actuator, intent, permission, EV_LIMIT_TOLERANCE_A)
     status, detail = actuation_outcome(result, actuator)
+    if result.wrote and compared:
+        # The verdict of the read-back that followed this live write.
+        state.readback_matches_write = (
+            math.isfinite(compared[-1])
+            and abs(compared[-1] - current) <= EV_LIMIT_TOLERANCE_A
+        )
     if status == WRITTEN:
         state.last_written = current
         state.written_at = now
@@ -479,6 +494,31 @@ async def async_write_ev_limit(
         if not intent.on:
             state.resume_sent = False
     return _result(state, WriteResult(status, detail, data))
+
+
+def record_shadow_readback(
+    state: EvWriteState, intent: EvIntent | None, options: Any, read: float | None
+) -> bool:
+    """Shadow read test: compare the charger limit with the planned one.
+
+    Read-only: no service call. Returns whether the verdict changed; an
+    unreadable limit or an invalid plan leaves the verdict as it was.
+    """
+    if intent is None or read is None:
+        return False
+    try:
+        max_a = float(options.get(CONF_EV_MAX_CURRENT_A, DEFAULT_EV_MAX_CURRENT_A))
+        planned = _charger_current(intent, max_a)
+        observed = float(read)
+    except (TypeError, ValueError, AttributeError):
+        return False
+    if planned is None or not math.isfinite(max_a) or not math.isfinite(observed):
+        return False
+    verdict = abs(observed - planned) <= EV_LIMIT_TOLERANCE_A
+    changed = state.readback_matches_write is not verdict
+    state.readback_matches_write = verdict
+    state.last_readback = observed
+    return changed
 
 
 def _schema_keys(entry: Any) -> set[str] | None:

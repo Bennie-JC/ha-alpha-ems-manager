@@ -20,9 +20,9 @@ CHECK_CHARGER_WRITE_READBACK: Final = "charger_write_readback"
 CHECK_PLAN_RESTORE: Final = "plan_restore_after_restart"
 CHECK_IMPORT_LIMIT: Final = "import_limit_known"
 
-#: Key of the write state that would carry the read-back verdict. The persisted
-#: snapshot (``EvWriteState.snapshot``) does not hold it today, so the check
-#: then reports ``unknown``; no persistence is added for it.
+#: Key of the persisted write state (``EvWriteState.snapshot``) that carries the
+#: read-back verdict: set after a live write and by the shadow read test. It is
+#: absent until a verdict exists, and the check then reports ``unknown``.
 READBACK_KEY: Final = "readback_matches_write"
 
 

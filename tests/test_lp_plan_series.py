@@ -94,10 +94,10 @@ def attrs(view: LpPlanView | None) -> dict:
     return description().attributes_fn(fake_coordinator(view))
 
 
-def test_a_192_step_plan_gives_192_rows_with_exactly_the_fourteen_keys():
+def test_a_192_step_plan_gives_192_rows_with_exactly_the_seventeen_keys():
     rows = lp_series_rows(make_view(192), _Limits())
     assert len(rows) == 192
-    assert all(tuple(r) == LP_SERIES_KEYS and len(r) == 14 for r in rows)
+    assert all(tuple(r) == LP_SERIES_KEYS and len(r) == 17 for r in rows)
     assert datetime.fromisoformat(rows[0]["start"]) == ANCHOR
     assert rows[0]["start"].endswith("+00:00")
     assert rows[1]["start"] == "2030-01-10T00:15:00+00:00"
@@ -126,7 +126,7 @@ def test_the_entity_is_the_unrecorded_class_and_excludes_quarters():
     assert isinstance(entity, AlphaEmsUnrecordedSensor)
 
 
-@pytest.mark.parametrize(("count", "total_limit"), [(192, 60000), (384, 120000)])
+@pytest.mark.parametrize(("count", "total_limit"), [(192, 80000), (384, 160000)])
 def test_recorded_attributes_fit_the_recorder_and_the_total_stays_bounded(
     count, total_limit
 ):
@@ -1654,3 +1654,169 @@ def test_plan_vs_executed_keeps_only_the_local_day(monkeypatch):
 def test_plan_vs_executed_is_excluded_from_the_recorder():
     assert "plan_vs_executed" in AlphaEmsUnrecordedSensor._unrecorded_attributes
     assert "plan_vs_executed" in UNRECORDED_ATTRIBUTES
+
+
+# --- per-quarter best alternative, benefit and reason (#4527, display only) ---
+
+from custom_components.alpha_ems_manager.ems.insight.decision_benefit import (  # noqa: E402
+    NO_COST_INPUT_REASON,
+)
+from custom_components.alpha_ems_manager.ems.insight.decision_text import (  # noqa: E402
+    explain_decision,
+)
+from custom_components.alpha_ems_manager.ems.insight.explain import (  # noqa: E402
+    Action,
+)
+from custom_components.alpha_ems_manager.ems.tariffs.assessment import (  # noqa: E402
+    TariffAssessment,
+)
+from custom_components.alpha_ems_manager.ems_plan_view import (  # noqa: E402
+    advice_action,
+)
+
+WEAR = 0.05
+
+
+def _mixed_step(
+    i: int, *, charge=0.0, discharge=0.0, export=0.0, imp=0.1, soc=3.0
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        step=i,
+        import_kwh=imp,
+        export_kwh=export,
+        charge_ac_kwh=charge,
+        discharge_ac_kwh=discharge,
+        pv_used_kwh=0.0,
+        grid_charge_kwh=charge,
+        curtailed_kwh=0.0,
+        spill_kwh=0.0,
+        soc_kwh=soc,
+        stored_energy_value_eur_kwh=0.1,
+    )
+
+
+def _benefit_view(**extra) -> LpPlanView:
+    """Charge, export, hold and self_consume quarters; invented numbers."""
+    steps = (
+        _mixed_step(0, charge=1.0, imp=1.2, soc=4.0),
+        _mixed_step(1, imp=0.1, soc=4.0),
+        _mixed_step(2, imp=0.1, soc=4.0),
+        _mixed_step(3, discharge=1.0, export=0.8, imp=0.0, soc=3.0),
+        _mixed_step(4, discharge=1.0, export=0.8, imp=0.0, soc=2.0),
+        _mixed_step(5, imp=0.1, soc=2.0),
+        _mixed_step(6, imp=0.1, soc=2.0),
+        _mixed_step(7, discharge=0.1, imp=0.0, soc=1.9),
+    )
+    return LpPlanView(
+        anchor=ANCHOR,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
+        import_price=(0.10, 0.25, 0.25, 0.40, 0.40, 0.25, 0.25, 0.30),
+        export_price=(0.05, 0.05, 0.05, 0.35, 0.35, 0.05, 0.05, 0.05),
+        load_kwh=(0.1,) * 8,
+        pv_kwh=(0.0,) * 8,
+        soc0_kwh=3.0,
+        wear_eur_per_ac_kwh=WEAR,
+        tariff_assessment=TariffAssessment(True),
+        **extra,
+    )
+
+
+def _plan_action(view: LpPlanView, k: int) -> str:
+    from custom_components.alpha_ems_manager.ems.execution.translate import (
+        plan_to_quarter_rows,
+    )
+
+    return plan_to_quarter_rows(view.plan, view.anchor, True)[k].action
+
+
+def test_real_rows_cover_charge_export_hold_and_self_consume():
+    rows = lp_series_rows(_benefit_view(), _Limits())
+    assert [r["action"] for r in rows] == [
+        "charge",
+        "hold",
+        "hold",
+        "export",
+        "export",
+        "hold",
+        "hold",
+        "self_consume",
+    ]
+    for r in rows:
+        assert tuple(r) == LP_SERIES_KEYS
+        number = r["best_alternative_benefit_eur"]
+        assert (number is None) == (r["benefit_reason"] is not None)
+        if number is not None:
+            assert round(number, 2) == number
+    # hold has no rejected alternative: no number and a named reason
+    assert rows[1]["best_alternative_benefit_eur"] is None
+    assert rows[1]["benefit_reason"]
+    # a charge and an export quarter name an alternative
+    assert rows[0]["best_alternative"] and rows[3]["best_alternative"]
+
+
+def test_first_row_equals_the_decision_explanation_for_the_same_inputs():
+    view = _benefit_view()
+    rows = lp_series_rows(view, _Limits())
+    for k in range(8):
+        expl = explain_decision(
+            Action(advice_action(_plan_action(view, k))),
+            view.plan.steps[k],
+            view.tariff_assessment,
+            soc0_kwh=rows[k]["soc_start_kwh"],
+            import_price=view.import_price[k],
+            export_price=view.export_price[k],
+            wear_eur_per_ac_kwh=WEAR,
+        )
+        assert rows[k]["best_alternative"] == expl.best_alternative
+        assert (
+            rows[k]["best_alternative_benefit_eur"] == expl.best_alternative_benefit_eur
+        )
+        assert rows[k]["benefit_reason"] == (
+            None
+            if expl.best_alternative_benefit_eur is not None
+            else expl.best_alternative_reason
+        )
+
+
+def test_unconfirmed_assessment_gives_the_tariff_code_not_a_number():
+    view = replace(
+        _benefit_view(), tariff_assessment=TariffAssessment(False, ("x_unconfirmed",))
+    )
+    for r in lp_series_rows(view, _Limits()):
+        assert r["best_alternative_benefit_eur"] is None
+        assert r["benefit_reason"] == "x_unconfirmed"
+
+
+@pytest.mark.parametrize("missing", ["wear_eur_per_ac_kwh", "tariff_assessment"])
+def test_view_without_cost_inputs_gives_no_cost_input(missing):
+    view = replace(_benefit_view(), **{missing: None})
+    for r in lp_series_rows(view, _Limits()):
+        assert r["best_alternative"] is None
+        assert r["best_alternative_benefit_eur"] is None
+        assert r["benefit_reason"] == NO_COST_INPUT_REASON
+
+
+def test_existing_row_values_do_not_depend_on_the_cost_inputs():
+    with_inputs = lp_series_rows(_benefit_view(), _Limits())
+    without = lp_series_rows(
+        replace(_benefit_view(), wear_eur_per_ac_kwh=None, tariff_assessment=None),
+        _Limits(),
+    )
+    keep = LP_SERIES_KEYS[:14]
+    assert [{k: r[k] for k in keep} for r in with_inputs] == [
+        {k: r[k] for k in keep} for r in without
+    ]
+
+
+def test_series_cache_holds_for_the_same_view_and_a_new_view_gives_new_rows():
+    view = _benefit_view()
+    coord = fake_coordinator(view)
+    first = sensor_module._lp_series(coord)
+    assert sensor_module._lp_series(coord) is first
+    other = replace(view, wear_eur_per_ac_kwh=None)
+    coord.display_plan_view.return_value = other
+    rows = sensor_module._lp_series(coord)
+    assert rows is not first
+    assert rows[0]["benefit_reason"] == NO_COST_INPUT_REASON
+    assert first[0]["benefit_reason"] != NO_COST_INPUT_REASON

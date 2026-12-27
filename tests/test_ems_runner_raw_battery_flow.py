@@ -12,6 +12,7 @@ from custom_components.alpha_ems_manager.const import MIN_QUARTER_COVERAGE
 from custom_components.alpha_ems_manager.ems.insight.battery_flow_meter import (
     BatteryFlowMeter,
 )
+from custom_components.alpha_ems_manager.ems.insight.plan_inputs import COLUMNS
 from custom_components.alpha_ems_manager.ems_evidence_store import EmsEvidenceStore
 from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
 from tests.ems.insight.test_evidence_sections import _trace
@@ -141,3 +142,46 @@ async def test_over_limit_reaches_the_stored_execution_entry(hass: Any) -> None:
     assert execution["over_limit_samples"] == 1 and execution["peak_w"] == 11_150.0
     history = day["quarter_history"]["quarters"]["10:00"]
     assert history["over_limit_samples"] == 1
+
+
+async def test_prices_and_estimated_flag_come_from_the_lookups(hass: Any) -> None:
+    store = EmsEvidenceStore(hass, "e", now=lambda: T0)
+    await store.async_load()
+    record = {
+        "v": 2,
+        "start": (T0 - timedelta(minutes=15)).isoformat(),
+        "columns": list(COLUMNS),
+        "steps": 3,
+        "step_h": 0.25,
+        "rows": [[None] * 8 + [f, None] for f in (0, 1, 0)],
+    }
+    store.merge_section(DAY, "plan_inputs", {"records": [record]})
+    coordinator = SimpleNamespace(
+        evidence_store=store,
+        priced_quarters=lambda: [
+            (T0 - timedelta(minutes=15), 0.1, 0.3, 0.09),
+            (T0, -0.02, 0.2, -0.02),
+        ],
+    )
+    ShadowRunner()._record_closed_quarter(coordinator, _trace(), UTC)
+    row = store.get_day(DAY)["quarter_history"]["quarters"]["10:00"]
+    assert row["export_price_eur_kwh"] == -0.02
+    assert row["market_price_eur_kwh"] == -0.02
+    assert row["price_estimated"] == 1
+    assert row["price_estimated_reason"] is None
+    assert row["grid_net_kwh"] == pytest.approx(0.025)
+
+
+async def test_failing_lookups_still_store_the_quarter(hass: Any) -> None:
+    def boom() -> Any:
+        raise RuntimeError("x")
+
+    store = EmsEvidenceStore(hass, "e", now=lambda: T0)
+    await store.async_load()
+    coordinator = SimpleNamespace(evidence_store=store, priced_quarters=boom)
+    ShadowRunner()._record_closed_quarter(coordinator, _trace(), UTC)
+    row = store.get_day(DAY)["quarter_history"]["quarters"]["10:00"]
+    assert row["export_price_eur_kwh"] is None
+    assert row["market_price_eur_kwh"] is None
+    assert row["price_estimated"] is None
+    assert row["price_estimated_reason"] == "no_plan_input_record"

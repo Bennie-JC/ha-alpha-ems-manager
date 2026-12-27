@@ -1382,6 +1382,7 @@ CONF_SCHEDULE_DISCHARGE_START: Final = "schedule_discharge_start"
 CONF_SCHEDULE_DISCHARGE_STOP: Final = "schedule_discharge_stop"
 DEFAULT_AIRCO_PLANNING_ENABLED: Final = False
 CONF_WEATHER_LOAD_ENABLED: Final = "weather_load_enabled"
+# True means "allowed once proven"; the runner uses the model only after promotion.
 DEFAULT_WEATHER_LOAD_ENABLED: Final = True
 DEFAULT_AIRCO_POWER_MAX_KW: Final = 2.0
 DEFAULT_AIRCO_HEAT_BELOW_C: Final = 14.0
@@ -2422,7 +2423,9 @@ PRICE_EXPORT_BASIS_UNKNOWN: Final = "unavailable"
 
 #: Valuation basis of export on the export price sensor (#2039). The sensor shows
 #: the supplier feed-in price; the planner values export with the marginal
-#: netting blend when year totals are available (static labels).
+#: netting blend when year totals are available while netting applies, and the
+#: supplier feed-in price after it (``plan_export_basis`` follows the regime of
+#: the shown quarter).
 EXPORT_BASIS_SUPPLIER_FEED_IN: Final = "supplier_feed_in"
 EXPORT_BASIS_MARGINAL_NETTING_BLEND: Final = "marginal_netting_blend"
 #: Export price sensor while 2026 netting applies: it shows the import price.
@@ -3344,6 +3347,16 @@ CONF_MAX_EXPORT_KW: Final = "max_export_kw"
 #: Optional grid connection value per phase, in A (three phases). Empty means no
 #: per-phase limit. Only the shadow joint solve reads it; the executed LP never does.
 CONF_GRID_CONNECTION_A_PER_PHASE: Final = "grid_connection_a_per_phase"
+#: Optional per-phase grid power sensors (P1 phase 1, 2, 3). When set, the grid
+#: import guard also keeps each phase under the connection value per phase.
+CONF_GRID_PHASE_POWER_ENTITY_L1: Final = "grid_phase_power_entity_l1"
+CONF_GRID_PHASE_POWER_ENTITY_L2: Final = "grid_phase_power_entity_l2"
+CONF_GRID_PHASE_POWER_ENTITY_L3: Final = "grid_phase_power_entity_l3"
+GRID_PHASE_POWER_ENTITIES: Final = (
+    CONF_GRID_PHASE_POWER_ENTITY_L1,
+    CONF_GRID_PHASE_POWER_ENTITY_L2,
+    CONF_GRID_PHASE_POWER_ENTITY_L3,
+)
 #: Assumed phase voltage that turns the connection value into a kW limit.
 GRID_PHASE_VOLTAGE_V: Final = 230.0
 DEFAULT_GRID_CHARGE_BUDGET_KWH: Final = 0.0
@@ -4351,6 +4364,10 @@ DISPATCH_LIMIT_REMAINING_GRID_ENERGY: Final = "remaining_grid_energy"
 DISPATCH_LIMIT_HEADROOM: Final = "headroom"
 DISPATCH_LIMIT_EXPORT_SAFETY: Final = "export_safety"
 DISPATCH_LIMIT_GRID_LIMIT: Final = "grid_limit"
+#: A charge was cut so the measured import stays under the effective grid import
+#: limit (house load plus the planned charge would have exceeded it). Distinct from
+#: :data:`DISPATCH_LIMIT_GRID_LIMIT`, which is the export bound.
+DISPATCH_LIMIT_GRID_IMPORT_LIMIT: Final = "grid_import_limit"
 DISPATCH_LIMIT_QUANTISATION: Final = "quantisation"
 DISPATCH_LIMIT_DIRECTION_GATE: Final = "direction_gate"
 DISPATCH_LIMIT_DEADBAND: Final = "deadband"
@@ -4424,7 +4441,7 @@ DISPATCH_CLAMP_ORDER: Final = (
     DISPATCH_LIMIT_REMAINING_GRID_ENERGY,
     DISPATCH_LIMIT_HEADROOM,
     DISPATCH_LIMIT_EXPORT_SAFETY,
-    DISPATCH_LIMIT_GRID_LIMIT,
+    DISPATCH_LIMIT_GRID_IMPORT_LIMIT,
     DISPATCH_LIMIT_QUANTISATION,
 )
 
@@ -4441,6 +4458,7 @@ COHERENCE_ACTION_REFUSE_REARM: Final = "refuse_deadman_rearm"
 
 #: Why a physical tick did nothing.
 TICK_SKIPPED_LOCK_HELD: Final = "lock_held"
+TICK_SKIPPED_AWAITING_REFRESH: Final = "awaiting_boundary_refresh"
 TICK_SKIPPED_NOT_LIVE: Final = "not_live"
 TICK_SKIPPED_NO_RUN: Final = "no_owned_run"
 TICK_SKIPPED_STALE_TARGET: Final = "stale_target"
@@ -4644,6 +4662,8 @@ DEADMAN_SHORT_RETRY: Final = timedelta(hours=1)
 EXECUTION_STOP_QUARTER_TARGET_REACHED: Final = "quarter_target_reached"
 EXECUTION_STOP_QUARTER_EXPIRED: Final = "quarter_expired"
 EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN: Final = "quarter_progress_unknown"
+#: #4401: the quarter decision latched for the open quarter is a hold.
+EXECUTION_STOP_QUARTER_DECISION_HOLD: Final = "quarter_decision_hold"
 
 #: The clamp that bound an export setpoint, in the documented order.
 DISPATCH_LIMIT_MAX_DISCHARGE: Final = "inverter_discharge"
@@ -4679,6 +4699,7 @@ TICK_SKIPPED_DISPATCH_INACTIVE: Final = "dispatch_not_active"
 TICK_SKIPPED_OWNERSHIP: Final = "ownership_not_owned"
 TICK_STOPPED_TARGET_REACHED: Final = "stopped_target_reached"
 TICK_STOPPED_QUARTER_EXPIRED: Final = "stopped_quarter_expired"
+TICK_STOPPED_QUARTER_DECISION_HOLD: Final = "stopped_quarter_decision_hold"
 #: The tick found an owned, running dispatch that nothing authorises. **beta.38.**
 #:
 #: Diagnostics only, and it names a *stop the tick performed* rather than a reason
@@ -5134,6 +5155,7 @@ EXECUTION_STOP_REASONS: Final = (
     # nothing produces is precisely the R10 defect: a reason a test can reach and the
     # code cannot. It joins the day it acquires a producer.
     EXECUTION_STOP_QUARTER_EXPIRED,
+    EXECUTION_STOP_QUARTER_DECISION_HOLD,
     EXECUTION_STOP_QUARTER_TARGET_REACHED,
     EXECUTION_STOP_COHERENCE_LOST,
     EXECUTION_STOP_BATTERY_CEILING,
@@ -5196,6 +5218,7 @@ EXECUTION_COMPLETION_STOP_REASONS: Final = (
     EXECUTION_STOP_WINDOW_ENDED,
     EXECUTION_STOP_QUARTER_TARGET_REACHED,
     EXECUTION_STOP_QUARTER_EXPIRED,
+    EXECUTION_STOP_QUARTER_DECISION_HOLD,
     EXECUTION_STOP_CAMPAIGN_COMPLETE,
     EXECUTION_STOP_TARGET_REACHED,
     EXECUTION_STOP_BATTERY_CEILING,

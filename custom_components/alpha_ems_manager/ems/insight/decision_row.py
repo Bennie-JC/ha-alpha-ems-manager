@@ -40,9 +40,11 @@ from typing import Any, Final
 from .evidence_sections import SECTION_EXECUTION, SECTION_QUARTER_HISTORY
 from .findings import SECTION_FINDINGS
 from .hold_settlement import decode_settlement, encode_settlement
+from .negative_prices import day_negative_prices
 from .regret_attribution import CATEGORIES, SECTION_ATTRIBUTION, SPLIT_COMPUTED
+from .utilisation import day_utilisation
 
-SCHEMA: Final = 1
+SCHEMA: Final = 3
 MAX_REASON_CHARS: Final = 48
 #: Settled holds kept per day; the oldest is dropped first.
 MAX_HOLDS_PER_DAY: Final = 24
@@ -72,11 +74,17 @@ FIELDS: Final = (
     "pv_forecast_bias_pct",
     "pv_forecast_wape_pct",
     "regime",
+    "utilisation_ratio",
+    "utilisation_numerator_eur",
+    "utilisation_denominator_eur",
     "tariff",
     "signals",
     "regret_categories",
     "reasons",
     "holds",
+    "negative_import_quarters",
+    "negative_export_quarters",
+    "negative_price_actions",
 )
 #: Fields copied from the sealed finance row (row name -> finance row name).
 _FINANCE_FIELDS: Final = {
@@ -194,6 +202,17 @@ def _finance_fields(row: dict[str, Any], finance: Any) -> None:
         else:
             row[name] = value
     row["reasons"]["unnecessary_eur"] = REASON_NO_SOURCE
+    util = day_utilisation(finance)
+    row["utilisation_ratio"] = util["ratio"]
+    row["utilisation_numerator_eur"] = util["numerator_eur"]
+    row["utilisation_denominator_eur"] = util["denominator_eur"]
+    for name in (
+        "utilisation_ratio",
+        "utilisation_numerator_eur",
+        "utilisation_denominator_eur",
+    ):
+        if row[name] is None:
+            row["reasons"][name] = util["reason"] or REASON_NO_SOURCE
 
 
 def _attribution(row: dict[str, Any], section: Any) -> None:
@@ -229,6 +248,38 @@ def _signals(row: dict[str, Any], section: Any) -> None:
     row["signals"] = dict(sorted(counts.items()))
 
 
+def _negative_prices(row: dict[str, Any], secs: Mapping[str, Any]) -> None:
+    """Negative-price quarters and the EMS actions in them (see negative_prices)."""
+    reasons = row["reasons"]
+    history = secs.get(SECTION_QUARTER_HISTORY)
+    hist = history.get("quarters") if isinstance(history, Mapping) else None
+    execution = secs.get(SECTION_EXECUTION)
+    exe = execution.get("quarters") if isinstance(execution, Mapping) else None
+    if not isinstance(hist, Mapping) or not hist:
+        for name in FIELDS[-3:]:
+            reasons[name] = REASON_NO_SOURCE
+        return
+    found = day_negative_prices(hist, exe)
+    if found["reason"]:
+        for name in FIELDS[-3:]:
+            reasons[name] = _reason(found["reason"])
+        return
+    row["negative_import_quarters"] = found["negative_import_quarters"]
+    row["negative_export_quarters"] = found["negative_export_quarters"]
+    actions: dict[str, Any] = {
+        name: {k: cls[k] for k in ("quarters", "kwh", "eur")}
+        for name, cls in found["classes"].items()
+    }
+    actions["unknown_estimation_quarters"] = found["unknown_estimation_quarters"]
+    actions["skipped_quarters"] = sum(found["skipped_quarters"].values())
+    row["negative_price_actions"] = actions
+    for name, cls in found["classes"].items():
+        if cls["reason"]:
+            reasons[f"negative_price_{name}"] = _reason(cls["reason"])
+    for why, count in found["skipped_quarters"].items():
+        reasons[f"negative_price_skipped_{why}"] = str(count)
+
+
 def build_decision_row(
     day: str,
     sections: Mapping[str, Any] | None,
@@ -251,6 +302,7 @@ def build_decision_row(
         _finance_fields(row, finance_row)
         _attribution(row, secs.get(SECTION_ATTRIBUTION))
         _signals(row, secs.get(SECTION_FINDINGS))
+        _negative_prices(row, secs)
         ext = external if isinstance(external, Mapping) else {}
         for name in _EXTERNAL_FIELDS:
             value = ext.get(name)

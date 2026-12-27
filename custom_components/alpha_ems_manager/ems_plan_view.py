@@ -29,6 +29,8 @@ from .ems.energy.expectation import (
     build_expectation,
     modelled_price_mask,
 )
+from .ems.insight.decision_benefit import NO_COST_INPUT_REASON
+from .ems.tariffs.assessment import TariffAssessment
 
 
 @dataclass(frozen=True)
@@ -95,6 +97,11 @@ class LpPlanView:
     #: Per step: the price is only modelled (not published); see
     #: ``modelled_price_mask``. Empty when unknown.
     modelled_price: tuple[bool, ...] = ()
+    #: Wear per AC kWh discharged of the solve that produced ``plan`` (display
+    #: only, set by the runner); ``None`` when unknown.
+    wear_eur_per_ac_kwh: float | None = None
+    #: Tariff assessment of that same solve; ``None`` when unknown.
+    tariff_assessment: TariffAssessment | None = None
 
 
 def build_plan_view(
@@ -366,6 +373,9 @@ LP_SERIES_KEYS: Final = (
     "export_price",
     "action",
     "reason",
+    "best_alternative",
+    "best_alternative_benefit_eur",
+    "benefit_reason",
 )
 
 
@@ -411,6 +421,39 @@ def _modelled_discharge_kw(
 
 
 _LIMITED_TO_HOLD_ACTIONS: Final = frozenset({"self_consume", "export", "charge"})
+
+
+def _row_benefit(
+    view: LpPlanView, k: int, step: Any, plan_action: str, soc0_kwh: float
+) -> tuple[str | None, float | None, str | None]:
+    """Best rejected alternative, its benefit and the reason when there is none.
+
+    Pure and display only: the same call the decision sensor makes for the
+    first step, applied to step ``k`` of the plan (the plan's own action, not
+    a display rewrite). Without wear or assessment on the view: no_cost_input.
+    """
+    wear = view.wear_eur_per_ac_kwh
+    assessment = view.tariff_assessment
+    if wear is None or assessment is None:
+        return None, None, NO_COST_INPUT_REASON
+    from .ems.insight.decision_text import explain_decision
+    from .ems.insight.explain import Action
+
+    explained = explain_decision(
+        Action(advice_action(plan_action)),
+        step,
+        assessment,
+        soc0_kwh=soc0_kwh,
+        import_price=view.import_price[k],
+        export_price=view.export_price[k],
+        wear_eur_per_ac_kwh=wear,
+    )
+    benefit = explained.best_alternative_benefit_eur
+    return (
+        explained.best_alternative,
+        benefit,
+        None if benefit is not None else explained.best_alternative_reason,
+    )
 
 
 def lp_series_rows(
@@ -651,6 +694,13 @@ def lp_series_rows(
                 "action": action,
                 "reason": hold_reason
                 or (DWELL_GAP_FILLED if row.gap_filled else row.not_executable),
+                **dict(
+                    zip(
+                        LP_SERIES_KEYS[-3:],
+                        _row_benefit(view, k, step, row.action, start_kwh),
+                        strict=True,
+                    )
+                ),
             }
         )
     return out

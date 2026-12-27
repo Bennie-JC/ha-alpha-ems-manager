@@ -1425,3 +1425,66 @@ def test_hold_option_defaults_off_and_planned_limit_write_unchanged(released):
     r = _write(hass, _intent(10.0), _options())
     assert r.status == "written"
     assert hass.services.async_call.await_args.args[2]["current"] == 10.0
+
+
+# -- read-back verdict --------------------------------------------------------
+
+
+def test_snapshot_round_trips_the_verdict_and_old_snapshots_load():
+    state = EvWriteState(
+        last_written=10.0, written_at=NOW, readback_matches_write=False
+    )
+    snap = state.snapshot()
+    assert snap["readback_matches_write"] is False
+    back = EvWriteState()
+    assert back.restore(snap, NOW)
+    assert back.readback_matches_write is False
+    old = {k: v for k, v in snap.items() if k != "readback_matches_write"}
+    fresh = EvWriteState()
+    assert fresh.restore(old, NOW)
+    assert fresh.readback_matches_write is None
+    assert "readback_matches_write" not in EvWriteState().snapshot()
+    junk = EvWriteState()
+    junk.restore({**snap, "readback_matches_write": "yes"}, NOW)
+    assert junk.readback_matches_write is None
+
+
+def test_live_write_with_matching_readback_sets_true(released):
+    state = EvWriteState()
+    r = _write(_hass(), _intent(10.0), _options(), state=state)
+    assert r.status == "written"
+    assert state.readback_matches_write is True
+
+
+def test_live_write_with_mismatching_readback_sets_false(released):
+    hass = _hass()
+    state = EvWriteState()
+
+    async def stale():
+        return 6.0
+
+    r = _write(hass, _intent(10.0), _options(), state=state, read=stale)
+    assert r.status != "written"
+    assert state.readback_matches_write is False
+
+
+def test_shadow_read_test_records_verdict_without_a_service_call(released):
+    coord = _coordinator(_options(ev_control_stage="shadow"), "active")
+    coord.hass.limit = 10.0
+    runner = _runner(_intent(10.0))
+    asyncio.run(runner._write_ev(coord))
+    assert runner.ev_write.readback_matches_write is True
+    coord.hass.services.async_call.assert_not_called()
+    assert runner.ev_write.last_written is None
+    coord.hass.limit = 16.0
+    asyncio.run(runner._write_ev(coord))
+    assert runner.ev_write.readback_matches_write is False
+    coord.hass.services.async_call.assert_not_called()
+
+
+def test_shadow_read_test_keeps_verdict_when_charger_unreadable(released):
+    coord = _coordinator(_options(ev_control_stage="shadow"), "active")
+    coord.hass.states.get = lambda eid: None
+    runner = _runner(_intent(10.0))
+    asyncio.run(runner._write_ev(coord))
+    assert runner.ev_write.readback_matches_write is None

@@ -166,11 +166,18 @@ staat niet in de waarde, maar in het attribuut `estimated_self_consume_kw` (nega
 
 `sensor.alpha_ems_usable_battery_energy` — **kWh**
 
-Hoeveel energie er boven je ondergrens beschikbaar is.
+Hoeveel AC-energie de batterij nog kan leveren boven de **schrijfvloer**
+(`resolved_floor_percent`, de hoogste van je minimum-SoC en de noodreserve, een
+stap naar boven afgerond: het niveau waarop de omvormer echt stopt met
+ontladen). De waarde kan daarom iets lager zijn dan in de diagnostics, en 0,0
+zolang de laadtoestand op of onder de afgeronde vloer ligt.
+`usable_above_resolved_floor_kwh` is de AC-energie boven de vloer zelf, vóór die
+afrondingsstap; die komt overeen met `deliverable_energy_ac_kwh` in de
+diagnostics.
 
 **Attributen:** `battery_soc_percent`, `capacity_kwh`, `stored_energy_kwh`,
 `resolved_floor_percent` (de vloer die plan en schrijver gebruiken), `effective_min_soc_percent`, `reserve_source`,
-`coverage_hours`, `basis`.
+`usable_above_resolved_floor_kwh`, `coverage_hours`, `basis`.
 
 ⚠️ **Dit is een bovengrens.** Er wordt één rendementsgetal gebruikt en het eigen
 verbruik van de omvormer zit er niet in, dus het cijfer is iets optimistisch.
@@ -193,7 +200,7 @@ De vroegere waarden `dp`, `dp_plan` en `dp_ledger` zijn in beta.60 vervallen.
 | Sensorsleutel | Attributen | Bron |
 |---|---|---|
 | `next_planned_action` | `plan_source`, `basis` (`lp` / `lp_plan`), `starts_at`, `ends_at` | LP-plan |
-| `battery_planned_power` | `plan_source`, `basis`, `sign_convention` (`lp` / `lp_plan`) | LP-plan, huidige stap |
+| `battery_planned_power` | `plan_source`, `basis`, `sign_convention` (`lp` / `lp_plan`), `admitted_power_kw` | LP-plan, huidige stap; `admitted_power_kw` uit het toegelaten plan |
 | `economic_action` | `plan_source`, `basis` (`lp` / `lp_plan`) | LP-plan |
 | `economic_value` | `plan_source`, `basis` (`lp` / `lp_ledger`), `realised_export_value_eur`, `realised_self_consumption_value_eur`, `realised_energy_value_eur` | LP-grootboek |
 | `battery_roi` (entiteit `battery_return`) | `plan_source`, `basis` (`lp` / `lp_ledger`), `lp_sealed_days`, `lp_incomplete_days`, `daily_delta_eur` | LP-grootboek, alleen afgesloten dagen |
@@ -204,6 +211,29 @@ De vroegere waarden `dp`, `dp_plan` en `dp_ledger` zijn in beta.60 vervallen.
 
 Toelichting:
 
+- **Alternatief en voordeel per kwartier.** Elke rij van `quarters` bevat ook
+  `best_alternative`, `best_alternative_benefit_eur` (afgerond op 2 decimalen, schatting) en
+  `benefit_reason`, berekend uit de planstap zelf met dezelfde logica als de beslisuitleg
+  (voor de eerste rij gelijk aan `best_alternative`, `best_alternative_benefit_eur` en
+  `best_alternative_reason` van die sensor). `benefit_reason` is `null` als er een getal is;
+  anders staat er waarom er geen is (bijvoorbeeld de tariefreden van een onbevestigde
+  beoordeling, of `no_cost_input` als de planweergave de batterijslijtage of de
+  tariefbeoordeling mist). De slijtage en de beoordeling zijn die van de berekening die het
+  plan maakte: tussen twee berekeningen blijven de cijfers die van de laatste. Rijen die de
+  weergave tot `hold` of `self_consume` herschrijft houden de getoonde actie, maar worden
+  uit de planstap verklaard. Alleen weergave; er wordt niets herberekend of geschreven.
+- **LP-vermogen en toegelaten vermogen.** Op `battery_planned_power` zijn de waarde en
+  `planned_power_kw` het LP-vermogen: wat de laatste doorrekening in het huidige kwartier
+  wil. De uitvoering volgt het toegelaten plan, dat vastligt vanaf het moment dat de run is
+  toegelaten; na een nieuwe doorrekening kunnen die twee dus verschillen.
+  `admitted_power_kw` is het gemiddelde vermogen van de rij van het toegelaten plan voor
+  hetzelfde kwartier: de batterij-energie van de rij gedeeld door haar duur, positief bij
+  `grid_charge` en negatief bij `net_export`. Het is een gepland getal, geen meting. Het is
+  `null` zonder toegelaten plan, zonder rij voor dit kwartier, als die rij niet uitvoerbaar
+  is of bij een andere intentie, en het kan op een kwartiergrens even `null` zijn. Wordt een
+  plan halverwege een kwartier hervat, dan bevat die rij alleen de energie voor de
+  resterende tijd; het getal is dan lager dan het vermogen voor de rest van het kwartier.
+  Zonder LP-beslissing voor het kwartier ontbreekt het attribuut.
 - **Teken van `battery_kw`.** In de `quarters` van `lp_plan_series` is `battery_kw`
   positief als de batterij laadt en negatief als ze ontlaadt. Het is de AC-energie van de
   stap (laden min ontladen, kWh) gedeeld door de staplengte in uren. Dezelfde afspraak
@@ -284,7 +314,7 @@ eind- of houdwaarde. `planned_kwh` en de waarden gelden alleen voor de eerste aa
 reeks. Is de volgende actie `idle`, dan blijven ze leeg.
 
 **Over de eerstvolgende campagne:** `starts_at`, `ends_at`, `planned_kwh`, `power_kw`,
-`purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur`, `net_value_eur`, `net_value_basis`, `energy_basis`, `battery_kwh_dc`, `reason`. `planned_kwh` is de AC-energie van het net (laden) of naar het net (export) over de eigen geplande kwartieren van de actie, zonder houdkwartieren; `expected_value_eur` is die energie tegen de bruto invoerprijs (negatieve kosten) of exportprijs; `battery_kwh_dc` is de DC-energieverandering van de batterij over dezelfde kwartieren; `energy_basis` legt dit uit.
+`purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur`, `net_value_eur`, `net_value_basis`, `energy_basis`, `battery_kwh_dc`, `reason`. `planned_kwh` is de AC-energie van het net (laden) of naar het net (export) over de eigen geplande kwartieren van de actie, zonder houdkwartieren; `expected_value_eur` is die energie tegen de bruto invoerprijs (negatieve kosten) of exportprijs; `battery_kwh_dc` is de DC-energieverandering van de batterij over dezelfde kwartieren; `energy_basis` legt dit uit. Het is nooit de ruimte tot vol: dragen die kwartieren geen netenergie (bijvoorbeeld laden alleen uit PV, dat dus niet als geplande energie getoond wordt terwijl de batterij wel laadt), dan is het `null` en zegt `planned_kwh_reason` `no_planned_energy_in_window`.
 
 **Over de grens waarop gemeten wordt:** `objective_boundary` — `battery` bij kopen,
 `meter` bij verkopen — en `objective_boundary_rule`, dat uitlegt dat élk gepubliceerd
@@ -369,7 +399,7 @@ Wanneer het volgende geplande laadblok begint. **Attributen:** `next_start`, `ne
 De laadtoestand die het plan bij vertrek bereikt. Onbekend, niet 0, als de SoC van de auto
 of de accugrootte niet bekend is.
 
-**Onbekend-redenen.** De vier EV-plansensoren (`ev_charge_plan`, `ev_expected_cost`, `ev_expected_soc_at_departure` en `expected_ev_need`) blijven onbekend, nooit 0, en noemen de reden in het attribuut `unavailable_reason`: `not_connected` (er is geen auto verbonden, dus geen EV-plan), `not_planned` (er is een auto verbonden maar voor deze periode is niets gepland) of `ev_shadow_only` (EV draait in de schaduwfase en er is een schaduwtotaal boven 0, dus het live plan bevat geen EV-behoefte; het attribuut `shadow_planned_kwh` bevat dat totaal). `not_configured` betekent dat er geen EV-lader is ingesteld.
+**Onbekend-redenen.** De vier EV-plansensoren (`ev_charge_plan`, `ev_expected_cost`, `ev_expected_soc_at_departure` en `expected_ev_need`) blijven onbekend, nooit 0, en noemen de reden in het attribuut `unavailable_reason`: `not_connected` (er is geen auto verbonden, dus geen EV-plan), `not_planned` (er is een auto verbonden maar voor deze periode is niets gepland) of `ev_shadow_only` (EV draait in de schaduwfase en er is een schaduwtotaal boven 0, dus het live plan bevat geen EV-behoefte; het attribuut `shadow_planned_kwh` bevat dat totaal). `not_configured` betekent dat er geen EV-lader is ingesteld. Zolang de reden `not_connected` is, dragen deze vier sensoren en `expected_ev_today` en `expected_ev_tomorrow` ook `applicable: false` en `not_applicable_reason: ev_not_connected`; de status blijft onbekend en de attributen ontbreken zolang er een auto verbonden is.
 
 `sensor.alpha_ems_ev_decision_reason` — enum
 
@@ -414,6 +444,24 @@ LP-plan en de geleerde modellen. Geen sensor of dashboardkaart rekent die opnieu
 
 **Stroominvariant.** `expected_house_load_today` (hele dag) = `measured_load_so_far`
 (gemeten, inclusief EV) + `expected_remaining_load` (plan van nu tot middernacht).
+
+**Definities van het huisverbruik.** Drie sensoren beschrijven het huisverbruik en hebben
+dezelfde scope-attributen (`covers`, `includes`, `excludes`, `flexible_kwh`; de twee
+totaalsensoren ook `residual_kwh`). De componentnamen zijn de sleutels van `components_kwh`:
+`base`, `ev`, `boiler`, `airco` (verwarmen/koelen komt alleen als `airco` voor) en `other`
+(niet toegewezen planbelastingen). `includes` en `excludes` sluiten elkaar uit en bevatten
+samen alle vijf.
+
+| Sensor | `covers` | `includes` | `excludes` | Status |
+|---|---|---|---|---|
+| `expected_house_load_today` (totaal) | `plan_remaining_today` | `base` plus de geplande flexibele belastingen | de overige namen | `base_kwh + flexible_kwh + residual_kwh` |
+| `expected_house_load_tomorrow` (totaal) | `whole_day` | `base` plus de geplande flexibele belastingen | de overige namen | `base_kwh + flexible_kwh + residual_kwh` |
+| `expected_base_load` (alleen basis) | `learned_baseline` | `base` | `ev`, `boiler`, `airco`, `other` | `base_kwh` |
+
+`flexible_kwh` is de som van de niet-basiscomponenten (EV, boiler, airco, other) in de
+status, 0,0 als er geen zijn. `residual_kwh` is normaal 0,0 en een kleine negatieve waarde
+als de basislast-clamp meetruis opving; bij de legacy-terugval is het 0,0. Het totaal is dus
+de basislast plus het flexibele verbruik.
 
 `sensor.alpha_ems_expected_base_load` — kWh
 
@@ -646,7 +694,7 @@ nooit `0`.
 |---|---|---|---|
 | Next action | `sensor.alpha_ems_next_action` | — | `charge`, `discharge`, `hold`, `curtail` |
 | Decision reason | `sensor.alpha_ems_decision_reason` | — | redensleutel; attributen `binding` en de uitlegparameters |
-| Decision explanation | `sensor.alpha_ems_decision_explanation` | — | één zin (NL of EN, volgens de Home Assistant-taal, maximaal 255 tekens) over wat het plan nu doet, met het geschatte eurovoordeel ten opzichte van de batterij ongebruikt laten; toont geen eurobedrag bij onbevestigde tarieven. Attributen: `action`, `benefit_eur`, `alternative`, `estimate`, `tariffs_confirmed`, `reasons`, `chosen_cost_eur`, `alternative_cost_eur`, `text_en`, `text_nl`, `held_at_reserve`, `purchase_value` (wat de batterij-inhoud oorspronkelijk kostte, alleen weergave; `null`-cijfers met een `reason` als onbekend, zie `purchase_value` in de diagnostics). Zolang de batterij op de noodreserve staat, melden deze sensor, de volgende actie en de volgende geplande actie `hold` in plaats van ontladen (`held_at_reserve` is dan waar). Als de uitvoering een geplande lading weigerde (een kleine bijlading terwijl de reserve op peil is, of inkopen zonder financiële reden), melden de volgende actie en deze sensor `hold`, de economische actie `idle` en noemt de beslisreden de weigering; de ruwe planrij blijft zichtbaar in de attributen `lp_row_action` en `planned_top_up_kwh`. Een geplande hold die niet wordt uitgevoerd (de schrijfpoort weigerde hem, of hij levert niets op en beschermt geen lading) wordt over het hele venster als `self_consume` getoond, ook in de rijen van `lp_plan_series`, met de reden `hold_not_executed_no_benefit` ("vasthouden levert niets op; de batterij dekt het huis"); een waardevolle hold die wordt geschreven blijft `hold`. Het besluit in het attribuut `decision` en in de diagnostics `quarter_decision` toont `self_consume` met dezelfde reden; de uitvoering leest nog steeds het bevroren besluit. De diagnostics-sectie `battery_plan.lp_intent` bewaart de oorspronkelijke LP-actie in de extra sleutel `lp_intent_raw` Zolang de live-selector in een herstelpoort na een herstart zit (`lp_gate_pending`, `lp_recovering`, `recovery_timeout`) en de reserve-uitlezing ontbreekt of verouderd is, toont de volgende actie de laatst bekende intentie (anders de LP-rijactie, anders `native`) in plaats van `native`, met `recovery` waar en `recovery_reason` gevuld; anders zijn die `false`/`null`. De volgende actie heeft ook `readback_age_s` (leeftijd van de reserve-uitlezing in seconden, `null` als onbekend). Alleen weergave. |
+| Decision explanation | `sensor.alpha_ems_decision_explanation` | — | één zin (NL of EN, volgens de Home Assistant-taal, maximaal 255 tekens) over wat het plan nu doet, met het geschatte eurovoordeel ten opzichte van de batterij ongebruikt laten; toont geen eurobedrag bij onbevestigde tarieven. Attributen: `action`, `benefit_eur`, `alternative`, `estimate`, `tariffs_confirmed`, `reasons`, `chosen_cost_eur`, `alternative_cost_eur`, `text_en`, `text_nl`, `held_at_reserve`, `purchase_value` (wat de batterij-inhoud oorspronkelijk kostte, alleen weergave; `null`-cijfers met een `reason` als onbekend, zie `purchase_value` in de diagnostics). Zolang de batterij op de noodreserve staat, melden deze sensor, de volgende actie en de volgende geplande actie `hold` in plaats van ontladen (`held_at_reserve` is dan waar). Als de uitvoering een geplande lading weigerde (een kleine bijlading terwijl de reserve op peil is, of inkopen zonder financiële reden), melden de volgende actie en deze sensor `hold`, de economische actie `idle` en noemt de beslisreden de weigering; de ruwe planrij blijft zichtbaar in de attributen `lp_row_action` en `planned_top_up_kwh`. Een geplande hold die niet wordt uitgevoerd (de schrijfpoort weigerde hem, of hij levert niets op en beschermt geen lading) wordt over het hele venster als `self_consume` getoond, ook in de rijen van `lp_plan_series`, met de reden `hold_not_executed_no_benefit` ("vasthouden levert niets op; de batterij dekt het huis"); een waardevolle hold die wordt geschreven blijft `hold`. Het besluit in het attribuut `decision` en in de diagnostics `quarter_decision` toont `self_consume` met dezelfde reden; de uitvoering leest nog steeds het bevroren besluit. Het attribuut `decision` heeft ook `floor_pct` (de afgeronde schrijfvloer in procenten, waar de omvormer stopt) en `floor_basis` (`rounded_write_floor`): `below_reserve` vergelijkt de SoC met die vloer en kan dus boven de beleidsreserve verschijnen (alleen weergave). De diagnostics-sectie `battery_plan.lp_intent` bewaart de oorspronkelijke LP-actie in de extra sleutel `lp_intent_raw` Zolang de live-selector in een herstelpoort na een herstart zit (`lp_gate_pending`, `lp_recovering`, `recovery_timeout`) en de reserve-uitlezing ontbreekt of verouderd is, toont de volgende actie de laatst bekende intentie (anders de LP-rijactie, anders `native`) in plaats van `native`, met `recovery` waar en `recovery_reason` gevuld; anders zijn die `false`/`null`. De volgende actie heeft ook `readback_age_s` (leeftijd van de reserve-uitlezing in seconden, `null` als onbekend). Alleen weergave. |
 | Destination explanation | `sensor.alpha_ems_destination_explanation` | — | de gekozen bestemming van de volgende kWh (`battery`, `boiler`, `ev` of `export`) uit de EV-schaduwberekening; alleen aangemaakt met de optie EV-schaduw gezamenlijk, en onbekend (nooit 0) met de attributen `unavailable_reason` en `unavailable_reason_text` tenzij het schaduwresultaat `ok` is. Attributen: `reason_en`, `reason_nl`, `runner_up`, een waarde per kWh voor elk alternatief (de boilerwaarde is de ongestuurde boilerkosten per kWh van de nieuwste financiële dag, en `null` zonder boilerplanning of een geschikte dag) en de totalen van het schaduwplan; alle velden staan in `docs/ems-ng/DESTINATION_EXPLANATION_FIELDS.md`. Geeft geen melding |
 | Plan horizon | `sensor.alpha_ems_plan_horizon` | h | lengte van het huidige plan |
 | Plan net cost | `sensor.alpha_ems_plan_net_cost` | EUR | prognose over een schuivende horizon, geen state class |

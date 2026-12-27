@@ -170,3 +170,38 @@ def test_grid_limit_module_is_pure() -> None:
 
     src = Path(grid_limit.__file__).read_text()
     assert "homeassistant" not in src
+
+
+# --- per-phase charge allowance (phase_charge_limit_kw) ---------------------
+
+
+def test_phase_charge_limit_kw_example_from_the_issue() -> None:
+    """Phase 3 at 5.0 kW, 0.5 kW charge, 25 A x 230 V x 0.9 per phase."""
+    from custom_components.alpha_ems_manager.ems.planner.grid_limit import (
+        phase_charge_limit,
+        phase_charge_limit_kw,
+        phase_limit_kw,
+    )
+
+    limit = phase_limit_kw(25, 230.0)
+    assert limit == pytest.approx(5.175)
+    expected = 3 * (5.175 - (5.0 - 0.5 / 3))
+    readings = [1.0, 1.0, 5.0]
+    assert phase_charge_limit_kw(limit, readings, 0.5) == pytest.approx(expected)
+    assert phase_charge_limit_kw(limit, readings, 0.5) == pytest.approx(1.025, abs=1e-3)
+    assert phase_charge_limit(limit, readings, 0.5)[1] == 3
+
+
+def test_phase_charge_limit_skips_unreadable_and_floors_at_zero() -> None:
+    from custom_components.alpha_ems_manager.ems.planner.grid_limit import (
+        phase_charge_limit_kw,
+    )
+
+    assert phase_charge_limit_kw(5.0, [None, None, None], 1.0) is None
+    assert phase_charge_limit_kw(5.0, [], 1.0) is None
+    assert phase_charge_limit_kw(0.0, [1.0], 1.0) is None
+    assert phase_charge_limit_kw(5.0, [None, 2.0, None], 0.0) == pytest.approx(9.0)
+    assert phase_charge_limit_kw(5.0, [9.0, None, 1.0], 0.0) == 0.0
+    # Negative charge counts as zero; a reading below the share is zero import.
+    assert phase_charge_limit_kw(5.0, [0.1, None, None], 3.0) == pytest.approx(15.0)
+    assert phase_charge_limit_kw(5.0, [3.0], -4.0) == pytest.approx(6.0)

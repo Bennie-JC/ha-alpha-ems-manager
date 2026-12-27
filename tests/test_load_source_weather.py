@@ -133,13 +133,9 @@ def test_challenger_dict_untouched_when_there_is_no_series():
 # --- the challenger gate chooses the weather load ---------------------------
 
 
-def _gated(enabled: bool, switched: bool, **kw):
-    from custom_components.alpha_ems_manager.ems.forecast import challenger
-
-    coord = _wcoord(enabled=enabled, **kw)
-    gate = {"streak": 28 if switched else 3, "last_day": None, "switched": switched}
-    coord.ems_learned = challenger.with_gate(coord.ems_learned, gate)
-    return coord
+def _gated(enabled: bool, promoted: bool, **kw):
+    """Option plus a synthetic promotion; the latched flag follows ``promoted``."""
+    return _wcoord(enabled=enabled, promoted=promoted, switched=promoted, **kw)
 
 
 def _src(coord):
@@ -150,12 +146,12 @@ def test_gate_off_option_off_keeps_learned_series():
     assert _src(_gated(False, False)) == "legacy"
 
 
-def test_gate_switched_option_off_uses_weather():
-    assert _src(_gated(False, True)) == ems_runner.LOAD_SOURCE_WEATHER
+def test_option_off_never_uses_weather_even_when_promoted():
+    assert _src(_gated(False, True)) != ems_runner.LOAD_SOURCE_WEATHER
 
 
-def test_option_on_ignores_the_gate():
-    assert _src(_gated(True, False)) == ems_runner.LOAD_SOURCE_WEATHER
+def test_option_on_needs_promotion():
+    assert _src(_gated(True, False)) != ems_runner.LOAD_SOURCE_WEATHER
     assert _src(_gated(True, True)) == ems_runner.LOAD_SOURCE_WEATHER
 
 
@@ -186,7 +182,7 @@ def test_switched_without_inputs_falls_back_without_raising():
 # --- the comparison-disabled flag (in memory) --------------------------------
 
 
-def test_comparison_flag_set_when_option_off_and_gate_not_switched():
+def test_comparison_flag_set_when_option_off_and_not_promoted():
     coord = _gated(False, False)
     assert ems_runner._weather_load(coord, NOW, _view(), None) is None
     assert coord._ems_comparison_disabled is True
@@ -212,7 +208,7 @@ def test_comparison_flag_set_when_the_airco_is_modelled():
 
 
 def test_comparison_flag_cleared_when_the_comparison_is_issued():
-    coord = _gated(True, False)
+    coord = _gated(True, True)
     coord._ems_comparison_disabled = True
     assert ems_runner._weather_load(coord, NOW, _view(), None) is not None
     assert coord._ems_comparison_disabled is False
