@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
+import pytest
+
 from custom_components.alpha_ems_manager.diagnostics import (
     _plan_residual_explain_block,
 )
@@ -14,7 +16,18 @@ from custom_components.alpha_ems_manager.ems.execution.translate import (
 from custom_components.alpha_ems_manager.ems.insight import plan_residual
 from custom_components.alpha_ems_manager.ems.optimizer.result import StepPlan
 
-ANCHOR = datetime(2027, 1, 5, 22, 0, tzinfo=UTC)
+# 21:00 UTC = 22:00 CET, the local start of the night window.
+ANCHOR = datetime(2027, 1, 5, 21, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _amsterdam_zone():
+    from homeassistant.util import dt as dt_util
+
+    previous = dt_util.DEFAULT_TIME_ZONE
+    dt_util.set_default_time_zone(dt_util.get_time_zone("Europe/Amsterdam"))
+    yield
+    dt_util.set_default_time_zone(previous)
 
 
 def _step(i: int, soc: float, charge: float = 0.0, discharge: float = 0.0) -> StepPlan:
@@ -130,3 +143,102 @@ def test_block_does_not_change_the_plan_rows() -> None:
     block = _plan_residual_explain_block(coordinator)
     assert block["terminal_basis"] == "mean_price"
     assert plan_to_quarter_rows(view.plan, ANCHOR, True) == before
+
+
+def _local_zone(name: str):
+    from homeassistant.util import dt as dt_util
+
+    previous = dt_util.DEFAULT_TIME_ZONE
+    dt_util.set_default_time_zone(dt_util.get_time_zone(name))
+    return previous
+
+
+def _restore_zone(previous) -> None:
+    from homeassistant.util import dt as dt_util
+
+    dt_util.set_default_time_zone(previous)
+
+
+def _zone_case(anchor: datetime, night_end_utc: datetime) -> float | None:
+    """Plan whose only low SoC sits in the first local quarter-hour of the night."""
+    from datetime import timedelta
+
+    # Local night start is 22:00; the lowest night SoC (3.0) is its first step.
+    start = anchor + timedelta(hours=1)
+    socs = []
+    for i in range(64):
+        t = anchor + timedelta(minutes=15 * i)
+        if t == start:
+            socs.append(3.0)
+        elif t >= night_end_utc:
+            socs.append(1.0)  # daytime, must not count
+        else:
+            socs.append(5.0)
+    previous = _local_zone("Europe/Amsterdam")
+    try:
+        out = plan_residual.unused_above_reserve(
+            _view(socs).plan.steps, anchor, 0.25, 2.0
+        )
+    finally:
+        _restore_zone(previous)
+    return out["unused_above_reserve_kwh_dc"]
+
+
+def test_night_window_is_local_time_in_winter() -> None:
+    # 20:00 UTC = 21:00 CET: local night 22:00-07:00 = 21:00-06:00 UTC.
+    anchor = datetime(2027, 1, 5, 20, 0, tzinfo=UTC)
+    assert _zone_case(anchor, datetime(2027, 1, 6, 6, 0, tzinfo=UTC)) == 1.0
+
+
+def test_night_window_follows_dst_change() -> None:
+    # 2027-03-28 is the spring change: the morning end is 05:00 UTC (07:00 CEST).
+    anchor = datetime(2027, 3, 27, 20, 0, tzinfo=UTC)
+    assert _zone_case(anchor, datetime(2027, 3, 28, 5, 0, tzinfo=UTC)) == 1.0
+
+
+def test_planner_output_identical_with_and_without_the_block() -> None:
+    """Golden: a real LP solve is equal before and after the block runs on it."""
+    from custom_components.alpha_ems_manager.ems.assets.battery import (
+        BatterySpec,
+        EfficiencyBand,
+    )
+    from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+    from custom_components.alpha_ems_manager.ems.optimizer import Problem
+    from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
+
+    n = 96
+    problem = Problem(
+        steps=n,
+        step_h=0.25,
+        import_price=tuple(0.10 if i < 24 else 0.30 for i in range(n)),
+        export_price=(0.05,) * n,
+        load_kwh=(0.2,) * n,
+        pv_kwh=(0.0,) * n,
+        battery=BatterySpec(
+            capacity_kwh=10.0,
+            min_soc_frac=0.1,
+            max_soc_frac=1.0,
+            bands=(EfficiencyBand(5.0, 0.95, 0.95),),
+            wear_eur_per_dc_kwh=0.02,
+        ),
+        inverter=InverterSpec(max_ac_kw=10.0, curtail_supported=False),
+        soc0_kwh=5.0,
+    )
+    baseline = solve_plan(problem)
+    view = SimpleNamespace(anchor=ANCHOR, step_h=0.25, plan=baseline)
+    coordinator = SimpleNamespace(
+        display_plan_view=lambda: view,
+        config=SimpleNamespace(allow_grid_charging=True),
+        insight=SimpleNamespace(plan_terminal_basis="mean_price"),
+        battery_plan=SimpleNamespace(
+            state=SimpleNamespace(
+                limits=SimpleNamespace(energy_for_soc=lambda pct: pct / 10.0)
+            ),
+            reserve=SimpleNamespace(write_floor_percent=10.0),
+        ),
+    )
+    block = _plan_residual_explain_block(coordinator)
+    assert block["night_min_soc_kwh"] is not None
+    assert block["unused_above_reserve_kwh_dc"] is not None
+    assert view.plan == baseline
+    assert solve_plan(problem) == baseline

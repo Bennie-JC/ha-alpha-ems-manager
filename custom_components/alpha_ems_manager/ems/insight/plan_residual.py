@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from datetime import timedelta
 from typing import Any, Final
+
+from homeassistant.util import dt as dt_util
 
 #: Local hour the night window starts and ends (exclusive) at.
 NIGHT_START_HOUR: Final = 22
@@ -55,12 +58,11 @@ def unused_above_reserve(
     reserve = _num(reserve_kwh)
     if reserve is None or step_h <= 0:
         return empty
-    from datetime import timedelta  # local: keeps the module header minimal
-
     socs: list[float] = []
     started = False
     for k, step in enumerate(steps):
-        local = anchor + timedelta(hours=step_h * k)
+        # The plan anchor is UTC: the night is a local-time window (DST-safe).
+        local = dt_util.as_local(anchor + timedelta(hours=step_h * k))
         if _night(local.hour):
             started = True
             soc = _num(getattr(step, "soc_kwh", None))
