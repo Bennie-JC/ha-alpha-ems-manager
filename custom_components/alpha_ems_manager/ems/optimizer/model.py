@@ -251,6 +251,16 @@ class Problem:
     # quarter the battery cannot serve makes the solve infeasible and the
     # caller keeps its first plan. None (default) adds no row.
     no_hold_steps: Sequence[bool] | None = None
+    # All-in import price per step (EUR/kWh, same length as ``steps``): bare
+    # price plus every per-kWh component, i.e. what a kWh really costs at the
+    # meter. Only read for the joint exclusivity rule: with an EV load in
+    # ``loads``, a step whose all-in price is >= 0 may have at most one of
+    # {battery charge from the grid, EV charging, boiler heating}. None (default)
+    # adds no binaries and no row, so the plan is the plain LP.
+    all_in_import_price: Sequence[float] | None = None
+    # Hook for a later negative-price exception: True lifts the exclusivity of
+    # that step. None (default) lifts nothing.
+    exclusive_relax_steps: Sequence[bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -300,6 +310,12 @@ class RawSolution:
     penalty_eur: float = 0.0
     # Unmet soft comfort energy (kWh) per load name; empty without requirements.
     comfort_slack_kwh: dict[str, float] = field(default_factory=dict)
+    # How the joint exclusivity rule was met: "" (no rule or met in full),
+    # "ev_need" (the EV hard minimum was dropped to soft first) or "lifted" (the
+    # rule itself had to go because even that was infeasible).
+    exclusivity_relaxed: str = ""
+    # Steps (indices) where the exclusivity row was applied.
+    exclusive_steps: tuple[int, ...] = ()
 
 
 def _index(problem: Problem) -> dict[str, np.ndarray]:
@@ -644,6 +660,14 @@ def _validate(problem: Problem) -> None:
     for name in ("import_price", "export_price", "load_kwh", "pv_kwh"):
         if len(getattr(problem, name)) != n:
             raise ValueError(f"{name} must have length {n}")
+    for name in ("all_in_import_price", "exclusive_relax_steps"):
+        seq = getattr(problem, name)
+        if seq is not None and len(seq) != n:
+            raise ValueError(f"{name} must have length {n}")
+    if problem.all_in_import_price is not None and not all(
+        math.isfinite(float(v)) for v in problem.all_in_import_price
+    ):
+        raise ValueError("all_in_import_price must be finite")
     for k, (i, e) in enumerate(
         zip(problem.import_price, problem.export_price, strict=True)
     ):
@@ -936,7 +960,126 @@ def _model_status(h) -> str:
     return h.modelStatusToString(h.getModelStatus())
 
 
+def _exclusive_kinds(problem: Problem) -> tuple[int | None, int | None]:
+    """Positions in ``problem.loads`` of the EV and the boiler (None if absent)."""
+    from ..assets.boiler_buffer import BoilerBufferLoad
+    from ..assets.ev import EvCharger
+
+    ev = boiler = None
+    for k, load in enumerate(problem.loads):
+        if isinstance(load, EvCharger) and ev is None:
+            ev = k
+        elif isinstance(load, BoilerBufferLoad) and boiler is None:
+            boiler = k
+    return ev, boiler
+
+
+def exclusive_steps(problem: Problem) -> tuple[int, ...]:
+    """Steps where grid charge, EV and boiler exclude each other.
+
+    Needs ``all_in_import_price`` and an EV load; a step is in when its all-in
+    price is >= 0, the EV may charge there and it is not relaxed by
+    ``exclusive_relax_steps``.
+    """
+    prices = problem.all_in_import_price
+    if prices is None or _exclusive_kinds(problem)[0] is None:
+        return ()
+    relax = problem.exclusive_relax_steps
+    ev = problem.loads[_exclusive_kinds(problem)[0]]
+    allowed = ev.spec.allowed
+    return tuple(
+        t
+        for t in range(problem.steps)
+        if float(prices[t]) >= 0.0
+        and not (relax is not None and t < len(relax) and relax[t])
+        and t < len(allowed)
+        and allowed[t]
+    )
+
+
+def _add_exclusive_rows(
+    h, problem: Problem, idx: dict, load_coeffs: list, ub: np.ndarray, base: int
+) -> tuple[list[int], list[int]]:
+    """Binaries ``y_grid, y_ev, y_boiler`` per exclusive step plus their rows.
+
+    Returns the binary columns and the steps. Big-M is each flow's own bound.
+    """
+    steps = exclusive_steps(problem)
+    ev_k, boiler_k = _exclusive_kinds(problem)
+    inf = float("inf")
+    cols_bin: list[int] = []
+    for t in steps:
+        flows: list[tuple[list[int], list[float]]] = []
+        # grid charge: charge beyond what PV supplies (as in ``grid_charge``)
+        ccols = [int(c) for c in idx["charge_ac"][:, t]]
+        flows.append(([*ccols, int(idx["pv_used"][t])], [1.0] * len(ccols) + [-1.0]))
+        for k in (ev_k, boiler_k):
+            if k is None:
+                continue
+            mod, coef = problem.loads[k], load_coeffs[k]
+            cols = [
+                int(c) for j, c in enumerate(idx[_load_key(mod)]) if coef[j, t] != 0.0
+            ]
+            vals = [
+                float(coef[j, t]) for j in range(coef.shape[0]) if coef[j, t] != 0.0
+            ]
+            flows.append((cols, vals))
+        ys = []
+        for cols, vals in flows:
+            big = sum(
+                max(v, 0.0) * float(ub[c]) for c, v in zip(cols, vals, strict=True)
+            )
+            if not math.isfinite(big) or big <= 0.0:
+                big = 1e3
+            y = base + len(cols_bin)
+            cols_bin.append(y)
+            ys.append(y)
+            h.addRow(-inf, 0.0, len(cols) + 1, [*cols, y], [*vals, -big])
+        h.addRow(-inf, 1.0, len(ys), ys, [1.0] * len(ys))
+    return cols_bin, list(steps)
+
+
 def build_and_solve(
+    problem: Problem,
+    *,
+    time_limit_s: float | None = None,
+    step_bounds: Mapping[int, StepFlowBounds] = {},
+    _zeroed: frozenset[tuple[str, int]] = frozenset(),
+) -> RawSolution:
+    """Solve the problem; with joint exclusivity relax it when infeasible.
+
+    Order on an infeasible exclusive problem: (1) the EV hard minimum becomes
+    soft (its shortfall column is already priced), (2) the exclusivity itself is
+    lifted. The reserve, the legionella floor and every other hard row stay.
+    Without ``all_in_import_price`` this is exactly ``_solve_once``.
+    """
+    _validate(problem)
+    kw = {"time_limit_s": time_limit_s, "step_bounds": step_bounds, "_zeroed": _zeroed}
+    if not exclusive_steps(problem):
+        return _solve_once(problem, **kw)
+    try:
+        return _solve_once(problem, **kw)
+    except SolveTimeout:
+        raise
+    except SolveError:
+        pass
+    ev_k = _exclusive_kinds(problem)[0]
+    ev = problem.loads[ev_k]
+    if getattr(ev, "min_kwh", 0.0) > 0.0:
+        loads = list(problem.loads)
+        loads[ev_k] = replace(ev, min_kwh=0.0)
+        try:
+            raw = _solve_once(replace(problem, loads=tuple(loads)), **kw)
+            return replace(raw, exclusivity_relaxed="ev_need")
+        except SolveTimeout:
+            raise
+        except SolveError:
+            pass
+    raw = _solve_once(replace(problem, all_in_import_price=None), **kw)
+    return replace(raw, exclusivity_relaxed="lifted")
+
+
+def _solve_once(
     problem: Problem,
     *,
     time_limit_s: float | None = None,
@@ -1274,14 +1417,45 @@ def build_and_solve(
             )
     _add_phase_rows(h, problem, idx, load_coeffs)
     _add_comfort_rows(h, problem, idx, load_coeffs)
+    bin_cols: list[int] = []
+    excl_steps: list[int] = []
+    if exclusive_steps(problem):
+        n_bin = 3 * len(exclusive_steps(problem))
+        if _exclusive_kinds(problem)[1] is None:
+            n_bin = 2 * len(exclusive_steps(problem))
+        h.addVars(n_bin, np.zeros(n_bin), np.ones(n_bin))
+        bin_cols, excl_steps = _add_exclusive_rows(
+            h, problem, idx, load_coeffs, ub, h.getNumCol() - n_bin
+        )
+        h.changeColsIntegrality(
+            len(bin_cols),
+            np.asarray(bin_cols, dtype=np.int32),
+            np.full(len(bin_cols), highspy.HighsVarType.kInteger),
+        )
     h.run()
     status = _model_status(h)
+    if bin_cols and status == "Optimal":
+        # A MIP has no duals: fix the binaries at their optimum and re-solve the
+        # LP so ``soc_balance_dual`` is the dual of the final basis.
+        xb = np.asarray(h.getSolution().col_value, dtype=float)[bin_cols]
+        rounded = np.round(xb)
+        h.changeColsIntegrality(
+            len(bin_cols),
+            np.asarray(bin_cols, dtype=np.int32),
+            np.full(len(bin_cols), highspy.HighsVarType.kContinuous),
+        )
+        h.changeColsBounds(
+            len(bin_cols), np.asarray(bin_cols, dtype=np.int32), rounded, rounded
+        )
+        h.run()
+        status = _model_status(h)
     if status == "Time limit reached":
         raise SolveTimeout(f"solver status: {status}")
     if status != "Optimal":
         raise SolveError(f"solver status: {status}")
 
-    x = np.asarray(h.getSolution().col_value, dtype=float)
+    # Only the model columns; the exclusivity binaries sit behind them.
+    x = np.asarray(h.getSolution().col_value, dtype=float)[:total]
     soc = x[idx["soc"]]
     charge = x[idx["charge_ac"]].sum(axis=0)
     discharge = x[idx["discharge_ac"]].sum(axis=0)
@@ -1298,7 +1472,7 @@ def build_and_solve(
             ("discharge_ac" if discharge[t] < charge[t] else "charge_ac", int(t))
             for t in np.flatnonzero(both)
         }
-        final = build_and_solve(
+        final = _solve_once(
             problem,
             time_limit_s=time_limit_s,
             step_bounds=step_bounds,
@@ -1343,4 +1517,5 @@ def build_and_solve(
         emergency_floor_capped=floor_capped,
         recovery_slack_kwh=slack_kwh,
         comfort_slack_kwh=comfort_slack,
+        exclusive_steps=tuple(excl_steps),
     )
