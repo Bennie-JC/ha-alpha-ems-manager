@@ -57,6 +57,8 @@ class Assumptions:
     min_soc: float = MIN_SOC_FLOOR
     max_soc: float = 0.95
     start_soc: float = 0.5
+    end_soc_value_eur_kwh: float = 0.10
+    price_known_until_hour: int = 13
     schema_version: int = SCHEMA_VERSION
 
     def __post_init__(self) -> None:
@@ -93,6 +95,10 @@ class Assumptions:
             raise AssumptionsError("need min_soc < max_soc <= 1")
         if not self.min_soc <= self.start_soc <= self.max_soc:
             raise AssumptionsError("start_soc must lie within min_soc and max_soc")
+        if self.end_soc_value_eur_kwh < 0:
+            raise AssumptionsError("end_soc_value_eur_kwh must not be negative")
+        if not 0 <= self.price_known_until_hour <= 23:
+            raise AssumptionsError("price_known_until_hour must be in [0, 23]")
         if not 0 <= self.reserve_frac <= 1:
             raise AssumptionsError("reserve_frac must be in [0, 1]")
         if self.reserve_kind == "constant_floor" and self.reserve_frac < self.min_soc:
@@ -157,6 +163,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     a("--min-soc", type=float, default=MIN_SOC_FLOOR)
     a("--max-soc", type=float, default=0.95)
     a("--start-soc", type=float, default=0.5)
+    a("--end-soc-value", type=float, default=0.10, help="EUR/kWh of end SoC")
+    a("--price-known-hour", type=int, default=13, help="tomorrow known from")
 
 
 def from_args(ns: argparse.Namespace) -> Assumptions:
@@ -175,6 +183,8 @@ def from_args(ns: argparse.Namespace) -> Assumptions:
         min_soc=ns.min_soc,
         max_soc=ns.max_soc,
         start_soc=ns.start_soc,
+        end_soc_value_eur_kwh=ns.end_soc_value,
+        price_known_until_hour=ns.price_known_hour,
     )
 
 

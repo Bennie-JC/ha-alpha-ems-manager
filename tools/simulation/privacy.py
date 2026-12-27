@@ -62,6 +62,18 @@ SIM_ALLOWED_KEYS = strategy_sim.ALLOWED_KEYS | frozenset(
         "max_soc",
         "start_soc",
         "warranty_cycles",
+        "end_soc_value_eur_kwh",
+        "price_known_until_hour",
+        "results",
+        "imported_kwh",
+        "exported_kwh",
+        "end_soc_kwh",
+        "soc_corrected_net_eur",
+        "hours_simulated",
+        "noise_sigma",
+        "solve_time_limit_s",
+        "max_hours",
+        "solve_failures",
     }
 )
 
