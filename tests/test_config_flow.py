@@ -482,6 +482,8 @@ async def test_the_options_form_renders(
         keys |= found
     # The planning figures and the learned-efficiency override are not sources.
     keys -= set(BATTERY_PLANNING) | {
+        "inverter_ac_max_kw",
+        "inverter_model",
         CONF_BATTERY_EFFICIENCY_OVERRIDE,
         CONF_BOILER_KWH_DAY_OVERRIDE,
         CONF_EV_KWH_DAY_OVERRIDE,
@@ -3023,3 +3025,96 @@ async def test_the_ev_page_rejects_an_invalid_charge_stop_time(
             result["flow_id"], {"ev_charge_stop_time": bad}
         )
     assert setup_integration.options.get("ev_charge_stop_time") != bad
+
+
+def _battery_page_payload(**overrides: Any) -> dict[str, Any]:
+    """Return a full submission of the battery page (sources and figures)."""
+    return battery_options_payload(
+        **{
+            CONF_BATTERY_SOC_ENTITY: BATTERY_SOC,
+            CONF_BATTERY_POWER_ENTITY: BATTERY_POWER,
+            CONF_BATTERY_POWER_SIGN: DEFAULT_BATTERY_POWER_SIGN,
+            **overrides,
+        }
+    )
+
+
+async def test_options_battery_inverter_fields_serialise_and_default(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-1: the form serialises like the frontend; the AC limit defaults to 10."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    result = await open_options(hass, setup_integration.entry_id, "battery")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    ac = next(f for f in fields if f["name"] == "inverter_ac_max_kw")
+    assert ac["default"] == 10.0
+    assert ac["selector"]["number"]["min"] == 1
+    assert ac["selector"]["number"]["max"] == 10
+    model = next(f for f in fields if f["name"] == "inverter_model")
+    assert model["description"]["suggested_value"] == "SMILE-G3-T10"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], _battery_page_payload()
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["inverter_ac_max_kw"] == 10.0
+
+
+@pytest.mark.parametrize("bad", [0, 0.9, 11, 10.1, -1])
+async def test_options_inverter_ac_max_rejects_out_of_range(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, bad: float
+) -> None:
+    """AC-1: values outside 1..10 are rejected."""
+    result = await open_options(hass, setup_integration.entry_id, "battery")
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], _battery_page_payload(inverter_ac_max_kw=bad)
+        )
+
+
+@pytest.mark.parametrize("good", [1, 6.5, 10])
+async def test_options_inverter_ac_max_accepts_bounds(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, good: float
+) -> None:
+    """AC-1: 1 and 10 (and between) are stored, with the display model."""
+    result = await open_options(hass, setup_integration.entry_id, "battery")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        _battery_page_payload(inverter_ac_max_kw=good, inverter_model="Foo"),
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["inverter_ac_max_kw"] == good
+    assert setup_integration.options["inverter_model"] == "Foo"
+
+
+async def test_inverter_ac_max_reaches_the_coordinator_config(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-3: stored value is read; a missing or cleared key yields 10.0."""
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    options = {
+        k: v
+        for k, v in setup_integration.options.items()
+        if k not in ("inverter_ac_max_kw", "inverter_model")
+    }
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    cfg = SourceConfig.from_entry(setup_integration)
+    assert cfg.inverter_ac_max_kw == 10.0
+    assert cfg.inverter_model == "SMILE-G3-T10"
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**options, "inverter_ac_max_kw": None, "inverter_model": None},
+    )
+    assert SourceConfig.from_entry(setup_integration).inverter_ac_max_kw == 10.0
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**options, "inverter_ac_max_kw": 7.5, "inverter_model": "Z"},
+    )
+    cfg = SourceConfig.from_entry(setup_integration)
+    assert (cfg.inverter_ac_max_kw, cfg.inverter_model) == (7.5, "Z")

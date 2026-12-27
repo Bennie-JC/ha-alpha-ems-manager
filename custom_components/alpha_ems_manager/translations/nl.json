@@ -229,9 +229,13 @@
           "battery_min_soc_percent": "Minimale laadtoestand",
           "battery_max_charge_kw": "Maximaal laadvermogen (AC)",
           "battery_max_discharge_kw": "Maximaal ontlaadvermogen (AC)",
+          "inverter_ac_max_kw": "AC-limiet omvormer (kW)",
+          "inverter_model": "Omvormermodel (alleen weergave)",
           "clear_battery_capacity_kwh": "Wissen: Bruikbare accucapaciteit (DC)",
           "clear_battery_max_charge_kw": "Wissen: Maximaal laadvermogen (AC)",
-          "clear_battery_max_discharge_kw": "Wissen: Maximaal ontlaadvermogen (AC)"
+          "clear_battery_max_discharge_kw": "Wissen: Maximaal ontlaadvermogen (AC)",
+          "clear_inverter_ac_max_kw": "Wissen: AC-limiet omvormer (kW)",
+          "clear_inverter_model": "Wissen: Omvormermodel (alleen weergave)"
         },
         "data_description": {
           "battery_soc_entity": "Een percentagesensor, bijvoorbeeld AlphaESS SoC Battery.",
@@ -241,9 +245,13 @@
           "battery_min_soc_percent": "Harde ondergrens bij reserve uit; bij aan is het veld verborgen en beslist de reserve. Apparaatbeveiliging geldt altijd.",
           "battery_max_charge_kw": "Maximaal laadvermogen in kW (AC-zijde), meestal het vermogen van de omvormer.",
           "battery_max_discharge_kw": "Het maximale ontlaadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer.",
+          "inverter_ac_max_kw": "Continu AC-vermogen van de omvormer, 1 tot 10 kW (standaard 10). De piek van 15 kW wordt nooit ingepland.",
+          "inverter_model": "Naam van het omvormermodel, alleen getoond in de interface. Niets leest het.",
           "clear_battery_capacity_kwh": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
           "clear_battery_max_charge_kw": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
-          "clear_battery_max_discharge_kw": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan."
+          "clear_battery_max_discharge_kw": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_inverter_ac_max_kw": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_inverter_model": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan."
         }
       },
       "control": {
