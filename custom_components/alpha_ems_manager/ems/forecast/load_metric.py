@@ -58,7 +58,21 @@ BASIS_DEFINITION = (
 WAPE_BASIS = "house_load_without_ev"
 
 
-def _bias_pooled(rows: list[dict[str, object]]) -> float | None:
+#: Stable name of the one canonical load-forecast bias (and WAPE) definition.
+LOAD_BIAS_DEFINITION_NAME = "house_load_without_ev_pooled"
+LOAD_BIAS_DEFINITION_TEXT = (
+    "bias_pct = 100 x (predicted - actual) / actual, pooled over the summed kWh "
+    "of the closed forecast-history days in the window (sign: predicted minus "
+    "actual, positive means over-forecast). Compared series: house load "
+    "without EV. The fixed boiler add-on is INSIDE the compared forecast (the "
+    "base profile excludes the boiler and the add-on is added on top once) and "
+    "the measured house load includes the boiler, so both sides hold it. "
+    "base_load_bias_pct is a different basis (champion error trend, base load) "
+    "and is reported next to it, not as the bias"
+)
+
+
+def pooled_bias_pct(rows: list[dict[str, object]]) -> float | None:
     """100 x (predicted - actual) / actual over usable summary rows."""
     window = window_from_summaries(rows)
     actual = window.actual_kwh
@@ -79,6 +93,7 @@ def _window(
         "days": len(closed),
         "quarters": quarters,
         "bias_pct": None,
+        "base_load_bias_pct": None,
         "wape_pct": None,
         "wape_basis": WAPE_BASIS,
         "status": "unknown",
@@ -86,7 +101,7 @@ def _window(
     }
     if len(closed) < LOAD_METRIC_MIN_DAYS or quarters <= 0:
         return out
-    out["bias_pct"] = round(
+    out["base_load_bias_pct"] = round(
         sum(days_a[d][0] * days_a[d][1] for d in closed) / quarters, 2
     )
     rows = [
@@ -101,6 +116,8 @@ def _window(
         out["reason"] = "wape_zero_actual"
     else:
         out["wape_pct"] = round(wape.wape_percent, 2)
+        bias = pooled_bias_pct(rows)
+        out["bias_pct"] = None if bias is None else round(bias, 2)
         out["status"] = "known"
         out["reason"] = None
     return out
@@ -121,7 +138,7 @@ def _cross_check(
             overlap.append(d)
             rows.append(history[d])
     out: dict[str, Any] = {
-        "compares": "bias_pct",
+        "compares": "base_load_bias_pct vs bias_pct",
         "basis_differs": True,
         "note": (
             "system A is base load, system B is house load without EV: a "
@@ -134,7 +151,7 @@ def _cross_check(
     }
     if not overlap:
         return out
-    b_bias = _bias_pooled(rows)
+    b_bias = pooled_bias_pct(rows)
     if b_bias is None:
         out["reason"] = "wape_zero_actual"
         return out
@@ -162,6 +179,8 @@ def build_load_forecast_metric(
             d: (n, bias) for d, n, bias in trend.day_biases("load", LOAD_CHAMPION_ID)
         }
     return {
+        "definition": LOAD_BIAS_DEFINITION_NAME,
+        "definition_text": LOAD_BIAS_DEFINITION_TEXT,
         "leading_basis": LEADING_BASIS,
         "basis_definition": BASIS_DEFINITION,
         "min_days": LOAD_METRIC_MIN_DAYS,
