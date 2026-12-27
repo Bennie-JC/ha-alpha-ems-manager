@@ -1488,3 +1488,134 @@ def test_shadow_read_test_keeps_verdict_when_charger_unreadable(released):
     runner = _runner(_intent(10.0))
     asyncio.run(runner._write_ev(coord))
     assert runner.ev_write.readback_matches_write is None
+
+
+# -- switch-over order and dead-man fallback ----------------------------------
+
+
+def test_first_live_cycle_reads_status_before_any_write(released, monkeypatch):
+    order: list[str] = []
+    hass = _hass()
+    inner = hass.services.async_call.side_effect
+
+    async def call(domain, service, data, **kw):
+        order.append(f"write:{service}")
+        return await inner(domain, service, data, **kw)
+
+    hass.services.async_call = AsyncMock(side_effect=call)
+    hass.services.has_service = lambda *_: True
+
+    def status(_hass, _options):
+        order.append("read_status")
+        return "awaiting_start"
+
+    monkeypatch.setattr(easee_write, "read_easee_status", status)
+    r = _write(hass, _intent(10.0), _options())
+    assert r.status == "written"
+    assert order[0] == "read_status"
+    assert order.index("read_status") < min(
+        i for i, e in enumerate(order) if e.startswith("write:")
+    )
+
+
+def test_restored_entry_past_ttl_is_expired_and_off_intent_sends_nothing(released):
+    written = _written_state(NOW)
+    later = NOW + timedelta(minutes=EV_WRITE_TIME_TO_LIVE_MINUTES)
+    restored = EvWriteState()
+    assert restored.restore(written.snapshot(), later) is False
+    assert restored.last_written is None
+    # An entry that expires after the restore is cleared by the next cycle.
+    held = EvWriteState()
+    assert held.restore(written.snapshot(), NOW + timedelta(minutes=1))
+    hass = _hass()
+    r = _write(hass, _intent(0.0, on=False), _options(), state=held, now=later)
+    assert r.status == "unchanged"
+    assert held.last_written is None and held.written_at is None
+    hass.services.async_call.assert_not_called()
+
+
+# -- exit-check write gate (ev_require_exit_checks) ---------------------------
+
+
+def _green_runner(intent):
+    runner = _runner(intent)
+    runner._ev_plan_restore_outcome = "restored"
+    return runner
+
+
+def test_red_exit_check_blocks_the_first_live_write_through_the_runner(released):
+    coord = _coordinator(
+        _options(ev_require_exit_checks=True, ev_grid_import_limit_kw=9.0), "active"
+    )
+    runner = _runner(_intent(10.0))  # no restart measured: plan_restore is unknown
+    asyncio.run(runner._write_ev(coord))
+    coord.hass.services.async_call.assert_not_called()
+    assert runner.ev_write.last_written is None
+    assert (runner.ev_write.last_result.status, runner.ev_write.last_result.detail) == (
+        "skipped",
+        "exit_check_blocked",
+    )
+
+
+def test_missing_import_limit_blocks_and_names_the_check(released):
+    coord = _coordinator(_options(ev_require_exit_checks=True), "active")
+    runner = _green_runner(_intent(10.0))
+    assert runner._ev_exit_blocker(coord, _options(ev_require_exit_checks=True)) == (
+        "import_limit_known"
+    )
+    asyncio.run(runner._write_ev(coord))
+    coord.hass.services.async_call.assert_not_called()
+
+
+def test_green_checks_let_the_first_write_through_without_a_readback(released):
+    # charger_write_readback is unknown before any write: it is exempt.
+    coord = _coordinator(
+        _options(ev_require_exit_checks=True, ev_grid_import_limit_kw=9.0), "active"
+    )
+    runner = _green_runner(_intent(10.0))
+    asyncio.run(runner._write_ev(coord))
+    assert runner.ev_write.last_written == 10.0
+    assert coord.hass.services.async_call.await_count == 1
+
+
+def test_gate_is_off_by_default_so_a_red_check_changes_nothing(released):
+    coord = _coordinator(_options(), "active")
+    runner = _runner(_intent(10.0))  # same red state as the blocked test
+    asyncio.run(runner._write_ev(coord))
+    assert runner.ev_write.last_written == 10.0
+
+
+def test_a_held_limit_is_still_released_while_a_check_is_red(released):
+    hass = _hass()
+    state = EvWriteState()
+    _write(hass, _intent(10.0), _options(), state=state)
+    r = asyncio.run(
+        async_write_ev_limit(
+            hass,
+            _intent(0.0, on=False),
+            _options(),
+            control_mode="active",
+            state=state,
+            read_limit=_echo(hass, state),
+            now=NOW,
+            exit_blocker="import_limit_known",
+        )
+    )
+    assert r.status == "written"
+    assert hass.services.async_call.await_args.args[2]["current"] == 0.0
+
+
+def test_shadow_stage_keeps_its_own_reason_with_a_blocker(released):
+    r = asyncio.run(
+        async_write_ev_limit(
+            _hass(),
+            _intent(10.0),
+            _options(ev_control_stage="shadow"),
+            control_mode="active",
+            state=EvWriteState(),
+            read_limit=_echo(_hass()),
+            now=NOW,
+            exit_blocker="import_limit_known",
+        )
+    )
+    assert (r.status, r.detail) == ("skipped", "ev_shadow")

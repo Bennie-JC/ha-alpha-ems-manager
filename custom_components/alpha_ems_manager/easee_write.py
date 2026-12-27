@@ -343,11 +343,18 @@ async def async_write_ev_limit(
     read_limit: ReadLimit,
     now: datetime,
     manual: bool = False,
+    exit_blocker: str | None = None,
 ) -> WriteResult:
     """Send ``intent`` to the configured charger device when every gate allows.
 
     ``manual=True`` skips only the ``ev_control_stage`` check; it is passed by
     the runner's manual "charge now" branch alone (pinned by an AST test).
+
+    ``exit_blocker`` is the name of the first shadow-exit check that is not green
+    (the runner passes it only with the default-off option
+    ``ev_require_exit_checks``). While it is set, the first live write of a cycle
+    series is refused (``skipped``/``exit_check_blocked``); once the EMS holds a
+    written limit, a release or off write is never refused.
     """
     if not manual and not ev_write_allowed(options):
         return _result(state, WriteResult(SKIPPED, "ev_shadow"))
@@ -355,6 +362,8 @@ async def async_write_ev_limit(
     permission = ev_permission(control_mode, permit, owner_state)
     if not permission.allowed:
         return _result(state, WriteResult(SKIPPED, permission.blocker_code))
+    if exit_blocker and not manual and state.last_written is None:
+        return _result(state, WriteResult(SKIPPED, "exit_check_blocked"))
     device_id = options.get(CONF_EV_CHARGER_DEVICE)
     if not isinstance(device_id, str) or not device_id.strip():
         return _result(state, WriteResult(INVALID, "no_device"))
