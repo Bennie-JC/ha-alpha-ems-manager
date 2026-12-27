@@ -426,6 +426,23 @@ LP plan and the learned models. No sensor or dashboard card recomputes it.
 **Load-flow invariant.** `expected_house_load_today` (whole day) = `measured_load_so_far`
 (measured, EV included) + `expected_remaining_load` (plan from now to midnight).
 
+**House load definitions.** Three sensors describe the house load and carry the same
+scope attributes (`covers`, `includes`, `excludes`, `flexible_kwh`; the two total sensors
+also `residual_kwh`). The component names are the keys of `components_kwh`: `base`, `ev`,
+`boiler`, `airco` (heating/cooling only ever appears as `airco`) and `other` (unmapped
+plan loads). `includes` and `excludes` are disjoint and together hold all five.
+
+| Sensor | `covers` | `includes` | `excludes` | State |
+|---|---|---|---|---|
+| `expected_house_load_today` (total) | `plan_remaining_today` | `base` plus the planned flexible loads | the other names | `base_kwh + flexible_kwh + residual_kwh` |
+| `expected_house_load_tomorrow` (total) | `whole_day` | `base` plus the planned flexible loads | the other names | `base_kwh + flexible_kwh + residual_kwh` |
+| `expected_base_load` (base only) | `learned_baseline` | `base` | `ev`, `boiler`, `airco`, `other` | `base_kwh` |
+
+`flexible_kwh` is the sum of the non-base components (EV, boiler, airco, other) inside the
+state, 0.0 when none. `residual_kwh` is normally 0.0 and a small negative value when the
+base-load clamp absorbed meter noise; it is 0.0 for the legacy fallback. The total is
+therefore larger than the base load by the flexible load.
+
 `sensor.alpha_ems_expected_base_load` — kWh
 
 The load that is not one of the planned flexible devices.
