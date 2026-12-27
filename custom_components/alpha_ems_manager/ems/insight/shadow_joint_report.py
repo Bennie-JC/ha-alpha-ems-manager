@@ -6,6 +6,7 @@ location data. The block is read-only and never feeds an actuator.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from .ev_metrics import ACTUAL_JOINT_NOT_RUN, ACTUAL_REASONS, COST_BASES
@@ -91,6 +92,23 @@ def _assumptions(raw: Any) -> dict[str, float | None]:
     return {k: _num(raw.get(k)) for k in _ASSUMPTIONS}
 
 
+_NEGATIVE_PRICE_KEYS = (
+    "negative_bare_quarters",
+    "negative_all_in_quarters",
+    "exception_quarters_used",
+)
+
+
+def _negative_price(raw: Any) -> dict[str, int | None]:
+    """The three negative-price counters; every key is always present."""
+    raw = raw if isinstance(raw, Mapping) else {}
+    out: dict[str, int | None] = {}
+    for key in _NEGATIVE_PRICE_KEYS:
+        v = raw.get(key)
+        out[key] = v if isinstance(v, int) and not isinstance(v, bool) else None
+    return out
+
+
 def shadow_joint_block(result: Any) -> dict[str, Any]:
     """Render a ``ShadowJointResult`` (or ``None``: enabled but not run yet)."""
     if result is None:
@@ -135,6 +153,7 @@ def shadow_joint_block(result: Any) -> dict[str, Any]:
             "surplus_export_after_kwh": _num(
                 getattr(result, "surplus_export_after_kwh", None)
             ),
+            "negative_price": _negative_price(getattr(result, "negative_price", None)),
             "joint": _variant(getattr(result, "joint", None)),
             "side": _variant(getattr(result, "side", None)),
             "assumptions": _assumptions(getattr(result, "assumptions", None)),
