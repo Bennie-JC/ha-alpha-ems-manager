@@ -127,7 +127,7 @@ awaiting authorization at the deadline; authorize it with its RFID or app) or `s
 the deadline). If the status is unknown at switch-on, no resume is sent and the limit is
 written. When the status is `awaiting_authorization`, a `start` action is sent instead (once
 per off-to-on write cycle, also for the automatic plan in the `live` stage), see
-*Waiting for authorization* below.
+*Waiting for authorization* below. For the automatic plan no switch is involved: if the charger is still `awaiting_authorization` 300 seconds after that release, `ev_write.planned_release_failure` in the diagnostics shows `authorization_required` (no second command is sent).
 
 ---
 

@@ -174,8 +174,11 @@ from .const import (
     CAMPAIGN_UNREACHABLE_ROW_AUTHORITY,
     CAMPAIGN_UNREACHABLE_WINDOW,
     CAP_NONE,
+    CHARGE_NOT_STARTED_EXPLANATION,
     CHARGE_NOT_STARTED_NO_OWNERSHIP,
+    CHARGE_NOT_STARTED_NO_SCHEDULE_ROW,
     CHARGE_NOT_STARTED_NO_SOC_HEADROOM,
+    CHARGE_NOT_STARTED_NOTHING_TO_COMMAND,
     CLAIM_SCHEMA_VERSION,
     CONF_AIRCO_DEVICE,
     CONF_AIRCO_PLANNING_ENABLED,
@@ -402,6 +405,7 @@ from .const import (
     INHIBIT_NO_COMMAND_REASONS,
     INHIBIT_NO_DECISION,
     INHIBIT_NO_PLAN,
+    INHIBIT_NOTHING_TO_COMMAND,
     INHIBIT_PLAN_UNAVAILABLE,
     INHIBIT_WITHDRAWAL_REASONS,
     INTERRUPTION_BY_STOP_REASON,
@@ -680,7 +684,7 @@ from .ems.execution.financial_reserve_target import (
     next_value_discharge,
 )
 from .ems.execution.room_block import RoomBlockState
-from .ems.execution.translate import ACTION_HOLD
+from .ems.execution.translate import ACTION_CHARGE, ACTION_HOLD, plan_to_quarter_rows
 from .ems.execution.write_feasibility import (
     ActiveRaise,
     AssessConfig,
@@ -7637,6 +7641,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     now,
                 )
         self._quarter = None if plan is None else plan.executing_quarter(now)
+        if self._quarter is None:
+            self._note_planned_charge_without_row(now)
         if previous is None:
             return None
         if (
@@ -12386,6 +12392,34 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             }
         )
 
+    def _note_planned_charge_without_row(self, now: datetime) -> None:
+        """Record a planned grid-charge quarter that has no schedule row (#4448).
+
+        Called while no quarter executes. The LP plan view says what is planned
+        for ``now``; a charge row that is executable but has no schedule row
+        behind it is a charge that cannot start. Never raises.
+        """
+        try:
+            view = self.lp_plan_view()
+            if view is None or not view.plan.steps:
+                return
+            rows = plan_to_quarter_rows(
+                view.plan,
+                view.anchor,
+                bool(getattr(self.config, "allow_grid_charging", True)),
+            )
+            for row in rows:
+                if row.start <= now < row.end:
+                    if row.action == ACTION_CHARGE and row.not_executable is None:
+                        self._note_charge_not_started(
+                            CHARGE_NOT_STARTED_NO_SCHEDULE_ROW,
+                            row.start,
+                            self._read_soc_percent(),
+                        )
+                    return
+        except Exception:  # diagnostics must never stop the refresh
+            _LOGGER.debug("No-schedule-row record failed", exc_info=True)
+
     def _note_charge_not_started(
         self, reason: str, quarter_start: datetime, soc_pct: float | None
     ) -> None:
@@ -12412,6 +12446,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "kind": "charge_not_started",
                 "at": dt_util.utcnow().isoformat(),
                 "reason": reason,
+                "explanation": CHARGE_NOT_STARTED_EXPLANATION.get(reason),
                 "quarter_start": key,
                 "soc_pct": soc_pct,
             }
@@ -22648,6 +22683,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # fires on them, and the absorbing-capacity clamp still binds them. This is
         # a path that did not exist before, not a gate that was widened.
         verdict = evaluate(intent, context)
+        if (
+            verdict.inhibit_reason == INHIBIT_NOTHING_TO_COMMAND
+            and self._quarter is not None
+            and self._quarter.intent == EXECUTION_INTENT_GRID_CHARGE
+        ):
+            try:
+                self._note_charge_not_started(
+                    CHARGE_NOT_STARTED_NOTHING_TO_COMMAND,
+                    self._quarter.quarter_start,
+                    context.soc_percent,
+                )
+            except Exception:  # diagnostics must never stop the control step
+                _LOGGER.debug("Charge-not-started record failed", exc_info=True)
         if (
             intent is not None
             and self._quarter is not None

@@ -1707,6 +1707,27 @@ BOOKING_SKIP_NO_OWNERSHIP: Final = "booking_no_ownership"
 #: Reasons of a ``charge_not_started`` dispatch-gap record (#3224).
 CHARGE_NOT_STARTED_NO_SOC_HEADROOM: Final = "no_soc_headroom"
 CHARGE_NOT_STARTED_NO_OWNERSHIP: Final = "no_ownership"
+CHARGE_NOT_STARTED_NO_SCHEDULE_ROW: Final = "no_schedule_row"
+CHARGE_NOT_STARTED_NOTHING_TO_COMMAND: Final = "nothing_to_command"
+#: One plain-language sentence per ``charge_not_started`` reason.
+CHARGE_NOT_STARTED_EXPLANATION: Final[dict[str, str]] = {
+    CHARGE_NOT_STARTED_NO_SOC_HEADROOM: (
+        "The battery was already at or above the level the plan charges to, "
+        "so there was no room to charge."
+    ),
+    CHARGE_NOT_STARTED_NO_OWNERSHIP: (
+        "The plan wanted to charge, but no charge run belonging to this "
+        "integration was active, so no energy was booked for the quarter."
+    ),
+    CHARGE_NOT_STARTED_NO_SCHEDULE_ROW: (
+        "The plan wanted to charge, but the execution schedule had no row for "
+        "this quarter, so nothing was started."
+    ),
+    CHARGE_NOT_STARTED_NOTHING_TO_COMMAND: (
+        "The plan wanted to charge, but the safety check found no command to "
+        "send for this quarter, so nothing was started."
+    ),
+}
 BOOKING_SKIP_NOT_MEASURABLE: Final = "booking_not_measurable"
 
 # Why the start branch of the execution step armed nothing. A pending cutoff

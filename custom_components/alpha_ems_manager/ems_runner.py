@@ -4283,6 +4283,12 @@ class ShadowRunner:
     #: ``takeover_failed`` / ``authorization_required`` / ``status_unavailable``
     #: after a failed takeover.
     ev_takeover_failure: str | None = None
+    #: Planned-quarter release check: when the release was seen sent, whether
+    #: charging was confirmed, and the persistent failure marker
+    #: (``authorization_required``) shown in the diagnostics ``ev_write`` block.
+    _ev_planned_release_at: datetime | None = None
+    _ev_planned_release_confirmed: bool = False
+    ev_planned_release_failure: str | None = None
     #: (plan time, planned EV kW per step) of the last plan that had the EV.
     _ev_plan: tuple[datetime, tuple[float, ...]] | None = None
     #: Shadow side plan (kW, import price per quarter); never part of the LP.
@@ -6606,6 +6612,7 @@ class ShadowRunner:
             _ev_manual_mode_blocked(coordinator) is None
         ):
             self.ev_takeover_failure = None  # the Control Mode allows writes again
+        self._ev_planned_release_clear_check(coordinator)
         if await self._write_ev_manual(coordinator):
             return
         shadow = self.ev_plan
@@ -6617,6 +6624,7 @@ class ShadowRunner:
         ):
             self._note_would_write(coordinator, "ev", shadow.would_write)
             self.ev_write.last_result = WriteResult(SKIPPED, "ev_shadow")
+            self._ev_planned_release_reset()
             self.write_attempts_blocked += 1
             # Shadow never writes the charger, so no write site persists the
             # side plan: save it here (dirty-gated) for a restart restore.
@@ -6631,6 +6639,62 @@ class ShadowRunner:
             result = self.ev_write.last_result
             if result is not None and not result.detail:
                 self.ev_write.last_result = replace(result, detail="session_adopted")
+
+    def _ev_planned_release_reset(self) -> None:
+        """Clear the planned-release timer, confirmed flag and failure marker."""
+        self._ev_planned_release_at = None
+        self._ev_planned_release_confirmed = False
+        self.ev_planned_release_failure = None
+
+    def _ev_planned_release_clear_check(self, coordinator: Any) -> None:
+        """Reset the planned-release check on unplug or when charge-now owns it."""
+        if (
+            self._ev_planned_release_at is None
+            and self.ev_planned_release_failure is None
+        ):
+            return
+        try:
+            if getattr(coordinator, "ev_charge_now", False) is True or (
+                self._ev_manual_active
+            ):
+                self._ev_planned_release_reset()
+                return
+            connected = read_ev_state(
+                coordinator.hass, ev_options(coordinator), datetime.now(UTC)
+            ).connected
+            if connected is False:
+                self._ev_planned_release_reset()
+        except Exception:
+            _LOGGER.debug("EV planned release clear failed", exc_info=True)
+
+    def _ev_planned_release_check(
+        self, coordinator: Any, options: Any, now: datetime
+    ) -> None:
+        """Confirm that a released planned quarter charges; never sends a command.
+
+        Charging with power above 0 closes the check. After
+        ``EV_TAKEOVER_CONFIRM_S`` a charger still ``awaiting_authorization``
+        sets the persistent marker ``authorization_required``.
+        """
+        started = self._ev_planned_release_at
+        if started is None:
+            return
+        status = read_easee_status(coordinator.hass, options)
+        power = getattr(read_ev_state(coordinator.hass, options, now), "power_kw", None)
+        if status == STATUS_CHARGING and isinstance(power, int | float) and power > 0:
+            self._ev_planned_release_confirmed = True
+            self._ev_planned_release_at = None
+            return
+        if (now - started).total_seconds() < EV_TAKEOVER_CONFIRM_S:
+            return
+        if status == EASEE_STATUS_AWAITING_AUTHORIZATION:
+            self.ev_planned_release_failure = "authorization_required"
+            self._ev_planned_release_at = None
+            result = self.ev_write.last_result
+            if result is not None and result.status in (WRITTEN, UNCHANGED):
+                self.ev_write.last_result = replace(
+                    result, detail="authorization_required"
+                )
 
     async def _write_ev_manual(self, coordinator: Any) -> bool:
         """The manual "EV charge now" switch writes the charger limit; never raises.
@@ -6844,6 +6908,12 @@ class ShadowRunner:
                 coordinator, shadow, options, caps, owner_state
             )
             return
+        now = datetime.now(UTC)
+        try:
+            self._ev_planned_release_check(coordinator, options, now)
+        except Exception:
+            _LOGGER.debug("EV planned release check failed", exc_info=True)
+        resume_before = self.ev_write.resume_sent
         try:
             await async_write_ev_limit(
                 coordinator.hass,
@@ -6858,6 +6928,18 @@ class ShadowRunner:
             )
         except Exception:
             _LOGGER.debug("EV write failed", exc_info=True)
+        result = self.ev_write.last_result
+        if resume_before and not self.ev_write.resume_sent:
+            self._ev_planned_release_reset()
+        elif (
+            self.ev_write.resume_sent
+            and result is not None
+            and result.status == WRITTEN
+            and self._ev_planned_release_at is None
+            and not self._ev_planned_release_confirmed
+            and self.ev_planned_release_failure is None
+        ):
+            self._ev_planned_release_at = now
         if before != (self.ev_write.last_written, self.ev_write.written_at):
             await self._persist_ev_write(coordinator)
             await self._persist_ev_plan(coordinator)
