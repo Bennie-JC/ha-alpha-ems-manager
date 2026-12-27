@@ -4589,7 +4589,7 @@ class ShadowRunner:
             except Exception:
                 _LOGGER.debug("Committed-step samples failed", exc_info=True)
             try:
-                self._record_plan_inputs(coordinator, inputs, outcome, now)
+                self._record_plan_inputs(coordinator, inputs, outcome, now, snapshot)
             except Exception:
                 _LOGGER.debug("Plan-input record failed", exc_info=True)
         if outcome.status == STATUS_OK and outcome.plan is not None:
@@ -5308,8 +5308,64 @@ class ShadowRunner:
             if imp is not None and exp is not None and _finite(imp) and _finite(exp)
         }
 
+    @staticmethod
+    def _plan_input_extras(
+        coordinator: Any, snapshot: Any, now: datetime, steps: int
+    ) -> dict[str, Any]:
+        """Per-quarter extras of the plan-input record; never raises."""
+        start = _quarter_floor(now).astimezone(UTC)
+        extras: dict[str, Any] = {"start": start.isoformat()}
+        try:
+            flags = getattr(snapshot, "price_low_confidence", None)
+            if flags:
+                extras["price_estimated"] = [
+                    bool(flags[i]) if i < len(flags) else None for i in range(steps)
+                ]
+        except Exception:
+            _LOGGER.debug("Plan-input estimated flags failed", exc_info=True)
+        try:
+            market: dict[datetime, Any] = {}
+            for q_start, q_market, _imp, _exp in coordinator.priced_quarters():
+                market[q_start.astimezone(UTC)] = q_market
+            step = timedelta(minutes=15)
+            extras["market_price"] = [
+                market.get(start + i * step) for i in range(steps)
+            ]
+        except Exception:
+            _LOGGER.debug("Plan-input market price failed", exc_info=True)
+        try:
+            weather = getattr(coordinator, "weather", None)
+            if weather is None:
+                extras["temperature_reason"] = "no_weather"
+            else:
+                selection = select_weather(
+                    start,
+                    steps,
+                    current_c=observed_outdoor_c(
+                        coordinator, entry_options(coordinator)
+                    ),
+                    **select_inputs(coordinator, weather, start),
+                )
+                if selection is None:
+                    extras["temperature_reason"] = "no_selection"
+                elif len(selection.temperature_c) != steps:
+                    extras["temperature_reason"] = "length_mismatch"
+                else:
+                    extras["temperature_c"] = list(selection.temperature_c)
+                    extras["temperature_source"] = getattr(
+                        getattr(selection, "status", None), "source", None
+                    )
+        except Exception:
+            _LOGGER.debug("Plan-input temperature failed", exc_info=True)
+        return extras
+
     def _record_plan_inputs(
-        self, coordinator: Any, inputs: Any, outcome: Any, now: datetime
+        self,
+        coordinator: Any,
+        inputs: Any,
+        outcome: Any,
+        now: datetime,
+        snapshot: Any = None,
     ) -> None:
         """Store one plan-input record per hour and on every price_set/season.
 
@@ -5321,8 +5377,15 @@ class ShadowRunner:
         hour = now.replace(minute=0, second=0, microsecond=0)
         if outcome.trigger not in (PRICE_SET, SEASON) and self._plan_input_hour == hour:
             return
+        try:
+            extras = self._plan_input_extras(
+                coordinator, snapshot, now, len(outcome.plan.steps)
+            )
+        except Exception:
+            _LOGGER.debug("Plan-input extras failed", exc_info=True)
+            extras = None
         record = build_plan_input_record(
-            inputs.problem, outcome.plan, outcome.trigger, now
+            inputs.problem, outcome.plan, outcome.trigger, now, extras
         )
         if store.append_plan_input(now.date().isoformat(), record):
             self._plan_input_hour = hour
