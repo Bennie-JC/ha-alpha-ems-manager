@@ -2362,7 +2362,21 @@
         "name": "Expected net export"
       },
       "expected_energy_cost": {
-        "name": "Expected energy cost"
+        "name": "Expected energy cost",
+        "state_attributes": {
+          "tomorrow_eur": {
+            "name": "Tomorrow cost"
+          },
+          "horizon_eur": {
+            "name": "Horizon cost"
+          },
+          "wear_eur": {
+            "name": "Battery wear cost"
+          },
+          "terminal_value_eur": {
+            "name": "Terminal value"
+          }
+        }
       },
       "forecast_reliability": {
         "name": "Forecast reliability"

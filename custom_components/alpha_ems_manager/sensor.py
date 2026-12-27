@@ -232,7 +232,7 @@ from .data_provider.reasons import (
 )
 from .ems.assets.boiler_legionella import next_cycle_due
 from .ems.emergency_reserve.runtime import next_change_status
-from .ems.energy.plan_totals import period_totals
+from .ems.energy.plan_totals import period_costs, period_totals
 from .ems.ev.expectation import REASON_PATTERN_UNRELIABLE, expected_ev_kwh
 from .ems.ev.plan_compare import compare_session, session_actual_cost
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
@@ -301,7 +301,15 @@ from .ems.outage.const import (
 from .ems.outage.publisher import outage_detection_configured
 from .ems.outage.report import build_report, build_status
 from .ems.tariffs.rules import netting_active_at
-from .ems_bridge import MAX_STEPS, MAX_STEPS_EXTENDED, STEP_H, entry_options
+from .ems_bridge import (
+    MAX_STEPS,
+    MAX_STEPS_EXTENDED,
+    STEP_H,
+    WEAR_APPLY_RAISE,
+    entry_options,
+    resolve_coordinator_efficiency,
+    resolved_wear_dc,
+)
 from .ems_history import FLEX_ROLES
 from .ems_plan_view import (
     PLAN_BASIS_LP,
@@ -4912,8 +4920,53 @@ def _net_export(coordinator: AlphaEmsCoordinator) -> float | None:
     return _round(max(0.0, -day.net_import_kwh))
 
 
+#: Decimals of the plan cost figures: the state is exact to 0.00001 EUR.
+COST_PRECISION = 5
+
+
+def _wear_and_eta(coordinator: AlphaEmsCoordinator) -> tuple[float, float] | None:
+    """(wear EUR per DC kWh, eta_discharge) as the planner resolves them, else None."""
+    try:
+        wear = resolved_wear_dc(coordinator, apply_raise=WEAR_APPLY_RAISE)
+        rt = resolve_coordinator_efficiency(coordinator).value_pct
+        return float(wear.eur_per_dc_kwh), math.sqrt(float(rt) / 100.0)
+    except Exception:  # wear is an explanatory attribute only
+        return None
+
+
+def _plan_costs(
+    coordinator: AlphaEmsCoordinator, with_wear: bool = False
+) -> dict[str, dict[str, float]] | None:
+    """EUR per period of the active LP series (``period_costs``), None without one."""
+    try:
+        view = coordinator.display_plan_view()
+        if view is None:
+            return None
+        rows = _lp_series(coordinator, view)
+        if not rows:
+            return None
+        wear = _wear_and_eta(coordinator) if with_wear else None
+        return period_costs(
+            view,
+            rows,
+            dt_util.DEFAULT_TIME_ZONE,
+            dt_util.now(),
+            wear_eur_per_dc_kwh=wear[0] if wear else 0.0,
+            eta_discharge=wear[1] if wear else 1.0,
+        )
+    except Exception:  # a display figure never breaks the sensor
+        return None
+
+
 def _energy_cost(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Expected cost of the plan today (EUR), None without prices."""
+    """Rest-of-today energy bill (EUR): import x price minus export x price.
+
+    From the LP series rows, never with wear or the terminal value. Without a
+    series the expectation's cost is used. None without prices.
+    """
+    costs = _plan_costs(coordinator)
+    if costs is not None:
+        return _round(costs["rest_of_today"]["energy_eur"], COST_PRECISION)
     day = _expectation_day(coordinator, 0)
     if day is None or day.cost_eur is None:
         return None
@@ -4985,8 +5038,35 @@ def _forecast_reliability_attributes(
 
 
 def _energy_cost_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Energy cost of the other periods, plus wear and terminal value (never in state).
+
+    ``wear_eur`` and ``terminal_value_eur`` map ``rest_of_today``, ``tomorrow``
+    and ``horizon`` to EUR; the terminal value is one end-of-horizon number, so
+    it is None for today and tomorrow. Horizon ``import + export + wear`` is the
+    snapshot's ``plan_net_cost_eur`` (``ng_plan_net_cost``), which also spans the
+    whole horizon, unlike this sensor's state.
+    """
+    extra: dict[str, Any] = {}
+    costs = _plan_costs(coordinator, with_wear=True)
+    if costs is not None:
+        terminal = getattr(_insight(coordinator), "plan_terminal_value_eur", None)
+        extra = {
+            "tomorrow_eur": _round(costs["tomorrow"]["energy_eur"], COST_PRECISION),
+            "horizon_eur": _round(costs["horizon"]["energy_eur"], COST_PRECISION),
+            "wear_eur": {
+                p: _round(costs[p]["wear_eur"], COST_PRECISION)
+                for p in ("rest_of_today", "tomorrow", "horizon")
+            },
+            "terminal_value_eur": {
+                "rest_of_today": None,
+                "tomorrow": None,
+                "horizon": None
+                if terminal is None
+                else _round(terminal, COST_PRECISION),
+            },
+        }
     return _with_value_reason(
-        coordinator, SENSOR_EXPECTED_ENERGY_COST, {}, _energy_cost
+        coordinator, SENSOR_EXPECTED_ENERGY_COST, extra, _energy_cost
     )
 
 

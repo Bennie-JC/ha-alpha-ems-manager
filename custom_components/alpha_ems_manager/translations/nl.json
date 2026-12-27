@@ -2362,7 +2362,21 @@
         "name": "Verwachte netto teruglevering"
       },
       "expected_energy_cost": {
-        "name": "Verwachte energiekosten"
+        "name": "Verwachte energiekosten",
+        "state_attributes": {
+          "tomorrow_eur": {
+            "name": "Kosten morgen"
+          },
+          "horizon_eur": {
+            "name": "Kosten horizon"
+          },
+          "wear_eur": {
+            "name": "Slijtagekosten accu"
+          },
+          "terminal_value_eur": {
+            "name": "Eindwaarde"
+          }
+        }
       },
       "forecast_reliability": {
         "name": "Betrouwbaarheid voorspelling"

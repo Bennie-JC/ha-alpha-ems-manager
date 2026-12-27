@@ -493,8 +493,21 @@ series; `prices_estimated_from` is the start of the first quarter whose price is
 
 `sensor.alpha_ems_expected_energy_cost` — EUR
 
-The plan's expected cost for the rest of today (import times price minus export times
-price). Unknown without prices.
+The plan's expected energy cost for the rest of today: import kWh times the all-in import
+price minus export kWh times the export value, summed over the remaining quarters of the
+active plan series (the same rows as `sensor.alpha_ems_lp_plan_series`). Battery wear and
+the terminal value are never part of the state. Unknown without prices. **Attributes:**
+`tomorrow_eur` and `horizon_eur` (the same energy cost for tomorrow and for the whole
+planned horizon), `wear_eur` (per period `rest_of_today`, `tomorrow`, `horizon`: wear EUR
+per DC kWh x discharged kWh / discharge efficiency) and `terminal_value_eur` (the plan's
+value of the energy left in the battery at the horizon end: one number, so only `horizon`
+is set and `rest_of_today` and `tomorrow` are `null`).
+
+`ng_plan_net_cost` is a different figure: the solver's cost over the whole horizon,
+import + export + wear (negative export is revenue), without the terminal value. For the
+horizon, `import + export` of this sensor's series plus `wear_eur.horizon` equals
+`ng_plan_net_cost` within row rounding. The two differ in span (rest of today versus the
+horizon) and in wear, so compare them through `horizon_eur` and `wear_eur`.
 
 `sensor.alpha_ems_forecast_reliability` — %
 
