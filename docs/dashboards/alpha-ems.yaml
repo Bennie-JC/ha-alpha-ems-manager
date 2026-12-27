@@ -21,52 +21,48 @@ views:
     cards:
     - type: markdown
       title: Current decision
-      content: '{{ states(''sensor.alpha_ems_decision_explanation'') }}
-
-
-        **Action:** {{ state_attr(''sensor.alpha_ems_decision_explanation'', ''action'')
-        }}
-
-
-        {% set nh = (state_attr(''sensor.alpha_ems_lp_plan_series'', ''step_minutes'')
-        | float(15)) / 60 %}{% set nw = namespace(row=none) %}{% for r in state_attr(''sensor.alpha_ems_lp_plan_series'',
-        ''quarters'') | default([], true) %}{% if nw.row is none and as_timestamp(r[''start''])
-        <= as_timestamp(now()) and as_timestamp(now()) < as_timestamp(r[''start''])
-        + nh * 3600 %}{% set nw.row = r %}{% endif %}{% endfor %}**Now (this quarter):**
-        {% if nw.row is none %}-{% else %}{% set a = nw.row[''action''] %}{% set kw
-        = (nw.row[''battery_kw''] | abs) if nw.row[''battery_kw''] is number else
-        0 %}{% if a == ''charge'' and nw.row[''import_kw''] is number and nw.row[''import_kw'']
-        > 0 %}Charge from grid{% elif a == ''charge'' %}Charge from solar{% elif a
-        == ''discharge'' %}Discharge to the house{% elif a == ''export'' %}Export{%
-        elif a == ''self_consume'' and kw > 0 %}Battery covers house load{% else %}Hold
-        (no action){% endif %}{% if kw > 0 and a != ''hold'' %}, {{ ''%.1f'' | format(kw)
-        }} kW{% endif %}{% endif %}
-
-
-        **Best alternative:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
-        ''alternative'') }}
-
-
-        {% set b = state_attr(''sensor.alpha_ems_decision_explanation'', ''benefit_eur'')
-        -%}
-
-        {% if b is number %}**Benefit (estimate):** {{ ''%.2f'' | format(b) }} EUR{%
-        endif %}
-
-
-        **Recovery mode:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
-        ''recovery_mode'') | default(''-'', true) }}
-
-
-        **Reserve level:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
-        ''reserve_level'') | default(''-'', true) }}
-
-
-        **Level source:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
-        ''level_source'') | default(''-'', true) }}
-
-
-        **Decision reason:** {{ states(''sensor.alpha_ems_decision_reason'') }}'
+      content: "{{ states('sensor.alpha_ems_decision_explanation') }}\n\n**Action:**\
+        \ {{ state_attr('sensor.alpha_ems_decision_explanation', 'action') }}\n\n\
+        {% set nh = (state_attr('sensor.alpha_ems_lp_plan_series', 'step_minutes')\
+        \ | float(15)) / 60 %}{% set nw = namespace(row=none) %}{% for r in state_attr('sensor.alpha_ems_lp_plan_series',\
+        \ 'quarters') | default([], true) %}{% if nw.row is none and as_timestamp(r['start'])\
+        \ <= as_timestamp(now()) and as_timestamp(now()) < as_timestamp(r['start'])\
+        \ + nh * 3600 %}{% set nw.row = r %}{% endif %}{% endfor %}**Now (this quarter):**\
+        \ {% if nw.row is none %}-{% else %}{% set a = nw.row['action'] %}{% set kw\
+        \ = (nw.row['battery_kw'] | abs) if nw.row['battery_kw'] is number else 0\
+        \ %}{% if a == 'charge' and nw.row['import_kw'] is number and nw.row['import_kw']\
+        \ > 0 %}Charge from grid{% elif a == 'charge' %}Charge from solar{% elif a\
+        \ == 'discharge' %}Discharge to the house{% elif a == 'export' %}Export{%\
+        \ elif a == 'self_consume' and kw > 0 %}Battery covers house load{% else %}Hold\
+        \ (no action){% endif %}{% if kw > 0 and a != 'hold' %}, {{ '%.1f' | format(kw)\
+        \ }} kW{% endif %}{% endif %}\n\n{% set reason_texts = {'held_at_reserve':\
+        \ 'battery held at the reserve', 'no_alternative': 'no alternative to compare\
+        \ with', 'chosen_worse_than_alternative': 'chosen option is worse than the\
+        \ alternative', 'clamped_solver_tolerance': 'difference within solver tolerance',\
+        \ 'recovery_charge': 'recovery charge', 'no_cost_input': 'no cost input',\
+        \ 'no_hold_run_value': 'no value for the hold quarters', 'missing_energy_tax':\
+        \ 'energy tax missing', 'missing_vat': 'VAT missing', 'unconfirmed_supplier_profile':\
+        \ 'supplier profile not confirmed', 'no_tariff_options': 'no tariff options',\
+        \ 'import_equals_export': 'import price equals export price', 'no_profile_for_quarter':\
+        \ 'no profile for this quarter', 'no_profile_for_date': 'no profile for this\
+        \ date', 'no_supplier_profile': 'no supplier profile', 'profile_needs_confirmation':\
+        \ 'profile needs confirmation'} -%}\n{% set held = state_attr('sensor.alpha_ems_decision_explanation',\
+        \ 'held_at_reserve') -%}\n{% set rs = state_attr('sensor.alpha_ems_decision_explanation',\
+        \ 'reasons') -%}\n{% if held is sameas true -%}\n{% set reason_text = reason_texts['held_at_reserve']\
+        \ -%}\n{% elif rs is iterable and rs is not string and rs | length > 0 -%}\n\
+        {% set code = rs[0] -%}\n{% set reason_text = reason_texts[code] if code in\
+        \ reason_texts\n   else 'no reason reported (' ~ code ~ ')' -%}\n{% else -%}\n\
+        {% set reason_text = 'no reason reported' -%}\n{% endif -%}\n{% set alt =\
+        \ state_attr('sensor.alpha_ems_decision_explanation', 'alternative') -%}\n\
+        **Best alternative:** {% if alt %}{{ alt }}\n{%- else %}not calculated ({{\
+        \ reason_text }}){% endif %}\n\n{% set b = state_attr('sensor.alpha_ems_decision_explanation',\
+        \ 'benefit_eur') -%}\n**Benefit (estimate):** {% if b is number %}{{ '%.2f'\
+        \ | format(b) }} EUR\n{%- else %}not calculated ({{ reason_text }}){% endif\
+        \ %}\n\n**Recovery mode:** {{ state_attr('sensor.alpha_ems_decision_explanation',\
+        \ 'recovery_mode') | default('-', true) }}\n\n**Reserve level:** {{ state_attr('sensor.alpha_ems_decision_explanation',\
+        \ 'reserve_level') | default('-', true) }}\n\n**Level source:** {{ state_attr('sensor.alpha_ems_decision_explanation',\
+        \ 'level_source') | default('-', true) }}\n\n**Decision reason:** {{ states('sensor.alpha_ems_decision_reason')\
+        \ }}"
   - type: grid
     cards:
     - type: markdown

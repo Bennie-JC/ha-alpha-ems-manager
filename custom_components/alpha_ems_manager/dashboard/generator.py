@@ -17,7 +17,7 @@ from typing import Any
 
 from .. import const
 from .profile_stub import DeviceView, InstallationProfile
-from .titles import TitleLookup, title_lookup
+from .titles import DECISION_REASON_CODES, TitleLookup, title_lookup
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -81,6 +81,8 @@ EXPLANATION_ATTRS = (
     "recovery_mode",
     "reserve_level",
     "level_source",
+    "held_at_reserve",
+    "reasons",
 )
 #: Number of planned actions listed.
 UPCOMING_ACTIONS = 8
@@ -113,10 +115,25 @@ _DECISION_TEMPLATE = """\
 
 **@LABEL_ACTION@:** {{ state_attr('@E@', 'action') }}
 @NOW@
-**@LABEL_ALT@:** {{ state_attr('@E@', 'alternative') }}
+{% set reason_texts = {@REASON_TEXTS@} -%}
+{% set held = state_attr('@E@', 'held_at_reserve') -%}
+{% set rs = state_attr('@E@', 'reasons') -%}
+{% if held is sameas true -%}
+{% set reason_text = reason_texts['held_at_reserve'] -%}
+{% elif rs is iterable and rs is not string and rs | length > 0 -%}
+{% set code = rs[0] -%}
+{% set reason_text = reason_texts[code] if code in reason_texts
+   else '@REASON_OTHER@ (' ~ code ~ ')' -%}
+{% else -%}
+{% set reason_text = '@REASON_OTHER@' -%}
+{% endif -%}
+{% set alt = state_attr('@E@', 'alternative') -%}
+**@LABEL_ALT@:** {% if alt %}{{ alt }}
+{%- else %}@NOT_CALC@ ({{ reason_text }}){% endif %}
 
 {% set b = state_attr('@E@', 'benefit_eur') -%}
-{% if b is number %}**@LABEL_BENEFIT@:** {{ '%.2f' | format(b) }} EUR{% endif %}
+**@LABEL_BENEFIT@:** {% if b is number %}{{ '%.2f' | format(b) }} EUR
+{%- else %}@NOT_CALC@ ({{ reason_text }}){% endif %}
 
 **@LABEL_MODE@:** {{ state_attr('@E@', 'recovery_mode') | default('-', true) }}
 
@@ -407,6 +424,12 @@ def _plan_cards(
                     "E": explanation,
                     "NOW": now_line,
                     "LABEL_ACTION": t("plan_label_action"),
+                    "REASON_TEXTS": ", ".join(
+                        f"'{c}': '{t('decision_reason_' + c)}'"
+                        for c in DECISION_REASON_CODES
+                    ),
+                    "REASON_OTHER": t("decision_reason_other"),
+                    "NOT_CALC": t("decision_not_calculated"),
                     "LABEL_ALT": t("plan_label_alternative"),
                     "LABEL_BENEFIT": t("plan_label_benefit"),
                     "LABEL_MODE": t("plan_label_recovery_mode"),
