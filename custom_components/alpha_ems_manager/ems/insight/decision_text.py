@@ -14,7 +14,12 @@ from dataclasses import dataclass
 
 from ..optimizer.result import StepPlan
 from ..tariffs.assessment import TariffAssessment
-from .decision_benefit import ActionCost, DecisionBenefit, decision_benefit
+from .decision_benefit import (
+    RECOVERY_REASON,
+    ActionCost,
+    DecisionBenefit,
+    decision_benefit,
+)
 from .explain import Action
 from .recovery_label import RecoveryStep
 
@@ -52,6 +57,9 @@ TERMINAL_SHARE_TEXT_NL = (
 )
 
 HOLD_ALTERNATIVE = "hold"
+SELF_CONSUME_ALTERNATIVE = "self_consume"
+#: Names ``rejected_alternatives`` can return.
+BEST_ALTERNATIVE_NAMES = (HOLD_ALTERNATIVE, SELF_CONSUME_ALTERNATIVE)
 _EPS_KWH = 1e-3
 
 
@@ -76,6 +84,11 @@ class DecisionExplanation:
     level_source: str | None = None
     #: True when the battery is held at the emergency reserve (display only).
     held_at_reserve: bool = False
+    #: Cheapest rejected feasible alternative (display only; never a gate input).
+    best_alternative: str | None = None
+    best_alternative_benefit_eur: float | None = None
+    best_alternative_cost_eur: float | None = None
+    best_alternative_reason: str | None = None
 
 
 #: LP actions that the held-at-reserve state replaces (one shared rule).
@@ -128,6 +141,50 @@ def step_costs(
         export_revenue_eur=max(-idle_net, 0.0) * export_price,
     )
     return chosen, idle
+
+
+def rejected_alternatives(
+    action: Action,
+    step: StepPlan,
+    *,
+    soc0_kwh: float,
+    import_price: float,
+    export_price: float,
+    wear_eur_per_ac_kwh: float,
+) -> list[ActionCost]:
+    """Rejected feasible alternatives of the chosen step (hold first).
+
+    hold: battery flow 0, house net ``n = I - X - C + D``. self_consume-only
+    (only when D > 0, C == 0 and the chosen action is not self_consume): the
+    discharge shrinks to ``min(D, max(n, 0))`` with its wear and its share of
+    the stored-energy value. The chosen action's own name is never listed.
+    """
+    discharge = step.discharge_ac_kwh
+    net = step.import_kwh - step.export_kwh - step.charge_ac_kwh + discharge
+    out: list[ActionCost] = []
+    if action is not Action.HOLD:
+        out.append(
+            ActionCost(
+                HOLD_ALTERNATIVE,
+                import_cost_eur=max(net, 0.0) * import_price,
+                export_revenue_eur=max(-net, 0.0) * export_price,
+            )
+        )
+    if action is not Action.SELF_CONSUME and discharge > 0 and step.charge_ac_kwh == 0:
+        used = min(discharge, max(net, 0.0))
+        grid = net - used
+        out.append(
+            ActionCost(
+                SELF_CONSUME_ALTERNATIVE,
+                import_cost_eur=max(grid, 0.0) * import_price,
+                export_revenue_eur=max(-grid, 0.0) * export_price,
+                wear_eur=used * wear_eur_per_ac_kwh,
+                terminal_value_eur=step.stored_energy_value_eur_kwh
+                * (step.soc_kwh - soc0_kwh)
+                * (used / discharge),
+            )
+        )
+    return out
 
 
 def _euro(value: float, lang: str) -> str:
@@ -214,6 +271,23 @@ def explain_decision(
         lang: _text(action, benefit, assessment, lang, recovery)[:MAX_STATE_CHARS]
         for lang in ("en", "nl")
     }
+    best = decision_benefit(
+        chosen,
+        rejected_alternatives(
+            action,
+            step,
+            soc0_kwh=soc0_kwh,
+            import_price=import_price,
+            export_price=export_price,
+            wear_eur_per_ac_kwh=wear_eur_per_ac_kwh,
+        ),
+        assessment,
+    )
+    best_show = best.benefit_eur is not None and not is_recovery
+    if is_recovery:
+        best_reason: str | None = RECOVERY_REASON
+    else:
+        best_reason = best.reasons[0] if best.reasons else None
     return DecisionExplanation(
         action=action.value,
         text_en=texts["en"],
@@ -226,6 +300,14 @@ def explain_decision(
         alternative_cost_eur=(
             round(chosen.cost_eur + benefit.benefit_eur, 4) if show else None
         ),
+        best_alternative=best.alternative or None,
+        best_alternative_benefit_eur=(
+            round(best.benefit_eur, 2) if best_show else None
+        ),
+        best_alternative_cost_eur=(
+            round(chosen.cost_eur + best.benefit_eur, 4) if best_show else None
+        ),
+        best_alternative_reason=best_reason,
     )
 
 
