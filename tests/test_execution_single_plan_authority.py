@@ -14,6 +14,7 @@ import pytest
 from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager.alphaess_device import (
+    DISPATCH_DURATION,
     DISPATCH_ENABLE,
 )
 from custom_components.alpha_ems_manager.ems.execution.decision import QuarterDecision
@@ -369,53 +370,55 @@ def _enable_calls(surface, service):
     ]
 
 
-async def _charge_scenario(hass, config_data, frank, surface, *, newer):
-    """A charges 10:00-10:30; with ``newer`` a publication B (rows 10:15, 10:30) arrives."""
-    c, box = await setup(hass, config_data, frank, surface, lambda now: ("charge", 8.0))
-    a = pub(t(10, 0), t(14, 0), {t(10, 0): 2.0, t(10, 15): 2.0}, pid="A")
-    box["targets"] = (a,)
-    await refresh(hass, c, surface, t(9, 45, 5))
-    await refresh(hass, c, surface, t(10, 0, 5))
-    await tick(hass, c, surface, t(10, 1, 10))
-    if newer:
-        box["targets"] = (
-            pub(t(10, 15), t(14, 0), {t(10, 15): 2.0, t(10, 30): 2.0}, pid="B"),
-        )
-    await tick(hass, c, surface, t(10, 14, 10))
-    await tick(hass, c, surface, t(10, 15, 9))
-    await refresh(hass, c, surface, t(10, 15, 5))
-    after = await tick(hass, c, surface, t(10, 16, 10))
-    return c, after
-
-
-_CALL_COUNTS: dict[bool, int] = {}
-
-
-@pytest.mark.parametrize("newer", [False, True], ids=["no_change", "schedule_change"])
 async def test_adjacent_rows_across_a_schedule_change_do_not_cycle_the_dispatch(
     hass: HomeAssistant,
     config_data,
     source_entities,
     frank,
     live_surface: LiveSurface,
-    newer,
 ):
     """AC-6: adjacent executable rows of one intent run on without an off/on cycle.
 
-    The inverter call count of the schedule-change run is compared with the same
-    scenario without a change (the ``no_change`` case runs first and records it).
+    One run, two comparable windows (tick 14:10 to tick 16:10 around a boundary):
+    the 10:15 boundary changes the schedule (A -> B), the 10:30 boundary does not
+    (B continues). The inverter calls of the changing window must not exceed those
+    of the unchanged one. No state is shared between tests.
     """
-    c, after = await _charge_scenario(
-        hass, config_data, frank, live_surface, newer=newer
+    c, box = await setup(
+        hass, config_data, frank, live_surface, lambda now: ("charge", 8.0)
     )
-    assert after == "on"
+    box["targets"] = (
+        pub(t(10, 0), t(14, 0), {t(10, 0): 2.0, t(10, 15): 2.0}, pid="A"),
+    )
+    await refresh(hass, c, live_surface, t(9, 45, 5))
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    await tick(hass, c, live_surface, t(10, 1, 10))
+
+    async def window(boundary):
+        before = len(live_surface.calls)
+        await tick(hass, c, live_surface, boundary - timedelta(seconds=50))
+        await tick(hass, c, live_surface, boundary + timedelta(seconds=9))
+        await refresh(hass, c, live_surface, boundary + timedelta(seconds=5))
+        assert (
+            await tick(hass, c, live_surface, boundary + timedelta(seconds=70)) == "on"
+        )
+        return len(live_surface.calls) - before
+
+    box["targets"] = (
+        pub(
+            t(10, 15),
+            t(14, 0),
+            {t(10, 15): 2.0, t(10, 30): 2.0, t(10, 45): 2.0},
+            pid="B",
+        ),
+    )
+    changed = await window(t(10, 15))
+    assert c._plan.plan_id == "B"
+    unchanged = await window(t(10, 30))
+    assert c._plan.plan_id == "B"
     assert len(_enable_calls(live_surface, "turn_on")) == 1
     assert _enable_calls(live_surface, "turn_off") == []
-    _CALL_COUNTS[newer] = len(live_surface.calls)
-    if newer:
-        assert c._plan.plan_id == "B"
-        assert False in _CALL_COUNTS, "the no_change baseline must run first"
-        assert _CALL_COUNTS[True] <= _CALL_COUNTS[False]
+    assert changed <= unchanged, (changed, unchanged)
 
 
 async def test_publication_in_the_middle_of_a_quarter_changes_nothing(
@@ -741,3 +744,24 @@ async def test_abort_latches_the_quarter_for_every_schedule(
     # A later quarter may be admitted as a new attempt.
     await refresh(hass, c, live_surface, t(10, 30, 5))
     assert len(_enable_calls(live_surface, "turn_on")) == starts + 1
+
+
+async def test_waiting_tick_still_renews_the_deadman_of_a_running_dispatch(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+):
+    """While the tick waits for the boundary refresh it only extends the dead-man."""
+    c, box = await setup(
+        hass, config_data, frank, live_surface, lambda now: ("charge", 8.0)
+    )
+    await _row_running(hass, c, box, live_surface, {t(10, 0): 2.0, t(10, 15): 2.0})
+    await tick(hass, c, live_surface, t(10, 14, 9))
+    deadline = live_surface.timer_finishes_at
+    before = len(live_surface.calls)
+    assert c._awaiting_boundary_refresh(t(10, 15, 9))
+    assert await tick(hass, c, live_surface, t(10, 15, 9)) == "on"
+    written = live_surface.calls[before:]
+    assert written, "the waiting tick renewed nothing"
+    assert {call.data["entity_id"] for call in written} == {DISPATCH_DURATION}
+    assert live_surface.timer_finishes_at > deadline
+    assert _enable_calls(live_surface, "turn_off") == []
+    assert len(_enable_calls(live_surface, "turn_on")) == 1

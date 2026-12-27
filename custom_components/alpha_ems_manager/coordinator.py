@@ -5761,7 +5761,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         never the policy minimum) and the newest decision for the quarter is a hold
         with reason ``below_reserve``.
         """
-        if not is_boundary_refresh(now) or not recovery_row_open(self._plan, now):
+        if not self._first_refresh_of_quarter(now) or not recovery_row_open(
+            self._plan, now
+        ):
             return None
         plan = self.battery_plan
         floor = getattr(getattr(plan, "reserve", None), "write_floor_percent", None)
@@ -5850,6 +5852,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.store.schedule_save()
 
     @callback
+    def _first_refresh_of_quarter(self, now: datetime) -> bool:
+        """Return whether this is the first refresh at or after the quarter start.
+
+        The schedule of a quarter is fixed by that refresh, inside the admission
+        lookback; later refreshes of the same quarter do not change it (#4400).
+        """
+        if not is_boundary_refresh(now):
+            return False
+        done = getattr(self, "_last_refresh_completed_at", None)
+        return done is None or done < containing_quarter_start(now)
+
+    @callback
     def _awaiting_boundary_refresh(self, now: datetime) -> bool:
         """Return whether the tick must wait for the quarter's boundary refresh.
 
@@ -5857,12 +5871,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         after it, for at most ``PLAN_ADMISSION_LOOKBACK_SECONDS``; afterwards the
         tick works on the current schedule again (#4400).
         """
-        if self._plan is None and self._carried is None:
+        if getattr(self, "_plan", None) is None and self._carried is None:
             return False
         start = containing_quarter_start(now)
         if (now - start).total_seconds() > PLAN_ADMISSION_LOOKBACK_SECONDS:
             return False
-        done = self._last_refresh_completed_at
+        done = getattr(self, "_last_refresh_completed_at", None)
         return done is None or done < start
 
     async def _async_physical_tick(self, now: datetime) -> None:
@@ -5881,12 +5895,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         nothing and said nothing is indistinguishable from one that is not running.
         """
         retry_inverter_profile(self, now)
-        if self._awaiting_boundary_refresh(now):
-            # #4400: the boundary refresh decides the schedule of this quarter. Until
-            # it completes (at most PLAN_ADMISSION_LOOKBACK_SECONDS) the tick neither
-            # starts nor stops anything on the previous schedule.
-            self._note_tick(now, TICK_SKIPPED_AWAITING_REFRESH)
-            return
         if self.control_mode != CONTROL_MODE_ACTIVE:
             self._note_tick(now, TICK_SKIPPED_NOT_LIVE)
             return
@@ -5943,6 +5951,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #
         # Additive on purpose: nothing is reordered, so the derivation still happens
         # before the measurement and no physical action moves.
+        snapshot = read_snapshot(self.hass, options=self._schedule_options)
+        if self._awaiting_boundary_refresh(now):
+            # #4400: the boundary refresh decides the schedule of this quarter.
+            # Until it completes (at most PLAN_ADMISSION_LOOKBACK_SECONDS) the tick
+            # neither starts nor stops anything on the previous schedule. It still
+            # renews the dead-man of a running dispatch (duration only, through the
+            # same choice point as every tick), so the wait cannot let it lapse.
+            rearm = self._own_run_rearm(now, snapshot)
+            if rearm:
+                await self._async_send_locked(
+                    rearm, now=now, verify=EXECUTION_VERIFY_DISPATCH_FIELDS
+                )
+            self._note_tick(now, TICK_SKIPPED_AWAITING_REFRESH)
+            return
         self._lifecycle_cadence = CADENCE_PHYSICAL_TICK
         pending = self._capture_quarter_progress()
         pending_clamps = set(self._quarter_clamps)
@@ -5954,7 +5976,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._accrue_quarter_progress(now)
         quarter = self._quarter
         run = self._carried
-        snapshot = read_snapshot(self.hass, options=self._schedule_options)
         self.dispatch_register_mode = getattr(snapshot, "dispatch_mode", None)
         self._record_dispatch_start_sample(snapshot, now, cadence=CADENCE_PHYSICAL_TICK)
         self._observe_arm(snapshot, now)
@@ -16474,6 +16495,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ):
                     reserve_breach = ReserveBreach.YES
         self._reserve_breach = str(reserve_breach)
+        boundary_refresh = self._first_refresh_of_quarter(now)
         kept_recovery_row = self._recovery_exception_row(now)
         if (
             self._plan is not None
@@ -16481,7 +16503,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and now < self._plan.ends_at
             and self._publication_complete
             and not self.execution_targets
-            and is_boundary_refresh(now)
+            and boundary_refresh
         ):
             # #4400: a completed LP cycle without any target replaces the
             # governing schedule: no executable row from this quarter on.
@@ -16491,6 +16513,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and self._plan is not None
             and self._plan.has_opened(now)
             and now < self._plan.ends_at
+            and boundary_refresh
         ):
             # #4400: at a quarter boundary the newest publication governs.
             before = self._carried
@@ -16543,6 +16566,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             frozen_remaining_kwh=self._frozen_battery_remaining_kwh(),
             executable_intents=self._executable_dispatch_intents(),
             resume_open_row=resume,
+            boundary_refresh=boundary_refresh,
         )
         quarter_start = containing_quarter_start(now)
         if (

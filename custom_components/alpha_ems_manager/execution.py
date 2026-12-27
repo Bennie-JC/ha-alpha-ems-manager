@@ -1693,6 +1693,7 @@ def carry_plan_verbose(
     frozen_remaining_kwh: float | None = None,
     executable_intents: frozenset[str] = frozenset({EXECUTION_INTENT_GRID_CHARGE}),
     resume_open_row: bool = False,
+    boundary_refresh: bool = False,
 ) -> tuple[AdmittedPlan | None, str | None]:
     """Return :func:`carry_plan`'s answer **and why**, when it declined.
 
@@ -1718,7 +1719,7 @@ def carry_plan_verbose(
                 run is not None
                 and run.plan_id != current.plan_id
                 and run.intent in executable_intents
-                and is_boundary_refresh(now)
+                and boundary_refresh
             ):
                 return current, None
             # **#4400: between quarters the newest publication governs.** The
