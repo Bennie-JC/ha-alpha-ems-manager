@@ -1213,3 +1213,271 @@ async def test_restart_never_stops_a_resumed_recovery_run_for_a_hold(
     await refresh(hass, c, live_surface, t(10, 15, 50))
     assert await tick(hass, c, live_surface, t(10, 16, 10)) == "on"
     assert [r for r, _ in stops if r == "quarter_decision_hold"] == []
+
+
+# == #4400: rows a newer publication drops, without a carried run ===========
+#
+# The LP gives every window start its own campaign, so a newer publication of
+# the same intent is not adopted by A's run: the run ends and A, opened, stays
+# the governing schedule with its later rows. A's row at 10:00 is the stale one.
+
+DECISION = [True, False]
+
+
+def _decide(with_decision):
+    return (lambda now: ("charge", 8.0)) if with_decision else None
+
+
+def _newer(start, end, rows, *, pid, intent="grid_charge", issued=None):
+    """A publication issued after A, with its own campaign, as the LP does."""
+    return pub(
+        start,
+        end,
+        rows,
+        intent=intent,
+        pid=pid,
+        campaign_id=f"camp-{pid}",
+        issued_at=(issued or t(9, 15)).isoformat(),
+    )
+
+
+async def _a_ran_then(hass, c, box, surface, targets, *, completed=True):
+    """A charges 09:00 and has a row at 10:00; at 09:15 ``targets`` are published."""
+    box["targets"] = (
+        pub(
+            t(9, 0),
+            t(14, 0),
+            {t(9, 0): 2.0, t(10, 0): 2.0},
+            pid="A",
+            campaign_id="camp-A",
+        ),
+    )
+    await refresh(hass, c, surface, t(9, 0, 5))
+    await tick(hass, c, surface, t(9, 1, 10))
+    assert await tick(hass, c, surface, t(9, 14, 10)) == "on"
+    box["targets"] = targets
+    box["completed"] = completed
+    await refresh(hass, c, surface, t(9, 15, 5))
+    await tick(hass, c, surface, t(9, 16, 10))
+    await refresh(hass, c, surface, t(9, 30, 5))
+    await refresh(hass, c, surface, t(9, 45, 5))
+    assert len(_enable_calls(surface, "turn_on")) == 1
+
+
+def _stale_row(c):
+    return c._plan.row_covering(t(10, 0))
+
+
+@pytest.mark.parametrize("with_decision", DECISION, ids=["decision", "no_decision"])
+async def test_newer_publication_with_a_later_charge_drops_the_stale_row(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    with_decision,
+):
+    """A newer complete publication charges only later: A's 10:00 row never starts."""
+    c, box = await setup(hass, config_data, frank, live_surface, _decide(with_decision))
+    later = _newer(t(12, 0), t(14, 0), {t(13, 0): 2.0}, pid="B")
+    await _a_ran_then(hass, c, box, live_surface, (later,))
+    assert c._carried is None, "precondition: no run carries A or B"
+    assert c._plan.plan_id == "A"
+    assert await refresh(hass, c, live_surface, t(10, 0, 5)) == "off"
+    assert _stale_row(c).not_executable == "superseded"
+    # A second, different publication seconds later changes nothing.
+    box["targets"] = (
+        _newer(t(12, 30), t(14, 0), {t(13, 30): 2.0}, pid="C", issued=t(10, 0)),
+    )
+    assert await refresh(hass, c, live_surface, t(10, 0, 11)) == "off"
+    assert await tick(hass, c, live_surface, t(10, 1, 10)) == "off"
+    assert await tick(hass, c, live_surface, t(10, 14, 10)) == "off"
+    assert len(_enable_calls(live_surface, "turn_on")) == 1
+    assert c._plan.plan_id == "A"
+    assert _stale_row(c).not_executable == "superseded"
+    # The rows before the cut are history and keep what they were.
+    assert c._plan.row_covering(t(9, 0)).executable
+
+
+@pytest.mark.parametrize("with_decision", DECISION, ids=["decision", "no_decision"])
+async def test_completed_cycle_without_any_target_still_drops_the_stale_row(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    with_decision,
+):
+    """The empty-publication path: no target at all, A's 10:00 row never starts."""
+    c, box = await setup(hass, config_data, frank, live_surface, _decide(with_decision))
+    await _a_ran_then(hass, c, box, live_surface, ())
+    assert await refresh(hass, c, live_surface, t(10, 0, 5)) == "off"
+    assert await tick(hass, c, live_surface, t(10, 1, 10)) == "off"
+    assert len(_enable_calls(live_surface, "turn_on")) == 1
+    assert _stale_row(c).not_executable == "superseded"
+
+
+@pytest.mark.parametrize("with_decision", DECISION, ids=["decision", "no_decision"])
+async def test_newer_publication_of_another_intent_keeps_the_charge_row(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    with_decision,
+):
+    """An export-only publication says nothing about A's charge rows: 10:00 runs."""
+    c, box = await setup(hass, config_data, frank, live_surface, _decide(with_decision))
+    export = _newer(t(12, 0), t(14, 0), {t(13, 0): 2.0}, pid="B", intent="net_export")
+    await _a_ran_then(hass, c, box, live_surface, (export,))
+    assert c._carried is None, "precondition: no run carries A"
+    assert _stale_row(c).executable
+    assert await refresh(hass, c, live_surface, t(10, 0, 5)) == "on"
+    assert await tick(hass, c, live_surface, t(10, 1, 10)) == "on"
+    assert c._plan.plan_id == "A"
+    assert _stale_row(c).executable
+    assert len(_enable_calls(live_surface, "turn_on")) == 2
+
+
+@pytest.mark.parametrize("with_decision", DECISION, ids=["decision", "no_decision"])
+async def test_failed_cycle_with_a_later_target_keeps_the_stale_row(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    with_decision,
+):
+    """Targets without a completed LP cycle are no publication: A's 10:00 row runs."""
+    c, box = await setup(hass, config_data, frank, live_surface, _decide(with_decision))
+    later = _newer(t(12, 0), t(14, 0), {t(13, 0): 2.0}, pid="B")
+    await _a_ran_then(hass, c, box, live_surface, (later,), completed=False)
+    assert c._carried is None, "precondition: no run carries A"
+    assert await refresh(hass, c, live_surface, t(10, 0, 5)) == "on"
+    assert await tick(hass, c, live_surface, t(10, 1, 10)) == "on"
+    assert c._plan.plan_id == "A"
+    assert _stale_row(c).executable
+    assert len(_enable_calls(live_surface, "turn_on")) == 2
+
+
+@pytest.mark.parametrize("with_decision", DECISION, ids=["decision", "no_decision"])
+async def test_newer_publication_naming_the_row_starts_it_once(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    with_decision,
+):
+    """The newer publication still charges at 10:00: one start, never a second."""
+    c, box = await setup(hass, config_data, frank, live_surface, _decide(with_decision))
+    same = _newer(t(10, 0), t(14, 0), {t(10, 0): 2.0}, pid="B")
+    await _a_ran_then(hass, c, box, live_surface, (same,))
+    stops = len(_enable_calls(live_surface, "turn_off"))
+    assert await refresh(hass, c, live_surface, t(10, 0, 5)) == "on"
+    assert await refresh(hass, c, live_surface, t(10, 0, 11)) == "on"
+    assert await tick(hass, c, live_surface, t(10, 1, 10)) == "on"
+    assert await tick(hass, c, live_surface, t(10, 14, 10)) == "on"
+    assert len(_enable_calls(live_surface, "turn_on")) == 2
+    assert len(_enable_calls(live_surface, "turn_off")) == stops
+    assert c._plan.row_covering(t(10, 0)).executable
+
+
+@pytest.mark.parametrize("with_decision", DECISION, ids=["decision", "no_decision"])
+async def test_running_dispatch_with_a_carried_run_adopts_the_newer_publication(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    with_decision,
+):
+    """A carried run keeps the ``adopt_newest_publication`` path: B governs, no restart."""
+    c, box = await setup(hass, config_data, frank, live_surface, _decide(with_decision))
+    await _row_running(
+        hass, c, box, live_surface, {t(10, 0): 2.0, t(10, 15): 2.0, t(12, 0): 2.0}
+    )
+    assert c._carried is not None, "precondition: the run carries A"
+    box["targets"] = (
+        pub(t(10, 15), t(14, 0), {t(10, 15): 2.0, t(10, 30): 2.0}, pid="B"),
+    )
+    box["completed"] = True
+    await refresh(hass, c, live_surface, t(10, 15, 5))
+    assert await tick(hass, c, live_surface, t(10, 16, 10)) == "on"
+    assert c._plan.plan_id == "B"
+    assert c._carried is not None and c._carried.plan_id == "B"
+    assert c._plan.row_covering(t(10, 15)).executable
+    assert len(_enable_calls(live_surface, "turn_on")) == 1
+    assert _enable_calls(live_surface, "turn_off") == []
+
+
+def _admitted(rows):
+    """Plan A admitted at 08:50 from a publication issued at 08:45."""
+    from custom_components.alpha_ems_manager.execution import AdmittedPlan
+
+    return AdmittedPlan(
+        plan_id="A",
+        revision=1,
+        run_id="run-A",
+        intent="grid_charge",
+        purpose="grid_charge",
+        admitted_at=t(8, 50),
+        rows=tuple(
+            QuarterRow(
+                start=start,
+                end=start + timedelta(minutes=15),
+                battery_kwh=kwh,
+                grid_authorised_kwh=kwh,
+                grid_export_target_kwh=0.0,
+                grid_export_caused_kwh=0.0,
+                desired_grid_kw=kwh * 4,
+            )
+            for start, kwh in rows
+        ),
+    )
+
+
+def _executable_starts(plan):
+    return [row.start for row in plan.rows if row.executable]
+
+
+def test_dropped_rows_only_the_rows_the_newer_publication_no_longer_names():
+    """Rows the newer publication still names stay; earlier rows are not touched."""
+    from custom_components.alpha_ems_manager.execution import supersede_dropped_rows
+
+    plan = _admitted([(t(9, 0), 2.0), (t(10, 0), 2.0), (t(10, 15), 2.0)])
+    newer = _newer(t(10, 15), t(14, 0), {t(10, 15): 2.0}, pid="B")
+    got = supersede_dropped_rows(plan, (newer,), t(9, 45, 5))
+    assert _executable_starts(got) == [t(9, 0), t(10, 15)]
+    assert got.row_covering(t(10, 0)).not_executable == "superseded"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "own_publication_still_published",
+        "older_publication",
+        "no_issued_at",
+        "issued_at_without_zone",
+    ],
+)
+def test_dropped_rows_keep_the_schedule_without_a_newer_publication(case):
+    """A's own publication still published, or nothing provably newer: A is kept."""
+    from custom_components.alpha_ems_manager.execution import supersede_dropped_rows
+
+    plan = _admitted([(t(9, 0), 2.0), (t(10, 0), 2.0)])
+    later = _newer(t(12, 0), t(14, 0), {t(13, 0): 2.0}, pid="B")
+    if case == "own_publication_still_published":
+        targets = (pub(t(9, 0), t(14, 0), {t(10, 0): 2.0}, pid="A"), later)
+    elif case == "older_publication":
+        targets = (
+            _newer(t(12, 0), t(14, 0), {t(13, 0): 2.0}, pid="B", issued=t(8, 30)),
+        )
+    elif case == "no_issued_at":
+        later.pop("issued_at")
+        targets = (later,)
+    else:
+        later["issued_at"] = t(9, 15).replace(tzinfo=None).isoformat()
+        targets = (later,)
+    got = supersede_dropped_rows(plan, targets, t(9, 45, 5))
+    assert _executable_starts(got) == [t(9, 0), t(10, 0)]
