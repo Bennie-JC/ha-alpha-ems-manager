@@ -6431,6 +6431,51 @@ def test_practice_evidence_block_marks_plan_hold_after_restart():
         ]
 
 
+def _executed_quarter_block(monkeypatch, action, kwh=-1.78, reason=None):
+    """Drive one quarter through the real trace path into the diagnostics block."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import practice_evidence_block
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        PlanExecutionTrace,
+    )
+
+    slot = datetime(2026, 12, 27, 18, 0, tzinfo=UTC)
+    now = datetime(2026, 12, 27, 18, 30, tzinfo=UTC)
+    monkeypatch.setattr(diagnostics.dt_util, "utcnow", lambda: now)
+    tracker = PlanExecutionTrace()
+    tracker.plan(slot, -2.0, action=action)
+    tracker.sample(slot + timedelta(minutes=5), 0.0, 7120.0, soc_pct=60.0)
+    closed = tracker.sample(slot + timedelta(minutes=16), 0.0, 7120.0, soc_pct=58.0)
+    assert closed is not None and closed.planned_action == action
+    tracker.resolve(slot, -7.12, kwh, "meter", reason, 1.0)
+    coordinator = SimpleNamespace(
+        backup_reserve=None,
+        ems_shadow=SimpleNamespace(non_steerable_source=None, plan_execution=tracker),
+    )
+    return practice_evidence_block(coordinator)
+
+
+def test_practice_evidence_counts_executed_export_quarter(monkeypatch):
+    block = _executed_quarter_block(monkeypatch, "export")
+    assert block["counts_today"]["planned_discharge_executed"] == 1
+    event = block["events"][0]
+    assert event["kind"] == "planned_discharge_executed"
+    assert event["evidence"]["planned_action"] == "export"
+
+
+def test_practice_evidence_still_counts_discharge_and_skips_others(monkeypatch):
+    block = _executed_quarter_block(monkeypatch, "discharge")
+    assert block["counts_today"]["planned_discharge_executed"] == 1
+    assert block["events"][0]["evidence"]["planned_action"] == "discharge"
+    for action in ("hold", "charge", "native", "self_consume"):
+        block = _executed_quarter_block(monkeypatch, action)
+        assert block["counts_today"]["planned_discharge_executed"] == 0
+    pending = _executed_quarter_block(monkeypatch, "export", reason="pending")
+    assert pending["counts_today"]["planned_discharge_executed"] == 0
+
+
 async def test_ev_shadow_block_carries_the_connection_disagreement_keys(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:

@@ -153,6 +153,7 @@ from .easee_write import (
     EvWriteState,
     WriteResult,
     async_write_ev_limit,
+    record_shadow_readback,
 )
 from .ems.assets.boiler_buffer import WATER_KWH_PER_L_K, step_temperature
 from .ems.assets.boiler_legionella import (
@@ -4928,10 +4929,13 @@ class ShadowRunner:
                     _LOGGER.debug("No-battery-command check failed", exc_info=True)
                 action: str | None = None
                 price: float | None = None
+                row_export_kwh: float | None = None
+                row_battery_kwh: float | None = None
                 try:
-                    action = str(
-                        plan_to_quarter_rows(outcome.plan, now, allow_grid)[0].action
-                    )
+                    first_row = plan_to_quarter_rows(outcome.plan, now, allow_grid)[0]
+                    action = str(first_row.action)
+                    row_export_kwh = float(first_row.grid_export_target_kwh)
+                    row_battery_kwh = float(first_row.battery_kwh)
                 except Exception:
                     _LOGGER.debug("Plan-execution action read failed", exc_info=True)
                 try:
@@ -4960,6 +4964,8 @@ class ShadowRunner:
                     price=price,
                     hold_value_eur_kwh=hold_value,
                     tz=view.tz,
+                    grid_export_target_kwh=row_export_kwh,
+                    row_battery_kwh=row_battery_kwh,
                 )
             except Exception:
                 _LOGGER.debug("Plan-execution plan failed", exc_info=True)
@@ -6626,6 +6632,20 @@ class ShadowRunner:
             self.ev_write.last_result = WriteResult(SKIPPED, "ev_shadow")
             self._ev_planned_release_reset()
             self.write_attempts_blocked += 1
+            # Shadow read test: one read of the charger limit, no service call.
+            try:
+                changed = record_shadow_readback(
+                    self.ev_write,
+                    shadow.intent,
+                    ev_options(coordinator),
+                    await _read_ev_limit(coordinator),
+                )
+            except Exception:
+                changed = False
+                _LOGGER.debug("EV shadow read test failed", exc_info=True)
+            if changed:
+                await self._persist_ev_write(coordinator)
+                await self._persist_ev_plan(coordinator)
             # Shadow never writes the charger, so no write site persists the
             # side plan: save it here (dirty-gated) for a restart restore.
             await self._persist_ev_plan(coordinator)
