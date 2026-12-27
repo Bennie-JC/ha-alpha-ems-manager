@@ -46,10 +46,11 @@ level. Evidence: `last_written_pct`, `readback_pct`, `readback_age_s`,
 `last_write_at`, `tolerance_pct`. `at` is the time of the read-back.
 
 ### `planned_discharge_executed`
-A closed quarter with `planned_action` `discharge`, no `measured_reason`, and a
+A closed quarter with `planned_action` `discharge` or `export` (a planned grid
+export quarter is booked as `export`), no `measured_reason`, and a
 measured discharge of at least `PRACTICE_DISCHARGE_MIN_KWH` (0.1 kWh) from
 `measured_battery_kwh` (negative = discharge), or `measured_battery_kw` over a
-quarter hour when the energy is missing. Evidence: `planned_kwh`, `measured_kwh`,
+quarter hour when the energy is missing. Evidence: `planned_action`, `planned_kwh`, `measured_kwh`,
 `soc_start_pct`, `soc_end_pct`, `min_kwh`. `at` is the quarter start.
 
 ### `charge_confirmed_by_soc`
