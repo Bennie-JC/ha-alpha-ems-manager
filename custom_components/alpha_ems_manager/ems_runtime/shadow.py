@@ -347,6 +347,7 @@ async def live_targets(
     ``_async_dispatch`` like any other target. Any failure runs the native mode.
     """
     coord._lp_ran_this_refresh = False
+    coord._lp_cycle_completed = False
     try:
         steering = coord.entry.options.get(CONF_STEERING, DEFAULT_STEERING)
         if steering != STEERING_EMS_LP:
@@ -398,6 +399,11 @@ async def live_targets(
             measured_soc_kwh=getattr(coord.ems_shadow, "measured_soc_kwh", None),
             reserve_ready=_reserve_ready(coord),
             hold_executable=_hold_executable(coord, now),
+        )
+        # #4400: a completed LP cycle is a publication, also one without a target
+        # (no row for any quarter). A failed or own-mode cycle is not.
+        coord._lp_cycle_completed = (
+            getattr(coord.ems_live, "own_mode_active", False) is False
         )
         await _save_marker(coord, now)
         await _save_recovery(coord, now)

@@ -1015,3 +1015,67 @@ def test_gap_breakdown_path_does_not_change_the_champion_series():
     assert learned._load_learner(probed).correction_for(_D0) == pytest.approx(
         learned._load_learner(plain).correction_for(_D0)
     )
+
+
+def test_champion_is_the_base_load_forecast_with_flexible_roles():
+    learner = BiasCorrectedLoadForecaster(FixedSeriesForecaster(None))
+    for _ in range(30):
+        learner.record(_D0, 1.5, 1.0)
+    coord = _gate_coord(state=LearnedState(load=learner.to_state()))
+    slot0 = [0.25] * 96
+    slot0[0] = 0.4
+    means = {"boiler": slot0, "airco": [0.1] * 96}
+    with (
+        patch.object(learned, "flex_roles", return_value=frozenset(means)),
+        patch.object(learned, "learned_days", return_value=[]),
+        patch.object(learned, "role_quarter_means", side_effect=lambda d, r: means[r]),
+    ):
+        learned.record_issued_champion(coord, {_D0: 1.0}, _TZ)
+    corr = _load_learner_correction(coord, _D0)
+    assert coord._ems_issued_champion[_D0] == pytest.approx(
+        max(0.0, 1.0 - 0.4 - 0.1) * corr
+    )
+    # floored at zero when the role means exceed the issued load
+    other = _D0 + timedelta(minutes=15)
+    with (
+        patch.object(learned, "flex_roles", return_value=frozenset(means)),
+        patch.object(learned, "learned_days", return_value=[]),
+        patch.object(learned, "role_quarter_means", side_effect=lambda d, r: means[r]),
+    ):
+        learned.record_issued_champion(coord, {other: 0.2}, _TZ)
+    assert coord._ems_issued_champion[other] == 0.0
+
+
+def test_champion_is_unchanged_without_classified_flexible_roles():
+    learner = BiasCorrectedLoadForecaster(FixedSeriesForecaster(None))
+    for _ in range(30):
+        learner.record(_D0, 1.5, 1.0)
+    coord = _gate_coord(state=LearnedState(load=learner.to_state()))
+    with patch.object(learned, "flex_roles", return_value=frozenset()):
+        learned.record_issued_champion(coord, {_D0: 1.0}, _TZ)
+    assert coord._ems_issued_champion[_D0] == pytest.approx(
+        1.0 * _load_learner_correction(coord, _D0)
+    )
+
+
+def test_intraday_forecast_keeps_the_legacy_basis_with_flexible_roles():
+    learner = BiasCorrectedLoadForecaster(FixedSeriesForecaster(None))
+    for _ in range(30):
+        learner.record(_D0, 1.5, 1.0)
+    coord = _gate_coord(state=LearnedState(load=learner.to_state()))
+    coord._ems_issued_champion_legacy = {}
+    coord._ems_intraday_load = {}
+    corr = _load_learner_correction(coord, _D0)  # before teach_load learns
+    means = {"airco": [0.3] * 96}
+    with (
+        patch.object(learned, "flex_roles", return_value=frozenset(means)),
+        patch.object(learned, "learned_days", return_value=[]),
+        patch.object(learned, "role_quarter_means", side_effect=lambda d, r: means[r]),
+    ):
+        coord._ems_issued_load[_D0] = 1.0
+        learned.record_issued_champion(coord, {_D0: 1.0}, _TZ)
+        result = SimpleNamespace(start_utc=_D0, energy_kwh=0.5)
+        learned.teach_load(coord, result, None, False, _TZ, role_kwh={"airco": 0.0})
+    # champion (diagnostics) is on the base basis, the intraday forecast is not
+    assert coord._ems_issued_champion[_D0] == pytest.approx(0.7 * corr)
+    assert coord._ems_intraday_load[_D0] == (0.5, pytest.approx(1.0 * corr))

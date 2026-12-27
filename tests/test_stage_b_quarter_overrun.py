@@ -66,6 +66,8 @@ from custom_components.alpha_ems_manager.const import (
     EXECUTION_INTENT_GRID_CHARGE,
     MIN_EXECUTABLE_QUARTER_KWH,
     OWNERSHIP_OWNED,
+    PLAN_ADMISSION_LOOKBACK_SECONDS,
+    TICK_SKIPPED_AWAITING_REFRESH,
     TICK_STOPPED_QUARTER_EXPIRED,
 )
 from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
@@ -258,11 +260,19 @@ async def test_no_charge_after_an_admitted_row_ends_into_a_non_executable_row(
     live_surface.calls.clear()
     notes: list[str | None] = []
     post_boundary_kwh = 0.0
+    waited_kwh = 0.0
     for minute in range(0, 6):
         moment = boundary + minute * TICK
         kw = follow_the_dispatch(hass)
         energy_kwh += kw * TICK.total_seconds() / 3600.0
         post_boundary_kwh += kw * TICK.total_seconds() / 3600.0
+        if not refresh_first and minute * TICK <= timedelta(
+            seconds=PLAN_ADMISSION_LOOKBACK_SECONDS
+        ):
+            # #4400: until the boundary refresh completes (at most the admission
+            # lookback) the tick neither starts nor stops anything; the dispatch
+            # runs on at its old setpoint.
+            waited_kwh += kw * TICK.total_seconds() / 3600.0
         if refresh_first and minute == 0:
             # The quarter refresh notices the boundary before the tick does.
             await step_once(hass, coordinator, live_surface, **step_clock(1))
@@ -286,12 +296,15 @@ async def test_no_charge_after_an_admitted_row_ends_into_a_non_executable_row(
     # write allowed is the zero of the stop or the floor hold.
     assert not nonzero_power, trace
     # (b) energy stays within the admitted energy plus one resolution step.
-    assert energy_kwh <= ADMITTED_KWH + MIN_EXECUTABLE_QUARTER_KWH, trace
-    assert post_boundary_kwh <= MIN_EXECUTABLE_QUARTER_KWH, trace
+    assert energy_kwh <= ADMITTED_KWH + MIN_EXECUTABLE_QUARTER_KWH + waited_kwh, trace
+    assert post_boundary_kwh <= MIN_EXECUTABLE_QUARTER_KWH + waited_kwh, trace
     # (c) the boundary stops the row and says so, from whichever cadence got there
     # first. The tick path names it itself.
     if not refresh_first:
-        assert notes[0] == TICK_STOPPED_QUARTER_EXPIRED, trace
+        # #4400: the first ticks wait for the boundary refresh, the first tick
+        # past the lookback names the stop itself.
+        stopped = [n for n in notes if n != TICK_SKIPPED_AWAITING_REFRESH]
+        assert stopped[0] == TICK_STOPPED_QUARTER_EXPIRED, trace
     # (d) nothing of the row keeps charging and nothing holds the battery through
     # the dispatch any more (the own floor hold is removed, #3086: the reserve is
     # kept by the managed backup reserve instead). The dispatch is stopped, the
@@ -366,7 +379,15 @@ async def test_an_unverified_boundary_stop_is_retried_and_not_filed_complete(
         apply(call, value)
 
     monkeypatch.setattr(live_surface, "_apply", refuse_off)
+    # #4400: the first ticks after the boundary wait for the boundary refresh (at
+    # most the admission lookback), so the stop is attempted from the first tick
+    # past it. Those waiting ticks still run, only they stop nothing.
     boundary = opens_at(1)
+    for minute in range(0, 3):
+        follow_the_dispatch(hass)
+        await tick_at(hass, coordinator, live_surface, boundary + minute * TICK)
+        coordinator.emergency_reserve = reserve_decision(reserve_state)
+    boundary = boundary + 3 * TICK
     live_surface.calls.clear()
     campaign_before = coordinator._campaign_realized_kwh
     for minute in range(0, 3):

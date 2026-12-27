@@ -27,6 +27,21 @@ views:
         }}
 
 
+        {% set nh = (state_attr(''sensor.alpha_ems_lp_plan_series'', ''step_minutes'')
+        | float(15)) / 60 %}{% set nw = namespace(row=none) %}{% for r in state_attr(''sensor.alpha_ems_lp_plan_series'',
+        ''quarters'') | default([], true) %}{% if nw.row is none and as_timestamp(r[''start''])
+        <= as_timestamp(now()) and as_timestamp(now()) < as_timestamp(r[''start''])
+        + nh * 3600 %}{% set nw.row = r %}{% endif %}{% endfor %}**Now (this quarter):**
+        {% if nw.row is none %}-{% else %}{% set a = nw.row[''action''] %}{% set kw
+        = (nw.row[''battery_kw''] | abs) if nw.row[''battery_kw''] is number else
+        0 %}{% if a == ''charge'' and nw.row[''import_kw''] is number and nw.row[''import_kw'']
+        > 0 %}Charge from grid{% elif a == ''charge'' %}Charge from solar{% elif a
+        == ''discharge'' %}Discharge to the house{% elif a == ''export'' %}Export{%
+        elif a == ''self_consume'' and kw > 0 %}Battery covers house load{% else %}Hold
+        (no action){% endif %}{% if kw > 0 and a != ''hold'' %}, {{ ''%.1f'' | format(kw)
+        }} kW{% endif %}{% endif %}
+
+
         **Best alternative:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
         ''alternative'') }}
 
@@ -54,7 +69,7 @@ views:
   - type: grid
     cards:
     - type: markdown
-      title: Upcoming actions
+      title: Next planned actions
       content: '{% set h = (state_attr(''sensor.alpha_ems_lp_plan_series'', ''step_minutes'')
         | float(15)) / 60 %}
 
@@ -63,8 +78,8 @@ views:
         {% for r in state_attr(''sensor.alpha_ems_lp_plan_series'', ''quarters'')
         | default([], true) %}
 
-        {% set sc = as_timestamp(r[''start'']) >= as_timestamp(now()) - h * 3600 and
-        r[''action''] == ''self_consume'' and r[''battery_kw''] is number and r[''battery_kw'']
+        {% set sc = as_timestamp(r[''start'']) >= as_timestamp(now()) and r[''action'']
+        == ''self_consume'' and r[''battery_kw''] is number and r[''battery_kw'']
         < 0 %}{% if sc and ns.run %}{% set ns.end = as_timestamp(r[''start'']) + h
         * 3600 %}{% set ns.kwh = ns.kwh + (r[''battery_kw''] | abs) * h %}{% set ns.soc
         = r[''soc_pct''] %}
@@ -79,7 +94,7 @@ views:
         {{ ns.soc | round(0) | int }} %{% endif %}
 
         {% set ns.run = false %}{% endif %}{% if ns.n < 8 and as_timestamp(r[''start''])
-        >= as_timestamp(now()) - h * 3600 %}
+        >= as_timestamp(now()) %}
 
         {% set kwh = (r[''battery_kw''] | abs) * h %}
 
@@ -342,6 +357,12 @@ views:
       title: 'Forecast: solar production'
       entities:
       - sensor.alpha_ems_expected_pv
+    - type: markdown
+      title: Expected EV charging
+      content: |-
+        **EV charging today:** {% if states('sensor.alpha_ems_expected_ev_charging_today') in ['unknown', 'unavailable', 'none', ''] -%}{{ state_attr('sensor.alpha_ems_expected_ev_charging_today', 'unavailable_reason_text') | default(state_attr('sensor.alpha_ems_expected_ev_charging_today', 'unavailable_reason'), true) | default('Not calculated (no reason reported)', true) }}{%- else -%}{{ states('sensor.alpha_ems_expected_ev_charging_today') }} kWh{%- endif %}
+
+        **EV charging tomorrow:** {% if states('sensor.alpha_ems_expected_ev_charging_tomorrow') in ['unknown', 'unavailable', 'none', ''] -%}{{ state_attr('sensor.alpha_ems_expected_ev_charging_tomorrow', 'unavailable_reason_text') | default(state_attr('sensor.alpha_ems_expected_ev_charging_tomorrow', 'unavailable_reason'), true) | default('Not calculated (no reason reported)', true) }}{%- else -%}{{ states('sensor.alpha_ems_expected_ev_charging_tomorrow') }} kWh{%- endif %}
   - type: grid
     cards:
     - type: conditional
