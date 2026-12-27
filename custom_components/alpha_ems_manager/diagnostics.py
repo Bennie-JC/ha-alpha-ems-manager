@@ -152,6 +152,7 @@ from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.evidence_sections import ev_discharge_quarters
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.hold_settlement import SCHEMA as HOLD_SETTLEMENT_SCHEMA
+from .ems.insight.negative_prices import rolling_negative_prices
 from .ems.insight.performance_windows import build_performance_windows, hold_counts
 from .ems.insight.plan_execution import planned_vs_ceiling
 from .ems.insight.plan_inputs import row_value
@@ -3571,6 +3572,7 @@ def _decision_days_block(coordinator: Any) -> dict[str, Any]:
         "read_only": False,
         "refused_rows": 0,
         "rows": [],
+        "negative_prices": {"7d": {}, "30d": {}},
         "reason": None,
     }
     store = getattr(coordinator, "decision_day_store", None)
@@ -3581,6 +3583,7 @@ def _decision_days_block(coordinator: Any) -> dict[str, Any]:
         rows = store.rows()
         block["rows_stored"] = len(rows)
         block["bytes_estimate"] = len(json.dumps(rows, default=str))
+        block["negative_prices"] = rolling_negative_prices(rows)
         block["read_only"] = bool(store.read_only)
         block["refused_rows"] = int(store.refused)
         block["rows"] = rows[-DECISION_DAY_MIN_RETENTION_DAYS:]

@@ -91,7 +91,7 @@ def _full():
 def test_field_set_and_schema() -> None:
     row = _full()
     assert tuple(row) == dr.FIELDS
-    assert row["schema"] == dr.SCHEMA == 2
+    assert row["schema"] == dr.SCHEMA == 3
     assert row["date"] == "2026-03-02"
     assert row["missed_eur"] == 0.7 and row["tariff"] == "dynamic"
     assert row["regime"] == "post_netting" and row["minutes_below_reserve"] == 15
