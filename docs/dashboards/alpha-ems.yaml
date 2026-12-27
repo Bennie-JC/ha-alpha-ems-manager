@@ -274,6 +274,71 @@ views:
       - sensor.alpha_ems_expected_net_export
       - sensor.alpha_ems_expected_energy_cost
       - sensor.alpha_ems_expected_pv
+  - type: grid
+    cards:
+    - type: markdown
+      title: Energy expectation
+      content: '{% set pt = state_attr(''sensor.alpha_ems_expected_net_import'', ''plan_totals'')
+        %}
+
+        | | Rest of today | Tomorrow | Horizon |
+
+        |---|---:|---:|---:|
+
+        | PV (kWh) | {% set v = pt[''rest_of_today''][''pv''] if pt else none %}{%
+        if v is number %}{{ v | round(1) }}{% else %}-{% endif %} | {% set v = pt[''tomorrow''][''pv'']
+        if pt else none %}{% if v is number %}{{ v | round(1) }}{% else %}-{% endif
+        %} | {% set v = pt[''horizon''][''pv''] if pt else none %}{% if v is number
+        %}{{ v | round(1) }}{% else %}-{% endif %} |
+
+        | House (kWh) | {% set v = pt[''rest_of_today''][''house''] if pt else none
+        %}{% if v is number %}{{ v | round(1) }}{% else %}-{% endif %} | {% set v
+        = pt[''tomorrow''][''house''] if pt else none %}{% if v is number %}{{ v |
+        round(1) }}{% else %}-{% endif %} | {% set v = pt[''horizon''][''house'']
+        if pt else none %}{% if v is number %}{{ v | round(1) }}{% else %}-{% endif
+        %} |
+
+        | Charge (kWh) | {% set v = pt[''rest_of_today''][''charge''] if pt else none
+        %}{% if v is number %}{{ v | round(1) }}{% else %}-{% endif %} | {% set v
+        = pt[''tomorrow''][''charge''] if pt else none %}{% if v is number %}{{ v
+        | round(1) }}{% else %}-{% endif %} | {% set v = pt[''horizon''][''charge'']
+        if pt else none %}{% if v is number %}{{ v | round(1) }}{% else %}-{% endif
+        %} |
+
+        | Discharge (kWh) | {% set v = pt[''rest_of_today''][''discharge''] if pt
+        else none %}{% if v is number %}{{ v | round(1) }}{% else %}-{% endif %} |
+        {% set v = pt[''tomorrow''][''discharge''] if pt else none %}{% if v is number
+        %}{{ v | round(1) }}{% else %}-{% endif %} | {% set v = pt[''horizon''][''discharge'']
+        if pt else none %}{% if v is number %}{{ v | round(1) }}{% else %}-{% endif
+        %} |
+
+        | Import (kWh) | {% set v = pt[''rest_of_today''][''import''] if pt else none
+        %}{% if v is number %}{{ v | round(1) }}{% else %}-{% endif %} | {% set v
+        = pt[''tomorrow''][''import''] if pt else none %}{% if v is number %}{{ v
+        | round(1) }}{% else %}-{% endif %} | {% set v = pt[''horizon''][''import'']
+        if pt else none %}{% if v is number %}{{ v | round(1) }}{% else %}-{% endif
+        %} |
+
+        | Export (kWh) | {% set v = pt[''rest_of_today''][''export''] if pt else none
+        %}{% if v is number %}{{ v | round(1) }}{% else %}-{% endif %} | {% set v
+        = pt[''tomorrow''][''export''] if pt else none %}{% if v is number %}{{ v
+        | round(1) }}{% else %}-{% endif %} | {% set v = pt[''horizon''][''export'']
+        if pt else none %}{% if v is number %}{{ v | round(1) }}{% else %}-{% endif
+        %} |
+
+        | Cost (EUR) | {% set v = states(''sensor.alpha_ems_expected_energy_cost'')
+        | float(none) %}{% if v is number %}{{ v | round(1) }}{% else %}-{% endif
+        %} | {% set v = state_attr(''sensor.alpha_ems_expected_energy_cost'', ''tomorrow_eur'')
+        %}{% if v is number %}{{ v | round(1) }}{% else %}-{% endif %} | {% set v
+        = state_attr(''sensor.alpha_ems_expected_energy_cost'', ''horizon_eur'') %}{%
+        if v is number %}{{ v | round(1) }}{% else %}-{% endif %} |
+
+
+        **Horizon start:** {{ state_attr(''sensor.alpha_ems_expected_net_import'',
+        ''horizon_start'') | default(''-'', true) }} · **Horizon end:** {{ state_attr(''sensor.alpha_ems_expected_net_import'',
+        ''horizon_end'') | default(''-'', true) }} · **Prices estimated from:** {{
+        state_attr(''sensor.alpha_ems_expected_net_import'', ''prices_estimated_from'')
+        | default(''-'', true) }}'
 - type: sections
   title: Solar
   path: solar
