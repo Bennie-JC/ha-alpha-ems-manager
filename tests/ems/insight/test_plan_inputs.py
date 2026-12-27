@@ -3,12 +3,14 @@
 import copy
 import json
 import math
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 from custom_components.alpha_ems_manager.ems.insight.plan_inputs import (
+    COLUMNS,
     PLAN_INPUT_SCHEMA_VERSION,
     build_plan_input_record,
+    estimated_for,
 )
 
 N = 96
@@ -200,3 +202,48 @@ def test_v2_record_is_json_safe_with_non_finite_extras():
     )
     json.dumps(rec, allow_nan=False)
     assert all(r[7:] == [None, None, None] for r in rec["rows"])
+
+
+def _est_record(start, flags, v=2):
+    rows = [[None] * 8 + [f, None] for f in flags]
+    return {
+        "v": v,
+        "start": start.isoformat(),
+        "columns": list(COLUMNS),
+        "steps": len(flags),
+        "step_h": 0.25,
+        "rows": rows,
+    }
+
+
+def test_estimated_for_reads_the_right_step_of_the_newest_record():
+    t0 = datetime(2026, 1, 5, 10, 0, tzinfo=UTC)
+    old = _est_record(t0, [0, 0, 0, 0])
+    new = _est_record(t0 + timedelta(minutes=15), [0, 1, 0])
+    # Step 1 of the newest record is 10:30; the old record says 0 there.
+    assert estimated_for([old, new], t0 + timedelta(minutes=30)) == (1, None)
+    assert estimated_for([new, old], t0 + timedelta(minutes=30)) == (1, None)
+    assert estimated_for([old, new], t0) == (0, None)
+
+
+def test_estimated_for_without_a_covering_record():
+    t0 = datetime(2026, 1, 5, 10, 0, tzinfo=UTC)
+    rec = _est_record(t0, [1, 1])
+    assert estimated_for([], t0) == (None, "no_plan_input_record")
+    assert estimated_for([rec], t0 - timedelta(minutes=15)) == (
+        None,
+        "no_plan_input_record",
+    )
+    assert estimated_for([rec], t0 + timedelta(minutes=30)) == (
+        None,
+        "no_plan_input_record",
+    )
+
+
+def test_estimated_for_v1_record_and_null_cell():
+    t0 = datetime(2026, 1, 5, 10, 0, tzinfo=UTC)
+    v1 = {"v": 1, "steps": 4, "step_h": 0.25, "rows": [[0.0] * 7] * 4}
+    assert estimated_for([v1], t0) == (None, "plan_input_v1")
+    v1_start = dict(_est_record(t0, [1]), columns=list(COLUMNS[:7]))
+    assert estimated_for([v1_start], t0) == (None, "plan_input_v1")
+    assert estimated_for([_est_record(t0, [None])], t0) == (None, "no_flag")

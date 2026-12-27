@@ -218,6 +218,11 @@ HISTORY_FIELDS = {
     "planned_battery_kw",
     "planned_battery_kwh",
     "price",
+    "export_price_eur_kwh",
+    "market_price_eur_kwh",
+    "grid_net_kwh",
+    "price_estimated",
+    "price_estimated_reason",
     "measured_battery_kw",
     "measured_battery_kwh",
     "measured_source",
@@ -871,3 +876,30 @@ def test_unsampled_quarter_of_real_tracker_has_reason() -> None:
 )
 def test_helper_passes_clean_and_old_format_rows(row) -> None:
     assert battery_discharged_during_ev(row) is False
+
+
+def test_history_entry_new_price_fields_default_to_none() -> None:
+    row = history_entry(_trace(measured_grid_kw=None))
+    for key in (
+        "export_price_eur_kwh",
+        "market_price_eur_kwh",
+        "grid_net_kwh",
+        "price_estimated",
+        "price_estimated_reason",
+    ):
+        assert row[key] is None
+
+
+def test_history_entry_grid_net_kwh_is_a_quarter_of_the_net_mean() -> None:
+    assert history_entry(_trace(measured_grid_kw=2.0))["grid_net_kwh"] == 0.5
+    assert history_entry(_trace(measured_grid_kw=-1.2))["grid_net_kwh"] == -0.3
+
+
+def test_history_entry_stores_the_prices_tuple() -> None:
+    row = history_entry(_trace(), prices=(-0.01, -0.05, 1, None))
+    assert row["export_price_eur_kwh"] == -0.01
+    assert row["market_price_eur_kwh"] == -0.05
+    assert row["price_estimated"] == 1 and row["price_estimated_reason"] is None
+    row = history_entry(_trace(), prices=(None, None, None, "no_flag"))
+    assert row["price_estimated"] is None
+    assert row["price_estimated_reason"] == "no_flag"

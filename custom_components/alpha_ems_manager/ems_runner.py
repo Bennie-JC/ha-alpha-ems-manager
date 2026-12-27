@@ -371,7 +371,7 @@ from .ems.insight.plan_execution import (
     PlanExecutionTrace,
     UnplannedQuarter,
 )
-from .ems.insight.plan_inputs import build_plan_input_record
+from .ems.insight.plan_inputs import build_plan_input_record, estimated_for
 from .ems.insight.recovery_label import (
     RecoveryContext,
     RecoveryStep,
@@ -521,6 +521,7 @@ from .ems_bridge import (
     solve_joint_gated,
     usage_ratio_for,
 )
+from .ems_evidence_store import SECTION_PLAN_INPUTS
 from .ems_history import (
     FixedSeriesForecaster,
     add_back_flexible,
@@ -5742,7 +5743,13 @@ class ShadowRunner:
                 (SECTION_EXECUTION, execution),
                 (
                     SECTION_QUARTER_HISTORY,
-                    history_entry(trace, capacity_kwh, meter_basis, raw_flow),
+                    history_entry(
+                        trace,
+                        capacity_kwh,
+                        meter_basis,
+                        raw_flow,
+                        self._history_prices(coordinator, trace, tz),
+                    ),
                 ),
             )
             for section, entry in entries:
@@ -5757,6 +5764,39 @@ class ShadowRunner:
             self._fill_history_gaps(store, trace, day, tz)
         except Exception:
             _LOGGER.debug("Evidence quarter record failed", exc_info=True)
+
+    @staticmethod
+    def _history_prices(
+        coordinator: Any, trace: Any, tz: Any
+    ) -> tuple[Any, Any, Any, Any]:
+        """``(export, market, price_estimated, reason)`` of a closed quarter.
+
+        Export and market price come from ``priced_quarters()`` by quarter
+        start, the estimated flag from the plan-input archive of the quarter's
+        day and the day before. A failing lookup leaves its values None.
+        """
+        export = market = estimated = reason = None
+        try:
+            priced = getattr(coordinator, "priced_quarters", None)
+            for start, mkt, _imp, exp in priced() if callable(priced) else ():
+                if start == trace.slot_start:
+                    export, market = exp, mkt
+                    break
+        except Exception:
+            _LOGGER.debug("Quarter price lookup failed", exc_info=True)
+        try:
+            store = getattr(coordinator, "evidence_store", None)
+            day = trace.slot_start.astimezone(tz).date()
+            records: list[Any] = []
+            for d in (day - timedelta(days=1), day):
+                section = (store.get_day(d.isoformat()) or {}).get(
+                    SECTION_PLAN_INPUTS
+                ) or {}
+                records.extend(section.get("records") or ())
+            estimated, reason = estimated_for(records, trace.slot_start)
+        except Exception:
+            _LOGGER.debug("Quarter estimated flag lookup failed", exc_info=True)
+        return export, market, estimated, reason
 
     @staticmethod
     def _record_shadow_boiler_row(coordinator: Any, trace: Any, tz: Any) -> None:
