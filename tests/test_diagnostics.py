@@ -2633,6 +2633,40 @@ async def test_parameter_provenance_reports_the_derived_wear(
     )
 
 
+@pytest.mark.parametrize("basis", ["current", "marginal", "throughput_bound"])
+async def test_wear_derivation_chain_matches_resolved_wear(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, basis: str
+) -> None:
+    """The chain reads the same resolution as ``wear_cost.value``."""
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "battery_wear_basis": basis,
+            "battery_investment_eur": 10000.0,
+            "battery_subsidy_eur": 0.0,
+        },
+    )
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "wear_cost"
+    ]
+    chain = block["wear_derivation_chain"]
+    assert len(chain) == 17
+    assert chain["applied_eur_per_dc_kwh"]["value"] == block["value"]
+    assert chain["wear_basis"]["value"] == basis
+    assert chain["net_investment_eur"]["value"] == block["inputs"]["net_investment_eur"]
+    assert chain["average_eur_per_dc_kwh"]["value"] == block["average_eur_per_dc_kwh"]
+    assert (
+        chain["wear_basis_eur_per_dc_kwh"]["value"]
+        == block["wear_basis_eur_per_dc_kwh"]
+    )
+    if basis == "current":
+        assert chain["marginal_factor"]["value"] == block["marginal_factor"]
+    else:
+        assert chain["marginal_factor"]["value"] is None
+        assert chain["marginal_factor_binding"]["value"] == "not_applicable"
+
+
 async def test_wear_cost_block_shape_and_value(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -2701,6 +2735,7 @@ async def test_wear_cost_block_shape_and_value(
         "basis",
         "time_bound",
         "calendar_ageing",
+        "wear_derivation_chain",
         "wear_rate_audit",
     }
     assert block["wear_rate_audit"]["applied_now"] == block["value"]
