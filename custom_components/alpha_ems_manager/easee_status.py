@@ -25,6 +25,9 @@ STATUS_CHARGING = "charging"
 #: The Easee word for a charger that waits for authorization (RFID / app). Same
 #: literal as the EV status sensor state in ``ems/ev/plan_view.py`` by design.
 EASEE_STATUS_AWAITING_AUTHORIZATION = "awaiting_authorization"
+#: Status values where a ``start`` release is sent (once per off->on write
+#: cycle). Deliberately not part of ``STATUS_RESUMABLE``.
+STATUS_RELEASABLE = frozenset({EASEE_STATUS_AWAITING_AUTHORIZATION})
 _NO_STATE = frozenset({"unknown", "unavailable", "", "none"})
 
 

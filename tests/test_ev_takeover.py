@@ -378,3 +378,34 @@ def test_other_words_at_deadline_still_takeover_failed(monkeypatch, word):
     _round(coord, T0)
     _round(coord, T0 + timedelta(seconds=EV_TAKEOVER_CONFIRM_S + 1))
     assert coord.ems_shadow.ev_takeover_failure == "takeover_failed"
+
+
+def _start_calls(calls):
+    return [
+        s
+        for s in _sent(calls)
+        if s[1] == "action_command" and s[2]["action_command"] == "start"
+    ]
+
+
+def test_ac1_awaiting_authorization_sends_one_start_before_the_limit(monkeypatch):
+    coord, _, calls = _world(monkeypatch, status="awaiting_authorization")
+    _round(coord, T0)
+    sent = _sent(calls)
+    assert [(d, s) for d, s, _ in sent] == [
+        ("easee", "action_command"),
+        ("easee", "set_charger_dynamic_limit"),
+    ]
+    assert sent[0][2] == {"device_id": DEV, "action_command": "start"}
+
+
+def test_ac6_start_count_stays_one_over_ten_cycles_until_authorization_required(
+    monkeypatch,
+):
+    coord, _, calls = _world(monkeypatch, status="awaiting_authorization")
+    _round(coord, T0)
+    for i in range(10):
+        _round(coord, T0 + timedelta(seconds=EV_TAKEOVER_CONFIRM_S + 1 + i))
+    assert coord.ems_shadow.ev_takeover_failure == "authorization_required"
+    assert coord.ev_charge_now is False
+    assert len(_start_calls(calls)) == 1

@@ -2,9 +2,10 @@
 
 Home Assistant adapter, kept outside the pure ``ems/`` core. It turns an
 :class:`EvIntent` into one limit call, ``easee.set_charger_dynamic_limit``
-(``_call_limit``), preceded only for the manual "charge now" switch by one
-``easee.action_command`` with the action ``resume`` (``_call_action``) when the
-charger is paused or awaiting start. Both calls need ALL of these:
+(``_call_limit``), preceded by at most one
+``easee.action_command`` (``_send_release``): ``resume`` for the manual switch
+when the charger is paused or awaiting start, ``start`` (both paths, once per
+off->on write cycle) when it awaits authorization. Both calls need ALL of these:
 
 * the option ``ev_control_stage`` is exactly ``live`` (default ``shadow``: the
   hard shadow gate, nothing is sent, the result is ``skipped``/``ev_shadow``);
@@ -52,7 +53,7 @@ from .const import (
     DEFAULT_EV_MAX_CURRENT_A,
     EV_WRITE_TIME_TO_LIVE_MINUTES,
 )
-from .easee_status import STATUS_RESUMABLE, read_easee_status
+from .easee_status import STATUS_RELEASABLE, STATUS_RESUMABLE, read_easee_status
 from .ems.execution.actuator import Capabilities, Command
 from .ems.execution.ev import EvIntent
 from .ems.execution.ownership import Decision, OwnershipState, decide
@@ -229,6 +230,24 @@ async def _call_limit(hass: Any, body: dict[str, Any], extra: dict[str, Any]) ->
         raise
 
 
+#: The ``action_command`` values this writer may send (one named place).
+EASEE_ACTIONS = frozenset({"resume", "start"})
+
+
+async def _send_release(
+    hass: Any, device_id: str, action: str, extra: dict[str, Any]
+) -> None:
+    """Send one literal ``start`` or ``resume`` action (never a built value)."""
+    if action == "start":
+        await _call_action(
+            hass, {"device_id": device_id, "action_command": "start"}, extra
+        )
+    else:
+        await _call_action(
+            hass, {"device_id": device_id, "action_command": "resume"}, extra
+        )
+
+
 async def _call_action(hass: Any, body: dict[str, Any], extra: dict[str, Any]) -> None:
     """The one ``action_command`` write site (callers pass only ``resume``)."""
     # Test-only seam: identity in production.
@@ -367,18 +386,24 @@ async def async_write_ev_limit(
         "time_to_live": EV_WRITE_TIME_TO_LIVE_MINUTES,
     }
 
-    if manual and intent.on:
-        # Resume a paused charger first; the limit write follows. The status is
-        # read only here, after every gate and skip check has passed.
+    if intent.on:
+        # Release the charger first; the limit write follows. The status is read
+        # only here, after every gate and skip check has passed.
         status = read_easee_status(hass, options)
-        if status in STATUS_RESUMABLE:
+        action: str | None = None
+        if status in STATUS_RELEASABLE:
+            # Once per off->on write cycle (``resume_sent`` is reset by a
+            # written off intent).
+            if not state.resume_sent:
+                action = "start"
+        elif manual and status in STATUS_RESUMABLE:
+            action = "resume"
+        if action is not None:
             if not hass.services.has_service("easee", "action_command"):
                 return _result(state, WriteResult(SKIPPED, "resume_unavailable"))
             try:
-                await _call_action(
-                    hass,
-                    {"device_id": data["device_id"], "action_command": "resume"},
-                    _context(context_registry),
+                await _send_release(
+                    hass, data["device_id"], action, _context(context_registry)
                 )
             except Exception:
                 return _result(state, WriteResult(FAILED, "resume_failed"))
