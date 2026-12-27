@@ -1,0 +1,195 @@
+"""One plan authority between quarters (#4400).
+
+A frozen schedule A and a newer publication B that disagree: B acts where A has
+no row, and A must not act where B holds. Real coordinator, refresh and 60 s
+tick against a simulated inverter; all data is synthetic.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+from homeassistant.core import HomeAssistant
+
+from custom_components.alpha_ems_manager.alphaess_device import DISPATCH_ENABLE, DISPATCH_POWER
+from custom_components.alpha_ems_manager.ems.execution.decision import QuarterDecision
+from custom_components.alpha_ems_manager.execution import QuarterRow
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
+
+from .forecast_helpers import NORMAL, frozen, history_before, local, refresh_at, seed
+from .frank_capture import synthetic_day
+from .test_beta24_live_charge import (  # noqa: F401
+    LiveSurface,
+    charge_now_price,
+    live_coordinator,
+    live_surface,
+)
+from .test_economic_published import allow_trading
+from .test_stage_b_carry_forward import published
+
+pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
+
+
+def t(h, m, s=0):
+    return local(NORMAL, h, m) + timedelta(seconds=s)
+
+
+def pub(start, end, exec_rows, intent="grid_charge", pid="A"):
+    """A publication with one row per quarter; exec_rows = {start: kWh}."""
+    rows, q = [], start
+    while q < end:
+        kwh = exec_rows.get(q, 0.0)
+        exp = kwh if intent == "net_export" else 0.0
+        d = QuarterRow(
+            start=q,
+            end=q + timedelta(minutes=15),
+            battery_kwh=kwh,
+            grid_authorised_kwh=0.0 if exp else kwh,
+            grid_export_target_kwh=exp,
+            grid_export_caused_kwh=0.0,
+            desired_grid_kw=(-1 if exp else 1) * kwh * 4,
+        ).as_dict()
+        if not kwh:
+            d["executable"] = False
+            d["not_executable"] = "lp_other_intent"
+        rows.append(d)
+        q += timedelta(minutes=15)
+    total = sum(exec_rows.values())
+    extra = {}
+    if intent == "net_export":
+        extra = dict(intent=intent, purpose="net_export", grid_target_kwh=total)
+    return published(
+        start,
+        end,
+        plan_id=pid,
+        quarter_schedule=rows,
+        battery_target_kwh=total,
+        reserve_floor_kwh=1.0,
+        max_end_energy_kwh=None,
+        headroom_until=None,
+        **extra,
+    )
+
+
+async def setup(hass, config_data, frank, surface, decide):
+    c = await live_coordinator(hass, config_data)
+    seed(c, history_before(NORMAL))
+    frank.publish(today=synthetic_day(NORMAL, price_at=charge_now_price), tomorrow=None)
+    allow_trading(c, allow_grid_charging=True, allow_battery_export=True)
+    box = {"targets": ()}
+
+    async def targets(now, view, published_before=()):
+        return box["targets"]
+
+    c._async_live_targets = targets
+
+    def decision(now=None):
+        from custom_components.alpha_ems_manager import coordinator as m
+
+        moment = now or m.dt_util.now()
+        got = decide(moment) if decide else None
+        if got is None:
+            return None
+        action, power = got
+        return QuarterDecision(
+            start=moment,
+            action=action,
+            power_kw=power,
+            reason=None,
+            purchase_class=None,
+            floor_kwh=1.0,
+            plan_id="x",
+        )
+
+    c.current_quarter_decision = decision
+    return c, box
+
+
+def state(hass, c):
+    return hass.states.get(DISPATCH_ENABLE).state
+
+
+async def refresh(hass, c, surface, moment):
+    surface.at(moment)
+    await refresh_at(c, moment)
+    await hass.async_block_till_done()
+    return state(hass, c)
+
+
+async def tick(hass, c, surface, moment):
+    surface.at(moment)
+    with frozen(moment):
+        await c._async_physical_tick(moment)
+    await hass.async_block_till_done()
+    return state(hass, c)
+
+
+@pytest.mark.parametrize("case", ["earlier_higher_power", "no_earlier_run", "control_no_frozen_plan"])
+async def test_planned_charge_survives_tick(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface, case
+):
+    """AC-1: A has no executable row at 10:15, newer B has one; the charge survives the tick."""
+    earlier_run = case == "earlier_higher_power"
+    c, box = await setup(
+        hass,
+        config_data,
+        frank,
+        live_surface,
+        lambda now: ("charge", 6.965) if now >= t(10, 15) else ("charge", 9.0) if earlier_run else ("hold", 0.0),
+    )
+    first = t(9, 0) if earlier_run else t(9, 30)
+    a = pub(t(9, 0), t(14, 0), {first: 2.25, t(12, 0): 2.0}, pid="A")
+    b = pub(t(10, 15), t(14, 0), {t(10, 15): 1.74, t(12, 0): 2.0}, pid="B")
+    box["targets"] = () if case == "control_no_frozen_plan" else (a,)
+    await refresh(hass, c, live_surface, t(9, 0, 5))
+    if earlier_run:
+        await tick(hass, c, live_surface, t(9, 1, 10))
+    box["targets"] = (b,)
+    if earlier_run:
+        await tick(hass, c, live_surface, t(9, 15, 9))
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    started = await refresh(hass, c, live_surface, t(10, 15, 5))
+    after = await tick(hass, c, live_surface, t(10, 16, 10))
+    assert started == "on", "precondition: refresh did not start the planned charge"
+    assert after == "on", "tick stopped the freshly started planned charge"
+    # still running until the row ends
+    assert await tick(hass, c, live_surface, t(10, 29, 10)) == "on"
+
+
+@pytest.mark.parametrize("intent,move", [("grid_charge", "charge"), ("net_export", "export")])
+@pytest.mark.parametrize("with_decision", [True, False], ids=["decision_hold", "no_decision"])
+@pytest.mark.parametrize("continuing", [False, True], ids=["fresh", "continuing"])
+async def test_old_plan_against_new_hold(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    intent,
+    move,
+    with_decision,
+    continuing,
+):
+    """AC-2: A has an executable row at 10:15; the newer publication B holds there."""
+
+    def decide(now):
+        if not with_decision:
+            return None
+        return (move, 9.0) if continuing and now < t(10, 15) else ("hold", 0.0)
+
+    c, box = await setup(hass, config_data, frank, live_surface, decide)
+    rows = {t(10, 15): 2.0, t(12, 0): 2.0}
+    if continuing:
+        rows[t(10, 0)] = 2.0
+    box["targets"] = (pub(t(10, 0), t(14, 0), rows, intent=intent, pid="A"),)
+    await refresh(hass, c, live_surface, t(9, 45, 5))
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    if continuing:
+        await tick(hass, c, live_surface, t(10, 1, 10))
+        assert await tick(hass, c, live_surface, t(10, 14, 10)) == "on"
+    box["targets"] = (pub(t(10, 30), t(14, 0), {t(12, 0): 2.0}, intent=intent, pid="B"),)
+    await refresh(hass, c, live_surface, t(10, 15, 5))
+    await tick(hass, c, live_surface, t(10, 15, 9))
+    a2 = await tick(hass, c, live_surface, t(10, 16, 10))
+    assert a2 == "off", f"old plan still {move}s while new plan holds"
