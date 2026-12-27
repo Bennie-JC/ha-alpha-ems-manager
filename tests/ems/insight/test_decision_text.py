@@ -217,9 +217,15 @@ def test_with_multiday_tradeoff_is_byte_identical_without_a_line() -> None:
 
 
 def test_with_multiday_tradeoff_stays_within_the_state_limit() -> None:
-    out = with_multiday_tradeoff("x" * MAX_STATE_CHARS, _line("en"))
+    base = "Now: holding the battery."
+    out = with_multiday_tradeoff(base, _line("en"))
     assert len(out) <= MAX_STATE_CHARS
     assert out.endswith("(estimate).")
+    assert out.startswith(base)
+    # a base that already fills the limit keeps itself, never a cut line
+    long = " ".join([f"Sentence number {i} is here." for i in range(20)])
+    out = with_multiday_tradeoff(long, _line("en"))
+    assert len(out) <= MAX_STATE_CHARS and out.endswith(".")
 
 
 def test_terminal_share_texts_define_share_without_claiming_the_gain_is_built_from_it():
@@ -417,3 +423,157 @@ def test_state_text_skips_a_best_alternative_that_rounds_to_zero() -> None:
     assert "Best rejected" not in _text(
         Action.DISCHARGE, ben, CONFIRMED, "en", None, tiny
     )
+
+
+# --- never cut mid-sentence; full text attributes (#4586) ---
+
+import ast  # noqa: E402
+from dataclasses import replace as _replace  # noqa: E402
+
+import pytest  # noqa: E402
+
+from custom_components.alpha_ems_manager.ems.insight import (  # noqa: E402
+    decision_text as _dt,
+)
+from custom_components.alpha_ems_manager.ems.insight.decision_text import (  # noqa: E402
+    append_note,
+    explain_native_mode,
+    explain_refused_charge,
+    fit_state_text,
+    full_text,
+    holding_benefit_note,
+    with_holding_benefit,
+)
+
+_ENDS = (".", "!", "?")
+
+
+def _sentences(n: int, size: int) -> list[str]:
+    return [f"S{i} {'w' * size}." for i in range(n)]
+
+
+@pytest.mark.parametrize("total", [254, 255, 256])
+def test_fit_state_text_limit_edges(total: int) -> None:
+    first = "A" + "a" * 99 + "."
+    second = "B" + "b" * (total - len(first) - 3) + "."
+    out = fit_state_text([first, second])
+    assert len(out) <= MAX_STATE_CHARS
+    assert out.endswith(_ENDS)
+    if total <= MAX_STATE_CHARS:
+        assert out == f"{first} {second}"
+    else:
+        assert out == first
+
+
+def test_fit_state_text_cuts_only_an_oversized_first_sentence_at_a_word() -> None:
+    out = fit_state_text(["word " * 100 + "end."])
+    assert len(out) <= MAX_STATE_CHARS
+    assert out.endswith("...")
+    assert "wor..." not in out
+
+
+def test_beta113_text_is_not_cut_mid_word() -> None:
+    base = (
+        "Now: holding the battery. Estimated benefit EUR 0.12 versus discharging "
+        "the battery for own consumption (estimate, based on the plan). "
+        "Expected remaining discharge today is covered by the plan opzichten."
+    )
+    line = (
+        "Vasthouden voor morgen: beste prijs vandaag nog €0,10/kWh, morgen "
+        "€0,25/kWh; 3,00 kWh verschoven, netto ca. €0,30 na rendement en "
+        "slijtage (schatting)."
+    )
+    out = fit_state_text([base, line])
+    assert len(out) <= MAX_STATE_CHARS and out.endswith(_ENDS)
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_append_note_keeps_full_text_and_fits_short(lang: str) -> None:
+    base = " ".join(_sentences(3, 60))
+    ex = explain_held_at_reserve()
+    ex = _replace(ex, text_en=base, text_nl=base, text_full_en="", text_full_nl="")
+    notes = ["Gate note " + "g" * 80 + ".", "Holding " + "h" * 80 + "."]
+    for note in notes:
+        ex = append_note(ex, note, note)
+    short = ex.text_en if lang == "en" else ex.text_nl
+    assert len(short) <= MAX_STATE_CHARS and short.endswith(_ENDS)
+    full = full_text(ex, lang)
+    for sentence in _sentences(3, 60) + notes:
+        assert sentence in full
+    assert full.startswith(short)
+    assert len(full) > MAX_STATE_CHARS
+
+
+def test_append_note_none_is_a_no_op_and_short_stays_equal_to_full() -> None:
+    ex = explain_held_at_reserve()
+    assert append_note(ex, None, None) is ex
+    out = append_note(ex, "Note one.", "Notitie een.")
+    assert out.text_en == out.text_full_en
+    assert out.text_nl == out.text_full_nl
+
+
+@pytest.mark.parametrize(
+    "ex",
+    [
+        explain_held_at_reserve("18:30"),
+        explain_refused_charge("precautionary_buy_blocked"),
+        explain_native_mode(),
+        explain_decision(
+            Action.HOLD,
+            _step(),
+            CONFIRMED,
+            soc0_kwh=5.0,
+            import_price=0.3,
+            export_price=0.05,
+            wear_eur_per_ac_kwh=0.02,
+        ),
+    ],
+)
+def test_full_text_equals_short_text_when_nothing_dropped(ex) -> None:
+    assert ex.text_full_en == ex.text_en
+    assert ex.text_full_nl == ex.text_nl
+
+
+def test_full_text_falls_back_to_short_text() -> None:
+    ex = explain_held_at_reserve()
+    bare = _replace(ex, text_full_en="", text_full_nl="")
+    assert full_text(bare, "en") == bare.text_en
+    assert full_text(bare, "nl") == bare.text_nl
+
+
+def test_wrappers_never_slice() -> None:
+    base = " ".join(_sentences(5, 50))
+    for out in (
+        with_holding_benefit(base, 1.5, "en"),
+        with_holding_benefit(base, 1.5, "nl"),
+        with_multiday_tradeoff(base, "Holding for tomorrow: " + "x" * 120 + "."),
+    ):
+        assert len(out) <= MAX_STATE_CHARS and out.endswith(_ENDS)
+    assert with_holding_benefit(base, 0, "en") == base
+    assert holding_benefit_note(None, "en") is None
+
+
+def test_no_state_slice_remains_in_the_note_sites() -> None:
+    import custom_components.alpha_ems_manager.ems_runner as runner
+
+    def slices(path: str, skip: set[str]) -> list[str]:
+        tree = ast.parse(Path(path).read_text())
+        hits: list[str] = []
+        for fn in ast.walk(tree):
+            if not isinstance(fn, ast.FunctionDef):
+                continue
+            if fn.name in skip:
+                continue
+            for node in ast.walk(fn):
+                if isinstance(node, ast.Subscript) and isinstance(
+                    node.slice, ast.Slice
+                ):
+                    src = ast.unparse(node)
+                    if "MAX_STATE_CHARS" in src or "room" in src:
+                        hits.append(f"{fn.name}: {src}")
+        return hits
+
+    # fit_state_text is the one place that may cut (an oversized first sentence)
+    assert slices(_dt.__file__, {"fit_state_text"}) == []
+    assert slices(runner.__file__, set()) == []
+    assert not hasattr(runner, "_with_gate_note")

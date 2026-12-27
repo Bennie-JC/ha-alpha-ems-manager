@@ -85,10 +85,11 @@ def test_hold_gets_the_tradeoff_line_and_the_holding_benefit(monkeypatch) -> Non
         coord.decision_explanation.text_nl,
     ):
         assert len(text) <= 255
-    en = coord.decision_explanation.text_en
+    en = coord.decision_explanation.text_full_en
+    assert coord.decision_explanation.text_en.endswith((".", "!", "?"))
     assert "Holding for tomorrow" in en and "4.00 kWh moved" in en
     assert "€0.40/kWh" in en and "net about €0.56" in en  # 4*(0.36-0.2-0.02)
-    assert "Vasthouden voor morgen" in coord.decision_explanation.text_nl
+    assert "Vasthouden voor morgen" in coord.decision_explanation.text_full_nl
     # AC-5: both come from the one plan; the benefit sentence is still there
     assert "Holding is estimated to earn €0.37 versus" in en
     # AC-4/6: display only, nothing sent, plan untouched
@@ -99,14 +100,14 @@ def test_hold_gets_the_tradeoff_line_and_the_holding_benefit(monkeypatch) -> Non
 def test_hold_text_is_unchanged_without_better_tomorrow(monkeypatch) -> None:
     runner, coord, inputs, outcome, now = _hold_setup(monkeypatch)
     runner._set_decision_explanation(coord, inputs, outcome, None, now)
-    with_line = coord.decision_explanation.text_en
+    with_line = coord.decision_explanation.text_full_en
     runner2, coord2, inputs2, outcome2, now = _hold_setup(
         monkeypatch, tomorrow_price=0.10
     )
     runner2._set_decision_explanation(coord2, inputs2, outcome2, None, now)
-    assert "Holding for tomorrow" not in coord2.decision_explanation.text_en
-    assert coord2.decision_explanation.text_en != with_line
-    assert with_line.startswith(coord2.decision_explanation.text_en[:40])
+    assert "Holding for tomorrow" not in coord2.decision_explanation.text_full_en
+    assert coord2.decision_explanation.text_full_en != with_line
+    assert with_line.startswith(coord2.decision_explanation.text_full_en[:40])
 
 
 def test_non_hold_text_never_gets_the_line(monkeypatch) -> None:
@@ -140,11 +141,11 @@ def test_feature_changes_only_the_text_never_the_plan_or_sends(monkeypatch) -> N
     off = coord2.decision_explanation
     assert plan_on == list(outcome2.plan.steps) == plan_before
     assert sends_on == list(coord2.hass.services.mock_calls) == []
-    assert off.text_en != on.text_en and on.text_en.startswith(off.text_en[:40])
-    # every other field is identical; only the two texts differ
-    assert dc_replace(on, text_en="", text_nl="") == dc_replace(
-        off, text_en="", text_nl=""
-    )
+    assert off.text_full_en != on.text_full_en
+    assert on.text_full_en.startswith(off.text_full_en[:40])
+    # every other field is identical; only the texts differ
+    blank = {"text_en": "", "text_nl": "", "text_full_en": "", "text_full_nl": ""}
+    assert dc_replace(on, **blank) == dc_replace(off, **blank)
 
 
 def test_line_and_holding_benefit_follow_the_same_plan(monkeypatch) -> None:
@@ -166,6 +167,6 @@ def test_line_and_holding_benefit_follow_the_same_plan(monkeypatch) -> None:
         runner._set_holding_benefit(coord, inputs, outcome)
         assert seen[-1] is outcome.plan
         runner._set_decision_explanation(coord, inputs, outcome, None, now)
-        en = coord.decision_explanation.text_en
+        en = coord.decision_explanation.text_full_en
         assert f"Holding is estimated to earn {benefit} versus" in en
         assert f"{kwh * 4:.2f} kWh moved" in en

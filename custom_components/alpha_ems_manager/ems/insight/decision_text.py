@@ -9,8 +9,9 @@ called an estimate, and it is never shown on unconfirmed tariffs.
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..optimizer.result import StepPlan
 from ..tariffs.assessment import TariffAssessment
@@ -89,6 +90,66 @@ class DecisionExplanation:
     best_alternative_benefit_eur: float | None = None
     best_alternative_cost_eur: float | None = None
     best_alternative_reason: str | None = None
+    #: Complete texts (display only). Empty means "same as ``text_*``".
+    text_full_en: str = ""
+    text_full_nl: str = ""
+
+
+def full_text(explanation: DecisionExplanation, lang: str) -> str:
+    """Complete text of ``explanation``; falls back to the short ``text_*``."""
+    if lang == "nl":
+        return explanation.text_full_nl or explanation.text_nl
+    return explanation.text_full_en or explanation.text_en
+
+
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
+_ELLIPSIS = "..."
+
+
+def fit_state_text(parts: Sequence[str], limit: int = MAX_STATE_CHARS) -> str:
+    """Join whole sentences of ``parts`` in order within ``limit`` characters.
+
+    Never slices a sentence: trailing sentences that do not fit are dropped.
+    The first sentence is always kept; only when it alone is too long it is cut
+    at the last word boundary and closed with an ellipsis.
+    """
+    sentences = [
+        sentence
+        for part in parts
+        for sentence in _SENTENCE_SPLIT.split(part.strip())
+        if sentence
+    ]
+    if not sentences:
+        return ""
+    out = sentences[0]
+    if len(out) > limit:
+        room = limit - len(_ELLIPSIS)
+        cut = out[:room]
+        if not out[room].isspace() and " " in cut:
+            cut = cut.rsplit(" ", 1)[0]
+        return cut.rstrip(" ,;:-") + _ELLIPSIS
+    for sentence in sentences[1:]:
+        if len(out) + 1 + len(sentence) > limit:
+            break
+        out = f"{out} {sentence}"
+    return out
+
+
+def append_note(
+    explanation: DecisionExplanation, note_en: str | None, note_nl: str | None
+) -> DecisionExplanation:
+    """Append a note per language: short form fitted, full form complete."""
+    if not note_en and not note_nl:
+        return explanation
+    full_en = " ".join(p for p in (full_text(explanation, "en"), note_en) if p)
+    full_nl = " ".join(p for p in (full_text(explanation, "nl"), note_nl) if p)
+    return replace(
+        explanation,
+        text_en=fit_state_text([full_en]),
+        text_nl=fit_state_text([full_nl]),
+        text_full_en=full_en,
+        text_full_nl=full_nl,
+    )
 
 
 #: LP actions that the held-at-reserve state replaces (one shared rule).
@@ -304,10 +365,11 @@ def explain_decision(
         ),
         assessment,
     )
-    texts = {
-        lang: _text(action, benefit, assessment, lang, recovery, best)[:MAX_STATE_CHARS]
+    full = {
+        lang: _text(action, benefit, assessment, lang, recovery, best)
         for lang in ("en", "nl")
     }
+    texts = {lang: fit_state_text([full[lang]]) for lang in full}
     best_show = best.benefit_eur is not None and not is_recovery
     if is_recovery:
         best_reason: str | None = RECOVERY_REASON
@@ -317,6 +379,8 @@ def explain_decision(
         action=action.value,
         text_en=texts["en"],
         text_nl=texts["nl"],
+        text_full_en=full["en"],
+        text_full_nl=full["nl"],
         benefit_eur=round(benefit.benefit_eur, 2) if show else None,
         alternative=benefit.alternative,
         tariffs_confirmed=assessment.confirmed,
@@ -357,8 +421,10 @@ def explain_held_at_reserve(
         nl += f" Volgende geplande batterijactie: {next_moment}."
     return DecisionExplanation(
         action=Action.HOLD.value,
-        text_en=en[:MAX_STATE_CHARS],
-        text_nl=nl[:MAX_STATE_CHARS],
+        text_en=fit_state_text([en]),
+        text_nl=fit_state_text([nl]),
+        text_full_en=en,
+        text_full_nl=nl,
         benefit_eur=None,
         alternative=HOLD_ALTERNATIVE,
         tariffs_confirmed=tariffs_confirmed,
@@ -393,14 +459,14 @@ def explain_refused_charge(
     """
     en = _REFUSED_PHRASE_EN.get(reason or "", "the plan is not executed")
     nl = _REFUSED_PHRASE_NL.get(reason or "", "het plan wordt niet uitgevoerd")
+    full_en = f"Now: holding. The planned charge is not executed: {en}."
+    full_nl = f"Nu: vasthouden. De geplande lading wordt niet uitgevoerd: {nl}."
     return DecisionExplanation(
         action=Action.HOLD.value,
-        text_en=f"Now: holding. The planned charge is not executed: {en}."[
-            :MAX_STATE_CHARS
-        ],
-        text_nl=f"Nu: vasthouden. De geplande lading wordt niet uitgevoerd: {nl}."[
-            :MAX_STATE_CHARS
-        ],
+        text_en=fit_state_text([full_en]),
+        text_nl=fit_state_text([full_nl]),
+        text_full_en=full_en,
+        text_full_nl=full_nl,
         benefit_eur=None,
         alternative=HOLD_ALTERNATIVE,
         tariffs_confirmed=tariffs_confirmed,
@@ -414,15 +480,17 @@ def explain_native_mode(reserve_held: bool | None = None) -> DecisionExplanation
     ``reserve_held`` is the fresh read-back verdict of the managed reserve;
     ``held_at_reserve`` is only True when it is True.
     """
+    en = "Now: the inverter runs its own mode; the EMS is not steering the battery."
+    nl = (
+        "Nu: de omvormer draait in zijn eigen modus; het EMS stuurt de "
+        "batterij niet aan."
+    )
     return DecisionExplanation(
         action="native",
-        text_en=(
-            "Now: the inverter runs its own mode; the EMS is not steering the battery."
-        ),
-        text_nl=(
-            "Nu: de omvormer draait in zijn eigen modus; het EMS stuurt de "
-            "batterij niet aan."
-        ),
+        text_en=en,
+        text_nl=nl,
+        text_full_en=en,
+        text_full_nl=nl,
         benefit_eur=None,
         alternative=HOLD_ALTERNATIVE,
         tariffs_confirmed=False,
@@ -431,21 +499,25 @@ def explain_native_mode(reserve_held: bool | None = None) -> DecisionExplanation
     )
 
 
+def holding_benefit_note(benefit_eur: float | None, lang: str) -> str | None:
+    """Sentence on the holding benefit; ``None`` unless it is positive."""
+    if benefit_eur is None or benefit_eur <= 0:
+        return None
+    amount = _euro(benefit_eur, lang)
+    if lang == "nl":
+        return (
+            f"Vasthouden levert geschat {amount} op ten opzichte van nu "
+            "ontladen (schatting)."
+        )
+    return f"Holding is estimated to earn {amount} versus discharging now (estimate)."
+
+
 def with_holding_benefit(text: str, benefit_eur: float | None, lang: str) -> str:
     """Append the holding benefit to ``text``; unchanged unless it is positive."""
-    if benefit_eur is None or benefit_eur <= 0:
+    note = holding_benefit_note(benefit_eur, lang)
+    if note is None:
         return text
-    amount = _euro(benefit_eur, lang)
-    note = (
-        f"Vasthouden levert geschat {amount} op ten opzichte van nu "
-        "ontladen (schatting)."
-        if lang == "nl"
-        else f"Holding is estimated to earn {amount} versus discharging now (estimate)."
-    )
-    room = MAX_STATE_CHARS - len(note) - 1
-    if room <= 0:
-        return note[:MAX_STATE_CHARS]
-    return f"{text[:room]} {note}"
+    return fit_state_text([text, note])
 
 
 def multiday_tradeoff_line(
@@ -515,7 +587,4 @@ def with_multiday_tradeoff(text: str, line: str | None) -> str:
     """Append ``line`` to ``text`` within the state limit; unchanged if None."""
     if not line:
         return text
-    room = MAX_STATE_CHARS - len(line) - 1
-    if room <= 0:
-        return line[:MAX_STATE_CHARS]
-    return f"{text[:room]} {line}"
+    return fit_state_text([text, line])

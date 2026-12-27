@@ -1606,7 +1606,6 @@ def test_resolver_headroom_does_not_carry_into_non_netting_quarters():
 
 # --- per-charge net-benefit gate (solve_joint_gated) -----------------------------
 
-from custom_components.alpha_ems_manager import ems_runner as _runner  # noqa: E402
 from custom_components.alpha_ems_manager.ems.assets.battery import (  # noqa: E402
     BatterySpec,
     EfficiencyBand,
@@ -1801,10 +1800,25 @@ def test_snapshot_threshold_reaches_the_problem_with_a_non_default_value():
 
 
 def test_gate_note_is_appended_within_the_state_limit():
+    from dataclasses import replace
+
+    from custom_components.alpha_ems_manager.ems.insight.decision_text import (
+        append_note,
+        explain_held_at_reserve,
+    )
+
     note = "Planned grid charge skipped: expected net benefit is below the minimum."
-    out = _runner._with_gate_note("x" * 400, note)
-    assert out.endswith(note) and len(out) <= 255
-    assert _runner._with_gate_note("Hold.", note) == f"Hold. {note}"
+    base = explain_held_at_reserve("18:30")
+    long = " ".join(f"Sentence {i} is here." for i in range(20))
+    ex = replace(base, text_en=long, text_nl=long, text_full_en="", text_full_nl="")
+    out = append_note(ex, note, note)
+    assert len(out.text_en) <= 255 and out.text_en.endswith(".")
+    assert out.text_full_en.endswith(note) and long in out.text_full_en
+    hold = replace(
+        base, text_en="Hold.", text_nl="Hold.", text_full_en="", text_full_nl=""
+    )
+    short = append_note(hold, note, note)
+    assert short.text_en == f"Hold. {note}" == short.text_full_en
 
 
 def test_cpy_reason_distinguishes_missing_exposure_and_non_dict_days():
