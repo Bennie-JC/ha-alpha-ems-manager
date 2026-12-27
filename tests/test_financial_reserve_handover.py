@@ -2135,12 +2135,14 @@ async def test_real_step_write_sequence_is_the_same_with_and_without_the_tradeof
     _real_step_setup(s, view, soc, 15.0)
     runner, _, inputs, outcome, now = _hold_setup(monkeypatch)
     if not feature:
-        monkeypatch.setattr(ems_runner, "multiday_tradeoff_line", lambda *a, **k: None)
+        monkeypatch.setattr(
+            ems_runner, "multiday_tradeoff_net_eur", lambda *a, **k: None
+        )
     s.coord.insight = SimpleNamespace(next_action=Action.HOLD)
     s.coord.holding_benefit = {"benefit_eur": 0.37}
     runner._set_decision_explanation(s.coord, inputs, outcome, None, now)
     text = s.coord.decision_explanation.text_en
-    assert ("Holding for tomorrow" in text) is feature
+    assert ("for tomorrow" in text) is feature
 
     await s.coord._async_backup_reserve_step(_NOW)
     # identical recorded sends in both runs: one raise to floor(96.4) = 96
