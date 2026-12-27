@@ -37,6 +37,7 @@ from .const import (
     DEFAULT_ALLOW_GRID_CHARGING,
     DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
+    DEFAULT_INVERTER_AC_MAX_KW,
     DEFAULT_STEERING,
     EXECUTION_INTENT_GRID_CHARGE,
     GRID_PHASE_VOLTAGE_V,
@@ -975,7 +976,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         _LOGGER.info("Export price above import price at %d step(s); clamped", clamped)
     ac = snap.inverter_max_ac_kw
     if ac is None:
-        ac = battery.max_charge_kw + battery.max_discharge_kw
+        ac = DEFAULT_INVERTER_AC_MAX_KW
     if final:
         # Final prices carry no tariff: the runner's flags mark the netting quarters.
         netted = any(snap.netting_quarters[off : off + steps])
