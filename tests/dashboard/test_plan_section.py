@@ -1195,3 +1195,63 @@ def test_every_reason_code_in_source_has_a_card_text():
         assert code in DECISION_REASON_CODES, code
         for lang in ("en", "nl"):
             assert f"decision_reason_{code}" in TITLES[lang], (code, lang)
+
+
+def test_decision_card_shows_best_alternative_fields():
+    out = _decision_out(
+        {
+            "alternative": "hold",
+            "benefit_eur": 0.3,
+            "best_alternative": "self_consume",
+            "best_alternative_benefit_eur": 0.21,
+            "best_alternative_reason": None,
+        }
+    )
+    assert "**Best alternative:** self_consume" in out
+    assert "**Benefit (estimate):** 0.21 EUR" in out
+
+
+def test_decision_card_best_alternative_none_uses_its_reason():
+    out = _decision_out(
+        {
+            "alternative": "hold",
+            "benefit_eur": 0.3,
+            "best_alternative": None,
+            "best_alternative_benefit_eur": None,
+            "best_alternative_reason": "recovery_charge",
+            "reasons": ["no_alternative"],
+        }
+    )
+    assert "**Best alternative:** not calculated (" in out
+    assert "**Benefit (estimate):** not calculated (" in out
+    assert TITLES["en"]["decision_reason_recovery_charge"] in out
+    assert TITLES["en"]["decision_reason_no_alternative"] not in out
+
+
+def test_decision_card_unknown_best_alternative_reason_has_fallback():
+    out = _decision_out({"best_alternative_reason": "brand_new"})
+    assert "(" + TITLES["en"]["decision_reason_other"] + " (brand_new))" in out
+
+
+def test_every_reason_code_p2246_emits_is_in_decision_reason_codes():
+    import importlib
+
+    from custom_components.alpha_ems_manager.dashboard.titles import (
+        DECISION_REASON_CODES,
+    )
+
+    db = importlib.import_module(
+        "custom_components.alpha_ems_manager.ems.insight.decision_benefit"
+    )
+
+    for code in (
+        db.CLAMPED_REASON,
+        db.NO_ALTERNATIVE_REASON,
+        db.NEGATIVE_BENEFIT_REASON,
+        db.RECOVERY_REASON,
+        db.NO_COST_INPUT_REASON,
+        db.NO_HOLD_RUN_REASON,
+    ):
+        assert code in DECISION_REASON_CODES, code
+    assert "recovery_charge" in DECISION_REASON_CODES
+    assert "no_cost_input" in DECISION_REASON_CODES

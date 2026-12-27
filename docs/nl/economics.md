@@ -342,6 +342,30 @@ Het diagnostiekblok `savings_definitions` toont elk cijfer met `level`, `days`, 
 
 ---
 
+## Voordeel van een beslissing: beste verworpen alternatief
+
+*Alleen weergave.* Voor elk kwartier (één planstap) noemen de beslissingstekst en de
+beslissingskaart het goedkoopste alternatief dat het plan heeft verworpen en wat de
+gekozen stap daar tegenover bespaart.
+
+- **Voordeel per kwartier** (`best_alternative_benefit_eur`) = kosten van het goedkoopste
+  verworpen alternatief min kosten van de gekozen stap.
+- **Kosten** = importkosten + slijtage van de batterij - exportopbrengst - waarde van de
+  energie die in de batterij blijft (opgeslagen-energiewaarde).
+- **`hold`**: de batterij blijft ongebruikt, dus er is geen slijtageterm en geen
+  opgeslagen-waardeterm, omdat de laadtoestand niet verandert. Het huis importeert wat de
+  gekozen stap uit de batterij dekte.
+- **`self_consume`**: de batterij dekt alleen de importbehoefte van het huis, dus de
+  ontlading is daartoe begrensd. Het alternatief telt niet mee als het huis niets van het
+  net nodig heeft.
+- De bijbehorende attributen zijn `best_alternative`, `best_alternative_cost_eur` en
+  `best_alternative_reason` (waarom er geen voordeel getoond wordt, bijvoorbeeld
+  `no_alternative` of `recovery_charge`). Zonder berekend voordeel toont de kaart
+  "niet berekend" met die reden.
+
+Dit cijfer is **niet** `benefit_eur`. `benefit_eur` (gebruikt door de schrijfpoorten)
+vergelijkt alleen met het alternatief hold en blijft ongewijzigd.
+
 ## Waarom er geen winst per handel is
 
 Je zou verwachten: "deze laadbeurt leverde € 0,43 op". Dat publiceert Alpha EMS bewust
