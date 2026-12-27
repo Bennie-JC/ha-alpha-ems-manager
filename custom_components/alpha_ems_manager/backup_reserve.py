@@ -178,6 +178,7 @@ class WriteGateRules:
     last_slot_min_benefit_eur: float
     last_slot_min_quarters: int
     charge_protect_horizon_s: float
+    max_raise_s: float
 
 
 def write_gate_rules() -> WriteGateRules:
@@ -190,6 +191,7 @@ def write_gate_rules() -> WriteGateRules:
         last_slot_min_benefit_eur=FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
         last_slot_min_quarters=FINANCIAL_LAST_SLOT_MIN_QUARTERS,
         charge_protect_horizon_s=FINANCIAL_CHARGE_PROTECT_HORIZON_S,
+        max_raise_s=FINANCIAL_MAX_RAISE_S,
     )
 
 
@@ -320,6 +322,26 @@ def effective_reserve(
     elif emergency is not None:
         level = max(level, float(emergency))
     return min(device.BACKUP_RESERVE_MAX, max(device.BACKUP_RESERVE_MIN, round(level)))
+
+
+def financial_level_needs_write(raised: int | None, target: float, soc: float) -> bool:
+    """Whether holding ``target`` at ``soc`` needs a new or changed raise write.
+
+    ``raised`` is the level of the running raise (``None``: none). Mirrors the
+    level choice of ``BackupReserveWriter._financial_level``. False only while a
+    raise is active and the level for this target stays inside the hysteresis
+    band of the raised level (nothing to write).
+    """
+    wanted = effective_reserve(None, target, soc)
+    if raised is None or wanted is None:
+        return True
+    cap = effective_reserve(None, soc, soc) or raised
+    new = min(wanted, cap)
+    if raised <= cap and 0 < raised - new < FINANCIAL_SMALL_DROP_PCT:
+        return False  # a small plan lowering still within the SoC cap is ignored
+    if cap < raised:
+        return True  # the SoC cap lowers the level: a write
+    return abs(new - raised) >= FINANCIAL_HYSTERESIS_PCT
 
 
 @dataclass
@@ -1628,24 +1650,17 @@ class BackupReserveWriter:
         """The financial level currently raised in the inverter, else ``None``."""
         return self._fin_level if self._fin_raised else None
 
+    @property
+    def financial_raised_until_ts(self) -> float | None:
+        """End (epoch s) of the financial raise in force, else ``None``."""
+        return self._fin_until_utc if self._fin_raised else None
+
     def financial_target_needs_write(self, target: float, soc: float) -> bool:
         """Whether holding ``target`` now would need a new or changed raise write.
 
-        Read only; mirrors the level choice of ``_financial_level``. False only
-        while a raise is active and the level for this target stays inside the
-        hysteresis band of the raised level (nothing to write).
+        Read only; see ``financial_level_needs_write``.
         """
-        raised = self.financial_raised_level
-        wanted = effective_reserve(None, target, soc)
-        if raised is None or wanted is None:
-            return True
-        cap = effective_reserve(None, soc, soc) or raised
-        new = min(wanted, cap)
-        if raised <= cap and 0 < raised - new < FINANCIAL_SMALL_DROP_PCT:
-            return False  # a small plan lowering still within the SoC cap is ignored
-        if cap < raised:
-            return True  # the SoC cap lowers the level: a write
-        return abs(new - raised) >= FINANCIAL_HYSTERESIS_PCT
+        return financial_level_needs_write(self.financial_raised_level, target, soc)
 
     @property
     def financial_writes_remaining(self) -> int:

@@ -13,22 +13,39 @@ benefit, then the minimum number of quarters. The minimum write interval
 delays a write; a hold whose window ends before the interval allows its write
 is infeasible as ``hold_interval_blocked`` (the live gate records no skip for
 this case).
+
+A hold the running raise already covers needs no write: it passes no gate and
+uses no slot. It is covered when it starts before the end of the raise (which
+ends at the next value discharge at the latest) and the writer's level rule
+asks for no write, after the coordinator's remembered-level rule. The start SoC
+is the planned one, so this stays an estimate; an unknown SoC, capacity, level
+or end counts as "needs a write".
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
 from ...backup_reserve import (
+    effective_reserve,
+    financial_level_needs_write,
     financial_plan_slots,
     would_be_worthy,
     write_gate_rules,
 )
-from .financial_reserve_target import HOLD_EPSILON_KW, _instant, _is_hold, _number
+from .financial_reserve_target import (
+    HOLD_EPSILON_KW,
+    _instant,
+    _is_hold,
+    _is_value_discharge,
+    _number,
+    charge_before_discharge,
+    next_value_discharge,
+)
 
 REASON_BUDGET_SPENT = "hold_budget_spent"
 REASON_LAST_SLOT_RESERVED = "hold_last_slot_reserved"
@@ -49,6 +66,22 @@ class PlannedHold:
     benefit_eur: float | None = None
     hold_value_eur: float | None = None
     protects_charge: bool = False
+    #: Planned SoC percent at the start; None unknown.
+    start_soc_pct: float | None = None
+    #: A charge follows the start before the next value discharge.
+    charge_follows: bool = False
+    #: Start of the next value discharge after the hold start (epoch s).
+    discharge_ts: float | None = None
+
+
+@dataclass(frozen=True)
+class ActiveRaise:
+    """The financial raise in force: its level, remembered target and end."""
+
+    level: int
+    until_ts: float
+    #: The coordinator's remembered target; None without one.
+    target: float | None = None
 
 
 @dataclass(frozen=True)
@@ -63,6 +96,7 @@ class AssessConfig:
     #: Reassert writes already used today (they share the raise cap).
     reasserts_used_today: int = 0
     now_ts: float = 0.0
+    active_raise: ActiveRaise | None = None
 
 
 @dataclass(frozen=True)
@@ -116,6 +150,66 @@ def _gate_benefit(hold: PlannedHold) -> float | None:
     return None
 
 
+def _runs_at(running: ActiveRaise | None, hold: PlannedHold) -> bool:
+    return running is not None and hold.start_ts < running.until_ts
+
+
+def _live_target(hold: PlannedHold, running: ActiveRaise | None) -> int | None:
+    """The target the coordinator would hand over at the start of ``hold``.
+
+    The planned SoC rounded down; while the raise runs and a charge follows, a
+    higher value gives way to the remembered level. None with an unknown SoC.
+    """
+    soc = _number(hold.start_soc_pct)
+    if soc is None:
+        return None
+    target = min(100, math.floor(soc))
+    if (
+        running is not None
+        and _runs_at(running, hold)
+        and running.target is not None
+        and target > running.target
+        and hold.charge_follows
+    ):
+        return int(running.target)
+    return target
+
+
+def _covered_target(hold: PlannedHold, running: ActiveRaise | None) -> int | None:
+    """Target of ``hold`` when ``running`` covers it without a write, else None."""
+    target = _live_target(hold, running)
+    if target is None or running is None or not _runs_at(running, hold):
+        return None
+    # The writer's level rule, the SoC cap included.
+    soc = float(hold.start_soc_pct)  # type: ignore[arg-type]
+    if financial_level_needs_write(running.level, target, soc):
+        return None
+    return target
+
+
+def _raise_after_write(
+    hold: PlannedHold, running: ActiveRaise | None, max_raise_s: float
+) -> ActiveRaise | None:
+    """The raise in force after the write of ``hold`` (None: not knowable).
+
+    A write during a running raise keeps its end; a new raise ends at the next
+    value discharge, at most ``max_raise_s`` after the hold start.
+    """
+    target = _live_target(hold, running)
+    if target is None:
+        return None
+    level = effective_reserve(None, target, hold.start_soc_pct)
+    if level is None:
+        return None
+    if running is not None and _runs_at(running, hold):
+        until_ts = running.until_ts
+    else:
+        until_ts = hold.start_ts + max_raise_s
+        if hold.discharge_ts is not None:
+            until_ts = min(until_ts, hold.discharge_ts)
+    return ActiveRaise(level, until_ts, target)
+
+
 def assess(
     plan_holds: Sequence[PlannedHold],
     charges: Sequence[float],
@@ -127,6 +221,8 @@ def assess(
     ``charges`` are charge start times (epoch s); a charge lying ahead of a hold
     (within the budget day) keeps a slot back unless that hold protects it.
     ``writes_used_today`` counts the financial raise writes already made today.
+    ``config.active_raise`` is followed through the replay: an accepted write
+    becomes the new raise, a refused hold releases it (as the live gate does).
     """
     rules = write_gate_rules()
     used = int(writes_used_today)
@@ -138,7 +234,13 @@ def assess(
     )
     verdicts: list[HoldVerdict] = []
     needed = 0
+    running = config.active_raise
     for hold in sorted(plan_holds, key=lambda h: h.start_ts):
+        covered = _covered_target(hold, running)
+        if running is not None and covered is not None:
+            running = replace(running, target=covered)
+            verdicts.append(HoldVerdict(hold.start_ts, True, None))
+            continue
         end_ts = (
             config.day_end_ts
             if config.day_end_ts is not None
@@ -178,8 +280,47 @@ def assess(
             used += 1
             needed += 1
             last_write_ts = write_ts
+            running = _raise_after_write(hold, running, rules.max_raise_s)
+        else:
+            running = None
         verdicts.append(HoldVerdict(hold.start_ts, reason is None, reason))
     return FeasibilityResult(tuple(verdicts), needed, int(writes_used_today))
+
+
+def active_raise(
+    rows: Sequence[dict[str, Any]],
+    now: datetime,
+    level: int | None,
+    target: float | None,
+    until_ts: float | None,
+) -> ActiveRaise | None:
+    """The raise in force, ended by the first value discharge of ``rows``.
+
+    ``None`` without a level or an end, or when the plan discharges now.
+    """
+    if level is None or until_ts is None:
+        return None
+    for i, row in enumerate(rows):
+        start = _instant(row.get("start"))
+        if start is None or not _is_value_discharge(row):
+            continue
+        following = _instant(rows[i + 1].get("start")) if i + 1 < len(rows) else None
+        end = following or start + timedelta(seconds=_QUARTER_S)
+        if end > now:
+            until_ts = min(until_ts, max(start, now).timestamp())
+            break
+    if until_ts <= now.timestamp():
+        return None
+    return ActiveRaise(level, until_ts, target)
+
+
+def _start_soc_pct(row: dict[str, Any], capacity_kwh: float | None) -> float | None:
+    """SoC percent at the start of ``row`` from its start energy."""
+    energy = _number(row.get("soc_start_kwh"))
+    capacity = _number(capacity_kwh)
+    if energy is None or capacity is None or capacity <= 0:
+        return None
+    return round(energy / capacity * 100.0, 3)
 
 
 def holds_from_rows(
@@ -188,11 +329,13 @@ def holds_from_rows(
     day_end: datetime,
     benefit_eur: float | None,
     hold_value_eur: float | None,
+    capacity_kwh: float | None = None,
 ) -> tuple[list[PlannedHold], list[float]]:
     """Hold windows and charge starts of the plan from ``now`` to ``day_end``.
 
     Every window carries the plan's overall benefit and hold value (the plan
     does not split them per window), so the shadow is an approximation there.
+    The start SoC comes from ``soc_start_kwh`` and ``capacity_kwh``.
     """
     starts = [_instant(r.get("start")) if isinstance(r, dict) else None for r in rows]
     items = [(s, r) for s, r in zip(starts, rows, strict=True) if s is not None]
@@ -217,6 +360,10 @@ def holds_from_rows(
             begin = max(start, now)
             if begin < day_end:
                 after_power = _number(after.get("battery_kw")) if after else None
+                current = i
+                while current < j and items[current + 1][0] <= begin:
+                    current += 1
+                discharge = next_value_discharge(rows, begin)
                 holds.append(
                     PlannedHold(
                         start_ts=begin.timestamp(),
@@ -225,6 +372,11 @@ def holds_from_rows(
                         hold_value_eur=hold_value_eur,
                         protects_charge=(
                             after_power is not None and after_power > HOLD_EPSILON_KW
+                        ),
+                        start_soc_pct=_start_soc_pct(items[current][1], capacity_kwh),
+                        charge_follows=charge_before_discharge(rows, begin),
+                        discharge_ts=(
+                            None if discharge is None else discharge.timestamp()
                         ),
                     )
                 )

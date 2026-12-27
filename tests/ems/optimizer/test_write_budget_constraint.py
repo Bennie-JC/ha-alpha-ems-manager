@@ -264,6 +264,9 @@ class _Writer:
     def __init__(self, used):
         self.used = used
 
+    financial_raised_level = None
+    financial_raised_until_ts = None
+
     def write_counters(self, _day):
         return self.used, 0, None
 
@@ -339,6 +342,23 @@ async def test_runner_on_forbids_the_infeasible_holds(monkeypatch) -> None:  # A
     record = runner.write_budget
     assert record["enabled"] is True and record["solves"] == 2
     assert record["cost_with"] is not None and record["cost_without"] is not None
+
+
+async def test_runner_rows_carry_the_start_energy_of_each_step(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    seen = []
+    monkeypatch.setattr(
+        mod,
+        "write_budget_infeasible_steps",
+        lambda _coordinator, rows, _now: seen.append(rows) or frozenset(),
+    )
+    _r, _c, outcome, _out, _calls = await _runner_pass(monkeypatch, True, 0)
+    ends = [s.soc_kwh for s in outcome.plan.steps]
+    assert [r["soc_start_kwh"] for r in seen[0]] == [
+        FIXTURES["four_peaks"].soc0_kwh,
+        *ends[:-1],
+    ]
 
 
 async def test_runner_on_nothing_infeasible_is_one_solve(monkeypatch) -> None:
