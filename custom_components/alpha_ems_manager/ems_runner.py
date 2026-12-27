@@ -4928,10 +4928,13 @@ class ShadowRunner:
                     _LOGGER.debug("No-battery-command check failed", exc_info=True)
                 action: str | None = None
                 price: float | None = None
+                row_export_kwh: float | None = None
+                row_battery_kwh: float | None = None
                 try:
-                    action = str(
-                        plan_to_quarter_rows(outcome.plan, now, allow_grid)[0].action
-                    )
+                    first_row = plan_to_quarter_rows(outcome.plan, now, allow_grid)[0]
+                    action = str(first_row.action)
+                    row_export_kwh = float(first_row.grid_export_target_kwh)
+                    row_battery_kwh = float(first_row.battery_kwh)
                 except Exception:
                     _LOGGER.debug("Plan-execution action read failed", exc_info=True)
                 try:
@@ -4960,6 +4963,8 @@ class ShadowRunner:
                     price=price,
                     hold_value_eur_kwh=hold_value,
                     tz=view.tz,
+                    grid_export_target_kwh=row_export_kwh,
+                    row_battery_kwh=row_battery_kwh,
                 )
             except Exception:
                 _LOGGER.debug("Plan-execution plan failed", exc_info=True)

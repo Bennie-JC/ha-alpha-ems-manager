@@ -204,6 +204,22 @@ def over_limit_fields(trace: QuarterTrace) -> dict[str, Any]:
     }
 
 
+def dispatch_diagnostic_fields(trace: QuarterTrace | None = None) -> dict[str, Any]:
+    """The planned row fields and the last dispatch clamp of a quarter.
+
+    Diagnostics only. ``dispatch_limit_reason`` is the ``DISPATCH_LIMIT_*`` value
+    that last bounded the setpoint (None when no clamp applied or unknown) and
+    ``dispatch_pre_clamp_kw`` the value before that clamp. Rows stored before
+    these keys existed simply lack them; readers use ``.get``.
+    """
+    return {
+        "grid_export_target_kwh": getattr(trace, "grid_export_target_kwh", None),
+        "battery_kwh": getattr(trace, "row_battery_kwh", None),
+        "dispatch_limit_reason": getattr(trace, "dispatch_limit_reason", None),
+        "dispatch_pre_clamp_kw": getattr(trace, "dispatch_pre_clamp_kw", None),
+    }
+
+
 def history_entry(
     trace: QuarterTrace,
     capacity_kwh: float | None = None,
@@ -298,6 +314,7 @@ def history_entry(
         "ev_charger_kwh": trace.ev_charger_kwh,
         "ev_charger_reason": trace.ev_charger_reason
         or ("no_samples" if trace.ev_charger_kw is None else None),
+        **dispatch_diagnostic_fields(trace),
     }
 
 
@@ -373,6 +390,7 @@ def no_trace_history_entry(
         "ev_charger_kw": None,
         "ev_charger_kwh": None,
         "ev_charger_reason": reason,
+        **dispatch_diagnostic_fields(),
     }
 
 
