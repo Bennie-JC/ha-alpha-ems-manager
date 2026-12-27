@@ -932,6 +932,7 @@ from .execution import (
     recovery_row_open,
     remaining_authorised_kwh,
     stale_marker,
+    supersede_dropped_rows,
     supersede_schedule,
     target_as_published,
     withdrawal_basis,
@@ -16696,31 +16697,43 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         boundary_refresh = self._boundary_adoption_allowed(now)
         self._latch_quarter_decision(now, boundary_refresh)
         kept_recovery_row = self._recovery_exception_row(now)
-        if (
+        governs_quarter = (
             self._plan is not None
             and self._plan.has_opened(now)
             and now < self._plan.ends_at
+            and boundary_refresh
+        )
+        if (
+            governs_quarter
             and self._publication_complete
             and not self.execution_targets
-            and boundary_refresh
         ):
             # #4400: a completed LP cycle without any target replaces the
             # governing schedule: no executable row from this quarter on.
             self._plan = supersede_schedule(self._plan, now)
-        if (
-            self._carried is not None
-            and self._plan is not None
-            and self._plan.has_opened(now)
-            and now < self._plan.ends_at
-            and boundary_refresh
-        ):
+        adopted = False
+        if governs_quarter and self._carried is not None:
             # #4400: at a quarter boundary the newest publication governs.
             before = self._carried
             self._carried = adopt_newest_publication(
                 before, self.execution_targets, now
             )
-            if self._carried.plan_id != before.plan_id:
+            adopted = self._carried.plan_id != before.plan_id
+            if adopted:
                 self._rebase_delivered_to_publication(self._carried, now)
+        if (
+            governs_quarter
+            and not adopted
+            and self.execution_targets
+            and getattr(self, "_lp_cycle_completed", False)
+        ):
+            # #4400: a completed LP cycle that publishes only other rows, and
+            # no run took it: none is carried, or the carried run belongs to
+            # another campaign (``adopt_newest_publication`` skips it, as every
+            # LP window start has its own campaign). The opened schedule would
+            # still start a row the newest plan dropped. Only rows from this
+            # quarter on; an open recovery row is grafted back below.
+            self._plan = supersede_dropped_rows(self._plan, self.execution_targets, now)
         outcome = carry_forward(
             self._carried,
             self.execution_targets,

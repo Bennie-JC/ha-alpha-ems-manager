@@ -1589,6 +1589,68 @@ def supersede_schedule(
     return replace(plan, rows=rows)
 
 
+def publication_covers_row(targets: list[Target], row: QuarterRow) -> bool:
+    """Return whether any of ``targets`` has an executable row starting with ``row``."""
+    return any(
+        other.executable and other.start == row.start
+        for target in targets
+        for other in target.quarter_schedule
+    )
+
+
+def supersede_dropped_rows(
+    plan: AdmittedPlan,
+    targets: tuple[dict[str, Any], ...] | list[dict[str, Any]],
+    now: datetime,
+) -> AdmittedPlan:
+    """Return ``plan`` without the rows a newer publication no longer names (#4400).
+
+    The case :func:`supersede_schedule` leaves open: a completed cycle that does
+    publish, but only *other, later* rows. Without a carried run nothing adopts
+    that publication, so the opened schedule would keep its own later rows and
+    start one the newest plan dropped.
+
+    Only a publication of the schedule's own intent, issued after the schedule,
+    counts. While the schedule's own publication is still among ``targets`` it
+    keeps its rows. A row from the current quarter on that no such publication
+    names as executable is marked ``superseded``; earlier rows and rows a newer
+    publication still names stay as they are.
+    """
+    baseline = (
+        plan.target.issued_at
+        if plan.target is not None and plan.target.issued_at is not None
+        else plan.admitted_at
+    )
+    newer: list[Target] = []
+    for raw in targets:
+        target = parse_target(raw)
+        if target is None or target.intent != plan.intent:
+            continue
+        if target.plan_id == plan.plan_id:
+            return plan
+        issued = target.issued_at
+        if (
+            issued is not None
+            # An instant without a zone cannot be compared, so it is not newer.
+            and issued.tzinfo is not None
+            and baseline.tzinfo is not None
+            and issued > baseline
+        ):
+            newer.append(target)
+    if not newer:
+        return plan
+    cut = containing_quarter_start(now)
+    rows = tuple(
+        replace(row, not_executable="superseded")
+        if row.start >= cut
+        and row.executable
+        and not publication_covers_row(newer, row)
+        else row
+        for row in plan.rows
+    )
+    return replace(plan, rows=rows)
+
+
 def is_boundary_refresh(now: datetime) -> bool:
     """Return whether ``now`` is within the admission lookback of a quarter start.
 
