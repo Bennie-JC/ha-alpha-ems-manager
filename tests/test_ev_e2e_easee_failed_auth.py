@@ -19,7 +19,6 @@ from custom_components.alpha_ems_manager.easee_write import UNCHANGED, WRITTEN
 from custom_components.alpha_ems_manager.ems.ev.plan_view import (
     REASON_AWAITING_AUTHORIZATION,
     STATUS_AWAITING_AUTHORIZATION,
-    EvPlanView,
     derive_status,
 )
 
@@ -33,10 +32,6 @@ clock = _base.clock
 #: The releases the writer may send per off->on write cycle (``resume_sent``).
 RELEASE_LIMIT = 1
 CYCLES = RELEASE_LIMIT + 11
-
-
-def _view(reason: str) -> EvPlanView:
-    return EvPlanView(None, None, 0.0, None, reason, reason)
 
 
 def _run(charger: SimEasee, clock: Clock, monkeypatch) -> tuple[Harness, MagicMock]:
@@ -69,15 +64,48 @@ def test_refused_authorization_stops_at_the_release_limit(
 def test_refused_authorization_status_carries_the_reason(
     charger: SimEasee, clock: Clock, monkeypatch
 ) -> None:
-    h, _ = _run(charger, clock, monkeypatch)
-    # AC-1 / AC-3: every cycle ended in the same awaiting state, and that state
-    # maps to one status with one reason (no fault, no second message).
-    assert set(h.statuses) == {"awaiting_authorization"}
-    results = {
-        derive_status(_view(REASON_AWAITING_AUTHORIZATION), WRITTEN, None)
-        for _ in range(CYCLES)
-    }
-    assert results == {(STATUS_AWAITING_AUTHORIZATION, REASON_AWAITING_AUTHORIZATION)}
+    """The runner's own plan view, cycle by cycle, ends in one status and reason."""
+    monkeypatch.setattr(
+        "homeassistant.components.persistent_notification.async_create", MagicMock()
+    )
+    charger.refuse_authorization = True
+    charger.plugged = True
+    h = Harness(charger, clock)
+    published: list[tuple[str | None, str | None]] = []
+    for _ in range(CYCLES):
+        # The runner's EV input step sets this flag from the charger status.
+        h.runner._ev_awaiting_authorization = charger.status == (
+            "awaiting_authorization"
+        )
+        h.cycle(CHARGE_KW)
+        view = h.runner._ev_plan_view(h.coord, clock.now)
+        assert view is not None
+        published.append(
+            derive_status(
+                view,
+                h.runner.ev_write.last_result.status,
+                h.runner.ev_write.last_result.detail,
+            )
+        )
+    # AC-1: the reason comes out of the runner's view, not a hand-built one.
+    assert published[0] == (
+        STATUS_AWAITING_AUTHORIZATION,
+        REASON_AWAITING_AUTHORIZATION,
+    )
+    # AC-3: every cycle publishes that same single status; no fault, no second
+    # message appears for the failure.
+    assert len(set(published)) == 1
+
+
+def test_status_reason_follows_the_runner_flag(charger: SimEasee, clock: Clock) -> None:
+    """Counter-proof: without the awaiting flag the view no longer says so."""
+    charger.plugged = True
+    h = Harness(charger, clock)
+    h.runner._ev_awaiting_authorization = False
+    h.cycle(CHARGE_KW)
+    view = h.runner._ev_plan_view(h.coord, clock.now)
+    assert view is not None
+    assert view.reason != REASON_AWAITING_AUTHORIZATION
 
 
 def test_refused_authorization_creates_no_persistent_notification(
