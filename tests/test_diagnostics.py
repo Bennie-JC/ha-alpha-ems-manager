@@ -5111,7 +5111,12 @@ def test_diagnostics_finance_days_rows() -> None:
         "planned_cost_reason_counts",
     }
     assert block["baseline_meter_basis_by_day"] == {}
-    assert set(block["return_levels"]) == {"day", "last_7_days", "month"}
+    assert set(block["return_levels"]) == {
+        "day",
+        "last_7_days",
+        "last_7_days_by_regime",
+        "month",
+    }
     assert block["return_levels"]["day"]["realised_cost_eur"] == 4.0
     assert set(block["utilisation"]) == {"7d", "30d"}
     json.dumps(block)

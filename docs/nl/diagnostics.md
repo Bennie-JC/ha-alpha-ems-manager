@@ -519,7 +519,7 @@ Besparingen worden altijd gemeten tegen `plain_self_consumption_cost_eur`. Elk b
 | `complete_days` | Dagen met alle drie de kosten en de basislijn. |
 | `reason` | Wat ontbreekt, of `null` als niets ontbreekt. |
 
-`last_7_days` is een venster van 7 KALENDERdata dat eindigt op de nieuwste afgesloten dag: een datum zonder rij is een gat en telt niet mee. Een waarde die geen enkele dag kan geven is `null`, nooit 0.
+`last_7_days` is een venster van 7 KALENDERdata dat eindigt op de nieuwste afgesloten dag: een datum zonder rij is een gat en telt niet mee. Een waarde die geen enkele dag kan geven is `null`, nooit 0. `last_7_days` omvat alleen de dagen van het regime van de nieuwste verzegelde dag (het noemt het in `regime` en telt de dagen van het andere regime in het venster in `excluded_other_regime_days`), zodat dagen van twee tariefregimes nooit worden opgeteld (bijvoorbeeld de dagen voor en na 1-1-2027). `last_7_days_by_regime` heeft zo'n scope per regime in het venster; hun `days` tellen op tot de verzegelde dagen van het venster.
 
 Elk bereik heeft ook `window`: de eerste en laatste getelde datum, als `JJJJ-MM-DD/JJJJ-MM-DD` (`null` zonder dagen).
 
