@@ -1629,3 +1629,94 @@ async def test_carried_recovery_run_of_another_campaign_finishes_its_quarter(
     else:
         assert running == "off"
     assert len(_enable_calls(live_surface, "turn_on")) == 1
+
+
+async def _frozen_charge_then(hass, c, box, surface, targets, *, completed=True):
+    """A (grid_charge) charges 09:00 only; every later row is ``lp_other_intent``.
+
+    At 09:15 ``targets`` are published (a net_export plan B for the afternoon)."""
+    box["targets"] = (
+        pub(
+            t(9, 0),
+            t(14, 0),
+            {t(9, 0): 2.0},
+            pid="A",
+            campaign_id="camp-A",
+        ),
+    )
+    await refresh(hass, c, surface, t(9, 0, 5))
+    await tick(hass, c, surface, t(9, 1, 10))
+    assert await tick(hass, c, surface, t(9, 14, 10)) == "on"
+    box["targets"] = targets
+    box["completed"] = completed
+    await refresh(hass, c, surface, t(9, 15, 5))
+    await tick(hass, c, surface, t(9, 16, 10))
+    for minute in (30, 45):
+        await refresh(hass, c, surface, t(9, minute, 5))
+
+
+def _export_b():
+    return _newer(t(12, 0), t(14, 0), {t(13, 0): 2.0}, pid="B", intent="net_export")
+
+
+async def test_completed_export_publication_dispatches_in_its_own_quarter(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+):
+    """AC-1/AC-4: B (net_export, completed) beats the frozen A: its 13:00 export row
+    is dispatched in 13:00 and stays active for every 60 s tick to the quarter end."""
+    c, box = await setup(hass, config_data, frank, live_surface, None)
+    await _frozen_charge_then(hass, c, box, live_surface, (_export_b(),))
+    assert c._plan.plan_id == "A"
+    assert await refresh(hass, c, live_surface, t(13, 0, 5)) == "on"
+    assert c._plan.plan_id == "B"
+    starts = len(_enable_calls(live_surface, "turn_on"))
+    stops = len(_enable_calls(live_surface, "turn_off"))
+    for second in range(70, 15 * 60 - 40, 60):
+        assert await tick(hass, c, live_surface, t(13, 0, second)) == "on"
+    assert len(_enable_calls(live_surface, "turn_on")) == starts
+    assert len(_enable_calls(live_surface, "turn_off")) == stops
+
+
+@pytest.mark.parametrize("with_decision", DECISION, ids=["decision", "no_decision"])
+async def test_incomplete_export_publication_does_not_supersede_the_frozen_plan(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    with_decision,
+):
+    """AC-2: targets without a completed LP cycle are no publication."""
+    c, box = await setup(hass, config_data, frank, live_surface, _decide(with_decision))
+    await _frozen_charge_then(
+        hass, c, box, live_surface, (_export_b(),), completed=False
+    )
+    assert await refresh(hass, c, live_surface, t(13, 0, 5)) == "off"
+    assert c._plan.plan_id == "A"
+    assert len(_enable_calls(live_surface, "turn_on")) == 1
+
+
+@pytest.mark.parametrize("with_decision", DECISION, ids=["decision", "no_decision"])
+async def test_export_publication_does_not_cut_off_a_charge_row_of_the_quarter(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    with_decision,
+):
+    """AC-3: A's executable 10:00 charge row runs its whole quarter although a
+    completed export publication exists for 13:00."""
+    c, box = await setup(hass, config_data, frank, live_surface, _decide(with_decision))
+    await _a_ran_then(hass, c, box, live_surface, (_export_b(),))
+    stops = len(_enable_calls(live_surface, "turn_off"))
+    assert await refresh(hass, c, live_surface, t(10, 0, 5)) == "on"
+    for minute in range(1, 15):
+        assert await tick(hass, c, live_surface, t(10, minute, 10)) == "on"
+    assert _stale_row(c).executable
+    assert len(_enable_calls(live_surface, "turn_on")) == 2
+    assert len(_enable_calls(live_surface, "turn_off")) == stops
