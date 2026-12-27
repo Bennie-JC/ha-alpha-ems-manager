@@ -82,7 +82,8 @@ def test_awaited_at_every_ev_write_persist_site() -> None:
     assert len(sites) == 3
     for owner, indent in sites:
         assert f"{indent}await {owner}._persist_ev_plan(coordinator)\n" in src
-    assert src.count("._persist_ev_plan(coordinator)") == 3
+    # Three write sites plus the shadow branch of ``_write_ev`` (no write there).
+    assert src.count("._persist_ev_plan(coordinator)") == 4
 
 
 def test_snapshot_equal_to_saved_is_not_saved_again() -> None:
@@ -155,3 +156,27 @@ def test_snapshot_with_and_without_session_and_plan() -> None:
     assert runner._ev_plan_snapshot() == {}
     runner._ev_session = {"running_since": "x"}
     assert runner._ev_plan_snapshot() == {"session": {"running_since": "x"}}
+
+
+def test_shadow_write_ev_persists_the_computed_plan() -> None:
+    """Stage shadow: ``_write_ev`` saves the dirty plan, sends no service call."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    store, runner = _Store(), ShadowRunner()
+    runner.ev_plan = ems_runner.EvDevicePlan(
+        ems_runner.EvIntent(False, 0.0, 0.0, None), 0.0, 0.0, None, 1
+    )
+    runner._ev_session = {"running_since": "x"}
+    runner._ev_plan_dirty = True
+    hass = MagicMock()
+    hass.services.async_call = AsyncMock()
+    coordinator = SimpleNamespace(
+        hass=hass,
+        entry=SimpleNamespace(data={}, options={"ev_control_stage": "shadow"}),
+        control_mode="active",
+        own_contexts=None,
+        ev_plan_store=store,
+    )
+    asyncio.run(runner._write_ev(coordinator))
+    assert len(store.saved) == 1 and runner._ev_plan_dirty is False
+    hass.services.async_call.assert_not_called()
