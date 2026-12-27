@@ -6190,6 +6190,7 @@ _WF_KEYS = {
     "infeasible_by_reason",
     "infeasible",
     "lp_constraint",
+    "lp_shadow",
 }
 _LP_KEYS = {"enabled", "solves", "cost_with", "cost_without"}
 
@@ -6203,6 +6204,7 @@ def test_write_feasibility_default_has_exact_keys_and_is_safe() -> None:
         assert set(block["lp_constraint"]) == _LP_KEYS
         assert block["lp_constraint"]["enabled"] is False
         assert block["lp_constraint"]["cost_with"] is None
+        assert block["lp_shadow"] is None
         json.dumps(block)
 
 
@@ -6244,6 +6246,35 @@ def test_write_feasibility_passes_the_shadow_through() -> None:
     assert block["infeasible_by_reason"] == {"hold_budget_spent": 2}
     # The shadow never supplies the pre-pass record.
     assert block["lp_constraint"]["solves"] == 0
+
+
+def test_write_feasibility_lp_shadow_has_fixed_keys() -> None:
+    record = {
+        "solves": 2,
+        "forbidden_hold_quarters": 3,
+        "cost_without": 1.0,
+        "cost_with": 1.25,
+        "cost_difference": 0.25,
+        "energy_without": {"charge_kwh": 1.0, "discharge_kwh": 2.0},
+        "energy_with": {"charge_kwh": 1.5, "discharge_kwh": 2.5},
+        "extra": "dropped",
+    }
+    coord = SimpleNamespace(ems_shadow=SimpleNamespace(write_budget_shadow=record))
+    block = diagnostics._write_feasibility_block(coord)["lp_shadow"]
+    assert set(block) == {
+        "solves",
+        "forbidden_hold_quarters",
+        "cost_without",
+        "cost_with",
+        "cost_difference",
+        "energy_without",
+        "energy_with",
+    }
+    assert block["cost_difference"] == 0.25
+    assert block["energy_with"]["discharge_kwh"] == 2.5
+    # The coordinator's own shadow never supplies it.
+    other = SimpleNamespace(write_feasibility_shadow={"lp_shadow": {"solves": 9}})
+    assert diagnostics._write_feasibility_block(other)["lp_shadow"] is None
 
 
 async def test_insight_price_fill_carries_the_estimated_keys(

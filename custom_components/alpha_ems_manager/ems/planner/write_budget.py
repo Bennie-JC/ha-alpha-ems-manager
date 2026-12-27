@@ -39,6 +39,12 @@ class PrePassResult:
     solves: int
     cost_with: float | None
     cost_without: float | None
+    #: Hold quarters forbidden in the second solve; ``None`` when the check of
+    #: the baseline plan failed (unknown), 0 when there was nothing to forbid.
+    forbidden_hold_quarters: int | None = 0
+    #: The second plan whenever the second solve succeeded, also when it was
+    #: rejected (``plan`` keeps its meaning: the plan to use).
+    second_plan: PlanResult | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -113,18 +119,25 @@ def refine(
     try:
         steps = infeasible(baseline)
     except Exception:  # the pre-pass never fails the plan
-        return PrePassResult(baseline, True, 1, None, cost_without)
+        return PrePassResult(baseline, True, 1, None, cost_without, None)
     if not steps:
-        return PrePassResult(baseline, True, 1, None, cost_without)
+        return PrePassResult(baseline, True, 1, None, cost_without, 0)
+    forbidden = len(steps)
     flags = [False] * problem.steps
     for t in steps:
         if 0 <= t < problem.steps:
             flags[t] = True
     try:
         second = solve(replace(problem, no_hold_steps=tuple(flags)))
-        remaining = infeasible(second)
     except Exception:  # infeasible, timeout or any error: keep the baseline
-        return PrePassResult(baseline, True, 2, None, cost_without)
-    if len(remaining) >= len(steps):
-        return PrePassResult(baseline, True, 2, _cost(second), cost_without)
-    return PrePassResult(second, True, 2, _cost(second), cost_without)
+        return PrePassResult(baseline, True, 2, None, cost_without, forbidden)
+    try:
+        remaining = infeasible(second)
+    except Exception:  # the check failed: keep the baseline
+        return PrePassResult(baseline, True, 2, None, cost_without, forbidden, second)
+    cost_with = _cost(second)
+    if len(remaining) >= forbidden:
+        return PrePassResult(
+            baseline, True, 2, cost_with, cost_without, forbidden, second
+        )
+    return PrePassResult(second, True, 2, cost_with, cost_without, forbidden, second)

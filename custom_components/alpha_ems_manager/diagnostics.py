@@ -1957,6 +1957,8 @@ def _write_feasibility_block(coordinator: Any) -> dict[str, Any]:
 
     ``lp_constraint`` is the record of the optional write-budget pre-pass:
     ``cost_with`` stays ``None`` while the option is off or no second solve ran.
+    ``lp_shadow`` is the measurement of the constrained plan while the option is
+    off (never applied), ``None`` without a shadow run in the last planner run.
     """
     block: dict[str, Any] = {
         "available": False,
@@ -1973,18 +1975,40 @@ def _write_feasibility_block(coordinator: Any) -> dict[str, Any]:
             "cost_with": None,
             "cost_without": None,
         },
+        "lp_shadow": None,
     }
     shadow = getattr(coordinator, "write_feasibility_shadow", None)
     if isinstance(shadow, dict):
         for key in block:
-            if key in shadow and key != "lp_constraint":
+            if key in shadow and key not in ("lp_constraint", "lp_shadow"):
                 block[key] = shadow[key]
     record = getattr(getattr(coordinator, "ems_shadow", None), "write_budget", None)
     if isinstance(record, dict):
         for key in block["lp_constraint"]:
             if key in record:
                 block["lp_constraint"][key] = record[key]
+    block["lp_shadow"] = _lp_shadow_block(
+        getattr(getattr(coordinator, "ems_shadow", None), "write_budget_shadow", None)
+    )
     return block
+
+
+_LP_SHADOW_KEYS = (
+    "solves",
+    "forbidden_hold_quarters",
+    "cost_without",
+    "cost_with",
+    "cost_difference",
+    "energy_without",
+    "energy_with",
+)
+
+
+def _lp_shadow_block(record: Any) -> dict[str, Any] | None:
+    """Fixed-key copy of the shadow pre-pass record; ``None`` without a run."""
+    if not isinstance(record, dict):
+        return None
+    return {key: record.get(key) for key in _LP_SHADOW_KEYS}
 
 
 def configured_ceiling(direction: str, configured: dict[str, Any]) -> float | None:

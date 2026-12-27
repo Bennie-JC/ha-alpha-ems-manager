@@ -3906,6 +3906,33 @@ EV_PLAN_SNAPSHOT_VERSION = 1
 EV_SESSION_SAVE_INTERVAL_S = 300.0
 
 
+def _plan_energy(plan: Any) -> dict[str, float]:
+    return {
+        "charge_kwh": round(sum(float(s.charge_ac_kwh) for s in plan.steps), 3),
+        "discharge_kwh": round(sum(float(s.discharge_ac_kwh) for s in plan.steps), 3),
+    }
+
+
+def _lp_shadow_record(shadow: Any, baseline: Any) -> dict[str, Any]:
+    """The ``write_feasibility.lp_shadow`` block of one shadow pre-pass."""
+    second = shadow.second_plan
+    with_cost = shadow.cost_with if second is not None else None
+    without = shadow.cost_without
+    return {
+        "solves": shadow.solves,
+        "forbidden_hold_quarters": shadow.forbidden_hold_quarters,
+        "cost_without": without,
+        "cost_with": with_cost,
+        "cost_difference": (
+            with_cost - without
+            if with_cost is not None and without is not None
+            else None
+        ),
+        "energy_without": _plan_energy(baseline),
+        "energy_with": _plan_energy(second) if with_cost is not None else None,
+    }
+
+
 @dataclass
 class ShadowRunner:
     """Holds the planner loop, the last outcome and the solve timings."""
@@ -3919,6 +3946,9 @@ class ShadowRunner:
     last_outcome: PlannerOutcome | None = None
     #: Write-budget pre-pass record of the last real solve (diagnostics), or ``None``.
     write_budget: dict[str, Any] | None = None
+    #: Shadow run of the write-budget pre-pass while the option is off (the
+    #: ``write_feasibility.lp_shadow`` block), or ``None``; cleared every run.
+    write_budget_shadow: dict[str, Any] | None = None
     #: Latest round that produced no plan (since start; survives success and the
     #: suspend reset): ``at``, ``status``, ``reason``, ``input_reason`` (closed enums).
     last_failure: dict[str, Any] | None = None
@@ -4453,14 +4483,42 @@ class ShadowRunner:
             _LOGGER.debug("Write-budget pre-pass failed", exc_info=True)
             return outcome
         self.write_budget = result.to_dict()
+        if not enabled:
+            await self._async_write_budget_shadow(
+                coordinator, problem, outcome.plan, _solve, _infeasible
+            )
         if result.plan is outcome.plan:
             return outcome
         return replace(outcome, plan=result.plan)
+
+    async def _async_write_budget_shadow(
+        self,
+        coordinator: Any,
+        problem: Any,
+        baseline: Any,
+        solve: Any,
+        infeasible: Any,
+    ) -> None:
+        """Measure the constrained plan while the option is off (never applied).
+
+        Same pre-pass with ``enabled=True``; only the record
+        ``write_budget_shadow`` is set, the active plan and the ``lp_constraint``
+        record are not touched. The discharge margin of the option is not applied.
+        """
+        try:
+            shadow = await coordinator.hass.async_add_executor_job(
+                lambda: refine(problem, baseline, solve, infeasible, enabled=True)
+            )
+            self.write_budget_shadow = _lp_shadow_record(shadow, baseline)
+        except Exception:  # a shadow measurement never fails the plan
+            _LOGGER.debug("Write-budget shadow failed", exc_info=True)
+            self.write_budget_shadow = None
 
     async def async_run(
         self, coordinator: Any, now: datetime, view: RefreshView
     ) -> PlannerOutcome | None:
         """Plan once in shadow; returns the outcome, ``None`` without inputs."""
+        self.write_budget_shadow = None
         self.sync_suspension(coordinator)
         suspended = self.suspended
         steering = _live_steering(coordinator)
