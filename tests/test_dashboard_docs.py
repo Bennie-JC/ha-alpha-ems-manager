@@ -122,7 +122,16 @@ def test_dashboard_yaml_references_none_of_the_foreign_entities():
 
 
 def test_dashboard_yaml_prints_the_ev_expectation_reason():
-    text = (DOCS / "dashboards" / "alpha-ems.yaml").read_text(encoding="utf-8")
+    # Parse the yaml: the generator dumps the card content as a quoted scalar in
+    # which single quotes are doubled, so the raw file text is no stable pin.
+    config = yaml.safe_load((DOCS / "dashboards" / "alpha-ems.yaml").read_text("utf-8"))
+    text = "\n".join(
+        card["content"]
+        for view in config["views"]
+        for section in view.get("sections", [])
+        for card in section.get("cards", [])
+        if card.get("type") == "markdown"
+    )
     for day in ("today", "tomorrow"):
         entity = f"sensor.alpha_ems_expected_ev_charging_{day}"
         assert f"state_attr('{entity}', 'unavailable_reason_text')" in text

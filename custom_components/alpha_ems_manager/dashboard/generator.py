@@ -86,6 +86,8 @@ EXPLANATION_ATTRS = (
     "level_source",
     "held_at_reserve",
     "reasons",
+    "text_full_en",
+    "text_full_nl",
 )
 #: Number of planned actions listed.
 UPCOMING_ACTIONS = 8
@@ -113,10 +115,28 @@ _PLAN_VS_EXECUTED_TEMPLATE = (
     "{%- endif %}"
 )
 
+#: Sensor ``action`` values the decision card shows in the dashboard language.
+DECISION_ACTIONS = (
+    "hold",
+    "charge",
+    "discharge",
+    "curtail",
+    "self_consume",
+    "native",
+    "export",
+)
+
 _DECISION_TEMPLATE = """\
 {{ states('@E@') }}
 
-**@LABEL_ACTION@:** {{ state_attr('@E@', 'action') }}
+{% set action_texts = {@ACTION_TEXTS@} -%}
+{% set act = state_attr('@E@', 'action') -%}
+**@LABEL_ACTION@:** {{ action_texts[act] if act in action_texts else act }}
+{% set full = state_attr('@E@', '@FULL_ATTR@') -%}
+{% if full is string and full | trim != '' and full | trim != states('@E@') | trim -%}
+
+{{ full }}
+{% endif -%}
 @NOW@
 {% set reason_texts = {@REASON_TEXTS@} -%}
 {% set held = state_attr('@E@', 'held_at_reserve') -%}
@@ -374,6 +394,37 @@ def _fill(template: str, values: dict[str, str]) -> str:
     return template
 
 
+def _expected_ev_cards(
+    e: Callable[[str], str | None], t: TitleLookup, ev_expected: bool
+) -> list[dict[str, Any]]:
+    """Reason card of the expected-EV day sensors (unknown on purpose, #4535)."""
+    rows = [
+        _fill(
+            _PAYBACK_ROW,
+            {
+                "LABEL": t(label),
+                "E": entity,
+                "NO_REASON": t("expected_ev_no_reason"),
+                "YEARS": "kWh",
+            },
+        )
+        for key, label in (
+            (const.SENSOR_EXPECTED_EV_TODAY, "expected_ev_today"),
+            (const.SENSOR_EXPECTED_EV_TOMORROW, "expected_ev_tomorrow"),
+        )
+        if ev_expected and (entity := e(key)) is not None
+    ]
+    if not rows:
+        return []
+    return [
+        {
+            "type": "markdown",
+            "title": t("card_expected_ev"),
+            "content": "\n\n".join(rows),
+        }
+    ]
+
+
 _ENERGY_QUANTITIES = ("pv", "house", "charge", "discharge", "import", "export")
 _ENERGY_PERIODS = ("rest_of_today", "tomorrow", "horizon")
 
@@ -482,6 +533,11 @@ def _plan_cards(
                     "E": explanation,
                     "NOW": now_line,
                     "LABEL_ACTION": t("plan_label_action"),
+                    "FULL_ATTR": t("decision_full_attr"),
+                    "ACTION_TEXTS": ", ".join(
+                        f"'{a}': '{t('decision_action_' + a)}'"
+                        for a in DECISION_ACTIONS
+                    ),
                     "REASON_TEXTS": ", ".join(
                         f"'{c}': '{t('decision_reason_' + c)}'"
                         for c in DECISION_REASON_CODES
@@ -916,6 +972,7 @@ def build_dashboard(
             "mdi:calendar-today",
             [
                 _entities(keys(*expected), t("card_expected_today_tomorrow")),
+                *_expected_ev_cards(e, t, ev_expected),
                 *_energy_cards(e, t),
             ],
         )
