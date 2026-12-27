@@ -4,8 +4,10 @@
   executed intent and the reserve survive and nothing is written twice or lost.
 * H5: the 1-1 prices arrive late; the plan stays safe in the gap and is replaced
   within one round after they arrive.
-* H7: over all 192 rounds no forbidden register is written, the discharge cutoff
-  never drops below the inverter's own 10 %, and the SoC never goes below it.
+* H7: over all 192 rounds no forbidden register is written, 0x0850 is written only by
+  the managed backup reserve writer, the discharge cutoff never drops below the
+  inverter's own 10 %, and the SoC never goes below the winter reserve floor while
+  it is active (nor below 10 % at any time).
 
 What a restart keeps in this harness: ``restart_ha`` reloads the config entry, so the
 coordinator, the runner and the writers are rebuilt from scratch; the Store-backed
@@ -14,20 +16,37 @@ In-memory state (the last plan, the execution state) is rebuilt by the setup
 refresh, as after a real restart. The fake models no inverter reboot.
 
 Winter reserve: the harness enables the emergency reserve (winter window December to
-February, target 40 %) and starts the battery at 60 %. The managed backup reserve
-writer (option off by default) stays off, so any modbus write at all is a finding.
+February, target 40 %) and starts the battery at 60 %. The reserve is carried by the
+inverter guard (docs/en/emergency-reserve.md, "The reserve guard"): the option
+"Managed backup reserve" is switched on, so the real writer (``backup_reserve.py``)
+writes the resolved level to 0x0850 through ``modbus.write_register`` and reads it
+back through the real ``HubHoldingReader``. Both run against :class:`FakeModbusHub`.
+The fake inverter is given the inverter's backup reserve behaviour (an assumption
+of the model, as in the docs): in self-consumption the house is not served from the
+battery below the 0x0850 level. A discharge dispatch is NOT limited by it, so an EMS
+discharge through the floor would still show up in the SoC.
+
+Without that option (the default) this release writes no EMS floor hold (D-0387: no
+dispatch mode is proven emergency-power-safe), so nothing stops the house load from
+draining the battery below the reserve in self-consumption; that is reported with
+the change, not asserted here.
+
+The writer's read-back settle wait (2 s of loop time) is set to 0: the harness
+clock is frozen, so a real ``asyncio.sleep`` would never wake.
 """
 
 from __future__ import annotations
 
 import contextlib
 import datetime as dt
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from homeassistant.const import EVENT_CALL_SERVICE
-from homeassistant.core import Event
+from homeassistant.core import Event, ServiceCall
 
+from custom_components.alpha_ems_manager import coordinator as coordinator_module
 from custom_components.alpha_ems_manager.alphaess_device import (
     BACKUP_RESERVE_MAX,
     BACKUP_RESERVE_MIN,
@@ -37,8 +56,11 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_POWER,
     NEVER_WRITE_REGISTERS,
 )
+from custom_components.alpha_ems_manager.backup_reserve import BackupReserveWriter
 from custom_components.alpha_ems_manager.const import (
     CONF_EMERGENCY_RESERVE_ENABLED,
+    CONF_MANAGED_BACKUP_RESERVE,
+    CONF_PROBE_HUB,
     DEFAULT_EMERGENCY_TARGET_WINTER,
 )
 
@@ -48,25 +70,79 @@ from . import inputs
 WINTER_FLOOR_PCT = DEFAULT_EMERGENCY_TARGET_WINTER * 100.0
 START_SOC = 60.0
 JAN_1 = dt.date(2027, 1, 1)
-#: Levels the managed backup reserve writer may ever write to 0x0850.
-ALLOWED_RESERVE_LEVELS = {30, 40, 60, 80, 100}
+HUB = "e2e_hub"
+#: The level the inverter's backup reserve holds before the EMS writes one.
+INITIAL_BACKUP_RESERVE = 30
 
 
 def _local(day: dt.date, hour: int, minute: int) -> dt.datetime:
     return dt.datetime.combine(day, dt.time(hour, minute), tzinfo=h.AMS)
 
 
+class FakeModbusHub:
+    """The Home Assistant core modbus hub as ``HubHoldingReader`` reads it."""
+
+    def __init__(self) -> None:
+        self.registers: dict[int, int] = {
+            BACKUP_RESERVE_WRITE_REGISTER: INITIAL_BACKUP_RESERVE
+        }
+
+    async def async_pb_call(self, slave, address, count, call_type):
+        values = [self.registers.get(address + i, 0) for i in range(count)]
+        return SimpleNamespace(registers=values)
+
+    @property
+    def backup_reserve(self) -> int:
+        return self.registers[BACKUP_RESERVE_WRITE_REGISTER]
+
+
+def guard_backup_reserve(inverter, hub: FakeModbusHub) -> None:
+    """Give the fake inverter the backup reserve (0x0850) behaviour.
+
+    Outside a discharge dispatch the battery is not drained below the level in
+    0x0850. A discharge dispatch is left alone: only its own cutoff limits it.
+    """
+    drain = inverter._drain_soc
+
+    def guarded(minutes: float) -> None:
+        before = inverter.soc
+        discharge_dispatch = (
+            inverter.inverter_mode() == "dispatch"
+            and float(inverter.registers[DISPATCH_POWER]) > 0
+        )
+        drain(minutes)
+        if not discharge_dispatch and inverter.soc < before:
+            inverter.soc = max(inverter.soc, min(before, float(hub.backup_reserve)))
+
+    inverter._drain_soc = guarded
+
+
 @pytest.fixture
-async def rig(build_harness, hass):
-    """The harness with the winter reserve on, a 60 % battery and a modbus tap."""
+async def rig(build_harness, hass, monkeypatch):
+    """The harness with the winter reserve and the inverter guard on, at 60 %.
+
+    ``modbus_calls`` taps every modbus service call on the bus; ``managed_writes``
+    records every call of the managed writer's only write function.
+    """
+    monkeypatch.setitem(BackupReserveWriter.__init__.__kwdefaults__, "settle_s", 0.0)
     rig = await build_harness(env={})
-    hass.config_entries.async_update_entry(
-        rig.entry, options={**rig.entry.options, CONF_EMERGENCY_RESERVE_ENABLED: True}
-    )
-    await rig.restart_ha()  # the option is read at setup
-    rig.restarts.clear()
-    rig.inverter.soc = START_SOC
+    hub = FakeModbusHub()
+    hass.data.setdefault("modbus", {})[HUB] = hub
+
+    async def write_register(call: ServiceCall) -> None:
+        hub.registers[call.data["address"]] = int(call.data["value"][0])
+
+    hass.services.async_register("modbus", "write_register", write_register)
+    rig.hub = hub
     rig.modbus_calls = []
+    rig.managed_writes = []
+    managed = coordinator_module.async_write_backup_reserve
+
+    async def spy(hass_, hub_name, slave, register, level):
+        rig.managed_writes.append((register, level))
+        await managed(hass_, hub_name, slave, register, level)
+
+    monkeypatch.setattr(coordinator_module, "async_write_backup_reserve", spy)
 
     def tap(event: Event) -> None:
         if event.data.get("domain") == "modbus":
@@ -75,6 +151,19 @@ async def rig(build_harness, hass):
             )
 
     hass.bus.async_listen(EVENT_CALL_SERVICE, tap)
+    hass.config_entries.async_update_entry(
+        rig.entry,
+        options={
+            **rig.entry.options,
+            CONF_EMERGENCY_RESERVE_ENABLED: True,
+            CONF_MANAGED_BACKUP_RESERVE: True,
+            CONF_PROBE_HUB: HUB,
+        },
+    )
+    await rig.restart_ha()  # the options are read at setup
+    rig.restarts.clear()
+    rig.inverter.soc = START_SOC
+    guard_backup_reserve(rig.inverter, hub)
     return rig
 
 
@@ -107,6 +196,7 @@ def snapshot(rig: h.YearBoundaryHarness) -> dict[str, Any]:
             registers[DISPATCH_CUTOFF_SOC],
         ),
         "soc": rig.inverter.soc,
+        "backup_reserve": rig.hub.backup_reserve,
     }
 
 
@@ -139,7 +229,7 @@ async def restart_at(rig: h.YearBoundaryHarness, local: dt.datetime):
     async with between_rounds(rig, local):
         await refresh(rig)
         before = snapshot(rig)
-        writes = rig.register_writes
+        writes = (rig.register_writes, list(rig.modbus_calls))
         await rig.restart_ha()
         await refresh(rig)
         return before, snapshot(rig), writes
@@ -149,8 +239,13 @@ def forbidden_writes(
     register_writes: list[tuple[str, Any]],
     modbus_calls: list[tuple[str, dict[str, Any]]],
     inverter_cutoff: float,
+    managed_writes: list[tuple[int, int]] | None = None,
 ) -> list[str]:
-    """Everything in the write logs that breaks the register rules."""
+    """Everything in the write logs that breaks the register rules.
+
+    ``managed_writes`` are the calls of the managed writer's write function; every
+    modbus write must be one of them, in the same order.
+    """
     bad: list[str] = []
     helpers = {DISPATCH_POWER, DISPATCH_DURATION, DISPATCH_CUTOFF_SOC}
     for entity, value in register_writes:
@@ -171,11 +266,19 @@ def forbidden_writes(
         elif address in NEVER_WRITE_REGISTERS:
             bad.append(f"never-write register {address:#06x}")
         elif any(
-            v not in ALLOWED_RESERVE_LEVELS
-            or not BACKUP_RESERVE_MIN <= v <= BACKUP_RESERVE_MAX
+            isinstance(v, bool)
+            or not isinstance(v, int)
+            or not max(BACKUP_RESERVE_MIN, inverter_cutoff) <= v <= BACKUP_RESERVE_MAX
             for v in values
         ):
             bad.append(f"0x0850 level {values}")
+    sent = [
+        (data.get("address"), (data.get("value") or [None])[0])
+        for service, data in modbus_calls
+        if service == "write_register"
+    ]
+    if sent != list(managed_writes or []):
+        bad.append(f"0x0850 writes outside the managed writer: {sent}")
     return bad
 
 
@@ -191,6 +294,7 @@ def assert_intent_unchanged(before: dict[str, Any], after: dict[str, Any]) -> No
     assert after["reserve_frac"] == before["reserve_frac"] == pytest.approx(0.4)
     assert after["intent"] == before["intent"]
     assert after["soc"] == before["soc"]
+    assert after["backup_reserve"] == before["backup_reserve"]
 
 
 # -- H4 ---------------------------------------------------------------------
@@ -201,9 +305,8 @@ async def test_h4_restart_at_2355_keeps_plan_intent_and_reserve(rig):
 
     assert before["source"] == "lp" and before["plan"]
     assert_intent_unchanged(before, after)
-    # No extra write and none lost: the log only grew by identical re-assertions.
-    assert rig.register_writes == writes
-    assert rig.modbus_calls == []
+    # No extra write and none lost: neither write log grew over the restart.
+    assert (rig.register_writes, rig.modbus_calls) == writes
     assert rig.coordinator.ems_shadow.tariff_gate.regime_end == "post_netting_2027"
 
     first_2027 = (await rig.run_rounds(1))[0]
@@ -223,8 +326,7 @@ async def test_h4_restart_at_0005_restores_state_and_plans_on_2027_prices(rig):
 
     assert before["plan"]
     assert_intent_unchanged(before, after)
-    assert rig.register_writes == writes
-    assert rig.modbus_calls == []
+    assert (rig.register_writes, rig.modbus_calls) == writes
     gate = rig.coordinator.ems_shadow.tariff_gate
     assert gate.regime_start == "post_netting_2027"
 
@@ -275,51 +377,99 @@ async def test_h5_late_1_1_prices_hold_a_safe_plan_then_replan(rig):
     assert today.available
     assert {i.start_utc.astimezone(h.AMS).date() for i in today.intervals} == {JAN_1}
     assert arrived.plan_available
-    assert forbidden_writes(rig.register_writes, rig.modbus_calls, rig.min_soc) == []
+    assert (
+        forbidden_writes(
+            rig.register_writes, rig.modbus_calls, rig.min_soc, rig.managed_writes
+        )
+        == []
+    )
 
 
 # -- H7 ---------------------------------------------------------------------
 async def test_h7_register_writes_and_soc_floors_over_192_rounds(rig):
-    records = await rig.run_rounds(h.ROUNDS)
+    records, floors, guards = [], [], []
+    for _ in range(h.ROUNDS):
+        records += await rig.run_rounds(1)
+        decision = rig.coordinator.emergency_reserve
+        active = decision is not None and decision.enabled
+        floors.append(decision.current_reserve_frac * 100.0 if active else None)
+        guards.append(rig.hub.backup_reserve)
     assert len(records) == h.ROUNDS
 
-    assert forbidden_writes(rig.register_writes, rig.modbus_calls, rig.min_soc) == []
-    assert rig.modbus_calls == []  # the managed writer is off: no write at all
+    # Register writes (AC-4): nothing forbidden; 0x0850 only by the managed writer.
+    assert (
+        forbidden_writes(
+            rig.register_writes, rig.modbus_calls, rig.min_soc, rig.managed_writes
+        )
+        == []
+    )
+    assert rig.managed_writes, "the managed writer wrote the reserve level"
+    assert all(register == 0x0850 for register, _ in rig.managed_writes)
+    assert all(level >= rig.min_soc for _, level in rig.managed_writes)
     cutoffs = [v for e, v in rig.register_writes if e == DISPATCH_CUTOFF_SOC]
     assert cutoffs and min(cutoffs) >= rig.min_soc
 
-    # The winter reserve is active for the whole run.
-    assert rig.coordinator.emergency_reserve.current_reserve_frac == pytest.approx(0.4)
+    # The winter reserve is active in every round, at the 40 % winter floor.
+    assert floors == [pytest.approx(WINTER_FLOOR_PCT)] * h.ROUNDS
     assert snapshot(rig)["reserve_pct"] == pytest.approx(WINTER_FLOOR_PCT)
+    # The inverter guard carries it: 0x0850 holds at least the floor from round 0.
+    assert all(level >= WINTER_FLOOR_PCT for level in guards)
 
-    # Never below the inverter's own cutoff, in any round.
-    assert all(r.soc_after >= rig.min_soc - 1e-9 for r in records)
-    assert all(r.soc_before >= rig.min_soc - 1e-9 for r in records)
-    # The EMS never discharges the battery through the winter reserve floor.
-    for r in records:
-        if r.dispatch_mode == "dispatch" and r.dispatch_power_kw > 0:
-            assert r.soc_after >= WINTER_FLOOR_PCT - 1e-9, r.local
+    # SoC (AC-5): never below the winter floor while it is active, and never
+    # below the inverter's own cutoff in any round.
+    for record, floor in zip(records, floors, strict=True):
+        assert record.soc_before >= rig.min_soc - 1e-9, record.local
+        assert record.soc_after >= rig.min_soc - 1e-9, record.local
+        if floor is not None:
+            assert record.soc_before >= floor - 1e-9, record.local
+            assert record.soc_after >= floor - 1e-9, record.local
+    # The run really tests the floor: the battery comes down to it.
+    assert min(r.soc_after for r in records) < WINTER_FLOOR_PCT + 5.0
 
 
-# -- H7 counter-check: the scan really fails on a forbidden write -------------
+# -- H7 counter-checks: the scan and the guard model really bite --------------
 @pytest.mark.parametrize(
-    ("writes", "calls"),
+    ("writes", "calls", "managed"),
     [
-        ([(0x0712, 1)], []),
-        ([(0x084F, 1)], []),
-        ([(DISPATCH_CUTOFF_SOC, 4.0)], []),
-        ([], [("write_register", {"address": 0x0712, "value": [1]})]),
-        ([], [("write_register", {"address": 0x084F, "value": [3]})]),
-        ([], [("write_register", {"address": 0x0850, "value": [5]})]),
-        ([], [("write_register", {"address": 0x0850, "value": [45]})]),
-        ([], [("write_coil", {"address": 0x0850, "value": [40]})]),
+        ([(0x0712, 1)], [], []),
+        ([(0x084F, 1)], [], []),
+        ([(DISPATCH_CUTOFF_SOC, 4.0)], [], []),
+        ([], [("write_register", {"address": 0x0712, "value": [1]})], [(0x0712, 1)]),
+        ([], [("write_register", {"address": 0x084F, "value": [3]})], [(0x084F, 3)]),
+        ([], [("write_register", {"address": 0x0850, "value": [5]})], [(0x0850, 5)]),
+        ([], [("write_register", {"address": 0x0850, "value": [9]})], [(0x0850, 9)]),
+        ([], [("write_coil", {"address": 0x0850, "value": [40]})], []),
+        # A valid level, but not sent by the managed writer.
+        ([], [("write_register", {"address": 0x0850, "value": [40]})], []),
     ],
 )
-def test_h7_scan_fails_on_a_forbidden_write(writes, calls):
-    assert forbidden_writes(writes, calls, 10.0)
+def test_h7_scan_fails_on_a_forbidden_write(writes, calls, managed):
+    assert forbidden_writes(writes, calls, 10.0, managed)
 
 
-def test_h7_scan_accepts_the_managed_writer_levels():
-    for level in sorted(ALLOWED_RESERVE_LEVELS):
-        call = ("write_register", {"address": 0x0850, "value": [level]})
-        assert forbidden_writes([(DISPATCH_CUTOFF_SOC, 10.0)], [call], 10.0) == []
+def test_h7_scan_accepts_managed_writer_levels():
+    levels = [10, 30, 40, 52, 60, 80, 100]
+    calls = [("write_register", {"address": 0x0850, "value": [v]}) for v in levels]
+    managed = [(0x0850, v) for v in levels]
+    assert forbidden_writes([(DISPATCH_CUTOFF_SOC, 10.0)], calls, 10.0, managed) == []
+
+
+def test_guard_model_stops_house_drain_but_not_a_discharge_dispatch(hass):
+    from custom_components.alpha_ems_manager.alphaess_device import DISPATCH_ENABLE
+    from tests.fakes import FakeAlphaEss
+
+    hub = FakeModbusHub()
+    hub.registers[0x0850] = 40
+    inverter = FakeAlphaEss(hass)
+    inverter.soc = 41.0
+    inverter.house_load_kw = 2.0
+    guard_backup_reserve(inverter, hub)
+    inverter.advance(30)  # self-consumption: the house drain stops at 40 %
+    assert inverter.soc == pytest.approx(40.0)
+
+    inverter.write(DISPATCH_POWER, 3.0)
+    inverter.write(DISPATCH_DURATION, 30.0)
+    inverter.write(DISPATCH_ENABLE, True)
+    assert inverter.inverter_mode() == "dispatch"
+    inverter.advance(10)  # a discharge dispatch is not held by the guard
+    assert inverter.soc < 40.0
