@@ -3797,6 +3797,19 @@ async def test_options_block_is_the_redacted_effective_merge(
     json.dumps(block)
 
 
+async def test_options_block_shows_the_ev_charge_stop_time(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    for stored in ("03:00:00", None):
+        hass.config_entries.async_update_entry(
+            setup_integration,
+            options={**setup_integration.options, "ev_charge_stop_time": stored},
+        )
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+        assert payload["options"]["ev_charge_stop_time"] == stored
+        json.dumps(payload["options"])
+
+
 async def test_unloaded_entry_reports_the_options_block(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:

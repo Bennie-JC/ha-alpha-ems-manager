@@ -432,11 +432,13 @@ from .ems.planner.ev_inputs import (
     REASON_NOT_CONNECTED,
     EvState,
     _soc_fraction,
+    charge_stop_time,
     charger_power_kw,
     ev_spec_from_state,
     import_limit_kw,
     soc_reason_of,
     soc_source_of,
+    stop_shortfall_kwh,
 )
 from .ems.planner.fallback import (
     RECOVERY_CYCLES,
@@ -8201,6 +8203,7 @@ class ShadowRunner:
             self.shadow_joint = replace(
                 sj.from_plan(plan, problem.step_h, spec.power_min_kw, problem.load_kwh),
                 need_source=source,
+                **self._shadow_stop(coordinator, now, spec),
                 import_limit_kw=limit,
                 import_limit_source=sj.limit_source(limit),
                 **self._shadow_comparison(plan, problem, spec),
@@ -8365,6 +8368,22 @@ class ShadowRunner:
             return sj.peak_sum(plan, problem, limit)
         except Exception:  # a diagnostic must never stop the planning run
             _LOGGER.debug("shadow peak sum failed", exc_info=True)
+            return {}
+
+    @staticmethod
+    def _shadow_stop(coordinator: Any, now: datetime, spec: Any) -> dict[str, Any]:
+        """Charge stop time and the kWh it costs for the joint diagnostics."""
+        try:
+            options = ev_options(coordinator)
+            stop = charge_stop_time(options)
+            if stop is None:
+                return {}
+            return {
+                "stop_time_local": stop.strftime("%H:%M"),
+                "stop_shortfall_kwh": stop_shortfall_kwh(options, spec, now),
+            }
+        except Exception:  # a diagnostic must never stop the planning run
+            _LOGGER.debug("shadow stop summary failed", exc_info=True)
             return {}
 
     @staticmethod
