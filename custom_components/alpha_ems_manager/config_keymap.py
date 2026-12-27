@@ -83,6 +83,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "device_roles",
         "device_roles_confirmed",
         "dry_run",
+        "dwell_run_shift",
         "emergency_calendar_entity",
         "emergency_critical_load_kw",
         "emergency_dso",

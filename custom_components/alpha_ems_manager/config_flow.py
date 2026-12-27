@@ -101,6 +101,7 @@ from .const import (
     CONF_DEVICE_ROLES,
     CONF_DEVICE_ROLES_CONFIRMED,
     CONF_DRY_RUN,
+    CONF_DWELL_RUN_SHIFT,
     CONF_EMERGENCY_CALENDAR_ENTITY,
     CONF_EMERGENCY_CRITICAL_LOAD_KW,
     CONF_EMERGENCY_DSO,
@@ -241,6 +242,7 @@ from .const import (
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
     DEFAULT_DRY_RUN,
+    DEFAULT_DWELL_RUN_SHIFT,
     DEFAULT_EMERGENCY_DSO,
     DEFAULT_EMERGENCY_RESERVE_ALLOW_LOAD_BELOW_TARGET,
     DEFAULT_EMERGENCY_RESERVE_ENABLED,
@@ -1663,6 +1665,10 @@ def _economics_schema(
                 default=current(
                     CONF_ALLOW_BATTERY_EXPORT, DEFAULT_ALLOW_BATTERY_EXPORT
                 ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_DWELL_RUN_SHIFT,
+                default=current(CONF_DWELL_RUN_SHIFT, DEFAULT_DWELL_RUN_SHIFT),
             ): selector.BooleanSelector(),
             # **Optional, and that is the whole of their semantics.** These four are
             # genuinely absent on an installation that has not entered them, exactly

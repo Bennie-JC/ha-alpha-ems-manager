@@ -3401,6 +3401,11 @@ CONF_ALLOW_GRID_CHARGING: Final = "allow_grid_charging"
 CONF_ALLOW_BATTERY_EXPORT: Final = "allow_battery_export"
 DEFAULT_ALLOW_GRID_CHARGING: Final = False
 DEFAULT_ALLOW_BATTERY_EXPORT: Final = False
+#: Dwell run shift. Default off: live behaviour stays equal to beta.113. When on
+#: (read by later plan code, not here) a charge run cut by dwell smoothing may
+#: start one quarter earlier instead of losing LP charge energy.
+CONF_DWELL_RUN_SHIFT: Final = "dwell_run_shift"
+DEFAULT_DWELL_RUN_SHIFT: Final = False
 
 #: Entity key. One, and only one: the counterfactual plans, the per-run detail,
 #: the solver figures and the provenance are all diagnostics.
