@@ -16,6 +16,7 @@ from homeassistant.core import HomeAssistant
 from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_DURATION,
     DISPATCH_ENABLE,
+    DISPATCH_POWER,
 )
 from custom_components.alpha_ems_manager.ems.execution.decision import QuarterDecision
 from custom_components.alpha_ems_manager.execution import QuarterRow
@@ -765,3 +766,139 @@ async def test_waiting_tick_still_renews_the_deadman_of_a_running_dispatch(
     assert live_surface.timer_finishes_at > deadline
     assert _enable_calls(live_surface, "turn_off") == []
     assert len(_enable_calls(live_surface, "turn_on")) == 1
+
+
+FIRST_REFRESH = ["republished", "completed_empty", "incomplete"]
+
+
+def _first_refresh_targets(box, first, earlier):
+    """The first refresh at +5 s: the earlier schedule again, a completed LP cycle
+    without a target, or an incomplete cycle (no publication)."""
+    if first == "republished":
+        box["targets"] = (earlier,)
+        box["completed"] = True
+    elif first == "completed_empty":
+        box["targets"] = ()
+        box["completed"] = True
+    else:
+        box["targets"] = ()
+        box["completed"] = False
+
+
+def _self_consume_then_charge(now):
+    # The first cycle of the quarter decides self_consume/0; the later one charges.
+    return ("self_consume", 0.0) if now < t(10, 15, 10) else ("charge", 8.0)
+
+
+def _charging(hass):
+    power = float(hass.states.get(DISPATCH_POWER).state)
+    return hass.states.get(DISPATCH_ENABLE).state == "on" and power != 0.0
+
+
+async def _later_publication_case(hass, c, box, surface, earlier, first):
+    box["targets"] = (earlier,)
+    await refresh(hass, c, surface, t(9, 45, 5))
+    await refresh(hass, c, surface, t(10, 0, 5))
+    await tick(hass, c, surface, t(10, 1, 10))
+    _first_refresh_targets(box, first, earlier)
+    await refresh(hass, c, surface, t(10, 15, 5))
+    await tick(hass, c, surface, t(10, 15, 9))
+    box["targets"] = (
+        pub(t(10, 15), t(14, 0), {t(10, 15): 2.0, t(10, 30): 2.0}, pid="B"),
+    )
+    box["completed"] = True
+    await refresh(hass, c, surface, t(10, 15, 11))
+    await tick(hass, c, surface, t(10, 16, 10))
+
+
+@pytest.mark.parametrize("first", FIRST_REFRESH)
+async def test_later_publication_inside_the_lookback_governs_after_the_old_row_ended(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    first,
+):
+    """The old row ends at the boundary; the first refresh (+5 s) decides
+    self_consume/0, the charge publication follows at +11 s: it governs the quarter."""
+    c, box = await setup(
+        hass, config_data, frank, live_surface, _self_consume_then_charge
+    )
+    earlier = pub(t(10, 0), t(14, 0), {t(10, 0): 2.0, t(12, 0): 2.0}, pid="A")
+    await _later_publication_case(hass, c, box, live_surface, earlier, first)
+    assert c._plan.plan_id == "B"
+    assert _charging(hass), "the +70 s tick must leave a non-zero charge dispatch"
+
+
+@pytest.mark.parametrize("first", FIRST_REFRESH)
+async def test_later_publication_inside_the_lookback_governs_without_an_old_row(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    first,
+):
+    """The same, where the active schedule has no row for the quarter at all."""
+    c, box = await setup(
+        hass, config_data, frank, live_surface, _self_consume_then_charge
+    )
+    earlier = pub(t(10, 0), t(10, 15), {t(10, 0): 2.0}, pid="A")
+    await _later_publication_case(hass, c, box, live_surface, earlier, first)
+    assert c._plan.plan_id == "B"
+    assert _charging(hass), "the +70 s tick must leave a non-zero charge dispatch"
+
+
+@pytest.mark.parametrize("first", FIRST_REFRESH)
+async def test_recovery_row_survives_a_later_publication_inside_the_lookback(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    first,
+):
+    """AC-11 lock-out case: P0's recovery row for 10:15, the first refresh at +5 s,
+    the newer P1 (row moved to 10:30, hold below_reserve) at +11 s: it keeps charging."""
+    c, box = await setup(
+        hass,
+        config_data,
+        frank,
+        live_surface,
+        lambda now: ("hold", 0.0, "below_reserve"),
+    )
+    _soc(hass, 2)
+    recovery = {"purchase_class": "reserve_recovery_buy"}
+    p0 = pub(t(10, 15), t(14, 0), {t(10, 15): 2.0}, pid="P0", **recovery)
+    box["targets"] = (p0,)
+    box["completed"] = True
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    _first_refresh_targets(box, first, p0)
+    await refresh(hass, c, live_surface, t(10, 15, 5))
+    await tick(hass, c, live_surface, t(10, 15, 9))
+    box["targets"] = (pub(t(10, 30), t(14, 0), {t(10, 30): 2.0}, pid="P1", **recovery),)
+    box["completed"] = True
+    await refresh(hass, c, live_surface, t(10, 15, 11))
+    await tick(hass, c, live_surface, t(10, 16, 10))
+    assert _charging(hass), "the recovery row must keep charging at the +70 s tick"
+    assert c._plan.row_covering(t(10, 16)).executable
+
+
+async def test_started_row_is_kept_against_a_later_publication_inside_the_lookback(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+):
+    """AC-3/AC-6: once a row of the earlier schedule runs in this quarter, a later
+    publication inside the lookback does not replace it and does not cycle it."""
+    c, box = await setup(
+        hass, config_data, frank, live_surface, lambda now: ("charge", 8.0)
+    )
+    await _row_running(hass, c, box, live_surface, {t(10, 0): 2.0, t(10, 15): 2.0})
+    await refresh(hass, c, live_surface, t(10, 15, 5))
+    assert await tick(hass, c, live_surface, t(10, 15, 9)) == "on"
+    box["targets"] = (pub(t(10, 30), t(14, 0), {t(10, 30): 2.0}, pid="B"),)
+    await refresh(hass, c, live_surface, t(10, 15, 11))
+    assert await tick(hass, c, live_surface, t(10, 16, 10)) == "on"
+    assert c._plan.plan_id == "A"
+    assert len(_enable_calls(live_surface, "turn_on")) == 1
+    assert _enable_calls(live_surface, "turn_off") == []
