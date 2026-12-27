@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -283,7 +284,8 @@ def test_boiler_load_with_its_legionella_rows_reaches_the_shadow_problem(
     _run(coord)
     res = coord.ems_shadow.shadow_joint
     assert res.status == "ok"
-    joint = [p for p in calls if _has_ev(p)]
+    # the ordered solve plus its counterfactual solve (#4430)
+    joint = [p for p in calls if _has_ev(p) and p.boiler_before_ev]
     assert len(joint) == 1
     boilers = [x for x in joint[0].loads if x.spec.name != "ev"]
     assert len(boilers) == 1
@@ -358,9 +360,9 @@ def _spec_spy(monkeypatch):
     specs = []
     real = ems_runner.shadow_joint_problem
 
-    def spy(base, spec, rows, limit, *rest):
+    def spy(base, spec, rows, limit, *rest, **kw):
         specs.append(spec)
-        return real(base, spec, rows, limit, *rest)
+        return real(base, spec, rows, limit, *rest, **kw)
 
     monkeypatch.setattr(ems_runner, "shadow_joint_problem", spy)
     return specs
@@ -1271,3 +1273,118 @@ def test_negative_price_counters_stay_none_without_a_price_service():
     _run(coord)
     block = coord.ems_shadow.shadow_joint.negative_price
     assert block is None or block.get("negative_bare_quarters") is None
+
+
+def test_runner_reports_the_boiler_ordering_extra_cost_of_two_explicit_solves(
+    monkeypatch,
+):
+    # Through the real call site: the extra cost is the ordered plan's cost minus
+    # the same problem solved with the ordering off.
+    from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
+
+    calls = _spy(monkeypatch)
+    coord = _boiler_coord(ON)
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    joint = [p for p in calls if _has_ev(p)]
+    assert res.status == "ok"
+    assert len(joint) == 2  # ordered solve plus one counterfactual solve
+    ordered, free = joint
+    assert ordered.boiler_before_ev is True and free.boiler_before_ev is False
+    expected = solve_plan(ordered).objective_eur - solve_plan(free).objective_eur
+    assert res.boiler_ordering_extra_eur == pytest.approx(expected, abs=1e-6)
+    assert res.boiler_ordering_extra_eur >= -1e-9
+    assert isinstance(res.boiler_ordering_relaxed, bool)
+
+
+def test_a_failing_counterfactual_solve_leaves_the_key_none(monkeypatch):
+    real = ems_runner.solve_joint
+
+    def flaky(problem, *, time_limit_s=None):
+        if _has_ev(problem) and not problem.boiler_before_ev:
+            raise RuntimeError("counterfactual down")
+        return real(problem, time_limit_s=time_limit_s)
+
+    monkeypatch.setattr(ems_runner, "solve_joint", flaky)
+    coord = _boiler_coord(ON)
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    assert res.status == "ok"
+    assert res.boiler_ordering_extra_eur is None
+
+
+def test_without_a_boiler_there_is_no_ordering_and_no_counterfactual(monkeypatch):
+    calls = _spy(monkeypatch)
+    coord, _ = _coord(ON)
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    joint = [p for p in calls if _has_ev(p)]
+    assert len(joint) == 1 and joint[0].boiler_before_ev is False
+    assert res.boiler_ordering_extra_eur is None
+    assert res.boiler_ordering_relaxed is None
+
+
+def test_default_02_30_stop_and_the_ordering_hold_through_the_runner(monkeypatch):
+    # The default stop (``ev_charge_stop_enabled`` on, time unset = 02:30 NL):
+    # no EV quarter at or after 02:30 and the boiler stays before the first EV
+    # quarter, through the real shadow call site.
+    from datetime import timedelta
+
+    from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
+
+    from .test_ems_shadow_runner import TZ
+
+    calls = _spy(monkeypatch)
+    coord = _boiler_coord({**ON, "ev_charge_stop_enabled": True})
+    _run(coord)
+    assert coord.ems_shadow.shadow_joint.stop_time_local == "02:30"
+    ordered = next(p for p in calls if _has_ev(p) and p.boiler_before_ev)
+    first = ems_runner._quarter_floor(NOW)
+    stop = datetime(2027, 1, 6, 2, 30, tzinfo=TZ)
+    stop_step = int((stop - first) / timedelta(minutes=15))
+    plan = solve_plan(ordered)
+    ev = plan.loads["ev"]
+    boiler = next(v for k, v in plan.loads.items() if k != "ev")
+    ev_steps = [t for t, v in enumerate(ev) if v > 1e-6]
+    assert ev_steps and all(t < stop_step for t in ev_steps)
+    heating = [t for t, v in enumerate(boiler) if v > 1e-6]
+    if plan.raw is not None and not plan.raw.ordering_relaxed:
+        assert all(t < ev_steps[0] for t in heating)
+
+
+def test_default_flag_leaves_the_solve_and_the_executed_problem_unchanged(
+    monkeypatch,
+):
+    # Default (flag off): the joint solve equals a solve with the ordering code
+    # switched off, and the executed problem never carries the flag.
+    import numpy as np
+
+    from custom_components.alpha_ems_manager.ems.optimizer import model
+
+    from .test_ems_bridge_boiler import _night
+
+    problem, _ = _night(ordered=False)
+    assert problem.boiler_before_ev is False
+    default = model.build_and_solve(problem)
+    monkeypatch.setattr(model, "ordering_active", lambda p: False)
+    reference = model.build_and_solve(problem)
+    monkeypatch.undo()
+    assert default.objective == pytest.approx(reference.objective)
+    assert default.ordering_relaxed is False
+    for field in ("charge_ac_kwh", "discharge_ac_kwh", "import_kwh", "soc_kwh"):
+        assert np.allclose(getattr(default, field), getattr(reference, field))
+    # the same night with the flag on does change the plan (mutation check)
+    ordered, _ = _night(ordered=True)
+    assert model.build_and_solve(ordered).objective > default.objective
+
+    seen = []
+    coord = _boiler_coord(ON)
+    orig = coord.ems_shadow.loop.step
+
+    def step(now, inputs, *a):
+        seen.append(inputs.problem)
+        return orig(now, inputs, *a)
+
+    coord.ems_shadow.loop.step = step
+    _run(coord)
+    assert seen and all(p.boiler_before_ev is False for p in seen)
