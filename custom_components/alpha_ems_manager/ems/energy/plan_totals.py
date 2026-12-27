@@ -107,3 +107,66 @@ def period_totals(
         "horizon_end": None if horizon_end is None else horizon_end.isoformat(),
         "prices_estimated_from": estimated_from,
     }
+
+
+def _eur(row: Mapping[str, Any], key: str) -> float:
+    try:
+        return float(row.get(key) or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def period_costs(
+    view: Any,
+    rows: Sequence[Mapping[str, Any]],
+    tz: tzinfo,
+    now: datetime,
+    *,
+    wear_eur_per_dc_kwh: float = 0.0,
+    eta_discharge: float = 1.0,
+) -> dict[str, dict[str, float]]:
+    """EUR per period over the same rows and periods as ``period_totals``.
+
+    ``import_eur`` is import kWh x the row's all-in import price (a cost),
+    ``export_eur`` is minus export kWh x the row's export price (a revenue, so
+    negative), ``energy_eur`` their sum (the energy bill). ``wear_eur`` is
+    ``wear_eur_per_dc_kwh * discharge_kWh / eta_discharge`` summed over the
+    period's rows, the formula of the planner's ledger; it is kept out of
+    ``energy_eur``. The terminal value of the plan is a single end-of-horizon
+    number and is not a per-row quantity. Same signs as ``ObjectiveBreakdown``:
+    horizon ``import_eur + export_eur + wear_eur`` is ``plan_net_cost_eur``.
+    """
+    eta = eta_discharge if eta_discharge > 0 else 1.0
+    out = {
+        p: dict.fromkeys(("import_eur", "export_eur", "energy_eur", "wear_eur"), 0.0)
+        for p in (*PERIODS, *EXTRA_PERIODS)
+    }
+    local_now = now.astimezone(tz)
+    today = local_now.date()
+    tomorrow = today + timedelta(days=1)
+    fallback_h = float(getattr(view, "step_h", 0.25) or 0.25)
+    starts = [_start(r) for r in rows]
+    for k, row in enumerate(rows):
+        start = starts[k]
+        if start is None:
+            continue
+        hours = _step_hours(starts, k, fallback_h)
+        imp = _eur(row, "import_kw") * hours * _eur(row, "import_price")
+        exp = -_eur(row, "export_kw") * hours * _eur(row, "export_price")
+        discharge = max(-_eur(row, "battery_kw"), 0.0) * hours
+        wear = wear_eur_per_dc_kwh * discharge / eta
+        local = start.astimezone(tz)
+        names = ["horizon"]
+        if local.date() == tomorrow:
+            names.append("tomorrow")
+        elif local.date() == today and start + timedelta(hours=hours) > now:
+            names.append("rest_of_today")
+        elif local.date() > tomorrow:
+            names.append("after_tomorrow")
+        for name in names:
+            bucket = out[name]
+            bucket["import_eur"] += imp
+            bucket["export_eur"] += exp
+            bucket["energy_eur"] += imp + exp
+            bucket["wear_eur"] += wear
+    return out
