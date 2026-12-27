@@ -204,6 +204,18 @@ De vroegere waarden `dp`, `dp_plan` en `dp_ledger` zijn in beta.60 vervallen.
 
 Toelichting:
 
+- **Alternatief en voordeel per kwartier.** Elke rij van `quarters` bevat ook
+  `best_alternative`, `best_alternative_benefit_eur` (afgerond op 2 decimalen, schatting) en
+  `benefit_reason`, berekend uit de planstap zelf met dezelfde logica als de beslisuitleg
+  (voor de eerste rij gelijk aan `best_alternative`, `best_alternative_benefit_eur` en
+  `best_alternative_reason` van die sensor). `benefit_reason` is `null` als er een getal is;
+  anders staat er waarom er geen is (bijvoorbeeld de tariefreden van een onbevestigde
+  beoordeling, of `no_cost_input` als de planweergave de batterijslijtage of de
+  tariefbeoordeling mist). De slijtage en de beoordeling zijn die van de berekening die het
+  plan maakte: tussen twee berekeningen blijven de cijfers die van de laatste. Rijen die de
+  weergave tot `hold` of `self_consume` herschrijft houden de getoonde actie, maar worden
+  uit de planstap verklaard. Alleen weergave; er wordt niets herberekend of geschreven.
+
 - **Teken van `battery_kw`.** In de `quarters` van `lp_plan_series` is `battery_kw`
   positief als de batterij laadt en negatief als ze ontlaadt. Het is de AC-energie van de
   stap (laden min ontladen, kWh) gedeeld door de staplengte in uren. Dezelfde afspraak

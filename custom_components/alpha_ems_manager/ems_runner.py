@@ -1875,6 +1875,13 @@ class EvDevicePlan:
         }
 
 
+def _wear_eur_per_ac_kwh(problem: Any) -> float:
+    """Battery wear per AC kWh discharged (DC wear divided by the discharge eta)."""
+    segments = problem.battery.discharge_segments(problem.step_h)
+    eta = segments[0].eta_discharge if segments else 1.0
+    return problem.battery.wear_eur_per_dc_kwh / eta
+
+
 def _plan_view_with_expectation(
     plan: Any,
     problem: Any,
@@ -4703,13 +4710,20 @@ class ShadowRunner:
             self.shadow_joint = None
         self._note_executed_import(coordinator, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
-            self.last_plan_view = _plan_view_with_expectation(
+            plan_view = _plan_view_with_expectation(
                 outcome.plan,
                 result.inputs.problem,
                 now,
                 view.tz,
                 _measured_so_far_kwh(coordinator),
                 modelled_price=snapshot.price_low_confidence,
+            )
+            # Display only: the cost inputs of this solve, for the per-quarter
+            # alternative and benefit in the plan series.
+            self.last_plan_view = replace(
+                plan_view,
+                wear_eur_per_ac_kwh=_wear_eur_per_ac_kwh(result.inputs.problem),
+                tariff_assessment=self.tariff_assessment or TariffAssessment(False),
             )
         if outcome.horizon_fallback:
             _LOGGER.info(
@@ -5207,7 +5221,7 @@ class ShadowRunner:
             soc0_kwh=problem.soc0_kwh,
             import_price=problem.import_price[0],
             export_price=problem.export_price[0],
-            wear_eur_per_ac_kwh=problem.battery.wear_eur_per_dc_kwh / eta,
+            wear_eur_per_ac_kwh=_wear_eur_per_ac_kwh(problem),
             recovery=recovery,
         )
         gate = getattr(outcome.plan, "charge_gate", None)
@@ -5238,7 +5252,7 @@ class ShadowRunner:
                 for i in range(len(outcome.plan.steps))
             ]
             kw = {
-                "wear_eur_per_ac_kwh": problem.battery.wear_eur_per_dc_kwh / eta,
+                "wear_eur_per_ac_kwh": _wear_eur_per_ac_kwh(problem),
                 "efficiency": eta,
             }
             args = (outcome.plan.steps, problem.import_price, dates)

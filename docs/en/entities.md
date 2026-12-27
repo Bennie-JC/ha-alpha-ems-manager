@@ -219,6 +219,18 @@ The former `dp`, `dp_plan` and `dp_ledger` values are retired in beta.60.
 
 Notes:
 
+- **Per-quarter alternative and benefit.** Every row of `quarters` also carries
+  `best_alternative`, `best_alternative_benefit_eur` (rounded to 2 decimals, estimate) and
+  `benefit_reason`, computed from the plan's own step with the same logic as the decision
+  explanation (for the first row they equal `best_alternative`, `best_alternative_benefit_eur`
+  and `best_alternative_reason` of that sensor). `benefit_reason` is `null` when a number is
+  present; otherwise it says why there is none (for example the tariff reason code of an
+  unconfirmed assessment, or `no_cost_input` when the plan view lacks the battery wear or
+  the tariff assessment). The wear and the assessment are those of the solve that produced
+  the plan: between solves the figures stay those of the last solve. Rows that the display
+  rewrites to `hold` or `self_consume` keep the action shown but are explained from the plan
+  step. Display only; nothing is re-solved and nothing is written.
+
 - **`battery_kw` sign.** In the `quarters` of `lp_plan_series`, `battery_kw` is positive
   when the battery charges and negative when it discharges. It is the AC energy of the
   step (charge minus discharge, kWh) divided by the step length in hours. The same
