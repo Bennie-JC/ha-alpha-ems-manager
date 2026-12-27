@@ -297,6 +297,7 @@ from .ems.forecast.load_components import (
 )
 from .ems.forecast.load_promotion import promotion_status
 from .ems.forecast.multiday import extend_days, extend_load_days
+from .ems.forecast.power_learn import charge_band_starts
 from .ems.forecast.price import PriceForecaster
 from .ems.forecast.run_profile import learn_run_profile
 from .ems.forecast.signature_features import daily_rows
@@ -3065,18 +3066,49 @@ def _planner_power_limits(
         return _margin_charge(charge), _margin_discharge(coordinator, discharge)
 
 
+def _monotone_charge_ceiling(
+    rows: Iterable[tuple[float, float]], scalar_kw: Any
+) -> tuple[tuple[float, float], ...]:
+    """Conservative non-increasing form of a learned charge ceiling table.
+
+    A running minimum from the lowest band upwards (no band above a learned
+    value at a lower SoC), every row clamped to the scalar planner charge limit,
+    and a single row starting at 0 % extended to the next band start so it stays
+    active. A single row above 0 % stays as it is (ignored by the battery).
+    """
+    out: list[tuple[float, float]] = []
+    cap = (
+        float(scalar_kw)
+        if isinstance(scalar_kw, int | float)
+        and not isinstance(scalar_kw, bool)
+        and math.isfinite(scalar_kw)
+        else math.inf
+    )
+    for start, kw in rows:
+        cap = min(cap, kw)
+        out.append((start, cap))
+    if len(out) == 1 and out[0][0] == 0.0:
+        later = [b for b in charge_band_starts() if b > 0.0]
+        if later:
+            out.append((later[0], out[0][1]))
+    return tuple(out)
+
+
 def _charge_ceiling_bands(
-    coordinator: Any, cfg: Any, now: datetime
+    coordinator: Any, cfg: Any, now: datetime, scalar_kw: Any = None
 ) -> tuple[tuple[float, float], ...]:
     """Guard-approved charge ceiling table for the snapshot (reads only).
 
+    The learned table is made non-increasing and clamped to ``scalar_kw`` (see
+    ``_monotone_charge_ceiling``); the raw table stays in the diagnostics.
     Empty when the learner state is missing or raises.
     """
     state = getattr(coordinator, "achievable_power", None)
     if state is None or not hasattr(state, "charge_ceiling_table"):
         return ()
     try:
-        return tuple(state.charge_ceiling_table(cfg.battery_max_charge_kw, now))
+        rows = tuple(state.charge_ceiling_table(cfg.battery_max_charge_kw, now))
+        return _monotone_charge_ceiling(rows, scalar_kw)
     except Exception:
         _LOGGER.debug("Charge ceiling table not built", exc_info=True)
         return ()
@@ -3355,7 +3387,9 @@ def snapshot_from_refresh(
         ),
         battery_max_charge_kw=power_limits[0],
         battery_max_discharge_kw=power_limits[1],
-        battery_charge_ceiling_bands=_charge_ceiling_bands(coordinator, cfg, now),
+        battery_charge_ceiling_bands=_charge_ceiling_bands(
+            coordinator, cfg, now, power_limits[0]
+        ),
         battery_round_trip_efficiency_percent=(
             cfg.battery_round_trip_efficiency_percent
         ),
