@@ -650,3 +650,26 @@ def test_payback_reading_value_is_independent_of_the_seasonal_attribute():
     assert payback_attributes(coord, "payback_battery", TODAY)["investment_eur"] == (
         6000.0
     )
+
+
+@pytest.mark.parametrize(
+    ("days", "investment", "expected"),
+    [
+        (1, 6000.0, 0.0),  # 1 day, cumulative 1.5 EUR -> 0.025 %
+        (MIN_DAYS, 6000.0, 0.8),  # 45 / 6000
+        (MIN_DAYS, 30.0, 150.0),  # above 100 %, not clamped
+        (MIN_DAYS, 0.0, None),  # unknown / zero investment
+    ],
+)
+def test_recovered_pct_is_cumulative_net_over_investment(days, investment, expected):
+    config = {**BATTERY_CONFIG, "battery_investment_eur": investment}
+    coord = _coordinator([_day(i) for i in range(days)], config=config)
+    for key in ("payback_battery", PAYBACK_TOTAL_KEY):
+        assert payback_attributes(coord, key, TODAY)["recovered_pct"] == expected
+
+
+def test_recovered_pct_is_none_for_a_device_without_realised_benefit():
+    coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=BATTERY_CONFIG)
+    for key in PAYBACK_DEVICE_KEYS.values():
+        if key != "payback_battery":
+            assert payback_attributes(coord, key, TODAY)["recovered_pct"] is None

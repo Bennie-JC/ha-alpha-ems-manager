@@ -1092,6 +1092,54 @@ def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
     return out
 
 
+def _boiler_energy_decomposition(
+    coordinator: Any, runner: Any, summary: Mapping[str, Any], planned: bool
+) -> dict[str, Any]:
+    """Planned boiler kWh_el per component, next 24 h and last settled day.
+
+    Components: ``draw``, ``losses``, ``heat_up`` and ``legionella_extra``;
+    they add up to ``planned_kwh``. Normal steps use the learned heat-pump
+    rate or the COP, legionella heat-up steps the resistive element (1.0).
+    ``next_24h`` is ``None`` unless planned. ``last_settled_day`` pairs the
+    newest settled day with the decomposition of that day's first plan, or
+    ``None`` components when the plan of that day is no longer in memory.
+    """
+    keys = (
+        "planned_kwh",
+        "draw_kwh_el",
+        "losses_kwh_el",
+        "heat_up_kwh_el",
+        "legionella_extra_kwh_el",
+    )
+    out: dict[str, Any] = {"next_24h": None, "last_settled_day": None}
+    with contextlib.suppress(Exception):
+        parts = summary.get("energy_decomposition")
+        if planned and isinstance(parts, Mapping):
+            out["next_24h"] = {
+                **{k: parts.get(k) for k in keys},
+                "legionella_efficiency": parts.get("legionella_efficiency"),
+                "draw_basis": dict(parts.get("draw_basis") or {}),
+            }
+    with contextlib.suppress(Exception):
+        days = [
+            d
+            for d in _boiler_settlement_7d(coordinator)["days"]
+            if d.get("measured_kwh") is not None and d.get("planned_kwh") is not None
+        ]
+        if days:
+            last = days[-1]
+            kept = runner.boiler_decomposition_for_day(last["day"])
+            out["last_settled_day"] = {
+                "day": last["day"],
+                "planned_kwh": last["planned_kwh"],
+                "measured_kwh": last["measured_kwh"],
+                "components": (
+                    {k: kept.get(k) for k in keys} if kept is not None else None
+                ),
+            }
+    return out
+
+
 def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
     """Why the plan does or does not hold a boiler row. Read only, no entity ids.
 
@@ -1148,6 +1196,9 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
         ),
         "settlement_7d": _boiler_settlement_7d(coordinator),
         "draw_profile": boiler_draw_profile_summary(),
+        "energy_decomposition": _boiler_energy_decomposition(
+            coordinator, runner, summary, planned
+        ),
     }
 
 

@@ -6356,3 +6356,70 @@ async def test_flexible_load_lists_the_ev_energy_correction(
     )
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert payload["flexible_load"]["ev_energy_correction"] == correction
+
+
+async def test_boiler_plan_energy_decomposition_is_pinned(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The decomposition is nested under ``boiler_plan``; top-level keys unchanged."""
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["boiler_plan"]["energy_decomposition"]
+    assert set(block) == {"next_24h", "last_settled_day"}
+    # No solve and no settled day in this fixture: both are null, not absent.
+    assert block["next_24h"] is None
+    assert block["last_settled_day"] is None
+    assert "energy_decomposition" not in payload
+    json.dumps(block)
+
+
+def test_boiler_energy_decomposition_sub_keys_are_pinned() -> None:
+    """A planned report carries every component and the settled-day pair."""
+    from types import SimpleNamespace
+
+    parts = {
+        "planned_kwh": 2.0,
+        "draw_kwh_el": 1.0,
+        "losses_kwh_el": 0.5,
+        "heat_up_kwh_el": 0.5,
+        "legionella_extra_kwh_el": 0.0,
+        "legionella_efficiency": 1.0,
+        "draw_basis": {"basis": "median"},
+    }
+    runner = SimpleNamespace(boiler_decomposition_for_day=lambda day: parts)
+    coord = SimpleNamespace(
+        finance_day_store=SimpleNamespace(
+            days=lambda: ["2027-01-04"],
+            get_row=lambda iso: {
+                "boiler_settlement": {
+                    "planned_kwh": 1.9,
+                    "measured_kwh": 2.0,
+                    "coverage": 1.0,
+                }
+            },
+        )
+    )
+    out = diagnostics_module._boiler_energy_decomposition(
+        coord, runner, {"energy_decomposition": parts}, True
+    )
+    assert set(out["next_24h"]) == {
+        "planned_kwh",
+        "draw_kwh_el",
+        "losses_kwh_el",
+        "heat_up_kwh_el",
+        "legionella_extra_kwh_el",
+        "legionella_efficiency",
+        "draw_basis",
+    }
+    assert set(out["last_settled_day"]) == {
+        "day",
+        "planned_kwh",
+        "measured_kwh",
+        "components",
+    }
+    assert set(out["last_settled_day"]["components"]) == {
+        "planned_kwh",
+        "draw_kwh_el",
+        "losses_kwh_el",
+        "heat_up_kwh_el",
+        "legionella_extra_kwh_el",
+    }

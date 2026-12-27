@@ -113,8 +113,9 @@ def test_ac3_legionella_steps_and_extra_energy_unchanged():
     default = _build(_coord(tracker=tracker), 192)
     measured = _build(_coord(override=equal, tracker=tracker), 192)
     base = BOILER_DAILY_DRAW_KWH_TH / 96
-    due = [i for i, d in enumerate(default.draw_kwh_th) if d > base * 1.01]
-    assert due, "the due day must lie inside the horizon"
+    # The legionella extra is no longer in the draw (counted once, #4420).
+    assert default.draw_kwh_th == (base,) * 192
+    assert default.element_steps, "the due day must lie inside the horizon"
     assert measured.draw_kwh_th == pytest.approx(default.draw_kwh_th)
     assert measured.legionella_by_step == default.legionella_by_step
     assert default.legionella_by_step is not None
