@@ -121,6 +121,8 @@ def shadow_joint_block(result: Any) -> dict[str, Any]:
             "battery_to_car_kwh": _num(getattr(result, "battery_to_car_kwh", None)),
             "battery_to_car_quarters": getattr(result, "battery_to_car_quarters", None),
             "need_source": getattr(result, "need_source", None),
+            "stop_time_local": getattr(result, "stop_time_local", None),
+            "stop_shortfall_kwh": _num(getattr(result, "stop_shortfall_kwh", None)),
             "import_limit_kw": _num(getattr(result, "import_limit_kw", None)),
             "import_limit_source": getattr(result, "import_limit_source", None),
             "import_limit_hint": getattr(result, "import_limit_hint", None),

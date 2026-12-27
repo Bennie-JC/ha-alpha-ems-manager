@@ -304,6 +304,122 @@ def window_mask(
     return tuple(mask)
 
 
+def charge_stop_time(options: Mapping[str, Any]) -> time | None:
+    """The charge stop time (local), the default when unset, ``None`` when off.
+
+    A missing key means the default; an empty value (``None`` or ``""``)
+    switches the bound off. An unparsable value is ignored (no bound).
+    """
+    if ev_c.CONF_EV_CHARGE_STOP_TIME not in options:
+        raw: Any = ev_c.DEFAULT_EV_CHARGE_STOP_TIME
+    else:
+        raw = options[ev_c.CONF_EV_CHARGE_STOP_TIME]
+    parsed = _departure_time(raw)
+    return parsed.replace(tzinfo=None) if parsed is not None else None
+
+
+def _next_boundary(after: datetime, at: time) -> datetime:
+    """First local instant at wall time ``at`` strictly after ``after``."""
+    cand = datetime.combine(after.date(), at, tzinfo=after.tzinfo)
+    if cand.astimezone(UTC) <= after.astimezone(UTC):
+        cand = datetime.combine(
+            after.date() + timedelta(days=1), at, tzinfo=after.tzinfo
+        )
+    return cand
+
+
+def stop_mask(
+    now: datetime,
+    options: Mapping[str, Any],
+    steps: int,
+    step: timedelta,
+    departure_time: time | None = None,
+) -> tuple[bool, ...] | None:
+    """Per-step mask of the charge stop time (``False`` = blocked), or ``None``.
+
+    A step is blocked from the latest stop instant at or before its start until
+    the blocked-window end: the configured charger window start when a valid
+    window is set, else the next occurrence of the departure wall time. Without
+    either the block runs from the first stop instant in the horizon to its end.
+    Quarters before the stop (a daytime plan) stay allowed. Local time is
+    resolved from UTC per step, so a DST change day is safe.
+    """
+    stop = charge_stop_time(options)
+    if stop is None or now.tzinfo is None:
+        return None
+    window_on = window_mask(now, options, 1, step) is not None
+    end_at: time | None = None
+    if window_on:
+        end_at = _departure_time(options.get(ev_c.CONF_EV_WINDOW_START))
+        end_at = end_at.replace(tzinfo=None) if end_at else None
+    elif departure_time is not None:
+        end_at = departure_time.replace(tzinfo=None)
+    now_utc = now.astimezone(UTC)
+    first = now_utc - (now_utc - datetime(1970, 1, 1, tzinfo=UTC)) % step
+    mask = []
+    tz = now.tzinfo
+
+    def blocked_after(stop_at: datetime) -> bool:
+        if end_at is not None:
+            return at < _next_boundary(stop_at, end_at).astimezone(UTC)
+        return stop_at.astimezone(UTC) >= first
+
+    for i in range(steps):
+        at = first + i * step
+        local = at.astimezone(tz)
+        # The latest stop instant at or before the step (real time: the repeated
+        # hour of an autumn change stays blocked) ...
+        stop_at = datetime.combine(local.date(), stop, tzinfo=tz)
+        if stop_at.astimezone(UTC) > at:
+            stop_at = datetime.combine(
+                local.date() - timedelta(days=1), stop, tzinfo=tz
+            )
+        blocked = blocked_after(stop_at)
+        # ... and the wall clock: a stop time that falls in a spring-forward gap
+        # blocks from the gap on, because the wall time is already past it.
+        if not blocked and local.time().replace(tzinfo=None) >= stop:
+            blocked = blocked_after(datetime.combine(local.date(), stop, tzinfo=tz))
+        mask.append(not blocked)
+    return tuple(mask)
+
+
+def combined_mask(
+    window: tuple[bool, ...] | None, stop: tuple[bool, ...] | None
+) -> tuple[bool, ...] | None:
+    """Intersection of the charger-window mask and the stop mask."""
+    if window is None or stop is None:
+        return window if stop is None else stop
+    return tuple(a and b for a, b in zip(window, stop, strict=True))
+
+
+def stop_shortfall_kwh(
+    options: Mapping[str, Any], spec: EvCharger, now: datetime
+) -> float | None:
+    """kWh the stop time costs: need reachable with the window only minus with both.
+
+    ``None`` while the bound is off.
+    """
+    if charge_stop_time(options) is None or now.tzinfo is None:
+        return None
+    step = timedelta(hours=spec.step_hours)
+    window = window_mask(now, options, spec.steps, step)
+    without = replace(spec, window_mask=window)
+    return round(max(0.0, without.target_kwh - spec.target_kwh), 4)
+
+
+def _next_departure_time(now: datetime, options: Mapping[str, Any]) -> time | None:
+    """Wall time of the next weekday departure after ``now``, or ``None``."""
+    if now.tzinfo is None:
+        return None
+    times = _weekday_times(options)
+    for offset in range(8):
+        day = now.date() + timedelta(days=offset)
+        t = times.get(day.weekday())
+        if t is not None and datetime.combine(day, t, tzinfo=now.tzinfo) > now:
+            return t
+    return None
+
+
 def import_limit_kw(options: Mapping[str, Any]) -> float | None:
     """The optional grid import limit in kW; ``None`` when unset or invalid."""
     value = _number(options.get(KEY_IMPORT_LIMIT_KW))
@@ -533,6 +649,16 @@ def ev_spec_from_state(
     mask = window_mask(now, options, steps, timedelta(hours=step_hours))
     window_source = (
         ev_c.WINDOW_SOURCE_OPTION if mask is not None else ev_c.WINDOW_SOURCE_NONE
+    )
+    mask = combined_mask(
+        mask,
+        stop_mask(
+            now,
+            options,
+            steps,
+            timedelta(hours=step_hours),
+            _next_departure_time(now, options),
+        ),
     )
     try:
         spec = EvCharger(

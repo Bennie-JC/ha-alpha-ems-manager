@@ -53,6 +53,11 @@ EV_DEPARTURE_DAY_KEYS: Final = (
 # inside it, also when it runs past midnight. Both bounds must be set to apply.
 CONF_EV_WINDOW_START: Final = "ev_window_start"
 CONF_EV_WINDOW_END: Final = "ev_window_end"
+# Charge stop time (local "HH:MM[:SS]"): the car itself stops charging then, so the
+# plan allows no step at or after it until the charger window opens (or the
+# departure). Missing key = default; an empty value disables the bound.
+CONF_EV_CHARGE_STOP_TIME: Final = "ev_charge_stop_time"
+DEFAULT_EV_CHARGE_STOP_TIME: Final = "02:30"
 WINDOW_SOURCE_OPTION: Final = "option"
 WINDOW_SOURCE_NONE: Final = "none"
 SOURCE_LEARNED_EFFICIENCY: Final = "learned_efficiency"

@@ -63,6 +63,7 @@ WRITE_KEYS = {
 }
 
 EV_KEYS = {
+    "ev_charge_stop_time",
     CONF_EV_POWER_ENTITY,
     CONF_EV_PLANNING_ENABLED,
     CONF_EV_SHADOW_JOINT_ENABLED,
