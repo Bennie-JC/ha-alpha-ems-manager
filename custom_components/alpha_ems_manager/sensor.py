@@ -274,7 +274,7 @@ from .ems.insight.destination_explainer import (
     explain_destination,
 )
 from .ems.insight.explain import REASON_KEYS
-from .ems.insight.plan_execution import STEERING_RECOVERY_GATE
+from .ems.insight.plan_execution import STEERING_RECOVERY_GATE, daily_not_executed
 from .ems.insight.shadow_joint import (
     REASON_NO_EV_SPEC as SHADOW_JOINT_REASON_NO_EV_SPEC,
 )
@@ -2740,9 +2740,26 @@ def _lp_plan_series_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
         "soc_basis": "end_of_quarter_dc",
         "step_minutes": None if view is None else round(view.step_h * 60.0),
         "reserve_pct": _plan_reserve_pct(coordinator),
+        "not_executed_today": _not_executed_today(coordinator),
         **_plan_meta(coordinator),
         **_display_only_meta(coordinator),
     }
+
+
+def _not_executed_today(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
+    """Planned-but-not-executed quarters of today; None without a trace ring."""
+    ring = getattr(
+        getattr(getattr(coordinator, "ems_shadow", None), "plan_execution", None),
+        "traces",
+        None,
+    )
+    if ring is None:
+        return None
+    try:
+        now = dt_util.now()
+        return daily_not_executed(ring, now.date(), now.tzinfo or UTC)
+    except Exception:  # a diagnostic attribute never breaks the sensor
+        return None
 
 
 _PRICE_STEP = timedelta(minutes=15)

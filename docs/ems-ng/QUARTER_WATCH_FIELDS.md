@@ -172,3 +172,26 @@ during a fallback see `native`. Reserve writes and execution are unchanged.
 when the stored explanation predates the fallback; its `held_at_reserve` equals
 `reserve_held is True`.
 
+
+## `plan_execution.daily_not_executed`
+
+Per local day (the day of the latest plan call), how many quarters the plan
+asked the battery to charge or discharge and the battery did not do it. The
+same dict is the attribute `not_executed_today` of the LP Plan Series sensor
+(today, local time; `null` without a trace ring). There is no notification and
+no extra entity.
+
+- `day`: local date (ISO).
+- `charge` and `discharge`: `planned_quarters` (quarters with a measured
+  value), `not_executed_quarters` and `gap_kwh` (planned minus measured energy
+  in the planned direction, summed over the not-executed quarters).
+- `no_data_quarters`: planned quarters whose `measured_battery_kwh` is null.
+  They are never counted as not executed.
+- `min_planned_kwh` and `fraction`: the two thresholds below.
+
+Constants in `ems/insight/plan_execution.py`:
+
+- `NOT_EXECUTED_MIN_PLANNED_KWH = 0.1`: a quarter planned below this absolute
+  energy counts nowhere.
+- `NOT_EXECUTED_FRACTION = 0.5`: a quarter is not executed when the measured
+  energy in the planned direction is below this fraction of the planned energy.

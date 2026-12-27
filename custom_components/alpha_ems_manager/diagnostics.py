@@ -31,6 +31,7 @@ from . import AlphaEmsConfigEntry, storage_reader
 from .alphaess_adapter import read_snapshot
 from .backup_reserve import (
     FINANCIAL_CHARGE_PROTECT_WRITES,
+    FINANCIAL_HOLD_MIN_BENEFIT_EUR,
     FINANCIAL_RESTORE_RESERVED_WRITES,
 )
 from .const import (
@@ -103,6 +104,7 @@ from .ems.execution.decision import as_view as decision_view
 from .ems.execution.room_block import RoomBlockState, block_reason
 from .ems.execution.rooms import read_rooms
 from .ems.execution.translate import DWELL_SMOOTHED, plan_to_quarter_rows
+from .ems.execution.write_feasibility import hold_gate_benefit_choices
 from .ems.forecast.backtest import build_days, run_backtest
 from .ems.forecast.challenger import MIN_SCORED_STEPS, read_gate
 from .ems.forecast.device_demand import MIN_DAYS
@@ -1092,6 +1094,54 @@ def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
     return out
 
 
+def _boiler_energy_decomposition(
+    coordinator: Any, runner: Any, summary: Mapping[str, Any], planned: bool
+) -> dict[str, Any]:
+    """Planned boiler kWh_el per component, next 24 h and last settled day.
+
+    Components: ``draw``, ``losses``, ``heat_up`` and ``legionella_extra``;
+    they add up to ``planned_kwh``. Normal steps use the learned heat-pump
+    rate or the COP, legionella heat-up steps the resistive element (1.0).
+    ``next_24h`` is ``None`` unless planned. ``last_settled_day`` pairs the
+    newest settled day with the decomposition of that day's first plan, or
+    ``None`` components when the plan of that day is no longer in memory.
+    """
+    keys = (
+        "planned_kwh",
+        "draw_kwh_el",
+        "losses_kwh_el",
+        "heat_up_kwh_el",
+        "legionella_extra_kwh_el",
+    )
+    out: dict[str, Any] = {"next_24h": None, "last_settled_day": None}
+    with contextlib.suppress(Exception):
+        parts = summary.get("energy_decomposition")
+        if planned and isinstance(parts, Mapping):
+            out["next_24h"] = {
+                **{k: parts.get(k) for k in keys},
+                "legionella_efficiency": parts.get("legionella_efficiency"),
+                "draw_basis": dict(parts.get("draw_basis") or {}),
+            }
+    with contextlib.suppress(Exception):
+        days = [
+            d
+            for d in _boiler_settlement_7d(coordinator)["days"]
+            if d.get("measured_kwh") is not None and d.get("planned_kwh") is not None
+        ]
+        if days:
+            last = days[-1]
+            kept = runner.boiler_decomposition_for_day(last["day"])
+            out["last_settled_day"] = {
+                "day": last["day"],
+                "planned_kwh": last["planned_kwh"],
+                "measured_kwh": last["measured_kwh"],
+                "components": (
+                    {k: kept.get(k) for k in keys} if kept is not None else None
+                ),
+            }
+    return out
+
+
 def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
     """Why the plan does or does not hold a boiler row. Read only, no entity ids.
 
@@ -1148,6 +1198,9 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
         ),
         "settlement_7d": _boiler_settlement_7d(coordinator),
         "draw_profile": boiler_draw_profile_summary(),
+        "energy_decomposition": _boiler_energy_decomposition(
+            coordinator, runner, summary, planned
+        ),
     }
 
 
@@ -1939,17 +1992,54 @@ def _write_feasibility_block(coordinator: Any) -> dict[str, Any]:
             "cost_with": None,
             "cost_without": None,
         },
+        "hold_gate_benefit_shadow": {
+            "available": False,
+            "plan_benefit_eur": None,
+            "holding_value_eur": None,
+            "chosen_eur": None,
+            "would_change_outcome": False,
+        },
     }
     shadow = getattr(coordinator, "write_feasibility_shadow", None)
     if isinstance(shadow, dict):
         for key in block:
-            if key in shadow and key != "lp_constraint":
+            if key in shadow and key not in (
+                "lp_constraint",
+                "hold_gate_benefit_shadow",
+            ):
                 block[key] = shadow[key]
     record = getattr(getattr(coordinator, "ems_shadow", None), "write_budget", None)
     if isinstance(record, dict):
         for key in block["lp_constraint"]:
             if key in record:
                 block["lp_constraint"][key] = record[key]
+    with contextlib.suppress(Exception):  # diagnostics never raise
+        held = getattr(coordinator, "holding_benefit", None)
+        choices = hold_gate_benefit_choices(
+            getattr(
+                getattr(coordinator, "decision_explanation", None),
+                "benefit_eur",
+                None,
+            ),
+            held.get("benefit_eur") if isinstance(held, dict) else None,
+        )
+        legacy = choices["legacy_eur"]
+        chosen = choices["candidate_eur"]
+        if choices["plan_benefit_eur"] is not None or (
+            choices["holding_value_eur"] is not None
+        ):
+            hurdle = FINANCIAL_HOLD_MIN_BENEFIT_EUR
+            block["hold_gate_benefit_shadow"] = {
+                "available": True,
+                "plan_benefit_eur": choices["plan_benefit_eur"],
+                "holding_value_eur": choices["holding_value_eur"],
+                "chosen_eur": chosen,
+                "would_change_outcome": (
+                    legacy is not None
+                    and chosen is not None
+                    and (legacy < hurdle) != (chosen < hurdle)
+                ),
+            }
     return block
 
 
