@@ -15061,6 +15061,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 built_at=now,
                 gated_open=False,  # D-0387: no run in mode 1
             )
+        governing = self._plan
+        if (
+            governing is not None
+            and now < governing.ends_at
+            and self._quarter is None
+        ):
+            # **#4400 AC-5: no order without a row.** The governing schedule is
+            # open and has no executable row for this quarter, so a run built from
+            # another publication does not command anything.
+            return None
         return control_intent_for(
             decision,
             floor_soc_percent=plan.reserve.write_floor_percent,

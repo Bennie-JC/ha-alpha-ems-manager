@@ -283,3 +283,92 @@ async def test_late_first_refresh_does_not_change_the_open_quarter(
     # The next boundary refresh adopts the newest publication.
     await refresh(hass, c, live_surface, t(10, 30, 5))
     assert c._plan.plan_id == "B"
+
+
+def _enable_calls(surface, service):
+    return [
+        c
+        for c in surface.calls
+        if c.data["entity_id"] == DISPATCH_ENABLE and c.service == service
+    ]
+
+
+async def _charge_scenario(hass, config_data, frank, surface, *, newer):
+    """A charges 10:00-10:30; with ``newer`` a publication B (rows 10:15, 10:30) arrives."""
+    c, box = await setup(hass, config_data, frank, surface, lambda now: ("charge", 8.0))
+    a = pub(t(10, 0), t(14, 0), {t(10, 0): 2.0, t(10, 15): 2.0}, pid="A")
+    box["targets"] = (a,)
+    await refresh(hass, c, surface, t(9, 45, 5))
+    await refresh(hass, c, surface, t(10, 0, 5))
+    await tick(hass, c, surface, t(10, 1, 10))
+    if newer:
+        box["targets"] = (pub(t(10, 15), t(14, 0), {t(10, 15): 2.0, t(10, 30): 2.0}, pid="B"),)
+    await tick(hass, c, surface, t(10, 14, 10))
+    await tick(hass, c, surface, t(10, 15, 9))
+    await refresh(hass, c, surface, t(10, 15, 5))
+    after = await tick(hass, c, surface, t(10, 16, 10))
+    return c, after
+
+
+_CALL_COUNTS: dict[bool, int] = {}
+
+
+@pytest.mark.parametrize("newer", [False, True], ids=["no_change", "schedule_change"])
+async def test_adjacent_rows_across_a_schedule_change_do_not_cycle_the_dispatch(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface, newer
+):
+    """AC-6: adjacent executable rows of one intent run on without an off/on cycle.
+
+    The inverter call count of the schedule-change run is compared with the same
+    scenario without a change (the ``no_change`` case runs first and records it).
+    """
+    c, after = await _charge_scenario(hass, config_data, frank, live_surface, newer=newer)
+    assert after == "on"
+    assert len(_enable_calls(live_surface, "turn_on")) == 1
+    assert _enable_calls(live_surface, "turn_off") == []
+    _CALL_COUNTS[newer] = len(live_surface.calls)
+    if newer:
+        assert c._plan.plan_id == "B"
+        assert False in _CALL_COUNTS, "the no_change baseline must run first"
+        assert _CALL_COUNTS[True] <= _CALL_COUNTS[False]
+
+
+async def test_publication_in_the_middle_of_a_quarter_changes_nothing(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+):
+    """AC-3: a publication inside an open quarter: no stop, no second start, same energy."""
+    c, box = await setup(hass, config_data, frank, live_surface, lambda now: ("charge", 8.0))
+    box["targets"] = (pub(t(10, 0), t(14, 0), {t(10, 0): 2.0, t(10, 15): 2.0}, pid="A"),)
+    await refresh(hass, c, live_surface, t(9, 45, 5))
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    await tick(hass, c, live_surface, t(10, 1, 10))
+    row_before = (c._quarter.quarter_start, c._quarter.battery_target_kwh)
+    calls_before = len(live_surface.calls)
+    starts_before = len(_enable_calls(live_surface, "turn_on"))
+    box["targets"] = (pub(t(10, 15), t(14, 0), {t(10, 30): 5.0}, pid="B"),)
+    await refresh(hass, c, live_surface, t(10, 7, 5))
+    assert await tick(hass, c, live_surface, t(10, 8, 10)) == "on"
+    assert c._plan.plan_id == "A"
+    assert (c._quarter.quarter_start, c._quarter.battery_target_kwh) == row_before
+    assert len(_enable_calls(live_surface, "turn_on")) == starts_before == 1
+    assert _enable_calls(live_surface, "turn_off") == []
+    del calls_before
+
+
+async def test_no_order_from_another_run_when_the_governing_schedule_has_no_row(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+):
+    """AC-5: governing B has no executable row at 10:15; older A has one: no order."""
+    c, box = await setup(hass, config_data, frank, live_surface, lambda now: ("charge", 8.0))
+    a = pub(t(10, 0), t(14, 0), {t(10, 15): 2.0, t(12, 0): 2.0}, pid="A")
+    b = pub(t(10, 0), t(14, 0), {t(12, 0): 2.0}, pid="B")
+    # B was issued after A: it governs, A is only the older run.
+    a["issued_at"] = t(9, 0).isoformat()
+    b["issued_at"] = t(9, 30).isoformat()
+    box["targets"] = (a,)
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    box["targets"] = (a, b)
+    await refresh(hass, c, live_surface, t(10, 15, 5))
+    await tick(hass, c, live_surface, t(10, 16, 10))
+    assert _enable_calls(live_surface, "turn_on") == []
+    assert state(hass, c) == "off"
