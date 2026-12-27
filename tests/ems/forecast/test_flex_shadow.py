@@ -104,6 +104,7 @@ def test_ac5_lp_path_does_not_reference_flex_shadow():
     runner = (PKG / "ems_runner.py").read_text()
     assert "flex_shadow" not in runner
     assert "ratio2_" not in runner
+    assert "intraday_replay_factors" not in runner
     tree = ast.parse(runner)
     fn = next(
         n
@@ -761,3 +762,82 @@ def test_shadow_day_row_carries_absence_fields_and_keeps_ratios() -> None:
     assert plain["absence_ratio"] is None
     for key in ("factor", "ratio_factor", "ratio2_factor"):
         assert key in row
+
+
+def _day(ratio, n=96, base=1.0):
+    return [[base, base * ratio] for _ in range(n)]
+
+
+def test_intraday_no_lookahead():
+    pairs = _day(1.0)
+    ref = fs.intraday_replay_factors(pairs)
+    k = 40
+    changed = [list(p) for p in pairs]
+    changed[k] = [1.0, 50.0]
+    got = fs.intraday_replay_factors(changed)
+    assert got[: k + 1] == ref[: k + 1]
+    assert got[k + 1] != ref[k + 1]
+
+
+def test_intraday_first_eight_quarters_are_one():
+    assert fs.intraday_replay_factors(_day(0.5))[:8] == [1.0] * 8
+
+
+@pytest.mark.parametrize("i", [8, 48])
+def test_intraday_formula_and_clamp(i):
+    got = fs.intraday_replay_factors(_day(1.2))
+    assert got[i] == pytest.approx(1 + i / (i + 16) * 0.2)
+    low = fs.intraday_replay_factors(_day(0.6))
+    for q in range(8, 96):
+        expected = max(0.5, 1 + q / (q + 16) * (0.6 - 1))
+        assert low[q] == pytest.approx(expected)
+        assert low[q] > 0.5  # the formula never reaches the bound at 0.6
+    extreme = fs.intraday_replay_factors(_day(0.1))
+    assert extreme[8] == pytest.approx(0.7) and extreme[95] == 0.5
+    assert fs.intraday_replay_factors(_day(3.0))[95] == 1.5
+
+
+def test_intraday_skips_invalid_pairs():
+    pairs = _day(1.2)
+    pairs[0] = [None, 1.0]
+    pairs[1] = [0.0, 1.0]
+    got = fs.intraday_replay_factors(pairs)
+    assert got[9] == 1.0  # only 7 valid pairs seen
+    assert got[10] == pytest.approx(1 + 8 / 24 * 0.2)
+
+
+def _row(pairs):
+    return fs.shadow_day_row(
+        {
+            "day": "2026-03-02",
+            "lp_load_kwh": 96.0,
+            "addback_kwh": 0.0,
+            "actual_base_kwh": 96.0,
+            "base_quarters": pairs,
+        },
+        [],
+    )
+
+
+def test_intraday_row_fields_and_skip():
+    keys = (
+        "intraday_bias_corrected_pct",
+        "intraday_wape_corrected_pct",
+        "intraday_under_corrected_pct",
+    )
+    row = _row(_day(1.0))
+    assert all(k in row for k in keys)
+    for bad in (_day(1.0, 80), None, [*_day(1.0)[:-1], [1.0, None]]):
+        assert not any(k in _row(bad) for k in keys)
+    for n in (92, 100):
+        assert keys[0] in _row(_day(1.0, n))
+
+
+def test_intraday_wape_improves_on_high_start_and_equal_on_correct_day():
+    # 25 % too high: forecast 1.25 vs actual 1.0
+    high = _row([[1.25, 1.0] for _ in range(96)])
+    assert high["intraday_wape_corrected_pct"] < high["wape_raw_pct"]
+    ok = _row(_day(1.0))
+    assert ok["intraday_wape_corrected_pct"] == pytest.approx(
+        ok["wape_raw_pct"], abs=0.01
+    )

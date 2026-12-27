@@ -25,6 +25,10 @@ the forecast.
 below the learned baseline ratio (absence or holiday-like low load). It only
 writes the ``absence_*`` row fields and never changes a forecast.
 
+``intraday_replay_factors`` replays a faster intraday re-anchoring over a closed
+day (cumulative pooled ratio, cap ``[0.5, 1.5]``) and writes the
+``intraday_*_corrected_pct`` row fields. It never touches the live layers.
+
 Allowed importers: ``ems_runtime/learned.py`` and ``diagnostics.py`` only. The
 LP path (``ems_runner.py``, ``_bias_scaled``) must never import it.
 """
@@ -35,13 +39,21 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, timedelta
 from typing import Any
 
-from .error_trend import BIAS_MAX_DEVIATION, BiasCorrection
+from .error_trend import (
+    BIAS_MAX_DEVIATION,
+    INTRADAY_SHRINK_QUARTERS,
+    BiasCorrection,
+)
 
 SHADOW_GATE_DAYS = 7
 SHADOW_GATE_MAX_WORSE_KWH = 0.5
 SHADOW_RATIO_WINDOW_DAYS = 7
 SHADOW_FAST_WINDOW_DAYS = 2
 SHADOW_RATIO_MIN_FACTOR = 0.5
+INTRADAY_SHADOW_MIN_QUARTERS = 8
+INTRADAY_SHADOW_MIN_FACTOR = 0.5
+INTRADAY_SHADOW_MAX_FACTOR = 1.5
+INTRADAY_SHADOW_DAY_QUARTERS = (92, 96, 100)
 ABSENCE_BASELINE_DAYS = 28
 ABSENCE_TEST_DAYS = 2
 ABSENCE_MIN_BASELINE_ROWS = 5
@@ -264,6 +276,59 @@ def quarter_metrics(pairs: Any, factor: float = 1.0) -> dict[str, float | None]:
         return empty
 
 
+def intraday_replay_factors(pairs: Any) -> list[float]:
+    """One shadow factor per quarter from the quarters elapsed before it.
+
+    Quarter ``i`` only sees pairs ``0..i-1`` (no lookahead). Pairs with
+    non-finite values or ``lp_base <= 0`` are skipped and do not count in
+    ``n``. Below ``INTRADAY_SHADOW_MIN_QUARTERS`` the factor is 1.0; else it is
+    the formula of ``error_trend.intraday_factors`` (``1 + n/(n+16) *
+    (ratio - 1)``) clamped to the wider shadow cap.
+    """
+    factors: list[float] = []
+    n = 0
+    f_sum = a_sum = 0.0
+    for pair in pairs:
+        factor = 1.0
+        if n >= INTRADAY_SHADOW_MIN_QUARTERS and f_sum > 0:
+            weight = n / (n + INTRADAY_SHRINK_QUARTERS)
+            factor = 1 + weight * (a_sum / f_sum - 1)
+            factor = min(
+                INTRADAY_SHADOW_MAX_FACTOR, max(INTRADAY_SHADOW_MIN_FACTOR, factor)
+            )
+        factors.append(factor)
+        try:
+            f = _number(pair[0])
+            a = _number(pair[1])
+        except Exception:
+            continue
+        if f is None or a is None or f <= 0:
+            continue
+        n += 1
+        f_sum += f
+        a_sum += a
+    return factors
+
+
+def _intraday_metrics(pairs: Any) -> dict[str, float | None] | None:
+    """Metrics of the day with per-quarter intraday factors; None if unusable."""
+    if (
+        not isinstance(pairs, list)
+        or len(pairs) not in INTRADAY_SHADOW_DAY_QUARTERS
+        or any(
+            not isinstance(p, (list, tuple))
+            or len(p) < 2
+            or _number(p[0]) is None
+            or _number(p[1]) is None
+            for p in pairs
+        )
+    ):
+        return None
+    factors = intraday_replay_factors(pairs)
+    scaled = [[f * p[0], p[1]] for f, p in zip(factors, pairs, strict=True)]
+    return quarter_metrics(scaled, 1.0)
+
+
 def shadow_day_row(
     alignment_row: Mapping[str, Any],
     evidence_rows: Iterable[Mapping[str, Any]],
@@ -333,6 +398,11 @@ def shadow_day_row(
             row["ratio2_bias_corrected_pct"] = fast["bias_pct"]
             row["ratio2_wape_corrected_pct"] = fast["wape_pct"]
             row["ratio2_under_corrected_pct"] = fast["under_pct"]
+        intraday = _intraday_metrics(pairs)
+        if intraday is not None:
+            row["intraday_bias_corrected_pct"] = intraday["bias_pct"]
+            row["intraday_wape_corrected_pct"] = intraday["wape_pct"]
+            row["intraday_under_corrected_pct"] = intraday["under_pct"]
         return row
     except Exception:
         return None
