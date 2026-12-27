@@ -415,6 +415,24 @@ LP-plan en de geleerde modellen. Geen sensor of dashboardkaart rekent die opnieu
 **Stroominvariant.** `expected_house_load_today` (hele dag) = `measured_load_so_far`
 (gemeten, inclusief EV) + `expected_remaining_load` (plan van nu tot middernacht).
 
+**Definities van het huisverbruik.** Drie sensoren beschrijven het huisverbruik en hebben
+dezelfde scope-attributen (`covers`, `includes`, `excludes`, `flexible_kwh`; de twee
+totaalsensoren ook `residual_kwh`). De componentnamen zijn de sleutels van `components_kwh`:
+`base`, `ev`, `boiler`, `airco` (verwarmen/koelen komt alleen als `airco` voor) en `other`
+(niet toegewezen planbelastingen). `includes` en `excludes` sluiten elkaar uit en bevatten
+samen alle vijf.
+
+| Sensor | `covers` | `includes` | `excludes` | Status |
+|---|---|---|---|---|
+| `expected_house_load_today` (totaal) | `plan_remaining_today` | `base` plus de geplande flexibele belastingen | de overige namen | `base_kwh + flexible_kwh + residual_kwh` |
+| `expected_house_load_tomorrow` (totaal) | `whole_day` | `base` plus de geplande flexibele belastingen | de overige namen | `base_kwh + flexible_kwh + residual_kwh` |
+| `expected_base_load` (alleen basis) | `learned_baseline` | `base` | `ev`, `boiler`, `airco`, `other` | `base_kwh` |
+
+`flexible_kwh` is de som van de niet-basiscomponenten (EV, boiler, airco, other) in de
+status, 0,0 als er geen zijn. `residual_kwh` is normaal 0,0 en een kleine negatieve waarde
+als de basislast-clamp meetruis opving; bij de legacy-terugval is het 0,0. Het totaal is dus
+de basislast plus het flexibele verbruik.
+
 `sensor.alpha_ems_expected_base_load` — kWh
 
 De last die geen gepland flexibel apparaat is.
