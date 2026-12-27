@@ -4325,6 +4325,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._deadman_pending: tuple[float, datetime] | None = None
         #: Whether ``_deadman_pending`` was chosen but its write has not landed.
         self._deadman_unlanded = False
+        #: Diagnostics only: the last judged write (written/read-back minutes,
+        #: delta, tolerance verdict) and the landed duration write times.
+        self._deadman_last_check: dict[str, Any] | None = None
+        self._deadman_write_times: deque[datetime] = deque(maxlen=240)
         self._deadman_fallback_since: datetime | None = None
         self._deadman_warned = False
         #: Diagnostics only: the last read-back verdict (``None`` = nothing read back
@@ -11101,7 +11105,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         info = DISPATCH_MODE_MAP.get(mode) if isinstance(mode, int) else None
         fallback = getattr(self, "_deadman_fallback_since", None) is not None
         verdict = getattr(self, "_deadman_verdict", None)
+        check = getattr(self, "_deadman_last_check", None) or {}
+        hour_ago = dt_util.utcnow() - timedelta(hours=1)
+        writes = getattr(self, "_deadman_write_times", None) or ()
         return {
+            "written_duration_min": check.get("written_duration_min"),
+            "readback_duration_min": check.get("readback_duration_min"),
+            "delta_s": check.get("delta_s"),
+            "delta_within_tolerance": check.get("delta_within_tolerance"),
+            "dispatch_writes_last_hour": sum(1 for t in writes if t > hour_ago),
             "dispatch_mode": mode,
             "eps_safe": False if info is None else info.eps_safe,
             "eps_safe_source": (
@@ -11164,6 +11176,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._deadman_pending = None
             elif age >= DEADMAN_REVIEW_MIN_AGE:
                 self._deadman_pending = None
+                self._deadman_last_check = self._deadman_check(
+                    snapshot, minutes, written_at
+                )
                 if self._deadman_not_applied(snapshot, minutes, written_at):
                     self._deadman_verdict = False
                     self._deadman_fallback_since = now
@@ -11192,6 +11207,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         resting duration (``CONTROL_MIN_DURATION_MINUTES``), which is not the
         pending short write and must not make it reviewable.
         """
+        if any(step.entity_id == DISPATCH_DURATION for step in commands):
+            self._deadman_write_times.append(now)
         pending = getattr(self, "_deadman_pending", None)
         if pending is None:
             return
@@ -11223,6 +11240,36 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if abs(applied - expected) > tolerance:
                 return True
         return False
+
+    @staticmethod
+    def _deadman_check(
+        snapshot: Any, minutes: float, written_at: datetime
+    ) -> dict[str, Any]:
+        """Return the written/read-back/delta evidence of one judged write.
+
+        Diagnostics only: the verdict stays :meth:`_deadman_not_applied`. With two
+        read-backs the one furthest from the written value is reported.
+        """
+        expected = float(minutes) * 60.0
+        readbacks: list[float] = []
+        register = getattr(snapshot, "dispatch_time_s", None)
+        if isinstance(register, int | float) and not isinstance(register, bool):
+            readbacks.append(float(register))
+        finishes = getattr(snapshot, "dispatch_timer_finishes_at", None)
+        if isinstance(finishes, datetime):
+            readbacks.append((finishes - written_at).total_seconds())
+        worst = max(readbacks, key=lambda r: abs(r - expected), default=None)
+        return {
+            "written_duration_min": float(minutes),
+            "readback_duration_min": None if worst is None else round(worst / 60, 3),
+            "delta_s": None if worst is None else round(worst - expected, 1),
+            "delta_within_tolerance": (
+                None
+                if worst is None
+                else abs(worst - expected)
+                <= DEADMAN_EXPECTED_END_TOLERANCE.total_seconds()
+            ),
+        }
 
     def _duration_is_deadman(self) -> bool:
         """Return whether the commanded duration is the live Dispatch dead-man."""
@@ -11386,6 +11433,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # the same one the LP planned with. ``decide_export`` converts it to a
             # battery-side bound with the live house load and PV.
             "grid_export_limit_kw": self.config.max_export_kw,
+            # The inverter AC limit on battery + PV (config, default 10 kW).
+            "inverter_ac_max_kw": self.config.inverter_ac_max_kw,
         }
 
     @callback

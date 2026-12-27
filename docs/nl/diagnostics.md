@@ -170,6 +170,17 @@ ervan en in `safety`.
   `false` bij een afwijking of zolang de terugval van 5/10 minuten actief is, `null`
   als nog niets is teruggelezen.
 
+Extra velden tonen de laatst beoordeelde dead-man-write (issue #4512, alleen weergave):
+
+- `written_duration_min`, `readback_duration_min` en `delta_s`: de geschreven duur
+  (3,0 of 2,5 minuten, of 5/10 in de terugval), de teruggelezen duur en het verschil in
+  seconden (met teken). Bij twee terugleesbronnen wordt de bron getoond die het verst van
+  de write ligt.
+- `delta_within_tolerance`: `true` als het verschil binnen de tolerantie van 60 s viel.
+  Een verschil van 30 s (3,0 teruggelezen bij 2,5 geschreven) valt erbinnen en bewijst
+  dus niet dat 150 s is toegepast. `null` voor alle vier tot een write is beoordeeld.
+- `dispatch_writes_last_hour`: het aantal dispatch-duurwrites in het laatste uur.
+
 `write_boundary.deadman_minutes` is de live Dispatch-dead-man (3 of 2,5, of 5/10 in de
 terugval), `null` bij een adviserend commando; de duur van het adviserende
 helper-commando staat in `advisory_command_minutes`.

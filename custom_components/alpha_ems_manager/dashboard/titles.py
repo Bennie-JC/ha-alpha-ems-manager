@@ -15,6 +15,28 @@ DEFAULT_LANGUAGE = "en"
 #: Looks up the title for a key.
 TitleLookup = Callable[[str], str]
 
+#: Reason codes the decision card can show (``decision_reason_<code>`` titles).
+#: Codes from ``decision_benefit.py`` and ``ems/tariffs/assessment.py``, plus
+#: ``held_at_reserve`` (the boolean attribute, which wins over ``reasons``).
+DECISION_REASON_CODES: tuple[str, ...] = (
+    "held_at_reserve",
+    "no_alternative",
+    "chosen_worse_than_alternative",
+    "clamped_solver_tolerance",
+    "recovery_charge",
+    "no_cost_input",
+    "no_hold_run_value",
+    "missing_energy_tax",
+    "missing_vat",
+    "unconfirmed_supplier_profile",
+    "no_tariff_options",
+    "import_equals_export",
+    "no_profile_for_quarter",
+    "no_profile_for_date",
+    "no_supplier_profile",
+    "profile_needs_confirmation",
+)
+
 TITLES: dict[str, dict[str, str]] = {
     "nl": {
         "dashboard": "Alpha EMS",
@@ -39,6 +61,28 @@ TITLES: dict[str, dict[str, str]] = {
         "plan_label_reserve_level": "Reserveniveau",
         "plan_label_level_source": "Bron van het niveau",
         "plan_label_decision_reason": "Reden van de beslissing",
+        "decision_not_calculated": "niet berekend",
+        "decision_reason_other": "geen reden gemeld",
+        "decision_reason_held_at_reserve": "batterij op reserve gehouden",
+        "decision_reason_no_alternative": "geen alternatief om mee te vergelijken",
+        "decision_reason_chosen_worse_than_alternative": (
+            "gekozen optie is duurder dan het alternatief"
+        ),
+        "decision_reason_clamped_solver_tolerance": "verschil binnen rekentolerantie",
+        "decision_reason_recovery_charge": "herstellading",
+        "decision_reason_no_cost_input": "geen kostengegevens",
+        "decision_reason_no_hold_run_value": "geen waarde voor de wachtkwartieren",
+        "decision_reason_missing_energy_tax": "energiebelasting ontbreekt",
+        "decision_reason_missing_vat": "btw ontbreekt",
+        "decision_reason_unconfirmed_supplier_profile": (
+            "leverancierprofiel niet bevestigd"
+        ),
+        "decision_reason_no_tariff_options": "geen tariefopties",
+        "decision_reason_import_equals_export": "invoer- en terugleverprijs gelijk",
+        "decision_reason_no_profile_for_quarter": "geen profiel voor dit kwartier",
+        "decision_reason_no_profile_for_date": "geen profiel voor deze datum",
+        "decision_reason_no_supplier_profile": "geen leverancierprofiel",
+        "decision_reason_profile_needs_confirmation": "profiel moet bevestigd worden",
         "plan_label_reserve_rule": "Regel die het niveau bepaalt",
         "card_reserve_floor": "Reservegrens en regel",
         "card_emergency_reserve": "Noodreserve",
@@ -189,6 +233,30 @@ TITLES: dict[str, dict[str, str]] = {
         "plan_label_reserve_level": "Reserve level",
         "plan_label_level_source": "Level source",
         "plan_label_decision_reason": "Decision reason",
+        "decision_not_calculated": "not calculated",
+        "decision_reason_other": "no reason reported",
+        "decision_reason_held_at_reserve": "battery held at the reserve",
+        "decision_reason_no_alternative": "no alternative to compare with",
+        "decision_reason_chosen_worse_than_alternative": (
+            "chosen option is worse than the alternative"
+        ),
+        "decision_reason_clamped_solver_tolerance": (
+            "difference within solver tolerance"
+        ),
+        "decision_reason_recovery_charge": "recovery charge",
+        "decision_reason_no_cost_input": "no cost input",
+        "decision_reason_no_hold_run_value": "no value for the hold quarters",
+        "decision_reason_missing_energy_tax": "energy tax missing",
+        "decision_reason_missing_vat": "VAT missing",
+        "decision_reason_unconfirmed_supplier_profile": (
+            "supplier profile not confirmed"
+        ),
+        "decision_reason_no_tariff_options": "no tariff options",
+        "decision_reason_import_equals_export": "import price equals export price",
+        "decision_reason_no_profile_for_quarter": "no profile for this quarter",
+        "decision_reason_no_profile_for_date": "no profile for this date",
+        "decision_reason_no_supplier_profile": "no supplier profile",
+        "decision_reason_profile_needs_confirmation": "profile needs confirmation",
         "plan_label_reserve_rule": "Rule that set the level",
         "card_reserve_floor": "Reserve floor and rule",
         "card_emergency_reserve": "Emergency reserve",
