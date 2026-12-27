@@ -1198,8 +1198,12 @@ def shadow_joint_problem(
     phases: tuple[int, ...] | None = None,
     max_import_kw: float | None = None,
     phase_limit_kw: Sequence[float] | None = None,
+    all_in_prices: Sequence[float] | None = None,
 ) -> Problem:
     """EV-free ``base`` (boiler already in its loads) plus the shadow EV spec.
+
+    ``all_in_prices`` (EUR/kWh per step) switches on the joint exclusivity rule
+    of ``Problem.all_in_import_price``; None leaves the plain joint LP.
 
     For the shadow solve only; ``base`` is not touched and the boiler load is
     reused as the executed path built it. ``phase_limit_kw`` fills the phase
@@ -1210,7 +1214,12 @@ def shadow_joint_problem(
         base = replace(base, max_import_kw=max_import_kw)
     if phase_limit_kw is not None:
         base = replace(base, phase_limit_kw=tuple(phase_limit_kw))
-    return JointProblemBuilder(base).add_ev(ev_spec, phases=phases).build()
+    return (
+        JointProblemBuilder(base)
+        .add_ev(ev_spec, phases=phases)
+        .with_all_in_prices(all_in_prices)
+        .build()
+    )
 
 
 def _arbitrage_block(
@@ -1414,6 +1423,18 @@ class JointProblemBuilder:
     def __init__(self, problem: Problem) -> None:
         self._problem = problem
         self._devices: list[JointDevice] = []
+        self._all_in_prices: tuple[float, ...] | None = None
+
+    def with_all_in_prices(self, prices: Sequence[float] | None) -> JointProblemBuilder:
+        """Set ``Problem.all_in_import_price`` (None clears it).
+
+        Only used when an EV load is added: grid charge, EV and boiler then
+        exclude each other in quarters with an all-in price >= 0.
+        """
+        self._all_in_prices = (
+            None if prices is None else tuple(float(p) for p in prices)
+        )
+        return self
 
     def add(self, device: JointDevice) -> JointProblemBuilder:
         self._devices.append(device)
@@ -1460,6 +1481,8 @@ class JointProblemBuilder:
             changes["discharge_house_only_steps"] = tuple(
                 any(t < len(a) and a[t] for a in ev_steps) for t in range(n)
             )
+            if self._all_in_prices is not None:
+                changes["all_in_import_price"] = self._all_in_prices
         return replace(problem, **changes)
 
     def solve(self, *, time_limit_s: float | None = None) -> PlanResult:
