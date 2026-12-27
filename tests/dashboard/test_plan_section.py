@@ -42,13 +42,15 @@ def _keys():
     return set(seen)
 
 
-def _plan_section(absent=()):
+def _plan_section(absent=(), language="en"):
     entries = [
         _Entry(f"{ENTRY_ID}_{k}", f"sensor.reg_{k}")
         for k in sorted(_keys())
         if k not in absent
     ]
-    config = build_dashboard(PROFILE, registry_resolver(entries, ENTRY_ID))
+    config = build_dashboard(
+        PROFILE, registry_resolver(entries, ENTRY_ID), language=language
+    )
     views = [v for v in config["views"] if v["path"] == "plan"]
     if not views:
         return []
@@ -1099,3 +1101,97 @@ def test_now_line_is_absent_without_the_plan_series():
     cards = _plan_section(absent=(const.SENSOR_LP_PLAN_SERIES,))
     assert NOW_LABEL not in cards[0]["content"]
     assert "@" not in cards[0]["content"]
+
+
+def _decision_out(attrs, lang="en"):
+    states = {
+        EXPLANATION: {"state": "Holding", "attrs": {"action": "hold", **attrs}},
+        REASON: {"state": "ok", "attrs": {}},
+        PLAN: {"state": "0", "attrs": {}},
+    }
+    return _render(_plan_section(language=lang)[0]["content"], states)
+
+
+@pytest.mark.parametrize(
+    ("attrs", "lang", "expected"),
+    [
+        (
+            {"alternative": "", "benefit_eur": None, "reasons": ["no_alternative"]},
+            "en",
+            "**Best alternative:** not calculated (no alternative to compare with)",
+        ),
+        (
+            {"alternative": "", "benefit_eur": None, "reasons": ["no_alternative"]},
+            "nl",
+            "niet berekend (geen alternatief om mee te vergelijken)",
+        ),
+        (
+            {"alternative": "hold", "benefit_eur": None, "reasons": ["no_cost_input"]},
+            "en",
+            "**Benefit (estimate):** not calculated (no cost input)",
+        ),
+        (
+            {
+                "alternative": "hold",
+                "benefit_eur": None,
+                "held_at_reserve": True,
+                "reasons": ["missing_vat"],
+            },
+            "en",
+            "**Benefit (estimate):** not calculated (battery held at the reserve)",
+        ),
+        (
+            {"alternative": "", "benefit_eur": None, "reasons": []},
+            "en",
+            "**Best alternative:** not calculated (no reason reported)",
+        ),
+        (
+            {"alternative": "", "benefit_eur": None, "reasons": ["brand_new"]},
+            "en",
+            "not calculated (no reason reported (brand_new))",
+        ),
+        (
+            {"alternative": "", "benefit_eur": None},
+            "en",
+            "**Benefit (estimate):** not calculated (no reason reported)",
+        ),
+    ],
+)
+def test_decision_card_shows_not_calculated_with_reason(attrs, lang, expected):
+    out = _decision_out(attrs, lang)
+    assert expected in out
+    assert "None" not in out
+
+
+def test_decision_card_numeric_benefit_and_alternative_unchanged():
+    out = _decision_out(
+        {
+            "alternative": "hold",
+            "benefit_eur": 0.4567,
+            "held_at_reserve": True,
+            "reasons": ["missing_vat"],
+        }
+    )
+    assert "**Best alternative:** hold" in out
+    assert "**Benefit (estimate):** 0.46 EUR" in out
+    assert "not calculated" not in out
+
+
+def test_every_reason_code_in_source_has_a_card_text():
+    import re
+    from pathlib import Path
+
+    from custom_components.alpha_ems_manager.dashboard.titles import (
+        DECISION_REASON_CODES,
+    )
+
+    root = Path(generator.__file__).resolve().parents[1] / "ems"
+    assessment = (root / "tariffs" / "assessment.py").read_text()
+    benefit = (root / "insight" / "decision_benefit.py").read_text()
+    codes = set(re.findall(r'reasons\.add\("([a-z_]+)"\)', assessment))
+    codes |= set(re.findall(r'^[A-Z_]+_REASON = "([a-z_]+)"', benefit, re.M))
+    assert len(codes) >= 12
+    for code in codes:
+        assert code in DECISION_REASON_CODES, code
+        for lang in ("en", "nl"):
+            assert f"decision_reason_{code}" in TITLES[lang], (code, lang)

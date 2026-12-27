@@ -170,6 +170,16 @@ Every dispatch record carries five fields: in the `execution` block, in its
   `false` on a mismatch or while the 5/10 minute fallback is active, `null` when
   nothing was read back yet.
 
+Three more fields show the last judged dead-man write (issue #4512, display only):
+
+- `written_duration_min`, `readback_duration_min` and `delta_s`: the duration written
+  (3.0 or 2.5 minutes, or 5/10 in the fallback), the duration read back and the signed
+  difference in seconds. With two read-backs the one furthest from the write is shown.
+- `delta_within_tolerance`: `true` when the difference was within the 60 s tolerance.
+  A 30 s difference (3.0 read back for 2.5 written) is inside it, so it cannot prove
+  that 150 s was applied. `null` for all four until a write was judged.
+- `dispatch_writes_last_hour`: the dispatch duration writes seen in the last hour.
+
 `write_boundary.deadman_minutes` is the live Dispatch dead-man (3 or 2.5, or 5/10 in the
 fallback), `null` when the command is advisory; the advisory helper command's own
 duration is `advisory_command_minutes`.
