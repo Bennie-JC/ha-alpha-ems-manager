@@ -168,7 +168,7 @@ def test_decision_template_uses_the_explanation_attributes_of_the_code():
     template = _plan_section()[0]["content"]
     import re
 
-    attrs = set(re.findall(r"state_attr\('[^']+', '(\w+)'\)", template))
+    attrs = set(re.findall(r"state_attr\('" + EXPLANATION + r"', '(\w+)'\)", template))
     assert attrs == set(generator.EXPLANATION_ATTRS)
 
 
@@ -280,6 +280,7 @@ def test_decision_template_renders_with_and_without_benefit(benefit):
             },
         },
         REASON: {"state": "ok", "attrs": {}},
+        PLAN: {"state": "0", "attrs": {}},
     }
     out = _render(_plan_section()[0]["content"], states)
     assert "Charging now" in out
@@ -323,6 +324,7 @@ def test_decision_card_shows_the_decision_reason():
         {
             EXPLANATION: {"state": "s", "attrs": {}},
             REASON: {"state": "tariff_ok", "attrs": {}},
+            PLAN: {"state": "0", "attrs": {}},
         },
     )
     assert TITLES["en"]["plan_label_decision_reason"] in out
@@ -645,9 +647,9 @@ def test_upcoming_self_consume_run_at_series_end_is_flushed():
 
 
 def test_upcoming_skips_a_past_self_consume_quarter_without_starting_a_run():
-    # now() is 0 and the step is 15 min, so a start before -900 is in the past.
+    # now() is 0: a run in progress (start <= now) is shown in the now-line only.
     _, lines = _upcoming_lines([_sc(-1800, -4.0), _sc(-900, -1.0), _sc(0, -2.0)])
-    assert lines == ["- t-900\u2013t900 Battery covers house load, \u2248 0.75 kWh"]
+    assert lines == ["- t0\u2013t900 Battery covers house load, \u2248 0.50 kWh"]
     _, lines = _upcoming_lines([_sc(-1800, -4.0), _sc(900, -2.0)])
     assert lines == ["- t900\u2013t1800 Battery covers house load, \u2248 0.50 kWh"]
 
@@ -950,3 +952,147 @@ def test_upcoming_shows_a_floor_limited_row_from_real_lp_series_rows():
     assert lines[0].startswith(
         f"- t{start}\u2013t{start + 900} Battery covers house load, \u2248 0.10 kWh"
     )
+
+
+# --- now-line and next planned actions (#4406) ---------------------------------
+
+NOW_LABEL = TITLES["en"]["plan_label_now"]
+
+
+def _as_timestamp(value):
+    """Like HA: ISO strings (real series rows) and numbers both become epoch."""
+    if isinstance(value, str):
+        from datetime import datetime
+
+        return datetime.fromisoformat(value).timestamp()
+    return value
+
+
+def _render_cards(quarters, now, step=15):
+    """Render the decision (now-line) and next-actions cards at a fixed ``now``."""
+    states = {
+        EXPLANATION: {"state": "s", "attrs": {}},
+        REASON: {"state": "ok", "attrs": {}},
+        PLAN: {"state": "1", "attrs": {"quarters": quarters, "step_minutes": step}},
+    }
+    env = Environment()
+    env.globals["states"] = lambda e: states[e]["state"]
+    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["as_timestamp"] = _as_timestamp
+    env.globals["now"] = lambda: now
+    env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
+    cards = _plan_section()
+    now_out = env.from_string(cards[0]["content"]).render()
+    up_out = env.from_string(cards[1]["content"]).render()
+    now_line = next(x for x in now_out.splitlines() if x.startswith(f"**{NOW_LABEL}"))
+    return now_line, [x for x in up_out.splitlines() if x.startswith("- ")]
+
+
+def _row(start, action, kw, import_kw=0.0):
+    return {
+        "start": start,
+        "action": action,
+        "battery_kw": kw,
+        "import_kw": import_kw,
+        "import_price": 0.25,
+        "export_price": 0.3,
+        "soc_pct": 50.0,
+    }
+
+
+def test_now_line_shows_hold_and_the_export_only_in_the_next_actions():
+    quarters = [_row(0, "hold", 0.0), _row(900, "export", -3.0)]
+    now_line, lines = _render_cards(quarters, now=450)
+    assert now_line == f"**{NOW_LABEL}:** {TITLES['en']['plan_action_hold']}"
+    assert len(lines) == 1
+    assert lines[0].startswith("- t900 Export")
+
+
+def test_now_line_shows_the_current_export_with_power_and_not_in_the_list():
+    quarters = [_row(0, "export", -3.0), _row(900, "hold", 0.0)]
+    now_line, lines = _render_cards(quarters, now=899)
+    assert now_line == f"**{NOW_LABEL}:** Export, 3.0 kW"
+    assert lines == []
+
+
+def test_now_line_is_a_dash_when_no_row_covers_now():
+    quarters = [_row(0, "export", -3.0), _row(900, "hold", 0.0)]
+    now_line, _ = _render_cards(quarters, now=1800)
+    assert now_line == f"**{NOW_LABEL}:** -"
+    now_line, _ = _render_cards([], now=0)
+    assert now_line == f"**{NOW_LABEL}:** -"
+
+
+def test_next_actions_exclude_the_current_quarter_and_start_at_the_next():
+    quarters = [
+        _row(0, "charge", 2.0, import_kw=2.0),
+        _row(900, "hold", 0.0),
+        _row(1800, "discharge", -2.0),
+    ]
+    now_line, lines = _render_cards(quarters, now=100)
+    assert "Charge from grid, 2.0 kW" in now_line
+    assert len(lines) == 1
+    assert lines[0].startswith("- t1800 Discharge")
+
+
+def test_self_consume_run_in_progress_is_only_in_the_now_line():
+    quarters = [_sc(0, -1.0), _sc(900, -1.0), _sc(1800, 0.0, action="hold")]
+    now_line, lines = _render_cards(quarters, now=100)
+    assert "Battery covers house load, 1.0 kW" in now_line
+    assert lines == ["- t900\u2013t1800 Battery covers house load, \u2248 0.25 kWh"]
+
+
+def test_now_line_and_next_actions_from_real_lp_series_rows():
+    """Real ``lp_series_rows`` output: hold now, export in the next quarter."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        LpPlanView,
+        lp_series_rows,
+    )
+
+    anchor = datetime(2030, 1, 10, 14, 15, tzinfo=UTC)
+    pattern = [(0.0, 0.0, 0.0), (0.0, 0.75, 0.75)]  # hold, then export
+    steps = tuple(
+        SimpleNamespace(
+            step=i,
+            import_kwh=0.0,
+            export_kwh=e,
+            charge_ac_kwh=c,
+            discharge_ac_kwh=d,
+            pv_used_kwh=0.0,
+            grid_charge_kwh=0.0,
+            curtailed_kwh=0.0,
+            spill_kwh=0.0,
+            soc_kwh=3.0,
+            stored_energy_value_eur_kwh=0.1,
+        )
+        for i, (c, d, e) in enumerate(pattern)
+    )
+    view = LpPlanView(
+        anchor=anchor,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
+        load_kwh=[0.0] * 2,
+        pv_kwh=[0.0] * 2,
+        import_price=[0.25] * 2,
+        export_price=[0.3] * 2,
+        soc0_kwh=3.0,
+    )
+    rows = lp_series_rows(view, None)
+    assert rows[0]["action"] == "hold"
+    start = _as_timestamp(rows[0]["start"])
+    now_line, lines = _render_cards(rows, now=start + 300)
+    assert now_line == f"**{NOW_LABEL}:** {TITLES['en']['plan_action_hold']}"
+    assert len(lines) == 1
+    assert "Export" in lines[0]
+    # Past the first quarter the export is the now-line and the list is empty.
+    now_line, lines = _render_cards(rows, now=start + 900 + 300)
+    assert now_line.startswith(f"**{NOW_LABEL}:** Export")
+    assert lines == []
+
+
+def test_now_line_is_absent_without_the_plan_series():
+    cards = _plan_section(absent=(const.SENSOR_LP_PLAN_SERIES,))
+    assert NOW_LABEL not in cards[0]["content"]
+    assert "@" not in cards[0]["content"]
