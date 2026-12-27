@@ -581,7 +581,7 @@ async def test_setting_the_anchor_persists_it_with_an_unchanged_writer(setup) ->
     _real_handover(s, None)
     w = s.coord.backup_reserve
     with (
-        patch.object(coord_mod, "lp_series_rows", lambda *a: []),
+        patch.object(coord_mod, "lp_series_rows", lambda *a, **k: []),
         _patched_target(lambda *a: (float(RAISED), NOW + timedelta(hours=2))),
     ):
         await s.coord._async_backup_reserve_step(NOW)
@@ -606,7 +606,7 @@ async def test_restored_anchor_ends_the_raise_at_anchor_plus_cap(setup) -> None:
         return float(RAISED), NOW + timedelta(hours=8)
 
     with (
-        patch.object(coord_mod, "lp_series_rows", lambda *a: [_ROW]),
+        patch.object(coord_mod, "lp_series_rows", lambda *a, **k: [_ROW]),
         _patched_target(_target),
     ):
         out = s.coord._financial_reserve_handover(NOW)
@@ -635,7 +635,7 @@ async def test_anchor_clears_and_persists_none(setup, gate) -> None:
     else:
         result = None
     with (
-        patch.object(coord_mod, "lp_series_rows", lambda *a: [_ROW]),
+        patch.object(coord_mod, "lp_series_rows", lambda *a, **k: [_ROW]),
         _patched_target(lambda *a: result),
     ):
         await s.coord._async_backup_reserve_step(NOW)
@@ -743,7 +743,7 @@ async def test_restored_anchor_survives_the_first_round(setup, gate) -> None:
     assert s.coord._financial_anchor_restored
     _gate(s, gate)
     with (
-        patch.object(coord_mod, "lp_series_rows", lambda *a: []),
+        patch.object(coord_mod, "lp_series_rows", lambda *a, **k: []),
         _patched_target(lambda *a: (float(RAISED), NOW + timedelta(hours=2))),
     ):
         # Only the plan-less round hands the writer the SoC (#3769); the gated
@@ -765,7 +765,7 @@ async def test_empty_rows_without_a_restored_anchor_is_unchanged(setup) -> None:
     assert not s.coord._financial_anchor_restored
     _real_handover(s, None)
     with (
-        patch.object(coord_mod, "lp_series_rows", lambda *a: []),
+        patch.object(coord_mod, "lp_series_rows", lambda *a, **k: []),
         _patched_target(lambda *a: (float(RAISED), NOW + timedelta(hours=2))),
     ):
         await s.coord._async_backup_reserve_step(NOW)
@@ -777,7 +777,7 @@ async def test_rows_without_a_hold_clear_the_restored_anchor(setup) -> None:
     s = setup
     _restore(s)
     with (
-        patch.object(coord_mod, "lp_series_rows", lambda *a: [_ROW]),
+        patch.object(coord_mod, "lp_series_rows", lambda *a, **k: [_ROW]),
         _patched_target(lambda *a: None),
     ):
         await s.coord._async_backup_reserve_step(NOW)
@@ -790,7 +790,7 @@ async def test_a_holding_plan_round_keeps_the_anchor_and_never_extends(setup) ->
     s = setup
     _restore(s)
     with (
-        patch.object(coord_mod, "lp_series_rows", lambda *a: [_ROW]),
+        patch.object(coord_mod, "lp_series_rows", lambda *a, **k: [_ROW]),
         _patched_target(lambda *a: (float(RAISED), NOW + timedelta(hours=8))),
     ):
         out = s.coord._financial_reserve_handover(NOW)
@@ -807,7 +807,7 @@ async def test_spent_cap_clears_the_restored_anchor_while_gated(setup, gate) -> 
     _restore(s)
     _gate(s, gate)
     later = RESTORED + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
-    with patch.object(coord_mod, "lp_series_rows", lambda *a: []):
+    with patch.object(coord_mod, "lp_series_rows", lambda *a, **k: []):
         await s.coord._async_backup_reserve_step(later - timedelta(seconds=1))
         _kept(s)
         await s.coord._async_backup_reserve_step(later)
@@ -850,7 +850,7 @@ async def test_spent_cap_still_holds_nothing_with_a_restored_anchor(setup) -> No
     s = setup
     _restore(s)
     with (
-        patch.object(coord_mod, "lp_series_rows", lambda *a: [_ROW]),
+        patch.object(coord_mod, "lp_series_rows", lambda *a, **k: [_ROW]),
         _patched_target(lambda *a: (float(RAISED), NOW + timedelta(hours=20))),
     ):
         later = RESTORED + timedelta(hours=12, seconds=1)
@@ -1193,7 +1193,7 @@ def _plan_less(s: _Setup, soc: float | None = 90.0, anchor: datetime | None = No
         coord_mod._restore_backup_reserve(c)
     _real_handover(s, None)
     c._read_soc_percent = lambda: soc
-    return patch.object(coord_mod, "lp_series_rows", lambda *a: [])
+    return patch.object(coord_mod, "lp_series_rows", lambda *a, **k: [])
 
 
 @pytest.mark.parametrize(
@@ -1338,7 +1338,7 @@ async def test_released_stored_hold_can_be_reasserted_in_reserved_slot(
     s.coord.holding_benefit = {"benefit_eur": 0.5}  # known: the hold gate passes
     until = later + timedelta(hours=1, minutes=30)
     with (
-        patch.object(coord_mod, "lp_series_rows", lambda *a: [_ROW]),
+        patch.object(coord_mod, "lp_series_rows", lambda *a, **k: [_ROW]),
         _patched_target(lambda *a: (float(RAISED), until)),
     ):
         await s.coord._async_backup_reserve_step(later)
@@ -1567,7 +1567,7 @@ async def test_waiting_hold_is_kept_once_the_soc_and_a_plan_arrive(setup) -> Non
     s.coord.lp_plan_view = lambda: None
     until = NOW + timedelta(hours=1, minutes=30)
     with (
-        patch.object(coord_mod, "lp_series_rows", lambda *a: [_ROW]),
+        patch.object(coord_mod, "lp_series_rows", lambda *a, **k: [_ROW]),
         _patched_target(lambda *a: (float(RAISED), until)),
     ):
         await s.coord._async_backup_reserve_step(NOW)
