@@ -166,11 +166,18 @@ staat niet in de waarde, maar in het attribuut `estimated_self_consume_kw` (nega
 
 `sensor.alpha_ems_usable_battery_energy` — **kWh**
 
-Hoeveel energie er boven je ondergrens beschikbaar is.
+Hoeveel AC-energie de batterij nog kan leveren boven de **schrijfvloer**
+(`resolved_floor_percent`, de hoogste van je minimum-SoC en de noodreserve, een
+stap naar boven afgerond: het niveau waarop de omvormer echt stopt met
+ontladen). De waarde kan daarom iets lager zijn dan in de diagnostics, en 0,0
+zolang de laadtoestand op of onder de afgeronde vloer ligt.
+`usable_above_resolved_floor_kwh` is de AC-energie boven de vloer zelf, vóór die
+afrondingsstap; die komt overeen met `deliverable_energy_ac_kwh` in de
+diagnostics.
 
 **Attributen:** `battery_soc_percent`, `capacity_kwh`, `stored_energy_kwh`,
 `resolved_floor_percent` (de vloer die plan en schrijver gebruiken), `effective_min_soc_percent`, `reserve_source`,
-`coverage_hours`, `basis`.
+`usable_above_resolved_floor_kwh`, `coverage_hours`, `basis`.
 
 ⚠️ **Dit is een bovengrens.** Er wordt één rendementsgetal gebruikt en het eigen
 verbruik van de omvormer zit er niet in, dus het cijfer is iets optimistisch.
@@ -193,7 +200,7 @@ De vroegere waarden `dp`, `dp_plan` en `dp_ledger` zijn in beta.60 vervallen.
 | Sensorsleutel | Attributen | Bron |
 |---|---|---|
 | `next_planned_action` | `plan_source`, `basis` (`lp` / `lp_plan`), `starts_at`, `ends_at` | LP-plan |
-| `battery_planned_power` | `plan_source`, `basis`, `sign_convention` (`lp` / `lp_plan`) | LP-plan, huidige stap |
+| `battery_planned_power` | `plan_source`, `basis`, `sign_convention` (`lp` / `lp_plan`), `admitted_power_kw` | LP-plan, huidige stap; `admitted_power_kw` uit het toegelaten plan |
 | `economic_action` | `plan_source`, `basis` (`lp` / `lp_plan`) | LP-plan |
 | `economic_value` | `plan_source`, `basis` (`lp` / `lp_ledger`), `realised_export_value_eur`, `realised_self_consumption_value_eur`, `realised_energy_value_eur` | LP-grootboek |
 | `battery_roi` (entiteit `battery_return`) | `plan_source`, `basis` (`lp` / `lp_ledger`), `lp_sealed_days`, `lp_incomplete_days`, `daily_delta_eur` | LP-grootboek, alleen afgesloten dagen |
@@ -204,6 +211,18 @@ De vroegere waarden `dp`, `dp_plan` en `dp_ledger` zijn in beta.60 vervallen.
 
 Toelichting:
 
+- **LP-vermogen en toegelaten vermogen.** Op `battery_planned_power` zijn de waarde en
+  `planned_power_kw` het LP-vermogen: wat de laatste doorrekening in het huidige kwartier
+  wil. De uitvoering volgt het toegelaten plan, dat vastligt vanaf het moment dat de run is
+  toegelaten; na een nieuwe doorrekening kunnen die twee dus verschillen.
+  `admitted_power_kw` is het gemiddelde vermogen van de rij van het toegelaten plan voor
+  hetzelfde kwartier: de batterij-energie van de rij gedeeld door haar duur, positief bij
+  `grid_charge` en negatief bij `net_export`. Het is een gepland getal, geen meting. Het is
+  `null` zonder toegelaten plan, zonder rij voor dit kwartier, als die rij niet uitvoerbaar
+  is of bij een andere intentie, en het kan op een kwartiergrens even `null` zijn. Wordt een
+  plan halverwege een kwartier hervat, dan bevat die rij alleen de energie voor de
+  resterende tijd; het getal is dan lager dan het vermogen voor de rest van het kwartier.
+  Zonder LP-beslissing voor het kwartier ontbreekt het attribuut.
 - **Teken van `battery_kw`.** In de `quarters` van `lp_plan_series` is `battery_kw`
   positief als de batterij laadt en negatief als ze ontlaadt. Het is de AC-energie van de
   stap (laden min ontladen, kWh) gedeeld door de staplengte in uren. Dezelfde afspraak

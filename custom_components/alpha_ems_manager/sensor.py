@@ -1688,6 +1688,40 @@ def _decision_display(
     return view
 
 
+def _admitted_power_kw(
+    coordinator: AlphaEmsCoordinator, step_start: datetime
+) -> float | None:
+    """Return the admitted row's average power for ``step_start`` in kW.
+
+    Execution follows the frozen admitted plan, which a later LP solve can differ
+    from. A row's ``battery_kwh`` is an unsigned magnitude, so the sign comes from
+    the plan's intent. ``None`` without an executable row for that very quarter.
+    """
+    data = getattr(coordinator, "data", None) or {}
+    report = (data.get("control") or {}).get("execution") or {}
+    admitted = report.get("admitted_plan") or {}
+    sign = {
+        EXECUTION_INTENT_GRID_CHARGE: 1.0,
+        EXECUTION_INTENT_NET_EXPORT: -1.0,
+    }.get(admitted.get("intent"))
+    if sign is None:
+        return None
+    for row in admitted.get("rows") or ():
+        start = dt_util.parse_datetime(str(row.get("start")))
+        if start != step_start:
+            continue
+        end = dt_util.parse_datetime(str(row.get("end")))
+        energy = row.get("battery_kwh")
+        if row.get("executable") is not True or end is None or energy is None:
+            return None
+        hours = (end - start).total_seconds() / 3600.0
+        if hours <= 0.0:
+            return None
+        # Adding zero turns an exported ``-0.0`` into ``0.0``.
+        return _round(sign * energy / hours + 0.0, BATTERY_KW_PRECISION)
+    return None
+
+
 def _planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the decision's power facts, or only the conventions without one."""
     decision = _quarter_decision(coordinator)
@@ -1699,6 +1733,7 @@ def _planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
         }
     return {
         "planned_power_kw": _round(signed_power_kw(decision), BATTERY_KW_PRECISION),
+        "admitted_power_kw": _admitted_power_kw(coordinator, decision.start),
         "step_start": decision.start.isoformat(),
         "sign_convention": _SIGN_CONVENTION,
         **_plan_meta(coordinator),
@@ -1739,6 +1774,12 @@ def _usable_energy_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
         "resolved_floor_percent": plan.reserve.write_floor_percent,
         "effective_min_soc_percent": plan.reserve.effective_min_soc_percent,
         "reserve_source": plan.reserve.source,
+        # AC energy above the resolved floor before the ceil + 1 rounding step.
+        "usable_above_resolved_floor_kwh": (
+            None
+            if state is None
+            else _round(state.deliverable_energy_kwh, BATTERY_KWH_PRECISION)
+        ),
         # ``None`` without a forecast rather than taking the entity with it.
         "coverage_hours": _round(plan.coverage_hours, 2),
         "basis": _USABLE_ENERGY_BASIS,
@@ -3309,8 +3350,12 @@ _SELF_CONSUME_POWER_BASIS: str = (
 )
 
 _USABLE_ENERGY_BASIS: str = (
-    "AC energy deliverable above the reserve, one conversion below the stored "
-    "DC energy. An upper bound: a single efficiency figure flatters a real "
+    "AC energy deliverable above the rounded write floor (resolved_floor_percent "
+    "rounded up one step: where the device really stops), one conversion below "
+    "the stored DC energy. The attribute usable_above_resolved_floor_kwh is the AC "
+    "energy above the resolved floor itself (the larger of the minimum SoC and "
+    "the emergency reserve) before that rounding step, as in the diagnostics. An "
+    "upper bound: a single efficiency figure flatters a real "
     "inverter at low power and inverter auxiliary draw is not modelled. "
     "Advisory only: nothing executes this plan"
 )

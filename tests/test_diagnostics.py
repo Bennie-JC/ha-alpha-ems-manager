@@ -785,6 +785,7 @@ async def test_the_forecast_history_block_survives_an_unreadable_index(
 
 LOAD_COMPONENT_KEYS = {
     "fallback_reason",
+    "load_source",
     "addback_skipped_immature",
     "mean_forecast_kw_next_24h",
     "base_profile",
@@ -838,6 +839,68 @@ async def test_load_components_block_reports_every_state(
     assert block["mean_forecast_kw_next_24h"] == 0.6
     assert "load_bias" not in block
     assert "entity" not in json.dumps(block)
+
+
+async def test_load_source_is_null_before_any_refresh(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """No refresh yet: ``source`` is null, the gate is read, nothing raises."""
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_shadow.load_source = None
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["forecast_history"]["provenance"]["load_components"]
+
+    assert set(block["load_source"]) == {
+        "source",
+        "fallback_reason",
+        "promotion_gate_switched",
+    }
+    assert block["load_source"]["source"] is None
+    assert block["load_source"]["fallback_reason"] == block["fallback_reason"]
+    assert block["load_source"]["promotion_gate_switched"] is False
+
+
+@pytest.mark.parametrize("source", ["weather", "learned", "legacy"])
+async def test_load_source_reports_the_runner_value(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, source: str
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_shadow.load_source = source
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["forecast_history"]["provenance"]["load_components"]
+
+    assert block["load_source"]["source"] == source
+
+
+def test_load_source_unknown_value_and_unreadable_gate_give_null(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import diagnostics
+    from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+
+    def boom(_state: Any) -> dict[str, Any]:
+        raise ValueError("unreadable")
+
+    monkeypatch.setattr(diagnostics, "read_gate", boom)
+    coordinator = SimpleNamespace(
+        ems_shadow=SimpleNamespace(load_source="bogus"), ems_learned=LearnedState()
+    )
+    block = diagnostics._load_source_report(coordinator, "none")
+    assert block == {
+        "source": None,
+        "fallback_reason": "none",
+        "promotion_gate_switched": None,
+    }
+    # Not a LearnedState at all: also null, no raise.
+    coordinator.ems_learned = None
+    assert (
+        diagnostics._load_source_report(coordinator, "none")["promotion_gate_switched"]
+        is None
+    )
 
 
 async def test_load_components_reports_the_skipped_immature_add_back(
