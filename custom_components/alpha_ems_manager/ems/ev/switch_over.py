@@ -23,8 +23,31 @@ SWITCH_OVER_ORDER: Final = (
 )
 
 
+#: Exempt from the write gate: it can only turn green after the first live write.
+GATE_EXEMPT: Final = ("charger_write_readback",)
+
+
+def write_gate_blocker(checks: Sequence[Mapping[str, Any]] | None) -> str | None:
+    """Name of the first non-green check that gates the first live write.
+
+    ``charger_write_readback`` is exempt (it needs a live write to turn green).
+    An empty or missing checklist blocks as ``checks_unavailable``.
+    """
+    rows = [c for c in (checks or []) if isinstance(c, Mapping)]
+    if not rows:
+        return "checks_unavailable"
+    for row in rows:
+        name = str(row.get("name", "unknown"))
+        if name not in GATE_EXEMPT and row.get("status") != STATUS_OK:
+            return name
+    return None
+
+
 def build_switch_over(
-    stage: Any, checks: Sequence[Mapping[str, Any]] | None, ttl_minutes: int
+    stage: Any,
+    checks: Sequence[Mapping[str, Any]] | None,
+    ttl_minutes: int,
+    gate_enabled: bool = False,
 ) -> dict[str, Any]:
     """The switch-over order and state, naming the first non-green check."""
     rows = [c for c in (checks or []) if isinstance(c, Mapping)]
@@ -41,5 +64,7 @@ def build_switch_over(
             None if blocking is None else str(blocking.get("status", "unknown"))
         ),
         "ready_for_live": ready,
+        "write_gate_enabled": bool(gate_enabled),
+        "write_gate_blocker": write_gate_blocker(rows) if gate_enabled else None,
         "dead_man_ttl_min": ttl_minutes,
     }

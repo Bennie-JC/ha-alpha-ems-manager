@@ -48,6 +48,7 @@ from .const import (
     CONF_EMERGENCY_POSTCODE,
     CONF_ENTSOE_TOKEN,
     CONF_EV_ENERGY_CORRECTION,
+    CONF_EV_REQUIRE_EXIT_CHECKS,
     CONF_FRANK_ENTRY_ID,
     CONFIG_ENTRY_VERSION,
     CONTROL_MODE_ACTIVE,
@@ -4714,10 +4715,12 @@ def _ev_shadow_exit_checks(coordinator: Any, ems_shadow: Any) -> list[dict[str, 
 def _ev_switch_over(coordinator: Any, checks: list[dict[str, Any]]) -> dict[str, Any]:
     """Read-only shadow-to-live order and state; names the blocking check."""
     try:
-        stage = ev_options(coordinator).get("ev_control_stage")
+        options = ev_options(coordinator)
+        stage = options.get("ev_control_stage")
+        gate = bool(options.get(CONF_EV_REQUIRE_EXIT_CHECKS))
     except Exception:
-        stage = None
-    return build_switch_over(stage, checks, EV_WRITE_TIME_TO_LIVE_MINUTES)
+        stage, gate = None, False
+    return build_switch_over(stage, checks, EV_WRITE_TIME_TO_LIVE_MINUTES, gate)
 
 
 def _boiler_shadow_exit_checks(

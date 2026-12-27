@@ -111,3 +111,40 @@ def test_switch_over_builder_edge_cases() -> None:
         "live", [{"name": "a", "status": "ok"}, {"name": "b", "status": "missing"}], 30
     )
     assert (block["blocking_check"], block["blocking_status"]) == ("b", "missing")
+
+
+async def test_switch_over_reports_the_write_gate(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    off = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "ev_switch_over"
+    ]
+    assert off["write_gate_enabled"] is False
+    assert off["write_gate_blocker"] is None
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "ev_require_exit_checks": True},
+    )
+    on = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "ev_switch_over"
+    ]
+    assert on["write_gate_enabled"] is True
+    # The first non-green check other than the exempt read-back is named.
+    assert on["write_gate_blocker"] in {
+        "plan_restore_after_restart",
+        "import_limit_known",
+    }
+
+
+def test_write_gate_blocker_exempts_readback_and_handles_empty() -> None:
+    from custom_components.alpha_ems_manager.ems.ev.switch_over import (
+        write_gate_blocker,
+    )
+
+    only_readback = [
+        {"name": "charger_write_readback", "status": "unknown"},
+        {"name": "plan_restore_after_restart", "status": "ok"},
+    ]
+    assert write_gate_blocker(only_readback) is None
+    assert write_gate_blocker([]) == "checks_unavailable"
+    assert write_gate_blocker(None) == "checks_unavailable"

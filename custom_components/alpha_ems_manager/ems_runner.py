@@ -85,6 +85,7 @@ from .const import (
     CONF_EV_CONTROL_STAGE,
     CONF_EV_LIMIT_READBACK_ENTITY,
     CONF_EV_MAX_CURRENT_A,
+    CONF_EV_REQUIRE_EXIT_CHECKS,
     CONF_EV_SOC_MAX_AGE_MIN,
     CONF_GRID_CONNECTION_A_PER_PHASE,
     CONF_HORIZON_EXTENDED_ENABLED,
@@ -184,6 +185,7 @@ from .ems.ev.const import (
     HEALTH_STALE,
     REASON_ALREADY_AT_TARGET,
 )
+from .ems.ev.exit_checks import build_shadow_exit_checks
 from .ems.ev.expectation import session_expectation
 from .ems.ev.health import assess_reading
 from .ems.ev.learn import learned_kwh_per_pct
@@ -206,6 +208,7 @@ from .ems.ev.plan_view import (
 )
 from .ems.ev.running import RunningEnergy
 from .ems.ev.soc_estimate import estimate_frozen_soc
+from .ems.ev.switch_over import write_gate_blocker
 from .ems.execution.airco import (
     BASE_SETPOINT_MAX_C,
     BASE_SETPOINT_MIN_C,
@@ -6555,6 +6558,21 @@ class ShadowRunner:
         """
         return self.ev_write.snapshot(), self._ev_plan_restore_outcome
 
+    def _ev_exit_blocker(self, coordinator: Any, options: Any) -> str | None:
+        """First non-green exit check, only with ``ev_require_exit_checks`` on."""
+        try:
+            if not options.get(CONF_EV_REQUIRE_EXIT_CHECKS, False):
+                return None
+            write_state, outcome = self.ev_exit_check_inputs()
+            checks = build_shadow_exit_checks(
+                write_state,
+                outcome,
+                options.get(ev_c.CONF_EV_GRID_IMPORT_LIMIT_KW),
+            )
+            return write_gate_blocker(checks)
+        except Exception:
+            return "checks_unavailable"
+
     def ev_shadow_diagnostics(self, coordinator: Any) -> dict[str, Any] | None:
         """The ``ev_shadow`` diagnostics block; unknown values are ``None``.
 
@@ -6961,6 +6979,7 @@ class ShadowRunner:
                 owner_state=owner_state if isinstance(owner_state, str) else None,
                 read_limit=lambda: _read_ev_limit(coordinator),
                 now=datetime.now(UTC),
+                exit_blocker=self._ev_exit_blocker(coordinator, options),
             )
         except Exception:
             _LOGGER.debug("EV write failed", exc_info=True)

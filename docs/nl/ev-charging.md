@@ -288,7 +288,7 @@ Onbekende EV-plansensoren noemen de reden in `unavailable_reason` (`not_connecte
 
 Ga in deze volgorde live:
 
-1. Elke controle van het Diagnostics-blok `ev_shadow_exit_checks` is `ok`. Het alleen-lezen blok `ev_switch_over` toont dit: `ready_for_live`, en zolang dat `false` is de naam en status van de eerste blokkerende controle in `blocking_check` en `blocking_status`. Het schakelt zelf nooit de stage om; jij zet `ev_control_stage` zelf op `live`.
+1. Elke controle van het Diagnostics-blok `ev_shadow_exit_checks` is `ok`. Het alleen-lezen blok `ev_switch_over` toont dit: `ready_for_live`, en zolang dat `false` is de naam en status van de eerste blokkerende controle in `blocking_check` en `blocking_status`. Het schakelt zelf nooit de stage om; jij zet `ev_control_stage` zelf op `live`. Met de optie `ev_require_exit_checks` (standaard uit) wordt ook de eerste live write van een reeks geweigerd (`skipped`, `exit_check_blocked`) zolang een controle niet `ok` is; `write_gate_enabled` en `write_gate_blocker` tonen dit. `charger_write_readback` is uitgezonderd, want die kan pas `ok` worden na een live write. Een limiet die de EMS al vasthoudt wordt ook bij een rode controle nog losgelaten of op 0 gezet. Met de optie uit verandert er niets.
 2. De eerste live cyclus leest de laadpaalstatus voordat er iets wordt verstuurd (dezelfde statuslezing die de schrijver altijd gebruikt, geen tweede lezing). Pas daarna volgt het release-commando of de limietwrite.
 3. Elke limietwrite draagt `time_to_live` (30 minuten) en wordt op de helft vernieuwd.
 
