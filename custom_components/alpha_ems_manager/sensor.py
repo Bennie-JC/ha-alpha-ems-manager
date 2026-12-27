@@ -265,8 +265,10 @@ from .ems.forecast.device_roles import has_deferrable_device
 from .ems.forecast.error_trend import MAX_WEEKS
 from .ems.forecast.error_trend import QUANTITIES as TREND_QUANTITIES
 from .ems.insight.accounting import equivalent_cycles
+from .ems.insight.decision_benefit import NO_ALTERNATIVE_REASON
 from .ems.insight.decision_text import (
     HELD_OVERRIDE_ACTIONS,
+    SELF_CONSUME_ALTERNATIVE,
     DecisionExplanation,
     explain_native_mode,
     explain_refused_charge,
@@ -818,11 +820,11 @@ def _ng_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
 
 _HOLD_NOT_EXECUTED_TEXT_EN = (
     "Now: the battery covers the house. Holding earns nothing, so the plan "
-    "does not hold the battery."
+    "does not hold the battery. Alternative: the battery covers the house."
 )
 _HOLD_NOT_EXECUTED_TEXT_NL = (
     "Nu: de batterij dekt het huis. Vasthouden levert niets op, dus het plan "
-    "houdt de batterij niet vast."
+    "houdt de batterij niet vast. Alternatief: de batterij dekt het huis."
 )
 
 
@@ -840,6 +842,19 @@ def _decision_explanation(coordinator: AlphaEmsCoordinator) -> Any:
             text_full_en=_HOLD_NOT_EXECUTED_TEXT_EN,
             text_full_nl=_HOLD_NOT_EXECUTED_TEXT_NL,
             reasons=(*found.reasons, HOLD_NOT_EXECUTED_NO_BENEFIT),
+            # Display only: no amount, the alternative is the house cover.
+            display_benefit_eur=None,
+            display_alternative=SELF_CONSUME_ALTERNATIVE,
+            display_alternative_cost_eur=None,
+            display_chosen_cost_eur=None,
+            display_reasons=(
+                *(r for r in found.reasons if r != NO_ALTERNATIVE_REASON),
+                HOLD_NOT_EXECUTED_NO_BENEFIT,
+            ),
+            best_alternative=None,
+            best_alternative_benefit_eur=None,
+            best_alternative_cost_eur=None,
+            best_alternative_reason=None,
         )
     refused = _refused_charge_decision(coordinator)
     if refused is not None and found is not None:
@@ -886,18 +901,29 @@ def _ng_decision_explanation_attributes(
     if found is None:
         return gate_attrs
     decision = _display_quarter_decision(coordinator)
+    # A hold's display values (one amount, one alternative) replace the stored
+    # ones here only; the stored values stay the gates' inputs.
+    shown = found.display_alternative is not None
     return {
         **gate_attrs,
         "purchase_value": purchase_value_view(coordinator),
         **_lp_row_attributes(coordinator),
         "action": found.action,
-        "benefit_eur": found.benefit_eur,
-        "alternative": found.alternative,
+        "benefit_eur": found.display_benefit_eur if shown else found.benefit_eur,
+        "alternative": found.display_alternative if shown else found.alternative,
         "estimate": True,
         "tariffs_confirmed": found.tariffs_confirmed,
-        "reasons": list(found.reasons),
-        "chosen_cost_eur": found.chosen_cost_eur,
-        "alternative_cost_eur": found.alternative_cost_eur,
+        "reasons": list(
+            found.display_reasons
+            if shown and found.display_reasons is not None
+            else found.reasons
+        ),
+        "chosen_cost_eur": (
+            found.display_chosen_cost_eur if shown else found.chosen_cost_eur
+        ),
+        "alternative_cost_eur": (
+            found.display_alternative_cost_eur if shown else found.alternative_cost_eur
+        ),
         "best_alternative": found.best_alternative,
         "best_alternative_benefit_eur": found.best_alternative_benefit_eur,
         "best_alternative_cost_eur": found.best_alternative_cost_eur,

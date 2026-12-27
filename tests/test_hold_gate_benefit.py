@@ -127,3 +127,61 @@ def test_shadow_block() -> None:
     assert pos["hold_gate_benefit_shadow"]["would_change_outcome"] is False
     empty = diagnostics._write_feasibility_block(SimpleNamespace())
     assert empty["hold_gate_benefit_shadow"]["available"] is False
+
+
+# -- #4587 AC-8: display fields are never a gate input ----------------------
+
+
+def _with_display(plan, holding, display):
+    from custom_components.alpha_ems_manager.ems.insight.decision_text import (
+        DecisionExplanation,
+    )
+
+    kwargs = (
+        {
+            "display_benefit_eur": 9.99,
+            "display_alternative": "discharge_now",
+            "display_alternative_cost_eur": 12.0,
+            "display_chosen_cost_eur": 2.01,
+            "display_reasons": (),
+        }
+        if display
+        else {}
+    )
+    c = _coord(plan, holding, True)
+    c.decision_explanation = DecisionExplanation(
+        action="charge" if plan is not None and plan < 0.01 else "hold",
+        text_en="",
+        text_nl="",
+        benefit_eur=plan,
+        alternative="",
+        tariffs_confirmed=True,
+        reasons=("no_alternative",),
+        **kwargs,
+    )
+    c.backup_reserve = _Writer()
+    return c
+
+
+@pytest.mark.parametrize("plan", [None, 0.0, 0.5])
+@pytest.mark.parametrize("holding", [None, 0.5, 1.06])
+def test_gate_helpers_ignore_the_display_fields(plan, holding) -> None:
+    from custom_components.alpha_ems_manager.coordinator import (
+        _financial_keep_for_low_benefit_charge,
+    )
+
+    results = []
+    for display in (False, True):
+        c = _with_display(plan, holding, display)
+        c._financial_last = None
+        results.append(
+            (
+                _hold_gate_benefit(c),
+                _hold_gate_benefit(c, True),
+                write_budget_infeasible_steps(c, _rows(), NOW),
+                _financial_keep_for_low_benefit_charge(c, _rows(), NOW),
+                c.decision_explanation.benefit_eur,
+                c.decision_explanation.reasons,
+            )
+        )
+    assert results[0] == results[1]

@@ -328,8 +328,9 @@ from .ems.insight.decision_text import (
     append_note,
     explain_decision,
     explain_held_at_reserve,
-    holding_benefit_note,
-    multiday_tradeoff_line,
+    multiday_tradeoff_net_eur,
+    step_costs,
+    with_hold_display,
 )
 from .ems.insight.ev_metrics import (
     ACTUAL_NO_EV_SPEC,
@@ -4078,6 +4079,59 @@ def _ev_import_deduction_kw(options: Any, state: Any) -> float:
         return 0.0
 
 
+def _hold_display(
+    coordinator: Any,
+    explanation: Any,
+    outcome: Any,
+    problem: Any,
+    eta: float,
+    now: datetime | None,
+) -> Any:
+    """One amount and one alternative for a hold (display fields only).
+
+    Source: the multiday net figure when that trade-off is shown, else the
+    positive ``holding_benefit`` value. Gate inputs are not touched.
+    """
+    base = dt_util.utcnow() if now is None else now
+    dates = [
+        dt_util.as_local(base + timedelta(hours=STEP_H * i)).date()
+        for i in range(len(outcome.plan.steps))
+    ]
+    net = multiday_tradeoff_net_eur(
+        outcome.plan.steps,
+        problem.import_price,
+        dates,
+        wear_eur_per_ac_kwh=_wear_eur_per_ac_kwh(problem),
+        efficiency=eta,
+    )
+    for_tomorrow = net is not None
+    amount = net
+    if amount is None:
+        held_benefit = getattr(coordinator, "holding_benefit", None)
+        value = (
+            held_benefit.get("benefit_eur") if isinstance(held_benefit, dict) else None
+        )
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and holding_benefit_explanation(Action.HOLD, float(value))
+        ):
+            amount = float(value)
+    chosen, _idle = step_costs(
+        outcome.plan.steps[0],
+        soc0_kwh=problem.soc0_kwh,
+        import_price=problem.import_price[0],
+        export_price=problem.export_price[0],
+        wear_eur_per_ac_kwh=_wear_eur_per_ac_kwh(problem),
+    )
+    return with_hold_display(
+        explanation,
+        amount,
+        for_tomorrow=for_tomorrow,
+        chosen_cost_eur=chosen.cost_eur,
+    )
+
+
 @dataclass
 class ShadowRunner:
     """Holds the planner loop, the last outcome and the solve timings."""
@@ -5391,39 +5445,16 @@ class ShadowRunner:
             wear_eur_per_ac_kwh=_wear_eur_per_ac_kwh(problem),
             recovery=recovery,
         )
+        if action is Action.HOLD:
+            explanation = _hold_display(
+                coordinator, explanation, outcome, problem, eta, now
+            )
         gate = getattr(outcome.plan, "charge_gate", None)
         if gate is not None and gate.reason:
             explanation = append_note(explanation, gate.reason, gate.reason)
         explanation = _with_reserve_attributes(
             coordinator, self._emergency.reserve_source, explanation
         )
-        held_benefit = getattr(coordinator, "holding_benefit", None)
-        if action is Action.HOLD and isinstance(held_benefit, dict):
-            value = held_benefit.get("benefit_eur")
-            if isinstance(value, (int, float)) and holding_benefit_explanation(
-                action, float(value)
-            ):
-                explanation = append_note(
-                    explanation,
-                    holding_benefit_note(value, "en"),
-                    holding_benefit_note(value, "nl"),
-                )
-        if action is Action.HOLD:
-            base = dt_util.utcnow() if now is None else now
-            dates = [
-                dt_util.as_local(base + timedelta(hours=STEP_H * i)).date()
-                for i in range(len(outcome.plan.steps))
-            ]
-            kw = {
-                "wear_eur_per_ac_kwh": _wear_eur_per_ac_kwh(problem),
-                "efficiency": eta,
-            }
-            args = (outcome.plan.steps, problem.import_price, dates)
-            explanation = append_note(
-                explanation,
-                multiday_tradeoff_line(*args, lang="en", **kw),
-                multiday_tradeoff_line(*args, lang="nl", **kw),
-            )
         coordinator.decision_explanation = explanation
 
     def feed_net_return(self, coordinator: Any, now: datetime, view: Any) -> None:

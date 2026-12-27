@@ -577,3 +577,74 @@ def test_no_state_slice_remains_in_the_note_sites() -> None:
     assert slices(_dt.__file__, {"fit_state_text"}) == []
     assert slices(runner.__file__, set()) == []
     assert not hasattr(runner, "_with_gate_note")
+
+
+# -- #4587: discharge_now display name and the hold display ------------------
+
+
+def test_discharge_now_is_a_registered_alternative_name() -> None:
+    from custom_components.alpha_ems_manager.ems.insight import decision_text as dt
+
+    assert "discharge_now" in dt.BEST_ALTERNATIVE_NAMES
+    assert dt._ALT_EN["discharge_now"] == "discharging now"
+    assert dt._ALT_NL["discharge_now"] == "nu ontladen"
+    assert dt.HOLD_ALTERNATIVE == "hold"
+
+
+def _hold_explanation(confirmed=True):
+    from custom_components.alpha_ems_manager.ems.insight.decision_text import (
+        DecisionExplanation,
+    )
+
+    return DecisionExplanation(
+        action="hold",
+        text_en="Now: holding the battery. No euro benefit available.",
+        text_nl="Nu: de batterij vasthouden. Geen eurovoordeel beschikbaar.",
+        benefit_eur=None,
+        alternative="",
+        tariffs_confirmed=confirmed,
+        reasons=("no_alternative",),
+    )
+
+
+def test_with_hold_display_sets_display_fields_only() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.decision_text import (
+        with_hold_display,
+    )
+
+    base = _hold_explanation()
+    found = with_hold_display(base, 1.183, for_tomorrow=True, chosen_cost_eur=0.5)
+    assert found.text_nl == (
+        "Nu: de batterij vasthouden voor morgen. Alternatief: nu ontladen. "
+        "Geschat voordeel: €1,18 (na rendement en slijtage)."
+    )
+    assert found.text_en.count("€") == 1 and "€1.18" in found.text_en
+    assert found.display_benefit_eur == 1.18
+    assert found.display_alternative_cost_eur == 1.68
+    assert found.display_reasons == ()
+    assert (found.benefit_eur, found.alternative, found.reasons) == (
+        None,
+        "",
+        ("no_alternative",),
+    )
+
+
+@pytest.mark.parametrize("amount", [None, 0.0, 0.004, -1.0, float("nan")])
+def test_with_hold_display_ignores_no_positive_amount(amount) -> None:
+    from custom_components.alpha_ems_manager.ems.insight.decision_text import (
+        with_hold_display,
+    )
+
+    base = _hold_explanation()
+    assert (
+        with_hold_display(base, amount, for_tomorrow=False, chosen_cost_eur=0) == base
+    )
+
+
+def test_with_hold_display_names_no_amount_with_unconfirmed_tariffs() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.decision_text import (
+        with_hold_display,
+    )
+
+    base = _hold_explanation(confirmed=False)
+    assert with_hold_display(base, 1.0, for_tomorrow=True, chosen_cost_eur=0) == base

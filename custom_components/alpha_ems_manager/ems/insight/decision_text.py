@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 from ..optimizer.result import StepPlan
 from ..tariffs.assessment import TariffAssessment
 from .decision_benefit import (
+    NO_ALTERNATIVE_REASON,
     RECOVERY_REASON,
     ActionCost,
     DecisionBenefit,
@@ -58,9 +59,17 @@ TERMINAL_SHARE_TEXT_NL = (
 )
 
 HOLD_ALTERNATIVE = "hold"
+#: Display name of the alternative to a hold: discharging in this quarter.
+DISCHARGE_NOW_ALTERNATIVE = "discharge_now"
+#: Action wording key of a hold that waits for a better price tomorrow.
+HOLD_FOR_TOMORROW = "hold_for_tomorrow"
 SELF_CONSUME_ALTERNATIVE = "self_consume"
 #: Names ``rejected_alternatives`` can return.
-BEST_ALTERNATIVE_NAMES = (HOLD_ALTERNATIVE, SELF_CONSUME_ALTERNATIVE)
+BEST_ALTERNATIVE_NAMES = (
+    HOLD_ALTERNATIVE,
+    SELF_CONSUME_ALTERNATIVE,
+    DISCHARGE_NOW_ALTERNATIVE,
+)
 _EPS_KWH = 1e-3
 
 
@@ -93,6 +102,15 @@ class DecisionExplanation:
     #: Complete texts (display only). Empty means "same as ``text_*``".
     text_full_en: str = ""
     text_full_nl: str = ""
+    #: Display-only values of a hold, mapped in the sensor attributes only.
+    #: NEVER a gate input: execution code reads ``benefit_eur``, ``reasons``
+    #: and ``alternative`` above, which stay untouched. ``display_alternative``
+    #: being set (not None) means the four ``display_*`` values replace them.
+    display_benefit_eur: float | None = None
+    display_alternative: str | None = None
+    display_alternative_cost_eur: float | None = None
+    display_chosen_cost_eur: float | None = None
+    display_reasons: tuple[str, ...] | None = None
 
 
 def full_text(explanation: DecisionExplanation, lang: str) -> str:
@@ -162,6 +180,7 @@ _ACTION_EN = {
     Action.HOLD: "holding the battery",
     Action.CURTAIL: "curtailing solar power",
     Action.SELF_CONSUME: "discharging the battery for own consumption",
+    HOLD_FOR_TOMORROW: "holding the battery for tomorrow",
 }
 _ACTION_NL = {
     Action.CHARGE: "de batterij laden",
@@ -169,14 +188,17 @@ _ACTION_NL = {
     Action.HOLD: "de batterij vasthouden",
     Action.CURTAIL: "zonnestroom begrenzen",
     Action.SELF_CONSUME: "de batterij ontlaadt voor eigen verbruik",
+    HOLD_FOR_TOMORROW: "de batterij vasthouden voor morgen",
 }
 _ALT_EN = {
     HOLD_ALTERNATIVE: "leaving the battery idle",
     SELF_CONSUME_ALTERNATIVE: "letting the battery cover only the house load",
+    DISCHARGE_NOW_ALTERNATIVE: "discharging now",
 }
 _ALT_NL = {
     HOLD_ALTERNATIVE: "de batterij ongebruikt laten",
     SELF_CONSUME_ALTERNATIVE: "de batterij alleen het huisverbruik laten dekken",
+    DISCHARGE_NOW_ALTERNATIVE: "nu ontladen",
 }
 
 
@@ -520,23 +542,14 @@ def with_holding_benefit(text: str, benefit_eur: float | None, lang: str) -> str
     return fit_state_text([text, note])
 
 
-def multiday_tradeoff_line(
+def _multiday_figures(
     steps: Sequence[StepPlan],
     import_price: Sequence[float],
     step_dates: Sequence[object],
-    *,
     wear_eur_per_ac_kwh: float,
     efficiency: float,
-    lang: str,
-) -> str | None:
-    """One display-only line on holding today for a better price tomorrow.
-
-    ``step_dates`` holds the local date of every plan step; the first one is
-    today. Compares today's best remaining import price with the best price on
-    the next date, moves the plan's discharge of that date back to today and
-    values it after ``efficiency`` and wear. ``None`` unless the net value is
-    positive and every input is finite.
-    """
+) -> tuple[float, float, float, float] | None:
+    """``(p_today, p_tomorrow, kwh_moved, net_eur)`` or ``None`` (see the line)."""
     n = min(len(steps), len(import_price), len(step_dates))
     if n < 2:
         return None
@@ -565,6 +578,47 @@ def multiday_tradeoff_line(
     net = kwh * (p_tom * eff - p_today - wear)
     if net <= 0 or p_tom <= p_today:
         return None
+    return p_today, p_tom, kwh, net
+
+
+def multiday_tradeoff_net_eur(
+    steps: Sequence[StepPlan],
+    import_price: Sequence[float],
+    step_dates: Sequence[object],
+    *,
+    wear_eur_per_ac_kwh: float,
+    efficiency: float,
+) -> float | None:
+    """Net value of the multiday trade-off line; ``None`` when no line is shown."""
+    figures = _multiday_figures(
+        steps, import_price, step_dates, wear_eur_per_ac_kwh, efficiency
+    )
+    return None if figures is None else figures[3]
+
+
+def multiday_tradeoff_line(
+    steps: Sequence[StepPlan],
+    import_price: Sequence[float],
+    step_dates: Sequence[object],
+    *,
+    wear_eur_per_ac_kwh: float,
+    efficiency: float,
+    lang: str,
+) -> str | None:
+    """One display-only line on holding today for a better price tomorrow.
+
+    ``step_dates`` holds the local date of every plan step; the first one is
+    today. Compares today's best remaining import price with the best price on
+    the next date, moves the plan's discharge of that date back to today and
+    values it after ``efficiency`` and wear. ``None`` unless the net value is
+    positive and every input is finite.
+    """
+    figures = _multiday_figures(
+        steps, import_price, step_dates, wear_eur_per_ac_kwh, efficiency
+    )
+    if figures is None:
+        return None
+    p_today, p_tom, kwh, net = figures
     num = (
         (lambda v: f"{v:.2f}".replace(".", ","))
         if lang == "nl"
@@ -588,3 +642,65 @@ def with_multiday_tradeoff(text: str, line: str | None) -> str:
     if not line:
         return text
     return fit_state_text([text, line])
+
+
+def with_hold_display(
+    explanation: DecisionExplanation,
+    benefit_eur: float | None,
+    *,
+    for_tomorrow: bool,
+    chosen_cost_eur: float,
+) -> DecisionExplanation:
+    """One amount and one alternative for a hold; display fields only.
+
+    The text names exactly one euro amount, ``benefit_eur`` (rounded to cents),
+    and the alternative ``discharge_now``; the ``display_*`` values and the
+    ``best_*`` values come from the same source. Stored ``benefit_eur``,
+    ``alternative`` and ``reasons`` stay as they are (gate inputs). Unchanged
+    unless the tariffs are confirmed and the amount is positive.
+    """
+    if (
+        not explanation.tariffs_confirmed
+        or benefit_eur is None
+        or not math.isfinite(benefit_eur)
+        or round(benefit_eur, 2) <= 0
+    ):
+        return explanation
+    amount = round(benefit_eur, 2)
+    key = HOLD_FOR_TOMORROW if for_tomorrow else Action.HOLD
+    texts = {}
+    for lang in ("en", "nl"):
+        nl = lang == "nl"
+        now = (_ACTION_NL if nl else _ACTION_EN)[key]
+        alt = (_ALT_NL if nl else _ALT_EN)[DISCHARGE_NOW_ALTERNATIVE]
+        basis = (
+            ("na rendement en slijtage" if nl else "after efficiency and wear")
+            if for_tomorrow
+            else ("schatting" if nl else "estimate")
+        )
+        texts[lang] = (
+            f"Nu: {now}. Alternatief: {alt}. "
+            f"Geschat voordeel: {_euro(amount, lang)} ({basis})."
+            if nl
+            else f"Now: {now}. Alternative: {alt}. "
+            f"Estimated benefit: {_euro(amount, lang)} ({basis})."
+        )
+    alt_cost = round(chosen_cost_eur + amount, 4)
+    return replace(
+        explanation,
+        text_en=fit_state_text([texts["en"]]),
+        text_nl=fit_state_text([texts["nl"]]),
+        text_full_en=texts["en"],
+        text_full_nl=texts["nl"],
+        display_benefit_eur=amount,
+        display_alternative=DISCHARGE_NOW_ALTERNATIVE,
+        display_alternative_cost_eur=alt_cost,
+        display_chosen_cost_eur=round(chosen_cost_eur, 4),
+        display_reasons=tuple(
+            r for r in explanation.reasons if r != NO_ALTERNATIVE_REASON
+        ),
+        best_alternative=DISCHARGE_NOW_ALTERNATIVE,
+        best_alternative_benefit_eur=amount,
+        best_alternative_cost_eur=alt_cost,
+        best_alternative_reason=None,
+    )
