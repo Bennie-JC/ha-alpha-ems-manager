@@ -343,6 +343,28 @@ between the house-load and AC-load zero-lines. No new formula is introduced.
 
 ---
 
+## Benefit of a decision: best rejected alternative
+
+*Display only.* For every quarter (one plan step) the decision text and the decision card
+name the cheapest alternative the plan rejected and what the chosen step saves against it.
+
+- **Benefit per quarter** (`best_alternative_benefit_eur`) = cost of the cheapest rejected
+  alternative minus cost of the chosen step.
+- **Cost** = import cost + battery wear - export revenue - value of the energy left in the
+  battery (stored-energy value).
+- **`hold`**: the battery stays idle, so it has no wear term and no stored-value term,
+  because the state of charge does not change. The house imports what the chosen step
+  covered from the battery.
+- **`self_consume`**: the battery only covers the house import need, so its discharge is
+  capped at that need. It is not offered when the house needs nothing from the grid.
+- The companion attributes are `best_alternative`, `best_alternative_cost_eur` and
+  `best_alternative_reason` (why no benefit is shown, for example `no_alternative` or
+  `recovery_charge`). When no benefit is calculated the card shows "not calculated" with
+  that reason.
+
+This figure is **not** `benefit_eur`. `benefit_eur` (used by the write gates) compares
+against the hold alternative only and is unchanged by this display.
+
 ## Why there is no profit-per-trade figure
 
 You would expect "this charge earned € 0.43". Alpha EMS deliberately does not publish

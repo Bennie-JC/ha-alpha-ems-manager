@@ -358,3 +358,49 @@ def test_explain_decision_best_alternative_leaves_old_fields_and_step_alone() ->
     import custom_components.alpha_ems_manager.ems.insight.decision_text as mod
 
     assert "optimizer.model" not in Path(mod.__file__).read_text()
+
+
+def test_every_best_alternative_name_has_an_en_and_nl_text() -> None:
+    from custom_components.alpha_ems_manager.ems.insight import decision_text as dt
+
+    assert dt.BEST_ALTERNATIVE_NAMES
+    for name in dt.BEST_ALTERNATIVE_NAMES:
+        assert dt._ALT_EN.get(name), name
+        assert dt._ALT_NL.get(name), name
+
+
+def test_state_text_names_the_best_rejected_alternative() -> None:
+    step = _step(
+        export_kwh=1.5,
+        discharge_ac_kwh=2.0,
+        soc_kwh=3.0,
+        stored_energy_value_eur_kwh=0.10,
+    )
+    out = _explain(
+        step, Action.DISCHARGE, CONFIRMED, import_price=0.30, export_price=0.25, **_BA
+    )
+    assert out.best_alternative == "self_consume"
+    assert "letting the battery cover only the house load" in out.text_en
+    assert "€0.21" in out.text_en
+    assert "alleen het huisverbruik" in out.text_nl
+    assert "€0,21" in out.text_nl
+    assert "self_consume" not in out.text_en + out.text_nl
+    assert len(out.text_en) <= 255 and len(out.text_nl) <= 255
+
+
+def test_state_text_unchanged_without_a_positive_best_alternative() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.decision_benefit import (
+        DecisionBenefit,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.decision_text import _text
+
+    ben = DecisionBenefit(0.3, "hold", ())
+    for best in (
+        None,
+        DecisionBenefit(None, "", ("no_alternative",)),
+        DecisionBenefit(0.0, "hold", ("clamped_solver_tolerance",)),
+    ):
+        for lang in ("en", "nl"):
+            assert _text(Action.DISCHARGE, ben, CONFIRMED, lang, None, best) == _text(
+                Action.DISCHARGE, ben, CONFIRMED, lang
+            )

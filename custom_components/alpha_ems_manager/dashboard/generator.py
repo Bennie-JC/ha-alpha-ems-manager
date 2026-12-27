@@ -78,6 +78,9 @@ EXPLANATION_ATTRS = (
     "action",
     "alternative",
     "benefit_eur",
+    "best_alternative",
+    "best_alternative_benefit_eur",
+    "best_alternative_reason",
     "recovery_mode",
     "reserve_level",
     "level_source",
@@ -117,21 +120,32 @@ _DECISION_TEMPLATE = """\
 @NOW@
 {% set reason_texts = {@REASON_TEXTS@} -%}
 {% set held = state_attr('@E@', 'held_at_reserve') -%}
+{% set ba = state_attr('@E@', 'best_alternative') -%}
+{% set bb = state_attr('@E@', 'best_alternative_benefit_eur') -%}
+{% set br = state_attr('@E@', 'best_alternative_reason') -%}
+{% set legacy = ba is none and bb is none and br is none -%}
 {% set rs = state_attr('@E@', 'reasons') -%}
 {% if held is sameas true -%}
-{% set reason_text = reason_texts['held_at_reserve'] -%}
-{% elif rs is iterable and rs is not string and rs | length > 0 -%}
+{% set code = 'held_at_reserve' -%}
+{% elif not legacy and br -%}
+{% set code = br -%}
+{% elif legacy and rs is iterable and rs is not string and rs | length > 0 -%}
 {% set code = rs[0] -%}
-{% set reason_text = reason_texts[code] if code in reason_texts
-   else '@REASON_OTHER@ (' ~ code ~ ')' -%}
 {% else -%}
-{% set reason_text = '@REASON_OTHER@' -%}
+{% set code = '' -%}
 {% endif -%}
-{% set alt = state_attr('@E@', 'alternative') -%}
+{% if code == '' -%}
+{% set reason_text = '@REASON_OTHER@' -%}
+{% elif code in reason_texts -%}
+{% set reason_text = reason_texts[code] -%}
+{% else -%}
+{% set reason_text = '@REASON_OTHER@ (' ~ code ~ ')' -%}
+{% endif -%}
+{% set alt = state_attr('@E@', 'alternative') if legacy else ba -%}
 **@LABEL_ALT@:** {% if alt %}{{ alt }}
 {%- else %}@NOT_CALC@ ({{ reason_text }}){% endif %}
 
-{% set b = state_attr('@E@', 'benefit_eur') -%}
+{% set b = state_attr('@E@', 'benefit_eur') if legacy else bb -%}
 **@LABEL_BENEFIT@:** {% if b is number %}{{ '%.2f' | format(b) }} EUR
 {%- else %}@NOT_CALC@ ({{ reason_text }}){% endif %}
 
