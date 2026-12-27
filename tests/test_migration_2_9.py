@@ -36,11 +36,19 @@ def _entry(hass, *, minor=8, options=None):
     return entry
 
 
+INVERTER_OPTIONS = {"inverter_ac_max_kw": 10.0, "inverter_model": "SMILE-G3-T10"}
+
+
 async def test_minor_8_gains_empty_value_origin(hass: HomeAssistant) -> None:
     entry = _entry(hass)
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION == 16
-    assert dict(entry.options) == {**OPTIONS, "value_origin": {}, **PERMITS_OFF}
+    assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION == 17
+    assert dict(entry.options) == {
+        **OPTIONS,
+        "value_origin": {},
+        **PERMITS_OFF,
+        **INVERTER_OPTIONS,
+    }
     assert dict(entry.data) == {"name": "Home"}
 
 
@@ -51,13 +59,17 @@ async def test_step_twice_changes_nothing(hass: HomeAssistant) -> None:
     _migrate_2_8_to_2_9(hass, entry)
     assert dict(entry.options) == first
     assert await async_migrate_entry(hass, entry) is True
-    assert dict(entry.options) == first
+    assert dict(entry.options) == {**first, **INVERTER_OPTIONS}
 
 
 async def test_existing_value_origin_is_kept(hass: HomeAssistant) -> None:
     entry = _entry(hass, options={"value_origin": {"k": "user"}})
     assert await async_migrate_entry(hass, entry) is True
-    assert dict(entry.options) == {"value_origin": {"k": "user"}, **PERMITS_OFF}
+    assert dict(entry.options) == {
+        "value_origin": {"k": "user"},
+        **PERMITS_OFF,
+        **INVERTER_OPTIONS,
+    }
 
 
 async def test_minor_99_is_untouched(hass: HomeAssistant) -> None:

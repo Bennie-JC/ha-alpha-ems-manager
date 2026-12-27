@@ -259,6 +259,9 @@ async def _assert_intact(
         "migration_backup",
         "value_origin",
         "ev_control_stage",
+        # Added by the 2.16 -> 2.17 step.
+        "inverter_ac_max_kw",
+        "inverter_model",
         # The single control mode, written once at startup as ``off``.
         CONF_CONTROL_MODE,
         *map_permit_options({}),
