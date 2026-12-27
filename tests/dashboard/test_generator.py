@@ -41,7 +41,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #3574: the EV view gained the expected EV charging cost card.
 #: Updated for #3985: the EV view gained the EV status card (the only dashboard
 #: change since the previous hash; the old hash still held on a6c5ad5^).
-FULL_HASH = "0680b804904f3644e0c17f158d399c5924eaab3ac17d2d9dd6787e0c988208aa"
+FULL_HASH = "1784ec49d362f8d2a804ad33baa3703da2bc58c94f261ab32d41dadfdf1a3422"
 
 
 class _Entry:
