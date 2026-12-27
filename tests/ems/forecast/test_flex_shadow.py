@@ -549,20 +549,19 @@ def test_promotion_last_row_per_day_wins():
     assert fs.promotion_status(rows)["bias_raw"] == 5.0
 
 
-# The flex shadow criterion stays diagnostics only. ``load_promotion.py`` is the
-# weather load gate (its own criterion) and ``ems_runner._promotion_met`` is the
-# one steering read of that gate; neither reads the flex shadow criterion.
-_CRITERION_MET_FILES = {"flex_shadow.py", "load_promotion.py", "ems_runner.py"}
+#: #4357 lets the weather load promotion (load_promotion.py) steer the plan
+#: source through ems_runner.py; the flex shadow criterion stays report-only.
+_CRITERION_READERS = {"flex_shadow.py", "load_promotion.py", "ems_runner.py"}
 
 
 def test_criterion_met_is_not_read_outside_diagnostics_code():
     for path in PKG.rglob("*.py"):
         text = path.read_text()
         if "criterion_met" in text:
-            assert path.name in _CRITERION_MET_FILES, path
+            assert path.name in _CRITERION_READERS, path
 
 
-def test_criterion_met_only_in_flex_shadow_module():
+def test_criterion_met_only_in_flex_shadow_and_load_promotion_modules():
     hits = {
         path.relative_to(PKG).as_posix()
         for path in PKG.rglob("*.py")
@@ -573,12 +572,8 @@ def test_criterion_met_only_in_flex_shadow_module():
         "ems/forecast/load_promotion.py",
         "ems_runner.py",
     }
-
-
-def test_runner_reads_only_the_weather_load_promotion_status():
-    text = (PKG / "ems_runner.py").read_text()
-    assert "load_promotion import promotion_status" in text
-    assert "flex_shadow" not in text.split("def _promotion_met")[1].split("\ndef ")[0]
+    # The flex shadow module itself is still never read by the runner.
+    assert "flex_shadow" not in (PKG / "ems_runner.py").read_text()
 
 
 def _prefixed(prefix, i, **over):
