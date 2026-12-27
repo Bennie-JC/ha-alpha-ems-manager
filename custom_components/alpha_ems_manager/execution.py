@@ -2644,6 +2644,7 @@ def carry_forward(
     row_open: bool = False,
     reserve_breach: ReserveBreach = ReserveBreach.NO,
     restored: bool = False,
+    keep_open_row: bool = False,
 ) -> CarryOutcome:
     """Return the carried run after this refresh's publication.
 
@@ -2782,10 +2783,10 @@ def carry_forward(
     # **A restored run is kept through an empty first publication. #3082.** After a
     # restart the first refresh may publish nothing yet, and absence of a
     # publication is not a withdrawal. Kept only while the run's own frozen
-    # schedule still has a planned charge row ahead of ``now`` and at or before
-    # ``window_end``, and no row covering ``now`` (an open row is resumed or
-    # stopped by the restart rules, never re-armed here; ``now >= window_end``
-    # has already returned above), and only for an *empty* publication: a
+    # schedule still has an executable row open at ``now`` (#4400: resumed for
+    # its rest by the restart rules) or a planned charge row ahead of ``now`` and
+    # at or before ``window_end`` (``now >= window_end`` has already returned
+    # above), and only for an *empty* publication: a
     # complete publication that omits the run withdraws it.
     if (
         restored
@@ -2794,6 +2795,22 @@ def carry_forward(
         and not any(row.covers(now) for row in carried.target.quarter_schedule)
         and any(
             row.executable and now < row.start <= carried.window_end
+            for row in carried.target.quarter_schedule
+        )
+    ):
+        return CarryOutcome(carried=carried)
+
+    # **#4400 AC-8.** When the persisted claim names a schedule that replaced the
+    # run's first one (``keep_open_row``), the restored run is also kept through
+    # an empty first publication while that schedule's own open row covers
+    # ``now``: the restart rules then resume the row for its rest.
+    if (
+        restored
+        and keep_open_row
+        and not targets
+        and carried.intent == EXECUTION_INTENT_GRID_CHARGE
+        and any(
+            row.executable and row.covers(now)
             for row in carried.target.quarter_schedule
         )
     ):

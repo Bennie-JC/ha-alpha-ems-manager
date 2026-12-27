@@ -466,3 +466,64 @@ async def test_completed_cycle_without_a_target_replaces_the_schedule(
     assert len(_enable_calls(live_surface, "turn_on")) == 1
     stops = [(s["reason"], s["scope"]) for s in c._recent_stops]
     assert stops[-1] == ("quarter_expired", "row")
+
+
+async def _governed_by_b(hass, c, box, surface):
+    """A runs 10:00-10:15; at 10:15 the newer publication B (10:15, 10:30) governs."""
+    box["targets"] = (
+        pub(t(10, 0), t(14, 0), {t(10, 0): 2.0, t(10, 15): 2.0}, pid="A"),
+    )
+    await refresh(hass, c, surface, t(9, 45, 5))
+    await refresh(hass, c, surface, t(10, 0, 5))
+    await tick(hass, c, surface, t(10, 1, 10))
+    box["targets"] = (
+        pub(t(10, 15), t(14, 0), {t(10, 15): 2.0, t(10, 30): 2.0}, pid="B"),
+    )
+    await refresh(hass, c, surface, t(10, 15, 5))
+    assert await tick(hass, c, surface, t(10, 16, 10)) == "on"
+    assert c._plan.plan_id == "B"
+
+
+async def test_schedule_change_is_persisted_in_the_execution_record(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+):
+    """AC-8: the record names the governing publication and its rows."""
+    c, box = await setup(
+        hass, config_data, frank, live_surface, lambda now: ("charge", 8.0)
+    )
+    await _governed_by_b(hass, c, box, live_surface)
+    record = c.store.execution_record
+    assert record["plan_id"] == "B"
+    assert record["admitted_plan_id"] == "B"
+    starts = [row["start"] for row in record["target"]["quarter_schedule"]]
+    assert t(10, 15).isoformat() in starts
+    assert t(10, 30).isoformat() in starts
+
+
+@pytest.mark.parametrize("first_cycle", ["publishes_nothing", "publishes_b"])
+async def test_restart_in_the_open_quarter_resumes_the_governing_row(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    first_cycle,
+):
+    """AC-8: a restart resumes B's row, without a stop and without a second start."""
+    from .test_beta27_restart import simulate_restart
+
+    c, box = await setup(
+        hass, config_data, frank, live_surface, lambda now: ("charge", 8.0)
+    )
+    await _governed_by_b(hass, c, box, live_surface)
+    starts = len(_enable_calls(live_surface, "turn_on"))
+    simulate_restart(c)
+    if first_cycle == "publishes_nothing":
+        box["targets"] = ()
+    await refresh(hass, c, live_surface, t(10, 20, 5))
+    assert c._plan is not None, "the governing schedule is resumed"
+    assert c._plan.plan_id == "B"
+    assert await tick(hass, c, live_surface, t(10, 21, 10)) == "on"
+    assert await tick(hass, c, live_surface, t(10, 29, 10)) == "on"
+    assert _enable_calls(live_surface, "turn_off") == []
+    assert len(_enable_calls(live_surface, "turn_on")) <= starts + 1

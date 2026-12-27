@@ -5744,6 +5744,33 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.hass.async_create_task(refresh_restart_marker(self, moment))
 
     @callback
+    def _persist_governing_publication(self, now: datetime) -> None:
+        """Keep the execution record on the publication that governs the run.
+
+        #4400 AC-8: after a schedule change the persisted claim names the new
+        publication and carries its schedule, so a restart in the open quarter
+        resumes the row of the schedule that governed it, never an older one.
+        """
+        record = self.store.execution_record
+        run = self._carried
+        if (
+            not isinstance(record, dict)
+            or run is None
+            or record.get("run_id") != run.run_id
+            or record.get("plan_id") == run.plan_id
+        ):
+            return
+        record["target"] = target_as_published(run.target)
+        record["governing_schedule_changed"] = True
+        record["plan_id"] = run.plan_id
+        record["revision"] = run.revision
+        record["affirmed_at"] = run.affirmed_at.isoformat()
+        record["stale_after"] = run.stale_after.isoformat()
+        if self._plan is not None:
+            record["admitted_plan_id"] = self._plan.plan_id
+        self.store.schedule_save()
+
+    @callback
     def _awaiting_boundary_refresh(self, now: datetime) -> bool:
         """Return whether the tick must wait for the quarter's boundary refresh.
 
@@ -16382,6 +16409,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             row_open=self._opened_row_owns(now, self._carried),
             reserve_breach=reserve_breach,
             restored=self._adopted_this_refresh,
+            keep_open_row=self._adopted_this_refresh
+            and isinstance(self.store.execution_record, dict)
+            and bool(self.store.execution_record.get("governing_schedule_changed")),
         )
         self._note_restored_run_not_started(outcome, now)
         self._carried = outcome.carried
@@ -16419,6 +16449,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # publication".
         self._refresh_executing_quarter(now)
         self._last_refresh_completed_at = now
+        self._persist_governing_publication(now)
         if (
             resume
             and self._plan is not None
