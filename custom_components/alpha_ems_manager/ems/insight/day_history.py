@@ -20,6 +20,7 @@ import math
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date as date_type
+from datetime import timedelta
 from typing import Any
 
 SCHEMA = 2
@@ -1134,13 +1135,28 @@ def rolling_missed(
     return result
 
 
+def _calendar_regime(day: date_type) -> str:
+    """Tariff regime of a local date (lazy import keeps this module light)."""
+    from ..tariffs.gate import REGIME_NETTING, REGIME_POST_NETTING
+    from ..tariffs.rules import DUTCH_RULES, netting_active_at
+
+    return (
+        REGIME_NETTING if netting_active_at(day, DUTCH_RULES) else REGIME_POST_NETTING
+    )
+
+
 def _key(row: FinanceDay, by: str) -> str:
     if by == BY_VERSION:
         return row.version or "unknown"
     day = date_type.fromisoformat(row.date)
     if by == BY_WEEK:
         iso = day.isocalendar()
-        return f"{iso.year}-W{iso.week:02d}"
+        key = f"{iso.year}-W{iso.week:02d}"
+        monday = day - timedelta(days=day.weekday())
+        if _calendar_regime(monday) == _calendar_regime(monday + timedelta(days=6)):
+            return key
+        # The week spans two tariff regimes: one cell per regime, same prefix.
+        return f"{key}:{row.regime or _calendar_regime(day)}"
     if by == BY_MONTH:
         return f"{day.year}-{day.month:02d}"
     return f"{day.year}"
