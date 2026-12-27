@@ -27,6 +27,11 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if args[:1] == ["beta113_vs_beta112"]:  # scenario registration
+        from .scenarios import beta113_vs_beta112
+
+        return beta113_vs_beta112.main(args[1:])
     p = parser()
     ns = p.parse_args(argv)
     try:

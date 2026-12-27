@@ -22,9 +22,11 @@ input fingerprint in the output record.
 from __future__ import annotations
 
 import csv
+import json
 import math
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 
 from .privacy import sha256_file
@@ -124,3 +126,101 @@ def bundle_record(bundle: Bundle) -> dict:
         "start": bundle.rows[0].timestamp.isoformat(),
         "end": bundle.rows[-1].timestamp.isoformat(),
     }
+
+
+QUARTERS_PER_DAY = 96
+_QUARTER_COUNTS = (92, 96, 100)
+
+
+@dataclass(frozen=True)
+class ShadowDay:
+    """One closed day for the load-forecast shadow replay (kWh, independent of
+    the hourly columns)."""
+
+    day: date
+    lp_load_kwh: float
+    addback_kwh: float
+    actual_base_kwh: float
+    base_quarters: tuple[tuple[float, float], ...] | None = None
+    legacy_total_quarters: tuple[float, ...] | None = None
+
+    def alignment_row(self) -> dict:
+        """The mapping ``shadow_day_row`` takes as ``alignment_row``."""
+        row: dict = {
+            "day": self.day.isoformat(),
+            "lp_load_kwh": self.lp_load_kwh,
+            "addback_kwh": self.addback_kwh,
+            "actual_base_kwh": self.actual_base_kwh,
+        }
+        if self.base_quarters is not None:
+            row["base_quarters"] = [list(p) for p in self.base_quarters]
+        return row
+
+
+@dataclass(frozen=True)
+class ShadowDays:
+    days: tuple[ShadowDay, ...]
+    sha256: str
+
+
+def _finite(value: object, what: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise BundleError(f"{what} is not a number")
+    out = float(value)
+    if not math.isfinite(out):
+        raise BundleError(f"{what} is not finite")
+    if out < 0:
+        raise BundleError(f"{what} is negative")
+    return out
+
+
+def _pair(p: object, what: str) -> tuple[float, float]:
+    if not isinstance(p, list) or len(p) != 2:
+        raise BundleError(f"{what} entries must be [lp_base, actual_base]")
+    return (_finite(p[0], what), _finite(p[1], what))
+
+
+def _shadow_day(raw: object, index: int) -> ShadowDay:
+    where = f"shadow_days[{index}]"
+    if not isinstance(raw, dict):
+        raise BundleError(f"{where} is not an object")
+    try:
+        day = date.fromisoformat(str(raw.get("day")))
+    except ValueError:
+        raise BundleError(f"{where}: unreadable day") from None
+    kwh = {
+        k: _finite(raw.get(k), f"{where}.{k}")
+        for k in ("lp_load_kwh", "addback_kwh", "actual_base_kwh")
+    }
+    pairs = raw.get("base_quarters")
+    quarters = None
+    if pairs is not None:
+        if not isinstance(pairs, list) or len(pairs) not in _QUARTER_COUNTS:
+            raise BundleError(f"{where}.base_quarters must have 92, 96 or 100 pairs")
+        quarters = tuple(_pair(p, f"{where}.base_quarters") for p in pairs)
+    legacy = raw.get("legacy_total_quarters")
+    legacy_t = None
+    if legacy is not None:
+        if not isinstance(legacy, list) or len(legacy) != QUARTERS_PER_DAY:
+            raise BundleError(f"{where}.legacy_total_quarters must have 96 values")
+        legacy_t = tuple(_finite(v, f"{where}.legacy_total_quarters") for v in legacy)
+    return ShadowDay(day, **kwh, base_quarters=quarters, legacy_total_quarters=legacy_t)
+
+
+def load_shadow_days(path: Path) -> ShadowDays:
+    """Load the optional ``shadow_days`` section (JSON ``{"shadow_days": [...]}``).
+
+    One entry per closed day, strictly increasing by date. Raises ``BundleError``.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        raise BundleError("cannot read the shadow_days file") from None
+    entries = data.get("shadow_days") if isinstance(data, dict) else None
+    if not isinstance(entries, list) or not entries:
+        raise BundleError("shadow_days must be a non-empty list")
+    days = tuple(_shadow_day(e, i) for i, e in enumerate(entries))
+    for prev, cur in pairwise(days):
+        if cur.day <= prev.day:
+            raise BundleError("shadow_days are not strictly increasing by day")
+    return ShadowDays(days=days, sha256=sha256_file(path))
