@@ -682,6 +682,7 @@ from .ems.execution.financial_reserve_target import (
 from .ems.execution.room_block import RoomBlockState
 from .ems.execution.translate import ACTION_HOLD
 from .ems.execution.write_feasibility import (
+    ActiveRaise,
     AssessConfig,
     assess,
     holds_from_rows,
@@ -1759,6 +1760,22 @@ def _charge_protect_horizon_s(now: datetime) -> float:
     return max(0.0, min(FINANCIAL_CHARGE_PROTECT_HORIZON_S, left - 1e-6))
 
 
+def _active_raise(coordinator: Any) -> ActiveRaise | None:
+    """The financial raise in place (read only), for the write-feasibility replay."""
+    writer = getattr(coordinator, "backup_reserve", None)
+    level = getattr(writer, "financial_raised_level", None)
+    until = getattr(writer, "financial_raised_until_ts", None)
+    if not isinstance(level, int) or not isinstance(until, int | float):
+        return None
+    last = getattr(coordinator, "_financial_last", None)
+    remembered = last[0] if last is not None else None
+    return ActiveRaise(
+        level,
+        float(until),
+        float(remembered) if isinstance(remembered, int | float) else None,
+    )
+
+
 def write_budget_infeasible_steps(
     coordinator: Any, rows: list[dict[str, Any]], now: datetime
 ) -> frozenset[int]:
@@ -1789,7 +1806,9 @@ def write_budget_infeasible_steps(
             seconds_since_last_write=age,
             reasserts_used_today=reasserts,
             now_ts=now.timestamp(),
+            active_raise=_active_raise(coordinator),
         ),
+        getattr(coordinator.config, "battery_capacity_kwh", None),
     )
 
 
@@ -1813,6 +1832,7 @@ def _shadow_write_feasibility(
             now + timedelta(seconds=horizon),
             plan_benefit if isinstance(plan_benefit, float) else None,
             held.get("benefit_eur") if isinstance(held, dict) else None,
+            getattr(self.config, "battery_capacity_kwh", None),
         )
         used, reasserts, age = writer.write_counters(now.date().isoformat())
         result = assess(
@@ -1825,6 +1845,7 @@ def _shadow_write_feasibility(
                 seconds_since_last_write=age,
                 reasserts_used_today=reasserts,
                 now_ts=now.timestamp(),
+                active_raise=_active_raise(self),
             ),
         )
         self.write_feasibility_shadow = result.to_dict()

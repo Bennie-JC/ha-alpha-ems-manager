@@ -64,14 +64,19 @@ def infeasible_steps(
     hold_value_eur: float | None,
     writes_used_today: int,
     config: AssessConfig,
+    capacity_kwh: float | None = None,
 ) -> frozenset[int]:
     """Step indices of every quarter of a hold window ``assess`` rejects.
 
     ``rows`` carry ``start`` (ISO), ``action`` and ``battery_kw`` per plan step
-    (one row per step). A verdict names the window start; the whole run of hold
-    rows from there on is forbidden, so the LP cannot move the hold one quarter.
+    (one row per step), plus ``soc_start_kwh`` when known: a hold the active raise
+    already covers needs no write (see ``assess``). A verdict names the window
+    start; the whole run of hold rows from there on is forbidden, so the LP
+    cannot move the hold one quarter.
     """
-    holds, charges = holds_from_rows(rows, now, day_end, benefit_eur, hold_value_eur)
+    holds, charges = holds_from_rows(
+        rows, now, day_end, benefit_eur, hold_value_eur, capacity_kwh
+    )
     result = assess(holds, charges, writes_used_today, config)
     bad = {v.start_ts for v in result.infeasible}
     if not bad:
