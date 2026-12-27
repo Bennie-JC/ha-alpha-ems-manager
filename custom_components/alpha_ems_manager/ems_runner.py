@@ -3948,7 +3948,8 @@ class ShadowRunner:
     evidence_sections_written: int = 0
     evidence_quarters_recorded: int = 0
     evidence_quarters_filled: int = 0
-    #: ``"learned"`` or ``"legacy"``: where the last LP load series came from.
+    #: ``"weather"``, ``"learned"`` or ``"legacy"``: where the last LP load series
+    #: came from.
     load_source: str | None = None
     #: ``"corrected"`` or ``"legacy"``: where the last LP PV series came from.
     pv_source: str | None = None
