@@ -84,6 +84,8 @@ async def setup(hass, config_data, frank, surface, decide):
     box = {"targets": ()}
 
     async def targets(now, view, published_before=()):
+        # The marker the real ``live_targets`` sets when an LP cycle completed.
+        c._lp_cycle_completed = box.get("completed", False)
         return box["targets"]
 
     c._async_live_targets = targets
@@ -302,7 +304,9 @@ async def _charge_scenario(hass, config_data, frank, surface, *, newer):
     await refresh(hass, c, surface, t(10, 0, 5))
     await tick(hass, c, surface, t(10, 1, 10))
     if newer:
-        box["targets"] = (pub(t(10, 15), t(14, 0), {t(10, 15): 2.0, t(10, 30): 2.0}, pid="B"),)
+        box["targets"] = (
+            pub(t(10, 15), t(14, 0), {t(10, 15): 2.0, t(10, 30): 2.0}, pid="B"),
+        )
     await tick(hass, c, surface, t(10, 14, 10))
     await tick(hass, c, surface, t(10, 15, 9))
     await refresh(hass, c, surface, t(10, 15, 5))
@@ -315,14 +319,21 @@ _CALL_COUNTS: dict[bool, int] = {}
 
 @pytest.mark.parametrize("newer", [False, True], ids=["no_change", "schedule_change"])
 async def test_adjacent_rows_across_a_schedule_change_do_not_cycle_the_dispatch(
-    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface, newer
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    newer,
 ):
     """AC-6: adjacent executable rows of one intent run on without an off/on cycle.
 
     The inverter call count of the schedule-change run is compared with the same
     scenario without a change (the ``no_change`` case runs first and records it).
     """
-    c, after = await _charge_scenario(hass, config_data, frank, live_surface, newer=newer)
+    c, after = await _charge_scenario(
+        hass, config_data, frank, live_surface, newer=newer
+    )
     assert after == "on"
     assert len(_enable_calls(live_surface, "turn_on")) == 1
     assert _enable_calls(live_surface, "turn_off") == []
@@ -337,8 +348,12 @@ async def test_publication_in_the_middle_of_a_quarter_changes_nothing(
     hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
 ):
     """AC-3: a publication inside an open quarter: no stop, no second start, same energy."""
-    c, box = await setup(hass, config_data, frank, live_surface, lambda now: ("charge", 8.0))
-    box["targets"] = (pub(t(10, 0), t(14, 0), {t(10, 0): 2.0, t(10, 15): 2.0}, pid="A"),)
+    c, box = await setup(
+        hass, config_data, frank, live_surface, lambda now: ("charge", 8.0)
+    )
+    box["targets"] = (
+        pub(t(10, 0), t(14, 0), {t(10, 0): 2.0, t(10, 15): 2.0}, pid="A"),
+    )
     await refresh(hass, c, live_surface, t(9, 45, 5))
     await refresh(hass, c, live_surface, t(10, 0, 5))
     await tick(hass, c, live_surface, t(10, 1, 10))
@@ -359,7 +374,9 @@ async def test_no_order_from_another_run_when_the_governing_schedule_has_no_row(
     hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
 ):
     """AC-5: governing B has no executable row at 10:15; older A has one: no order."""
-    c, box = await setup(hass, config_data, frank, live_surface, lambda now: ("charge", 8.0))
+    c, box = await setup(
+        hass, config_data, frank, live_surface, lambda now: ("charge", 8.0)
+    )
     a = pub(t(10, 0), t(14, 0), {t(10, 15): 2.0, t(12, 0): 2.0}, pid="A")
     b = pub(t(10, 0), t(14, 0), {t(12, 0): 2.0}, pid="B")
     # B was issued after A: it governs, A is only the older run.
@@ -372,3 +389,80 @@ async def test_no_order_from_another_run_when_the_governing_schedule_has_no_row(
     await tick(hass, c, live_surface, t(10, 16, 10))
     assert _enable_calls(live_surface, "turn_on") == []
     assert state(hass, c) == "off"
+
+
+async def _row_running(hass, c, box, surface, rows):
+    box["targets"] = (pub(t(10, 0), t(14, 0), rows, pid="A"),)
+    await refresh(hass, c, surface, t(9, 45, 5))
+    await refresh(hass, c, surface, t(10, 0, 5))
+    await tick(hass, c, surface, t(10, 1, 10))
+    assert state(hass, c) == "on"
+
+
+async def test_tick_before_the_boundary_refresh_leaves_a_running_dispatch(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+):
+    """AC-4: a tick between the boundary and the boundary refresh stops nothing."""
+    c, box = await setup(
+        hass, config_data, frank, live_surface, lambda now: ("charge", 8.0)
+    )
+    await _row_running(hass, c, box, live_surface, {t(10, 0): 2.0})
+    assert await tick(hass, c, live_surface, t(10, 15, 9)) == "on"
+    assert _enable_calls(live_surface, "turn_off") == []
+
+
+async def test_tick_acts_again_when_no_refresh_completes_within_the_lookback(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+):
+    """AC-4: past PLAN_ADMISSION_LOOKBACK_SECONDS without a refresh the tick acts."""
+    c, box = await setup(
+        hass, config_data, frank, live_surface, lambda now: ("charge", 8.0)
+    )
+    await _row_running(hass, c, box, live_surface, {t(10, 0): 2.0})
+    assert await tick(hass, c, live_surface, t(10, 16, 59)) == "on"  # 119 s: waits
+    assert await tick(hass, c, live_surface, t(10, 17, 1)) == "off"  # 121 s: acts
+
+
+async def test_tick_after_the_boundary_refresh_acts_on_the_schedule(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+):
+    """AC-4: once the boundary refresh completed the tick is not held back."""
+    c, box = await setup(
+        hass, config_data, frank, live_surface, lambda now: ("charge", 8.0)
+    )
+    await _row_running(hass, c, box, live_surface, {t(10, 0): 2.0})
+    await refresh(hass, c, live_surface, t(10, 15, 5))
+    assert await tick(hass, c, live_surface, t(10, 15, 9)) == "off"
+
+
+async def test_failed_cycle_keeps_the_current_schedule_and_its_later_rows(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+):
+    """AC-4: a refresh without a completed LP cycle is not a publication."""
+    c, box = await setup(
+        hass, config_data, frank, live_surface, lambda now: ("charge", 8.0)
+    )
+    await _row_running(hass, c, box, live_surface, {t(10, 0): 2.0, t(10, 15): 2.0})
+    box["targets"] = ()
+    box["completed"] = False
+    await refresh(hass, c, live_surface, t(10, 15, 5))
+    assert await tick(hass, c, live_surface, t(10, 16, 10)) == "on"
+    assert c._plan.plan_id == "A"
+    assert len(_enable_calls(live_surface, "turn_on")) == 1
+
+
+async def test_completed_cycle_without_a_target_replaces_the_schedule(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+):
+    """AC-4: a completed LP cycle with no target: no row, the dispatch ends at row scope."""
+    c, box = await setup(
+        hass, config_data, frank, live_surface, lambda now: ("charge", 8.0)
+    )
+    await _row_running(hass, c, box, live_surface, {t(10, 0): 2.0, t(10, 15): 2.0})
+    box["targets"] = ()
+    box["completed"] = True
+    await refresh(hass, c, live_surface, t(10, 15, 5))
+    assert await tick(hass, c, live_surface, t(10, 16, 10)) == "off"
+    assert len(_enable_calls(live_surface, "turn_on")) == 1
+    stops = [(s["reason"], s["scope"]) for s in c._recent_stops]
+    assert stops[-1] == ("quarter_expired", "row")

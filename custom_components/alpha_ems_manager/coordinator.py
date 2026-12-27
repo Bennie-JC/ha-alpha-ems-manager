@@ -472,6 +472,7 @@ from .const import (
     OWNERSHIP_OWNED,
     OWNERSHIP_RELEASING,
     OWNERSHIP_UNPROVEN,
+    PLAN_ADMISSION_LOOKBACK_SECONDS,
     PLAN_CLOSED_RESULTS,
     POST_ARM_OBSERVE_MAX_PASSES,
     POST_ARM_OBSERVE_SECONDS,
@@ -590,6 +591,7 @@ from .const import (
     TICK_LOAD_ABOVE_FORECAST_REDUCED,
     TICK_RETURN_NO_OPEN_QUARTER,
     TICK_RETURN_NO_OWNERSHIP,
+    TICK_SKIPPED_AWAITING_REFRESH,
     TICK_SKIPPED_DISPATCH_INACTIVE,
     TICK_SKIPPED_INCOHERENT,
     TICK_SKIPPED_LOCK_HELD,
@@ -909,10 +911,12 @@ from .execution import (
     carried_from_record,
     carry_forward,
     carry_plan_verbose,
+    containing_quarter_start,
     control_intent_for,
     decide,
     forward_authorisation,
     instant_of,
+    is_boundary_refresh,
     measure_progress,
     ownership_of,
     parse_target,
@@ -920,6 +924,7 @@ from .execution import (
     recovery_row_open,
     remaining_authorised_kwh,
     stale_marker,
+    supersede_schedule,
     target_as_published,
     withdrawal_basis,
 )
@@ -4033,6 +4038,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._hold_reason: str | None = None
         #: Whether this refresh took up a persisted claim. Diagnostics only.
         self._adopted_this_refresh: bool = False
+        #: #4400: the last refresh that completed its execution step, and whether
+        #: the newest LP cycle completed (a publication, also without a target).
+        self._last_refresh_completed_at: datetime | None = None
+        self._lp_cycle_completed: bool = False
+        self._publication_complete: bool = False
         self._campaign_realized_kwh: float = 0.0
         self._campaign_quarters_admitted: int = 0
         #: How many executable rows the frozen objective was summed over.
@@ -5733,6 +5743,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Keep the restart marker fresh between quarter boundaries.
         self.hass.async_create_task(refresh_restart_marker(self, moment))
 
+    @callback
+    def _awaiting_boundary_refresh(self, now: datetime) -> bool:
+        """Return whether the tick must wait for the quarter's boundary refresh.
+
+        True from a quarter start until the first refresh that completed at or
+        after it, for at most ``PLAN_ADMISSION_LOOKBACK_SECONDS``; afterwards the
+        tick works on the current schedule again (#4400).
+        """
+        if self._plan is None and self._carried is None:
+            return False
+        start = containing_quarter_start(now)
+        if (now - start).total_seconds() > PLAN_ADMISSION_LOOKBACK_SECONDS:
+            return False
+        done = self._last_refresh_completed_at
+        return done is None or done < start
+
     async def _async_physical_tick(self, now: datetime) -> None:
         """Correct the commanded power against live measurements. Never plans.
 
@@ -5749,6 +5775,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         nothing and said nothing is indistinguishable from one that is not running.
         """
         retry_inverter_profile(self, now)
+        if self._awaiting_boundary_refresh(now):
+            # #4400: the boundary refresh decides the schedule of this quarter. Until
+            # it completes (at most PLAN_ADMISSION_LOOKBACK_SECONDS) the tick neither
+            # starts nor stops anything on the previous schedule.
+            self._note_tick(now, TICK_SKIPPED_AWAITING_REFRESH)
+            return
         if self.control_mode != CONTROL_MODE_ACTIVE:
             self._note_tick(now, TICK_SKIPPED_NOT_LIVE)
             return
@@ -14810,6 +14842,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.execution_targets = await self._async_live_targets(
             now, shadow_view, published_before
         )
+        self._publication_complete = bool(self.execution_targets) or bool(
+            self._lp_cycle_completed
+        )
         self._apply_lp_campaign_classifications()
         # Remembered across a restart, so a reboot does not tell Stage B that
         # every target it has been tracking for hours is brand new.
@@ -15062,11 +15097,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 gated_open=False,  # D-0387: no run in mode 1
             )
         governing = self._plan
-        if (
-            governing is not None
-            and now < governing.ends_at
-            and self._quarter is None
-        ):
+        if governing is not None and now < governing.ends_at and self._quarter is None:
             # **#4400 AC-5: no order without a row.** The governing schedule is
             # open and has no executable row for this quarter, so a run built from
             # another publication does not command anything.
@@ -16316,6 +16347,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     reserve_breach = ReserveBreach.YES
         self._reserve_breach = str(reserve_breach)
         if (
+            self._plan is not None
+            and self._plan.has_opened(now)
+            and now < self._plan.ends_at
+            and self._publication_complete
+            and not self.execution_targets
+            and is_boundary_refresh(now)
+            and not recovery_row_open(self._plan, now)
+        ):
+            # #4400: a completed LP cycle without any target replaces the
+            # governing schedule: no executable row from this quarter on.
+            self._plan = supersede_schedule(self._plan, now)
+        if (
             self._carried is not None
             and self._plan is not None
             and self._plan.has_opened(now)
@@ -16375,6 +16418,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # the exact shape of both hardware incidents, and it must not read as "no
         # publication".
         self._refresh_executing_quarter(now)
+        self._last_refresh_completed_at = now
         if (
             resume
             and self._plan is not None

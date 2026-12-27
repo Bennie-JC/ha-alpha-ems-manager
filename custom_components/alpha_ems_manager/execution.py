@@ -1563,6 +1563,28 @@ def carry_plan(
     return plan
 
 
+def containing_quarter_start(moment: datetime) -> datetime:
+    """Return the start of the quarter containing ``moment``."""
+    return moment.replace(minute=moment.minute // 15 * 15, second=0, microsecond=0)
+
+
+def supersede_schedule(plan: AdmittedPlan, now: datetime) -> AdmittedPlan:
+    """Return ``plan`` with no executable row from the current quarter on.
+
+    A completed publication without a target for the quarter replaces the
+    governing schedule (#4400): no row, so nothing starts, and a running dispatch
+    ends at row scope (``quarter_expired``), never as an abort.
+    """
+    cut = containing_quarter_start(now)
+    rows = tuple(
+        replace(row, not_executable="superseded")
+        if row.start >= cut and row.executable
+        else row
+        for row in plan.rows
+    )
+    return replace(plan, rows=rows)
+
+
 def is_boundary_refresh(now: datetime) -> bool:
     """Return whether ``now`` is within the admission lookback of a quarter start.
 
@@ -1570,8 +1592,9 @@ def is_boundary_refresh(now: datetime) -> bool:
     inside this window. A first refresh that arrives later does not change the
     schedule of the quarter in progress.
     """
-    start = now.replace(minute=now.minute // 15 * 15, second=0, microsecond=0)
-    return (now - start).total_seconds() <= PLAN_ADMISSION_LOOKBACK_SECONDS
+    return (
+        now - containing_quarter_start(now)
+    ).total_seconds() <= PLAN_ADMISSION_LOOKBACK_SECONDS
 
 
 def recovery_row_open(plan: AdmittedPlan | None, now: datetime) -> bool:

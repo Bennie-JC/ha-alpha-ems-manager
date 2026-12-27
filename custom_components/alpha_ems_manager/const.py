@@ -4411,6 +4411,7 @@ COHERENCE_ACTION_REFUSE_REARM: Final = "refuse_deadman_rearm"
 
 #: Why a physical tick did nothing.
 TICK_SKIPPED_LOCK_HELD: Final = "lock_held"
+TICK_SKIPPED_AWAITING_REFRESH: Final = "awaiting_boundary_refresh"
 TICK_SKIPPED_NOT_LIVE: Final = "not_live"
 TICK_SKIPPED_NO_RUN: Final = "no_owned_run"
 TICK_SKIPPED_STALE_TARGET: Final = "stale_target"
