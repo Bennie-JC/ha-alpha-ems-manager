@@ -6457,3 +6457,25 @@ def test_ev_shadow_joint_block_pins_the_nested_negative_price_keys() -> None:
     }
     assert all(v is None for v in block["negative_price"].values())
     json.dumps(block)
+
+
+async def test_grid_import_guard_block_only_while_a_limit_exists(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-8: the block carries the six keys and is absent without a limit."""
+    coordinator = setup_integration.runtime_data
+    coordinator._grid_import_guard = None
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert "grid_import_guard" not in payload
+
+    guard = {
+        "limit_kw": 15.5,
+        "non_battery_import_kw": 12.4,
+        "measured_import_kw": 12.4,
+        "allowed_charge_kw": 3.1,
+        "reduction_kw": 2.9,
+        "limited": True,
+    }
+    coordinator._grid_import_guard = guard
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["grid_import_guard"] == guard

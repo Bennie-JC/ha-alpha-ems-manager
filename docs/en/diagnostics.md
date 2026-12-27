@@ -894,3 +894,7 @@ check failed. Diagnostics only: `recognition_ok`, the counter and the gates are 
 ### Boiler ownership in `steering.devices.boiler`
 
 Besides the generic device fields, the `boiler` entry carries an `ownership` object (read-only, nothing is written): `owner` (`ems`, or `external` while a yield window is open because another writer changed the setpoint), `yield_until` (the ISO time the yield window ends; `null` when there is none; a window that has passed still shows its time but `owner` is `ems`), and `last_status` and `last_reason` (the status and reason of the last boiler write, for example `skipped` and `external_change`; `null` before any write). Other devices have no `ownership` object.
+
+## Is the battery charge held back by the grid import limit? (`grid_import_guard`)
+
+Present only while an effective grid import limit exists (the connection size or `ev_grid_import_limit_kw`, the smaller of the two). Keys: `limit_kw`, `non_battery_import_kw` (house load minus PV, so the car and boiler count only when your house-load sensor includes them), `measured_import_kw` (the grid reading), `allowed_charge_kw` (limit minus the non-battery import, never below 0), `reduction_kw` (how much of the requested charge the guard cut; `null` when it did not bind) and `limited` (true when the last charge decision was cut). A cut is reported as `limited_by: grid_import_limit`; the export bound keeps `grid_limit`. The guard reads the instantaneous meter, so a load that switches on mid-cycle is caught on the next tick. It writes no inverter setting.
