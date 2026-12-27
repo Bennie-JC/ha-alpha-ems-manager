@@ -16837,7 +16837,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             frozen_remaining_kwh=self._frozen_battery_remaining_kwh(),
             executable_intents=self._executable_dispatch_intents(),
             resume_open_row=resume,
-            boundary_refresh=boundary_refresh,
+            # #4410: a frozen schedule of another intent is replaced by a newer run
+            # only when the newest LP cycle completed (a failed cycle publishes
+            # nothing).
+            boundary_refresh=boundary_refresh
+            and (
+                bool(getattr(self, "_lp_cycle_completed", False))
+                or self._plan is None
+                or self._carried is None
+                or self._carried.intent == self._plan.intent
+            ),
         )
         quarter_start = containing_quarter_start(now)
         if (
