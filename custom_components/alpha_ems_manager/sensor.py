@@ -1723,6 +1723,12 @@ def _usable_energy_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
         "resolved_floor_percent": plan.reserve.write_floor_percent,
         "effective_min_soc_percent": plan.reserve.effective_min_soc_percent,
         "reserve_source": plan.reserve.source,
+        # AC energy above the resolved floor before the ceil + 1 rounding step.
+        "usable_above_resolved_floor_kwh": (
+            None
+            if state is None
+            else _round(state.deliverable_energy_kwh, BATTERY_KWH_PRECISION)
+        ),
         # ``None`` without a forecast rather than taking the entity with it.
         "coverage_hours": _round(plan.coverage_hours, 2),
         "basis": _USABLE_ENERGY_BASIS,
@@ -3259,8 +3265,12 @@ _SELF_CONSUME_POWER_BASIS: str = (
 )
 
 _USABLE_ENERGY_BASIS: str = (
-    "AC energy deliverable above the reserve, one conversion below the stored "
-    "DC energy. An upper bound: a single efficiency figure flatters a real "
+    "AC energy deliverable above the rounded write floor (resolved_floor_percent "
+    "rounded up one step: where the device really stops), one conversion below "
+    "the stored DC energy. The attribute usable_above_resolved_floor_kwh is the AC "
+    "energy above the resolved floor itself (the larger of the minimum SoC and "
+    "the emergency reserve) before that rounding step, as in the diagnostics. An "
+    "upper bound: a single efficiency figure flatters a real "
     "inverter at low power and inverter auxiliary draw is not modelled. "
     "Advisory only: nothing executes this plan"
 )
