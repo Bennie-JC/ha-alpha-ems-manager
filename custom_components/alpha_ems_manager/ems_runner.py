@@ -508,6 +508,7 @@ from .ems_bridge import (
     build_problem_inputs,
     capacity_raise_for,
     curtail_decision,
+    effective_grid_import_limit_kw,
     efficiency_evidence_fields,
     entry_options,
     ev_phase_indices,
@@ -7503,6 +7504,36 @@ class ShadowRunner:
         self._ev_disagreement_flag = seconds > DISAGREEMENT_FLAG_S
 
     def _with_ev(self, coordinator: Any, now: datetime, inputs: Any) -> Any:
+        """Stage the EV, then cap the executed problems at the effective limit.
+
+        The cap applies in every stage (off, shadow, live), with or without an EV
+        spec and during an outage. Never raises, never writes.
+        """
+        result = self._with_ev_stage(coordinator, now, inputs)
+        try:
+            limit = effective_grid_import_limit_kw(ev_options(coordinator))
+            if limit is None:
+                return result
+            problem = result.problem
+            fallback = result.fallback_problem
+            new_problem = (
+                replace(problem, max_import_kw=limit)
+                if problem.max_import_kw is None
+                else problem
+            )
+            new_fallback = (
+                replace(fallback, max_import_kw=limit)
+                if fallback is not None and fallback.max_import_kw is None
+                else fallback
+            )
+            if new_problem is problem and new_fallback is fallback:
+                return result
+            return replace(result, problem=new_problem, fallback_problem=new_fallback)
+        except Exception:
+            _LOGGER.debug("import limit cap failed", exc_info=True)
+            return result
+
+    def _with_ev_stage(self, coordinator: Any, now: datetime, inputs: Any) -> Any:
         """Add the EV to the problem when planned; never raises, never writes."""
         self._ev_build_failed = False
         try:
@@ -7677,7 +7708,7 @@ class ShadowRunner:
             except Exception:
                 _LOGGER.debug("EV side plan failed", exc_info=True)
             return inputs
-        limit = import_limit_kw(options)
+        limit = effective_grid_import_limit_kw(options)
         if limit is not None:
             problem = replace(problem, max_import_kw=limit)
         ev_rows = ev_phase_indices(ev_phase_count(options))
@@ -8176,9 +8207,11 @@ class ShadowRunner:
             self.executed_import = sj.executed_import_check(
                 outcome.plan,
                 inputs.problem,
-                import_limit_kw(options),
+                effective_grid_import_limit_kw(options),
                 self.shadow_joint,
                 cause,
+                cap_dropped="import_limit"
+                in (getattr(outcome, "dropped_devices", None) or ()),
             )
         except Exception:  # a diagnostic never stops planning
             _LOGGER.debug("executed import check failed", exc_info=True)

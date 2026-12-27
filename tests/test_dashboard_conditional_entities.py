@@ -127,3 +127,18 @@ def test_a_leaking_unconditional_reference_would_be_caught(monkeypatch):
     """Proof that the check bites: a resolver that always answers leaks."""
     config = build_dashboard(FULL, lambda key: f"sensor.syn_{key}")
     assert f"sensor.syn_{const.SENSOR_PAYBACK_TOTAL}" in _text(config)
+
+
+def test_plan_vs_executed_card_follows_the_lp_plan_series_entity():
+    def cards(skip):
+        config = build_dashboard(
+            FULL, lambda key: None if key == skip else f"sensor.syn_{key}"
+        )
+        return _text(config)
+
+    with_plan = cards(None)
+    assert "plan_vs_executed" in with_plan
+    assert f"sensor.syn_{const.SENSOR_LP_PLAN_SERIES}" in with_plan
+    without = cards(const.SENSOR_LP_PLAN_SERIES)
+    assert "plan_vs_executed" not in without
+    assert const.SENSOR_LP_PLAN_SERIES not in without
