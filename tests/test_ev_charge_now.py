@@ -472,3 +472,61 @@ def test_4266_ac3_no_estimate_equals_unchanged_function(
     )
     assert coordinator.ev_charge_now is (not stops)
     assert runner.ev_reason == ref.reason
+
+
+# --- #4434: Control Mode trial makes no manual write and says why ------------
+
+
+def _trial_setup(monkeypatch, *, stage="shadow", connected=True, mode="trial"):
+    from .test_ev_manual_charge import _setup, _shadow_options
+
+    opts = _shadow_options()
+    if stage != "shadow":
+        opts["ev_control_stage"] = stage
+    return _setup(monkeypatch, options=opts, connected=connected, mode=mode)
+
+
+def _trial_cycle(runner, coord):
+    asyncio.run(runner._write_ev(coord))
+
+
+@pytest.mark.parametrize("stage", ["shadow", "live"])
+def test_4434_ac1_ac2_trial_makes_no_call_and_names_the_reason(monkeypatch, stage):
+    coord, runner, _ = _trial_setup(monkeypatch, stage=stage)
+    _trial_cycle(runner, coord)
+    assert coord.hass.services.async_call.await_args_list == []
+    assert coord.ev_charge_now is False
+    assert runner.ev_takeover_failure == "mode_trial"
+    assert runner.ev_write.last_result.status == "skipped"
+    assert runner.ev_write.last_result.detail == "mode_trial"
+    assert runner._ev_manual_active is False
+    assert runner._ev_manual_stop_pending is False
+    switch = AlphaEmsEvChargeNowSwitch.__new__(AlphaEmsEvChargeNowSwitch)
+    switch.coordinator = SimpleNamespace(ems_shadow=runner)
+    assert switch.extra_state_attributes == {"takeover_failure": "mode_trial"}
+
+
+def test_4434_ac3_trial_unplugged_keeps_ev_not_connected(monkeypatch):
+    coord, runner, _ = _trial_setup(monkeypatch, connected=False)
+    _trial_cycle(runner, coord)
+    assert coord.hass.services.async_call.await_args_list == []
+    assert runner.ev_write.last_result.detail == "ev_not_connected"
+    assert runner.ev_takeover_failure is None
+
+
+def test_4434_ac3_trial_restored_on_unplugged_makes_no_call(monkeypatch):
+    coord, runner, _ = _trial_setup(monkeypatch, connected=False)
+    coord.ev_charge_now_restored = True
+    _trial_cycle(runner, coord)
+    assert coord.hass.services.async_call.await_args_list == []
+    assert coord.ev_charge_now is False
+
+
+def test_4434_ac5_back_to_active_clears_the_reason(monkeypatch):
+    coord, runner, _ = _trial_setup(monkeypatch)
+    _trial_cycle(runner, coord)
+    assert runner.ev_takeover_failure == "mode_trial"
+    coord.control_mode = "active"
+    _trial_cycle(runner, coord)
+    assert runner.ev_takeover_failure is None
+    assert coord.ev_charge_now is False
