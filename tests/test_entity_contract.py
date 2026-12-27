@@ -765,6 +765,26 @@ def test_no_entity_exposes_a_large_array(hass: HomeAssistant) -> None:
                 assert len(value) <= 4
                 assert all(len(entry) == 6 for entry in value.values())
                 continue
+            if entity_id == "sensor.alpha_ems_lp_plan_series" and key == (
+                "not_executed_today"
+            ):
+                # Fixed-shape daily counters (#4459): scalars and two small
+                # per-direction blocks, never a per-quarter profile.
+                assert len(value) <= 8
+                assert all(
+                    not isinstance(v, (list, tuple)) and len(v) <= 4
+                    for v in value.values()
+                    if isinstance(v, dict)
+                )
+                continue
+            if entity_id == "sensor.alpha_ems_lp_plan_series" and key == (
+                "plan_vs_executed"
+            ):
+                # Bounded by the trace ring (#4459): a day plus three lists of
+                # at most RING_SIZE quarters, never recorded.
+                assert len(value) <= 4
+                assert all(len(v) <= 96 for v in value.values() if isinstance(v, list))
+                continue
             if isinstance(value, (list, tuple)):
                 assert len(value) <= 8, f"{entity_id}.{key} exposes {len(value)} items"
             assert not isinstance(value, dict), f"{entity_id}.{key} exposes a mapping"
