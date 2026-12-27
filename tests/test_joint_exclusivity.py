@@ -539,3 +539,194 @@ def test_exception_steps_and_utc_helper() -> None:
     problem = _scenario(CLEAR_NEGATIVE, 0.05)
     assert exception_steps(problem) == tuple(WINDOW)
     assert exception_steps(replace(problem, all_in_import_price=None)) == ()
+
+
+# --- night regression fixture (#4432) -----------------------------------------
+#
+# Synthetic night, invented round numbers only: flat all-in import 0.20 EUR/kWh
+# from 22:00 to 06:00 and 0.30 afterwards, a car needing 10 kWh by 07:00, a boiler
+# heating from 47 C to 54 C, an 8 kWh grid-charge need and the default 02:30 stop.
+# The horizon starts at 22:00 NL, so step 18 is 02:30 and step 36 is 07:00.
+
+from custom_components.alpha_ems_manager.const import (  # noqa: E402
+    CONF_EV_CHARGE_STOP_ENABLED,
+)
+from custom_components.alpha_ems_manager.ems.insight.ev_metrics import (  # noqa: E402
+    expected_cost_eur,
+)
+from custom_components.alpha_ems_manager.ems.planner.ev_inputs import (  # noqa: E402
+    stop_mask,
+)
+
+NIGHT_N = 40
+NIGHT_DEPART = 36  # 07:00
+NIGHT_STOP = 18  # 02:30
+NIGHT_NOW = datetime(2027, 1, 15, 22, 0, tzinfo=TZ)
+NIGHT_STOP_OPTIONS = {CONF_EV_CHARGE_STOP_ENABLED: True}  # default stop time 02:30
+
+
+def _night_loads(stop: bool):
+    window = None
+    if stop:
+        window = stop_mask(
+            NIGHT_NOW, NIGHT_STOP_OPTIONS, NIGHT_N, timedelta(minutes=15)
+        )
+        assert window is not None and not window[NIGHT_STOP]
+    ev = _ev(
+        steps=NIGHT_N,
+        departure_step=NIGHT_DEPART,
+        required_kwh=10.0,
+        soft_target_kwh=10.0,
+        window_mask=window,
+    )
+    boiler = _boiler(
+        steps=NIGHT_N,
+        start_temp_c=47.0,
+        t_min_c=54.0,
+        t_amb_c=(15.0,) * NIGHT_N,
+        draw_kwh_th=(0.0,) * NIGHT_N,
+    )
+    return [ev, boiler]
+
+
+def _night(
+    *, stop: bool = True, window: float | None = None, exclusive: bool = True, **kw
+) -> Problem:
+    """The base night (case c); ``window`` puts a negative all-in price at 00:00."""
+    prices = [0.20 if t < 32 else 0.30 for t in range(NIGHT_N)]
+    if window is not None:
+        for t in range(8, 12):
+            prices[t] = window
+    base = {
+        "steps": NIGHT_N,
+        "import_price": prices,
+        "export_price": [-0.6] * NIGHT_N,
+        "all_in_import_price": prices if exclusive else None,
+        "load_kwh": [
+            0.1 if t < 32 else 1.0 for t in range(NIGHT_N)
+        ],  # 8 kWh from 06:00
+        "pv_kwh": [0.0] * NIGHT_N,
+        "soc0_kwh": 1.0,  # room for the 8 kWh grid-charge need up to 90 %
+        "max_import_kw": MAX_IMPORT_KW,
+        "boiler_before_ev": True,
+    }
+    base.update(kw)
+    return replace(_flat_night(_night_loads(stop), **base), steps=NIGHT_N)
+
+
+def _first(mask) -> int | None:
+    hits = np.flatnonzero(mask)
+    return int(hits[0]) if len(hits) else None
+
+
+def _plan_cost(plan, problem) -> float:
+    kwh = [s.import_kwh for s in plan.steps]
+    return expected_cost_eur(kwh, list(problem.import_price), DT)
+
+
+def _night_guards(plan, problem) -> list[str]:
+    """Names of the guard assertions the plan violates (empty = all hold)."""
+    _grid, ev, boiler = _flags(plan, problem)
+    failed = []
+    prices = problem.all_in_import_price or problem.import_price
+    if any(t in _overlaps(plan, problem) and prices[t] >= 0.0 for t in range(NIGHT_N)):
+        failed.append("exclusivity")
+    if ev[NIGHT_STOP:].any():
+        failed.append("stop")
+    first_ev = _first(ev)
+    if first_ev is not None and boiler[first_ev:].any():
+        failed.append("ordering")
+    if any(_device_kw(plan, problem, t) > MAX_IMPORT_KW + 1e-4 for t in range(NIGHT_N)):
+        failed.append("limit")
+    return failed
+
+
+def test_night_base_fixture_keeps_every_guard_and_all_three_loads_run() -> None:
+    problem = _night()
+    plan = solve_plan(problem)
+    assert plan.status == "Optimal"
+    grid, ev, boiler = _flags(plan, problem)
+    assert grid.any() and ev.any() and boiler.any()  # not just switched off
+    # AC-2: no two of grid charge, EV and boiler in a quarter at all-in >= 0
+    assert _overlaps(plan, problem) == []
+    # AC-3: no EV quarter at or after 02:30, boiler strictly before the first EV one
+    assert not ev[NIGHT_STOP:].any()
+    assert boiler[_first(ev) :].any() == False  # noqa: E712
+    # AC-5: the summed power stays within 14 kW in every quarter
+    for t in range(NIGHT_N):
+        assert _device_kw(plan, problem, t) <= MAX_IMPORT_KW + 1e-4, t
+    assert _night_guards(plan, problem) == []
+
+
+def test_night_exclusive_plan_costs_at_most_015_more_than_the_overlapping_one() -> None:
+    # AC-6: baseline = the same problem with the exclusivity switched off.
+    problem = _night()
+    exclusive = solve_plan(problem)
+    baseline_problem = _night(exclusive=False)
+    baseline = solve_plan(baseline_problem)
+    delta = _plan_cost(exclusive, problem) - _plan_cost(baseline, baseline_problem)
+    assert delta < 0.15
+    # the EV need is still met before the stop in the exclusive plan
+    assert exclusive.comfort_slack_kwh.get("ev", 0.0) <= 1e-6
+
+
+def test_night_mutation_without_exclusivity_shows_two_active_loads() -> None:
+    # AC-1 (i): all_in_import_price=None disables the rule. The ordering is
+    # switched off as well, so the exclusivity guard is the only one in play (the
+    # ordering keeps boiler and EV apart on its own); loads then share quarters.
+    problem = _night(exclusive=False, boiler_before_ev=False)
+    plan = solve_plan(problem)
+    assert _overlaps(plan, problem)
+    guarded = replace(problem, all_in_import_price=[0.20] * NIGHT_N)
+    assert "exclusivity" in _night_guards(plan, guarded)
+    # the same fixture with the rule on is clean
+    assert _night_guards(solve_plan(_night()), _night()) == []
+
+
+def test_night_mutation_without_the_ordering_puts_the_boiler_after_the_ev() -> None:
+    problem = _night(boiler_before_ev=False)
+    assert "ordering" in _night_guards(solve_plan(problem), problem)
+
+
+def test_night_mutation_without_the_stop_time_shows_an_ev_quarter_after_0230() -> None:
+    # AC-1 (ii): without the stop time the EV charges at or after 02:30.
+    problem = _night(stop=False)
+    plan = solve_plan(problem)
+    _grid, ev, _boiler_flags = _flags(plan, problem)
+    assert ev[NIGHT_STOP:].any()
+    assert "stop" in _night_guards(plan, problem)
+
+
+@pytest.mark.parametrize("case", ["a", "b", "d", "e", "f"])
+def test_night_cases_a_to_f_end_to_end(case: str) -> None:
+    # Case c is the base fixture above.
+    pv = [4.0 if 8 <= t < 12 else 0.0 for t in range(NIGHT_N)]
+    if case == "a":
+        problem = _night(window=-0.20, pv_kwh=pv)
+    elif case == "b":
+        problem = _night(window=-0.20)
+    elif case == "d":  # too small to cover losses and wear: the battery starts full
+        problem = _night(
+            window=-0.002, soc0_kwh=9.0, battery=replace(BAT, wear_eur_per_dc_kwh=0.4)
+        )
+    elif case == "e":
+        bare = [-0.05 if 8 <= t < 12 else 0.20 for t in range(NIGHT_N)]
+        problem = replace(_night(), import_price=bare)
+        assert min(bare) < 0.0 and min(problem.all_in_import_price) > 0.0
+    else:
+        problem = _night(window=-0.30, battery=replace(BAT, wear_eur_per_dc_kwh=0.05))
+    plan = solve_plan(problem)
+    assert plan.status == "Optimal"
+    overlaps = _overlaps(plan, problem)
+    allowed = {t for t in range(NIGHT_N) if problem.all_in_import_price[t] < 0.0}
+    assert set(overlaps) <= allowed
+    _grid, ev, _boiler_flags = _flags(plan, problem)
+    if case == "a":  # the PV surplus window is used by the EV, no grid charge needed
+        assert ev[8:12].any()
+    elif case in ("b", "f"):
+        assert overlaps  # simultaneity pays at a clearly negative all-in price
+    else:
+        assert overlaps == []
+    assert not ev[NIGHT_STOP:].any()
+    for t in range(NIGHT_N):
+        assert _device_kw(plan, problem, t) <= MAX_IMPORT_KW + 1e-4, t
