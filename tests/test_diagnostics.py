@@ -101,6 +101,7 @@ async def test_diagnostics_report_every_documented_section(
         # next change and per-source health; no postcode, key or coordinates.
         "emergency_reserve",
         "reserve_gate",
+        "ems_load_gate",
         # Forecast error trend summary (#910): sample counts and MAE only.
         "ems_forecast_error_trend",
         "ems_runtime_store",
@@ -787,6 +788,7 @@ async def test_the_forecast_history_block_survives_an_unreadable_index(
 
 LOAD_COMPONENT_KEYS = {
     "fallback_reason",
+    "load_source",
     "addback_skipped_immature",
     "mean_forecast_kw_next_24h",
     "base_profile",
@@ -840,6 +842,68 @@ async def test_load_components_block_reports_every_state(
     assert block["mean_forecast_kw_next_24h"] == 0.6
     assert "load_bias" not in block
     assert "entity" not in json.dumps(block)
+
+
+async def test_load_source_is_null_before_any_refresh(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """No refresh yet: ``source`` is null, the gate is read, nothing raises."""
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_shadow.load_source = None
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["forecast_history"]["provenance"]["load_components"]
+
+    assert set(block["load_source"]) == {
+        "source",
+        "fallback_reason",
+        "promotion_gate_switched",
+    }
+    assert block["load_source"]["source"] is None
+    assert block["load_source"]["fallback_reason"] == block["fallback_reason"]
+    assert block["load_source"]["promotion_gate_switched"] is False
+
+
+@pytest.mark.parametrize("source", ["weather", "learned", "legacy"])
+async def test_load_source_reports_the_runner_value(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, source: str
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_shadow.load_source = source
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["forecast_history"]["provenance"]["load_components"]
+
+    assert block["load_source"]["source"] == source
+
+
+def test_load_source_unknown_value_and_unreadable_gate_give_null(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import diagnostics
+    from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+
+    def boom(_state: Any) -> dict[str, Any]:
+        raise ValueError("unreadable")
+
+    monkeypatch.setattr(diagnostics, "read_gate", boom)
+    coordinator = SimpleNamespace(
+        ems_shadow=SimpleNamespace(load_source="bogus"), ems_learned=LearnedState()
+    )
+    block = diagnostics._load_source_report(coordinator, "none")
+    assert block == {
+        "source": None,
+        "fallback_reason": "none",
+        "promotion_gate_switched": None,
+    }
+    # Not a LearnedState at all: also null, no raise.
+    coordinator.ems_learned = None
+    assert (
+        diagnostics._load_source_report(coordinator, "none")["promotion_gate_switched"]
+        is None
+    )
 
 
 async def test_load_components_reports_the_skipped_immature_add_back(
@@ -993,6 +1057,10 @@ async def test_flex_bias_shadow_block_carries_gate_and_is_never_applied(
     assert promo["reason"] == "collecting_days"
     assert promo["days"] == 0
     assert promo["thresholds"]["max_under_pct"] == 5.0
+    for key in ("promotion_fast", "promotion_intraday"):
+        assert block[key]["reason"] == "collecting_days"
+        assert block[key]["criterion_met"] is False
+    assert block["flagged_days"] == {"count": 0, "fast_better": 0, "days": []}
     assert "promotion" not in payload.get("bias_correction", {})
 
 
@@ -4365,6 +4433,19 @@ def test_return_levels_and_recurring_faults_fields_are_documented(
         )
     )
     names.update(FAULT_CAUSES)
+    names.update(
+        (
+            "numerator_eur",
+            "denominator_eur",
+            "days_end_inventory_unequal",
+            "end_soc_basis",
+            "minimum_equal",
+            "denominator_too_small",
+            "utilisation_ratio",
+            "utilisation_numerator_eur",
+            "utilisation_denominator_eur",
+        )
+    )
     text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
         encoding="utf-8"
     )
@@ -4984,6 +5065,7 @@ def test_diagnostics_finance_days_rows() -> None:
         "missing_days",
         "baseline_meter_basis_by_day",
         "return_levels",
+        "utilisation",
         "recurring_faults",
         "planned_cost_by_day",
         "planned_cost_reason_counts",
@@ -4991,6 +5073,7 @@ def test_diagnostics_finance_days_rows() -> None:
     assert block["baseline_meter_basis_by_day"] == {}
     assert set(block["return_levels"]) == {"day", "last_7_days", "month"}
     assert block["return_levels"]["day"]["realised_cost_eur"] == 4.0
+    assert set(block["utilisation"]) == {"7d", "30d"}
     json.dumps(block)
 
 
@@ -5315,6 +5398,7 @@ def test_diagnostics_finance_days_lists_the_new_row_fields() -> None:
         "missing_days",
         "baseline_meter_basis_by_day",
         "return_levels",
+        "utilisation",
         "recurring_faults",
         "planned_cost_by_day",
         "planned_cost_reason_counts",
@@ -5440,6 +5524,7 @@ def test_diagnostics_finance_days_sealed_unchanged_by_unsealed_detail() -> None:
         "missing_days",
         "baseline_meter_basis_by_day",
         "return_levels",
+        "utilisation",
         "recurring_faults",
         "planned_cost_by_day",
         "planned_cost_reason_counts",
@@ -5558,6 +5643,7 @@ DECISION_BLOCK_KEYS = (
     "read_only",
     "refused_rows",
     "rows",
+    "negative_prices",
     "reason",
 )
 
@@ -6121,6 +6207,7 @@ _WF_KEYS = {
     "infeasible",
     "lp_constraint",
     "hold_gate_benefit_shadow",
+    "lp_shadow",
 }
 _LP_KEYS = {"enabled", "solves", "cost_with", "cost_without"}
 
@@ -6134,6 +6221,7 @@ def test_write_feasibility_default_has_exact_keys_and_is_safe() -> None:
         assert set(block["lp_constraint"]) == _LP_KEYS
         assert block["lp_constraint"]["enabled"] is False
         assert block["lp_constraint"]["cost_with"] is None
+        assert block["lp_shadow"] is None
         json.dumps(block)
 
 
@@ -6175,6 +6263,35 @@ def test_write_feasibility_passes_the_shadow_through() -> None:
     assert block["infeasible_by_reason"] == {"hold_budget_spent": 2}
     # The shadow never supplies the pre-pass record.
     assert block["lp_constraint"]["solves"] == 0
+
+
+def test_write_feasibility_lp_shadow_has_fixed_keys() -> None:
+    record = {
+        "solves": 2,
+        "forbidden_hold_quarters": 3,
+        "cost_without": 1.0,
+        "cost_with": 1.25,
+        "cost_difference": 0.25,
+        "energy_without": {"charge_kwh": 1.0, "discharge_kwh": 2.0},
+        "energy_with": {"charge_kwh": 1.5, "discharge_kwh": 2.5},
+        "extra": "dropped",
+    }
+    coord = SimpleNamespace(ems_shadow=SimpleNamespace(write_budget_shadow=record))
+    block = diagnostics._write_feasibility_block(coord)["lp_shadow"]
+    assert set(block) == {
+        "solves",
+        "forbidden_hold_quarters",
+        "cost_without",
+        "cost_with",
+        "cost_difference",
+        "energy_without",
+        "energy_with",
+    }
+    assert block["cost_difference"] == 0.25
+    assert block["energy_with"]["discharge_kwh"] == 2.5
+    # The coordinator's own shadow never supplies it.
+    other = SimpleNamespace(write_feasibility_shadow={"lp_shadow": {"solves": 9}})
+    assert diagnostics._write_feasibility_block(other)["lp_shadow"] is None
 
 
 async def test_insight_price_fill_carries_the_estimated_keys(

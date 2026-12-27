@@ -91,7 +91,7 @@ def _full():
 def test_field_set_and_schema() -> None:
     row = _full()
     assert tuple(row) == dr.FIELDS
-    assert row["schema"] == dr.SCHEMA == 1
+    assert row["schema"] == dr.SCHEMA == 3
     assert row["date"] == "2026-03-02"
     assert row["missed_eur"] == 0.7 and row["tariff"] == "dynamic"
     assert row["regime"] == "post_netting" and row["minutes_below_reserve"] == 15
@@ -253,3 +253,26 @@ def test_replace_hold_keeps_a_stored_schema_1_neighbour_as_schema_2() -> None:
     assert [h["start_quarter"] for h in got] == ["q0", "q1"]
     assert got[0]["schema"] == 2 and got[0]["leak_kwh"] is None
     assert got[0]["settlement_eur"] == 0.5 and got[1]["leak_kwh"] == 0.2
+
+
+def test_utilisation_fields_from_the_finance_row_and_schema_1_decodes_none() -> None:
+    finance = dict(FINANCE)
+    finance.update(
+        plain_self_consumption_cost_eur=3.0,
+        actual_net_cost_eur=2.0,
+        hindsight_cost_eur=1.0,
+    )
+    row = dr.build_decision_row("2026-03-02", _sections(), finance, EXTERNAL)
+    assert row["utilisation_numerator_eur"] == 1.0
+    assert row["utilisation_denominator_eur"] == 2.0
+    assert row["utilisation_ratio"] == 0.5
+    assert "regime" in dr.FIELDS and dr.FIELDS.count("regime") == 1
+    bare = dr.build_decision_row("2026-03-02", _sections(), FINANCE, EXTERNAL)
+    assert bare["utilisation_ratio"] is None
+    assert bare["reasons"]["utilisation_ratio"] == "no_source"
+    old = {k: v for k, v in row.items() if not k.startswith("utilisation_")}
+    old["schema"] = 1
+    got = dr.decode_row(old)
+    assert got is not None
+    assert got["utilisation_ratio"] is None
+    assert got["utilisation_numerator_eur"] is None

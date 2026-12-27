@@ -370,3 +370,42 @@ def test_rejection_ties_resolve_in_the_documented_order() -> None:
         ],
     )
     assert out["dominant_rejection"] == "immature_addback"
+
+
+def _trend_actual(rows: dict[int, tuple[int, float, float]]) -> ErrorTrend:
+    """``offset -> (n, bias_pct, actual_kwh)`` with the actual sum kept."""
+    trend = ErrorTrend()
+    for offset, (n, bias, actual) in rows.items():
+        trend.record(
+            "load",
+            LOAD_CHAMPION_ID,
+            _day(offset),
+            ForecastScore(1.0, bias, 0, 0, 0, 0, n, actual),
+        )
+    return trend
+
+
+def test_window_base_load_bias_is_pooled_not_a_mean_of_day_percentages() -> None:
+    # Low-load day with a huge percentage, two heavy days with small ones.
+    trend = _trend_actual(
+        {1: (96, 100.0, 2.0), 2: (96, 10.0, 20.0), 3: (96, 0.0, 20.0)}
+    )
+    w = build_load_forecast_metric(trend, {}, TODAY)["windows"]["7"]
+    # predicted 4 + 22 + 20 = 46 against measured 42
+    assert w["base_load_bias_pct"] == round(100 * (46 - 42) / 42, 2)
+    # the old quarter-weighted mean would give (100 + 10 + 0) / 3
+    assert w["base_load_bias_pct"] != round(110 / 3, 2)
+    assert (w["days"], w["quarters"]) == (3, 288)
+
+
+def test_plan_basis_base_load_bias_matches_the_true_plan_error_not_plus_60() -> None:
+    # Champion on the base basis: true plan error about +21 % on every day.
+    base = {1: 8.0, 2: 12.0, 3: 20.0, 4: 10.0}
+    rows = {o: (96, 21.0, a) for o, a in base.items()}
+    w = build_load_forecast_metric(_trend_actual(rows), {}, TODAY)["windows"]["7"]
+    assert abs(w["base_load_bias_pct"] - 21.0) <= 2.0
+
+
+def test_days_without_an_actual_sum_fall_back_to_the_weighted_mean() -> None:
+    w = build_load_forecast_metric(_trend(A_ROWS), B_ROWS, TODAY)["windows"]["7"]
+    assert w["base_load_bias_pct"] == 4.0

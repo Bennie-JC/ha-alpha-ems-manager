@@ -14,7 +14,7 @@ def freeze_phase3_decision(coordinator) -> None:
     """
     resolve = coordinator._resolve_intent
 
-    def with_frozen_decision(stage_b, *, plan, now, stage_b_holds_the_run):
+    def with_frozen_decision(stage_b, *, plan, now, stage_b_holds_the_run, **extra):
         decision = None if plan is None else plan.decision
         frozen = None
         if (
@@ -34,14 +34,20 @@ def freeze_phase3_decision(coordinator) -> None:
             )
         # Only the intent resolution sees it; the sensors read the real accessor.
         coordinator.current_quarter_decision = lambda _now=None: frozen
+        latch = getattr(coordinator, "_decision_latch", None)
+        if latch is not None:
+            coordinator._decision_latch = (latch[0], frozen, latch[2])
         try:
             return resolve(
                 stage_b,
                 plan=plan,
                 now=now,
                 stage_b_holds_the_run=stage_b_holds_the_run,
+                **extra,
             )
         finally:
             del coordinator.current_quarter_decision
+            if latch is not None:
+                coordinator._decision_latch = latch
 
     coordinator._resolve_intent = with_frozen_decision

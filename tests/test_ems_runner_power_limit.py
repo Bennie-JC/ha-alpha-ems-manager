@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from itertools import pairwise
 from types import SimpleNamespace
 
 import pytest
@@ -791,3 +792,79 @@ def test_snapshot_without_a_table_gives_a_battery_without_envelope():
     _, problem = _problem(_coord(_state(charge=4.0)))
     assert problem.battery.charge_ceiling_bands == ()
     assert problem.battery.charge_ceiling_envelope() == ()
+
+
+def _table_state(rows):
+    state = _state()
+    for soc, limit in rows:
+        state.bands[band_key("charge", soc)] = BandEntry(
+            limit_kw=limit, confirmations=3, last_evidence=EVIDENCE
+        )
+    return state
+
+
+def _raw_table(state, configured=5.0):
+    return state.charge_ceiling_table(configured, NOW)
+
+
+def _assert_solve_within(problem, snap):
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+
+    battery = problem.battery
+    lines = battery.charge_ceiling_envelope()
+    assert lines
+    plan = solve_plan(problem)
+    soc = problem.soc0_kwh
+    for step in plan.steps:
+        pct = 100.0 * soc / battery.capacity_kwh
+        ceiling = min(a + b * pct for a, b in lines)
+        assert step.charge_ac_kwh / problem.step_h <= ceiling + 1e-6
+        soc = step.soc_kwh
+    return plan
+
+
+def test_rising_table_is_made_non_increasing_and_stays_active():
+    """AC-1, AC-2, AC-6: low band 5.0 kW, higher band 6.0 kW (rising)."""
+    state = _table_state(((10.0, 3.0), (94.0, 3.6)))
+    raw = dict(_raw_table(state))
+    snap, problem = _problem(_coord(state))
+    rows = snap.battery_charge_ceiling_bands
+    assert len(rows) >= 2
+    assert all(b[1] <= a[1] + 1e-9 for a, b in pairwise(rows))
+    assert problem.battery.charge_ceiling_envelope()
+    for start, kw in rows:
+        assert kw <= raw[start] + 1e-9
+    low = min(kw for _, kw in rows)
+    plan = _assert_solve_within(problem, snap)
+    assert all(s.charge_ac_kwh / problem.step_h <= low + 1e-6 for s in plan.steps)
+
+
+def test_one_row_table_at_zero_percent_bounds_every_quarter():
+    """AC-3: a lone 0 % row gets a second row and bounds the whole solve."""
+    state = _table_state(((0.0, 2.0),))
+    snap, problem = _problem(_coord(state))
+    rows = snap.battery_charge_ceiling_bands
+    assert len(rows) == 2 and rows[0][0] == 0.0
+    assert rows[1][1] == rows[0][1]
+    plan = _assert_solve_within(problem, snap)
+    assert all(
+        s.charge_ac_kwh / problem.step_h <= rows[0][1] + 1e-6 for s in plan.steps
+    )
+
+
+def test_one_row_table_above_zero_percent_stays_ignored():
+    """AC-4: a lone row above 0 % is unchanged, so the battery ignores it."""
+    state = _table_state(((95.0, 2.0),))
+    snap, problem = _problem(_coord(state))
+    assert snap.battery_charge_ceiling_bands == _raw_table(state)
+    assert len(snap.battery_charge_ceiling_bands) == 1
+    assert problem.battery.charge_ceiling_bands == ()
+
+
+def test_valid_non_increasing_table_reaches_the_battery_unchanged():
+    """AC-5."""
+    state = _table_state(((95.0, 2.4), (98.0, 1.2)))
+    raw = _raw_table(state)
+    snap, problem = _problem(_coord(state))
+    assert snap.battery_charge_ceiling_bands == raw
+    assert problem.battery.charge_ceiling_bands == raw

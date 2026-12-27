@@ -216,6 +216,14 @@ def test_block_carries_read_only_promotion_on_both_routes() -> None:
         assert promo["criterion_met"] is False
         assert promo["reason"] == "collecting_days"
         assert promo["thresholds"]["min_days"] == 7
+    for flex in (True, False):
+        block = learned_mod.flex_shadow_block(coord, flex=flex)
+        for key in ("promotion_fast", "promotion_intraday"):
+            assert block[key]["reason"] == "collecting_days"
+            assert block[key]["criterion_met"] is False
+            assert "indicative_eur" not in block[key]
+        assert block["flagged_days"] == {"count": 0, "fast_better": 0, "days": []}
+        assert block["applied"] is False
     standard = learned_mod.flex_shadow_block(coord, flex=False)["promotion"]
     assert standard["days"] == 0
     assert "promotion" not in learned_mod.flex_shadow_block(coord, flex=True).get(
@@ -255,3 +263,236 @@ def test_block_promotion_indicative_eur_aligned_with_window() -> None:
     assert bare["promotion"]["indicative_eur"]["total_saving_eur"] is None
     empty = learned_mod.flex_shadow_block(coord, flex=False)
     assert empty["promotion"]["indicative_eur"]["days"] == []
+
+
+def test_recorder_stores_ratio2_fields_and_leaves_old_row_untouched(
+    monkeypatch,
+) -> None:
+    old = {
+        "day": (DAY - timedelta(days=1)).isoformat(),
+        "factor": 1.0,
+        "lp_kwh": 20.0,
+        "shadow_kwh": 20.0,
+        "target_kwh": 18.0,
+        "improvement_kwh": 0.0,
+    }
+    snapshot = dict(old)
+    store = SimpleNamespace(get=lambda k: {"v": 1, "days": [old]})
+    coord = SimpleNamespace(runtime_store=store)
+    monkeypatch.setattr(
+        learned_mod,
+        "load_alignment_rows",
+        lambda c: [
+            {
+                "day": DAY.isoformat(),
+                "lp_load_kwh": 16.0,
+                "addback_kwh": 2.0,
+                "actual_base_kwh": 10.0,
+                "base_quarters": [[7.0, 5.0], [7.0, 5.0]],
+            }
+        ],
+    )
+    learned_mod._record_shadow_rows(coord)
+    stored = learned_mod.flex_shadow_days(coord)
+    assert stored[0] == snapshot
+    assert "ratio2_factor" not in stored[0]
+    assert stored[-1]["ratio2_factor"] == 1.0
+    assert stored[-1]["ratio2_shadow_kwh"] == 16.0
+    assert "ratio2_bias_corrected_pct" in stored[-1]
+    assert not any(k.startswith("ratio2_") and "raw" in k for k in stored[-1])
+
+
+def test_recorder_row_has_absence_fields_and_old_rows_load(monkeypatch) -> None:
+    old = {"day": (DAY - timedelta(days=1)).isoformat(), "factor": 1.0}
+    store = SimpleNamespace(get=lambda k: {"v": 1, "days": [old]})
+    coord = SimpleNamespace(runtime_store=store)
+    monkeypatch.setattr(
+        learned_mod,
+        "load_alignment_rows",
+        lambda c: [
+            {
+                "day": DAY.isoformat(),
+                "lp_load_kwh": 16.0,
+                "addback_kwh": 2.0,
+                "actual_base_kwh": 10.0,
+            }
+        ],
+    )
+    learned_mod._record_shadow_rows(coord)
+    stored = learned_mod.flex_shadow_days(coord)
+    assert "absence_flag" not in stored[0]
+    assert stored[-1]["absence_flag"] is False
+    assert stored[-1]["absence_days"] == 0
+    assert stored[-1]["absence_ratio"] is None
+
+
+def test_recorder_stores_intraday_fields_and_old_rows_load(monkeypatch) -> None:
+    old = {"day": (DAY - timedelta(days=1)).isoformat(), "factor": 1.0}
+    store = SimpleNamespace(get=lambda k: {"v": 1, "days": [old]})
+    coord = SimpleNamespace(runtime_store=store)
+    monkeypatch.setattr(
+        learned_mod,
+        "load_alignment_rows",
+        lambda c: [
+            {
+                "day": DAY.isoformat(),
+                "lp_load_kwh": 96.0,
+                "addback_kwh": 0.0,
+                "actual_base_kwh": 96.0,
+                "base_quarters": [[1.0, 1.0]] * 96,
+            },
+            {
+                "day": (DAY + timedelta(days=1)).isoformat(),
+                "lp_load_kwh": 16.0,
+                "addback_kwh": 2.0,
+                "actual_base_kwh": 10.0,
+                "base_quarters": [[7.0, 5.0], [7.0, 5.0]],
+            },
+        ],
+    )
+    learned_mod._record_shadow_rows(coord)
+    stored = learned_mod.flex_shadow_days(coord)
+    assert "intraday_wape_corrected_pct" not in stored[0]
+    by_day = {r["day"]: r for r in stored}
+    assert "intraday_wape_corrected_pct" in by_day[DAY.isoformat()]
+    short = by_day[(DAY + timedelta(days=1)).isoformat()]
+    assert not any(k.startswith("intraday_") for k in short)
+
+
+# --- Upgrade round trip: pre-change document, record, save, restore (#4344) ---
+
+
+def _old_row(day: str, i: int = 0) -> dict:
+    return {
+        "day": day,
+        "factor": 0.95,
+        "lp_kwh": 20.0 + i,
+        "shadow_kwh": 19.0,
+        "target_kwh": 18.0,
+        "improvement_kwh": 1.0,
+    }
+
+
+def _old_sections(rows: list[dict]) -> dict:
+    """A document in the layout before the ratio2, absence and intraday fields."""
+    return {
+        "flex_bias_shadow": {"v": 1, "days": rows},
+        "bias_correction": {
+            "v": 1,
+            "load": {
+                "factor": 0.97,
+                "last_day": "2026-12-01",
+                "evidence_days": 4,
+                "evidence_day": "2026-12-01",
+                "direction": 1,
+                "pending_direction": 0,
+                "pending_days": 0,
+            },
+        },
+        "bias_evidence": {
+            "v": 1,
+            "days": [{"day": "2026-12-01", "eligible": True, "bias_pct": 3.5}],
+        },
+        "load_alignment": {"v": 1, "days": [{"day": "2026-12-01", "lp_load_kwh": 9.0}]},
+        "forecast_error_trend": {
+            "v": 1,
+            "active": {},
+            "data": {"load": {"champion": {"days": {"2026-12-01": [1.0, 2.0]}}}},
+        },
+    }
+
+
+_UNTOUCHED = (
+    "bias_correction",
+    "bias_evidence",
+    "load_alignment",
+    "forecast_error_trend",
+)
+
+
+async def _restore_store(hass, sections: dict | None = None) -> EmsRuntimeStore:
+    store = EmsRuntimeStore(hass, "entry4344")
+    await store.async_load()
+    for key, value in (sections or {}).items():
+        store.set_section(key, value)
+    await store.async_flush()
+    reloaded = EmsRuntimeStore(hass, "entry4344")
+    await reloaded.async_load()
+    return reloaded
+
+
+def _alignment(monkeypatch, days: list[str]) -> None:
+    monkeypatch.setattr(
+        learned_mod,
+        "load_alignment_rows",
+        lambda c: [
+            {
+                "day": d,
+                "lp_load_kwh": 96.0,
+                "addback_kwh": 0.0,
+                "actual_base_kwh": 96.0,
+                "base_quarters": [[1.0, 1.0]] * 96,
+            }
+            for d in days
+        ],
+    )
+
+
+async def test_pre_change_document_survives_record_save_restore(
+    hass, monkeypatch
+) -> None:
+    old_rows = [_old_row(f"2026-12-0{d}", d) for d in range(1, 4)]
+    sections = _old_sections(old_rows)
+    store = await _restore_store(hass, sections)
+    # AC-1: every old row restores equal to the input.
+    coord = SimpleNamespace(runtime_store=store)
+    assert learned_mod.flex_shadow_days(coord) == old_rows
+    # AC-2: record one new closed day, save, restore again.
+    _alignment(monkeypatch, [DAY.isoformat()])
+    learned_mod._record_shadow_rows(coord)
+    await store.async_flush()
+    again = EmsRuntimeStore(hass, "entry4344")
+    await again.async_load()
+    stored = learned_mod.flex_shadow_days(SimpleNamespace(runtime_store=again))
+    assert stored[:3] == old_rows
+    new = stored[-1]
+    assert new["day"] == DAY.isoformat()
+    assert {"ratio2_factor", "ratio2_shadow_kwh", "ratio2_bias_corrected_pct"} <= set(
+        new
+    )
+    assert {"ratio2_wape_corrected_pct", "ratio2_under_corrected_pct"} <= set(new)
+    assert {"absence_flag", "absence_days", "absence_ratio"} <= set(new)
+    assert {
+        "intraday_bias_corrected_pct",
+        "intraday_wape_corrected_pct",
+        "intraday_under_corrected_pct",
+    } <= set(new)
+    # AC-3: the other learning sections are equal before and after.
+    for key in _UNTOUCHED:
+        assert again.get(key) == sections[key], key
+    # AC-4: section versions are not bumped.
+    for key in ("flex_bias_shadow", "bias_correction", "bias_evidence"):
+        assert again.get(key)["v"] == 1, key
+    assert learned_mod.FLEX_SHADOW_RETENTION == 30
+
+
+async def test_thirty_stored_rows_drop_only_the_oldest(hass, monkeypatch) -> None:
+    start = DAY - timedelta(days=40)
+    old_rows = [_old_row((start + timedelta(days=i)).isoformat(), i) for i in range(30)]
+    store = await _restore_store(hass, _old_sections(old_rows))
+    coord = SimpleNamespace(runtime_store=store)
+    _alignment(monkeypatch, [DAY.isoformat()])
+    learned_mod._record_shadow_rows(coord)
+    stored = learned_mod.flex_shadow_days(coord)
+    assert len(stored) == 30
+    assert stored[:-1] == old_rows[1:]
+    assert stored[-1]["day"] == DAY.isoformat()
+    assert store.get("flex_bias_shadow")["days"] == stored
+
+
+async def test_corrupt_stored_rows_are_skipped_without_losing_others(hass) -> None:
+    good = [_old_row("2026-12-01"), _old_row("2026-12-03", 2)]
+    mixed = [good[0], "junk", 7, None, {"factor": 1.0}, {"day": 5}, good[1]]
+    store = await _restore_store(hass, _old_sections(mixed))
+    coord = SimpleNamespace(runtime_store=store)
+    assert learned_mod.flex_shadow_days(coord) == good
