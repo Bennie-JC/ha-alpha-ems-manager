@@ -5524,6 +5524,7 @@ DECISION_BLOCK_KEYS = (
     "read_only",
     "refused_rows",
     "rows",
+    "negative_prices",
     "reason",
 )
 
