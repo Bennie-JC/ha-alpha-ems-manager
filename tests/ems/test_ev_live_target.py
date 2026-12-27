@@ -95,7 +95,7 @@ def test_intent_is_off_after_the_target_is_reached():
 
 
 def test_already_at_target_never_turns_on():
-    inputs, kw = _plan(OPTS, 80.0)
+    _, kw = _plan(OPTS, 80.0)
     assert float(kw.sum()) <= 1e-6
     assert not any(_intents(kw, EVENING))
 
