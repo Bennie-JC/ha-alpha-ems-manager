@@ -1481,3 +1481,151 @@ def test_dropped_rows_keep_the_schedule_without_a_newer_publication(case):
         targets = (later,)
     got = supersede_dropped_rows(plan, targets, t(9, 45, 5))
     assert _executable_starts(got) == [t(9, 0), t(10, 0)]
+
+
+# == #4400: a carried run and a newer publication of another campaign =======
+#
+# ``adopt_newest_publication`` skips a publication of another campaign, so the
+# run keeps naming A. The newest publication must still govern A's later rows.
+
+
+async def _campaign_run(hass, c, box, surface, rows, **extra):
+    """A (camp-A, issued 09:00) runs its 10:00 row; the run carries A."""
+    box["targets"] = (
+        pub(
+            t(10, 0),
+            t(14, 0),
+            rows,
+            pid="A",
+            campaign_id="camp-A",
+            issued_at=t(9, 0).isoformat(),
+            **extra,
+        ),
+    )
+    await refresh(hass, c, surface, t(9, 45, 5))
+    await refresh(hass, c, surface, t(10, 0, 5))
+    await tick(hass, c, surface, t(10, 1, 10))
+    assert await tick(hass, c, surface, t(10, 14, 10)) == "on"
+    assert c._carried is not None and c._carried.plan_id == "A"
+
+
+@pytest.mark.parametrize("with_decision", DECISION, ids=["decision", "no_decision"])
+async def test_carried_run_of_another_campaign_drops_the_later_row(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    with_decision,
+):
+    """B (camp-B) names 10:15 and 13:00 but drops A's 12:00: 10:15 keeps running
+    without a stop or a second start, and A's 12:00 row is superseded."""
+    c, box = await setup(hass, config_data, frank, live_surface, _decide(with_decision))
+    await _campaign_run(
+        hass, c, box, live_surface, {t(10, 0): 2.0, t(10, 15): 2.0, t(12, 0): 2.0}
+    )
+    box["targets"] = (
+        _newer(
+            t(10, 15),
+            t(14, 0),
+            {t(10, 15): 2.0, t(13, 0): 2.0},
+            pid="B",
+            issued=t(10, 15),
+        ),
+    )
+    box["completed"] = True
+    await refresh(hass, c, live_surface, t(10, 15, 5))
+    # A second, different publication seconds later changes nothing.
+    box["targets"] = (
+        _newer(
+            t(10, 15),
+            t(14, 0),
+            {t(10, 15): 2.0, t(13, 30): 2.0},
+            pid="C",
+            issued=t(10, 15, 10),
+        ),
+    )
+    await refresh(hass, c, live_surface, t(10, 15, 11))
+    assert await tick(hass, c, live_surface, t(10, 16, 10)) == "on"
+    assert await tick(hass, c, live_surface, t(10, 29, 10)) == "on"
+    assert len(_enable_calls(live_surface, "turn_on")) == 1
+    assert _enable_calls(live_surface, "turn_off") == []
+    assert c._plan.row_covering(t(10, 15)).executable
+    assert c._plan.row_covering(t(12, 0)).not_executable == "superseded"
+    # The row that already ran is history and keeps what it was.
+    assert c._plan.row_covering(t(10, 0)).executable
+
+
+@pytest.mark.parametrize(
+    "with_decision", DECISION, ids=["decision_hold", "no_decision"]
+)
+async def test_carried_run_of_another_campaign_stops_where_the_newer_plan_holds(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    with_decision,
+):
+    """AC-2 with LP campaign ids: B (camp-B) holds at 10:15, A's 10:15 row does not
+    run on; the dispatch ends at row scope at the boundary."""
+    decide = (
+        (lambda now: ("charge", 9.0) if now < t(10, 15) else ("hold", 0.0))
+        if with_decision
+        else None
+    )
+    c, box = await setup(hass, config_data, frank, live_surface, decide)
+    stops = _spy_stops(c)
+    await _campaign_run(
+        hass, c, box, live_surface, {t(10, 0): 2.0, t(10, 15): 2.0, t(12, 0): 2.0}
+    )
+    box["targets"] = (
+        _newer(t(10, 30), t(14, 0), {t(13, 0): 2.0}, pid="B", issued=t(10, 15)),
+    )
+    box["completed"] = True
+    await refresh(hass, c, live_surface, t(10, 15, 5))
+    assert await tick(hass, c, live_surface, t(10, 16, 10)) == "off"
+    assert len(_enable_calls(live_surface, "turn_on")) == 1
+    assert c._plan.row_covering(t(10, 15)).not_executable == "superseded"
+    assert all(scope == "row" for _, scope in stops)
+    assert c._abandoned_quarters == []
+
+
+@pytest.mark.parametrize("soc", [2, 95], ids=["below_floor", "above_floor"])
+async def test_carried_recovery_run_of_another_campaign_finishes_its_quarter(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    soc,
+):
+    """AC-11 with LP campaign ids: B (camp-B) drops A's open recovery row and its
+    later row. Below the write floor the open recovery row finishes its quarter
+    (``graft_recovery_row``); above it the dispatch ends. A's 12:00 row is
+    superseded either way."""
+    c, box = await setup(hass, config_data, frank, live_surface, _recovery_decide())
+    _soc(hass, soc)
+    await _campaign_run(
+        hass,
+        c,
+        box,
+        live_surface,
+        {t(10, 0): 2.0, t(10, 15): 2.0, t(12, 0): 2.0},
+        purchase_class="reserve_recovery_buy",
+    )
+    box["targets"] = (
+        _newer(t(13, 0), t(14, 0), {t(13, 0): 2.0}, pid="B", issued=t(10, 15)),
+    )
+    box["completed"] = True
+    await refresh(hass, c, live_surface, t(10, 15, 5))
+    running = await tick(hass, c, live_surface, t(10, 16, 10))
+    assert c._plan.row_covering(t(12, 0)).not_executable == "superseded"
+    if soc == 2:
+        assert running == "on"
+        assert await tick(hass, c, live_surface, t(10, 29, 10)) == "on"
+        assert _enable_calls(live_surface, "turn_off") == []
+        assert c._plan.row_covering(t(10, 15)).executable
+    else:
+        assert running == "off"
+    assert len(_enable_calls(live_surface, "turn_on")) == 1
