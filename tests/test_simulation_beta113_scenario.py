@@ -17,8 +17,10 @@ from custom_components.alpha_ems_manager.ems.forecast.backtest import (
 )
 from custom_components.alpha_ems_manager.ems.forecast.flex_shadow import shadow_day_row
 from tools.simulation import run
-from tools.simulation.bundle import BundleError, load_shadow_days
+from tools.simulation.assumptions import Assumptions
+from tools.simulation.bundle import Bundle, BundleError, load_bundle, load_shadow_days
 from tools.simulation.privacy import check_sim_output
+from tools.simulation.replan import run_replan
 from tools.simulation.scenarios import beta113_vs_beta112 as scn
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -252,3 +254,171 @@ def test_ac6_fixture_is_synthetic_and_small():
     }
     assert {k for e in _raw() for k in e} <= allowed
     assert re.search(r"[a-z]+\.[a-z_]+", raw.replace("kwh", "")) is None
+
+
+# --- cost comparison on the hourly re-plan loop (#4363) ----------------------
+
+BUNDLE = ROOT / "tests" / "fixtures" / "simulation" / "bundle.csv"
+#: A short window keeps the solve count low (3 variants x HOURS solves).
+HOURS = 12
+#: Window of the oracle check: 12 h is too short, the end-SoC effect of the
+#: 48 h horizon still dominates there (the oracle is 0.10 EUR behind).
+ORACLE_HOURS = 24
+#: Tolerance of the oracle-vs-biased check (EUR on the SoC-corrected net). The
+#: oracle only knows the load, not future PV or prices, so it is not the global
+#: minimum. On this fixture over ORACLE_HOURS the oracle is about 0.31 EUR ahead
+#: of the 0.5x forecast; 0.15 EUR is about 10 % of the oracle's |net| (1.41 EUR),
+#: i.e. slack for solver and rounding noise, not a margin that hides a loss.
+ORACLE_TOLERANCE_EUR = 0.15
+
+
+def _asm(**kw) -> Assumptions:
+    return Assumptions(capacity_kwh=10.0, horizon_h=48, **kw)
+
+
+def _bundle() -> Bundle:
+    return load_bundle(BUNDLE)
+
+
+def _rows(**ratios: float) -> list[dict]:
+    """Synthetic P-2160 rows for the fixture's first two days."""
+    return [
+        {
+            "day": "2026-01-02",
+            "lp_kwh": 10.0,
+            "ratio_shadow_kwh": 12.0,
+            "ratio2_shadow_kwh": 9.0,
+        },
+        {
+            "day": "2026-01-03",
+            "lp_kwh": 0.0,  # no usable base: scale stays 1.0
+            "ratio_shadow_kwh": 5.0,
+            "ratio2_shadow_kwh": 5.0,
+        },
+    ]
+
+
+def test_ac3_variant_forecast_load_scales_only_the_row_day():
+    b = _bundle()
+    col = [r.forecast_load_kwh for r in b.rows]
+    assert scn.variant_forecast_load(b, _rows(), "baseline") == col
+    out = scn.variant_forecast_load(b, _rows(), "ratio")
+    for r, v, c in zip(b.rows, out, col, strict=True):
+        s = 1.2 if r.timestamp.date().isoformat() == "2026-01-02" else 1.0
+        assert v == pytest.approx(c * s)
+    assert out[24:48] != col[24:48]
+    out2 = scn.variant_forecast_load(b, _rows(), "ratio2")
+    assert out2[24] == pytest.approx(col[24] * 0.9)
+    assert out2[:24] == col[:24] and out2[48:] == col[48:]
+
+
+def test_ac1_ac2_variants_share_inputs_and_report_the_cost_fields(monkeypatch):
+    calls: list[tuple] = []
+    real = scn.run_replan
+
+    def spy(bundle, assumptions, **kw):
+        calls.append((bundle, assumptions, kw))
+        return real(bundle, assumptions, **kw)
+
+    monkeypatch.setattr(scn, "run_replan", spy)
+    b, a = _bundle(), _asm(seed=4)
+    out = scn.cost_comparison(b, _rows(), a, max_hours=HOURS)
+    assert len(calls) == 3
+    assert all(c[0] is b and c[1] is a for c in calls)
+    assert all(
+        set(c[2]) == {"forecast_load", "max_hours", "time_limit_s"} for c in calls
+    )
+    assert all(c[2]["max_hours"] == HOURS for c in calls)
+    assert [c[2]["forecast_load"] for c in calls[1:]] != [
+        calls[0][2]["forecast_load"]
+    ] * 2
+    assert set(out["variants"]) == set(scn.VARIANTS)
+    for res in out["variants"].values():
+        assert set(scn.COST_FIELDS) <= set(res)
+    assert set(out["delta_vs_baseline"]) == {"ratio", "ratio2"}
+    for name, d in out["delta_vs_baseline"].items():
+        for k in scn.COST_FIELDS:
+            assert d[k] == pytest.approx(
+                out["variants"][name][k] - out["variants"]["baseline"][k], abs=1e-5
+            )
+    check_sim_output(out)
+
+
+def test_ac4_oracle_is_not_worse_than_a_biased_forecast_beyond_tolerance():
+    b, a = _bundle(), _asm()
+    oracle = [r.actual_load_kwh for r in b.rows]
+    biased = [v * 0.5 for v in oracle]
+    good = run_replan(b, a, forecast_load=oracle, max_hours=ORACLE_HOURS)["results"]
+    bad = run_replan(b, a, forecast_load=biased, max_hours=ORACLE_HOURS)["results"]
+    assert good["solve_failures"] == bad["solve_failures"] == 0
+    assert (
+        good["soc_corrected_net_eur"]
+        >= bad["soc_corrected_net_eur"] - ORACLE_TOLERANCE_EUR
+    )
+
+
+def test_ac5_cli_cost_comparison_is_byte_identical(tmp_path):
+    def go(name: str) -> Path:
+        out = tmp_path / name
+        code = run.main(
+            [
+                "beta113_vs_beta112",
+                "--shadow-days",
+                str(FIXTURE),
+                "--bundle",
+                str(BUNDLE),
+                "--capacity-kwh",
+                "10",
+                "--max-hours",
+                "4",
+                "--seed",
+                "7",
+                "--out",
+                str(out),
+            ]
+        )
+        assert code == 0
+        return out
+
+    a, b = go("a"), go("b")
+    for name in ("results.json", "assumptions.json"):
+        assert (a / name).read_bytes() == (b / name).read_bytes()
+    results = json.loads((a / "results.json").read_text())
+    cmp_ = results["results"]["cost_comparison"]
+    assert cmp_["variants"]["baseline"]["hours_simulated"] == 4
+    asm_ = json.loads((a / "assumptions.json").read_text())
+    assert asm_["addback_handling"] == "scaled_with_base"
+    assert asm_["forecast_sources"]["ratio"] != asm_["forecast_sources"]["baseline"]
+    assert asm_["replan"]["seed"] == 7
+
+
+def test_cost_comparison_needs_capacity_and_bundle_source(tmp_path, capsys):
+    argv = [
+        "beta113_vs_beta112",
+        "--shadow-days",
+        str(FIXTURE),
+        "--out",
+        str(tmp_path / "o"),
+    ]
+    with pytest.raises(SystemExit):
+        run.main([*argv, "--bundle", str(BUNDLE)])
+    assert "--capacity-kwh" in capsys.readouterr().err
+    code = run.main(
+        [
+            *argv,
+            "--bundle",
+            str(BUNDLE),
+            "--capacity-kwh",
+            "10",
+            "--forecast-source",
+            "perfect",
+        ]
+    )
+    assert code == 2
+
+
+def test_ac6_readme_documents_cost_comparison():
+    text = README.read_text()
+    assert "--bundle" in text and "beta113_vs_beta112" in text
+    assert "scaled_with_base" in text
+    assert "lp_kwh" in text and "--max-hours" in text

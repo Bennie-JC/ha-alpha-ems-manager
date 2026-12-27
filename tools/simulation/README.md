@@ -99,3 +99,37 @@ scenario measures day-level accuracy only. There is no 24 h vs 48 h split; the
 
 Out of scope: the shadow work of #4339, #4340, #4341, #4342, #4343, #4344,
 #4347 and #4348 is not on this branch, so it is not replayed.
+
+### Cost comparison on the re-plan loop
+
+```
+python -m tools.simulation.run beta113_vs_beta112 --shadow-days PATH --bundle BUNDLE.csv --capacity-kwh KWH --max-hours N --out DIR --seed N
+```
+
+With `--bundle` each load-forecast variant (baseline `lp_kwh`, `ratio`,
+`ratio2`) is fed as the forecast-load column of the hourly re-plan loop; all
+other assumption flags of the loop apply (the horizon defaults to 48 h) and
+`--forecast-source` must stay `bundle`. Every variant uses the same actual
+data, seed and assumptions; hour `t` always settles against the ACTUAL load and
+PV. `results.cost_comparison.variants` holds `net_eur`,
+`soc_corrected_net_eur`, `cycles` and `end_soc_kwh` (plus the other loop
+results) per variant, and `delta_vs_baseline` the difference of each variant
+to the baseline. Always read the net together with the end SoC and the
+SoC-corrected net. Each variant costs one solve per simulated hour, so limit
+the run with `--max-hours`.
+
+Daily-to-hourly mapping (`variant_forecast_load`): for each UTC day D the
+scale is `variant_kwh_D / lp_kwh_D` from the daily shadow row (1.0 when D has no
+row or `lp_kwh_D <= 0`). The variant forecast load of every hour of D is the
+bundle's forecast-load value of that hour times the scale; the baseline is the
+bundle column unchanged. The rows are causal (day D uses the days before D),
+and the scale of D is a day-ahead value. Simplification: the series is built
+per hour with the scale of the hour's own day, so the 48 h horizon of a
+decision late in a day sees the next day's scale for its next-day hours.
+
+Addback handling (`addback_handling: scaled_with_base` in `assumptions.json`):
+the daily row splits `shadow = factor * lp_base + addback`. The uniform scale
+applies to the total, so the addback share is scaled together with the base. A
+bundle without hourly addback cannot do better; intraday shape effects of the
+addback are hidden by this. `assumptions.json` also records the forecast source
+per variant and the re-plan assumptions.
