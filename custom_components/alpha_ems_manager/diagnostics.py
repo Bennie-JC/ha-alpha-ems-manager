@@ -134,6 +134,7 @@ from .ems.insight.battery_inventory_buckets import (
     VALUATION_INVENTORY_AVERAGE_COST,
     VALUATION_STORED_VALUE_RATE,
 )
+from .ems.insight.boiler_exit_checks import build_boiler_shadow_exit_checks
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.climate_settlement import settle_room_window
 from .ems.insight.counter_side import (
@@ -209,6 +210,7 @@ from .ems_runner import (
     _planner_power_limits,
     airco_planning_state,
     boiler_draw_profile_summary,
+    boiler_legionella_due_in_horizon,
     boiler_legionella_report,
     boiler_planning_state,
     effective_boiler_power,
@@ -4459,6 +4461,41 @@ def _ev_shadow_exit_checks(coordinator: Any, ems_shadow: Any) -> list[dict[str, 
     return build_shadow_exit_checks(write_state, outcome, limit)
 
 
+def _boiler_shadow_exit_checks(
+    coordinator: Any, ems_shadow: Any, settlement: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Read-only boiler release checklist; an unavailable source is unknown."""
+    now = dt_util.utcnow()
+    write_state: Any = None
+    ownership: Any = None
+    try:
+        writer = ems_shadow.boiler_write
+        result = writer.last_result
+        write_state = {
+            "last_written_c": writer.last_written_c,
+            "last_status": None if result is None else result.status,
+        }
+        ownership = {"yield_until": ems_shadow.boiler_ownership.yield_until}
+    except Exception:  # diagnostics never fail on the checklist
+        pass
+    report: Any = None
+    due: bool | None = None
+    try:
+        options = entry_options(coordinator)
+        report = boiler_legionella_report(coordinator, options, now)
+        due = boiler_legionella_due_in_horizon(coordinator, options, now)
+    except Exception:
+        pass
+    return build_boiler_shadow_exit_checks(
+        settlement_days=settlement.get("days"),
+        write_state=write_state,
+        ownership=ownership,
+        legionella_report=report,
+        now=now,
+        legionella_due_in_horizon=due,
+    )
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: AlphaEmsConfigEntry
 ) -> dict[str, Any]:
@@ -5269,6 +5306,9 @@ async def async_get_config_entry_diagnostics(
             getattr(ems_shadow, "shadow_joint", None)
         )
     report["ev_shadow_exit_checks"] = _ev_shadow_exit_checks(coordinator, ems_shadow)
+    report["boiler_shadow_exit_checks"] = _boiler_shadow_exit_checks(
+        coordinator, ems_shadow, _boiler_settlement_7d(coordinator)
+    )
     executed_import = getattr(ems_shadow, "executed_import", None)
     if isinstance(executed_import, dict):
         report["ev_executed_import"] = dict(executed_import)
