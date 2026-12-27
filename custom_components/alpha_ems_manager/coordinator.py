@@ -6202,7 +6202,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             landed = await self._async_stop_dispatch(
                 now,
                 snapshot,
-                EXECUTION_STOP_QUARTER_DECISION_HOLD,
+                reason=EXECUTION_STOP_QUARTER_DECISION_HOLD,
                 scope=STOP_SCOPE_ROW,
             )
             if landed:
