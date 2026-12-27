@@ -144,6 +144,8 @@ async def test_diagnostics_report_every_documented_section(
         "hold_value_shadow",
         # When the current LP plan was computed (#2823).
         "plan_meta",
+        # Why the plan may leave energy above reserve unused (#4511).
+        "plan_residual_explain",
         # Stored finance day rows and their aggregates (#2824).
         "finance_days",
         "savings_definitions",
@@ -1277,6 +1279,19 @@ async def test_ev_write_evidence_block_reaches_the_diagnostics_payload(
     assert evidence["readback_matches_write"] is True
     assert 9.5 <= evidence["ttl_age_min"] <= 10.5
     assert evidence["ttl_min"] == const.EV_WRITE_TIME_TO_LIVE_MINUTES
+
+
+async def test_planned_release_failure_reaches_the_diagnostics_payload(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The planned-release marker is in ``ev_write``; None when nothing failed."""
+    runner = setup_integration.runtime_data.ems_shadow
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert "ev_write" in payload
+    assert payload["ev_write"]["planned_release_failure"] is None
+    runner.ev_planned_release_failure = "authorization_required"
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["ev_write"]["planned_release_failure"] == "authorization_required"
 
 
 async def test_insight_year_totals_show_source_and_flag(
@@ -5633,30 +5648,14 @@ async def test_diagnostics_report_carries_the_performance_windows(
 
     from homeassistant.util import dt as dt_util
 
-    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
-        LOAD_CHAMPION_ID,
-        ErrorTrend,
-    )
-    from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
+    today = dt_util.now().date()
+    from custom_components.alpha_ems_manager.history_store import DayIndexRow
 
-    trend = ErrorTrend()
+    history = setup_integration.runtime_data.history
     for age in (1, 2, 3):
-        trend.record(
-            "load",
-            LOAD_CHAMPION_ID,
-            dt_util.now().date() - timedelta(days=age),
-            ForecastScore(
-                mae_kwh=1.0,
-                bias_pct=7.0,
-                pinball_p10=0.0,
-                pinball_p50=0.0,
-                pinball_p90=0.0,
-                coverage_p10_p90=0.0,
-                n=4,
-                actual_kwh=8.0,
-            ),
+        history.days[today - timedelta(days=age)] = DayIndexRow(
+            summary={"c": 4, "as": 8.0, "ps": 8.56, "ae": 4.0}
         )
-    setup_integration.runtime_data.forecast_error_trend = trend
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     block = payload["performance_windows"]
     assert block["7"]["kpis"]["load_bias_pct"]["value"] == 7.0

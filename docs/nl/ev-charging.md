@@ -130,7 +130,7 @@ op autorisatie; autoriseer met de RFID-pas of de app) of `status_unavailable` (d
 de deadline niet leesbaar). Is de status bij het aanzetten onbekend, dan volgt geen hervatten
 en wordt alleen de limiet geschreven. Is de status `awaiting_authorization`, dan volgt in plaats
 daarvan een `start`-actie (eenmaal per aan-uit-aan-schrijfcyclus, ook voor het automatische plan
-in de `live`-fase), zie *Wachten op autorisatie* hieronder.
+in de `live`-fase), zie *Wachten op autorisatie* hieronder. Voor het automatische plan is geen schakelaar betrokken: meldt de lader 300 seconden na die vrijgave nog `awaiting_authorization`, dan toont `ev_write.planned_release_failure` in de diagnose `authorization_required` (er wordt geen tweede commando verstuurd).
 
 ---
 

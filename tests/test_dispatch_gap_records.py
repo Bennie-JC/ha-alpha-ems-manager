@@ -15,6 +15,7 @@ from custom_components.alpha_ems_manager.const import (
     BOOKING_SKIP_NO_OPEN_QUARTER,
     BOOKING_SKIP_NO_OWNERSHIP,
     BOOKING_SKIP_NOT_MEASURABLE,
+    CHARGE_NOT_STARTED_EXPLANATION,
     MAX_CONTROL_EVENTS_REPORTED,
     QUARTER_END_EXPIRED,
     QUARTER_END_NEVER_OPENED,
@@ -32,7 +33,7 @@ from custom_components.alpha_ems_manager.diagnostics import (
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .forecast_helpers import NORMAL, local
-from .test_beta24_live_charge import LiveSurface, owned_live_charge
+from .test_beta24_live_charge import LiveSurface, owned_live_charge, step_once
 from .test_beta27_quarter_execution import install, quarter_at
 
 pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
@@ -520,3 +521,146 @@ async def test_no_ownership_charge_record_only_for_grid_charge(
     assert realised == 0.5
     assert admitted == 1
     assert skips == [BOOKING_SKIP_NO_OWNERSHIP]
+
+
+def _gap_records(coordinator) -> list[dict]:
+    return [
+        r for r in coordinator.dispatch_gap_report if r["kind"] == "charge_not_started"
+    ]
+
+
+def test_every_charge_not_started_reason_has_an_explanation() -> None:
+    assert set(CHARGE_NOT_STARTED_EXPLANATION) == {
+        "no_soc_headroom",
+        "no_ownership",
+        "no_schedule_row",
+        "nothing_to_command",
+    }
+    assert all(text.strip() for text in CHARGE_NOT_STARTED_EXPLANATION.values())
+
+
+async def test_every_record_carries_its_explanation_and_the_ring_stays_bounded(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    q1 = quarter_at(10, 45, battery=2.0, authorised=2.0).quarter_start
+    for reason in CHARGE_NOT_STARTED_EXPLANATION:
+        coordinator._note_charge_not_started(reason, q1, 50.0)
+        coordinator._note_charge_not_started(reason, q1, 50.0)  # deduped
+    found = _gap_records(coordinator)
+    assert sorted(r["reason"] for r in found) == sorted(CHARGE_NOT_STARTED_EXPLANATION)
+    for record in found:
+        assert record["explanation"] == CHARGE_NOT_STARTED_EXPLANATION[record["reason"]]
+    for k in range(MAX_CONTROL_EVENTS_REPORTED + 5):
+        coordinator._note_charge_not_started(
+            "nothing_to_command", q1 + timedelta(minutes=15 * (k + 1)), None
+        )
+    assert len(coordinator.dispatch_gap_report) == MAX_CONTROL_EVENTS_REPORTED
+
+
+@pytest.mark.parametrize(
+    ("intent", "expected"),
+    [("grid_charge", 1), ("net_export", 0)],
+)
+async def test_nothing_to_command_on_a_planned_quarter_adds_one_record(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface,
+    monkeypatch,
+    intent: str,
+    expected: int,
+) -> None:
+    from custom_components.alpha_ems_manager.const import INHIBIT_NOTHING_TO_COMMAND
+    from custom_components.alpha_ems_manager.safety import SafetyVerdict
+
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    install(coordinator, quarter_at(10, 45, intent=intent, battery=2.0, authorised=2.0))
+    monkeypatch.setattr(
+        coordinator_module,
+        "evaluate",
+        lambda *_a, **_k: SafetyVerdict(False, INHIBIT_NOTHING_TO_COMMAND, ()),
+    )
+    await step_once(hass, coordinator, live_surface, hour=10, minute=45)
+    await step_once(hass, coordinator, live_surface, hour=10, minute=45)
+    found = [
+        r for r in _gap_records(coordinator) if r["reason"] == "nothing_to_command"
+    ]
+    assert len(found) == expected
+    if expected:
+        assert (
+            found[0]["explanation"]
+            == (CHARGE_NOT_STARTED_EXPLANATION["nothing_to_command"])
+        )
+
+
+def _lp_view_with_row(monkeypatch, coordinator, action: str, not_executable=None):
+    start = quarter_at(10, 45).quarter_start
+    row = SimpleNamespace(
+        start=start,
+        end=start + timedelta(minutes=15),
+        action=action,
+        not_executable=not_executable,
+    )
+    view = SimpleNamespace(plan=SimpleNamespace(steps=(object(),)), anchor=start)
+    monkeypatch.setattr(coordinator, "lp_plan_view", lambda: view)
+    monkeypatch.setattr(
+        coordinator_module, "plan_to_quarter_rows", lambda *_a, **_k: (row,)
+    )
+    return start
+
+
+@pytest.mark.parametrize(
+    ("action", "not_executable", "expected"),
+    [
+        ("charge", None, 1),
+        ("hold", None, 0),
+        ("discharge", None, 0),
+        ("charge", "x", 0),
+    ],
+)
+async def test_planned_charge_without_schedule_row_adds_one_record(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface,
+    monkeypatch,
+    action: str,
+    not_executable,
+    expected: int,
+) -> None:
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    start = _lp_view_with_row(monkeypatch, coordinator, action, not_executable)
+    coordinator._plan = None
+    now = start + timedelta(minutes=3)
+    coordinator._refresh_executing_quarter(now)
+    coordinator._refresh_executing_quarter(now)
+    found = [r for r in _gap_records(coordinator) if r["reason"] == "no_schedule_row"]
+    assert len(found) == expected
+    if expected:
+        assert found[0]["quarter_start"] == start.isoformat()
+        assert (
+            found[0]["explanation"]
+            == (CHARGE_NOT_STARTED_EXPLANATION["no_schedule_row"])
+        )
+
+
+async def test_no_schedule_row_record_needs_no_row_to_be_missing(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface,
+    monkeypatch,
+) -> None:
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    quarter = quarter_at(10, 45, battery=2.0, authorised=2.0)
+    install(coordinator, quarter)
+    _lp_view_with_row(monkeypatch, coordinator, "charge")
+    coordinator._refresh_executing_quarter(quarter.quarter_start + timedelta(minutes=3))
+    assert coordinator._quarter is not None
+    assert not [
+        r for r in _gap_records(coordinator) if r["reason"] == "no_schedule_row"
+    ]
