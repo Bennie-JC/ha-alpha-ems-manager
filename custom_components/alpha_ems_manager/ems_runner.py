@@ -6148,6 +6148,9 @@ class ShadowRunner:
             self._note_would_write(coordinator, "ev", shadow.would_write)
             self.ev_write.last_result = WriteResult(SKIPPED, "ev_shadow")
             self.write_attempts_blocked += 1
+            # Shadow never writes the charger, so no write site persists the
+            # side plan: save it here (dirty-gated) for a restart restore.
+            await self._persist_ev_plan(coordinator)
             return
         if held and not self._ev_session_adopt(coordinator, shadow):
             self.ev_write.last_result = WriteResult(SKIPPED, "session_left_running")

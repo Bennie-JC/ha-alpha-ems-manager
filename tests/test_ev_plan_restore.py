@@ -559,3 +559,22 @@ def test_restored_counter_keeps_restored_plan_not_replanned():  # AC-6
         zero, _Store(), now, state=SimpleNamespace(connected=True, delivered_kwh=0.0)
     )
     assert zero.ev_planner_calls == 1 and zero.ev_last_replan == "spec"
+
+
+def test_shadow_save_restart_restore_reports_restored():  # P-2198 AC-1..AC-4
+    _runner, store = _planned_runner()
+    assert len(store.saved) == 1
+    later = NOW + timedelta(minutes=22)
+    fresh = _fresh(store.saved[0])
+    _cycle(fresh, _Store(), later)
+    assert fresh._ev_plan_restore_outcome == "restored"
+    assert fresh.ev_exit_check_inputs()[1] == "restored"
+    from custom_components.alpha_ems_manager.ems.ev.exit_checks import (
+        plan_restore_check,
+    )
+
+    assert plan_restore_check(fresh.ev_exit_check_inputs()[1])["status"] == "ok"
+    # A rejected stored plan keeps its rejection outcome, never ``restored``.
+    stale = _fresh(store.saved[0])
+    _cycle(stale, _Store(), NOW + timedelta(hours=30))
+    assert stale._ev_plan_restore_outcome == "rejected:plan_exhausted"
