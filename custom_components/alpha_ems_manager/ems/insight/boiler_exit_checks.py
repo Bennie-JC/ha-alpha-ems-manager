@@ -164,15 +164,15 @@ def other_writer_check(
             yield_window_open=True,
             yield_until=until.isoformat(),
         )
-    if isinstance(yield_windows_7d, int) and not isinstance(yield_windows_7d, bool):
-        if yield_windows_7d >= 0:
-            return _check(
-                name,
-                STATUS_OK if yield_windows_7d == 0 else STATUS_MISSING,
-                SRC_OWNERSHIP,
-                yield_window_open=False,
-                yield_windows_7d=yield_windows_7d,
-            )
+    count = yield_windows_7d
+    if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
+        return _check(
+            name,
+            STATUS_OK if count == 0 else STATUS_MISSING,
+            SRC_OWNERSHIP,
+            yield_window_open=False,
+            yield_windows_7d=count,
+        )
     return _check(
         name,
         STATUS_UNKNOWN,
