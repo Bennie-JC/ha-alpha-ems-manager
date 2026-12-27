@@ -216,6 +216,14 @@ def test_block_carries_read_only_promotion_on_both_routes() -> None:
         assert promo["criterion_met"] is False
         assert promo["reason"] == "collecting_days"
         assert promo["thresholds"]["min_days"] == 7
+    for flex in (True, False):
+        block = learned_mod.flex_shadow_block(coord, flex=flex)
+        for key in ("promotion_fast", "promotion_intraday"):
+            assert block[key]["reason"] == "collecting_days"
+            assert block[key]["criterion_met"] is False
+            assert "indicative_eur" not in block[key]
+        assert block["flagged_days"] == {"count": 0, "fast_better": 0, "days": []}
+        assert block["applied"] is False
     standard = learned_mod.flex_shadow_block(coord, flex=False)["promotion"]
     assert standard["days"] == 0
     assert "promotion" not in learned_mod.flex_shadow_block(coord, flex=True).get(

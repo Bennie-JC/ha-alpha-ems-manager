@@ -64,13 +64,17 @@ PROMOTION_MAX_ABS_BIAS_PCT = 10.0
 PROMOTION_MIN_WAPE_GAIN_PP = 5.0
 PROMOTION_MIN_DAYS_BETTER = 5
 PROMOTION_MAX_UNDER_PCT = 5.0
-_PROMOTION_METRICS = (
-    "bias_raw_pct",
-    "bias_corrected_pct",
-    "wape_raw_pct",
-    "wape_corrected_pct",
-    "under_corrected_pct",
-)
+
+
+def _promotion_metric_keys(prefix: str = "") -> tuple[str, str, str, str, str]:
+    """Row fields the gate reads: shared raw ones, prefixed corrected ones."""
+    return (
+        "bias_raw_pct",
+        f"{prefix}bias_corrected_pct",
+        "wape_raw_pct",
+        f"{prefix}wape_corrected_pct",
+        f"{prefix}under_corrected_pct",
+    )
 
 
 def _parse_day(value: Any) -> date | None:
@@ -474,16 +478,22 @@ def promotion_thresholds() -> dict[str, float | int]:
     }
 
 
-def promotion_status(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+def promotion_status(
+    rows: Iterable[Mapping[str, Any]], *, prefix: str = ""
+) -> dict[str, Any]:
     """Read-only: has the ratio-corrected base series earned activation?
 
     Uses rows with the per-quarter metric fields, a valid ``day_type`` and a
     positive ``actual_base_kwh`` (one per calendar day, the last wins). The
     window is the newest run of consecutive calendar days, capped at
     ``PROMOTION_MIN_DAYS``. Pooled values weight each day by
-    ``actual_base_kwh``. Nothing reads ``criterion_met``; it only reports.
+    ``actual_base_kwh``. ``prefix`` selects the corrected fields of another
+    shadow estimator (``ratio2_``, ``intraday_``); the raw fields and the
+    thresholds are shared. Nothing reads ``criterion_met``; it only reports.
     Never raises.
     """
+    keys = _promotion_metric_keys(prefix)
+    bias_corr_k, wape_corr_k, under_corr_k = keys[1], keys[3], keys[4]
     by_day: dict[date, dict[str, Any]] = {}
     try:
         for row in rows:
@@ -495,7 +505,7 @@ def promotion_status(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
                 continue
             if row.get("day_type") not in ("workday", "weekend"):
                 continue
-            metrics = {k: _number(row.get(k)) for k in _PROMOTION_METRICS}
+            metrics = {k: _number(row.get(k)) for k in keys}
             if any(v is None for v in metrics.values()):
                 continue
             by_day[day] = {"w": weight, "type": row["day_type"], **metrics}
@@ -518,11 +528,11 @@ def promotion_status(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         return round(sum(i["w"] * i[key] for i in items) / total, 2)
 
     bias_raw = pooled("bias_raw_pct")
-    bias_corr = pooled("bias_corrected_pct")
+    bias_corr = pooled(bias_corr_k)
     wape_raw = pooled("wape_raw_pct")
-    wape_corr = pooled("wape_corrected_pct")
-    days_better = sum(1 for i in items if i["wape_corrected_pct"] < i["wape_raw_pct"])
-    worst_under = max((i["under_corrected_pct"] for i in items), default=None)
+    wape_corr = pooled(wape_corr_k)
+    days_better = sum(1 for i in items if i[wape_corr_k] < i["wape_raw_pct"])
+    worst_under = max((i[under_corr_k] for i in items), default=None)
     workdays = sum(1 for i in items if i["type"] == "workday")
     weekend = sum(1 for i in items if i["type"] == "weekend")
     thresholds = promotion_thresholds()
@@ -554,6 +564,35 @@ def promotion_status(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         "thresholds": thresholds,
         "criterion_met": reason == "met",
         "reason": reason,
+    }
+
+
+def flagged_days_summary(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """Fast vs slow corrected WAPE on days the absence detector flagged.
+
+    Read-only report. Only rows with ``absence_flag`` true and both WAPE
+    values present count. Never raises.
+    """
+    days: list[dict[str, Any]] = []
+    try:
+        for row in rows:
+            if not isinstance(row, Mapping) or row.get("absence_flag") is not True:
+                continue
+            day = _parse_day(row.get("day"))
+            fast = _number(row.get("ratio2_wape_corrected_pct"))
+            slow = _number(row.get("wape_corrected_pct"))
+            if day is None or fast is None or slow is None:
+                continue
+            days.append(
+                {"day": day.isoformat(), "fast_wape_pct": fast, "slow_wape_pct": slow}
+            )
+    except Exception:
+        days = []
+    days.sort(key=lambda d: d["day"])
+    return {
+        "count": len(days),
+        "fast_better": sum(1 for d in days if d["fast_wape_pct"] < d["slow_wape_pct"]),
+        "days": days,
     }
 
 

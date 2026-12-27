@@ -989,6 +989,10 @@ async def test_flex_bias_shadow_block_carries_gate_and_is_never_applied(
     assert promo["reason"] == "collecting_days"
     assert promo["days"] == 0
     assert promo["thresholds"]["max_under_pct"] == 5.0
+    for key in ("promotion_fast", "promotion_intraday"):
+        assert block[key]["reason"] == "collecting_days"
+        assert block[key]["criterion_met"] is False
+    assert block["flagged_days"] == {"count": 0, "fast_better": 0, "days": []}
     assert "promotion" not in payload.get("bias_correction", {})
 
 
