@@ -236,6 +236,7 @@ The other EV plan sensors are unknown while planning is off. Example cards are o
   EV charging and boiler heating. If that cannot meet the EV need, the EV need is relaxed
   first; if that is still not enough the rule is lifted. Reserve and the legionella cycle are
   never relaxed. The executed plan is unchanged.
+- **Import cap while the EV is outside the plan.** In the off and shadow stages the car is not in the executed plan, so the executed import cap (the effective grid import limit) is lowered by the measured car power, but only while the car is charging and its power reading is fresh. The amount is shown as `ev_load_deducted_kw` in the `ev_executed_import` diagnostics block.
 - **Min on and min off.** A charge block is not switched off again within 5 minutes of
   starting, and not switched on within 2 minutes of stopping, to protect the car and relay.
 - **Writes on change only.** A value is sent only when it differs from the last one sent.

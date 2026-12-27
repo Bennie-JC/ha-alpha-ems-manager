@@ -339,7 +339,7 @@
         },
         "data_description": {
           "max_export_kw": "Optional maximum export power at the meter, in kW. Leave empty for no limit.",
-          "grid_connection_a_per_phase": "Optional. Main fuse per phase in A (230 V assumed). Shadow joint plan and diagnostics only. Empty: no limit.",
+          "grid_connection_a_per_phase": "Optional. Main fuse per phase in A (230 V). Limits the executed plan and the charge guard. Empty: no limit.",
           "grid_phase_power_entity_l1": "Optional. P1 phase 1 power sensor. With the per-phase connection set, the guard also keeps this phase under its limit.",
           "grid_phase_power_entity_l2": "Optional. P1 phase 2 power sensor. With the per-phase connection set, the guard also keeps this phase under its limit.",
           "grid_phase_power_entity_l3": "Optional. P1 phase 3 power sensor. With the per-phase connection set, the guard also keeps this phase under its limit.",

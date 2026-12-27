@@ -131,7 +131,7 @@ def _documented_rows(lang: str) -> dict[str, set[str]]:
     for line in _step_section(lang).splitlines():
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if len(cells) == 3 and cells[0].startswith("`") and cells[0] != "`":
-            rows[cells[0].strip("`")] = set(re.findall(r"`([a-z_]+)`", cells[2]))
+            rows[cells[0].strip("`")] = set(re.findall(r"`([a-z0-9_]+)`", cells[2]))
     return rows
 
 

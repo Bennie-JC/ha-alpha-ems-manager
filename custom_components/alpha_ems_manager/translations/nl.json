@@ -339,7 +339,7 @@
         },
         "data_description": {
           "max_export_kw": "Optioneel maximaal terugleververmogen op de meter, in kW. Leeg laten voor geen limiet.",
-          "grid_connection_a_per_phase": "Optioneel. Hoofdzekering per fase in A (230 V aangenomen). Alleen schaduwplan en diagnostiek. Leeg: geen limiet.",
+          "grid_connection_a_per_phase": "Optioneel. Hoofdzekering per fase in A (230 V). Begrenst het uitgevoerde plan en de laadbewaking. Leeg: geen limiet.",
           "grid_phase_power_entity_l1": "Optioneel. P1-fase 1 vermogenssensor. Met de aansluitwaarde per fase bewaakt de limiet ook deze fase.",
           "grid_phase_power_entity_l2": "Optioneel. P1-fase 2 vermogenssensor. Met de aansluitwaarde per fase bewaakt de limiet ook deze fase.",
           "grid_phase_power_entity_l3": "Optioneel. P1-fase 3 vermogenssensor. Met de aansluitwaarde per fase bewaakt de limiet ook deze fase.",

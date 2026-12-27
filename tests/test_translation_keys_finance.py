@@ -222,6 +222,22 @@ def test_investment_texts_say_that_empty_means_unknown():
         assert "unknown" in en[field] and "not zero" in en[field]
 
 
+@pytest.mark.parametrize(
+    ("language", "stale", "expected"),
+    [
+        ("en", "Shadow joint plan", ("executed plan", "charge guard")),
+        ("nl", "Alleen schaduwplan", ("uitgevoerde plan", "laadbewaking")),
+    ],
+)
+def test_per_phase_connection_help_is_not_shadow_only(language, stale, expected):
+    text = _load(language)["options"]["step"]["economics"]["data_description"][
+        "grid_connection_a_per_phase"
+    ]
+    assert stale not in text
+    for phrase in expected:
+        assert phrase in text
+
+
 @pytest.mark.parametrize("language", ["en", "nl"])
 def test_no_text_contains_an_entity_id(language):
     tree = _load(language)

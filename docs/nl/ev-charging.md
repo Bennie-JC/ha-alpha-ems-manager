@@ -240,6 +240,7 @@ De andere EV-plansensoren zijn onbekend zolang plannen uit staat. Voorbeeldkaart
   geven: een lader die een fysieke RFID-pas nodig heeft kan hem negeren, en Alpha EMS
   autoriseert de lader niet. Is de limiet ongewijzigd en niet aan verlenging toe, dan volgt
   geen `start`.
+- **Importplafond terwijl de EV buiten het plan valt.** In de stages uit en schaduw zit de auto niet in het uitgevoerde plan; daarom gaat het gemeten autovermogen af van het uitgevoerde importplafond (de effectieve netimportlimiet), maar alleen als de auto laadt en de vermogensmeting recent is. Het bedrag staat als `ev_load_deducted_kw` in het diagnostiekblok `ev_executed_import`.
 - **Min aan en min uit.** Een laadblok wordt binnen 5 minuten na de start niet weer uitgezet,
   en binnen 2 minuten na het stoppen niet weer aangezet, ter bescherming van auto en relais.
 - **Alleen schrijven bij verandering.** Een waarde wordt alleen verstuurd als hij afwijkt van
