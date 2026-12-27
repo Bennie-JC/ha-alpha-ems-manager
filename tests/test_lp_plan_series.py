@@ -1528,3 +1528,37 @@ def test_soc_start_chain_holds_for_a_hold_overlay_row():
     assert rows[0]["soc_start_kwh"] == round(view.soc0_kwh, 3)
     for prev, row in pairwise(rows):
         assert row["soc_start_kwh"] == prev["soc_kwh"]
+
+
+def test_lp_series_rows_show_gap_filled_row_with_consistent_soc_and_flows():
+    view = _plan_view([(1, 0, 0), (0, 0, 0), (1, 0, 0), (0, 0, 0), (0, 0, 0)])
+    # LP SoC after each step: charge 1 kWh, hold, charge 1 kWh, hold, hold.
+    socs = [4.0, 4.0, 5.0, 5.0, 5.0]
+    view = replace(
+        view,
+        plan=SimpleNamespace(
+            steps=tuple(
+                replace_soc(s, v) for s, v in zip(view.plan.steps, socs, strict=True)
+            ),
+            simultaneous_steps=(),
+        ),
+    )
+    rows = lp_series_rows(view, _Limits())
+    gap = rows[1]
+    assert gap["reason"] == "battery_dwell_gap_filled"
+    assert gap["action"] == "charge"
+    assert gap["battery_kw"] == pytest.approx(1.0 / 0.25)
+    assert gap["soc_kwh"] == pytest.approx(5.0, abs=1e-3)
+    _flow_ok(gap)
+    # The second charge stays a smoothed hold; later rows keep the LP SoC.
+    assert rows[2]["reason"] == "battery_dwell_smoothed"
+    assert rows[2]["soc_kwh"] == pytest.approx(5.0, abs=1e-3)
+    assert rows[4]["soc_kwh"] == pytest.approx(5.0, abs=1e-3)
+    charged = sum(r["battery_kw"] * 0.25 for r in rows if r["battery_kw"] > 0)
+    assert charged == pytest.approx(2.0, abs=1e-3)
+
+
+def replace_soc(step, soc):
+    new = SimpleNamespace(**vars(step))
+    new.soc_kwh = soc
+    return new

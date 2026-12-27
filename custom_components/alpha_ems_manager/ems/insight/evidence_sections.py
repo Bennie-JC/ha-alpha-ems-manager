@@ -311,14 +311,21 @@ def merge_quarter(
 
 
 NO_TRACE_REASON = "no_trace"
+#: A quarter that had samples but no plan record (never a ``hold``).
+NO_PLAN_REASON = "no_plan"
 
 
 def no_trace_history_entry(
     slot_start: datetime,
     steering: str | None = None,
     battery_held: bool | None = None,
+    reason: str = NO_TRACE_REASON,
+    measured_battery_kw: float | None = None,
 ) -> dict[str, Any]:
     """A ``quarter_history`` row for a quarter that left no closed trace.
+
+    ``reason`` is ``no_trace`` (no samples) or ``no_plan`` (samples, no plan;
+    ``measured_battery_kw`` is then the meter value when it gave one).
 
     ``planned_action`` stays None (never ``hold``); ``steering`` and
     ``battery_held`` are what the runner noted for the quarter, else None.
@@ -334,10 +341,10 @@ def no_trace_history_entry(
         "grid_net_kwh": None,
         "price_estimated": None,
         "price_estimated_reason": None,
-        "measured_battery_kw": None,
+        "measured_battery_kw": measured_battery_kw,
         "measured_battery_kwh": None,
         "measured_source": None,
-        "measured_reason": NO_TRACE_REASON,
+        "measured_reason": reason,
         "source_entity_id": None,
         "last_value": None,
         "last_value_at": None,
@@ -354,7 +361,7 @@ def no_trace_history_entry(
         "held_value_eur_per_kwh": None,
         "meter_basis_diff_kwh": None,
         "meter_basis_diff_eur": None,
-        "meter_basis_reason": NO_TRACE_REASON,
+        "meter_basis_reason": reason,
         "raw_battery_charge_kwh": None,
         "raw_battery_discharge_kwh": None,
         "raw_battery_command": None,
@@ -365,7 +372,7 @@ def no_trace_history_entry(
         "over_limit_reason": None,
         "ev_charger_kw": None,
         "ev_charger_kwh": None,
-        "ev_charger_reason": NO_TRACE_REASON,
+        "ev_charger_reason": reason,
     }
 
 
@@ -396,6 +403,22 @@ def ev_discharge_quarters(rows: Iterable[dict[str, Any]]) -> list[str]:
         for row in rows
         if isinstance(row, dict) and battery_discharged_during_ev(row)
     ]
+
+
+def no_plan_history_entry(
+    slot_start: datetime,
+    measured_battery_kw: float | None,
+    steering: str | None = None,
+    battery_held: bool | None = None,
+) -> dict[str, Any]:
+    """A ``quarter_history`` row for a quarter with samples but no plan."""
+    return no_trace_history_entry(
+        slot_start,
+        steering,
+        battery_held,
+        reason=NO_PLAN_REASON,
+        measured_battery_kw=measured_battery_kw,
+    )
 
 
 def missing_history_rows(

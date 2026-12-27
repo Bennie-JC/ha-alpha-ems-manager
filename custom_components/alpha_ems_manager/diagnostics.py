@@ -102,6 +102,7 @@ from .ems.execution.decision import QuarterDecision, effective_hold_label
 from .ems.execution.decision import as_view as decision_view
 from .ems.execution.room_block import RoomBlockState, block_reason
 from .ems.execution.rooms import read_rooms
+from .ems.execution.translate import DWELL_SMOOTHED, plan_to_quarter_rows
 from .ems.forecast.backtest import build_days, run_backtest
 from .ems.forecast.challenger import MIN_SCORED_STEPS, read_gate
 from .ems.forecast.device_demand import MIN_DAYS
@@ -209,7 +210,7 @@ from .ems_evidence_store import (
     PLAN_INPUTS_RETENTION_DAYS,
 )
 from .ems_history import base_quarter_kwh, flex_roles
-from .ems_plan_view import advice_action, charge_ceiling_report
+from .ems_plan_view import advice_action, charge_ceiling_report, lp_series_rows
 from .ems_price_service import RefreshStatus
 from .ems_purchase_value_store import purchase_value_view
 from .ems_runner import (
@@ -1794,6 +1795,65 @@ def _charge_ceiling_block(coordinator: Any) -> dict[str, Any] | None:
         "lp_ceiling_envelope_segments": _ceiling_segments(view),
         **charge_ceiling_report(view, ceiling),
     }
+
+
+_DWELL_SMOOTHING_KEYS = (
+    "lp_charge_kwh",
+    "published_charge_kwh",
+    "smoothed_rows",
+    "smoothed_charge_kwh",
+    "lp_soc_peak_percent",
+    "published_soc_peak_percent",
+)
+
+
+def _dwell_smoothing_block(coordinator: Any) -> dict[str, Any]:
+    """LP charge total against the published one and the dwell-smoothed rows.
+
+    Read only: builds both row variants from the last LP plan view and never
+    writes to it. All values are ``None`` without an LP plan view.
+    """
+    block: dict[str, Any] = dict.fromkeys(_DWELL_SMOOTHING_KEYS)
+    try:
+        view_fn = getattr(coordinator, "lp_plan_view", None)
+        view = view_fn() if callable(view_fn) else None
+        if view is None:
+            return block
+        allow_grid = bool(getattr(coordinator.config, "allow_grid_charging", True))
+        lp_rows = plan_to_quarter_rows(
+            view.plan, view.anchor, allow_grid, smooth_battery_states=False
+        )
+        pub_rows = plan_to_quarter_rows(view.plan, view.anchor, allow_grid)
+
+        def charged(rows: Any) -> float:
+            return sum(
+                r.battery_kwh
+                for r in rows
+                if r.action == "charge" and r.not_executable is None
+            )
+
+        smoothed = [
+            i for i, r in enumerate(pub_rows) if r.not_executable == DWELL_SMOOTHED
+        ]
+        block.update(
+            lp_charge_kwh=round(charged(lp_rows), 3),
+            published_charge_kwh=round(charged(pub_rows), 3),
+            smoothed_rows=len(smoothed),
+            smoothed_charge_kwh=round(sum(lp_rows[i].battery_kwh for i in smoothed), 3),
+        )
+        limits = getattr(
+            getattr(coordinator.battery_plan, "state", None), "limits", None
+        )
+        if limits is not None:
+            socs = [limits.soc_for_energy(s.soc_kwh) for s in view.plan.steps]
+            series = lp_series_rows(view, limits, allow_grid)
+            block["lp_soc_peak_percent"] = round(max(socs), 3) if socs else None
+            block["published_soc_peak_percent"] = (
+                max(r["soc_pct"] for r in series) if series else None
+            )
+    except Exception:  # diagnostics never raise
+        return dict.fromkeys(_DWELL_SMOOTHING_KEYS)
+    return block
 
 
 PLANNED_VS_FEASIBLE_DETAIL_MAX = 10
@@ -5176,6 +5236,7 @@ async def async_get_config_entry_diagnostics(
         )
     )
     report["charge_ceiling"] = _charge_ceiling_block(coordinator)
+    report["dwell_smoothing"] = _dwell_smoothing_block(coordinator)
     report["planned_vs_feasible"] = _planned_vs_feasible_block(coordinator)
     report["write_feasibility"] = _write_feasibility_block(coordinator)
     wear_state = getattr(coordinator, "wear_exposure", None)
