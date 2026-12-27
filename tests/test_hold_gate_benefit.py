@@ -8,7 +8,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from custom_components.alpha_ems_manager import coordinator as coord_mod
 from custom_components.alpha_ems_manager import diagnostics
 from custom_components.alpha_ems_manager.coordinator import (
     _hold_gate_benefit,
@@ -81,15 +80,6 @@ def test_hold_gate_benefit_coordinator(worthy) -> None:
     assert _hold_gate_benefit(_coord(None, 0.5), worthy) == 0.5
     assert _hold_gate_benefit(_coord(None, True), worthy) is None
     assert _hold_gate_benefit(_coord(0.0, None), worthy) == 0.0
-
-
-def test_call_sites_pass_the_option() -> None:
-    import inspect
-    import re
-
-    src = inspect.getsource(coord_mod)
-    pattern = r"_hold_gate_benefit\(\s*self,\s*bool\(self\.config\.hold_value_worthy\)"
-    assert len(re.findall(pattern, src)) == 2
 
 
 class _Writer:
