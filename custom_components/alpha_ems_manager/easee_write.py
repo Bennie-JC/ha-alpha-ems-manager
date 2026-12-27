@@ -61,6 +61,7 @@ from .const import (
 )
 from .easee_status import (
     STATUS_CHARGING,
+    STATUS_DISCONNECTED,
     STATUS_RELEASABLE,
     STATUS_RESUMABLE,
     read_easee_status,
@@ -370,6 +371,14 @@ async def async_write_ev_limit(
             state.written_at = None
         else:
             renew = age >= _TTL / 2
+            if (
+                renew
+                and current == 0.0
+                and state.last_written == 0.0
+                and read_easee_status(hass, options) == STATUS_DISCONNECTED
+            ):
+                # An unplugged charger needs no keep-alive of its hold.
+                renew = False
     if current == state.last_written and not renew:
         return _result(state, WriteResult(UNCHANGED))
     # Nothing (live) was written: an off intent leaves an idle charger alone.
