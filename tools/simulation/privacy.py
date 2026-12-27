@@ -150,6 +150,13 @@ SIM_ALLOWED_KEYS = strategy_sim.ALLOWED_KEYS | frozenset(
         "wape_raw_pct",
         "window",
         "winner",
+        # beta113_vs_beta112 cost comparison on the re-plan loop
+        "addback_handling",
+        "cost_comparison",
+        "delta_vs_baseline",
+        "forecast_sources",
+        "replan",
+        "settlement",
     }
 )
 
