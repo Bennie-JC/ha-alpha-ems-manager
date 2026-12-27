@@ -24,8 +24,26 @@ views:
       content: '{{ states(''sensor.alpha_ems_decision_explanation'') }}
 
 
-        **Action:** {{ state_attr(''sensor.alpha_ems_decision_explanation'', ''action'')
-        }}
+        {% set action_texts = {''hold'': ''Hold'', ''charge'': ''Charge'', ''discharge'':
+        ''Discharge'', ''curtail'': ''Curtail solar'', ''self_consume'': ''Battery
+        covers house load'', ''native'': ''Inverter own mode'', ''export'': ''Export''}
+        -%}
+
+        {% set act = state_attr(''sensor.alpha_ems_decision_explanation'', ''action'')
+        -%}
+
+        **Action:** {{ action_texts[act] if act in action_texts else act }}
+
+        {% set full = state_attr(''sensor.alpha_ems_decision_explanation'', ''text_full_en'')
+        -%}
+
+        {% if full is string and full | trim != '''' and full | trim != states(''sensor.alpha_ems_decision_explanation'')
+        | trim -%}
+
+
+        {{ full }}
+
+        {% endif -%}
 
 
         {% set nh = (state_attr(''sensor.alpha_ems_lp_plan_series'', ''step_minutes'')

@@ -86,6 +86,8 @@ EXPLANATION_ATTRS = (
     "level_source",
     "held_at_reserve",
     "reasons",
+    "text_full_en",
+    "text_full_nl",
 )
 #: Number of planned actions listed.
 UPCOMING_ACTIONS = 8
@@ -113,10 +115,28 @@ _PLAN_VS_EXECUTED_TEMPLATE = (
     "{%- endif %}"
 )
 
+#: Sensor ``action`` values the decision card shows in the dashboard language.
+DECISION_ACTIONS = (
+    "hold",
+    "charge",
+    "discharge",
+    "curtail",
+    "self_consume",
+    "native",
+    "export",
+)
+
 _DECISION_TEMPLATE = """\
 {{ states('@E@') }}
 
-**@LABEL_ACTION@:** {{ state_attr('@E@', 'action') }}
+{% set action_texts = {@ACTION_TEXTS@} -%}
+{% set act = state_attr('@E@', 'action') -%}
+**@LABEL_ACTION@:** {{ action_texts[act] if act in action_texts else act }}
+{% set full = state_attr('@E@', '@FULL_ATTR@') -%}
+{% if full is string and full | trim != '' and full | trim != states('@E@') | trim -%}
+
+{{ full }}
+{% endif -%}
 @NOW@
 {% set reason_texts = {@REASON_TEXTS@} -%}
 {% set held = state_attr('@E@', 'held_at_reserve') -%}
@@ -482,6 +502,11 @@ def _plan_cards(
                     "E": explanation,
                     "NOW": now_line,
                     "LABEL_ACTION": t("plan_label_action"),
+                    "FULL_ATTR": t("decision_full_attr"),
+                    "ACTION_TEXTS": ", ".join(
+                        f"'{a}': '{t('decision_action_' + a)}'"
+                        for a in DECISION_ACTIONS
+                    ),
                     "REASON_TEXTS": ", ".join(
                         f"'{c}': '{t('decision_reason_' + c)}'"
                         for c in DECISION_REASON_CODES

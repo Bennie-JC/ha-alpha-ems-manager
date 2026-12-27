@@ -174,7 +174,8 @@ def test_decision_template_uses_the_explanation_attributes_of_the_code():
     import re
 
     attrs = set(re.findall(r"state_attr\('" + EXPLANATION + r"', '(\w+)'\)", template))
-    assert attrs == set(generator.EXPLANATION_ATTRS)
+    # The English card reads text_full_en only; the Dutch card reads text_full_nl.
+    assert attrs | {"text_full_nl"} == set(generator.EXPLANATION_ATTRS)
 
 
 def _render(template, entity_states):
@@ -290,6 +291,81 @@ def test_decision_template_renders_with_and_without_benefit(benefit):
     out = _render(_plan_section()[0]["content"], states)
     assert "Charging now" in out
     assert ("0.46 EUR" in out) == (benefit is not None)
+
+
+ACTION_WORDS = {
+    "nl": {
+        "hold": "Vasthouden",
+        "charge": "Laden",
+        "discharge": "Ontladen",
+        "curtail": "Zonnestroom begrenzen",
+        "self_consume": "Batterij dekt huisverbruik",
+        "native": "Eigen modus omvormer",
+        "export": "Terugleveren",
+    },
+    "en": {
+        "hold": "Hold",
+        "charge": "Charge",
+        "discharge": "Discharge",
+        "curtail": "Curtail solar",
+        "self_consume": "Battery covers house load",
+        "native": "Inverter own mode",
+        "export": "Export",
+    },
+}
+
+
+def _card_out(language, attrs, state="Short line."):
+    states = {
+        EXPLANATION: {"state": state, "attrs": attrs},
+        REASON: {"state": "ok", "attrs": {}},
+        PLAN: {"state": "0", "attrs": {}},
+    }
+    return _render(_plan_section(language=language)[0]["content"], states)
+
+
+@pytest.mark.parametrize("language", ["nl", "en"])
+@pytest.mark.parametrize("action", list(ACTION_WORDS["en"]))
+def test_decision_card_shows_the_action_in_the_dashboard_language(language, action):
+    out = _card_out(language, {"action": action})
+    assert f"{ACTION_WORDS[language][action]}\n" in out
+    assert f"**{TITLES[language]['plan_label_action']}:** {action}\n" not in out
+
+
+def test_decision_card_prints_an_unknown_action_raw():
+    out = _card_out("nl", {"action": "mystery"})
+    assert f"**{TITLES['nl']['plan_label_action']}:** mystery\n" in out
+
+
+@pytest.mark.parametrize(
+    ("language", "attrs", "shown"),
+    [
+        (
+            "nl",
+            {"text_full_nl": "Volledige uitleg.", "text_full_en": "Full."},
+            "Volledige uitleg.",
+        ),
+        ("en", {"text_full_nl": "Volledige uitleg.", "text_full_en": "Full."}, "Full."),
+    ],
+)
+def test_decision_card_shows_the_full_explanation_when_it_differs(
+    language, attrs, shown
+):
+    out = _card_out(language, {"action": "hold", **attrs})
+    assert shown in out
+    assert out.count(shown) == 1
+    other = "Full." if language == "nl" else "Volledige uitleg."
+    assert other not in out
+
+
+@pytest.mark.parametrize("full", ["Short line.", "  Short line. ", "", None, 5])
+def test_decision_card_adds_no_line_when_full_is_equal_missing_or_empty(full):
+    attrs = {"action": "hold"}
+    if full is not None:
+        attrs["text_full_en"] = full
+    out = _card_out("en", attrs)
+    assert out.count("Short line.") == 1
+    assert "None" not in out
 
 
 def _reserve_cards():

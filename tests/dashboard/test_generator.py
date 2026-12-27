@@ -45,7 +45,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #4490: the plan view gained the planned-versus-executed card.
 #: Updated for the main merge: the plan view also carries main's "Now (this
 #: quarter)" line and the "Next planned actions" wording next to the line's cards.
-FULL_HASH = "b1384cf730d0ee14485dc85ef89a7db1d7998f4410a92f6e1f661ada79157c47"
+FULL_HASH = "40f518e7aaf67dbf69dab4b513dafd72f391b6c692aea06f49e9ec834aba476e"
 
 
 class _Entry:
