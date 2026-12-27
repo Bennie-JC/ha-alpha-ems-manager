@@ -645,7 +645,9 @@ def _cop_status(coordinator: Any) -> str:
 def _flows_with_plausibility(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Raw normalised flows plus the diagnostics-only plausibility marker."""
     flows = coordinator.read_flows()
-    plausible, reason = assess_flow_plausibility(flows, coordinator.inverter_max_ac_kw)
+    plausible, reason = assess_flow_plausibility(
+        flows, coordinator.inverter_helper_ac_kw
+    )
     return {
         **asdict(flows),
         "plausible": plausible,

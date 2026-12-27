@@ -546,9 +546,20 @@ def test_fingerprint_uses_clamped_exports():
     assert run(tuple(other)) != run(exp)
 
 
-def test_missing_inverter_ac_limit_keeps_the_charge_plus_discharge_fallback():
+def test_ac_limit_defaults_to_10kw_continuous_without_helper():
+    # A 20 kW battery (10 + 10) must not become a 20 kW inverter limit.
+    snap = _snap(
+        inverter_max_ac_kw=None,
+        battery_max_charge_kw=10.0,
+        battery_max_discharge_kw=10.0,
+    )
+    p = b.build_problem_inputs(snap).inputs.problem
+    assert p.inverter.max_ac_kw == 10.0
+
+
+def test_missing_inverter_ac_limit_uses_the_option_default_not_the_battery():
     p = b.build_problem_inputs(_snap(inverter_max_ac_kw=None)).inputs.problem
-    assert p.inverter.max_ac_kw == 10.0  # 5 kW charge + 5 kW discharge
+    assert p.inverter.max_ac_kw == 10.0
     p = b.build_problem_inputs(_snap(inverter_max_ac_kw=6.0)).inputs.problem
     assert p.inverter.max_ac_kw == 6.0
 
@@ -1828,3 +1839,50 @@ def test_settlement_assumptions_labels_a_failing_efficiency_resolver():
         out = b.settlement_assumptions(_wear_coordinator(_exposure(40, 12.0)))
     assert out["round_trip_source"] == "unresolved"
     assert out["round_trip_percent"] is None
+
+
+def _coord_with_helper(state, option=10.0):
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    states = {} if state is None else {"x": SimpleNamespace(state=state)}
+    hass = SimpleNamespace(
+        states=SimpleNamespace(
+            get=lambda _eid: states.get("x"),
+        )
+    )
+    coord = SimpleNamespace(
+        hass=hass, config=SimpleNamespace(inverter_ac_max_kw=option)
+    )
+    coord._inverter_ac_limit_kw = lambda: AlphaEmsCoordinator._inverter_ac_limit_kw(
+        coord
+    )
+    return coord, AlphaEmsCoordinator
+
+
+@pytest.mark.parametrize(
+    ("state", "option", "expected"),
+    [
+        ("15 kW", 10.0, 10.0),
+        ("8 kW", 10.0, 8.0),
+        ("15 kW", 6.0, 6.0),
+        (None, 10.0, 10.0),
+        (None, 7.0, 7.0),
+        ("unknown", 10.0, 10.0),
+        ("unavailable", 10.0, 10.0),
+        ("", 10.0, 10.0),
+        ("0 kW", 10.0, 10.0),
+        ("20 kW", 10.0, 10.0),
+    ],
+)
+def test_effective_ac_limit_is_min_of_helper_and_option(state, option, expected):
+    coord, cls = _coord_with_helper(state, option)
+    value = cls.inverter_max_ac_kw.fget(coord)
+    assert value == expected and value is not None and value <= 10.0
+
+
+@pytest.mark.parametrize("state", [None, "unknown", "unavailable"])
+def test_helper_only_reader_stays_none_without_a_usable_helper(state):
+    coord, cls = _coord_with_helper(state)
+    assert cls.inverter_helper_ac_kw.fget(coord) is None
