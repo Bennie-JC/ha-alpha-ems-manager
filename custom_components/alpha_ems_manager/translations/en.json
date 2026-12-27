@@ -2342,13 +2342,41 @@
         "name": "Expected remaining load"
       },
       "expected_net_import": {
-        "name": "Expected net import"
+        "name": "Expected net import",
+        "state_attributes": {
+          "plan_totals": {
+            "name": "Plan totals"
+          },
+          "horizon_start": {
+            "name": "Horizon start"
+          },
+          "horizon_end": {
+            "name": "Horizon end"
+          },
+          "prices_estimated_from": {
+            "name": "Prices estimated from"
+          }
+        }
       },
       "expected_net_export": {
         "name": "Expected net export"
       },
       "expected_energy_cost": {
-        "name": "Expected energy cost"
+        "name": "Expected energy cost",
+        "state_attributes": {
+          "tomorrow_eur": {
+            "name": "Tomorrow cost"
+          },
+          "horizon_eur": {
+            "name": "Horizon cost"
+          },
+          "wear_eur": {
+            "name": "Battery wear cost"
+          },
+          "terminal_value_eur": {
+            "name": "Terminal value"
+          }
+        }
       },
       "forecast_reliability": {
         "name": "Forecast reliability"

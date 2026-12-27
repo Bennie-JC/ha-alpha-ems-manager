@@ -128,6 +128,8 @@ async def test_option_on_ok_has_all_fields_and_keeps_existing_keys(
         "penalty_eur": None,
         "surplus_routed_kwh": None,
         "surplus_export_after_kwh": None,
+        "boiler_ordering_extra_eur": None,
+        "boiler_ordering_relaxed": None,
         "negative_price": {
             "negative_bare_quarters": None,
             "negative_all_in_quarters": None,
