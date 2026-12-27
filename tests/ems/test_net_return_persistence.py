@@ -378,7 +378,10 @@ def test_seal_pass_writes_soc_endpoints_and_rate(monkeypatch) -> None:
     assert acc._flows[-1].start.astimezone(TZ).day == 11
     monkeypatch.undo()
     now = datetime(2027, 3, 12, 8, 0, tzinfo=TZ)
-    seal(now, TZ, WEAR, (0.3, 0.12))
+    # Each day carries the rate of its own last known price (#4605).
+    for day in (10, 11):
+        acc._known_prices[datetime(2027, 3, day, 23, 45, tzinfo=TZ)] = (0.3, 0.12)
+    seal(now, TZ, WEAR, (0.3, 0.05))
     first, second = acc.sealed_days()
     rate = acc._stored_value((0.3, 0.12))
     assert first.soc_start_kwh == acc._soc_start

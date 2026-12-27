@@ -196,15 +196,18 @@ class SealedDay:
     (optional, ``None`` in older documents) make ``soc_adjust_eur`` reproducible:
     ``(soc_end_kwh - soc_start_kwh) * stored_value_rate_eur_kwh``. The start is
     the previous day's end within the sealing pass (the accumulator's start SoC
-    for the first day); a day sealed in a multi-day pass shares the pass's rate.
+    for the first day). The rate is that of the day's own last known quarter price;
+    a day without one uses the refresh price when it is the only day sealed in
+    the pass, else its ``soc_adjust_eur``, ``total_eur`` and rate are ``None``
+    (never 0).
     """
 
     date: str
     import_saving_eur: float
     export_gain_eur: float
     wear_eur: float
-    soc_adjust_eur: float
-    total_eur: float
+    soc_adjust_eur: float | None
+    total_eur: float | None
     steps: int
     incomplete_minutes: float
     complete: bool
@@ -291,9 +294,13 @@ class SealedDay:
             "total_eur",
             "incomplete_minutes",
         ):
-            if not _finite(data[name]):
+            raw = data[name]
+            if raw is None and name in ("soc_adjust_eur", "total_eur"):
+                numbers.append(None)  # type: ignore[arg-type]
+                continue
+            if not _finite(raw):
                 raise ValueError(f"sealed day {name} is not a finite number")
-            numbers.append(float(data[name]))
+            numbers.append(float(raw))
         steps, complete = data["steps"], data["complete"]
         if isinstance(steps, bool) or not isinstance(steps, int) or steps < 0:
             raise ValueError("sealed day steps is not valid")
@@ -699,6 +706,7 @@ class NetReturnAccumulator:
         wear: float,
         tz: tzinfo,
         stored_value: float = 0.0,
+        stored_value_by_key: Mapping[str, float] | None = None,
     ) -> dict[str, BaselineDay]:
         """Plain-self-consumption return per local day; empty without a battery."""
         if battery_fn is None or self._soc_start is None:
@@ -715,6 +723,7 @@ class NetReturnAccumulator:
                 wear,
                 tz,
                 stored_value,
+                stored_value_by_key,
             )
         except Exception:
             _LOGGER.debug("Self-consumption baseline failed", exc_info=True)
@@ -779,7 +788,25 @@ class NetReturnAccumulator:
                 return
         self._seal_deferrals = 0
         self._day = today
+        # Each day is valued at the rate of its own last known quarter price,
+        # not the rate of this refresh (which may lie in another price regime).
+        flow_days = {f.start.astimezone(tz).strftime("%Y-%m-%d") for f in self._flows}
+        to_seal = {k for k in flow_days if k < today and k not in sealed}
+        last_known: dict[str, tuple[float, float]] = {}
+        for quarter in sorted(self._known_prices):
+            last_known[quarter.astimezone(tz).strftime("%Y-%m-%d")] = (
+                self._known_prices[quarter]
+            )
+        stored_values: dict[str, float | None] = {}
+        for key in to_seal:
+            if key in last_known:
+                stored_values[key] = self._stored_value(last_known[key])
+            elif len(to_seal) == 1:
+                stored_values[key] = self._stored_value(price)
+            else:
+                stored_values[key] = None
         stored_value = self._stored_value(price)
+        by_key = {k: v if v is not None else 0.0 for k, v in stored_values.items()}
         days = aggregate(
             self._flows,
             self._prices,
@@ -788,8 +815,11 @@ class NetReturnAccumulator:
             stored_value,
             tz,
             "day",
+            by_key,
         )
-        baseline = self._self_consumption_by_day(battery_fn, wear, tz, stored_value)
+        baseline = self._self_consumption_by_day(
+            battery_fn, wear, tz, stored_value, by_key
+        )
         last_soc: dict[str, float] = {}
         for flow in self._flows:
             last_soc[flow.start.astimezone(tz).strftime("%Y-%m-%d")] = flow.soc_end_kwh
@@ -825,14 +855,15 @@ class NetReturnAccumulator:
                 if day_steps and all(f.baseline_load_kwh is not None for f in day_steps)
                 else None
             )
+            day_rate = stored_values[key]
             new.append(
                 SealedDay(
                     key,
                     net.import_saving_eur,
                     net.export_gain_eur,
                     net.wear_eur,
-                    net.soc_adjust_eur,
-                    net.total_eur,
+                    None if day_rate is None else net.soc_adjust_eur,
+                    None if day_rate is None else net.total_eur,
                     period.steps,
                     missing,
                     missing <= 0,
@@ -840,12 +871,12 @@ class NetReturnAccumulator:
                     (period.net.throughput_dc_kwh or 0.0)
                     + gap.get("throughput_dc_kwh", 0.0),
                     int(gap.get("estimated_quarters", 0.0)),
-                    None if base is None else base.total_eur,
+                    None if base is None or day_rate is None else base.total_eur,
                     wear,
                     None if wear_inputs is None else dict(wear_inputs),
                     day_soc_start,
                     soc_after,
-                    stored_value,
+                    day_rate,
                     **sums,
                     baseline_meter_basis=basis,
                     discharge_value_eur=discharge_value,

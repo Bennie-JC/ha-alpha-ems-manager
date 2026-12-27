@@ -17,7 +17,7 @@ and pinned by ``tests/test_beta53_energy_value.py`` rather than repaired.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from typing import Literal
@@ -209,11 +209,14 @@ def aggregate(
     stored_value_eur_kwh: float,
     tz: tzinfo,
     period: Literal["day", "month"],
+    stored_value_by_key: Mapping[str, float] | None = None,
 ) -> dict[str, PeriodReturn]:
     """Net return per local day (``YYYY-MM-DD``) or month (``YYYY-MM``) in ``tz``.
 
     Flows must be in chronological order; each bucket starts at the previous
     bucket's last ``soc_end_kwh`` so SoC adjustments chain (and telescope).
+    ``stored_value_by_key`` overrides ``stored_value_eur_kwh`` for the buckets
+    it names (a sealed day carries the rate of its own last price).
     """
     if period not in ("day", "month"):
         raise ValueError(f"unknown period: {period!r}")
@@ -231,7 +234,8 @@ def aggregate(
     result: dict[str, PeriodReturn] = {}
     soc = soc_start_kwh
     for key, (fl, pr) in buckets.items():
-        net = net_return(fl, pr, wear_eur_per_dc_kwh, soc, stored_value_eur_kwh)
+        rate = (stored_value_by_key or {}).get(key, stored_value_eur_kwh)
+        net = net_return(fl, pr, wear_eur_per_dc_kwh, soc, rate)
         result[key] = PeriodReturn(net=net, steps=len(fl))
         soc = fl[-1].soc_end_kwh
     return result
