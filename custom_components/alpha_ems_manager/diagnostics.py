@@ -124,6 +124,7 @@ from .ems.forecast.load_metric import (
     build_shadow_base_native,
     double_count_verdict,
 )
+from .ems.forecast.load_promotion import promotion_status
 from .ems.forecast.state import LearnedState
 from .ems.forecast.weather_obs import ObsBuffer, obs_summary
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
@@ -153,6 +154,7 @@ from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.hold_settlement import SCHEMA as HOLD_SETTLEMENT_SCHEMA
 from .ems.insight.performance_windows import build_performance_windows, hold_counts
 from .ems.insight.plan_execution import planned_vs_ceiling
+from .ems.insight.plan_inputs import row_value
 from .ems.insight.practice_evidence import (
     PRACTICE_RESTART_WINDOW_QUARTERS,
     build_practice_evidence,
@@ -198,6 +200,11 @@ from .ems_bridge import (
     hurdle_report,
     resolve_coordinator_efficiency,
     resolved_wear_dc,
+)
+from .ems_evidence_store import (
+    PLAN_INPUTS_MAX_BYTES_PER_DAY,
+    PLAN_INPUTS_MAX_PER_DAY,
+    PLAN_INPUTS_RETENTION_DAYS,
 )
 from .ems_history import base_quarter_kwh, flex_roles
 from .ems_plan_view import advice_action, charge_ceiling_report
@@ -2750,6 +2757,92 @@ def plan_inputs_diagnostics(coordinator: Any) -> dict[str, Any]:
         return {"reason": "not computed: plan inputs not available"}
 
 
+def forecast_archive_diagnostics(coordinator: Any) -> dict[str, Any]:
+    """Bounded export summary of the plan-input archive: scalars, one short list.
+
+    ``latest_quarters`` (at most 96 rows) is the only series. Never raises; a
+    reason string when the store is not available.
+    """
+    try:
+        store = getattr(coordinator, "evidence_store", None)
+        if store is None:
+            return {"reason": "not computed: evidence store not available"}
+        records: list[dict[str, Any]] = []
+        days = 0
+        for day in store.days():
+            section = (store.get_day(day) or {}).get("plan_inputs") or {}
+            rows = [r for r in section.get("records") or [] if isinstance(r, dict)]
+            if rows:
+                days += 1
+                records.extend(rows)
+        schema_counts: dict[str, int] = {}
+        for rec in records:
+            key = str(rec.get("v") or 1)
+            schema_counts[key] = schema_counts.get(key, 0) + 1
+        latest = records[-1] if records else None
+        quarters: list[dict[str, Any]] = []
+        published = estimated = unknown = temp_known = temp_missing = 0
+        if latest is not None:
+            starts = _plan_input_quarter_starts(latest)
+            for i, row in enumerate(latest.get("rows") or []):
+                market = row_value(latest, row, "market_price")
+                flag = row_value(latest, row, "price_estimated")
+                temp = row_value(latest, row, "temperature_c")
+                if flag == 1:
+                    estimated += 1
+                elif flag == 0:
+                    published += 1
+                else:
+                    unknown += 1
+                if temp is None:
+                    temp_missing += 1
+                else:
+                    temp_known += 1
+                if len(quarters) < _FORECAST_ARCHIVE_MAX_QUARTERS:
+                    quarters.append(
+                        {
+                            "start": starts[i] if i < len(starts) else None,
+                            "price": row_value(latest, row, "import"),
+                            "market": market,
+                            "estimated": None if flag is None else bool(flag),
+                            "temperature_c": temp,
+                        }
+                    )
+        return {
+            "retention_days": PLAN_INPUTS_RETENTION_DAYS,
+            "max_records_per_day": PLAN_INPUTS_MAX_PER_DAY,
+            "max_bytes_per_day": PLAN_INPUTS_MAX_BYTES_PER_DAY,
+            "days": days,
+            "records": len(records),
+            "approx_bytes": len(json.dumps(records, separators=(",", ":"))),
+            "oldest": records[0].get("t") if records else None,
+            "newest": records[-1].get("t") if records else None,
+            "schema_counts": schema_counts,
+            "price_estimated_quarters": estimated,
+            "price_published_quarters": published,
+            "price_unknown_quarters": unknown,
+            "temperature_known_quarters": temp_known,
+            "temperature_missing_quarters": temp_missing,
+            "refused_over_budget": int(getattr(store, "plan_inputs_refused", 0)),
+            "latest_quarters": quarters,
+        }
+    except Exception:
+        return {"reason": "not computed: forecast archive not available"}
+
+
+_FORECAST_ARCHIVE_MAX_QUARTERS = 96
+
+
+def _plan_input_quarter_starts(record: dict[str, Any]) -> list[str | None]:
+    """ISO start of each row of a record (``start`` + step_h); [] if unknown."""
+    try:
+        start = datetime.fromisoformat(str(record["start"]))
+        step = timedelta(hours=float(record.get("step_h") or 0.25))
+        return [(start + i * step).isoformat() for i in range(len(record["rows"]))]
+    except Exception:
+        return []
+
+
 def _load_scored_quarters(coordinator: Any) -> tuple[int, str | None]:
     """Scored quarters today and their day: the larger of the two accumulators.
 
@@ -2797,6 +2890,7 @@ def runtime_store_diagnostics(coordinator: Any) -> dict[str, Any]:
         "load_min_scored_quarters": MIN_SCORED_STEPS,
         "evidence": evidence_store_diagnostics(coordinator),
         "plan_inputs": plan_inputs_diagnostics(coordinator),
+        "forecast_archive": forecast_archive_diagnostics(coordinator),
     }
 
 
@@ -5041,11 +5135,19 @@ async def async_get_config_entry_diagnostics(
     report["ev_sessions"] = _ev_sessions_block(coordinator)
     learned = getattr(coordinator, "ems_learned", None)
     gate = read_gate(learned) if isinstance(learned, LearnedState) else None
-    if gate is not None and gate["last_day"] is not None:
+    if gate is not None:
+        try:
+            promotion = promotion_status(gate["recent"], dt_util.now().date())
+        except Exception:
+            promotion = {"reason": "unavailable"}
         report["ems_load_gate"] = {
             "streak": gate["streak"],
             "last_day": gate["last_day"],
             "switched": gate["switched"],
+            "promotion": promotion,
+            "active_source": getattr(
+                getattr(coordinator, "ems_shadow", None), "load_source", None
+            ),
         }
     report["ems_forecast_error_trend"] = forecast_error_trend_diagnostics(coordinator)
     report["ems_runtime_store"] = runtime_store_diagnostics(coordinator)

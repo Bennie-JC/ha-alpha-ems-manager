@@ -33,6 +33,10 @@ _LOGGER = logging.getLogger(__name__)
 SECTION_PLAN_INPUTS = "plan_inputs"
 PLAN_INPUTS_RETENTION_DAYS = 28
 PLAN_INPUTS_MAX_PER_DAY = 48
+# Byte budget of the plan-input records of one day (compact JSON). A full
+# record (192 steps, 10 columns) is about 25 kB; 48 of them fit with headroom
+# (derived in tests/test_ems_evidence_store.py).
+PLAN_INPUTS_MAX_BYTES_PER_DAY = 1_572_864
 
 
 def _utc_now() -> datetime:
@@ -82,6 +86,10 @@ def _valid_section(section: Any, payload: Any) -> bool:
     return True
 
 
+def _json_size(value: Any) -> int:
+    return len(json.dumps(value, separators=(",", ":"), allow_nan=False))
+
+
 class EmsEvidenceStore:
     """Monthly partitions of per-day evidence sections."""
 
@@ -101,6 +109,7 @@ class EmsEvidenceStore:
         self._dirty: set[str] = set()
         self._read_only: set[str] = set()
         self._refused = 0
+        self._plan_inputs_refused = 0
 
     @property
     def read_only(self) -> bool:
@@ -115,6 +124,11 @@ class EmsEvidenceStore:
     def refused(self) -> int:
         """Number of sections refused by validation since this instance started."""
         return self._refused
+
+    @property
+    def plan_inputs_refused(self) -> int:
+        """Plan-input records refused for exceeding the byte budget on their own."""
+        return self._plan_inputs_refused
 
     def counts(self) -> dict[str, int]:
         """Return counts only: partitions, read-only partitions, sections, refused."""
@@ -269,19 +283,29 @@ class EmsEvidenceStore:
     def append_plan_input(self, day: str, record: dict[str, Any]) -> bool:
         """Append ``record`` to the ``plan_inputs`` of ``day``; return if kept.
 
-        Keeps the newest ``PLAN_INPUTS_MAX_PER_DAY`` records. Refused (False)
-        for a read-only month, a day past the section retention or a record
-        that is not JSON.
+        Keeps the newest ``PLAN_INPUTS_MAX_PER_DAY`` records and drops the
+        oldest of the day until it fits ``PLAN_INPUTS_MAX_BYTES_PER_DAY``; the
+        newest is always kept. A record that alone exceeds the byte budget is
+        refused (False) and counted in ``plan_inputs_refused``, the day stays
+        untouched. Also refused for a read-only month, a day past the section
+        retention or a record that is not JSON.
         """
+        try:
+            size = _json_size(record)
+        except (TypeError, ValueError):
+            return False
+        if size > PLAN_INPUTS_MAX_BYTES_PER_DAY:
+            self._plan_inputs_refused += 1
+            return False
         current = (self.get_day(day) or {}).get(SECTION_PLAN_INPUTS, {})
         records = current.get("records")
         records = list(records) if isinstance(records, list) else []
         records.append(record)
-        return self.merge_section(
-            day,
-            SECTION_PLAN_INPUTS,
-            {"records": records[-PLAN_INPUTS_MAX_PER_DAY:]},
-        )
+        records = records[-PLAN_INPUTS_MAX_PER_DAY:]
+        total = sum(_json_size(r) for r in records)
+        while len(records) > 1 and total > PLAN_INPUTS_MAX_BYTES_PER_DAY:
+            total -= _json_size(records.pop(0))
+        return self.merge_section(day, SECTION_PLAN_INPUTS, {"records": records})
 
     def _prune(self) -> None:
         """Drop days and sections past their retention (marks months dirty)."""
