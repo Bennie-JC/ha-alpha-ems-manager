@@ -342,6 +342,7 @@ from .const import (
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_STEERING,
     DEFAULT_WRITE_BUDGET_CONSTRAINT,
+    DISPATCH_LIMIT_GRID_IMPORT_LIMIT,
     DISPATCH_LIMIT_LOAD_ABOVE_FORECAST_PAUSED,
     DISPATCH_LIMIT_LOAD_ABOVE_FORECAST_REDUCED,
     DISPATCH_LIMIT_NONE,
@@ -778,6 +779,7 @@ from .ems.tariffs.status_check import (
     check_next_year,
 )
 from .ems_bridge import (
+    effective_grid_import_limit_kw,
     entry_options,
     resolve_coordinator_efficiency,
     settlement_assumptions,
@@ -4239,6 +4241,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: the last *calculated* one: the deadband exists to compare against what
         #: is on the wire.
         self._applied_setpoint_kw: float | None = None
+        #: Last grid-import guard result (diagnostics); ``None`` without a limit.
+        self._grid_import_guard: dict[str, Any] | None = None
         # **When the setpoint last moved, and by how much.** beta.34, for balance
         # regime attribution only -- nothing in the control path reads either.
         # Kept here rather than derived from ``_last_control_write`` because that
@@ -11315,6 +11319,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
                 if decision is not None:
                     self._note_quarter_clamp(decision.limited_by)
+                    self._note_grid_import_guard(decision)
                     return decision
         return self._setpoint_for(
             None if self._carried is None else self._carried.target, now
@@ -11372,7 +11377,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if live is None:
             return None
         house_kw, pv_kw, _grid_kw = live
-        return decide_setpoint(
+        decision = decide_setpoint(
             desired_grid_kw=target.desired_grid_kw,
             house_load_kw=house_kw,
             pv_kw=pv_kw,
@@ -11380,6 +11385,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             last_applied_kw=self._applied_setpoint_kw,
             charge_only=True,
         )
+        self._note_grid_import_guard(decision)
+        return decision
 
     @callback
     def _charge_limits(self, target: Any, now: datetime) -> ChargeLimits:
@@ -11468,7 +11475,63 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             inverter_kw=inverter_kw,
             remaining_grid_kw=grid_kw,
             headroom_kw=None if demand is None else demand.ceiling_kw,
+            grid_limit_kw=self._grid_import_allowance_kw(),
         )
+
+    def _note_grid_import_guard(self, decision: Any) -> None:
+        """Record in the guard block whether this decision was cut by the limit."""
+        guard = self._grid_import_guard
+        if guard is None or decision is None:
+            return
+        if decision.limited_by != DISPATCH_LIMIT_GRID_IMPORT_LIMIT:
+            return
+        guard["limited"] = True
+        guard["reduction_kw"] = max(
+            0.0, abs(decision.calculated_kw) - abs(decision.applied_kw)
+        )
+
+    def _grid_import_allowance_kw(self) -> float | None:
+        """Return the charge power that keeps measured import under the limit.
+
+        **The identity, confirmed.** ``required_dispatch_kw`` is ``house - pv -
+        desired_grid`` and ``PowerFlows`` carries the battery charge separately,
+        so ``house_kw`` from :meth:`_live_kw` is the non-battery consumption: it
+        excludes the battery charge and includes the car and boiler when they sit
+        inside the house-load sensor. Grid import is therefore ``house - pv +
+        charge`` and the allowance is ``limit - (house - pv)``. The car is counted
+        only through house load; ``ev_power_entity`` is never read here.
+
+        ``None`` means no clamp (no effective limit, or no usable reading); ``0.0``
+        is a valid full cut. The result is kept in ``_grid_import_guard`` for the
+        diagnostics block. Writes nothing.
+        """
+        limit = effective_grid_import_limit_kw(entry_options(self))
+        if limit is None:
+            self._grid_import_guard = None
+            return None
+        live = self._live_kw()
+        if live is None:
+            self._grid_import_guard = {
+                "limit_kw": limit,
+                "non_battery_import_kw": None,
+                "measured_import_kw": None,
+                "allowed_charge_kw": None,
+                "reduction_kw": None,
+                "limited": False,
+            }
+            return None
+        house_kw, pv_kw, grid_kw = live
+        non_battery_kw = house_kw - pv_kw
+        allowed_kw = max(0.0, limit - non_battery_kw)
+        self._grid_import_guard = {
+            "limit_kw": limit,
+            "non_battery_import_kw": non_battery_kw,
+            "measured_import_kw": grid_kw,
+            "allowed_charge_kw": allowed_kw,
+            "reduction_kw": None,
+            "limited": False,
+        }
+        return allowed_kw
 
     def _holds_pv_off_claim(self) -> bool:
         """Whether the EMS commanded PV off and has not restored it on."""

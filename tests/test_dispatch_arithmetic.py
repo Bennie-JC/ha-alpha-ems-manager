@@ -667,3 +667,17 @@ def test_both_values_bound_the_deadman_at_180_seconds() -> None:
     assert max(DISPATCH_DEADMAN_MINUTES) * 60 <= 180, "never a longer horizon"
     assert LEGACY_DISPATCH_DEADMAN_MINUTES == (20, 25)
     assert not set(LEGACY_DISPATCH_DEADMAN_MINUTES) & set(DISPATCH_DEADMAN_MINUTES)
+
+
+def test_grid_import_clamp_reports_its_own_reason_not_the_export_one() -> None:
+    """Slot seven is the import limit; ``grid_limit`` stays the export bound."""
+    from custom_components.alpha_ems_manager.const import (
+        DISPATCH_LIMIT_GRID_IMPORT_LIMIT,
+        DISPATCH_LIMIT_GRID_LIMIT,
+    )
+
+    assert DISPATCH_LIMIT_GRID_IMPORT_LIMIT == "grid_import_limit"
+    assert DISPATCH_LIMIT_GRID_IMPORT_LIMIT != DISPATCH_LIMIT_GRID_LIMIT
+    assert DISPATCH_CLAMP_ORDER[6] == DISPATCH_LIMIT_GRID_IMPORT_LIMIT
+    assert DISPATCH_LIMIT_GRID_LIMIT not in DISPATCH_CLAMP_ORDER
+    assert dict(_CLAMP_FIELDS)["grid_limit_kw"] == DISPATCH_LIMIT_GRID_IMPORT_LIMIT

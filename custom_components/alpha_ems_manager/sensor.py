@@ -1408,6 +1408,30 @@ def _expectation_day_or_forecast(coordinator: AlphaEmsCoordinator, day_offset: i
     return _forecast_only_day(coordinator, day_offset)
 
 
+#: The names a house-load scope is built from: the keys of ``components_kwh`` plus
+#: ``base``. Heating and cooling only ever appears as ``airco``.
+_LOAD_SCOPE_NAMES = ("base", "ev", "boiler", "airco", "other")
+
+
+def _scope_attributes(
+    covers: str, includes: list[str], flexible_kwh: float
+) -> dict[str, Any]:
+    """The self-describing scope shared by the three house-load sensors."""
+    return {
+        "covers": covers,
+        "includes": includes,
+        "excludes": [n for n in _LOAD_SCOPE_NAMES if n not in includes],
+        "flexible_kwh": _round(flexible_kwh),
+    }
+
+
+def _day_residual_kwh(day: Any) -> float:
+    """Sum of the load-flow residual of a plan day (0.0 without one)."""
+    flow = getattr(day, "flow", None)
+    residual = getattr(flow, "residual", ())
+    return sum(r for r in residual if r is not None)
+
+
 def _legacy_source_attributes(
     coordinator: AlphaEmsCoordinator, day_offset: int
 ) -> dict[str, Any]:
@@ -1421,7 +1445,12 @@ def _legacy_source_attributes(
     if split is None:
         return attrs
     attrs.update(
-        includes=["base", "ev"],
+        _scope_attributes(
+            "plan_remaining_today" if day_offset == 0 else "whole_day",
+            ["base", "ev"],
+            split["ev"],
+        ),
+        residual_kwh=0.0,
         base_kwh=_round(split["base"]),
         ev_kwh=_round(split["ev"]),
         components={},
@@ -1463,12 +1492,26 @@ def _source_attributes(
         attrs["base_kwh"] = _round(split["base"])
         attrs["ev_kwh"] = _round(split["ev"])
         attrs["components"] = {k: _round(v) for k, v in split["components"].items()}
+        residual = _day_residual_kwh(day)
+        # The state is base + flexible + residual: the residual is not base.
+        attrs["base_kwh"] = _round(split["base"] - residual)
+        flexible = split["ev"] + sum(split["components"].values())
     else:
+        residual = _day_residual_kwh(day)
+        flexible = sum(day.components_kwh.values())
         attrs["base_kwh"] = attrs["base_load_kwh"]
         attrs["ev_kwh"] = _round(day.components_kwh.get("ev", 0.0))
         attrs["components"] = {
             k: _round(v) for k, v in day.components_kwh.items() if k != "ev"
         }
+    attrs.update(
+        _scope_attributes(
+            "plan_remaining_today" if day_offset == 0 else "whole_day",
+            attrs["includes"],
+            flexible,
+        ),
+        residual_kwh=_round(residual),
+    )
     return attrs
 
 
@@ -4810,7 +4853,7 @@ def _base_attributes(
             "base_kwh": value,
             "source": "learned_baseline",
             "model_days": None if forecast is None else forecast.source_days,
-            "includes": ["base"],
+            **_scope_attributes("learned_baseline", ["base"], 0.0),
         }
 
     return attributes

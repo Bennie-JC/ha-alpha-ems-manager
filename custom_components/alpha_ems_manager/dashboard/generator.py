@@ -299,6 +299,74 @@ def _fill(template: str, values: dict[str, str]) -> str:
     return template
 
 
+_ENERGY_QUANTITIES = ("pv", "house", "charge", "discharge", "import", "export")
+_ENERGY_PERIODS = ("rest_of_today", "tomorrow", "horizon")
+
+
+def _energy_cell(expr: str) -> str:
+    """One table cell: the number rounded to one decimal, else a dash."""
+    return (
+        "{% set v = " + expr + " %}"
+        "{% if v is number %}{{ v | round(1) }}{% else %}-{% endif %}"
+    )
+
+
+def _energy_expectation_card(totals: str, cost: str, t: TitleLookup) -> dict[str, Any]:
+    """Markdown table: quantity x period, plus the horizon bounds as footer.
+
+    Reads ``plan_totals`` (and the horizon fields) of ``totals`` and the
+    ``tomorrow_eur`` / ``horizon_eur`` attributes of ``cost``. An unavailable
+    sensor gives ``None`` from ``state_attr``, so every cell shows a dash.
+    """
+    head = "| | " + " | ".join(t(f"energy_col_{p}") for p in _ENERGY_PERIODS) + " |"
+    lines = [
+        "{% set pt = state_attr('" + totals + "', 'plan_totals') %}",
+        head,
+        "|---|---:|---:|---:|",
+    ]
+    for q in _ENERGY_QUANTITIES:
+        cells = [
+            _energy_cell(f"pt['{p}']['{q}'] if pt else none") for p in _ENERGY_PERIODS
+        ]
+        lines.append(f"| {t(f'energy_row_{q}')} | " + " | ".join(cells) + " |")
+    today = "states('" + cost + "') | float(none)"
+    cost_exprs = (
+        today,
+        "state_attr('" + cost + "', 'tomorrow_eur')",
+        "state_attr('" + cost + "', 'horizon_eur')",
+    )
+    lines.append(
+        f"| {t('energy_row_cost')} | "
+        + " | ".join(_energy_cell(x) for x in cost_exprs)
+        + " |"
+    )
+    footer = []
+    for label, attr in (
+        ("energy_horizon_start", "horizon_start"),
+        ("energy_horizon_end", "horizon_end"),
+        ("energy_prices_estimated_from", "prices_estimated_from"),
+    ):
+        footer.append(
+            f"**{t(label)}:** "
+            f"{{{{ state_attr('{totals}', '{attr}') | default('-', true) }}}}"
+        )
+    return {
+        "type": "markdown",
+        "title": t("card_energy_expectation"),
+        "content": "\n".join(lines) + "\n\n" + " \u00b7 ".join(footer),
+    }
+
+
+def _energy_cards(
+    e: Callable[[str], str | None], t: TitleLookup
+) -> list[dict[str, Any]]:
+    totals = e(const.SENSOR_EXPECTED_NET_IMPORT)
+    cost = e(const.SENSOR_EXPECTED_ENERGY_COST)
+    if totals is None or cost is None:
+        return []
+    return [_energy_expectation_card(totals, cost, t)]
+
+
 def _plan_cards(
     e: Callable[[str], str | None], t: TitleLookup, has_battery: bool
 ) -> list[dict[str, Any] | None]:
@@ -759,7 +827,10 @@ def build_dashboard(
             "expectations",
             t("view_expectations"),
             "mdi:calendar-today",
-            [_entities(keys(*expected), t("card_expected_today_tomorrow"))],
+            [
+                _entities(keys(*expected), t("card_expected_today_tomorrow")),
+                *_energy_cards(e, t),
+            ],
         )
     )
 

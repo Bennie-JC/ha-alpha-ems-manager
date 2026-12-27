@@ -4354,6 +4354,10 @@ DISPATCH_LIMIT_REMAINING_GRID_ENERGY: Final = "remaining_grid_energy"
 DISPATCH_LIMIT_HEADROOM: Final = "headroom"
 DISPATCH_LIMIT_EXPORT_SAFETY: Final = "export_safety"
 DISPATCH_LIMIT_GRID_LIMIT: Final = "grid_limit"
+#: A charge was cut so the measured import stays under the effective grid import
+#: limit (house load plus the planned charge would have exceeded it). Distinct from
+#: :data:`DISPATCH_LIMIT_GRID_LIMIT`, which is the export bound.
+DISPATCH_LIMIT_GRID_IMPORT_LIMIT: Final = "grid_import_limit"
 DISPATCH_LIMIT_QUANTISATION: Final = "quantisation"
 DISPATCH_LIMIT_DIRECTION_GATE: Final = "direction_gate"
 DISPATCH_LIMIT_DEADBAND: Final = "deadband"
@@ -4427,7 +4431,7 @@ DISPATCH_CLAMP_ORDER: Final = (
     DISPATCH_LIMIT_REMAINING_GRID_ENERGY,
     DISPATCH_LIMIT_HEADROOM,
     DISPATCH_LIMIT_EXPORT_SAFETY,
-    DISPATCH_LIMIT_GRID_LIMIT,
+    DISPATCH_LIMIT_GRID_IMPORT_LIMIT,
     DISPATCH_LIMIT_QUANTISATION,
 )
 
