@@ -3449,6 +3449,10 @@ def _savings_definitions_block(
     Reads the existing readers and the finance days block; computes nothing new.
     ``figures`` is keyed by figure name; each entry has ``level``, ``days`` and
     ``window`` (``days`` 0 and ``window`` None while nothing is counted).
+
+    The reconciliation block's "stored-term sum" is the ledger ``soc_adjust_eur``
+    plus the finance ``load_basis_offset_eur`` of a day; the rest of the ledger
+    versus evaluation difference stays unexplained. No cause is claimed.
     """
     from .sensor_provider import (
         SAVINGS_BASIS,

@@ -227,8 +227,15 @@ def savings_reconciliation(
     both days (stored-value rate, SoC start/end, ``soc_adjust_eur``,
     ``stored_value_eur``, ``load_basis_offset_eur``, ``day_path_gap_eur``; ``None``
     when missing) and the two plain differences of rate and SoC end; no cause is
-    claimed. ``ledger_headline`` and ``evaluation_headline``
-    (``value``, ``days``, ``window``) are the figures each path reports today.
+    claimed. Each row also has ``terms`` (``ledger_soc_adjust_eur`` and
+    ``load_basis_offset_eur``, each as stored or ``None``), ``explained_eur`` (the
+    "stored-term sum": both terms added, ``None`` when either is missing, never 0)
+    and ``unexplained_eur`` (``difference_eur`` minus ``explained_eur``, ``None``
+    when either is missing). The remainder holds everything not stored, such as
+    the baseline's own SoC-change value. ``common_total_explained_eur`` and
+    ``common_total_unexplained_eur`` sum only rows where both exist. The sum is a
+    reading instrument, not a proven cause. ``ledger_headline`` and
+    ``evaluation_headline`` (``value``, ``days``, ``window``) are the figures each path reports today.
     """
     ledger: dict[str, tuple[float | None, str | None]] = {}
     ledger_src: dict[str, Any] = {}
@@ -263,6 +270,8 @@ def savings_reconciliation(
     rows: list[dict[str, Any]] = []
     total_ledger = total_eval = 0.0
     counted: list[str] = []
+    total_explained = total_unexplained = 0.0
+    explained_days = 0
     for key in sorted(set(ledger) & set(evaluation)):
         led, led_reason = ledger[key]
         ev, ev_reason = evaluation[key]
@@ -283,6 +292,16 @@ def savings_reconciliation(
         led_rate = _l("stored_value_rate_eur_kwh")
         ev_rate = _f("stored_value_rate_eur_kwh")
         led_soc_end = _l("soc_end_kwh")
+        soc_adjust = _l("soc_adjust_eur")
+        offset = _f("load_basis_offset_eur")
+        explained = (
+            None if soc_adjust is None or offset is None else soc_adjust + offset
+        )
+        unexplained = None if diff is None or explained is None else diff - explained
+        if explained is not None and unexplained is not None:
+            total_explained += explained
+            total_unexplained += unexplained
+            explained_days += 1
         ev_soc_end = _f("soc_end_kwh")
         rows.append(
             {
@@ -309,6 +328,12 @@ def savings_reconciliation(
                 ),
                 "load_basis_offset_eur": _f("load_basis_offset_eur"),
                 "day_path_gap_eur": _f("day_path_gap_eur"),
+                "terms": {
+                    "ledger_soc_adjust_eur": soc_adjust,
+                    "load_basis_offset_eur": offset,
+                },
+                "explained_eur": explained,
+                "unexplained_eur": unexplained,
             }
         )
     ledger_headline = ledger_headline or {}
@@ -321,6 +346,8 @@ def savings_reconciliation(
         "common_total_ledger_eur": total_ledger if counted else None,
         "common_total_evaluation_eur": total_eval if counted else None,
         "common_total_difference_eur": total_ledger - total_eval if counted else None,
+        "common_total_explained_eur": total_explained if explained_days else None,
+        "common_total_unexplained_eur": (total_unexplained if explained_days else None),
         "ledger_headline": _headline(
             ledger_headline.get("value"),
             ledger_headline.get("days"),
