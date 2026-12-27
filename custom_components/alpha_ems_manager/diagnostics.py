@@ -31,6 +31,7 @@ from . import AlphaEmsConfigEntry, storage_reader
 from .alphaess_adapter import read_snapshot
 from .backup_reserve import (
     FINANCIAL_CHARGE_PROTECT_WRITES,
+    FINANCIAL_HOLD_MIN_BENEFIT_EUR,
     FINANCIAL_RESTORE_RESERVED_WRITES,
 )
 from .const import (
@@ -103,6 +104,7 @@ from .ems.execution.decision import as_view as decision_view
 from .ems.execution.room_block import RoomBlockState, block_reason
 from .ems.execution.rooms import read_rooms
 from .ems.execution.translate import DWELL_SMOOTHED, plan_to_quarter_rows
+from .ems.execution.write_feasibility import hold_gate_benefit_choices
 from .ems.forecast.backtest import build_days, run_backtest
 from .ems.forecast.challenger import MIN_SCORED_STEPS, read_gate
 from .ems.forecast.device_demand import MIN_DAYS
@@ -1939,17 +1941,54 @@ def _write_feasibility_block(coordinator: Any) -> dict[str, Any]:
             "cost_with": None,
             "cost_without": None,
         },
+        "hold_gate_benefit_shadow": {
+            "available": False,
+            "plan_benefit_eur": None,
+            "holding_value_eur": None,
+            "chosen_eur": None,
+            "would_change_outcome": False,
+        },
     }
     shadow = getattr(coordinator, "write_feasibility_shadow", None)
     if isinstance(shadow, dict):
         for key in block:
-            if key in shadow and key != "lp_constraint":
+            if key in shadow and key not in (
+                "lp_constraint",
+                "hold_gate_benefit_shadow",
+            ):
                 block[key] = shadow[key]
     record = getattr(getattr(coordinator, "ems_shadow", None), "write_budget", None)
     if isinstance(record, dict):
         for key in block["lp_constraint"]:
             if key in record:
                 block["lp_constraint"][key] = record[key]
+    with contextlib.suppress(Exception):  # diagnostics never raise
+        held = getattr(coordinator, "holding_benefit", None)
+        choices = hold_gate_benefit_choices(
+            getattr(
+                getattr(coordinator, "decision_explanation", None),
+                "benefit_eur",
+                None,
+            ),
+            held.get("benefit_eur") if isinstance(held, dict) else None,
+        )
+        legacy = choices["legacy_eur"]
+        chosen = choices["candidate_eur"]
+        if choices["plan_benefit_eur"] is not None or (
+            choices["holding_value_eur"] is not None
+        ):
+            hurdle = FINANCIAL_HOLD_MIN_BENEFIT_EUR
+            block["hold_gate_benefit_shadow"] = {
+                "available": True,
+                "plan_benefit_eur": choices["plan_benefit_eur"],
+                "holding_value_eur": choices["holding_value_eur"],
+                "chosen_eur": chosen,
+                "would_change_outcome": (
+                    legacy is not None
+                    and chosen is not None
+                    and (legacy < hurdle) != (chosen < hurdle)
+                ),
+            }
     return block
 
 
