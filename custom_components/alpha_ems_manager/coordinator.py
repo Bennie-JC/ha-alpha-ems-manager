@@ -261,6 +261,7 @@ from .const import (
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_PERMIT_BATTERY,
+    CONF_PLAN_QUARTER_START_SOC_ANCHOR,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PROBE_HUB,
     CONF_PROBE_INTERVAL,
@@ -346,6 +347,7 @@ from .const import (
     DEFAULT_MARGINAL_WEAR_FLOOR,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
+    DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_STEERING,
     DEFAULT_WRITE_BUDGET_CONSTRAINT,
@@ -2290,6 +2292,9 @@ class SourceConfig:
     dry_run: bool = DEFAULT_DRY_RUN
     #: Plan-authority switch (default off). Plumbing only: nothing reads it yet.
     execution_single_authority: bool = DEFAULT_EXECUTION_SINGLE_AUTHORITY
+    #: Quarter-start SoC anchor switch (default off). Plumbing only: the bridge
+    #: snapshot carries it, nothing reads it yet.
+    plan_quarter_start_soc_anchor: bool = DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR
     #: Install and update the managed dashboard (off: leave it as it is).
     auto_dashboard: bool = DEFAULT_AUTO_DASHBOARD
     #: ``model|firmware`` entries the extended dispatch gate accepts; empty = none.
@@ -2523,6 +2528,13 @@ class SourceConfig:
             execution_single_authority=(
                 value(
                     CONF_EXECUTION_SINGLE_AUTHORITY, DEFAULT_EXECUTION_SINGLE_AUTHORITY
+                )
+                is True
+            ),
+            plan_quarter_start_soc_anchor=(
+                value(
+                    CONF_PLAN_QUARTER_START_SOC_ANCHOR,
+                    DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
                 )
                 is True
             ),

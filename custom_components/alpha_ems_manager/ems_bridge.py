@@ -119,6 +119,7 @@ from .ems.tariffs.marginal_export import marginal_export_prices
 from .ems.tariffs.model import TariffRules, quarter_prices
 from .ems.tariffs.netting_headroom import NettingHeadroom
 from .ems.tariffs.year_totals import YearTotals
+from .net_return import _quarter_floor
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -348,6 +349,10 @@ class BridgeSnapshot:
     # Cap of the forecast-uncertainty export margin (EUR per exported AC kWh);
     # 0 disables it. Only ever part of ``Problem.export_margin_eur_kwh``.
     export_uncertainty_cap_eur_per_kwh: float = 0.0
+    # Option flag and the battery SoC at the start of the running quarter (kWh; None
+    # when unknown or stale). Carried only: nothing reads either field yet.
+    plan_quarter_start_soc_anchor: bool = False
+    quarter_start_soc_kwh: float | None = None
     # Longest horizon to plan (quarters); above MAX_STEPS a 192-step fallback
     # problem is built as well.
     horizon_steps: int = MAX_STEPS
@@ -2044,6 +2049,29 @@ def efficiency_evidence_fields(learned: Any) -> dict[str, Any]:
 
 
 # Attribute names read from the coordinator (all optional, read-only).
+def _finite_number(x: Any) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def _quarter_start_soc_kwh(
+    quarter_key: Any, soc_first_percent: Any, capacity_kwh: Any, now: datetime
+) -> float | None:
+    """The SoC at the start of the running quarter in kWh, or None.
+
+    None when the coordinator's quarter is not the quarter of ``now`` (stale), or
+    the percent or the capacity is missing, non-finite or not usable.
+    """
+    if not isinstance(quarter_key, datetime) or quarter_key.tzinfo is None:
+        return None
+    if quarter_key.astimezone(UTC) != _quarter_floor(now):
+        return None
+    if not _finite_number(soc_first_percent) or not _finite_number(capacity_kwh):
+        return None
+    if capacity_kwh <= 0:
+        return None
+    return float(soc_first_percent) / 100.0 * float(capacity_kwh)
+
+
 def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot:
     """Read the coordinator into a snapshot; only ``getattr``, never writes."""
     cfg = getattr(coordinator, "config", None)
@@ -2107,6 +2135,13 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         ),
         battery_hold_threshold_eur_per_kwh=c("battery_hold_threshold_eur_per_kwh", 0.0),
         export_uncertainty_cap_eur_per_kwh=c("export_uncertainty_cap_eur_per_kwh", 0.0),
+        plan_quarter_start_soc_anchor=c("plan_quarter_start_soc_anchor", False) is True,
+        quarter_start_soc_kwh=_quarter_start_soc_kwh(
+            g("_quarter_key"),
+            g("_quarter_soc_first"),
+            c("battery_capacity_kwh"),
+            now,
+        ),
     )
 
 

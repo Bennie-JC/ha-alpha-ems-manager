@@ -70,12 +70,21 @@ def test_charge_gap_equals_first_block_alone():
 
 def test_export_contiguous_golden():
     t = ems_runner.lp_export_target(_block("export", 0, 8), NOW, 0.0)
-    assert t == GOLDEN_EXPORT
+    # Additive only (#4498): the recorded dict plus the two basis keys.
+    assert t == {
+        **GOLDEN_EXPORT,
+        "battery_target_basis": "battery_ac_discharge_energy",
+        "grid_target_basis": "net_meter_export_energy",
+    }
 
 
 def test_charge_contiguous_golden():
     t = ems_runner.lp_target(_block("charge", 0, 8), NOW, 0.0)
-    assert t == GOLDEN_CHARGE
+    assert t == {
+        **GOLDEN_CHARGE,
+        "battery_target_basis": "battery_ac_charge_energy",
+        "grid_target_basis": "net_meter_import_energy",
+    }
 
 
 @pytest.mark.parametrize("action", ["export", "charge"])
