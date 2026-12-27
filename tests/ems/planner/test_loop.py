@@ -353,15 +353,41 @@ def test_impossible_boiler_constraint_still_gives_the_battery_plan() -> None:
     assert "boiler_buffer" not in out.plan.loads
 
 
-def test_non_boiler_infeasibility_is_not_hidden_by_the_retry() -> None:
+def test_infeasible_with_cap_retries_once_without_the_cap() -> None:
     pytest.importorskip("highspy")
     calls: list[Problem] = []
     problem = _boiler_problem()
     # An empty battery, no PV and a zero import limit cannot serve the load.
     problem = Problem(**{**problem.__dict__, "soc0_kwh": 0.0, "max_import_kw": 0.0})
     out = _loop(_real_solve(calls)).step(T0, _inputs(problem=problem))
-    assert (out.status, out.plan, out.boiler_dropped) == ("infeasible", None, False)
+    assert out.status == "ok"
+    assert out.plan is not None
+    assert out.dropped_devices == ("boiler", "import_limit")
+    assert out.dropped_reasons["import_limit"] == "import_limit_infeasible"
+    assert calls[-1].max_import_kw is None and calls[-1].loads == ()
+    assert [c.max_import_kw for c in calls[:-1]] == [0.0] * (len(calls) - 1)
+
+
+def test_cap_only_problem_retries_without_the_cap() -> None:
+    pytest.importorskip("highspy")
+    calls: list[Problem] = []
+    problem = Problem(**{**_problem().__dict__, "soc0_kwh": 0.0, "max_import_kw": 0.0})
+    out = _loop(_real_solve(calls)).step(T0, _inputs(problem=problem))
+    assert (out.status, out.dropped_devices) == ("ok", ("import_limit",))
     assert len(calls) == 2
+
+
+def test_uncapped_infeasibility_never_runs_the_cap_retry() -> None:
+    calls: list[Problem] = []
+
+    def solve(problem, limit):
+        calls.append(problem)
+        raise SolveError("x")
+
+    out = _loop(solve).step(T0, _inputs(problem=_boiler_problem()))
+    assert out.status == "infeasible"
+    assert len(calls) == 2
+    assert all(c.max_import_kw is None for c in calls)
 
 
 def test_no_boiler_means_no_retry() -> None:
