@@ -266,3 +266,8 @@ tools/timings-*.xml
 
 # Local AI working files
 .local-ai/
+
+# Private e2e year-boundary inputs (real home history): never commit
+tests/ems/e2e_year_boundary/private/
+tests/ems/e2e_year_boundary/**/history*.csv
+tests/ems/e2e_year_boundary/**/*private*
