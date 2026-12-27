@@ -22,6 +22,8 @@ from custom_components.alpha_ems_manager.switch import AlphaEmsEvChargeNowSwitch
 TZ = ZoneInfo("Europe/Amsterdam")
 NOW = datetime(2027, 1, 5, 10, 7, tzinfo=TZ)
 OPTS = {
+    # Charge stop bound off: these tests pin the plan without it.
+    "ev_charge_stop_time": "",
     "ev_planning_enabled": True,
     "ev_departure_time": "23:00:00",
     "ev_required_energy_kwh": 10.0,

@@ -30,6 +30,8 @@ N = 96
 DT = 0.25
 T0 = datetime(2027, 1, 5, 8, 0, tzinfo=UTC)
 OPTS = {
+    # Charge stop bound off: these tests pin the plan without it.
+    "ev_charge_stop_time": "",
     "ev_planning_enabled": True,
     "ev_departure_time": "17:00:00",
     "ev_required_energy_kwh": 10.0,

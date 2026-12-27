@@ -122,6 +122,8 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "ev_energy_correction",
         "ev_target_soc_override",
         "ev_soc_max_age_min",
+        "ev_charge_stop_enabled",
+        "ev_charge_stop_time",
         "ev_window_end",
         "ev_window_start",
         "export_floor_eur_kwh",
