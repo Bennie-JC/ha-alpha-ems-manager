@@ -97,13 +97,15 @@ Horizon: both production paths are day-ahead per-day forecasts, so this
 scenario measures day-level accuracy only. There is no 24 h vs 48 h split; the
 48 h horizon belongs to the LP re-plan loop scenario.
 
-Included and replayed: the work of #4339, #4341, #4342, #4343 and #4348 is on
-this branch and the harness replays it (ratio2 factors, absence flag, intraday
-replay).
+Included and replayed: the work of #4339, #4341, #4342 and #4343 is on this
+branch and the harness replays it (ratio2 factors, absence flag, intraday
+replay and the flagged-day counts).
 
-On the branch but not replayed: #4340, #4344 and #4347 are on this branch, but
-this harness does not replay them. They change the production plan load and the
-learning data persistence, not the day-level forecast comparison.
+On the branch but not replayed: #4340, #4344, #4347 and #4348 are on this
+branch, but this harness does not replay them. #4340 and #4347 change the
+production plan load, #4344 the learning data persistence and #4348 the
+production monitoring basis (base-load champion storage, pooled window bias),
+not the day-level forecast comparison.
 
 ### Cost comparison on the re-plan loop
 
