@@ -144,6 +144,8 @@ async def test_diagnostics_report_every_documented_section(
         "hold_value_shadow",
         # When the current LP plan was computed (#2823).
         "plan_meta",
+        # Why the plan may leave energy above reserve unused (#4511).
+        "plan_residual_explain",
         # Stored finance day rows and their aggregates (#2824).
         "finance_days",
         "savings_definitions",

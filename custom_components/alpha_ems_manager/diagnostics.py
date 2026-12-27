@@ -157,6 +157,7 @@ from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.hold_settlement import SCHEMA as HOLD_SETTLEMENT_SCHEMA
 from .ems.insight.performance_windows import build_performance_windows, hold_counts
 from .ems.insight.plan_execution import planned_vs_ceiling
+from .ems.insight.plan_residual import build as build_plan_residual
 from .ems.insight.practice_evidence import (
     PRACTICE_RESTART_WINDOW_QUARTERS,
     build_practice_evidence,
@@ -3951,6 +3952,37 @@ def _hold_value_shadow_block(coordinator: Any) -> dict[str, Any]:
     return dict(shadow)
 
 
+def _plan_residual_explain_block(coordinator: Any) -> dict[str, Any]:
+    """Why the plan may leave energy above reserve unused overnight (#4511).
+
+    Read-only; any failure gives null fields, never an error.
+    """
+    view = reserve_kwh = rows = raw = hurdle = None
+    try:
+        view = coordinator.display_plan_view()
+        if view is not None:
+            allow = bool(getattr(coordinator.config, "allow_grid_charging", True))
+            rows = plan_to_quarter_rows(view.plan, view.anchor, allow)
+            raw = plan_to_quarter_rows(view.plan, view.anchor, allow, False)
+        plan = getattr(coordinator, "battery_plan", None)
+        limits = getattr(getattr(plan, "state", None), "limits", None)
+        reserve = getattr(plan, "reserve", None)
+        if limits is not None and reserve is not None:
+            reserve_kwh = limits.energy_for_soc(reserve.write_floor_percent)
+        hurdle = hurdle_report(coordinator, dt_util.now())
+    except Exception:  # a diagnostics block never breaks the report
+        view = rows = raw = hurdle = None
+    insight = getattr(coordinator, "insight", None)
+    return build_plan_residual(
+        view=view,
+        raw_rows=raw or (),
+        smoothed_rows=rows or (),
+        reserve_kwh=reserve_kwh,
+        hurdle=hurdle,
+        terminal_basis=getattr(insight, "plan_terminal_basis", None),
+    )
+
+
 def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
     """The one wear value the plan and the counters use, and where it came from."""
     wear = resolved_wear_dc(coordinator, apply_raise=WEAR_APPLY_RAISE)
@@ -5146,6 +5178,7 @@ async def async_get_config_entry_diagnostics(
     report["wear_cost"] = _wear_cost_block(coordinator)
     report["hold_value_shadow"] = _hold_value_shadow_block(coordinator)
     report["plan_meta"] = _plan_meta_block(coordinator)
+    report["plan_residual_explain"] = _plan_residual_explain_block(coordinator)
     report["finance_days"] = _finance_days_block(coordinator)
     report["savings_definitions"] = _savings_definitions_block(
         coordinator, report["finance_days"]
