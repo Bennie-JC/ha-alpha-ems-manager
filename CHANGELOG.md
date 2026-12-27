@@ -23,6 +23,10 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.113.md`](docs/ems-ng/
 - Daily report: new `ems/insight/negative_prices.py` (`day_negative_prices`, `rolling_negative_prices`) with the negative-price import and export quarters, what the EMS did in them and the euros, in diagnostics (`negative_prices`, 7 and 30 days) and decision-row fields. Documented in `docs/ems-ng/NEGATIVE_PRICE_FIELDS.md` (#4368).
 - Simulation harness `tools/simulation/` (input bundle format and loader, `assumptions.json`, privacy guard with an input sha256, synthetic fixture) (#4360) and an hourly re-plan loop that runs the production LP over a 48 h horizon and writes `results.json` (`tools/strategy_sim.py` factored with `build_specs`) (#4361). Scenarios `beta113_vs_beta112`: the load-forecast shadows replayed on a historical bundle (#4362) and their LP cost impact on the re-plan harness (#4363). Tooling only; nothing here runs in the integration.
 - `docs/CONTRIBUTING.md`: every simulation or backtest keeps its scripts and assumptions (#4359).
+- Shadow measurement of the write-budget constrained LP: while `write_budget_constraint` is off (the default) the constrained LP is solved beside the live plan and its result is shown in a new `lp_shadow` diagnostics block. Shadow only; it never steers the plan or a write (#4398).
+- Diagnostics: `load_components.load_source` names the load series (`weather`, `learned` or `legacy`) the last plan was built on, with `fallback_reason` and `promotion_gate_switched` (line-115 port: #4389/#4390, #4412/#4409).
+- `battery_planned_power` shows `admitted_power_kw`, the average power of the admitted plan row for the same quarter, beside the LP power (line-115 port: #4393, #4397, PRs #4394, #4399; port #4409).
+- Dashboard plan view: the action now is separated from the next planned action, which shows its start time (#4406, PR #4408).
 
 ### Changed
 
@@ -32,10 +36,16 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.113.md`](docs/ems-ng/
 - `next_planned_action.planned_kwh` shows the planned LP energy of the action's own quarters, never the room to 100 %; with none it is null with `planned_kwh_reason` `no_planned_energy_in_window` (#4333).
 - When `quarter_decision` has reason `below_reserve`, the decision view also names the rounded write floor (`floor_pct`, `floor_basis` `rounded_write_floor`). Display only (#4332).
 - EV sensors state `applicable: false` and `not_applicable_reason` `ev_not_connected` while no EV is connected (#4334).
+- Export price sensor: `plan_export_basis` follows the strategy regime of the shown quarter (#4405, PR #4407).
+- `usable_energy` is counted above the rounded write floor, with `usable_above_resolved_floor_kwh` for the figure above the resolved floor (line-115 port, #4409).
+- Write feasibility: a hold that the active backup-reserve raise already covers counts no write in the replay (#4395, PR #4415).
+- LP charge ceiling: the learned table stays active when a higher SoC band has a higher limit; the bands are normalised (#4396, PR #4413).
 
 ### Fixed
 
 - `readback_age_s` and the differs-since age on the next_action sensor are clamped at 0 and never negative (`backup_reserve.py`) (#4331).
+- Plan ownership repair (#4400 and follow-ups #4401, #4402, #4404; PRs #4401, #4402, #4404): the newest publication governs at quarter boundaries, a governing row persists across restart, a decision hold stops a running dispatch, every early stop and off-to-on start is recorded, a landed reset clears the applied setpoint, and stale admitted rows that a newer publication drops are superseded.
+- A newer completed `net_export` publication supersedes a frozen `grid_charge` schedule so the export row starts in the same quarter (#4410, PR #4414). A code fix was needed: the admission rule was changed, with regression tests.
 
 ### Tests
 

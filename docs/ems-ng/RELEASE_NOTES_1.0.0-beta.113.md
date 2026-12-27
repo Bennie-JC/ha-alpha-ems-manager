@@ -32,6 +32,14 @@ other. `release.yml` is dispatched only when they are green.
 - **Evidence (#4366, #4367, #4368):** quarter history price fields, utilisation versus perfect foresight and a negative-price daily report section. Diagnostics only.
 - **Sensors (#4331, #4332, #4333, #4334):** no negative `readback_age_s`, the write floor shown for `below_reserve`, `planned_kwh` from the planned LP energy and EV sensors marked not applicable while no car is connected.
 - **Tooling and tests (#4344, #4355, #4359, #4360, #4361, #4362, #4363):** `docs/CONTRIBUTING.md` with the simulation rule, the harness in `tools/simulation/README.md`, the scenario `tools/simulation/scenarios/beta113_vs_beta112.py`, a plan horizon default test and a forecast learning data upgrade test.
+- **Plan ownership repair (#4400, #4401, #4402, #4404):** the newest publication governs at quarter boundaries, a decision hold stops a running dispatch, early stops are recorded and stale admitted rows are superseded.
+- **Newer net_export publication (#4410):** it supersedes a frozen grid_charge schedule so the export row starts in the same quarter. A code fix was needed (admission rule), with regression tests.
+- **Export price sensor (#4405):** `plan_export_basis` follows the strategy regime of the shown quarter.
+- **Dashboard (#4406):** the action now is separated from the next planned action, which shows its start time.
+- **Line-115 port (#4409; #4389, #4390, #4393, #4397):** the `load_source` diagnostics field, `admitted_power_kw` on `battery_planned_power` and usable energy counted above the rounded write floor.
+- **Write feasibility (#4395):** a hold covered by the active raise costs no write in the replay.
+- **LP charge ceiling (#4396):** the learned table stays active when a higher SoC band has a higher limit.
+- **Shadow only (#4398):** the write-budget constrained LP is measured in shadow (`lp_shadow` diagnostics) while the option is off, which is the default. It does not steer the plan.
 
 ## Install steps
 
