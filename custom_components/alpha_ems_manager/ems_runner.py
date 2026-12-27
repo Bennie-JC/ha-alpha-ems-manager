@@ -458,6 +458,7 @@ from .ems.planner.restart_marker import (
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
 from .ems.planner.write_budget import refine
 from .ems.reserve_model.recovery_mode import resolve_recovery_mode
+from .ems.status.steering_blockers import BLOCKER_MODE_TRIAL
 from .ems.tariffs.all_in import AllInPriceService
 from .ems.tariffs.assessment import (
     MIN_CONFIRMED_STEPS,
@@ -543,6 +544,7 @@ from .ev_adapter import (
     EvAdapterState,
     async_write_ev,
     ev_capabilities,
+    ev_permission,
     ev_phase_count,
     ev_readback_status,
     ev_write_allowed,
@@ -3805,6 +3807,16 @@ EV_PLAN_SNAPSHOT_VERSION = 1
 EV_SESSION_SAVE_INTERVAL_S = 300.0
 
 
+def _ev_manual_mode_blocked(coordinator: Any) -> str | None:
+    """``mode_trial`` when the Control Mode is Proef, else None.
+
+    Reuses ``ev_permission`` (handles the ``shadow`` alias). The EV control
+    stage is deliberately not consulted: the manual path bypasses it.
+    """
+    code = ev_permission(coordinator.control_mode, True, None).blocker_code
+    return code if code == BLOCKER_MODE_TRIAL else None
+
+
 @dataclass
 class ShadowRunner:
     """Holds the planner loop, the last outcome and the solve timings."""
@@ -6136,6 +6148,10 @@ class ShadowRunner:
 
     async def _write_ev(self, coordinator: Any) -> None:
         """Pass the cycle's EV intent to the gated write path; never raises."""
+        if self.ev_takeover_failure == BLOCKER_MODE_TRIAL and (
+            _ev_manual_mode_blocked(coordinator) is None
+        ):
+            self.ev_takeover_failure = None  # the Control Mode allows writes again
         if await self._write_ev_manual(coordinator):
             return
         shadow = self.ev_plan
@@ -6196,6 +6212,16 @@ class ShadowRunner:
                 elif connected is not True:
                     self.ev_write.last_result = WriteResult(SKIPPED, "ev_not_connected")
                     return True
+            if wants and (blocked := _ev_manual_mode_blocked(coordinator)):
+                # Trial never writes: say why now instead of a late takeover_failed.
+                coordinator.ev_charge_now = False
+                self.ev_takeover_failure = blocked
+                self.ev_write.last_result = WriteResult(SKIPPED, blocked)
+                self._ev_takeover_at = None
+                self._ev_takeover_confirmed = False
+                self._ev_manual_active = False
+                self._ev_manual_stop_pending = False
+                return True
             failure = (
                 self._ev_takeover_failure(coordinator, options, now) if wants else None
             )
