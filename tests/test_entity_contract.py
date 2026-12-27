@@ -758,6 +758,13 @@ def test_no_entity_exposes_a_large_array(hass: HomeAssistant) -> None:
                     for entry in value.values()
                 )
                 continue
+            if entity_id == "sensor.alpha_ems_expected_net_import" and key == (
+                "plan_totals"
+            ):
+                # Four periods x six kWh figures (#4519): bounded, no profile.
+                assert len(value) <= 4
+                assert all(len(entry) == 6 for entry in value.values())
+                continue
             if isinstance(value, (list, tuple)):
                 assert len(value) <= 8, f"{entity_id}.{key} exposes {len(value)} items"
             assert not isinstance(value, dict), f"{entity_id}.{key} exposes a mapping"
