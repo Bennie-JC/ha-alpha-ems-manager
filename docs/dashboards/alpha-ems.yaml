@@ -37,10 +37,10 @@ views:
         = (nw.row[''battery_kw''] | abs) if nw.row[''battery_kw''] is number else
         0 %}{% if a == ''charge'' and nw.row[''import_kw''] is number and nw.row[''import_kw'']
         > 0 %}Charge from grid{% elif a == ''charge'' %}Charge from solar{% elif a
-        == ''discharge'' %}Discharge to the house{% elif a == ''export'' %}Export{%
-        elif a == ''self_consume'' and kw > 0 %}Battery covers house load{% else %}Hold
-        (no action){% endif %}{% if kw > 0 and a != ''hold'' %}, {{ ''%.1f'' | format(kw)
-        }} kW{% endif %}{% endif %}
+        == ''discharge'' %}Discharge to the house{% elif a == ''export'' %}Export
+        (battery discharge){% elif a == ''self_consume'' and kw > 0 %}Battery covers
+        house load{% else %}Hold (no action){% endif %}{% if kw > 0 and a != ''hold''
+        %}, {{ ''%.1f'' | format(kw) }} kW{% endif %}{% endif %}
 
 
         {% set reason_texts = {''held_at_reserve'': ''battery held at the reserve'',
@@ -186,9 +186,10 @@ views:
         %}
 
         {% elif r[''action''] == ''export'' %}{% set ns.n = ns.n + 1 %}- {{ as_timestamp(r[''start''])
-        | timestamp_custom(''%H:%M'') }} Export, {{ ''%.2f'' | format(kwh) }} kWh,
-        {{ ''%.3f'' | format(r[''export_price'']) }} EUR/kWh{% if r[''soc_pct''] is
-        number %}, expected SoC {{ r[''soc_pct''] | round(0) | int }} %{% endif %}
+        | timestamp_custom(''%H:%M'') }} Export (battery discharge), {{ ''%.2f'' |
+        format(kwh) }} kWh, {{ ''%.3f'' | format(r[''export_price'']) }} EUR/kWh{%
+        if r[''soc_pct''] is number %}, expected SoC {{ r[''soc_pct''] | round(0)
+        | int }} %{% endif %}
 
         {% endif %}
 
@@ -388,10 +389,10 @@ views:
         if pt else none %}{% if v is number %}{{ v | round(1) }}{% else %}-{% endif
         %} |
 
-        | Export (kWh) | {% set v = pt[''rest_of_today''][''export''] if pt else none
-        %}{% if v is number %}{{ v | round(1) }}{% else %}-{% endif %} | {% set v
-        = pt[''tomorrow''][''export''] if pt else none %}{% if v is number %}{{ v
-        | round(1) }}{% else %}-{% endif %} | {% set v = pt[''horizon''][''export'']
+        | Net export (kWh) | {% set v = pt[''rest_of_today''][''export''] if pt else
+        none %}{% if v is number %}{{ v | round(1) }}{% else %}-{% endif %} | {% set
+        v = pt[''tomorrow''][''export''] if pt else none %}{% if v is number %}{{
+        v | round(1) }}{% else %}-{% endif %} | {% set v = pt[''horizon''][''export'']
         if pt else none %}{% if v is number %}{{ v | round(1) }}{% else %}-{% endif
         %} |
 

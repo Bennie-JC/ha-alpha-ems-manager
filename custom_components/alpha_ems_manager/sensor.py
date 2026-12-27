@@ -313,6 +313,7 @@ from .ems_bridge import (
 )
 from .ems_history import FLEX_ROLES
 from .ems_plan_view import (
+    LP_SERIES_QUANTITIES,
     PLAN_BASIS_LP,
     PLAN_SOURCE_LP,
     LpPlanView,
@@ -2862,6 +2863,7 @@ def _lp_plan_series_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
     return {
         "quarters": _lp_series(coordinator),
         "battery_kw_sign": "positive = charging, negative = discharging",
+        "series_quantities": {k: dict(v) for k, v in LP_SERIES_QUANTITIES.items()},
         "soc_basis": "end_of_quarter_dc",
         "step_minutes": None if view is None else round(view.step_h * 60.0),
         "reserve_pct": _plan_reserve_pct(coordinator),

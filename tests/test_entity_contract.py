@@ -778,6 +778,13 @@ def test_no_entity_exposes_a_large_array(hass: HomeAssistant) -> None:
                 )
                 continue
             if entity_id == "sensor.alpha_ems_lp_plan_series" and key == (
+                "series_quantities"
+            ):
+                # Static legend of five series keys (#4498), never a profile.
+                assert len(value) <= 5
+                assert all(len(v) == 2 for v in value.values())
+                continue
+            if entity_id == "sensor.alpha_ems_lp_plan_series" and key == (
                 "plan_vs_executed"
             ):
                 # Bounded by the trace ring (#4459): a day plus three lists of

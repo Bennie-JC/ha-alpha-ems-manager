@@ -9317,6 +9317,8 @@ def lp_target_classified(
         "stale_after": (now + timedelta(minutes=LP_STALE_MINUTES)).isoformat(),
         "battery_target_kwh": round(kept_kwh, 3),
         "grid_target_kwh": None,
+        "battery_target_basis": "battery_ac_charge_energy",
+        "grid_target_basis": "net_meter_import_energy",
         "desired_grid_kw": round(first.desired_grid_kw, 3),
         "average_power_kw": round(energy / hours, 3) if hours > 0 else 0.0,
         "first_power_kw": round(first.battery_kwh / 0.25, 3),
@@ -9340,7 +9342,9 @@ def lp_export_target(
 
     Mirrors ``lp_target``: only executable export rows count, and export rows in
     modelled-price quarters are not steered. ``grid_target_kwh`` is the meter
-    export energy, ``battery_target_kwh`` the discharge ceiling. The live selector
+    export energy (battery - house + PV, limited by the AC limit),
+    ``battery_target_kwh`` the battery AC discharge energy (the ceiling); the
+    ``*_basis`` keys name both. The live selector
     calls it in every planning cycle next to ``lp_target``; an LP export quarter
     with an actual price becomes a published ``net_export`` target.
     """
@@ -9370,6 +9374,8 @@ def lp_export_target(
         "stale_after": (now + timedelta(minutes=LP_STALE_MINUTES)).isoformat(),
         "battery_target_kwh": round(energy, 3),
         "grid_target_kwh": round(sum(r.grid_export_target_kwh for r in executable), 3),
+        "battery_target_basis": "battery_ac_discharge_energy",
+        "grid_target_basis": "net_meter_export_energy",
         "desired_grid_kw": round(first.desired_grid_kw, 3),
         "average_power_kw": round(energy / hours, 3) if hours > 0 else 0.0,
         "first_power_kw": round(first.battery_kwh / 0.25, 3),

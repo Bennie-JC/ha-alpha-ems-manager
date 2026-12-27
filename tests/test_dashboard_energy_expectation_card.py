@@ -90,7 +90,7 @@ def test_card_renders_values() -> None:
     }
     out = _render(_card()["content"], attrs, state="1.5")
     assert "| PV (kWh) | 1.2 | 1.2 | 1.2 |" in out
-    assert "| Export (kWh) | 6.2 | 6.2 | 6.2 |" in out
+    assert "| Net export (kWh) | 6.2 | 6.2 | 6.2 |" in out
     assert "| Cost (EUR) | 1.5 | 2.3 | 5.7 |" in out
     assert "2026-12-29T10:00:00+01:00" in out
     assert "2026-12-28T00:00:00+01:00" in out
