@@ -74,6 +74,13 @@ SIM_ALLOWED_KEYS = strategy_sim.ALLOWED_KEYS | frozenset(
         "solve_time_limit_s",
         "max_hours",
         "solve_failures",
+        "export_basis",
+        "balance_basis",
+        "hourly_balance",
+        "battery_kw",
+        "pv_kw",
+        "house_kw",
+        "net_grid_kw",
         # beta113_vs_beta112 scenario
         "28d",
         "7d",
