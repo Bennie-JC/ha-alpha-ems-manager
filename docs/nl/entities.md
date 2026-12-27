@@ -167,12 +167,13 @@ staat niet in de waarde, maar in het attribuut `estimated_self_consume_kw` (nega
 `sensor.alpha_ems_usable_battery_energy` — **kWh**
 
 Hoeveel AC-energie de batterij nog kan leveren boven de **schrijfvloer**
-(`resolved_floor_percent`, een stap naar boven afgerond: het niveau waarop de
-omvormer echt stopt met ontladen). De schrijfvloer kan hoger liggen dan je
-ingestelde minimum-SoC, bijvoorbeeld bij een verhoogde noodreserve, waardoor de
-waarde lager kan zijn dan verwacht, zelfs 0,0. `usable_above_min_soc_kwh` is de
-AC-energie boven de harde ondergrens (de ingestelde minimum-SoC) en komt overeen
-met `deliverable_energy_ac_kwh` in de diagnostics.
+(`resolved_floor_percent`, de hoogste van je minimum-SoC en de noodreserve, een
+stap naar boven afgerond: het niveau waarop de omvormer echt stopt met
+ontladen). De waarde kan daarom iets lager zijn dan in de diagnostics, en 0,0
+zolang de laadtoestand op of onder de afgeronde vloer ligt.
+`usable_above_min_soc_kwh` is de AC-energie boven de vloer zelf, vóór die
+afrondingsstap; die komt overeen met `deliverable_energy_ac_kwh` in de
+diagnostics.
 
 **Attributen:** `battery_soc_percent`, `capacity_kwh`, `stored_energy_kwh`,
 `resolved_floor_percent` (de vloer die plan en schrijver gebruiken), `effective_min_soc_percent`, `reserve_source`,

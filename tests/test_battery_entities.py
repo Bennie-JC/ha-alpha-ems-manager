@@ -775,7 +775,7 @@ async def test_the_retired_sensors_are_no_longer_created(
 @pytest.mark.parametrize(
     ("reserve_percent", "floor", "state_kwh", "above_hard_kwh"),
     [
-        # off: hard floor 20 %, write floor 21 %: (5.5 - 2.1) * 0.95 and
+        # off: resolved floor 20 %, write floor 21 %: (5.5 - 2.1) * 0.95 and
         # (5.5 - 2.0) * 0.95 = 3.325
         (None, 20.0, 3.23, 3.325),
         # on-not-raised: resolved floor 30 % (write floor 31 %)
@@ -793,9 +793,9 @@ async def test_usable_state_uses_the_write_floor_attribute_the_hard_floor(
     state_kwh: float,
     above_hard_kwh: float,
 ) -> None:
-    """State: energy above the rounded write floor. Attribute: above the hard floor.
+    """State: energy above the rounded write floor. Attribute: above the resolved floor.
 
-    The coordinator resolves the hard floor as max(physical floor, reserve), so
+    The coordinator resolves the floor as max(physical floor, reserve), so
     the two floors differ by the ceil + 1 rounding step, which is what separates
     the state from the attribute here.
     """
@@ -820,4 +820,4 @@ async def test_usable_state_uses_the_write_floor_attribute_the_hard_floor(
     )
     assert "write floor" in attrs["basis"]
     assert "usable_above_min_soc_kwh" in attrs["basis"]
-    assert "minimum SoC" in attrs["basis"]
+    assert "emergency reserve" in attrs["basis"]
