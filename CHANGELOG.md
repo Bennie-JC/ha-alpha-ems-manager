@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Observe-only diagnostics: `post_write_peak` now also records `write_kind` (`emergency`, `financial`, `financial_end`, `financial_reassert`), `peak_export_kw`, `samples_above_ceiling` and `seconds_above_ceiling` for the 60 s after a real backup-reserve write (#4598). Mode: shadow. The sample cadence is the coordinator cadence, so a transient shorter than one cycle may be missed or under-counted. The cause of the observed discharge transient after a reserve drop is an unproven assumption; no write, plan or decision changes.
+
 ### Changed
 
 - Docs (en and nl) and the option help text for `grid_connection_a_per_phase` now state that it sets the effective import limit of the executed plan and the battery charge guard, not only the shadow joint plan. The docs describe the executed-plan cap, the EV deduction (`ev_load_deducted_kw`, `cap_applied`, `cap_dropped`), the `grid_import_guard` block and the optional per-phase grid power sensors (#4431).

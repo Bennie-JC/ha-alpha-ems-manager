@@ -1750,6 +1750,10 @@ async def test_emergency_reserve_section_reports_the_live_decision(
         "ceiling_kw",
         "above_ceiling",
         "window_closed",
+        "write_kind",
+        "peak_export_kw",
+        "samples_above_ceiling",
+        "seconds_above_ceiling",
     }
     # #3789: the shadow worthy record sits in the guard block.
     assert set(guard["would_be_worthy"]) == {

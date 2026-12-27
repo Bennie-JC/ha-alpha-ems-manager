@@ -4482,10 +4482,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         before = writer.to_dict()
         before_mismatch = writer.mismatch
         battery_w = self._canonical_battery_power_w()
+        _, grid_export_w = split_grid_power(
+            self._read_power(self.resolved_entity("grid")),
+            self.config.grid_power_sign,
+        )
         await writer.async_step(
             battery_power_kw=(
                 None if battery_w is None else max(0.0, -battery_w) / 1000
             ),
+            grid_export_kw=(None if grid_export_w is None else grid_export_w / 1000),
             ceiling_kw=self.config.battery_max_discharge_kw,
             now=time.monotonic(),
             day=now.date().isoformat(),
