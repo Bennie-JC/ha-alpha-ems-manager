@@ -1491,6 +1491,20 @@ def resumed_rest_of_quarter(plan: AdmittedPlan, now: datetime) -> AdmittedPlan |
     return replace(plan, rows=(rest, *later), resumed=True)
 
 
+def first_executable_start(rows: Any) -> datetime:
+    """Return the start of the first executable row, else of the first row.
+
+    #4410: the lookback of an admission is about the row that is meant to open. A
+    publication lists the rows from its window start, and those before the first
+    executable one (``lp_other_intent``, 0 kWh) deliver nothing, so they must not
+    make the row that opens *now* look as if it opened too long ago.
+    """
+    return min(
+        (row.start for row in rows if getattr(row, "executable", True)),
+        default=min(row.start for row in rows),
+    )
+
+
 def run_opened_too_long_ago(run: CarriedRun) -> bool:
     """Return whether ``run`` was admitted after its first row had been open too long.
 
@@ -1501,7 +1515,7 @@ def run_opened_too_long_ago(run: CarriedRun) -> bool:
     rows = run.target.quarter_schedule
     if not rows:
         return False
-    first = min(row.start for row in rows)
+    first = first_executable_start(rows)
     return (run.admitted_at - first).total_seconds() > PLAN_ADMISSION_LOOKBACK_SECONDS
 
 
@@ -1808,6 +1822,7 @@ def carry_plan_verbose(
     # the skipped-boundary defect: the refresh lands a few seconds after the boundary
     # it is meant to open. A row that opened minutes ago is refused, because its
     # elapsed delivery was never measured.
+    first_start = first_executable_start(candidate.rows)
     resumed = (
         resume_open_row
         and (now - candidate.starts_at).total_seconds()
@@ -1818,7 +1833,7 @@ def carry_plan_verbose(
         # After a restart over our own run: the rest of the open quarter, at the
         # row's power and with no catch-up for the unknown part before it.
         candidate = resumed
-    elif (now - candidate.starts_at).total_seconds() > PLAN_ADMISSION_LOOKBACK_SECONDS:
+    elif (now - first_start).total_seconds() > PLAN_ADMISSION_LOOKBACK_SECONDS:
         # **Re-anchored rather than refused.** Only this one clause is turned into
         # an admission; every other refusal above and below is unchanged.
         moved = reanchored_target(run.target, now)
