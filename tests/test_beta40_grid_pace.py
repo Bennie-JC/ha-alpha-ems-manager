@@ -260,3 +260,72 @@ def test_import_guard_counts_the_car_once_and_never_reads_the_car_meter(
     assert _limits(with_car).grid_limit_kw == _limits(without).grid_limit_kw
     assert _limits(with_car).grid_limit_kw == pytest.approx(3.1)
     assert seen == []
+
+
+# == 5. per-phase guard from optional P1 phase sensors ========================
+
+
+def _phase_coordinator(monkeypatch, phases, *, flows, amps=25):
+    """Guard coordinator with phase sensors; ``phases`` maps L1..L3 to watts."""
+    from types import SimpleNamespace
+
+    coord, _ = _guard_coordinator(monkeypatch, limit=None, flows=flows)
+    options = {"grid_connection_a_per_phase": amps}
+    states = {}
+    for n, watts in enumerate(phases, start=1):
+        if watts is None:
+            continue
+        options[f"grid_phase_power_entity_l{n}"] = f"sensor.p{n}"
+        states[f"sensor.p{n}"] = SimpleNamespace(
+            state=str(watts), attributes={"unit_of_measurement": "W"}
+        )
+    coord.entry = SimpleNamespace(data={}, options=options)
+    coord.hass = SimpleNamespace(
+        states=SimpleNamespace(get=lambda eid: states.get(eid))
+    )
+    return coord
+
+
+def test_phase_binds_below_the_total_clamp(monkeypatch) -> None:
+    """AC-5/AC-7: phase 3 at 5.0 kW with 0.5 kW charge binds, total is looser."""
+    flows = {**_flows(5000.0), "battery_charge_w": 500.0}
+    coord = _phase_coordinator(monkeypatch, [1000.0, 1000.0, 5000.0], flows=flows)
+    limits = _limits(coord)
+    expected = 3 * (5.175 - (5.0 - 0.5 / 3))
+    assert limits.grid_limit_kw == pytest.approx(expected)
+    guard = coord._grid_import_guard
+    assert guard["binding_phase"] == 3
+    assert guard["phase_import_kw"] == [1.0, 1.0, 5.0]
+    assert guard["allowed_charge_kw"] == pytest.approx(expected)
+    assert guard["limit_kw"] == pytest.approx(15.525)
+
+
+def test_total_binds_when_tighter_than_phase(monkeypatch) -> None:
+    """A loaded house keeps the total clamp; no ``binding_phase`` is recorded."""
+    flows = _flows(15000.0)
+    coord = _phase_coordinator(monkeypatch, [100.0, 100.0, 100.0], flows=flows)
+    limits = _limits(coord)
+    assert limits.grid_limit_kw == pytest.approx(15.525 - 15.0)
+    guard = coord._grid_import_guard
+    assert "binding_phase" not in guard
+    assert guard["phase_import_kw"] == [0.1, 0.1, 0.1]
+
+
+@pytest.mark.parametrize("phases", [[None, None, None], [None, None, "unavailable"]])
+def test_no_readable_phase_equals_the_total_guard(monkeypatch, phases) -> None:
+    """AC-6: unset or unreadable phases leave the P-2145 result untouched."""
+    flows = _flows(12400.0)
+    plain = _phase_coordinator(monkeypatch, [None, None, None], flows=flows)
+    expected = _limits(plain).grid_limit_kw
+    guard_plain = dict(plain._grid_import_guard)
+    coord = _phase_coordinator(monkeypatch, phases, flows=flows)
+    assert _limits(coord).grid_limit_kw == pytest.approx(expected)
+    assert coord._grid_import_guard == guard_plain
+    assert "binding_phase" not in coord._grid_import_guard
+
+
+def test_export_reading_counts_as_zero_import(monkeypatch) -> None:
+    flows = _flows(1000.0)
+    coord = _phase_coordinator(monkeypatch, [-3000.0, None, None], flows=flows)
+    assert _limits(coord).grid_limit_kw == pytest.approx(15.525 - 1.0)  # total binds
+    assert coord._grid_import_guard["phase_import_kw"] == [0.0, None, None]

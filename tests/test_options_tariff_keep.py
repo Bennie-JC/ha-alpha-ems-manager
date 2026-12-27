@@ -43,6 +43,9 @@ ECONOMICS_VALUES: dict[str, Any] = {
     "heat_pump_investment_eur": 5000.0,
     # #3915: optional per-phase main fuse, clearable like the other optionals.
     "grid_connection_a_per_phase": 25.0,
+    "grid_phase_power_entity_l1": "sensor.p1_l1",
+    "grid_phase_power_entity_l2": "sensor.p1_l2",
+    "grid_phase_power_entity_l3": "sensor.p1_l3",
 }
 STATUTORY_VALUES: dict[str, Any] = {
     "energy_tax_eur_kwh": 0.11,
@@ -92,6 +95,20 @@ async def test_economics_clear_checkbox_clears_only_that_field(
     for other, value in ECONOMICS_VALUES.items():
         if other != key:
             assert setup_integration.options[other] == value
+
+
+async def test_economics_saves_phase_sensors_and_serialises_stored_values(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await _submit(
+        hass,
+        setup_integration,
+        "economics",
+        {"grid_phase_power_entity_l2": "sensor.p1_l2"},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["grid_phase_power_entity_l2"] == "sensor.p1_l2"
+    assert "grid_phase_power_entity_l1" not in setup_integration.options
 
 
 async def test_supplier_absent_keeps_supplier_contract_and_user_terms(

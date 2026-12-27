@@ -234,6 +234,7 @@ from .const import (
     CONF_FEED_IN_FEE_EUR_KWH,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
+    CONF_GRID_CONNECTION_A_PER_PHASE,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_GRID_POWER_ALT_ENTITY,
@@ -396,6 +397,8 @@ from .const import (
     GAP_REASON_CAMPAIGN_ENDED_NO_START,
     GAP_REASON_EARLY_STOP_QUARTER_EXPIRED,
     GAP_REASON_RESTORED_RUN_NOT_STARTED,
+    GRID_PHASE_POWER_ENTITIES,
+    GRID_PHASE_VOLTAGE_V,
     HOLD_NOT_EXECUTED_NO_BENEFIT,
     HOLD_REASON_LOAD_ABOVE_FORECAST,
     HOLD_REASON_QUARTER_SATISFIED,
@@ -754,6 +757,7 @@ from .ems.outage.publisher import (
 )
 from .ems.outage.state import OutageState
 from .ems.planner.ev_inputs import DEFAULT_MIN_CURRENT_A, charger_power_kw
+from .ems.planner.grid_limit import phase_charge_limit, phase_limit_kw
 from .ems.planner.loop import _quarter_index
 from .ems.planner.write_budget import infeasible_steps
 from .ems.prices.blocks import price_day_to_blocks
@@ -11164,7 +11168,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             inverter_kw=inverter_kw,
             remaining_grid_kw=grid_kw,
             headroom_kw=None if demand is None else demand.ceiling_kw,
-            grid_limit_kw=self._grid_import_allowance_kw(),
+            grid_limit_kw=self._grid_import_allowance_with_phases_kw(),
         )
 
     def _note_grid_import_guard(self, decision: Any) -> None:
@@ -11178,6 +11182,41 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         guard["reduction_kw"] = max(
             0.0, abs(decision.calculated_kw) - abs(decision.applied_kw)
         )
+
+    def _grid_import_allowance_with_phases_kw(self) -> float | None:
+        """The total import allowance, tightened by the optional phase sensors.
+
+        Without a readable phase sensor this is exactly the total allowance.
+        Otherwise the smaller of the two; ``phase_import_kw`` and (when a phase
+        is the tighter one) ``binding_phase`` go into the guard block.
+        """
+        total_kw = self._grid_import_allowance_kw()
+        guard = self._grid_import_guard
+        options = entry_options(self)
+        entities = [options.get(key) for key in GRID_PHASE_POWER_ENTITIES]
+        limit_kw = phase_limit_kw(
+            options.get(CONF_GRID_CONNECTION_A_PER_PHASE), GRID_PHASE_VOLTAGE_V
+        )
+        if guard is None or limit_kw is None or not any(entities):
+            return total_kw
+        readings: list[float | None] = []
+        for entity_id in entities:
+            watts = self._read_power(entity_id) if entity_id else None
+            # Export and negative readings count as zero import.
+            readings.append(None if watts is None else max(0.0, watts) / 1000.0)
+        flows = self.read_flows()
+        charge_kw = max(0.0, (flows.battery_charge_w or 0.0) / 1000.0)
+        found = phase_charge_limit(limit_kw, readings, charge_kw)
+        if found is None:
+            return total_kw
+        phase_kw, phase = found
+        guard["phase_limit_kw"] = limit_kw
+        guard["phase_import_kw"] = readings
+        if total_kw is not None and total_kw <= phase_kw:
+            return total_kw
+        guard["binding_phase"] = phase
+        guard["allowed_charge_kw"] = phase_kw
+        return phase_kw
 
     def _grid_import_allowance_kw(self) -> float | None:
         """Return the charge power that keeps measured import under the limit.

@@ -6475,6 +6475,8 @@ async def test_grid_import_guard_block_only_while_a_limit_exists(
         "allowed_charge_kw": 3.1,
         "reduction_kw": 2.9,
         "limited": True,
+        "phase_import_kw": [1.0, 1.0, 5.0],
+        "binding_phase": 3,
     }
     coordinator._grid_import_guard = guard
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
