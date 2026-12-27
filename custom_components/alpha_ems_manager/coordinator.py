@@ -22201,6 +22201,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         else None
                     ),
                 )
+                # Nothing is on the wire any more, as after the tick-path stops:
+                # the next activation is an off-to-on start again (#4402).
+                self._applied_setpoint_kw = None
 
     def _build_control_report_safely(
         self,
