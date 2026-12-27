@@ -60,6 +60,7 @@ from .const import (
     DISPATCH_LIMIT_GRID_IMPORT_LIMIT,
     DISPATCH_LIMIT_GRID_LIMIT,
     DISPATCH_LIMIT_HEADROOM,
+    DISPATCH_LIMIT_INVERTER_AC,
     DISPATCH_LIMIT_INVERTER_POWER,
     DISPATCH_LIMIT_LOAD_ABOVE_FORECAST_PAUSED,
     DISPATCH_LIMIT_LOAD_ABOVE_FORECAST_REDUCED,
@@ -122,6 +123,19 @@ def achievable_grid_kw(
     difference between a diagnosable clamp and a mystery.
     """
     return house_load_kw - pv_kw - applied_kw
+
+
+def net_grid_kw(
+    *, house_load_kw: float, pv_kw: float, battery_kw: float, ac_max_kw: float
+) -> float:
+    """Return the meter reading with the inverter AC limit applied (negative = export).
+
+    ``house - min(ac_max, battery + pv)``: the AC side can carry at most
+    ``ac_max_kw`` in total, so production above it never reaches the meter (it may
+    go DC-coupled into the battery instead). Below the limit this equals
+    :func:`achievable_grid_kw`.
+    """
+    return house_load_kw - min(ac_max_kw, battery_kw + pv_kw)
 
 
 def quantise_kw(power_kw: float, step_kw: float = DISPATCH_POWER_STEP_KW) -> float:
@@ -984,16 +998,16 @@ def decide_export(
     max_discharge_kw: float | None = None,
     reserve_headroom_kwh: float | None = None,
     grid_export_limit_kw: float | None = None,
+    inverter_ac_max_kw: float | None = None,
     last_applied_kw: float | None,
     deadband_kw: float = DISPATCH_POWER_DEADBAND_KW,
 ) -> DispatchDecision:
-    """Return the export setpoint for this tick. **Meter objective, battery ceiling.**
+    """Return the export setpoint for this tick. **Battery objective (the LP optimum).**
 
-    The mirror image of :func:`decide_charge`, and the asymmetry is the contract's:
-    ``grid_target_kwh`` is *"Meter side. Present only when the meter is what the
-    plan is aiming at"*, which for an export it is -- that is where the money is
-    measured. So the meter figure is the objective and the battery discharge
-    authorisation is the ceiling.
+    The setpoint is the row's remaining battery energy over the time left, bounded
+    by the limits and never raised or lowered by the remaining grid-side energy;
+    the meter result is a consequence of the balance. ``grid_rate_kw <= 0`` (no
+    authorised export left) still means no discharge.
 
     Clamps are applied in :data:`DISPATCH_EXPORT_CLAMP_ORDER`. Battery-side and
     meter-side bounds are **converted** through :func:`export_rate_to_battery_kw`,
@@ -1019,9 +1033,7 @@ def decide_export(
             last_applied_kw=last_applied_kw,
             deadband_kw=deadband_kw,
         )
-    required_dispatch_kw = export_rate_to_battery_kw(
-        house_load_kw=house_load_kw, pv_kw=pv_kw, export_kw=export_rate_kw
-    )
+    required_dispatch_kw = progress.battery_rate_kw
     applied_kw = max(0.0, required_dispatch_kw)
     reason = DISPATCH_LIMIT_NONE
 
@@ -1044,26 +1056,16 @@ def decide_export(
         )
     # 4. the authorised battery discharge for this quarter.
     bind(progress.battery_rate_kw, DISPATCH_LIMIT_REMAINING_DISCHARGE)
-    # 5. the authorised meter export **is the objective on this path**, so there is
-    #    no separate clamp for it: ``required_dispatch_kw`` was derived from
-    #    ``progress.grid_rate_kw``, which is exactly the remaining authorised export
-    #    over the remaining time. A ``bind`` against the same figure could never
-    #    fire, and a clamp that cannot fire is worse than none -- it reads as
-    #    enforcement. :data:`DISPATCH_LIMIT_REMAINING_EXPORT` still names the
-    #    quantity, and clamp 6 below is what actually bounds the meter domain.
+    # 5. :data:`DISPATCH_LIMIT_REMAINING_EXPORT` is evidence only: the remaining
+    #    grid-side energy is a consequence of the balance and never caps power.
     # 6. the overshoot guard, against whichever domain binds sooner.
     bind(
         tick_energy_cap_kw(progress.battery_remaining_kwh),
         DISPATCH_LIMIT_TICK_HORIZON,
     )
-    bind(
-        export_rate_to_battery_kw(
-            house_load_kw=house_load_kw,
-            pv_kw=pv_kw,
-            export_kw=tick_energy_cap_kw(progress.grid_remaining_kwh),
-        ),
-        DISPATCH_LIMIT_REMAINING_EXPORT,
-    )
+    # 6b. the inverter AC limit bounds the AC sum battery + pv.
+    if inverter_ac_max_kw is not None:
+        bind(inverter_ac_max_kw - pv_kw, DISPATCH_LIMIT_INVERTER_AC)
     # 7. a known site or grid export limit, converted the same way.
     if grid_export_limit_kw is not None:
         bind(
@@ -1083,6 +1085,7 @@ def decide_export(
         reason=reason,
         last_applied_kw=last_applied_kw,
         deadband_kw=deadband_kw,
+        inverter_ac_max_kw=inverter_ac_max_kw,
     )
 
 
@@ -1098,6 +1101,7 @@ def _finish(
     last_applied_kw: float | None,
     deadband_kw: float,
     uncapped_required_kw: float | None = None,
+    inverter_ac_max_kw: float | None = None,
 ) -> DispatchDecision:
     """Quantise, apply the deadband and hysteresis, and assemble the decision.
 
@@ -1128,8 +1132,17 @@ def _finish(
         required_kw=required_kw,
         calculated_kw=calculated_kw,
         applied_kw=applied,
-        achievable_grid_kw=achievable_grid_kw(
-            house_load_kw=house_load_kw, pv_kw=pv_kw, applied_kw=applied
+        achievable_grid_kw=(
+            achievable_grid_kw(
+                house_load_kw=house_load_kw, pv_kw=pv_kw, applied_kw=applied
+            )
+            if inverter_ac_max_kw is None
+            else net_grid_kw(
+                house_load_kw=house_load_kw,
+                pv_kw=pv_kw,
+                battery_kw=applied,
+                ac_max_kw=inverter_ac_max_kw,
+            )
         ),
         limited_by=reason,
         update_needed=update_needed,
@@ -1149,6 +1162,7 @@ def decide_for_intent(
     max_discharge_kw: float | None = None,
     reserve_headroom_kwh: float | None = None,
     grid_export_limit_kw: float | None = None,
+    inverter_ac_max_kw: float | None = None,
     deadband_kw: float = DISPATCH_POWER_DEADBAND_KW,
 ) -> DispatchDecision | None:
     """Return the setpoint for an admitted intent, or ``None`` if it has none.
@@ -1176,6 +1190,7 @@ def decide_for_intent(
             max_discharge_kw=max_discharge_kw,
             reserve_headroom_kwh=reserve_headroom_kwh,
             grid_export_limit_kw=grid_export_limit_kw,
+            inverter_ac_max_kw=inverter_ac_max_kw,
             last_applied_kw=last_applied_kw,
             deadband_kw=deadband_kw,
         )

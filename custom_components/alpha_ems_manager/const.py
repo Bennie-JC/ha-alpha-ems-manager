@@ -4685,10 +4685,14 @@ DISPATCH_LIMIT_MAX_DISCHARGE: Final = "inverter_discharge"
 DISPATCH_LIMIT_REMAINING_DISCHARGE: Final = "remaining_discharge_energy"
 DISPATCH_LIMIT_REMAINING_EXPORT: Final = "remaining_export_energy"
 DISPATCH_LIMIT_TICK_HORIZON: Final = "tick_energy_horizon"
+#: The inverter AC limit on battery + PV (``inverter_ac_max_kw``).
+DISPATCH_LIMIT_INVERTER_AC: Final = "inverter_ac_limit"
 
 #: The deterministic export clamp order, written once so the code and the
 #: documentation cannot drift. Battery-side and meter-side entries are converted
 #: through the canonical identity, never compared directly.
+#: :data:`DISPATCH_LIMIT_REMAINING_EXPORT` keeps its slot as a naming reference
+#: only: the remaining grid-side energy no longer caps export power.
 DISPATCH_EXPORT_CLAMP_ORDER: Final = (
     DISPATCH_LIMIT_MAX_DISCHARGE,
     DISPATCH_LIMIT_MIN_SOC,
@@ -4696,6 +4700,7 @@ DISPATCH_EXPORT_CLAMP_ORDER: Final = (
     DISPATCH_LIMIT_REMAINING_DISCHARGE,
     DISPATCH_LIMIT_REMAINING_EXPORT,
     DISPATCH_LIMIT_TICK_HORIZON,
+    DISPATCH_LIMIT_INVERTER_AC,
     DISPATCH_LIMIT_GRID_LIMIT,
     DISPATCH_LIMIT_EXPORT_SAFETY,
     DISPATCH_LIMIT_QUANTISATION,

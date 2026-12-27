@@ -11443,6 +11443,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # the same one the LP planned with. ``decide_export`` converts it to a
             # battery-side bound with the live house load and PV.
             "grid_export_limit_kw": self.config.max_export_kw,
+            # The inverter AC limit on battery + PV (config, default 10 kW).
+            "inverter_ac_max_kw": self.config.inverter_ac_max_kw,
         }
 
     @callback
@@ -20881,7 +20883,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         unknown. Never feeds control.
         """
         try:
-            fallback_kw = self.inverter_max_ac_kw
+            fallback_kw = self.inverter_helper_ac_kw
         except Exception:
             fallback_kw = None
         if fallback_kw is not None:
@@ -20895,9 +20897,29 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return float(discharge) * 1000.0, float(charge) * 1000.0
 
     @property
-    def inverter_max_ac_kw(self) -> float | None:
-        """The vendor inverter AC limit in kW, or ``None`` without the helper."""
+    def inverter_helper_ac_kw(self) -> float | None:
+        """The vendor helper AC limit in kW, or ``None`` without the helper.
+
+        Evidence only (flow plausibility, clipped-day detection): an absent
+        helper must stay ``None`` there rather than become a guessed limit.
+        """
         return self._inverter_ac_limit_kw()
+
+    @property
+    def inverter_max_ac_kw(self) -> float:
+        """The effective planner AC limit: ``min(helper, option)``, never ``None``.
+
+        Without a parsable helper the limit is the ``inverter_ac_max_kw`` option
+        (default 10 kW), never charge + discharge.
+        """
+        option = float(self.config.inverter_ac_max_kw)
+        try:
+            helper = self._inverter_ac_limit_kw()
+        except Exception:
+            helper = None
+        if helper is None or helper <= 0:
+            return option
+        return min(helper, option)
 
     @callback
     def _inverter_ac_limit_kw(self) -> float | None:

@@ -109,8 +109,14 @@ _ACTION_NL = {
     Action.CURTAIL: "zonnestroom begrenzen",
     Action.SELF_CONSUME: "de batterij ontlaadt voor eigen verbruik",
 }
-_ALT_EN = {HOLD_ALTERNATIVE: "leaving the battery idle"}
-_ALT_NL = {HOLD_ALTERNATIVE: "de batterij ongebruikt laten"}
+_ALT_EN = {
+    HOLD_ALTERNATIVE: "leaving the battery idle",
+    SELF_CONSUME_ALTERNATIVE: "letting the battery cover only the house load",
+}
+_ALT_NL = {
+    HOLD_ALTERNATIVE: "de batterij ongebruikt laten",
+    SELF_CONSUME_ALTERNATIVE: "de batterij alleen het huisverbruik laten dekken",
+}
 
 
 def step_costs(
@@ -198,6 +204,7 @@ def _text(
     assessment: TariffAssessment,
     lang: str,
     recovery: RecoveryStep | None = None,
+    best: DecisionBenefit | None = None,
 ) -> str:
     nl = lang == "nl"
     now = (_ACTION_NL if nl else _ACTION_EN)[action]
@@ -215,13 +222,31 @@ def _text(
             else f"Now: {now}. Prices are not confirmed, so no euro benefit "
             "is calculated."
         )
+    alts = _ALT_NL if nl else _ALT_EN
+    # A self-consume step claims no euro figure in the text (the card shows it).
+    if (
+        best is not None
+        and action is not Action.SELF_CONSUME
+        and best.benefit_eur is not None
+        and round(best.benefit_eur, 2) > 0
+    ):
+        best_alt = alts.get(best.alternative, best.alternative)
+        best_amount = _euro(best.benefit_eur, lang)
+        return (
+            f"Nu: {now}. Beste verworpen alternatief: {best_alt}; de "
+            f"gekozen stap is geschat {best_amount} beter (schatting, op "
+            "basis van de planning)."
+            if nl
+            else f"Now: {now}. Best rejected alternative: {best_alt}; the "
+            f"chosen step is estimated {best_amount} better (estimate, "
+            "based on the plan)."
+        )
     if benefit.benefit_eur is None:
         return (
             f"Nu: {now}. Geen eurovoordeel beschikbaar."
             if nl
             else f"Now: {now}. No euro benefit available."
         )
-    alts = _ALT_NL if nl else _ALT_EN
     alt = alts.get(benefit.alternative, benefit.alternative)
     amount = _euro(benefit.benefit_eur, lang)
     if benefit.benefit_eur < 0:
@@ -267,10 +292,6 @@ def explain_decision(
     benefit = decision_benefit(chosen, alternatives, assessment)
     is_recovery = recovery is not None and action is Action.CHARGE
     show = benefit.benefit_eur is not None and not is_recovery
-    texts = {
-        lang: _text(action, benefit, assessment, lang, recovery)[:MAX_STATE_CHARS]
-        for lang in ("en", "nl")
-    }
     best = decision_benefit(
         chosen,
         rejected_alternatives(
@@ -283,6 +304,10 @@ def explain_decision(
         ),
         assessment,
     )
+    texts = {
+        lang: _text(action, benefit, assessment, lang, recovery, best)[:MAX_STATE_CHARS]
+        for lang in ("en", "nl")
+    }
     best_show = best.benefit_eur is not None and not is_recovery
     if is_recovery:
         best_reason: str | None = RECOVERY_REASON
