@@ -483,8 +483,22 @@ kwartier waarvan de prijs gemodelleerd is (`null` als dat er geen is).
 
 `sensor.alpha_ems_expected_energy_cost` — EUR
 
-De verwachte kosten van het plan voor de rest van vandaag (import maal prijs min export maal
-prijs). Onbekend zonder prijzen.
+De verwachte energiekosten van het plan voor de rest van vandaag: import kWh maal de
+all-in importprijs min export kWh maal de exportwaarde, opgeteld over de resterende
+kwartieren van de actieve planreeks (dezelfde rijen als `sensor.alpha_ems_lp_plan_series`).
+Accuslijtage en de eindwaarde zitten nooit in de status. Onbekend zonder prijzen.
+**Attributen:** `tomorrow_eur` en `horizon_eur` (dezelfde energiekosten voor morgen en voor
+de hele planhorizon), `wear_eur` (per periode `rest_of_today`, `tomorrow`, `horizon`:
+slijtage in EUR per DC-kWh x ontladen kWh / ontlaadrendement) en `terminal_value_eur` (de
+waarde die het plan geeft aan de energie die aan het einde van de horizon in de accu zit:
+een getal, dus alleen `horizon` is gevuld en `rest_of_today` en `tomorrow` zijn `null`).
+
+`ng_plan_net_cost` is een ander getal: de kosten van de solver over de hele horizon,
+import + export + slijtage (negatieve export is opbrengst), zonder de eindwaarde. Voor de
+horizon is `import + export` van de reeks van deze sensor plus `wear_eur.horizon` gelijk
+aan `ng_plan_net_cost` binnen de afronding van de rijen. De twee verschillen in bereik
+(rest van vandaag tegenover de horizon) en in slijtage; vergelijk ze via `horizon_eur` en
+`wear_eur`.
 
 `sensor.alpha_ems_forecast_reliability` — %
 
