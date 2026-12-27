@@ -182,7 +182,6 @@
    "tests/test_reserve_model.py",
    "tests/test_reserve_published.py",
    "tests/test_shadow_diagnostic_fixes.py",
-   "tests/test_simulation_beta113_scenario.py",
    "tests/test_simulation_bundle.py",
    "tests/test_simulation_dump_reader.py",
    "tests/test_simulation_replan.py",
