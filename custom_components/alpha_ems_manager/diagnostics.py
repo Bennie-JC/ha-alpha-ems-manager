@@ -3579,6 +3579,16 @@ def _cycle_settlements_block(coordinator: Any) -> dict[str, Any]:
     return block
 
 
+def _history_summaries(coordinator: Any) -> dict[Any, Any]:
+    """Forecast-history summaries by day (rows with a summary only)."""
+    history_rows = getattr(getattr(coordinator, "history", None), "days", None)
+    return {
+        day: row.summary
+        for day, row in (history_rows if isinstance(history_rows, dict) else {}).items()
+        if getattr(row, "summary", None)
+    }
+
+
 def _performance_windows_block(coordinator: Any) -> dict[str, Any]:
     """KPIs over 7/14/30 closed days from the stored finance rows (read-only)."""
     decoded: list[Any] = []
@@ -3605,6 +3615,7 @@ def _performance_windows_block(coordinator: Any) -> dict[str, Any]:
         ev_sessions=getattr(coordinator, "ev_sessions", None),
         prices=getattr(coordinator, "price_history", None),
         tz=dt_util.get_default_time_zone(),
+        history_days=_history_summaries(coordinator),
     )
 
 
@@ -5344,16 +5355,9 @@ async def async_get_config_entry_diagnostics(
     report["load_double_count_check"] = double_count_verdict(
         alignment_rows, rejections=load_alignment_rejections(coordinator)
     )
-    history_rows = getattr(getattr(coordinator, "history", None), "days", None)
     report["load_forecast_metric"] = build_load_forecast_metric(
         getattr(coordinator, "forecast_error_trend", None),
-        {
-            day: row.summary
-            for day, row in (
-                history_rows if isinstance(history_rows, dict) else {}
-            ).items()
-            if getattr(row, "summary", None)
-        },
+        _history_summaries(coordinator),
         today_date,
     )
     try:
@@ -5397,6 +5401,9 @@ async def async_get_config_entry_diagnostics(
     last = ev_write.last_result if isinstance(ev_write, EvWriteState) else None
     report["ev_write"] = {
         "contract": easee_contract_report(hass, ev_options(coordinator)),
+        "planned_release_failure": getattr(
+            ems_shadow, "ev_planned_release_failure", None
+        ),
     }
     if isinstance(ev_write, EvWriteState):
         # What the EMS does with a session that was already running: left

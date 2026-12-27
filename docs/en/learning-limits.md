@@ -131,6 +131,11 @@ never an estimate.
   EV, `wape_basis`). A zero actual sum gives `unknown`.
 - `base_load_bias_pct` and `quarters` come from the champion error trend (base load); this
   was the window `bias_pct` before. `days` counts the closed days of the trend.
+- One definition, two blocks: `load_forecast_metric` (`bias_pct`) and the performance
+  windows (`load_bias_pct`) use the same definition, `house_load_without_ev_pooled`, over the
+  same forecast-history days, so the 7-day values are equal for the same history. Both carry
+  the definition name. `base_load_bias_pct` is the other basis (champion error trend, base
+  load) and is expected to differ from `bias_pct`; it is never the source of `bias_pct`.
 - `cross_check` compares only the bias of both systems (`base_load_bias_pct` against `bias_pct`; `a_bias_pct`, `b_bias_pct`) over the days present in both
   (`overlap_days`, `delta_pp`). The bases differ (`basis_differs: true`), so a non-zero
   delta is expected and is informational: no status is derived from its size.
@@ -183,12 +188,16 @@ ten KPIs.
 - `recurring_cause`: the cause codes flagged by `recurring_faults` with the window as its
   parameter (default stays 7 days); `n_days` excludes days with an unknown cause.
 
-- **Forecast-error KPIs** come from the champion error trend (`load_champion`, `pv_correction`)
-  over the same closed days and do not depend on the finance assumptions:
-  `load_bias_pct`, `pv_bias_pct` (sample-weighted mean of the daily bias) and `load_wape_pct`,
-  `pv_wape_pct` (100 x sum of absolute error / sum of actual). A day stored before the sum of
-  actuals was kept is not counted. WAPE is `unknown` with `mixed_actuals` when a day carries an
-  actual for only part of its samples, and with `zero_actual` when the actual sum is 0.
+- **Forecast-error KPIs** do not depend on the finance assumptions. `load_bias_pct` and
+  `load_wape_pct` come from the forecast history (house load without EV, pooled over the closed
+  days of the window), with the same definition as `load_forecast_metric`
+  (`pooled_bias_pct`, `window_from_summaries`); each carries `definition`
+  (`house_load_without_ev_pooled`). Their reasons are `insufficient_days`, `not_recorded` (no
+  history rows) and `zero_actual` (the actual sum is 0). `pv_bias_pct` (sample-weighted mean of
+  the daily bias) and `pv_wape_pct` (100 x sum of absolute error / sum of actual) still come from
+  the champion error trend (`pv_correction`); a day stored before the sum of actuals was kept
+  is not counted, and PV WAPE is `unknown` with `mixed_actuals` when a day carries an actual for
+  only part of its samples, and with `zero_actual` when the actual sum is 0.
 - `forecast_regret_share`: sum of `missed_forecast_eur` / sum of `missed_eur` over the equal-assumption
   days where both are present (a row without `missed_forecast_eur` is not counted; `zero_regret`
   when the sum of `missed_eur` is 0).

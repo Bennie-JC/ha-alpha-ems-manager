@@ -165,6 +165,7 @@
    "tests/test_weekday_weekend.py"
   ],
   [
+   "tests/ems/e2e_year_boundary/test_h1_h2_regime.py",
    "tests/ems/e2e_year_boundary/test_h4_h5_h7_resilience.py",
    "tests/ems/e2e_year_boundary/test_harness_smoke.py",
    "tests/ems/e2e_year_boundary/test_inputs.py",
