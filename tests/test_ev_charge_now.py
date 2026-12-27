@@ -22,6 +22,8 @@ from custom_components.alpha_ems_manager.switch import AlphaEmsEvChargeNowSwitch
 TZ = ZoneInfo("Europe/Amsterdam")
 NOW = datetime(2027, 1, 5, 10, 7, tzinfo=TZ)
 OPTS = {
+    # Charge stop bound off: these tests pin the plan without it.
+    "ev_charge_stop_time": "",
     "ev_planning_enabled": True,
     "ev_departure_time": "23:00:00",
     "ev_required_energy_kwh": 10.0,
@@ -101,6 +103,74 @@ def test_runner_plans_charge_now(monkeypatch):
     assert len(result.problem.loads) == 1
     assert runner._ev_spec.departure_step == 6
     assert coordinator.ev_charge_now is True
+
+
+def _capped_runner(monkeypatch, stage, options=None, **kw):
+    opts = {**OPTS, "grid_connection_a_per_phase": 25, **(options or {})}
+    runner, coordinator = _runner(monkeypatch, options=opts, **kw)
+    monkeypatch.setattr(
+        ems_runner,
+        "ev_options",
+        lambda c: {**opts, "ev_control_stage": stage},
+    )
+    return runner, coordinator
+
+
+@pytest.mark.parametrize("stage", ["off", "shadow", "live"])
+@pytest.mark.parametrize("connected", [True, False])
+def test_cap_applies_in_every_stage(monkeypatch, stage, connected):
+    runner, coordinator = _capped_runner(monkeypatch, stage, connected=connected)
+    result = runner._with_ev(coordinator, NOW, _Inp(_P(), _P(steps=4)))
+    limit = ems_runner.effective_grid_import_limit_kw(
+        {"grid_connection_a_per_phase": 25}
+    )
+    assert limit is not None
+    assert result.problem.max_import_kw == limit
+    assert result.fallback_problem.max_import_kw == limit
+
+
+def test_cap_applies_without_ev_spec_and_in_outage(monkeypatch):
+    runner, coordinator = _capped_runner(monkeypatch, "shadow", outage="outage")
+    result = runner._with_ev(coordinator, NOW, _Inp(_P(), _P(steps=4)))
+    assert result.problem.max_import_kw is not None
+    assert result.fallback_problem.max_import_kw == result.problem.max_import_kw
+    runner, coordinator = _capped_runner(
+        monkeypatch, "live", options={"ev_planning_enabled": False}
+    )
+    result = runner._with_ev(coordinator, NOW, _Inp(_P(), _P(steps=4)))
+    assert runner._ev_spec is None
+    assert result.problem.max_import_kw is not None
+
+
+@pytest.mark.parametrize("stage", ["off", "shadow", "live"])
+def test_no_limit_returns_the_same_objects(monkeypatch, stage):
+    # A disconnected car gives no EV spec, so no stage rebuilds the problems.
+    runner, coordinator = _runner(monkeypatch, connected=False)
+    monkeypatch.setattr(
+        ems_runner, "ev_options", lambda c: {**OPTS, "ev_control_stage": stage}
+    )
+    inputs = _Inp(_P(), _P(steps=4))
+    result = runner._with_ev(coordinator, NOW, inputs)
+    assert result is inputs
+    assert result.problem is inputs.problem
+    assert result.fallback_problem is inputs.fallback_problem
+    assert result.problem.max_import_kw is None
+    assert result.fallback_problem.max_import_kw is None
+
+
+def test_live_without_limit_adds_the_ev_but_sets_no_cap(monkeypatch):
+    runner, coordinator = _runner(monkeypatch)
+    result = runner._with_ev(coordinator, NOW, _Inp(_P(), _P(steps=4)))
+    assert len(result.problem.loads) == 1
+    assert result.problem.max_import_kw is None
+    assert result.fallback_problem.max_import_kw is None
+
+
+def test_live_with_only_ev_limit_uses_it(monkeypatch):
+    opts = {**OPTS, ev_c.CONF_EV_GRID_IMPORT_LIMIT_KW: 5.0}
+    runner, coordinator = _runner(monkeypatch, options=opts)
+    result = runner._with_ev(coordinator, NOW, _Inp(_P(), _P(steps=4)))
+    assert result.problem.max_import_kw == 5.0
 
 
 def test_cable_removal_clears_charge_now(monkeypatch):

@@ -45,6 +45,7 @@ async def test_diagnostics_report_every_documented_section(
         "ems_shadow",
         "ev_sessions",
         "ev_shadow_exit_checks",
+        "boiler_shadow_exit_checks",
         "climate_rooms",
         "shadow_log",
         "ev_write",
@@ -3794,6 +3795,19 @@ async def test_options_block_is_the_redacted_effective_merge(
     assert "Real-token" not in repr(block)
     assert payload["entry"]["data"]["dup_key"] == "from-data"
     json.dumps(block)
+
+
+async def test_options_block_shows_the_ev_charge_stop_time(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    for stored in ("03:00:00", None):
+        hass.config_entries.async_update_entry(
+            setup_integration,
+            options={**setup_integration.options, "ev_charge_stop_time": stored},
+        )
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+        assert payload["options"]["ev_charge_stop_time"] == stored
+        json.dumps(payload["options"])
 
 
 async def test_unloaded_entry_reports_the_options_block(

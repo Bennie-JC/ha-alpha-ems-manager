@@ -68,6 +68,8 @@ BASIS_KEYS: dict[str, tuple[str, ...]] = {
         "ev_departure_sun",
         "ev_window_start",
         "ev_window_end",
+        "ev_charge_stop_enabled",
+        "ev_charge_stop_time",
         "ev_soc_max_age_min",
         "ev_control_stage",
         "ev_shadow_joint_enabled",

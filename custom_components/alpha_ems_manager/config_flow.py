@@ -359,6 +359,8 @@ from .ems.ev.const import (
     CONF_EV_BATTERY_KWH,
     CONF_EV_CHARGE_EFFICIENCY,
     CONF_EV_CHARGE_LIMIT_ENTITY,
+    CONF_EV_CHARGE_STOP_ENABLED,
+    CONF_EV_CHARGE_STOP_TIME,
     CONF_EV_CHARGE_SWITCH_ENTITY,
     CONF_EV_CURRENT_NUMBER_ENTITY,
     CONF_EV_ENERGY_ADDED_ENTITY,
@@ -379,6 +381,8 @@ from .ems.ev.const import (
     CONF_EV_WINDOW_END,
     CONF_EV_WINDOW_START,
     DEFAULT_EV_CHARGE_EFFICIENCY,
+    DEFAULT_EV_CHARGE_STOP_ENABLED,
+    DEFAULT_EV_CHARGE_STOP_TIME,
     DEFAULT_EV_MIN_SOC,
     DEFAULT_EV_PHASES,
     DEFAULT_EV_TARGET_SOC,
@@ -1107,6 +1111,7 @@ _EV_PERCENT_KEYS = (
 #: power entity. The other vehicle fields always carry a form default.
 _EV_CLEARABLE = (
     CONF_EV_POWER_ENTITY,
+    CONF_EV_CHARGE_STOP_TIME,
     *EV_DEPARTURE_DAY_KEYS,
     CONF_EV_WINDOW_START,
     CONF_EV_WINDOW_END,
@@ -1199,6 +1204,32 @@ def _ev_vehicle_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
                         CONF_EV_WINDOW_START,
                         CONF_EV_WINDOW_END,
                     )
+                ]
+                + [
+                    (
+                        vol.Required(
+                            CONF_EV_CHARGE_STOP_ENABLED,
+                            default=bool(
+                                current(
+                                    CONF_EV_CHARGE_STOP_ENABLED,
+                                    DEFAULT_EV_CHARGE_STOP_ENABLED,
+                                )
+                            ),
+                        ),
+                        selector.BooleanSelector(),
+                    ),
+                    (
+                        vol.Optional(
+                            CONF_EV_CHARGE_STOP_TIME,
+                            description={
+                                "suggested_value": current(
+                                    CONF_EV_CHARGE_STOP_TIME,
+                                    DEFAULT_EV_CHARGE_STOP_TIME,
+                                )
+                            },
+                        ),
+                        selector.TimeSelector(),
+                    ),
                 ]
                 + [
                     optional(
@@ -5290,7 +5321,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         *_EV_CLEARABLE,
                     ],
                     clearable=_EV_CLEARABLE,
-                    none_on_clear=(CONF_EV_POWER_ENTITY,),
+                    none_on_clear=(CONF_EV_POWER_ENTITY, CONF_EV_CHARGE_STOP_TIME),
                 )
                 return self.async_create_entry(title="", data=merged)
 

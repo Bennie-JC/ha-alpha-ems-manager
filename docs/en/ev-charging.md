@@ -35,6 +35,7 @@ page, so existing installations keep working unchanged.
 | Car charge limit sensor | `ev_charge_limit_entity` | Optional number or sensor of the car integration with the car's own charge limit (percent; a value of 1 or less without a `%` unit counts as a fraction; above 100 is clamped to 100). When readable it is the target SoC, so there is nothing to set per session. When it is set but unreadable, `ev_target_soc` is used and the plan reason is `car_limit_unavailable`. Read only: nothing is ever written to the car. |
 | Use target instead of car limit | `ev_target_soc_override` | Off by default. When on, `ev_target_soc` wins over the car's limit. |
 | Charger window | `ev_window_start`, `ev_window_end` | Optional local times. When both are set, the shadow plan schedules charging steps only inside the window (it may run past midnight). With none or only one set there is no window. `ev_shadow` diagnostics show `window_source` (`option` or `none`). A window with too little room gives the `capped` reason. |
+| Charge stop time | `ev_charge_stop_enabled`, `ev_charge_stop_time` | The bound is off by default (`ev_charge_stop_enabled`, so plans stay as before); switch it on to apply it. Local time the car itself stops charging (default `02:30`; the car or charger setting, nothing is written to it). The plan and the shadow joint plan allow no charging step from this time until the charger window start (when a window is set), otherwise until the departure time, or the horizon end without a departure; quarters before the stop stay allowed. It is combined with the charger window (both masks apply). Clear the field to switch the bound off. `ev_shadow_joint` diagnostics show `stop_time_local` and `stop_shortfall_kwh` (the kWh the bound removes from the reachable need). |
 | Departure times | `ev_departure_mon` … `ev_departure_sun` | One optional time per weekday. A day without a time falls back to `ev_departure_time`, and without that there is no departure. |
 | Power limits | `ev_power_min_w`, `ev_power_max_w` | Lowest and highest charge power the charger accepts. |
 | Phases | `ev_phases` | One or three phases (default 1). |
@@ -230,6 +231,11 @@ The other EV plan sensors are unknown while planning is off. Example cards are o
   cycle (not again until a limit 0 write has ended the cycle). The `start` is a release request
   only: a charger that needs a physical RFID may ignore it, and Alpha EMS does not authorize
   the charger. When the limit is unchanged and not due for renewal, no `start` is sent.
+- **One load per quarter (shadow joint solve only).** In the shadow joint solve, a quarter
+  whose all-in import price is 0 or higher never has two of battery charging from the grid,
+  EV charging and boiler heating. If that cannot meet the EV need, the EV need is relaxed
+  first; if that is still not enough the rule is lifted. Reserve and the legionella cycle are
+  never relaxed. The executed plan is unchanged.
 - **Min on and min off.** A charge block is not switched off again within 5 minutes of
   starting, and not switched on within 2 minutes of stopping, to protect the car and relay.
 - **Writes on change only.** A value is sent only when it differs from the last one sent.

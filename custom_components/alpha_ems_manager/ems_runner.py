@@ -432,11 +432,13 @@ from .ems.planner.ev_inputs import (
     REASON_NOT_CONNECTED,
     EvState,
     _soc_fraction,
+    charge_stop_time,
     charger_power_kw,
     ev_spec_from_state,
     import_limit_kw,
     soc_reason_of,
     soc_source_of,
+    stop_shortfall_kwh,
 )
 from .ems.planner.fallback import (
     RECOVERY_CYCLES,
@@ -508,6 +510,7 @@ from .ems_bridge import (
     build_problem_inputs,
     capacity_raise_for,
     curtail_decision,
+    effective_grid_import_limit_kw,
     efficiency_evidence_fields,
     entry_options,
     ev_phase_indices,
@@ -7503,6 +7506,36 @@ class ShadowRunner:
         self._ev_disagreement_flag = seconds > DISAGREEMENT_FLAG_S
 
     def _with_ev(self, coordinator: Any, now: datetime, inputs: Any) -> Any:
+        """Stage the EV, then cap the executed problems at the effective limit.
+
+        The cap applies in every stage (off, shadow, live), with or without an EV
+        spec and during an outage. Never raises, never writes.
+        """
+        result = self._with_ev_stage(coordinator, now, inputs)
+        try:
+            limit = effective_grid_import_limit_kw(ev_options(coordinator))
+            if limit is None:
+                return result
+            problem = result.problem
+            fallback = result.fallback_problem
+            new_problem = (
+                replace(problem, max_import_kw=limit)
+                if problem.max_import_kw is None
+                else problem
+            )
+            new_fallback = (
+                replace(fallback, max_import_kw=limit)
+                if fallback is not None and fallback.max_import_kw is None
+                else fallback
+            )
+            if new_problem is problem and new_fallback is fallback:
+                return result
+            return replace(result, problem=new_problem, fallback_problem=new_fallback)
+        except Exception:
+            _LOGGER.debug("import limit cap failed", exc_info=True)
+            return result
+
+    def _with_ev_stage(self, coordinator: Any, now: datetime, inputs: Any) -> Any:
         """Add the EV to the problem when planned; never raises, never writes."""
         self._ev_build_failed = False
         try:
@@ -7677,7 +7710,7 @@ class ShadowRunner:
             except Exception:
                 _LOGGER.debug("EV side plan failed", exc_info=True)
             return inputs
-        limit = import_limit_kw(options)
+        limit = effective_grid_import_limit_kw(options)
         if limit is not None:
             problem = replace(problem, max_import_kw=limit)
         ev_rows = ev_phase_indices(ev_phase_count(options))
@@ -8072,6 +8105,27 @@ class ShadowRunner:
         except (KeyError, TypeError, ValueError):
             return None
 
+    def _shadow_all_in_prices(
+        self, coordinator: Any, now: datetime, problem: Any
+    ) -> tuple[float, ...]:
+        """All-in import price per plan step for the joint exclusivity rule.
+
+        Taken from the price service (``coordinator.priced_quarters``, the pair
+        the LP is priced with); the regime (netting or not) is already inside
+        those prices, which come from the tariff rules. A step the service does
+        not cover keeps the problem's own import price (all-in as well), so a
+        missing quarter never lifts the ban. The bare market price is never used.
+        """
+        priced = self._quarter_prices(coordinator)
+        first = _quarter_floor(now)
+        out: list[float] = []
+        for t in range(problem.steps):
+            row = priced.get(first + timedelta(minutes=15 * t))
+            out.append(
+                float(row[0]) if row is not None else float(problem.import_price[t])
+            )
+        return tuple(out)
+
     async def _async_shadow_joint(
         self, coordinator: Any, now: datetime, base: Any
     ) -> None:
@@ -8106,13 +8160,21 @@ class ShadowRunner:
             phase_limit = phase_limit_from_amps(
                 ev_options(coordinator).get(CONF_GRID_CONNECTION_A_PER_PHASE)
             )
-            problem = shadow_joint_problem(base, spec, rows, limit, phase_limit)
+            problem = shadow_joint_problem(
+                base,
+                spec,
+                rows,
+                limit,
+                phase_limit,
+                self._shadow_all_in_prices(coordinator, now, base),
+            )
             plan = await coordinator.hass.async_add_executor_job(
                 lambda: solve_joint(problem, time_limit_s=10.0)
             )
             self.shadow_joint = replace(
                 sj.from_plan(plan, problem.step_h, spec.power_min_kw, problem.load_kwh),
                 need_source=source,
+                **self._shadow_stop(coordinator, now, spec),
                 import_limit_kw=limit,
                 import_limit_source=sj.limit_source(limit),
                 **self._shadow_comparison(plan, problem, spec),
@@ -8148,9 +8210,11 @@ class ShadowRunner:
             self.executed_import = sj.executed_import_check(
                 outcome.plan,
                 inputs.problem,
-                import_limit_kw(options),
+                effective_grid_import_limit_kw(options),
                 self.shadow_joint,
                 cause,
+                cap_dropped="import_limit"
+                in (getattr(outcome, "dropped_devices", None) or ()),
             )
         except Exception:  # a diagnostic never stops planning
             _LOGGER.debug("executed import check failed", exc_info=True)
@@ -8274,6 +8338,22 @@ class ShadowRunner:
             return sj.peak_sum(plan, problem, limit)
         except Exception:  # a diagnostic must never stop the planning run
             _LOGGER.debug("shadow peak sum failed", exc_info=True)
+            return {}
+
+    @staticmethod
+    def _shadow_stop(coordinator: Any, now: datetime, spec: Any) -> dict[str, Any]:
+        """Charge stop time and the kWh it costs for the joint diagnostics."""
+        try:
+            options = ev_options(coordinator)
+            stop = charge_stop_time(options)
+            if stop is None:
+                return {}
+            return {
+                "stop_time_local": stop.strftime("%H:%M"),
+                "stop_shortfall_kwh": stop_shortfall_kwh(options, spec, now),
+            }
+        except Exception:  # a diagnostic must never stop the planning run
+            _LOGGER.debug("shadow stop summary failed", exc_info=True)
             return {}
 
     @staticmethod

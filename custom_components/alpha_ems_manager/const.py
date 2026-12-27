@@ -836,6 +836,11 @@ CONF_EV_DEPARTURE_TIME: Final = "ev_departure_time"
 #: Optional charger window in local time (both set to apply; see ems/ev/const.py).
 CONF_EV_WINDOW_START: Final = "ev_window_start"
 CONF_EV_WINDOW_END: Final = "ev_window_end"
+#: Local time the car stops charging (default 02:30; empty = off).
+CONF_EV_CHARGE_STOP_ENABLED: Final = "ev_charge_stop_enabled"
+DEFAULT_EV_CHARGE_STOP_ENABLED: Final = False
+CONF_EV_CHARGE_STOP_TIME: Final = "ev_charge_stop_time"
+DEFAULT_EV_CHARGE_STOP_TIME: Final = "02:30"
 CONF_EV_REQUIRED_ENERGY_KWH: Final = "ev_required_energy_kwh"
 CONF_EV_SOC_MAX_AGE_MIN: Final = "ev_soc_max_age_min"
 #: Optional sensor with the age of the car's own data (timestamp or number).
