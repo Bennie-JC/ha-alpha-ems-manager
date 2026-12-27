@@ -25,6 +25,8 @@ BASIS_KEYS: dict[str, tuple[str, ...]] = {
         "battery_capacity_kwh",
         "battery_min_soc_percent",
         "battery_max_charge_kw",
+        "inverter_ac_max_kw",
+        "inverter_model",
         "battery_max_discharge_kw",
     ),
     "grid": (
