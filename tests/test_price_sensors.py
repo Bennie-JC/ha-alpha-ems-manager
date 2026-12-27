@@ -717,11 +717,11 @@ def test_known_keys_keep_their_reason():
 def test_export_price_names_both_export_bases():
     attrs = attrs_of("export_price", make_coordinator())
     assert attrs["export_basis"] == "supplier_feed_in"
-    assert attrs["plan_export_basis"] == "marginal_netting_blend"
+    assert attrs["plan_export_basis"] == "supplier_feed_in"
 
 
-def test_export_bases_are_static_when_netting_and_unavailable(monkeypatch):
-    # Netting configuration and an unresolved supplier: labels do not move.
+def test_export_bases_for_unresolved_supplier_follow_the_quarter_regime(monkeypatch):
+    # Unresolved supplier at a post-netting quarter: both labels name the feed-in.
     _resolver(monkeypatch, False)
     config = make_config()
     config.supplier_id = "acme"
@@ -730,7 +730,7 @@ def test_export_bases_are_static_when_netting_and_unavailable(monkeypatch):
     attrs = attrs_of("export_price", coord)
     assert state_of("export_price", coord) is None
     assert attrs["export_basis"] == "supplier_feed_in"
-    assert attrs["plan_export_basis"] == "marginal_netting_blend"
+    assert attrs["plan_export_basis"] == "supplier_feed_in"
 
 
 def test_import_price_has_no_export_basis_keys():
