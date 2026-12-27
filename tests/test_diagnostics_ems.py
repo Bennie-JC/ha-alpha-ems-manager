@@ -2146,3 +2146,99 @@ async def test_diagnostics_ev_sessions_show_start_plan_count_and_total(
     coordinator.ev_start_plan_snapshot = lambda: plan
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert payload["ev_sessions"]["start_plan"] == {"entries": 3, "total_kwh": 4.5}
+
+
+_FORECAST_ARCHIVE_KEYS = {
+    "retention_days",
+    "max_records_per_day",
+    "max_bytes_per_day",
+    "days",
+    "records",
+    "approx_bytes",
+    "oldest",
+    "newest",
+    "schema_counts",
+    "price_estimated_quarters",
+    "price_published_quarters",
+    "price_unknown_quarters",
+    "temperature_known_quarters",
+    "temperature_missing_quarters",
+    "refused_over_budget",
+    "latest_quarters",
+}
+
+
+def _v2_record(t: str, steps: int = 120) -> dict:
+    rec = _plan_record(t, steps=steps)
+    rec.update(
+        {
+            "v": 2,
+            "start": f"{t[:10]}T00:00:00+00:00",
+            "columns": [
+                "load",
+                "pv",
+                "import",
+                "export",
+                "charge",
+                "discharge",
+                "soc",
+                "market_price",
+                "price_estimated",
+                "temperature_c",
+            ],
+            "rows": [[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.25, 1, None]] * steps,
+        }
+    )
+    return rec
+
+
+async def test_forecast_archive_block_populated_v1_and_v2(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    store = setup_integration.runtime_data.evidence_store
+    day = dt_util.now().date().isoformat()
+    assert store.append_plan_input(day, _plan_record(f"{day}T01:00:00+00:00"))
+    assert store.append_plan_input(day, _v2_record(f"{day}T02:00:00+00:00"))
+    report = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = report["ems_runtime_store"]["forecast_archive"]
+    assert set(block) == _FORECAST_ARCHIVE_KEYS
+    assert block["schema_counts"] == {"1": 1, "2": 1}
+    assert block["records"] == 2 and block["days"] == 1
+    assert block["retention_days"] == 28 and block["max_records_per_day"] == 48
+    assert block["price_estimated_quarters"] == 120
+    assert block["temperature_missing_quarters"] == 120
+    assert block["temperature_known_quarters"] == 0
+    assert len(block["latest_quarters"]) == 96
+    first = block["latest_quarters"][0]
+    assert first == {
+        "start": f"{day}T00:00:00+00:00",
+        "price": 0.3,
+        "market": 0.25,
+        "estimated": True,
+        "temperature_c": None,
+    }
+    assert block["latest_quarters"][1]["start"] == f"{day}T00:15:00+00:00"
+    series = [k for k, v in block.items() if isinstance(v, list)]
+    assert series == ["latest_quarters"]
+
+
+async def test_forecast_archive_block_v1_latest_is_unknown(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    store = setup_integration.runtime_data.evidence_store
+    day = dt_util.now().date().isoformat()
+    store.append_plan_input(day, _plan_record(f"{day}T01:00:00+00:00", steps=4))
+    report = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = report["ems_runtime_store"]["forecast_archive"]
+    assert block["price_unknown_quarters"] == 4
+    assert block["temperature_missing_quarters"] == 4
+
+
+async def test_forecast_archive_block_without_store_has_reason() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import (
+        forecast_archive_diagnostics,
+    )
+
+    block = forecast_archive_diagnostics(SimpleNamespace(evidence_store=None))
+    assert set(block) == {"reason"}
+    assert set(forecast_archive_diagnostics(SimpleNamespace())) == {"reason"}
