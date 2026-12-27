@@ -96,7 +96,7 @@ def _flat_night(loads, price=0.10, **kw) -> Problem:
 def _flags(plan, problem):
     grid = np.array([s.grid_charge_kwh > 1e-5 for s in plan.steps])
     ev = np.array(plan.loads["ev"]) > 1e-5
-    boiler = np.array(plan.loads["boiler"]) > 1e-5
+    boiler = np.array(plan.loads.get("boiler", [0.0] * problem.steps)) > 1e-5
     return grid, ev, boiler
 
 
@@ -277,3 +277,265 @@ def test_builder_with_all_in_prices_sets_the_field_only_with_an_ev() -> None:
     via_shadow = shadow_joint_problem(base, _ev(), None, None, None, prices)
     assert tuple(via_shadow.all_in_import_price) == tuple(prices)
     assert shadow_joint_problem(base, _ev()).all_in_import_price is None
+
+
+# --- negative all-in price exception (#4428) --------------------------------
+#
+# Prices come from the real tariff helpers (``AllInPriceService``), never typed
+# in by hand. Layout of the 48 quarters: a high-price lead (0-7) in which the
+# battery can discharge to make room, a negative-market window (8-11), a cheap
+# stretch to the departure and a high tail. The battery starts full, so charging
+# in the window needs a discharge first and that discharge carries the wear.
+
+from datetime import date, datetime, timedelta  # noqa: E402
+from zoneinfo import ZoneInfo  # noqa: E402
+
+from custom_components.alpha_ems_manager.ems.tariffs.all_in import (  # noqa: E402
+    AllInPriceService,
+)
+from custom_components.alpha_ems_manager.ems.tariffs.from_options import (  # noqa: E402
+    TariffOptions,
+)
+from custom_components.alpha_ems_manager.ems.tariffs.rules import (  # noqa: E402
+    netting_active_at,
+)
+
+TZ = ZoneInfo("Europe/Amsterdam")
+OPTIONS = TariffOptions(rules_from=date(2027, 1, 1), energy_tax_eur_kwh=0.10)
+WINDOW = range(8, 12)
+MAX_IMPORT_KW = 14.0
+# Bare market -0.12 gives an all-in price of about -0.006 (VAT, markup, tax).
+SMALL_NEGATIVE = -0.12
+CLEAR_NEGATIVE = -0.30
+
+
+def _starts(day: date) -> list[datetime]:
+    base = datetime(day.year, day.month, day.day, tzinfo=TZ)
+    return [base + timedelta(minutes=15 * t) for t in range(N)]
+
+
+def _market(window: float) -> list[float]:
+    return [
+        0.20 if t < 8 else window if t < 12 else 0.0 if t < DEPART else 0.20
+        for t in range(N)
+    ]
+
+
+def _all_in(market, day: date = date(2027, 1, 15)):
+    return AllInPriceService.prices(market, _starts(day), OPTIONS, TZ)
+
+
+def _scenario(window: float, wear: float, *, loads=None, pv=0.0, **kw) -> Problem:
+    market = _market(window)
+    imp, _exp = _all_in(market)
+    base = {
+        "import_price": imp,
+        "export_price": [-0.6] * N,
+        "all_in_import_price": imp,
+        "battery": replace(BAT, wear_eur_per_dc_kwh=wear),
+        "max_import_kw": MAX_IMPORT_KW,
+        "soc0_kwh": 9.0,
+        "load_kwh": [1.0 if t < 8 else 0.1 for t in range(N)],
+        "pv_kwh": [pv if t in WINDOW else 0.0 for t in range(N)],
+    }
+    base.update(kw)
+    loads = loads or [_ev(required_kwh=6.0, soft_target_kwh=6.0), _boiler()]
+    return _flat_night(loads, **base)
+
+
+def _banned(problem: Problem) -> Problem:
+    """The same problem with the ban on every quarter (the separate plan)."""
+    return replace(
+        problem,
+        all_in_import_price=[max(float(p), 0.0) for p in problem.all_in_import_price],
+    )
+
+
+def _device_kw(plan, problem, t: int) -> float:
+    """Summed device power plus household load of one quarter, kW."""
+    kw = plan.steps[t].grid_charge_kwh / DT + problem.load_kwh[t] / DT
+    return kw + sum(plan.loads[name][t] for name in plan.loads)
+
+
+def _assert_within_limit(plan, problem, limit: float = MAX_IMPORT_KW) -> None:
+    for t in range(problem.steps):
+        assert _device_kw(plan, problem, t) <= limit + 1e-4, t
+
+
+def test_scenario_prices_come_from_the_tariff_helpers() -> None:
+    problem = _scenario(CLEAR_NEGATIVE, 0.05)
+    assert problem.all_in_import_price[8] < 0.0
+    assert problem.all_in_import_price[0] > 0.0
+    assert exclusive_steps(problem)  # the ban applies outside the window
+    assert not set(exclusive_steps(problem)) & set(WINDOW)
+
+
+def test_case_a_pv_surplus_negative_all_in_allows_simultaneity_within_14kw() -> None:
+    # Summer: PV surplus in the window and a clearly negative all-in price.
+    problem = _scenario(CLEAR_NEGATIVE, 0.05, pv=4.0)
+    plan = solve_plan(problem)
+    assert plan.status == "Optimal"
+    overlaps = _overlaps(plan, problem)
+    assert overlaps and set(overlaps) <= set(WINDOW)
+    assert plan.objective_eur < solve_plan(_banned(problem)).objective_eur - 1e-6
+    _assert_within_limit(plan, problem)
+
+
+def test_case_b_negative_all_in_at_night_without_pv_within_14kw() -> None:
+    problem = _scenario(CLEAR_NEGATIVE, 0.05, pv=0.0)
+    plan = solve_plan(problem)
+    overlaps = _overlaps(plan, problem)
+    assert overlaps and set(overlaps) <= set(WINDOW)
+    assert plan.objective_eur < solve_plan(_banned(problem)).objective_eur - 1e-6
+    _assert_within_limit(plan, problem)
+    raw = build_and_solve(problem)
+    assert set(raw.exception_steps_used) == set(overlaps)
+
+
+def test_case_d_small_negative_price_does_not_cover_losses_and_wear() -> None:
+    # The only way to charge in the window is to discharge first (battery full);
+    # that discharge costs wear above what the high-price lead pays.
+    # EV only: the boiler alone could profit from a tiny negative price.
+    problem = _scenario(
+        SMALL_NEGATIVE, 0.40, loads=[_ev(required_kwh=6.0, soft_target_kwh=6.0)]
+    )
+    assert -0.02 < problem.all_in_import_price[8] < 0.0
+    plan = solve_plan(problem)
+    assert _overlaps(plan, problem) == []
+    assert plan.objective_eur == pytest.approx(
+        solve_plan(_banned(problem)).objective_eur, abs=1e-6
+    )
+    assert build_and_solve(problem).exception_steps_used == ()
+
+
+def test_case_e_bare_negative_with_positive_all_in_keeps_the_ban() -> None:
+    problem = _scenario(-0.05, 0.0)
+    assert problem.all_in_import_price[8] > 0.0  # -0.05 bare is positive all-in
+    plan = solve_plan(problem)
+    assert _overlaps(plan, problem) == []
+    assert len(exclusive_steps(problem)) == DEPART
+    assert build_and_solve(problem).exception_steps_used == ()
+
+
+def test_case_f_clearly_negative_only_when_cheaper_incl_losses_and_wear() -> None:
+    problem = _scenario(CLEAR_NEGATIVE, 0.05)
+    plan = solve_plan(problem)
+    raw = build_and_solve(problem)
+    assert _overlaps(plan, problem)
+    assert raw.exception_steps_used
+    # strictly cheaper than the separate plan, which already carries the same
+    # charge losses and wear
+    assert raw.objective < build_and_solve(_banned(problem)).objective - 1e-6
+    _assert_within_limit(plan, problem)
+
+
+def test_exception_is_reverted_when_it_is_not_cheaper(monkeypatch) -> None:
+    # Post-check: a together plan that is not cheaper than the separate one is
+    # replaced by the separate plan.
+    from custom_components.alpha_ems_manager.ems.optimizer import model
+
+    problem = _scenario(CLEAR_NEGATIVE, 0.05)
+    real = model._solve_exclusive
+
+    def fake(p, **kw):
+        raw = real(p, **kw)
+        banned = all(float(x) >= 0.0 for x in p.all_in_import_price)
+        return raw if banned else replace(raw, objective=raw.objective + 100.0)
+
+    monkeypatch.setattr(model, "_solve_exclusive", fake)
+    raw = build_and_solve(problem)
+    assert raw.exception_steps_used == ()
+    assert model._simultaneous_exception_steps(problem, raw) == ()
+
+
+def test_ev_stop_time_still_applies_in_the_exception() -> None:
+    # The EV spec's allowed steps (departure) bound the EV also in the window.
+    problem = _scenario(CLEAR_NEGATIVE, 0.05, loads=[_ev(departure_step=10), _boiler()])
+    plan = solve_plan(problem)
+    assert np.all(np.abs(np.array(plan.loads["ev"])[10:]) <= TOL)
+
+
+def test_import_limit_binds_the_device_sum_with_pv() -> None:
+    # With PV the net import is low, so only the explicit row keeps the gross
+    # device sum within the limit.
+    problem = _scenario(CLEAR_NEGATIVE, 0.0, pv=6.0, max_import_kw=9.0)
+    plan = solve_plan(problem)
+    assert _overlaps(plan, problem)
+    _assert_within_limit(plan, problem, 9.0)
+
+
+def test_phase_rows_hold_in_the_exception() -> None:
+    problem = _scenario(CLEAR_NEGATIVE, 0.05, phase_limit_kw=(8.0, 8.0, 8.0))
+    plan = solve_plan(problem)
+    for t in WINDOW:
+        phase_kw = sum(plan.loads[name][t] for name in plan.loads)
+        assert phase_kw + problem.load_kwh[t] / DT <= 8.0 + 1e-4
+
+
+def test_no_limit_means_no_extra_row() -> None:
+    problem = _scenario(CLEAR_NEGATIVE, 0.05, max_import_kw=None)
+    assert solve_plan(problem).status == "Optimal"
+
+
+# --- regime (netting_2026 versus post_netting_2027) --------------------------
+
+
+@pytest.mark.parametrize(
+    ("day", "netting"),
+    [(date(2026, 12, 15), True), (date(2027, 1, 15), False)],
+)
+def test_regime_is_read_from_netting_active_at(day: date, netting: bool) -> None:
+    assert netting_active_at(day) is netting
+    imp, exp = _all_in(_market(CLEAR_NEGATIVE), day)
+    # the regime shows in the export side: netting credits the import price
+    assert (exp[8] == pytest.approx(imp[8])) is netting
+    assert imp[8] < 0.0
+
+
+def test_same_market_price_gives_different_all_in_before_and_after_2027() -> None:
+    before = _all_in(_market(CLEAR_NEGATIVE), date(2026, 12, 15))
+    after = _all_in(_market(CLEAR_NEGATIVE), date(2027, 1, 15))
+    assert before != after
+    assert before[0][8] == pytest.approx(after[0][8])
+    assert before[1][8] != pytest.approx(after[1][8])
+
+
+@pytest.mark.parametrize("day", [date(2026, 12, 15), date(2027, 1, 15)])
+def test_the_exception_rule_follows_the_all_in_price_of_either_regime(day) -> None:
+    imp, _exp = _all_in(_market(CLEAR_NEGATIVE), day)
+    problem = replace(
+        _scenario(CLEAR_NEGATIVE, 0.05), import_price=imp, all_in_import_price=imp
+    )
+    assert not set(exclusive_steps(problem)) & set(WINDOW)
+    assert _overlaps(solve_plan(problem), problem)
+
+
+# --- mutation tests: the pins above must go red without wear / all-in ---------
+
+
+def test_mutation_without_the_wear_term_case_d_turns_red() -> None:
+    problem = _scenario(  # wear term removed
+        SMALL_NEGATIVE, 0.0, loads=[_ev(required_kwh=6.0, soft_target_kwh=6.0)]
+    )
+    plan = solve_plan(problem)
+    assert _overlaps(plan, problem)  # case d would now see an overlap
+    assert plan.objective_eur < solve_plan(_banned(problem)).objective_eur - 1e-6
+
+
+def test_mutation_bare_price_instead_of_all_in_case_e_turns_red() -> None:
+    problem = _scenario(-0.05, 0.0)
+    bare = _market(-0.05)
+    mutated = replace(problem, all_in_import_price=bare)  # bare swapped in
+    plan = solve_plan(mutated)
+    assert _overlaps(plan, mutated)  # case e would now see an overlap
+    assert _overlaps(solve_plan(problem), problem) == []
+
+
+def test_exception_steps_and_utc_helper() -> None:
+    from custom_components.alpha_ems_manager.ems.optimizer.model import (
+        exception_steps,
+    )
+
+    problem = _scenario(CLEAR_NEGATIVE, 0.05)
+    assert exception_steps(problem) == tuple(WINDOW)
+    assert exception_steps(replace(problem, all_in_import_price=None)) == ()

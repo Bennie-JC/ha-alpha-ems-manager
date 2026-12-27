@@ -282,3 +282,7 @@ Unknown EV plan sensors name the reason in `unavailable_reason` (`not_connected`
 
 [Configuration](configuration.md) · [Control and safety](control-and-safety.md) ·
 [Sensors and entities](entities.md) · [Troubleshooting](troubleshooting.md)
+
+## Hold a charging car outside planned quarters
+
+With the option `ev_hold_when_idle_enabled` (default off) and the `live` stage, an off intent for a charger that reports `charging` sends one limit write of 0 A even when the EMS never wrote a limit before (for example right after authorization). The write goes through the same single write site, the same three gates and the same time to live, and the existing limit read-back confirms it; a mismatch is recorded and not retried in a loop. A charger that is not charging, or whose status cannot be read, is left alone (`never_written`). With the option off, an off intent for a never-written charger sends nothing, as before. The status is read only after every gate has passed, never in the shadow stage.
