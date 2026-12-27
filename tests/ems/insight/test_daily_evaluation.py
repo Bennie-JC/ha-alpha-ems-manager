@@ -324,3 +324,46 @@ def test_build_record_costs_are_negative_returns() -> None:
     assert rec["realised_cost_eur"]["value"] == -report.realised_eur
     assert rec["hindsight_cost_eur"]["value"] == -report.perfect_eur
     assert rec["baseline_cost_eur"]["value"] == -1.0
+
+
+def _hb_report(perfect: float, soc: float | None = 5.0) -> MissedReport:
+    return MissedReport(
+        perfect_eur=perfect,
+        realised_eur=0.0,
+        lost_eur=perfect,
+        lp_objective_eur=0.0,
+        end_soc_actual_kwh=1.0,
+        end_soc_perfect_kwh=soc,
+        bound_label="near-upper-bound",
+    )
+
+
+def test_hindsight_worse_than_baseline_flag_and_tolerance_edge() -> None:
+    flag = de.FLAG_HINDSIGHT_WORSE_THAN_BASELINE
+    # Returns: hindsight 0.38 < baseline 0.44 -> cost -0.38 > -0.44: flagged.
+    worse = de.build_record(_hb_report(0.38), 0.44, 2.0, 96)
+    assert flag in worse["flags"]
+    # Within tolerance (gap exactly the tolerance) and better: not flagged.
+    edge = de.build_record(_hb_report(0.43), 0.44, 2.0, 96, tolerance_eur=0.01)
+    assert flag not in edge["flags"]
+    better = de.build_record(_hb_report(0.50), 0.44, 2.0, 96)
+    assert flag not in better["flags"]
+    assert flag not in de.build_record(_hb_report(0.38), None, None, 96)["flags"]
+
+
+def test_hindsight_vs_baseline_gaps_and_none_never_zero() -> None:
+    rec = de.build_record(_hb_report(0.38, soc=5.0), 0.44, 2.0, 96)
+    assert rec["hindsight_vs_baseline"]["end_soc_gap_kwh"] == 3.0
+    assert abs(rec["hindsight_vs_baseline"]["cost_gap_eur"] - 0.06) < 1e-9
+    assert rec["hindsight_cost_eur"]["value"] == -0.38
+    assert rec["baseline_cost_eur"]["value"] == -0.44
+    none = de.build_record(_hb_report(0.38, soc=None), None, None, 96)
+    assert none["hindsight_vs_baseline"] == {
+        "cost_gap_eur": None,
+        "end_soc_gap_kwh": None,
+    }
+
+
+def test_not_computed_record_has_no_hindsight_vs_baseline() -> None:
+    rec = de.not_computed_record("x")
+    assert "hindsight_vs_baseline" not in rec and rec["flags"] == []
