@@ -138,6 +138,30 @@ def net_grid_kw(
     return house_load_kw - min(ac_max_kw, battery_kw + pv_kw)
 
 
+def balance_block(
+    *,
+    house_load_kw: float,
+    pv_kw: float,
+    net_grid_kw: float,
+    limit_reason: str,
+) -> dict[str, float | str]:
+    """Return the four named quantities of one tick and why dispatch was limited.
+
+    ``net_grid_kw`` is the meter (positive = import, negative = export; battery
+    and PV are not separated). ``battery_kw`` is the battery power implied by the
+    measured house, PV and meter (positive = discharge, negative = charge), so
+    ``battery + pv - house == -net_grid`` holds by construction. Additive
+    diagnostics only; nothing in the dispatch calculation reads it.
+    """
+    return {
+        "battery_kw": round(house_load_kw - pv_kw - net_grid_kw, 3),
+        "pv_kw": round(pv_kw, 3),
+        "house_kw": round(house_load_kw, 3),
+        "net_grid_kw": round(net_grid_kw, 3),
+        "limit_reason": limit_reason,
+    }
+
+
 def quantise_kw(power_kw: float, step_kw: float = DISPATCH_POWER_STEP_KW) -> float:
     """Return the nearest commandable power **no larger in magnitude**.
 

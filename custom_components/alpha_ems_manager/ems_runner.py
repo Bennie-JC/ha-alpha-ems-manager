@@ -328,12 +328,11 @@ from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.decision_row import append_hold, replace_hold
 from .ems.insight.decision_text import (
     HELD_OVERRIDE_ACTIONS,
-    MAX_STATE_CHARS,
+    append_note,
     explain_decision,
     explain_held_at_reserve,
+    holding_benefit_note,
     multiday_tradeoff_line,
-    with_holding_benefit,
-    with_multiday_tradeoff,
 )
 from .ems.insight.ev_metrics import (
     ACTUAL_NO_EV_SPEC,
@@ -3973,14 +3972,6 @@ def _registry_entry_id(coordinator: Any) -> str | None:
     return getattr(getattr(coordinator, "entry", None), "entry_id", None)
 
 
-def _with_gate_note(text: str, note: str) -> str:
-    """``text`` plus the net-benefit gate ``note``, within the state limit."""
-    room = MAX_STATE_CHARS - len(note) - 1
-    if room <= 0:
-        return note[:MAX_STATE_CHARS]
-    return f"{text[:room]} {note}"
-
-
 def _with_reserve_attributes(
     coordinator: Any, reserve_source: str | None, explanation: Any
 ) -> Any:
@@ -5405,11 +5396,7 @@ class ShadowRunner:
         )
         gate = getattr(outcome.plan, "charge_gate", None)
         if gate is not None and gate.reason:
-            explanation = replace(
-                explanation,
-                text_en=_with_gate_note(explanation.text_en, gate.reason),
-                text_nl=_with_gate_note(explanation.text_nl, gate.reason),
-            )
+            explanation = append_note(explanation, gate.reason, gate.reason)
         explanation = _with_reserve_attributes(
             coordinator, self._emergency.reserve_source, explanation
         )
@@ -5419,10 +5406,10 @@ class ShadowRunner:
             if isinstance(value, (int, float)) and holding_benefit_explanation(
                 action, float(value)
             ):
-                explanation = replace(
+                explanation = append_note(
                     explanation,
-                    text_en=with_holding_benefit(explanation.text_en, value, "en"),
-                    text_nl=with_holding_benefit(explanation.text_nl, value, "nl"),
+                    holding_benefit_note(value, "en"),
+                    holding_benefit_note(value, "nl"),
                 )
         if action is Action.HOLD:
             base = dt_util.utcnow() if now is None else now
@@ -5435,16 +5422,10 @@ class ShadowRunner:
                 "efficiency": eta,
             }
             args = (outcome.plan.steps, problem.import_price, dates)
-            explanation = replace(
+            explanation = append_note(
                 explanation,
-                text_en=with_multiday_tradeoff(
-                    explanation.text_en,
-                    multiday_tradeoff_line(*args, lang="en", **kw),
-                ),
-                text_nl=with_multiday_tradeoff(
-                    explanation.text_nl,
-                    multiday_tradeoff_line(*args, lang="nl", **kw),
-                ),
+                multiday_tradeoff_line(*args, lang="en", **kw),
+                multiday_tradeoff_line(*args, lang="nl", **kw),
             )
         coordinator.decision_explanation = explanation
 
