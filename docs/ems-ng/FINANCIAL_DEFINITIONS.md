@@ -351,6 +351,8 @@ Running rate = net return after wear of the period / days in the period.
   `basis["recovered"] = True`.
 - Otherwise: (investment - residual) / rate, in days.
 
+`recovered_pct` (attribute of each payback sensor, per device and total): cumulative net return divided by the net investment, times 100, rounded to one decimal. It is not clamped, so values above 100 occur once the investment is recovered. It is None when the investment is unknown or not above 0, when no cumulative net return is available, and for devices without a realised benefit (`no_realised_benefit`).
+
 ## Replay fixtures
 
 `tests/replay/test_replay_returns.py` replays seeded synthetic series from

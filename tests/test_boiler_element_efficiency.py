@@ -9,7 +9,6 @@ import pytest
 
 from custom_components.alpha_ems_manager import ems_runner as r
 from custom_components.alpha_ems_manager.const import (
-    BOILER_ELEMENT_EFFICIENCY,
     CONF_BOILER_PLANNING_ENABLED,
     CONF_BOILER_POWER_MAX_KW,
     CONF_BOILER_T_MAX_C,
@@ -131,27 +130,22 @@ def test_due_day_element_steps_equal_due_steps_and_mask_is_passed(monkeypatch):
     inp = _build(DUE_IN_HORIZON)
     due = r._legionella_due_steps(DUE_IN_HORIZON, T0, N)
     assert len(due) > 0
-    assert inp.element_steps == frozenset(due)
+    by = inp.legionella_by_step
+    # Element efficiency (1.0) only on the heat-up steps up to the deadline;
+    # the rest of the due day heats at the normal factor.
+    assert inp.element_steps == frozenset(i for i in due if i < by)
     assert all(i not in inp.element_steps for i in range(due[0]))
     assert calls and all(set(c["element_steps"]) == set(due) for c in calls)
 
 
-def test_due_day_extra_energy_over_due_steps_only_and_in_check_draw(monkeypatch):
+def test_due_day_extra_energy_is_not_added_to_the_draw(monkeypatch):
     calls = _spy(monkeypatch)
     with_run = _build(DUE_IN_HORIZON, monkeypatch, extra=1.6)
     no_run = _build(DUE_IN_HORIZON, monkeypatch, extra=0.0)
-    due = r._legionella_due_steps(DUE_IN_HORIZON, T0, N)
-    diff = [
-        a - b for a, b in zip(with_run.draw_kwh_th, no_run.draw_kwh_th, strict=True)
-    ]
-    assert sum(diff) == pytest.approx(1.6 / BOILER_ELEMENT_EFFICIENCY)
-    assert [i for i, d in enumerate(diff) if d > 0] == list(due)
-    # by_step is computed on the draw that already includes the extra energy.
-    first_run_draw = calls[0]["draw_kwh_th"]
-    assert first_run_draw[due[0]] > calls[-1]["draw_kwh_th"][due[0]] - 1e-12
-    assert sum(first_run_draw[:N]) - sum(calls[-1]["draw_kwh_th"][:N]) == (
-        pytest.approx(1.6 / BOILER_ELEMENT_EFFICIENCY)
-    )
+    # Issue #4420: the heat-up to 60 C is the LP's; counting the extra in the
+    # draw as well was a double count. Draw and reachability draw are equal.
+    assert with_run.draw_kwh_th == no_run.draw_kwh_th
+    assert calls[0]["draw_kwh_th"] == calls[-1]["draw_kwh_th"]
 
 
 @pytest.mark.parametrize("last_cycle", [None, OVERDUE], ids=["unknown", "overdue"])

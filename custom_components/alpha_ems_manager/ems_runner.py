@@ -47,6 +47,7 @@ from .const import (
     BOILER_ABOVE_BAND_MIN_CONFIDENCE,
     BOILER_AMBIENT_C,
     BOILER_DAILY_DRAW_KWH_TH,
+    BOILER_DRAW_MIN_DAY_COVERAGE,
     BOILER_DRAW_TH_CAP_KWH,
     BOILER_DRAW_TH_FLOOR_KWH,
     BOILER_ELEMENT_EFFICIENCY,
@@ -153,7 +154,7 @@ from .easee_write import (
     WriteResult,
     async_write_ev_limit,
 )
-from .ems.assets.boiler_buffer import WATER_KWH_PER_L_K
+from .ems.assets.boiler_buffer import WATER_KWH_PER_L_K, step_temperature
 from .ems.assets.boiler_legionella import (
     LegionellaTracker,
     earliest_reachable_step,
@@ -458,6 +459,7 @@ from .ems.planner.restart_marker import (
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
 from .ems.planner.write_budget import refine
 from .ems.reserve_model.recovery_mode import resolve_recovery_mode
+from .ems.status.steering_blockers import BLOCKER_MODE_TRIAL
 from .ems.tariffs.all_in import AllInPriceService
 from .ems.tariffs.assessment import (
     MIN_CONFIRMED_STEPS,
@@ -543,6 +545,7 @@ from .ev_adapter import (
     EvAdapterState,
     async_write_ev,
     ev_capabilities,
+    ev_permission,
     ev_phase_count,
     ev_readback_status,
     ev_write_allowed,
@@ -692,15 +695,50 @@ def boiler_legionella_due_in_horizon(
     )
 
 
-def _boiler_daily_draw_th(
-    coordinator: Any, t_min: float, t_max: float, volume: float
-) -> float:
-    """Thermal draw per day: the measured demand, else the fixed constant.
+def _measured_boiler_day_kwh(coordinator: Any, now: datetime) -> list[float]:
+    """Electric kWh of each complete boiler-role day before today, oldest first.
 
-    Only an override or a confident learned boiler demand replaces the
-    constant. The electric kWh per day is turned into thermal energy with the
-    reference heating COP, minus the standing loss of the tank at the mean
-    setpoint, and clamped.
+    A day counts only with a full-coverage boiler series; the legionella run
+    days are left out (their extra energy is planned separately). Never raises.
+    """
+    tz = dt_util.DEFAULT_TIME_ZONE
+    try:
+        skip = window_dates(getattr(_tracker(coordinator), "windows", None), tz)
+        out: list[float] = []
+        for record in learned_days(coordinator, before=now.astimezone(tz).date()):
+            series = (getattr(record, "role_kwh", None) or {}).get("boiler")
+            count = int(getattr(record, "interval_count", 0) or 0)
+            if not series or count <= 0 or getattr(record, "day", None) in skip:
+                continue
+            values = [
+                float(v)
+                for v in series[:count]
+                if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0
+            ]
+            if len(values) >= BOILER_DRAW_MIN_DAY_COVERAGE * count:
+                out.append(sum(values) * count / len(values))
+        return out
+    except Exception:
+        _LOGGER.debug("Boiler measured days failed", exc_info=True)
+        return []
+
+
+def _boiler_draw_estimate(
+    coordinator: Any,
+    t_min: float,
+    t_max: float,
+    volume: float,
+    now: datetime | None = None,
+) -> tuple[float, str, int]:
+    """Thermal draw per day with its basis: ``(kWh_th, source, days_used)``.
+
+    Source ``override`` or ``learned`` (a confident demand), else ``median``
+    (median of the complete boiler-role days, any count above zero, so also
+    below 7 days), else ``default`` (the fixed constant, no day available).
+    The electric kWh per day is turned into thermal energy with the reference
+    heating COP, minus the standing loss of the tank at the mean setpoint, and
+    clamped to the floor and cap. The floor keeps the tank from running cold;
+    ``t_min`` stays a hard constraint in the LP.
     """
     learned = getattr(getattr(coordinator, "ems_learned", None), "extra", None)
     entry = learned.get("device_demand") if isinstance(learned, dict) else None
@@ -712,8 +750,12 @@ def _boiler_daily_draw_th(
         boiler.get("kwh_per_day"),
         boiler.get("confidence"),
     )
-    if resolved.source not in (SOURCE_OVERRIDE, SOURCE_LEARNED):
-        return BOILER_DAILY_DRAW_KWH_TH
+    kwh_el, source, days = resolved.value, resolved.source, 0
+    if source not in (SOURCE_OVERRIDE, SOURCE_LEARNED):
+        measured = _measured_boiler_day_kwh(coordinator, now or dt_util.utcnow())
+        if not measured:
+            return BOILER_DAILY_DRAW_KWH_TH, "default", 0
+        kwh_el, source, days = statistics.median(measured), "median", len(measured)
     cop_ref = cop_heating(BOILER_AMBIENT_C, DEFAULT_COP_HEATING)
     t_ref = (t_min + t_max) / 2
     loss_th_day = (
@@ -723,10 +765,22 @@ def _boiler_daily_draw_th(
         * WATER_KWH_PER_L_K
         * 96
     )
-    return max(
+    draw = max(
         BOILER_DRAW_TH_FLOOR_KWH,
-        min(BOILER_DRAW_TH_CAP_KWH, resolved.value * cop_ref - loss_th_day),
+        min(BOILER_DRAW_TH_CAP_KWH, kwh_el * cop_ref - loss_th_day),
     )
+    return draw, source, days
+
+
+def _boiler_daily_draw_th(
+    coordinator: Any,
+    t_min: float,
+    t_max: float,
+    volume: float,
+    now: datetime | None = None,
+) -> float:
+    """Thermal draw per day (see ``_boiler_draw_estimate``)."""
+    return _boiler_draw_estimate(coordinator, t_min, t_max, volume, now)[0]
 
 
 def _learned_heat_pump_kw(coordinator: Any) -> float | None:
@@ -858,6 +912,8 @@ def _learned_above_band_factor(coordinator: Any) -> float | None:
 
 
 _last_draw_summary: dict[str, Any] = {}
+#: Local days of boiler energy decomposition kept in memory.
+BOILER_DECOMPOSITION_DAYS = 8
 
 
 def _local_slot(now: datetime) -> int:
@@ -963,8 +1019,11 @@ def _boiler_build(
         now = dt_util.utcnow()
     # Per-step thermal draw: the daily draw plus the run's extra energy on the
     # due day. The reachability check sees the same draw as the LP.
-    daily_draw = _boiler_daily_draw_th(coordinator, t_min, t_max, volume)
+    daily_draw, draw_basis, draw_days = _boiler_draw_estimate(
+        coordinator, t_min, t_max, volume, now
+    )
     profile = _boiler_draw_profile(coordinator, daily_draw, now)
+    _last_draw_summary.update(basis=draw_basis, basis_days=draw_days)
     slot0 = _local_slot(now)
     full = [
         profile.draw[(slot0 + i) % len(profile.draw)]
@@ -974,11 +1033,9 @@ def _boiler_build(
     due_steps = _legionella_due_steps(
         _tracker(coordinator).last_cycle, now, horizon_steps
     )
-    # The extra energy is electric and runs on the element: the buffer model
-    # counts thermal draw, so it is scaled by the element efficiency.
-    extra_th = legionella_extra_kwh(coordinator) * BOILER_ELEMENT_EFFICIENCY
-    for i in due_steps:
-        draw[i] += extra_th / len(due_steps)
+    # The legionella energy is counted once, as the LP heat-up of the tank to
+    # 60 C on the element (efficiency 1.0). It is not added to the draw as
+    # well: that counted the same heat twice (issue #4420).
     check_draw = (draw + full[horizon_steps:])[:BOILER_LEGIONELLA_CHECK_STEPS]
     learned_heat, learned_loss = _learned_boiler_thermal(coordinator)
     loss_per_step = BOILER_LOSS_PER_STEP if learned_loss is None else learned_loss
@@ -1020,8 +1077,11 @@ def _boiler_build(
     by_step = legionella_by_step(
         _tracker(coordinator).last_cycle, now, STEP_H * 60, reachable, horizon_steps
     )
+    # Efficiency per step: the legionella heat-up steps (the due day up to the
+    # deadline step) run on the resistive element, efficiency 1.0, never the
+    # heat-pump COP; every other step keeps the learned rate or the COP.
     element_steps = (
-        frozenset(due_steps)
+        frozenset(i for i in due_steps if by_step is None or i < by_step)
         if len(due_steps) > 0
         else frozenset(range(by_step))
         if overdue and by_step is not None
@@ -1060,6 +1120,56 @@ def _boiler_build(
         above_band_factor=_learned_above_band_factor(coordinator),
         element_steps=element_steps,
     )
+
+
+def boiler_energy_decomposition(
+    inputs: BoilerInputs, kw: Sequence[float], step_h: float, steps: int = 96
+) -> dict[str, Any]:
+    """Planned boiler electricity split into its parts (kWh_el), first ``steps``.
+
+    Every step obeys the LP's own balance ``eff * kW * h = dT * C + draw +
+    loss``, so dividing each term by that step's efficiency gives electric
+    kWh that add up to the planned kWh. The efficiency per step is the one the
+    LP uses: the learned heat-pump rate or the COP on normal steps, the
+    resistive element (``BOILER_ELEMENT_EFFICIENCY`` = 1.0) on the legionella
+    heat-up steps. Components: ``draw``, ``losses``, ``heat_up`` (storage
+    change on normal steps; also absorbs what the step model leaves out, such
+    as the above-band share) and ``legionella_extra`` (storage change on the
+    element steps, the heat-up to 60 C, counted once and not as a draw).
+    Never raises; ``None`` when the plan cannot be decomposed.
+    """
+    try:
+        n = min(steps, len(kw), len(inputs.draw_kwh_th), len(inputs.t_amb_c))
+        cap = inputs.volume_l * WATER_KWH_PER_L_K
+        temp = inputs.start_temp_c
+        draw_el = loss_el = extra = planned = 0.0
+        for k in range(n):
+            power = max(0.0, float(kw[k]))
+            cold = step_temperature(inputs, k, temp, 0.0, step_h)
+            one = step_temperature(inputs, k, temp, 1.0, step_h)
+            eff = (one - cold) * cap / step_h
+            nxt = step_temperature(inputs, k, temp, power, step_h)
+            loss = inputs.loss_per_step * (temp - inputs.t_amb_c[k]) * cap
+            if eff > 1e-9:
+                draw_el += inputs.draw_kwh_th[k] / eff
+                loss_el += loss / eff
+                if k in inputs.element_steps:
+                    extra += (nxt - temp) * cap / eff
+            planned += power * step_h
+            temp = nxt
+        heat_up = planned - draw_el - loss_el - extra  # residual keeps the sum
+        return {
+            "steps": n,
+            "planned_kwh": round(planned, 3),
+            "draw_kwh_el": round(draw_el, 3),
+            "losses_kwh_el": round(loss_el, 3),
+            "heat_up_kwh_el": round(heat_up, 3),
+            "legionella_extra_kwh_el": round(extra, 3),
+            "legionella_efficiency": BOILER_ELEMENT_EFFICIENCY,
+        }
+    except Exception:
+        _LOGGER.debug("Boiler energy decomposition failed", exc_info=True)
+        return {}
 
 
 def boiler_planning_state(coordinator: Any, options: Mapping[str, Any]) -> str:
@@ -3805,6 +3915,16 @@ EV_PLAN_SNAPSHOT_VERSION = 1
 EV_SESSION_SAVE_INTERVAL_S = 300.0
 
 
+def _ev_manual_mode_blocked(coordinator: Any) -> str | None:
+    """``mode_trial`` when the Control Mode is Proef, else None.
+
+    Reuses ``ev_permission`` (handles the ``shadow`` alias). The EV control
+    stage is deliberately not consulted: the manual path bypasses it.
+    """
+    code = ev_permission(coordinator.control_mode, True, None).blocker_code
+    return code if code == BLOCKER_MODE_TRIAL else None
+
+
 @dataclass
 class ShadowRunner:
     """Holds the planner loop, the last outcome and the solve timings."""
@@ -4047,6 +4167,11 @@ class ShadowRunner:
     #: Summary of the boiler row of the last solve (memory only); see
     #: ``last_boiler_plan_summary``.
     _last_boiler_plan_summary: dict[str, Any] | None = None
+    #: Energy decomposition of the first solve of each local day (memory only,
+    #: newest ``BOILER_DECOMPOSITION_DAYS``), for the last settled day.
+    _boiler_decomposition_by_day: dict[str, dict[str, Any]] = field(
+        default_factory=dict
+    )
     #: Devices left out of this round's plan after a build fault (per round).
     _snapshot_build_failed: tuple[str, ...] = ()
     _bridge_build_failed: tuple[str, ...] = ()
@@ -4194,7 +4319,9 @@ class ShadowRunner:
         except Exception:
             _LOGGER.debug("Boiler plan persistence failed", exc_info=True)
 
-    def _note_boiler_plan(self, now: datetime, inputs: Any, outcome: Any) -> None:
+    def _note_boiler_plan(
+        self, now: datetime, inputs: Any, outcome: Any, coordinator: Any = None
+    ) -> None:
         """Keep a small summary of the boiler row of this solve; never raises."""
         # A plan solved without the boiler (retry after an infeasible LP): the
         # boiler solve itself failed, so its status stays ``infeasible``.
@@ -4238,9 +4365,47 @@ class ShadowRunner:
                     summary["planned_kwh"] = round(
                         sum(float(kw[k]) for k in used) * step_h, 3
                     )
+                summary["energy_decomposition"] = self._decompose_boiler_plan(
+                    coordinator, now, kw, step_h
+                )
         except Exception:
             _LOGGER.debug("Boiler plan summary failed", exc_info=True)
         self._last_boiler_plan_summary = summary
+
+    def _decompose_boiler_plan(
+        self, coordinator: Any, now: datetime, kw: Sequence[float], step_h: float
+    ) -> dict[str, Any] | None:
+        """Components of the next 24 h of the plan; keeps the first one per day."""
+        if coordinator is None or not kw:
+            return None
+        inputs = _boiler_build(
+            coordinator, entry_options(coordinator), len(kw), now, note=False
+        )[1]
+        if inputs is None:
+            return None
+        parts = boiler_energy_decomposition(inputs, kw, step_h)
+        if not parts:
+            return None
+        basis = dict(boiler_draw_profile_summary())
+        confident = basis.get("basis") in (SOURCE_OVERRIDE, SOURCE_LEARNED) or (
+            basis.get("basis") == "median" and basis.get("basis_days", 0) >= 7
+        )
+        parts["draw_basis"] = basis | {
+            "confident": confident,
+            "daily_draw_kwh_th": round(sum(inputs.draw_kwh_th[:96]), 3),
+        }
+        day = now.astimezone(dt_util.DEFAULT_TIME_ZONE).date().isoformat()
+        store = self._boiler_decomposition_by_day
+        if day not in store:
+            store[day] = {**parts, "day": day, "solved_at": now.isoformat()}
+            for old in sorted(store)[:-BOILER_DECOMPOSITION_DAYS]:
+                del store[old]
+        return parts
+
+    def boiler_decomposition_for_day(self, day: str) -> dict[str, Any] | None:
+        """Decomposition kept for a local day (``YYYY-MM-DD``), else ``None``."""
+        found = self._boiler_decomposition_by_day.get(day)
+        return dict(found) if found else None
 
     def last_boiler_plan_summary(self) -> dict[str, Any]:
         """Copy of the boiler row summary of the last solve; empty before one."""
@@ -4491,7 +4656,7 @@ class ShadowRunner:
         if outcome.status != "idle":
             self.last_solved_at = dt_util.utcnow()
             self.last_solve_status = outcome.status
-            self._note_boiler_plan(now, inputs, outcome)
+            self._note_boiler_plan(now, inputs, outcome, coordinator)
             self._persist_boiler_plan(coordinator, now, inputs, outcome)
         if outcome.status == STATUS_OK:
             self._solved_season = season
@@ -6136,6 +6301,10 @@ class ShadowRunner:
 
     async def _write_ev(self, coordinator: Any) -> None:
         """Pass the cycle's EV intent to the gated write path; never raises."""
+        if self.ev_takeover_failure == BLOCKER_MODE_TRIAL and (
+            _ev_manual_mode_blocked(coordinator) is None
+        ):
+            self.ev_takeover_failure = None  # the Control Mode allows writes again
         if await self._write_ev_manual(coordinator):
             return
         shadow = self.ev_plan
@@ -6196,6 +6365,16 @@ class ShadowRunner:
                 elif connected is not True:
                     self.ev_write.last_result = WriteResult(SKIPPED, "ev_not_connected")
                     return True
+            if wants and (blocked := _ev_manual_mode_blocked(coordinator)):
+                # Trial never writes: say why now instead of a late takeover_failed.
+                coordinator.ev_charge_now = False
+                self.ev_takeover_failure = blocked
+                self.ev_write.last_result = WriteResult(SKIPPED, blocked)
+                self._ev_takeover_at = None
+                self._ev_takeover_confirmed = False
+                self._ev_manual_active = False
+                self._ev_manual_stop_pending = False
+                return True
             failure = (
                 self._ev_takeover_failure(coordinator, options, now) if wants else None
             )

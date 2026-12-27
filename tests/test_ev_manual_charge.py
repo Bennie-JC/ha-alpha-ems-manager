@@ -480,3 +480,16 @@ def test_cycle_restored_on_with_unresolved_cable_still_stops_on_unplug():
     word["plug"] = "off"
     _round(coord)
     assert calls.await_args_list == [] and coord.ev_charge_now is False
+
+
+def test_4434_ac4_flip_to_trial_while_active_makes_no_stop_write(monkeypatch):
+    coord, runner, _ = _setup(monkeypatch)
+    _cycle(runner, coord)
+    assert len(_calls(coord)) == 1 and runner._ev_manual_active is True
+    coord.control_mode = "trial"
+    _cycle(runner, coord)
+    assert len(_calls(coord)) == 1  # no limit-0 stop write
+    assert coord.ev_charge_now is False
+    assert runner._ev_manual_active is False
+    assert runner._ev_manual_stop_pending is False
+    assert runner.ev_takeover_failure == "mode_trial"
