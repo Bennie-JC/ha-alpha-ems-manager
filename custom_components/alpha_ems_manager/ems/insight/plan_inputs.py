@@ -9,12 +9,27 @@ arguments are never mutated. Non-finite numbers become ``None``.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
-PLAN_INPUT_SCHEMA_VERSION = 1
+PLAN_INPUT_SCHEMA_VERSION = 2
 _DECIMALS = 4
+
+# Row layout. The first 7 columns are the v1 layout; v2 appends the last 3.
+COLUMNS: tuple[str, ...] = (
+    "load",
+    "pv",
+    "import",
+    "export",
+    "charge",
+    "discharge",
+    "soc",
+    "market_price",
+    "price_estimated",
+    "temperature_c",
+)
+_V1_COLUMNS = 7
 
 
 def _num(value: Any) -> float | None:
@@ -43,10 +58,47 @@ def _scalar_or_list(value: Any) -> float | list[float | None] | None:
     return _num(value)
 
 
+def _text(value: Any) -> str | None:
+    return None if value is None else str(value)
+
+
+def _flag(seq: Any, i: int) -> int | None:
+    """1 or 0 for a boolean entry, None when missing."""
+    try:
+        v = seq[i]
+    except (TypeError, IndexError, KeyError):
+        return None
+    if v is None:
+        return None
+    return 1 if v else 0
+
+
+def row_value(record: Any, row: Any, name: str) -> Any:
+    """Return the named column of a row; None for a v1 row or unknown name."""
+    cols = record.get("columns") if hasattr(record, "get") else None
+    names = tuple(cols) if isinstance(cols, (list, tuple)) else COLUMNS[:_V1_COLUMNS]
+    try:
+        return row[names.index(name)]
+    except (ValueError, IndexError, TypeError):
+        return None
+
+
 def build_plan_input_record(
-    problem: Any, plan: Any, trigger: str | None, now: datetime
+    problem: Any,
+    plan: Any,
+    trigger: str | None,
+    now: datetime,
+    extras: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Return the compact plan-input record (schema ``PLAN_INPUT_SCHEMA_VERSION``)."""
+    """Return the compact plan-input record (schema ``PLAN_INPUT_SCHEMA_VERSION``).
+
+    ``extras`` may carry ``start``, ``market_price``, ``price_estimated``,
+    ``temperature_c``, ``temperature_reason`` and ``temperature_source``.
+    """
+    extras = extras or {}
+    market = extras.get("market_price")
+    estimated = extras.get("price_estimated")
+    temperature = extras.get("temperature_c")
     step_list = list(getattr(plan, "steps", None) or ())
     battery = getattr(problem, "battery", None)
     rows = []
@@ -60,12 +112,19 @@ def build_plan_input_record(
                 _num(getattr(step, "charge_ac_kwh", None)),
                 _num(getattr(step, "discharge_ac_kwh", None)),
                 _num(getattr(step, "soc_kwh", None)),
+                _at(market, i),
+                _flag(estimated, i),
+                _at(temperature, i),
             ]
         )
     return {
         "v": PLAN_INPUT_SCHEMA_VERSION,
         "t": now.isoformat(),
         "trigger": None if trigger is None else str(trigger),
+        "start": None if extras.get("start") is None else str(extras["start"]),
+        "columns": list(COLUMNS),
+        "temperature_reason": _text(extras.get("temperature_reason")),
+        "temperature_source": _text(extras.get("temperature_source")),
         "steps": len(step_list),
         "step_h": _num(getattr(problem, "step_h", None)),
         "soc0_kwh": _num(getattr(problem, "soc0_kwh", None)),

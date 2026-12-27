@@ -51,7 +51,7 @@ def _plan():
 
 def test_shape_and_scalars():
     r = build_plan_input_record(_problem(), _plan(), "tick", NOW)
-    assert r["v"] == PLAN_INPUT_SCHEMA_VERSION == 1
+    assert r["v"] == PLAN_INPUT_SCHEMA_VERSION == 2
     assert r["t"] == NOW.isoformat()
     assert r["trigger"] == "tick"
     assert r["steps"] == N and len(r["rows"]) == N
@@ -69,7 +69,7 @@ def test_row_alignment():
     r = build_plan_input_record(p, pl, None, NOW)
     for i in (0, 1, 47, 95):
         s = pl.steps[i]
-        assert r["rows"][i] == [
+        assert r["rows"][i][:7] == [
             round(p.load_kwh[i], 4),
             round(p.pv_kwh[i], 4),
             round(p.import_price[i], 4),
@@ -107,7 +107,9 @@ def test_export_margin_sequence_kept_as_list():
 
 def test_size_bound_96_steps():
     r = build_plan_input_record(_problem(), _plan(), "scheduled", NOW)
-    assert len(json.dumps(r, separators=(",", ":"))) <= 5 * 1024
+    assert len(json.dumps(r, separators=(",", ":"))) <= 7 * 1024
+    r = build_plan_input_record(_problem(), _plan(), "scheduled", NOW, _extras())
+    assert len(json.dumps(r, separators=(",", ":"))) <= 9 * 1024
 
 
 def test_no_mutation_and_trigger_none():
@@ -134,4 +136,67 @@ def test_small_problem_uses_defaults():
     assert r["wear_eur_per_dc_kwh"] is None
     assert r["hurdle_eur_kwh"] == 0.0
     assert r["export_margin_eur_kwh"] == 0.0
-    assert r["rows"] == [[1.0, 0.0, 0.3, 0.1, 0.0, 0.5, 0.5]]
+    assert [row[:7] for row in r["rows"]] == [[1.0, 0.0, 0.3, 0.1, 0.0, 0.5, 0.5]]
+
+
+def _extras(**over):
+    e = {
+        "start": "2026-01-05T12:00:00+00:00",
+        "market_price": [0.1 + i * 0.001 for i in range(N)],
+        "price_estimated": [i >= 48 for i in range(N)],
+        "temperature_c": [5.0 + i * 0.01 for i in range(N)],
+        "temperature_reason": None,
+        "temperature_source": "primary",
+    }
+    e.update(over)
+    return e
+
+
+def test_v2_record_has_start_columns_and_ten_column_rows():
+    from custom_components.alpha_ems_manager.ems.insight.plan_inputs import COLUMNS
+
+    base = build_plan_input_record(_problem(), _plan(), "x", NOW)
+    rec = build_plan_input_record(_problem(), _plan(), "x", NOW, _extras())
+    assert rec["v"] == 2
+    assert rec["start"] == "2026-01-05T12:00:00+00:00"
+    assert rec["columns"] == list(COLUMNS)
+    assert len(rec["columns"]) == 10
+    assert all(len(r) == 10 for r in rec["rows"])
+    assert [r[:7] for r in rec["rows"]] == [r[:7] for r in base["rows"]]
+    assert rec["rows"][0][7:] == [0.1, 0, 5.0]
+    assert rec["rows"][60][8] == 1
+    assert rec["temperature_source"] == "primary"
+
+
+def test_without_extras_new_columns_are_null():
+    rec = build_plan_input_record(_problem(), _plan(), None, NOW)
+    assert rec["start"] is None
+    assert all(r[7:] == [None, None, None] for r in rec["rows"])
+
+
+def test_row_value_reads_v2_and_returns_none_for_v1_rows():
+    from custom_components.alpha_ems_manager.ems.insight.plan_inputs import row_value
+
+    rec = build_plan_input_record(_problem(), _plan(), None, NOW, _extras())
+    assert row_value(rec, rec["rows"][0], "market_price") == 0.1
+    assert row_value(rec, rec["rows"][0], "load") == rec["rows"][0][0]
+    v1 = {"v": 1, "rows": [[1, 2, 3, 4, 5, 6, 7]]}
+    assert row_value(v1, v1["rows"][0], "soc") == 7
+    assert row_value(v1, v1["rows"][0], "market_price") is None
+    assert row_value(v1, v1["rows"][0], "temperature_c") is None
+
+
+def test_v2_record_is_json_safe_with_non_finite_extras():
+    rec = build_plan_input_record(
+        _problem(),
+        _plan(),
+        None,
+        NOW,
+        _extras(
+            market_price=[math.nan] * N,
+            temperature_c=[math.inf] * N,
+            price_estimated=[None] * N,
+        ),
+    )
+    json.dumps(rec, allow_nan=False)
+    assert all(r[7:] == [None, None, None] for r in rec["rows"])
