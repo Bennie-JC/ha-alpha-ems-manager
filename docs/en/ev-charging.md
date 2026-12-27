@@ -230,6 +230,11 @@ The other EV plan sensors are unknown while planning is off. Example cards are o
   cycle (not again until a limit 0 write has ended the cycle). The `start` is a release request
   only: a charger that needs a physical RFID may ignore it, and Alpha EMS does not authorize
   the charger. When the limit is unchanged and not due for renewal, no `start` is sent.
+- **One load per quarter (shadow joint solve only).** In the shadow joint solve, a quarter
+  whose all-in import price is 0 or higher never has two of battery charging from the grid,
+  EV charging and boiler heating. If that cannot meet the EV need, the EV need is relaxed
+  first; if that is still not enough the rule is lifted. Reserve and the legionella cycle are
+  never relaxed. The executed plan is unchanged.
 - **Min on and min off.** A charge block is not switched off again within 5 minutes of
   starting, and not switched on within 2 minutes of stopping, to protect the car and relay.
 - **Writes on change only.** A value is sent only when it differs from the last one sent.

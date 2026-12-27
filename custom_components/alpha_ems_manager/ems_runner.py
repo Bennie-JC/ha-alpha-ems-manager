@@ -8103,6 +8103,27 @@ class ShadowRunner:
         except (KeyError, TypeError, ValueError):
             return None
 
+    def _shadow_all_in_prices(
+        self, coordinator: Any, now: datetime, problem: Any
+    ) -> tuple[float, ...]:
+        """All-in import price per plan step for the joint exclusivity rule.
+
+        Taken from the price service (``coordinator.priced_quarters``, the pair
+        the LP is priced with); the regime (netting or not) is already inside
+        those prices, which come from the tariff rules. A step the service does
+        not cover keeps the problem's own import price (all-in as well), so a
+        missing quarter never lifts the ban. The bare market price is never used.
+        """
+        priced = self._quarter_prices(coordinator)
+        first = _quarter_floor(now)
+        out: list[float] = []
+        for t in range(problem.steps):
+            row = priced.get(first + timedelta(minutes=15 * t))
+            out.append(
+                float(row[0]) if row is not None else float(problem.import_price[t])
+            )
+        return tuple(out)
+
     async def _async_shadow_joint(
         self, coordinator: Any, now: datetime, base: Any
     ) -> None:
@@ -8137,7 +8158,14 @@ class ShadowRunner:
             phase_limit = phase_limit_from_amps(
                 ev_options(coordinator).get(CONF_GRID_CONNECTION_A_PER_PHASE)
             )
-            problem = shadow_joint_problem(base, spec, rows, limit, phase_limit)
+            problem = shadow_joint_problem(
+                base,
+                spec,
+                rows,
+                limit,
+                phase_limit,
+                self._shadow_all_in_prices(coordinator, now, base),
+            )
             plan = await coordinator.hass.async_add_executor_job(
                 lambda: solve_joint(problem, time_limit_s=10.0)
             )
