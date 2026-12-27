@@ -478,6 +478,7 @@ def lp_series_rows(
     executed_floor_percent: float | None = None,
     effective_reserve_percent: float | None = None,
     financial_cap: bool = False,
+    dwell_run_shift: bool = False,
 ) -> list[dict[str, Any]]:
     """Return one compact dict per LP step, over the full solver horizon (#530).
 
@@ -544,7 +545,9 @@ def lp_series_rows(
         plan_to_quarter_rows,
     )
 
-    rows = plan_to_quarter_rows(view.plan, view.anchor, allow_grid_charging)
+    rows = plan_to_quarter_rows(
+        view.plan, view.anchor, allow_grid_charging, dwell_run_shift=dwell_run_shift
+    )
     h = view.step_h
     out: list[dict[str, Any]] = []
     floor_kwh: float | None = None
@@ -722,7 +725,10 @@ MAX_CEILING_STARTS: Final = 16
 
 
 def charge_ceiling_report(
-    view: LpPlanView | None, ceiling_kw: Any, allow_grid_charging: bool = True
+    view: LpPlanView | None,
+    ceiling_kw: Any,
+    allow_grid_charging: bool = True,
+    dwell_run_shift: bool = False,
 ) -> dict[str, Any]:
     """Admitted charge quarters planned at or above the margin-adjusted ceiling.
 
@@ -741,7 +747,9 @@ def charge_ceiling_report(
         return {"ceiling_kw": None, "quarters_at_ceiling": 0, "starts": []}
     from .ems.execution.translate import plan_to_quarter_rows
 
-    rows = plan_to_quarter_rows(view.plan, view.anchor, allow_grid_charging)
+    rows = plan_to_quarter_rows(
+        view.plan, view.anchor, allow_grid_charging, dwell_run_shift=dwell_run_shift
+    )
     starts = [
         iso_utc(view.anchor + timedelta(hours=view.step_h * k))
         for k, (step, row) in enumerate(zip(steps, rows, strict=True))

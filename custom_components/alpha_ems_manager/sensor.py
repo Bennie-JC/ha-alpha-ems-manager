@@ -2126,7 +2126,10 @@ def _lp_current_row(coordinator: AlphaEmsCoordinator, view: Any) -> Any:
         return None
     config = getattr(coordinator, "config", None)
     rows = plan_to_quarter_rows(
-        view.plan, view.anchor, bool(getattr(config, "allow_grid_charging", True))
+        view.plan,
+        view.anchor,
+        bool(getattr(config, "allow_grid_charging", True)),
+        dwell_run_shift=bool(getattr(config, "dwell_run_shift", False)),
     )
     return rows[k]
 
@@ -2355,7 +2358,10 @@ def _lp_next_self_consume(
         return None
     config = getattr(coordinator, "config", None)
     rows = plan_to_quarter_rows(
-        view.plan, view.anchor, bool(getattr(config, "allow_grid_charging", True))
+        view.plan,
+        view.anchor,
+        bool(getattr(config, "allow_grid_charging", True)),
+        dwell_run_shift=bool(getattr(config, "dwell_run_shift", False)),
     )
     # Under a capped financial hold the inverter discharges, so hold rows count
     # as self-consumption, like the plan overlay.
@@ -2826,7 +2832,7 @@ def _lp_series(
     ``view`` overrides the coordinator's display view (the runner books the
     plan it just solved before the source is chosen, #3278).
 
-    Memoised per coordinator on all eight ``lp_series_rows`` inputs: the plan view
+    Memoised per coordinator on all nine ``lp_series_rows`` inputs: the plan view
     by identity (a new solve replaces it), the others by equality. Callers only
     read the returned list.
     """
@@ -2837,6 +2843,7 @@ def _lp_series(
     config = getattr(coordinator, "config", None)
     limits, floor = _plan_limits_and_executed_floor(coordinator)
     allow_grid = bool(getattr(config, "allow_grid_charging", True))
+    dwell = bool(getattr(config, "dwell_run_shift", False))
     hold = getattr(coordinator, "hold_execution_record", None)
     not_executed = getattr(coordinator, "hold_not_executed_record", None)
     max_kw = getattr(config, "battery_max_discharge_kw", None)
@@ -2844,7 +2851,17 @@ def _lp_series(
     # never the policy floor.
     reserve = _realised_reserve_percent(coordinator)
     cap = _financial_cap_active(coordinator)
-    inputs = (limits, allow_grid, hold, not_executed, max_kw, floor, reserve, cap)
+    inputs = (
+        limits,
+        allow_grid,
+        hold,
+        not_executed,
+        max_kw,
+        floor,
+        reserve,
+        cap,
+        dwell,
+    )
     try:
         cached = _LP_SERIES_MEMO.get(coordinator)
     except TypeError:  # not weak-referenceable (a bare stub): no memo
@@ -2861,6 +2878,7 @@ def _lp_series(
         executed_floor_percent=floor,
         effective_reserve_percent=reserve,
         financial_cap=cap,
+        dwell_run_shift=dwell,
     )
     with contextlib.suppress(TypeError):
         _LP_SERIES_MEMO[coordinator] = ((view, *inputs), rows)

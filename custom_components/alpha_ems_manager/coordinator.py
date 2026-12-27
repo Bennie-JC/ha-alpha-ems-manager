@@ -4581,6 +4581,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.lp_plan_view(),
             None,
             bool(getattr(self.config, "allow_grid_charging", True)),
+            dwell_run_shift=bool(getattr(self.config, "dwell_run_shift", False)),
         )
         _shadow_write_feasibility(self, rows, now)
         if not rows and _keep_restored_anchor(self, now):
@@ -12670,6 +12671,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 view.plan,
                 view.anchor,
                 bool(getattr(self.config, "allow_grid_charging", True)),
+                dwell_run_shift=bool(getattr(self.config, "dwell_run_shift", False)),
             )
             for row in rows:
                 if row.start <= now < row.end:
