@@ -15264,6 +15264,27 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.store.execution_revisions = remembered
         self.store.schedule_save()
 
+    @staticmethod
+    def _governs_open_quarter(governing: Any, now: datetime) -> bool:
+        """Return whether ``governing`` sets the schedule of the quarter at ``now``.
+
+        True once its first row has begun, and before that only when it was
+        admitted no later than this quarter's admission lookback: the boundary
+        refresh fixed it for the quarter (#4400), also when its rows start at a
+        later boundary. A schedule admitted later in the quarter, with no row
+        here, does not govern the quarter in progress (a publication in the
+        middle of a quarter changes nothing), so the AC-5 gate leaves that
+        quarter to the run as before #4400.
+        """
+        if governing is None or now >= governing.ends_at:
+            return False
+        if governing.has_opened(now):
+            return True
+        fixed_by = containing_quarter_start(now) + timedelta(
+            seconds=PLAN_ADMISSION_LOOKBACK_SECONDS
+        )
+        return governing.admitted_at <= fixed_by
+
     @callback
     def _resolve_intent(
         self,
@@ -15412,7 +15433,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # ``getattr``: the same tolerance as ``_boundary_adoption_allowed`` for a
         # coordinator built without ``__init__``; absent means no governing plan.
         governing = getattr(self, "_plan", None)
-        if governing is not None and now < governing.ends_at and self._quarter is None:
+        if self._quarter is None and self._governs_open_quarter(governing, now):
             # **#4400 AC-5: no order without a row.** The governing schedule is
             # open and has no executable row for this quarter, so a run built from
             # another publication does not command anything.
