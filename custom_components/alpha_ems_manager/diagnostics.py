@@ -5225,6 +5225,10 @@ async def async_get_config_entry_diagnostics(
         if isinstance(published, dict)
         else True
     )
+    # Only while an effective grid import limit exists: what the guard allowed.
+    guard = getattr(coordinator, "_grid_import_guard", None)
+    if isinstance(guard, dict):
+        report["grid_import_guard"] = dict(guard)
     report["outage"]["discovery"] = getattr(coordinator, "_outage_discovery", None)
     listener_state = getattr(coordinator, "outage_listener_state", None)
     report["outage"]["listener"] = (
