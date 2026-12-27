@@ -140,12 +140,15 @@ def setpoint_readback_check(write_state: Any) -> dict[str, Any]:
     )
 
 
-def other_writer_check(ownership: Any, now: datetime | None) -> dict[str, Any]:
-    """Whether another writer holds the set-point (a yield window is open).
+def other_writer_check(
+    ownership: Any, now: datetime | None, yield_windows_7d: int | None = None
+) -> dict[str, Any]:
+    """Whether another writer holds or took the set-point.
 
-    The runner keeps only the current ``OwnershipState``, no history, so the
-    count of yield windows over 7 days is not available: the check can show
-    an open window (``missing``) but never prove the 7 days clean.
+    ``yield_windows_7d`` is the count of yield windows in the last 7 days. The
+    runner keeps only the current ``OwnershipState``, no history, so the
+    diagnostics wrapper passes ``None`` today: the check then shows an open
+    window (``missing``) but cannot prove the 7 days clean (``unknown``).
     """
     name = CHECK_OTHER_WRITER
     if not isinstance(ownership, Mapping) or "yield_until" not in ownership:
@@ -161,6 +164,15 @@ def other_writer_check(ownership: Any, now: datetime | None) -> dict[str, Any]:
             yield_window_open=True,
             yield_until=until.isoformat(),
         )
+    if isinstance(yield_windows_7d, int) and not isinstance(yield_windows_7d, bool):
+        if yield_windows_7d >= 0:
+            return _check(
+                name,
+                STATUS_OK if yield_windows_7d == 0 else STATUS_MISSING,
+                SRC_OWNERSHIP,
+                yield_window_open=False,
+                yield_windows_7d=yield_windows_7d,
+            )
     return _check(
         name,
         STATUS_UNKNOWN,
@@ -236,13 +248,14 @@ def build_boiler_shadow_exit_checks(
     now: datetime | None,
     legionella_planned_by_ems: bool | None = None,
     legionella_due_in_horizon: bool | None = None,
+    yield_windows_7d: int | None = None,
 ) -> list[dict[str, Any]]:
     """The six checks, in a fixed order."""
     return [
         settled_days_check(settlement_days),
         plan_accuracy_check(settlement_days),
         setpoint_readback_check(write_state),
-        other_writer_check(ownership, now),
+        other_writer_check(ownership, now, yield_windows_7d),
         legionella_check(
             legionella_report,
             now,

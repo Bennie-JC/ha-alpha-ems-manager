@@ -69,7 +69,7 @@ def test_setpoint_readback_ok_missing_unknown() -> None:
     assert m.setpoint_readback_check({"last_status": 3})["status"] == "unknown"
 
 
-def test_other_writer_missing_unknown() -> None:
+def test_other_writer_ok_missing_unknown() -> None:
     open_ = m.other_writer_check({"yield_until": NOW + timedelta(minutes=5)}, NOW)
     assert open_["status"] == "missing"
     assert open_["evidence"]["yield_window_open"] is True
@@ -78,6 +78,14 @@ def test_other_writer_missing_unknown() -> None:
     assert closed["evidence"]["reason"] == "no_window_history"
     past = m.other_writer_check({"yield_until": NOW - timedelta(minutes=5)}, NOW)
     assert past["status"] == "unknown"
+    clean = m.other_writer_check({"yield_until": None}, NOW, yield_windows_7d=0)
+    assert clean["status"] == "ok"
+    assert clean["evidence"]["yield_windows_7d"] == 0
+    busy = m.other_writer_check({"yield_until": None}, NOW, yield_windows_7d=2)
+    assert busy["status"] == "missing"
+    assert busy["evidence"]["yield_windows_7d"] == 2
+    bad = m.other_writer_check({"yield_until": None}, NOW, yield_windows_7d=-1)
+    assert bad["status"] == "unknown"
     assert m.other_writer_check(None, NOW)["status"] == "unknown"
     assert m.other_writer_check({"yield_until": "x"}, NOW)["status"] == "unknown"
 
@@ -173,3 +181,17 @@ async def test_payload_unknown_when_runner_state_unreadable(
     checks = _by_name(payload["boiler_shadow_exit_checks"])
     assert checks["other_writer"]["status"] == "unknown"
     assert checks["setpoint_readback"]["status"] == "unknown"
+
+
+async def test_payload_legionella_unknown_without_attribution(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A recent cycle is reported unknown: the tracker records no planner."""
+    coordinator = setup_integration.runtime_data
+    tracker = getattr(coordinator, "legionella_tracker", None)
+    assert tracker is not None
+    tracker.last_cycle = datetime.now(UTC) - timedelta(days=1)
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    check = _by_name(payload["boiler_shadow_exit_checks"])["legionella_under_ems"]
+    assert check["status"] == "unknown"
+    assert check["evidence"]["reason"] == "attribution_not_recorded"
