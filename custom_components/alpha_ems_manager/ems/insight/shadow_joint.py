@@ -61,6 +61,10 @@ class ShadowJointResult:
     battery_to_car_kwh: float | None = None
     battery_to_car_quarters: int | None = None
     need_source: str | None = None
+    #: Car charge stop time (local ``HH:MM``, ``None`` = bound off) and the kWh
+    #: the bound removes from the reachable need; set by the runner.
+    stop_time_local: str | None = None
+    stop_shortfall_kwh: float | None = None
     import_limit_kw: float | None = None
     import_limit_source: str | None = None
     #: Joint and side plan priced on one basis (``price_plan_kw`` dicts) and the
@@ -252,6 +256,7 @@ def executed_import_check(
     shadow: Any,
     cause: str | None,
     cap_dropped: bool = False,
+    ev_load_deducted_kw: float = 0.0,
 ) -> dict[str, Any]:
     """Would the import limit bind the plan that is actually executed? Read-only.
 
@@ -278,6 +283,7 @@ def executed_import_check(
         "max_excess_kw": max(over) if over else 0.0,
         "cap_applied": getattr(problem, "max_import_kw", None) is not None,
         "cap_dropped": bool(cap_dropped),
+        "ev_load_deducted_kw": float(ev_load_deducted_kw),
     }
     if limit_kw is None:
         out["status"] = EXECUTED_IMPORT_NO_LIMIT

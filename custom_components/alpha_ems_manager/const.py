@@ -836,6 +836,11 @@ CONF_EV_DEPARTURE_TIME: Final = "ev_departure_time"
 #: Optional charger window in local time (both set to apply; see ems/ev/const.py).
 CONF_EV_WINDOW_START: Final = "ev_window_start"
 CONF_EV_WINDOW_END: Final = "ev_window_end"
+#: Local time the car stops charging (default 02:30; empty = off).
+CONF_EV_CHARGE_STOP_ENABLED: Final = "ev_charge_stop_enabled"
+DEFAULT_EV_CHARGE_STOP_ENABLED: Final = False
+CONF_EV_CHARGE_STOP_TIME: Final = "ev_charge_stop_time"
+DEFAULT_EV_CHARGE_STOP_TIME: Final = "02:30"
 CONF_EV_REQUIRED_ENERGY_KWH: Final = "ev_required_energy_kwh"
 CONF_EV_SOC_MAX_AGE_MIN: Final = "ev_soc_max_age_min"
 #: Optional sensor with the age of the car's own data (timestamp or number).
@@ -856,6 +861,9 @@ CONF_EV_TARGET_SOC_OVERRIDE: Final = "ev_target_soc_override"
 CONF_EV_ENERGY_CORRECTION: Final = "ev_energy_correction"
 CONF_EV_SHADOW_JOINT_ENABLED: Final = "ev_shadow_joint_enabled"
 DEFAULT_EV_SHADOW_JOINT_ENABLED: Final = False
+#: Live hold of a charger that charges although nothing was ever written (#4436).
+CONF_EV_HOLD_WHEN_IDLE_ENABLED: Final = "ev_hold_when_idle_enabled"
+DEFAULT_EV_HOLD_WHEN_IDLE_ENABLED: Final = False
 #: ``time_to_live`` (minutes, the service accepts 0-1080) sent with every EV
 #: charger limit write: a few write intervals long, so a live integration keeps
 #: renewing the limit (at half this age) and a stopped one lets it expire on the

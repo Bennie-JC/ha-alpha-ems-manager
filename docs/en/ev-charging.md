@@ -35,6 +35,7 @@ page, so existing installations keep working unchanged.
 | Car charge limit sensor | `ev_charge_limit_entity` | Optional number or sensor of the car integration with the car's own charge limit (percent; a value of 1 or less without a `%` unit counts as a fraction; above 100 is clamped to 100). When readable it is the target SoC, so there is nothing to set per session. When it is set but unreadable, `ev_target_soc` is used and the plan reason is `car_limit_unavailable`. Read only: nothing is ever written to the car. |
 | Use target instead of car limit | `ev_target_soc_override` | Off by default. When on, `ev_target_soc` wins over the car's limit. |
 | Charger window | `ev_window_start`, `ev_window_end` | Optional local times. When both are set, the shadow plan schedules charging steps only inside the window (it may run past midnight). With none or only one set there is no window. `ev_shadow` diagnostics show `window_source` (`option` or `none`). A window with too little room gives the `capped` reason. |
+| Charge stop time | `ev_charge_stop_enabled`, `ev_charge_stop_time` | The bound is off by default (`ev_charge_stop_enabled`, so plans stay as before); switch it on to apply it. Local time the car itself stops charging (default `02:30`; the car or charger setting, nothing is written to it). The plan and the shadow joint plan allow no charging step from this time until the charger window start (when a window is set), otherwise until the departure time, or the horizon end without a departure; quarters before the stop stay allowed. It is combined with the charger window (both masks apply). Clear the field to switch the bound off. `ev_shadow_joint` diagnostics show `stop_time_local` and `stop_shortfall_kwh` (the kWh the bound removes from the reachable need). |
 | Departure times | `ev_departure_mon` … `ev_departure_sun` | One optional time per weekday. A day without a time falls back to `ev_departure_time`, and without that there is no departure. |
 | Power limits | `ev_power_min_w`, `ev_power_max_w` | Lowest and highest charge power the charger accepts. |
 | Phases | `ev_phases` | One or three phases (default 1). |
@@ -281,3 +282,7 @@ Unknown EV plan sensors name the reason in `unavailable_reason` (`not_connected`
 
 [Configuration](configuration.md) · [Control and safety](control-and-safety.md) ·
 [Sensors and entities](entities.md) · [Troubleshooting](troubleshooting.md)
+
+## Hold a charging car outside planned quarters
+
+With the option `ev_hold_when_idle_enabled` (default off) and the `live` stage, an off intent for a charger that reports `charging` sends one limit write of 0 A even when the EMS never wrote a limit before (for example right after authorization). The write goes through the same single write site, the same three gates and the same time to live, and the existing limit read-back confirms it; a mismatch is recorded and not retried in a loop. A charger that is not charging, or whose status cannot be read, is left alone (`never_written`). With the option off, an off intent for a never-written charger sends nothing, as before. The status is read only after every gate has passed, never in the shadow stage.

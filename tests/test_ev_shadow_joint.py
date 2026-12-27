@@ -1178,6 +1178,23 @@ def test_skipped_joint_actual_failure_names_the_skip_reason(
     assert res.actual == {"unknown_reason": reason}
 
 
+def test_executed_import_check_reports_the_deducted_ev_load():
+    from types import SimpleNamespace as NS
+
+    plan = NS(steps=[NS(import_kwh=0.25)])
+    problem = NS(step_h=0.25, max_import_kw=5.125)
+    done = sj.ShadowJointResult(status="ok")
+    assert (
+        sj.executed_import_check(plan, problem, 15.5, done, None)["ev_load_deducted_kw"]
+        == 0.0
+    )
+    out = sj.executed_import_check(
+        plan, problem, 15.5, done, None, ev_load_deducted_kw=10.4
+    )
+    assert out["ev_load_deducted_kw"] == 10.4
+    assert out["cap_applied"] is True
+
+
 class _EveryQuarter(dict):
     """Price lookup that answers every quarter start with the same pair."""
 

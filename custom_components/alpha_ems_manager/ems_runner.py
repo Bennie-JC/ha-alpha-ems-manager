@@ -435,11 +435,13 @@ from .ems.planner.ev_inputs import (
     REASON_NOT_CONNECTED,
     EvState,
     _soc_fraction,
+    charge_stop_time,
     charger_power_kw,
     ev_spec_from_state,
     import_limit_kw,
     soc_reason_of,
     soc_source_of,
+    stop_shortfall_kwh,
 )
 from .ems.planner.fallback import (
     RECOVERY_CYCLES,
@@ -4054,6 +4056,29 @@ def _lp_shadow_record(shadow: Any, baseline: Any) -> dict[str, Any]:
     }
 
 
+#: Freshness rule for the EV power that is deducted from the import cap: the
+#: reading must be ``HEALTH_OK`` under ``assess_reading`` with this maximum age.
+EV_LOAD_MAX_AGE_S = DEFAULT_MAX_READING_AGE_S
+
+
+def _ev_import_deduction_kw(options: Any, state: Any) -> float:
+    """Measured EV power (kW) to deduct from the executed import cap, else 0.0.
+
+    Only while the EV is outside the LP (stage not live), the car is charging and
+    its power reading is fresh (``EV_LOAD_MAX_AGE_S``), finite and positive.
+    """
+    try:
+        if ev_write_allowed(options) or state is None or not state.charging_now:
+            return 0.0
+        power = state.power_kw
+        if state.power_health != HEALTH_OK or power is None:
+            return 0.0
+        power = float(power)
+        return power if math.isfinite(power) and power > 0.0 else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
 @dataclass
 class ShadowRunner:
     """Holds the planner loop, the last outcome and the solve timings."""
@@ -4222,6 +4247,8 @@ class ShadowRunner:
     _ev_energy_reset: bool = False
     #: Charger says the car is charging, and since when (shadow plan view).
     _ev_charging: bool = False
+    #: Measured EV charging power (kW) deducted from the executed import cap.
+    _ev_import_deduct_kw: float = 0.0
     _ev_running_since: datetime | None = None
     #: Delivered energy of the running session.
     _ev_energy: RunningEnergy = field(default_factory=RunningEnergy, init=False)
@@ -7786,6 +7813,8 @@ class ShadowRunner:
             limit = effective_grid_import_limit_kw(ev_options(coordinator))
             if limit is None:
                 return result
+            # The car is outside the LP in off and shadow: leave it room.
+            limit = max(0.0, limit - self._ev_import_deduct_kw)
             problem = result.problem
             fallback = result.fallback_problem
             new_problem = (
@@ -7808,6 +7837,7 @@ class ShadowRunner:
     def _with_ev_stage(self, coordinator: Any, now: datetime, inputs: Any) -> Any:
         """Add the EV to the problem when planned; never raises, never writes."""
         self._ev_build_failed = False
+        self._ev_import_deduct_kw = 0.0
         try:
             if not ev_allowed_by_outage(_outage_state_of(coordinator)):
                 # Outage management has priority: no EV load, intent stays off.
@@ -7881,6 +7911,7 @@ class ShadowRunner:
                 else None
             )
             self._ev_charging = state is not None and state.charging_now
+            self._ev_import_deduct_kw = _ev_import_deduction_kw(options, state)
             self._ev_running_since = state.running_since if self._ev_charging else None
             self._ev_connected_source = (
                 state.connected_source if state is not None else None
@@ -8444,6 +8475,7 @@ class ShadowRunner:
             self.shadow_joint = replace(
                 sj.from_plan(plan, problem.step_h, spec.power_min_kw, problem.load_kwh),
                 need_source=source,
+                **self._shadow_stop(coordinator, now, spec),
                 import_limit_kw=limit,
                 import_limit_source=sj.limit_source(limit),
                 **self._shadow_comparison(plan, problem, spec),
@@ -8482,6 +8514,7 @@ class ShadowRunner:
                 effective_grid_import_limit_kw(options),
                 self.shadow_joint,
                 cause,
+                ev_load_deducted_kw=self._ev_import_deduct_kw,
                 cap_dropped="import_limit"
                 in (getattr(outcome, "dropped_devices", None) or ()),
             )
@@ -8607,6 +8640,22 @@ class ShadowRunner:
             return sj.peak_sum(plan, problem, limit)
         except Exception:  # a diagnostic must never stop the planning run
             _LOGGER.debug("shadow peak sum failed", exc_info=True)
+            return {}
+
+    @staticmethod
+    def _shadow_stop(coordinator: Any, now: datetime, spec: Any) -> dict[str, Any]:
+        """Charge stop time and the kWh it costs for the joint diagnostics."""
+        try:
+            options = ev_options(coordinator)
+            stop = charge_stop_time(options)
+            if stop is None:
+                return {}
+            return {
+                "stop_time_local": stop.strftime("%H:%M"),
+                "stop_shortfall_kwh": stop_shortfall_kwh(options, spec, now),
+            }
+        except Exception:  # a diagnostic must never stop the planning run
+            _LOGGER.debug("shadow stop summary failed", exc_info=True)
             return {}
 
     @staticmethod

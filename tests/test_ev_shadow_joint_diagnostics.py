@@ -116,6 +116,8 @@ async def test_option_on_ok_has_all_fields_and_keeps_existing_keys(
         "battery_to_car_kwh": None,
         "battery_to_car_quarters": None,
         "need_source": "learned_efficiency",
+        "stop_time_local": None,
+        "stop_shortfall_kwh": None,
         "import_limit_kw": 11.0,
         "import_limit_source": "option",
         "import_limit_hint": None,
@@ -405,9 +407,22 @@ async def test_executed_import_block_in_diagnostics(
         "limit_kw": 3.0,
         "quarters_over": 1,
         "max_excess_kw": 1.0,
+        "ev_load_deducted_kw": 0.0,
     }
     for option in (True, False):  # present also while the shadow option is off
         payload = await _payload(hass, setup_integration, option, None, block)
         assert payload["ev_executed_import"] == block
     payload = await _payload(hass, setup_integration, True, None)
     assert "ev_executed_import" not in payload
+
+
+def test_stop_keys_render_time_and_shortfall_and_stay_none_when_off():
+    res = sj.ShadowJointResult(
+        status="ok", stop_time_local="02:30", stop_shortfall_kwh=4.25
+    )
+    block = shadow_joint_block(res)
+    assert block["stop_time_local"] == "02:30"
+    assert block["stop_shortfall_kwh"] == 4.25
+    off = shadow_joint_block(sj.ShadowJointResult(status="ok"))
+    assert off["stop_time_local"] is None and off["stop_shortfall_kwh"] is None
+    json.dumps(block)

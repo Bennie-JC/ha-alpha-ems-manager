@@ -13,6 +13,10 @@ off->on write cycle) when it awaits authorization. Both calls need ALL of these:
 * the control mode is ``active``;
 * the battery owner is ``automatic`` (an unknown owner state does not block).
 
+One exception to "never written means untouched": with the default-off option
+``ev_hold_when_idle_enabled`` an off intent for a charger that reports
+``charging`` sends one limit write of 0 although nothing was written yet.
+
 In every other case nothing is sent. A limit is written only when it differs from
 the last successfully written one (no re-send every cycle, no retry loop). A
 failing or timed-out call is logged and recorded, leaves the last-written state
@@ -49,11 +53,18 @@ from homeassistant.helpers import device_registry as dr
 
 from .const import (
     CONF_EV_CHARGER_DEVICE,
+    CONF_EV_HOLD_WHEN_IDLE_ENABLED,
     CONF_EV_MAX_CURRENT_A,
+    DEFAULT_EV_HOLD_WHEN_IDLE_ENABLED,
     DEFAULT_EV_MAX_CURRENT_A,
     EV_WRITE_TIME_TO_LIVE_MINUTES,
 )
-from .easee_status import STATUS_RELEASABLE, STATUS_RESUMABLE, read_easee_status
+from .easee_status import (
+    STATUS_CHARGING,
+    STATUS_RELEASABLE,
+    STATUS_RESUMABLE,
+    read_easee_status,
+)
 from .ems.execution.actuator import Capabilities, Command
 from .ems.execution.ev import EvIntent
 from .ems.execution.ownership import Decision, OwnershipState, decide
@@ -361,8 +372,21 @@ async def async_write_ev_limit(
             renew = age >= _TTL / 2
     if current == state.last_written and not renew:
         return _result(state, WriteResult(UNCHANGED))
-    if state.last_written is None and not intent.on and not state.resume_sent:
-        # Nothing (live) was written: an off intent leaves the charger alone.
+    # Nothing (live) was written: an off intent leaves an idle charger alone.
+    # Only an explicit charging status falls through to the normal limit write
+    # of 0 (hold), and only with the default-off option ``ev_hold_when_idle_enabled``;
+    # the status is read here, after every gate.
+    if (
+        state.last_written is None
+        and not intent.on
+        and not state.resume_sent
+        and not (
+            options.get(
+                CONF_EV_HOLD_WHEN_IDLE_ENABLED, DEFAULT_EV_HOLD_WHEN_IDLE_ENABLED
+            )
+            and read_easee_status(hass, options) == STATUS_CHARGING
+        )
+    ):
         return _result(state, WriteResult(UNCHANGED, "never_written"))
     written = state.last_written
     read = None
