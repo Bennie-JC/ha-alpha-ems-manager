@@ -213,7 +213,7 @@ The former `dp`, `dp_plan` and `dp_ledger` values are retired in beta.60.
 | `economic_value` | `plan_source`, `basis` (`lp` / `lp_ledger`), `realised_export_value_eur`, `realised_self_consumption_value_eur`, `realised_energy_value_eur` | LP ledger |
 | `battery_roi` (entity `battery_return`) | `plan_source`, `basis` (`lp` / `lp_ledger`), `lp_sealed_days`, `lp_incomplete_days`, `daily_delta_eur` | LP ledger, sealed days only |
 | `minimum_soc_forecast` | `plan_source`, `basis` (`lp` / `lp_plan`), `reason`, `minutes_until` | LP plan; `reason` is the plan's reserve-floor reason |
-| `lp_plan_series` | `plan_source`, `basis` (`lp` / `lp_plan`), `quarters`, `step_minutes`, `reserve_pct` (plan reserve floor, `null` without a plan), `battery_kw_sign` | LP plan, whole horizon |
+| `lp_plan_series` | `plan_source`, `basis` (`lp` / `lp_plan`), `quarters`, `step_minutes`, `reserve_pct` (plan reserve floor, `null` without a plan), `not_executed_today` (planned-but-not-executed quarters and kWh gap of today, `null` without trace data; see `plan_execution.daily_not_executed`), `plan_vs_executed` (today's closed quarters: aligned `quarter_start`, `planned_kwh`, `executed_kwh` lists, at most 96, `executed_kwh` `null` without a measurement; never recorded; `null` without trace data), `battery_kw_sign` | LP plan, whole horizon |
 | `expected_house_load_today` | `plan_source`, `basis` (`lp` / `lp_plan`), `lp_house_load_kw`, `lp_house_load_total_kwh` | LP plan load series |
 | `expected_house_load_tomorrow` | `plan_source`, `basis` (`lp` / `lp_plan`), `lp_house_load_kw`, `lp_house_load_total_kwh` | LP plan load series |
 
@@ -611,7 +611,7 @@ The other write gates still apply, and charging stays blocked while the outage s
 `normal`. It turns itself off at the target SoC (only while EV planning is on) or when the
 cable is removed, and a restored on after a restart writes only once the cable is connected.
 
-A paused or waiting Easee charger is resumed first, and charging must start within 300
+A paused or waiting Easee charger is resumed first (one that awaits authorization gets one `start` action per off-to-on write cycle), and charging must start within 300
 seconds, otherwise limit 0 is written and the switch turns off; the attribute
 `takeover_failure` shows `takeover_failed`, `authorization_required` (the charger still awaited
 authorization at the deadline) or `status_unavailable`.

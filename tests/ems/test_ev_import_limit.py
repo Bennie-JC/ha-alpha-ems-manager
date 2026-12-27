@@ -104,6 +104,14 @@ def test_house_load_above_cap_with_low_battery_raises_solve_error() -> None:
         solve_plan(problem)
 
 
+def test_problem_infeasible_with_cap_solves_without_it() -> None:
+    capped = _problem(load_kwh=2.0, soc0=1.0, max_import_kw=LIMIT_KW)
+    with pytest.raises(SolveError):
+        solve_plan(capped)
+    plan = solve_plan(_problem(load_kwh=2.0, soc0=1.0, max_import_kw=None))
+    assert plan is not None
+
+
 def test_soft_ev_target_shows_shortfall_without_infeasibility() -> None:
     """A load without a hard minimum just delivers less under the cap."""
     sol = build_and_solve(_problem([EvLoad(0.0)], max_import_kw=0.5))
