@@ -75,6 +75,14 @@ class FakeAlphaEss(FakeDevice):
         self.house_load_kw = 0.0
         self.battery_capacity_kwh = 10.0
         self.cutoff_enforced = False
+        # Opt-in conversion losses (1.0 = lossless, the default): the share of
+        # the AC energy that reaches the pack on a charge, and the share of the
+        # pack energy that reaches the AC side on a discharge.
+        self.charge_efficiency = 1.0
+        # Opt-in: the ``options`` attribute of the mode select (``None`` = none, as
+        # before). The integration's recognition reads it before it dispatches.
+        self.mode_options: tuple[str, ...] | None = None
+        self.discharge_efficiency = 1.0
         # Opt-in outage model: with the grid down the inverter serves the house
         # load from the battery, never above ``max_discharge_kw``, but only in
         # the modes of ``off_grid_serving_modes`` (UNCONFIRMED, see the module
@@ -202,6 +210,12 @@ class FakeAlphaEss(FakeDevice):
                 power = min(power, self.max_discharge_kw)
                 load = min(load, self.max_discharge_kw)
         kwh = (power * dispatch_minutes + load * (minutes - dispatch_minutes)) / 60.0
+        # AC energy -> pack energy: a discharge drains more than it delivers, a
+        # charge stores less than it takes.
+        if kwh > 0:
+            kwh /= self.discharge_efficiency
+        else:
+            kwh *= self.charge_efficiency
         new = self.soc - kwh / self.battery_capacity_kwh * 100.0
         if self.cutoff_enforced and kwh > 0:
             floor = float(self.registers[DISPATCH_CUTOFF_SOC])
@@ -232,6 +246,9 @@ class FakeAlphaEss(FakeDevice):
         for entity_id, value in self.registers.items():
             if self._domain(entity_id) == "input_boolean":
                 value = "on" if value else "off"
+            if entity_id == DISPATCH_MODE_SELECT and self.mode_options is not None:
+                self._set(entity_id, value, options=list(self.mode_options))
+                continue
             self._set(entity_id, value)
         self._set(DISPATCH_ENABLE, "on" if self._armed else "off")
         if self.owner_marker is not None:
