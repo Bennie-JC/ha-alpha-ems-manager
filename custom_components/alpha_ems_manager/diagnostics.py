@@ -160,6 +160,7 @@ from .ems.insight.negative_prices import rolling_negative_prices
 from .ems.insight.performance_windows import build_performance_windows, hold_counts
 from .ems.insight.plan_execution import planned_vs_ceiling
 from .ems.insight.plan_inputs import row_value
+from .ems.insight.plan_residual import build as build_plan_residual
 from .ems.insight.practice_evidence import (
     PRACTICE_RESTART_WINDOW_QUARTERS,
     build_practice_evidence,
@@ -3603,6 +3604,10 @@ def _savings_definitions_block(
     Reads the existing readers and the finance days block; computes nothing new.
     ``figures`` is keyed by figure name; each entry has ``level``, ``days`` and
     ``window`` (``days`` 0 and ``window`` None while nothing is counted).
+
+    The reconciliation block's "stored-term sum" is the ledger ``soc_adjust_eur``
+    plus the finance ``load_basis_offset_eur`` of a day; the rest of the ledger
+    versus evaluation difference stays unexplained. No cause is claimed.
     """
     from .sensor_provider import (
         SAVINGS_BASIS,
@@ -4105,6 +4110,37 @@ def _hold_value_shadow_block(coordinator: Any) -> dict[str, Any]:
             "steers_nothing": True,
         }
     return dict(shadow)
+
+
+def _plan_residual_explain_block(coordinator: Any) -> dict[str, Any]:
+    """Why the plan may leave energy above reserve unused overnight (#4511).
+
+    Read-only; any failure gives null fields, never an error.
+    """
+    view = reserve_kwh = rows = raw = hurdle = None
+    try:
+        view = coordinator.display_plan_view()
+        if view is not None:
+            allow = bool(getattr(coordinator.config, "allow_grid_charging", True))
+            rows = plan_to_quarter_rows(view.plan, view.anchor, allow)
+            raw = plan_to_quarter_rows(view.plan, view.anchor, allow, False)
+        plan = getattr(coordinator, "battery_plan", None)
+        limits = getattr(getattr(plan, "state", None), "limits", None)
+        reserve = getattr(plan, "reserve", None)
+        if limits is not None and reserve is not None:
+            reserve_kwh = limits.energy_for_soc(reserve.write_floor_percent)
+        hurdle = hurdle_report(coordinator, dt_util.now())
+    except Exception:  # a diagnostics block never breaks the report
+        view = rows = raw = hurdle = None
+    insight = getattr(coordinator, "insight", None)
+    return build_plan_residual(
+        view=view,
+        raw_rows=raw or (),
+        smoothed_rows=rows or (),
+        reserve_kwh=reserve_kwh,
+        hurdle=hurdle,
+        terminal_basis=getattr(insight, "plan_terminal_basis", None),
+    )
 
 
 def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
@@ -5302,6 +5338,7 @@ async def async_get_config_entry_diagnostics(
     report["wear_cost"] = _wear_cost_block(coordinator)
     report["hold_value_shadow"] = _hold_value_shadow_block(coordinator)
     report["plan_meta"] = _plan_meta_block(coordinator)
+    report["plan_residual_explain"] = _plan_residual_explain_block(coordinator)
     report["finance_days"] = _finance_days_block(coordinator)
     report["savings_definitions"] = _savings_definitions_block(
         coordinator, report["finance_days"]

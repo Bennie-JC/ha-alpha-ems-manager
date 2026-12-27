@@ -19,6 +19,8 @@ SOLVER_TOLERANCE_EUR = 1e-6
 CLAMPED_REASON = "clamped_solver_tolerance"
 NO_ALTERNATIVE_REASON = "no_alternative"
 NEGATIVE_BENEFIT_REASON = "chosen_worse_than_alternative"
+RECOVERY_REASON = "recovery_charge"
+NO_COST_INPUT_REASON = "no_cost_input"
 
 
 @dataclass(frozen=True)

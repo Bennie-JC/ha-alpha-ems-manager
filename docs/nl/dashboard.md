@@ -84,6 +84,12 @@ cards:
     name: Nettoresultaat deze maand
 ```
 
+De weergave "Verwacht vandaag en morgen" heeft ook een kaart "Verwacht laden van de auto". Zolang er geen auto is aangesloten of het laadpatroon nog niet betrouwbaar is, blijven de sensoren bewust onbekend en toont de kaart de reden (`unavailable_reason_text`, met `unavailable_reason` als terugval) in plaats van een kale onbekend.
+
+## Entiteiten die geen deel van de integratie zijn
+
+Deze integratie maakt `sensor.alpha_ems_battery_savings_today`, `sensor.alpha_ems_trade_result`, `input_number.alpha_ems_trade_result` en `automation.alpha_ems_daily_battery_accounting` niet aan. Gebruik in plaats daarvan de sensor voor het nettoresultaat van vandaag en het attribuut `last_campaign_trade_result_eur`. Bestaan deze entiteiten op jouw systeem, dan komen ze waarschijnlijk uit je eigen Home Assistant-package (niet bevestigd). Zulke entiteiten zijn bewust verouderd en je kunt ze met de hand van je dashboard halen. De integratie schrijft er nooit naar.
+
 ## Rekentijd en plankosten
 
 ```yaml

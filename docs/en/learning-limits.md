@@ -126,10 +126,15 @@ flex role means subtracted, floored at 0) and the window `bias_pct` is pooled: s
 minus sum measured, over sum measured, across the closed days. Days stored before this
 change stay on the old basis, so the first days mix both.
 
-- `bias_pct` and `quarters` come from the champion error trend (base load).
-- `wape_pct` comes from the forecast history (house load without EV, `wape_basis`),
-  because the trend stores no sum of actuals. A zero actual sum gives `unknown`.
-- `cross_check` compares only the bias of both systems over the days present in both
+- `definition` names the one canonical bias definition (`house_load_without_ev_pooled`) and
+  `definition_text` spells it out: predicted minus actual, pooled over the summed kWh, on
+  house load without EV. The fixed boiler add-on is inside the compared forecast and the
+  measured house load includes the boiler, so both sides hold it.
+- `bias_pct` and `wape_pct` come from the same forecast-history days (house load without
+  EV, `wape_basis`). A zero actual sum gives `unknown`.
+- `base_load_bias_pct` and `quarters` come from the champion error trend (base load); this
+  was the window `bias_pct` before. `days` counts the closed days of the trend.
+- `cross_check` compares only the bias of both systems (`base_load_bias_pct` against `bias_pct`; `a_bias_pct`, `b_bias_pct`) over the days present in both
   (`overlap_days`, `delta_pp`). The bases differ (`basis_differs: true`), so a non-zero
   delta is expected and is informational: no status is derived from its size.
 - `gap_breakdown` makes the gap between the base-load bias and the house-load bias

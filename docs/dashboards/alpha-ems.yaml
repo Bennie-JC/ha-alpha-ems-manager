@@ -274,6 +274,12 @@ views:
       - sensor.alpha_ems_expected_net_export
       - sensor.alpha_ems_expected_energy_cost
       - sensor.alpha_ems_expected_pv
+    - type: markdown
+      title: Expected EV charging
+      content: |-
+        **EV charging today:** {% if states('sensor.alpha_ems_expected_ev_charging_today') in ['unknown', 'unavailable', 'none', ''] -%}{{ state_attr('sensor.alpha_ems_expected_ev_charging_today', 'unavailable_reason_text') | default(state_attr('sensor.alpha_ems_expected_ev_charging_today', 'unavailable_reason'), true) | default('Not calculated (no reason reported)', true) }}{%- else -%}{{ states('sensor.alpha_ems_expected_ev_charging_today') }} kWh{%- endif %}
+
+        **EV charging tomorrow:** {% if states('sensor.alpha_ems_expected_ev_charging_tomorrow') in ['unknown', 'unavailable', 'none', ''] -%}{{ state_attr('sensor.alpha_ems_expected_ev_charging_tomorrow', 'unavailable_reason_text') | default(state_attr('sensor.alpha_ems_expected_ev_charging_tomorrow', 'unavailable_reason'), true) | default('Not calculated (no reason reported)', true) }}{%- else -%}{{ states('sensor.alpha_ems_expected_ev_charging_tomorrow') }} kWh{%- endif %}
 - type: sections
   title: Solar
   path: solar

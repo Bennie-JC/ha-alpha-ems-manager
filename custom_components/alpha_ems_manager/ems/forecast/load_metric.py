@@ -51,16 +51,28 @@ def min_quarters_for_day(full: int) -> int:
 
 LEADING_BASIS = "base_load"
 BASIS_DEFINITION = (
-    "house load minus EV minus classified flex roles; the issued champion is "
-    "stored on this same basis (flex role means subtracted) and the window "
-    "bias is pooled (sum predicted - sum measured) / sum measured over the "
-    "closed days. This is the series the LP and the bias correction use. "
-    "House load and grid import are context only and are not measured here"
+    "house load minus EV minus classified flex roles; this is the series the "
+    "LP and the bias correction use. House load and grid import are context "
+    "only and are not measured here"
 )
 WAPE_BASIS = "house_load_without_ev"
 
 
-def _bias_pooled(rows: list[dict[str, object]]) -> float | None:
+#: Stable name of the one canonical load-forecast bias (and WAPE) definition.
+LOAD_BIAS_DEFINITION_NAME = "house_load_without_ev_pooled"
+LOAD_BIAS_DEFINITION_TEXT = (
+    "bias_pct = 100 x (predicted - actual) / actual, pooled over the summed kWh "
+    "of the closed forecast-history days in the window (sign: predicted minus "
+    "actual, positive means over-forecast). Compared series: house load "
+    "without EV. The fixed boiler add-on is INSIDE the compared forecast (the "
+    "base profile excludes the boiler and the add-on is added on top once) and "
+    "the measured house load includes the boiler, so both sides hold it. "
+    "base_load_bias_pct is a different basis (champion error trend, base load) "
+    "and is reported next to it, not as the bias"
+)
+
+
+def pooled_bias_pct(rows: list[dict[str, object]]) -> float | None:
     """100 x (predicted - actual) / actual over usable summary rows."""
     window = window_from_summaries(rows)
     actual = window.actual_kwh
@@ -71,7 +83,6 @@ def _bias_pooled(rows: list[dict[str, object]]) -> float | None:
 
 def _window(
     days_a: Mapping[date, tuple[int, float]],
-    pooled: Mapping[date, tuple[float, float]],
     history: Mapping[date, Mapping[str, Any]],
     today: date,
     span: int,
@@ -82,6 +93,7 @@ def _window(
         "days": len(closed),
         "quarters": quarters,
         "bias_pct": None,
+        "base_load_bias_pct": None,
         "wape_pct": None,
         "wape_basis": WAPE_BASIS,
         "status": "unknown",
@@ -89,17 +101,9 @@ def _window(
     }
     if len(closed) < LOAD_METRIC_MIN_DAYS or quarters <= 0:
         return out
-    usable = [d for d in closed if d in pooled]
-    actual_sum = sum(pooled[d][1] for d in usable)
-    if len(usable) >= LOAD_METRIC_MIN_DAYS and actual_sum > 0:
-        # Pooled: sum predicted / sum measured, so a low-load day weighs less.
-        predicted_sum = sum(pooled[d][0] for d in usable)
-        out["bias_pct"] = round(100.0 * (predicted_sum - actual_sum) / actual_sum, 2)
-    else:
-        # Days stored without an actual sum: quarter-weighted mean of days.
-        out["bias_pct"] = round(
-            sum(days_a[d][0] * days_a[d][1] for d in closed) / quarters, 2
-        )
+    out["base_load_bias_pct"] = round(
+        sum(days_a[d][0] * days_a[d][1] for d in closed) / quarters, 2
+    )
     rows = [
         history[d]
         for d in sorted(history)
@@ -112,6 +116,8 @@ def _window(
         out["reason"] = "wape_zero_actual"
     else:
         out["wape_pct"] = round(wape.wape_percent, 2)
+        bias = pooled_bias_pct(rows)
+        out["bias_pct"] = None if bias is None else round(bias, 2)
         out["status"] = "known"
         out["reason"] = None
     return out
@@ -132,7 +138,7 @@ def _cross_check(
             overlap.append(d)
             rows.append(history[d])
     out: dict[str, Any] = {
-        "compares": "bias_pct",
+        "compares": "base_load_bias_pct vs bias_pct",
         "basis_differs": True,
         "note": (
             "system A is base load, system B is house load without EV: a "
@@ -145,7 +151,7 @@ def _cross_check(
     }
     if not overlap:
         return out
-    b_bias = _bias_pooled(rows)
+    b_bias = pooled_bias_pct(rows)
     if b_bias is None:
         out["reason"] = "wape_zero_actual"
         return out
@@ -172,19 +178,14 @@ def build_load_forecast_metric(
         days_a = {
             d: (n, bias) for d, n, bias in trend.day_biases("load", LOAD_CHAMPION_ID)
         }
-    pooled: dict[date, tuple[float, float]] = {}
-    if trend is not None:
-        for day, n, _abs, bias, actual, actual_n in trend.day_errors(
-            "load", LOAD_CHAMPION_ID
-        ):
-            if bias is not None and actual_n == n and actual > 0:
-                pooled[day] = (actual * (1.0 + bias / 100.0), actual)
     return {
+        "definition": LOAD_BIAS_DEFINITION_NAME,
+        "definition_text": LOAD_BIAS_DEFINITION_TEXT,
         "leading_basis": LEADING_BASIS,
         "basis_definition": BASIS_DEFINITION,
         "min_days": LOAD_METRIC_MIN_DAYS,
         "windows": {
-            str(span): _window(days_a, pooled, history_days, today, span)
+            str(span): _window(days_a, history_days, today, span)
             for span in LOAD_METRIC_WINDOWS
         },
         "cross_check": _cross_check(days_a, history_days, today),

@@ -133,3 +133,51 @@ applies to the total, so the addback share is scaled together with the base. A
 bundle without hourly addback cannot do better; intraday shape effects of the
 addback are hidden by this. `assumptions.json` also records the forecast source
 per variant and the re-plan assumptions.
+
+## Scenario: regime replay (netting_2026 vs post_netting_2027 vs beta.113)
+
+```
+python -m tools.simulation.scenarios.regime_replay --dump PATH --i-confirm-copy --out DIR --days 2026-12-26,2026-12-27 --capacity-kwh KWH [--supplier frank-energie --contract dynamic] [--seed N]
+```
+
+Replays the planner of this line with the hourly loop of `replan.py` under the
+two real regimes and sets the result next to the recorded beta.113 decisions of
+a private dump copy (`dump_reader` layout; `actuals.json` is required). `--out`
+inside a git tree is refused before anything is read or written. The live Home
+Assistant is never contacted: the dump is a copy and the module imports neither
+Home Assistant nor a network library.
+
+- **Regimes** are the production names `netting_2026` and `post_netting_2027`
+  of `ems.tariffs.gate`, not the harness `flat/dynamic` price shapes. They are
+  forced without patching production: the market prices are priced through
+  `AllInPriceService` with the registry profile once on the real dates and once
+  on the dates +7 days (26-12 -> 2-1-2027, 27-12 -> 3-1-2027, same weekday), so
+  energy tax, VAT, supplier profile and feed-in rules are the real 2027 ones.
+  The scenario asserts the gate's `_regime` rule for both sets. The shift keeps
+  the weekday but not the calendar day type (2-3 January are not holidays).
+- **Market price**: the dump keeps the all-in import price of beta.113 (2026
+  rules). It is inverted to the market price with the same price service (the
+  price is affine in the market price), then priced under both regimes.
+- **Resolution is hourly**: the four quarter all-in prices of an hour are
+  averaged into the hourly import and export price of the loop; the recorded
+  quarter decisions are summed per hour. A quarter variant is a later issue.
+- **Forecast** is `perfect` (actual load and PV; the dump keeps no forecast),
+  start SoC and the other assumptions are in `assumptions.json`
+  (`tariff_regime`, wear, efficiency, reserve rule, horizon, forecast source,
+  period, seed, `date_shift_days`).
+- **Table** (`results.json` -> `hourly_rows`, private): per hour, for
+  `netting_2026`, `post_netting_2027` and `recorded`: action, kWh (charge
+  positive), EUR and `alt_eur`, the EUR of the financial alternative (doing
+  nothing for a charge or discharge; the better full-power move for a hold).
+  EUR is cash minus wear plus the end-SoC value of the SoC change, with actual
+  load and PV, the same settlement for every column.
+- **Explanation** (`results.json` -> `explanation`, aggregates only): per day
+  and regime, `total_delta_eur` = replay minus beta.113 at the prices beta.113
+  ran on, split into `price_regime` (beta.113 valued at this regime's prices
+  minus at its own) and one category `<recorded>_to_<replayed>` per action
+  change; the categories sum to the total (asserted, tolerance 1e-6, residual
+  reported). `alternatives` holds, per kind (`export`, `hold`), the decision
+  EUR, the alternative EUR and the difference.
+
+Only the aggregate explanation goes in a PR; the per-hour table stays in the
+private out directory.

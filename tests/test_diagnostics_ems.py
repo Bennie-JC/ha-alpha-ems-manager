@@ -748,7 +748,10 @@ async def test_diagnostics_load_forecast_metric_is_wired_and_read_only(
         "load_forecast_metric"
     ]
     w = block["windows"]["7"]
-    assert (w["bias_pct"], w["wape_pct"], w["status"]) == (4.0, 16.25, "known")
+    assert (w["bias_pct"], w["wape_pct"], w["status"]) == (2.5, 16.25, "known")
+    assert w["base_load_bias_pct"] == 4.0
+    assert block["definition"] == "house_load_without_ev_pooled"
+    assert block["cross_check"]["b_bias_pct"] == 2.5
     assert block["cross_check"]["delta_pp"] == 1.5
     gap = block["gap_breakdown"]
     assert gap["retention"] == "in_memory_capped"

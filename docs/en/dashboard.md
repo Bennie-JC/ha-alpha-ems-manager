@@ -81,6 +81,12 @@ cards:
     name: Net return this month
 ```
 
+The "Expected today and tomorrow" view also has an "Expected EV charging" card. While no car is connected or the charging pattern is not reliable yet, the sensors stay unknown on purpose and the card prints the reason (`unavailable_reason_text`, with `unavailable_reason` as fallback) instead of a bare unknown.
+
+## Entities that are not part of the integration
+
+This integration does not create `sensor.alpha_ems_battery_savings_today`, `sensor.alpha_ems_trade_result`, `input_number.alpha_ems_trade_result` or `automation.alpha_ems_daily_battery_accounting`. Use the net return today sensor and the `last_campaign_trade_result_eur` attribute instead. If these entities exist on your system, they most likely come from your own Home Assistant package (this is not confirmed). Such entities are stale by design and you can remove them from your dashboard by hand. The integration never writes to them.
+
 ## Solve time and plan cost
 
 ```yaml
