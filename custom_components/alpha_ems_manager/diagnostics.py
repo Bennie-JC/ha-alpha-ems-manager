@@ -5397,6 +5397,9 @@ async def async_get_config_entry_diagnostics(
     last = ev_write.last_result if isinstance(ev_write, EvWriteState) else None
     report["ev_write"] = {
         "contract": easee_contract_report(hass, ev_options(coordinator)),
+        "planned_release_failure": getattr(
+            ems_shadow, "ev_planned_release_failure", None
+        ),
     }
     if isinstance(ev_write, EvWriteState):
         # What the EMS does with a session that was already running: left
