@@ -30,9 +30,23 @@ async def test_checks_in_payload_from_real_runner(
     assert checks["plan_restore_after_restart"]["status"] == "ok"
     assert checks["import_limit_known"]["status"] == "ok"
     assert checks["import_limit_known"]["evidence"] == {"import_limit_kw": 9.0}
-    # The persisted write snapshot holds no read-back verdict: never ``ok``.
+    # No verdict exists yet: never ``ok``.
     assert checks["charger_write_readback"]["status"] == "unknown"
     json.dumps(payload["ev_shadow_exit_checks"])
+
+
+async def test_readback_check_ok_once_a_verdict_is_persisted(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from datetime import UTC, datetime
+
+    write = setup_integration.runtime_data.ems_shadow.ev_write
+    write.last_written = 10.0
+    write.written_at = datetime.now(UTC)
+    write.readback_matches_write = True
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    checks = {c["name"]: c for c in payload["ev_shadow_exit_checks"]}
+    assert checks["charger_write_readback"]["status"] == "ok"
 
 
 async def test_checks_unknown_when_runner_lacks_hook(
