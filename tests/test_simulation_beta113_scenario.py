@@ -237,7 +237,8 @@ def test_ac5_readme_scope():
     text = README.read_text()
     for n in (4339, 4340, 4341, 4342, 4343, 4344, 4347, 4348):
         assert f"#{n}" in text
-    assert "not on this branch" in text
+    assert "Included and replayed" in text
+    assert "not replayed" in text
     assert "48 h horizon" in text and "LP" in text
 
 
