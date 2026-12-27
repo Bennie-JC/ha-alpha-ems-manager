@@ -2342,7 +2342,21 @@
         "name": "Verwacht resterend verbruik"
       },
       "expected_net_import": {
-        "name": "Verwachte netto afname"
+        "name": "Verwachte netto afname",
+        "state_attributes": {
+          "plan_totals": {
+            "name": "Plantotalen"
+          },
+          "horizon_start": {
+            "name": "Horizon start"
+          },
+          "horizon_end": {
+            "name": "Horizon einde"
+          },
+          "prices_estimated_from": {
+            "name": "Prijzen geschat vanaf"
+          }
+        }
       },
       "expected_net_export": {
         "name": "Verwachte netto teruglevering"

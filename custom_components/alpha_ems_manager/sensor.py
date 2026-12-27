@@ -232,6 +232,7 @@ from .data_provider.reasons import (
 )
 from .ems.assets.boiler_legionella import next_cycle_due
 from .ems.emergency_reserve.runtime import next_change_status
+from .ems.energy.plan_totals import period_totals
 from .ems.ev.expectation import REASON_PATTERN_UNRELIABLE, expected_ev_kwh
 from .ems.ev.plan_compare import compare_session, session_actual_cost
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
@@ -4744,7 +4745,12 @@ EXPECTATION_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         "mdi:home-lightning-bolt-outline",
         "base_kwh",
     ),
-    _expectation_sensor(SENSOR_EXPECTED_PV, "Expected PV", "mdi:solar-power", "pv_kwh"),
+    replace(
+        _expectation_sensor(
+            SENSOR_EXPECTED_PV, "Expected PV", "mdi:solar-power", "pv_kwh"
+        ),
+        value_fn=lambda coordinator: _plan_pv_value(coordinator),
+    ),
     _base_sensor(
         SENSOR_EXPECTED_BASE_TODAY,
         "Expected base load today without EV",
@@ -4824,8 +4830,71 @@ def _net_day(coordinator: AlphaEmsCoordinator) -> Any:
     return day if _has_pv(coordinator) else None
 
 
+def _plan_totals(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
+    """Per-period kWh of the active LP series (``period_totals``), None without one.
+
+    Display only. The rows are exactly those of ``lp_plan_series``
+    (``_lp_series``), so the sensors and the dashboard plot agree.
+    """
+    try:
+        view = coordinator.display_plan_view()
+        if view is None:
+            return None
+        rows = _lp_series(coordinator, view)
+        if not rows:
+            return None
+        return period_totals(view, rows, dt_util.DEFAULT_TIME_ZONE, dt_util.now())
+    except Exception:  # a display figure never breaks the sensor
+        return None
+
+
+def _plan_rest_of_today(
+    coordinator: AlphaEmsCoordinator, quantity: str
+) -> float | None:
+    totals = _plan_totals(coordinator)
+    if totals is None:
+        return None
+    return totals["periods"]["rest_of_today"][quantity]
+
+
+def _plan_pv_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Expected PV for the rest of today from the LP series, else the expectation."""
+    value = _plan_rest_of_today(coordinator, "pv")
+    if value is not None:
+        return _round(value)
+    return _expectation_field("pv_kwh")(coordinator)
+
+
+def _plan_net_kwh(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Rest-of-today import minus export from the LP series, None without one."""
+    totals = _plan_totals(coordinator)
+    if totals is None or not _has_pv(coordinator):
+        return None
+    rest = totals["periods"]["rest_of_today"]
+    return rest["import"] - rest["export"]
+
+
+def _plan_totals_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    totals = _plan_totals(coordinator)
+    if totals is None:
+        return {}
+    periods = {
+        name: {q: _round(v) for q, v in quantities.items()}
+        for name, quantities in totals["periods"].items()
+    }
+    return {
+        "plan_totals": periods,
+        "horizon_start": totals["horizon_start"],
+        "horizon_end": totals["horizon_end"],
+        "prices_estimated_from": totals["prices_estimated_from"],
+    }
+
+
 def _net_import(coordinator: AlphaEmsCoordinator) -> float | None:
     """Net import today; a plan needs PV, the forecast-only day does not."""
+    net = _plan_net_kwh(coordinator)
+    if net is not None:
+        return _round(max(0.0, net))
     day = _net_day(coordinator)
     if day is None:
         return None
@@ -4834,6 +4903,9 @@ def _net_import(coordinator: AlphaEmsCoordinator) -> float | None:
 
 def _net_export(coordinator: AlphaEmsCoordinator) -> float | None:
     """Net export today; a plan needs PV, the forecast-only day does not."""
+    net = _plan_net_kwh(coordinator)
+    if net is not None:
+        return _round(max(0.0, -net))
     day = _net_day(coordinator)
     if day is None:
         return None
@@ -4923,6 +4995,7 @@ _PLAIN_ATTRIBUTES: dict[str, Callable[[AlphaEmsCoordinator], dict[str, Any]]] = 
     SENSOR_ACTUAL_LOAD_SO_FAR: _base_load_attributes,
     SENSOR_MEASURED_LOAD_SO_FAR: _measured_attributes,
     SENSOR_FORECAST_RELIABILITY: _forecast_reliability_attributes,
+    SENSOR_EXPECTED_NET_IMPORT: _plan_totals_attributes,
 }
 
 

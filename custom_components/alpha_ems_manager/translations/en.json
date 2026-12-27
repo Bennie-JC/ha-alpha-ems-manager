@@ -2342,7 +2342,21 @@
         "name": "Expected remaining load"
       },
       "expected_net_import": {
-        "name": "Expected net import"
+        "name": "Expected net import",
+        "state_attributes": {
+          "plan_totals": {
+            "name": "Plan totals"
+          },
+          "horizon_start": {
+            "name": "Horizon start"
+          },
+          "horizon_end": {
+            "name": "Horizon end"
+          },
+          "prices_estimated_from": {
+            "name": "Prices estimated from"
+          }
+        }
       },
       "expected_net_export": {
         "name": "Expected net export"
