@@ -81,8 +81,13 @@ def _dp_battery_plan():
     return SimpleNamespace(decision=decision, state=None)
 
 
-def _dp_target() -> dict:
-    start = ANCHOR + timedelta(hours=1)
+def _dp_target(after_hours: int = 1) -> dict:
+    """A DP campaign target; a window past the LP plan keeps the DP kWh readable.
+
+    Since #4337 ``planned_kwh`` comes from the LP rows inside the window, so a DP
+    target is only visible in the attributes when its window has no LP rows.
+    """
+    start = ANCHOR + timedelta(hours=after_hours)
     return {
         "intent": "net_export",
         "plan_source": "dp",
@@ -221,7 +226,7 @@ def test_the_guard_passes_for_every_registered_key(clock):
 
 
 def test_mutation_next_planned_target_reads_the_dp_campaign(clock, monkeypatch):
-    monkeypatch.setattr(sensor_module, "_lp_next_target", lambda _c, _v: _dp_target())
+    monkeypatch.setattr(sensor_module, "_lp_next_target", lambda _c, _v: _dp_target(26))
     with pytest.raises(AssertionError):
         check_sensor("next_planned_action", _lp_coordinator())
 
@@ -285,7 +290,7 @@ def test_mutation_next_planned_run_is_read_again(clock, monkeypatch):
     monkeypatch.setattr(
         sensor_module,
         "_next_planned_run",
-        lambda _c: (None, _dp_target()),
+        lambda _c: (None, _dp_target(26)),
         raising=False,
     )
     monkeypatch.setattr(

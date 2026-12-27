@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
 
 import pytest
+from homeassistant.util import dt as dt_util
 
 from custom_components.alpha_ems_manager import sensor as sensor_module
 from custom_components.alpha_ems_manager.const import (
@@ -87,3 +88,36 @@ def test_the_state_value_is_unchanged(monkeypatch):
     monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: start)
     description = next(d for d in sensor_module.SENSORS if d.key == "export_price")
     assert description.value_fn(_coordinator(start, 0.159)) == EXPORT
+
+
+@pytest.mark.parametrize(
+    ("start", "export_basis", "plan_basis"),
+    [
+        (
+            datetime(2026, 12, 31, 22, 30, tzinfo=UTC),
+            EXPORT_BASIS_NETTING_IMPORT_PRICE,
+            EXPORT_BASIS_MARGINAL_NETTING_BLEND,
+        ),
+        (
+            datetime(2026, 12, 31, 23, 0, tzinfo=UTC),
+            EXPORT_BASIS_SUPPLIER_FEED_IN,
+            EXPORT_BASIS_SUPPLIER_FEED_IN,
+        ),
+        (
+            datetime(2027, 1, 1, 0, 0, tzinfo=UTC),
+            EXPORT_BASIS_SUPPLIER_FEED_IN,
+            EXPORT_BASIS_SUPPLIER_FEED_IN,
+        ),
+    ],
+)
+def test_plan_export_basis_follows_export_basis_regime_at_year_boundary(
+    monkeypatch, start, export_basis, plan_basis
+):
+    previous = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(dt_util.get_time_zone("Europe/Amsterdam"))
+    try:
+        attrs = _attrs(monkeypatch, start, 0.159)
+    finally:
+        dt_util.set_default_time_zone(previous)
+    assert attrs["export_basis"] == export_basis
+    assert attrs["plan_export_basis"] == plan_basis

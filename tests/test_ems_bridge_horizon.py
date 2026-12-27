@@ -187,6 +187,40 @@ def test_extended_load_uses_the_day_type_model() -> None:
     assert set(out.p50[192:]) == {1.0}
 
 
+def test_extended_load_follows_the_holiday_profile() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import ems_runner as r
+    from custom_components.alpha_ems_manager.ems.forecast.holidays import (
+        is_dutch_public_holiday,
+    )
+
+    tz = ZoneInfo("Europe/Brussels")
+    # Day +2 is King's Day (Tuesday 27 April 2027), day +3 a plain workday.
+    today = datetime(2027, 4, 25, tzinfo=tz).date()
+    assert is_dutch_public_holiday(today + timedelta(days=2))
+    assert not is_dutch_public_holiday(today + timedelta(days=3))
+    start = datetime(2027, 4, 25, tzinfo=tz).astimezone(UTC)
+    vals = (0.7,) * 192
+    series = ForecastSeries(T0, start, 15, vals, vals, vals)
+    hist = {}
+    for n in range(1, 15):
+        d = today - timedelta(days=n)
+        off = d.weekday() >= 5 or is_dutch_public_holiday(d)
+        hist[d] = [0.5 if off else 1.0] * 96
+    snapshot = {d: list(v) for d, v in hist.items()}
+    view = SimpleNamespace(tz=tz, today=today)
+    out, how = r._extended_load(series, 192, T0, view, hist)
+    assert how == r.LOAD_EXTENSION_DAY_TYPE
+    assert out is not None and out.p50[:192] == vals
+    assert set(out.p50[192:288]) == {0.5}
+    assert set(out.p50[288:]) == {1.0}
+    assert hist == snapshot
+    # Too little off-day history: the copy fallback applies.
+    thin = {d: v for d, v in hist.items() if d.weekday() < 5}
+    assert r._extended_load(series, 192, T0, view, thin)[1] == (r.LOAD_EXTENSION_COPY)
+
+
 def _learned_record(day, spike_slots, *, ev_reading=True):
     """Synthetic learned day: 1.0 kWh base, plus a 6.0 kWh EV session in the slots."""
     from types import SimpleNamespace

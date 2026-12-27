@@ -48,6 +48,8 @@ entities:
 
 The "Reserve and outages" view starts with the reserve floor and the rule that set it (the reserve level and level source of the decision explanation), followed by the emergency reserve sensors. The "Current decision" card on the plan view ends with the decision reason. When the decision has not reported a value, the card shows an explanatory text instead of an unknown state. The "Emergency reserve status" card also shows the reserve guard (`inverter` or `ems_fallback`) and the dispatch mode the inverter reports. Both come from attributes of the emergency reserve reason sensor (`reserve_guard`, `dispatch_mode`) and are read-only.
 
+The "Current decision" card on the plan view has a "Now (this quarter)" line: the action and battery power of the plan quarter that covers the current time (hold shows "Hold (no action)"), or "-" when no quarter covers it. The "Next planned actions" card lists only later quarters with a charge, discharge or export action (and runs of the battery covering the house load), each with its local start time as HH:MM; the quarter in progress is never listed there, so a later export is not mistaken for the current action.
+
 When the plan holds the battery today for a better price tomorrow, the decision explanation ends with one estimate line: the best price left today against tomorrow, the kWh moved and the net value after efficiency and wear. It is display only: it sends no notification and changes no setting, and it is left out when tomorrow has no better price or any input is missing.
 
 ## Boiler card
@@ -161,12 +163,15 @@ boiler, outage management). The recommended route is the automatic dashboard
 by the device name or by translated entity ids. Use the manual export only if you switch
 `auto_dashboard` off. Paste it into a dashboard in raw configuration mode.
 
-The export hardcodes the prefix `sensor.alpha_ems_`, but the real prefix follows the device
-name: a device named "Alpha EMS Manager" gives `sensor.alpha_ems_manager_*`. Older sensors
+The export uses the prefix `sensor.alpha_ems_` of a default install (device name "Alpha EMS"),
+but the real prefix follows the device name: a device named "Alpha EMS Manager" gives `sensor.alpha_ems_manager_*`. Older sensors
 can also have translated object ids (for example in Dutch). If cards show "entity not found",
 find your real ids under Settings > Devices & services > Alpha EMS > entities, or in
-Developer tools > States filtered on the device name, then search and replace the prefix in
-the YAML. Remove the cards for equipment you do not have.
+Developer tools > States filtered on the device name. For a renamed device, generate a matching
+file instead of editing the YAML:
+`python scripts/export_dashboard.py --prefix alpha_ems_manager_ --output my-dashboard.yaml`
+(`--prefix` requires `--output`, the committed file is not touched, and `--check` cannot be
+combined with either option). Add `--json <path>` for the same dashboard as JSON. Remove the cards for equipment you do not have.
 
 The file is generated: do not edit it by hand. Run `python scripts/export_dashboard.py` to
 rewrite it after the generator changes; a test checks that the committed file equals the

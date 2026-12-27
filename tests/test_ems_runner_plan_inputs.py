@@ -156,3 +156,109 @@ def test_failure_leaves_planning_unchanged(monkeypatch, target):
     assert out.plan is not None
     assert coord.ems_shadow.last_outcome is out
     assert store.days == {}
+
+
+def _extras_record(coord):
+    store = coord.evidence_store
+    _run(coord, _view())
+    (rec,) = store.days[DAY]
+    return rec
+
+
+def _with_selection(monkeypatch, selection):
+    monkeypatch.setattr(ems_runner, "select_weather", lambda *a, **k: selection)
+    monkeypatch.setattr(ems_runner, "select_inputs", lambda *a, **k: {})
+
+
+def test_record_has_start_columns_and_estimated_flags_from_the_snapshot():
+    coord = _coord(_Store())
+    rec = _extras_record(coord)
+    snap = ems_runner.snapshot_from_refresh(coord, NOW, _view())
+    assert rec["v"] == 2
+    assert rec["start"] == ems_runner._quarter_floor(NOW).isoformat()
+    assert len(rec["columns"]) == 10
+    flags = snap.price_low_confidence
+    assert flags
+    for i, row in enumerate(rec["rows"]):
+        assert len(row) == 10
+        assert row[8] == (1 if flags[i] else 0)
+
+
+def test_market_price_comes_from_priced_quarters_by_start(monkeypatch):
+    coord = _coord(_Store())
+    start = ems_runner._quarter_floor(NOW)
+    coord.priced_quarters = lambda: [
+        (start, 0.11, 0.3, 0.05),
+        (start + timedelta(minutes=30), 0.22, 0.3, 0.05),
+    ]
+    rec = _extras_record(coord)
+    col = [r[7] for r in rec["rows"]]
+    assert col[0] == 0.11
+    assert col[1] is None
+    assert col[2] == 0.22
+    assert col[3] is None
+
+
+def test_raising_priced_quarters_still_writes_the_record_with_nulls():
+    coord = _coord(_Store())
+
+    def boom():
+        raise RuntimeError("x")
+
+    coord.priced_quarters = boom
+    rec = _extras_record(coord)
+    assert all(r[7] is None for r in rec["rows"])
+    assert rec["v"] == 2
+
+
+def test_temperature_series_is_stored_when_weather_is_available(monkeypatch):
+    coord = _coord(_Store())
+    coord.weather = object()
+    n = len(_run(_coord(_Store()), _view()).plan.steps)
+    sel = SimpleNamespace(
+        temperature_c=tuple(4.0 + i for i in range(n)),
+        status=SimpleNamespace(source="primary"),
+    )
+    _with_selection(monkeypatch, sel)
+    rec = _extras_record(coord)
+    assert [r[9] for r in rec["rows"]] == [4.0 + i for i in range(n)]
+    assert rec["temperature_reason"] is None
+    assert rec["temperature_source"] == "primary"
+
+
+def test_temperature_reason_no_weather():
+    coord = _coord(_Store())
+    coord.weather = None
+    rec = _extras_record(coord)
+    assert rec["temperature_reason"] == "no_weather"
+    assert all(r[9] is None for r in rec["rows"])
+
+
+def test_temperature_reason_no_selection(monkeypatch):
+    coord = _coord(_Store())
+    coord.weather = object()
+    _with_selection(monkeypatch, None)
+    rec = _extras_record(coord)
+    assert rec["temperature_reason"] == "no_selection"
+    assert all(r[9] is None for r in rec["rows"])
+
+
+def test_temperature_reason_length_mismatch(monkeypatch):
+    coord = _coord(_Store())
+    coord.weather = object()
+    _with_selection(monkeypatch, SimpleNamespace(temperature_c=(1.0,), status=None))
+    rec = _extras_record(coord)
+    assert rec["temperature_reason"] == "length_mismatch"
+    assert all(r[9] is None for r in rec["rows"])
+
+
+def test_failing_extras_helper_still_writes_the_record(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(ems_runner.ShadowRunner, "_plan_input_extras", boom)
+    coord = _coord(_Store())
+    rec = _extras_record(coord)
+    assert rec["v"] == 2
+    assert rec["start"] is None
+    assert all(r[7:] == [None, None, None] for r in rec["rows"])

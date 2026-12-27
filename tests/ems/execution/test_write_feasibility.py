@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import itertools
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,11 +16,13 @@ from custom_components.alpha_ems_manager import coordinator as mod
 from custom_components.alpha_ems_manager.const import CONTROL_MODE_ACTIVE
 from custom_components.alpha_ems_manager.ems.execution import write_feasibility as wf
 from custom_components.alpha_ems_manager.ems.execution.write_feasibility import (
+    ActiveRaise,
     AssessConfig,
     PlannedHold,
     assess,
     holds_from_rows,
 )
+from custom_components.alpha_ems_manager.ems_plan_view import LpPlanView, lp_series_rows
 
 from ..test_hold_quarter_end_to_end import START
 
@@ -292,3 +295,338 @@ def test_gate_constants_are_unchanged() -> None:
     assert br.financial_plan_slots(False, False) == 3
     assert br.financial_plan_slots(True, False) == 2
     assert br.financial_plan_slots(True, True) == 3
+
+
+# -- a hold the active raise already covers costs no write (#4395) ----------
+
+SPENT = 4  # the financial daily cap: no slot is left
+RAISE_END = T0 + 6 * 3600.0
+
+
+def _raise(level=50, remembered=None, until=RAISE_END):
+    return ActiveRaise(level, until, remembered)
+
+
+def _soc_hold(soc, i=0, **kw):
+    return PlannedHold(
+        T0 + i * 3600.0,
+        4 * Q,
+        0.5,
+        None,
+        soc_pct=soc,
+        until_ts=T0 + 8 * 3600.0,
+        **kw,
+    )
+
+
+def _assess_raise(holds, raise_, used=SPENT, charges=()):
+    return assess(
+        holds,
+        list(charges),
+        used,
+        AssessConfig(now_ts=T0, active_raise=raise_),
+    )
+
+
+def test_covered_hold_is_feasible_and_needs_no_write_with_a_spent_budget() -> None:
+    # AC-2: level 50 in place, hold at 51 % (inside the hysteresis band).
+    out = _assess_raise([_soc_hold(51.0)], _raise())
+    assert out.feasible and out.writes_needed == 0
+    assert out.verdicts[0].reason is None
+    # The same hold without the raise is refused: the budget is spent.
+    bare = _assess_raise([_soc_hold(51.0)], None)
+    assert [v.reason for v in bare.verdicts] == [wf.REASON_BUDGET_SPENT]
+    assert bare.writes_needed == 0
+
+
+def test_covered_hold_does_not_move_the_write_counters() -> None:
+    out = _assess_raise([_soc_hold(51.0), _soc_hold(50.0, 1)], _raise(), used=2)
+    assert out.writes_needed == 0 and out.writes_used_today == 2
+
+
+def test_hold_after_the_end_of_the_raise_is_a_new_write() -> None:
+    # AC-3: the raise ends before the hold starts.
+    late = _soc_hold(51.0, 7)
+    out = _assess_raise([late], _raise())
+    assert [v.reason for v in out.verdicts] == [wf.REASON_BUDGET_SPENT]
+    # Starting exactly at the end of the raise is not covered either.
+    edge = replace(_soc_hold(51.0), start_ts=RAISE_END)
+    assert not _assess_raise([edge], _raise()).feasible
+
+
+def test_hold_after_a_value_discharge_is_a_new_write() -> None:
+    # AC-3
+    held = _soc_hold(51.0, 2, discharge_before=True)
+    out = _assess_raise([held], _raise())
+    assert [v.reason for v in out.verdicts] == [wf.REASON_BUDGET_SPENT]
+
+
+@pytest.mark.parametrize(
+    ("raised", "soc", "needs_write"),
+    [
+        (50, 51.0, False),  # inside the hysteresis band
+        (50, 52.0, True),  # at the band: a change
+        (50, 49.0, True),  # the SoC cap (49) lowers the level
+        (50, 60.0, True),  # a raise above the band
+        (50, 44.0, True),  # the SoC cap lowers the level
+        (50, 40.0, True),  # a large drop
+    ],
+)
+def test_level_rule_decides_whether_a_hold_needs_a_write(
+    raised, soc, needs_write
+) -> None:
+    # AC-4: the writer's rule, no remembered level involved.
+    out = _assess_raise([_soc_hold(soc)], _raise(raised))
+    assert out.feasible is (not needs_write)
+    assert br.financial_level_needs_write(raised, int(soc), soc) is needs_write
+
+
+def test_unknown_soc_or_level_needs_a_write() -> None:
+    # The risk case: never too optimistic.
+    assert not _assess_raise([_soc_hold(None)], _raise()).feasible
+    assert not _assess_raise([_soc_hold(float("nan"))], _raise()).feasible
+    assert not _assess_raise([_soc_hold(51.0)], None).feasible
+
+
+def test_remembered_level_covers_a_higher_target_while_a_charge_follows() -> None:
+    # AC-5: target 70 > remembered 50, another charge follows: no write.
+    covered = _soc_hold(70.0, charge_follows=True)
+    assert _assess_raise([covered], _raise(50, 50.0)).feasible
+    # No charge follows: the higher target is a new write.
+    plain = _soc_hold(70.0, charge_follows=False)
+    assert not _assess_raise([plain], _raise(50, 50.0)).feasible
+    # A remembered target below the level: a small lowering inside the SoC cap
+    # is ignored by the writer, so it is no write either.
+    assert _assess_raise([covered], _raise(50, 48.0)).feasible
+    assert not _assess_raise([covered], _raise(50, 40.0)).feasible
+    # Without a remembered target the rule does not apply.
+    assert not _assess_raise([covered], _raise(50, None)).feasible
+
+
+def test_remembered_level_still_meets_the_soc_cap() -> None:
+    # AC-4/AC-5: remembered 50 kept, but the SoC fell to 44: the cap needs a write.
+    held = _soc_hold(44.0, charge_follows=True)
+    assert not _assess_raise([held], _raise(50, 50.0)).feasible
+
+
+def test_an_accepted_write_becomes_the_raised_level_of_later_holds() -> None:
+    # No raise in place: the first hold writes level 60, the second one (inside
+    # the new raise, same level) is covered.
+    first = _soc_hold(60.0)
+    second = _soc_hold(61.0, 1)
+    out = _assess_raise([first, second], None, used=0)
+    assert out.writes_needed == 1 and out.feasible
+
+
+def test_a_refused_hold_leaves_the_raise_in_place() -> None:
+    refused = _soc_hold(80.0)  # needs a write, budget spent
+    covered = _soc_hold(50.0, 1)
+    out = _assess_raise([refused, covered], _raise(50))
+    assert [v.reason for v in out.verdicts] == [wf.REASON_BUDGET_SPENT, None]
+
+
+# -- equivalence with the real gate while a raise is active ------------------
+
+
+def _raised_gate(monkeypatch, rows, soc, level, remembered):
+    writer = br.BackupReserveWriter(read=None, write=None, settle_s=0)
+    writer._real.day = START.date().isoformat()
+    writer._real.financial_today = SPENT
+    writer._fin_raised = True
+    writer._fin_level = level
+    writer._fin_target = float(level)
+    writer._fin_until_utc = T0 + 6 * 3600.0
+    monkeypatch.setattr(mod, "lp_series_rows", lambda *a, **k: rows)
+    coord = SimpleNamespace(
+        control_mode=CONTROL_MODE_ACTIVE,
+        config=SimpleNamespace(
+            control_execution_enabled=True,
+            hold_value_worthy=False,
+            allow_grid_charging=True,
+            battery_capacity_kwh=10.0,
+        ),
+        _outage_gate_open=lambda: False,
+        lp_plan_view=lambda: None,
+        _read_soc_percent=lambda: soc,
+        _reserve_percent_now=lambda: 10.0,
+        backup_reserve=writer,
+        decision_explanation=SimpleNamespace(benefit_eur=0.5),
+        holding_benefit=None,
+        _dispatch_gap_records=[],
+        _financial_anchor=START,
+        _financial_last=(
+            None if remembered is None else (remembered, START + timedelta(hours=6))
+        ),
+    )
+    mod.AlphaEmsCoordinator._financial_reserve_handover.__get__(coord)(START)
+    return coord, writer
+
+
+RAISED_GRID = list(
+    itertools.product(
+        [40, 50, 60],  # raised level
+        [38.0, 44.0, 49.0, 50.0, 51.0, 52.0, 55.0, 62.0, 75.0],  # SoC
+        [None, 40.0, 48.0, 50.0, 60.0],  # remembered target
+        ["protects", "charge_ahead", "none"],
+    )
+)
+
+
+def test_assess_equals_the_real_gate_with_an_active_raise(monkeypatch) -> None:
+    covered = needed = 0
+    for level, soc, remembered, shape in RAISED_GRID:
+        rows = _rows(4, shape)
+        for row in rows:  # rows as the coordinator gets them: no percentage
+            row["soc_start_kwh"] = soc / 10.0
+        coord, writer = _raised_gate(monkeypatch, rows, soc, level, remembered)
+        real = dict(writer._real.hold_skips_today)
+        shadow = coord.write_feasibility_shadow
+        case = (level, soc, remembered, shape)
+        assert shadow is not None, case
+        assert shadow["infeasible_by_reason"] == real, case
+        assert shadow["feasible"] is (not real), case
+        covered += not real
+        needed += bool(real)
+    # Both outcomes are exercised, including the remembered-level case.
+    assert covered > 20 and needed > 20
+
+
+# -- rows exactly as the coordinator builds them (limits=None) (AC-8) --------
+
+
+def _plan_view(soc_kwh):
+    steps = tuple(
+        SimpleNamespace(
+            step=i,
+            import_kwh=0.0,
+            export_kwh=0.0,
+            charge_ac_kwh=0.0,
+            discharge_ac_kwh=0.0,
+            pv_used_kwh=0.0,
+            grid_charge_kwh=0.0,
+            curtailed_kwh=0.0,
+            spill_kwh=0.0,
+            soc_kwh=soc_kwh,
+            stored_energy_value_eur_kwh=0.1,
+        )
+        for i in range(8)
+    )
+    return LpPlanView(
+        anchor=START,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
+        load_kwh=[0.5] * 8,
+        pv_kwh=[0.0] * 8,
+        import_price=[0.25] * 8,
+        export_price=[0.05] * 8,
+        soc0_kwh=soc_kwh,
+    )
+
+
+def test_covered_hold_is_recognised_in_real_lp_series_rows_without_limits() -> None:
+    rows = lp_series_rows(_plan_view(5.1), None)  # as the coordinator calls it
+    assert rows[0]["soc_start_pct"] is None and rows[0]["soc_start_kwh"] == 5.1
+    assert rows[0]["action"] == "hold"
+    holds, charges = holds_from_rows(
+        rows, START, START + timedelta(hours=24), 0.5, None, 10.0
+    )
+    assert holds and holds[0].soc_pct == pytest.approx(51.0)
+    out = assess(
+        holds,
+        charges,
+        SPENT,
+        AssessConfig(now_ts=T0, active_raise=_raise(50, 50.0)),
+    )
+    assert out.feasible and out.writes_needed == 0
+    # Without the battery capacity the SoC is unknown: a write is needed.
+    blind, _ = holds_from_rows(rows, START, START + timedelta(hours=24), 0.5, None)
+    assert blind[0].soc_pct is None
+    assert not assess(
+        blind,
+        charges,
+        SPENT,
+        AssessConfig(now_ts=T0, active_raise=_raise(50, 50.0)),
+    ).feasible
+
+
+def test_shadow_uses_the_raise_and_the_capacity_of_the_coordinator() -> None:
+    rows = lp_series_rows(_plan_view(5.1), None)
+    writer = br.BackupReserveWriter(read=None, write=None, settle_s=0)
+    writer._real.day = START.date().isoformat()
+    writer._real.financial_today = SPENT
+    writer._fin_raised, writer._fin_level = True, 50
+    writer._fin_until_utc = RAISE_END
+    coord = SimpleNamespace(
+        backup_reserve=writer,
+        config=SimpleNamespace(hold_value_worthy=False, battery_capacity_kwh=10.0),
+        decision_explanation=SimpleNamespace(benefit_eur=0.5),
+        holding_benefit=None,
+        _financial_last=(50, START + timedelta(hours=6)),
+    )
+    mod._shadow_write_feasibility(coord, rows, START)
+    assert coord.write_feasibility_shadow["feasible"] is True
+    assert coord.write_feasibility_shadow["writes_needed"] == 0
+    # Mutation guard: without the raise the same plan is refused.
+    writer._fin_raised = False
+    mod._shadow_write_feasibility(coord, rows, START)
+    assert coord.write_feasibility_shadow["infeasible_by_reason"] == {
+        wf.REASON_BUDGET_SPENT: 1
+    }
+
+
+def test_pre_pass_rows_with_start_energy_do_not_forbid_a_covered_hold() -> None:
+    rows = [
+        {
+            "start": (START + timedelta(minutes=15 * i)).isoformat(),
+            "action": "hold",
+            "battery_kw": 0.0,
+            "soc_start_kwh": 5.1,
+        }
+        for i in range(4)
+    ]
+    writer = br.BackupReserveWriter(read=None, write=None, settle_s=0)
+    writer._real.day = START.date().isoformat()
+    writer._real.financial_today = SPENT
+    writer._fin_raised, writer._fin_level = True, 50
+    writer._fin_until_utc = RAISE_END
+    coord = SimpleNamespace(
+        backup_reserve=writer,
+        config=SimpleNamespace(hold_value_worthy=False, battery_capacity_kwh=10.0),
+        decision_explanation=SimpleNamespace(benefit_eur=0.5),
+        holding_benefit=None,
+        _financial_last=(50, START + timedelta(hours=6)),
+    )
+    assert mod.write_budget_infeasible_steps(coord, rows, START) == frozenset()
+    writer._fin_raised = False
+    assert mod.write_budget_infeasible_steps(coord, rows, START) == {0, 1, 2, 3}
+
+
+def test_the_level_rule_lives_in_backup_reserve_and_the_writer_uses_it() -> None:
+    writer = br.BackupReserveWriter(read=None, write=None, settle_s=0)
+    writer._fin_raised, writer._fin_level = True, 50
+    for target, soc in [(51, 51.0), (60, 60.0), (44, 44.0), (70, 52.0)]:
+        assert writer.financial_target_needs_write(
+            target, soc
+        ) is br.financial_level_needs_write(50, target, soc)
+    assert writer.financial_raised_until_ts is None
+    writer._fin_until_utc = RAISE_END
+    assert writer.financial_raised_until_ts == RAISE_END
+    writer._fin_raised = False
+    assert writer.financial_raised_until_ts is None
+
+
+def test_pessimistic_count_is_reproduced_without_the_raise(monkeypatch) -> None:
+    # AC-1: the live gate records no skip for a covered hold (level 50 in place,
+    # SoC 51, budget spent), while a replay that does not know the raise counted
+    # a write and refused it as ``hold_budget_spent``.
+    rows = _rows(4, "none")
+    for row in rows:
+        row["soc_start_kwh"] = 5.1
+    coord, writer = _raised_gate(monkeypatch, rows, 51.0, 50, 50.0)
+    assert dict(writer._real.hold_skips_today) == {}
+    assert coord.write_feasibility_shadow["feasible"] is True
+    holds, charges = holds_from_rows(
+        rows, START, START + timedelta(hours=24), 0.5, None, 10.0
+    )
+    blind = assess(holds, charges, SPENT, AssessConfig(now_ts=T0))
+    assert [v.reason for v in blind.verdicts] == [wf.REASON_BUDGET_SPENT]

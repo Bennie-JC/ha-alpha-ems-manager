@@ -253,4 +253,6 @@ def test_consumers_read_the_decision_not_the_plan_decision():
     # The executed intent never goes through the Phase-3 projection.
     coordinator = (PKG / "coordinator.py").read_text()
     assert "translate(plan" not in coordinator
-    assert "from .control import align_with_decision, decision_intent" in coordinator
+    assert "from .control import (\n    align_with_decision,\n    decision_intent," in (
+        coordinator
+    )

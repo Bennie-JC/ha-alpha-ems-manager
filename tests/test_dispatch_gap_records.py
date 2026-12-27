@@ -192,7 +192,7 @@ async def test_row_end_stop_records_an_early_expiry_at_end_row(
     assert records[0]["prevented"] is False
 
 
-async def test_end_quarter_records_an_early_expiry_only_when_it_is_young(
+async def test_end_quarter_records_an_early_expiry_young_or_old_before_row_end(
     hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
 ) -> None:
     """``_async_end_quarter`` records a young expiry, and not an old one."""
@@ -211,13 +211,14 @@ async def test_end_quarter_records_an_early_expiry_only_when_it_is_young(
     records = [r for r in coordinator.dispatch_gap_report if r["kind"] == "early_stop"]
     assert [r["site"] for r in records] == ["end_quarter"]
 
+    # #4402: an old run is recorded too while its row is still running.
     coordinator._dispatch_gap_records.clear()
     install(coordinator, quarter_at(10, 45, battery=2.0, authorised=2.0))
     coordinator._last_start_write = now - timedelta(seconds=QUARTER_EXPIRED_MIN_AGE_S)
     await coordinator._async_end_quarter(
         now, snapshot, QUARTER_END_EXPIRED, SHORTFALL_QUARTER_EXPIRED
     )
-    assert _reasons(coordinator, "early_stop") == []
+    assert [r["site"] for r in coordinator.dispatch_gap_report] == ["end_quarter"]
 
 
 async def test_start_refused_within_a_tick_of_a_campaign_end_records_it(
@@ -521,6 +522,140 @@ async def test_no_ownership_charge_record_only_for_grid_charge(
     assert realised == 0.5
     assert admitted == 1
     assert skips == [BOOKING_SKIP_NO_OWNERSHIP]
+
+
+# --- #4402: every early stop is recorded, also after a restart at lower power ---
+
+
+async def _stop_at(coordinator, hass, live_surface, now, reason):
+    snapshot = coordinator_module.read_snapshot(
+        hass, options=coordinator._schedule_options
+    )
+    live_surface.at(now)
+    landed = await coordinator._async_stop_dispatch(now, snapshot, reason, scope="row")
+    await hass.async_block_till_done()
+    assert landed
+    return [r for r in coordinator.dispatch_gap_report if r["kind"] == "early_stop"]
+
+
+async def _restarted_at_lower_power(hass, coordinator, live_surface):
+    """Stop the run, remember a higher previous power, then start it again."""
+    await _stop_at(
+        coordinator, hass, live_surface, local(NORMAL, 11, 10), "quarter_decision_hold"
+    )
+    coordinator._dispatch_gap_records.clear()
+    # A tick stop leaves the previous run's power behind (#4402).
+    coordinator._last_control_power_kw = 9.0
+    await step_once(hass, coordinator, live_surface, hour=11, minute=30)
+
+
+async def test_restart_at_lower_power_records_the_start(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """AC-1 and AC-5: the start is recorded, the cooldown input is untouched."""
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    first = coordinator._last_start_write
+    assert first == local(NORMAL, 10, 30)
+
+    await _restarted_at_lower_power(hass, coordinator, live_surface)
+
+    assert coordinator._last_start_write == local(NORMAL, 11, 30)
+    # Not an authorised start or increase: the cooldown counts from the old start.
+    assert coordinator._last_cooldown_start == first
+    assert coordinator._start_cooldown_seconds(
+        local(NORMAL, 11, 45), None
+    ) == pytest.approx((local(NORMAL, 11, 45) - first).total_seconds())
+
+
+async def test_stop_60s_after_a_restart_at_lower_power_is_one_record(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """AC-2: plan id, row start and end, age and reason, exactly once."""
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    await _restarted_at_lower_power(hass, coordinator, live_surface)
+    row = coordinator._quarter
+    assert row is not None
+    stop_at = local(NORMAL, 11, 30) + timedelta(seconds=60)
+    assert stop_at < row.quarter_end
+
+    records = await _stop_at(
+        coordinator, hass, live_surface, stop_at, "quarter_decision_hold"
+    )
+
+    assert len(records) == 1
+    record = records[0]
+    assert record["plan_id"] == row.plan_id
+    assert record["row_start"] == row.quarter_start.isoformat()
+    assert record["row_end"] == row.quarter_end.isoformat()
+    assert record["age_seconds"] == 60.0
+    assert record["stop_reason"] == "quarter_decision_hold"
+    assert record["prevented"] is False
+
+
+async def test_old_run_hold_stop_before_row_end_is_recorded_once(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """AC-3: a hold stop on an old run has its own reason."""
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    now = local(NORMAL, 11, 10)
+    assert now - coordinator._last_start_write > timedelta(
+        seconds=QUARTER_EXPIRED_MIN_AGE_S
+    )
+
+    records = await _stop_at(
+        coordinator, hass, live_surface, now, "quarter_decision_hold"
+    )
+
+    assert [r["reason"] for r in records] == ["early_stop_quarter_decision_hold"]
+    assert records[0]["stop_reason"] == "quarter_decision_hold"
+    assert records[0]["age_seconds"] > QUARTER_EXPIRED_MIN_AGE_S
+
+
+@pytest.mark.parametrize(
+    "reason", ["target_reached", "quarter_target_reached", "campaign_objective_reached"]
+)
+async def test_target_reached_stop_is_a_completion_and_records_nothing(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface,
+    reason: str,
+) -> None:
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+
+    records = await _stop_at(
+        coordinator, hass, live_surface, local(NORMAL, 11, 10), reason
+    )
+
+    assert records == []
+
+
+async def test_old_run_stopped_at_or_after_the_row_end_records_nothing(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    row = coordinator._quarter
+    assert row is not None
+
+    records = await _stop_at(
+        coordinator, hass, live_surface, row.quarter_end, "quarter_decision_hold"
+    )
+
+    assert records == []
+
+
+async def test_power_correction_of_a_running_dispatch_is_not_a_start(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """AC-4: re-arms and power writes of a running dispatch keep the start time."""
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    first = coordinator._last_start_write
+    for power in (-3.0, -1.0):
+        coordinator._applied_setpoint_kw = power
+        await step_once(hass, coordinator, live_surface, hour=11, minute=15)
+        assert coordinator._applied_setpoint_kw is not None
+        assert coordinator._last_start_write == first
 
 
 def _gap_records(coordinator) -> list[dict]:
