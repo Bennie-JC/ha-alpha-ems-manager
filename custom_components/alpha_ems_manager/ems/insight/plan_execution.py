@@ -33,6 +33,11 @@ HOLD_DAYS_KEEP = 7
 HOLD_LEAK_RESERVE_MARGIN_PCT = 1.0
 #: A no-command quarter diverges when the battery energy differs by more than this.
 HOLD_BATTERY_THRESHOLD_KWH = 0.1
+#: A planned quarter counts for ``daily_not_executed`` from this planned energy.
+NOT_EXECUTED_MIN_PLANNED_KWH = 0.1
+#: ... and is not executed when the measured energy in the planned direction is
+#: below this fraction of the planned energy.
+NOT_EXECUTED_FRACTION = 0.5
 #: A hold quarter leaks when the battery lost more than this energy (kWh).
 HOLD_LEAK_KWH_THRESHOLD = HOLD_BATTERY_THRESHOLD_KWH
 #: A no-command quarter diverges when the grid import differs by more than this.
@@ -340,6 +345,47 @@ def planned_vs_ceiling(
     }
 
 
+def daily_not_executed(
+    traces: Iterable[QuarterTrace], day: date, tz: tzinfo
+) -> dict[str, Any]:
+    """Planned-but-not-executed quarters of one local day, per direction.
+
+    A quarter with ``measured_battery_kwh`` None is ``no_data``, never not
+    executed; a quarter planned below ``NOT_EXECUTED_MIN_PLANNED_KWH`` counts
+    nowhere. ``gap_kwh`` sums the planned energy minus the measured energy in
+    the planned direction over the not-executed quarters.
+    """
+    out: dict[str, Any] = {
+        "day": day.isoformat(),
+        "charge": {"planned_quarters": 0, "not_executed_quarters": 0, "gap_kwh": 0.0},
+        "discharge": {
+            "planned_quarters": 0,
+            "not_executed_quarters": 0,
+            "gap_kwh": 0.0,
+        },
+        "no_data_quarters": 0,
+        "min_planned_kwh": NOT_EXECUTED_MIN_PLANNED_KWH,
+        "fraction": NOT_EXECUTED_FRACTION,
+    }
+    for trace in traces:
+        if trace.slot_start.astimezone(tz).date() != day:
+            continue
+        planned = abs(trace.planned_battery_kwh)
+        if planned < NOT_EXECUTED_MIN_PLANNED_KWH:
+            continue
+        if trace.measured_battery_kwh is None:
+            out["no_data_quarters"] += 1
+            continue
+        sign = 1.0 if trace.planned_battery_kwh > 0 else -1.0
+        done = max(0.0, sign * trace.measured_battery_kwh)
+        bucket = out["charge" if sign > 0 else "discharge"]
+        bucket["planned_quarters"] += 1
+        if done < NOT_EXECUTED_FRACTION * planned:
+            bucket["not_executed_quarters"] += 1
+            bucket["gap_kwh"] = round(bucket["gap_kwh"] + planned - done, 4)
+    return out
+
+
 @dataclass
 class PlanExecutionTrace:
     """Collects plans and flow samples and keeps a bounded ring of traces."""
@@ -356,6 +402,9 @@ class PlanExecutionTrace:
     _soc_last: float | None = None
     _reserve_pct: float | None = None
     _hold_active: bool | None = None
+    #: Local day and zone of the latest plan call (for ``daily_not_executed``).
+    _last_day: date | None = None
+    _tz: tzinfo = UTC
     #: Per quarter: (sum, count) of healthy EV charger power readings in kW.
     _ev_power: dict[datetime, tuple[float, int]] = field(default_factory=dict)
     #: Per local day: flagged hold-leak quarters (in memory only).
@@ -417,6 +466,7 @@ class PlanExecutionTrace:
         action: str | None = None,
         price: float | None = None,
         hold_value_eur_kwh: float | None = None,
+        tz: tzinfo | None = None,
     ) -> None:
         """Record (or replace) the plan of a quarter.
 
@@ -428,6 +478,9 @@ class PlanExecutionTrace:
         ``hold_value_eur_kwh`` (the plan step's hold value per kWh).
         """
         slot = _floor(slot_start)
+        if tz is not None:
+            self._tz = tz
+        self._last_day = day if day is not None else slot.date()
         self._planned[slot] = _PlanRecord(
             float(kwh),
             bool(no_command),
@@ -781,6 +834,12 @@ class PlanExecutionTrace:
             "battery_power_threshold_kw": HOLD_BATTERY_POWER_THRESHOLD_KW,
         }
 
+    def daily_not_executed(self) -> dict[str, Any] | None:
+        """``daily_not_executed`` of the day of the latest plan; None before any."""
+        if self._last_day is None:
+            return None
+        return daily_not_executed(self.traces, self._last_day, self._tz)
+
     def summary(self) -> dict[str, Any]:
         """Aggregates over the ring; numbers only."""
         measured = [
@@ -811,4 +870,5 @@ class PlanExecutionTrace:
             "executed_basis": EXECUTED_BASIS_DC if n else None,
             "hold_divergence": self.hold_divergence(),
             "hold_leak": self.hold_leak(),
+            "daily_not_executed": self.daily_not_executed(),
         }

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from functools import lru_cache
 from unittest.mock import MagicMock
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -29,9 +31,18 @@ def _coordinator(start: datetime, supplier: float | None) -> MagicMock:
 
 def _attrs(monkeypatch, start: datetime, supplier: float | None) -> dict:
     monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: start)
+    # lru_cache keeps ``cache_clear``, which HA's fixture teardown calls.
+    monkeypatch.setattr(
+        sensor_module.dt_util,
+        "get_default_time_zone",
+        lru_cache(maxsize=None)(lambda: ZoneInfo("Europe/Amsterdam")),
+    )
     monkeypatch.setattr(sensor_module, "unconfirmed_components", lambda c: [])
     description = next(d for d in sensor_module.SENSORS if d.key == "export_price")
-    return description.attributes_fn(_coordinator(start, supplier))
+    coord = _coordinator(start, supplier)
+    attrs = description.attributes_fn(coord)
+    coord.current_prices.assert_called_with(start)
+    return attrs
 
 
 def test_last_netting_day_names_the_import_price(monkeypatch):
@@ -43,6 +54,21 @@ def test_last_netting_day_names_the_import_price(monkeypatch):
 def test_first_day_after_netting_names_the_feed_in(monkeypatch):
     attrs = _attrs(monkeypatch, datetime(2027, 1, 1, 10, 0, tzinfo=UTC), 0.159)
     assert attrs["export_basis"] == EXPORT_BASIS_SUPPLIER_FEED_IN
+    assert attrs["plan_export_basis"] == EXPORT_BASIS_SUPPLIER_FEED_IN
+
+
+def test_last_netting_quarter_is_still_netting(monkeypatch):
+    attrs = _attrs(monkeypatch, datetime(2026, 12, 31, 22, 45, tzinfo=UTC), 0.159)
+    assert attrs["export_basis"] == EXPORT_BASIS_NETTING_IMPORT_PRICE
+    assert attrs["plan_export_basis"] == EXPORT_BASIS_MARGINAL_NETTING_BLEND
+
+
+def test_first_2027_quarter_is_feed_in(monkeypatch):
+    # 23:00Z is 00:00 on 2027-01-01 in Amsterdam.
+    attrs = _attrs(monkeypatch, datetime(2026, 12, 31, 23, 0, tzinfo=UTC), 0.159)
+    assert attrs["export_basis"] == EXPORT_BASIS_SUPPLIER_FEED_IN
+    assert attrs["plan_export_basis"] == EXPORT_BASIS_SUPPLIER_FEED_IN
+    assert attrs["supplier_feed_in_eur_kwh"] == pytest.approx(0.159)
 
 
 def test_supplier_feed_in_is_shown_when_known(monkeypatch):

@@ -274,7 +274,7 @@ from .ems.insight.destination_explainer import (
     explain_destination,
 )
 from .ems.insight.explain import REASON_KEYS
-from .ems.insight.plan_execution import STEERING_RECOVERY_GATE
+from .ems.insight.plan_execution import STEERING_RECOVERY_GATE, daily_not_executed
 from .ems.insight.shadow_joint import (
     REASON_NO_EV_SPEC as SHADOW_JOINT_REASON_NO_EV_SPEC,
 )
@@ -2740,9 +2740,26 @@ def _lp_plan_series_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
         "soc_basis": "end_of_quarter_dc",
         "step_minutes": None if view is None else round(view.step_h * 60.0),
         "reserve_pct": _plan_reserve_pct(coordinator),
+        "not_executed_today": _not_executed_today(coordinator),
         **_plan_meta(coordinator),
         **_display_only_meta(coordinator),
     }
+
+
+def _not_executed_today(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
+    """Planned-but-not-executed quarters of today; None without a trace ring."""
+    ring = getattr(
+        getattr(getattr(coordinator, "ems_shadow", None), "plan_execution", None),
+        "traces",
+        None,
+    )
+    if ring is None:
+        return None
+    try:
+        now = dt_util.now()
+        return daily_not_executed(ring, now.date(), now.tzinfo or UTC)
+    except Exception:  # a diagnostic attribute never breaks the sensor
+        return None
 
 
 _PRICE_STEP = timedelta(minutes=15)
@@ -2927,13 +2944,17 @@ def _export_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]
     # planner uses the marginal netting blend when year totals are known.
     quarter = _shown_quarter_start(coordinator)
     local_date = quarter.astimezone(dt_util.get_default_time_zone()).date()
+    netting = netting_active_at(local_date)
     attrs["export_basis"] = (
-        EXPORT_BASIS_NETTING_IMPORT_PRICE
-        if netting_active_at(local_date)
-        else EXPORT_BASIS_SUPPLIER_FEED_IN
+        EXPORT_BASIS_NETTING_IMPORT_PRICE if netting else EXPORT_BASIS_SUPPLIER_FEED_IN
     )
     attrs["supplier_feed_in_eur_kwh"] = _supplier_feed_in_price(coordinator, quarter)
-    attrs["plan_export_basis"] = EXPORT_BASIS_MARGINAL_NETTING_BLEND
+    # The plan basis follows the shown quarter too: no blend once netting ends.
+    attrs["plan_export_basis"] = (
+        EXPORT_BASIS_MARGINAL_NETTING_BLEND
+        if netting
+        else EXPORT_BASIS_SUPPLIER_FEED_IN
+    )
     return _with_reason(coordinator, SENSOR_EXPORT_PRICE, attrs, _EXPORT_COL)
 
 
