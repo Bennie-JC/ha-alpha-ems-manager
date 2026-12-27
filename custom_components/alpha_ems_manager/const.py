@@ -4615,6 +4615,8 @@ DEADMAN_SHORT_RETRY: Final = timedelta(hours=1)
 EXECUTION_STOP_QUARTER_TARGET_REACHED: Final = "quarter_target_reached"
 EXECUTION_STOP_QUARTER_EXPIRED: Final = "quarter_expired"
 EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN: Final = "quarter_progress_unknown"
+#: #4401: the quarter decision latched for the open quarter is a hold.
+EXECUTION_STOP_QUARTER_DECISION_HOLD: Final = "quarter_decision_hold"
 
 #: The clamp that bound an export setpoint, in the documented order.
 DISPATCH_LIMIT_MAX_DISCHARGE: Final = "inverter_discharge"
@@ -4650,6 +4652,7 @@ TICK_SKIPPED_DISPATCH_INACTIVE: Final = "dispatch_not_active"
 TICK_SKIPPED_OWNERSHIP: Final = "ownership_not_owned"
 TICK_STOPPED_TARGET_REACHED: Final = "stopped_target_reached"
 TICK_STOPPED_QUARTER_EXPIRED: Final = "stopped_quarter_expired"
+TICK_STOPPED_QUARTER_DECISION_HOLD: Final = "stopped_quarter_decision_hold"
 #: The tick found an owned, running dispatch that nothing authorises. **beta.38.**
 #:
 #: Diagnostics only, and it names a *stop the tick performed* rather than a reason
@@ -5105,6 +5108,7 @@ EXECUTION_STOP_REASONS: Final = (
     # nothing produces is precisely the R10 defect: a reason a test can reach and the
     # code cannot. It joins the day it acquires a producer.
     EXECUTION_STOP_QUARTER_EXPIRED,
+    EXECUTION_STOP_QUARTER_DECISION_HOLD,
     EXECUTION_STOP_QUARTER_TARGET_REACHED,
     EXECUTION_STOP_COHERENCE_LOST,
     EXECUTION_STOP_BATTERY_CEILING,
@@ -5167,6 +5171,7 @@ EXECUTION_COMPLETION_STOP_REASONS: Final = (
     EXECUTION_STOP_WINDOW_ENDED,
     EXECUTION_STOP_QUARTER_TARGET_REACHED,
     EXECUTION_STOP_QUARTER_EXPIRED,
+    EXECUTION_STOP_QUARTER_DECISION_HOLD,
     EXECUTION_STOP_CAMPAIGN_COMPLETE,
     EXECUTION_STOP_TARGET_REACHED,
     EXECUTION_STOP_BATTERY_CEILING,

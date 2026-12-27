@@ -239,24 +239,41 @@ def _soc(hass, percent):
     set_sensor(hass, BATTERY_SOC, percent, "%", "battery")
 
 
-def _recovery_decide(now):
-    if now < t(10, 15):
-        return ("charge", 9.0)
-    return ("hold", 0.0, "below_reserve")
+HOLD_REASONS = ["below_reserve", "other"]
 
 
+def _recovery_decide(reason="below_reserve"):
+    def decide(now):
+        if now < t(10, 15):
+            return ("charge", 9.0)
+        return ("hold", 0.0, reason)
+
+    return decide
+
+
+@pytest.mark.parametrize("reason", HOLD_REASONS)
 async def test_open_recovery_row_keeps_running_recovery_charge(
-    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    reason,
 ):
-    """AC-11: below the write floor, an open recovery row keeps charging beside a
-    newer publication whose decision is a below_reserve hold."""
-    c, box = await setup(hass, config_data, frank, live_surface, _recovery_decide)
+    """#4400 AC-11 / #4401 AC-3: below the write floor, an open recovery row keeps
+    charging beside a newer publication whose latched decision is a hold, whatever
+    the hold reason."""
+    c, box = await setup(
+        hass, config_data, frank, live_surface, _recovery_decide(reason)
+    )
     _soc(hass, 2)
     await _continuing_charge(
         hass, c, box, live_surface, {"purchase_class": "reserve_recovery_buy"}
     )
     await refresh(hass, c, live_surface, t(10, 15, 5))
     assert await tick(hass, c, live_surface, t(10, 16, 10)) == "on"
+    assert await tick(hass, c, live_surface, t(10, 29, 10)) == "on"
+    assert _enable_calls(live_surface, "turn_off") == []
     assert c._plan.plan_id == "B"  # B governs; A's running recovery row finishes
     assert c._plan.row_covering(t(10, 16)).executable
 
@@ -265,7 +282,7 @@ async def test_recovery_row_above_the_write_floor_does_not_keep_the_schedule(
     hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
 ):
     """AC-11 counter-proof: the exception applies only below the write floor."""
-    c, box = await setup(hass, config_data, frank, live_surface, _recovery_decide)
+    c, box = await setup(hass, config_data, frank, live_surface, _recovery_decide())
     _soc(hass, 95)
     await _continuing_charge(
         hass, c, box, live_surface, {"purchase_class": "reserve_recovery_buy"}
@@ -274,35 +291,24 @@ async def test_recovery_row_above_the_write_floor_does_not_keep_the_schedule(
     assert await tick(hass, c, live_surface, t(10, 16, 10)) == "off"
 
 
-async def test_recovery_row_beside_an_ordinary_hold_does_not_keep_the_schedule(
-    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
-):
-    """AC-11: the newer decision must be a hold with reason below_reserve."""
-    c, box = await setup(
-        hass,
-        config_data,
-        frank,
-        live_surface,
-        lambda now: ("charge", 9.0) if now < t(10, 15) else ("hold", 0.0, "other"),
-    )
-    _soc(hass, 2)
-    await _continuing_charge(
-        hass, c, box, live_surface, {"purchase_class": "reserve_recovery_buy"}
-    )
-    await refresh(hass, c, live_surface, t(10, 15, 5))
-    assert await tick(hass, c, live_surface, t(10, 16, 10)) == "off"
-
-
+@pytest.mark.parametrize("reason", HOLD_REASONS)
 async def test_recovery_charge_continues_over_four_moving_boundaries(
-    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    reason,
 ):
-    """AC-11: each publication moves its own recovery row one quarter ahead."""
+    """#4400 AC-11 / #4401 AC-3: each publication moves its own recovery row one
+    quarter ahead; the run keeps running whatever the latched hold reason."""
     c, box = await setup(
         hass,
         config_data,
         frank,
         live_surface,
-        lambda now: ("hold", 0.0, "below_reserve"),
+        # The run starts on a charge decision; every later boundary latches a hold.
+        lambda now: ("charge", 9.0) if now < t(10, 1) else ("hold", 0.0, reason),
     )
     _soc(hass, 2)
     recovery = {"purchase_class": "reserve_recovery_buy"}
@@ -313,7 +319,10 @@ async def test_recovery_charge_continues_over_four_moving_boundaries(
         nxt = boundaries[k] + timedelta(minutes=15)
         return pub(nxt, t(14, 0), {nxt: 2.0}, pid=f"P{k}", **recovery)
 
-    box["targets"] = (publication(0),)
+    # The first publication also has the 10:00 recovery row the run starts on.
+    box["targets"] = (
+        pub(t(10, 0), t(14, 0), {t(10, 0): 2.0, t(10, 15): 2.0}, pid="P0", **recovery),
+    )
     await refresh(hass, c, live_surface, t(10, 0, 5))
     for k in range(1, 5):
         box["targets"] = (publication(k),)
@@ -902,3 +911,305 @@ async def test_started_row_is_kept_against_a_later_publication_inside_the_lookba
     assert c._plan.plan_id == "A"
     assert len(_enable_calls(live_surface, "turn_on")) == 1
     assert _enable_calls(live_surface, "turn_off") == []
+
+
+# == #4401: the quarter decision latched for a quarter ======================
+
+INTENTS = [("grid_charge", "charge"), ("net_export", "export")]
+
+
+def _spy_stops(c):
+    """Record (reason, scope) of every verified stop the coordinator performs."""
+    seen = []
+    real = c._async_stop_dispatch
+
+    async def spy(now, snapshot, reason, *args, **kwargs):
+        seen.append((reason, kwargs.get("scope")))
+        return await real(now, snapshot, reason, *args, **kwargs)
+
+    c._async_stop_dispatch = spy
+    return seen
+
+
+def _restart(c):
+    """A restart drops the carried state and the in-memory decision latch."""
+    from .test_beta27_restart import simulate_restart
+
+    simulate_restart(c)
+    c._decision_latch = None
+
+
+@pytest.mark.parametrize("intent,move", INTENTS)
+async def test_latched_hold_stops_the_dispatch_of_the_adjacent_earlier_row(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    intent,
+    move,
+):
+    """AC-11, AC-9: one schedule has adjacent rows (10:00, 10:15, 10:30); the decision
+    latched for 10:15 is a hold. The tick after the boundary refresh stops the run
+    at row scope with ``quarter_decision_hold``, it stays off for the rest of the
+    quarter, no abandonment is latched and 10:30 starts normally."""
+    c, box = await setup(
+        hass,
+        config_data,
+        frank,
+        live_surface,
+        lambda now: ("hold", 0.0) if t(10, 15) <= now < t(10, 30) else (move, 9.0),
+    )
+    stops = _spy_stops(c)
+    rows = {t(10, 0): 2.0, t(10, 15): 2.0, t(10, 30): 2.0}
+    box["targets"] = (pub(t(10, 0), t(14, 0), rows, intent=intent, pid="A"),)
+    await refresh(hass, c, live_surface, t(9, 45, 5))
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    await tick(hass, c, live_surface, t(10, 1, 10))
+    assert await tick(hass, c, live_surface, t(10, 14, 10)) == "on"
+    await refresh(hass, c, live_surface, t(10, 15, 5))
+    assert await tick(hass, c, live_surface, t(10, 16, 10)) == "off"
+    assert ("quarter_decision_hold", "row") in stops
+    assert await tick(hass, c, live_surface, t(10, 20, 10)) == "off"
+    assert await refresh(hass, c, live_surface, t(10, 20, 5)) == "off"
+    assert await tick(hass, c, live_surface, t(10, 29, 10)) == "off"
+    assert len(_enable_calls(live_surface, "turn_on")) == 1
+    assert c._abandoned_admissions == []
+    assert c._abandoned_quarters == []
+    await refresh(hass, c, live_surface, t(10, 30, 5))
+    assert await tick(hass, c, live_surface, t(10, 31, 10)) == "on"
+    assert len(_enable_calls(live_surface, "turn_on")) == 2
+
+
+@pytest.mark.parametrize("intent,move", INTENTS)
+async def test_no_decision_row_of_the_schedule_runs_to_its_end(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    intent,
+    move,
+):
+    """AC-4: no decision is not a hold: the executable row starts and runs to its
+    end, and the tick never stops it for want of a decision."""
+    c, box = await setup(hass, config_data, frank, live_surface, None)
+    stops = _spy_stops(c)
+    box["targets"] = (pub(t(10, 0), t(14, 0), {t(10, 15): 2.0}, intent=intent),)
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    assert await refresh(hass, c, live_surface, t(10, 15, 5)) == "on"
+    assert await tick(hass, c, live_surface, t(10, 16, 10)) == "on"
+    assert await tick(hass, c, live_surface, t(10, 29, 10)) == "on"
+    await refresh(hass, c, live_surface, t(10, 30, 5))
+    assert await tick(hass, c, live_surface, t(10, 31, 10)) == "off"
+    assert [r for r, _ in stops if r == "quarter_decision_hold"] == []
+
+
+@pytest.mark.parametrize("intent,move", INTENTS)
+async def test_no_decision_and_no_row_starts_nothing(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    intent,
+    move,
+):
+    """AC-4: without a decision and without a row nothing starts."""
+    c, box = await setup(hass, config_data, frank, live_surface, None)
+    box["targets"] = (pub(t(10, 0), t(14, 0), {t(12, 0): 2.0}, intent=intent),)
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    assert await refresh(hass, c, live_surface, t(10, 15, 5)) == "off"
+    assert await tick(hass, c, live_surface, t(10, 16, 10)) == "off"
+    assert _enable_calls(live_surface, "turn_on") == []
+
+
+@pytest.mark.parametrize("intent,move", INTENTS)
+async def test_decision_turning_to_hold_mid_quarter_changes_nothing(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    intent,
+    move,
+):
+    """AC-5: the decision latched at the quarter's first refresh governs; a later
+    flip to hold stops nothing and no second start follows."""
+    c, box = await setup(
+        hass,
+        config_data,
+        frank,
+        live_surface,
+        lambda now: (move, 9.0) if now < t(10, 5) else ("hold", 0.0),
+    )
+    stops = _spy_stops(c)
+    box["targets"] = (pub(t(10, 0), t(14, 0), {t(10, 0): 2.0}, intent=intent),)
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    assert await tick(hass, c, live_surface, t(10, 1, 10)) == "on"
+    assert await refresh(hass, c, live_surface, t(10, 6, 5)) == "on"
+    assert await tick(hass, c, live_surface, t(10, 7, 10)) == "on"
+    assert await tick(hass, c, live_surface, t(10, 14, 10)) == "on"
+    assert stops == []
+    assert len(_enable_calls(live_surface, "turn_on")) == 1
+
+
+@pytest.mark.parametrize("intent,move", INTENTS)
+async def test_decision_turning_from_hold_to_charge_mid_quarter_starts_nothing(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    intent,
+    move,
+):
+    """AC-5: a hold latched at the first refresh, then a decision for charge/export:
+    nothing starts in that quarter."""
+    c, box = await setup(
+        hass,
+        config_data,
+        frank,
+        live_surface,
+        lambda now: ("hold", 0.0) if now < t(10, 5) else (move, 9.0),
+    )
+    box["targets"] = (pub(t(10, 0), t(14, 0), {t(10, 0): 2.0}, intent=intent),)
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    assert await refresh(hass, c, live_surface, t(10, 6, 5)) == "off"
+    assert await tick(hass, c, live_surface, t(10, 7, 10)) == "off"
+    assert await refresh(hass, c, live_surface, t(10, 10, 5)) == "off"
+    assert _enable_calls(live_surface, "turn_on") == []
+
+
+async def test_hold_quarters_get_no_charge_write_over_eight_quarters(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+):
+    """AC-6: eight quarters, alternating publications, every other quarter a hold.
+    The dispatch changes state at most once per boundary and a hold quarter gets
+    no start. Everything is compared inside this one test."""
+    held = {t(10, 15) + timedelta(minutes=30 * k) for k in range(4)}
+
+    def decide(now):
+        start = t(10, 0) + timedelta(
+            minutes=15 * ((now - t(10, 0)) // timedelta(minutes=15))
+        )
+        return ("hold", 0.0) if start in held else ("charge", 9.0)
+
+    c, box = await setup(hass, config_data, frank, live_surface, decide)
+    rows = {t(10, 0) + timedelta(minutes=15 * k): 2.0 for k in range(8)}
+    box["targets"] = (pub(t(10, 0), t(14, 0), rows, pid="P0"),)
+    await refresh(hass, c, live_surface, t(9, 45, 5))
+    for k in range(8):
+        q = t(10, 0) + timedelta(minutes=15 * k)
+        box["targets"] = (pub(q, t(14, 0), rows, pid=f"P{k % 2}x{k}"),)
+        before = [(x.service) for x in _enable_calls(live_surface, "turn_on")]
+        offs = len(_enable_calls(live_surface, "turn_off"))
+        ons = len(before)
+        await refresh(hass, c, live_surface, q + timedelta(seconds=5))
+        first = await tick(hass, c, live_surface, q + timedelta(seconds=70))
+        await tick(hass, c, live_surface, q + timedelta(minutes=8))
+        last = await tick(hass, c, live_surface, q + timedelta(minutes=14, seconds=10))
+        new_ons = len(_enable_calls(live_surface, "turn_on")) - ons
+        new_offs = len(_enable_calls(live_surface, "turn_off")) - offs
+        if q in held:
+            assert (first, last) == ("off", "off"), k
+            assert new_ons == 0, k
+            assert new_offs <= 1, k
+        else:
+            assert (first, last) == ("on", "on"), k
+            assert new_ons + new_offs <= 1, k
+
+
+@pytest.mark.parametrize("intent,move", INTENTS)
+async def test_restart_with_hold_inside_the_lookback_stops_the_run_once(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    intent,
+    move,
+):
+    """AC-8: after a restart the first completed refresh (inside the lookback)
+    latches a hold: the resumed run is stopped once and not restarted."""
+    box_hold = {"hold": False}
+    c, box = await setup(
+        hass,
+        config_data,
+        frank,
+        live_surface,
+        lambda now: ("hold", 0.0) if box_hold["hold"] else (move, 9.0),
+    )
+    box["targets"] = (pub(t(10, 0), t(14, 0), {t(10, 15): 2.0}, intent=intent),)
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    assert await refresh(hass, c, live_surface, t(10, 15, 5)) == "on"
+    box_hold["hold"] = True
+    _restart(c)
+    await refresh(hass, c, live_surface, t(10, 15, 50))
+    assert await tick(hass, c, live_surface, t(10, 16, 10)) == "off"
+    assert await tick(hass, c, live_surface, t(10, 20, 10)) == "off"
+    assert len(_enable_calls(live_surface, "turn_on")) == 1
+    assert len(_enable_calls(live_surface, "turn_off")) == 1
+
+
+@pytest.mark.parametrize("intent,move", INTENTS)
+async def test_restart_with_hold_after_the_lookback_runs_the_row_to_its_end(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    intent,
+    move,
+):
+    """AC-8: a hold latched later than the lookback does not stop the resumed row."""
+    box_hold = {"hold": False}
+    c, box = await setup(
+        hass,
+        config_data,
+        frank,
+        live_surface,
+        lambda now: ("hold", 0.0) if box_hold["hold"] else (move, 9.0),
+    )
+    stops = _spy_stops(c)
+    box["targets"] = (pub(t(10, 0), t(14, 0), {t(10, 15): 2.0}, intent=intent),)
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    assert await refresh(hass, c, live_surface, t(10, 15, 5)) == "on"
+    box_hold["hold"] = True
+    _restart(c)
+    await refresh(hass, c, live_surface, t(10, 20, 5))
+    assert await tick(hass, c, live_surface, t(10, 21, 10)) == "on"
+    assert await tick(hass, c, live_surface, t(10, 29, 10)) == "on"
+    assert [r for r, _ in stops if r == "quarter_decision_hold"] == []
+
+
+async def test_restart_never_stops_a_resumed_recovery_run_for_a_hold(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+):
+    """AC-8: a resumed recovery run below the reserve is not stopped by a hold."""
+    box_hold = {"hold": False}
+    c, box = await setup(
+        hass,
+        config_data,
+        frank,
+        live_surface,
+        lambda now: ("hold", 0.0, "other") if box_hold["hold"] else ("charge", 9.0),
+    )
+    stops = _spy_stops(c)
+    _soc(hass, 2)
+    box["targets"] = (
+        pub(
+            t(10, 0), t(14, 0), {t(10, 15): 2.0}, purchase_class="reserve_recovery_buy"
+        ),
+    )
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    assert await refresh(hass, c, live_surface, t(10, 15, 5)) == "on"
+    box_hold["hold"] = True
+    _restart(c)
+    await refresh(hass, c, live_surface, t(10, 15, 50))
+    assert await tick(hass, c, live_surface, t(10, 16, 10)) == "on"
+    assert [r for r, _ in stops if r == "quarter_decision_hold"] == []

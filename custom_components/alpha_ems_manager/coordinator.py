@@ -371,6 +371,7 @@ from .const import (
     EXECUTION_STOP_NO_BATTERY_PLAN,
     EXECUTION_STOP_OWNERSHIP_CONFLICT,
     EXECUTION_STOP_PLAN_REPLACED,
+    EXECUTION_STOP_QUARTER_DECISION_HOLD,
     EXECUTION_STOP_QUARTER_EXPIRED,
     EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN,
     EXECUTION_STOP_QUARTER_TARGET_REACHED,
@@ -542,7 +543,6 @@ from .const import (
     QUARTER_SOC_CROSSCHECK_TOLERANCE_FRACTION,
     QUARTER_TARGET_TOLERANCE_KWH,
     REALIZED_BENEFIT_BASIS_VERSION,
-    REASON_BELOW_RESERVE,
     REASON_VOCABULARY_CAMPAIGN_END,
     REASON_VOCABULARY_QUARTER_COMPLETION,
     REASON_VOCABULARY_RUN_STOP,
@@ -602,12 +602,17 @@ from .const import (
     TICK_SKIPPED_STALE_TARGET,
     TICK_SKIPPED_SUB_RESOLUTION,
     TICK_STOPPED_ORPHAN_DISPATCH,
+    TICK_STOPPED_QUARTER_DECISION_HOLD,
     TICK_STOPPED_QUARTER_EXPIRED,
     TICK_STOPPED_TARGET_REACHED,
     WEAR_BASES,
     resolve_battery_investment,
 )
-from .control import align_with_decision, decision_intent
+from .control import (
+    align_with_decision,
+    decision_intent,
+    recovery_run_exempt_from_hold,
+)
 from .discharge_cutoff_read import discharge_cutoff_entity_pending
 from .dispatch import (
     ChargeLimits,
@@ -3252,6 +3257,13 @@ def _efficiency_backfill_label(coordinator: Any) -> tuple[str | None, str]:
     return f"{BACKFILL_PREFIX}{source}", ""
 
 
+def latched_decision(latch: Any, now: datetime) -> tuple[bool, Any]:
+    """Return (found, decision) of the decision latched for the quarter of ``now``."""
+    if latch is None or latch[0] != containing_quarter_start(now):
+        return False, None
+    return True, latch[1]
+
+
 class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Learns household load and publishes derived forecasts."""
 
@@ -4045,6 +4057,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_refresh_completed_at: datetime | None = None
         #: (quarter start, plan id) of the row that last ran in a quarter (#4400).
         self._row_ran: tuple[datetime, str] | None = None
+        #: #4401: (quarter start, decision or None, latched at) of the open quarter,
+        #: set by the refresh that fixes the quarter's schedule. Memory only.
+        self._decision_latch: tuple[datetime, Any, datetime] | None = None
+        #: #4401: start of the quarter whose running recovery row was kept across a
+        #: schedule change; the grafted schedule carries the new plan's reason.
+        self._recovery_kept_quarter: datetime | None = None
         #: Quarters (start, ISO) in which an attempt aborted: nothing starts in them.
         self._abandoned_quarters: list[str] = []
         #: Delivered energy as of each refresh, and the share of it that predates the
@@ -5772,12 +5790,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         soc = self._read_soc_percent()
         if floor is None or soc is None or soc >= floor:
             return None
-        decision = self.current_quarter_decision(now)
-        if (
-            decision is None
-            or decision.action != ACTION_HOLD
-            or decision.reason != REASON_BELOW_RESERVE
-        ):
+        found, decision = latched_decision(self._decision_latch, now)
+        if not found:
+            decision = self.current_quarter_decision(now)
+        if decision is None or decision.action != ACTION_HOLD:
             return None
         return self._plan.row_covering(now)
 
@@ -5879,6 +5895,51 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if quarter is None or plan is None or not quarter.open_at(now):
             return
         self._row_ran = (quarter.quarter_start, plan.plan_id)
+
+    @callback
+    def _latch_quarter_decision(self, now: datetime, boundary_refresh: bool) -> None:
+        """Fix the decision of the open quarter with its schedule (#4401).
+
+        Only a refresh latches: the first completed one at or after the quarter
+        start (also after a restart, when the latch is empty) and, like the
+        schedule, a later one inside the admission lookback until a row ran. A
+        tick never latches. ``None`` is latched too (no decision is not a hold).
+        """
+        start = containing_quarter_start(now)
+        latch = self._decision_latch
+        if latch is not None and latch[0] == start and not boundary_refresh:
+            return
+        self._decision_latch = (start, self.current_quarter_decision(now), now)
+
+    @callback
+    def _decision_hold_stops(self, now: datetime) -> bool:
+        """Return whether the latched decision of the open quarter is a stopping hold.
+
+        A decision latched later than the admission lookback after the quarter
+        start (a restart, a late refresh) does not stop the quarter.
+        """
+        found, decision = latched_decision(self._decision_latch, now)
+        if not found or decision is None or decision.action != ACTION_HOLD:
+            return False
+        return (
+            self._decision_latch[2] - containing_quarter_start(now)
+        ).total_seconds() <= PLAN_ADMISSION_LOOKBACK_SECONDS
+
+    @callback
+    def _recovery_hold_exempt(self, now: datetime, running: bool) -> bool:
+        """Shared by tick and refresh: a running recovery run beside a hold (#4401)."""
+        plan = self.battery_plan
+        return recovery_run_exempt_from_hold(
+            recovery_open=self._recovery_quarter_open(now)
+            or recovery_row_open(self._plan, now)
+            or getattr(self, "_recovery_kept_quarter", None)
+            == containing_quarter_start(now),
+            running=running,
+            soc_percent=self._read_soc_percent(),
+            floor_percent=getattr(
+                getattr(plan, "reserve", None), "write_floor_percent", None
+            ),
+        )
 
     @callback
     def _awaiting_boundary_refresh(self, now: datetime) -> bool:
@@ -6133,6 +6194,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._note_tick(now, TICK_SKIPPED_OWNERSHIP)
             return
 
+        if self._decision_hold_stops(now) and not self._recovery_hold_exempt(now, True):
+            # #4401: the decision latched for this quarter is a hold, and the
+            # running dispatch is our own charge or export. Row scope: never an
+            # abort, no abandoned-admission latch; the verified stop path keeps its
+            # evidence when the write is not confirmed, and the next tick retries.
+            landed = await self._async_stop_dispatch(
+                now,
+                snapshot,
+                EXECUTION_STOP_QUARTER_DECISION_HOLD,
+                scope=STOP_SCOPE_ROW,
+            )
+            if landed:
+                self._flush_unrecorded_end()
+            self._note_tick(now, TICK_STOPPED_QUARTER_DECISION_HOLD, wrote=True)
+            return
         if quarter is None and self._plan is not None and self._plan.rows:
             # **A frozen schedule exists and no executable row covers this instant.**
             # The row that was executing ended between ticks -- the quarter refresh
@@ -15126,6 +15202,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         plan: Any,
         now: datetime,
         stage_b_holds_the_run: bool,
+        quarter_running: bool = False,
     ) -> Any:
         """Return the one intent that is executed, read from the frozen decision.
 
@@ -15135,14 +15212,25 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         as a reserve-recovery buy keeps its charge beside a ``below_reserve`` hold
         of a newer plan (``align_with_decision``, #2113).
         """
-        decision = self.current_quarter_decision(now)
+        # #4401: the decision latched for the quarter, not the latest solution.
+        found, decision = latched_decision(getattr(self, "_decision_latch", None), now)
+        if not found:
+            decision = self.current_quarter_decision(now)
         intent = stage_b_intent
         if intent is None and not stage_b_holds_the_run:
             intent = decision_intent(
                 plan, decision, now=now, horizon_minutes=CONTROL_HORIZON_MINUTES
             )
         return align_with_decision(
-            intent, decision, recovery_charge=self._recovery_quarter_open(now)
+            intent,
+            decision,
+            recovery_charge=self._recovery_quarter_open(now),
+            hold_exempt_recovery=bool(
+                quarter_running
+                and decision is not None
+                and decision.action == ACTION_HOLD
+                and self._recovery_hold_exempt(now, True)
+            ),
         )
 
     @callback
@@ -16513,6 +16601,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     reserve_breach = ReserveBreach.YES
         self._reserve_breach = str(reserve_breach)
         boundary_refresh = self._boundary_adoption_allowed(now)
+        self._latch_quarter_decision(now, boundary_refresh)
         kept_recovery_row = self._recovery_exception_row(now)
         if (
             self._plan is not None
@@ -16595,6 +16684,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         if kept_recovery_row is not None and self._plan is not None:
             self._plan = graft_recovery_row(self._plan, kept_recovery_row)
+            self._recovery_kept_quarter = containing_quarter_start(now)
         self._admission_refusal = refusal
         self._note_admission_export_refusal(refusal, now)
         # **After the derivation, because the derivation can itself refuse.** A plan
@@ -22207,6 +22297,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             plan=plan,
             now=now,
             stage_b_holds_the_run=stage_b_holds_the_run,
+            quarter_running=owned,
         )
         requested = build_command(intent) if intent is not None else None
 
