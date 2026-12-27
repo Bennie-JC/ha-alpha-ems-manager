@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -75,6 +76,7 @@ USABLE_ENERGY_ATTRIBUTES = {
     "resolved_floor_percent",
     "effective_min_soc_percent",
     "reserve_source",
+    "usable_above_resolved_floor_kwh",
     "coverage_hours",
     "basis",
 }
@@ -163,6 +165,9 @@ async def test_the_three_entities_agree_with_each_other(
     usable = hass.states.get(USABLE_ENERGY)
     assert float(usable.state) == 3.23
     assert usable.attributes["stored_energy_kwh"] == 5.5
+    assert usable.attributes["usable_above_resolved_floor_kwh"] == pytest.approx(
+        3.325, abs=0.006
+    )
     assert usable.attributes["capacity_kwh"] == 10.0
     assert usable.attributes["reserve_source"] == "configured"
     # 3.23 kWh against a 0.5 kW predicted mean is 6.46 hours.
@@ -765,3 +770,82 @@ async def test_the_retired_sensors_are_no_longer_created(
     assert hass.states.get(RETIRED_LEARNING_DAYS) is None
     assert hass.states.get(RETIRED_ERROR_YESTERDAY) is None
     assert hass.states.get(RETIRED_ERROR_7D) is None
+
+
+@pytest.mark.parametrize(
+    ("reserve_percent", "floor", "state_kwh", "above_resolved_kwh"),
+    [
+        # off: resolved floor 20 %, write floor 21 %: (5.5 - 2.1) * 0.95 and
+        # (5.5 - 2.0) * 0.95 = 3.325
+        (None, 20.0, 3.23, 3.325),
+        # on-not-raised: resolved floor 30 % (write floor 31 %)
+        # (5.5 - 3.1) * 0.95 and (5.5 - 3.0) * 0.95
+        (30.0, 30.0, 2.28, 2.375),
+        # on-raised above the SoC (hold at 60 %): both figures are 0.0
+        (60.0, 60.0, 0.0, 0.0),
+    ],
+)
+async def test_usable_state_uses_the_write_floor_attribute_the_resolved_floor(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    reserve_percent: float | None,
+    floor: float,
+    state_kwh: float,
+    above_resolved_kwh: float,
+) -> None:
+    """State: above the rounded write floor. Attribute: above the resolved floor.
+
+    The coordinator resolves the floor as max(physical floor, reserve), so
+    the two floors differ by the ceil + 1 rounding step, which is what separates
+    the state from the attribute here.
+    """
+    coordinator = setup_integration.runtime_data
+    coordinator.emergency_reserve = (
+        None
+        if reserve_percent is None
+        else SimpleNamespace(enabled=True, current_reserve_frac=reserve_percent / 100)
+    )
+    await drive(coordinator)
+
+    plan = _plan_of(hass)
+    attrs = attributes_of(hass, USABLE_ENERGY)
+    assert attrs["resolved_floor_percent"] == floor
+    assert attrs["resolved_floor_percent"] == plan.reserve.write_floor_percent
+    assert float(hass.states.get(USABLE_ENERGY).state) == pytest.approx(
+        state_kwh, abs=0.006
+    )
+    assert attrs["usable_above_resolved_floor_kwh"] == pytest.approx(
+        above_resolved_kwh, abs=0.006
+    )
+    assert attrs["usable_above_resolved_floor_kwh"] == round(
+        plan.state.deliverable_energy_kwh, 2
+    )
+    assert "write floor" in attrs["basis"]
+    assert "usable_above_resolved_floor_kwh" in attrs["basis"]
+    assert "emergency reserve" in attrs["basis"]
+
+
+async def test_usable_above_resolved_floor_is_none_without_a_plan_state(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A plan without a battery state publishes ``None``, not a stale figure."""
+    from dataclasses import replace
+
+    from custom_components.alpha_ems_manager.sensor import _usable_energy_attributes
+
+    coordinator = setup_integration.runtime_data
+    await drive(coordinator)
+    plan = _plan_of(hass)
+    assert plan.state is not None
+
+    fake = SimpleNamespace(data={"battery_plan": replace(plan, state=None)})
+    attrs = _usable_energy_attributes(fake)
+    assert "usable_above_resolved_floor_kwh" in attrs
+    assert attrs["usable_above_resolved_floor_kwh"] is None
+    assert attrs["stored_energy_kwh"] is None
+
+    # The same call on the real plan publishes the figure.
+    real = _usable_energy_attributes(SimpleNamespace(data={"battery_plan": plan}))
+    assert real["usable_above_resolved_floor_kwh"] == round(
+        plan.state.deliverable_energy_kwh, 2
+    )

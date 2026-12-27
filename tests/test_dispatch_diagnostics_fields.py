@@ -88,3 +88,57 @@ def test_diagnostics_execution_block_carries_the_fields() -> None:
     assert block["dispatch_mode"] == 2
     assert block["deadman_s"] == 180.0 and block["deadman_applied"] is True
     assert block["available"] is True
+
+
+def _clamp_fake(decision, tracker, raises=False):
+    """A coordinator stand-in on the fallback path of ``_dispatch_setpoint``."""
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    if raises:
+
+        def note(*_a, **_k):
+            raise RuntimeError("boom")
+
+        tracker = SimpleNamespace(note_dispatch=note)
+    fake = SimpleNamespace(
+        _quarter=None,
+        _carried=None,
+        ems_shadow=SimpleNamespace(plan_execution=tracker),
+        _setpoint_for=lambda _target, _now: decision,
+    )
+    fake._note_dispatch_diagnostics = lambda d, n: (
+        AlphaEmsCoordinator._note_dispatch_diagnostics(fake, d, n)
+    )
+    return fake, AlphaEmsCoordinator._dispatch_setpoint
+
+
+def test_dispatch_setpoint_hands_the_clamp_to_history_and_returns_the_decision() -> (
+    None
+):
+    from custom_components.alpha_ems_manager.const import DISPATCH_LIMIT_GRID_LIMIT
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        PlanExecutionTrace,
+    )
+
+    tracker = PlanExecutionTrace()
+    decision = SimpleNamespace(limited_by=DISPATCH_LIMIT_GRID_LIMIT, calculated_kw=-8.4)
+    fake, fn = _clamp_fake(decision, tracker)
+    assert fn(fake, NOW) is decision  # the setpoint is returned untouched
+    assert list(tracker._dispatch.values()) == [(DISPATCH_LIMIT_GRID_LIMIT, -8.4)]
+
+
+def test_a_failing_history_note_never_changes_the_returned_setpoint() -> None:
+    decision = SimpleNamespace(limited_by="grid_limit", calculated_kw=-8.4)
+    fake, fn = _clamp_fake(decision, None, raises=True)
+    assert fn(fake, NOW) is decision
+
+
+def test_no_setpoint_leaves_the_history_untouched() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        PlanExecutionTrace,
+    )
+
+    tracker = PlanExecutionTrace()
+    fake, fn = _clamp_fake(None, tracker)
+    assert fn(fake, NOW) is None
+    assert tracker._dispatch == {}

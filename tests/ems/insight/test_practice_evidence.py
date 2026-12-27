@@ -92,6 +92,15 @@ def test_planned_discharge_executed_and_skips():
     ]
 
 
+def test_planned_export_quarter_counts_with_planned_action():
+    ev = pe.build_practice_evidence({}, NOW, [_trace(planned_action="export")])
+    assert _kinds(ev) == [pe.KIND_DISCHARGE_EXECUTED]
+    assert ev["events"][0]["evidence"]["planned_action"] == "export"
+    for action in ("native", "self_consume", "charge"):
+        b = pe.build_practice_evidence({}, NOW, [_trace(planned_action=action)])
+        assert pe.KIND_DISCHARGE_EXECUTED not in _kinds(b)
+
+
 def test_charge_confirmed_by_soc():
     t = _trace(planned_action="charge", soc_start_pct=40.0, soc_end_pct=41.0)
     assert _kinds(pe.build_practice_evidence({}, NOW, [t])) == [

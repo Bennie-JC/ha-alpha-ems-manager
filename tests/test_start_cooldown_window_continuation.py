@@ -550,7 +550,7 @@ async def test_a_refused_start_within_a_tick_of_a_campaign_end_is_recorded(
     )
     # A campaign end older than the last start does not lift the cooldown.
     coordinator._last_campaign_end_at = local(NORMAL, 10, 43, 30)
-    coordinator._last_start_write = local(NORMAL, 10, 43, 45)
+    coordinator._last_cooldown_start = local(NORMAL, 10, 43, 45)
     report = await _refresh(hass, coordinator, live_surface, local(NORMAL, 10, 44))
     assert _refusal(report) == REFUSE_COOLDOWN
     records = [

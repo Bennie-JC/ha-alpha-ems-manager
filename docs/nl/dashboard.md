@@ -49,6 +49,8 @@ entities:
 
 De weergave "Reserve en storingen" begint met de reservegrens en de regel die deze bepaalt (het reserveniveau en de bron van het niveau uit de beslissingsuitleg), gevolgd door de sensoren van de noodreserve. De kaart "Huidige beslissing" op de planweergave eindigt met de reden van de beslissing. Meldt de beslissing nog geen waarde, dan toont de kaart een uitleg in plaats van een onbekende status. De kaart "Status noodreserve" toont ook de reservebewaking (`inverter` of `ems_fallback`) en de dispatchmodus die de omvormer meldt. Beide komen uit attributen van de redensensor van de noodreserve (`reserve_guard`, `dispatch_mode`) en zijn alleen-lezen.
 
+De kaart "Huidige beslissing" op de planweergave heeft een regel "Nu (dit kwartier)": de actie en het batterijvermogen van het plankwartier dat het huidige tijdstip dekt (vasthouden toont "Vasthouden (geen actie)"), of "-" als geen kwartier dit dekt. De kaart "Volgende geplande acties" toont alleen latere kwartieren met laden, ontladen of terugleveren (en blokken waarin de batterij het huis dekt), elk met de lokale starttijd als UU:MM; het lopende kwartier staat daar nooit in, zodat een latere teruglevering niet voor de huidige actie wordt aangezien.
+
 Als het plan de batterij vandaag vasthoudt voor een betere prijs morgen, eindigt de beslisuitleg met één schattingsregel: de beste prijs die vandaag nog rest tegenover morgen, de verschoven kWh en de nettowaarde na rendement en slijtage. Dit is alleen weergave: er gaat geen melding uit en er verandert geen instelling. De regel ontbreekt als morgen geen betere prijs heeft of een invoer ontbreekt.
 
 ## Boilerkaart
@@ -165,12 +167,17 @@ dat zoekt entiteiten op via het entiteitenregister en heeft dus geen last van de
 apparaatnaam of vertaalde entiteit-id's. Gebruik de handmatige export alleen als je
 `auto_dashboard` uitzet. Plak het in een dashboard in de ruwe configuratiemodus.
 
-De export gebruikt vast het voorvoegsel `sensor.alpha_ems_`, maar het echte voorvoegsel volgt
-de apparaatnaam: een apparaat met de naam "Alpha EMS Manager" geeft `sensor.alpha_ems_manager_*`.
+De export gebruikt het voorvoegsel `sensor.alpha_ems_` van een standaardinstallatie
+(apparaatnaam "Alpha EMS"), maar het echte voorvoegsel volgt de apparaatnaam: een apparaat met de naam "Alpha EMS Manager" geeft `sensor.alpha_ems_manager_*`.
 Oudere sensoren kunnen ook vertaalde object-id's hebben (bijvoorbeeld in het Nederlands).
 Tonen kaarten "entiteit niet gevonden", zoek dan je echte id's via Instellingen > Apparaten en
 diensten > Alpha EMS > entiteiten, of via Ontwikkelaarstools > Statussen gefilterd op de
-apparaatnaam, en vervang daarna het voorvoegsel in de YAML. Haal de kaarten weg voor
+apparaatnaam. Heet je apparaat anders, genereer dan een passend bestand in plaats van de YAML
+aan te passen:
+`python scripts/export_dashboard.py --prefix alpha_ems_manager_ --output mijn-dashboard.yaml`
+(`--prefix` vereist `--output`, het vastgelegde bestand blijft ongemoeid en `--check` kan niet
+met een van beide worden gecombineerd). Met `--json <pad>` krijg je hetzelfde dashboard als
+JSON. Haal de kaarten weg voor
 apparatuur die je niet hebt.
 
 Het bestand wordt gegenereerd: pas het niet met de hand aan. Draai

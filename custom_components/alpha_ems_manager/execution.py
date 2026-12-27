@@ -1492,6 +1492,20 @@ def resumed_rest_of_quarter(plan: AdmittedPlan, now: datetime) -> AdmittedPlan |
     return replace(plan, rows=(rest, *later), resumed=True)
 
 
+def first_executable_start(rows: Any) -> datetime:
+    """Return the start of the first executable row, else of the first row.
+
+    #4410: the lookback of an admission is about the row that is meant to open. A
+    publication lists the rows from its window start, and those before the first
+    executable one (``lp_other_intent``, 0 kWh) deliver nothing, so they must not
+    make the row that opens *now* look as if it opened too long ago.
+    """
+    return min(
+        (row.start for row in rows if getattr(row, "executable", True)),
+        default=min(row.start for row in rows),
+    )
+
+
 def run_opened_too_long_ago(run: CarriedRun) -> bool:
     """Return whether ``run`` was admitted after its first row had been open too long.
 
@@ -1502,7 +1516,7 @@ def run_opened_too_long_ago(run: CarriedRun) -> bool:
     rows = run.target.quarter_schedule
     if not rows:
         return False
-    first = min(row.start for row in rows)
+    first = first_executable_start(rows)
     return (run.admitted_at - first).total_seconds() > PLAN_ADMISSION_LOOKBACK_SECONDS
 
 
@@ -1564,6 +1578,189 @@ def carry_plan(
     return plan
 
 
+def containing_quarter_start(moment: datetime) -> datetime:
+    """Return the start of the quarter containing ``moment``."""
+    return moment.replace(minute=moment.minute // 15 * 15, second=0, microsecond=0)
+
+
+def supersede_schedule(
+    plan: AdmittedPlan, now: datetime, *, through: datetime | None = None
+) -> AdmittedPlan:
+    """Return ``plan`` with no executable row from the current quarter on.
+
+    A completed publication without a target for the quarter replaces the
+    governing schedule (#4400): no row, so nothing starts, and a running dispatch
+    ends at row scope (``quarter_expired``), never as an abort.
+    """
+    cut = containing_quarter_start(now)
+    rows = tuple(
+        replace(row, not_executable="superseded")
+        if row.start >= cut
+        and (through is None or row.start < through)
+        and row.executable
+        else row
+        for row in plan.rows
+    )
+    return replace(plan, rows=rows)
+
+
+def publication_covers_row(targets: list[Target], row: QuarterRow) -> bool:
+    """Return whether any of ``targets`` has an executable row starting with ``row``."""
+    return any(
+        other.executable and other.start == row.start
+        for target in targets
+        for other in target.quarter_schedule
+    )
+
+
+def supersede_dropped_rows(
+    plan: AdmittedPlan,
+    targets: tuple[dict[str, Any], ...] | list[dict[str, Any]],
+    now: datetime,
+) -> AdmittedPlan:
+    """Return ``plan`` without the rows a newer publication no longer names (#4400).
+
+    The case :func:`supersede_schedule` leaves open: a completed cycle that does
+    publish, but only *other, later* rows. Without a carried run nothing adopts
+    that publication, so the opened schedule would keep its own later rows and
+    start one the newest plan dropped.
+
+    Only a publication of the schedule's own intent, issued after the schedule,
+    counts. While the schedule's own publication is still among ``targets`` it
+    keeps its rows. A row from the current quarter on that no such publication
+    names as executable is marked ``superseded``; earlier rows and rows a newer
+    publication still names stay as they are.
+    """
+    baseline = (
+        plan.target.issued_at
+        if plan.target is not None and plan.target.issued_at is not None
+        else plan.admitted_at
+    )
+    newer: list[Target] = []
+    for raw in targets:
+        target = parse_target(raw)
+        if target is None or target.intent != plan.intent:
+            continue
+        if target.plan_id == plan.plan_id:
+            return plan
+        issued = target.issued_at
+        if (
+            issued is not None
+            # An instant without a zone cannot be compared, so it is not newer.
+            and issued.tzinfo is not None
+            and baseline.tzinfo is not None
+            and issued > baseline
+        ):
+            newer.append(target)
+    if not newer:
+        return plan
+    cut = containing_quarter_start(now)
+    rows = tuple(
+        replace(row, not_executable="superseded")
+        if row.start >= cut
+        and row.executable
+        and not publication_covers_row(newer, row)
+        else row
+        for row in plan.rows
+    )
+    return replace(plan, rows=rows)
+
+
+def is_boundary_refresh(now: datetime) -> bool:
+    """Return whether ``now`` is within the admission lookback of a quarter start.
+
+    Refreshes inside this window may set the schedule of the quarter (until a row
+    of it has run, see the coordinator); a refresh that arrives later does not
+    change the schedule of the quarter in progress.
+    """
+    return (
+        now - containing_quarter_start(now)
+    ).total_seconds() <= PLAN_ADMISSION_LOOKBACK_SECONDS
+
+
+def recovery_row_open(plan: AdmittedPlan | None, now: datetime) -> bool:
+    """Return whether ``plan`` has an executable reserve-recovery charge row at ``now``.
+
+    The exception to "the newest publication governs": a recovery charge that is
+    running keeps its schedule, because the newer plan moves its own recovery row
+    one quarter ahead on every cycle and would otherwise stop it (#2113, #4400).
+    """
+    if plan is None:
+        return False
+    quarter = plan.executing_quarter(now)
+    return (
+        quarter is not None
+        and quarter.intent == EXECUTION_INTENT_GRID_CHARGE
+        and quarter.purchase_reason == str(PurchaseClass.RESERVE_RECOVERY)
+    )
+
+
+def graft_recovery_row(plan: AdmittedPlan, row: QuarterRow) -> AdmittedPlan:
+    """Return ``plan`` with ``row`` (the previous schedule's recovery row) in force.
+
+    The AC-11 exception of #4400: the newest publication governs, except that a
+    running reserve-recovery row of the previous schedule finishes its quarter. The
+    row replaces the same quarter of ``plan``, or is prepended when it directly
+    precedes ``plan``'s first row; otherwise ``plan`` is returned unchanged.
+    """
+    rows = list(plan.rows)
+    for index, existing in enumerate(rows):
+        if existing.start == row.start:
+            rows[index] = row
+            return replace(plan, rows=tuple(rows))
+    if rows and rows[0].start == row.end:
+        return replace(plan, rows=(row, *rows))
+    return plan
+
+
+def adopt_newest_publication(
+    run: CarriedRun,
+    targets: tuple[dict[str, Any], ...] | list[dict[str, Any]],
+    now: datetime,
+) -> CarriedRun:
+    """Return ``run`` re-pointed at the newest publication of the same intent.
+
+    Only on a boundary refresh (:func:`is_boundary_refresh`). The run keeps its
+    ``run_id`` and ``admitted_at``; it takes the new target, so its window, energy
+    figures and persisted record follow the governing schedule. Without a newer
+    publication of the same intent the run is returned unchanged: a failed cycle
+    or another intent does not replace the current schedule.
+    """
+    if not is_boundary_refresh(now):
+        return run
+    newest: Target | None = None
+    for raw in targets:
+        target = parse_target(raw)
+        if (
+            target is None
+            or target.intent != run.intent
+            or target.plan_id == run.plan_id
+            or now >= target.window_end
+            or (
+                target.campaign_id is not None
+                and run.target.campaign_id is not None
+                and target.campaign_id != run.target.campaign_id
+            )
+        ):
+            continue
+        key = (target.issued_at or now, target.revision)
+        if newest is None or key > (newest.issued_at or now, newest.revision):
+            newest = target
+    if newest is None:
+        return run
+    if newest.campaign_id is None and run.target.campaign_id is not None:
+        # The new schedule continues the running campaign: keep its identity.
+        newest = replace(newest, campaign_id=run.target.campaign_id)
+    return replace(
+        run,
+        plan_id=newest.plan_id,
+        target=newest,
+        revision=run.revision + 1,
+        affirmed_at=now,
+        stale_after=newest.stale_after or (now + timedelta(minutes=STALE_MINUTES)),
+    )
+
+
 def carry_plan_verbose(
     current: AdmittedPlan | None,
     targets: tuple[dict[str, Any], ...] | list[dict[str, Any]],
@@ -1573,6 +1770,7 @@ def carry_plan_verbose(
     frozen_remaining_kwh: float | None = None,
     executable_intents: frozenset[str] = frozenset({EXECUTION_INTENT_GRID_CHARGE}),
     resume_open_row: bool = False,
+    boundary_refresh: bool = False,
 ) -> tuple[AdmittedPlan | None, str | None]:
     """Return :func:`carry_plan`'s answer **and why**, when it declined.
 
@@ -1594,8 +1792,19 @@ def carry_plan_verbose(
     """
     if current is not None:
         if current.has_opened(now) and now < current.ends_at:
-            return current, None
-        if now >= current.ends_at:
+            if not (
+                run is not None
+                and run.plan_id != current.plan_id
+                and run.intent in executable_intents
+                and boundary_refresh
+            ):
+                return current, None
+            # **#4400: between quarters the newest publication governs.** The
+            # boundary refresh re-derives the schedule from the run, which has
+            # taken the newest publication (:func:`adopt_newest_publication`), so
+            # the tick and the refresh steer from one plan. Inside a quarter the
+            # opened schedule stays untouched (the branch above).
+        elif now >= current.ends_at:
             current = None
 
     if run is None:
@@ -1614,6 +1823,7 @@ def carry_plan_verbose(
     # the skipped-boundary defect: the refresh lands a few seconds after the boundary
     # it is meant to open. A row that opened minutes ago is refused, because its
     # elapsed delivery was never measured.
+    first_start = first_executable_start(candidate.rows)
     resumed = (
         resume_open_row
         and (now - candidate.starts_at).total_seconds()
@@ -1624,7 +1834,7 @@ def carry_plan_verbose(
         # After a restart over our own run: the rest of the open quarter, at the
         # row's power and with no catch-up for the unknown part before it.
         candidate = resumed
-    elif (now - candidate.starts_at).total_seconds() > PLAN_ADMISSION_LOOKBACK_SECONDS:
+    elif (now - first_start).total_seconds() > PLAN_ADMISSION_LOOKBACK_SECONDS:
         # **Re-anchored rather than refused.** Only this one clause is turned into
         # an admission; every other refusal above and below is unchanged.
         moved = reanchored_target(run.target, now)
@@ -2593,6 +2803,7 @@ def carry_forward(
     row_open: bool = False,
     reserve_breach: ReserveBreach = ReserveBreach.NO,
     restored: bool = False,
+    keep_open_row: bool = False,
 ) -> CarryOutcome:
     """Return the carried run after this refresh's publication.
 
@@ -2731,10 +2942,10 @@ def carry_forward(
     # **A restored run is kept through an empty first publication. #3082.** After a
     # restart the first refresh may publish nothing yet, and absence of a
     # publication is not a withdrawal. Kept only while the run's own frozen
-    # schedule still has a planned charge row ahead of ``now`` and at or before
-    # ``window_end``, and no row covering ``now`` (an open row is resumed or
-    # stopped by the restart rules, never re-armed here; ``now >= window_end``
-    # has already returned above), and only for an *empty* publication: a
+    # schedule still has an executable row open at ``now`` (#4400: resumed for
+    # its rest by the restart rules) or a planned charge row ahead of ``now`` and
+    # at or before ``window_end`` (``now >= window_end`` has already returned
+    # above), and only for an *empty* publication: a
     # complete publication that omits the run withdraws it.
     if (
         restored
@@ -2743,6 +2954,22 @@ def carry_forward(
         and not any(row.covers(now) for row in carried.target.quarter_schedule)
         and any(
             row.executable and now < row.start <= carried.window_end
+            for row in carried.target.quarter_schedule
+        )
+    ):
+        return CarryOutcome(carried=carried)
+
+    # **#4400 AC-8.** When the persisted claim names a schedule that replaced the
+    # run's first one (``keep_open_row``), the restored run is also kept through
+    # an empty first publication while that schedule's own open row covers
+    # ``now``: the restart rules then resume the row for its rest.
+    if (
+        restored
+        and keep_open_row
+        and not targets
+        and carried.intent == EXECUTION_INTENT_GRID_CHARGE
+        and any(
+            row.executable and row.covers(now)
             for row in carried.target.quarter_schedule
         )
     ):
