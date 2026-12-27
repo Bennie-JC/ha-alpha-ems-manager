@@ -2927,13 +2927,17 @@ def _export_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]
     # planner uses the marginal netting blend when year totals are known.
     quarter = _shown_quarter_start(coordinator)
     local_date = quarter.astimezone(dt_util.get_default_time_zone()).date()
+    netting = netting_active_at(local_date)
     attrs["export_basis"] = (
-        EXPORT_BASIS_NETTING_IMPORT_PRICE
-        if netting_active_at(local_date)
-        else EXPORT_BASIS_SUPPLIER_FEED_IN
+        EXPORT_BASIS_NETTING_IMPORT_PRICE if netting else EXPORT_BASIS_SUPPLIER_FEED_IN
     )
     attrs["supplier_feed_in_eur_kwh"] = _supplier_feed_in_price(coordinator, quarter)
-    attrs["plan_export_basis"] = EXPORT_BASIS_MARGINAL_NETTING_BLEND
+    # The plan basis follows the shown quarter too: no blend once netting ends.
+    attrs["plan_export_basis"] = (
+        EXPORT_BASIS_MARGINAL_NETTING_BLEND
+        if netting
+        else EXPORT_BASIS_SUPPLIER_FEED_IN
+    )
     return _with_reason(coordinator, SENSOR_EXPORT_PRICE, attrs, _EXPORT_COL)
 
 
