@@ -1329,6 +1329,11 @@ CONF_PERMIT_PV_CURTAIL: Final = "permit_pv_curtail"
 CONF_EXECUTION_SINGLE_AUTHORITY: Final = "execution_single_authority"
 DEFAULT_EXECUTION_SINGLE_AUTHORITY: Final = False
 
+#: Anchor the plan start to the SoC at the start of the running quarter (default
+#: off). Plumbing only: nothing reads it yet, so the plan does not depend on it.
+CONF_PLAN_QUARTER_START_SOC_ANCHOR: Final = "plan_quarter_start_soc_anchor"
+DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR: Final = False
+
 #: Who steers the battery (the planner), a different axis from the control mode
 #: above, which is only the permission to send. An entry without the key means
 #: the default steering.

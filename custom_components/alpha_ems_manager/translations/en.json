@@ -973,6 +973,7 @@
           "permit_airco": "Permit: airco",
           "permit_pv_curtail": "Permit: PV curtailment",
           "execution_single_authority": "Execution: single plan authority",
+          "plan_quarter_start_soc_anchor": "Plan: anchor to quarter-start SoC",
           "airco_devices": "Airco devices"
         },
         "data_description": {
@@ -983,6 +984,7 @@
           "permit_airco": "Off by default. Allows commands to the airco devices.",
           "permit_pv_curtail": "Off by default. Allows PV curtailment commands.",
           "execution_single_authority": "Off by default. Reserved for a later plan-authority fix; it changes nothing yet.",
+          "plan_quarter_start_soc_anchor": "Off by default. Reserved for a later plan-start fix (quarter-start SoC); it changes nothing yet.",
           "airco_devices": "The airco devices (with a climate entity) that may receive a setpoint. Optional; without any nothing is sent."
         }
       },
