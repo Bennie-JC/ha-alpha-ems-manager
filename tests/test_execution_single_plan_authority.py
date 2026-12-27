@@ -601,3 +601,143 @@ async def test_restart_in_the_open_quarter_resumes_the_governing_row(
     assert await tick(hass, c, live_surface, t(10, 29, 10)) == "on"
     assert _enable_calls(live_surface, "turn_off") == []
     assert len(_enable_calls(live_surface, "turn_on")) <= starts + 1
+
+
+CAMPAIGN = {"campaign_id": "camp-1"}
+
+
+def _count_closes(c):
+    closes = []
+    real = c._close_campaign
+
+    def spy(now, reason):
+        closes.append(reason)
+        return real(now, reason)
+
+    c._close_campaign = spy
+    return closes
+
+
+async def test_four_schedule_changes_during_one_continuous_charge(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+):
+    """AC-7: one campaign, one start, one terminal over four schedule changes."""
+    c, box = await setup(
+        hass, config_data, frank, live_surface, lambda now: ("charge", 8.0)
+    )
+    closes = _count_closes(c)
+    boundaries = [t(10, 0), t(10, 15), t(10, 30), t(10, 45), t(11, 0)]
+
+    def publication(k):
+        b = boundaries[k]
+        return pub(
+            b,
+            t(14, 0),
+            {b: 2.0, b + timedelta(minutes=15): 2.0},
+            pid=f"P{k}",
+            **CAMPAIGN,
+        )
+
+    box["targets"] = (publication(0),)
+    await refresh(hass, c, live_surface, t(9, 45, 5))
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    await tick(hass, c, live_surface, t(10, 1, 10))
+    closes.clear()  # the opening handshake is not a schedule change
+    instance, run_id = c._campaign_instance_id, c._carried.run_id
+    assert instance is not None
+    for k in range(1, 5):
+        box["targets"] = (publication(k),)
+        await refresh(hass, c, live_surface, boundaries[k] + timedelta(seconds=5))
+        assert (
+            await tick(hass, c, live_surface, boundaries[k] + timedelta(seconds=70))
+            == "on"
+        ), k
+        assert c._plan.plan_id == f"P{k}"
+        assert c._campaign_instance_id == instance
+        assert c._carried.run_id == run_id
+    assert len(_enable_calls(live_surface, "turn_on")) == 1
+    assert _enable_calls(live_surface, "turn_off") == []
+    assert closes == []
+    # The last schedule ends: exactly one terminal for the whole campaign.
+    box["targets"] = ()
+    box["completed"] = True
+    await refresh(hass, c, live_surface, t(11, 30, 5))
+    await tick(hass, c, live_surface, t(11, 31, 10))
+    assert len(closes) == 1
+    assert len(_enable_calls(live_surface, "turn_on")) == 1
+
+
+async def test_energy_cap_counts_only_what_was_delivered_after_the_publication(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+):
+    """AC-7 (b): the cap of the new schedule is its target minus later deliveries."""
+    c, box = await setup(
+        hass, config_data, frank, live_surface, lambda now: ("charge", 8.0)
+    )
+    box["targets"] = (
+        pub(t(10, 0), t(14, 0), {t(10, 0): 2.0, t(10, 15): 2.0}, pid="A", **CAMPAIGN),
+    )
+    await refresh(hass, c, live_surface, t(9, 45, 5))
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    await tick(hass, c, live_surface, t(10, 1, 10))
+    run = c._carried
+    c._execution_run = run.run_id
+    c._execution_closed_kwh = 3.0
+    c._execution_delivered_log = [(t(9, 50), 1.0), (t(10, 5), 2.5)]
+    newer = pub(
+        t(10, 15), t(14, 0), {t(10, 15): 2.0, t(10, 30): 2.0}, pid="B", **CAMPAIGN
+    )
+    newer["issued_at"] = t(10, 0).isoformat()
+    box["targets"] = (newer,)
+    await refresh(hass, c, live_surface, t(10, 15, 5))
+    assert c._carried.plan_id == "B"
+    assert c._execution_offset_run == run.run_id
+    # Delivered 3.0 in total, 1.0 of it before B was issued: 2.0 counts against B.
+    assert c._run_battery_delivered_kwh(run.run_id) == pytest.approx(2.0, abs=0.01)
+    assert state(hass, c) == "on"
+
+
+async def test_abort_latches_the_quarter_for_every_schedule(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+):
+    """AC-7 (c): after an abort nothing starts in that quarter; a later quarter may."""
+    from custom_components.alpha_ems_manager.alphaess_adapter import read_snapshot
+    from custom_components.alpha_ems_manager.const import (
+        EXECUTION_STOP_EXECUTION_ERROR,
+        STOP_SCOPE_ABORT,
+    )
+
+    c, box = await setup(
+        hass, config_data, frank, live_surface, lambda now: ("charge", 8.0)
+    )
+    box["targets"] = (
+        pub(t(10, 0), t(14, 0), {t(10, 0): 2.0, t(10, 15): 2.0}, pid="A", **CAMPAIGN),
+    )
+    await refresh(hass, c, live_surface, t(9, 45, 5))
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    await tick(hass, c, live_surface, t(10, 1, 10))
+    await refresh(hass, c, live_surface, t(10, 15, 5))
+    assert await tick(hass, c, live_surface, t(10, 15, 20)) == "on"
+    starts = len(_enable_calls(live_surface, "turn_on"))
+    live_surface.at(t(10, 15, 30))
+    with frozen(t(10, 15, 30)):
+        async with c._execution_lock:
+            await c._async_stop_dispatch(
+                t(10, 15, 30),
+                read_snapshot(hass),
+                EXECUTION_STOP_EXECUTION_ERROR,
+                scope=STOP_SCOPE_ABORT,
+            )
+    await hass.async_block_till_done()
+    assert state(hass, c) == "off"
+    # A new publication with an executable row for the same quarter starts nothing.
+    box["targets"] = (
+        pub(t(10, 15), t(14, 0), {t(10, 15): 2.0, t(10, 30): 2.0}, pid="B", **CAMPAIGN),
+    )
+    await refresh(hass, c, live_surface, t(10, 15, 45))
+    await tick(hass, c, live_surface, t(10, 16, 10))
+    assert len(_enable_calls(live_surface, "turn_on")) == starts
+    assert state(hass, c) == "off"
+    # A later quarter may be admitted as a new attempt.
+    await refresh(hass, c, live_surface, t(10, 30, 5))
+    assert len(_enable_calls(live_surface, "turn_on")) == starts + 1

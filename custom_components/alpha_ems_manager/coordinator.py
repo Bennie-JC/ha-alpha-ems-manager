@@ -4043,6 +4043,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: #4400: the last refresh that completed its execution step, and whether
         #: the newest LP cycle completed (a publication, also without a target).
         self._last_refresh_completed_at: datetime | None = None
+        #: Quarters (start, ISO) in which an attempt aborted: nothing starts in them.
+        self._abandoned_quarters: list[str] = []
+        #: Delivered energy as of each refresh, and the share of it that predates the
+        #: publication now governing the run (#4400 AC-7 b).
+        self._execution_delivered_log: list[tuple[datetime, float]] = []
+        self._execution_delivered_offset_kwh: float = 0.0
+        self._execution_offset_run: str | None = None
         self._lp_cycle_completed: bool = False
         self._publication_complete: bool = False
         self._campaign_realized_kwh: float = 0.0
@@ -5771,6 +5778,51 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self._plan.row_covering(now)
 
     @callback
+    def _log_delivered(self, now: datetime) -> None:
+        """Remember the run's delivered energy per refresh (for the AC-7 b offset)."""
+        run = self._carried
+        if run is None or self._execution_run != run.run_id:
+            self._execution_delivered_log = []
+            return
+        self._execution_delivered_log.append((now, self._raw_delivered_kwh()))
+        del self._execution_delivered_log[:-8]
+
+    @callback
+    def _raw_delivered_kwh(self) -> float:
+        delivered = self._execution_closed_kwh or 0.0
+        accumulator = self._battery_charge_accumulator
+        if accumulator is not None and accumulator.started:
+            delivered += accumulator.open_energy_kwh
+        return max(0.0, delivered)
+
+    @callback
+    def _rebase_delivered_to_publication(self, run: Any, now: datetime) -> None:
+        """Count only what was delivered after the governing publication was issued.
+
+        A publication's ``battery_target_kwh`` is already net of what the run had
+        delivered when it was issued, so the cap of the new schedule is its own
+        target minus only the energy delivered since (#4400 AC-7 b).
+        """
+        if self._execution_run != run.run_id:
+            return
+        issued = run.target.issued_at
+        baseline = 0.0
+        known = self._execution_delivered_log
+        if known:
+            baseline = known[0][1]
+            for moment, value in known:
+                if issued is not None and moment <= issued:
+                    baseline = value
+        self._execution_offset_run = run.run_id
+        self._execution_delivered_offset_kwh = min(baseline, self._raw_delivered_kwh())
+
+    @callback
+    def _delivered_offset_for(self, run_id: str) -> float:
+        if self._execution_offset_run != run_id:
+            return 0.0
+        return self._execution_delivered_offset_kwh
+
+    @callback
     def _persist_governing_publication(self, now: datetime) -> None:
         """Keep the execution record on the publication that governs the run.
 
@@ -6649,7 +6701,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         accumulator = self._battery_charge_accumulator
         if accumulator is not None and accumulator.started:
             delivered += accumulator.open_energy_kwh
-        return max(0.0, delivered)
+        offset = 0.0
+        if getattr(self, "_execution_offset_run", None) == run_id:
+            # #4400: only what was delivered after the governing publication.
+            offset = getattr(self, "_execution_delivered_offset_kwh", 0.0)
+        return max(0.0, delivered - offset)
 
     @callback
     def _frozen_battery_remaining_kwh(self) -> float | None:
@@ -11464,6 +11520,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ):
                 if key is not None:
                     self._remember_abandoned_admission(key)
+            # **A latch per quarter start (#4400).** After an abort no schedule may
+            # start anything again in this same quarter, whichever publication
+            # describes it; a later quarter may be admitted as a new attempt.
+            quarter_key = containing_quarter_start(now).isoformat()
+            if quarter_key not in self._abandoned_quarters:
+                self._abandoned_quarters.append(quarter_key)
+                del self._abandoned_quarters[:-MAX_ABORTED_CAMPAIGNS_REMEMBERED]
         self._clear_execution_record()
         self._sustained_deadline = None
         self._sustained_expected_end = None
@@ -16231,6 +16294,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._execution_window_start_kwh = stored
             self._execution_closed_kwh = 0.0
             self._execution_grid_kwh = 0.0
+            self._execution_delivered_offset_kwh = 0.0
+            self._execution_offset_run = None
             if self._battery_charge_accumulator is not None:
                 self._battery_charge_accumulator.reset()
 
@@ -16241,7 +16306,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if accumulator.started:
                 # Closed quarters plus the quarter in flight. Reading the open
                 # quarter alone is what sawtoothed.
-                accumulated = self._execution_closed_kwh + accumulator.open_energy_kwh
+                accumulated = max(
+                    0.0,
+                    self._execution_closed_kwh
+                    + accumulator.open_energy_kwh
+                    - (
+                        getattr(self, "_execution_delivered_offset_kwh", 0.0)
+                        if getattr(self, "_execution_offset_run", None) == run_id
+                        else 0.0
+                    ),
+                )
                 coverage = accumulator.open_coverage
             else:
                 accumulated = self._execution_closed_kwh or None
@@ -16419,9 +16493,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and now < self._plan.ends_at
         ):
             # #4400: at a quarter boundary the newest publication governs.
+            before = self._carried
             self._carried = adopt_newest_publication(
-                self._carried, self.execution_targets, now
+                before, self.execution_targets, now
             )
+            if self._carried.plan_id != before.plan_id:
+                self._rebase_delivered_to_publication(self._carried, now)
         outcome = carry_forward(
             self._carried,
             self.execution_targets,
@@ -16467,6 +16544,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             executable_intents=self._executable_dispatch_intents(),
             resume_open_row=resume,
         )
+        quarter_start = containing_quarter_start(now)
+        if (
+            self._plan is not None
+            and quarter_start.isoformat() in self._abandoned_quarters
+        ):
+            self._plan = supersede_schedule(
+                self._plan, now, through=quarter_start + timedelta(minutes=15)
+            )
         if kept_recovery_row is not None and self._plan is not None:
             self._plan = graft_recovery_row(self._plan, kept_recovery_row)
         self._admission_refusal = refusal
@@ -16477,6 +16562,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # publication".
         self._refresh_executing_quarter(now)
         self._last_refresh_completed_at = now
+        self._log_delivered(now)
         self._persist_governing_publication(now)
         if (
             resume

@@ -1568,7 +1568,9 @@ def containing_quarter_start(moment: datetime) -> datetime:
     return moment.replace(minute=moment.minute // 15 * 15, second=0, microsecond=0)
 
 
-def supersede_schedule(plan: AdmittedPlan, now: datetime) -> AdmittedPlan:
+def supersede_schedule(
+    plan: AdmittedPlan, now: datetime, *, through: datetime | None = None
+) -> AdmittedPlan:
     """Return ``plan`` with no executable row from the current quarter on.
 
     A completed publication without a target for the quarter replaces the
@@ -1578,7 +1580,9 @@ def supersede_schedule(plan: AdmittedPlan, now: datetime) -> AdmittedPlan:
     cut = containing_quarter_start(now)
     rows = tuple(
         replace(row, not_executable="superseded")
-        if row.start >= cut and row.executable
+        if row.start >= cut
+        and (through is None or row.start < through)
+        and row.executable
         else row
         for row in plan.rows
     )
@@ -1667,6 +1671,9 @@ def adopt_newest_publication(
             newest = target
     if newest is None:
         return run
+    if newest.campaign_id is None and run.target.campaign_id is not None:
+        # The new schedule continues the running campaign: keep its identity.
+        newest = replace(newest, campaign_id=run.target.campaign_id)
     return replace(
         run,
         plan_id=newest.plan_id,
