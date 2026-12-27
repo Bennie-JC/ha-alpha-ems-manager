@@ -126,8 +126,8 @@ def provenance_report(
         "value": base.eur_per_kwh_throughput,
         "unit": WEAR_UNIT,
         "source": base.source,
-        # The default investment covers the whole installation, so the wear
-        # derived from it is an upper bound for the battery modules alone.
+        # The default investment is the battery installation only (no hybrid
+        # boiler), as in const.py. The label value is kept for compatibility.
         "investment_basis": WEAR_INVESTMENT_BASIS,
         "confidence": None,
         # The capacity-trend evidence behind the raise, kept apart from the source.

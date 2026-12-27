@@ -565,8 +565,9 @@ is the value), `soh_percent` (estimate: learned capacity, a median of learned sw
 and `product_family`, each with `value`, `source` and `status` (`confirmed` or
 `assumption`). A cycle count set in the options shows source `user option` and status
 `assumption`. `parameter_provenance.wear` also has `investment_basis`
-(`full_installation_upper_bound`): the default investment covers the whole installation,
-so the derived wear is an upper bound for the battery modules.
+(`full_installation_upper_bound`): the default investment (11,000 gross, 9,750 net) is the
+battery installation only, without the hybrid boiler. The label value is kept for
+compatibility; it does not mean the whole installation.
 
 `wear_cost` names its units: `unit` (`eur_per_kwh_discharged_dc`, the unit of `value`),
 `eur_per_dc_kwh_discharged` (equal to `value`), `eur_per_kwh_throughput` (the same wear per
@@ -606,6 +607,32 @@ expected-life option; `null` under 30 counted days), `binding_limit` (`time` or
 / (warranty years x 365)), `calendar_share`, `source` and `status` (`confirmed` or `aanname`;
 the share is an assumption, so `aanname`). This is display only: the calendar cost never
 enters the wear value per kWh or the LP.
+
+The `wear_cost.wear_derivation_chain` block lists every figure behind the applied wear (EUR per
+DC kWh discharged) with one source each. Every field is `{value, source, confirmed}`. `source` is
+`option` (explicit option value), `default` (code default), `learned` (estimated from measured
+data) or `derived` (computed from other fields of the block). `confirmed` is `true` only for
+`option` values; `default` and `derived` are `confirmed: false` unless every input is confirmed;
+`learned` is always `false`. The block is display only: it does not change the applied wear, the
+plan or any option. The 17 fields:
+
+- `battery_investment_eur`, `battery_subsidy_eur`: `option` or `default`.
+- `residual_value_percent`: `option` or `default`.
+- `net_investment_eur`: `derived`; before the residual share, which is applied inside the average.
+- `learned_capacity_kwh`: `learned`, always `confirmed: false` (an estimate, not a fact).
+- `usable_fraction`: `derived`; used capacity over learned capacity.
+- `used_capacity_kwh`: `derived`; the capacity window the wear uses.
+- `expected_life_cycles`: `option` or `default` only.
+- `wear_basis`: `current`, `marginal` or `throughput_bound`; `option` or `default`.
+- `average_eur_per_dc_kwh`: `derived`; net investment x (1 - residual) / (cycles x capacity).
+- `marginal_factor`: `derived`; `null` for the bases `marginal` and `throughput_bound`.
+- `marginal_factor_binding`: `floor`, `calendar`, `cycles` or `not_applicable`
+  (`not_applicable` for the bases `marginal` and `throughput_bound`, which ignore the calendar factor).
+- `wear_basis_eur_per_dc_kwh`: `derived`; for basis `current` it is `average_eur_per_dc_kwh` x `marginal_factor`.
+- `capacity_raise_factor`: `learned`; `null` when there is no raise.
+- `floor_eur_per_dc_kwh`: the stored throughput-cost option converted to DC (`option`; `null` without one).
+- `floor_binding`: `derived`; `true` when the floor is the applied value.
+- `applied_eur_per_dc_kwh`: `derived`; `max(floor, wear_basis_eur_per_dc_kwh x capacity_raise_factor)`.
 
 The `wear_cost.wear_rate_audit` block checks the wear rate behind the finance figures. It has
 `applied_now` (equal to `wear_cost.value`), `sealed_days` and `evaluation_days` (each a list of
