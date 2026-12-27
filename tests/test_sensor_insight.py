@@ -715,12 +715,16 @@ def test_decision_explanation_follows_the_ha_language(language, word) -> None:
         "best_alternative_reason",
         "text_en",
         "text_nl",
+        "text_full_en",
+        "text_full_nl",
         "recovery_mode",
         "reserve_level",
         "level_source",
         "held_at_reserve",
         "purchase_value",
     }
+    assert attrs["text_full_en"] == attrs["text_en"]
+    assert attrs["text_full_nl"] == attrs["text_nl"]
     assert attrs["held_at_reserve"] is False
     assert attrs["recovery_mode"] is None
     assert attrs["reserve_level"] is None and attrs["level_source"] is None
@@ -1420,3 +1424,58 @@ def test_live_shape_window_off_the_charge_rows_is_not_the_room_to_full() -> None
     attrs = _live_shape_attrs(view, (6, 7))
     assert attrs["planned_kwh"] is None
     assert attrs["planned_kwh_reason"] == "no_planned_energy_in_window"
+
+
+def _long_stored_explanation():
+    from dataclasses import replace
+
+    long = " ".join(f"Stored sentence {i} is here." for i in range(20))
+    return replace(
+        _explanation(True),
+        text_en=long[:250].rsplit(".", 1)[0] + ".",
+        text_nl=long[:250].rsplit(".", 1)[0] + ".",
+        text_full_en=long,
+        text_full_nl=long,
+    )
+
+
+def test_sensor_overrides_keep_short_and_full_text_in_sync(monkeypatch) -> None:
+    """#4586 AC-4: every override replaces the stored full text as well."""
+    from custom_components.alpha_ems_manager import sensor as sensor_module
+
+    stored = _long_stored_explanation()
+    coord = SimpleNamespace(decision_explanation=stored)
+    monkeypatch.setattr(sensor_module, "_lp_not_steering", lambda _c: False)
+
+    monkeypatch.setattr(sensor_module, "_hold_not_executed_now", lambda _c: object())
+    held = sensor_module._decision_explanation(coord)
+    assert held.text_en == held.text_full_en != stored.text_full_en
+    assert held.text_nl == held.text_full_nl != stored.text_full_nl
+
+    monkeypatch.setattr(sensor_module, "_hold_not_executed_now", lambda _c: None)
+    monkeypatch.setattr(
+        sensor_module,
+        "_refused_charge_decision",
+        lambda _c: (None, "precautionary_buy_blocked"),
+    )
+    refused = sensor_module._decision_explanation(coord)
+    assert refused.text_en == refused.text_full_en != stored.text_full_en
+    assert refused.text_nl == refused.text_full_nl != stored.text_full_nl
+
+    monkeypatch.setattr(sensor_module, "_refused_charge_decision", lambda _c: None)
+    monkeypatch.setattr(sensor_module, "_lp_not_steering", lambda _c: True)
+    monkeypatch.setattr(sensor_module, "_reserve_held", lambda _c: False)
+    native = sensor_module._decision_explanation(coord)
+    assert native.action == "native"
+    assert native.text_en == native.text_full_en != stored.text_full_en
+
+
+def test_sensor_exposes_the_full_text_and_state_follows_language() -> None:
+    stored = _long_stored_explanation()
+    for language in ("nl", "en"):
+        sensor = _explanation_sensor(language, stored)
+        attrs = sensor.extra_state_attributes
+        assert sensor.native_value == attrs[f"text_{language}"]
+        assert attrs["text_full_en"] == stored.text_full_en
+        assert attrs["text_full_nl"] == stored.text_full_nl
+        assert len(sensor.native_value) <= 255

@@ -270,6 +270,7 @@ from .ems.insight.decision_text import (
     DecisionExplanation,
     explain_native_mode,
     explain_refused_charge,
+    full_text,
 )
 from .ems.insight.destination_explainer import (
     DestinationExplanation,
@@ -836,6 +837,8 @@ def _decision_explanation(coordinator: AlphaEmsCoordinator) -> Any:
             action=ACTION_SELF_CONSUME,
             text_en=_HOLD_NOT_EXECUTED_TEXT_EN,
             text_nl=_HOLD_NOT_EXECUTED_TEXT_NL,
+            text_full_en=_HOLD_NOT_EXECUTED_TEXT_EN,
+            text_full_nl=_HOLD_NOT_EXECUTED_TEXT_NL,
             reasons=(*found.reasons, HOLD_NOT_EXECUTED_NO_BENEFIT),
         )
     refused = _refused_charge_decision(coordinator)
@@ -901,6 +904,8 @@ def _ng_decision_explanation_attributes(
         "best_alternative_reason": found.best_alternative_reason,
         "text_en": found.text_en,
         "text_nl": found.text_nl,
+        "text_full_en": full_text(found, "en"),
+        "text_full_nl": full_text(found, "nl"),
         "recovery_mode": found.recovery_mode,
         "reserve_level": found.reserve_level,
         "level_source": found.level_source,

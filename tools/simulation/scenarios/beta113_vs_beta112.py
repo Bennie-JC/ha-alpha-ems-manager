@@ -47,8 +47,8 @@ from ..replan import DEFAULT_TIME_LIMIT_S, ReplanError, run_replan
 
 #: Shadow modules replayed (names only: they are on this branch).
 MODULES = ("flex_shadow", "backtest")
-#: Shadow issues that are not on this branch (see the README).
-OUT_OF_SCOPE = (4339, 4340, 4341, 4342, 4343, 4344, 4347, 4348)
+#: Shadow issues on the branch that this harness does not replay (see the README).
+OUT_OF_SCOPE = (4340, 4344, 4347, 4348)
 BACKTEST_WINDOWS = (7, 28)
 _QUARTER_KEYS = (
     "bias_raw_pct",

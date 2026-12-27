@@ -85,6 +85,7 @@ from .const import (
     CONF_EV_CONTROL_STAGE,
     CONF_EV_LIMIT_READBACK_ENTITY,
     CONF_EV_MAX_CURRENT_A,
+    CONF_EV_REQUIRE_EXIT_CHECKS,
     CONF_EV_SOC_MAX_AGE_MIN,
     CONF_GRID_CONNECTION_A_PER_PHASE,
     CONF_HORIZON_EXTENDED_ENABLED,
@@ -184,6 +185,7 @@ from .ems.ev.const import (
     HEALTH_STALE,
     REASON_ALREADY_AT_TARGET,
 )
+from .ems.ev.exit_checks import build_shadow_exit_checks
 from .ems.ev.expectation import session_expectation
 from .ems.ev.health import assess_reading
 from .ems.ev.learn import learned_kwh_per_pct
@@ -206,6 +208,7 @@ from .ems.ev.plan_view import (
 )
 from .ems.ev.running import RunningEnergy
 from .ems.ev.soc_estimate import estimate_frozen_soc
+from .ems.ev.switch_over import write_gate_blocker
 from .ems.execution.airco import (
     BASE_SETPOINT_MAX_C,
     BASE_SETPOINT_MIN_C,
@@ -325,12 +328,11 @@ from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.decision_row import append_hold, replace_hold
 from .ems.insight.decision_text import (
     HELD_OVERRIDE_ACTIONS,
-    MAX_STATE_CHARS,
+    append_note,
     explain_decision,
     explain_held_at_reserve,
+    holding_benefit_note,
     multiday_tradeoff_line,
-    with_holding_benefit,
-    with_multiday_tradeoff,
 )
 from .ems.insight.ev_metrics import (
     ACTUAL_NO_EV_SPEC,
@@ -3970,14 +3972,6 @@ def _registry_entry_id(coordinator: Any) -> str | None:
     return getattr(getattr(coordinator, "entry", None), "entry_id", None)
 
 
-def _with_gate_note(text: str, note: str) -> str:
-    """``text`` plus the net-benefit gate ``note``, within the state limit."""
-    room = MAX_STATE_CHARS - len(note) - 1
-    if room <= 0:
-        return note[:MAX_STATE_CHARS]
-    return f"{text[:room]} {note}"
-
-
 def _with_reserve_attributes(
     coordinator: Any, reserve_source: str | None, explanation: Any
 ) -> Any:
@@ -5402,11 +5396,7 @@ class ShadowRunner:
         )
         gate = getattr(outcome.plan, "charge_gate", None)
         if gate is not None and gate.reason:
-            explanation = replace(
-                explanation,
-                text_en=_with_gate_note(explanation.text_en, gate.reason),
-                text_nl=_with_gate_note(explanation.text_nl, gate.reason),
-            )
+            explanation = append_note(explanation, gate.reason, gate.reason)
         explanation = _with_reserve_attributes(
             coordinator, self._emergency.reserve_source, explanation
         )
@@ -5416,10 +5406,10 @@ class ShadowRunner:
             if isinstance(value, (int, float)) and holding_benefit_explanation(
                 action, float(value)
             ):
-                explanation = replace(
+                explanation = append_note(
                     explanation,
-                    text_en=with_holding_benefit(explanation.text_en, value, "en"),
-                    text_nl=with_holding_benefit(explanation.text_nl, value, "nl"),
+                    holding_benefit_note(value, "en"),
+                    holding_benefit_note(value, "nl"),
                 )
         if action is Action.HOLD:
             base = dt_util.utcnow() if now is None else now
@@ -5432,16 +5422,10 @@ class ShadowRunner:
                 "efficiency": eta,
             }
             args = (outcome.plan.steps, problem.import_price, dates)
-            explanation = replace(
+            explanation = append_note(
                 explanation,
-                text_en=with_multiday_tradeoff(
-                    explanation.text_en,
-                    multiday_tradeoff_line(*args, lang="en", **kw),
-                ),
-                text_nl=with_multiday_tradeoff(
-                    explanation.text_nl,
-                    multiday_tradeoff_line(*args, lang="nl", **kw),
-                ),
+                multiday_tradeoff_line(*args, lang="en", **kw),
+                multiday_tradeoff_line(*args, lang="nl", **kw),
             )
         coordinator.decision_explanation = explanation
 
@@ -6555,6 +6539,21 @@ class ShadowRunner:
         """
         return self.ev_write.snapshot(), self._ev_plan_restore_outcome
 
+    def _ev_exit_blocker(self, coordinator: Any, options: Any) -> str | None:
+        """First non-green exit check, only with ``ev_require_exit_checks`` on."""
+        try:
+            if not options.get(CONF_EV_REQUIRE_EXIT_CHECKS, False):
+                return None
+            write_state, outcome = self.ev_exit_check_inputs()
+            checks = build_shadow_exit_checks(
+                write_state,
+                outcome,
+                options.get(ev_c.CONF_EV_GRID_IMPORT_LIMIT_KW),
+            )
+            return write_gate_blocker(checks)
+        except Exception:
+            return "checks_unavailable"
+
     def ev_shadow_diagnostics(self, coordinator: Any) -> dict[str, Any] | None:
         """The ``ev_shadow`` diagnostics block; unknown values are ``None``.
 
@@ -6961,6 +6960,7 @@ class ShadowRunner:
                 owner_state=owner_state if isinstance(owner_state, str) else None,
                 read_limit=lambda: _read_ev_limit(coordinator),
                 now=datetime.now(UTC),
+                exit_blocker=self._ev_exit_blocker(coordinator, options),
             )
         except Exception:
             _LOGGER.debug("EV write failed", exc_info=True)
