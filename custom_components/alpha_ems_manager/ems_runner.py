@@ -4420,13 +4420,23 @@ class ShadowRunner:
         def _infeasible(plan: Any) -> frozenset[int]:
             from .coordinator import write_budget_infeasible_steps
 
+            # Start energy of each step (the plan carries the end energy): the
+            # replay derives the planned SoC at a hold start from it.
+            starts_kwh = [float(problem.soc0_kwh)] + [
+                float(st.soc_kwh) for st in plan.steps[:-1]
+            ]
             rows = [
                 {
                     "start": r.start.isoformat(),
                     "action": r.action,
                     "battery_kw": r.battery_kwh * 4.0,
+                    "soc_start_kwh": start_kwh,
                 }
-                for r in plan_to_quarter_rows(plan, now, allow_grid)
+                for r, start_kwh in zip(
+                    plan_to_quarter_rows(plan, now, allow_grid),
+                    starts_kwh,
+                    strict=False,
+                )
             ]
             return write_budget_infeasible_steps(coordinator, rows, now)
 
