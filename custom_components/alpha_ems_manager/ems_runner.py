@@ -282,6 +282,7 @@ from .ems.forecast.device_demand_resolve import (
 )
 from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.error_trend import apply_bias_factor, apply_intraday_factors
+from .ems.forecast.holidays import is_dutch_public_holiday
 from .ems.forecast.load import BiasCorrectedLoadForecaster
 from .ems.forecast.load_components import (
     BOILER_OK,
@@ -296,7 +297,9 @@ from .ems.forecast.load_components import (
     heating_energy_kwh,
     learn_heating_pattern,
 )
+from .ems.forecast.load_promotion import promotion_status
 from .ems.forecast.multiday import extend_days, extend_load_days
+from .ems.forecast.power_learn import charge_band_starts
 from .ems.forecast.price import PriceForecaster
 from .ems.forecast.run_profile import learn_run_profile
 from .ems.forecast.signature_features import daily_rows
@@ -372,7 +375,7 @@ from .ems.insight.plan_execution import (
     PlanExecutionTrace,
     UnplannedQuarter,
 )
-from .ems.insight.plan_inputs import build_plan_input_record
+from .ems.insight.plan_inputs import build_plan_input_record, estimated_for
 from .ems.insight.recovery_label import (
     RecoveryContext,
     RecoveryStep,
@@ -526,6 +529,7 @@ from .ems_bridge import (
     solve_joint_gated,
     usage_ratio_for,
 )
+from .ems_evidence_store import SECTION_PLAN_INPUTS
 from .ems_history import (
     FixedSeriesForecaster,
     add_back_flexible,
@@ -2344,17 +2348,15 @@ def _add_back_temperatures(
         return 0.0, {}, {}
 
 
-def _add_back(
-    coordinator: Any, series: ForecastSeries, flex: frozenset[str], tz: Any
-) -> ForecastSeries:
-    """Add back every classified flexible role that is not modelled.
-
-    Boiler: mean of the same day type; airco: mean scaled by the forecast day
-    temperature; both flat 14-day mean when data is missing (see
-    ``profiled_role_means``).
-    """
+def _profiled_means(
+    coordinator: Any,
+    series: ForecastSeries,
+    roles: Collection[str],
+    flex: frozenset[str],
+    tz: Any,
+) -> dict[str, list[float]]:
+    """Profiled mean per quarter of each of ``roles``, aligned with ``series``."""
     days = learned_days(coordinator)
-    modelled = _modelled_roles(coordinator, entry_options(coordinator))
     steps = len(series.p50)
     local = [
         (series.start + timedelta(minutes=series.step_minutes * i)).astimezone(tz)
@@ -2366,7 +2368,7 @@ def _add_back(
         coordinator, series, local, days, tz, "airco" in flex
     )
     skip = window_dates(getattr(_tracker(coordinator), "windows", None), tz)
-    role_means = {
+    return {
         role: profiled_role_means(
             days,
             role,
@@ -2377,8 +2379,22 @@ def _add_back(
             forecast_temps=forecast_temps,
             slope=slope,
         )
-        for role in sorted(flex - modelled)
+        for role in sorted(roles)
     }
+
+
+def _add_back(
+    coordinator: Any, series: ForecastSeries, flex: frozenset[str], tz: Any
+) -> ForecastSeries:
+    """Add back every classified flexible role that is not modelled.
+
+    Boiler: mean of the same day type; airco: mean scaled by the forecast day
+    temperature; both flat 14-day mean when data is missing (see
+    ``profiled_role_means``).
+    """
+    modelled = _modelled_roles(coordinator, entry_options(coordinator))
+    steps = len(series.p50)
+    role_means = _profiled_means(coordinator, series, flex - modelled, flex, tz)
     extra = add_back_flexible([0.0] * steps, role_means, modelled)
     return replace(
         series,
@@ -2560,6 +2576,10 @@ def _boiler_quarters(
     return [profile[slot] for slot in slots]
 
 
+#: Runner reason while the weather load is scored in shadow, not yet promoted.
+FALLBACK_NOT_PROMOTED = "shadow_not_promoted"
+
+
 def _weather_load(
     coordinator: Any,
     now: datetime,
@@ -2568,22 +2588,14 @@ def _weather_load(
 ) -> ForecastSeries | None:
     """The weather-driven house load, or ``None`` to use the next source.
 
-    ``None`` when neither the option is on nor the challenger gate has
-    switched, the airco is modelled (the series is a whole-house total), an
-    input is missing or anything raises.
+    The series is composed (and scored in shadow) whenever the owner has not
+    switched the option off, but it is returned only once the promotion
+    criterion is met on the same-basis gate records. ``None`` also when the
+    airco is modelled (the series is a whole-house total), an input is missing
+    or anything raises. The latched ``switched`` flag never steers.
     """
     options = entry_options(coordinator)
-    try:
-        enabled = (
-            options.get(CONF_WEATHER_LOAD_ENABLED, DEFAULT_WEATHER_LOAD_ENABLED) is True
-            or read_gate(coordinator.ems_learned)["switched"] is True
-        )
-    except Exception as err:
-        _LOGGER.debug("EMS challenger gate not readable (%s)", err)
-        enabled = (
-            options.get(CONF_WEATHER_LOAD_ENABLED, DEFAULT_WEATHER_LOAD_ENABLED) is True
-        )
-    if not enabled:
+    if options.get(CONF_WEATHER_LOAD_ENABLED, DEFAULT_WEATHER_LOAD_ENABLED) is False:
         _set_comparison_disabled(coordinator, True)
         return None
     try:
@@ -2648,10 +2660,24 @@ def _weather_load(
         return None
     if len(series.p50) != steps:
         return None
+    _remember_challenger(coordinator, series, start)
+    if not _promotion_met(coordinator, now, view):
+        _set_fallback(coordinator, FALLBACK_NOT_PROMOTED)
+        return None
     _set_fallback(coordinator, reason)
     _remember_components(coordinator, series, components)
-    _remember_challenger(coordinator, series, start)
     return series
+
+
+def _promotion_met(coordinator: Any, now: datetime, view: RefreshView) -> bool:
+    """Whether the weather load has proven itself; ``False`` on any error."""
+    try:
+        records = read_gate(coordinator.ems_learned)["recent"]
+        today = now.astimezone(view.tz).date()
+        return promotion_status(records, today)["criterion_met"] is True
+    except Exception as err:
+        _LOGGER.debug("EMS weather load promotion not readable (%s)", err)
+        return False
 
 
 def _set_fallback(coordinator: Any, reason: str) -> None:
@@ -2723,20 +2749,40 @@ def _record_alignment(
         _LOGGER.debug("EMS load alignment not recorded (%s)", err)
 
 
+def _modelled_means(
+    coordinator: Any,
+    series: ForecastSeries,
+    flex: frozenset[str],
+    tz: Any,
+    skip_airco: bool = False,
+) -> dict[str, list[float]]:
+    """Profiled means of the modelled flexible roles (the LP plans them as assets)."""
+    roles = _modelled_roles(coordinator, entry_options(coordinator)) & flex
+    if skip_airco:
+        roles = roles - {"airco"}
+    if not roles:
+        return {}
+    return _profiled_means(coordinator, series, roles, flex, tz)
+
+
 def _skip_immature_addback(
     coordinator: Any,
     state: dict[str, Any],
     base: ForecastSeries,
     lifted: ForecastSeries,
     tz: Any,
+    modelled_means: Mapping[str, Sequence[float]] | None = None,
 ) -> ForecastSeries:
     """Keep the add-back only for quarters whose learner bucket is mature.
 
     An immature bucket returns the uncorrected legacy total, which still
     contains the flexible roles; adding their mean again would count them
-    twice. Mature quarters keep ``lifted`` exactly. The skipped quarters and
-    kWh of this plan go to ``coordinator._ems_addback_skipped`` (and, per day,
-    to the persistent counter).
+    twice. Mature quarters keep ``lifted`` exactly. The modelled roles
+    (``modelled_means``) are assets in the LP, so their means are removed from
+    the immature quarters (floored at 0): only unmodelled roles stay in the
+    total. The skipped quarters and kWh of this plan (the add-back that was not
+    added, before that removal) go to ``coordinator._ems_addback_skipped`` (and,
+    per day, to the persistent counter).
     """
     learner = BiasCorrectedLoadForecaster.from_state(
         state, FixedSeriesForecaster(None), min_samples=8
@@ -2765,11 +2811,18 @@ def _skip_immature_addback(
         _LOGGER.debug("EMS add-back skip not recorded (%s)", err)
     if not skipped:
         return lifted
+    cut = [0.0] * len(base.p50)
+    for means in (modelled_means or {}).values():
+        cut = [c + m for c, m in zip(cut, means, strict=True)]
+
+    def _immature(raw: Sequence[float]) -> list[float]:
+        return [max(0.0, r - c) for r, c in zip(raw, cut, strict=True)]
+
     return replace(
         lifted,
-        p10=_pick(base.p10, lifted.p10),
-        p50=_pick(base.p50, lifted.p50),
-        p90=_pick(base.p90, lifted.p90),
+        p10=_pick(_immature(base.p10), lifted.p10),
+        p50=_pick(_immature(base.p50), lifted.p50),
+        p90=_pick(_immature(base.p90), lifted.p90),
     )
 
 
@@ -2817,6 +2870,15 @@ def _load_series_unscaled(
                     learned_base,
                     _add_back(coordinator, learned, flex, view.tz),
                     view.tz,
+                    _modelled_means(
+                        coordinator,
+                        learned_base,
+                        flex,
+                        view.tz,
+                        # With a base model the airco is already out of the
+                        # series: never remove it twice.
+                        skip_airco=choice.variant == VARIANT_AIRCO_BASE,
+                    ),
                 )
         _record_alignment(coordinator, learned_base, learned, flex, view.tz)
     except Exception as err:
@@ -2967,7 +3029,13 @@ def _extended_load(
     if view is not None and history:
         try:
             modelled = extend_load_days(
-                view.tz, now, load, view.today + timedelta(days=2), 2, history
+                view.tz,
+                now,
+                load,
+                view.today + timedelta(days=2),
+                2,
+                history,
+                is_holiday=is_dutch_public_holiday,
             )
         except Exception:
             _LOGGER.debug("Day-type load extension failed", exc_info=True)
@@ -3112,18 +3180,49 @@ def _planner_power_limits(
         return _margin_charge(charge), _margin_discharge(coordinator, discharge)
 
 
+def _monotone_charge_ceiling(
+    rows: Iterable[tuple[float, float]], scalar_kw: Any
+) -> tuple[tuple[float, float], ...]:
+    """Conservative non-increasing form of a learned charge ceiling table.
+
+    A running minimum from the lowest band upwards (no band above a learned
+    value at a lower SoC), every row clamped to the scalar planner charge limit,
+    and a single row starting at 0 % extended to the next band start so it stays
+    active. A single row above 0 % stays as it is (ignored by the battery).
+    """
+    out: list[tuple[float, float]] = []
+    cap = (
+        float(scalar_kw)
+        if isinstance(scalar_kw, int | float)
+        and not isinstance(scalar_kw, bool)
+        and math.isfinite(scalar_kw)
+        else math.inf
+    )
+    for start, kw in rows:
+        cap = min(cap, kw)
+        out.append((start, cap))
+    if len(out) == 1 and out[0][0] == 0.0:
+        later = [b for b in charge_band_starts() if b > 0.0]
+        if later:
+            out.append((later[0], out[0][1]))
+    return tuple(out)
+
+
 def _charge_ceiling_bands(
-    coordinator: Any, cfg: Any, now: datetime
+    coordinator: Any, cfg: Any, now: datetime, scalar_kw: Any = None
 ) -> tuple[tuple[float, float], ...]:
     """Guard-approved charge ceiling table for the snapshot (reads only).
 
+    The learned table is made non-increasing and clamped to ``scalar_kw`` (see
+    ``_monotone_charge_ceiling``); the raw table stays in the diagnostics.
     Empty when the learner state is missing or raises.
     """
     state = getattr(coordinator, "achievable_power", None)
     if state is None or not hasattr(state, "charge_ceiling_table"):
         return ()
     try:
-        return tuple(state.charge_ceiling_table(cfg.battery_max_charge_kw, now))
+        rows = tuple(state.charge_ceiling_table(cfg.battery_max_charge_kw, now))
+        return _monotone_charge_ceiling(rows, scalar_kw)
     except Exception:
         _LOGGER.debug("Charge ceiling table not built", exc_info=True)
         return ()
@@ -3402,7 +3501,9 @@ def snapshot_from_refresh(
         ),
         battery_max_charge_kw=power_limits[0],
         battery_max_discharge_kw=power_limits[1],
-        battery_charge_ceiling_bands=_charge_ceiling_bands(coordinator, cfg, now),
+        battery_charge_ceiling_bands=_charge_ceiling_bands(
+            coordinator, cfg, now, power_limits[0]
+        ),
         battery_round_trip_efficiency_percent=(
             cfg.battery_round_trip_efficiency_percent
         ),
@@ -3929,6 +4030,33 @@ def _ev_manual_mode_blocked(coordinator: Any) -> str | None:
     return code if code == BLOCKER_MODE_TRIAL else None
 
 
+def _plan_energy(plan: Any) -> dict[str, float]:
+    return {
+        "charge_kwh": round(sum(float(s.charge_ac_kwh) for s in plan.steps), 3),
+        "discharge_kwh": round(sum(float(s.discharge_ac_kwh) for s in plan.steps), 3),
+    }
+
+
+def _lp_shadow_record(shadow: Any, baseline: Any) -> dict[str, Any]:
+    """The ``write_feasibility.lp_shadow`` block of one shadow pre-pass."""
+    second = shadow.second_plan
+    with_cost = shadow.cost_with if second is not None else None
+    without = shadow.cost_without
+    return {
+        "solves": shadow.solves,
+        "forbidden_hold_quarters": shadow.forbidden_hold_quarters,
+        "cost_without": without,
+        "cost_with": with_cost,
+        "cost_difference": (
+            with_cost - without
+            if with_cost is not None and without is not None
+            else None
+        ),
+        "energy_without": _plan_energy(baseline),
+        "energy_with": _plan_energy(second) if with_cost is not None else None,
+    }
+
+
 #: Freshness rule for the EV power that is deducted from the import cap: the
 #: reading must be ``HEALTH_OK`` under ``assess_reading`` with this maximum age.
 EV_LOAD_MAX_AGE_S = DEFAULT_MAX_READING_AGE_S
@@ -3965,6 +4093,9 @@ class ShadowRunner:
     last_outcome: PlannerOutcome | None = None
     #: Write-budget pre-pass record of the last real solve (diagnostics), or ``None``.
     write_budget: dict[str, Any] | None = None
+    #: Shadow run of the write-budget pre-pass while the option is off (the
+    #: ``write_feasibility.lp_shadow`` block), or ``None``; cleared every run.
+    write_budget_shadow: dict[str, Any] | None = None
     #: Latest round that produced no plan (since start; survives success and the
     #: suspend reset): ``at``, ``status``, ``reason``, ``input_reason`` (closed enums).
     last_failure: dict[str, Any] | None = None
@@ -4028,7 +4159,8 @@ class ShadowRunner:
     evidence_sections_written: int = 0
     evidence_quarters_recorded: int = 0
     evidence_quarters_filled: int = 0
-    #: ``"learned"`` or ``"legacy"``: where the last LP load series came from.
+    #: ``"weather"``, ``"learned"`` or ``"legacy"``: where the last LP load series
+    #: came from.
     load_source: str | None = None
     #: ``"corrected"`` or ``"legacy"``: where the last LP PV series came from.
     pv_source: str | None = None
@@ -4518,13 +4650,23 @@ class ShadowRunner:
         def _infeasible(plan: Any) -> frozenset[int]:
             from .coordinator import write_budget_infeasible_steps
 
+            # Start energy of each step (the plan carries the end energy): the
+            # replay derives the planned SoC at a hold start from it.
+            starts_kwh = [float(problem.soc0_kwh)] + [
+                float(st.soc_kwh) for st in plan.steps[:-1]
+            ]
             rows = [
                 {
                     "start": r.start.isoformat(),
                     "action": r.action,
                     "battery_kw": r.battery_kwh * 4.0,
+                    "soc_start_kwh": start_kwh,
                 }
-                for r in plan_to_quarter_rows(plan, now, allow_grid)
+                for r, start_kwh in zip(
+                    plan_to_quarter_rows(plan, now, allow_grid),
+                    starts_kwh,
+                    strict=False,
+                )
             ]
             return write_budget_infeasible_steps(coordinator, rows, now)
 
@@ -4541,14 +4683,42 @@ class ShadowRunner:
             _LOGGER.debug("Write-budget pre-pass failed", exc_info=True)
             return outcome
         self.write_budget = result.to_dict()
+        if not enabled:
+            await self._async_write_budget_shadow(
+                coordinator, problem, outcome.plan, _solve, _infeasible
+            )
         if result.plan is outcome.plan:
             return outcome
         return replace(outcome, plan=result.plan)
+
+    async def _async_write_budget_shadow(
+        self,
+        coordinator: Any,
+        problem: Any,
+        baseline: Any,
+        solve: Any,
+        infeasible: Any,
+    ) -> None:
+        """Measure the constrained plan while the option is off (never applied).
+
+        Same pre-pass with ``enabled=True``; only the record
+        ``write_budget_shadow`` is set, the active plan and the ``lp_constraint``
+        record are not touched. The discharge margin of the option is not applied.
+        """
+        try:
+            shadow = await coordinator.hass.async_add_executor_job(
+                lambda: refine(problem, baseline, solve, infeasible, enabled=True)
+            )
+            self.write_budget_shadow = _lp_shadow_record(shadow, baseline)
+        except Exception:  # a shadow measurement never fails the plan
+            _LOGGER.debug("Write-budget shadow failed", exc_info=True)
+            self.write_budget_shadow = None
 
     async def async_run(
         self, coordinator: Any, now: datetime, view: RefreshView
     ) -> PlannerOutcome | None:
         """Plan once in shadow; returns the outcome, ``None`` without inputs."""
+        self.write_budget_shadow = None
         self.sync_suspension(coordinator)
         suspended = self.suspended
         steering = _live_steering(coordinator)
@@ -4736,7 +4906,7 @@ class ShadowRunner:
             except Exception:
                 _LOGGER.debug("Committed-step samples failed", exc_info=True)
             try:
-                self._record_plan_inputs(coordinator, inputs, outcome, now)
+                self._record_plan_inputs(coordinator, inputs, outcome, now, snapshot)
             except Exception:
                 _LOGGER.debug("Plan-input record failed", exc_info=True)
         if outcome.status == STATUS_OK and outcome.plan is not None:
@@ -5456,8 +5626,64 @@ class ShadowRunner:
             if imp is not None and exp is not None and _finite(imp) and _finite(exp)
         }
 
+    @staticmethod
+    def _plan_input_extras(
+        coordinator: Any, snapshot: Any, now: datetime, steps: int
+    ) -> dict[str, Any]:
+        """Per-quarter extras of the plan-input record; never raises."""
+        start = _quarter_floor(now).astimezone(UTC)
+        extras: dict[str, Any] = {"start": start.isoformat()}
+        try:
+            flags = getattr(snapshot, "price_low_confidence", None)
+            if flags:
+                extras["price_estimated"] = [
+                    bool(flags[i]) if i < len(flags) else None for i in range(steps)
+                ]
+        except Exception:
+            _LOGGER.debug("Plan-input estimated flags failed", exc_info=True)
+        try:
+            market: dict[datetime, Any] = {}
+            for q_start, q_market, _imp, _exp in coordinator.priced_quarters():
+                market[q_start.astimezone(UTC)] = q_market
+            step = timedelta(minutes=15)
+            extras["market_price"] = [
+                market.get(start + i * step) for i in range(steps)
+            ]
+        except Exception:
+            _LOGGER.debug("Plan-input market price failed", exc_info=True)
+        try:
+            weather = getattr(coordinator, "weather", None)
+            if weather is None:
+                extras["temperature_reason"] = "no_weather"
+            else:
+                selection = select_weather(
+                    start,
+                    steps,
+                    current_c=observed_outdoor_c(
+                        coordinator, entry_options(coordinator)
+                    ),
+                    **select_inputs(coordinator, weather, start),
+                )
+                if selection is None:
+                    extras["temperature_reason"] = "no_selection"
+                elif len(selection.temperature_c) != steps:
+                    extras["temperature_reason"] = "length_mismatch"
+                else:
+                    extras["temperature_c"] = list(selection.temperature_c)
+                    extras["temperature_source"] = getattr(
+                        getattr(selection, "status", None), "source", None
+                    )
+        except Exception:
+            _LOGGER.debug("Plan-input temperature failed", exc_info=True)
+        return extras
+
     def _record_plan_inputs(
-        self, coordinator: Any, inputs: Any, outcome: Any, now: datetime
+        self,
+        coordinator: Any,
+        inputs: Any,
+        outcome: Any,
+        now: datetime,
+        snapshot: Any = None,
     ) -> None:
         """Store one plan-input record per hour and on every price_set/season.
 
@@ -5469,8 +5695,15 @@ class ShadowRunner:
         hour = now.replace(minute=0, second=0, microsecond=0)
         if outcome.trigger not in (PRICE_SET, SEASON) and self._plan_input_hour == hour:
             return
+        try:
+            extras = self._plan_input_extras(
+                coordinator, snapshot, now, len(outcome.plan.steps)
+            )
+        except Exception:
+            _LOGGER.debug("Plan-input extras failed", exc_info=True)
+            extras = None
         record = build_plan_input_record(
-            inputs.problem, outcome.plan, outcome.trigger, now
+            inputs.problem, outcome.plan, outcome.trigger, now, extras
         )
         if store.append_plan_input(now.date().isoformat(), record):
             self._plan_input_hour = hour
@@ -5817,7 +6050,13 @@ class ShadowRunner:
                 (SECTION_EXECUTION, execution),
                 (
                     SECTION_QUARTER_HISTORY,
-                    history_entry(trace, capacity_kwh, meter_basis, raw_flow),
+                    history_entry(
+                        trace,
+                        capacity_kwh,
+                        meter_basis,
+                        raw_flow,
+                        self._history_prices(coordinator, trace, tz),
+                    ),
                 ),
             )
             for section, entry in entries:
@@ -5832,6 +6071,39 @@ class ShadowRunner:
             self._fill_history_gaps(store, trace, day, tz)
         except Exception:
             _LOGGER.debug("Evidence quarter record failed", exc_info=True)
+
+    @staticmethod
+    def _history_prices(
+        coordinator: Any, trace: Any, tz: Any
+    ) -> tuple[Any, Any, Any, Any]:
+        """``(export, market, price_estimated, reason)`` of a closed quarter.
+
+        Export and market price come from ``priced_quarters()`` by quarter
+        start, the estimated flag from the plan-input archive of the quarter's
+        day and the day before. A failing lookup leaves its values None.
+        """
+        export = market = estimated = reason = None
+        try:
+            priced = getattr(coordinator, "priced_quarters", None)
+            for start, mkt, _imp, exp in priced() if callable(priced) else ():
+                if start == trace.slot_start:
+                    export, market = exp, mkt
+                    break
+        except Exception:
+            _LOGGER.debug("Quarter price lookup failed", exc_info=True)
+        try:
+            store = getattr(coordinator, "evidence_store", None)
+            day = trace.slot_start.astimezone(tz).date()
+            records: list[Any] = []
+            for d in (day - timedelta(days=1), day):
+                section = (store.get_day(d.isoformat()) or {}).get(
+                    SECTION_PLAN_INPUTS
+                ) or {}
+                records.extend(section.get("records") or ())
+            estimated, reason = estimated_for(records, trace.slot_start)
+        except Exception:
+            _LOGGER.debug("Quarter estimated flag lookup failed", exc_info=True)
+        return export, market, estimated, reason
 
     @staticmethod
     def _record_shadow_boiler_row(coordinator: Any, trace: Any, tz: Any) -> None:

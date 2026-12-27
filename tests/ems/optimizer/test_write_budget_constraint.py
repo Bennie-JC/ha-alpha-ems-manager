@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -311,9 +312,10 @@ async def _runner_pass(monkeypatch, enabled, used, name="four_peaks"):
     return runner, coordinator, outcome, out, calls
 
 
-async def test_runner_off_runs_no_extra_solve(monkeypatch) -> None:  # AC-1
+async def test_runner_off_keeps_the_plan_and_record(monkeypatch) -> None:  # AC-1
+    # The only extra solve is the shadow measurement (#4398); the plan stays.
     runner, _c, outcome, out, calls = await _runner_pass(monkeypatch, False, CAP)
-    assert calls == [] and out is outcome
+    assert len(calls) == 1 and out is outcome
     assert runner.write_budget == {
         "enabled": False,
         "solves": 1,
@@ -381,3 +383,148 @@ async def test_diagnostics_lp_constraint_block(monkeypatch) -> None:  # AC-4
         "cost_with": None,
         "cost_without": None,
     }
+
+
+# --- shadow measurement while the option is off (#4398) -----------------------
+
+
+def _energy(plan):
+    return {
+        "charge_kwh": round(sum(x.charge_ac_kwh for x in plan.steps), 3),
+        "discharge_kwh": round(sum(x.discharge_ac_kwh for x in plan.steps), 3),
+    }
+
+
+async def test_shadow_with_unwritable_holds_records_both_plans(monkeypatch) -> None:
+    # AC-1, AC-2, AC-7
+    runner, coordinator, outcome, out, calls = await _runner_pass(
+        monkeypatch, False, CAP
+    )
+    assert out is outcome  # the active plan is the very same object
+    assert len(calls) == 1 and calls[0].no_hold_steps is not None
+    assert runner.write_budget == {
+        "enabled": False,
+        "solves": 1,
+        "cost_with": None,
+        "cost_without": outcome.plan.objective_eur,
+    }
+    shadow = runner.write_budget_shadow
+    assert shadow["solves"] == 2 and shadow["forbidden_hold_quarters"] > 0
+    assert shadow["cost_without"] == outcome.plan.objective_eur
+    assert shadow["cost_with"] is not None
+    assert shadow["cost_difference"] == pytest.approx(
+        shadow["cost_with"] - shadow["cost_without"]
+    )
+    assert shadow["energy_without"] == _energy(outcome.plan)
+    assert shadow["energy_with"] is not None
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _write_feasibility_block,
+    )
+
+    assert _write_feasibility_block(coordinator)["lp_shadow"] == shadow
+
+
+async def test_shadow_rejected_second_plan_is_still_measured() -> None:
+    # AC-2: the second plan does not reduce the unwritable holds
+    from custom_components.alpha_ems_manager import ems_runner
+
+    problem = FIXTURES["four_peaks"]
+    rig = Rig(CAP)
+    baseline = rig.solve(problem)
+    out = refine(
+        problem, baseline, rig.solve, lambda _p: frozenset({1, 2}), enabled=True
+    )
+    assert out.plan is baseline and out.second_plan is not None
+    record = ems_runner._lp_shadow_record(out, baseline)
+    assert record["forbidden_hold_quarters"] == 2
+    assert record["cost_with"] is not None and record["energy_with"] is not None
+
+
+async def test_shadow_nothing_to_do_is_one_solve() -> None:  # AC-3
+    from custom_components.alpha_ems_manager import ems_runner
+
+    problem = FIXTURES["four_peaks"]
+    rig = Rig(0)
+    base = rig.solve(problem)
+    out = refine(problem, base, rig.solve, lambda _p: frozenset(), enabled=True)
+    record = ems_runner._lp_shadow_record(out, base)
+    assert rig.solves == 1
+    assert record["solves"] == 1 and record["forbidden_hold_quarters"] == 0
+    assert record["cost_without"] == base.objective_eur
+    assert record["energy_without"] == _energy(base)
+    assert record["cost_with"] is None and record["cost_difference"] is None
+    assert record["energy_with"] is None
+
+
+async def test_shadow_failed_check_of_the_baseline_is_unknown() -> None:
+    from custom_components.alpha_ems_manager import ems_runner
+
+    problem = FIXTURES["four_peaks"]
+    base = solve_joint_gated(problem, time_limit_s=10.0)
+
+    def boom(_p):
+        raise RuntimeError("x")
+
+    out = refine(problem, base, boom, boom, enabled=True)
+    record = ems_runner._lp_shadow_record(out, base)
+    assert record["forbidden_hold_quarters"] is None and record["solves"] == 1
+
+
+async def test_shadow_solver_failure_keeps_the_plan(monkeypatch) -> None:  # AC-4
+    from custom_components.alpha_ems_manager import ems_runner
+
+    real = ems_runner.solve_joint_gated
+
+    def failing(problem, time_limit_s=None):
+        if problem.no_hold_steps is not None:
+            raise SolveError("forced")
+        return real(problem, time_limit_s=time_limit_s)
+
+    _r, _c, outcome, _out, _calls = await _runner_pass(monkeypatch, False, CAP)
+    monkeypatch.setattr(ems_runner, "solve_joint_gated", failing)
+    runner2 = ems_runner.ShadowRunner()
+    coordinator = _coordinator(False, CAP)
+    inputs = SimpleNamespace(problem=FIXTURES["four_peaks"], fallback_problem=None)
+    out2 = await runner2._async_write_budget(coordinator, NOW, inputs, outcome)
+    assert out2 is outcome and out2.status == "ok"
+    shadow = runner2.write_budget_shadow
+    assert shadow["solves"] == 2 and shadow["forbidden_hold_quarters"] > 0
+    assert shadow["cost_without"] == outcome.plan.objective_eur
+    assert shadow["energy_without"] == _energy(outcome.plan)
+    assert shadow["cost_with"] is None and shadow["cost_difference"] is None
+    assert shadow["energy_with"] is None
+
+
+async def test_shadow_option_on_is_none(monkeypatch) -> None:  # AC-5, AC-6
+    runner, coordinator, outcome, out, calls = await _runner_pass(
+        monkeypatch, True, CAP
+    )
+    assert runner.write_budget_shadow is None
+    assert len(calls) == 1 and out.plan is not outcome.plan
+    assert runner.write_budget["enabled"] is True and runner.write_budget["solves"] == 2
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _write_feasibility_block,
+    )
+
+    assert _write_feasibility_block(coordinator)["lp_shadow"] is None
+
+
+async def test_shadow_record_is_cleared_by_the_next_run(monkeypatch) -> None:
+    # AC-5: async_run clears it before any early return
+    from datetime import datetime as _dt
+
+    from custom_components.alpha_ems_manager import ems_runner
+
+    runner, _c, _o, _out, _calls = await _runner_pass(monkeypatch, False, CAP)
+    assert runner.write_budget_shadow is not None
+
+    class _Stop(Exception):
+        pass
+
+    def stop(_self, _c):
+        raise _Stop
+
+    monkeypatch.setattr(ems_runner.ShadowRunner, "sync_suspension", stop)
+    with pytest.raises(_Stop):
+        await runner.async_run(SimpleNamespace(), _dt(2027, 1, 5, tzinfo=UTC), None)
+    assert runner.write_budget_shadow is None

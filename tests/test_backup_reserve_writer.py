@@ -2477,3 +2477,27 @@ def test_corrupt_stored_hold_benefit_is_ignored(bad) -> None:
         writer.note_hold_benefit(target, value)
     assert writer.last_hold_benefit is None
     assert writer.hold_benefit_unsaved is False
+
+
+async def test_snapshot_age_is_never_negative_after_a_later_readback_only_refresh(
+    hub, armed_constants
+) -> None:
+    """The read-only refresh stamps _readback_at after the last step's _now."""
+    driver = await _armed_driver(hub)
+    step_now = driver.writer._now
+    assert step_now is not None
+    await driver.writer.async_refresh_readback_only(step_now + 800)
+    assert driver.writer._readback_at == step_now + 800
+    assert driver.writer._now == step_now
+    snap = driver.writer.snapshot()
+    assert snap["readback_age_s"] == 0.0
+
+
+async def test_snapshot_differs_since_is_never_negative(hub, armed_constants) -> None:
+    driver = await _armed_driver(hub)
+    writer = driver.writer
+    step_now = writer._now
+    assert step_now is not None
+    writer._differs_since = step_now + 800
+    writer._readback_differs = lambda ref: True  # type: ignore[method-assign]
+    assert writer.snapshot()["readback_target_differs_since_s"] == 0.0

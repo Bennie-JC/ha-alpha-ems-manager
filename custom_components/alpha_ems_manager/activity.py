@@ -120,6 +120,7 @@ from .const import (
     EXECUTION_STOP_NO_BATTERY_PLAN,
     EXECUTION_STOP_OWNERSHIP_CONFLICT,
     EXECUTION_STOP_PLAN_REPLACED,
+    EXECUTION_STOP_QUARTER_DECISION_HOLD,
     EXECUTION_STOP_QUARTER_EXPIRED,
     EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN,
     EXECUTION_STOP_QUARTER_TARGET_REACHED,
@@ -218,6 +219,7 @@ _CANCEL_REASONS: dict[str, str] = {
     # "Plan Replaced" -- the R10 shape, and the reason the reachability test in
     # ``test_const_vocabularies`` exists.
     EXECUTION_STOP_QUARTER_EXPIRED: "Window Expired",
+    EXECUTION_STOP_QUARTER_DECISION_HOLD: "Decision Hold",
     EXECUTION_STOP_NO_BATTERY_PLAN: "Plan Withdrawn",
 }
 

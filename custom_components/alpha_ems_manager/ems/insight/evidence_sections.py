@@ -209,6 +209,7 @@ def history_entry(
     capacity_kwh: float | None = None,
     meter_basis: tuple[float | None, str | None] = (None, None),
     raw_flow: tuple[float, float] | None = None,
+    prices: tuple[Any, Any, Any, Any] | None = None,
 ) -> dict[str, Any]:
     """The ``quarter_history`` row: plain numbers, strings, bools or None.
 
@@ -227,7 +228,18 @@ def history_entry(
     ``raw_flow`` is ``(charge_kwh, discharge_kwh)`` integrated without the noise
     floor, None without enough coverage; ``raw_battery_command`` says the quarter
     had an EMS battery command.
+    ``prices`` is ``(export_price, market_price, price_estimated,
+    price_estimated_reason)`` (None: all unknown). ``grid_net_kwh`` is
+    ``measured_grid_kw * 0.25`` (import positive, export negative): a net mean of
+    instant samples, so approximate; None when the grid power is unknown.
     """
+    export_price, market_price, estimated, estimated_reason = prices or (
+        None,
+        None,
+        None,
+        None,
+    )
+    grid_kw = getattr(trace, "measured_grid_kw", None)
     planned = trace.planned_battery_kwh
     soc_delta, soc_mismatch = soc_cross_check(
         trace.measured_battery_kwh,
@@ -250,6 +262,11 @@ def history_entry(
         "planned_battery_kw": None if planned is None else planned / _QUARTER_H,
         "planned_battery_kwh": planned,
         "price": trace.price,
+        "export_price_eur_kwh": export_price if _is_number(export_price) else None,
+        "market_price_eur_kwh": market_price if _is_number(market_price) else None,
+        "grid_net_kwh": grid_kw * _QUARTER_H if _is_number(grid_kw) else None,
+        "price_estimated": estimated,
+        "price_estimated_reason": estimated_reason,
         "measured_battery_kw": trace.measured_battery_kw,
         "measured_battery_kwh": trace.measured_battery_kwh,
         "measured_source": trace.measured_source,
@@ -319,6 +336,11 @@ def no_trace_history_entry(
         "planned_battery_kw": None,
         "planned_battery_kwh": None,
         "price": None,
+        "export_price_eur_kwh": None,
+        "market_price_eur_kwh": None,
+        "grid_net_kwh": None,
+        "price_estimated": None,
+        "price_estimated_reason": None,
         "measured_battery_kw": measured_battery_kw,
         "measured_battery_kwh": None,
         "measured_source": None,

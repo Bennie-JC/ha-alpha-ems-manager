@@ -235,11 +235,35 @@ _DECISION_CARRIES = {
 }
 
 
+def recovery_run_exempt_from_hold(
+    *,
+    recovery_open: bool,
+    running: bool,
+    soc_percent: float | None,
+    floor_percent: float | None,
+) -> bool:
+    """Return whether a running recovery charge is kept beside a hold (#4401).
+
+    Below the reserve, a recovery run already running on an open recovery row is
+    stopped neither by the tick nor by the refresh because of a hold decision,
+    whatever the hold reason. When a recovery charge may *start* is unchanged.
+    The one helper both cadences call.
+    """
+    return bool(
+        recovery_open
+        and running
+        and soc_percent is not None
+        and floor_percent is not None
+        and soc_percent < floor_percent
+    )
+
+
 def align_with_decision(
     intent: ControlIntent | None,
     decision: QuarterDecision | None,
     *,
     recovery_charge: bool = False,
+    hold_exempt_recovery: bool = False,
 ) -> ControlIntent | None:
     """Return ``intent`` only as far as the frozen quarter decision allows.
 
@@ -261,6 +285,12 @@ def align_with_decision(
     if intent is None or decision is None:
         return intent
     if not intent.moves_battery:
+        return intent
+    if (
+        hold_exempt_recovery
+        and intent.action == "charge"
+        and decision.action == ACTION_HOLD
+    ):
         return intent
     if (
         recovery_charge

@@ -1865,11 +1865,13 @@ def test_export_energy_value_and_net_come_from_the_action_quarters():
     assert steps[12].export_kwh == 1.2 and attrs["energy_basis"]
 
 
-def test_action_without_a_matching_quarter_keeps_the_old_values():
+def test_action_without_a_matching_quarter_is_none_not_the_target_room():
     view = _own_quarters_view()
     attrs = _attrs(view, _charge_target(13, 1, 5.0))
-    assert attrs["planned_kwh"] == 5.0
-    assert "battery_kwh_dc" not in attrs and "energy_basis" not in attrs
+    assert attrs["planned_kwh"] is None
+    assert attrs["planned_kwh_reason"] == "no_planned_energy_in_window"
+    assert attrs["expected_value_eur"] == 0.0
+    assert "battery_kwh_dc" not in attrs
 
 
 def test_idle_and_discharge_paths_keep_their_keys():

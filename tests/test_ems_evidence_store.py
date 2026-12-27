@@ -402,3 +402,75 @@ async def test_old_format_quarter_row_loads_and_passes_the_ev_helper(
     assert rows and rows[0]["quarter_start"] == old["quarter_start"]
     assert battery_discharged_during_ev(rows[0]) is False
     assert ev_discharge_quarters(rows) == []
+
+
+def _full_record(i: int, steps: int = 192, v: int = 2) -> dict[str, Any]:
+    from custom_components.alpha_ems_manager.ems.insight.plan_inputs import COLUMNS
+
+    width = len(COLUMNS) if v == 2 else 7
+    rec: dict[str, Any] = {
+        "v": v,
+        "t": f"2026-06-15T{i // 60:02d}:{i % 60:02d}:00+00:00",
+        "i": i,
+        "steps": steps,
+        "export_margin_eur_kwh": [0.1234] * steps,
+        "rows": [[-0.12345, 0.23456, 0.34567, 0.45678, 0.5, 0.6, 0.7, 0.123, 1, 12.5]]
+        * steps,
+    }
+    if v == 2:
+        rec["columns"] = list(COLUMNS)
+    else:
+        rec["rows"] = [r[:width] for r in rec["rows"]]
+    return rec
+
+
+def test_budget_has_headroom_for_48_full_size_records() -> None:
+    size = len(json.dumps(_full_record(0), separators=(",", ":")))
+    assert 48 * size <= ems_evidence_store.PLAN_INPUTS_MAX_BYTES_PER_DAY
+
+
+async def test_append_plan_input_drops_oldest_to_fit_budget_keeps_newest(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    monkeypatch.setattr(ems_evidence_store, "PLAN_INPUTS_MAX_BYTES_PER_DAY", 1000)
+    store = _store(hass)
+    await store.async_load()
+    for i in range(6):
+        assert store.append_plan_input("2026-06-15", _rec(i, 300))
+    records = store.get_day("2026-06-15")["plan_inputs"]["records"]
+    assert [r["i"] for r in records] == [3, 4, 5]
+    assert sum(len(json.dumps(r, separators=(",", ":"))) for r in records) <= 1000
+
+
+async def test_over_budget_record_refused_counted_others_untouched(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    monkeypatch.setattr(ems_evidence_store, "PLAN_INPUTS_MAX_BYTES_PER_DAY", 1000)
+    store = _store(hass)
+    await store.async_load()
+    assert store.append_plan_input("2026-06-15", _rec(1, 100))
+    assert store.append_plan_input("2026-06-15", _rec(2, 100))
+    assert not store.append_plan_input("2026-06-15", _rec(3, 2000))
+    assert store.plan_inputs_refused == 1
+    records = store.get_day("2026-06-15")["plan_inputs"]["records"]
+    assert [r["i"] for r in records] == [1, 2]
+
+
+async def test_v1_and_v2_records_survive_restart_without_migration(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    assert ems_evidence_store.EVIDENCE_STORAGE_VERSION == 1
+    v1 = _full_record(1, steps=4, v=1)
+    hass_storage[_key("2026-06")] = _doc(
+        "2026-06", {"2026-06-15": {"plan_inputs": {"records": [v1]}}}
+    )
+    store = _store(hass)
+    await store.async_load()
+    assert store.get_day("2026-06-15")["plan_inputs"]["records"] == [v1]
+    v2 = _full_record(2, steps=4, v=2)
+    assert store.append_plan_input("2026-06-15", v2)
+    await store.async_flush()
+    again = _store(hass)
+    await again.async_load()
+    records = again.get_day("2026-06-15")["plan_inputs"]["records"]
+    assert records == [v1, v2]

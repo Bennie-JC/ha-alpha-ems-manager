@@ -46,10 +46,11 @@ level. Evidence: `last_written_pct`, `readback_pct`, `readback_age_s`,
 `last_write_at`, `tolerance_pct`. `at` is the time of the read-back.
 
 ### `planned_discharge_executed`
-A closed quarter with `planned_action` `discharge`, no `measured_reason`, and a
+A closed quarter with `planned_action` `discharge` or `export` (a planned grid
+export quarter is booked as `export`), no `measured_reason`, and a
 measured discharge of at least `PRACTICE_DISCHARGE_MIN_KWH` (0.1 kWh) from
 `measured_battery_kwh` (negative = discharge), or `measured_battery_kw` over a
-quarter hour when the energy is missing. Evidence: `planned_kwh`, `measured_kwh`,
+quarter hour when the energy is missing. Evidence: `planned_action`, `planned_kwh`, `measured_kwh`,
 `soc_start_pct`, `soc_end_pct`, `min_kwh`. `at` is the quarter start.
 
 ### `charge_confirmed_by_soc`
@@ -58,3 +59,14 @@ A closed quarter with a charge plan (`planned_action` `charge`, or a positive
 rise of at least `PRACTICE_CHARGE_SOC_RISE_MIN_PCT` (0.5 percentage points).
 Evidence: `planned_kwh`, `soc_start_pct`, `soc_end_pct`, `soc_rise_pct`,
 `min_rise_pct`. `at` is the quarter start.
+
+## Quarter history: price and grid fields
+
+The stored `quarter_history` row (evidence store, not part of this block) has
+`export_price_eur_kwh`, `market_price_eur_kwh`, `grid_net_kwh`, `price_estimated`
+and `price_estimated_reason`. All are always present and `null` when unknown.
+`grid_net_kwh` is `measured_grid_kw * 0.25` (import positive, export negative),
+a net mean of instant samples: approximate, classify by sign only.
+`price_estimated` is 1 (local forecast) or 0 (published) from the plan-input
+archive; `price_estimated_reason` is `no_plan_input_record`, `plan_input_v1` or
+`no_flag` when it is unknown.
