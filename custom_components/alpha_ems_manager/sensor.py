@@ -274,7 +274,11 @@ from .ems.insight.destination_explainer import (
     explain_destination,
 )
 from .ems.insight.explain import REASON_KEYS
-from .ems.insight.plan_execution import STEERING_RECOVERY_GATE, daily_not_executed
+from .ems.insight.plan_execution import (
+    RING_SIZE,
+    STEERING_RECOVERY_GATE,
+    daily_not_executed,
+)
 from .ems.insight.shadow_joint import (
     REASON_NO_EV_SPEC as SHADOW_JOINT_REASON_NO_EV_SPEC,
 )
@@ -2741,6 +2745,7 @@ def _lp_plan_series_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
         "step_minutes": None if view is None else round(view.step_h * 60.0),
         "reserve_pct": _plan_reserve_pct(coordinator),
         "not_executed_today": _not_executed_today(coordinator),
+        "plan_vs_executed": _plan_vs_executed(coordinator),
         **_plan_meta(coordinator),
         **_display_only_meta(coordinator),
     }
@@ -2758,6 +2763,43 @@ def _not_executed_today(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | No
     try:
         now = dt_util.now()
         return daily_not_executed(ring, now.date(), now.tzinfo or UTC)
+    except Exception:  # a diagnostic attribute never breaks the sensor
+        return None
+
+
+def _plan_vs_executed(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
+    """Planned and executed battery kWh of today's closed quarters, aligned.
+
+    Charge is positive. ``executed_kwh`` is None for a quarter without a
+    measurement. At most ``RING_SIZE`` entries (the newest); None without a
+    trace ring. Never recorded (``UNRECORDED_ATTRIBUTES``).
+    """
+    ring = getattr(
+        getattr(getattr(coordinator, "ems_shadow", None), "plan_execution", None),
+        "traces",
+        None,
+    )
+    if ring is None:
+        return None
+    try:
+        now = dt_util.now()
+        tz = now.tzinfo or UTC
+        day = now.date()
+        todays = sorted(
+            (t for t in ring if t.slot_start.astimezone(tz).date() == day),
+            key=lambda t: t.slot_start,
+        )[-RING_SIZE:]
+        return {
+            "day": day.isoformat(),
+            "quarter_start": [t.slot_start.astimezone(tz).isoformat() for t in todays],
+            "planned_kwh": [round(t.planned_battery_kwh, 3) for t in todays],
+            "executed_kwh": [
+                None
+                if t.measured_battery_kwh is None
+                else round(t.measured_battery_kwh, 3)
+                for t in todays
+            ],
+        }
     except Exception:  # a diagnostic attribute never breaks the sensor
         return None
 
@@ -5867,7 +5909,14 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
 #: diagnostics download, and the flat ``realised_*`` projections stay recorded.
 #: ``lp_house_load_kw``: the LP load series on the expected-load sensors (#542).
 UNRECORDED_ATTRIBUTES: frozenset[str] = frozenset(
-    {"quarters", "today_accounting", "plan", "prices", "lp_house_load_kw"}
+    {
+        "quarters",
+        "today_accounting",
+        "plan",
+        "prices",
+        "lp_house_load_kw",
+        "plan_vs_executed",
+    }
 )
 
 
