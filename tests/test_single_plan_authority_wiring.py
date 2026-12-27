@@ -7,6 +7,7 @@ clock (``refresh_at`` / ``frozen``); all data is synthetic.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import replace
 
 import pytest
@@ -127,17 +128,433 @@ async def test_option_on_17_45_case_gives_an_executable_row(
     assert row.executable and row.grid_export_target_kwh == pytest.approx(1.0)
 
 
-async def test_option_off_leaves_the_schedule_as_it_was(
+def _dispatch_stops(surface) -> int:
+    return sum(
+        1
+        for call in surface.calls
+        if call.service == "turn_off"
+        and call.data["entity_id"] == "input_boolean.alphaess_helper_dispatch"
+    )
+
+
+def _c():
+    """A third publication, another campaign again, overlapping A and B."""
+    return pub(
+        t(18, 30),
+        t(20, 0),
+        {t(18, 45): 0.9, t(19, 15): 1.1},
+        "net_export",
+        "C",
+        campaign_id="camp-C",
+    )
+
+
+def _snapshot(c, surface, seen):
+    """One trace entry: the schedule, the executing quarter and the new writes."""
+    quarter = c._quarter
+    plan = c._plan
+    rows = None if plan is None else repr(_rows(c))
+    return (
+        None if plan is None else plan.plan_id,
+        None if rows is None else hashlib.sha256(rows.encode()).hexdigest()[:12],
+        None
+        if quarter is None
+        else (
+            quarter.quarter_start.strftime("%H:%M"),
+            quarter.battery_target_kwh,
+            quarter.grid_export_target_kwh,
+        ),
+        [
+            (call.service, sorted(dict(call.data).items()))
+            for call in surface.calls[seen:]
+        ],
+    )
+
+
+async def _trace(hass, config_data, frank, surface, *, option):
+    """Drive a scripted multi-publication run and record every step."""
+    c, box = await setup(hass, config_data, frank, surface, None)
+    c.config = replace(c.config, execution_single_authority=option)
+    steps = [
+        ((_a(),), "refresh", t(17, 45, 5)),
+        ((_a(),), "refresh", t(18, 0, 5)),
+        ((_a(),), "tick", t(18, 1, 10)),
+        ((_b(),), "refresh", t(18, 7, 5)),
+        ((_b(),), "tick", t(18, 8, 10)),
+        ((_b(),), "refresh", t(18, 15, 5)),
+        ((_c(),), "refresh", t(18, 22, 5)),
+        ((_c(),), "refresh", t(18, 30, 5)),
+        ((_c(),), "tick", t(18, 31, 10)),
+        ((_c(),), "refresh", t(18, 45, 5)),
+        ((_c(),), "tick", t(18, 46, 10)),
+        ((_c(),), "refresh", t(19, 0, 5)),
+        ((_c(),), "tick", t(19, 1, 10)),
+    ]
+    trace = []
+    for targets, kind, moment in steps:
+        box["targets"] = targets
+        seen = len(surface.calls)
+        await (refresh if kind == "refresh" else tick)(hass, c, surface, moment)
+        trace.append(_snapshot(c, surface, seen))
+    return trace
+
+
+#: The trace of the scripted run with the splice hook removed (the beta.113
+#: behaviour): per step the plan id, a digest of every schedule row, the
+#: executing quarter (start, battery kWh, export kWh) and the writes sent.
+GOLDEN_BETA113 = [
+    ("A", "67debf4d7761", None, []),
+    (
+        "A",
+        "67debf4d7761",
+        ("18:00", 2.0, 2.0),
+        [
+            ("turn_on", [("entity_id", "input_boolean.alpha_ems_dispatch_owner")]),
+            (
+                "select_option",
+                [
+                    ("entity_id", "input_select.alphaess_helper_dispatch_mode"),
+                    ("option", "State of Charge Control (2)"),
+                ],
+            ),
+            (
+                "set_value",
+                [
+                    ("entity_id", "input_number.alphaess_helper_dispatch_power"),
+                    ("value", 5.0),
+                ],
+            ),
+            (
+                "set_value",
+                [
+                    ("entity_id", "input_number.alphaess_helper_dispatch_cutoff_soc"),
+                    ("value", 21.0),
+                ],
+            ),
+            (
+                "set_value",
+                [
+                    ("entity_id", "input_number.alphaess_helper_dispatch_duration"),
+                    ("value", 3.0),
+                ],
+            ),
+            (
+                "turn_on",
+                [("entity_id", "input_boolean.alphaess_helper_dispatch_pv_switch")],
+            ),
+            ("turn_on", [("entity_id", "input_boolean.alphaess_helper_dispatch")]),
+        ],
+    ),
+    (
+        "A",
+        "67debf4d7761",
+        ("18:00", 2.0, 2.0),
+        [
+            (
+                "set_value",
+                [
+                    ("entity_id", "input_number.alphaess_helper_dispatch_duration"),
+                    ("value", 2.5),
+                ],
+            )
+        ],
+    ),
+    (
+        "A",
+        "67debf4d7761",
+        ("18:00", 2.0, 2.0),
+        [
+            (
+                "select_option",
+                [
+                    ("entity_id", "input_select.alphaess_helper_dispatch_mode"),
+                    ("option", "State of Charge Control (2)"),
+                ],
+            ),
+            (
+                "set_value",
+                [
+                    ("entity_id", "input_number.alphaess_helper_dispatch_power"),
+                    ("value", 5.0),
+                ],
+            ),
+            (
+                "set_value",
+                [
+                    ("entity_id", "input_number.alphaess_helper_dispatch_cutoff_soc"),
+                    ("value", 21.0),
+                ],
+            ),
+            (
+                "set_value",
+                [
+                    ("entity_id", "input_number.alphaess_helper_dispatch_duration"),
+                    ("value", 3.0),
+                ],
+            ),
+        ],
+    ),
+    (
+        "A",
+        "67debf4d7761",
+        ("18:00", 2.0, 2.0),
+        [
+            (
+                "set_value",
+                [
+                    ("entity_id", "input_number.alphaess_helper_dispatch_duration"),
+                    ("value", 2.5),
+                ],
+            )
+        ],
+    ),
+    ("A", "67debf4d7761", None, []),
+    ("A", "67debf4d7761", None, []),
+    ("A", "67debf4d7761", None, []),
+    (
+        "A",
+        "67debf4d7761",
+        None,
+        [
+            ("turn_off", [("entity_id", "input_boolean.alphaess_helper_dispatch")]),
+            (
+                "set_value",
+                [
+                    ("entity_id", "input_number.alphaess_helper_dispatch_power"),
+                    ("value", 0.0),
+                ],
+            ),
+            (
+                "set_value",
+                [
+                    ("entity_id", "input_number.alphaess_helper_dispatch_duration"),
+                    ("value", 5.0),
+                ],
+            ),
+            (
+                "set_value",
+                [
+                    ("entity_id", "input_number.alphaess_helper_dispatch_cutoff_soc"),
+                    ("value", 4.0),
+                ],
+            ),
+            (
+                "turn_on",
+                [("entity_id", "input_boolean.alphaess_helper_dispatch_pv_switch")],
+            ),
+            ("turn_off", [("entity_id", "input_boolean.alpha_ems_dispatch_owner")]),
+        ],
+    ),
+    (
+        "C",
+        "7a7be7781e5c",
+        ("18:45", 0.9, 0.9),
+        [
+            ("turn_on", [("entity_id", "input_boolean.alpha_ems_dispatch_owner")]),
+            (
+                "select_option",
+                [
+                    ("entity_id", "input_select.alphaess_helper_dispatch_mode"),
+                    ("option", "State of Charge Control (2)"),
+                ],
+            ),
+            (
+                "set_value",
+                [
+                    ("entity_id", "input_number.alphaess_helper_dispatch_power"),
+                    ("value", 3.6),
+                ],
+            ),
+            (
+                "set_value",
+                [
+                    ("entity_id", "input_number.alphaess_helper_dispatch_cutoff_soc"),
+                    ("value", 21.0),
+                ],
+            ),
+            (
+                "set_value",
+                [
+                    ("entity_id", "input_number.alphaess_helper_dispatch_duration"),
+                    ("value", 3.0),
+                ],
+            ),
+            (
+                "turn_on",
+                [("entity_id", "input_boolean.alphaess_helper_dispatch_pv_switch")],
+            ),
+            ("turn_on", [("entity_id", "input_boolean.alphaess_helper_dispatch")]),
+        ],
+    ),
+    (
+        "C",
+        "7a7be7781e5c",
+        ("18:45", 0.9, 0.9),
+        [
+            (
+                "set_value",
+                [
+                    ("entity_id", "input_number.alphaess_helper_dispatch_power"),
+                    ("value", 3.9000000000000004),
+                ],
+            ),
+            (
+                "set_value",
+                [
+                    ("entity_id", "input_number.alphaess_helper_dispatch_duration"),
+                    ("value", 2.5),
+                ],
+            ),
+        ],
+    ),
+    ("C", "7a7be7781e5c", None, []),
+    (
+        "C",
+        "7a7be7781e5c",
+        None,
+        [
+            ("turn_off", [("entity_id", "input_boolean.alphaess_helper_dispatch")]),
+            (
+                "set_value",
+                [
+                    ("entity_id", "input_number.alphaess_helper_dispatch_power"),
+                    ("value", 0.0),
+                ],
+            ),
+            (
+                "set_value",
+                [
+                    ("entity_id", "input_number.alphaess_helper_dispatch_duration"),
+                    ("value", 5.0),
+                ],
+            ),
+            (
+                "set_value",
+                [
+                    ("entity_id", "input_number.alphaess_helper_dispatch_cutoff_soc"),
+                    ("value", 4.0),
+                ],
+            ),
+            (
+                "turn_on",
+                [("entity_id", "input_boolean.alphaess_helper_dispatch_pv_switch")],
+            ),
+            ("turn_off", [("entity_id", "input_boolean.alpha_ems_dispatch_owner")]),
+        ],
+    ),
+]
+
+
+@pytest.mark.parametrize("hook", ["real", "removed", "raising"])
+async def test_option_off_matches_the_beta113_golden_trace(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+    hook,
+):
+    """AC-1: default OFF, three publications: rows, quarters and writes are golden.
+
+    ``removed`` replaces the splice by the identity (what beta.113 does);
+    ``raising`` proves the OFF path never even calls it.
+    """
+    from custom_components.alpha_ems_manager import coordinator as module
+
+    if hook == "removed":
+        monkeypatch.setattr(
+            module, "splice_affirmed_plan", lambda p, _pub, _n: (p, False)
+        )
+    elif hook == "raising":
+
+        def boom(*_a):
+            raise AssertionError("the splice ran with the option OFF")
+
+        monkeypatch.setattr(module, "splice_affirmed_plan", boom)
+    trace = await _trace(hass, config_data, frank, live_surface, option=False)
+    assert trace == GOLDEN_BETA113
+
+
+async def test_option_on_changes_the_scripted_run(
     hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
 ):
-    """AC-1: default OFF, the same scenario never splices and no diagnostics run."""
-    c, _box, _ = await _scenario(
-        hass, config_data, frank, live_surface, option=False, first=_a(), second=_b()
+    """The golden comparison is not vacuous: with the option ON the trace differs."""
+    trace = await _trace(hass, config_data, frank, live_surface, option=True)
+    assert trace != GOLDEN_BETA113
+
+
+async def test_option_on_consecutive_export_quarters_run_without_a_stop(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+):
+    """Two same-direction quarters taken from the newer plan: one continuous sale."""
+    c, _box, identity = await _scenario(
+        hass,
+        config_data,
+        frank,
+        live_surface,
+        option=True,
+        first=_a(),
+        second=_b({t(18, 30): 1.0, t(18, 45): 1.2}),
     )
     await refresh(hass, c, live_surface, t(18, 15, 5))
+    rows = {r.start: r for r in c._plan.rows}
+    assert rows[t(18, 30)].executable and rows[t(18, 45)].executable
     await refresh(hass, c, live_surface, t(18, 30, 5))
-    assert c._splice_state is None
-    assert c._plan.plan_id == "A"
+    stops_before = _dispatch_stops(live_surface)
+    assert c._quarter.grid_export_target_kwh == pytest.approx(1.0)
+    await tick(hass, c, live_surface, t(18, 31, 10))
+    await refresh(hass, c, live_surface, t(18, 45, 5))
+    assert c._quarter.quarter_start == t(18, 45)
+    assert c._quarter.grid_export_target_kwh == pytest.approx(1.2)
+    await tick(hass, c, live_surface, t(18, 46, 10))
+    assert c._carried.run_id == identity[0]
+    assert _dispatch_stops(live_surface) == stops_before
+
+
+@pytest.mark.parametrize("option", [False, True])
+async def test_same_campaign_publication_is_taken_whole_with_or_without_the_option(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    option,
+):
+    """Same campaign id: #4400 adopts the newer plan; the option changes nothing."""
+    c, box = await setup(hass, config_data, frank, live_surface, None)
+    c.config = replace(c.config, execution_single_authority=option)
+    box["targets"] = (_a(),)
+    await refresh(hass, c, live_surface, t(17, 45, 5))
+    await refresh(hass, c, live_surface, t(18, 0, 5))
+    same = pub(
+        t(18, 15),
+        t(20, 0),
+        {t(18, 30): 1.27},
+        "net_export",
+        "B",
+        campaign_id="camp-A",
+    )
+    box["targets"] = (same,)
+    await refresh(hass, c, live_surface, t(18, 15, 5))
+    assert c._plan.plan_id == "B"
     row = {r.start: r for r in c._plan.rows}[t(18, 30)]
-    assert not row.executable and row.not_executable == "lp_other_intent"
-    assert c._quarter is None
+    assert row.executable and row.grid_export_target_kwh == pytest.approx(1.27)
+
+
+async def test_option_on_restart_at_a_boundary_keeps_the_spliced_quarter(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+):
+    """A restart after the splice still executes the export row at 18:30."""
+    from .test_beta27_restart import simulate_restart
+
+    c, _box, _ = await _scenario(
+        hass, config_data, frank, live_surface, option=True, first=_a(), second=_b()
+    )
+    await refresh(hass, c, live_surface, t(18, 15, 5))
+    simulate_restart(c)
+    await refresh(hass, c, live_surface, t(18, 20, 5))
+    await refresh(hass, c, live_surface, t(18, 30, 5))
+    assert c._quarter is not None
+    assert c._quarter.quarter_start == t(18, 30)
+    assert c._quarter.grid_export_target_kwh == pytest.approx(1.27)
