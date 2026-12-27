@@ -142,7 +142,19 @@ views:
       content: '{% set h = (state_attr(''sensor.alpha_ems_lp_plan_series'', ''step_minutes'')
         | float(15)) / 60 %}
 
-        {% set ns = namespace(n=0, run=false, start=0, end=0, kwh=0, soc=none) %}
+        {% set ns = namespace(n=0, run=false, start=0, end=0, kwh=0, soc=none, balt='''',
+        bsum=0, bnone=false, breason='''') %}{% set reason_texts = {''held_at_reserve'':
+        ''battery held at the reserve'', ''no_alternative'': ''no alternative to compare
+        with'', ''chosen_worse_than_alternative'': ''chosen option is worse than the
+        alternative'', ''clamped_solver_tolerance'': ''difference within solver tolerance'',
+        ''recovery_charge'': ''recovery charge'', ''no_cost_input'': ''no cost input'',
+        ''no_hold_run_value'': ''no value for the hold quarters'', ''missing_energy_tax'':
+        ''energy tax missing'', ''missing_vat'': ''VAT missing'', ''unconfirmed_supplier_profile'':
+        ''supplier profile not confirmed'', ''no_tariff_options'': ''no tariff options'',
+        ''import_equals_export'': ''import price equals export price'', ''no_profile_for_quarter'':
+        ''no profile for this quarter'', ''no_profile_for_date'': ''no profile for
+        this date'', ''no_supplier_profile'': ''no supplier profile'', ''profile_needs_confirmation'':
+        ''profile needs confirmation''} %}
 
         {% for r in state_attr(''sensor.alpha_ems_lp_plan_series'', ''quarters'')
         | default([], true) %}
@@ -151,16 +163,27 @@ views:
         == ''self_consume'' and r[''battery_kw''] is number and r[''battery_kw'']
         < 0 %}{% if sc and ns.run %}{% set ns.end = as_timestamp(r[''start'']) + h
         * 3600 %}{% set ns.kwh = ns.kwh + (r[''battery_kw''] | abs) * h %}{% set ns.soc
-        = r[''soc_pct''] %}
+        = r[''soc_pct''] %}{% if r[''best_alternative''] != ns.balt %}{% set ns.balt
+        = '''' %}{% endif %}{% if r[''best_alternative_benefit_eur''] is number %}{%
+        set ns.bsum = ns.bsum + r[''best_alternative_benefit_eur''] %}{% elif not
+        ns.bnone %}{% set ns.bnone = true %}{% set ns.breason = r[''benefit_reason'']
+        %}{% endif %}
 
         {% elif sc and ns.n < 8 %}{% set ns.run = true %}{% set ns.start = as_timestamp(r[''start''])
         %}{% set ns.end = ns.start + h * 3600 %}{% set ns.kwh = (r[''battery_kw'']
-        | abs) * h %}{% set ns.soc = r[''soc_pct''] %}
+        | abs) * h %}{% set ns.soc = r[''soc_pct''] %}{% set ns.balt = r[''best_alternative'']
+        %}{% set ns.bsum = r[''best_alternative_benefit_eur''] if r[''best_alternative_benefit_eur'']
+        is number else 0 %}{% set ns.bnone = r[''best_alternative_benefit_eur''] is
+        not number %}{% set ns.breason = r[''benefit_reason''] %}
 
         {% else %}{% if ns.run %}{% set ns.n = ns.n + 1 %}- {{ ns.start | timestamp_custom(''%H:%M'')
         }}–{{ ns.end | timestamp_custom(''%H:%M'') }} Battery covers house load, ≈
         {{ ''%.2f'' | format(ns.kwh) }} kWh{% if ns.soc is number %}, expected SoC
-        {{ ns.soc | round(0) | int }} %{% endif %}
+        {{ ns.soc | round(0) | int }} %{% endif %}{% if ns.bnone %}{% set code = ns.breason
+        or '''' %} | not calculated ({{ reason_texts[code] if code in reason_texts
+        else (''no reason reported'' ~ ('' ('' ~ code ~ '')'' if code else ''''))
+        }}){% else %} | {{ ns.balt or ''-'' }}: {{ ''%.2f'' | format(ns.bsum) }} EUR{%
+        endif %}
 
         {% set ns.run = false %}{% endif %}{% if ns.n < 8 and as_timestamp(r[''start''])
         >= as_timestamp(now()) %}
@@ -171,25 +194,41 @@ views:
         ns.n + 1 %}- {{ as_timestamp(r[''start'']) | timestamp_custom(''%H:%M'') }}
         Charge from grid, {{ ''%.2f'' | format(kwh) }} kWh, {{ ''%.3f'' | format(r[''import_price''])
         }} EUR/kWh{% if r[''soc_pct''] is number %}, expected SoC {{ r[''soc_pct'']
-        | round(0) | int }} %{% endif %}
+        | round(0) | int }} %{% endif %}{% if r[''best_alternative_benefit_eur'']
+        is number %} | {{ r[''best_alternative''] or ''-'' }}: {{ ''%.2f'' | format(r[''best_alternative_benefit_eur''])
+        }} EUR{% else %}{% set code = r[''benefit_reason''] or '''' %} | not calculated
+        ({{ reason_texts[code] if code in reason_texts else (''no reason reported''
+        ~ ('' ('' ~ code ~ '')'' if code else '''')) }}){% endif %}
 
         {% elif r[''action''] == ''charge'' %}{% set ns.n = ns.n + 1 %}- {{ as_timestamp(r[''start''])
         | timestamp_custom(''%H:%M'') }} Charge from solar, {{ ''%.2f'' | format(kwh)
         }} kWh, {{ ''%.3f'' | format(r[''import_price'']) }} EUR/kWh{% if r[''soc_pct'']
         is number %}, expected SoC {{ r[''soc_pct''] | round(0) | int }} %{% endif
-        %}
+        %}{% if r[''best_alternative_benefit_eur''] is number %} | {{ r[''best_alternative'']
+        or ''-'' }}: {{ ''%.2f'' | format(r[''best_alternative_benefit_eur'']) }}
+        EUR{% else %}{% set code = r[''benefit_reason''] or '''' %} | not calculated
+        ({{ reason_texts[code] if code in reason_texts else (''no reason reported''
+        ~ ('' ('' ~ code ~ '')'' if code else '''')) }}){% endif %}
 
         {% elif r[''action''] == ''discharge'' %}{% set ns.n = ns.n + 1 %}- {{ as_timestamp(r[''start''])
         | timestamp_custom(''%H:%M'') }} Discharge to the house, {{ ''%.2f'' | format(kwh)
         }} kWh, {{ ''%.3f'' | format(r[''export_price'']) }} EUR/kWh{% if r[''soc_pct'']
         is number %}, expected SoC {{ r[''soc_pct''] | round(0) | int }} %{% endif
-        %}
+        %}{% if r[''best_alternative_benefit_eur''] is number %} | {{ r[''best_alternative'']
+        or ''-'' }}: {{ ''%.2f'' | format(r[''best_alternative_benefit_eur'']) }}
+        EUR{% else %}{% set code = r[''benefit_reason''] or '''' %} | not calculated
+        ({{ reason_texts[code] if code in reason_texts else (''no reason reported''
+        ~ ('' ('' ~ code ~ '')'' if code else '''')) }}){% endif %}
 
         {% elif r[''action''] == ''export'' %}{% set ns.n = ns.n + 1 %}- {{ as_timestamp(r[''start''])
         | timestamp_custom(''%H:%M'') }} Export (battery discharge), {{ ''%.2f'' |
         format(kwh) }} kWh, {{ ''%.3f'' | format(r[''export_price'']) }} EUR/kWh{%
         if r[''soc_pct''] is number %}, expected SoC {{ r[''soc_pct''] | round(0)
-        | int }} %{% endif %}
+        | int }} %{% endif %}{% if r[''best_alternative_benefit_eur''] is number %}
+        | {{ r[''best_alternative''] or ''-'' }}: {{ ''%.2f'' | format(r[''best_alternative_benefit_eur''])
+        }} EUR{% else %}{% set code = r[''benefit_reason''] or '''' %} | not calculated
+        ({{ reason_texts[code] if code in reason_texts else (''no reason reported''
+        ~ ('' ('' ~ code ~ '')'' if code else '''')) }}){% endif %}
 
         {% endif %}
 
@@ -200,7 +239,11 @@ views:
         {% if ns.run %}{% set ns.n = ns.n + 1 %}- {{ ns.start | timestamp_custom(''%H:%M'')
         }}–{{ ns.end | timestamp_custom(''%H:%M'') }} Battery covers house load, ≈
         {{ ''%.2f'' | format(ns.kwh) }} kWh{% if ns.soc is number %}, expected SoC
-        {{ ns.soc | round(0) | int }} %{% endif %}
+        {{ ns.soc | round(0) | int }} %{% endif %}{% if ns.bnone %}{% set code = ns.breason
+        or '''' %} | not calculated ({{ reason_texts[code] if code in reason_texts
+        else (''no reason reported'' ~ ('' ('' ~ code ~ '')'' if code else ''''))
+        }}){% else %} | {{ ns.balt or ''-'' }}: {{ ''%.2f'' | format(ns.bsum) }} EUR{%
+        endif %}
 
         {% set ns.run = false %}{% endif %}{% if ns.n == 0 %}No actions planned.{%
         endif %}

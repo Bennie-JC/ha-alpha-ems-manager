@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Docs (en and nl) and the option help text for `grid_connection_a_per_phase` now state that it sets the effective import limit of the executed plan and the battery charge guard, not only the shadow joint plan. The docs describe the executed-plan cap, the EV deduction (`ev_load_deducted_kw`, `cap_applied`, `cap_dropped`), the `grid_import_guard` block and the optional per-phase grid power sensors (#4431).
+
 ## [1.0.0-beta.113]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.113.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.113.md). Publish as a full release (Latest) with `prerelease` set to false.

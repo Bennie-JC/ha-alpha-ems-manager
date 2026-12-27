@@ -634,6 +634,7 @@ from .discharge_cutoff_read import discharge_cutoff_entity_pending
 from .dispatch import (
     ChargeLimits,
     QuarterProgress,
+    balance_block,
     deadman_minutes,
     decide_for_intent,
     permitted_sign,
@@ -6854,6 +6855,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             payload.update(setpoint.as_dict())
         payload.update(coherence.as_dict())
         payload.update(self._authorisation_block())
+        # Additive sibling block: the four quantities with their basis named.
+        payload["balance"] = (
+            None
+            if live is None
+            else balance_block(
+                house_load_kw=live[0],
+                pv_kw=live[1],
+                net_grid_kw=live[2],
+                limit_reason=str(payload["dispatch_limited_by"]),
+            )
+        )
         return payload
 
     @callback

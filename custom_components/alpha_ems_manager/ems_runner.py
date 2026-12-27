@@ -5723,6 +5723,8 @@ class ShadowRunner:
 
         Approximation: for slot 0 the measured ``soc0_kwh`` (taken mid-quarter)
         starts a full-quarter step; for slot 1 the start is the LP projection.
+        With ``plan_quarter_start_soc_anchor`` on (and a usable anchor) the bridge
+        sets ``soc0_kwh`` to the quarter-start SoC, so this approximation is gone.
         """
         problem = inputs.problem
         k = 1

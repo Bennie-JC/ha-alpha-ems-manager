@@ -207,3 +207,64 @@ def test_dispatch_writes_in_the_last_hour_are_counted(freezer) -> None:
     assert (
         AlphaEmsCoordinator.dispatch_diagnostics(fake)["dispatch_writes_last_hour"] == 2
     )
+
+
+# --- the named balance block of the controller diagnostics (issue #4499)
+BALANCE_KEYS = {"battery_kw", "pv_kw", "house_kw", "net_grid_kw", "limit_reason"}
+PRE_EXISTING = (
+    "controller_refresh_at",
+    "house_load_kw",
+    "pv_kw",
+    "actual_grid_kw",
+    "dispatch_power_deadband_kw",
+    "last_tick",
+    "refresh_decision",
+    "desired_grid_kw",
+    "dispatch_limited_by",
+    "update_needed",
+)
+
+
+@pytest.mark.parametrize(
+    ("house", "pv", "grid"),
+    [(1.2, 0.0, 0.2), (0.8, 3.1, -2.3), (2.0, 0.5, -0.4), (0.0, 0.0, 0.0)],
+)
+async def test_controller_block_carries_the_named_balance(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    freezer,
+    house: float,
+    pv: float,
+    grid: float,
+) -> None:
+    freezer.move_to(NOW)
+    coordinator = await stage_b_coordinator(hass, setup_integration)
+    coordinator._live_kw = lambda: (house, pv, grid)
+    block = coordinator._controller_block(None, NOW)
+    balance = block["balance"]
+    assert set(balance) == BALANCE_KEYS
+    assert balance["limit_reason"] == block["dispatch_limited_by"]
+    assert balance["house_kw"] == pytest.approx(house, abs=1e-3)
+    assert balance["pv_kw"] == pytest.approx(pv, abs=1e-3)
+    assert balance["net_grid_kw"] == pytest.approx(grid, abs=1e-3)
+    total = balance["battery_kw"] + balance["pv_kw"] - balance["house_kw"]
+    assert total == pytest.approx(-balance["net_grid_kw"], abs=0.001)
+    # Golden: every pre-existing key and value is unchanged.
+    assert block["house_load_kw"] == round(house, 3)
+    assert block["pv_kw"] == round(pv, 3)
+    assert block["actual_grid_kw"] == round(grid, 3)
+    for key in PRE_EXISTING:
+        assert key in block, key
+    assert block["desired_grid_kw"] is None
+    assert block["update_needed"] is False
+
+
+async def test_balance_is_none_without_a_live_reading(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, freezer
+) -> None:
+    freezer.move_to(NOW)
+    coordinator = await stage_b_coordinator(hass, setup_integration)
+    coordinator._live_kw = lambda: None
+    block = coordinator._controller_block(None, NOW)
+    assert block["balance"] is None
+    assert block["actual_grid_kw"] is None

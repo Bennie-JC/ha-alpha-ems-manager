@@ -360,6 +360,7 @@ def test_upcoming_merges_self_consume_discharge_into_one_block():
     out, lines = _upcoming_lines(
         [_sc(900, -0.41, soc=50.0), _sc(1800, -1.35, soc=40.0)]
     )
+    lines = [x.split(" | ")[0] for x in lines]  # the benefit suffix: #4529
     assert lines == [
         "- t900\u2013t2700 Battery covers house load, \u2248 0.44 kWh, "
         "expected SoC 40 %"
@@ -432,6 +433,7 @@ def test_upcoming_shows_self_consume_from_real_lp_series_rows():
     out = env.from_string(_plan_section()[1]["content"]).render()
     start = int(anchor.timestamp())
     lines = [x for x in out.splitlines() if x.startswith("- ")]
+    lines = [x.split(" | ")[0] for x in lines]  # the benefit suffix: #4529
     assert lines == [
         f"- t{start}\u2013t{start + 1800} Battery covers house load, \u2248 0.75 kWh"
     ]
@@ -648,14 +650,17 @@ def test_upcoming_self_consume_run_ends_before_a_grid_charge_in_time_order():
 
 def test_upcoming_self_consume_run_at_series_end_is_flushed():
     _, lines = _upcoming_lines([_sc(900, 0.0, action="hold"), _sc(1800, -1.0)])
+    lines = [x.split(" | ")[0] for x in lines]  # the benefit suffix: #4529
     assert lines == ["- t1800\u2013t2700 Battery covers house load, \u2248 0.25 kWh"]
 
 
 def test_upcoming_skips_a_past_self_consume_quarter_without_starting_a_run():
     # now() is 0: a run in progress (start <= now) is shown in the now-line only.
     _, lines = _upcoming_lines([_sc(-1800, -4.0), _sc(-900, -1.0), _sc(0, -2.0)])
+    lines = [x.split(" | ")[0] for x in lines]  # the benefit suffix: #4529
     assert lines == ["- t0\u2013t900 Battery covers house load, \u2248 0.50 kWh"]
     _, lines = _upcoming_lines([_sc(-1800, -4.0), _sc(900, -2.0)])
+    lines = [x.split(" | ")[0] for x in lines]
     assert lines == ["- t900\u2013t1800 Battery covers house load, \u2248 0.50 kWh"]
 
 
@@ -739,6 +744,7 @@ def test_upcoming_finds_the_natural_deficit_block_in_real_lp_series_rows():
     battery_kwh = abs(rows[0]["battery_kw"]) * 0.25
     lines = [x for x in out.splitlines() if x.startswith("- ")]
     # The deficit quarter is one block; the PV-surplus charge is a separate line.
+    lines = [x.split(" | ")[0] for x in lines]  # the benefit suffix: #4529
     assert lines[0] == (
         f"- t{start}\u2013t{start + 900} Battery covers house load, "
         f"\u2248 {battery_kwh:.2f} kWh"
@@ -1044,6 +1050,7 @@ def test_self_consume_run_in_progress_is_only_in_the_now_line():
     quarters = [_sc(0, -1.0), _sc(900, -1.0), _sc(1800, 0.0, action="hold")]
     now_line, lines = _render_cards(quarters, now=100)
     assert "Battery covers house load, 1.0 kW" in now_line
+    lines = [x.split(" | ")[0] for x in lines]  # the benefit suffix: #4529
     assert lines == ["- t900\u2013t1800 Battery covers house load, \u2248 0.25 kWh"]
 
 
@@ -1255,3 +1262,158 @@ def test_every_reason_code_p2246_emits_is_in_decision_reason_codes():
         assert code in DECISION_REASON_CODES, code
     assert "recovery_charge" in DECISION_REASON_CODES
     assert "no_cost_input" in DECISION_REASON_CODES
+
+
+# --- #4529: best alternative and benefit per upcoming line ---------------------
+
+
+def _render_upcoming(rows, language="en"):
+    from datetime import UTC, datetime
+
+    from tests.test_lp_plan_series import ANCHOR
+
+    env = Environment()
+    states = {PLAN: {"state": "x", "attrs": {"quarters": rows, "step_minutes": 15}}}
+    env.globals["states"] = lambda e: states[e]["state"]
+    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["as_timestamp"] = lambda v: (
+        datetime.fromisoformat(v).timestamp() if isinstance(v, str) else v
+    )
+    env.globals["now"] = lambda: ANCHOR.astimezone(UTC).isoformat()
+    env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
+    out = env.from_string(_plan_section(language=language)[1]["content"]).render()
+    return [x for x in out.splitlines() if x.startswith("- ")]
+
+
+def _alt_rows(start, specs):
+    """Hand-made self_consume rows: (alternative, benefit, reason) per row."""
+    return [
+        {
+            "start": start + 900 * i,
+            "action": "self_consume",
+            "battery_kw": -1.0,
+            "soc_pct": 50.0,
+            "best_alternative": alt,
+            "best_alternative_benefit_eur": benefit,
+            "benefit_reason": reason,
+        }
+        for i, (alt, benefit, reason) in enumerate(specs)
+    ]
+
+
+def test_upcoming_lines_show_alternative_and_benefit_from_real_rows():
+    from custom_components.alpha_ems_manager.ems_plan_view import lp_series_rows
+    from tests.test_lp_plan_series import _benefit_view, _Limits
+
+    rows = lp_series_rows(_benefit_view(), _Limits())
+    lines = _render_upcoming(rows)
+    # charge (0), export (3, 4) and the self_consume quarter (7); hold is skipped
+    assert len(lines) == 4
+    for line, k in zip(lines, (0, 3, 4, 7), strict=True):
+        r = rows[k]
+        if r["best_alternative_benefit_eur"] is None:
+            assert " | not calculated (" in line
+        else:
+            assert line.endswith(
+                f" | {r['best_alternative']}: "
+                f"{r['best_alternative_benefit_eur']:.2f} EUR"
+            )
+
+
+def test_upcoming_lines_without_benefit_show_translated_reason_from_real_rows():
+    from dataclasses import replace
+
+    from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+        TariffAssessment,
+    )
+    from custom_components.alpha_ems_manager.ems_plan_view import lp_series_rows
+    from tests.test_lp_plan_series import _benefit_view, _Limits
+
+    unconfirmed = replace(
+        _benefit_view(), tariff_assessment=TariffAssessment(False, ("missing_vat",))
+    )
+    lines = _render_upcoming(lp_series_rows(unconfirmed, _Limits()))
+    assert lines and all(" | not calculated (VAT missing)" in x for x in lines)
+    lines = _render_upcoming(lp_series_rows(unconfirmed, _Limits()), language="nl")
+    assert all(" | niet berekend (btw ontbreekt)" in x for x in lines)
+
+    no_wear = replace(_benefit_view(), wear_eur_per_ac_kwh=None)
+    lines = _render_upcoming(lp_series_rows(no_wear, _Limits()))
+    assert lines and all(" | not calculated (no cost input)" in x for x in lines)
+
+    unknown = replace(
+        _benefit_view(), tariff_assessment=TariffAssessment(False, ("brand_new",))
+    )
+    lines = _render_upcoming(lp_series_rows(unknown, _Limits()))
+    assert all("not calculated (no reason reported (brand_new))" in x for x in lines)
+
+
+def test_upcoming_self_consume_run_shows_the_summed_benefit():
+    from tests.test_lp_plan_series import ANCHOR
+
+    start = int(ANCHOR.timestamp()) + 900
+    rows = _alt_rows(start, [("hold", 0.10, None), ("hold", 0.25, None)])
+    rows = [dict(r, start=_iso(r["start"])) for r in rows]
+    lines = _render_upcoming(rows)
+    assert len(lines) == 1
+    assert "Battery covers house load" in lines[0]
+    assert lines[0].endswith(" | hold: 0.35 EUR")
+
+
+def _iso(ts):
+    from datetime import UTC, datetime
+
+    return datetime.fromtimestamp(ts, UTC).isoformat()
+
+
+def test_upcoming_self_consume_run_with_a_none_is_not_calculated():
+    from tests.test_lp_plan_series import ANCHOR
+
+    start = int(ANCHOR.timestamp()) + 900
+    rows = _alt_rows(
+        start,
+        [("hold", 0.10, None), (None, None, "missing_vat"), ("hold", 0.25, None)],
+    )
+    rows = [dict(r, start=_iso(r["start"])) for r in rows]
+    lines = _render_upcoming(rows)
+    assert len(lines) == 1
+    assert lines[0].endswith(" | not calculated (VAT missing)")
+    assert "0.35" not in lines[0] and "0.10" not in lines[0]
+
+
+def test_upcoming_run_with_a_none_first_row_and_mixed_alternatives():
+    from tests.test_lp_plan_series import ANCHOR
+
+    start = int(ANCHOR.timestamp()) + 900
+    first_none = _alt_rows(start, [(None, None, "no_cost_input"), ("hold", 0.2, None)])
+    lines = _render_upcoming([dict(r, start=_iso(r["start"])) for r in first_none])
+    assert lines[0].endswith(" | not calculated (no cost input)")
+    mixed = _alt_rows(start, [("hold", 0.1, None), ("export", 0.2, None)])
+    lines = _render_upcoming([dict(r, start=_iso(r["start"])) for r in mixed])
+    assert lines[0].endswith(" | -: 0.30 EUR")
+
+
+def test_upcoming_lines_tolerate_rows_without_the_benefit_keys():
+    from tests.test_lp_plan_series import ANCHOR
+
+    start = int(ANCHOR.timestamp()) + 900
+    row = {
+        "start": _iso(start),
+        "action": "charge",
+        "battery_kw": 1.0,
+        "import_kw": 1.0,
+        "import_price": 0.2,
+        "soc_pct": 40.0,
+    }
+    lines = _render_upcoming([row])
+    assert lines[0].endswith(" | not calculated (no reason reported)")
+
+
+def test_upcoming_template_reason_texts_cover_every_code_in_both_languages():
+    for language in ("en", "nl"):
+        content = _plan_section(language=language)[1]["content"]
+        assert "@" not in content
+        for code in generator.DECISION_REASON_CODES:
+            assert f"'{code}': '{TITLES[language]['decision_reason_' + code]}'" in (
+                content
+            )
