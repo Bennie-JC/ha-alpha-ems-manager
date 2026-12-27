@@ -140,6 +140,20 @@ that is the rolling horizon.
 
 ---
 
+## Was a run stopped before its row ended? (`early_stop` records)
+
+**Look in:** the dispatch gap report (`kind: early_stop`)
+
+Every own stop that lands before the end of the open plan row writes one `early_stop`
+record, at any run age, with `plan_id`, `row_start`, `row_end`, `age_seconds` (seconds since
+the run started; every off-to-on start of the own dispatch counts, also a restart at a lower
+power), `prevented` and `stop_reason` (for example `quarter_decision_hold`). A stop because the
+row, window or campaign target was reached is a completion and writes no record, and neither
+does a stop at or after the row's end. A run younger than 120 s keeps its extra records for a
+`quarter_expired` stop that was prevented or carried out. One stop writes one record.
+
+---
+
 ## Which dispatch mode ran, and was its dead-man applied?
 
 Every dispatch record carries five fields: in the `execution` block, in its

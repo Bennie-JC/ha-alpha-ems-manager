@@ -377,6 +377,7 @@ from .const import (
     EXECUTION_STOP_QUARTER_TARGET_REACHED,
     EXECUTION_STOP_SAFETY,
     EXECUTION_STOP_SWITCHED_OFF,
+    EXECUTION_STOP_TARGET_REACHED,
     EXECUTION_STOP_TIMER_NOT_REFRESHED,
     EXECUTION_STOP_WINDOW_ENDED,
     EXECUTION_VERIFY_DISPATCH_FIELDS,
@@ -1485,6 +1486,16 @@ def _dispatch_write_authority(ownership: str) -> str:
 #: Seconds after each quarter boundary at which the bucket is closed. The small
 #: delay lets sources that publish exactly on the boundary land first.
 _QUARTER_TRIGGER_SECOND = 5
+# Stops that complete the work (row, campaign or window target reached): never an
+# early stop (#4402).
+EARLY_STOP_COMPLETION_REASONS = frozenset(
+    {
+        EXECUTION_STOP_QUARTER_TARGET_REACHED,
+        EXECUTION_STOP_TARGET_REACHED,
+        EXECUTION_STOP_CAMPAIGN_COMPLETE,
+        EXECUTION_STOP_WINDOW_ENDED,
+    }
+)
 #: Bounds of the shadow EV session recording (#3546).
 EV_SAMPLE_LIMIT = 400
 #: Most per-cycle power / SoC points kept for the session power profile.
@@ -3734,6 +3745,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: the own floor hold, its renewal, a stop or a cleanup, so a hold kept
         #: below the reserve cannot keep the next start refused (#2113).
         self._last_start_write: datetime | None = None
+        # The start cooldown's own input: only an authorised start or a power
+        # increase. ``_last_start_write`` records every off-to-on start (#4402).
+        self._last_cooldown_start: datetime | None = None
+        # Instant of the last ``early_stop`` record, so one stop writes one.
+        self._early_stop_noted_at: datetime | None = None
         #: The direction of that start and the end of the quarter window it was
         #: written in, and the reason and time of the last own stop: together
         #: they recognise a run continuing into the next window (#2113).
@@ -12208,19 +12224,72 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             row_end,
             self._run_age_seconds(now),
         )
-        if not self._quarter_expired_is_early(now):
+        # A young run is recorded as before (#3084, #3331); an own stop of any age
+        # is recorded when it lands before the row's end (#4402).
+        before_row_end = row is not None and end is not None and now < end
+        if not self._quarter_expired_is_early(now) and not (
+            before_row_end and not prevented
+        ):
             return
+        if not prevented:
+            self._early_stop_noted_at = now
         self._note_dispatch_gap(
             {
                 "kind": "early_stop",
                 "at": now.isoformat(),
                 "reason": GAP_REASON_EARLY_STOP_QUARTER_EXPIRED,
+                "stop_reason": EXECUTION_STOP_QUARTER_EXPIRED,
                 "site": site,
                 "age_seconds": round(self._run_age_seconds(now) or 0.0, 1),
                 "prevented": prevented,
                 "plan_id": plan_id,
                 "row_start": row_start,
                 "row_end": row_end,
+            }
+        )
+
+    @callback
+    def _note_early_own_stop(self, now: datetime, reason: str | None) -> None:
+        """Record one ``early_stop`` for an own stop before the row's end (#4402).
+
+        Any run age. A completion (target reached, campaign objective, window end)
+        writes none, and neither does a stop that ``_note_early_quarter_stop``
+        already recorded at this instant: one record per stop.
+        """
+        if (
+            reason is None
+            or reason in EARLY_STOP_COMPLETION_REASONS
+            # ``quarter_expired`` stops are recorded by ``_note_early_quarter_stop``.
+            or reason == EXECUTION_STOP_QUARTER_EXPIRED
+        ):
+            return
+        if self._early_stop_noted_at == now:
+            return
+        row = self._quarter
+        run = self._carried
+        if row is not None:
+            plan_id, start, end = row.plan_id, row.quarter_start, row.quarter_end
+        elif run is not None:
+            plan_id = run.plan_id
+            start, end = run.target.window_start, run.target.window_end
+        else:
+            return
+        if end is None or now >= end:
+            return
+        self._early_stop_noted_at = now
+        age = self._run_age_seconds(now)
+        self._note_dispatch_gap(
+            {
+                "kind": "early_stop",
+                "at": now.isoformat(),
+                "reason": f"early_stop_{reason}",
+                "stop_reason": reason,
+                "site": "stop",
+                "age_seconds": None if age is None else round(age, 1),
+                "prevented": False,
+                "plan_id": plan_id,
+                "row_start": None if start is None else start.isoformat(),
+                "row_end": end.isoformat(),
             }
         )
 
@@ -13015,6 +13084,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             entry.update(self._stop_progress_fields(now))
             self._last_stop = entry
             self._recent_stops.append(dict(entry))
+            self._note_early_own_stop(now, reason)
             ring = {
                 "controller_refresh_at": now.isoformat(),
                 "update_reason": reason,
@@ -21966,6 +22036,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # quarter refresh and the sixty-second tick both command power, so a
             # deadband comparing against only one of them would compare against a
             # stale figure and either chatter or go deaf.
+            was_running = self._applied_setpoint_kw is not None
             for step in commands:
                 if step.entity_id == DISPATCH_POWER and step.value is not None:
                     previous = self._applied_setpoint_kw
@@ -21998,10 +22069,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if _execution is not None:
                     _execution["last_successful_write"] = now.isoformat()
             self._last_control_power_kw = self._pending_power_kw
+            if self._pending_activates and not was_running:
+                # Every off-to-on start of the own dispatch, whatever power the
+                # previous run had: it feeds the run age and the early-stop
+                # records (#4402). A power change of a running dispatch is not
+                # a start.
+                self._last_start_write = now
             if getattr(self, "_pending_starts_or_increases", False):
                 # Only an authorised start or increase arms the start cooldown;
                 # a stop, a cleanup or a re-arm of a running run does not.
-                self._last_start_write = now
+                self._last_cooldown_start = now
                 self._last_start_action = (
                     None
                     if self._pending_command is None
@@ -23422,7 +23499,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         not flapping, and refusing it loses up to most of the new window. The
         start still re-arms the cooldown once it lands.
         """
-        last_start = getattr(self, "_last_start_write", None)
+        last_start = getattr(self, "_last_cooldown_start", None)
         if last_start is None:
             return None
         last_stop = getattr(self, "_last_own_stop", None)

@@ -139,6 +139,20 @@ veranderen — dat is de schuivende horizon.
 
 ---
 
+## Is een run gestopt voordat zijn rij afliep? (`early_stop`-records)
+
+**Kijk in:** het dispatch-gaprapport (`kind: early_stop`)
+
+Elke eigen stop die voor het einde van de open planrij landt, schrijft één `early_stop`-record,
+op elke runleeftijd, met `plan_id`, `row_start`, `row_end`, `age_seconds` (seconden sinds de
+start van de run; elke start van uit naar aan van de eigen dispatch telt, ook een herstart op
+lager vermogen), `prevented` en `stop_reason` (bijvoorbeeld `quarter_decision_hold`). Een stop
+omdat het rij-, venster- of campagnedoel bereikt is, is een afronding en schrijft niets, net
+als een stop op of na het einde van de rij. Een run jonger dan 120 s houdt zijn extra records
+voor een voorkomen of uitgevoerde `quarter_expired`-stop. Eén stop schrijft één record.
+
+---
+
 ## Welke dispatchmodus liep en is de dead-man toegepast?
 
 Elk dispatch-record heeft vijf velden: in het blok `execution`, in de `write_boundary`
