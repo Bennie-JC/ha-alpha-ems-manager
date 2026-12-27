@@ -151,6 +151,8 @@ def _store_price_coverage(
             "expected_quarters": expected,
             "price_source": source,
             "tariff": tariff,
+            "regime": _regime_of(day),
+            "tax_year": day.year,
             "reasons": (
                 {"priced_quarters": "partial_coverage"} if priced < expected else {}
             ),

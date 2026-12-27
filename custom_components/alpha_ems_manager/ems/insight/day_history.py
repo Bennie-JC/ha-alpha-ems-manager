@@ -166,6 +166,10 @@ EXTRA_FIELDS = (
     "expected_quarters",
     "price_source",
     "tariff",
+    # Tariff regime and tax year the day was closed under (local date). Text and
+    # count; ``None`` (never a default) on an old row. In no sum.
+    "regime",
+    "tax_year",
     # Shadow signal: rolling missed value per regime (nothing reads it).
     "shadow_missed",
     # Missed value split (regret ladder): planned but not executed, and the
@@ -209,8 +213,13 @@ BOOL_EXTRA_FIELDS = ("end_inventory_unequal",)
 #: Extra fields that hold a list of small dicts.
 LIST_EXTRA_FIELDS = ("cycle_details",)
 #: Extra fields that hold text; the integer counts are ``COUNT_EXTRA_FIELDS``.
-TEXT_EXTRA_FIELDS = ("sum_check", "price_source", "tariff")
-COUNT_EXTRA_FIELDS = ("priced_quarters", "expected_quarters", "cycle_count")
+TEXT_EXTRA_FIELDS = ("sum_check", "price_source", "tariff", "regime")
+COUNT_EXTRA_FIELDS = (
+    "priced_quarters",
+    "expected_quarters",
+    "cycle_count",
+    "tax_year",
+)
 #: Tolerance of the sum check, in EUR.
 SUM_CHECK_TOLERANCE_EUR = 0.01
 SUM_CHECK_OK = "ok"
@@ -350,6 +359,10 @@ class FinanceDay:
     expected_quarters: int | None = None
     price_source: str | None = None
     tariff: str | None = None
+    #: Regime (``netting`` or ``post_netting_2027``) and tax year of the local
+    #: date the day was closed under; ``None`` on an old row.
+    regime: str | None = None
+    tax_year: int | None = None
     #: ``rolling_missed`` result: 7d and 30d sums per regime; information only.
     shadow_missed: dict[str, Any] | None = None
     #: Missed value split: planned but not executed, and the hindsight gap.
