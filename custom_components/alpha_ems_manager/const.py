@@ -1374,6 +1374,7 @@ CONF_SCHEDULE_DISCHARGE_START: Final = "schedule_discharge_start"
 CONF_SCHEDULE_DISCHARGE_STOP: Final = "schedule_discharge_stop"
 DEFAULT_AIRCO_PLANNING_ENABLED: Final = False
 CONF_WEATHER_LOAD_ENABLED: Final = "weather_load_enabled"
+# True means "allowed once proven"; the runner uses the model only after promotion.
 DEFAULT_WEATHER_LOAD_ENABLED: Final = True
 DEFAULT_AIRCO_POWER_MAX_KW: Final = 2.0
 DEFAULT_AIRCO_HEAT_BELOW_C: Final = 14.0
