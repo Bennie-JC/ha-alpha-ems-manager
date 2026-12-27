@@ -2826,6 +2826,41 @@ async def test_an_emptied_investment_field_is_removed_not_zeroed(
     assert "heat_pump_investment_eur" not in options
 
 
+async def test_clear_pv_investment_removes_only_the_pv_amount(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The clear tickbox drops the PV amount and keeps the other amounts."""
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "boiler_investment_eur": 111.0,
+            "pv_investment_eur": 222.0,
+            "heat_pump_investment_eur": 333.0,
+        },
+    )
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    defaults = {
+        str(m): m.default()
+        for m in result["data_schema"].schema
+        if m.default is not vol.UNDEFINED
+    }
+    await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            **defaults,
+            "boiler_investment_eur": 111.0,
+            "heat_pump_investment_eur": 333.0,
+            "clear_pv_investment_eur": True,
+        },
+    )
+    await hass.async_block_till_done()
+    options = setup_integration.options
+    assert "pv_investment_eur" not in options
+    assert options["boiler_investment_eur"] == 111.0
+    assert options["heat_pump_investment_eur"] == 333.0
+
+
 _BATTERY_ECONOMICS_VALUES = {
     "battery_investment_eur": 4000.0,
     "battery_subsidy_eur": 500.0,
