@@ -2392,7 +2392,9 @@ PRICE_EXPORT_BASIS_UNKNOWN: Final = "unavailable"
 
 #: Valuation basis of export on the export price sensor (#2039). The sensor shows
 #: the supplier feed-in price; the planner values export with the marginal
-#: netting blend when year totals are available (static labels).
+#: netting blend when year totals are available while netting applies, and the
+#: supplier feed-in price after it (``plan_export_basis`` follows the regime of
+#: the shown quarter).
 EXPORT_BASIS_SUPPLIER_FEED_IN: Final = "supplier_feed_in"
 EXPORT_BASIS_MARGINAL_NETTING_BLEND: Final = "marginal_netting_blend"
 #: Export price sensor while 2026 netting applies: it shows the import price.
