@@ -1388,10 +1388,15 @@ def test_hold_readback_mismatch_is_recorded_not_looped(released, monkeypatch):
         return 10.0
 
     r = _write(hass, _intent(0.0, on=False), _options(**HOLD), state=state, read=stuck)
-    assert r.status != "unchanged"
-    assert r.status != "written"
-    assert hass.services.async_call.await_count <= 4
+    # The mismatch is recorded (bounded actuator retry, then fallback), never
+    # counted as written and never looped.
+    assert (r.status, r.detail) == ("fallback", "verify_failed")
+    assert hass.services.async_call.await_count == 2
+    assert all(
+        c.args[2]["current"] == 0.0 for c in hass.services.async_call.await_args_list
+    )
     assert state.last_readback == 10.0
+    assert state.last_written is None
 
 
 @pytest.mark.parametrize("opts", [{}, {"ev_hold_when_idle_enabled": False}])
