@@ -45,6 +45,7 @@ async def test_diagnostics_report_every_documented_section(
         "ems_shadow",
         "ev_sessions",
         "ev_shadow_exit_checks",
+        "boiler_shadow_exit_checks",
         "climate_rooms",
         "shadow_log",
         "ev_write",
@@ -6117,6 +6118,7 @@ _WF_KEYS = {
     "infeasible_by_reason",
     "infeasible",
     "lp_constraint",
+    "hold_gate_benefit_shadow",
 }
 _LP_KEYS = {"enabled", "solves", "cost_with", "cost_without"}
 

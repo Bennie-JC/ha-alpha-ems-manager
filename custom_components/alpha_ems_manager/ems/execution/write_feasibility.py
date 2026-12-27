@@ -104,16 +104,50 @@ class FeasibilityResult:
         }
 
 
-def _gate_benefit(hold: PlannedHold) -> float | None:
-    """Benefit the writer's gate judges: the plan benefit, else the holding figure."""
-    for value in (hold.benefit_eur, hold.hold_value_eur):
-        if (
-            isinstance(value, float | int)
-            and not isinstance(value, bool)
-            and math.isfinite(value)
-        ):
-            return float(value)
+def _known(value: Any) -> float | None:
+    """A finite number as float; bool, NaN, inf and non-numbers are unknown."""
+    if (
+        isinstance(value, float | int)
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    ):
+        return float(value)
     return None
+
+
+def hold_gate_benefit_choices(plan: Any, holding: Any) -> dict[str, float | None]:
+    """The plan benefit, the holding value and the two gate choices.
+
+    ``legacy_eur`` is the plan benefit, else the holding value. ``candidate_eur``
+    is the holding value when the plan benefit is exactly 0.0 and the holding
+    value is finite and greater, else the legacy choice.
+    """
+    plan_eur = _known(plan)
+    holding_eur = _known(holding)
+    legacy = plan_eur if plan_eur is not None else holding_eur
+    candidate = legacy
+    if (
+        plan_eur is not None
+        and plan_eur == 0.0
+        and holding_eur is not None
+        and holding_eur > plan_eur
+    ):
+        candidate = holding_eur
+    return {
+        "plan_benefit_eur": plan_eur,
+        "holding_value_eur": holding_eur,
+        "legacy_eur": legacy,
+        "candidate_eur": candidate,
+    }
+
+
+def _gate_benefit(hold: PlannedHold, hold_value_worthy: bool = False) -> float | None:
+    """Benefit the writer's gate judges: the plan benefit, else the holding figure.
+
+    With ``hold_value_worthy`` a zero plan benefit yields to a greater holding value.
+    """
+    choices = hold_gate_benefit_choices(hold.benefit_eur, hold.hold_value_eur)
+    return choices["candidate_eur" if hold_value_worthy else "legacy_eur"]
 
 
 def assess(
@@ -154,7 +188,7 @@ def assess(
                 protects, hold.benefit_eur, hold.hold_value_eur, hold.window_s
             )["would_be_worthy"]
         # The gate's benefit: the plan benefit, else the holding figure.
-        gate_benefit = _gate_benefit(hold)
+        gate_benefit = _gate_benefit(hold, bool(config.hold_value_worthy))
         slots = financial_plan_slots(ahead, protects)
         available = used + reasserts < rules.raise_cap_per_day and used < slots
         reason: str | None = None

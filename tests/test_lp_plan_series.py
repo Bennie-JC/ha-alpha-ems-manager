@@ -1562,3 +1562,95 @@ def replace_soc(step, soc):
     new = SimpleNamespace(**vars(step))
     new.soc_kwh = soc
     return new
+
+
+def test_not_executed_today_is_none_without_a_trace_ring():
+    assert attrs(None)["not_executed_today"] is None
+
+
+def test_not_executed_today_reads_the_trace_ring(monkeypatch):
+    from datetime import timedelta
+
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        QuarterTrace,
+    )
+
+    now = datetime(2030, 1, 10, 12, 0, tzinfo=UTC)
+    monkeypatch.setattr(sensor_module.dt_util, "now", lambda: now)
+    traces = [
+        QuarterTrace(now - timedelta(minutes=15 * i), 1.0, 0.0, 15) for i in (1, 2)
+    ]
+    coord = fake_coordinator(make_view(8))
+    coord.ems_shadow = SimpleNamespace(plan_execution=SimpleNamespace(traces=traces))
+    block = description().attributes_fn(coord)["not_executed_today"]
+    assert block["day"] == "2030-01-10"
+    assert block["charge"]["not_executed_quarters"] == 2
+    assert block["charge"]["gap_kwh"] == 2.0
+
+
+def _pve_coord(monkeypatch, traces):
+    now = datetime(2030, 1, 10, 23, 59, tzinfo=UTC)
+    monkeypatch.setattr(sensor_module.dt_util, "now", lambda: now)
+    coord = fake_coordinator(make_view(8))
+    coord.ems_shadow = SimpleNamespace(plan_execution=SimpleNamespace(traces=traces))
+    return coord
+
+
+def test_plan_vs_executed_is_none_without_a_trace_ring():
+    assert attrs(None)["plan_vs_executed"] is None
+
+
+def test_plan_vs_executed_lists_are_aligned_and_capped_at_96(monkeypatch):
+    from datetime import timedelta
+
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        QuarterTrace,
+    )
+
+    start = datetime(2030, 1, 10, 0, 0, tzinfo=UTC)
+    traces = [
+        QuarterTrace(
+            start + timedelta(minutes=10 * i),
+            0.5,
+            None if i % 2 else 0.25,
+            15,
+        )
+        for i in range(100)
+    ]
+    block = description().attributes_fn(_pve_coord(monkeypatch, traces))[
+        "plan_vs_executed"
+    ]
+    assert block["day"] == "2030-01-10"
+    assert (
+        len(block["quarter_start"])
+        == len(block["planned_kwh"])
+        == len(block["executed_kwh"])
+        == 96
+    )
+    # the newest 96 are kept: the first four traces are dropped
+    assert block["quarter_start"][0] == (start + timedelta(minutes=40)).isoformat()
+    assert block["executed_kwh"][0] == 0.25 and block["executed_kwh"][1] is None
+    assert set(block["planned_kwh"]) == {0.5}
+
+
+def test_plan_vs_executed_keeps_only_the_local_day(monkeypatch):
+    from datetime import timedelta
+
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        QuarterTrace,
+    )
+
+    today = datetime(2030, 1, 10, 12, 0, tzinfo=UTC)
+    traces = [
+        QuarterTrace(today - timedelta(days=1), 1.0, 1.0, 15),
+        QuarterTrace(today, 2.0, 1.5, 15),
+    ]
+    block = description().attributes_fn(_pve_coord(monkeypatch, traces))[
+        "plan_vs_executed"
+    ]
+    assert block["planned_kwh"] == [2.0] and block["executed_kwh"] == [1.5]
+
+
+def test_plan_vs_executed_is_excluded_from_the_recorder():
+    assert "plan_vs_executed" in AlphaEmsUnrecordedSensor._unrecorded_attributes
+    assert "plan_vs_executed" in UNRECORDED_ATTRIBUTES

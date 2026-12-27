@@ -128,7 +128,9 @@ laatste EV-schrijfresultaat tonen de reden: `takeover_failed` (laden startte nie
 schrijven van de limiet mislukte na het hervatten), `authorization_required` (de lader wachtte op de deadline nog
 op autorisatie; autoriseer met de RFID-pas of de app) of `status_unavailable` (de status was op
 de deadline niet leesbaar). Is de status bij het aanzetten onbekend, dan volgt geen hervatten
-en wordt alleen de limiet geschreven.
+en wordt alleen de limiet geschreven. Is de status `awaiting_authorization`, dan volgt in plaats
+daarvan een `start`-actie (eenmaal per aan-uit-aan-schrijfcyclus, ook voor het automatische plan
+in de `live`-fase), zie *Wachten op autorisatie* hieronder.
 
 ---
 
@@ -229,12 +231,15 @@ De andere EV-plansensoren zijn onbekend zolang plannen uit staat. Voorbeeldkaart
   `since`); ze leeft alleen in het geheugen. In de schaduwfase wordt ze gemeld maar niets
   verstuurd.
 - **Wachten op autorisatie.** Een auto waarvan de lader `awaiting_authorization` meldt,
-  telt als aangesloten maar niet ladend; de planreden is `awaiting_authorization` en er
-  wordt niets geschreven. In de schaduwfase lopen het zijplan en de gezamenlijke
+  telt als aangesloten maar niet ladend; de planreden is `awaiting_authorization`. In de schaduwfase lopen het zijplan en de gezamenlijke
   schaduwberekening wel door terwijl de lader wacht, zodat het plan (volgende start, energie,
   kosten) naast de ongewijzigde reden `awaiting_authorization` staat; in de `live`-fase en bij
-  handmatig laden nu verandert niets. Autorisatie zelf blijft een open punt: Alpha EMS
-  autoriseert de lader niet.
+  handmatig laden nu gaat voor een limietschrijfactie met laadintentie aan eerst één Easee-
+  `action_command` met actie `start`, eenmaal per aan-uit-aan-schrijfcyclus (pas weer na een
+  limiet-0-schrijfactie die de cyclus beëindigt). De `start` is alleen een verzoek om vrij te
+  geven: een lader die een fysieke RFID-pas nodig heeft kan hem negeren, en Alpha EMS
+  autoriseert de lader niet. Is de limiet ongewijzigd en niet aan verlenging toe, dan volgt
+  geen `start`.
 - **Min aan en min uit.** Een laadblok wordt binnen 5 minuten na de start niet weer uitgezet,
   en binnen 2 minuten na het stoppen niet weer aangezet, ter bescherming van auto en relais.
 - **Alleen schrijven bij verandering.** Een waarde wordt alleen verstuurd als hij afwijkt van

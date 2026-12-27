@@ -125,7 +125,9 @@ last EV write result show the reason: `takeover_failed` (it did not start chargi
 limit write failed after the resume), `authorization_required` (the charger was still
 awaiting authorization at the deadline; authorize it with its RFID or app) or `status_unavailable` (the status could not be read at
 the deadline). If the status is unknown at switch-on, no resume is sent and the limit is
-written.
+written. When the status is `awaiting_authorization`, a `start` action is sent instead (once
+per off-to-on write cycle, also for the automatic plan in the `live` stage), see
+*Waiting for authorization* below.
 
 ---
 
@@ -222,11 +224,18 @@ The other EV plan sensors are unknown while planning is off. Example cards are o
   as `ev_write.session` (`decision`: `none`, `left_running` or `adopted`, plus `since`);
   it lives in memory only. In the shadow stage it is reported but nothing is sent.
 - **Waiting for authorization.** A car whose charger reports `awaiting_authorization` counts
-  as connected but not charging; the plan reason is `awaiting_authorization` and nothing is
-  written. In the shadow stage the side plan and the shadow joint solve still run while the
+  as connected but not charging; the plan reason is `awaiting_authorization`. In the shadow stage the side plan and the shadow joint solve still run while the
   charger waits, so the plan (next start, energy, cost) shows beside the unchanged
-  `awaiting_authorization` reason; in the `live` stage and for manual charge now nothing changes.
-  Authorization itself stays an open point: Alpha EMS does not authorize the charger.
+  `awaiting_authorization` reason; in the `live` stage and for manual charge now, a limit write with the charge intent on is
+  preceded by one Easee `action_command` with the action `start`, sent once per off-to-on write
+  cycle (not again until a limit 0 write has ended the cycle). The `start` is a release request
+  only: a charger that needs a physical RFID may ignore it, and Alpha EMS does not authorize
+  the charger. When the limit is unchanged and not due for renewal, no `start` is sent.
+- **One load per quarter (shadow joint solve only).** In the shadow joint solve, a quarter
+  whose all-in import price is 0 or higher never has two of battery charging from the grid,
+  EV charging and boiler heating. If that cannot meet the EV need, the EV need is relaxed
+  first; if that is still not enough the rule is lifted. Reserve and the legionella cycle are
+  never relaxed. The executed plan is unchanged.
 - **Min on and min off.** A charge block is not switched off again within 5 minutes of
   starting, and not switched on within 2 minutes of stopping, to protect the car and relay.
 - **Writes on change only.** A value is sent only when it differs from the last one sent.

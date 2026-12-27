@@ -255,6 +255,7 @@ def executed_import_check(
     limit_kw: float | None,
     shadow: Any,
     cause: str | None,
+    cap_dropped: bool = False,
 ) -> dict[str, Any]:
     """Would the import limit bind the plan that is actually executed? Read-only.
 
@@ -279,6 +280,8 @@ def executed_import_check(
         "limit_kw": limit_kw,
         "quarters_over": len(over),
         "max_excess_kw": max(over) if over else 0.0,
+        "cap_applied": getattr(problem, "max_import_kw", None) is not None,
+        "cap_dropped": bool(cap_dropped),
     }
     if limit_kw is None:
         out["status"] = EXECUTED_IMPORT_NO_LIMIT

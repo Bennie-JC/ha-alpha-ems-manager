@@ -51,7 +51,8 @@ def _hass() -> MagicMock:
     hass.limit = None
 
     async def call(domain, service, data, **_):
-        hass.limit = data["current"]
+        if service != "action_command":
+            hass.limit = data["current"]
 
     hass.services.async_call = AsyncMock(side_effect=call)
     # The read-back entity reports a numeric limit (A), 6 A before any write.
@@ -170,7 +171,7 @@ def _check_easee_source(source: str) -> None:
             )
             == SEAMS[name]
         )
-    # Callers of _call_action pass only the literal ``resume``.
+    # Callers of _call_action pass only a literal ``resume`` or ``start``.
     for n in ast.walk(tree):
         if (
             isinstance(n, ast.Call)
@@ -185,7 +186,8 @@ def _check_easee_source(source: str) -> None:
                 if isinstance(k, ast.Constant)
             }
             action = pairs.get("action_command")
-            assert isinstance(action, ast.Constant) and action.value == "resume"
+            assert isinstance(action, ast.Constant)
+            assert action.value in {"resume", "start"}
 
 
 def _callers() -> set[str]:
@@ -236,6 +238,7 @@ GOOD = (
         GOOD.replace("'action_command', None", "name, None"),
         GOOD.replace("'action_command': 'resume'", "'action_command': act"),
         GOOD.replace("'action_command': 'resume'", "'action_command': 'stop'"),
+        GOOD.replace("'action_command': 'resume'", "'action_command': 'pause'"),
         GOOD.replace(
             "async def f",
             "async def _call_limit2(hass, b):\n"
@@ -264,6 +267,7 @@ GOOD = (
         "computed_action_service",
         "computed_action_value",
         "other_action_value",
+        "pause_action_value",
         "third_service_helper",
         "second_call_of_same_service",
         "literal_call",
@@ -273,6 +277,10 @@ GOOD = (
 def test_mutated_easee_source_fails_the_checker(mutated):
     with pytest.raises(AssertionError):
         _check_easee_source(mutated)
+
+
+def test_start_literal_is_accepted_by_the_checker():
+    _check_easee_source(GOOD.replace("'resume'", "'start'"))
 
 
 def test_good_source_passes_and_coordinator_call_is_detected():
@@ -1155,3 +1163,170 @@ def test_write_above_max_current_is_clamped_and_counter_stays_zero(released):
     assert hass.services.async_call.call_args.args[2]["current"] == 16
     assert state.max_written == 16.0
     assert state.writes_over_limit == 0
+
+
+# -- Easee release: start (awaiting authorization) and resume (#4435) ---------
+
+
+def _status(monkeypatch, word):
+    monkeypatch.setattr(easee_write, "read_easee_status", lambda hass, options: word)
+
+
+def _actions(hass):
+    return [
+        c.args[2]["action_command"]
+        for c in hass.services.async_call.await_args_list
+        if c.args[1] == "action_command"
+    ]
+
+
+def _order(hass):
+    return [c.args[1] for c in hass.services.async_call.await_args_list]
+
+
+@pytest.mark.parametrize("manual", [True, False], ids=["manual", "planned"])
+def test_ac2_awaiting_authorization_sends_one_start_before_the_limit(
+    released, monkeypatch, manual
+):
+    _status(monkeypatch, "awaiting_authorization")
+    hass = _hass()
+    r = _write_manual(hass, _intent(10.0), _options(), manual=manual)
+    assert r.status == "written"
+    assert _order(hass)[0] == "action_command"
+    assert _actions(hass) == ["start"]
+    assert hass.services.async_call.await_args_list[0].args[2] == {
+        "device_id": DEVICE,
+        "action_command": "start",
+    }
+
+
+def _write_manual(hass, intent, options, *, manual, state=None, now=NOW):
+    state = state if state is not None else EvWriteState()
+    return asyncio.run(
+        async_write_ev_limit(
+            hass,
+            intent,
+            options,
+            control_mode="active",
+            state=state,
+            read_limit=_echo(hass, state),
+            now=now,
+            manual=manual,
+        )
+    )
+
+
+@pytest.mark.parametrize("word", ["paused", "awaiting_start"])
+def test_ac3_resumable_status_manual_resume_planned_nothing(
+    released, monkeypatch, word
+):
+    _status(monkeypatch, word)
+    hass = _hass()
+    _write_manual(hass, _intent(10.0), _options(), manual=True)
+    assert _actions(hass) == ["resume"]
+    hass = _hass()
+    _write_manual(hass, _intent(10.0), _options(), manual=False)
+    assert _actions(hass) == []
+
+
+def test_start_is_once_per_off_on_cycle(released, monkeypatch):
+    _status(monkeypatch, "awaiting_authorization")
+    hass = _hass()
+    state = EvWriteState()
+    for i, amps in enumerate((10.0, 12.0, 8.0)):
+        later = NOW + timedelta(minutes=i)
+        _write_manual(
+            hass, _intent(amps), _options(), manual=False, state=state, now=later
+        )
+    assert _actions(hass) == ["start"]
+    r = _write_manual(
+        hass, _intent(0.0, on=False), _options(), manual=False, state=state
+    )
+    assert r.status == "written"
+    assert _actions(hass) == ["start"]
+    _write_manual(hass, _intent(10.0), _options(), manual=False, state=state)
+    assert _actions(hass) == ["start", "start"]
+
+
+def test_ac5_unchanged_limit_sends_no_release(released, monkeypatch):
+    hass = _hass()
+    state = EvWriteState()
+    _status(monkeypatch, "awaiting_start")
+    _write_manual(hass, _intent(10.0), _options(), manual=False, state=state)
+    state.resume_sent = False
+    _status(monkeypatch, "awaiting_authorization")
+    hass.services.async_call.reset_mock()
+    r = _write_manual(hass, _intent(10.0), _options(), manual=False, state=state)
+    assert r.status == "unchanged"
+    assert _actions(hass) == []
+
+
+def test_ac7_off_intent_sends_no_release(released, monkeypatch):
+    _status(monkeypatch, "awaiting_authorization")
+    hass = _hass()
+    state = EvWriteState(last_written=10.0, written_at=NOW)
+    for manual in (True, False):
+        _write_manual(
+            hass, _intent(0.0, on=False), _options(), manual=manual, state=state
+        )
+    assert _actions(hass) == []
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"ev_control_stage": "shadow"}, {"ev_control_enabled": False}],
+    ids=["shadow", "disabled"],
+)
+def test_ac8_shadow_or_disabled_sends_no_release(monkeypatch, extra):
+    _status(monkeypatch, "awaiting_authorization")
+    hass = _hass()
+    _write_manual(hass, _intent(10.0), _options(**extra), manual=False)
+    hass.services.async_call.assert_not_called()
+
+
+def test_ac8_trial_mode_sends_no_release(monkeypatch):
+    _status(monkeypatch, "awaiting_authorization")
+    hass = _hass()
+    state = EvWriteState()
+    asyncio.run(
+        async_write_ev_limit(
+            hass,
+            _intent(10.0),
+            _options(),
+            control_mode="trial",
+            state=state,
+            read_limit=_echo(hass, state),
+            now=NOW,
+            manual=True,
+        )
+    )
+    hass.services.async_call.assert_not_called()
+
+
+def test_ac11_manual_resume_repeats_on_every_non_unchanged_write(released, monkeypatch):
+    _status(monkeypatch, "paused")
+    hass = _hass()
+    state = EvWriteState(resume_sent=True)
+    _write_manual(hass, _intent(10.0), _options(), manual=True, state=state)
+    _write_manual(
+        hass,
+        _intent(12.0),
+        _options(),
+        manual=True,
+        state=state,
+        now=NOW + timedelta(minutes=1),
+    )
+    assert _actions(hass) == ["resume", "resume"]
+
+
+def test_start_failure_and_missing_service_are_reported(released, monkeypatch):
+    _status(monkeypatch, "awaiting_authorization")
+    hass = _hass()
+    hass.services.has_service = lambda d, s: False
+    r = _write_manual(hass, _intent(10.0), _options(), manual=False)
+    assert r.detail == "resume_unavailable"
+    hass = _hass()
+    hass.services.has_service = lambda d, s: True
+    hass.services.async_call.side_effect = RuntimeError("boom")
+    r = _write_manual(hass, _intent(10.0), _options(), manual=False)
+    assert r.detail == "resume_failed"
