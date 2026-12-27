@@ -104,6 +104,11 @@ def _indicative_profile(
     )
 
 
+def _unconfirmed_kinds(profile: Any) -> tuple[str, ...]:
+    """Sorted kinds of the components that are not confirmed (flag only)."""
+    return tuple(sorted(c.kind for c in profile.components if c.confirmed is False))
+
+
 def build_comparison(
     coordinator: Any, registry: Registry, local_date: date
 ) -> dict[str, Any]:
@@ -143,6 +148,7 @@ def build_comparison(
     imp, exp = inputs["imports"], inputs["exports"]
     own = f"{supplier}/{contract}"
     cases = {own: ContractCase(own_profile, imp, exp)}
+    competitors: dict[str, Any] = {}
     for profile in registry.profiles:
         name = f"{profile.supplier_id}/{profile.contract_id}"
         if name == own or not (
@@ -151,6 +157,7 @@ def build_comparison(
         ):
             continue
         cases[name] = ContractCase(profile, imp, exp)
+        competitors[name] = profile
     out = build_report(
         cases,
         own=own,
@@ -165,6 +172,13 @@ def build_comparison(
             getattr(config, "tax_reduction_from", ""),
         ),
     )
+    for row in out.get("contracts", []):
+        profile = competitors.get(row.get("contract"))
+        if row.get("own") or profile is None:
+            continue
+        kinds = _unconfirmed_kinds(profile)
+        row["unconfirmed_components"] = list(kinds)
+        row["indicative"] = bool(kinds)
     out["basis"] = {
         "days": inputs["days"],
         "flows": "measured household grid flows, scaled to one year",
