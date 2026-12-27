@@ -220,6 +220,7 @@ from .const import (
     CONF_CONTROL_MODE,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_DRY_RUN,
+    CONF_DWELL_RUN_SHIFT,
     CONF_EMERGENCY_RESERVE_ENABLED,
     CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT,
     CONF_ENERGY_TAX_EUR_KWH,
@@ -332,6 +333,7 @@ from .const import (
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
     DEFAULT_DRY_RUN,
+    DEFAULT_DWELL_RUN_SHIFT,
     DEFAULT_EMERGENCY_TARGET_NORMAL,
     DEFAULT_EMERGENCY_TARGET_WINTER,
     DEFAULT_EMERGENCY_WINTER_END_MONTH,
@@ -2197,6 +2199,7 @@ class SourceConfig:
     #: see :data:`CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH`. 0 disables it.
     export_uncertainty_cap_eur_per_kwh: float
     allow_grid_charging: bool
+    dwell_run_shift: bool
     allow_battery_export: bool
     #: What the battery cost, what came back, and when it was bought. beta.42.
     #:
@@ -2450,6 +2453,7 @@ class SourceConfig:
             allow_grid_charging=bool(
                 value(CONF_ALLOW_GRID_CHARGING, DEFAULT_ALLOW_GRID_CHARGING)
             ),
+            dwell_run_shift=bool(value(CONF_DWELL_RUN_SHIFT, DEFAULT_DWELL_RUN_SHIFT)),
             allow_battery_export=bool(
                 value(CONF_ALLOW_BATTERY_EXPORT, DEFAULT_ALLOW_BATTERY_EXPORT)
             ),

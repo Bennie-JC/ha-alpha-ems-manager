@@ -776,6 +776,55 @@ async def test_options_economics_form_serialises_with_expected_life(
     assert "battery_expected_life_cycles" not in setup_integration.options
 
 
+@pytest.mark.parametrize("stored", [{}, {"dwell_run_shift": False}])
+async def test_options_economics_dwell_run_shift_defaults_off(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The option serialises, defaults to off (also when absent) and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    options = {**setup_integration.options}
+    options.pop("dwell_run_shift", None)
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**options, **stored}
+    )
+    assert SourceConfig.from_entry(setup_integration).dwell_run_shift is False
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    names = [f["name"] for f in fields]
+    assert names.index("dwell_run_shift") == names.index("allow_battery_export") + 1
+    field = next(f for f in fields if f["name"] == "dwell_run_shift")
+    assert field["default"] is False
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert not result.get("errors")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["dwell_run_shift"] is False
+
+
+async def test_options_economics_dwell_run_shift_stored_true_reads_back(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A stored True reaches the coordinator config and survives a submit."""
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "dwell_run_shift": True},
+    )
+    assert SourceConfig.from_entry(setup_integration).dwell_run_shift is True
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["dwell_run_shift"] is True
+
+
 @pytest.mark.parametrize(
     "stored",
     [
