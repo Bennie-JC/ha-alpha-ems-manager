@@ -2013,6 +2013,28 @@ def splice_plan(
     return replace(carried, rows=frozen + tuple(spliced))
 
 
+def splice_affirmed_plan(
+    plan: AdmittedPlan, published: Target, now: datetime
+) -> tuple[AdmittedPlan, bool]:
+    """Return ``plan`` with the rows of an affirming publication spliced in.
+
+    Used only behind ``execution_single_authority``. A thin guard around
+    :func:`splice_plan`: the publication must carry a schedule, share the plan's
+    intent (so the row semantics the plan executes stay valid) and be a different
+    publication from the one the plan was admitted from. ``run_id``, ``plan_id``,
+    ``admitted_at`` and the accepted figures stay those of ``plan``; rows before
+    the next quarter boundary, the open quarter included, are never touched.
+
+    The boolean says whether any row changed.
+    """
+    if not published.quarter_schedule or published.intent != plan.intent:
+        return plan, False
+    if published.plan_id == plan.plan_id and published.revision == plan.revision:
+        return plan, False
+    spliced = splice_plan(plan, published.quarter_schedule, now)
+    return spliced, spliced.rows != plan.rows
+
+
 @dataclass(frozen=True, slots=True)
 class Target:
     """One Stage-A execution target, parsed and nothing more.

@@ -139,8 +139,11 @@ veranderen — dat is de schuivende horizon.
 
 **Staat de optie enkele plan-autoriteit aan?** Het controlerapport bevat
 `execution_single_authority` (`false`, tenzij je het in de opties aanzet, pagina
-*Regelmodus en toestemmingen*). Standaard uit, en niets leest de optie nog: het uitgevoerde plan en de
-schrijfacties zijn hetzelfde, hoe je hem ook zet.
+*Regelmodus en toestemmingen*). Standaard uit, en dan zijn het uitgevoerde plan en de
+schrijfacties ongewijzigd. Staat de optie aan, dan vervangt een nieuwere publicatie die de lopende run bevestigt het
+bevroren schema vanaf de volgende kwartiergrens, en `execution_splice` meldt of die splice liep, vanuit welke
+publicatie (`from_plan_id`, `from_revision`, `at`) en of er een rij veranderde (`rows_changed`). Het is `null` zolang
+de optie uit staat.
 
 ---
 
