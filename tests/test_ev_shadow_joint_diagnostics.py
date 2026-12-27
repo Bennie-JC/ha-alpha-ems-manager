@@ -405,6 +405,7 @@ async def test_executed_import_block_in_diagnostics(
         "limit_kw": 3.0,
         "quarters_over": 1,
         "max_excess_kw": 1.0,
+        "ev_load_deducted_kw": 0.0,
     }
     for option in (True, False):  # present also while the shadow option is off
         payload = await _payload(hass, setup_integration, option, None, block)
