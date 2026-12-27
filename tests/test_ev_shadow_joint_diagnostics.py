@@ -128,6 +128,11 @@ async def test_option_on_ok_has_all_fields_and_keeps_existing_keys(
         "penalty_eur": None,
         "surplus_routed_kwh": None,
         "surplus_export_after_kwh": None,
+        "negative_price": {
+            "negative_bare_quarters": None,
+            "negative_all_in_quarters": None,
+            "exception_quarters_used": None,
+        },
         "joint": {
             "cost_eur": None,
             "kwh": None,
@@ -407,12 +412,66 @@ async def test_executed_import_block_in_diagnostics(
         "limit_kw": 3.0,
         "quarters_over": 1,
         "max_excess_kw": 1.0,
+        "ev_load_deducted_kw": 0.0,
     }
     for option in (True, False):  # present also while the shadow option is off
         payload = await _payload(hass, setup_integration, option, None, block)
         assert payload["ev_executed_import"] == block
     payload = await _payload(hass, setup_integration, True, None)
     assert "ev_executed_import" not in payload
+
+
+NEGATIVE_PRICE_KEYS = {
+    "negative_bare_quarters",
+    "negative_all_in_quarters",
+    "exception_quarters_used",
+}
+
+
+def test_negative_price_counters_render_nested_and_always_complete():
+    res = sj.ShadowJointResult(
+        status="ok",
+        negative_price={
+            "negative_bare_quarters": 5,
+            "negative_all_in_quarters": 3,
+            "exception_quarters_used": 2,
+        },
+    )
+    block = shadow_joint_block(res)["negative_price"]
+    assert block == {
+        "negative_bare_quarters": 5,
+        "negative_all_in_quarters": 3,
+        "exception_quarters_used": 2,
+    }
+    partial = shadow_joint_block(
+        sj.ShadowJointResult(
+            status="ok", negative_price={"negative_all_in_quarters": 1}
+        )
+    )["negative_price"]
+    assert set(partial) == NEGATIVE_PRICE_KEYS
+    assert partial["negative_bare_quarters"] is None
+    json.dumps(block)
+
+
+def test_negative_price_counts_separate_bare_all_in_and_used():
+    from types import SimpleNamespace
+
+    steps = [SimpleNamespace(grid_charge_kwh=g) for g in (1.0, 1.0, 0.0, 1.0)]
+    plan = SimpleNamespace(
+        steps=steps, loads={"ev": [2.0, 0.0, 2.0, 2.0], "boiler": [0.0] * 4}
+    )
+    problem = SimpleNamespace(all_in_import_price=[-0.1, -0.1, 0.2, 0.3])
+    out = sj.negative_price_counts(plan, problem, [-0.2, 0.1, -0.05, 0.1])
+    assert out["negative_price"] == {
+        "negative_bare_quarters": 2,
+        "negative_all_in_quarters": 2,
+        "exception_quarters_used": 1,  # step 0: grid charge + EV at all-in < 0
+    }
+    unknown = sj.negative_price_counts(plan, problem, [None, 0.1, 0.1, 0.1])
+    assert unknown["negative_price"]["negative_bare_quarters"] is None
+    assert (
+        sj.negative_price_counts(plan, SimpleNamespace(all_in_import_price=None)) == {}
+    )
 
 
 def test_stop_keys_render_time_and_shortfall_and_stay_none_when_off():

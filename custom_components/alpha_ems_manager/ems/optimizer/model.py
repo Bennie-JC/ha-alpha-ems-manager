@@ -258,8 +258,8 @@ class Problem:
     # {battery charge from the grid, EV charging, boiler heating}. None (default)
     # adds no binaries and no row, so the plan is the plain LP.
     all_in_import_price: Sequence[float] | None = None
-    # Hook for a later negative-price exception: True lifts the exclusivity of
-    # that step. None (default) lifts nothing.
+    # True lifts the exclusivity of that step (a negative all-in price lifts it
+    # by itself, see ``exception_steps``). None (default) lifts nothing more.
     exclusive_relax_steps: Sequence[bool] | None = None
 
 
@@ -316,6 +316,9 @@ class RawSolution:
     exclusivity_relaxed: str = ""
     # Steps (indices) where the exclusivity row was applied.
     exclusive_steps: tuple[int, ...] = ()
+    # Negative-all-in steps where the exception was used (two or more of grid
+    # charge, EV and boiler share the quarter and that beat the separate plan).
+    exception_steps_used: tuple[int, ...] = ()
 
 
 def _index(problem: Problem) -> dict[str, np.ndarray]:
@@ -997,6 +1000,74 @@ def exclusive_steps(problem: Problem) -> tuple[int, ...]:
     )
 
 
+def exception_steps(problem: Problem) -> tuple[int, ...]:
+    """Steps released from the exclusivity by a negative ALL-IN import price.
+
+    Only where the ban would otherwise apply (EV load present and allowed). A
+    negative bare price with a positive all-in price never gets here: the field
+    holds the all-in price, so the ban stays.
+    """
+    prices = problem.all_in_import_price
+    ev_k = _exclusive_kinds(problem)[0]
+    if prices is None or ev_k is None:
+        return ()
+    allowed = problem.loads[ev_k].spec.allowed
+    return tuple(
+        t
+        for t in range(problem.steps)
+        if float(prices[t]) < 0.0 and t < len(allowed) and allowed[t]
+    )
+
+
+def _add_exception_import_rows(
+    h, problem: Problem, idx: dict, load_coeffs: list
+) -> None:
+    """Negative-price quarters: devices + household stay within the import limit.
+
+    Per released step: grid charge + EV + boiler energy <= ``max_import_kw`` x
+    step minus the household load (floored at 0 so the row stays feasible). The
+    phase rows of ``_add_phase_rows`` apply on top. No row without a limit.
+    """
+    if problem.max_import_kw is None:
+        return
+    cap = problem.max_import_kw * problem.step_h
+    ev_k, boiler_k = _exclusive_kinds(problem)
+    for t in exception_steps(problem):
+        cols = [int(idx["grid_charge"][t])]
+        vals = [1.0]
+        for k in (ev_k, boiler_k):
+            if k is None:
+                continue
+            mod, coef = problem.loads[k], load_coeffs[k]
+            for j, c in enumerate(idx[_load_key(mod)]):
+                if coef[j, t] != 0.0:
+                    cols.append(int(c))
+                    vals.append(float(coef[j, t]))
+        room = max(cap - float(problem.load_kwh[t]), 0.0)
+        h.addRow(-float("inf"), room, len(cols), cols, vals)
+
+
+def _simultaneous_exception_steps(
+    problem: Problem, raw: RawSolution
+) -> tuple[int, ...]:
+    """Released steps where two or more of grid charge, EV and boiler run."""
+    steps = exception_steps(problem)
+    if not steps:
+        return ()
+    ev_k, boiler_k = _exclusive_kinds(problem)
+    out = []
+    for t in steps:
+        grid = float(raw.charge_ac_kwh[t] - raw.pv_used_kwh[t]) > 1e-5
+        count = int(grid)
+        for k in (ev_k, boiler_k):
+            if k is not None:
+                kw = raw.load_kw[problem.loads[k].spec.name]
+                count += int(float(kw[t]) > 1e-5)
+        if count >= 2:
+            out.append(t)
+    return tuple(out)
+
+
 def _add_exclusive_rows(
     h, problem: Problem, idx: dict, load_coeffs: list, ub: np.ndarray, base: int
 ) -> tuple[list[int], list[int]]:
@@ -1040,6 +1111,45 @@ def _add_exclusive_rows(
 
 
 def build_and_solve(
+    problem: Problem,
+    *,
+    time_limit_s: float | None = None,
+    step_bounds: Mapping[int, StepFlowBounds] = {},
+    _zeroed: frozenset[tuple[str, int]] = frozenset(),
+) -> RawSolution:
+    """Solve the problem; a negative-all-in exception must beat the separate plan.
+
+    Quarters with an all-in import price < 0 are released from the exclusivity
+    (``exception_steps``); the LP then prices import, charge losses and wear and
+    may let two of grid charge, EV and boiler share such a quarter. When the
+    solution does, the same problem is solved once more with the ban on every
+    quarter and that separate plan is kept unless the exception is strictly
+    cheaper. Without a negative step this is ``_solve_exclusive``.
+    """
+    raw = _solve_exclusive(
+        problem, time_limit_s=time_limit_s, step_bounds=step_bounds, _zeroed=_zeroed
+    )
+    used = _simultaneous_exception_steps(problem, raw)
+    if not used or raw.exclusivity_relaxed == "lifted":
+        return raw
+    banned = replace(
+        problem,
+        all_in_import_price=[max(float(p), 0.0) for p in problem.all_in_import_price],
+    )
+    try:
+        separate = _solve_exclusive(
+            banned, time_limit_s=time_limit_s, step_bounds=step_bounds, _zeroed=_zeroed
+        )
+    except SolveTimeout:
+        raise
+    except SolveError:
+        return replace(raw, exception_steps_used=used)
+    if separate.objective <= raw.objective + 1e-9:
+        return separate
+    return replace(raw, exception_steps_used=used)
+
+
+def _solve_exclusive(
     problem: Problem,
     *,
     time_limit_s: float | None = None,
@@ -1416,6 +1526,7 @@ def _solve_once(
                 list(row.coeffs),
             )
     _add_phase_rows(h, problem, idx, load_coeffs)
+    _add_exception_import_rows(h, problem, idx, load_coeffs)
     _add_comfort_rows(h, problem, idx, load_coeffs)
     bin_cols: list[int] = []
     excl_steps: list[int] = []

@@ -1178,6 +1178,23 @@ def test_skipped_joint_actual_failure_names_the_skip_reason(
     assert res.actual == {"unknown_reason": reason}
 
 
+def test_executed_import_check_reports_the_deducted_ev_load():
+    from types import SimpleNamespace as NS
+
+    plan = NS(steps=[NS(import_kwh=0.25)])
+    problem = NS(step_h=0.25, max_import_kw=5.125)
+    done = sj.ShadowJointResult(status="ok")
+    assert (
+        sj.executed_import_check(plan, problem, 15.5, done, None)["ev_load_deducted_kw"]
+        == 0.0
+    )
+    out = sj.executed_import_check(
+        plan, problem, 15.5, done, None, ev_load_deducted_kw=10.4
+    )
+    assert out["ev_load_deducted_kw"] == 10.4
+    assert out["cap_applied"] is True
+
+
 class _EveryQuarter(dict):
     """Price lookup that answers every quarter start with the same pair."""
 
@@ -1216,3 +1233,41 @@ def test_executed_problem_never_carries_the_exclusivity_field(monkeypatch):
     _run(coord)
     others = [p for p in calls if not _has_ev(p)]
     assert all(p.all_in_import_price is None for p in others)
+
+
+def _negative_price_rows(first, bare, all_in):
+    from datetime import timedelta
+
+    return [
+        (first + timedelta(minutes=15 * i), bare(i), all_in(i), 0.0) for i in range(400)
+    ]
+
+
+def test_runner_counts_negative_bare_and_all_in_quarters(monkeypatch):
+    # Through the real call site: bare -0.05 (positive all-in) on quarters 0-3,
+    # all-in negative on quarters 2-5, so the two counters differ.
+    first = ems_runner._quarter_floor(NOW)
+    _spy(monkeypatch)
+    coord, _ = _coord(ON)
+    coord.priced_quarters = lambda: _negative_price_rows(
+        first,
+        lambda i: -0.05 if i < 4 else 0.1,
+        lambda i: -0.01 if 2 <= i < 6 else 0.2,
+    )
+    monkeypatch.setattr(
+        ems_runner.ShadowRunner,
+        "_quarter_prices",
+        staticmethod(lambda c: {r[0]: (r[2], r[3]) for r in coord.priced_quarters()}),
+    )
+    _run(coord)
+    block = coord.ems_shadow.shadow_joint.negative_price
+    assert block["negative_bare_quarters"] == 4
+    assert block["negative_all_in_quarters"] == 4
+    assert block["exception_quarters_used"] >= 0
+
+
+def test_negative_price_counters_stay_none_without_a_price_service():
+    coord, _ = _coord(ON)
+    _run(coord)
+    block = coord.ems_shadow.shadow_joint.negative_price
+    assert block is None or block.get("negative_bare_quarters") is None
