@@ -140,16 +140,28 @@ def test_cap_applies_without_ev_spec_and_in_outage(monkeypatch):
     assert result.problem.max_import_kw is not None
 
 
-def test_no_limit_returns_the_same_objects(monkeypatch):
-    for stage in ("off", "shadow", "live"):
-        runner, coordinator = _runner(monkeypatch)
-        monkeypatch.setattr(
-            ems_runner, "ev_options", lambda c, s=stage: {**OPTS, "ev_control_stage": s}
-        )
-        inputs = _Inp(_P(loads=("x",)), _P(steps=4))
-        result = runner._with_ev(coordinator, NOW, inputs)
-        if stage != "live":
-            assert result is inputs
+@pytest.mark.parametrize("stage", ["off", "shadow", "live"])
+def test_no_limit_returns_the_same_objects(monkeypatch, stage):
+    # A disconnected car gives no EV spec, so no stage rebuilds the problems.
+    runner, coordinator = _runner(monkeypatch, connected=False)
+    monkeypatch.setattr(
+        ems_runner, "ev_options", lambda c: {**OPTS, "ev_control_stage": stage}
+    )
+    inputs = _Inp(_P(), _P(steps=4))
+    result = runner._with_ev(coordinator, NOW, inputs)
+    assert result is inputs
+    assert result.problem is inputs.problem
+    assert result.fallback_problem is inputs.fallback_problem
+    assert result.problem.max_import_kw is None
+    assert result.fallback_problem.max_import_kw is None
+
+
+def test_live_without_limit_adds_the_ev_but_sets_no_cap(monkeypatch):
+    runner, coordinator = _runner(monkeypatch)
+    result = runner._with_ev(coordinator, NOW, _Inp(_P(), _P(steps=4)))
+    assert len(result.problem.loads) == 1
+    assert result.problem.max_import_kw is None
+    assert result.fallback_problem.max_import_kw is None
 
 
 def test_live_with_only_ev_limit_uses_it(monkeypatch):

@@ -818,6 +818,102 @@ def _series(coord):
     return [s.import_kwh / 0.25 for s in plan.steps]  # 0, 1, 2, 3 kW repeating
 
 
+def test_runner_reports_cap_dropped_when_the_planner_drops_the_cap():
+    """Through the real runner and loop: an infeasible capped solve is retried."""
+    from custom_components.alpha_ems_manager.ems.optimizer.model import SolveError
+
+    from .test_ems_ev_bridge import _coordinator
+
+    seen = []
+
+    def solver(problem, seconds):
+        seen.append(problem.max_import_kw)
+        if problem.max_import_kw is not None:
+            raise SolveError("capped problem is infeasible")
+        steps = tuple(
+            SimpleNamespace(import_kwh=0.25, export_kwh=0.0)
+            for _ in range(problem.steps)
+        )
+        return SimpleNamespace(steps=steps)
+
+    coord = _coordinator(solver)
+    states = MagicMock()
+    states.get.return_value = SimpleNamespace(state="on")
+    coord.hass.states = states
+    coord.hass.services = MagicMock()
+    coord.entry = SimpleNamespace(
+        data={}, options={**ON, "ev_grid_import_limit_kw": 2.5}
+    )
+    coord.ems_shadow.recognition_ok = True
+    _run(coord)
+    out = coord.ems_shadow.executed_import
+    assert seen[0] == 2.5 and seen[-1] is None
+    assert (out["cap_applied"], out["cap_dropped"]) == (True, True)
+    assert coord.ems_shadow.last_outcome.dropped_devices[-1] == "import_limit"
+    coord.hass.services.async_call.assert_not_called()
+
+
+def _battery_rows(plan):
+    return [
+        (
+            round(st.charge_ac_kwh, 9),
+            round(st.discharge_ac_kwh, 9),
+            round(st.soc_kwh, 9),
+        )
+        for st in plan.steps
+    ]
+
+
+@pytest.mark.parametrize("options", [OPTS, ON])
+def test_default_config_keeps_the_executed_battery_plan(monkeypatch, options):
+    """No limit configured: the wrapper changes nothing (rule 73043559).
+
+    The same round is solved for real with the wrapper and with the stage body
+    alone (the behaviour before the cap); the battery rows and the problem the
+    solver sees must be identical.
+    """
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+
+    from .test_ems_ev_bridge import _coordinator
+
+    def round_plan():
+        solved = []
+
+        def solver(problem, seconds):
+            solved.append(problem)
+            return solve_plan(problem, time_limit_s=seconds)
+
+        coord = _coordinator(solver)
+        states = MagicMock()
+        states.get.return_value = SimpleNamespace(state="on")
+        coord.hass.states = states
+        coord.hass.services = MagicMock()
+        coord.entry = SimpleNamespace(data={}, options=options)
+        coord.ems_shadow.recognition_ok = True
+        _run(coord)
+        return coord.ems_shadow.last_outcome, solved
+
+    with_wrapper, solved_new = round_plan()
+    monkeypatch.setattr(
+        ems_runner.ShadowRunner,
+        "_with_ev",
+        lambda self, c, n, i: self._with_ev_stage(c, n, i),
+    )
+    before, solved_old = round_plan()
+    assert with_wrapper.status == before.status == "ok"
+    assert solved_new[0].max_import_kw is None
+    assert solved_new == solved_old
+    assert _battery_rows(with_wrapper.plan) == _battery_rows(before.plan)
+    assert any(c or d for c, d, _soc in _battery_rows(with_wrapper.plan))
+
+
+def test_runner_reports_cap_applied_without_a_drop():
+    coord, _ = _exec_coord({**ON, "ev_grid_import_limit_kw": 2.5})
+    _run(coord)
+    out = coord.ems_shadow.executed_import
+    assert (out["cap_applied"], out["cap_dropped"]) == (True, False)
+
+
 def test_executed_import_check_cap_flags():
     from types import SimpleNamespace as NS
 
