@@ -283,7 +283,8 @@ def test_boiler_load_with_its_legionella_rows_reaches_the_shadow_problem(
     _run(coord)
     res = coord.ems_shadow.shadow_joint
     assert res.status == "ok"
-    joint = [p for p in calls if _has_ev(p)]
+    # the ordered solve plus its counterfactual solve (#4430)
+    joint = [p for p in calls if _has_ev(p) and p.boiler_before_ev]
     assert len(joint) == 1
     boilers = [x for x in joint[0].loads if x.spec.name != "ev"]
     assert len(boilers) == 1
@@ -358,9 +359,9 @@ def _spec_spy(monkeypatch):
     specs = []
     real = ems_runner.shadow_joint_problem
 
-    def spy(base, spec, rows, limit, *rest):
+    def spy(base, spec, rows, limit, *rest, **kw):
         specs.append(spec)
-        return real(base, spec, rows, limit, *rest)
+        return real(base, spec, rows, limit, *rest, **kw)
 
     monkeypatch.setattr(ems_runner, "shadow_joint_problem", spy)
     return specs
@@ -1271,3 +1272,52 @@ def test_negative_price_counters_stay_none_without_a_price_service():
     _run(coord)
     block = coord.ems_shadow.shadow_joint.negative_price
     assert block is None or block.get("negative_bare_quarters") is None
+
+
+def test_runner_reports_the_boiler_ordering_extra_cost_of_two_explicit_solves(
+    monkeypatch,
+):
+    # Through the real call site: the extra cost is the ordered plan's cost minus
+    # the same problem solved with the ordering off.
+    from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
+
+    calls = _spy(monkeypatch)
+    coord = _boiler_coord(ON)
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    joint = [p for p in calls if _has_ev(p)]
+    assert res.status == "ok"
+    assert len(joint) == 2  # ordered solve plus one counterfactual solve
+    ordered, free = joint
+    assert ordered.boiler_before_ev is True and free.boiler_before_ev is False
+    expected = solve_plan(ordered).objective_eur - solve_plan(free).objective_eur
+    assert res.boiler_ordering_extra_eur == pytest.approx(expected, abs=1e-6)
+    assert res.boiler_ordering_extra_eur >= -1e-9
+    assert isinstance(res.boiler_ordering_relaxed, bool)
+
+
+def test_a_failing_counterfactual_solve_leaves_the_key_none(monkeypatch):
+    real = ems_runner.solve_joint
+
+    def flaky(problem, *, time_limit_s=None):
+        if _has_ev(problem) and not problem.boiler_before_ev:
+            raise RuntimeError("counterfactual down")
+        return real(problem, time_limit_s=time_limit_s)
+
+    monkeypatch.setattr(ems_runner, "solve_joint", flaky)
+    coord = _boiler_coord(ON)
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    assert res.status == "ok"
+    assert res.boiler_ordering_extra_eur is None
+
+
+def test_without_a_boiler_there_is_no_ordering_and_no_counterfactual(monkeypatch):
+    calls = _spy(monkeypatch)
+    coord, _ = _coord(ON)
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    joint = [p for p in calls if _has_ev(p)]
+    assert len(joint) == 1 and joint[0].boiler_before_ev is False
+    assert res.boiler_ordering_extra_eur is None
+    assert res.boiler_ordering_relaxed is None
