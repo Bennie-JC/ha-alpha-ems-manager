@@ -307,9 +307,13 @@ def window_mask(
 def charge_stop_time(options: Mapping[str, Any]) -> time | None:
     """The charge stop time (local), the default when unset, ``None`` when off.
 
-    A missing key means the default; an empty value (``None`` or ``""``)
-    switches the bound off. An unparsable value is ignored (no bound).
+    The bound is OFF unless ``ev_charge_stop_enabled`` is true, so a default
+    configuration plans exactly as before. Once enabled, a missing key means
+    the default; an empty value (``None`` or ``""``) switches the bound off.
+    An unparsable value is ignored (no bound).
     """
+    if options.get(ev_c.CONF_EV_CHARGE_STOP_ENABLED) is not True:
+        return None
     if ev_c.CONF_EV_CHARGE_STOP_TIME not in options:
         raw: Any = ev_c.DEFAULT_EV_CHARGE_STOP_TIME
     else:

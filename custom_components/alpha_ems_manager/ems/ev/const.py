@@ -55,7 +55,11 @@ CONF_EV_WINDOW_START: Final = "ev_window_start"
 CONF_EV_WINDOW_END: Final = "ev_window_end"
 # Charge stop time (local "HH:MM[:SS]"): the car itself stops charging then, so the
 # plan allows no step at or after it until the charger window opens (or the
-# departure). Missing key = default; an empty value disables the bound.
+# departure). The bound only applies while ``ev_charge_stop_enabled`` is on (OFF by
+# default: live plans stay as before). Once on, a missing time key means the
+# default and an empty value disables the bound.
+CONF_EV_CHARGE_STOP_ENABLED: Final = "ev_charge_stop_enabled"
+DEFAULT_EV_CHARGE_STOP_ENABLED: Final = False
 CONF_EV_CHARGE_STOP_TIME: Final = "ev_charge_stop_time"
 DEFAULT_EV_CHARGE_STOP_TIME: Final = "02:30"
 WINDOW_SOURCE_OPTION: Final = "option"

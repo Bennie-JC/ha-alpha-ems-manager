@@ -341,6 +341,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "ev_departure_sun",
         "ev_window_start",
         "ev_window_end",
+        "ev_charge_stop_enabled",
         "ev_charge_stop_time",
         "ev_manual_kwh",
         "ev_manual_km",

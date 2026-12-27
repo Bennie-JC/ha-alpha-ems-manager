@@ -357,6 +357,7 @@ from .ems.ev.const import (
     CONF_EV_BATTERY_KWH,
     CONF_EV_CHARGE_EFFICIENCY,
     CONF_EV_CHARGE_LIMIT_ENTITY,
+    CONF_EV_CHARGE_STOP_ENABLED,
     CONF_EV_CHARGE_STOP_TIME,
     CONF_EV_CHARGE_SWITCH_ENTITY,
     CONF_EV_CURRENT_NUMBER_ENTITY,
@@ -378,6 +379,7 @@ from .ems.ev.const import (
     CONF_EV_WINDOW_END,
     CONF_EV_WINDOW_START,
     DEFAULT_EV_CHARGE_EFFICIENCY,
+    DEFAULT_EV_CHARGE_STOP_ENABLED,
     DEFAULT_EV_CHARGE_STOP_TIME,
     DEFAULT_EV_MIN_SOC,
     DEFAULT_EV_PHASES,
@@ -1203,6 +1205,18 @@ def _ev_vehicle_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
                 ]
                 + [
                     (
+                        vol.Required(
+                            CONF_EV_CHARGE_STOP_ENABLED,
+                            default=bool(
+                                current(
+                                    CONF_EV_CHARGE_STOP_ENABLED,
+                                    DEFAULT_EV_CHARGE_STOP_ENABLED,
+                                )
+                            ),
+                        ),
+                        selector.BooleanSelector(),
+                    ),
+                    (
                         vol.Optional(
                             CONF_EV_CHARGE_STOP_TIME,
                             description={
@@ -1213,7 +1227,7 @@ def _ev_vehicle_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
                             },
                         ),
                         selector.TimeSelector(),
-                    )
+                    ),
                 ]
                 + [
                     optional(

@@ -22,6 +22,7 @@ from custom_components.alpha_ems_manager.ems.planner.ev_inputs import (
 TZ = ZoneInfo("Europe/Amsterdam")
 STEP = timedelta(minutes=15)
 OPTS = {
+    "ev_charge_stop_enabled": True,
     "ev_planning_enabled": True,
     "ev_departure_time": "07:00:00",
     "ev_required_energy_kwh": 10.0,
@@ -45,13 +46,25 @@ def _allowed(spec):
     return [spec._charging_allowed(t) for t in range(spec.steps)]
 
 
+ON = {"ev_charge_stop_enabled": True}
+
+
 def test_default_is_0230_and_empty_or_junk_is_no_bound():
-    assert charge_stop_time({}).strftime("%H:%M") == "02:30"
-    assert charge_stop_time({"ev_charge_stop_time": "03:15:00"}).hour == 3
-    assert charge_stop_time({"ev_charge_stop_time": ""}) is None
-    assert charge_stop_time({"ev_charge_stop_time": None}) is None
-    assert charge_stop_time({"ev_charge_stop_time": "junk"}) is None
-    assert stop_mask(EVENING, {"ev_charge_stop_time": ""}, 96, STEP) is None
+    assert charge_stop_time(ON).strftime("%H:%M") == "02:30"
+    assert charge_stop_time({**ON, "ev_charge_stop_time": "03:15:00"}).hour == 3
+    assert charge_stop_time({**ON, "ev_charge_stop_time": ""}) is None
+    assert charge_stop_time({**ON, "ev_charge_stop_time": None}) is None
+    assert charge_stop_time({**ON, "ev_charge_stop_time": "junk"}) is None
+    assert stop_mask(EVENING, {**ON, "ev_charge_stop_time": ""}, 96, STEP) is None
+
+
+@pytest.mark.parametrize(
+    "off", [{}, {"ev_charge_stop_enabled": False}, {"ev_charge_stop_enabled": None}]
+)
+def test_bound_is_off_unless_enabled_even_with_a_time_set(off):
+    opts = {**off, "ev_charge_stop_time": "02:30:00"}
+    assert charge_stop_time(opts) is None
+    assert stop_mask(EVENING, opts, 96, STEP) is None
 
 
 def test_evening_plan_allows_only_quarters_before_the_stop():
@@ -150,6 +163,8 @@ def test_shortfall_reports_what_the_stop_removes():
     assert short > 0
     off = {**opts, "ev_charge_stop_time": ""}
     assert stop_shortfall_kwh(off, r.spec, now) is None
+    default_off = {k: v for k, v in opts.items() if k != "ev_charge_stop_enabled"}
+    assert stop_shortfall_kwh(default_off, r.spec, now) is None
     # A need that fits before the stop costs nothing.
     r2 = ev_spec_from_state(OPTS, EvState(True), EVENING)
     assert stop_shortfall_kwh(OPTS, r2.spec, EVENING) == 0.0
@@ -214,3 +229,40 @@ def test_shadow_stop_summary_reports_time_and_shortfall(monkeypatch):
     assert block["stop_shortfall_kwh"] > 0
     off, coord2 = _runner(monkeypatch, "shadow", {"ev_charge_stop_time": ""})
     assert off._shadow_stop(coord2, now, spec) == {}
+
+
+# --- default configuration: plans and battery rows are unchanged ------------
+
+
+def test_default_config_spec_equals_the_explicitly_unbounded_spec():
+    default = {k: v for k, v in OPTS.items() if k != "ev_charge_stop_enabled"}
+    off = {**OPTS, "ev_charge_stop_time": ""}
+    for now in (EVENING, DAYTIME):
+        a = ev_spec_from_state(default, EvState(True), now)
+        b = ev_spec_from_state(off, EvState(True), now)
+        assert a.spec == b.spec and a.spec.window_mask is None
+        assert a.window_source == "none"
+
+
+def test_default_config_battery_plan_is_unchanged_on_a_night_fixture():
+    """Same problem, default options: same battery rows and reserve as unbounded."""
+    from custom_components.alpha_ems_manager import ems_bridge
+    from custom_components.alpha_ems_manager.ems_runner import solve_joint
+    from tests.test_ems_bridge import _snap
+
+    base = ems_bridge.build_problem_inputs(_snap()).inputs.problem
+    default = {k: v for k, v in OPTS.items() if k != "ev_charge_stop_enabled"}
+    off = {**OPTS, "ev_charge_stop_time": ""}
+
+    def solve(options):
+        spec = ev_spec_from_state(
+            options, EvState(True), EVENING, steps=base.steps, step_hours=base.step_h
+        ).spec
+        problem = ems_bridge.shadow_joint_problem(base, spec, (0,), None)
+        plan = solve_joint(problem, time_limit_s=10.0)
+        return [
+            (s.charge_ac_kwh, s.discharge_ac_kwh, getattr(s, "soc_kwh", None))
+            for s in plan.steps
+        ], plan.intents
+
+    assert solve(default) == solve(off)
