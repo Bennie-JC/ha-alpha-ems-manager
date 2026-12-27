@@ -46,14 +46,37 @@ async def build_harness(
     profile, the battery through ``FakeAlphaEss``. Tariffs are confirmed through the
     shared ``confirmed_tariffs`` fixture: the tariff gate is not under test here.
     ``env`` is passed to :func:`harness.load_profile` (``None``: the process env).
+    ``start`` sets the harness clock; ``profile`` replaces the loaded profile (the
+    env is then not read). A second ``build`` in the same test unloads the first
+    entry and sets the integration up again on a fresh config entry (own stores),
+    so two independent runs can start on different dates; the clock only moves
+    forward, so the second ``start`` must be later than the first run's end.
     """
     built: list[h.YearBoundaryHarness] = []
+    base_data = dict(mock_config_entry.data)
 
-    async def build(env=None, **options) -> h.YearBoundaryHarness:
-        assert not built, "one harness per test"
+    async def build(
+        env=None, *, start=h.START, profile=None, **options
+    ) -> h.YearBoundaryHarness:
+        entry = mock_config_entry
+        if built:
+            previous = built[-1]
+            assert start >= previous.now, "the clock only moves forward"
+            assert await hass.config_entries.async_unload(previous.entry.entry_id)
+            await hass.async_block_till_done()
+            entry = MockConfigEntry(
+                domain=mock_config_entry.domain,
+                title=mock_config_entry.title,
+                data=dict(base_data),
+                options={},
+                version=mock_config_entry.version,
+            )
         await hass.config.async_set_time_zone(TEST_TIMEZONE)
-        freezer.move_to(h.START)
-        profile, private = h.load_profile(env)
+        freezer.move_to(start)
+        if profile is None:
+            profile, private = h.load_profile(env)
+        else:
+            private = False
         solcast_config_entry.mock_state(hass, ConfigEntryState.LOADED)
         solcast = h.ProfileSolcast(
             lambda moment: profile["pv_kwh"].get(moment.astimezone(h.UTC), 0.0) * 4.0
@@ -62,11 +85,11 @@ async def build_harness(
         inverter = FakeAlphaEss(hass)
         inverter.soc = START_SOC
 
-        mock_config_entry.add_to_hass(hass)
+        entry.add_to_hass(hass)
         hass.config_entries.async_update_entry(
-            mock_config_entry,
+            entry,
             data={
-                **mock_config_entry.data,
+                **base_data,
                 CONF_USE_PV_FORECAST: True,
                 CONF_SOLCAST_ENTRY_ID: solcast_config_entry.entry_id,
             },
@@ -81,15 +104,16 @@ async def build_harness(
         rig = h.YearBoundaryHarness(
             hass,
             freezer,
-            mock_config_entry,
+            entry,
             frank,
             inverter,
             profile,
             private=private,
+            start=start,
             **options,
         )
         rig.publish_all()
-        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         rig.seed_history()
         built.append(rig)
