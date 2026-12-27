@@ -16,15 +16,19 @@ In-memory state (the last plan, the execution state) is rebuilt by the setup
 refresh, as after a real restart. The fake models no inverter reboot.
 
 Winter reserve: the harness enables the emergency reserve (winter window December to
-February, target 40 %) and starts the battery at 60 %. The reserve is carried by the
-inverter guard (docs/en/emergency-reserve.md, "The reserve guard"): the option
-"Managed backup reserve" is switched on, so the real writer (``backup_reserve.py``)
-writes the resolved level to 0x0850 through ``modbus.write_register`` and reads it
-back through the real ``HubHoldingReader``. Both run against :class:`FakeModbusHub`.
-The fake inverter is given the inverter's backup reserve behaviour (an assumption
-of the model, as in the docs): in self-consumption the house is not served from the
-battery below the 0x0850 level. A discharge dispatch is NOT limited by it, so an EMS
-discharge through the floor would still show up in the SoC.
+February, target 40 %) and starts the battery at 42 %, just above the floor, so the
+run comes within a few points of it (the writer's financial raises hold the battery
+at its SoC, so a battery started high never comes down to 40 %). The reserve is
+carried by the inverter guard (docs/en/emergency-reserve.md, "The reserve guard"):
+the option "Managed backup reserve" is switched on, so the real writer
+(``backup_reserve.py``) writes the resolved level to 0x0850 through
+``modbus.write_register`` and reads it back through the real ``HubHoldingReader``.
+Both run against :class:`FakeModbusHub`. The fake inverter is given the real
+inverter's floors (an assumption of the model, as in the docs; see
+:func:`guard_backup_reserve`): in self-consumption the house is not served from the
+battery below the 0x0850 level or the inverter's own cutoff, and the dispatch cutoff
+register only limits a discharge dispatch. A discharge dispatch is NOT limited by
+the reserve, so an EMS discharge through the floor would still show up in the SoC.
 
 Without that option (the default) this release writes no EMS floor hold (D-0387: no
 dispatch mode is proven emergency-power-safe), so nothing stops the house load from
@@ -68,7 +72,8 @@ from . import harness as h
 from . import inputs
 
 WINTER_FLOOR_PCT = DEFAULT_EMERGENCY_TARGET_WINTER * 100.0
-START_SOC = 60.0
+#: Just above the 40 % floor, so the run reaches it (see the module docstring).
+START_SOC = 42.0
 JAN_1 = dt.date(2027, 1, 1)
 HUB = "e2e_hub"
 #: The level the inverter's backup reserve holds before the EMS writes one.
@@ -97,11 +102,20 @@ class FakeModbusHub:
 
 
 def guard_backup_reserve(inverter, hub: FakeModbusHub) -> None:
-    """Give the fake inverter the backup reserve (0x0850) behaviour.
+    """Give the fake inverter the floors of the real one.
 
-    Outside a discharge dispatch the battery is not drained below the level in
-    0x0850. A discharge dispatch is left alone: only its own cutoff limits it.
+    The shared fake (with ``cutoff_enforced``) applies the dispatch cutoff
+    register to every discharge, also to the house load in self-consumption; a
+    charge run leaves that register at 100, which would freeze the SoC in
+    self-consumption and hide whether any reserve holds. Here, as on the real
+    inverter:
+
+    * a discharge dispatch stops at its own cutoff register (the reserve does
+      not limit it, so an EMS discharge through the floor still shows);
+    * outside it, the house is not served from the battery below the backup
+      reserve in 0x0850 or the inverter's own discharge cutoff.
     """
+    inverter.cutoff_enforced = False
     drain = inverter._drain_soc
 
     def guarded(minutes: float) -> None:
@@ -111,15 +125,20 @@ def guard_backup_reserve(inverter, hub: FakeModbusHub) -> None:
             and float(inverter.registers[DISPATCH_POWER]) > 0
         )
         drain(minutes)
-        if not discharge_dispatch and inverter.soc < before:
-            inverter.soc = max(inverter.soc, min(before, float(hub.backup_reserve)))
+        if inverter.soc >= before:
+            return
+        if discharge_dispatch:
+            floor = float(inverter.registers[DISPATCH_CUTOFF_SOC])
+        else:
+            floor = max(float(hub.backup_reserve), inverter.inverter_cutoff or 0.0)
+        inverter.soc = max(inverter.soc, min(before, floor))
 
     inverter._drain_soc = guarded
 
 
 @pytest.fixture
 async def rig(build_harness, hass, monkeypatch):
-    """The harness with the winter reserve and the inverter guard on, at 60 %.
+    """The harness with the winter reserve and the inverter guard on, at 42 %.
 
     ``modbus_calls`` taps every modbus service call on the bus; ``managed_writes``
     records every call of the managed writer's only write function.
@@ -461,15 +480,33 @@ def test_guard_model_stops_house_drain_but_not_a_discharge_dispatch(hass):
     hub = FakeModbusHub()
     hub.registers[0x0850] = 40
     inverter = FakeAlphaEss(hass)
-    inverter.soc = 41.0
+    inverter.inverter_cutoff = 10.0
+    inverter.cutoff_enforced = True
+    # A charge run left the dispatch cutoff at 100: it must not freeze the house
+    # drain in self-consumption.
+    inverter.registers[DISPATCH_CUTOFF_SOC] = 100.0
+    inverter.soc = 45.0
     inverter.house_load_kw = 2.0
     guard_backup_reserve(inverter, hub)
+    inverter.advance(10)
+    assert 40.0 < inverter.soc < 45.0
     inverter.advance(30)  # self-consumption: the house drain stops at 40 %
     assert inverter.soc == pytest.approx(40.0)
 
+    # Below a lower reserve the inverter's own cutoff is the floor.
+    hub.registers[0x0850] = 5
+    inverter.advance(240)
+    assert inverter.soc == pytest.approx(10.0)
+
+    # A discharge dispatch is not held by the reserve, only by its own cutoff.
+    hub.registers[0x0850] = 40
+    inverter.soc = 41.0
+    inverter.write(DISPATCH_CUTOFF_SOC, 20.0)
     inverter.write(DISPATCH_POWER, 3.0)
-    inverter.write(DISPATCH_DURATION, 30.0)
+    inverter.write(DISPATCH_DURATION, 120.0)
     inverter.write(DISPATCH_ENABLE, True)
     assert inverter.inverter_mode() == "dispatch"
-    inverter.advance(10)  # a discharge dispatch is not held by the guard
+    inverter.advance(10)
     assert inverter.soc < 40.0
+    inverter.advance(100)
+    assert inverter.soc == pytest.approx(20.0)
