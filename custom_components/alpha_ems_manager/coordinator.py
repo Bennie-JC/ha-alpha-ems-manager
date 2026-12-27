@@ -11320,10 +11320,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if decision is not None:
                     self._note_quarter_clamp(decision.limited_by)
                     self._note_grid_import_guard(decision)
+                    self._note_dispatch_diagnostics(decision, now)
                     return decision
-        return self._setpoint_for(
+        decision = self._setpoint_for(
             None if self._carried is None else self._carried.target, now
         )
+        self._note_dispatch_diagnostics(decision, now)
+        return decision
+
+    def _note_dispatch_diagnostics(self, decision: Any, now: datetime) -> None:
+        """Hand the clamp of this tick to the quarter history (diagnostics only)."""
+        try:
+            self.ems_shadow.plan_execution.note_dispatch(
+                now,
+                getattr(decision, "limited_by", None),
+                getattr(decision, "calculated_kw", None),
+            )
+        except Exception:
+            _LOGGER.debug("dispatch clamp note failed", exc_info=True)
 
     @callback
     def _export_limits(self, quarter: CarriedQuarter, now: datetime) -> dict[str, Any]:
