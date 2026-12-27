@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -75,6 +76,7 @@ USABLE_ENERGY_ATTRIBUTES = {
     "resolved_floor_percent",
     "effective_min_soc_percent",
     "reserve_source",
+    "usable_above_min_soc_kwh",
     "coverage_hours",
     "basis",
 }
@@ -163,6 +165,9 @@ async def test_the_three_entities_agree_with_each_other(
     usable = hass.states.get(USABLE_ENERGY)
     assert float(usable.state) == 3.23
     assert usable.attributes["stored_energy_kwh"] == 5.5
+    assert usable.attributes["usable_above_min_soc_kwh"] == pytest.approx(
+        3.325, abs=0.006
+    )
     assert usable.attributes["capacity_kwh"] == 10.0
     assert usable.attributes["reserve_source"] == "configured"
     # 3.23 kWh against a 0.5 kW predicted mean is 6.46 hours.
@@ -765,3 +770,54 @@ async def test_the_retired_sensors_are_no_longer_created(
     assert hass.states.get(RETIRED_LEARNING_DAYS) is None
     assert hass.states.get(RETIRED_ERROR_YESTERDAY) is None
     assert hass.states.get(RETIRED_ERROR_7D) is None
+
+
+@pytest.mark.parametrize(
+    ("reserve_percent", "floor", "state_kwh", "above_hard_kwh"),
+    [
+        # off: hard floor 20 %, write floor 21 %: (5.5 - 2.1) * 0.95 and
+        # (5.5 - 2.0) * 0.95 = 3.325
+        (None, 20.0, 3.23, 3.325),
+        # on-not-raised: resolved floor 30 % (write floor 31 %)
+        # (5.5 - 3.1) * 0.95 and (5.5 - 3.0) * 0.95
+        (30.0, 30.0, 2.28, 2.375),
+        # on-raised above the SoC (hold at 60 %): both figures are 0.0
+        (60.0, 60.0, 0.0, 0.0),
+    ],
+)
+async def test_usable_state_uses_the_write_floor_attribute_the_hard_floor(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    reserve_percent: float | None,
+    floor: float,
+    state_kwh: float,
+    above_hard_kwh: float,
+) -> None:
+    """State: energy above the rounded write floor. Attribute: above the hard floor.
+
+    The coordinator resolves the hard floor as max(physical floor, reserve), so
+    the two floors differ by the ceil + 1 rounding step, which is what separates
+    the state from the attribute here.
+    """
+    coordinator = setup_integration.runtime_data
+    coordinator.emergency_reserve = (
+        None
+        if reserve_percent is None
+        else SimpleNamespace(enabled=True, current_reserve_frac=reserve_percent / 100)
+    )
+    await drive(coordinator)
+
+    plan = _plan_of(hass)
+    attrs = attributes_of(hass, USABLE_ENERGY)
+    assert attrs["resolved_floor_percent"] == floor
+    assert attrs["resolved_floor_percent"] == plan.reserve.write_floor_percent
+    assert float(hass.states.get(USABLE_ENERGY).state) == pytest.approx(
+        state_kwh, abs=0.006
+    )
+    assert attrs["usable_above_min_soc_kwh"] == pytest.approx(above_hard_kwh, abs=0.006)
+    assert attrs["usable_above_min_soc_kwh"] == round(
+        plan.state.deliverable_energy_kwh, 2
+    )
+    assert "write floor" in attrs["basis"]
+    assert "usable_above_min_soc_kwh" in attrs["basis"]
+    assert "minimum SoC" in attrs["basis"]

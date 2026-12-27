@@ -181,11 +181,17 @@ quarter), which is a model estimate, not the plan and not a command.
 
 `sensor.alpha_ems_usable_battery_energy` — **kWh**
 
-How much energy is available above your floor.
+How much AC energy the battery can still deliver above the **write floor**
+(`resolved_floor_percent`, rounded up one step: the level where the inverter
+really stops discharging). The write floor can be higher than your configured
+minimum SoC, for example while the emergency reserve is raised, so the value
+can be lower than you expect, even 0.0. `usable_above_min_soc_kwh` is the AC
+energy above the hard floor (the configured minimum SoC) and matches
+`deliverable_energy_ac_kwh` in the diagnostics.
 
 **Attributes:** `battery_soc_percent`, `capacity_kwh`, `stored_energy_kwh`,
 `resolved_floor_percent` (the floor the plan and the writer use), `effective_min_soc_percent`, `reserve_source`,
-`coverage_hours`, `basis`.
+`usable_above_min_soc_kwh`, `coverage_hours`, `basis`.
 
 ⚠️ **This is an upper bound.** It applies a single efficiency figure and does not model
 the inverter's own standby draw, so it is slightly optimistic.
