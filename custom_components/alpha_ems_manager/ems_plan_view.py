@@ -357,6 +357,17 @@ def lp_plan_projection(
     return payload
 
 
+#: What each power series key means; published as ``series_quantities``.
+#: ``battery_kw`` is the battery AC power (positive = charging); ``import_kw``
+#: and ``export_kw`` are the net grid import and export at the meter.
+LP_SERIES_QUANTITIES: Final = {
+    "battery_kw": {"quantity": "battery_ac_power", "unit": "kW"},
+    "pv_kw": {"quantity": "pv_power", "unit": "kW"},
+    "house_load_kw": {"quantity": "house_load", "unit": "kW"},
+    "import_kw": {"quantity": "net_grid_import", "unit": "kW"},
+    "export_kw": {"quantity": "net_grid_export", "unit": "kW"},
+}
+
 #: Quarter-series keys, in the published order (#530).
 LP_SERIES_KEYS: Final = (
     "start",
