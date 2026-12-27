@@ -16,6 +16,19 @@ LP base load over the previous ``SHADOW_RATIO_WINDOW_DAYS`` closed days,
 clamped to ``[SHADOW_RATIO_MIN_FACTOR, 1.0]``. It moves from the first days of
 data and only adds fields to the shadow row; ``factor`` is unchanged.
 
+A third, faster shadow estimator uses the same function with a
+``SHADOW_FAST_WINDOW_DAYS`` window and writes the ``ratio2_*`` row fields. It
+shares the raw baselines (``bias_raw_pct``, ``wape_raw_pct``) and never steers
+the forecast.
+
+``absence_flag`` marks a run of closed days whose measured base load is clearly
+below the learned baseline ratio (absence or holiday-like low load). It only
+writes the ``absence_*`` row fields and never changes a forecast.
+
+``intraday_replay_factors`` replays a faster intraday re-anchoring over a closed
+day (cumulative pooled ratio, cap ``[0.5, 1.5]``) and writes the
+``intraday_*_corrected_pct`` row fields. It never touches the live layers.
+
 Allowed importers: ``ems_runtime/learned.py`` and ``diagnostics.py`` only. The
 LP path (``ems_runner.py``, ``_bias_scaled``) must never import it.
 """
@@ -26,24 +39,42 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, timedelta
 from typing import Any
 
-from .error_trend import BIAS_MAX_DEVIATION, BiasCorrection
+from .error_trend import (
+    BIAS_MAX_DEVIATION,
+    INTRADAY_SHRINK_QUARTERS,
+    BiasCorrection,
+)
 
 SHADOW_GATE_DAYS = 7
 SHADOW_GATE_MAX_WORSE_KWH = 0.5
 SHADOW_RATIO_WINDOW_DAYS = 7
+SHADOW_FAST_WINDOW_DAYS = 2
 SHADOW_RATIO_MIN_FACTOR = 0.5
+INTRADAY_SHADOW_MIN_QUARTERS = 8
+INTRADAY_SHADOW_MIN_FACTOR = 0.5
+INTRADAY_SHADOW_MAX_FACTOR = 1.5
+INTRADAY_SHADOW_DAY_QUARTERS = (92, 96, 100)
+ABSENCE_BASELINE_DAYS = 28
+ABSENCE_TEST_DAYS = 2
+ABSENCE_MIN_BASELINE_ROWS = 5
+ABSENCE_RELATIVE_MAX = 0.85
+ABSENCE_RELATIVE_RELEASE = 0.93
 PROMOTION_MIN_DAYS = 7
 PROMOTION_MAX_ABS_BIAS_PCT = 10.0
 PROMOTION_MIN_WAPE_GAIN_PP = 5.0
 PROMOTION_MIN_DAYS_BETTER = 5
 PROMOTION_MAX_UNDER_PCT = 5.0
-_PROMOTION_METRICS = (
-    "bias_raw_pct",
-    "bias_corrected_pct",
-    "wape_raw_pct",
-    "wape_corrected_pct",
-    "under_corrected_pct",
-)
+
+
+def _promotion_metric_keys(prefix: str = "") -> tuple[str, str, str, str, str]:
+    """Row fields the gate reads: shared raw ones, prefixed corrected ones."""
+    return (
+        "bias_raw_pct",
+        f"{prefix}bias_corrected_pct",
+        "wape_raw_pct",
+        f"{prefix}wape_corrected_pct",
+        f"{prefix}under_corrected_pct",
+    )
 
 
 def _parse_day(value: Any) -> date | None:
@@ -97,15 +128,20 @@ def _number(value: Any) -> float | None:
     return value if value == value and abs(value) != float("inf") else None
 
 
-def ratio_shadow_factor(prior_rows: Iterable[Mapping[str, Any]], day: date) -> float:
+def ratio_shadow_factor(
+    prior_rows: Iterable[Mapping[str, Any]],
+    day: date,
+    window_days: int = SHADOW_RATIO_WINDOW_DAYS,
+) -> float:
     """Pooled ratio of actual to LP base load over the prior window, clamped.
 
     Uses rows of days strictly before ``day`` and within the last
-    ``SHADOW_RATIO_WINDOW_DAYS`` calendar days that carry ``lp_base_kwh`` and
-    ``actual_base_kwh``. Returns 1.0 without usable rows; never raises.
+    ``window_days`` calendar days (default ``SHADOW_RATIO_WINDOW_DAYS``) that
+    carry ``lp_base_kwh`` and ``actual_base_kwh``. Returns 1.0 without usable
+    rows; never raises.
     """
     try:
-        first = day - timedelta(days=SHADOW_RATIO_WINDOW_DAYS)
+        first = day - timedelta(days=window_days)
         lp_sum = 0.0
         actual_sum = 0.0
         for row in prior_rows:
@@ -126,6 +162,86 @@ def ratio_shadow_factor(prior_rows: Iterable[Mapping[str, Any]], day: date) -> f
         return min(max(ratio, SHADOW_RATIO_MIN_FACTOR), 1.0)
     except Exception:
         return 1.0
+
+
+def _day_ratio(row: Mapping[str, Any]) -> float | None:
+    lp = _number(row.get("lp_base_kwh"))
+    actual = _number(row.get("actual_base_kwh"))
+    if lp is None or actual is None or lp <= 0:
+        return None
+    return actual / lp
+
+
+def absence_flag(
+    prior_rows: Iterable[Mapping[str, Any]], day: date
+) -> tuple[bool, int, float | None]:
+    """Detect absence-like low base load before ``day``: (flag, days, ratio).
+
+    Baseline: pooled ``actual_base / lp_base`` of rows in the
+    ``ABSENCE_BASELINE_DAYS`` calendar days before ``day``, excluding the
+    ``ABSENCE_TEST_DAYS`` most recent days and rows that carry
+    ``absence_flag`` true (at least ``ABSENCE_MIN_BASELINE_ROWS`` rows, else no
+    flag). A tested day is low below ``ABSENCE_RELATIVE_MAX`` times the baseline
+    and back from ``ABSENCE_RELATIVE_RELEASE``. The flag needs both tested days
+    low; once the previous row is flagged it stays until the latest day is
+    back. ``days`` counts the consecutive low days ending the day before
+    ``day``; ``ratio`` is the latest day's ratio relative to the baseline.
+    Never raises.
+    """
+    none: tuple[bool, int, float | None] = (False, 0, None)
+    try:
+        by_day: dict[date, Mapping[str, Any]] = {}
+        for row in prior_rows:
+            if not isinstance(row, Mapping):
+                continue
+            d = _parse_day(row.get("day"))
+            if d is not None and d < day:
+                by_day[d] = row
+        first = day - timedelta(days=ABSENCE_BASELINE_DAYS)
+        last = day - timedelta(days=ABSENCE_TEST_DAYS + 1)
+        lp_sum = actual_sum = 0.0
+        count = 0
+        for d, row in by_day.items():
+            if not first <= d <= last or row.get("absence_flag") is True:
+                continue
+            if _day_ratio(row) is None:
+                continue
+            lp_sum += _number(row.get("lp_base_kwh")) or 0.0
+            actual_sum += _number(row.get("actual_base_kwh")) or 0.0
+            count += 1
+        if count < ABSENCE_MIN_BASELINE_ROWS or lp_sum <= 0 or actual_sum <= 0:
+            return none
+        baseline = actual_sum / lp_sum
+
+        def relative(offset: int) -> float | None:
+            row = by_day.get(day - timedelta(days=offset))
+            ratio = _day_ratio(row) if row is not None else None
+            return None if ratio is None else ratio / baseline
+
+        latest = relative(1)
+        if latest is None:
+            return none
+        held = by_day.get(day - timedelta(days=1), {}).get("absence_flag") is True
+        # While held, a day in the dead band (below release) still counts.
+        limit = ABSENCE_RELATIVE_RELEASE if held else ABSENCE_RELATIVE_MAX
+        days = 0
+        for offset in range(1, ABSENCE_BASELINE_DAYS):
+            rel = relative(offset)
+            if rel is None or rel >= limit:
+                break
+            days += 1
+        previous = relative(2)
+        if held:
+            flag = latest < ABSENCE_RELATIVE_RELEASE
+        else:
+            flag = (
+                latest < ABSENCE_RELATIVE_MAX
+                and previous is not None
+                and previous < ABSENCE_RELATIVE_MAX
+            )
+        return flag, (days if flag else 0), round(latest, 4)
+    except Exception:
+        return none
 
 
 def quarter_metrics(pairs: Any, factor: float = 1.0) -> dict[str, float | None]:
@@ -164,6 +280,59 @@ def quarter_metrics(pairs: Any, factor: float = 1.0) -> dict[str, float | None]:
         return empty
 
 
+def intraday_replay_factors(pairs: Any) -> list[float]:
+    """One shadow factor per quarter from the quarters elapsed before it.
+
+    Quarter ``i`` only sees pairs ``0..i-1`` (no lookahead). Pairs with
+    non-finite values or ``lp_base <= 0`` are skipped and do not count in
+    ``n``. Below ``INTRADAY_SHADOW_MIN_QUARTERS`` the factor is 1.0; else it is
+    the formula of ``error_trend.intraday_factors`` (``1 + n/(n+16) *
+    (ratio - 1)``) clamped to the wider shadow cap.
+    """
+    factors: list[float] = []
+    n = 0
+    f_sum = a_sum = 0.0
+    for pair in pairs:
+        factor = 1.0
+        if n >= INTRADAY_SHADOW_MIN_QUARTERS and f_sum > 0:
+            weight = n / (n + INTRADAY_SHRINK_QUARTERS)
+            factor = 1 + weight * (a_sum / f_sum - 1)
+            factor = min(
+                INTRADAY_SHADOW_MAX_FACTOR, max(INTRADAY_SHADOW_MIN_FACTOR, factor)
+            )
+        factors.append(factor)
+        try:
+            f = _number(pair[0])
+            a = _number(pair[1])
+        except Exception:
+            continue
+        if f is None or a is None or f <= 0:
+            continue
+        n += 1
+        f_sum += f
+        a_sum += a
+    return factors
+
+
+def _intraday_metrics(pairs: Any) -> dict[str, float | None] | None:
+    """Metrics of the day with per-quarter intraday factors; None if unusable."""
+    if (
+        not isinstance(pairs, list)
+        or len(pairs) not in INTRADAY_SHADOW_DAY_QUARTERS
+        or any(
+            not isinstance(p, (list, tuple))
+            or len(p) < 2
+            or _number(p[0]) is None
+            or _number(p[1]) is None
+            for p in pairs
+        )
+    ):
+        return None
+    factors = intraday_replay_factors(pairs)
+    scaled = [[f * p[0], p[1]] for f, p in zip(factors, pairs, strict=True)]
+    return quarter_metrics(scaled, 1.0)
+
+
 def shadow_day_row(
     alignment_row: Mapping[str, Any],
     evidence_rows: Iterable[Mapping[str, Any]],
@@ -195,7 +364,12 @@ def shadow_day_row(
         shadow = shadow_series([lp - addback], [addback], factor)[0]
         target = actual + addback
         lp_base = lp - addback
+        prior_rows = list(prior_rows)
         ratio_factor = ratio_shadow_factor(prior_rows, day)
+        ratio2_factor = ratio_shadow_factor(
+            prior_rows, day, window_days=SHADOW_FAST_WINDOW_DAYS
+        )
+        absent, absent_days, absent_ratio = absence_flag(prior_rows, day)
         row = {
             "day": day.isoformat(),
             "factor": round(factor, 4),
@@ -208,7 +382,12 @@ def shadow_day_row(
             "lp_base_kwh": round(lp_base, 4),
             "ratio_factor": round(ratio_factor, 4),
             "ratio_shadow_kwh": round(ratio_factor * lp_base + addback, 4),
+            "ratio2_factor": round(ratio2_factor, 4),
+            "ratio2_shadow_kwh": round(ratio2_factor * lp_base + addback, 4),
             "day_type": "weekend" if day.weekday() >= 5 else "workday",
+            "absence_flag": absent,
+            "absence_days": absent_days,
+            "absence_ratio": absent_ratio,
         }
         pairs = alignment_row.get("base_quarters")
         if isinstance(pairs, list) and pairs:
@@ -219,6 +398,15 @@ def shadow_day_row(
             row["wape_raw_pct"] = raw["wape_pct"]
             row["wape_corrected_pct"] = corrected["wape_pct"]
             row["under_corrected_pct"] = corrected["under_pct"]
+            fast = quarter_metrics(pairs, ratio2_factor)
+            row["ratio2_bias_corrected_pct"] = fast["bias_pct"]
+            row["ratio2_wape_corrected_pct"] = fast["wape_pct"]
+            row["ratio2_under_corrected_pct"] = fast["under_pct"]
+        intraday = _intraday_metrics(pairs)
+        if intraday is not None:
+            row["intraday_bias_corrected_pct"] = intraday["bias_pct"]
+            row["intraday_wape_corrected_pct"] = intraday["wape_pct"]
+            row["intraday_under_corrected_pct"] = intraday["under_pct"]
         return row
     except Exception:
         return None
@@ -290,16 +478,22 @@ def promotion_thresholds() -> dict[str, float | int]:
     }
 
 
-def promotion_status(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+def promotion_status(
+    rows: Iterable[Mapping[str, Any]], *, prefix: str = ""
+) -> dict[str, Any]:
     """Read-only: has the ratio-corrected base series earned activation?
 
     Uses rows with the per-quarter metric fields, a valid ``day_type`` and a
     positive ``actual_base_kwh`` (one per calendar day, the last wins). The
     window is the newest run of consecutive calendar days, capped at
     ``PROMOTION_MIN_DAYS``. Pooled values weight each day by
-    ``actual_base_kwh``. Nothing reads ``criterion_met``; it only reports.
+    ``actual_base_kwh``. ``prefix`` selects the corrected fields of another
+    shadow estimator (``ratio2_``, ``intraday_``); the raw fields and the
+    thresholds are shared. Nothing reads ``criterion_met``; it only reports.
     Never raises.
     """
+    keys = _promotion_metric_keys(prefix)
+    bias_corr_k, wape_corr_k, under_corr_k = keys[1], keys[3], keys[4]
     by_day: dict[date, dict[str, Any]] = {}
     try:
         for row in rows:
@@ -311,7 +505,7 @@ def promotion_status(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
                 continue
             if row.get("day_type") not in ("workday", "weekend"):
                 continue
-            metrics = {k: _number(row.get(k)) for k in _PROMOTION_METRICS}
+            metrics = {k: _number(row.get(k)) for k in keys}
             if any(v is None for v in metrics.values()):
                 continue
             by_day[day] = {"w": weight, "type": row["day_type"], **metrics}
@@ -334,11 +528,11 @@ def promotion_status(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         return round(sum(i["w"] * i[key] for i in items) / total, 2)
 
     bias_raw = pooled("bias_raw_pct")
-    bias_corr = pooled("bias_corrected_pct")
+    bias_corr = pooled(bias_corr_k)
     wape_raw = pooled("wape_raw_pct")
-    wape_corr = pooled("wape_corrected_pct")
-    days_better = sum(1 for i in items if i["wape_corrected_pct"] < i["wape_raw_pct"])
-    worst_under = max((i["under_corrected_pct"] for i in items), default=None)
+    wape_corr = pooled(wape_corr_k)
+    days_better = sum(1 for i in items if i[wape_corr_k] < i["wape_raw_pct"])
+    worst_under = max((i[under_corr_k] for i in items), default=None)
     workdays = sum(1 for i in items if i["type"] == "workday")
     weekend = sum(1 for i in items if i["type"] == "weekend")
     thresholds = promotion_thresholds()
@@ -370,6 +564,35 @@ def promotion_status(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         "thresholds": thresholds,
         "criterion_met": reason == "met",
         "reason": reason,
+    }
+
+
+def flagged_days_summary(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """Fast vs slow corrected WAPE on days the absence detector flagged.
+
+    Read-only report. Only rows with ``absence_flag`` true and both WAPE
+    values present count. Never raises.
+    """
+    days: list[dict[str, Any]] = []
+    try:
+        for row in rows:
+            if not isinstance(row, Mapping) or row.get("absence_flag") is not True:
+                continue
+            day = _parse_day(row.get("day"))
+            fast = _number(row.get("ratio2_wape_corrected_pct"))
+            slow = _number(row.get("wape_corrected_pct"))
+            if day is None or fast is None or slow is None:
+                continue
+            days.append(
+                {"day": day.isoformat(), "fast_wape_pct": fast, "slow_wape_pct": slow}
+            )
+    except Exception:
+        days = []
+    days.sort(key=lambda d: d["day"])
+    return {
+        "count": len(days),
+        "fast_better": sum(1 for d in days if d["fast_wape_pct"] < d["slow_wape_pct"]),
+        "days": days,
     }
 
 

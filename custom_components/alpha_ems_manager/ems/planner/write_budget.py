@@ -39,6 +39,12 @@ class PrePassResult:
     solves: int
     cost_with: float | None
     cost_without: float | None
+    #: Hold quarters forbidden in the second solve; ``None`` when the check of
+    #: the baseline plan failed (unknown), 0 when there was nothing to forbid.
+    forbidden_hold_quarters: int | None = 0
+    #: The second plan whenever the second solve succeeded, also when it was
+    #: rejected (``plan`` keeps its meaning: the plan to use).
+    second_plan: PlanResult | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -64,14 +70,19 @@ def infeasible_steps(
     hold_value_eur: float | None,
     writes_used_today: int,
     config: AssessConfig,
+    capacity_kwh: float | None = None,
 ) -> frozenset[int]:
     """Step indices of every quarter of a hold window ``assess`` rejects.
 
     ``rows`` carry ``start`` (ISO), ``action`` and ``battery_kw`` per plan step
-    (one row per step). A verdict names the window start; the whole run of hold
-    rows from there on is forbidden, so the LP cannot move the hold one quarter.
+    (one row per step), plus ``soc_start_kwh`` when known: a hold the active raise
+    already covers needs no write (see ``assess``). A verdict names the window
+    start; the whole run of hold rows from there on is forbidden, so the LP
+    cannot move the hold one quarter.
     """
-    holds, charges = holds_from_rows(rows, now, day_end, benefit_eur, hold_value_eur)
+    holds, charges = holds_from_rows(
+        rows, now, day_end, benefit_eur, hold_value_eur, capacity_kwh
+    )
     result = assess(holds, charges, writes_used_today, config)
     bad = {v.start_ts for v in result.infeasible}
     if not bad:
@@ -108,18 +119,25 @@ def refine(
     try:
         steps = infeasible(baseline)
     except Exception:  # the pre-pass never fails the plan
-        return PrePassResult(baseline, True, 1, None, cost_without)
+        return PrePassResult(baseline, True, 1, None, cost_without, None)
     if not steps:
-        return PrePassResult(baseline, True, 1, None, cost_without)
+        return PrePassResult(baseline, True, 1, None, cost_without, 0)
+    forbidden = len(steps)
     flags = [False] * problem.steps
     for t in steps:
         if 0 <= t < problem.steps:
             flags[t] = True
     try:
         second = solve(replace(problem, no_hold_steps=tuple(flags)))
-        remaining = infeasible(second)
     except Exception:  # infeasible, timeout or any error: keep the baseline
-        return PrePassResult(baseline, True, 2, None, cost_without)
-    if len(remaining) >= len(steps):
-        return PrePassResult(baseline, True, 2, _cost(second), cost_without)
-    return PrePassResult(second, True, 2, _cost(second), cost_without)
+        return PrePassResult(baseline, True, 2, None, cost_without, forbidden)
+    try:
+        remaining = infeasible(second)
+    except Exception:  # the check failed: keep the baseline
+        return PrePassResult(baseline, True, 2, None, cost_without, forbidden, second)
+    cost_with = _cost(second)
+    if len(remaining) >= forbidden:
+        return PrePassResult(
+            baseline, True, 2, cost_with, cost_without, forbidden, second
+        )
+    return PrePassResult(second, True, 2, cost_with, cost_without, forbidden, second)
