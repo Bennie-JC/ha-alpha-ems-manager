@@ -1878,7 +1878,11 @@ def _charge_ceiling_block(coordinator: Any) -> dict[str, Any] | None:
         "margin_fraction": CHARGE_POWER_MARGIN_FRACTION,
         "lp_ceiling_table_active": _ceiling_segments(view) > 0,
         "lp_ceiling_envelope_segments": _ceiling_segments(view),
-        **charge_ceiling_report(view, ceiling),
+        **charge_ceiling_report(
+            view,
+            ceiling,
+            dwell_run_shift=bool(getattr(coordinator.config, "dwell_run_shift", False)),
+        ),
     }
 
 
@@ -1908,7 +1912,10 @@ def _dwell_smoothing_block(coordinator: Any) -> dict[str, Any]:
         lp_rows = plan_to_quarter_rows(
             view.plan, view.anchor, allow_grid, smooth_battery_states=False
         )
-        pub_rows = plan_to_quarter_rows(view.plan, view.anchor, allow_grid)
+        dwell = bool(getattr(coordinator.config, "dwell_run_shift", False))
+        pub_rows = plan_to_quarter_rows(
+            view.plan, view.anchor, allow_grid, dwell_run_shift=dwell
+        )
 
         def charged(rows: Any) -> float:
             return sum(
@@ -1931,7 +1938,7 @@ def _dwell_smoothing_block(coordinator: Any) -> dict[str, Any]:
         )
         if limits is not None:
             socs = [limits.soc_for_energy(s.soc_kwh) for s in view.plan.steps]
-            series = lp_series_rows(view, limits, allow_grid)
+            series = lp_series_rows(view, limits, allow_grid, dwell_run_shift=dwell)
             block["lp_soc_peak_percent"] = round(max(socs), 3) if socs else None
             block["published_soc_peak_percent"] = (
                 max(r["soc_pct"] for r in series) if series else None
@@ -4138,8 +4145,13 @@ def _plan_residual_explain_block(coordinator: Any) -> dict[str, Any]:
         view = coordinator.display_plan_view()
         if view is not None:
             allow = bool(getattr(coordinator.config, "allow_grid_charging", True))
-            rows = plan_to_quarter_rows(view.plan, view.anchor, allow)
-            raw = plan_to_quarter_rows(view.plan, view.anchor, allow, False)
+            dwell = bool(getattr(coordinator.config, "dwell_run_shift", False))
+            rows = plan_to_quarter_rows(
+                view.plan, view.anchor, allow, dwell_run_shift=dwell
+            )
+            raw = plan_to_quarter_rows(
+                view.plan, view.anchor, allow, smooth_battery_states=False
+            )
         plan = getattr(coordinator, "battery_plan", None)
         limits = getattr(getattr(plan, "state", None), "limits", None)
         reserve = getattr(plan, "reserve", None)

@@ -399,6 +399,7 @@ async def live_targets(
             measured_soc_kwh=getattr(coord.ems_shadow, "measured_soc_kwh", None),
             reserve_ready=_reserve_ready(coord),
             hold_executable=_hold_executable(coord, now),
+            dwell_run_shift=bool(getattr(coord.config, "dwell_run_shift", False)),
         )
         # #4400: a completed LP cycle is a publication, also one without a target
         # (no row for any quarter). A failed or own-mode cycle is not.

@@ -4718,7 +4718,14 @@ class ShadowRunner:
                     "soc_start_kwh": start_kwh,
                 }
                 for r, start_kwh in zip(
-                    plan_to_quarter_rows(plan, now, allow_grid),
+                    plan_to_quarter_rows(
+                        plan,
+                        now,
+                        allow_grid,
+                        dwell_run_shift=bool(
+                            getattr(coordinator.config, "dwell_run_shift", False)
+                        ),
+                    ),
                     starts_kwh,
                     strict=False,
                 )
@@ -4994,7 +5001,18 @@ class ShadowRunner:
                 row_export_kwh: float | None = None
                 row_battery_kwh: float | None = None
                 try:
-                    first_row = plan_to_quarter_rows(outcome.plan, now, allow_grid)[0]
+                    first_row = plan_to_quarter_rows(
+                        outcome.plan,
+                        now,
+                        allow_grid,
+                        dwell_run_shift=bool(
+                            getattr(
+                                getattr(coordinator, "config", None),
+                                "dwell_run_shift",
+                                False,
+                            )
+                        ),
+                    )[0]
                     action = str(first_row.action)
                     row_export_kwh = float(first_row.grid_export_target_kwh)
                     row_battery_kwh = float(first_row.battery_kwh)
@@ -5421,6 +5439,7 @@ class ShadowRunner:
                 outcome.plan,
                 dt_util.utcnow() if now is None else now,
                 bool(getattr(config, "allow_grid_charging", True)),
+                dwell_run_shift=bool(getattr(config, "dwell_run_shift", False)),
             )[0]
             action = Action(advice_action(head.action))
         ShadowRunner._track_hold(self, coordinator, problem, action, now)
@@ -10454,6 +10473,7 @@ class LiveSelector:
         measured_soc_kwh: float | None = None,
         reserve_ready: bool = True,
         hold_executable: bool = False,
+        dwell_run_shift: bool = False,
     ) -> tuple[dict[str, Any], ...]:
         """Run ``_select`` and log one INFO line when the chosen source changed."""
         try:
@@ -10470,6 +10490,7 @@ class LiveSelector:
                 measured_soc_kwh,
                 reserve_ready,
                 hold_executable,
+                dwell_run_shift,
             )
         finally:
             self._log_source_change()
@@ -10504,6 +10525,7 @@ class LiveSelector:
         measured_soc_kwh: float | None = None,
         reserve_ready: bool = True,
         hold_executable: bool = False,
+        dwell_run_shift: bool = False,
     ) -> tuple[dict[str, Any], ...]:
         """Return the targets to publish; none, in own mode, on any doubt.
 
@@ -10599,7 +10621,9 @@ class LiveSelector:
                 allow_grid_charging,
                 hold_executable,
             )
-            quarter_rows = plan_to_quarter_rows(rounded, anchor, allow_grid_charging)
+            quarter_rows = plan_to_quarter_rows(
+                rounded, anchor, allow_grid_charging, dwell_run_shift=dwell_run_shift
+            )
             if held:
                 quarter_rows = tuple(
                     _held_row(r, held[st.step], st.discharge_ac_kwh > _NATURAL_TOL_KWH)
