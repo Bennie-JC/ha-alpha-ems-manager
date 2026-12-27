@@ -202,7 +202,9 @@ def test_plan_execution_block_has_eight_keys_and_hold_divergence() -> None:
         "executed_basis",
         "hold_divergence",
         "hold_leak",
+        "daily_not_executed",
     }
+    block.pop("daily_not_executed")
     assert block.pop("executed_basis") in ("dc", None)
     assert block.pop("hold_leak") == {
         "days": {},

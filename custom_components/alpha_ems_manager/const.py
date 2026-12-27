@@ -1450,6 +1450,8 @@ BOILER_DAILY_DRAW_KWH_TH: Final = 4.0
 #: Clamp of the thermal draw per day derived from a measured boiler demand.
 BOILER_DRAW_TH_FLOOR_KWH: Final = 0.5
 BOILER_DRAW_TH_CAP_KWH: Final = 12.0
+#: Share of a day's quarters that must hold a boiler reading for the median.
+BOILER_DRAW_MIN_DAY_COVERAGE: Final = 0.9
 #: Accepted range of a boiler temperature entity reading.
 BOILER_TEMP_RANGE_C: Final = (0.0, 100.0)
 #: Boiler temperature filter: a sample further than this from the median of the

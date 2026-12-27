@@ -1562,3 +1562,27 @@ def replace_soc(step, soc):
     new = SimpleNamespace(**vars(step))
     new.soc_kwh = soc
     return new
+
+
+def test_not_executed_today_is_none_without_a_trace_ring():
+    assert attrs(None)["not_executed_today"] is None
+
+
+def test_not_executed_today_reads_the_trace_ring(monkeypatch):
+    from datetime import timedelta
+
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        QuarterTrace,
+    )
+
+    now = datetime(2030, 1, 10, 12, 0, tzinfo=UTC)
+    monkeypatch.setattr(sensor_module.dt_util, "now", lambda: now)
+    traces = [
+        QuarterTrace(now - timedelta(minutes=15 * i), 1.0, 0.0, 15) for i in (1, 2)
+    ]
+    coord = fake_coordinator(make_view(8))
+    coord.ems_shadow = SimpleNamespace(plan_execution=SimpleNamespace(traces=traces))
+    block = description().attributes_fn(coord)["not_executed_today"]
+    assert block["day"] == "2030-01-10"
+    assert block["charge"]["not_executed_quarters"] == 2
+    assert block["charge"]["gap_kwh"] == 2.0

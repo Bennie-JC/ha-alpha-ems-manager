@@ -335,36 +335,26 @@ def _with_and_without_run(monkeypatch, options):
     return with_run, r.boiler_from_options(coord, options, now=T0)
 
 
-def test_due_day_draw_carries_the_extra_energy(monkeypatch) -> None:
+def test_due_day_draw_does_not_carry_the_extra_energy(monkeypatch) -> None:
+    # Issue #4420: the legionella heat is the LP heat-up to 60 C, counted once;
+    # the extra constant no longer enters the draw.
     with_run, no_run = _with_and_without_run(monkeypatch, SIGNAL)
-    assert sum(with_run.draw_kwh_th) - sum(no_run.draw_kwh_th) == pytest.approx(
-        1.6 * r.BOILER_ELEMENT_EFFICIENCY
-    )
-    due = _due_steps()
-    # Only the steps of the local due day carry the extra energy.
-    assert with_run.draw_kwh_th[: due[0]] == no_run.draw_kwh_th[: due[0]]
-    assert all(with_run.draw_kwh_th[i] > no_run.draw_kwh_th[i] for i in due)
+    assert with_run.draw_kwh_th == no_run.draw_kwh_th
+    assert with_run.legionella_by_step == no_run.legionella_by_step
 
 
-def test_due_day_extra_energy_is_planned_in_the_cheapest_steps(monkeypatch) -> None:
+def test_due_day_plan_does_not_depend_on_the_extra_energy(monkeypatch) -> None:
     with_run, no_run = _with_and_without_run(monkeypatch, SIGNAL)
-    kw_run, kw_base = _boiler_kw(with_run), _boiler_kw(no_run)
-    cheap_extra = sum(kw_run[i] - kw_base[i] for i in _CHEAP) * 0.25
-    other_extra = (
-        sum(kw_run[i] - kw_base[i] for i in range(192) if i not in _CHEAP) * 0.25
-    )
-    assert cheap_extra > 0.1
-    assert cheap_extra > other_extra
+    assert _boiler_kw(with_run) == pytest.approx(_boiler_kw(no_run))
 
 
-def test_due_day_extra_energy_raises_the_planned_boiler_energy(monkeypatch) -> None:
-    # Comfort band collapsed onto 60 C: the tank cannot absorb the run's draw,
-    # so the planned electric energy rises by at least the full extra 1.6 kWh.
-    opts = {**SIGNAL, CONF_BOILER_T_MIN_C: 60, CONF_BOILER_VOLUME_L: 50}
-    with_run, no_run = _with_and_without_run(monkeypatch, opts)
-    extra = (sum(_boiler_kw(with_run)) - sum(_boiler_kw(no_run))) * 0.25
-    assert extra >= 1.6 - 1e-6
-    assert extra <= 1.6 + 0.05
+def test_due_day_still_heats_to_60_without_the_extra_draw(monkeypatch) -> None:
+    with_run, _ = _with_and_without_run(monkeypatch, SIGNAL)
+    problem = _loads(_cheap_snap(with_run))
+    (load,) = problem.loads
+    raw = build_and_solve(problem)
+    temps = raw.load_values[load.name][load.steps : 2 * load.steps + 1]
+    assert max(temps[: with_run.legionella_by_step + 1]) >= 60.0 - 1e-6
 
 
 def test_unknown_next_due_leaves_the_plan_unchanged() -> None:
