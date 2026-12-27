@@ -13,7 +13,6 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from itertools import pairwise
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
@@ -23,7 +22,11 @@ import pytest
 from custom_components.alpha_ems_manager import easee_status, ems_runner
 from custom_components.alpha_ems_manager.const import EV_WRITE_TIME_TO_LIVE_MINUTES
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
-from custom_components.alpha_ems_manager.easee_write import WRITTEN
+from custom_components.alpha_ems_manager.easee_write import (
+    WRITTEN,
+    EvWriteState,
+    async_write_ev_limit,
+)
 from custom_components.alpha_ems_manager.ems.execution.ev import ev_intent
 
 T0 = datetime(2026, 1, 5, 21, 0, tzinfo=UTC)
@@ -54,6 +57,9 @@ class SimEasee:
     refuse_authorization: bool = False
     #: A ``start`` takes effect only at the end of the cycle (charger latency).
     pending_start: bool = False
+    #: Cycles a pending ``start`` needs before the charger is authorized.
+    start_latency: int = 1
+    _pending_cycles: int = 0
     #: The charger reports its configured limit before the EMS ever writes.
     limit: float = 16.0
     limit_written: bool = False
@@ -85,14 +91,17 @@ class SimEasee:
                 self.refuse_authorization
             ):
                 self.pending_start = True
+                self._pending_cycles = self.start_latency
         else:  # pragma: no cover - the writer must never call anything else
             raise AssertionError(service)
 
     def settle(self) -> None:
         """The charger applies a pending authorization between two cycles."""
         if self.pending_start:
-            self.authorized = True
-            self.pending_start = False
+            self._pending_cycles -= 1
+            if self._pending_cycles <= 0:
+                self.authorized = True
+                self.pending_start = False
 
     def services(self, name: str | None = None) -> list[str]:
         return [c[0] for c in self.calls if name is None or c[0] == name]
@@ -258,22 +267,113 @@ def test_happy_path_six_steps(charger: SimEasee, clock: Clock) -> None:
     h.cycle(0.0, "below_min")
     assert len(sim.calls) == calls_before_pause + 1
 
-    # Step 6: departure. The car leaves and the plan ends: no release, no limit
-    # above 0 and no new value is sent. The only thing the writer still does is
-    # keep the existing hold (0 A) alive when its time to live runs out half
-    # way (a renewal of the same value, never more often than that).
+    # Step 6: departure. The car leaves and the plan ends: nothing is sent, not
+    # a release, not a limit and not a keep-alive of the hold. Four quarters
+    # span more than the renewal point of the written hold.
     calls_before_departure = len(sim.calls)
     sim.plugged = False
     h.quarter(0.0, "after_departure")
     h.quarter(0.0, "after_departure")
+    h.quarter(0.0, "after_departure")
+    h.quarter(0.0, "after_departure")
     assert sim.status == "disconnected"
-    after = sim.calls[calls_before_departure:]
-    assert all(
-        c[0] == "set_charger_dynamic_limit" and c[1]["current"] == 0.0 for c in after
-    )
-    renewal_gap = timedelta(minutes=EV_WRITE_TIME_TO_LIVE_MINUTES) / 2
-    times = [sim.calls[calls_before_departure - 1][2]] + [c[2] for c in after]
-    assert all(b - a >= renewal_gap for a, b in pairwise(times))
+    assert len(sim.calls) == calls_before_departure
     # The whole walk: one release, charging limits only in planned quarters.
     assert sim.services("action_command") == ["action_command"]
     assert _planned_quarters(sim, [(q1_start, q2_end)])
+
+
+def test_hold_is_still_renewed_while_the_car_is_plugged_in(
+    charger: SimEasee, clock: Clock
+) -> None:
+    """The departure rule must not drop the keep-alive of a plugged-in hold."""
+    h = Harness(charger, clock)
+    charger.plugged = True
+    h.cycle(CHARGE_KW)
+    h.cycle(0.0, "below_min")
+    holds = len(charger.calls)
+    h.quarter(0.0, "below_min")
+    h.quarter(0.0, "below_min")
+    renewals = charger.calls[holds:]
+    assert renewals
+    assert all(c[0] == "set_charger_dynamic_limit" for c in renewals)
+    assert {c[1]["current"] for c in renewals} == {0.0}
+
+
+def test_release_is_sent_once_while_authorization_is_slow(
+    charger: SimEasee, clock: Clock
+) -> None:
+    """The charger stays in awaiting_authorization for several cycles while the
+    planned power (so the limit) keeps changing: still exactly one start."""
+    charger.start_latency = 4
+    charger.plugged = True
+    h = Harness(charger, clock)
+    for kw in (6.0, 7.0, 8.0, 9.0):
+        h.cycle(kw)
+    assert h.statuses[:3] == ["awaiting_authorization"] * 3
+    assert (
+        charger.services("set_charger_dynamic_limit")
+        == ["set_charger_dynamic_limit"] * 4
+    )
+    assert charger.services("action_command") == ["action_command"]
+    assert h.statuses[-1] == "charging"
+
+
+def test_limits_above_zero_only_inside_planned_quarters(
+    charger: SimEasee, clock: Clock
+) -> None:
+    """Planned, gap, planned: the gap gets a hold, never a charging limit."""
+    charger.plugged = True
+    h = Harness(charger, clock)
+    start = clock.now
+    h.quarter(CHARGE_KW)
+    gap_start = clock.now
+    h.quarter(0.0, "below_min")
+    gap_end = clock.now
+    h.quarter(CHARGE_KW)
+    gap = [c for c in charger.calls if gap_start <= c[2] < gap_end]
+    assert gap
+    assert all(c[1].get("current") == 0.0 for c in gap)
+    assert _planned_quarters(
+        charger, [(start, gap_start), (gap_end, gap_end + QUARTER)]
+    )
+    assert max(c[1]["current"] for c in charger.calls if "current" in c[1]) > 0.0
+
+
+def test_shadow_stage_sends_nothing_through_the_runner(
+    charger: SimEasee, clock: Clock
+) -> None:
+    charger.plugged = True
+    h = Harness(charger, clock)
+    h.coord.entry.options["ev_control_stage"] = "shadow"
+    h.quarter(CHARGE_KW)
+    h.quarter(0.0, "below_min")
+    assert charger.calls == []
+
+
+def test_shadow_stage_sends_nothing_through_the_writer(
+    charger: SimEasee, clock: Clock
+) -> None:
+    """The writer has its own stage gate, independent of the runner's."""
+    charger.plugged = True
+    coord = _coordinator(charger)
+    options = dict(coord.entry.options, ev_control_stage="shadow")
+    state = EvWriteState()
+    intent = ev_intent(CHARGE_KW, None, now=clock.now, min_kw=1.4, max_kw=11.0)
+
+    async def read() -> float:
+        return charger.limit
+
+    result = asyncio.run(
+        async_write_ev_limit(
+            coord.hass,
+            intent,
+            options,
+            control_mode="active",
+            state=state,
+            read_limit=read,
+            now=clock.now,
+        )
+    )
+    assert (result.status, result.detail) == ("skipped", "ev_shadow")
+    assert charger.calls == []
