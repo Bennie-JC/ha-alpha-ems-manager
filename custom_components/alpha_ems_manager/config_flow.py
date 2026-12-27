@@ -181,6 +181,7 @@ from .const import (
     CONF_PERMIT_BOILER,
     CONF_PERMIT_EV,
     CONF_PERMIT_PV_CURTAIL,
+    CONF_PLAN_QUARTER_START_SOC_ANCHOR,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PROBE_HUB,
     CONF_PROBE_INTERVAL,
@@ -276,6 +277,7 @@ from .const import (
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
+    DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_PROBE_HUB,
     DEFAULT_PROBE_UNIT,
@@ -2897,6 +2899,16 @@ def _control_mode_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
             CONF_EXECUTION_SINGLE_AUTHORITY,
             default=current(
                 CONF_EXECUTION_SINGLE_AUTHORITY, DEFAULT_EXECUTION_SINGLE_AUTHORITY
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_PLAN_QUARTER_START_SOC_ANCHOR,
+            default=current(
+                CONF_PLAN_QUARTER_START_SOC_ANCHOR,
+                DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
             )
             is True,
         )

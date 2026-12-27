@@ -3166,3 +3166,52 @@ async def test_execution_single_authority_defaults_off_and_round_trips(
         assert setup_integration.options["execution_single_authority"] is value
         cfg = SourceConfig.from_entry(setup_integration)
         assert cfg.execution_single_authority is value
+
+
+async def test_plan_quarter_start_soc_anchor_defaults_off_and_round_trips(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Default False for a fresh and an upgraded entry; the form saves True/False."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    # Upgraded install: the key is absent from the stored options.
+    options = {
+        k: v
+        for k, v in setup_integration.options.items()
+        if k != "plan_quarter_start_soc_anchor"
+    }
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    assert (
+        SourceConfig.from_entry(setup_integration).plan_quarter_start_soc_anchor
+        is False
+    )
+
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    json_dumps(
+        voluptuous_serialize.convert(
+            page["data_schema"], custom_serializer=cv.custom_serializer
+        )
+    )
+    defaults = {
+        str(k): k.default()
+        for k in page["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert defaults["plan_quarter_start_soc_anchor"] is False
+    result = await hass.config_entries.options.async_configure(page["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["plan_quarter_start_soc_anchor"] is False
+
+    for value in (True, False):
+        page = await _control_mode_page(hass, setup_integration.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            page["flow_id"], {"plan_quarter_start_soc_anchor": value}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert setup_integration.options["plan_quarter_start_soc_anchor"] is value
+        cfg = SourceConfig.from_entry(setup_integration)
+        assert cfg.plan_quarter_start_soc_anchor is value

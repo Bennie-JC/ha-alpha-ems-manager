@@ -1886,3 +1886,72 @@ def test_effective_ac_limit_is_min_of_helper_and_option(state, option, expected)
 def test_helper_only_reader_stays_none_without_a_usable_helper(state):
     coord, cls = _coord_with_helper(state)
     assert cls.inverter_helper_ac_kw.fget(coord) is None
+
+
+def _quarter_coord(**over) -> SimpleNamespace:
+    from custom_components.alpha_ems_manager.net_return import _quarter_floor
+
+    cfg = SimpleNamespace(battery_capacity_kwh=10.0, plan_quarter_start_soc_anchor=True)
+    base = {
+        "config": cfg,
+        "_quarter_key": _quarter_floor(NOW),
+        "_quarter_soc_first": 49.2,
+    }
+    base.update(over)
+    return SimpleNamespace(**base)
+
+
+def test_quarter_start_soc_is_percent_times_capacity_for_the_running_quarter():
+    snap = b.snapshot_from_coordinator(_quarter_coord(), NOW)
+    assert snap.quarter_start_soc_kwh == pytest.approx(4.92)
+    assert snap.plan_quarter_start_soc_anchor is True
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"_quarter_soc_first": None},
+        {"_quarter_soc_first": float("nan")},
+        {"_quarter_key": None},
+        {"_quarter_key": "stale"},
+        {"_quarter_key": datetime(2026, 1, 1, 0, 0)},  # naive
+    ],
+)
+def test_quarter_start_soc_is_none_when_missing_or_invalid(over):
+    snap = b.snapshot_from_coordinator(_quarter_coord(**over), NOW)
+    assert snap.quarter_start_soc_kwh is None
+
+
+def test_quarter_start_soc_is_none_for_the_previous_quarter():
+    from custom_components.alpha_ems_manager.net_return import _quarter_floor
+
+    stale = _quarter_floor(NOW) - timedelta(minutes=15)
+    snap = b.snapshot_from_coordinator(_quarter_coord(_quarter_key=stale), NOW)
+    assert snap.quarter_start_soc_kwh is None
+
+
+@pytest.mark.parametrize("capacity", [None, 0.0, -5.0])
+def test_quarter_start_soc_is_none_without_a_usable_capacity(capacity):
+    coord = _quarter_coord()
+    coord.config.battery_capacity_kwh = capacity
+    assert b.snapshot_from_coordinator(coord, NOW).quarter_start_soc_kwh is None
+
+
+def test_quarter_anchor_option_defaults_off_in_snapshot():
+    snap = b.snapshot_from_coordinator(SimpleNamespace(), NOW)
+    assert snap.plan_quarter_start_soc_anchor is False
+    assert snap.quarter_start_soc_kwh is None
+    assert _snap().plan_quarter_start_soc_anchor is False
+
+
+def test_problem_is_unchanged_by_the_quarter_start_fields_with_option_off():
+    with_fields = _snap(
+        soc_kwh=4.6, quarter_start_soc_kwh=4.92, plan_quarter_start_soc_anchor=False
+    )
+    without = _snap(soc_kwh=4.6)
+    assert with_fields != without
+    assert with_fields.quarter_start_soc_kwh != with_fields.soc_kwh
+    a = b.build_problem_inputs(with_fields)
+    c = b.build_problem_inputs(without)
+    assert a.inputs is not None and c.inputs is not None
+    assert a.inputs.problem == c.inputs.problem
