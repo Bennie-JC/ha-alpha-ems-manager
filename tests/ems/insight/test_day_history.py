@@ -1515,3 +1515,40 @@ def test_loss_and_wear_count_once_in_net_result():  # AC-3
             ),
         )
         assert bad.sum_check == "failed"
+
+
+def test_regime_and_tax_year_round_trip_and_old_rows_decode_to_none():
+    data = encode_row(_row(date(2026, 3, 1)))
+    data.update(regime="netting", tax_year=2026)
+    back = decode_row(data)
+    assert back.regime == "netting" and back.tax_year == 2026
+    assert isinstance(back.tax_year, int)
+    assert decode_row({**data, "tax_year": "x", "regime": 5}).tax_year is None
+    assert decode_row({**data, "regime": 5}).regime is None
+    for name in ("regime", "tax_year"):
+        data.pop(name)
+    old = decode_row(data)
+    assert old.regime is None and old.tax_year is None
+
+
+def test_regime_and_tax_year_are_in_no_aggregate_sum():
+    for name in ("regime", "tax_year"):
+        assert name not in day_history.AGGREGATE_EXTRA_FIELDS
+        assert name not in day_history.NUMERIC_FIELDS
+    rows = [
+        decode_row(
+            {
+                **encode_row(_row(date(2026, 3, 1))),
+                "regime": "netting",
+                "tax_year": 2026,
+            }
+        )
+    ]
+    group = aggregate(rows, "year")["2026"]
+    assert "regime" not in group and "tax_year" not in group
+
+
+def test_regime_and_tax_year_are_late_fields_of_the_store():
+    from custom_components.alpha_ems_manager.ems_finance_day_store import _LATE_FIELDS
+
+    assert "regime" in _LATE_FIELDS and "tax_year" in _LATE_FIELDS

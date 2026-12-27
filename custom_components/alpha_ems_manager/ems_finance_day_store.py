@@ -71,6 +71,8 @@ WEAR_COMPLETION_FIELDS = (
 #: Every field that may differ between the sealed row and a completed row.
 _LATE_FIELDS = (
     "shadow_missed",
+    "regime",
+    "tax_year",
     "planned_net_cost_eur",
     *CYCLE_FIELDS,
     *SPLIT_FIELDS,
