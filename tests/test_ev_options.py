@@ -20,6 +20,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_EV_CONTROL_ENABLED,
     CONF_EV_CONTROL_STAGE,
     CONF_EV_DEPARTURE_TIME,
+    CONF_EV_HOLD_WHEN_IDLE_ENABLED,
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_PLANNING_ENABLED,
     CONF_EV_PLUG_ENTITY,
@@ -31,6 +32,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_EV_SOC_AGE_ENTITY,
     CONF_EV_SOC_MAX_AGE_MIN,
     CONFIG_ENTRY_VERSION,
+    DEFAULT_EV_HOLD_WHEN_IDLE_ENABLED,
     DEFAULT_EV_PLANNING_ENABLED,
     DEFAULT_EV_SHADOW_JOINT_ENABLED,
 )
@@ -66,6 +68,7 @@ EV_KEYS = {
     CONF_EV_POWER_ENTITY,
     CONF_EV_PLANNING_ENABLED,
     CONF_EV_SHADOW_JOINT_ENABLED,
+    CONF_EV_HOLD_WHEN_IDLE_ENABLED,
     CONF_EV_DEPARTURE_TIME,
     CONF_EV_REQUIRED_ENERGY_KWH,
     CONF_EV_MAX_CURRENT_A,
@@ -109,6 +112,8 @@ async def test_the_form_shows_defaults_with_planning_off(
     }
     assert defaults[CONF_EV_PLANNING_ENABLED] is False
     assert defaults[CONF_EV_SHADOW_JOINT_ENABLED] is False
+    assert defaults[CONF_EV_HOLD_WHEN_IDLE_ENABLED] is False
+    assert DEFAULT_EV_HOLD_WHEN_IDLE_ENABLED is False
     assert not WRITE_KEYS & {str(k) for k in schema.schema}
     assert CONF_EV_CONTROL_ENABLED not in {str(k) for k in schema.schema}
 

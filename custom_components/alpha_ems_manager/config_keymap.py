@@ -107,6 +107,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "ev_limit_readback_entity",
         "ev_control_enabled",
         "ev_control_stage",
+        "ev_hold_when_idle_enabled",
         "ev_departure_time",
         "ev_kwh_day_override",
         "ev_max_current_a",

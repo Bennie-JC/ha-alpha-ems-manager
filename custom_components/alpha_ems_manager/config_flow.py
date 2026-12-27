@@ -127,6 +127,7 @@ from .const import (
     CONF_EV_CONTROL_ENABLED,
     CONF_EV_CONTROL_STAGE,
     CONF_EV_DEPARTURE_TIME,
+    CONF_EV_HOLD_WHEN_IDLE_ENABLED,
     CONF_EV_KWH_DAY_OVERRIDE,
     CONF_EV_LIMIT_READBACK_ENTITY,
     CONF_EV_MAX_CURRENT_A,
@@ -249,6 +250,7 @@ from .const import (
     DEFAULT_EV_CONTROL_ENABLED,
     DEFAULT_EV_CONTROL_STAGE,
     DEFAULT_EV_DEPARTURE_TIME,
+    DEFAULT_EV_HOLD_WHEN_IDLE_ENABLED,
     DEFAULT_EV_MAX_CURRENT_A,
     DEFAULT_EV_PLANNING_ENABLED,
     DEFAULT_EV_POWER_MAX_W,
@@ -1288,6 +1290,12 @@ def _ev_schema(
                 CONF_EV_SHADOW_JOINT_ENABLED,
                 default=current(
                     CONF_EV_SHADOW_JOINT_ENABLED, DEFAULT_EV_SHADOW_JOINT_ENABLED
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_EV_HOLD_WHEN_IDLE_ENABLED,
+                default=current(
+                    CONF_EV_HOLD_WHEN_IDLE_ENABLED, DEFAULT_EV_HOLD_WHEN_IDLE_ENABLED
                 ),
             ): selector.BooleanSelector(),
             vol.Optional(

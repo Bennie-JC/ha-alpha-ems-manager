@@ -286,3 +286,7 @@ Onbekende EV-plansensoren noemen de reden in `unavailable_reason` (`not_connecte
 
 [Configuratie](configuration.md) · [Veiligheid en bediening](control-and-safety.md) ·
 [Sensoren en entiteiten](entities.md) · [Problemen oplossen](troubleshooting.md)
+
+## Laadpaal vasthouden buiten geplande kwartieren
+
+Met de optie `ev_hold_when_idle_enabled` (standaard uit) en de `live`-fase stuurt een uit-intentie voor een lader die `charging` meldt één limietwrite van 0 A, ook als de EMS nog nooit een limiet schreef (bijvoorbeeld direct na autorisatie). De write loopt via dezelfde ene schrijfplek, dezelfde drie poorten en dezelfde time to live; de bestaande limiet-uitlezing bevestigt hem en een afwijking wordt vastgelegd en niet in een lus herhaald. Een lader die niet laadt, of waarvan de status niet te lezen is, blijft met rust (`never_written`). Met de optie uit stuurt een uit-intentie voor een nooit beschreven lader niets, zoals voorheen. De status wordt pas gelezen nadat alle poorten zijn gepasseerd, nooit in de schaduwfase.
