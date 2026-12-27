@@ -4043,6 +4043,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: #4400: the last refresh that completed its execution step, and whether
         #: the newest LP cycle completed (a publication, also without a target).
         self._last_refresh_completed_at: datetime | None = None
+        #: (quarter start, plan id) of the row that last ran in a quarter (#4400).
+        self._row_ran: tuple[datetime, str] | None = None
         #: Quarters (start, ISO) in which an attempt aborted: nothing starts in them.
         self._abandoned_quarters: list[str] = []
         #: Delivered energy as of each refresh, and the share of it that predates the
@@ -5761,7 +5763,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         never the policy minimum) and the newest decision for the quarter is a hold
         with reason ``below_reserve``.
         """
-        if not self._first_refresh_of_quarter(now) or not recovery_row_open(
+        if not self._boundary_adoption_allowed(now) or not recovery_row_open(
             self._plan, now
         ):
             return None
@@ -5852,16 +5854,31 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.store.schedule_save()
 
     @callback
-    def _first_refresh_of_quarter(self, now: datetime) -> bool:
-        """Return whether this is the first refresh at or after the quarter start.
+    def _boundary_adoption_allowed(self, now: datetime) -> bool:
+        """Return whether this refresh may set the open quarter's schedule (#4400).
 
-        The schedule of a quarter is fixed by that refresh, inside the admission
-        lookback; later refreshes of the same quarter do not change it (#4400).
+        Every refresh inside the admission lookback may, so a publication that
+        arrives a few seconds after a first, empty or unchanged cycle still governs
+        the quarter. **One exception protects AC-3:** once a row of the governing
+        schedule has actually run in this quarter (a dispatch was started or kept
+        running on it), that schedule is kept for the rest of the quarter.
         """
         if not is_boundary_refresh(now):
             return False
-        done = getattr(self, "_last_refresh_completed_at", None)
-        return done is None or done < containing_quarter_start(now)
+        plan = getattr(self, "_plan", None)
+        ran = getattr(self, "_row_ran", None)
+        return not (
+            plan is not None and ran == (containing_quarter_start(now), plan.plan_id)
+        )
+
+    @callback
+    def _note_row_ran(self, now: datetime) -> None:
+        """Remember that a row of the governing schedule runs in this quarter."""
+        quarter = getattr(self, "_quarter", None)
+        plan = getattr(self, "_plan", None)
+        if quarter is None or plan is None or not quarter.open_at(now):
+            return
+        self._row_ran = (quarter.quarter_start, plan.plan_id)
 
     @callback
     def _awaiting_boundary_refresh(self, now: datetime) -> bool:
@@ -16495,7 +16512,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ):
                     reserve_breach = ReserveBreach.YES
         self._reserve_breach = str(reserve_breach)
-        boundary_refresh = self._first_refresh_of_quarter(now)
+        boundary_refresh = self._boundary_adoption_allowed(now)
         kept_recovery_row = self._recovery_exception_row(now)
         if (
             self._plan is not None
@@ -21907,6 +21924,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # nothing -- which is the one claim a release that writes must not get
             # wrong.
             self._activation_confirmed = self._pending_activates
+            if not self._pending_is_reset:
+                # An arm, sustain, re-arm or correction landed on the open row
+                # (refresh or tick): a row of this schedule runs in this quarter.
+                self._note_row_ran(now)
             if self._pending_activates:
                 # **The freeze happens in the same transition as the write. beta.38.**
                 # The report that ran a moment ago could not have known this: it is

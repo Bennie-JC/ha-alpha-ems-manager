@@ -1592,9 +1592,9 @@ def supersede_schedule(
 def is_boundary_refresh(now: datetime) -> bool:
     """Return whether ``now`` is within the admission lookback of a quarter start.
 
-    The schedule of a quarter is fixed by the first refresh at or after its start,
-    inside this window. A first refresh that arrives later does not change the
-    schedule of the quarter in progress.
+    Refreshes inside this window may set the schedule of the quarter (until a row
+    of it has run, see the coordinator); a refresh that arrives later does not
+    change the schedule of the quarter in progress.
     """
     return (
         now - containing_quarter_start(now)
