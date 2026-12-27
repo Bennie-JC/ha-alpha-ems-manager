@@ -17,6 +17,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
     options_from_config,
     prices_for_quarters,
 )
+from custom_components.alpha_ems_manager.ems_plan_view import lp_series_rows
 from custom_components.alpha_ems_manager.storage import interval_start_utc
 
 from .test_ems_shadow_runner import NOW, TZ, _coordinator, _view
@@ -194,3 +195,27 @@ def test_last_plan_view_stays_empty_without_an_ok_plan(status):
     runner.loop.step = lambda now, inputs: PlannerOutcome(None, status, 1.0, None)
     asyncio.run(runner.async_run(coord, NOW, _view()))
     assert runner.last_plan_view is None
+
+
+def test_plan_view_carries_the_cost_inputs_of_its_solve_and_keeps_the_plan():
+    """Display only (#4527): the view gets wear and assessment; plan untouched."""
+    coord = _real_coordinator()
+    runner = coord.ems_shadow
+    outcome = _run(coord)
+    view = runner.last_plan_view
+    assert view.plan is outcome.plan
+    assert view.tariff_assessment is runner.tariff_assessment
+    assert isinstance(view.wear_eur_per_ac_kwh, float)
+    rows = lp_series_rows(view, None)
+    assert rows and all("benefit_reason" in r for r in rows)
+
+
+def test_wear_helper_is_dc_wear_over_the_discharge_efficiency():
+    seg = SimpleNamespace(eta_discharge=0.8)
+    battery = SimpleNamespace(
+        wear_eur_per_dc_kwh=0.04, discharge_segments=lambda step_h: [seg]
+    )
+    problem = SimpleNamespace(battery=battery, step_h=0.25)
+    assert ems_runner._wear_eur_per_ac_kwh(problem) == pytest.approx(0.05)
+    battery.discharge_segments = lambda step_h: []
+    assert ems_runner._wear_eur_per_ac_kwh(problem) == pytest.approx(0.04)
