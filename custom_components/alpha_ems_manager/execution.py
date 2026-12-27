@@ -1614,6 +1614,24 @@ def recovery_row_open(plan: AdmittedPlan | None, now: datetime) -> bool:
     )
 
 
+def graft_recovery_row(plan: AdmittedPlan, row: QuarterRow) -> AdmittedPlan:
+    """Return ``plan`` with ``row`` (the previous schedule's recovery row) in force.
+
+    The AC-11 exception of #4400: the newest publication governs, except that a
+    running reserve-recovery row of the previous schedule finishes its quarter. The
+    row replaces the same quarter of ``plan``, or is prepended when it directly
+    precedes ``plan``'s first row; otherwise ``plan`` is returned unchanged.
+    """
+    rows = list(plan.rows)
+    for index, existing in enumerate(rows):
+        if existing.start == row.start:
+            rows[index] = row
+            return replace(plan, rows=tuple(rows))
+    if rows and rows[0].start == row.end:
+        return replace(plan, rows=(row, *rows))
+    return plan
+
+
 def adopt_newest_publication(
     run: CarriedRun,
     targets: tuple[dict[str, Any], ...] | list[dict[str, Any]],
@@ -1694,7 +1712,6 @@ def carry_plan_verbose(
                 and run.plan_id != current.plan_id
                 and run.intent in executable_intents
                 and is_boundary_refresh(now)
-                and not recovery_row_open(current, now)
             ):
                 return current, None
             # **#4400: between quarters the newest publication governs.** The

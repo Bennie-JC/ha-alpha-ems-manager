@@ -542,6 +542,7 @@ from .const import (
     QUARTER_SOC_CROSSCHECK_TOLERANCE_FRACTION,
     QUARTER_TARGET_TOLERANCE_KWH,
     REALIZED_BENEFIT_BASIS_VERSION,
+    REASON_BELOW_RESERVE,
     REASON_VOCABULARY_CAMPAIGN_END,
     REASON_VOCABULARY_QUARTER_COMPLETION,
     REASON_VOCABULARY_RUN_STOP,
@@ -915,6 +916,7 @@ from .execution import (
     control_intent_for,
     decide,
     forward_authorisation,
+    graft_recovery_row,
     instant_of,
     is_boundary_refresh,
     measure_progress,
@@ -5742,6 +5744,31 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.hass.async_create_task(self._async_physical_tick(moment))
         # Keep the restart marker fresh between quarter boundaries.
         self.hass.async_create_task(refresh_restart_marker(self, moment))
+
+    @callback
+    def _recovery_exception_row(self, now: datetime) -> Any:
+        """Return the running recovery row that finishes its quarter (AC-11), or None.
+
+        Only when the governing schedule has an executable recovery row open, the
+        measured state of charge is below the write floor (``write_floor_percent``,
+        never the policy minimum) and the newest decision for the quarter is a hold
+        with reason ``below_reserve``.
+        """
+        if not is_boundary_refresh(now) or not recovery_row_open(self._plan, now):
+            return None
+        plan = self.battery_plan
+        floor = getattr(getattr(plan, "reserve", None), "write_floor_percent", None)
+        soc = self._read_soc_percent()
+        if floor is None or soc is None or soc >= floor:
+            return None
+        decision = self.current_quarter_decision(now)
+        if (
+            decision is None
+            or decision.action != ACTION_HOLD
+            or decision.reason != REASON_BELOW_RESERVE
+        ):
+            return None
+        return self._plan.row_covering(now)
 
     @callback
     def _persist_governing_publication(self, now: datetime) -> None:
@@ -16373,6 +16400,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ):
                     reserve_breach = ReserveBreach.YES
         self._reserve_breach = str(reserve_breach)
+        kept_recovery_row = self._recovery_exception_row(now)
         if (
             self._plan is not None
             and self._plan.has_opened(now)
@@ -16380,7 +16408,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and self._publication_complete
             and not self.execution_targets
             and is_boundary_refresh(now)
-            and not recovery_row_open(self._plan, now)
         ):
             # #4400: a completed LP cycle without any target replaces the
             # governing schedule: no executable row from this quarter on.
@@ -16390,7 +16417,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and self._plan is not None
             and self._plan.has_opened(now)
             and now < self._plan.ends_at
-            and not recovery_row_open(self._plan, now)
         ):
             # #4400: at a quarter boundary the newest publication governs.
             self._carried = adopt_newest_publication(
@@ -16441,6 +16467,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             executable_intents=self._executable_dispatch_intents(),
             resume_open_row=resume,
         )
+        if kept_recovery_row is not None and self._plan is not None:
+            self._plan = graft_recovery_row(self._plan, kept_recovery_row)
         self._admission_refusal = refusal
         self._note_admission_export_refusal(refusal, now)
         # **After the derivation, because the derivation can itself refuse.** A plan

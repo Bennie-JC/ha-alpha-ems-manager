@@ -97,12 +97,12 @@ async def setup(hass, config_data, frank, surface, decide):
         got = decide(moment) if decide else None
         if got is None:
             return None
-        action, power = got
+        action, power, *rest = got
         return QuarterDecision(
             start=moment,
             action=action,
             power_kw=power,
-            reason=None,
+            reason=rest[0] if rest else None,
             purchase_class=None,
             floor_kwh=1.0,
             plan_id="x",
@@ -231,23 +231,97 @@ async def _continuing_charge(hass, c, box, surface, a_overrides):
     box["targets"] = (pub(t(10, 30), t(14, 0), {t(12, 0): 2.0}, pid="B"),)
 
 
+def _soc(hass, percent):
+    from .conftest import BATTERY_SOC, set_sensor
+
+    set_sensor(hass, BATTERY_SOC, percent, "%", "battery")
+
+
+def _recovery_decide(now):
+    if now < t(10, 15):
+        return ("charge", 9.0)
+    return ("hold", 0.0, "below_reserve")
+
+
 async def test_open_recovery_row_keeps_running_recovery_charge(
     hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
 ):
-    """Recovery rule: an open recovery row of the governing schedule keeps charging."""
-    c, box = await setup(
-        hass,
-        config_data,
-        frank,
-        live_surface,
-        lambda now: ("charge", 9.0) if now < t(10, 15) else ("hold", 0.0),
-    )
+    """AC-11: below the write floor, an open recovery row keeps charging beside a
+    newer publication whose decision is a below_reserve hold."""
+    c, box = await setup(hass, config_data, frank, live_surface, _recovery_decide)
+    _soc(hass, 2)
     await _continuing_charge(
         hass, c, box, live_surface, {"purchase_class": "reserve_recovery_buy"}
     )
     await refresh(hass, c, live_surface, t(10, 15, 5))
     assert await tick(hass, c, live_surface, t(10, 16, 10)) == "on"
-    assert c._plan.plan_id == "A"
+    assert c._plan.plan_id == "B"  # B governs; A's running recovery row finishes
+    assert c._plan.row_covering(t(10, 16)).executable
+
+
+async def test_recovery_row_above_the_write_floor_does_not_keep_the_schedule(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+):
+    """AC-11 counter-proof: the exception applies only below the write floor."""
+    c, box = await setup(hass, config_data, frank, live_surface, _recovery_decide)
+    _soc(hass, 95)
+    await _continuing_charge(
+        hass, c, box, live_surface, {"purchase_class": "reserve_recovery_buy"}
+    )
+    await refresh(hass, c, live_surface, t(10, 15, 5))
+    assert await tick(hass, c, live_surface, t(10, 16, 10)) == "off"
+
+
+async def test_recovery_row_beside_an_ordinary_hold_does_not_keep_the_schedule(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+):
+    """AC-11: the newer decision must be a hold with reason below_reserve."""
+    c, box = await setup(
+        hass,
+        config_data,
+        frank,
+        live_surface,
+        lambda now: ("charge", 9.0) if now < t(10, 15) else ("hold", 0.0, "other"),
+    )
+    _soc(hass, 2)
+    await _continuing_charge(
+        hass, c, box, live_surface, {"purchase_class": "reserve_recovery_buy"}
+    )
+    await refresh(hass, c, live_surface, t(10, 15, 5))
+    assert await tick(hass, c, live_surface, t(10, 16, 10)) == "off"
+
+
+async def test_recovery_charge_continues_over_four_moving_boundaries(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface: LiveSurface
+):
+    """AC-11: each publication moves its own recovery row one quarter ahead."""
+    c, box = await setup(
+        hass,
+        config_data,
+        frank,
+        live_surface,
+        lambda now: ("hold", 0.0, "below_reserve"),
+    )
+    _soc(hass, 2)
+    recovery = {"purchase_class": "reserve_recovery_buy"}
+    boundaries = [t(10, 0), t(10, 15), t(10, 30), t(10, 45), t(11, 0)]
+
+    def publication(k):
+        # Issued at boundary k: its only recovery row is the next quarter.
+        nxt = boundaries[k] + timedelta(minutes=15)
+        return pub(nxt, t(14, 0), {nxt: 2.0}, pid=f"P{k}", **recovery)
+
+    box["targets"] = (publication(0),)
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    for k in range(1, 5):
+        box["targets"] = (publication(k),)
+        await refresh(hass, c, live_surface, boundaries[k] + timedelta(seconds=5))
+        assert (
+            await tick(hass, c, live_surface, boundaries[k] + timedelta(seconds=70))
+            == "on"
+        ), k
+    assert len(_enable_calls(live_surface, "turn_on")) == 1
+    assert _enable_calls(live_surface, "turn_off") == []
 
 
 async def test_without_recovery_row_the_old_charge_stops(
