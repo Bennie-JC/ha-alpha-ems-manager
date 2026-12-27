@@ -834,6 +834,10 @@ async def test_load_components_block_reports_every_state(
     assert block["base"] == {"forecast_kwh_next_24h": 9.6, "bias": 1.0}
     assert block["heating"]["forecast_kwh_next_24h"] == 4.8
     assert block["boiler"]["bias"] == 1.0
+    # 96 counted quarters of 0.15 kWh over 24 h: 0.6 kW.
+    assert block["mean_forecast_kw_next_24h"] == 0.6
+    assert "load_bias" not in block
+    assert "entity" not in json.dumps(block)
 
 
 async def test_load_source_is_null_before_any_refresh(
