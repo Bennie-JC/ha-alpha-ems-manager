@@ -675,6 +675,7 @@ from .ems.execution.translate import ACTION_HOLD
 from .ems.execution.write_feasibility import (
     AssessConfig,
     assess,
+    hold_gate_benefit_choices,
     holds_from_rows,
 )
 from .ems.forecast.battery_learn import BatteryEstimate
@@ -3192,18 +3193,25 @@ def _quarter_bookkeeping(coord: Any, now: datetime) -> None:
         step("run_health", lambda: run_health(coord))  # hourly
 
 
-def _hold_gate_benefit(coordinator: Any) -> float | None:
+def _hold_gate_benefit(
+    coordinator: Any, hold_value_worthy: bool = False
+) -> float | None:
     """Hold benefit for the write gate and the write log.
 
-    The decision explanation first, then the holding figure, else None.
+    The decision explanation first, then the holding figure, else None. With
+    ``hold_value_worthy`` a zero plan benefit yields to a greater holding value.
     """
     benefit = getattr(
         getattr(coordinator, "decision_explanation", None), "benefit_eur", None
     )
-    if isinstance(benefit, float):
-        return benefit
     held = getattr(coordinator, "holding_benefit", None)
     value = held.get("benefit_eur") if isinstance(held, dict) else None
+    if hold_value_worthy:
+        candidate = hold_gate_benefit_choices(benefit, value)["candidate_eur"]
+        if candidate is not None and candidate == value and benefit == 0.0:
+            return candidate
+    if isinstance(benefit, float):
+        return benefit
     if (
         isinstance(value, float | int)
         and not isinstance(value, bool)
@@ -4594,7 +4602,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # skipped. A raise already in place is never touched here.
         needs_write = getattr(writer, "financial_target_needs_write", None)
         if not restoration and needs_write is not None and needs_write(target, soc):
-            benefit = _hold_gate_benefit(self)
+            benefit = _hold_gate_benefit(self, bool(self.config.hold_value_worthy))
             skip: str | None = None
             if benefit is not None and benefit < FINANCIAL_HOLD_MIN_BENEFIT_EUR:
                 skip = "hold_below_min_benefit"
@@ -4664,7 +4672,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._financial_last = (target, until)
         note = getattr(self, "_note_reserve_decision", None)
         # Same figure the write gate used above.
-        handover_benefit = _hold_gate_benefit(self)
+        handover_benefit = _hold_gate_benefit(self, bool(self.config.hold_value_worthy))
         note_benefit = getattr(writer, "note_hold_benefit", None)
         if note_benefit is not None and handover_benefit is not None:
             note_benefit(target, handover_benefit, now.isoformat())

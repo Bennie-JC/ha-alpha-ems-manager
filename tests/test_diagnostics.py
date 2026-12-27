@@ -6105,6 +6105,7 @@ _WF_KEYS = {
     "infeasible_by_reason",
     "infeasible",
     "lp_constraint",
+    "hold_gate_benefit_shadow",
 }
 _LP_KEYS = {"enabled", "solves", "cost_with", "cost_without"}
 
