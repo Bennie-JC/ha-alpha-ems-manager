@@ -136,6 +136,7 @@ from .const import (
     CONF_EV_POWER_ENTITY,
     CONF_EV_POWER_MAX_W,
     CONF_EV_POWER_MIN_W,
+    CONF_EV_REQUIRE_EXIT_CHECKS,
     CONF_EV_REQUIRED_ENERGY_KWH,
     CONF_EV_SHADOW_JOINT_ENABLED,
     CONF_EV_SOC_AGE_ENTITY,
@@ -259,6 +260,7 @@ from .const import (
     DEFAULT_EV_PLANNING_ENABLED,
     DEFAULT_EV_POWER_MAX_W,
     DEFAULT_EV_POWER_MIN_W,
+    DEFAULT_EV_REQUIRE_EXIT_CHECKS,
     DEFAULT_EV_REQUIRED_ENERGY_KWH,
     DEFAULT_EV_SHADOW_JOINT_ENABLED,
     DEFAULT_EXECUTION_SINGLE_AUTHORITY,
@@ -1345,6 +1347,12 @@ def _ev_schema(
                 CONF_EV_HOLD_WHEN_IDLE_ENABLED,
                 default=current(
                     CONF_EV_HOLD_WHEN_IDLE_ENABLED, DEFAULT_EV_HOLD_WHEN_IDLE_ENABLED
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_EV_REQUIRE_EXIT_CHECKS,
+                default=current(
+                    CONF_EV_REQUIRE_EXIT_CHECKS, DEFAULT_EV_REQUIRE_EXIT_CHECKS
                 ),
             ): selector.BooleanSelector(),
             vol.Optional(
