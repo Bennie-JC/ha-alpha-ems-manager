@@ -6,6 +6,7 @@ All data is synthetic; the figures are derived by hand in the comments.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -173,6 +174,68 @@ def test_payback_uses_the_trailing_window_for_the_mean_not_the_cumulative():
     expected = (6000.0 - cumulative) / 3.0
     result = payback_reading(coord, "payback_battery", TODAY)
     assert result.value == pytest.approx(expected / DAYS_PER_YEAR)
+
+
+YEAR_END_TODAY = date(2027, 1, 3)
+YEAR_END_START = date(2026, 12, 4)  # 28 days in 2026 + 2 days in 2027
+
+
+def _year_end_days():
+    """30 consecutive sealed days 2026-12-04 .. 2027-01-02, realised = imp."""
+    days = []
+    for i in range(30):
+        on = (YEAR_END_START + timedelta(days=i)).isoformat()
+        imp = 1.0 + 0.01 * i
+        days.append(SealedDay(on, imp, 0.0, 0.0, 0.0, imp, 96, 0.0, True))
+    return days
+
+
+def test_year_end_fixture_has_no_duplicate_or_missing_date():
+    days = _year_end_days()
+    dates = [d.date for d in days]
+    assert len(set(dates)) == 30
+    assert dates == [
+        (YEAR_END_START + timedelta(days=i)).isoformat() for i in range(30)
+    ]
+    assert dates[0] == "2026-12-04" and dates[-1] == "2027-01-02"
+    assert dates[-2:] == ["2027-01-01", "2027-01-02"]
+
+
+def test_payback_over_the_30_day_window_across_the_year_boundary():
+    days = _year_end_days()
+    coord = _coordinator(days, config=BATTERY_CONFIG)
+    values = [1.0 + 0.01 * i for i in range(30)]
+    cumulative = math.fsum(values)
+    mean = cumulative / 30
+    expected = (6000.0 - cumulative) / mean / DAYS_PER_YEAR
+    result = payback_reading(coord, "payback_battery", YEAR_END_TODAY)
+    assert result.value == pytest.approx(expected)
+    attrs = payback_attributes(coord, "payback_battery", YEAR_END_TODAY)
+    assert attrs["sealed_days"] == 30
+    assert "sample_days" not in attrs
+
+
+def test_each_2027_day_is_counted_once_in_the_payback_sample():
+    days = _year_end_days()
+    only_2026 = _coordinator(days[:28], config=BATTERY_CONFIG)
+    result = payback_reading(only_2026, "payback_battery", YEAR_END_TODAY)
+    assert (result.value, result.reason) == (None, "insufficient_history")
+    attrs = payback_attributes(only_2026, "payback_battery", YEAR_END_TODAY)
+    assert attrs["sample_days"] == 28
+    assert attrs["needed_days"] == MIN_DAYS == 30
+    assert days[27].date == "2026-12-31"
+    full = _coordinator(days, config=BATTERY_CONFIG)
+    assert payback_reading(full, "payback_battery", YEAR_END_TODAY).value is not None
+
+
+def test_investment_date_on_new_year_keeps_only_the_2027_days():
+    config = {**BATTERY_CONFIG, "battery_investment_date": "2027-01-01"}
+    coord = _coordinator(_year_end_days(), config=config)
+    result = payback_reading(coord, "payback_battery", YEAR_END_TODAY)
+    assert (result.value, result.reason) == (None, "insufficient_history")
+    attrs = payback_attributes(coord, "payback_battery", YEAR_END_TODAY)
+    assert attrs["sample_days"] == 2
+    assert attrs["sealed_days"] == 30
 
 
 def test_incomplete_days_do_not_count_towards_the_minimum():
