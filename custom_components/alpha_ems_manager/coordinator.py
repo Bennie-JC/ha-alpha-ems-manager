@@ -7135,6 +7135,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             for name, value in candidates.items()
         }
+        # Diagnostic only: candidate instant minus this sample's own ``now``.
+        deltas_to_now = {
+            name: round((instant_of(value) - now).total_seconds(), 1)
+            for name, value in candidates.items()
+            if value is not None
+        }
 
         previous_raw = previous.get("raw_numeric") if previous else None
         self._dispatch_start_samples.append(
@@ -7248,6 +7254,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "hold_reason": self._hold_reason,
                 "candidates": candidates,
                 "deltas_to_claim_written_s": deltas,
+                "deltas_to_now_s": deltas_to_now,
                 "rule": (
                     "read-only. no decision path reads this ring. candidate "
                     "interpretations are published side by side and none is "
@@ -7255,7 +7262,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "claim_written_at stays small across a whole run. "
                     "raw_delta_since_previous alone separates a fixed start instant "
                     "from elapsed seconds from a countdown, and a jump at "
-                    "after_rearm would show the re-arm re-anchoring it"
+                    "after_rearm would show the re-arm re-anchoring it. "
+                    "deltas_to_now_s (candidate minus the sample's own now) is "
+                    "diagnostic only and nothing may decide on it"
                 ),
             }
         )

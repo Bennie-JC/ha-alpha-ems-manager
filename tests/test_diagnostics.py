@@ -108,6 +108,7 @@ async def test_diagnostics_report_every_documented_section(
         "achievable_power",
         # Admitted LP charge quarters at the margin-adjusted ceiling.
         "charge_ceiling",
+        "dwell_smoothing",
         # Plan against the learned power ceiling plus skipped holds (#4149).
         "planned_vs_feasible",
         # Write-budget feasibility of the planned holds (shadow, #4150).
@@ -2349,6 +2350,29 @@ async def test_shadow_evidence_lists_no_failure_when_every_check_passes(
 
     evidence = payload["ems_shadow"]["shadow_evidence"]
     assert evidence["recognition_evaluated"] is True
+    assert evidence["recognition_failed_checks"] == []
+
+
+async def test_shadow_evidence_ends_at_skipped_gate_open_after_a_restart(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """First run not_recognised, then recognition holds with the gate open."""
+    coordinator = setup_integration.runtime_data
+    _planned(coordinator)
+    runner = coordinator.ems_shadow
+    runner.recognition_ok = False
+    runner.shadow_evidence.observe("not_recognised")
+    runner.recognition_report = _recognition_report()
+    runner.recognition_ok = True
+    runner.extended_dispatch_open = True
+
+    await runner._async_shadow_pv_only(coordinator, object())
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    evidence = payload["ems_shadow"]["shadow_evidence"]
+    assert evidence["last_verdict"] == "skipped_gate_open"
+    assert evidence["refreshes"] == 0
     assert evidence["recognition_failed_checks"] == []
 
 

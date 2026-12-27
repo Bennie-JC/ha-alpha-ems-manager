@@ -7,6 +7,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.113]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.113.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.113.md). Publish as a full release (Latest) with `prerelease` set to false.
+
+### Added
+
+- Weather load model promotion: new pure, read-only `ems/forecast/load_promotion.py` with `promotion_status` and `promotion_thresholds` (at least 14 recorded days, MAE gain of at least 5 % with at least 10 days better, bias within 10 % and at most 2 points worse than the champion, 2 grace days). It reports MAE and bias on the same basis plus a `reason` (#4356). The challenger gate state keeps a same-basis `recent` record window (28 days, `champion_mae_kwh`, `challenger_mae_kwh`, `champion_bias_pct`, `challenger_bias_pct`, `n`) (#4354).
+- Diagnostics: the `ems_load_gate` block shows the weather load `promotion` status and the `active_source` of the load (#4358).
+- Flex shadow row: a fast 2-day ratio estimator (`ratio2_factor`, `ratio2_shadow_kwh`; shadow only) (#4339), an absence or holiday-like low load flag from the measured base load (`absence_flag`, `absence_days`, `absence_ratio`) (#4341) and an intraday re-anchoring shadow with a cumulative pooled ratio and a wider cap (`intraday_replay_factors`, `intraday_*_corrected_pct`) (#4342). `promotion_status` takes a prefix and reports `promotion_fast` and `promotion_intraday`, and `flagged_days` counts flagged days, all with the existing N2 criteria (#4343).
+- Plan-input archive v2 (`PLAN_INPUT_SCHEMA_VERSION = 2`): each record carries the estimated flag, the published market price and the outdoor temperature per quarter, with `start`, `columns`, `temperature_reason` and `temperature_source` (#4364).
+- Forecast archive retention: the evidence store keeps the plan-input records of a day within `PLAN_INPUTS_MAX_BYTES_PER_DAY` (oldest dropped first, newest kept; a record that alone is too large is refused and counted in `plan_inputs_refused`). New `forecast_archive` diagnostics block with retention, record, byte and schema counts and the price and temperature coverage (#4365).
+- Utilisation versus perfect foresight: new `ems/insight/utilisation.py` (`day_utilisation`, `rolling_utilisation`), a `utilisation` block with 7-day and 30-day sum/sum ratios per regime in diagnostics, and the matching decision-row fields in `decision_row.py` and `ems_runtime/missed.py`. Diagnostics only (#4367). Documented in `docs/ems-ng/UTILISATION_FIELDS.md`.
+- Quarter history rows carry `export_price_eur_kwh`, `market_price_eur_kwh`, `grid_net_kwh`, `price_estimated` and `price_estimated_reason` (`evidence_sections.py`, `plan_inputs.estimated_for`, runner `_history_prices`). Evidence only (#4366).
+- Daily report: new `ems/insight/negative_prices.py` (`day_negative_prices`, `rolling_negative_prices`) with the negative-price import and export quarters, what the EMS did in them and the euros, in diagnostics (`negative_prices`, 7 and 30 days) and decision-row fields. Documented in `docs/ems-ng/NEGATIVE_PRICE_FIELDS.md` (#4368).
+- Simulation harness `tools/simulation/` (input bundle format and loader, `assumptions.json`, privacy guard with an input sha256, synthetic fixture) (#4360) and an hourly re-plan loop that runs the production LP over a 48 h horizon and writes `results.json` (`tools/strategy_sim.py` factored with `build_specs`) (#4361). Scenarios `beta113_vs_beta112`: the load-forecast shadows replayed on a historical bundle (#4362) and their LP cost impact on the re-plan harness (#4363). Tooling only; nothing here runs in the integration.
+- `docs/CONTRIBUTING.md`: every simulation or backtest keeps its scripts and assumptions (#4359).
+
+### Changed
+
+- The weather load model drives the plan only after its promotion criterion is met on the same-basis gate records (`_promotion_met` in `ems_runner.py`, new runner reason `shadow_not_promoted`). Until then it is composed and scored in shadow and the learned load is used. The latched `switched` flag is informational and never steers. `weather_load_enabled` is an owner permission: explicitly off keeps the model in shadow forever; on (default) means allowed once proven. Option labels in `en.json` and `nl.json` updated (#4357).
+- Load forecast monitoring: the issued champion is stored on the base-load basis (flex role means subtracted, floored at 0), the intraday correction keeps scaling on the legacy basis so the LP series is unchanged, and the window bias is pooled (sum predicted minus sum measured, over sum measured) instead of a mean of day biases (#4348).
+- Plan load: the day +2 and +3 load follows the Dutch public-holiday profile (`is_holiday` passed to `extend_load_days`) (#4340). While load buckets are immature, the means of modelled flexible roles are removed from the add-back so the boiler is no longer counted twice (`_profiled_means`, `_modelled_means`, `modelled_means` in the add-back skip) (#4347).
+- `next_planned_action.planned_kwh` shows the planned LP energy of the action's own quarters, never the room to 100 %; with none it is null with `planned_kwh_reason` `no_planned_energy_in_window` (#4333).
+- When `quarter_decision` has reason `below_reserve`, the decision view also names the rounded write floor (`floor_pct`, `floor_basis` `rounded_write_floor`). Display only (#4332).
+- EV sensors state `applicable: false` and `not_applicable_reason` `ev_not_connected` while no EV is connected (#4334).
+
+### Fixed
+
+- `readback_age_s` and the differs-since age on the next_action sensor are clamped at 0 and never negative (`backup_reserve.py`) (#4331).
+
+### Tests
+
+- Plan horizon default pinned: a runner snapshot without the option yields 192 steps and extended stays off (`tests/test_ems_runner_horizon_default.py`) (#4355).
+- Forecast learning data survive save, restore and upgrade with the new shadow fields (`tests/test_flex_bias_shadow.py`) (#4344).
+- The simulation scenarios use synthetic and historical bundles; their results are simulation evidence, not observed field behaviour.
+
+
+## [1.0.0-beta.112]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.112.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.112.md). Publish as a full release (Latest) with `prerelease` set to false.
+
+### Added
+
+- Diagnostics: a read-only `dwell_smoothing` block compares the LP charge total with the published one, counts the `battery_dwell_smoothed` rows with the kWh they lost, and gives the SoC peak of both plans. Numbers only; no plan behaviour changes (#4317).
+- Savings reconciliation: each `rows` entry of the `savings_reconciliation` block now also carries the stored term figures of both days (stored-value rate, SoC start and end, `soc_adjust_eur`, `stored_value_eur`, `load_basis_offset_eur`, `day_path_gap_eur`; `None` when missing) and the plain differences `stored_value_rate_diff_eur_kwh` and `soc_end_diff_kwh`. Nothing is recomputed and no cause is claimed; diagnostics only (#4322).
+- Diagnostics: each dispatch-start probe sample publishes `deltas_to_now_s`, the offset of every candidate to the sample's own HA time, next to `deltas_to_claim_written_s`. Read-only; no decision reads it (#4323).
+
+### Changed
+
+- Plan translation: when dwell smoothing removes a charge quarter and exactly one plain hold quarter sits before it, `plan_to_quarter_rows` moves that energy into the hold quarter (price-neutral). `battery_transition_issues` is re-run and the smoothed rows are kept if the fill adds an issue. `lp_series_rows` shows the filled row with reason `battery_dwell_gap_filled`. Production change only in `translate.py` and `ems_plan_view.py`; no write path, floor or reserve change. (#4318; PR #4328)
+
+### Fixed
+
+- `ems_shadow.shadow_evidence.last_verdict` reads `skipped_gate_open` instead of a stale `not_recognised` when recognition holds and the shadow solve is skipped because the extended dispatch gate is open. Diagnostics only; `refreshes` and the gate are unchanged (#4314).
+- A quarter that had samples but no plan now leaves a `quarter_history` row with `measured_reason` `no_plan`, the measured battery power and the noted `steering` and `battery_held`, instead of a later generic `no_trace` row. Quarters without samples keep `no_trace`. Evidence only; no inverter write, plan or LP change (#4315).
+
+### Tests
+
+- Added a synthetic year-change clock sweep regression test (2026-12-31T22:00Z to 2027-01-01T01:00Z) in `tests/ems/financial_validation/test_year_change_clock_sweep.py`. The clocks and plan windows are synthetic; nothing here is observed in the field (#4313).
+
+
 ## [1.0.0-beta.111]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.111.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.111.md). Publish as a full release (Latest) with `prerelease` set to false.
