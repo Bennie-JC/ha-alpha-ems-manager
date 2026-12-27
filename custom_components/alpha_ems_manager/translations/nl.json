@@ -2342,13 +2342,41 @@
         "name": "Verwacht resterend verbruik"
       },
       "expected_net_import": {
-        "name": "Verwachte netto afname"
+        "name": "Verwachte netto afname",
+        "state_attributes": {
+          "plan_totals": {
+            "name": "Plantotalen"
+          },
+          "horizon_start": {
+            "name": "Horizon start"
+          },
+          "horizon_end": {
+            "name": "Horizon einde"
+          },
+          "prices_estimated_from": {
+            "name": "Prijzen geschat vanaf"
+          }
+        }
       },
       "expected_net_export": {
         "name": "Verwachte netto teruglevering"
       },
       "expected_energy_cost": {
-        "name": "Verwachte energiekosten"
+        "name": "Verwachte energiekosten",
+        "state_attributes": {
+          "tomorrow_eur": {
+            "name": "Kosten morgen"
+          },
+          "horizon_eur": {
+            "name": "Kosten horizon"
+          },
+          "wear_eur": {
+            "name": "Slijtagekosten accu"
+          },
+          "terminal_value_eur": {
+            "name": "Eindwaarde"
+          }
+        }
       },
       "forecast_reliability": {
         "name": "Betrouwbaarheid voorspelling"

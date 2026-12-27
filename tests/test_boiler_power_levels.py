@@ -494,3 +494,41 @@ def test_effective_power_does_not_write_options() -> None:
     d._boiler_power_levels_report(coord.ems_learned, opts[CONF_BOILER_POWER_MAX_KW])
     r.boiler_effective_power_kw(coord, opts[CONF_BOILER_POWER_MAX_KW])
     assert opts == before and calls == []
+
+
+def test_ordered_shadow_problem_uses_the_learned_element_peak_only_when_known() -> None:
+    # A learned peak (above the heat-pump level) drops the per-step heat-pump
+    # bound of the ordered shadow problem; without one the bound stays (#4430).
+    from dataclasses import replace
+
+    from custom_components.alpha_ems_manager import ems_bridge as eb
+    from custom_components.alpha_ems_manager.ems.assets.ev import EvCharger
+
+    from .test_ems_bridge_boiler import _boiler, _loads, _snap
+
+    levels_peak = _coord({"heat_pump_kw": 0.55, "element_peak_kw": 2.3})
+    levels_none = _coord({"heat_pump_kw": 0.55, "element_peak_kw": None})
+    peak = r.ShadowRunner._effective_element_peak_kw(levels_peak)
+    none = r.ShadowRunner._effective_element_peak_kw(levels_none)
+    assert peak == pytest.approx(2.3) and none is None
+    hp_only = _coord({"heat_pump_kw": 2.3, "element_peak_kw": 2.3})
+    assert r.ShadowRunner._effective_element_peak_kw(hp_only) is None
+
+    base = _loads(_snap(boiler=_boiler(power_max_kw_by_step=(0.55,) * 192)))
+    ev = EvCharger(
+        steps=base.steps,
+        plugged_in=True,
+        departure_step=40,
+        required_kwh=2.0,
+        power_min_kw=1.4,
+        power_max_kw=4.0,
+    )
+
+    def boiler_of(p):
+        return next(x for x in p.loads if x.spec.name != "ev")
+
+    on = eb.shadow_joint_problem(base, ev, boiler_before_ev=True, element_peak_kw=peak)
+    off = eb.shadow_joint_problem(base, ev, boiler_before_ev=True, element_peak_kw=none)
+    assert boiler_of(on).power_max_kw_by_step is None
+    assert boiler_of(off).power_max_kw_by_step == (0.55,) * 192
+    assert replace(on, boiler_before_ev=False).loads != off.loads

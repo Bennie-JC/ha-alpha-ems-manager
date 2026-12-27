@@ -71,6 +71,23 @@ def _provider_from_forecast(monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def _fixed_clock(monkeypatch):
+    """The LP-series totals read the clock: pin it to the fixed NOW."""
+    real = sensor_module.period_totals
+    monkeypatch.setattr(
+        sensor_module,
+        "period_totals",
+        lambda view, rows, tz, now: real(view, rows, TZ, NOW),
+    )
+    real_costs = sensor_module.period_costs
+    monkeypatch.setattr(
+        sensor_module,
+        "period_costs",
+        lambda view, rows, tz, now, **kw: real_costs(view, rows, TZ, NOW, **kw),
+    )
+
+
 def _view(loads: dict[str, tuple[float, ...]] | None = None):
     steps = tuple(StepPlan(i, 0.3, 0.0, 0, 0, 0.2, 0, 0, 0, 0) for i in range(N))
     plan = PlanResult(
@@ -88,7 +105,7 @@ def _view(loads: dict[str, tuple[float, ...]] | None = None):
         import_price=[0.3] * N,
         export_price=[0.05] * N,
         load_kwh=[0.1] * N,
-        pv_kwh=[0.0] * N,
+        pv_kwh=[0.2] * N,
         soc0_kwh=1.0,
     )
     return build_plan_view(plan, problem, NOW, TZ)
@@ -298,7 +315,7 @@ def _view_with_flows(import_kwh: float, export_kwh: float, pv: float = 0.0):
         import_price=[0.3] * N,
         export_price=[0.05] * N,
         load_kwh=[0.1] * N,
-        pv_kwh=[0.0] * N,
+        pv_kwh=[0.2] * N,
         soc0_kwh=1.0,
     )
     return build_plan_view(plan, problem, NOW, TZ)
@@ -391,6 +408,17 @@ def test_net_import_export_cost_equal_the_expectation_fields() -> None:
     )
     assert _total(coordinator, "expected_energy_cost") == pytest.approx(
         day.cost_eur, abs=0.005
+    )
+
+
+def test_energy_cost_without_a_series_has_no_cost_attributes() -> None:
+    """Without a series there are no cost attributes (the state falls back)."""
+    view = _view_with_flows(0.4, 0.1, pv=0.2)
+    coordinator = _with_pv(_coordinator(view))
+    coordinator.display_plan_view = lambda: None
+    attrs = TOTAL_BY_KEY["expected_energy_cost"].attributes_fn(coordinator)
+    assert not {"tomorrow_eur", "horizon_eur", "wear_eur", "terminal_value_eur"} & set(
+        attrs
     )
 
 

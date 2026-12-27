@@ -233,6 +233,7 @@ from .data_provider.reasons import (
 )
 from .ems.assets.boiler_legionella import next_cycle_due
 from .ems.emergency_reserve.runtime import next_change_status
+from .ems.energy.plan_totals import period_costs, period_totals
 from .ems.ev.expectation import REASON_PATTERN_UNRELIABLE, expected_ev_kwh
 from .ems.ev.plan_compare import compare_session, session_actual_cost
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
@@ -301,7 +302,15 @@ from .ems.outage.const import (
 from .ems.outage.publisher import outage_detection_configured
 from .ems.outage.report import build_report, build_status
 from .ems.tariffs.rules import netting_active_at
-from .ems_bridge import MAX_STEPS, MAX_STEPS_EXTENDED, STEP_H, entry_options
+from .ems_bridge import (
+    MAX_STEPS,
+    MAX_STEPS_EXTENDED,
+    STEP_H,
+    WEAR_APPLY_RAISE,
+    entry_options,
+    resolve_coordinator_efficiency,
+    resolved_wear_dc,
+)
 from .ems_history import FLEX_ROLES
 from .ems_plan_view import (
     PLAN_BASIS_LP,
@@ -4834,7 +4843,12 @@ EXPECTATION_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         "mdi:home-lightning-bolt-outline",
         "base_kwh",
     ),
-    _expectation_sensor(SENSOR_EXPECTED_PV, "Expected PV", "mdi:solar-power", "pv_kwh"),
+    replace(
+        _expectation_sensor(
+            SENSOR_EXPECTED_PV, "Expected PV", "mdi:solar-power", "pv_kwh"
+        ),
+        value_fn=lambda coordinator: _plan_pv_value(coordinator),
+    ),
     _base_sensor(
         SENSOR_EXPECTED_BASE_TODAY,
         "Expected base load today without EV",
@@ -4914,8 +4928,71 @@ def _net_day(coordinator: AlphaEmsCoordinator) -> Any:
     return day if _has_pv(coordinator) else None
 
 
+def _plan_totals(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
+    """Per-period kWh of the active LP series (``period_totals``), None without one.
+
+    Display only. The rows are exactly those of ``lp_plan_series``
+    (``_lp_series``), so the sensors and the dashboard plot agree.
+    """
+    try:
+        view = coordinator.display_plan_view()
+        if view is None:
+            return None
+        rows = _lp_series(coordinator, view)
+        if not rows:
+            return None
+        return period_totals(view, rows, dt_util.DEFAULT_TIME_ZONE, dt_util.now())
+    except Exception:  # a display figure never breaks the sensor
+        return None
+
+
+def _plan_rest_of_today(
+    coordinator: AlphaEmsCoordinator, quantity: str
+) -> float | None:
+    totals = _plan_totals(coordinator)
+    if totals is None:
+        return None
+    return totals["periods"]["rest_of_today"][quantity]
+
+
+def _plan_pv_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Expected PV for the rest of today from the LP series, else the expectation."""
+    value = _plan_rest_of_today(coordinator, "pv")
+    if value is not None:
+        return _round(value)
+    return _expectation_field("pv_kwh")(coordinator)
+
+
+def _plan_net_kwh(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Rest-of-today import minus export from the LP series, None without one."""
+    totals = _plan_totals(coordinator)
+    if totals is None or not _has_pv(coordinator):
+        return None
+    rest = totals["periods"]["rest_of_today"]
+    return rest["import"] - rest["export"]
+
+
+def _plan_totals_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    totals = _plan_totals(coordinator)
+    if totals is None:
+        return {}
+    periods = {
+        name: {q: _round(v) for q, v in quantities.items()}
+        for name, quantities in totals["periods"].items()
+    }
+    return {
+        "plan_totals": periods,
+        "horizon_start": totals["horizon_start"],
+        "horizon_end": totals["horizon_end"],
+        "prices_estimated_from": totals["prices_estimated_from"],
+    }
+
+
 def _net_import(coordinator: AlphaEmsCoordinator) -> float | None:
     """Net import today; a plan needs PV, the forecast-only day does not."""
+    net = _plan_net_kwh(coordinator)
+    if net is not None:
+        return _round(max(0.0, net))
     day = _net_day(coordinator)
     if day is None:
         return None
@@ -4924,14 +5001,62 @@ def _net_import(coordinator: AlphaEmsCoordinator) -> float | None:
 
 def _net_export(coordinator: AlphaEmsCoordinator) -> float | None:
     """Net export today; a plan needs PV, the forecast-only day does not."""
+    net = _plan_net_kwh(coordinator)
+    if net is not None:
+        return _round(max(0.0, -net))
     day = _net_day(coordinator)
     if day is None:
         return None
     return _round(max(0.0, -day.net_import_kwh))
 
 
+#: Decimals of the plan cost figures: the state is exact to 0.00001 EUR.
+COST_PRECISION = 5
+
+
+def _wear_and_eta(coordinator: AlphaEmsCoordinator) -> tuple[float, float] | None:
+    """(wear EUR per DC kWh, eta_discharge) as the planner resolves them, else None."""
+    try:
+        wear = resolved_wear_dc(coordinator, apply_raise=WEAR_APPLY_RAISE)
+        rt = resolve_coordinator_efficiency(coordinator).value_pct
+        return float(wear.eur_per_dc_kwh), math.sqrt(float(rt) / 100.0)
+    except Exception:  # wear is an explanatory attribute only
+        return None
+
+
+def _plan_costs(
+    coordinator: AlphaEmsCoordinator, with_wear: bool = False
+) -> dict[str, dict[str, float]] | None:
+    """EUR per period of the active LP series (``period_costs``), None without one."""
+    try:
+        view = coordinator.display_plan_view()
+        if view is None:
+            return None
+        rows = _lp_series(coordinator, view)
+        if not rows:
+            return None
+        wear = _wear_and_eta(coordinator) if with_wear else None
+        return period_costs(
+            view,
+            rows,
+            dt_util.DEFAULT_TIME_ZONE,
+            dt_util.now(),
+            wear_eur_per_dc_kwh=wear[0] if wear else 0.0,
+            eta_discharge=wear[1] if wear else 1.0,
+        )
+    except Exception:  # a display figure never breaks the sensor
+        return None
+
+
 def _energy_cost(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Expected cost of the plan today (EUR), None without prices."""
+    """Rest-of-today energy bill (EUR): import x price minus export x price.
+
+    From the LP series rows, never with wear or the terminal value. Without a
+    series the expectation's cost is used. None without prices.
+    """
+    costs = _plan_costs(coordinator)
+    if costs is not None:
+        return _round(costs["rest_of_today"]["energy_eur"], COST_PRECISION)
     day = _expectation_day(coordinator, 0)
     if day is None or day.cost_eur is None:
         return None
@@ -5003,8 +5128,35 @@ def _forecast_reliability_attributes(
 
 
 def _energy_cost_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Energy cost of the other periods, plus wear and terminal value (never in state).
+
+    ``wear_eur`` and ``terminal_value_eur`` map ``rest_of_today``, ``tomorrow``
+    and ``horizon`` to EUR; the terminal value is one end-of-horizon number, so
+    it is None for today and tomorrow. Horizon ``import + export + wear`` is the
+    snapshot's ``plan_net_cost_eur`` (``ng_plan_net_cost``), which also spans the
+    whole horizon, unlike this sensor's state.
+    """
+    extra: dict[str, Any] = {}
+    costs = _plan_costs(coordinator, with_wear=True)
+    if costs is not None:
+        terminal = getattr(_insight(coordinator), "plan_terminal_value_eur", None)
+        extra = {
+            "tomorrow_eur": _round(costs["tomorrow"]["energy_eur"], COST_PRECISION),
+            "horizon_eur": _round(costs["horizon"]["energy_eur"], COST_PRECISION),
+            "wear_eur": {
+                p: _round(costs[p]["wear_eur"], COST_PRECISION)
+                for p in ("rest_of_today", "tomorrow", "horizon")
+            },
+            "terminal_value_eur": {
+                "rest_of_today": None,
+                "tomorrow": None,
+                "horizon": None
+                if terminal is None
+                else _round(terminal, COST_PRECISION),
+            },
+        }
     return _with_value_reason(
-        coordinator, SENSOR_EXPECTED_ENERGY_COST, {}, _energy_cost
+        coordinator, SENSOR_EXPECTED_ENERGY_COST, extra, _energy_cost
     )
 
 
@@ -5013,6 +5165,7 @@ _PLAIN_ATTRIBUTES: dict[str, Callable[[AlphaEmsCoordinator], dict[str, Any]]] = 
     SENSOR_ACTUAL_LOAD_SO_FAR: _base_load_attributes,
     SENSOR_MEASURED_LOAD_SO_FAR: _measured_attributes,
     SENSOR_FORECAST_RELIABILITY: _forecast_reliability_attributes,
+    SENSOR_EXPECTED_NET_IMPORT: _plan_totals_attributes,
 }
 
 

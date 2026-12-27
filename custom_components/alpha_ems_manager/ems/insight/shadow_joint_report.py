@@ -109,6 +109,10 @@ def _negative_price(raw: Any) -> dict[str, int | None]:
     return out
 
 
+def _flag(value: Any) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
 def shadow_joint_block(result: Any) -> dict[str, Any]:
     """Render a ``ShadowJointResult`` (or ``None``: enabled but not run yet)."""
     if result is None:
@@ -154,6 +158,12 @@ def shadow_joint_block(result: Any) -> dict[str, Any]:
             "surplus_routed_kwh": _num(getattr(result, "surplus_routed_kwh", None)),
             "surplus_export_after_kwh": _num(
                 getattr(result, "surplus_export_after_kwh", None)
+            ),
+            "boiler_ordering_extra_eur": _num(
+                getattr(result, "boiler_ordering_extra_eur", None)
+            ),
+            "boiler_ordering_relaxed": _flag(
+                getattr(result, "boiler_ordering_relaxed", None)
             ),
             "negative_price": _negative_price(getattr(result, "negative_price", None)),
             "joint": _variant(getattr(result, "joint", None)),

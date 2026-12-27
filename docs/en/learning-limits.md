@@ -137,6 +137,11 @@ change stay on the old basis, so the first days mix both.
   summed measured, over summed measured) when the trend kept the measured sums of at least
   three days, else the quarter-weighted mean of the day percentages. `days` counts the
   closed days of the trend.
+- One definition, two blocks: `load_forecast_metric` (`bias_pct`) and the performance
+  windows (`load_bias_pct`) use the same definition, `house_load_without_ev_pooled`, over the
+  same forecast-history days, so the 7-day values are equal for the same history. Both carry
+  the definition name. `base_load_bias_pct` is the other basis (champion error trend, base
+  load) and is expected to differ from `bias_pct`; it is never the source of `bias_pct`.
 - `cross_check` compares only the bias of both systems (`base_load_bias_pct` against `bias_pct`; `a_bias_pct`, `b_bias_pct`) over the days present in both
   (`overlap_days`, `delta_pp`). The bases differ (`basis_differs: true`), so a non-zero
   delta is expected and is informational: no status is derived from its size.

@@ -261,6 +261,11 @@ class Problem:
     # True lifts the exclusivity of that step (a negative all-in price lifts it
     # by itself, see ``exception_steps``). None (default) lifts nothing more.
     exclusive_relax_steps: Sequence[bool] | None = None
+    # True (shadow joint only) orders the boiler ahead of the EV: every boiler
+    # heating step is strictly earlier than the first EV charge step. Needs an EV
+    # and a boiler load; default False adds no binary and no row. When the
+    # ordered problem is infeasible the ordering is dropped (``ordering_relaxed``).
+    boiler_before_ev: bool = False
 
 
 @dataclass(frozen=True)
@@ -316,6 +321,8 @@ class RawSolution:
     exclusivity_relaxed: str = ""
     # Steps (indices) where the exclusivity row was applied.
     exclusive_steps: tuple[int, ...] = ()
+    # True when ``Problem.boiler_before_ev`` was infeasible and was dropped.
+    ordering_relaxed: bool = False
     # Negative-all-in steps where the exception was used (two or more of grid
     # charge, EV and boiler share the quarter and that beat the separate plan).
     exception_steps_used: tuple[int, ...] = ()
@@ -1068,6 +1075,61 @@ def _simultaneous_exception_steps(
     return tuple(out)
 
 
+def ordering_active(problem: Problem) -> bool:
+    """True when the boiler-before-EV ordering applies (flag, EV and boiler)."""
+    if not problem.boiler_before_ev:
+        return False
+    ev_k, boiler_k = _exclusive_kinds(problem)
+    return ev_k is not None and boiler_k is not None
+
+
+def _boiler_band_slack(problem: Problem, raw: RawSolution) -> float:
+    """Summed comfort-band slack (degrees) of the boiler in ``raw``."""
+    boiler_k = _exclusive_kinds(problem)[1]
+    if boiler_k is None:
+        return 0.0
+    load = problem.loads[boiler_k]
+    values = raw.load_values.get(load.spec.name)
+    if values is None:
+        return 0.0
+    return float(sum(values[c] for c in load.penalty_columns(load.steps)))
+
+
+def _add_ordering_rows(
+    h, problem: Problem, idx: dict, load_coeffs: list, ub: np.ndarray, base: int
+) -> list[int]:
+    """Monotone binary ``ev_started[t]`` per step and the rows that order the loads.
+
+    ``ev_flow[t] <= M * started[t]``, ``started[t-1] <= started[t]`` and
+    ``boiler_flow[t] <= M * (1 - started[t])``: no boiler energy in or after the
+    first EV quarter. Returns the binary columns.
+    """
+    ev_k, boiler_k = _exclusive_kinds(problem)
+    inf = float("inf")
+    cols_bin = [base + t for t in range(problem.steps)]
+
+    def flow(k: int, t: int) -> tuple[list[int], list[float], float]:
+        mod, coef = problem.loads[k], load_coeffs[k]
+        cols = [int(c) for j, c in enumerate(idx[_load_key(mod)]) if coef[j, t] != 0.0]
+        vals = [float(coef[j, t]) for j in range(coef.shape[0]) if coef[j, t] != 0.0]
+        big = sum(max(v, 0.0) * float(ub[c]) for c, v in zip(cols, vals, strict=True))
+        if not math.isfinite(big) or big <= 0.0:
+            big = 1e3
+        return cols, vals, big
+
+    for t in range(problem.steps):
+        y = cols_bin[t]
+        cols, vals, big = flow(ev_k, t)
+        if cols:
+            h.addRow(-inf, 0.0, len(cols) + 1, [*cols, y], [*vals, -big])
+        cols, vals, big = flow(boiler_k, t)
+        if cols:
+            h.addRow(-inf, big, len(cols) + 1, [*cols, y], [*vals, big])
+        if t > 0:
+            h.addRow(-inf, 0.0, 2, [cols_bin[t - 1], y], [1.0, -1.0])
+    return cols_bin
+
+
 def _add_exclusive_rows(
     h, problem: Problem, idx: dict, load_coeffs: list, ub: np.ndarray, base: int
 ) -> tuple[list[int], list[int]]:
@@ -1165,6 +1227,24 @@ def _solve_exclusive(
     """
     _validate(problem)
     kw = {"time_limit_s": time_limit_s, "step_bounds": step_bounds, "_zeroed": _zeroed}
+    if ordering_active(problem):
+        ordered: RawSolution | None
+        try:
+            ordered = _solve_once(problem, **kw)
+        except SolveTimeout:
+            raise
+        except SolveError:
+            ordered = None
+        if ordered is not None and _boiler_band_slack(problem, ordered) <= 1e-6:
+            return ordered
+        # Infeasible, or only feasible by breaking the boiler band (t_min): drop
+        # the ordering, keep the exclusivity.
+        free = _solve_exclusive(replace(problem, boiler_before_ev=False), **kw)
+        if ordered is not None and (
+            _boiler_band_slack(problem, free) >= _boiler_band_slack(problem, ordered)
+        ):
+            return ordered
+        return replace(free, ordering_relaxed=True)
     if not exclusive_steps(problem):
         return _solve_once(problem, **kw)
     try:
@@ -1538,6 +1618,16 @@ def _solve_once(
         bin_cols, excl_steps = _add_exclusive_rows(
             h, problem, idx, load_coeffs, ub, h.getNumCol() - n_bin
         )
+    if ordering_active(problem):
+        n_ord = problem.steps
+        h.addVars(n_ord, np.zeros(n_ord), np.ones(n_ord))
+        bin_cols = [
+            *bin_cols,
+            *_add_ordering_rows(
+                h, problem, idx, load_coeffs, ub, h.getNumCol() - n_ord
+            ),
+        ]
+    if bin_cols:
         h.changeColsIntegrality(
             len(bin_cols),
             np.asarray(bin_cols, dtype=np.int32),

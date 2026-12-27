@@ -6574,3 +6574,23 @@ def test_ev_shadow_joint_block_pins_the_nested_negative_price_keys() -> None:
     }
     assert all(v is None for v in block["negative_price"].values())
     json.dumps(block)
+
+
+def test_ev_shadow_joint_block_pins_the_boiler_ordering_keys() -> None:
+    """``ev_shadow_joint`` always carries both ordering keys, null before a run."""
+    from custom_components.alpha_ems_manager.ems.insight import shadow_joint as sj
+    from custom_components.alpha_ems_manager.ems.insight.shadow_joint_report import (
+        shadow_joint_block,
+    )
+
+    block = shadow_joint_block(sj.ShadowJointResult(status="ok"))
+    assert block["boiler_ordering_extra_eur"] is None
+    assert block["boiler_ordering_relaxed"] is None
+    filled = shadow_joint_block(
+        sj.ShadowJointResult(
+            status="ok", boiler_ordering_extra_eur=0.04, boiler_ordering_relaxed=True
+        )
+    )
+    assert filled["boiler_ordering_extra_eur"] == 0.04
+    assert filled["boiler_ordering_relaxed"] is True
+    json.dumps(filled)

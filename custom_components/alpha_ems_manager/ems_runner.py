@@ -8509,6 +8509,33 @@ class ShadowRunner:
             )
         return tuple(out)
 
+    @staticmethod
+    def _effective_element_peak_kw(coordinator: Any) -> float | None:
+        """Learned element peak that counts for planning (above the heat-pump level)."""
+        peak = _learned_element_peak_kw(coordinator)
+        hp_kw = _learned_heat_pump_kw(coordinator)
+        if peak is None or (hp_kw is not None and peak <= hp_kw):
+            return None
+        return peak
+
+    @staticmethod
+    def _boiler_ordering_extra(problem: Any, ordered_plan: Any) -> float | None:
+        """Cost of the ordered plan minus the same problem without the ordering.
+
+        One counterfactual solve; ``None`` without an ordering, or when that solve
+        fails or times out (never an error). Runs in the executor job.
+        """
+        if not getattr(problem, "boiler_before_ev", False):
+            return None
+        try:
+            free = solve_joint(
+                replace(problem, boiler_before_ev=False), time_limit_s=10.0
+            )
+            return float(ordered_plan.objective_eur) - float(free.objective_eur)
+        except Exception:  # a diagnostic never stops planning (incl. SolveTimeout)
+            _LOGGER.debug("boiler ordering counterfactual failed", exc_info=True)
+            return None
+
     async def _async_shadow_joint(
         self, coordinator: Any, now: datetime, base: Any
     ) -> None:
@@ -8550,12 +8577,24 @@ class ShadowRunner:
                 limit,
                 phase_limit,
                 self._shadow_all_in_prices(coordinator, now, base),
+                boiler_before_ev=True,
+                element_peak_kw=self._effective_element_peak_kw(coordinator),
             )
-            plan = await coordinator.hass.async_add_executor_job(
-                lambda: solve_joint(problem, time_limit_s=10.0)
-            )
+
+            def _solve() -> tuple[Any, float | None]:
+                solved = solve_joint(problem, time_limit_s=10.0)
+                return solved, self._boiler_ordering_extra(problem, solved)
+
+            plan, extra_eur = await coordinator.hass.async_add_executor_job(_solve)
+            ordered = bool(getattr(problem, "boiler_before_ev", False))
             self.shadow_joint = replace(
                 sj.from_plan(plan, problem.step_h, spec.power_min_kw, problem.load_kwh),
+                boiler_ordering_extra_eur=extra_eur,
+                boiler_ordering_relaxed=(
+                    bool(getattr(plan.raw, "ordering_relaxed", False))
+                    if ordered
+                    else None
+                ),
                 need_source=source,
                 **self._shadow_stop(coordinator, now, spec),
                 import_limit_kw=limit,

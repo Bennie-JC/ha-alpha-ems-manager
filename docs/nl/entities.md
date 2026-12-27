@@ -452,7 +452,7 @@ Wanneer de laatste leveranciersperiode automatisch is toegepast of door jou in d
 
 `sensor.alpha_ems_expected_pv` — kWh
 
-De PV-energie die het plan verwacht te gebruiken.
+De PV-energie die het plan verwacht voor de rest van vandaag, opgeteld uit dezelfde actieve planreeks die `sensor.alpha_ems_lp_plan_series` toont (kwartieren vanaf nu). Zonder planreeks valt hij terug op de planverwachting.
 
 `sensor.alpha_ems_expected_heating_cooling`, `sensor.alpha_ems_expected_boiler` en
 `sensor.alpha_ems_expected_ev_need` — kWh Kwartieren waarvan de prijs alleen gemodelleerd is (niet gepubliceerd, bijvoorbeeld morgen voordat de day-ahead-prijzen er zijn) blijven buiten het boilercijfer: hun boilerenergie zit niet in de status, `tomorrow_kwh`, `plan_rows` of de totalen en aandelen van het verwachte huisverbruik (totaal = basis + componenten blijft gelden). De attributen `modelled_price_quarters` en `boiler_kwh_excluded_modelled` (elk met `today` en `tomorrow`) tonen hoeveel kwartieren en hoeveel kWh zijn weggelaten; een volledig gemodelleerde dag toont 0,0, terwijl `null` geen plan betekent. `cost_eur`, `import_kwh` en `export_kwh` zijn de netcijfers van het plan en blijven ongewijzigd, dus bevatten die boilerenergie nog wel. Alleen weergave en verwachting: het boilerschrijfpad en de planner zijn ongewijzigd.
@@ -487,11 +487,37 @@ Wat het plan van nu tot middernacht nog aan verbruik verwacht; nooit negatief.
 
 Het netto-import- of netto-exportoverschot van het plan voor de rest van vandaag (nooit
 negatief). Zonder PV staan ze op onbekend: er wordt dan geen import of export beweerd.
+Beide komen uit dezelfde actieve planreeks als `sensor.alpha_ems_lp_plan_series` (import min
+export over de kwartieren vanaf nu) en vallen terug op de planverwachting als er geen
+planreeks is.
+
+`sensor.alpha_ems_expected_net_import` heeft ook de attributen `plan_totals`,
+`horizon_start`, `horizon_end` en `prices_estimated_from` (alleen weergave). `plan_totals`
+koppelt elke periode (`rest_of_today`, `tomorrow`, `after_tomorrow` en `horizon`) aan de kWh
+van `pv`, `house`, `charge`, `discharge`, `import` en `export`; `rest_of_today` +
+`tomorrow` + `after_tomorrow` zijn samen gelijk aan `horizon`. Laden en ontladen zijn het
+positieve en negatieve deel van het geplande batterijvermogen. `horizon_start` en
+`horizon_end` begrenzen de reeks; `prices_estimated_from` is het begin van het eerste
+kwartier waarvan de prijs gemodelleerd is (`null` als dat er geen is).
 
 `sensor.alpha_ems_expected_energy_cost` — EUR
 
-De verwachte kosten van het plan voor de rest van vandaag (import maal prijs min export maal
-prijs). Onbekend zonder prijzen.
+De verwachte energiekosten van het plan voor de rest van vandaag: import kWh maal de
+all-in importprijs min export kWh maal de exportwaarde, opgeteld over de resterende
+kwartieren van de actieve planreeks (dezelfde rijen als `sensor.alpha_ems_lp_plan_series`).
+Accuslijtage en de eindwaarde zitten nooit in de status. Onbekend zonder prijzen.
+**Attributen:** `tomorrow_eur` en `horizon_eur` (dezelfde energiekosten voor morgen en voor
+de hele planhorizon), `wear_eur` (per periode `rest_of_today`, `tomorrow`, `horizon`:
+slijtage in EUR per DC-kWh x ontladen kWh / ontlaadrendement) en `terminal_value_eur` (de
+waarde die het plan geeft aan de energie die aan het einde van de horizon in de accu zit:
+een getal, dus alleen `horizon` is gevuld en `rest_of_today` en `tomorrow` zijn `null`).
+
+`ng_plan_net_cost` is een ander getal: de kosten van de solver over de hele horizon,
+import + export + slijtage (negatieve export is opbrengst), zonder de eindwaarde. Voor de
+horizon is `import + export` van de reeks van deze sensor plus `wear_eur.horizon` gelijk
+aan `ng_plan_net_cost` binnen de afronding van de rijen. De twee verschillen in bereik
+(rest van vandaag tegenover de horizon) en in slijtage; vergelijk ze via `horizon_eur` en
+`wear_eur`.
 
 `sensor.alpha_ems_forecast_reliability` — %
 
