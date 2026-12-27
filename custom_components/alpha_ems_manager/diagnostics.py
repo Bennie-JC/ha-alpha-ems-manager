@@ -124,6 +124,7 @@ from .ems.forecast.load_metric import (
     build_shadow_base_native,
     double_count_verdict,
 )
+from .ems.forecast.load_promotion import promotion_status
 from .ems.forecast.state import LearnedState
 from .ems.forecast.weather_obs import ObsBuffer, obs_summary
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
@@ -5041,11 +5042,19 @@ async def async_get_config_entry_diagnostics(
     report["ev_sessions"] = _ev_sessions_block(coordinator)
     learned = getattr(coordinator, "ems_learned", None)
     gate = read_gate(learned) if isinstance(learned, LearnedState) else None
-    if gate is not None and gate["last_day"] is not None:
+    if gate is not None:
+        try:
+            promotion = promotion_status(gate["recent"], dt_util.now().date())
+        except Exception:
+            promotion = {"reason": "unavailable"}
         report["ems_load_gate"] = {
             "streak": gate["streak"],
             "last_day": gate["last_day"],
             "switched": gate["switched"],
+            "promotion": promotion,
+            "active_source": getattr(
+                getattr(coordinator, "ems_shadow", None), "load_source", None
+            ),
         }
     report["ems_forecast_error_trend"] = forecast_error_trend_diagnostics(coordinator)
     report["ems_runtime_store"] = runtime_store_diagnostics(coordinator)
