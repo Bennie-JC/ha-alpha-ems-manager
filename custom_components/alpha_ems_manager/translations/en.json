@@ -978,7 +978,7 @@
           "permit_pv_curtail": "Permit: PV curtailment",
           "execution_single_authority": "Execution: single plan authority",
           "execution_stop_on_live_hold": "Execution: stop on a live hold",
-          "execution_stop_wait_dispatch_inactive": "Execution: wait for dispatch to end before a stop",
+          "execution_stop_wait_dispatch_inactive": "Execution: stop waits for dispatch end",
           "execution_post_stop_peak_shadow": "Execution: post-stop peak shadow",
           "plan_quarter_start_soc_anchor": "Plan: anchor to quarter-start SoC",
           "plan_charge_keep_min_price_advantage": "Plan: keep a charging quarter",

@@ -3318,7 +3318,8 @@ async def test_execution_stop_wait_dispatch_inactive_defaults_off_and_round_trip
     }
     hass.config_entries.async_update_entry(setup_integration, options=options)
     assert (
-        SourceConfig.from_entry(setup_integration).execution_stop_wait_dispatch_inactive is False
+        SourceConfig.from_entry(setup_integration).execution_stop_wait_dispatch_inactive
+        is False
     )
 
     page = await _control_mode_page(hass, setup_integration.entry_id)
@@ -3343,7 +3344,9 @@ async def test_execution_stop_wait_dispatch_inactive_defaults_off_and_round_trip
             page["flow_id"], {"execution_stop_wait_dispatch_inactive": value}
         )
         assert result["type"] is FlowResultType.CREATE_ENTRY
-        assert setup_integration.options["execution_stop_wait_dispatch_inactive"] is value
+        assert (
+            setup_integration.options["execution_stop_wait_dispatch_inactive"] is value
+        )
         cfg = SourceConfig.from_entry(setup_integration)
         assert cfg.execution_stop_wait_dispatch_inactive is value
 
