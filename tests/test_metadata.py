@@ -449,3 +449,39 @@ def test_the_declared_author_is_the_maintainer() -> None:
 
     assert manifest["codeowners"] == ["@Bennie-JC"]
     assert all(owner.startswith("@") for owner in manifest["codeowners"])
+
+
+def _current_release_section() -> str:
+    """Return the changelog text of the section for the manifest version."""
+    changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
+    start = changelog.index(f"## [{VERSION}]")
+    end = changelog.find("\n## [", start + 1)
+    return changelog[start : end if end != -1 else len(changelog)]
+
+
+def test_the_docs_pin_the_manifest_version_and_its_release_notes_exist() -> None:
+    """The ems-ng docs name the manifest version and its notes file exists."""
+    notes_name = f"RELEASE_NOTES_{VERSION}.md"
+
+    for name in ("README.md", "INSTALLATION.md"):
+        text = Path("docs/ems-ng", name).read_text(encoding="utf-8")
+        assert f"`{VERSION}`" in text, f"docs/ems-ng/{name} does not pin {VERSION}"
+        assert notes_name in text, f"docs/ems-ng/{name} does not link {notes_name}"
+    assert Path("docs/ems-ng", notes_name).is_file()
+
+
+_CLASS_TAGS = ("[off by default]", "[shadow]", "[P0 fix]")
+_CLASSIFIED_TOPIC = re.compile(r"dwell_run_shift|optimi[sz]er|execution|battery", re.I)
+
+
+def test_each_battery_optimizer_execution_changelog_line_has_one_tag() -> None:
+    """Each such line of the current release says its mode, exactly once."""
+    offenders = [
+        line
+        for line in _current_release_section().splitlines()
+        if line.startswith("- ")
+        and _CLASSIFIED_TOPIC.search(line)
+        and sum(line.count(tag) for tag in _CLASS_TAGS) != 1
+    ]
+
+    assert not offenders, offenders
