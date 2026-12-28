@@ -24,6 +24,8 @@ from custom_components.alpha_ems_manager.ems.insight.day_history import (
     decode_row,
 )
 from custom_components.alpha_ems_manager.ems.insight.return_levels import (
+    _BASELINE,
+    _LEVELS,
     return_levels,
 )
 from custom_components.alpha_ems_manager.ems.tariffs.gate import (
@@ -37,6 +39,9 @@ from . import harness as h
 NYE = dt.date(2026, 12, 31)
 NEW_YEAR = dt.date(2027, 1, 1)
 WEEK = "2026-W53"
+_LEVEL_NAMES = tuple(name for name, _ in _LEVELS)
+_LEVEL_ATTRS = tuple(attr for _, attr in _LEVELS)
+_LEVEL_ATTRS += (_BASELINE, "cash_saving_eur", "planned_net_cost_eur")
 
 
 async def _seal_both(harness):
@@ -97,6 +102,8 @@ async def test_h9_closed_day_keeps_row_regime_and_aggregates(harness, hass):
     assert store.get_row(NYE.isoformat())["regime"] == REGIME_NETTING
     rows_after = _decoded(store)
     assert rows_after[0] == rows_before[0]
+    # AC-2 after the restart: the 1-1 row still stores its own regime.
+    assert store.get_row(NEW_YEAR.isoformat())["regime"] == REGIME_POST_NETTING
     assert (
         aggregate(rows_after, "week")[f"{WEEK}:{REGIME_NETTING}"]
         == week_before[f"{WEEK}:{REGIME_NETTING}"]
@@ -130,42 +137,111 @@ async def test_h9_trailing_window_uses_sealed_values_of_the_current_regime(harne
 async def test_h9_missing_day_stays_none_in_every_aggregate(harness):
     store = await _seal_both(harness)
     nye, new_year = _decoded(store)
-    gap = dataclasses.replace(
-        new_year, actual_net_cost_eur=None, cost_without_battery_eur=None
-    )
+    # The 1-1 day lost every money figure: a missing day, not a day worth 0.
+    blank = dict.fromkeys((*NUMERIC_FIELDS, *_LEVEL_ATTRS))
+    gap = dataclasses.replace(new_year, **blank)
     rows = [nye, gap]
-    for by in ("week", "month", "year"):
-        for key, cell in aggregate(rows, by).items():
-            if "2027" in key or key.endswith(REGIME_POST_NETTING):
-                assert cell["actual_net_cost_eur"] is None, (by, key)
-                assert cell["cost_without_battery_eur"] is None, (by, key)
-    # Only the gap day in scope: still None, not 0.
-    only_gap = aggregate([gap], "year")["2027"]
-    assert only_gap["actual_net_cost_eur"] is None
+    expected_keys = {
+        "week": {f"{WEEK}:{REGIME_NETTING}", f"{WEEK}:{REGIME_POST_NETTING}"},
+        "month": {"2026-12", "2027-01"},
+        "year": {"2026", "2027"},
+    }
+    gap_cell = {"week": f"{WEEK}:{REGIME_POST_NETTING}", "month": "2027-01"}
+    gap_cell["year"] = "2027"
+    for by, keys in expected_keys.items():
+        cells = aggregate(rows, by)
+        assert set(cells) == keys, by  # the cells under test really exist
+        for name in NUMERIC_FIELDS:
+            assert cells[gap_cell[by]][name] is None, (by, name)
+        # The sealed 2026 day is untouched by the gap next to it.
+        old_cell = next(c for k, c in cells.items() if "2026" in k)
+        assert old_cell["actual_net_cost_eur"] == nye.actual_net_cost_eur
+        assert old_cell["actual_net_cost_eur"] is not None
+
+    # Only the gap day in scope: every level, saving and gap stays exactly None.
     levels = return_levels([gap], regime_of=regime_of)
     for scope in ("day", "last_7_days", "month"):
-        assert levels[scope].get("saving_vs_no_battery_eur") in (None,) or (
-            levels[scope]["saving_vs_no_battery_eur"] != 0.0
-        )
-    assert return_levels([], regime_of=regime_of)["last_7_days"]["days"] in (0, None)
+        block = levels[scope]
+        assert block["days"] == 1, scope
+        for key in (
+            *(f"{name}_cost_eur" for name in _LEVEL_NAMES),
+            *(f"{name}_saving_eur" for name in _LEVEL_NAMES),
+            "plan_gap_eur",
+            "saving_vs_no_battery_eur",
+            "saving_vs_plain_self_consumption_eur",
+        ):
+            assert key in block, (scope, key)
+            assert block[key] is None, (scope, key)
+    for scope in levels["last_7_days_by_regime"].values():
+        assert scope["plan_gap_eur"] is None
+    # No day at all: nothing is published as 0 either.
+    empty = return_levels([], regime_of=regime_of)
+    assert empty["last_7_days"]["days"] == 0
+    assert empty["last_7_days"]["plan_gap_eur"] is None
 
 
-def test_h9_battery_plan_is_identical_across_solves_of_the_night_fixture():
-    """AC-5: same problem, same battery rows and reserve (helper pattern of
-    ``test_default_config_battery_plan_is_unchanged_on_a_night_fixture``)."""
-    from custom_components.alpha_ems_manager import ems_bridge
+def _plan_signature(problem):
+    """Battery rows, hold rows, reserve and device intents of one real solve."""
     from custom_components.alpha_ems_manager.ems_runner import solve_joint
+
+    plan = solve_joint(problem, time_limit_s=10.0)
+    rows = [(s.charge_ac_kwh, s.discharge_ac_kwh, s.soc_kwh) for s in plan.steps]
+    hold = [
+        s.step for s in plan.steps if s.charge_ac_kwh == 0 and s.discharge_ac_kwh == 0
+    ]
+    reserve = (problem.battery.min_soc_frac, min(s.soc_kwh for s in plan.steps))
+    return rows, hold, reserve, plan.intents
+
+
+def test_h9_battery_plan_is_unchanged_by_the_finance_modules(monkeypatch):
+    """AC-5: same night problem, finance modules on (with the regime forced)
+    versus off: identical charge, discharge, hold rows, reserve and intents.
+
+    Pattern of ``test_default_config_battery_plan_is_unchanged_on_a_night_fixture``.
+    The finance side really varies: "off" makes every finance reader raise, "on"
+    runs them over sealed rows under a forced regime first.
+    """
+    from custom_components.alpha_ems_manager import ems_bridge
+    from custom_components.alpha_ems_manager.ems.insight import (
+        day_history,
+    )
+    from custom_components.alpha_ems_manager.ems.insight import (
+        return_levels as levels_module,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime import missed
     from tests.test_ems_bridge import _snap
 
-    base = ems_bridge.build_problem_inputs(_snap()).inputs.problem
+    def problem():
+        return ems_bridge.build_problem_inputs(_snap()).inputs.problem
 
-    def solve():
-        plan = solve_joint(base, time_limit_s=10.0)
-        return [
-            (s.charge_ac_kwh, s.discharge_ac_kwh, getattr(s, "soc_kwh", None))
-            for s in plan.steps
-        ], plan.intents
+    baseline = _plan_signature(problem())
+    assert any(r[0] > 0 or r[1] > 0 for r in baseline[0]), "fixture has battery rows"
+    assert baseline[1], "fixture has hold rows"
 
-    first, second = solve(), solve()
-    assert first == second
-    assert first[0], "the night fixture yields battery rows"
+    def forbidden(*_a, **_k):
+        raise AssertionError("the planner must not read a finance module")
+
+    # Off: the finance readers are unreachable while the plan is built and solved.
+    for owner, name in (
+        (day_history, "aggregate"),
+        (day_history, "decode_row"),
+        (levels_module, "return_levels"),
+        (missed, "regime_of"),
+    ):
+        monkeypatch.setattr(owner, name, forbidden)
+    assert _plan_signature(problem()) == baseline
+    monkeypatch.undo()
+
+    # On: finance runs over sealed-looking rows with the regime forced, then plan.
+    monkeypatch.setattr(missed, "_regime_of", lambda d: REGIME_NETTING)
+    day = dt.date(2026, 12, 31)
+    row = day_history.FinanceDay(date=day.isoformat(), regime=REGIME_POST_NETTING)
+    aggregate([row], "week")
+    return_levels([row], regime_of=lambda d: REGIME_NETTING)
+    assert _plan_signature(problem()) == baseline
+
+    # Sensitivity: the comparison itself goes red when a value leaks into the plan.
+    base = problem()
+    # A finance value leaking into the plan inputs (here: the start SoC).
+    leaky = dataclasses.replace(base, soc0_kwh=base.soc0_kwh + 1.0)
+    assert _plan_signature(leaky) != baseline
