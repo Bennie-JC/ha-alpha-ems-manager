@@ -328,6 +328,21 @@ The levels: `realised_cash` is money that moved, `realised_incl_stored_value` ad
 
 The diagnostics block `savings_definitions` lists every figure with `level`, `days`, `window` and `value`, read from the same readers as the sensors.
 
+### The six separated figures
+
+Six figures are kept apart per day, month and year (and per tariff regime), all read from the stored finance day rows:
+
+| Figure | Formula | Basis |
+|---|---|---|
+| `bill_saving_eur` | `cash_saving_eur` | cash, no wear, no stored value |
+| `wear_cost_eur` | `wear_eur` | cost (positive number) |
+| `net_return_eur` | `cash_saving_eur - wear_eur` | cash minus wear |
+| `solar_benefit_eur` | `cost_no_solar_no_battery_eur - cost_without_battery_eur` | cash |
+| `battery_benefit_eur` | `net_result_eur` (cash saving - wear + stored value) | net return |
+| `ems_extra_eur` | `plain_self_consumption_cost_eur - actual_net_cost_eur` | net return |
+
+The reference scenario of `solar_benefit_eur` is a home with neither solar panels nor a battery (`cost_no_solar_no_battery_eur`, the AC-load cost without both). `cost_without_battery_eur` is the same load with solar but without the battery, so the difference is what the solar panels alone earn. `ems_extra_eur` compares against plain self-consumption (battery without optimisation). Figures 4 and 6 are on different bases and are not comparable with each other. A figure with a missing input is `null` with a reason, never 0. Published as `finance_days.six_figures` and as flat attributes of the sensor `net_return_after_wear` (see the diagnostics page). Display only: the plan is unchanged.
+
 ### Comparison basis
 
 The authoritative table is "Comparison basis" in `docs/ems-ng/FINANCIAL_DEFINITIONS.md`

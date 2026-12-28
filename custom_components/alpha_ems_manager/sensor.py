@@ -348,6 +348,7 @@ from .sensor_provider import (
     realised_savings_attributes,
     reason_payload,
     sealed_wear_rate_range,
+    six_figures_attributes,
     unavailable_reason,
     unconfirmed_components,
 )
@@ -3915,6 +3916,7 @@ def _net_return_after_wear_attributes(
         "sealed_days": len(days),
         "period": result.period,
     }
+    attrs.update(six_figures_attributes(coordinator))
     return _with_value_reason(
         coordinator, SENSOR_NET_RETURN_AFTER_WEAR, attrs, _net_return_after_wear_value
     )
