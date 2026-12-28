@@ -24,10 +24,18 @@ def test_attributes_equal_diagnostics_for_newest_regime() -> None:
     regime = attrs["six_figures_regime"]
     assert regime in block["day"]["by_regime"]
     for scope in SIX_FIGURE_SCOPES:
-        cell = block[scope]["by_regime"][regime]
+        cell = block[scope].get("by_regime", {}).get(regime)
+        if cell is None:
+            assert "value" not in block[scope] or block[scope]["reason"]
+            for name in SIX_FIGURE_NAMES:
+                assert attrs[f"{scope}_{name}"] is None
+                assert attrs[f"{scope}_{name}_reason"]
+            continue
         for name in SIX_FIGURE_NAMES:
             assert attrs[f"{scope}_{name}"] == cell[name]["value"]
-    assert len([k for k in attrs if k.endswith("_eur")]) == 18
+    assert len([k for k in attrs if k.endswith("_eur")]) == 6 * (
+        len(SIX_FIGURE_SCOPES) + 1
+    )
 
 
 def test_none_figure_has_reason_and_no_nested_values() -> None:
@@ -60,3 +68,25 @@ def test_sensor_attributes_include_six_figures() -> None:
         == six_figures_attributes(coord)["month_bill_saving_eur"]
     )
     assert "import_saving_eur" in attrs
+
+
+def test_new_scopes_flat_attributes_exist_with_reasons() -> None:
+    attrs = six_figures_attributes(_coord(_FINANCE_ROWS))
+    for scope in ("yesterday", "last_month", "last_year", "lifetime", "today"):
+        for name in SIX_FIGURE_NAMES:
+            assert f"{scope}_{name}" in attrs
+            if attrs[f"{scope}_{name}"] is None:
+                assert attrs[f"{scope}_{name}_reason"]
+    for name in SIX_FIGURE_NAMES:
+        assert attrs[f"today_{name}"] is None
+        assert "not sealed yet" in attrs[f"today_{name}_reason"]
+    # lifetime spans two regimes; the newest regime holds only the 2027 row
+    assert "missing input" in attrs["lifetime_net_return_eur_reason"]
+    assert "regime" in attrs["last_year_net_return_eur_reason"]
+
+
+def test_existing_day_month_year_keys_unchanged() -> None:
+    attrs = six_figures_attributes(_coord(_FINANCE_ROWS))
+    for scope in ("day", "month", "year"):
+        for name in SIX_FIGURE_NAMES:
+            assert f"{scope}_{name}" in attrs
