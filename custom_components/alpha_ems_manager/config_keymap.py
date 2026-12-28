@@ -143,6 +143,8 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "battery_charge_energy_entity",
         "battery_discharge_energy_entity",
         "grid_import_energy_entity",
+        "inverter_grid_import_energy_entity",
+        "inverter_grid_export_energy_entity",
         "netting_period_start_day",
         "netting_period_start_month",
         "netting_ytd_balance_kwh",

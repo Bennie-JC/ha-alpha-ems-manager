@@ -979,6 +979,13 @@ CONF_GRID_IMPORT_ENERGY_ENTITY: Final = "grid_import_energy_entity"
 #: physically crossed the meter, and nothing else.
 CONF_GRID_EXPORT_ENERGY_ENTITY: Final = "grid_export_energy_entity"
 
+#: Optional cumulative grid **import** / **export** energy counters of the
+#: inverter itself (kWh). Read-only audit counters: they never reach planning or
+#: control, and the default is empty (off). They exist so the daily meter basis
+#: can be derived from counters.
+CONF_INVERTER_GRID_IMPORT_ENERGY_ENTITY: Final = "inverter_grid_import_energy_entity"
+CONF_INVERTER_GRID_EXPORT_ENERGY_ENTITY: Final = "inverter_grid_export_energy_entity"
+
 #: Optional cumulative battery **charge** / **discharge** energy counters (kWh),
 #: read-only. Only the diagnostics read them, to tell whether a counter counts
 #: on the DC or the AC side of the inverter. They never reach planning or control.
