@@ -3471,7 +3471,7 @@ async def test_execution_safe_start_order_defaults_off_and_round_trips(
 
 
 def test_execution_safe_start_order_is_read_only_by_from_entry() -> None:
-    """Plumbing only: the option changes no write; from_entry is its only reader."""
+    """Only from_entry and the single start-order reader of #4753 read the option."""
     import pathlib
     import re
 
@@ -3481,7 +3481,8 @@ def test_execution_safe_start_order_is_read_only_by_from_entry() -> None:
         for no, line in enumerate(path.read_text().splitlines(), 1):
             if re.search(r"\.execution_safe_start_order\b", line):
                 hits.append(f"{path.name}:{no}")
-    assert hits == []
+    # #4753 added the one reader: the start write order in the coordinator.
+    assert len(hits) == 1 and hits[0].startswith("coordinator.py:")
 
 
 def test_execution_safe_start_order_source_config_wiring() -> None:
