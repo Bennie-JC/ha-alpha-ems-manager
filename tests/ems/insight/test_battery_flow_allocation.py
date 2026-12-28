@@ -1,0 +1,163 @@
+"""Tests for the per-quarter battery flow allocation record."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+
+from custom_components.alpha_ems_manager.ems.insight.battery_flow_allocation import (
+    build_allocation_record,
+)
+from custom_components.alpha_ems_manager.ems.insight.battery_inventory_buckets import (
+    BucketState,
+    add_grid,
+    add_pv,
+    draw,
+)
+
+Q = datetime(2026, 6, 1, 10, 0, tzinfo=UTC)
+
+
+FIELDS = [
+    "schema",
+    "quarter_start",
+    "label",
+    "charge_ac_kwh",
+    "charge_dc_kwh",
+    "grid_charge_kwh",
+    "pv_charge_kwh",
+    "discharge_dc_kwh",
+    "discharge_from_grid_kwh",
+    "discharge_from_pv_kwh",
+    "battery_to_grid_kwh",
+    "battery_to_house_kwh",
+    "export_kwh",
+    "import_price_eur_kwh",
+    "export_price_eur_kwh",
+    "regime",
+    "reason",
+]
+
+
+def _state(grid=4.0, pv=6.0) -> BucketState:
+    return add_pv(add_grid(BucketState(), grid, 0.30), pv, 0.05)
+
+
+def _rec(**kw):
+    args = {
+        "quarter_start": Q,
+        "charge_dc_kwh": 2.0,
+        "grid_share": 0.25,
+        "discharge_dc_kwh": 1.0,
+        "pre_state": _state(),
+        "export_kwh": 0.4,
+        "import_price": 0.3,
+        "export_price": 0.05,
+    }
+    args.update(kw)
+    return build_allocation_record(**args)
+
+
+def test_all_fields_present():
+    r = _rec()
+    for k in FIELDS:
+        assert k in r
+    assert r["reason"] is None
+
+
+@pytest.mark.parametrize("share", [0.0, 0.1, 1 / 3, 0.5, 1.0])
+def test_charge_split_sums(share):
+    r = _rec(charge_dc_kwh=1.234567, grid_share=share)
+    assert r["grid_charge_kwh"] + r["pv_charge_kwh"] == pytest.approx(
+        r["charge_dc_kwh"], abs=1e-6
+    )
+
+
+def test_discharge_split_matches_draw_of_pre_state():
+    pre = _state()
+    r = _rec(pre_state=pre, discharge_dc_kwh=2.0)
+    d = draw(pre, 2.0)
+    assert r["discharge_from_grid_kwh"] == pytest.approx(d.grid_kwh)
+    assert r["discharge_from_pv_kwh"] == pytest.approx(d.pv_kwh)
+    assert r["discharge_from_grid_kwh"] + r["discharge_from_pv_kwh"] == (
+        pytest.approx(2.0)
+    )
+
+
+def test_pre_state_differs_from_post_state_draw():
+    pre = _state(grid=4.0, pv=6.0)
+    post = add_pv(add_grid(pre, 3.0, 0.30), 0.0, 0.05)  # grid-only charge
+    r = _rec(pre_state=pre, discharge_dc_kwh=2.0)
+    post_draw = draw(post, 2.0)
+    assert r["discharge_from_grid_kwh"] == pytest.approx(0.8)
+    assert post_draw.grid_kwh != pytest.approx(r["discharge_from_grid_kwh"])
+
+
+def test_unknown_draw_gives_none_with_reason():
+    r = _rec(pre_state=BucketState(unknown_reason="unknown_flow"))
+    assert r["discharge_from_grid_kwh"] is None
+    assert r["discharge_from_pv_kwh"] is None
+    assert "unknown_flow" in r["reason"]
+
+
+def test_empty_battery_is_not_zero():
+    r = _rec(pre_state=BucketState())
+    assert r["discharge_from_grid_kwh"] is None
+    assert r["discharge_from_pv_kwh"] is None
+    assert r["reason"]
+
+
+def test_battery_to_grid_bounds():
+    r = _rec(export_kwh=5.0, discharge_dc_kwh=1.0)
+    assert r["battery_to_grid_kwh"] == 1.0
+    assert r["battery_to_house_kwh"] == 0.0
+    r = _rec(export_kwh=0.0, discharge_dc_kwh=1.0)
+    assert r["battery_to_grid_kwh"] == 0.0
+    assert r["battery_to_house_kwh"] == 1.0
+
+
+def test_missing_export():
+    r = _rec(export_kwh=None)
+    assert r["export_kwh"] is None
+    assert r["battery_to_grid_kwh"] is None
+    assert r["battery_to_house_kwh"] is None
+    assert "unknown_export" in r["reason"]
+
+
+def test_ac_charge_always_none_with_reason():
+    for r in (_rec(), _rec(charge_dc_kwh=None)):
+        assert r["charge_ac_kwh"] is None
+        assert r["charge_ac_reason"] == "ac_charge_not_metered"
+
+
+def test_no_meter_coverage():
+    r = _rec(charge_dc_kwh=None)
+    assert r["charge_dc_kwh"] is None
+    assert r["grid_charge_kwh"] is None
+    assert r["pv_charge_kwh"] is None
+    assert "no_meter_coverage" in r["reason"]
+
+
+def test_unknown_share_keeps_dc_charge():
+    r = _rec(grid_share=None)
+    assert r["charge_dc_kwh"] == 2.0
+    assert r["grid_charge_kwh"] is None
+    assert r["pv_charge_kwh"] is None
+    assert r["reason"]
+
+
+def test_does_not_mutate_state():
+    pre = _state()
+    before = (pre, pre.grid, pre.pv_kwh_dc, pre.shortfall_kwh)
+    _rec(pre_state=pre, discharge_dc_kwh=3.0)
+    assert (pre, pre.grid, pre.pv_kwh_dc, pre.shortfall_kwh) == before
+    assert pre.total_kwh_dc == pytest.approx(10.0)
+
+
+def test_label_and_regime_flip_at_netting_end():
+    before = _rec(quarter_start=datetime(2026, 12, 31, 22, 45, tzinfo=UTC))
+    after = _rec(quarter_start=datetime(2026, 12, 31, 23, 0, tzinfo=UTC))
+    assert before["label"] == after["label"] == "estimated"
+    assert before["regime"] == "netting"
+    assert after["regime"] == "post_netting"
