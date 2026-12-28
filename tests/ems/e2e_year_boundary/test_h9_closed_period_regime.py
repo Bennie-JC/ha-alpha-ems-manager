@@ -17,8 +17,6 @@ import copy
 import dataclasses
 import datetime as dt
 
-import pytest
-
 from custom_components.alpha_ems_manager.const import CONF_ENERGY_TAX_EUR_KWH
 from custom_components.alpha_ems_manager.ems.insight.day_history import (
     NUMERIC_FIELDS,
