@@ -1,0 +1,14 @@
+{
+  "timezone": "Europe/Amsterdam",
+  "site": {"lat": 52.10, "lon": 5.18},
+  "entities": {
+    "sensor.example_pv_energy": {"role": "pv", "unit": "kWh"},
+    "sensor.example_house_energy": {"role": "house_load", "unit": "kWh"},
+    "sensor.example_ev_energy": {"role": "ev", "unit": "kWh"},
+    "sensor.example_boiler_energy": {"role": "boiler", "unit": "kWh"},
+    "sensor.example_airco_unit_1_energy": {"role": "airco", "unit": "kWh"},
+    "sensor.example_airco_unit_2_energy": {"role": "airco", "unit": "kWh"},
+    "sensor.example_grid_import": {"role": "grid_import", "unit": "kWh"},
+    "sensor.example_grid_export": {"role": "grid_export", "unit": "kWh"}
+  }
+}

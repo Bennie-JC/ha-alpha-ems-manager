@@ -1,0 +1,16 @@
+{
+  "S0": {
+    "purchase_fee_is_excl_vat": 24.84,
+    "purchase_fee_rounding_0.0182": 0.32,
+    "fixed_fee_7.00_instead_of_7.25": -2.96,
+    "feed_in_fee_rounding_0.0182": -0.12,
+    "tax_reduction_without_vat": 107.83
+  },
+  "S3": {
+    "purchase_fee_is_excl_vat": 26.32,
+    "purchase_fee_rounding_0.0182": 0.34,
+    "fixed_fee_7.00_instead_of_7.25": -2.96,
+    "feed_in_fee_rounding_0.0182": -0.12,
+    "tax_reduction_without_vat": 107.83
+  }
+}

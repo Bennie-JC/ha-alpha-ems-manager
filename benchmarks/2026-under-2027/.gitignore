@@ -1,0 +1,35 @@
+# The repo-wide config/ rule hides Home Assistant instances; here config/ holds
+# only the generic example mapping and the manifest schema.
+!config/
+
+# Real data, id mappings and manifests stay outside git.
+private/
+*.private.*
+out/
+bundle_15min.csv
+data-manifest.json
+report.json
+margin_report.json
+
+# Fetched KNMI weather (public, re-fetchable; see weather/FETCH.md)
+weather/*.csv
+weather/*.manifest.json
+
+# Run results derived from the household's meter data stay outside git: the
+# per-group year results, their reports and the final table, the cost breakdown
+# and the rule runs. results/MANIFEST.md records their sha256 instead of their
+# content; a local copy may sit here (or in $BENCH_PRIVATE_RESULTS).
+results/*.json
+results/*.md
+!results/MANIFEST.md
+results/breakdown/breakdown.*
+results/rules/rules.*
+results/*.private.*
+results/**/bundle*
+# Runner scripts live in runners/, never under results/.
+results/**/*.py
+
+# The real calibration holds installation specifications (household data,
+# D-0487/D-0488): keep it outside the repository. Only the example is tracked.
+config/calibration*.json
+!config/calibration.example.json

@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Benchmark data manifest",
+  "description": "Written to the private out-dir by build_bundle.py. Only role names, sizes, row counts, periods and sha256 values: no file names, no entity ids. The real manifest is never committed; this file holds the schema and an example.",
+  "type": "object",
+  "required": ["schema_version", "inputs", "outputs"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": 1},
+    "load_source": {"enum": ["derived", "metered"]},
+    "battery_roles_missing": {
+      "description": "Battery roles absent from the mapping and counted as 0 kWh in the derived load (only with --allow-missing-battery-roles).",
+      "type": "array",
+      "items": {"enum": ["battery_charge", "battery_discharge"]}
+    },
+    "months": {
+      "description": "Per local month (YYYY-MM): house-load statistics of the bundle build.",
+      "type": "object",
+      "patternProperties": {
+        "^[0-9]{4}-[0-9]{2}$": {
+          "type": "object",
+          "required": ["hours_simulated", "load_clipped_hours", "load_clipped_kwh", "spike_hours_replaced", "metered_negative_hours", "metered_fallback_hours", "battery_missing_hours", "residual_mean_kwh", "residual_mean_abs_kwh", "residual_max_abs_kwh", "residual_over_1kwh_hours"],
+          "additionalProperties": {"type": "number"}
+        }
+      },
+      "additionalProperties": false
+    },
+    "inputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["role", "bytes", "sha256"],
+        "additionalProperties": false,
+        "properties": {
+          "role": {"type": "string", "pattern": "^[a-z0-9-]+$"},
+          "bytes": {"type": "integer", "minimum": 0},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        }
+      }
+    },
+    "outputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["role", "rows", "start", "end", "sha256"],
+        "additionalProperties": false,
+        "properties": {
+          "role": {"type": "string", "pattern": "^[a-z0-9-]+$"},
+          "rows": {"type": "integer", "minimum": 1},
+          "simulated_rows": {"description": "Quarters with simulated=1 (modelled period, model_gap.py); the rest is measured.", "type": "integer", "minimum": 0},
+          "start": {"type": "string"},
+          "end": {"type": "string"},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "schema_version": 1,
+      "inputs": [
+        {"role": "statistics-part-1", "bytes": 1024, "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}
+      ],
+      "outputs": [
+        {"role": "bundle", "rows": 480, "start": "2026-01-01T00:00:00Z", "end": "2026-01-05T23:45:00Z", "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "_comment": "FICTIONAL EXAMPLE, NOT the household's installation. It documents the structure only; the real calibration is kept outside git and passed with --calibration <path> or BENCH_CALIBRATION (see calibration_source.py in scripts).",
+  "capacity_kwh": 10.0,
+  "reserve_frac": 0.2,
+  "reserve_frac_winter": 0.4,
+  "reserve_winter_months": [11, 12, 1, 2, 3],
+  "floor_frac": 0.1,
+  "start_soc_frac": 0.5,
+  "end_soc_frac": 0.5,
+  "max_charge_kw": 5.0,
+  "max_discharge_kw": 5.0,
+  "inverter_default_max_kw": 3.0,
+  "inverter_ac_max_kw": 8.0,
+  "grid_limit_kw": 17.0,
+  "eff_charge": 0.96,
+  "eff_discharge": 0.96,
+  "round_trip_efficiency": 0.9216,
+  "wear_eur_per_dc_kwh": 0.03,
+  "wear_eur_per_kwh_throughput": 0.015,
+  "wear_basis": "fictional: EUR 3000 over 10000 cycles x 10 kWh, per DC kWh discharged",
+  "timezone": "Europe/Amsterdam",
+  "flex": {
+    "ev": {
+      "battery_kwh": 60.0,
+      "target_soc": 0.8,
+      "max_kw": 7.4,
+      "plugin_hour": 18.0,
+      "departure_hour": 7.5,
+      "stop_hour": 2.5,
+      "min_session_kwh": 0.5
+    },
+    "boiler": {
+      "tank_litres": 150.0,
+      "t_min_c": 40.0,
+      "t_max_c": 60.0,
+      "t_legionella_c": 65.0,
+      "element_kw": 2.0,
+      "cop": 3.0,
+      "standing_loss_kw": 0.05,
+      "tank_start_frac": 0.5,
+      "legionella_cop": 1.0
+    }
+  }
+}

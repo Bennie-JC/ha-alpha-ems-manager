@@ -1,0 +1,22 @@
+# 2027 tariff table: value, status, source and effect of the uncertainty
+
+Values come from the tariff registry through `scripts/tariffs_2027.py` and from the tariff research of 27 December 2026 (a report with sources; the registry is not changed here). `official` = published for 2027; `ASSUMPTION` = not published for 2027 or sources disagree.
+
+Effect columns: EUR on the whole trace (360.71 days, about one year) if the item were different as described, for S0 (no battery) and S3 (planner beta.113). Positive = costs more than the benchmark figure. Static: the strategy flows are not re-run. S3 = 827.42 EUR and S0 = 1203.25 EUR are the official totals the effects refer to.
+
+| Item | Value in the benchmark | Status | Source | Effect S0 (EUR) | Effect S3 (EUR) | Note |
+|---|---|---|---|---:|---:|---|
+| Energy tax, 0-2 900 kWh band (and the 2 901-10 000 band, same value) | 0.08802 EUR/kWh excl. VAT | official | Ministry of Finance, 'Belangrijkste wijzigingen belastingen 2027' v1.0, table 8: https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/069a9693-c0ec-4c94-ac6e-249532632171 ; secondary: https://www.vattenfall.nl/grootzakelijk/energiebelasting/tarieven/ | none | none | The primary PDF could not be read as text by the research; the value is confirmed by the registry quote and several secondary sources. |
+| Tax reduction per connection | 519.58 EUR/year excl. VAT; benchmark credits x 1.21 = 628.69 | official value; VAT on it is a model choice as the integration (`ems/comparison/simulator.py:315`) | Same PDF, par. 3.1.1 and table 35; secondary: https://checklijn.nl/gids/energiebelasting-2027 | +107.83 | +107.83 | Effect shown if the reduction were credited without the VAT surcharge. |
+| VAT | 21 % | official | Standard rate (registry, no URL) | none | none |  |
+| End of net metering (saldering) | 1 January 2027 | official | Rijksoverheid 'Salderingsregeling stopt in 2027'; https://www.frankenergie.nl/nl/kennisbank/zonnepanelen/terugleververgoeding | none | none | Modelled: no netting, exports are paid at the feed-in price. |
+| Frank purchase fee (import) | 0.01815 EUR/kWh incl. VAT (0.0150 excl.) | ASSUMPTION: published now (0.0182, VAT basis not stated), no 2027 sheet | https://www.frankenergie.nl/nl/bang-voor-dynamisch5 ; https://www.frankenergie.nl/nl/dynamisch-energiecontract/dynamisch-energiecontract-vergelijken (table 'bijgewerkt april 2026') | +24.84 | +26.32 | Effect shown for the risk that 0.0182 is excl. VAT. The rounding 0.0182 vs 0.01815 is a separate small effect (see below). |
+| Frank fixed supply fee | 7.25 EUR/month incl. VAT | ASSUMPTION: sources disagree (7.00 on one page, 7.25 on another) | https://www.frankenergie.nl/nl/bang-voor-dynamisch5 ; https://selectra.nl/energie/energieleverancier/frank-energie/tarieven/dynamisch | -2.96 | -2.96 | Effect shown if the fee is 7.00 (negative = cheaper). |
+| Frank feed-in fee | max(market + 0.01815; 0.5 x market) per kWh, no VAT or energy tax | published (Frank, page last edited 14-12-2026); the 50 % floor is statutory for 2027-2029 | https://www.frankenergie.nl/nl/kennisbank/zonnepanelen/terugleververgoeding | -0.12 | -0.12 | Effect shown for the rounding 0.0182 vs 0.01815 on exports. |
+| Feed-in costs (variable or fixed) | 0 | ASSUMPTION: not found officially for dynamic contracts | https://www.frankenergie.nl/nl/kennisbank/zonnepanelen/terugleververgoeding ; https://selectra.nl/energie/energieleverancier/frank-energie/tarieven/dynamisch | not shown | not shown | Effect not shown: it is proportional to the exported energy, so a euro figure for any stated cost per kWh would reveal the yearly export (household data). Not recomputed. |
+| Frank feed-in bonus (about 15 % when Frank controls the inverter) | not in the benchmark | published, deliberately not modelled (conflicts with an own EMS) | https://www.frankenergie.nl/nl/kennisbank/zonnepanelen/terugleververgoeding | none | none | Would only add revenue. |
+| Network costs (fixed and capacity tariff) | not modelled | not modelled: regional, equal for every strategy | n/a | none | none | No effect on the comparison between strategies. |
+
+Derived per-kWh pieces in the benchmark (from the registry): energy tax 0.08802 EUR/kWh excl. VAT, purchase fee 0.01500 EUR/kWh excl. VAT, VAT 21%; import price = (market + fee + tax) x 1.21.
+
+Largest single risk: the VAT basis of the purchase fee (row 5); it moves every strategy in the same direction, so the ranking of the strategies does not change.

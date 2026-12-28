@@ -1,0 +1,754 @@
+{
+  "schema_version": 1,
+  "tariff_regime": "2027",
+  "status": "sensitivity runs of the causal J_causal planner; not official",
+  "calibration_file": "benchmarks/2026-under-2027/config/calibration.2026.json",
+  "calibration_sha256": "1c265280e210803767d3c1f2f32da7a43cc945d39ea6d0833dc0cf3ea40638ff",
+  "inputs_sha256": {
+    "bundle": "40c078a4b1bcaaad7fc8cf4009de675e678a9ae790218cc15e4772a2b8cb7d28",
+    "calibration": "1c265280e210803767d3c1f2f32da7a43cc945d39ea6d0833dc0cf3ea40638ff",
+    "planner_code": {
+      "causal_variants": "82401b3fdb612eeff033791d58f3e374a4cd0ec9c73464f42e61cc7251c9f13d",
+      "run_joint": "1072f0d94b132ffd57819979fd51f4e4e7bcfb35679cd6ac309da0a10f1e48c3"
+    },
+    "prices": "045739d4ce60da65c18af0015ea17f090cfa3c82ffa8368a760a79cedcd50144"
+  },
+  "official_sources": {
+    "J_causal": "0661dfb8ef154b5b45d1577ef9775bf42c7e3383528c3c4b902349e013767388",
+    "S3": "b5fedaaaac964dc599d30bf1eeb4879b3a8df16ca662c90c2582d95b9cb47954"
+  },
+  "official": {
+    "J_causal": 822.6836163903073,
+    "S3": 827.4224891106397,
+    "J_perfect_foresight_theoretical": 667.2025240872728
+  },
+  "baseline_check": {
+    "J_causal": 0.0,
+    "note": "h48-m000 is J_causal itself; must be 0.00"
+  },
+  "assumptions": {
+    "planner": "run_causal of the joint runner runners/run_joint (battery + boiler, rolling LP)",
+    "cadence_q": 4,
+    "price_known_until_hour": 13,
+    "forecast": "profile: PV mean of 3, base load and heat draw of 7 earlier days, measured before the decision quarter",
+    "end_condition": "hard: SoC at the trace end = start SoC",
+    "reserve": "by date (winter and summer value) and floor, both read from the calibration file (values not published); checked by check_battery of the joint runner",
+    "margin_meaning": "EUR per AC kWh charged from the grid (production hurdle_eur_kwh, grid_charge >= charge - pv_used); planning only"
+  },
+  "variants": {
+    "h24-m000": {
+      "horizon_h": 24,
+      "margin_eur_kwh": 0.0,
+      "totals": {
+        "total_cost_eur": 824.6837210211805,
+        "adjusted_cost_eur": 824.6177776043193,
+        "wear_eur": 152.386155199536,
+        "cycles": 156.30503503800898,
+        "grid_charge_cycles": 81.55378930292939,
+        "end_soc_deviation": 0.0,
+        "replans": 8729,
+        "terminal_fallbacks": {
+          "soc_equal_tank_equal": 64,
+          "soc_equal_tank_min": 32,
+          "soc_min_tank_min": 0
+        },
+        "vs_J_causal_eur": 2.0001046308732384,
+        "vs_S3_eur": -2.7387680894591995,
+        "vs_J_perfect_eur": 157.48119693390777
+      },
+      "monthly": [
+        {
+          "month": "2026-01",
+          "total_cost_eur": 158.6555763788404,
+          "wear_eur": 3.953834053435157,
+          "cycles": 4.005513897882878,
+          "vs_J_causal_eur": 0.09956940929308189,
+          "vs_S3_eur": 0.14831580929308075
+        },
+        {
+          "month": "2026-02",
+          "total_cost_eur": 110.7619337301127,
+          "wear_eur": 3.8532132379982795,
+          "cycles": 4.047478692116625,
+          "vs_J_causal_eur": 0.07668870886934087,
+          "vs_S3_eur": -0.016098359480253066
+        },
+        {
+          "month": "2026-03",
+          "total_cost_eur": 24.86160356837352,
+          "wear_eur": 14.15203104525253,
+          "cycles": 14.614278641058423,
+          "vs_J_causal_eur": 0.14149839976597534,
+          "vs_S3_eur": 0.04564606343845057
+        },
+        {
+          "month": "2026-04",
+          "total_cost_eur": -48.28189790181466,
+          "wear_eur": 17.500628535606367,
+          "cycles": 17.81436772045466,
+          "vs_J_causal_eur": 0.01710889213021005,
+          "vs_S3_eur": 0.14998866183169923
+        },
+        {
+          "month": "2026-05",
+          "total_cost_eur": -11.474913156725304,
+          "wear_eur": 16.329350284399066,
+          "cycles": 16.905760692148927,
+          "vs_J_causal_eur": -0.02091247822847464,
+          "vs_S3_eur": 0.10556635580232054
+        },
+        {
+          "month": "2026-06",
+          "total_cost_eur": -19.377089701705852,
+          "wear_eur": 17.072391584878897,
+          "cycles": 17.247810281143494,
+          "vs_J_causal_eur": 0.4485401462477512,
+          "vs_S3_eur": 0.7877086488520213
+        },
+        {
+          "month": "2026-07",
+          "total_cost_eur": 0.8418277578759543,
+          "wear_eur": 15.93675251754481,
+          "cycles": 16.47378805074206,
+          "vs_J_causal_eur": 0.31050788418754927,
+          "vs_S3_eur": 0.22427313717690822
+        },
+        {
+          "month": "2026-08",
+          "total_cost_eur": 0.36072457336905117,
+          "wear_eur": 17.35586262081194,
+          "cycles": 17.897411097903177,
+          "vs_J_causal_eur": -0.0001983985453897219,
+          "vs_S3_eur": -0.08704987018593258
+        },
+        {
+          "month": "2026-09",
+          "total_cost_eur": -4.029639463745186,
+          "wear_eur": 15.55350185190866,
+          "cycles": 16.001313448581346,
+          "vs_J_causal_eur": 0.16582213912817423,
+          "vs_S3_eur": -1.8479230192162266
+        },
+        {
+          "month": "2026-10",
+          "total_cost_eur": 104.84834447614882,
+          "wear_eur": 12.796757443188493,
+          "cycles": 12.913465494672618,
+          "vs_J_causal_eur": -1.6104799510516727,
+          "vs_S3_eur": -3.559414080478163
+        },
+        {
+          "month": "2026-11",
+          "total_cost_eur": 269.4569398392525,
+          "wear_eur": 10.17225919669129,
+          "cycles": 10.5293860684749,
+          "vs_J_causal_eur": 2.2741501441908554,
+          "vs_S3_eur": 1.7139602290381504
+        },
+        {
+          "month": "2026-12",
+          "total_cost_eur": 238.06031092119864,
+          "wear_eur": 7.709572827820524,
+          "cycles": 7.854460952829875,
+          "vs_J_causal_eur": 0.09780973488588529,
+          "vs_S3_eur": -0.40374166553121427
+        }
+      ]
+    },
+    "h24-m002": {
+      "horizon_h": 24,
+      "margin_eur_kwh": 0.02,
+      "totals": {
+        "total_cost_eur": 813.4954562455956,
+        "adjusted_cost_eur": 813.4295128287343,
+        "wear_eur": 139.23715438024416,
+        "cycles": 142.81788437735318,
+        "grid_charge_cycles": 51.49232899599557,
+        "end_soc_deviation": 0.0,
+        "replans": 8729,
+        "terminal_fallbacks": {
+          "soc_equal_tank_equal": 64,
+          "soc_equal_tank_min": 32,
+          "soc_min_tank_min": 0
+        },
+        "vs_J_causal_eur": -9.188160144711674,
+        "vs_S3_eur": -13.927032865044112,
+        "vs_J_perfect_eur": 146.29293215832286
+      },
+      "monthly": [
+        {
+          "month": "2026-01",
+          "total_cost_eur": 159.2910923009164,
+          "wear_eur": 2.463284040424257,
+          "cycles": 2.476631751702955,
+          "vs_J_causal_eur": 0.7350853313690777,
+          "vs_S3_eur": 0.7838317313690766
+        },
+        {
+          "month": "2026-02",
+          "total_cost_eur": 110.70455828508122,
+          "wear_eur": 2.3275531808856056,
+          "cycles": 2.482583584875194,
+          "vs_J_causal_eur": 0.019313263837858585,
+          "vs_S3_eur": -0.07347380451173535
+        },
+        {
+          "month": "2026-03",
+          "total_cost_eur": 23.59507427262228,
+          "wear_eur": 13.065986701629088,
+          "cycles": 13.500304743885051,
+          "vs_J_causal_eur": -1.1250308959852653,
+          "vs_S3_eur": -1.22088323231279
+        },
+        {
+          "month": "2026-04",
+          "total_cost_eur": -48.36072591302624,
+          "wear_eur": 17.073939824535593,
+          "cycles": 17.37670595356441,
+          "vs_J_causal_eur": -0.061719119081374174,
+          "vs_S3_eur": 0.071160650620115
+        },
+        {
+          "month": "2026-05",
+          "total_cost_eur": -12.693227548718479,
+          "wear_eur": 16.039918964510925,
+          "cycles": 16.620051452441928,
+          "vs_J_causal_eur": -1.2392268702216498,
+          "vs_S3_eur": -1.1127480361908546
+        },
+        {
+          "month": "2026-06",
+          "total_cost_eur": -20.652530236262773,
+          "wear_eur": 16.888590111231263,
+          "cycles": 17.0481167079907,
+          "vs_J_causal_eur": -0.8269003883091699,
+          "vs_S3_eur": -0.4877318857048998
+        },
+        {
+          "month": "2026-07",
+          "total_cost_eur": -2.4347765185420993,
+          "wear_eur": 14.771142286280385,
+          "cycles": 15.278202088225417,
+          "vs_J_causal_eur": -2.9660963922305044,
+          "vs_S3_eur": -3.0523311392411454
+        },
+        {
+          "month": "2026-08",
+          "total_cost_eur": -2.4810007850822338,
+          "wear_eur": 16.665706873554647,
+          "cycles": 17.19190758235865,
+          "vs_J_causal_eur": -2.8419237569966747,
+          "vs_S3_eur": -2.9287752286372175
+        },
+        {
+          "month": "2026-09",
+          "total_cost_eur": -5.103192651803301,
+          "wear_eur": 15.111735203584388,
+          "cycles": 15.545785179643774,
+          "vs_J_causal_eur": -0.907731048929941,
+          "vs_S3_eur": -2.921476207274342
+        },
+        {
+          "month": "2026-10",
+          "total_cost_eur": 104.51221417067744,
+          "wear_eur": 11.440163889263955,
+          "cycles": 11.528347281714543,
+          "vs_J_causal_eur": -1.9466102565230585,
+          "vs_S3_eur": -3.895544385949549
+        },
+        {
+          "month": "2026-11",
+          "total_cost_eur": 269.4631101266036,
+          "wear_eur": 8.255971787954758,
+          "cycles": 8.564334543044277,
+          "vs_J_causal_eur": 2.280320431541952,
+          "vs_S3_eur": 1.720130516389247
+        },
+        {
+          "month": "2026-12",
+          "total_cost_eur": 237.65486074312983,
+          "wear_eur": 5.133161516389328,
+          "cycles": 5.204913507906297,
+          "vs_J_causal_eur": -0.30764044318291894,
+          "vs_S3_eur": -0.8091918436000185
+        }
+      ]
+    },
+    "h24-m005": {
+      "horizon_h": 24,
+      "margin_eur_kwh": 0.05,
+      "totals": {
+        "total_cost_eur": 823.2218483286944,
+        "adjusted_cost_eur": 823.1559049118331,
+        "wear_eur": 126.63637193439645,
+        "cycles": 129.89305049644327,
+        "grid_charge_cycles": 33.46744252616209,
+        "end_soc_deviation": 0.0,
+        "replans": 8729,
+        "terminal_fallbacks": {
+          "soc_equal_tank_equal": 64,
+          "soc_equal_tank_min": 32,
+          "soc_min_tank_min": 0
+        },
+        "vs_J_causal_eur": 0.5382319383870708,
+        "vs_S3_eur": -4.200640781945367,
+        "vs_J_perfect_eur": 156.0193242414216
+      },
+      "monthly": [
+        {
+          "month": "2026-01",
+          "total_cost_eur": 160.50235221979892,
+          "wear_eur": 1.4312291581688317,
+          "cycles": 1.4180357505055057,
+          "vs_J_causal_eur": 1.9463452502515963,
+          "vs_S3_eur": 1.9950916502515952
+        },
+        {
+          "month": "2026-02",
+          "total_cost_eur": 111.00617490160653,
+          "wear_eur": 1.4862893593001039,
+          "cycles": 1.5694017374392273,
+          "vs_J_causal_eur": 0.32092988036316683,
+          "vs_S3_eur": 0.2281428120135729
+        },
+        {
+          "month": "2026-03",
+          "total_cost_eur": 24.491034730731357,
+          "wear_eur": 12.081728713885393,
+          "cycles": 12.541018255885787,
+          "vs_J_causal_eur": -0.22907043787618875,
+          "vs_S3_eur": -0.3249227742037135
+        },
+        {
+          "month": "2026-04",
+          "total_cost_eur": -47.69890710498394,
+          "wear_eur": 16.660302581951733,
+          "cycles": 16.9524312967858,
+          "vs_J_causal_eur": 0.6000996889609311,
+          "vs_S3_eur": 0.7329794586624203
+        },
+        {
+          "month": "2026-05",
+          "total_cost_eur": -12.416611757076586,
+          "wear_eur": 15.777990259072508,
+          "cycles": 16.35138678649899,
+          "vs_J_causal_eur": -0.9626110785797568,
+          "vs_S3_eur": -0.8361322445489616
+        },
+        {
+          "month": "2026-06",
+          "total_cost_eur": -20.278443623027112,
+          "wear_eur": 16.594016233009,
+          "cycles": 16.745967340835115,
+          "vs_J_causal_eur": -0.4528137750735084,
+          "vs_S3_eur": -0.11364527246923828
+        },
+        {
+          "month": "2026-07",
+          "total_cost_eur": -0.9661151812657103,
+          "wear_eur": 14.231562334247725,
+          "cycles": 14.774174539414878,
+          "vs_J_causal_eur": -1.4974350549541153,
+          "vs_S3_eur": -1.5836698019647564
+        },
+        {
+          "month": "2026-08",
+          "total_cost_eur": -2.1479533343645265,
+          "wear_eur": 16.004957263733623,
+          "cycles": 16.471511120244486,
+          "vs_J_causal_eur": -2.5088763062789674,
+          "vs_S3_eur": -2.5957277779195103
+        },
+        {
+          "month": "2026-09",
+          "total_cost_eur": -3.430686847216963,
+          "wear_eur": 13.709513605632266,
+          "cycles": 14.100728818883786,
+          "vs_J_causal_eur": 0.7647747556563971,
+          "vs_S3_eur": -1.2489704026880037
+        },
+        {
+          "month": "2026-10",
+          "total_cost_eur": 105.58332054765195,
+          "wear_eur": 9.178882046267105,
+          "cycles": 9.208912571667394,
+          "vs_J_causal_eur": -0.8755038795485461,
+          "vs_S3_eur": -2.8244380089750365
+        },
+        {
+          "month": "2026-11",
+          "total_cost_eur": 268.61689136047005,
+          "wear_eur": 6.126646244815081,
+          "cycles": 6.269993275696395,
+          "vs_J_causal_eur": 1.4341016654083774,
+          "vs_S3_eur": 0.8739117502556724
+        },
+        {
+          "month": "2026-12",
+          "total_cost_eur": 239.9607924163703,
+          "wear_eur": 3.3532541343130977,
+          "cycles": 3.4894890025859326,
+          "vs_J_causal_eur": 1.9982912300575606,
+          "vs_S3_eur": 1.496739829640461
+        }
+      ]
+    },
+    "h48-m000": {
+      "horizon_h": 48,
+      "margin_eur_kwh": 0.0,
+      "totals": {
+        "total_cost_eur": 822.6836163903073,
+        "adjusted_cost_eur": 822.617672973446,
+        "wear_eur": 151.19487666676815,
+        "cycles": 155.0831206681603,
+        "grid_charge_cycles": 80.39713924998493,
+        "end_soc_deviation": 0.0,
+        "replans": 8801,
+        "terminal_fallbacks": {
+          "soc_equal_tank_equal": 160,
+          "soc_equal_tank_min": 32,
+          "soc_min_tank_min": 0
+        },
+        "vs_J_causal_eur": 0.0,
+        "vs_S3_eur": -4.738872720332438,
+        "vs_J_perfect_eur": 155.48109230303453
+      },
+      "monthly": [
+        {
+          "month": "2026-01",
+          "total_cost_eur": 158.55600696954733,
+          "wear_eur": 3.9704334924326714,
+          "cycles": 4.022540220849819,
+          "vs_J_causal_eur": 0.0,
+          "vs_S3_eur": 0.04874639999999886
+        },
+        {
+          "month": "2026-02",
+          "total_cost_eur": 110.68524502124336,
+          "wear_eur": 3.898326710821872,
+          "cycles": 4.0937523377844,
+          "vs_J_causal_eur": 0.0,
+          "vs_S3_eur": -0.09278706834959394
+        },
+        {
+          "month": "2026-03",
+          "total_cost_eur": 24.720105168607546,
+          "wear_eur": 13.992320117430978,
+          "cycles": 14.450460463899132,
+          "vs_J_causal_eur": 0.0,
+          "vs_S3_eur": -0.09585233632752477
+        },
+        {
+          "month": "2026-04",
+          "total_cost_eur": -48.29900679394487,
+          "wear_eur": 17.51552418466915,
+          "cycles": 17.82964643751149,
+          "vs_J_causal_eur": 0.0,
+          "vs_S3_eur": 0.13287976970148918
+        },
+        {
+          "month": "2026-05",
+          "total_cost_eur": -11.45400067849683,
+          "wear_eur": 16.231807287270083,
+          "cycles": 16.809196849030286,
+          "vs_J_causal_eur": 0.0,
+          "vs_S3_eur": 0.12647883403079518
+        },
+        {
+          "month": "2026-06",
+          "total_cost_eur": -19.825629847953604,
+          "wear_eur": 16.815398699744094,
+          "cycles": 16.980720723945616,
+          "vs_J_causal_eur": 0.0,
+          "vs_S3_eur": 0.3391685026042701
+        },
+        {
+          "month": "2026-07",
+          "total_cost_eur": 0.531319873688405,
+          "wear_eur": 15.804025241637403,
+          "cycles": 16.337647457890682,
+          "vs_J_causal_eur": 0.0,
+          "vs_S3_eur": -0.08623474701064104
+        },
+        {
+          "month": "2026-08",
+          "total_cost_eur": 0.3609229719144409,
+          "wear_eur": 17.35592908153153,
+          "cycles": 17.897479267777864,
+          "vs_J_causal_eur": 0.0,
+          "vs_S3_eur": -0.08685147164054285
+        },
+        {
+          "month": "2026-09",
+          "total_cost_eur": -4.19546160287336,
+          "wear_eur": 15.35093094976146,
+          "cycles": 15.793533076956775,
+          "vs_J_causal_eur": 0.0,
+          "vs_S3_eur": -2.013745158344401
+        },
+        {
+          "month": "2026-10",
+          "total_cost_eur": 106.4588244272005,
+          "wear_eur": 12.538016714454917,
+          "cycles": 12.731773789918623,
+          "vs_J_causal_eur": 0.0,
+          "vs_S3_eur": -1.9489341294264904
+        },
+        {
+          "month": "2026-11",
+          "total_cost_eur": 267.1827896950617,
+          "wear_eur": 9.967487787752793,
+          "cycles": 10.239483651564058,
+          "vs_J_causal_eur": 0.0,
+          "vs_S3_eur": -0.560189915152705
+        },
+        {
+          "month": "2026-12",
+          "total_cost_eur": 237.96250118631275,
+          "wear_eur": 7.754676399261217,
+          "cycles": 7.89688639103154,
+          "vs_J_causal_eur": 0.0,
+          "vs_S3_eur": -0.5015514004170996
+        }
+      ]
+    },
+    "h48-m002": {
+      "horizon_h": 48,
+      "margin_eur_kwh": 0.02,
+      "totals": {
+        "total_cost_eur": 810.4674499695572,
+        "adjusted_cost_eur": 810.4015065526959,
+        "wear_eur": 137.90560241139298,
+        "cycles": 141.4520891916049,
+        "grid_charge_cycles": 50.04423333994104,
+        "end_soc_deviation": 0.0,
+        "replans": 8801,
+        "terminal_fallbacks": {
+          "soc_equal_tank_equal": 160,
+          "soc_equal_tank_min": 32,
+          "soc_min_tank_min": 0
+        },
+        "vs_J_causal_eur": -12.216166420750142,
+        "vs_S3_eur": -16.95503914108258,
+        "vs_J_perfect_eur": 143.2649258822844
+      },
+      "monthly": [
+        {
+          "month": "2026-01",
+          "total_cost_eur": 158.97887628037276,
+          "wear_eur": 2.6495159786384685,
+          "cycles": 2.6676529740026633,
+          "vs_J_causal_eur": 0.42286931082543333,
+          "vs_S3_eur": 0.4716157108254322
+        },
+        {
+          "month": "2026-02",
+          "total_cost_eur": 110.7004528590509,
+          "wear_eur": 2.329034709942171,
+          "cycles": 2.484103214075058,
+          "vs_J_causal_eur": 0.015207837807537317,
+          "vs_S3_eur": -0.07757923054205662
+        },
+        {
+          "month": "2026-03",
+          "total_cost_eur": 23.39056937498919,
+          "wear_eur": 12.914377485039987,
+          "cycles": 13.34479662780971,
+          "vs_J_causal_eur": -1.329535793618355,
+          "vs_S3_eur": -1.4253881299458797
+        },
+        {
+          "month": "2026-04",
+          "total_cost_eur": -48.51010424166566,
+          "wear_eur": 17.055435405207586,
+          "cycles": 17.357725660324288,
+          "vs_J_causal_eur": -0.21109744772078898,
+          "vs_S3_eur": -0.0782176780192998
+        },
+        {
+          "month": "2026-05",
+          "total_cost_eur": -12.540540853438355,
+          "wear_eur": 15.930668342456997,
+          "cycles": 16.51024583918739,
+          "vs_J_causal_eur": -1.0865401749415255,
+          "vs_S3_eur": -0.9600613409107304
+        },
+        {
+          "month": "2026-06",
+          "total_cost_eur": -21.10606845444535,
+          "wear_eur": 16.60778271490239,
+          "cycles": 16.757833270173982,
+          "vs_J_causal_eur": -1.280438606491746,
+          "vs_S3_eur": -0.9412701038874758
+        },
+        {
+          "month": "2026-07",
+          "total_cost_eur": -3.117267450659096,
+          "wear_eur": 14.6029587971221,
+          "cycles": 15.105693462810734,
+          "vs_J_causal_eur": -3.648587324347501,
+          "vs_S3_eur": -3.734822071358142
+        },
+        {
+          "month": "2026-08",
+          "total_cost_eur": -2.400604246080796,
+          "wear_eur": 16.533804054486858,
+          "cycles": 17.056612648714534,
+          "vs_J_causal_eur": -2.761527217995237,
+          "vs_S3_eur": -2.84837868963578
+        },
+        {
+          "month": "2026-09",
+          "total_cost_eur": -5.298952641215495,
+          "wear_eur": 15.060964841893115,
+          "cycles": 15.493709168193416,
+          "vs_J_causal_eur": -1.1034910383421348,
+          "vs_S3_eur": -3.1172361966865356
+        },
+        {
+          "month": "2026-10",
+          "total_cost_eur": 104.42144499895635,
+          "wear_eur": 10.82742488290604,
+          "cycles": 10.907558441397692,
+          "vs_J_causal_eur": -2.037379428244151,
+          "vs_S3_eur": -3.986313557670641
+        },
+        {
+          "month": "2026-11",
+          "total_cost_eur": 268.9330657412811,
+          "wear_eur": 8.246419598994802,
+          "cycles": 8.585501424250996,
+          "vs_J_causal_eur": 1.750276046219426,
+          "vs_S3_eur": 1.190086131066721
+        },
+        {
+          "month": "2026-12",
+          "total_cost_eur": 237.01657860241153,
+          "wear_eur": 5.147215599802465,
+          "cycles": 5.180656460664438,
+          "vs_J_causal_eur": -0.945922583901222,
+          "vs_S3_eur": -1.4474739843183215
+        }
+      ]
+    },
+    "h48-m005": {
+      "horizon_h": 48,
+      "margin_eur_kwh": 0.05,
+      "totals": {
+        "total_cost_eur": 819.6104334943781,
+        "adjusted_cost_eur": 819.5444900775168,
+        "wear_eur": 126.18596217457413,
+        "cycles": 129.43105765202574,
+        "grid_charge_cycles": 33.16887780170854,
+        "end_soc_deviation": 0.0,
+        "replans": 8801,
+        "terminal_fallbacks": {
+          "soc_equal_tank_equal": 160,
+          "soc_equal_tank_min": 32,
+          "soc_min_tank_min": 0
+        },
+        "vs_J_causal_eur": -3.0731828959292216,
+        "vs_S3_eur": -7.8120556162616595,
+        "vs_J_perfect_eur": 152.4079094071053
+      },
+      "monthly": [
+        {
+          "month": "2026-01",
+          "total_cost_eur": 160.29557890299813,
+          "wear_eur": 1.6054757394757049,
+          "cycles": 1.5967633912203825,
+          "vs_J_causal_eur": 1.7395719334508044,
+          "vs_S3_eur": 1.7883183334508033
+        },
+        {
+          "month": "2026-02",
+          "total_cost_eur": 110.96922277610099,
+          "wear_eur": 1.5266136301501079,
+          "cycles": 1.6107630183235633,
+          "vs_J_causal_eur": 0.28397775485763077,
+          "vs_S3_eur": 0.19119068650803683
+        },
+        {
+          "month": "2026-03",
+          "total_cost_eur": 24.032527862269788,
+          "wear_eur": 11.955069293500866,
+          "cycles": 12.4111015642075,
+          "vs_J_causal_eur": -0.6875773063377579,
+          "vs_S3_eur": -0.7834296426652827
+        },
+        {
+          "month": "2026-04",
+          "total_cost_eur": -47.88433804871724,
+          "wear_eur": 16.64440565438303,
+          "cycles": 16.93612555157312,
+          "vs_J_causal_eur": 0.41466874522762964,
+          "vs_S3_eur": 0.5475485149291188
+        },
+        {
+          "month": "2026-05",
+          "total_cost_eur": -12.292350101968639,
+          "wear_eur": 15.722129130271439,
+          "cycles": 16.296343671862665,
+          "vs_J_causal_eur": -0.8383494234718096,
+          "vs_S3_eur": -0.7118705894410144
+        },
+        {
+          "month": "2026-06",
+          "total_cost_eur": -20.87076806910499,
+          "wear_eur": 16.51373553513089,
+          "cycles": 16.661367500628433,
+          "vs_J_causal_eur": -1.0451382211513867,
+          "vs_S3_eur": -0.7059697185471165
+        },
+        {
+          "month": "2026-07",
+          "total_cost_eur": -2.3979896738262916,
+          "wear_eur": 14.182066884932214,
+          "cycles": 14.67397756975003,
+          "vs_J_causal_eur": -2.9293095475146966,
+          "vs_S3_eur": -3.0155442945253377
+        },
+        {
+          "month": "2026-08",
+          "total_cost_eur": -1.649510951657824,
+          "wear_eur": 15.779352770834958,
+          "cycles": 16.289533465512278,
+          "vs_J_causal_eur": -2.010433923572265,
+          "vs_S3_eur": -2.0972853952128077
+        },
+        {
+          "month": "2026-09",
+          "total_cost_eur": -3.448421299068343,
+          "wear_eur": 13.485218706031468,
+          "cycles": 13.870665778740513,
+          "vs_J_causal_eur": 0.7470403038050168,
+          "vs_S3_eur": -1.266704854539384
+        },
+        {
+          "month": "2026-10",
+          "total_cost_eur": 105.04393633122136,
+          "wear_eur": 9.225467426767882,
+          "cycles": 9.264403812401337,
+          "vs_J_causal_eur": -1.414888095979137,
+          "vs_S3_eur": -3.3638222254056274
+        },
+        {
+          "month": "2026-11",
+          "total_cost_eur": 268.21227691708077,
+          "wear_eur": 6.165441922368418,
+          "cycles": 6.321528678666832,
+          "vs_J_causal_eur": 1.0294872220190996,
+          "vs_S3_eur": 0.4692973068663946
+        },
+        {
+          "month": "2026-12",
+          "total_cost_eur": 239.6002688490504,
+          "wear_eur": 3.380985480727157,
+          "cycles": 3.498483649139061,
+          "vs_J_causal_eur": 1.6377676627376445,
+          "vs_S3_eur": 1.136216262320545
+        }
+      ]
+    }
+  }
+}

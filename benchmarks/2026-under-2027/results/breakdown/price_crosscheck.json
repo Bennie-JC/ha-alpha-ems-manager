@@ -1,0 +1,150 @@
+{
+  "dataset": "prices_nl_2026_q.csv",
+  "dataset_sha256": "045739d4ce60da65c18af0015ea17f090cfa3c82ffa8368a760a79cedcd50144",
+  "second_source": "Frank Energie public GraphQL marketPrices (PT15M), no login",
+  "frank_comparison": {
+    "days_requested": 25,
+    "days_answered": 25,
+    "quarters_compared": 2400,
+    "quarters_outside_tolerance": 0,
+    "max_abs_difference_within_tolerance_eur_kwh": 0.0,
+    "tolerance_eur_kwh": 0.0001,
+    "per_day": [
+      {
+        "day": "2026-01-15",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-02-15",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-03-15",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-04-15",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-05-15",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-06-15",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-07-15",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-08-15",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-09-15",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-10-15",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-11-15",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-12-14",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-12-15",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-12-16",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-12-17",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-12-18",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-12-19",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-12-20",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-12-21",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-12-22",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-12-23",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-12-24",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-12-25",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-12-26",
+        "frank_quarters": 96,
+        "differences": 0
+      },
+      {
+        "day": "2026-12-27",
+        "frank_quarters": 96,
+        "differences": 0
+      }
+    ]
+  },
+  "late_december": {
+    "energy_charts_quarters_per_local_day": {
+      "2026-12-26": 96,
+      "2026-12-27": 96,
+      "2026-12-28": 96
+    },
+    "csv_last_quarter_utc": "2026-12-27T22:45:00+00:00",
+    "published_after_csv_end_quarters": 96
+  },
+  "entsoe": "not queried: needs a security token, never read by this script"
+}
