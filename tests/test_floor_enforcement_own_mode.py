@@ -76,6 +76,7 @@ def _coordinator(hass: HomeAssistant, reserve, *, mode=const.CONTROL_MODE_ACTIVE
     coord._carried = None
     coord.async_update_listeners = MagicMock()
     coord._quarter = None
+    coord._pending_cleanup = None
     coord._floor_hold = None
     coord._floor_enforcement = None
     # An unreadable SoC keeps the protection; the release margins have their own

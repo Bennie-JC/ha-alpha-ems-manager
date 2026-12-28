@@ -110,4 +110,8 @@ def test_splice_plan_not_called_from_live_code() -> None:
     ]
     assert hits == []
     text = (root / "execution.py").read_text(encoding="utf-8")
-    assert text.count("splice_plan(") == 1  # the definition only
+    # The definition and its one caller, ``splice_affirmed_plan`` (wired in #4582
+    # behind the default-off option ``execution_single_authority``).
+    assert text.count("splice_plan(") == 2
+    caller = text[text.index("def splice_affirmed_plan(") :]
+    assert "spliced = splice_plan(" in caller.split("\n@dataclass")[0]

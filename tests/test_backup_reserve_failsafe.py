@@ -388,6 +388,7 @@ def _coordinator(writer):
             inverter_guards_reserve=True,
             emergency_reserve_override_percent=None,
             battery_max_discharge_kw=None,
+            grid_power_sign=1,
         ),
         hass=SimpleNamespace(),
         runtime_store=SimpleNamespace(set_section=AsyncMock()),
@@ -396,6 +397,9 @@ def _coordinator(writer):
         _season_reserve_percent=lambda now: 40.0,
         _outage_gate_open=lambda: False,
         _canonical_battery_power_w=lambda: None,
+        # The step reads the grid export (#4599) and flags a failed release.
+        _read_power=lambda entity: None,
+        resolved_entity=lambda key: None,
     )
     coord.runtime_store.set_section = lambda *a, **k: coord.saved.append(a)
     # The step compares the stored section (incl. the 12 h anchor) with the
@@ -410,6 +414,7 @@ def _coordinator(writer):
         "async_release_financial_reserve",
         "async_keep_financial_reserve",
         "_persist_backup_reserve_section",
+        "_mark_release_failed",
     ):
         setattr(coord, name, getattr(AlphaEmsCoordinator, name).__get__(coord))
     return coord
