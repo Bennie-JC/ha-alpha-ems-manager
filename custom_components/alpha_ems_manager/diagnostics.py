@@ -334,6 +334,7 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
         {"kind": "stop", **item}
         for item in (getattr(coordinator, "post_stop_peak", None) or [])
     ]
+    block["mid_peak_day"] = dict(getattr(coordinator, "mid_peak_day", None) or {})
     block["stop_hold_gap"] = list(getattr(coordinator, "stop_hold_gap", None) or [])
     block["planner_flaps"] = list(getattr(coordinator, "planner_flaps", None) or [])
     block["published_age_s"] = _published_age_s(block.get("published_at"))
