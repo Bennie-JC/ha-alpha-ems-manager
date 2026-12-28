@@ -670,11 +670,11 @@ niet voor nodig.
 
 ### Kwartieroverdracht (`quarter_handover_continues`)
 
-**Standaard: uit.** Geavanceerde opties.
+**Standaard: aan.** Geavanceerde opties. Een opgeslagen configuratie zonder de sleutel telt als aan; expliciet uit herstelt het gedrag van beta.113.
 
 | | |
 |---|---|
-| **UIT** | Zoals voorheen: eindigt een ontlaadrij en dekt geen uitvoerbare rij het volgende moment, dan stopt de dispatch met `quarter_expired`. |
+| **UIT** | Zoals voorheen (beta.113): eindigt een ontlaadrij en dekt geen uitvoerbare rij het volgende moment, dan stopt de dispatch met `quarter_expired`. |
 | **AAN** | Volgt op de afgelopen ontlaadrij een rij die ook ontlaadt en precies op de grens begint, dan loopt de run door zonder stop of herstart-schrijfactie. Is die volgende rij kleiner dan de minimale levering van de actuator (niet uitvoerbaar), dan blijft de dispatch actief en vervangt één nul-vermogenschrijfactie het setpoint van de vorige rij. Een ontlaadrij gevolgd door een niet-ontlaadrij of een gat stopt nog steeds met `quarter_expired`. |
 
 De eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden nooit gewijzigd.

@@ -6603,10 +6603,10 @@ def clamp_regret_min_coverage(raw: object) -> float:
 CONF_WRITE_BUDGET_CONSTRAINT: Final = "write_budget_constraint"
 DEFAULT_WRITE_BUDGET_CONSTRAINT: Final = False
 #: Quarter hand-over: an ended discharge row whose successor row continues in the
-#: same direction does not stop the dispatch with ``quarter_expired``. Off by
-#: default; never switched on by a migration.
+#: same direction does not stop the dispatch with ``quarter_expired``. On by
+#: default (D-0509): an absent key reads as on, an explicit False stays off.
 CONF_QUARTER_HANDOVER_CONTINUES: Final = "quarter_handover_continues"
-DEFAULT_QUARTER_HANDOVER_CONTINUES: Final = False
+DEFAULT_QUARTER_HANDOVER_CONTINUES: Final = True
 #: Serialize control writes: a write to an entity whose earlier write is still in
 #: flight is skipped and counted. Off by default; never switched on by a migration.
 CONF_SERIALIZE_CONTROL_WRITES: Final = "serialize_control_writes"
