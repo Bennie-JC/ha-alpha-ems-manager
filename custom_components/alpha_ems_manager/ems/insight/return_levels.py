@@ -183,6 +183,10 @@ def _regime(day: FinanceDay, parsed: date, regime_of: Callable[[date], str]) -> 
     return regime_of(parsed)
 
 
+#: Public name of the per-day regime lookup, shared with ``six_figures``.
+regime_for_day = _regime
+
+
 def return_levels(
     days: Iterable[FinanceDay],
     reference: date | None = None,

@@ -14,6 +14,7 @@ FINANCE_MODULES = (
     "ems_finance_day_store.py",
     "ems/insight/day_history.py",
     "ems/insight/reference_scenarios.py",
+    "ems/insight/six_figures.py",
     "ems_runtime/finance_backfill.py",
     "ems_runtime/finance_regime.py",
 )
