@@ -87,22 +87,89 @@ def test_round_trip_and_unknown_schema():
     assert decode_settlement("nope") is None
 
 
-def test_encoded_settlement_is_schema_2_with_the_price_comparison_basis():
+def test_encoded_settlement_is_schema_3_with_the_price_comparison_basis():
     raw = encode_settlement(settle_hold(_decision(), {"q1": 0.1, "q2": 0.3}, WEAR, RT))
-    assert raw["schema"] == 2 == hs.SCHEMA
+    assert raw["schema"] == 3 == hs.SCHEMA
+    assert raw["cash"] is False and raw["settled_kwh"] == 2.0
     assert raw["basis"] == "price_comparison"
     assert raw["leak_kwh"] is None and raw["leak_eur_indicative"] is None
 
 
-def test_schema_1_decodes_with_the_leak_fields_none_and_schema_3_is_rejected():
+def test_schema_1_decodes_with_the_leak_fields_none_and_schema_4_is_rejected():
     s = settle_hold(_decision(), {"q1": 0.10, "q2": 0.30}, WEAR, RT)
     old = {k: v for k, v in encode_settlement(s).items() if k in hs.FIELDS[:10]}
     old["schema"] = 1
     old.update(leak_kwh=9.0, leak_eur_indicative=9.0, leak_reason="x")
     got = decode_settlement(old)
-    assert got == s
+    assert got.realised_eur == s.realised_eur
     assert (got.leak_kwh, got.leak_eur_indicative, got.leak_reason) == (None,) * 3
-    assert decode_settlement({**old, "schema": 3}) is None
+    assert (got.settled_kwh, got.cash) == (None, None)
+    assert decode_settlement({**old, "schema": 4}) is None
+
+
+PRICES = {"q1": 0.10, "q2": 0.30}
+
+
+def test_cap_below_hold_kwh_settles_the_capped_volume():
+    full = settle_hold(_decision(hold_kwh=2.0), PRICES, WEAR, RT)
+    capped = settle_hold(
+        _decision(hold_kwh=2.0), PRICES, WEAR, RT, max_dischargeable_kwh=0.5
+    )
+    assert capped.settled_kwh == 0.5 and capped.decision.hold_kwh == 2.0
+    assert capped.cash is False
+    assert capped.settlement_eur == pytest.approx(full.settlement_eur / 4, abs=1e-6)
+    assert capped.realised_eur == pytest.approx(full.realised_eur / 4, abs=1e-6)
+    assert capped.counterfactual_eur == pytest.approx(
+        full.counterfactual_eur / 4, abs=1e-6
+    )
+
+
+@pytest.mark.parametrize("cap", [None, math.nan, math.inf, -1.0, 5.0, "x"])
+def test_no_usable_cap_equals_the_uncapped_figures(cap):
+    base = settle_hold(_decision(), PRICES, WEAR, RT)
+    got = settle_hold(_decision(), PRICES, WEAR, RT, max_dischargeable_kwh=cap)
+    assert got == base
+    assert got.settled_kwh == 2.0
+    assert got.settlement_eur == pytest.approx(0.2 * 0.9 * 2.0, abs=1e-6)
+
+
+def test_cap_of_zero_settles_zero_never_none():
+    s = settle_hold(_decision(), PRICES, WEAR, RT, max_dischargeable_kwh=0.0)
+    assert s.settled_kwh == 0.0
+    assert (s.realised_eur, s.counterfactual_eur, s.settlement_eur) == (0.0,) * 3
+    assert s.reason is None
+
+
+def test_schema_3_round_trip_keeps_cap_and_leak_fields():
+    s = settle_hold(_decision(), PRICES, WEAR, RT, max_dischargeable_kwh=0.5)
+    s = with_leak(s, [("q1", 0.1)], {"q1": 0.2})
+    raw = encode_settlement(s)
+    assert raw["settled_kwh"] == 0.5 and raw["cash"] is False
+    assert raw["leak_kwh"] == 0.1 and raw["leak_eur_indicative"] == 0.02
+    assert decode_settlement(raw) == s
+
+
+def test_with_leak_copies_settled_kwh_and_cash():
+    s = settle_hold(_decision(), PRICES, WEAR, RT, max_dischargeable_kwh=0.5)
+    for leaks in (None, [], [("q1", 0.1)]):
+        got = with_leak(s, leaks, {"q1": 0.2}, "r")
+        assert (got.settled_kwh, got.cash) == (0.5, False)
+
+
+def test_schema_2_row_keeps_its_leak_fields_and_has_no_cap_fields():
+    s = settle_hold(_decision(), PRICES, WEAR, RT)
+    row = {k: v for k, v in encode_settlement(s).items() if k in hs.FIELDS[:14]}
+    row.update(
+        schema=2, leak_reason="no_price", leak_kwh=0.25, leak_eur_indicative=0.05
+    )
+    row.update(settled_kwh=9.0, cash=True)  # not part of schema 2: ignored
+    got = decode_settlement(row)
+    assert (got.leak_reason, got.leak_kwh, got.leak_eur_indicative) == (
+        "no_price",
+        0.25,
+        0.05,
+    )
+    assert (got.settled_kwh, got.cash) == (None, None)
 
 
 def test_leak_round_trip_and_valuation_at_the_export_price_of_each_quarter():
