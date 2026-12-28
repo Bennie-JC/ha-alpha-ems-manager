@@ -465,11 +465,11 @@ class BiasCorrection:
 
         ``flex_basis`` (diagnostics only) says a classified flex role keeps the
         load route trend-only, so evidence cannot accumulate; the below-minimum
-        reason is then reported as ``flex_basis_not_supported``.
+        reason is then reported as ``not_applied_by_design``.
         """
         if self.evidence_days < BIAS_MIN_EVIDENCE_DAYS or self.evidence_day is None:
             if flex_basis:
-                return 1.0, BIAS_INSUFFICIENT, "flex_basis_not_supported"
+                return 1.0, BIAS_INSUFFICIENT, "not_applied_by_design"
             return 1.0, BIAS_INSUFFICIENT, "below_minimum_evidence"
         age = (today - date.fromisoformat(self.evidence_day)).days
         if age > BIAS_TTL_DAYS:
@@ -561,7 +561,7 @@ class BiasCorrectionState:
                 "evidence_days": item.evidence_days,
                 "evidence_day": item.evidence_day,
             }
-            if reason == "flex_basis_not_supported":
+            if reason == "not_applied_by_design":
                 out[q]["evidence_block"] = "bias_evidence"
                 out[q]["note"] = FLEX_BASIS_NOTE
         return out
@@ -581,10 +581,10 @@ class BiasCorrectionState:
 
 #: Diagnostics text for the flex route (the correction is not applied there).
 FLEX_BASIS_NOTE = (
-    "The correction is not applied by design on the flex route: evidence is collected "
-    "passively in the bias_evidence block, so 0 evidence days here is "
-    "expected. bias_pct = 100 x (forecast - actual) / actual: positive "
-    "means over-forecast."
+    "Not applied by design (flex route): the load bias correction stays off here. "
+    "Evidence is collected passively in the bias_evidence block for a later shadow "
+    "phase. bias_pct = 100 x (forecast - actual) / actual: positive means "
+    "over-forecast."
 )
 
 
