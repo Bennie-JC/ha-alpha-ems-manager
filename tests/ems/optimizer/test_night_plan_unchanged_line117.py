@@ -98,3 +98,34 @@ def test_night_plan_modules_never_read_the_settled_kwh_fields(name: str) -> None
         if f'"{name}"' in p.read_text() or f".{name}" in p.read_text()
     ]
     assert offenders == []
+
+
+def test_night_plan_unchanged_by_next_action_charge_display(monkeypatch) -> None:
+    """next_action and economic_action display helper reads, mutates nothing (#4782)."""
+    import copy
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import sensor as s
+    from custom_components.alpha_ems_manager.normalization import PowerFlows
+
+    problem = _night_problem()
+    before = solve_plan(problem)
+    snapshot = copy.deepcopy(before)
+    view = SimpleNamespace(plan=before, anchor=START, step_h=0.25)
+    monkeypatch.setattr(s.dt_util, "utcnow", lambda: START)
+    coordinator = SimpleNamespace(
+        read_soc_percent=lambda: 99.2,
+        read_flows=lambda: PowerFlows(house_load_w=1090.0, pv_w=220.0),
+        lp_plan_view=lambda: view,
+        battery_held_at_floor=lambda: False,
+    )
+    rows_before = _rows(before)
+
+    assert s._charge_impossible_now(coordinator) is True
+    s._held_at_reserve(coordinator)
+
+    assert before == snapshot
+    assert _rows(before) == rows_before
+    after = solve_plan(_night_problem())
+    assert _rows(after) == rows_before
+    assert _reserve(after, problem) == _reserve(before, problem)
