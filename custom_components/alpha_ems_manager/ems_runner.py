@@ -318,6 +318,7 @@ from .ems.forecast.weather_sigma import sigma_k
 from .ems.insight import shadow_joint as sj
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import floor_inputs, update_advice
+from .ems.insight.battery_flow_allocation import build_allocation_record
 from .ems.insight.battery_flow_meter import (
     OVER_LIMIT_LOW_COVERAGE,
     OVER_LIMIT_NO_LIMITS,
@@ -353,6 +354,7 @@ from .ems.insight.ev_metrics import (
 )
 from .ems.insight.evening_hold_probe import probe as probe_evening_hold
 from .ems.insight.evidence_sections import (
+    SECTION_BATTERY_ALLOCATION,
     SECTION_EXECUTION,
     SECTION_PLANS,
     SECTION_QUARTER_HISTORY,
@@ -4295,6 +4297,8 @@ class ShadowRunner:
     _pv_acc: dict[datetime, list[float]] = field(default_factory=dict, init=False)
     _pv_last_sample: datetime | None = field(default=None, init=False)
     _pv_first_quarter: datetime | None = field(default=None, init=False)
+    _alloc_export: dict[datetime, float] = field(default_factory=dict, init=False)
+    _alloc_last_sample: datetime | None = field(default=None, init=False)
     #: Emergency reserve sources and floors; inert while the feature is off.
     _emergency: EmergencyReserveRuntime = field(
         default_factory=EmergencyReserveRuntime, init=False
@@ -5648,7 +5652,9 @@ class ShadowRunner:
                 )
             if store is not None:
                 store.schedule_save(self.net_return.to_dict(now, view.tz))
-            self._feed_purchase_value(coordinator, now, flows, quarter_prices, meter)
+            self._feed_purchase_value(
+                coordinator, now, flows, quarter_prices, meter, view.tz
+            )
         except Exception:
             _LOGGER.debug("Net-return accounting failed", exc_info=True)
             self.net_totals = (None, None)
@@ -5669,6 +5675,7 @@ class ShadowRunner:
         flows: Any,
         quarter_prices: dict[datetime, tuple[float, float]],
         meter: Any,
+        tz: Any = None,
     ) -> None:
         """Book the closed quarters into the purchase-value inventory (display only).
 
@@ -5680,6 +5687,7 @@ class ShadowRunner:
             if store is None or not isinstance(meter, BatteryFlowMeter):
                 return
             current = _quarter_floor(now)
+            self._accrue_allocation_export(now, flows)
             self._accrue_grid_charge(now, flows)
             if self._pv_first_quarter is None:
                 self._pv_first_quarter = current
@@ -5705,11 +5713,16 @@ class ShadowRunner:
                     # Quarters before this run started cannot be metered; the
                     # SoC comparison covers that gap. Later ones lose flow data.
                     if quarter >= self._pv_first_quarter:
+                        pre = store.buckets
                         store.mark_unknown(key, "unknown_flow")
+                        self._record_battery_allocation(
+                            coordinator, quarter, tz, pre, None, None, None
+                        )
                 else:
                     charged, share = self._take_grid_share(quarter, measured)
                     prices = quarter_prices.get(quarter)
-                    store.feed_quarter(
+                    pre = store.buckets
+                    fed = store.feed_quarter(
                         key,
                         charged if measured.coverage > 0 else None,
                         measured.discharge_kwh,
@@ -5718,9 +5731,84 @@ class ShadowRunner:
                         share,
                         soc_kwh,
                     )
+                    if fed:
+                        self._record_battery_allocation(
+                            coordinator, quarter, tz, pre, measured, share, prices
+                        )
                 quarter += step
         except Exception:
             _LOGGER.debug("Purchase value feed failed", exc_info=True)
+
+    def _accrue_allocation_export(self, now: datetime, flows: Any) -> None:
+        """Integrate the grid export per quarter for the allocation record.
+
+        Record only; its own sample clock, so the grid-charge estimate is
+        untouched. Never raises.
+        """
+        try:
+            last, self._alloc_last_sample = self._alloc_last_sample, now
+            if last is None or not timedelta(0) < now - last <= timedelta(minutes=15):
+                return
+            export_w = getattr(flows, "grid_export_w", None)
+            if export_w is None or not _finite(export_w):
+                return
+            hours = (now - last).total_seconds() / 3600.0
+            quarter = _quarter_floor(last)
+            self._alloc_export[quarter] = (
+                self._alloc_export.get(quarter, 0.0)
+                + max(0.0, float(export_w)) * hours / 1000.0
+            )
+            horizon = _quarter_floor(now) - timedelta(hours=2)
+            for old in [q for q in self._alloc_export if q < horizon]:
+                del self._alloc_export[old]
+        except Exception:
+            _LOGGER.debug("Allocation export accrual failed", exc_info=True)
+
+    def _record_battery_allocation(
+        self,
+        coordinator: Any,
+        quarter: datetime,
+        tz: Any,
+        pre: Any,
+        measured: Any,
+        share: float | None,
+        prices: tuple[float, float] | None,
+    ) -> None:
+        """Store the per-quarter battery flow allocation (record only, never raises).
+
+        ``pre`` is the bucket state from before the quarter was applied.
+        ``measured is None`` records an all-``None`` entry with reason
+        ``unknown_flow``. Nothing reads the entry back into planning or control.
+        """
+        export = self._alloc_export.pop(quarter, None)
+        try:
+            evidence = getattr(coordinator, "evidence_store", None)
+            if evidence is None:
+                return
+            start = quarter.astimezone(UTC)
+            charge = None
+            if measured is not None and measured.coverage > 0:
+                charge = measured.charge_kwh
+            record = build_allocation_record(
+                start,
+                charge,
+                share,
+                None if measured is None else measured.discharge_kwh,
+                pre,
+                export if measured is not None else None,
+                None if prices is None else prices[0],
+                None if prices is None else prices[1],
+            )
+            if measured is None:
+                record["reason"] = "unknown_flow"
+            local = start.astimezone(tz if tz is not None else UTC)
+            day, key = local.date().isoformat(), local.strftime("%H:%M")
+            current = (evidence.get_day(day) or {}).get(SECTION_BATTERY_ALLOCATION)
+            evidence.merge_section(
+                day, SECTION_BATTERY_ALLOCATION, merge_quarter(current, key, record)
+            )
+        except Exception:
+            _LOGGER.debug("Battery allocation record failed", exc_info=True)
 
     def _accrue_grid_charge(self, now: datetime, flows: Any) -> None:
         """Estimate per quarter how much of the charge came from the grid.

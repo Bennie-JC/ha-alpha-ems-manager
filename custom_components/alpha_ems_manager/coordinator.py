@@ -787,6 +787,7 @@ from .ems.insight.day_history import (
     encode_row,
     fault_causes_from_sections,
     planned_cost_from_regret,
+    sum_allocation_day,
 )
 from .ems.insight.hold_value_shadow import worthy_shadow
 from .ems.insight.meter_basis import (
@@ -21308,6 +21309,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 boiler_settlement=_boiler_day_settlement(self, record, day),
                 surplus_export_missed=_surplus_export_missed_day(self, record, day),
                 flows=flows,
+                allocation=sum_allocation_day(
+                    (sections or {}).get("battery_allocation")
+                ),
                 cycle_fields=_cycle_fields_for_day(self, iso),
                 no_solar_no_battery_cost=ref_cost,
                 no_solar_no_battery_reason=ref_reason,

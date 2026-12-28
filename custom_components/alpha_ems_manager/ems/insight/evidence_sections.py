@@ -27,6 +27,7 @@ from .value_labels import LABEL_MEASURED, LABEL_MODEL, not_computed
 SECTION_PLANS = "plans"
 SECTION_EXECUTION = "execution"
 SECTION_QUARTER_HISTORY = "quarter_history"
+SECTION_BATTERY_ALLOCATION = "battery_allocation"
 
 #: Hours in one quarter: planned kW is planned kWh divided by this.
 _QUARTER_H = 0.25

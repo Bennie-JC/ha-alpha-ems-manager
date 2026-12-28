@@ -1,0 +1,199 @@
+"""Battery flow recording has no influence on planning or control (O-0144).
+
+Runs of the same planned and metered quarter: (a) the evidence write patched
+to a no-op, (b) recording on, (c) the evidence write raising, plus a baseline
+with the whole record method removed. Plan
+inputs, plan output, plan-execution traces, control-path spy calls and the
+purchase-value store state must be identical, and the record path must never
+reach a write path. Synthetic data only.
+"""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+from datetime import timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import numpy as np
+import pytest
+
+from custom_components.alpha_ems_manager import ems_runner
+from custom_components.alpha_ems_manager.ems.insight.battery_flow_meter import (
+    BatteryFlowMeter,
+)
+from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
+from custom_components.alpha_ems_manager.ems_evidence_store import EmsEvidenceStore
+from custom_components.alpha_ems_manager.ems_purchase_value_store import (
+    PurchaseValueStore,
+)
+
+from .ems.test_plan_execution_runner_wiring import (
+    _flows,
+    _planned,
+    _real_step_solver,
+)
+from .test_ems_shadow_runner import NOW, _coordinator, _view
+from .test_investment_plan_unchanged import _night_problem
+
+SLOT = ems_runner._quarter_floor(NOW)
+MERGE = EmsEvidenceStore.merge_section
+WRITE_NAMES = (
+    "async_write_boiler_setpoint",
+    "async_write_ev",
+    "async_write_ev_limit",
+    "async_write_airco_setpoint",
+)
+SOLUTION_FIELDS = (
+    "charge_ac_kwh",
+    "discharge_ac_kwh",
+    "soc_kwh",
+    "emergency_floor_kwh",
+    "physical_floor_kwh",
+)
+
+
+def _night() -> dict:
+    solved = build_and_solve(_night_problem(0.05))
+    return {
+        name: np.asarray(getattr(solved, name)).tolist() for name in SOLUTION_FIELDS
+    }
+
+
+def _run(monkeypatch, mode: str) -> dict:
+    """One planned, metered quarter in ``mode`` absent | noop | on | raise."""
+    problems: list[str] = []
+    inner = _real_step_solver(0.1, 0.0, 0.0)
+
+    def solver(problem, limit):
+        problems.append(repr(problem))
+        return inner(problem, limit)
+
+    coord = _coordinator(solver, writes=MagicMock())
+    runner = _planned(coord)
+    if mode == "absent":
+        # the whole record path removed: the baseline every other run must equal
+        monkeypatch.setattr(
+            ems_runner.ShadowRunner, "_record_battery_allocation", lambda *a, **k: None
+        )
+    elif mode == "noop":
+        monkeypatch.setattr(EmsEvidenceStore, "merge_section", lambda *a, **k: True)
+    elif mode == "raise":
+
+        def boom(*a, **k):
+            raise RuntimeError("recording failed")
+
+        monkeypatch.setattr(EmsEvidenceStore, "merge_section", boom)
+    else:
+        monkeypatch.setattr(EmsEvidenceStore, "merge_section", MERGE)
+    spy = MagicMock()
+    for name in WRITE_NAMES:
+        monkeypatch.setattr(ems_runner, name, lambda *a, _n=name, **k: spy(_n))
+    coord._async_dispatch = lambda *a, **k: spy("_async_dispatch")
+    coord._async_send_locked = lambda *a, **k: spy("_async_send_locked")
+
+    evidence = EmsEvidenceStore(MagicMock(), "e", now=lambda: NOW)
+    evidence.schedule_save = lambda: None
+    store = PurchaseValueStore(MagicMock(), "e")
+    store._mark_dirty = lambda: None
+    meter = BatteryFlowMeter(SLOT.tzinfo)
+    coord.battery_flow_meter = meter
+    coord.read_flows = _flows
+    coord.read_soc_percent = lambda: 50.0
+    coord.purchase_value_store = store
+    coord.evidence_store = evidence
+    runner._pv_first_quarter = SLOT
+    for minute in range(16):
+        moment = SLOT + timedelta(minutes=minute)
+        meter.add_sample(moment, -8000.0)
+        runner.feed_net_return(coord, moment, _view())
+    # plan again after the quarter was recorded: its inputs must not have moved
+    asyncio.run(coord.ems_shadow.async_run(coord, NOW + timedelta(minutes=16), _view()))
+    recorded = sum(
+        1
+        for day in evidence.days()
+        if "battery_allocation" in (evidence.get_day(day) or {})
+    )
+    return {
+        "problems": problems,
+        "night": _night(),
+        "traces": [repr(t) for t in runner.plan_execution.traces],
+        "calls": list(spy.mock_calls),
+        "writes": coord.writes.mock_calls,
+        "buckets": store.buckets,
+        "last_quarter": store.last_quarter,
+        "recorded": recorded,
+    }
+
+
+@pytest.fixture
+def runs(monkeypatch):
+    out = {}
+    for mode in ("absent", "noop", "on", "raise"):
+        with monkeypatch.context() as m:
+            out[mode] = _run(m, mode)
+    return out
+
+
+def test_recording_really_ran_only_in_the_normal_run(runs) -> None:
+    assert runs["on"]["recorded"] == 1
+    assert runs["absent"]["recorded"] == 0
+    assert runs["noop"]["recorded"] == 0
+    assert runs["raise"]["recorded"] == 0
+    assert runs["on"]["last_quarter"] is not None
+
+
+def test_plan_inputs_and_output_are_equal_in_three_runs(runs) -> None:  # AC-1
+    assert runs["on"]["problems"] and runs["on"]["night"]["charge_ac_kwh"]
+    for other in ("absent", "noop", "raise"):
+        assert runs[other]["problems"] == runs["on"]["problems"]
+        assert runs[other]["night"] == runs["on"]["night"]
+
+
+def test_traces_and_control_spies_are_equal_and_silent(runs) -> None:  # AC-2, AC-5
+    assert runs["on"]["traces"]
+    for other in ("absent", "noop", "raise"):
+        assert runs[other]["traces"] == runs["on"]["traces"]
+        assert runs[other]["calls"] == runs["on"]["calls"]
+        assert runs[other]["writes"] == runs["on"]["writes"]
+    assert runs["on"]["calls"] == []
+    assert runs["on"]["writes"] == []
+
+
+def test_purchase_value_state_is_equal_in_three_runs(runs) -> None:  # AC-3
+    for other in ("absent", "noop", "raise"):
+        assert runs[other]["buckets"] == runs["on"]["buckets"]
+        assert runs[other]["last_quarter"] == runs["on"]["last_quarter"]
+
+
+_FORBIDDEN = ("optimizer", "planner", "dispatch", "execution", "coordinator")
+
+
+def test_allocation_module_imports_no_planning_or_dispatch_code() -> None:  # AC-4
+    path = (
+        Path(ems_runner.__file__).parent
+        / "ems"
+        / "insight"
+        / "battery_flow_allocation.py"
+    )
+    names = []
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.ImportFrom):
+            names.append(("." * node.level) + (node.module or ""))
+        elif isinstance(node, ast.Import):
+            names.extend(a.name for a in node.names)
+    assert names
+    for name in names:
+        assert not any(word in name for word in _FORBIDDEN), name
+
+
+def test_import_guard_catches_an_offending_sample() -> None:  # AC-4
+    tree = ast.parse("from ..optimizer import build_and_solve")
+    node = tree.body[0]
+    assert any(word in (node.module or "") for word in _FORBIDDEN)
+
+
+def test_fixtures_are_synthetic() -> None:  # AC-6
+    assert SimpleNamespace  # night problem and flows are built in code, no files

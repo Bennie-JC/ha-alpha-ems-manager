@@ -474,3 +474,66 @@ async def test_v1_and_v2_records_survive_restart_without_migration(
     await again.async_load()
     records = again.get_day("2026-06-15")["plan_inputs"]["records"]
     assert records == [v1, v2]
+
+
+def _alloc(day: str) -> dict[str, Any]:
+    return {"quarters": {"10:00": {"schema": "battery_flow_allocation_v1", "d": day}}}
+
+
+async def test_battery_allocation_kept_400_days_pruned_beyond(  # AC-6
+    hass: HomeAssistant,
+) -> None:
+    store = _store(hass)  # NOW 2026-06-15: cutoff 2025-05-11
+    await store.async_load()
+    store._months["2025-05"] = {
+        "days": {
+            "2025-05-11": {"battery_allocation": _alloc("kept")},
+            "2025-05-10": {"battery_allocation": _alloc("gone")},
+        }
+    }
+    await store.async_prune()
+    assert store.get_day("2025-05-11") == {"battery_allocation": _alloc("kept")}
+    assert store.get_day("2025-05-10") is None
+    assert store.merge_section("2025-05-11", "battery_allocation", _alloc("new"))
+    assert not store.merge_section("2025-05-10", "battery_allocation", _alloc("x"))
+
+
+async def test_file_without_battery_allocation_loads_unchanged(  # AC-7
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    days = {
+        "2026-06-10": {
+            "plans": {"quarters": {"10:00": {"p": 1}}},
+            "execution": {"quarters": {"10:00": {"e": 1}}},
+            "quarter_history": {"quarters": {"10:00": {"h": 1}}},
+            "regret": {"v": 1},
+        }
+    }
+    hass_storage[_key("2026-06")] = _doc("2026-06", days)
+    store = _store(hass)
+    await store.async_load()
+    assert store.get_day("2026-06-10") == days["2026-06-10"]
+    assert "battery_allocation" not in store.get_day("2026-06-10")
+    assert store.get_day("2026-06-10").get("battery_allocation") is None
+
+
+async def test_battery_allocation_round_trip_keeps_every_section(  # AC-7, AC-8
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = _store(hass)
+    await store.async_load()
+    sections = {
+        "plans": {"quarters": {"10:00": {"p": 1}}},
+        "execution": {"quarters": {"10:00": {"e": 1}}},
+        "quarter_history": {"quarters": {"10:00": {"h": 1}}},
+        "regret": {"v": 1},
+        "battery_allocation": _alloc("rt"),
+    }
+    for name, payload in sections.items():
+        assert store.merge_section("2026-06-10", name, payload)
+    await store.async_flush()
+    fresh = _store(hass)
+    await fresh.async_load()
+    assert fresh.get_day("2026-06-10") == sections
+    assert hass_storage[_key("2026-06")]["version"] == 1
+    assert ems_evidence_store.EVIDENCE_STORAGE_VERSION == 1
