@@ -2076,6 +2076,7 @@ async def test_the_finance_seal_with_discharge_fields_leaves_the_plan_and_writes
     c.finance_day_store = FinanceDayStore(c.hass, "entry")
     c.integration_version = "9.9.9"
     c._no_battery_cost = lambda r, d, lim: (None, "no_prices")
+    c._no_solar_no_battery_cost = lambda r, d, lim: (None, "no_prices")
     c._conversion_loss = lambda r, d, lim: (0.5, 0.15)
     day = date(2026, 6, 1)
     sealed = SimpleNamespace(

@@ -279,6 +279,7 @@ def _fake_coordinator(
         finance_day_store=store,
         evidence_store=SimpleNamespace(get_day=lambda d: sections),
         _no_battery_cost=lambda r, d, lim: (None, "no_prices"),
+        _no_solar_no_battery_cost=lambda r, d, lim: (None, "no_prices"),
         _conversion_loss=lambda r, d, lim: (0.5, 0.15),
         ems_shadow=SimpleNamespace(
             net_return=SimpleNamespace(
@@ -1110,6 +1111,7 @@ def _revaluation_coordinator(store: Any, sealed: list[Any]) -> Any:
         finance_day_store=store,
         evidence_store=None,
         _no_battery_cost=lambda r, d, lim: (None, "no_prices"),
+        _no_solar_no_battery_cost=lambda r, d, lim: (None, "no_prices"),
         _conversion_loss=lambda r, d, lim: (0.5, 0.15),
         ems_shadow=SimpleNamespace(
             net_return=SimpleNamespace(sealed_days=lambda: tuple(sealed))
@@ -1977,3 +1979,24 @@ async def test_seal_rebuilds_month_on_last_day_and_replaces(
         _fake_coordinator(last, store), last, None, None
     )
     assert store.period_records() == records
+
+
+async def test_reference_cost_survives_flush_and_restart(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    built = day_history.build_day_row(
+        date(2026, 6, 1),
+        "1",
+        {"realized": {}},
+        no_battery_cost=2.0,
+        no_battery_reason="",
+        plan_cost=1.0,
+        wear=0.1,
+        cycles=0.5,
+        no_solar_no_battery_cost=3.5,
+    )
+    assert store.put_row("2026-06-01", day_history.encode_row(built))
+    await store.async_flush()
+    again = await _restart(hass)
+    assert again.get_row("2026-06-01")["cost_no_solar_no_battery_eur"] == 3.5
+    decoded = day_history.decode_row(again.get_row("2026-06-01"))
+    assert decoded.cost_no_solar_no_battery_eur == 3.5
