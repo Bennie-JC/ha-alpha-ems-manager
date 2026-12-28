@@ -345,6 +345,8 @@ The reference scenario of `solar_benefit_eur` is a home with neither solar panel
 
 The dashboard finance card shows every figure for seven periods (today, yesterday, this month, last month, this year, last year, since start) in two separate tables that never share a total. **Realised (metered, cash):** `bill_saving_eur`, `feed_in_revenue_eur`, `wear_cost_eur` and `net_return_eur`, plus `battery_loss_eur` as an information row (already inside the bill saving, except wear). **Theoretical (modelled):** `solar_benefit_eur`, `battery_benefit_eur` and `ems_extra_eur`, each compared with a reference scenario, so none is realised cash. The today column always carries "not final" in its header: it shows the reason text while the day is not sealed, and a value followed by "(not final)" otherwise. A missing value shows its reason, a real 0 shows 0.
 
+A second card, "Month and year comparison", puts this month next to last month and this year next to last year for `net_return_eur`, `feed_in_revenue_eur`, `battery_loss_eur` (realised) and `solar_benefit_eur`, `battery_benefit_eur`, `ems_extra_eur` (theoretical), with the difference (current minus previous) and a text bar per value, scaled to the larger absolute value of the pair (a negative value uses a lighter block). A missing value shows its reason and gets no bar or difference. Read-only display; nothing feeds back into the plan.
+
 ### Comparison basis
 
 The authoritative table is "Comparison basis" in `docs/ems-ng/FINANCIAL_DEFINITIONS.md`

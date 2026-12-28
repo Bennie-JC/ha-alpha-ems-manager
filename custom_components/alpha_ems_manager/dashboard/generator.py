@@ -562,6 +562,97 @@ def _six_figures_card(entity: str, t: TitleLookup) -> dict[str, Any]:
     }
 
 
+#: Comparison rows: this period against the previous one, in the same realised /
+#: theoretical sections as the six-figure card (the wear cost is not compared).
+_CMP_REALISED_FIGURES: tuple[str, ...] = (
+    "net_return_eur",
+    "feed_in_revenue_eur",
+    "battery_loss_eur",
+)
+_CMP_THEORETICAL_FIGURES: tuple[str, ...] = _SIX_THEORETICAL_FIGURES
+#: Current scope, previous scope and the two header title keys.
+_CMP_PERIODS: tuple[tuple[str, str, str, str], ...] = (
+    ("month", "last_month", "six_period_month", "six_period_last_month"),
+    ("year", "last_year", "six_period_year", "six_period_last_year"),
+)
+_CMP_BAR_WIDTH = 10
+
+#: One comparison row, single line. Numbers only: a missing value shows its
+#: reason (or ``-``) and gets no bar or difference. Bars are scaled to the larger
+#: absolute value of the pair (a zero maximum gives empty bars, no division);
+#: a negative value uses a lighter block. No ``default(.., true)``: a real 0 shows.
+_CMP_ROW = (
+    "{% set c = state_attr('@E@', '@CUR@_@FIGURE@') %}"
+    "{% set p = state_attr('@E@', '@PREV@_@FIGURE@') %}"
+    "{% set cn = c is number and c is not boolean %}"
+    "{% set pn = p is number and p is not boolean %}"
+    "{% set m = [(c | abs) if cn else 0, (p | abs) if pn else 0] | max %}"
+    "{% set cb = (((c | abs) / m * @W@) | round(0, 'ceil') | int) "
+    "if (cn and m > 0) else 0 %}"
+    "{% set pb = (((p | abs) / m * @W@) | round(0, 'ceil') | int) "
+    "if (pn and m > 0) else 0 %}"
+    "| @LABEL@ | "
+    "{{ c if cn else (state_attr('@E@', '@CUR@_@FIGURE@_reason') or '-') }} | "
+    "{{ p if pn else (state_attr('@E@', '@PREV@_@FIGURE@_reason') or '-') }} | "
+    "{{ ('%+.2f' | format(c - p)) if (cn and pn) else '-' }} | "
+    "{{ (('█' if c >= 0 else '▒') * cb) if cn else '-' }} | "
+    "{{ (('█' if p >= 0 else '▒') * pb) if pn else '-' }} |"
+)
+
+
+def _comparison_table(
+    entity: str,
+    t: TitleLookup,
+    periods: tuple[str, str, str, str],
+    figures: tuple[str, ...],
+) -> str:
+    cur, prev, cur_key, prev_key = periods
+    head = " | ".join(
+        [
+            "",
+            t(cur_key),
+            t(prev_key),
+            t("cmp_difference"),
+            f"{t('cmp_bar')} {t(cur_key)}",
+            f"{t('cmp_bar')} {t(prev_key)}",
+        ]
+    )
+    lines = [f"|{head} |", "|" + "---|" * 6]
+    lines.extend(
+        _fill(
+            _CMP_ROW,
+            {
+                "E": entity,
+                "CUR": cur,
+                "PREV": prev,
+                "FIGURE": figure,
+                "LABEL": t(f"six_{figure}"),
+                "W": str(_CMP_BAR_WIDTH),
+            },
+        )
+        for figure in figures
+    )
+    return "\n".join(lines)
+
+
+def _comparison_card(entity: str, t: TitleLookup) -> dict[str, Any]:
+    """One markdown card: month and year against their previous period."""
+    blocks = []
+    for periods in _CMP_PERIODS:
+        blocks.append(f"**{t(periods[2])} / {t(periods[3])}**")
+        for heading, figures in (
+            ("six_section_realised", _CMP_REALISED_FIGURES),
+            ("six_section_theoretical", _CMP_THEORETICAL_FIGURES),
+        ):
+            blocks.append(f"_{t(heading)}_")
+            blocks.append(_comparison_table(entity, t, periods, figures))
+    return {
+        "type": "markdown",
+        "title": t("card_comparison"),
+        "content": "\n\n".join(blocks),
+    }
+
+
 def _expected_ev_cards(
     e: Callable[[str], str | None], t: TitleLookup, ev_expected: bool
 ) -> list[dict[str, Any]]:
@@ -1309,6 +1400,7 @@ def build_dashboard(
     six_entity = e(const.SENSOR_NET_RETURN_AFTER_WEAR)
     if six_entity is not None:
         financial.append(_six_figures_card(six_entity, t))
+        financial.append(_comparison_card(six_entity, t))
     if profile.has_battery:
         financial.append(
             _entities(

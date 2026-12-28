@@ -1007,6 +1007,206 @@ views:
         ''lifetime_ems_extra_eur_reason'') or ''-'') }} |'
   - type: grid
     cards:
+    - type: markdown
+      title: Month and year comparison
+      content: '**This month / Last month**
+
+
+        _Realised (metered, cash)_
+
+
+        | | This month | Last month | Difference | Bar This month | Bar Last month
+        |
+
+        |---|---|---|---|---|---|
+
+        {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''month_net_return_eur'')
+        %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_month_net_return_eur'')
+        %}{% set cn = c is number and c is not boolean %}{% set pn = p is number and
+        p is not boolean %}{% set m = [(c | abs) if cn else 0, (p | abs) if pn else
+        0] | max %}{% set cb = (((c | abs) / m * 10) | round(0, ''ceil'') | int) if
+        (cn and m > 0) else 0 %}{% set pb = (((p | abs) / m * 10) | round(0, ''ceil'')
+        | int) if (pn and m > 0) else 0 %}| Net return | {{ c if cn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_net_return_eur_reason'') or ''-'') }} | {{ p if pn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_net_return_eur_reason'') or ''-'') }} | {{ (''%+.2f'' | format(c
+        - p)) if (cn and pn) else ''-'' }} | {{ ((''█'' if c >= 0 else ''▒'') * cb)
+        if cn else ''-'' }} | {{ ((''█'' if p >= 0 else ''▒'') * pb) if pn else ''-''
+        }} |
+
+        {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''month_feed_in_revenue_eur'')
+        %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_month_feed_in_revenue_eur'')
+        %}{% set cn = c is number and c is not boolean %}{% set pn = p is number and
+        p is not boolean %}{% set m = [(c | abs) if cn else 0, (p | abs) if pn else
+        0] | max %}{% set cb = (((c | abs) / m * 10) | round(0, ''ceil'') | int) if
+        (cn and m > 0) else 0 %}{% set pb = (((p | abs) / m * 10) | round(0, ''ceil'')
+        | int) if (pn and m > 0) else 0 %}| Feed-in revenue | {{ c if cn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_feed_in_revenue_eur_reason'') or ''-'') }} | {{ p if pn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_feed_in_revenue_eur_reason'') or ''-'') }} | {{ (''%+.2f'' |
+        format(c - p)) if (cn and pn) else ''-'' }} | {{ ((''█'' if c >= 0 else ''▒'')
+        * cb) if cn else ''-'' }} | {{ ((''█'' if p >= 0 else ''▒'') * pb) if pn else
+        ''-'' }} |
+
+        {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''month_battery_loss_eur'')
+        %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_month_battery_loss_eur'')
+        %}{% set cn = c is number and c is not boolean %}{% set pn = p is number and
+        p is not boolean %}{% set m = [(c | abs) if cn else 0, (p | abs) if pn else
+        0] | max %}{% set cb = (((c | abs) / m * 10) | round(0, ''ceil'') | int) if
+        (cn and m > 0) else 0 %}{% set pb = (((p | abs) / m * 10) | round(0, ''ceil'')
+        | int) if (pn and m > 0) else 0 %}| Battery loss (already inside bill saving,
+        except wear) | {{ c if cn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_battery_loss_eur_reason'') or ''-'') }} | {{ p if pn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_battery_loss_eur_reason'') or ''-'') }} | {{ (''%+.2f'' | format(c
+        - p)) if (cn and pn) else ''-'' }} | {{ ((''█'' if c >= 0 else ''▒'') * cb)
+        if cn else ''-'' }} | {{ ((''█'' if p >= 0 else ''▒'') * pb) if pn else ''-''
+        }} |
+
+
+        _Theoretical (modelled)_
+
+
+        | | This month | Last month | Difference | Bar This month | Bar Last month
+        |
+
+        |---|---|---|---|---|---|
+
+        {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''month_solar_benefit_eur'')
+        %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_month_solar_benefit_eur'')
+        %}{% set cn = c is number and c is not boolean %}{% set pn = p is number and
+        p is not boolean %}{% set m = [(c | abs) if cn else 0, (p | abs) if pn else
+        0] | max %}{% set cb = (((c | abs) / m * 10) | round(0, ''ceil'') | int) if
+        (cn and m > 0) else 0 %}{% set pb = (((p | abs) / m * 10) | round(0, ''ceil'')
+        | int) if (pn and m > 0) else 0 %}| Solar benefit | {{ c if cn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_solar_benefit_eur_reason'') or ''-'') }} | {{ p if pn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_solar_benefit_eur_reason'') or ''-'') }} | {{ (''%+.2f'' | format(c
+        - p)) if (cn and pn) else ''-'' }} | {{ ((''█'' if c >= 0 else ''▒'') * cb)
+        if cn else ''-'' }} | {{ ((''█'' if p >= 0 else ''▒'') * pb) if pn else ''-''
+        }} |
+
+        {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''month_battery_benefit_eur'')
+        %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_month_battery_benefit_eur'')
+        %}{% set cn = c is number and c is not boolean %}{% set pn = p is number and
+        p is not boolean %}{% set m = [(c | abs) if cn else 0, (p | abs) if pn else
+        0] | max %}{% set cb = (((c | abs) / m * 10) | round(0, ''ceil'') | int) if
+        (cn and m > 0) else 0 %}{% set pb = (((p | abs) / m * 10) | round(0, ''ceil'')
+        | int) if (pn and m > 0) else 0 %}| Battery benefit | {{ c if cn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_battery_benefit_eur_reason'') or ''-'') }} | {{ p if pn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_battery_benefit_eur_reason'') or ''-'') }} | {{ (''%+.2f'' |
+        format(c - p)) if (cn and pn) else ''-'' }} | {{ ((''█'' if c >= 0 else ''▒'')
+        * cb) if cn else ''-'' }} | {{ ((''█'' if p >= 0 else ''▒'') * pb) if pn else
+        ''-'' }} |
+
+        {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''month_ems_extra_eur'')
+        %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_month_ems_extra_eur'')
+        %}{% set cn = c is number and c is not boolean %}{% set pn = p is number and
+        p is not boolean %}{% set m = [(c | abs) if cn else 0, (p | abs) if pn else
+        0] | max %}{% set cb = (((c | abs) / m * 10) | round(0, ''ceil'') | int) if
+        (cn and m > 0) else 0 %}{% set pb = (((p | abs) / m * 10) | round(0, ''ceil'')
+        | int) if (pn and m > 0) else 0 %}| EMS extra | {{ c if cn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_ems_extra_eur_reason'') or ''-'') }} | {{ p if pn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_ems_extra_eur_reason'') or ''-'') }} | {{ (''%+.2f'' | format(c
+        - p)) if (cn and pn) else ''-'' }} | {{ ((''█'' if c >= 0 else ''▒'') * cb)
+        if cn else ''-'' }} | {{ ((''█'' if p >= 0 else ''▒'') * pb) if pn else ''-''
+        }} |
+
+
+        **This year / Last year**
+
+
+        _Realised (metered, cash)_
+
+
+        | | This year | Last year | Difference | Bar This year | Bar Last year |
+
+        |---|---|---|---|---|---|
+
+        {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''year_net_return_eur'')
+        %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_year_net_return_eur'')
+        %}{% set cn = c is number and c is not boolean %}{% set pn = p is number and
+        p is not boolean %}{% set m = [(c | abs) if cn else 0, (p | abs) if pn else
+        0] | max %}{% set cb = (((c | abs) / m * 10) | round(0, ''ceil'') | int) if
+        (cn and m > 0) else 0 %}{% set pb = (((p | abs) / m * 10) | round(0, ''ceil'')
+        | int) if (pn and m > 0) else 0 %}| Net return | {{ c if cn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_net_return_eur_reason'') or ''-'') }} | {{ p if pn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_net_return_eur_reason'') or ''-'') }} | {{ (''%+.2f'' | format(c
+        - p)) if (cn and pn) else ''-'' }} | {{ ((''█'' if c >= 0 else ''▒'') * cb)
+        if cn else ''-'' }} | {{ ((''█'' if p >= 0 else ''▒'') * pb) if pn else ''-''
+        }} |
+
+        {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''year_feed_in_revenue_eur'')
+        %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_year_feed_in_revenue_eur'')
+        %}{% set cn = c is number and c is not boolean %}{% set pn = p is number and
+        p is not boolean %}{% set m = [(c | abs) if cn else 0, (p | abs) if pn else
+        0] | max %}{% set cb = (((c | abs) / m * 10) | round(0, ''ceil'') | int) if
+        (cn and m > 0) else 0 %}{% set pb = (((p | abs) / m * 10) | round(0, ''ceil'')
+        | int) if (pn and m > 0) else 0 %}| Feed-in revenue | {{ c if cn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_feed_in_revenue_eur_reason'') or ''-'') }} | {{ p if pn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_feed_in_revenue_eur_reason'') or ''-'') }} | {{ (''%+.2f'' | format(c
+        - p)) if (cn and pn) else ''-'' }} | {{ ((''█'' if c >= 0 else ''▒'') * cb)
+        if cn else ''-'' }} | {{ ((''█'' if p >= 0 else ''▒'') * pb) if pn else ''-''
+        }} |
+
+        {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''year_battery_loss_eur'')
+        %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_year_battery_loss_eur'')
+        %}{% set cn = c is number and c is not boolean %}{% set pn = p is number and
+        p is not boolean %}{% set m = [(c | abs) if cn else 0, (p | abs) if pn else
+        0] | max %}{% set cb = (((c | abs) / m * 10) | round(0, ''ceil'') | int) if
+        (cn and m > 0) else 0 %}{% set pb = (((p | abs) / m * 10) | round(0, ''ceil'')
+        | int) if (pn and m > 0) else 0 %}| Battery loss (already inside bill saving,
+        except wear) | {{ c if cn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_battery_loss_eur_reason'') or ''-'') }} | {{ p if pn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_battery_loss_eur_reason'') or ''-'') }} | {{ (''%+.2f'' | format(c
+        - p)) if (cn and pn) else ''-'' }} | {{ ((''█'' if c >= 0 else ''▒'') * cb)
+        if cn else ''-'' }} | {{ ((''█'' if p >= 0 else ''▒'') * pb) if pn else ''-''
+        }} |
+
+
+        _Theoretical (modelled)_
+
+
+        | | This year | Last year | Difference | Bar This year | Bar Last year |
+
+        |---|---|---|---|---|---|
+
+        {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''year_solar_benefit_eur'')
+        %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_year_solar_benefit_eur'')
+        %}{% set cn = c is number and c is not boolean %}{% set pn = p is number and
+        p is not boolean %}{% set m = [(c | abs) if cn else 0, (p | abs) if pn else
+        0] | max %}{% set cb = (((c | abs) / m * 10) | round(0, ''ceil'') | int) if
+        (cn and m > 0) else 0 %}{% set pb = (((p | abs) / m * 10) | round(0, ''ceil'')
+        | int) if (pn and m > 0) else 0 %}| Solar benefit | {{ c if cn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_solar_benefit_eur_reason'') or ''-'') }} | {{ p if pn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_solar_benefit_eur_reason'') or ''-'') }} | {{ (''%+.2f'' | format(c
+        - p)) if (cn and pn) else ''-'' }} | {{ ((''█'' if c >= 0 else ''▒'') * cb)
+        if cn else ''-'' }} | {{ ((''█'' if p >= 0 else ''▒'') * pb) if pn else ''-''
+        }} |
+
+        {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''year_battery_benefit_eur'')
+        %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_year_battery_benefit_eur'')
+        %}{% set cn = c is number and c is not boolean %}{% set pn = p is number and
+        p is not boolean %}{% set m = [(c | abs) if cn else 0, (p | abs) if pn else
+        0] | max %}{% set cb = (((c | abs) / m * 10) | round(0, ''ceil'') | int) if
+        (cn and m > 0) else 0 %}{% set pb = (((p | abs) / m * 10) | round(0, ''ceil'')
+        | int) if (pn and m > 0) else 0 %}| Battery benefit | {{ c if cn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_battery_benefit_eur_reason'') or ''-'') }} | {{ p if pn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_battery_benefit_eur_reason'') or ''-'') }} | {{ (''%+.2f'' | format(c
+        - p)) if (cn and pn) else ''-'' }} | {{ ((''█'' if c >= 0 else ''▒'') * cb)
+        if cn else ''-'' }} | {{ ((''█'' if p >= 0 else ''▒'') * pb) if pn else ''-''
+        }} |
+
+        {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''year_ems_extra_eur'')
+        %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_year_ems_extra_eur'')
+        %}{% set cn = c is number and c is not boolean %}{% set pn = p is number and
+        p is not boolean %}{% set m = [(c | abs) if cn else 0, (p | abs) if pn else
+        0] | max %}{% set cb = (((c | abs) / m * 10) | round(0, ''ceil'') | int) if
+        (cn and m > 0) else 0 %}{% set pb = (((p | abs) / m * 10) | round(0, ''ceil'')
+        | int) if (pn and m > 0) else 0 %}| EMS extra | {{ c if cn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_ems_extra_eur_reason'') or ''-'') }} | {{ p if pn else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_ems_extra_eur_reason'') or ''-'') }} | {{ (''%+.2f'' | format(c
+        - p)) if (cn and pn) else ''-'' }} | {{ ((''█'' if c >= 0 else ''▒'') * cb)
+        if cn else ''-'' }} | {{ ((''█'' if p >= 0 else ''▒'') * pb) if pn else ''-''
+        }} |'
+  - type: grid
+    cards:
     - type: entities
       title: Net return after wear and savings
       entities:

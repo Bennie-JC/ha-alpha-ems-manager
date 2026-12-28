@@ -45,7 +45,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #4490: the plan view gained the planned-versus-executed card.
 #: Updated for the six-figure finance card. Earlier: the main merge, the plan view
 #: also carries "Now (this quarter)" and the "Next planned actions" wording.
-FULL_HASH = "1068e03bb0d36de35147363efeda89718a83f972aa09d3845bc91e71ca6fec31"
+FULL_HASH = "f65614a665c1671212187428e3ac4cee0b9851c0aaf91b9749e60573acdd65a0"
 
 
 class _Entry:
@@ -659,3 +659,89 @@ def test_investment_card_zero_is_a_value_not_a_missing_one():
     )
     assert "Paid back: 0 %" in text
     assert "Net saving: 0.0 EUR" in text
+
+
+def _cmp_card(config):
+    return _card(config, "Month and year comparison")
+
+
+def _cmp_rows(text, label):
+    return [ln for ln in text.splitlines() if ln.startswith(f"| {label} |")]
+
+
+def _cmp_cells(row):
+    return [c.strip() for c in row.strip("|").split("|")]
+
+
+def test_comparison_card_month_and_year_with_difference_and_bars():
+    card = _cmp_card(_build(FULL))
+    assert card["type"] == "markdown"
+    ent = "sensor.reg_net_return_after_wear"
+    attrs = {
+        "month_net_return_eur": 40,
+        "last_month_net_return_eur": 20.0,
+        "year_net_return_eur": 100,
+        "last_year_net_return_eur": 400,
+    }
+    text = _render(card["content"], {ent: "1"}, {ent: attrs})
+    month, year = _cmp_rows(text, "Net return")
+    cells = _cmp_cells(month)
+    assert cells[1:4] == ["40", "20.0", "+20.00"]
+    assert cells[4] == "█" * 10 and cells[5] == "█" * 5
+    cells = _cmp_cells(year)
+    assert cells[1:4] == ["100", "400", "-300.00"]
+    assert cells[4] == "█" * 3 and cells[5] == "█" * 10
+    assert "This month / Last month" in text and "This year / Last year" in text
+    assert "None" not in text
+
+
+def test_comparison_card_missing_negative_and_zero_values():
+    card = _cmp_card(_build(FULL))
+    ent = "sensor.reg_net_return_after_wear"
+    attrs = {
+        # missing current with a reason, previous present: no bar, no difference
+        "month_net_return_eur": None,
+        "month_net_return_eur_reason": "no sealed day",
+        "last_month_net_return_eur": 5,
+        # both missing and no reason: dashes
+        # zero maximum: no division, empty bars, difference 0
+        "month_solar_benefit_eur": 0,
+        "last_month_solar_benefit_eur": 0.0,
+        # mixed signs: negative uses the lighter block, scaled to the larger abs
+        "month_battery_benefit_eur": -10,
+        "last_month_battery_benefit_eur": 5,
+        "month_ems_extra_eur": -2.5,
+        "last_month_ems_extra_eur": -5,
+    }
+    text = _render(card["content"], {ent: "1"}, {ent: attrs})
+    cells = _cmp_cells(_cmp_rows(text, "Net return")[0])
+    assert cells[1:] == ["no sealed day", "5", "-", "-", "█" * 10]
+    cells = _cmp_cells(_cmp_rows(text, "Feed-in revenue")[0])
+    assert cells[1:] == ["-", "-", "-", "-", "-"]
+    cells = _cmp_cells(_cmp_rows(text, "Solar benefit")[0])
+    assert cells[1:] == ["0", "0.0", "+0.00", "", ""]
+    cells = _cmp_cells(_cmp_rows(text, "Battery benefit")[0])
+    assert cells[1:] == ["-10", "5", "-15.00", "▒" * 10, "█" * 5]
+    cells = _cmp_cells(_cmp_rows(text, "EMS extra")[0])
+    assert cells[1:] == ["-2.5", "-5", "+2.50", "▒" * 5, "▒" * 10]
+    # An entity without any attribute still renders every row.
+    bare = _render(card["content"], {ent: "unknown"}, {})
+    assert len(_cmp_rows(bare, "Net return")) == 2
+
+
+def test_comparison_card_absent_without_the_sensor_and_dutch():
+    entries = [
+        e for e in _all_present() if e.unique_id != f"{ENTRY_ID}_net_return_after_wear"
+    ]
+    titles = {
+        c.get("title")
+        for c in _cards(build_dashboard(FULL, registry_resolver(entries, ENTRY_ID)))
+    }
+    assert "Month and year comparison" not in titles
+    card = _card(
+        build_dashboard(
+            FULL, registry_resolver(_all_present(), ENTRY_ID), language="nl"
+        ),
+        "Vergelijking maand en jaar",
+    )
+    assert "Verschil" in card["content"] and "Deze maand" in card["content"]

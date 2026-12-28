@@ -355,6 +355,8 @@ Het referentiescenario van `solar_benefit_eur` is een woning zonder zonnepanelen
 
 De dashboardkaart met de financiële cijfers toont elk cijfer voor zeven perioden (vandaag, gisteren, deze maand, vorige maand, dit jaar, vorig jaar, sinds start) in twee aparte tabellen die nooit een totaal delen. **Gerealiseerd (gemeten, cash):** `bill_saving_eur`, `feed_in_revenue_eur`, `wear_cost_eur` en `net_return_eur`, plus `battery_loss_eur` als informatierij (al verwerkt in de besparing op de rekening, behalve slijtage). **Theoretisch (berekend):** `solar_benefit_eur`, `battery_benefit_eur` en `ems_extra_eur`, elk vergeleken met een referentiescenario, dus geen ervan is gerealiseerd geld. De kolom vandaag heeft altijd "nog niet definitief" in de kop: zolang de dag niet verzegeld is staat er de reden, anders een waarde gevolgd door "(nog niet definitief)". Een ontbrekende waarde toont zijn reden, een echte 0 toont 0.
 
+Een tweede kaart, "Vergelijking maand en jaar", zet deze maand naast vorige maand en dit jaar naast vorig jaar voor `net_return_eur`, `feed_in_revenue_eur`, `battery_loss_eur` (gerealiseerd) en `solar_benefit_eur`, `battery_benefit_eur`, `ems_extra_eur` (theoretisch), met het verschil (huidig min vorig) en een tekstbalk per waarde, geschaald op de grootste absolute waarde van het paar (een negatieve waarde krijgt een lichter blok). Een ontbrekende waarde toont de reden en krijgt geen balk of verschil. Alleen weergave; niets werkt terug op het plan.
+
 ---
 
 ---
