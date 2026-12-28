@@ -122,6 +122,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "permit_pv_curtail",
         "execution_single_authority",
         "execution_stop_on_live_hold",
+        "execution_stop_wait_dispatch_inactive",
         "execution_post_stop_peak_shadow",
         "plan_quarter_start_soc_anchor",
         "plan_charge_keep_min_price_advantage",

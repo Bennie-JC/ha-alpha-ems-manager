@@ -3300,6 +3300,57 @@ async def test_execution_stop_on_live_hold_defaults_off_and_round_trips(
         assert cfg.execution_stop_on_live_hold is value
 
 
+async def test_execution_stop_wait_dispatch_inactive_defaults_off_and_round_trips(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Default False for a fresh and an upgraded entry; the form saves True/False."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    # Upgraded install: the key is absent from the stored options.
+    options = {
+        k: v
+        for k, v in setup_integration.options.items()
+        if k != "execution_stop_wait_dispatch_inactive"
+    }
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    assert (
+        SourceConfig.from_entry(setup_integration).execution_stop_wait_dispatch_inactive
+        is False
+    )
+
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    json_dumps(
+        voluptuous_serialize.convert(
+            page["data_schema"], custom_serializer=cv.custom_serializer
+        )
+    )
+    defaults = {
+        str(k): k.default()
+        for k in page["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert defaults["execution_stop_wait_dispatch_inactive"] is False
+    result = await hass.config_entries.options.async_configure(page["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["execution_stop_wait_dispatch_inactive"] is False
+
+    for value in (True, False):
+        page = await _control_mode_page(hass, setup_integration.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            page["flow_id"], {"execution_stop_wait_dispatch_inactive": value}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert (
+            setup_integration.options["execution_stop_wait_dispatch_inactive"] is value
+        )
+        cfg = SourceConfig.from_entry(setup_integration)
+        assert cfg.execution_stop_wait_dispatch_inactive is value
+
+
 async def test_execution_post_stop_peak_shadow_defaults_off_and_round_trips(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
