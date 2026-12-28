@@ -199,6 +199,19 @@ of the refusal). It writes one record per quarter and reason: repeated refusals 
 in the same quarter add nothing. The record only reports; it changes no write and no plan row.
 The same refusal also stays in `control.events` (`branch: start`).
 
+## Why does a row-size figure still read the size of an earlier row? (`completed_quarters`)
+
+**Look in:** `execution.quarter.completed_quarters[].planned_battery_kwh`
+
+This list is history: one entry per row that was started and closed, with the row's planned
+battery energy at the time (`planned_battery_kwh`) and what was measured (`realized_battery_kwh`).
+A refused start (see the `start_refused` records) opens no new row, so while starts are refused
+the newest entry stays the last started row, for example 2.5 kWh, next to later admitted rows of
+1.74 and 2.0 kWh. That is correct, not a stale figure. The figures of the open quarter
+(`quarter.battery_target_this_quarter_kwh`, `battery_realized_this_quarter_kwh`) follow the
+admitted row of the current quarter. The figures of the whole run (`execution.target`,
+`execution.progress`, `carried.run.battery_target_kwh`) cover the run window, not one row.
+
 ---
 
 ## Which dispatch mode ran, and was its dead-man applied?
