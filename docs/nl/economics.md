@@ -338,6 +338,21 @@ De niveaus: `realised_cash` is geld dat werkelijk bewoog, `realised_incl_stored_
 
 Het diagnostiekblok `savings_definitions` toont elk cijfer met `level`, `days`, `window` en `value`, gelezen uit dezelfde bronnen als de sensoren.
 
+### De zes gescheiden cijfers
+
+Zes cijfers worden per dag, maand en jaar (en per tariefregime) apart gehouden, allemaal gelezen uit de opgeslagen financiële dagrijen:
+
+| Cijfer | Formule | Basis |
+|---|---|---|
+| `bill_saving_eur` | `cash_saving_eur` | cash, zonder slijtage, zonder opgeslagen waarde |
+| `wear_cost_eur` | `wear_eur` | kost (positief getal) |
+| `net_return_eur` | `cash_saving_eur - wear_eur` | cash min slijtage |
+| `solar_benefit_eur` | `cost_no_solar_no_battery_eur - cost_without_battery_eur` | cash |
+| `battery_benefit_eur` | `net_result_eur` (cashbesparing - slijtage + opgeslagen waarde) | netto rendement |
+| `ems_extra_eur` | `plain_self_consumption_cost_eur - actual_net_cost_eur` | netto rendement |
+
+Het referentiescenario van `solar_benefit_eur` is een woning zonder zonnepanelen en zonder batterij (`cost_no_solar_no_battery_eur`, de kosten van de AC-belasting zonder beide). `cost_without_battery_eur` is dezelfde belasting met zonnepanelen maar zonder batterij, het verschil is dus wat de zonnepanelen alleen opleveren. `ems_extra_eur` vergelijkt met gewoon eigenverbruik (batterij zonder optimalisatie). Cijfers 4 en 6 staan op verschillende bases en zijn onderling niet vergelijkbaar. Een cijfer met een ontbrekende invoer is `null` met een reden, nooit 0. Gepubliceerd als `finance_days.six_figures` en als platte attributen van de sensor `net_return_after_wear` (zie de diagnostiekpagina). Alleen weergave: het plan blijft ongewijzigd.
+
 ---
 
 ---

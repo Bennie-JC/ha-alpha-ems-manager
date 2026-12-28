@@ -1050,6 +1050,60 @@ def net_return_after_wear_reading(coordinator: Any) -> Reading:
     )
 
 
+SIX_FIGURE_NAMES: tuple[str, ...] = (
+    "bill_saving_eur",
+    "wear_cost_eur",
+    "net_return_eur",
+    "solar_benefit_eur",
+    "battery_benefit_eur",
+    "ems_extra_eur",
+)
+SIX_FIGURE_SCOPES: tuple[str, ...] = ("day", "month", "year")
+
+
+def flat_six_figures(six: dict[str, Any]) -> dict[str, Any]:
+    """Flatten ``six_figures`` output to ``<scope>_<figure>`` attributes.
+
+    Takes the block of the regime of the newest sealed day. A figure without a
+    value gets a sibling ``<scope>_<figure>_reason``. Never a nested mapping.
+    """
+    day_scope = six.get("day") or {}
+    regimes = day_scope.get("by_regime") or {}
+    regime = next(iter(regimes), None)
+    attrs: dict[str, Any] = {"six_figures_regime": regime}
+    for scope in SIX_FIGURE_SCOPES:
+        block = ((six.get(scope) or {}).get("by_regime") or {}).get(regime) or {}
+        scope_reason = (six.get(scope) or {}).get("reason") or "no sealed day"
+        for name in SIX_FIGURE_NAMES:
+            figure = block.get(name)
+            key = f"{scope}_{name}"
+            if not isinstance(figure, dict):
+                attrs[key] = None
+                attrs[f"{key}_reason"] = scope_reason
+                continue
+            attrs[key] = figure.get("value")
+            if figure.get("value") is None:
+                attrs[f"{key}_reason"] = figure.get("reason") or "no value"
+    return attrs
+
+
+def six_figures_attributes(coordinator: Any) -> dict[str, Any]:
+    """Flat six-figure attributes from the stored finance day rows (read-only)."""
+    from .ems.insight.day_history import decode_row
+    from .ems.insight.six_figures import six_figures
+    from .ems_runtime.missed import regime_of
+
+    rows: list[Any] = []
+    store = getattr(coordinator, "finance_day_store", None)
+    if store is not None:
+        try:
+            rows = store.rows()
+        except Exception:
+            rows = []
+    decoded = [d for d in map(decode_row, rows) if d is not None]
+    return flat_six_figures(six_figures(decoded, regime_of))
+
+
 def _config_number(coordinator: Any, name: str) -> float | None:
     value = getattr(getattr(coordinator, "config", None), name, None)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
