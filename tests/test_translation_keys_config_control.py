@@ -31,7 +31,19 @@ _PERMITS = (
     "permit_airco",
     "permit_pv_curtail",
 )
-_FIELDS = ("control_mode", *_PERMITS, "airco_devices")
+# Default-off execution and plan options that share the control-mode step
+# (e.g. #4582 execution_single_authority); their texts are pinned too.
+_OPTION_FIELDS = (
+    "execution_single_authority",
+    "execution_stop_on_live_hold",
+    "execution_stop_wait_dispatch_inactive",
+    "execution_post_stop_peak_shadow",
+    "execution_hold_after_charge_stop",
+    "execution_safe_start_order",
+    "plan_quarter_start_soc_anchor",
+    "plan_charge_keep_min_price_advantage",
+)
+_FIELDS = ("control_mode", *_PERMITS, *_OPTION_FIELDS, "airco_devices")
 
 
 def _step_keys(
