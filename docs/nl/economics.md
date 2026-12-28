@@ -444,7 +444,8 @@ wanneer je batterij handelt. Zie [Configuratie](configuration.md#economie-econom
 
 | Reden | Betekenis |
 |---|---|
-| `no_investment_configured` | De netto investering is nul of negatief, of er is geen aankoopdatum. Een lege investering valt hier niet onder: dan geldt de standaard van 9.750 EUR netto. |
+| `no_investment_configured` | De netto investering is nul of negatief, of er is geen aankoopdatum. Een lege investering valt hier niet onder: dan geldt de standaard van 9.750 EUR netto, tenzij `battery_investment_require_configured` aan staat (zie de volgende rij). |
+| `battery_investment_not_configured` | `battery_investment_require_configured` staat aan en er is geen batterij-investering ingesteld: de financiële cijfers tonen die als onbekend in plaats van het standaardbedrag. Alleen de financiële uitlezing verandert; het plan niet. |
 | `no_finalised_days` | Er is nog geen enkele dag afgesloten. |
 | `sealing_pending` | Er zijn afgesloten dagen, maar het netto rendement heeft er nog geen verzegeld; de volgende dag wordt verzegeld na de eerstvolgende dagwisseling. De laatste poging staat in de diagnostiek als `net_return_last_seal`. |
 | `no_finalised_days_in_accounting_period` | Wel afgesloten dagen, maar geen binnen de periode sinds je aankoopdatum. |
@@ -476,7 +477,7 @@ De terugverdientijd-sensoren (per apparaat en het totaal) tonen twee aparte groe
 **prognose**groep (`forecast`, `forecast_remaining_payback_years`, `forecast_annual_return_pct`,
 `forecast_basis`, `forecast_reason`) is een duidelijk gemarkeerde schatting uit het meelopende
 gemiddelde van de laatste 30 volledige dagen. Redencodes: `insufficient_history`,
-`no_realised_benefit`, `no_realised_source`, `no_investment_configured`. Beide groepen zijn alleen rapportage. Zie
+`no_realised_benefit`, `no_realised_source`, `no_investment_configured`, `battery_investment_not_configured`. Beide groepen zijn alleen rapportage. Zie
 [Sensoren en entiteiten](entities.md) voor de volledige tabel.
 
 Een bedrag dat niet is ingesteld is onbekend, nooit nul, en er wordt geen prijs voor zonnepanelen

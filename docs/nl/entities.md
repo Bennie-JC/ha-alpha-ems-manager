@@ -772,7 +772,7 @@ wegens `insufficient_history`, heeft die ook `sample_days` en `needed_days`.
 `unsealed_past_days`, `unsealed_by_reason`, `lifetime_history_complete` en meer — die
 vertellen welke dagen zijn meegeteld en welke nog niet, en waarom.
 
-**Wanneer `unknown`?** `no_investment_configured` (de netto investering is nul of negatief, of er is geen aankoopdatum),
+**Wanneer `unknown`?** `battery_investment_not_configured` (optie `battery_investment_require_configured` staat aan en er is geen batterijbedrag ingesteld), `no_investment_configured` (de netto investering is nul of negatief, of er is geen aankoopdatum),
 `no_finalised_days` (er is nog geen dag afgesloten) of
 `no_finalised_days_in_accounting_period`.
 
@@ -829,17 +829,17 @@ de prognosegroep hieronder. Die leest alleen de verzegelde historie en nooit de 
 | `realised_net_saving_eur` | gerealiseerd | Cumulatieve verzegelde nettobesparing na slijtage | |
 | `recovered_pct` | gerealiseerd | Terugverdiend deel van de investering | |
 | `annual_return_pct_realised` | gerealiseerd | Gerealiseerde besparing per jaar als percentage van de investering, uit de getelde volledige dagen | |
-| `annual_return_reason` | gerealiseerd | Waarom het jaarrendement `null` is | `insufficient_history` (onder 30 getelde dagen), `no_realised_benefit`, `no_realised_source`, `no_investment_configured` |
+| `annual_return_reason` | gerealiseerd | Waarom het jaarrendement `null` is | `insufficient_history` (onder 30 getelde dagen), `no_realised_benefit`, `no_realised_source`, `no_investment_configured`, `battery_investment_not_configured` |
 | `forecast` | prognose | Altijd `true`; markeert de prognosegroep | |
 | `forecast_remaining_payback_years` | prognose | Resterende terugverdientijd uit het meelopende gemiddelde | |
 | `forecast_annual_return_pct` | prognose | Jaarrendement uit het meelopende gemiddelde | |
 | `forecast_basis` | prognose | `trailing_mean` | |
-| `forecast_reason` | prognose | Waarom de prognosewaarden `null` zijn | `insufficient_history`, `no_realised_benefit`, `no_realised_source`, `no_investment_configured` |
+| `forecast_reason` | prognose | Waarom de prognosewaarden `null` zijn | `insufficient_history`, `no_realised_benefit`, `no_realised_source`, `no_investment_configured`, `battery_investment_not_configured` |
 
 Een bedrag dat niet is ingesteld is onbekend, nooit nul: de waarden blijven `null` met
 `no_investment_configured`. Er wordt geen prijs voor zonnepanelen aangenomen. Het
 batterijbedrag (`battery_investment_eur`) voedt ook de slijtagekosten; de bedragen voor
-zonnepanelen, warmtepomp en boiler zijn alleen rapportage en veranderen geen plan. De boiler- en
+zonnepanelen, warmtepomp en boiler zijn alleen rapportage en veranderen geen plan. Staat de optie `battery_investment_require_configured` aan (standaard uit), dan is een niet ingesteld batterijbedrag hier ook onbekend (`battery_investment_not_configured`) in plaats van de standaard 9.750 EUR netto; slijtagekosten en plan houden de standaard. De boiler- en
 warmtepompsensoren tonen `no_realised_source` totdat er een gerealiseerde bron is geregistreerd
 (de boiler draait in schaduwmodus); PV toont `no_realised_benefit` alleen totdat er gemeten dagen zijn.
 

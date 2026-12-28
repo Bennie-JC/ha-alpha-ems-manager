@@ -571,7 +571,7 @@ In de modus Actief plant het plan ook geen accu-export naar het net meer zolang 
 | Minimum gain per trade | `minimum_trade_gain_eur` | `advanced` | **het plan** |
 | Extra margin per grid-charged kWh | `grid_charge_margin_eur_per_kwh` | `advanced` | **het plan** |
 | Battery wear cost floor (EUR per AC kWh, optional) | `battery_throughput_cost_eur_per_kwh` | `advanced` | **het plan** |
-| Battery investment (gross) | `battery_investment_eur` | `economics` | Battery Return en de slijtagekosten (leeg: 11.000 EUR) |
+| Battery investment (gross) | `battery_investment_eur` | `economics` | Battery Return en de slijtagekosten (leeg: 11.000 EUR; onbekend in de financiële cijfers als `battery_investment_require_configured` aan staat) |
 | Subsidy received | `battery_subsidy_eur` | `economics` | Battery Return en de slijtagekosten (leeg: 1.250 EUR) |
 | Other one-time credit | `other_one_time_credit_eur` | `economics` | Battery Return |
 | Purchase date | `battery_investment_date` | `economics` | alleen rapportage |
@@ -692,7 +692,7 @@ terugverdiend, en voor de afgeleide slijtagekosten van de batterij.
 
 **Leeg laten?** Dan geldt de standaard van 11.000 EUR bruto, samen met de standaardsubsidie
 van 1.250 EUR (netto 9.750 EUR, zonder boiler). Een bedrag dat je invult gaat altijd voor,
-en een expliciete subsidie van 0 blijft 0.
+en een expliciete subsidie van 0 blijft 0. Staat de optie `battery_investment_require_configured` aan (standaard uit), dan toont een leeg bedrag in de financiële cijfers onbekend (`battery_investment_not_configured`); slijtagekosten en plan gebruiken nog steeds de standaard.
 
 ### Subsidy received · Other one-time credit
 

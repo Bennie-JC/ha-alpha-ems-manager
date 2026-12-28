@@ -557,7 +557,7 @@ In Active mode the plan also stops planning battery-to-grid export while a Live 
 | Minimum gain per trade | `minimum_trade_gain_eur` | `advanced` | **the plan** |
 | Extra margin per grid-charged kWh | `grid_charge_margin_eur_per_kwh` | `advanced` | **the plan** |
 | Battery wear cost floor (EUR per AC kWh, optional) | `battery_throughput_cost_eur_per_kwh` | `advanced` | **the plan** |
-| Battery investment (gross) | `battery_investment_eur` | `economics` | Battery Return and the wear cost (empty: 11,000 EUR) |
+| Battery investment (gross) | `battery_investment_eur` | `economics` | Battery Return and the wear cost (empty: 11,000 EUR; unknown in the finance figures when `battery_investment_require_configured` is on) |
 | Subsidy received | `battery_subsidy_eur` | `economics` | Battery Return and the wear cost (empty: 1,250 EUR) |
 | Other one-time credit | `other_one_time_credit_eur` | `economics` | Battery Return |
 | Purchase date | `battery_investment_date` | `economics` | reporting only |
@@ -705,7 +705,7 @@ recovered, and for the derived battery wear cost.
 
 **Leave it empty?** Then the default of 11,000 EUR gross is used, together with the
 default subsidy of 1,250 EUR (net 9,750 EUR, no boiler). An investment you enter
-always wins, and an explicit subsidy of 0 is kept.
+always wins, and an explicit subsidy of 0 is kept. With the option `battery_investment_require_configured` on (default off), an empty amount is shown as unknown (`battery_investment_not_configured`) in the finance figures instead; the wear cost and the plan still use the default.
 
 ### Subsidy received · Other one-time credit
 
