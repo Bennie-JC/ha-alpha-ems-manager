@@ -2096,7 +2096,10 @@ async def test_the_finance_seal_with_discharge_fields_leaves_the_plan_and_writes
     )
 
     await c._async_backup_reserve_step(_NOW)
-    mod.AlphaEmsCoordinator._seal_finance_row(c, day, None, None)
+    # The day record carries the interval count the export revenue is matched to
+    # (#4735).
+    record = SimpleNamespace(interval_count=96)
+    mod.AlphaEmsCoordinator._seal_finance_row(c, day, record, None)
     row = c.finance_day_store.get_row(day.isoformat())
     assert row is not None  # the real seal ran
     assert (row["discharge_value_eur"] is not None) is with_value
