@@ -410,6 +410,45 @@ def test_week_net_result_is_sum_of_three_days_and_empty_is_none():
     assert group["complete_days"] == 1
 
 
+def test_month_price_revaluation_is_summed_and_reconciles_stored_value():
+    # Opening stock S, closing stock E and stored-value rate r per day; each day
+    # opens where the previous one closed. Stored value of a day is (E - S) * r
+    # and its revaluation is S * (r - r_previous_day).
+    r0 = 0.10
+    days = [(2.0, 5.0, 0.12), (5.0, 3.0, 0.20), (3.0, 4.0, 0.15)]
+    rows = []
+    prev = r0
+    for i, (start, end, rate) in enumerate(days):
+        rows.append(
+            _row(
+                date(2026, 3, 2 + i),
+                **_extras(
+                    stored_value_eur=(end - start) * rate,
+                    price_revaluation_eur=start * (rate - prev),
+                ),
+            )
+        )
+        prev = rate
+    month = aggregate(rows, "month")["2026-03"]
+    reval = sum(
+        s * (r - p) for (s, _, r), p in zip(days, [r0, 0.12, 0.20], strict=True)
+    )
+    assert month["price_revaluation_eur"] == pytest.approx(reval)
+    # Sign: day stored values PLUS the summed revaluation equal the stock
+    # change valued at the end rate, minus the opening stock at the rate before
+    # the first day (the month figure at the end rate: E_n*r_n - S_1*r_0).
+    assert month["stored_value_eur"] + month["price_revaluation_eur"] == pytest.approx(
+        days[-1][1] * days[-1][2] - days[0][0] * r0
+    )
+    # Missing stays None, never 0; a partial month sums the days that have it.
+    none_rows = [_row(date(2026, 3, 2), **_extras(price_revaluation_eur=None))]
+    assert aggregate(none_rows, "month")["2026-03"]["price_revaluation_eur"] is None
+    partial = [*none_rows, _row(date(2026, 3, 3), **_extras(price_revaluation_eur=0.4))]
+    assert aggregate(partial, "month")["2026-03"][
+        "price_revaluation_eur"
+    ] == pytest.approx(0.4)
+
+
 def test_coverage_fields_round_trip_and_old_rows_decode_to_none():
     row = _row(date(2026, 3, 1))
     data = encode_row(row)
@@ -1676,6 +1715,22 @@ def test_year_record_unknown_is_not_zero():
     assert year["unknown_days"] == 2 and year["days"] == 3
     only_unknown = day_history.build_period_records([_prow("2026-02-10", None)])
     assert only_unknown["years"]["2026"]["actual_net_cost_eur"] is None
+
+
+def test_period_records_ignore_price_revaluation():
+    # A day whose only euro value is the revaluation stays unknown in the stored
+    # period record, and the record gets no revaluation key.
+    only_reval = FinanceDay(date="2026-05-01", price_revaluation_eur=0.4)
+    rec = day_history.build_period_records([only_reval])
+    month = rec["months"]["2026-05"]
+    assert month["unknown_days"] == 1
+    assert rec["years"]["2026"]["unknown_days"] == 1
+    assert "price_revaluation_eur" not in month
+    assert "price_revaluation_eur" not in rec["years"]["2026"]
+    # aggregate() still sums it
+    assert aggregate([only_reval], "month")["2026-05"][
+        "price_revaluation_eur"
+    ] == pytest.approx(0.4)
 
 
 def test_unknown_and_incomplete_days_counted():

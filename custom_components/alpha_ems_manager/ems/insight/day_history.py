@@ -70,6 +70,7 @@ AGGREGATE_EXTRA_FIELDS = (
     "stored_value_eur",
     "net_result_eur",
     "conversion_loss_eur",
+    "price_revaluation_eur",
     *BENEFIT_FIELDS,
 )
 #: Measured day flows (kWh); stored on the row, never summed or required.
@@ -103,7 +104,7 @@ CYCLE_FIELDS = (
 )
 #: Information and check fields of the row. They are not part of
 #: ``NUMERIC_FIELDS`` or ``REQUIRED_FIELDS``, so they never change ``complete``.
-#: Four of them are summed in the aggregates (``AGGREGATE_EXTRA_FIELDS``) so a
+#: Five of them are summed in the aggregates (``AGGREGATE_EXTRA_FIELDS``) so a
 #: week total reconciles with the sensor sums; that still never changes
 #: ``complete``. ``conversion_loss_eur`` is not added to anything else; the loss
 #: is already inside the realised grid flows, so ``cash_saving_eur`` is net of it.
@@ -1258,10 +1259,15 @@ def aggregate(rows: Iterable[FinanceDay], by: str) -> dict[str, dict[str, Any]]:
 
 #: Decimals kept in a stored period record (stable sums, idempotent rebuilds).
 PERIOD_DECIMALS = 6
+#: The price revaluation is summed by ``aggregate()`` only; the stored period
+#: records keep their field set and their ``unknown_days`` rule.
+_PERIOD_EXTRA_FIELDS = tuple(
+    n for n in AGGREGATE_EXTRA_FIELDS if n != "price_revaluation_eur"
+)
 #: Euro fields and measured flows a month or year record sums.
-PERIOD_SUM_FIELDS = (*NUMERIC_FIELDS, *AGGREGATE_EXTRA_FIELDS, *FLOW_FIELDS)
+PERIOD_SUM_FIELDS = (*NUMERIC_FIELDS, *_PERIOD_EXTRA_FIELDS, *FLOW_FIELDS)
 #: Euro fields that decide whether a day carries any financial data at all.
-_PERIOD_EURO_FIELDS = (*NUMERIC_FIELDS, *AGGREGATE_EXTRA_FIELDS)
+_PERIOD_EURO_FIELDS = (*NUMERIC_FIELDS, *_PERIOD_EXTRA_FIELDS)
 
 
 def _period_round(value: float | None) -> float | None:
