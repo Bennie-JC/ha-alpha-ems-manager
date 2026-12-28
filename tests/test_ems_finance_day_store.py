@@ -546,6 +546,24 @@ async def test_seal_row_carries_end_inventory_comparison(
     assert "realised_end_soc_kwh" not in row
 
 
+async def test_seal_row_gets_regime_and_source_at_the_call_site(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    store = await _restart(hass)
+    for day, regime in (
+        (date(2026, 12, 31), "netting_2026"),
+        (date(2027, 1, 1), "post_netting_2027"),
+    ):
+        coord = _fake_coordinator(day, store)
+        AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+        row = store.get_row(day.isoformat())
+        assert row["regime"] == regime
+        assert row["data_source"] == "sealed"
+
+
 async def test_day_close_seals_row_dst(hass: HomeAssistant, monkeypatch: Any) -> None:
     from custom_components.alpha_ems_manager import coordinator as mod
 
