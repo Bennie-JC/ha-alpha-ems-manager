@@ -1065,7 +1065,19 @@ SIX_FIGURE_NAMES: tuple[str, ...] = (
     "battery_benefit_eur",
     "ems_extra_eur",
 )
-SIX_FIGURE_SCOPES: tuple[str, ...] = ("day", "month", "year")
+SIX_FIGURE_SCOPES: tuple[str, ...] = (
+    "day",
+    "month",
+    "year",
+    "yesterday",
+    "last_month",
+    "last_year",
+    "lifetime",
+)
+#: The running day has no read-only source: finance rows hold sealed days only.
+SIX_FIGURE_TODAY_REASON = (
+    "today is not sealed yet: finance rows hold sealed days only, no value is guessed"
+)
 
 
 def flat_six_figures(six: dict[str, Any]) -> dict[str, Any]:
@@ -1080,7 +1092,9 @@ def flat_six_figures(six: dict[str, Any]) -> dict[str, Any]:
     attrs: dict[str, Any] = {"six_figures_regime": regime}
     for scope in SIX_FIGURE_SCOPES:
         block = ((six.get(scope) or {}).get("by_regime") or {}).get(regime) or {}
-        scope_reason = (six.get(scope) or {}).get("reason") or "no sealed day"
+        scope_reason = (six.get(scope) or {}).get("reason") or (
+            "no sealed day of the current regime in this period"
+        )
         for name in SIX_FIGURE_NAMES:
             figure = block.get(name)
             key = f"{scope}_{name}"
@@ -1091,6 +1105,9 @@ def flat_six_figures(six: dict[str, Any]) -> dict[str, Any]:
             attrs[key] = figure.get("value")
             if figure.get("value") is None:
                 attrs[f"{key}_reason"] = figure.get("reason") or "no value"
+    for name in SIX_FIGURE_NAMES:
+        attrs[f"today_{name}"] = None
+        attrs[f"today_{name}_reason"] = SIX_FIGURE_TODAY_REASON
     return attrs
 
 

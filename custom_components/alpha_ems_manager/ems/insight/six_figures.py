@@ -138,17 +138,27 @@ def _scope(
     }
 
 
+def _empty(reason: str) -> dict[str, Any]:
+    return {"value": None, "reason": reason}
+
+
+def _prev_month(d: date) -> tuple[int, int]:
+    return (d.year - 1, 12) if d.month == 1 else (d.year, d.month - 1)
+
+
 def six_figures(
     days: Sequence[FinanceDay],
     regime_of: Callable[[date], str],
 ) -> dict[str, Any]:
-    """Return ``{day, month, year}`` scopes, each with one block per regime.
+    """Return the scopes, each with one block per regime.
 
     ``day`` is the newest dated day; ``month`` and ``year`` are the calendar
-    month and year of that day (up to it). Without any dated day every scope
-    is ``None`` with a ``reason``. ``regime_of`` is required: the caller passes
-    ``ems_runtime.missed.regime_of`` (insight modules import nothing outside
-    the insight package).
+    month and year of that day (up to it). ``yesterday`` is the day before the
+    newest day, ``last_month`` and ``last_year`` the previous calendar month and
+    year of the newest day, ``lifetime`` every dated day. A scope without any
+    day is ``None`` with a ``reason`` (never 0). ``regime_of`` is required: the
+    caller passes ``ems_runtime.missed.regime_of`` (insight modules import
+    nothing outside the insight package).
     """
     dated: list[tuple[date, FinanceDay]] = []
     for d in days:
@@ -156,20 +166,39 @@ def six_figures(
             dated.append((date.fromisoformat(d.date), d))
         except (TypeError, ValueError):
             continue
+    names = (
+        "day",
+        "month",
+        "year",
+        "yesterday",
+        "last_month",
+        "last_year",
+        "lifetime",
+    )
     if not dated:
-        empty = {"value": None, "reason": "no dated sealed day"}
-        return {"day": empty, "month": empty, "year": empty, "unit": UNIT}
+        empty = _empty("no dated sealed day")
+        return {**dict.fromkeys(names, empty), "unit": UNIT}
     newest = max(p for p, _ in dated)
-    return {
-        "unit": UNIT,
-        "day": _scope([x for x in dated if x[0] == newest], regime_of),
-        "month": _scope(
-            [
-                x
-                for x in dated
-                if (x[0].year, x[0].month) == (newest.year, newest.month)
-            ],
-            regime_of,
+    previous = date.fromordinal(newest.toordinal() - 1)
+    last_month = _prev_month(newest)
+    periods: dict[str, tuple[Callable[[date], bool], str]] = {
+        "day": (lambda p: p == newest, "no sealed day"),
+        "month": (
+            lambda p: (p.year, p.month) == (newest.year, newest.month),
+            "no sealed day this month",
         ),
-        "year": _scope([x for x in dated if x[0].year == newest.year], regime_of),
+        "year": (lambda p: p.year == newest.year, "no sealed day this year"),
+        "yesterday": (lambda p: p == previous, "no sealed day yesterday"),
+        "last_month": (
+            lambda p: (p.year, p.month) == last_month,
+            "no sealed day last month",
+        ),
+        "last_year": (lambda p: p.year == newest.year - 1, "no sealed day last year"),
+        "lifetime": (lambda p: True, "no sealed day"),
     }
+    out: dict[str, Any] = {"unit": UNIT}
+    for name in names:
+        match, reason = periods[name]
+        picked = [x for x in dated if match(x[0])]
+        out[name] = _scope(picked, regime_of) if picked else _empty(reason)
+    return out
