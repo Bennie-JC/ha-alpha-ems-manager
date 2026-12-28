@@ -2026,7 +2026,7 @@ async def test_hold_settlements_block_is_reported(
     assert (first["leak_kwh"], first["leak_eur_indicative"]) == (0.5, 0.07)
     assert first["leak_reason"] is None
     assert block["recent"][1]["leak_kwh"] is None
-    assert block["schema"] == 2
+    assert block["schema"] == 3
     for lang in ("en", "nl"):
         text = (
             Path(__file__).parent.parent / "docs" / lang / "diagnostics.md"
