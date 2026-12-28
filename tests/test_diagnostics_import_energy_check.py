@@ -6,8 +6,13 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager import diagnostics as diag
+from custom_components.alpha_ems_manager.diagnostics import (
+    async_get_config_entry_diagnostics,
+)
 from custom_components.alpha_ems_manager.ems.insight.day_history import (
     FinanceDay,
     encode_row,
@@ -129,3 +134,28 @@ async def test_finance_days_sums_and_rows_are_unchanged(monkeypatch):
     assert json.dumps(block, default=str, sort_keys=True) == before
     assert block["rows"] == rows
     assert "import_energy_check" not in block
+
+
+async def test_report_carries_the_block_and_leaves_finance_days_unchanged(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, monkeypatch
+) -> None:
+    """Through the real call site: the attach in the diagnostics report."""
+    coordinator = setup_integration.runtime_data
+    rows = [_row(import_kwh=43.27)]
+    coordinator.finance_day_store = SimpleNamespace(
+        rows=lambda: list(rows), period_records=lambda: {}
+    )
+    _patch_pairs(monkeypatch, {"p1_import": (100.0, 148.29), "reasons": {}})
+    expected = diag._finance_days_block(coordinator)
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    finance = payload["finance_days"]
+    (day,) = finance["import_energy_check"]["days"]
+    assert day["date"] == DAY
+    assert day["row_import_kwh"] == 43.27
+    assert day["p1_counter_delta_kwh"] == pytest.approx(48.29)
+    assert day["difference_kwh"] == pytest.approx(-5.02)
+    rest = {k: v for k, v in finance.items() if k != "import_energy_check"}
+    assert json.dumps(rest, default=str, sort_keys=True) == json.dumps(
+        expected, default=str, sort_keys=True
+    )
+    assert finance["rows"] == rows
