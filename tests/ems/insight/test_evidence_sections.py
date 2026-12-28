@@ -1057,3 +1057,14 @@ def test_history_entry_without_any_grid_value_and_keys_in_every_row() -> None:
         assert row["grid_net_kwh"] is None
         for key in ("grid_net_source", "grid_net_sample_mean_kwh", "grid_net_samples"):
             assert key in row and row[key] is None
+
+
+def test_battery_allocation_section_name_and_merge_quarter() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
+        SECTION_BATTERY_ALLOCATION,
+    )
+
+    assert SECTION_BATTERY_ALLOCATION == "battery_allocation"
+    merged = merge_quarter(None, "10:15", {"a": 1})
+    merged = merge_quarter(merged, "10:00", {"a": 2})
+    assert list(merged["quarters"]) == ["10:00", "10:15"]

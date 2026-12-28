@@ -54,6 +54,10 @@ BLOCKER_EXECUTION_NOT_ENABLED = REFUSE_EXECUTION_NOT_ENABLED
 BLOCKER_DRY_RUN = "dry_run"
 BLOCKER_OWNER_NOT_AUTOMATIC = REFUSE_OWNER_NOT_AUTOMATIC
 BLOCKER_ACTION_NOT_EXECUTABLE = "action_not_executable"
+#: ``battery_start_refusal`` value with its own text (the dead-man refusal).
+START_REFUSED_DEADMAN_NOT_SHORT = "deadman_not_short"
+#: The plan row asks for a command but the start branch refused it (#4807).
+BLOCKER_START_REFUSED = "start_refused"
 BLOCKER_CONTROL_DISABLED = "control_disabled"
 BLOCKER_SHADOW_FORCED = "shadow_forced"
 #: EV only: permitted and Live, but ``ev_control_stage`` is not ``live``.
@@ -98,6 +102,9 @@ class SteeringFacts:
     blocked_unconfirmed_tariffs: bool = False
     battery_owner_automatic: bool = False
     battery_action_executable: bool = False
+    #: Why the newest start of the open quarter was refused while the plan row
+    #: asks for a command (for example ``deadman_not_short``); ``None`` otherwise.
+    battery_start_refusal: str | None = None
     ev_control_enabled: bool = False
     ev_owner_automatic: bool = False
     #: The EV shadow gate is closed (``ev_control_stage`` is not ``live``).
@@ -176,7 +183,14 @@ def _battery(f: SteeringFacts) -> list[Blocker]:
     if not f.battery_owner_automatic:
         out.append(_b(COMPONENT_BATTERY, BLOCKER_OWNER_NOT_AUTOMATIC))
     if not f.battery_action_executable:
-        out.append(_b(COMPONENT_BATTERY, BLOCKER_ACTION_NOT_EXECUTABLE))
+        if f.battery_start_refusal:
+            blocker = _b(COMPONENT_BATTERY, BLOCKER_START_REFUSED)
+            if f.battery_start_refusal == START_REFUSED_DEADMAN_NOT_SHORT:
+                # Own text that names the unconfirmed short dead-man timer.
+                blocker = replace(blocker, reason_key=f"{blocker.reason_key}_deadman")
+            out.append(replace(blocker, params=(("refusal", f.battery_start_refusal),)))
+        else:
+            out.append(_b(COMPONENT_BATTERY, BLOCKER_ACTION_NOT_EXECUTABLE))
     return out
 
 

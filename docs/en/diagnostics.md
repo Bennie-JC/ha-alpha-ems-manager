@@ -189,6 +189,31 @@ row, window or campaign target was reached is a completion and writes no record,
 does a stop at or after the row's end. A run younger than 120 s keeps its extra records for a
 `quarter_expired` stop that was prevented or carried out. One stop writes one record.
 
+## Was a start refused? (`start_refused` records)
+
+**Look in:** the dispatch gap report (`kind: start_refused`)
+
+When the start branch of the execution step arms nothing for an executable plan row, it writes
+one `start_refused` record with `at`, `reason` (for example `deadman_not_short`, `sign_mismatch`,
+`zero_setpoint`, `no_setpoint`, `cutoff_below_inverter`, or the Mode 1 floor refusal),
+`explanation` (one plain sentence for the reason) and `quarter_start` (UTC start of the quarter
+of the refusal). It writes one record per quarter and reason: repeated refusals with the same reason
+in the same quarter add nothing. The record only reports; it changes no write and no plan row.
+The same refusal also stays in `control.events` (`branch: start`).
+
+## Why does a row-size figure still read the size of an earlier row? (`completed_quarters`)
+
+**Look in:** `execution.quarter.completed_quarters[].planned_battery_kwh`
+
+This list is history: one entry per row that was started and closed, with the row's planned
+battery energy at the time (`planned_battery_kwh`) and what was measured (`realized_battery_kwh`).
+A refused start (see the `start_refused` records) opens no new row, so while starts are refused
+the newest entry stays the last started row, for example 2.5 kWh, next to later admitted rows of
+1.74 and 2.0 kWh. That is correct, not a stale figure. The figures of the open quarter
+(`quarter.battery_target_this_quarter_kwh`, `battery_realized_this_quarter_kwh`) follow the
+admitted row of the current quarter. The figures of the whole run (`execution.target`,
+`execution.progress`, `carried.run.battery_target_kwh`) cover the run window, not one row.
+
 ---
 
 ## Which dispatch mode ran, and was its dead-man applied?
@@ -523,6 +548,8 @@ The 7/14/30-day windows of `performance_windows` also carry `ev_sessions` (next 
 The finance KPIs of a `performance_windows` window use only days that share the reference day's assumptions (wear rate, stored-value rate and `efficiency_source`). A sealed day always carries an `efficiency_source`: `unresolved` when the efficiency resolver failed at the seal. A day sealed without one (older rows) is labelled once at a later pass as `backfill:<source>` (`last_trusted`, `learned` or `override`; never `default`, and never an expired `last_trusted`, older than 30 days), using today's resolution; it stays `null` with `reasons.efficiency_source` otherwise. A backfilled day is compared by its underlying source (the `backfill:` prefix removed), so it stays in the window when that equals the reference day's source and is excluded (`assumption_tuple_mismatch`) when it differs; an `unresolved` day counts as a source of its own. Each window reports `backfilled_days` (kept days with a backfilled label) and the same count in `exclusion_causes.backfilled_days`, so a backfilled day is never presented as natively trusted.
 
 The `purchase_value` block shows what the energy in the battery originally cost (a sunk cost, display only: it feeds no decision, no reserve and no inverter write). The inventory is fed once per closed quarter from the metered DC charge and discharge and the quarter prices: grid-charged energy at the import price, PV-charged energy at the export price floored at zero. A discharge removes kWh at the running average, so it never changes the average price. The inventory is stored on its own and survives a restart and an update. Fields: `average_price_eur_kwh` (average original price per DC kWh), `total_value_eur` (kWh times the average price), `cost_per_available_kwh_eur` (average price divided by the one-way efficiency, plus the wear rate), `kwh` (DC kWh in the inventory) and `reason`. A figure that is unknown is `null` and `reason` names the code (for example `unknown_price`, `unknown_flow`, `empty_stock`, `unknown_efficiency`, `unknown_wear`), never 0. After a restart the stored state-of-charge is compared with the measured one; when they differ by more than 10 % of the battery capacity the inventory is unknown with `reason` `soc_mismatch`. Without a store, `reason` is `not_available`. The same view is the attribute `purchase_value` of the decision explanation sensor.
+
+The `battery_flow_register` block is the year-to-date register of how the battery was charged and discharged (record only: it feeds no plan, decision or inverter write, label `estimated`). `year` is the local calendar year. `grid_charge_kwh` and `pv_charge_kwh` are the DC charge from the grid and from own PV, `battery_to_grid_kwh` and `battery_to_house_kwh` the discharge that went to the grid and to the house, each summed from the evidence `battery_allocation` quarter records from 1 January to today. Only quarters with a known figure are summed; an unknown quarter is a coverage gap, never 0. `quarters_recorded` is the number of quarters with at least one known figure, `quarters_expected` the number of quarters from the later of 1 January 00:00 local and the first recorded quarter up to the last closed quarter, and `coverage_ratio` is `quarters_recorded / quarters_expected` (`None` when nothing is expected). A total that is unknown is `None` with `reason` (`no_evidence_store`, `no_quarters`, `no_known_figures`, `read_failed`) or an entry in `field_reasons`. The block never raises and never writes.
 
 Rows are schema 2. Two stored row fields feed the blocks below: `hindsight_cost_eur` (the theoretical cost of the day) and `fault_causes` (execution cost in EUR per fault cause: `not_commanded`, `not_executed`, `discharged_instead`, `hold_leak`). Rows sealed before schema 2 carry `null` (or an empty `fault_causes`) with a reason in `reasons`; they are never read as 0.
 

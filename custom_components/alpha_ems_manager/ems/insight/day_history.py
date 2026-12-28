@@ -84,6 +84,19 @@ FLOW_FIELDS = (
     "ev_kwh",
     "conversion_loss_kwh",
 )
+#: Battery flow allocation day totals (kWh, label ``estimated``): summed from the
+#: day's ``battery_allocation`` quarter records. Stored on the row, never summed
+#: over periods, never required and never in ``FLOW_FIELDS`` (the idle residual
+#: reads ``FLOW_FIELDS[:4]``). ``None`` with a reason when no quarter has a value.
+ALLOCATION_FIELDS = (
+    "grid_charge_kwh",
+    "pv_charge_kwh",
+    "battery_to_grid_kwh",
+    "battery_to_house_kwh",
+)
+#: Number of quarter records the allocation totals were summed from.
+ALLOCATION_COUNT_FIELD = "allocation_quarters_recorded"
+REASON_NO_ALLOCATION = "no_allocation"
 #: Information-only discharge figures; stored on the row, never summed or
 #: required. Like the flows they name a reason only on a row sealed with flows.
 DISCHARGE_FIELDS = (
@@ -216,6 +229,10 @@ EXTRA_FIELDS = (
     # battery on its DC side, and the modelled inverter conversion loss. They
     # stay out of the required set, so ``complete`` never depends on them.
     *FLOW_FIELDS,
+    # Battery flow allocation day totals and their quarter count (additive, label
+    # ``estimated``); ``None`` on an old or reconstructed row.
+    *ALLOCATION_FIELDS,
+    ALLOCATION_COUNT_FIELD,
     # Idle-day measurement (see ``idle_residual``); information only.
     *IDLE_RESIDUAL_FIELDS,
     # Settled charge cycles that ended on the day (see ``cycle_detection``):
@@ -256,6 +273,7 @@ COUNT_EXTRA_FIELDS = (
     "expected_quarters",
     "cycle_count",
     "tax_year",
+    ALLOCATION_COUNT_FIELD,
 )
 #: Tolerance of the sum check, in EUR.
 SUM_CHECK_TOLERANCE_EUR = 0.01
@@ -268,6 +286,8 @@ REASON_REGRET_NOT_STORED = "regret_not_stored"
 REASON_ISSUED_STEP_MISSING = "issued_step_missing"
 #: Extras that carry no ``no_input`` reason when absent (a ``None`` is simply old).
 _NO_REASON_EXTRAS = (
+    *ALLOCATION_FIELDS,  # the reasons are set from the ``allocation`` keyword
+    ALLOCATION_COUNT_FIELD,
     *END_INVENTORY_FIELDS,  # the reasons are set by ``end_inventory``
     "baseline_gap_eur",
     "day_path_gap_eur",
@@ -447,6 +467,13 @@ class FinanceDay:
     discharge_dc_kwh: float | None = None
     ev_kwh: float | None = None
     conversion_loss_kwh: float | None = None
+    #: Battery flow allocation day totals (kWh, estimated) and the number of
+    #: quarter records behind them (``ALLOCATION_FIELDS``). ``None`` with a reason.
+    grid_charge_kwh: float | None = None
+    pv_charge_kwh: float | None = None
+    battery_to_grid_kwh: float | None = None
+    battery_to_house_kwh: float | None = None
+    allocation_quarters_recorded: int | None = None
     #: Idle-day residual (``idle_residual``): EUR and kWh, ``None`` with a reason.
     idle_residual_eur: float | None = None
     idle_residual_kwh: float | None = None
@@ -837,6 +864,48 @@ def planned_cost_from_regret(
     return None, str(step.get("reason") or REASON_ISSUED_STEP_MISSING)
 
 
+def _count(raw: Any) -> int | None:
+    """A non-negative whole count, else ``None``."""
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        return None
+    return raw
+
+
+def sum_allocation_day(section: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Sum one day's ``battery_allocation`` section into the row inputs.
+
+    Per field only quarters with a known (finite, non-negative) figure count; a
+    field without any known figure is ``None`` with a reason (never 0), so an
+    unrecorded quarter is a gap and not a zero. ``allocation_quarters_recorded``
+    is the number of quarter entries, which makes a short day visible.
+    """
+    quarters = section.get("quarters") if isinstance(section, Mapping) else None
+    entries = [q for q in (quarters or {}).values() if isinstance(q, Mapping)]
+    out: dict[str, Any] = {
+        ALLOCATION_COUNT_FIELD: len(entries),
+        "reasons": {},
+    }
+    for name in ALLOCATION_FIELDS:
+        known = [
+            v
+            for v in (_finite(q.get(name)) for q in entries)
+            if v is not None and v >= 0
+        ]
+        out[name] = round(sum(known), 6) if known else None
+        if not known:
+            out["reasons"][name] = (
+                REASON_NO_ALLOCATION
+                if not entries
+                else (
+                    next(
+                        (str(q["reason"]) for q in entries if q.get("reason")),
+                        REASON_NO_ALLOCATION,
+                    )
+                )
+            )
+    return out
+
+
 def build_day_row(
     date: date_type | str,
     version: str | None,
@@ -883,8 +952,12 @@ def build_day_row(
     export_revenue_eur: float | None = None,
     no_solar_no_battery_cost: float | None = None,
     no_solar_no_battery_reason: str = "",
+    allocation: Mapping[str, Any] | None = None,
 ) -> FinanceDay:
     """The row of one day.
+
+    ``allocation`` is ``sum_allocation_day`` of the day's quarter records; a row
+    built without it keeps the allocation fields ``None`` and names no reason.
 
     ``evaluation`` is the stored ``daily_evaluation`` record (realised, baseline
     and regret). ``no_battery_cost`` is the measured
@@ -969,6 +1042,8 @@ def build_day_row(
         "discharge_wear_eur": _finite(discharge_wear_eur),
         "discharge_saving_eur": _finite(discharge_saving_eur),
         **{name: _finite((flows or {}).get(name)) for name in FLOW_FIELDS},
+        **{name: _finite((allocation or {}).get(name)) for name in ALLOCATION_FIELDS},
+        ALLOCATION_COUNT_FIELD: _count((allocation or {}).get(ALLOCATION_COUNT_FIELD)),
     }
     if (
         extras["cash_saving_eur"] is not None
@@ -1005,6 +1080,14 @@ def build_day_row(
         for name in (*FLOW_FIELDS, *DISCHARGE_FIELDS, "boiler_kwh"):
             if extras[name] is None:
                 reasons[name] = REASON_NO_INPUT
+
+    if allocation is not None:
+        given_reasons = allocation.get("reasons")
+        for name in ALLOCATION_FIELDS:
+            if extras[name] is None:
+                reasons[name] = str(
+                    (given_reasons or {}).get(name) or REASON_NO_ALLOCATION
+                )
 
     idle_eur, idle_kwh, idle_eur_reason, idle_kwh_reason = idle_residual(
         extras["cash_saving_eur"],

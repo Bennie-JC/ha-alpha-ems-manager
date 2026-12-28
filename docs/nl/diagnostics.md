@@ -191,6 +191,32 @@ omdat het rij-, venster- of campagnedoel bereikt is, is een afronding en schrijf
 als een stop op of na het einde van de rij. Een run jonger dan 120 s houdt zijn extra records
 voor een voorkomen of uitgevoerde `quarter_expired`-stop. Eén stop schrijft één record.
 
+## Is een start geweigerd? (`start_refused`-records)
+
+**Kijk in:** het dispatch-gaprapport (`kind: start_refused`)
+
+Als de startstap van de uitvoering niets inschakelt voor een uitvoerbare planrij, schrijft hij
+één `start_refused`-record met `at`, `reason` (bijvoorbeeld `deadman_not_short`, `sign_mismatch`,
+`zero_setpoint`, `no_setpoint`, `cutoff_below_inverter`, of de weigering van de Mode 1-drempel),
+`explanation` (één gewone zin bij de reden) en `quarter_start` (UTC-start van het kwartier van de
+weigering). Het schrijft één record per kwartier en reden: een herhaalde weigering met dezelfde
+reden in hetzelfde kwartier voegt niets toe. Het record meldt alleen; het wijzigt geen schrijfactie
+en geen planrij. Dezelfde weigering blijft ook in `control.events` (`branch: start`).
+
+## Waarom toont een rijgrootte nog de grootte van een eerdere rij? (`completed_quarters`)
+
+**Kijk in:** `execution.quarter.completed_quarters[].planned_battery_kwh`
+
+Deze lijst is historie: één regel per rij die gestart en afgesloten is, met de geplande
+batterij-energie van de rij op dat moment (`planned_battery_kwh`) en wat gemeten is
+(`realized_battery_kwh`). Een geweigerde start (zie de `start_refused`-records) opent geen nieuwe
+rij, dus zolang starts geweigerd worden blijft de nieuwste regel de laatst gestarte rij, bijvoorbeeld
+2,5 kWh, naast latere toegelaten rijen van 1,74 en 2,0 kWh. Dat is juist, geen verouderd cijfer.
+De cijfers van het open kwartier (`quarter.battery_target_this_quarter_kwh`,
+`battery_realized_this_quarter_kwh`) volgen de toegelaten rij van het huidige kwartier. De cijfers
+van de hele run (`execution.target`, `execution.progress`, `carried.run.battery_target_kwh`)
+gelden voor het runvenster, niet voor één rij.
+
 ---
 
 ## Welke dispatchmodus liep en is de dead-man toegepast?
@@ -530,6 +556,8 @@ De 7/14/30-dagenvensters van `performance_windows` tonen ook `ev_sessions` (naas
 De financiele KPI's van een `performance_windows`-venster gebruiken alleen dagen met dezelfde aannames als de referentiedag (slijtagetarief, opgeslagen-waardetarief en `efficiency_source`). Een afgesloten dag heeft altijd een `efficiency_source`: `unresolved` als de rendementsbepaling bij het afsluiten faalde. Een dag die zonder bron is afgesloten (oudere rijen) krijgt bij een latere ronde eenmalig het label `backfill:<bron>` (`last_trusted`, `learned` of `override`; nooit `default` en nooit een verlopen `last_trusted`, ouder dan 30 dagen), op basis van de huidige bepaling; anders blijft hij `null` met `reasons.efficiency_source`. Een aangevulde dag wordt vergeleken op de onderliggende bron (zonder het voorvoegsel `backfill:`): hij blijft in het venster als die gelijk is aan de bron van de referentiedag en valt af (`assumption_tuple_mismatch`) als ze verschilt; een `unresolved`-dag telt als een eigen bron. Elk venster meldt `backfilled_days` (meegetelde dagen met een aangevuld label) en hetzelfde aantal in `exclusion_causes.backfilled_days`, zodat een aangevulde dag nooit als van nature betrouwbaar wordt voorgesteld.
 
 Het blok `purchase_value` toont wat de energie in de batterij oorspronkelijk kostte (een sunk cost, alleen weergave: het voedt geen beslissing, geen reserve en geen omvormerschrijfactie). De voorraad wordt één keer per afgesloten kwartier gevoed uit de gemeten DC-lading en -ontlading en de kwartierprijzen: uit het net geladen energie tegen de importprijs, met PV geladen energie tegen de exportprijs begrensd op nul. Een ontlading haalt kWh weg tegen het lopende gemiddelde, dus de gemiddelde prijs verandert er nooit door. De voorraad staat in een eigen opslag en blijft bestaan na een herstart en een update. Velden: `average_price_eur_kwh` (gemiddelde oorspronkelijke prijs per DC-kWh), `total_value_eur` (kWh maal de gemiddelde prijs), `cost_per_available_kwh_eur` (gemiddelde prijs gedeeld door het enkelvoudige rendement, plus het slijtagetarief), `kwh` (DC-kWh in de voorraad) en `reason`. Een onbekend cijfer is `null` en `reason` noemt de code (bijvoorbeeld `unknown_price`, `unknown_flow`, `empty_stock`, `unknown_efficiency`, `unknown_wear`), nooit 0. Na een herstart wordt de opgeslagen laadtoestand vergeleken met de gemeten; verschillen ze meer dan 10 % van de batterijcapaciteit, dan is de voorraad onbekend met `reason` `soc_mismatch`. Zonder store is `reason` `not_available`. Dezelfde weergave is het attribuut `purchase_value` van de beslissingsuitleg-sensor.
+
+Het blok `battery_flow_register` is het jaar-tot-nu-register van hoe de batterij is geladen en ontladen (alleen registratie: het voedt geen plan, beslissing of omvormerschrijfactie, label `estimated`). `year` is het lokale kalenderjaar. `grid_charge_kwh` en `pv_charge_kwh` zijn de DC-lading van het net en van eigen PV, `battery_to_grid_kwh` en `battery_to_house_kwh` de ontlading naar het net en naar het huis, elk opgeteld uit de kwartierrecords van de evidence-sectie `battery_allocation` van 1 januari tot vandaag. Alleen kwartieren met een bekende waarde tellen mee; een onbekend kwartier is een dekkingsgat, nooit 0. `quarters_recorded` is het aantal kwartieren met minstens één bekende waarde, `quarters_expected` het aantal kwartieren vanaf de latere van 1 januari 00:00 lokaal en het eerste geregistreerde kwartier tot het laatst afgesloten kwartier, en `coverage_ratio` is `quarters_recorded / quarters_expected` (`None` als er niets verwacht wordt). Een onbekend totaal is `None` met `reason` (`no_evidence_store`, `no_quarters`, `no_known_figures`, `read_failed`) of een regel in `field_reasons`. Het blok faalt nooit en schrijft nooit.
 
 Rijen hebben schema 2. Twee opgeslagen rijvelden voeden de onderstaande blokken: `hindsight_cost_eur` (de theoretische kosten van de dag) en `fault_causes` (uitvoeringskosten in EUR per foutoorzaak: `not_commanded`, `not_executed`, `discharged_instead`, `hold_leak`). Rijen van vóór schema 2 hebben `null` (of een lege `fault_causes`) met een reden in `reasons`; ze worden nooit als 0 gelezen.
 
