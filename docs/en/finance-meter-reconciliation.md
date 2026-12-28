@@ -5,7 +5,8 @@ compares the finance day rows with the hourly meter statistics of a Home
 Assistant snapshot, per day.
 
 ```
-python -m scripts.finance_meter_reconciliation --snapshot <dir> [--map <file>] [--out <file>]
+python -m scripts.finance_meter_reconciliation --snapshot <dir> [--map <file>] [--out <file>] \
+    [--price-eur-kwh <price>] [--tolerance-kwh <kWh>]
 ```
 
 It needs no Home Assistant installation: only `ems/insight/meter_basis.py`
@@ -38,3 +39,33 @@ Privacy: output holds aggregates only, built from fixed keys. Entity ids, key
 names and file contents of the snapshot are never echoed, and any output
 string shaped like an entity id is rejected. `--out` refuses any path inside a
 git tree (exit code 2, nothing written). Never commit snapshot data or output.
+
+## Per-day closure
+
+Every day line also carries `p1_net_import_kwh`, `inverter_net_import_kwh`,
+`meter_basis_kwh` (P1 minus inverter, as above),
+`inverter_balance_residual_kwh` (house load + charge - discharge - PV - P1 net
+import), `row_balance_residual_kwh` (the finance row's own closure: PV + import
++ discharge - charge - export - `load_kwh`), `row_status` and `closes`.
+
+- `row_status` is `ok`, `gaps` (a row kWh field is None; the residual is None
+  with a reason) or `missing_finance_row` (no row for that day, never 0).
+- `closes` is `true` only when both residuals are known and within
+  `--tolerance-kwh` (default 0.05). An unknown residual does not close.
+- A summary line with counts (`days`, `non_closing_days`,
+  `missing_finance_row_days`) goes to stderr.
+- A euro column (`meter_basis_eur`) is printed only with `--price-eur-kwh`;
+  there is no assumed price.
+
+### Acceptance re-run on a real snapshot
+
+```
+python -m scripts.finance_meter_reconciliation --snapshot <dir outside repo> --out <file outside repo>
+```
+
+Report aggregates only (no household kWh totals are committed):
+
+```
+days=<n> non_closing_days=<n> missing_finance_row_days=<n>
+row_status gaps=<n>, inverter residual outside tolerance=<n>
+```

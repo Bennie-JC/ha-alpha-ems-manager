@@ -26,6 +26,19 @@ number). ``stored_value_eur`` is reported next to the figures, never inside
 basis (both costs there are the negative of a net return), so they are not
 comparable with each other. A month or year holding days of two tariff regimes
 is reported per regime, never as one mixed sum.
+
+Two informational figures are added next to the six:
+
+* ``feed_in_revenue_eur``: ``export_revenue_eur``, the metered export revenue
+  of the sealed day (``None`` with a reason on rows sealed without it).
+* ``battery_loss_eur``: ``conversion_loss_eur + battery_standby_eur +
+  wear_eur``, each component ``None``-aware (a missing component sets
+  ``partial``, it is never a silent 0). ``basis`` is ``informational``.
+  ``conversion_loss_eur`` and ``battery_standby_eur`` are INSIDE
+  ``cash_saving_eur`` (already in the realised grid flows); ``wear_eur`` is
+  OUTSIDE it and is subtracted. Net return = bill saving - wear (+ stored).
+  The loss figure overlaps bill saving and must never be subtracted from it
+  again: it does not change ``net_return_eur``.
 """
 
 from __future__ import annotations
@@ -77,6 +90,19 @@ _FIGURES: dict[str, tuple[tuple[str, ...], Callable[..., float], str]] = {
         "basis: both are the negative of a net return)",
     ),
 }
+_FIGURES["feed_in_revenue_eur"] = (
+    ("export_revenue_eur",),
+    lambda r: r,
+    "export_revenue_eur: metered export revenue of the sealed day (informational, "
+    "already inside cash_saving_eur)",
+)
+LOSS_BASIS = "informational"
+#: component field -> position relative to ``cash_saving_eur``
+LOSS_COMPONENTS: dict[str, str] = {
+    "conversion_loss_eur": "inside_cash",
+    "battery_standby_eur": "inside_cash",
+    "wear_eur": "outside_cash",
+}
 _STORED_BASIS = (
     "stored_value_eur: value of the stored-energy change, reported "
     "separately from net_return_eur"
@@ -115,10 +141,63 @@ def _figure(days: Sequence[FinanceDay], fields: tuple[str, ...], fn, basis: str)
     }
 
 
+def battery_loss_figure(days: Sequence[FinanceDay]) -> dict[str, Any]:
+    """Informational loss: conversion + standby + wear, with its components.
+
+    Each component is summed over the days that have it; ``partial`` is true when
+    any day lacks any component. Never subtracted from ``cash_saving_eur``.
+    """
+    totals: dict[str, float] = {}
+    used: dict[str, int] = dict.fromkeys(LOSS_COMPONENTS, 0)
+    partial = False
+    for d in days:
+        for f in LOSS_COMPONENTS:
+            v = _num(getattr(d, f, None))
+            if v is None:
+                partial = True
+                continue
+            totals[f] = totals.get(f, 0.0) + v
+            used[f] += 1
+    components = {
+        f: {
+            "value": round(totals[f], 6) if f in totals else None,
+            "position": pos,
+            "days_used": used[f],
+        }
+        for f, pos in LOSS_COMPONENTS.items()
+    }
+    basis = (
+        "informational: conversion_loss_eur + battery_standby_eur + wear_eur; "
+        "conversion and standby are inside cash_saving_eur, wear is outside it; "
+        "not a deduction from net return"
+    )
+    out: dict[str, Any] = {
+        "unit": UNIT,
+        "basis": LOSS_BASIS,
+        "basis_text": basis,
+        "components": components,
+        "partial": partial,
+    }
+    if not totals:
+        out.update(
+            value=None,
+            reason="missing input: " + ", ".join(LOSS_COMPONENTS),
+            days_used=0,
+        )
+        return out
+    out.update(
+        value=round(sum(totals.values()), 6),
+        reason=None,
+        days_used=max(used.values()),
+    )
+    return out
+
+
 def _block(days: Sequence[FinanceDay]) -> dict[str, Any]:
     block: dict[str, Any] = {"days": len(days)}
     for name, (fields, fn, basis) in _FIGURES.items():
         block[name] = _figure(days, fields, fn, basis)
+    block["battery_loss_eur"] = battery_loss_figure(days)
     block["stored_value_eur"] = _figure(
         days, ("stored_value_eur",), lambda s: s, _STORED_BASIS
     )
