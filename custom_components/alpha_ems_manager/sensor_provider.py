@@ -94,6 +94,7 @@ from .ems.insight.return_levels import (
 )
 from .ems.insight.returns import (
     DAYS_PER_YEAR,
+    FORECAST_BASIS,
     DeviceReturn,
     device_return,
     device_roi,
@@ -1245,6 +1246,21 @@ def payback_attributes(
             "recovered_pct": _total_recovered_pct(returns, investments, sealed),
             **_provenance(returns.values()),
             "sealed_days": sealed,
+            **_forecast_roi_attributes(
+                total_investment,
+                math.fsum(r.cumulative_net_eur or 0.0 for r in returns.values())
+                if returns
+                and all(r.cumulative_net_eur is not None for r in returns.values())
+                else None,
+                math.fsum(r.trailing_mean_eur_per_day or 0.0 for r in returns.values())
+                if returns
+                and all(
+                    r.trailing_mean_eur_per_day is not None for r in returns.values()
+                )
+                else None,
+                min((r.sample_days for r in returns.values()), default=0),
+                REASON_INSUFFICIENT_HISTORY,
+            ),
             **_seasonal_attributes(
                 summarize(
                     returns.values(),
@@ -1282,6 +1298,17 @@ def payback_attributes(
             if device not in measured_return_devices()
             and _known_investment(investments.get(device))
             else REASON_NO_INVESTMENT,
+        )
+    )
+    attributes.update(
+        _forecast_roi_attributes(
+            investments.get(device),
+            one.cumulative_net_eur if one is not None else None,
+            one.trailing_mean_eur_per_day if one is not None else None,
+            one.sample_days if one is not None else 0,
+            REASON_NO_REALISED_BENEFIT
+            if device not in measured_return_devices()
+            else REASON_INSUFFICIENT_HISTORY,
         )
     )
     if payback is not None and payback.reason == REASON_INSUFFICIENT_HISTORY:
@@ -1327,6 +1354,48 @@ def _realised_roi_attributes(
         else round(realised.annual_return_pct, 1),
         "annual_return_reason": realised.reason,
     }
+
+
+def _forecast_roi_attributes(
+    investment: float | None,
+    cumulative_net: float | None,
+    trailing_mean: float | None,
+    sample_days: int,
+    no_data_reason: str,
+) -> dict[str, Any]:
+    """The forecast group: five ``forecast_`` keys, never mixed with realised ones.
+
+    Shadow reporting only (the executed plan never reads it). Delegates to the
+    forecast block of ``device_roi``. ``no_data_reason`` applies when the
+    investment is known but the device has no measured days to forecast from.
+    """
+    group: dict[str, Any] = {
+        "forecast": True,
+        "forecast_remaining_payback_years": None,
+        "forecast_annual_return_pct": None,
+        "forecast_basis": FORECAST_BASIS,
+        "forecast_reason": REASON_NO_INVESTMENT,
+    }
+    if not _known_investment(investment):
+        return group
+    if trailing_mean is None and sample_days == 0:
+        group["forecast_reason"] = no_data_reason
+        return group
+    _realised, forecast = device_roi(
+        investment, cumulative_net, 0, trailing_mean, sample_days
+    )
+    group["forecast_remaining_payback_years"] = (
+        None
+        if forecast.remaining_payback_years is None
+        else round(forecast.remaining_payback_years, 2)
+    )
+    group["forecast_annual_return_pct"] = (
+        None
+        if forecast.forecast_annual_return_pct is None
+        else round(forecast.forecast_annual_return_pct, 1)
+    )
+    group["forecast_reason"] = forecast.reason
+    return group
 
 
 def _seasonal_attributes(
