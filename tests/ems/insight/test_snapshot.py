@@ -19,6 +19,7 @@ from custom_components.alpha_ems_manager.ems.optimizer.result import (
 )
 
 START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+ETA = 0.94
 
 
 def step(i=0, **kw) -> StepPlan:
@@ -213,19 +214,20 @@ def test_build_snapshot_forwards_hold_conversion_to_the_label():
     held = plan(first=step(stored_energy_value_eur_kwh=0.2802))
     kw = {"import_price_now": 0.2920}
     assert build(held, **kw).next_action_reason.reason_key == "hold_no_spread"
-    converted = build(held, eta_discharge=0.94276, wear_eur_per_dc_kwh=0.01564, **kw)
+    converted = build(held, eta_discharge=ETA, wear_eur_per_dc_kwh=0.01564, **kw)
     assert converted.next_action_reason.reason_key == "hold_value_above_price"
 
 
 def test_breakeven_avoided_price_is_computed_from_slope_wear_and_eta():
+    slope, wear = 0.134, 0.0157
     s = build(
         plan(),
-        terminal_slope_eur_kwh=0.134,
-        wear_eur_per_dc_kwh=0.0157,
-        eta_discharge=0.9428,
+        terminal_slope_eur_kwh=slope,
+        wear_eur_per_dc_kwh=wear,
+        eta_discharge=ETA,
     )
     assert s.plan_terminal_breakeven_avoided_ac_eur_kwh == pytest.approx(
-        0.159, abs=0.001
+        (slope + wear) / ETA, abs=0.001
     )
     assert build(plan()).plan_terminal_breakeven_avoided_ac_eur_kwh is None
     zero_eta = build(plan(), terminal_slope_eur_kwh=0.134, eta_discharge=0.0)
