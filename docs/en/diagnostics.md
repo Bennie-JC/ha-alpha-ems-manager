@@ -157,6 +157,22 @@ option is off.
 
 ---
 
+## Battery peak with no own write
+
+This section ties together the peak records of `execution.post_stop_peak`, the day summary `execution.mid_peak_day` and the `post_write_peak` field of the `backup_reserve` block. The option `execution_post_stop_peak_shadow` (page *Control mode and permits*) drives all of it. It is off by default, and nothing here changes behaviour: no write, no plan change, no gate.
+
+**How do I read the records of `execution.post_stop_peak`?** Every record carries `kind`. `stop` is a peak after an own stop, `start` is a peak after an own dispatch start, and `mid` is a battery discharge above the plan ceiling while no own dispatch is active and no stop or start record owns the peak. A record without `kind` counts as `stop`.
+
+**Which fields does a `mid` record have?** `started_at` (local timestamp), `window_s` (s, 30), `max_battery_discharge_w` (W), `max_grid_export_w` (W), `export_wh` (Wh, sample-and-hold integral of the export), `samples` (count), `soc_before` and `soc_after` (%), `soc_crossed_reserve` (true or false), `reserve_readback_pct` (%), `ceiling_w` (W, the plan ceiling), `last_own_write_kind` (`reserve_raise`, `reserve_lower`, `dispatch_start`, `dispatch_stop`, `helper` or `none`), `seconds_since_last_own_write` (s, `null` when there was none), `sign_convention` (battery: negative is charge; grid: positive is import) and the flag `mid_discharge_spike`. A record closes after 10 s at or below the ceiling, or after 30 s.
+
+**Which fields does `execution.mid_peak_day` have?** `day` (local date), `count` (closed `mid` records that day), `export_kwh` (kWh) and `eur` (euro; only records with a known price add to it). It starts again at zero on a new local day.
+
+**What does `post_write_peak` say?** In the `backup_reserve` block it watches the 60 s after each real backup reserve write: `write_level` (%), `previous_level` (% before the write, `null` when unknown), `direction`, `peak_kw` and `peak_export_kw` (kW), `ceiling_kw` (kW), `above_ceiling`, `samples_above_ceiling` (count), `seconds_above_ceiling` (s), `window_closed` and `first_above_ceiling_after_s` (s after the write at which the discharge first exceeded the ceiling, `null` when it never did). `direction` is `lowering` when the new level is below `previous_level`, `raising` when it is above, `same` when equal, and `null` when `previous_level` is unknown.
+
+**Did the peak follow a reserve lowering or a dispatch start?** A peak with `direction: lowering` and a small `first_above_ceiling_after_s` is a peak *after reserve lowering*. Compare with a `start` record of `execution.post_stop_peak` (a peak *after dispatch start*, with `start_at`): when the `start` record comes first and `direction` is `raising` or `same`, the peak belongs to the dispatch start, not to the reserve write.
+
+**What does a `mid` record with `last_own_write_kind: none` mean?** The battery discharged above the ceiling without any own write that we know of. That points to inverter behaviour that we did not cause. A value other than `none` together with a small `seconds_since_last_own_write` points to the write named there instead.
+
 ## Was a run stopped before its row ended? (`early_stop` records)
 
 **Look in:** the dispatch gap report (`kind: early_stop`)
