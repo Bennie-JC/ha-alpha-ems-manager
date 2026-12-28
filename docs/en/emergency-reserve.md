@@ -54,6 +54,17 @@ load even when that is lower than the level target, so it lowers the emergency r
 level target. It never goes below the physical floor or your inverter's own discharge cutoff, which
 the EMS does not change. Diagnostics show `emergency_reserve.load_below_target_allowed`.
 
+### Written values and the daily bound
+
+The EMS writes the inverter's backup reserve (the "UPS Reserve" setting, 1 % scale) only
+through its managed writer. Emergency and restore writes use the resolved level (30, 40, 60,
+80 or 100 %, raised to your inverter's discharge cutoff when that is higher). Financial hold
+writes use `floor(min(target, SoC))`, so values such as 72, 92, 98 or 99 % are **intended**:
+the reserve is rounded down so it never sits above the state of charge and never makes the
+inverter charge from the grid. No value below 10 % is ever written. The writer makes at most 6
+writes per day (the counter survives restarts), at least 15 minutes apart; financial plan
+writes and re-asserts together stay within that bound.
+
 ### Without backup
 
 If you switch **Battery has backup (EPS) output** off, the battery cannot power the house

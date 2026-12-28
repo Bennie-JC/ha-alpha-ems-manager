@@ -104,6 +104,7 @@ from .ems.ev.plan_compare import start_plan_summary
 from .ems.ev.switch_over import build_switch_over
 from .ems.execution.decision import QuarterDecision, effective_hold_label
 from .ems.execution.decision import as_view as decision_view
+from .ems.execution.hold_execution import hold_execution_view
 from .ems.execution.room_block import RoomBlockState, block_reason
 from .ems.execution.rooms import read_rooms
 from .ems.execution.translate import DWELL_SMOOTHED, plan_to_quarter_rows
@@ -338,7 +339,33 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
     block["stop_hold_gap"] = list(getattr(coordinator, "stop_hold_gap", None) or [])
     block["planner_flaps"] = list(getattr(coordinator, "planner_flaps", None) or [])
     block["published_age_s"] = _published_age_s(block.get("published_at"))
+    block["hold_execution"] = _hold_execution_block(coordinator)
     return block
+
+
+def _hold_execution_block(coordinator: Any) -> dict[str, Any]:
+    """Read-only ``execution.hold_execution`` for the external monitor (rule P)."""
+    decision = None
+    for name in ("display_quarter_decision", "current_quarter_decision"):
+        reader = getattr(coordinator, name, None)
+        try:
+            decision = reader() if callable(reader) else None
+        except TypeError:  # a reader that needs a clock argument
+            decision = None
+        if isinstance(decision, QuarterDecision):
+            break
+    reader = getattr(coordinator, "read_flows", None)
+    try:
+        flows = reader() if callable(reader) else None
+    except Exception:  # diagnostics must never fail on a missing source
+        flows = None
+    return hold_execution_view(
+        decision if isinstance(decision, QuarterDecision) else None,
+        getattr(flows, "battery_discharge_w", None),
+        getattr(flows, "battery_charge_w", None),
+        getattr(flows, "house_load_w", None),
+        getattr(flows, "grid_import_w", None),
+    )
 
 
 def _published_age_s(published_at: Any) -> float | None:

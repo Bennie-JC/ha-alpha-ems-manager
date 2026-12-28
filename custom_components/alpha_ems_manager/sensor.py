@@ -77,7 +77,7 @@ from homeassistant.helpers.translation import async_get_translations
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from . import AlphaEmsConfigEntry
+from . import AlphaEmsConfigEntry, sensor_provider
 from .activity import (
     ActivityEntry,
     ActivityState,
@@ -4037,8 +4037,28 @@ def _payback_descriptions(
     )
 
 
-#: The total payback equals the one device sensor when only one device has an
-#: amount, so it is created only when at least two device sensors exist.
+def _payback_total_possible(
+    payback: tuple[AlphaEmsSensorDescription, ...],
+) -> bool:
+    """True when at least two created device sensors have a measured return.
+
+    The total only sums devices with a realised-benefit source (the others are
+    listed in ``devices_without_measured_return``), so it is created only when
+    two such devices have an investment. The set is read at call time.
+    """
+    measured = sensor_provider.measured_return_devices()
+    return (
+        sum(
+            1
+            for device, description in PAYBACK_DEVICE_SENSORS.items()
+            if description in payback and device in measured
+        )
+        >= 2
+    )
+
+
+#: The total payback is created only when at least two devices have both an
+#: investment amount and a measured-return source (see above).
 PAYBACK_TOTAL_SENSOR = _payback_description(
     SENSOR_PAYBACK_TOTAL, "Payback total", "mdi:timer-sand"
 )
@@ -5853,7 +5873,7 @@ async def async_setup_entry(
     descriptions = descriptions + _trend_descriptions(options)
     payback = _payback_descriptions(coordinator)
     descriptions = descriptions + payback
-    if len(payback) >= 2:
+    if _payback_total_possible(payback):
         descriptions = (*descriptions, PAYBACK_TOTAL_SENSOR)
     descriptions = descriptions + _expectation_descriptions(options, coordinator)
     if _has_boiler_options(options):
