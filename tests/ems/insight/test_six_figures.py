@@ -16,6 +16,8 @@ NAMES = (
     "solar_benefit_eur",
     "battery_benefit_eur",
     "ems_extra_eur",
+    "feed_in_revenue_eur",
+    "battery_loss_eur",
 )
 
 
@@ -137,3 +139,80 @@ def test_yesterday_is_calendar_day_before_newest_not_previous_row() -> None:
     out = six_figures([_day("2026-03-01"), _day("2026-02-28")], _regime)
     assert out["yesterday"]["from"] == "2026-02-28"
     assert out["last_month"]["to"] == "2026-02-28"
+
+
+def test_feed_in_revenue_and_reason_for_old_rows() -> None:
+    new = _day("2026-04-01", export_revenue_eur=1.5)
+    old = _day("2026-04-02")
+    block = six_figures([new, old], _regime)["day"]["by_regime"]["new"]
+    assert block["feed_in_revenue_eur"]["value"] is None  # newest day is old row
+    assert "export_revenue_eur" in block["feed_in_revenue_eur"]["reason"]
+    life = six_figures([new, old], _regime)["lifetime"]["by_regime"]["new"]
+    assert life["feed_in_revenue_eur"]["value"] == 1.5
+
+
+def test_battery_loss_components_position_and_partial() -> None:
+    full = _day(
+        "2026-04-01", conversion_loss_eur=0.2, battery_standby_eur=0.1, wear_eur=0.5
+    )
+    block = six_figures([full], _regime)["day"]["by_regime"]["new"]
+    loss = block["battery_loss_eur"]
+    assert loss["value"] == pytest.approx(0.8)
+    assert loss["basis"] == "informational" and loss["partial"] is False
+    pos = {k: v["position"] for k, v in loss["components"].items()}
+    assert pos == {
+        "conversion_loss_eur": "inside_cash",
+        "battery_standby_eur": "inside_cash",
+        "wear_eur": "outside_cash",
+    }
+    missing = _day("2026-04-01", conversion_loss_eur=0.2, wear_eur=0.5)
+    loss = six_figures([missing], _regime)["day"]["by_regime"]["new"][
+        "battery_loss_eur"
+    ]
+    assert loss["partial"] is True and loss["value"] == pytest.approx(0.7)
+    assert loss["components"]["battery_standby_eur"]["value"] is None
+    none = _day("2026-04-01", wear_eur=None)
+    loss = six_figures([none], _regime)["day"]["by_regime"]["new"]["battery_loss_eur"]
+    assert loss["value"] is None and loss["partial"] is True and loss["reason"]
+
+
+def test_identity_gross_minus_loss_minus_wear_plus_stored_is_net() -> None:
+    days = [
+        _day(
+            f"2026-04-0{i}",
+            cash_saving_eur=2.0,
+            conversion_loss_eur=0.2,
+            gross_cash_saving_eur=2.2,
+            wear_eur=0.5,
+            stored_value_eur=0.25,
+            net_result_eur=1.75,
+            battery_standby_eur=0.1,
+        )
+        for i in (1, 2, 3)
+    ]
+    life = six_figures(days, _regime)["lifetime"]["by_regime"]["new"]
+    gross = sum(d.gross_cash_saving_eur for d in days)
+    loss = sum(d.conversion_loss_eur for d in days)
+    wear = life["wear_cost_eur"]["value"]
+    stored = life["stored_value_eur"]["value"]
+    assert gross - loss - wear + stored == pytest.approx(
+        life["battery_benefit_eur"]["value"], abs=0.01
+    )
+    # The loss figure overlaps bill saving: net return does not change with it.
+    assert life["net_return_eur"]["value"] == pytest.approx(
+        life["bill_saving_eur"]["value"] - wear, abs=0.01
+    )
+    without = six_figures(
+        [
+            FinanceDay(
+                **{
+                    **d.__dict__,
+                    "conversion_loss_eur": None,
+                    "battery_standby_eur": None,
+                }
+            )
+            for d in days
+        ],
+        _regime,
+    )["lifetime"]["by_regime"]["new"]
+    assert without["net_return_eur"]["value"] == life["net_return_eur"]["value"]

@@ -250,7 +250,11 @@ async def test_finance_store_malformed_is_read_only(
 
 
 def _fake_coordinator(
-    day: date, store: FinanceDayStore | None, *, with_sources: bool = True
+    day: date,
+    store: FinanceDayStore | None,
+    *,
+    with_sources: bool = True,
+    window: Any = None,
 ) -> Any:
     iso = day.isoformat()
     sections = (
@@ -281,6 +285,7 @@ def _fake_coordinator(
         _no_battery_cost=lambda r, d, lim: (None, "no_prices"),
         _no_solar_no_battery_cost=lambda r, d, lim: (None, "no_prices"),
         _conversion_loss=lambda r, d, lim: (0.5, 0.15),
+        _day_realized_window=lambda r, d, lim, ac_load=False: window,
         ems_shadow=SimpleNamespace(
             net_return=SimpleNamespace(
                 sealed_days=lambda: (sealed,) if with_sources else ()
@@ -1113,6 +1118,7 @@ def _revaluation_coordinator(store: Any, sealed: list[Any]) -> Any:
         _no_battery_cost=lambda r, d, lim: (None, "no_prices"),
         _no_solar_no_battery_cost=lambda r, d, lim: (None, "no_prices"),
         _conversion_loss=lambda r, d, lim: (0.5, 0.15),
+        _day_realized_window=lambda r, d, lim, ac_load=False: None,
         ems_shadow=SimpleNamespace(
             net_return=SimpleNamespace(sealed_days=lambda: tuple(sealed))
         ),
@@ -2000,3 +2006,33 @@ async def test_reference_cost_survives_flush_and_restart(hass: HomeAssistant) ->
     assert again.get_row("2026-06-01")["cost_no_solar_no_battery_eur"] == 3.5
     decoded = day_history.decode_row(again.get_row("2026-06-01"))
     assert decoded.cost_no_solar_no_battery_eur == 3.5
+
+
+def _export_record(count: int) -> Any:
+    return SimpleNamespace(interval_count=count)
+
+
+async def test_seal_row_stores_metered_export_revenue(hass: HomeAssistant) -> None:
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    window = SimpleNamespace(intervals_priced=96, realized_export_revenue_eur=1.37)
+    coord = _fake_coordinator(day, store, window=window)
+    AlphaEmsCoordinator._seal_finance_row(coord, day, _export_record(96), None)
+    assert store.get_row("2026-06-01")["export_revenue_eur"] == 1.37
+
+
+async def test_seal_row_export_revenue_none_when_not_fully_priced(
+    hass: HomeAssistant,
+) -> None:
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    partial = SimpleNamespace(intervals_priced=90, realized_export_revenue_eur=1.0)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(day, store, window=partial), day, _export_record(96), None
+    )
+    assert store.get_row("2026-06-01")["export_revenue_eur"] is None
+    other = date(2026, 6, 2)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(other, store, window=None), other, _export_record(96), None
+    )
+    assert store.get_row("2026-06-02")["export_revenue_eur"] is None

@@ -33,7 +33,7 @@ def test_attributes_equal_diagnostics_for_newest_regime() -> None:
             continue
         for name in SIX_FIGURE_NAMES:
             assert attrs[f"{scope}_{name}"] == cell[name]["value"]
-    assert len([k for k in attrs if k.endswith("_eur")]) == 6 * (
+    assert len([k for k in attrs if k.endswith("_eur")]) == len(SIX_FIGURE_NAMES) * (
         len(SIX_FIGURE_SCOPES) + 1
     )
 
