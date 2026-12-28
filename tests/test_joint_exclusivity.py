@@ -730,3 +730,36 @@ def test_night_cases_a_to_f_end_to_end(case: str) -> None:
     assert not ev[NIGHT_STOP:].any()
     for t in range(NIGHT_N):
         assert _device_kw(plan, problem, t) <= MAX_IMPORT_KW + 1e-4, t
+
+
+def test_2027_ev_avoids_the_expensive_block_and_still_gets_its_need() -> None:
+    # 2027 regime (no netting): 0.20 everywhere except 0.45 in quarters 8-15.
+    block = range(8, 16)
+    market = [0.45 if t in block else 0.20 for t in range(N)]
+    imp, _exp = _all_in(market)
+    cheap = min(imp)
+    assert max(imp[t] for t in block) > cheap  # the block really is expensive
+    ev = _ev(
+        departure_step=N - 1,
+        required_kwh=6.0,
+        soft_target_kwh=6.0,
+        power_max_kw=7.0,
+    )
+    problem = _flat_night(
+        [ev],
+        import_price=imp,
+        all_in_import_price=imp,
+        load_kwh=[0.1] * N,
+        max_import_kw=MAX_IMPORT_KW,
+    )
+    plan = solve_plan(problem)
+    assert plan.status == "Optimal"
+    ev_kwh = list(plan.loads["ev"])
+    # AC-2: nothing in the expensive block
+    assert all(ev_kwh[t] <= 1e-6 for t in block), [ev_kwh[t] for t in block]
+    # AC-3: the need is delivered, and every EV quarter has the lowest price
+    assert plan.comfort_slack_kwh.get("ev", 0.0) <= 1e-6
+    assert sum(ev_kwh) >= 6.0 - 1e-6
+    for t, kwh in enumerate(ev_kwh):
+        if kwh > 1e-6:
+            assert imp[t] <= cheap + 1e-9, (t, imp[t])
