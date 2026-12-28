@@ -416,3 +416,31 @@ def test_the_coordinator_passes_a_guard_only_when_the_option_is_on():
     assert pick(coordinator) is None
     coordinator.config = SimpleNamespace(serialize_control_writes=True)
     assert pick(coordinator) is coordinator.control_write_guard
+
+
+async def test_writes_to_different_entities_do_not_block_each_other(
+    hass: HomeAssistant,
+):
+    """AC-5: with the guard on, an in-flight write holds only its own entity."""
+    from custom_components.alpha_ems_manager.alphaess_adapter import ControlWriteGuard
+
+    services = _BlockingServices(hass)
+    guard = ControlWriteGuard()
+    steps = _arm(-2.3)
+    first = asyncio.create_task(
+        async_execute(
+            hass, steps[:1], intent=EXECUTION_INTENT_GRID_CHARGE, write_guard=guard
+        )
+    )
+    await _until(lambda: len(services.started) == 1)
+    second = asyncio.create_task(
+        async_execute(
+            hass, steps[1:2], intent=EXECUTION_INTENT_GRID_CHARGE, write_guard=guard
+        )
+    )
+    # Both entities are in flight at the same time; nothing is skipped.
+    await _until(lambda: len(services.started) == 2)
+    assert guard.in_flight == {steps[0].entity_id, steps[1].entity_id}
+    services.release.set()
+    assert await first == 1 and await second == 1
+    assert guard.skipped == 0
