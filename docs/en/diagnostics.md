@@ -187,6 +187,31 @@ row, window or campaign target was reached is a completion and writes no record,
 does a stop at or after the row's end. A run younger than 120 s keeps its extra records for a
 `quarter_expired` stop that was prevented or carried out. One stop writes one record.
 
+## Was a start refused? (`start_refused` records)
+
+**Look in:** the dispatch gap report (`kind: start_refused`)
+
+When the start branch of the execution step arms nothing for an executable plan row, it writes
+one `start_refused` record with `at`, `reason` (for example `deadman_not_short`, `sign_mismatch`,
+`zero_setpoint`, `no_setpoint`, `cutoff_below_inverter`, or the Mode 1 floor refusal),
+`explanation` (one plain sentence for the reason) and `quarter_start` (UTC start of the quarter
+of the refusal). It writes one record per quarter and reason: repeated refusals with the same reason
+in the same quarter add nothing. The record only reports; it changes no write and no plan row.
+The same refusal also stays in `control.events` (`branch: start`).
+
+## Why does a row-size figure still read the size of an earlier row? (`completed_quarters`)
+
+**Look in:** `execution.quarter.completed_quarters[].planned_battery_kwh`
+
+This list is history: one entry per row that was started and closed, with the row's planned
+battery energy at the time (`planned_battery_kwh`) and what was measured (`realized_battery_kwh`).
+A refused start (see the `start_refused` records) opens no new row, so while starts are refused
+the newest entry stays the last started row, for example 2.5 kWh, next to later admitted rows of
+1.74 and 2.0 kWh. That is correct, not a stale figure. The figures of the open quarter
+(`quarter.battery_target_this_quarter_kwh`, `battery_realized_this_quarter_kwh`) follow the
+admitted row of the current quarter. The figures of the whole run (`execution.target`,
+`execution.progress`, `carried.run.battery_target_kwh`) cover the run window, not one row.
+
 ---
 
 ## Which dispatch mode ran, and was its dead-man applied?

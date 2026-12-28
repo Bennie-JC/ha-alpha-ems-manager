@@ -143,3 +143,10 @@ Guards unchanged: the dispatch time never goes below `DISPATCH_TIME_MIN_SECONDS`
 the cutoff stays `max(wanted, inverter cutoff)`, and registers 0x0712 and 0x084F
 are never written. A charge start and a discharge start both write a
 self-expiring duration (`test_a_financial_start_writes_a_duration_that_expires_on_its_own`).
+
+## Refused starts (`start_refused` gap records, #4806)
+
+Every refusal of the start branch (`deadman_not_short` first, then the other reasons of
+`_start_refusal_reason` and the Mode 1 floor refusal) files one `start_refused` record in
+`dispatch_gap_records`: `kind`, `at`, `reason`, `explanation`, `quarter_start`; once per quarter and
+reason. Record only: no register write and no plan row changes.

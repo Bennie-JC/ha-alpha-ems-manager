@@ -1838,6 +1838,33 @@ START_REFUSAL_REASONS: Final = (
     START_REFUSAL_ZERO_SETPOINT,
     START_REFUSAL_NO_SETPOINT,
 )
+#: One plain-language sentence per ``start_refused`` dispatch-gap reason (#4806).
+START_REFUSED_EXPLANATION: Final[dict[str, str]] = {
+    "deadman_not_short": (
+        "The plan row was executable, but the short dead-man timer was not "
+        "confirmed, so no run was started."
+    ),
+    START_REFUSAL_CUTOFF_BELOW_INVERTER: (
+        "The plan row was executable, but its cutoff was below the inverter's "
+        "own cutoff, so no run was started."
+    ),
+    START_REFUSAL_SIGN_MISMATCH: (
+        "The plan row was executable, but the setpoint direction did not match "
+        "the plan, so no run was started."
+    ),
+    START_REFUSAL_ZERO_SETPOINT: (
+        "The plan row was executable, but the safe setpoint was zero, so no "
+        "run was started."
+    ),
+    START_REFUSAL_NO_SETPOINT: (
+        "The plan row was executable, but no safe setpoint could be computed, "
+        "so no run was started."
+    ),
+}
+#: Fallback sentence for a refusal reason without its own explanation.
+START_REFUSED_EXPLANATION_FALLBACK: Final = (
+    "The plan row was executable, but a start guard refused it, so no run was started."
+)
 
 # Why the advisory branch planned an arm but handed nothing to execution: its steps
 # end in a turn-on of the legacy Force Charging activation, which the #3026 guard

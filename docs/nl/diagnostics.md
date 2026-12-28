@@ -191,6 +191,32 @@ omdat het rij-, venster- of campagnedoel bereikt is, is een afronding en schrijf
 als een stop op of na het einde van de rij. Een run jonger dan 120 s houdt zijn extra records
 voor een voorkomen of uitgevoerde `quarter_expired`-stop. Eén stop schrijft één record.
 
+## Is een start geweigerd? (`start_refused`-records)
+
+**Kijk in:** het dispatch-gaprapport (`kind: start_refused`)
+
+Als de startstap van de uitvoering niets inschakelt voor een uitvoerbare planrij, schrijft hij
+één `start_refused`-record met `at`, `reason` (bijvoorbeeld `deadman_not_short`, `sign_mismatch`,
+`zero_setpoint`, `no_setpoint`, `cutoff_below_inverter`, of de weigering van de Mode 1-drempel),
+`explanation` (één gewone zin bij de reden) en `quarter_start` (UTC-start van het kwartier van de
+weigering). Het schrijft één record per kwartier en reden: een herhaalde weigering met dezelfde
+reden in hetzelfde kwartier voegt niets toe. Het record meldt alleen; het wijzigt geen schrijfactie
+en geen planrij. Dezelfde weigering blijft ook in `control.events` (`branch: start`).
+
+## Waarom toont een rijgrootte nog de grootte van een eerdere rij? (`completed_quarters`)
+
+**Kijk in:** `execution.quarter.completed_quarters[].planned_battery_kwh`
+
+Deze lijst is historie: één regel per rij die gestart en afgesloten is, met de geplande
+batterij-energie van de rij op dat moment (`planned_battery_kwh`) en wat gemeten is
+(`realized_battery_kwh`). Een geweigerde start (zie de `start_refused`-records) opent geen nieuwe
+rij, dus zolang starts geweigerd worden blijft de nieuwste regel de laatst gestarte rij, bijvoorbeeld
+2,5 kWh, naast latere toegelaten rijen van 1,74 en 2,0 kWh. Dat is juist, geen verouderd cijfer.
+De cijfers van het open kwartier (`quarter.battery_target_this_quarter_kwh`,
+`battery_realized_this_quarter_kwh`) volgen de toegelaten rij van het huidige kwartier. De cijfers
+van de hele run (`execution.target`, `execution.progress`, `carried.run.battery_target_kwh`)
+gelden voor het runvenster, niet voor één rij.
+
 ---
 
 ## Welke dispatchmodus liep en is de dead-man toegepast?
