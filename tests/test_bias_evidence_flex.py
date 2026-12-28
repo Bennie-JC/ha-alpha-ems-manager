@@ -148,7 +148,10 @@ def test_eligible_days_raise_evidence_days_toward_required():
     _run_days(coord, 4)
     block = learned_mod.bias_evidence_block(coord, flex=True)
     assert block["route"] == "flex"
-    assert block["required_days"] == BIAS_MIN_EVIDENCE_DAYS
+    assert block["required_days"] is None
+    assert block["status"] == "not_applied_by_design"
+    assert block["route_note"] == "not applied by design (flex route)"
+    assert block["applied"] is False
     assert block["evidence_days"] == 3
     # Closing day N reads day N-1 (its regret is written after N closes), so the
     # first row is the day before the first taught day (no record, no trend).
@@ -297,3 +300,9 @@ async def test_section_round_trips_through_the_real_runtime_store(
     restored = SimpleNamespace(runtime_store=reloaded)
     assert learned_mod.bias_evidence_days(restored) == rows
     assert coord.runtime_store is store
+
+
+def test_standard_route_block_keeps_required_days_and_has_no_status():
+    block = learned_mod.bias_evidence_block(_flex_coord(_all_regret(2)), flex=False)
+    assert block["required_days"] == BIAS_MIN_EVIDENCE_DAYS
+    assert "status" not in block and "route_note" not in block

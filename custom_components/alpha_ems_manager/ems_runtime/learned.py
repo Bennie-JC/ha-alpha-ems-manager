@@ -596,14 +596,19 @@ BIAS_SIGN_CONVENTION = (
 def bias_evidence_block(coord: Any, *, flex: bool) -> dict[str, Any]:
     """Diagnostics view of the passive evidence; the correction is never applied."""
     rows = bias_evidence_days(coord)
-    return {
+    block: dict[str, Any] = {
         "route": "flex" if flex else "standard",
         "evidence_days": sum(1 for r in rows if r.get("eligible") is True),
-        "required_days": BIAS_MIN_EVIDENCE_DAYS,
+        # Evidence cannot lead to application on the flex route: no target.
+        "required_days": None if flex else BIAS_MIN_EVIDENCE_DAYS,
         "sign_convention": BIAS_SIGN_CONVENTION,
         "days": [dict(r) for r in rows],
         "applied": False,
     }
+    if flex:
+        block["status"] = "not_applied_by_design"
+        block["route_note"] = "not applied by design (flex route)"
+    return block
 
 
 def _collect_flex_evidence(coord: Any, day: date) -> None:
