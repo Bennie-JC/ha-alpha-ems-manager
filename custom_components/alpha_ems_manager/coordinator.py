@@ -277,6 +277,7 @@ from .const import (
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_PERMIT_BATTERY,
     CONF_PLAN_QUARTER_START_SOC_ANCHOR,
+    CONF_PLANNED_ACTION_FOLLOWS_MODEL,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PROBE_HUB,
     CONF_PROBE_INTERVAL,
@@ -375,6 +376,7 @@ from .const import (
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
+    DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_QUARTER_HANDOVER_CONTINUES,
     DEFAULT_QUARTER_START_SAME_TICK,
@@ -2401,6 +2403,8 @@ class SourceConfig:
     write_budget_constraint: bool = False
     #: Continue over a quarter boundary into a same-direction row (default on).
     quarter_handover_continues: bool = True
+    #: Record a modelled hold as self_consume in quarter_history (#4797, default off).
+    planned_action_follows_model: bool = DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL
     #: Boundary tick does not wait for the boundary refresh when the frozen
     #: schedule already holds the row starting there (#4795, default off).
     quarter_start_same_tick: bool = False
@@ -2674,6 +2678,13 @@ class SourceConfig:
                 value(
                     CONF_QUARTER_HANDOVER_CONTINUES, DEFAULT_QUARTER_HANDOVER_CONTINUES
                 )
+            ),
+            planned_action_follows_model=(
+                value(
+                    CONF_PLANNED_ACTION_FOLLOWS_MODEL,
+                    DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL,
+                )
+                is True
             ),
             quarter_start_same_tick=bool(
                 value(CONF_QUARTER_START_SAME_TICK, DEFAULT_QUARTER_START_SAME_TICK)
