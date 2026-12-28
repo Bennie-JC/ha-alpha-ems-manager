@@ -233,7 +233,7 @@ def test_flex_basis_reports_its_own_reason_only_below_minimum_evidence():
     assert item.effective(day, flex_basis=True) == (
         1.0,
         et.BIAS_INSUFFICIENT,
-        "flex_basis_not_supported",
+        "not_applied_by_design",
     )
     assert item.effective(day) == (1.0, et.BIAS_INSUFFICIENT, "below_minimum_evidence")
     # Enough evidence: the flag changes nothing.
@@ -241,10 +241,10 @@ def test_flex_basis_reports_its_own_reason_only_below_minimum_evidence():
     assert full.effective(day, flex_basis=True) == full.effective(day)
     # Only the load item receives the flag in diagnostics; the apply path never does.
     out = s.diagnostics(day, flex_load=True)
-    assert out["load"]["reason"] == "flex_basis_not_supported"
+    assert out["load"]["reason"] == "not_applied_by_design"
     assert out["load"]["applied_factor"] == 1.0
     assert out["load"]["evidence_block"] == "bias_evidence"
-    assert "not applied by design" in out["load"]["note"]
+    assert "Not applied by design" in out["load"]["note"]
     assert "evidence_block" not in out["pv"]
     assert out["pv"]["reason"] == "below_minimum_evidence"
     assert s.diagnostics(day)["load"]["reason"] == "below_minimum_evidence"
@@ -441,3 +441,18 @@ def test_actual_sums_leave_bias_figures_and_applied_factor_unchanged() -> None:
         return t.day_biases("load", "a"), s.diagnostics(today)
 
     assert run(8.0) == run(None)
+
+
+def test_flex_note_is_exact_and_factor_stays_one():
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        FLEX_BASIS_NOTE,
+        BiasCorrectionState,
+    )
+
+    out = BiasCorrectionState().diagnostics(date(2026, 1, 1), flex_load=True)
+    assert out["load"]["note"] == FLEX_BASIS_NOTE
+    assert FLEX_BASIS_NOTE.startswith("Not applied by design (flex route): ")
+    assert out["load"]["applied_factor"] == 1.0
+    plain = BiasCorrectionState().diagnostics(date(2026, 1, 1))
+    assert plain["load"]["reason"] == "below_minimum_evidence"
+    assert "note" not in plain["load"]

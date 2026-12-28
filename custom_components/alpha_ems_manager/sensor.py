@@ -77,7 +77,7 @@ from homeassistant.helpers.translation import async_get_translations
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from . import AlphaEmsConfigEntry
+from . import AlphaEmsConfigEntry, sensor_provider
 from .activity import (
     ActivityEntry,
     ActivityState,
@@ -119,6 +119,7 @@ from .const import (
     ECONOMIC_ACTION_CURTAIL,
     ECONOMIC_ACTION_DISCHARGE,
     ECONOMIC_ACTION_EXPORT,
+    ECONOMIC_ACTION_HOLD,
     ECONOMIC_ACTION_IDLE,
     ECONOMIC_ACTION_MIXED_BUY,
     ECONOMIC_ACTION_OPTIONS,
@@ -708,6 +709,8 @@ def _ng_next_action_normal(coordinator: AlphaEmsCoordinator) -> str | None:
     effective = modelled if modelled is not None else advice_action(row.action)
     if _held_overrides(coordinator, effective):
         return "hold"
+    if effective == ACTION_CHARGE and _charge_impossible_now(coordinator):
+        return ACTION_SELF_CONSUME
     return effective
 
 
@@ -761,11 +764,56 @@ def _held_overrides(coordinator: AlphaEmsCoordinator, action: str | None) -> boo
     """
     if action not in {a.value for a in HELD_OVERRIDE_ACTIONS}:
         return False
+    return _held_at_reserve(coordinator)
+
+
+def _held_at_reserve(coordinator: AlphaEmsCoordinator) -> bool:
+    """The one reserve-hold verdict of ``next_action`` and ``next_planned_action``.
+
+    The reserve read-back when it is known, else ``battery_held_at_floor``.
+    """
     verdict = _reserve_held(coordinator)
     if verdict is not None:
         return verdict
     held = getattr(coordinator, "battery_held_at_floor", None)
     return callable(held) and held() is True
+
+
+#: Display only: at or above this SoC (percent) a charge cannot take energy.
+_CHARGE_CEILING_SOC_PERCENT = 99.0
+#: Display only: a planned battery power at or below this (kW) counts as zero.
+_PLANNED_POWER_ZERO_KW = 0.005
+
+
+def _charge_impossible_now(coordinator: AlphaEmsCoordinator) -> bool:
+    """True when a displayed ``charge`` cannot physically happen right now.
+
+    Display only, never read by planning or execution. Either the SoC is at the
+    charge ceiling, or the current row is a charge with a planned battery power
+    of 0 while the measured PV is below the house load. Unknown inputs give
+    False, so the value stays what it was.
+    """
+    try:
+        soc = coordinator.read_soc_percent()
+    except Exception:
+        soc = None
+    if (
+        isinstance(soc, int | float)
+        and not isinstance(soc, bool)
+        and soc >= _CHARGE_CEILING_SOC_PERCENT
+    ):
+        return True
+    try:
+        row = _lp_current_row(coordinator, coordinator.lp_plan_view())
+        flows = coordinator.read_flows()
+        pv_w, load_w = flows.pv_w, flows.house_load_w
+    except Exception:
+        return False
+    if row is None or row.action != ACTION_CHARGE:
+        return False
+    if not isinstance(pv_w, int | float) or not isinstance(load_w, int | float):
+        return False
+    return row.battery_kwh / STEP_H <= _PLANNED_POWER_ZERO_KW and pv_w < load_w
 
 
 def _ng_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
@@ -2085,7 +2133,7 @@ def _ng_next_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
     held = _ng_next_action_held(coordinator)
     return {
         "planned_battery_kw": None if held else _self_consume_power_kw(coordinator),
-        "held_at_reserve": held,
+        "held_at_reserve": _held_at_reserve(coordinator),
         **recovery,
         **_lp_row_attributes(coordinator),
     }
@@ -2144,8 +2192,13 @@ def _lp_current_row_action(coordinator: AlphaEmsCoordinator) -> str:
         row.grid_export_caused_kwh >= max(row.battery_kwh, MIN_DELIVERY_KWH)
     ):
         # Export below the discharge: part of the battery energy served the house
-        # load, so the quarter is not a sale. Export at least the discharge stays
-        # ``export``; the row energies cannot tell PV surplus from battery energy.
+        # load, so the quarter is not a sale (``export``) but the battery is still
+        # discharging, so it reads ``discharge`` (like ``next_action``), not
+        # ``idle``. Export at least the discharge stays ``export``; the row
+        # energies cannot tell PV surplus from battery energy, so only a discharge
+        # above MIN_DELIVERY_KWH counts; otherwise (PV-only export) ``idle``.
+        if row.battery_kwh > MIN_DELIVERY_KWH:
+            return ECONOMIC_ACTION_DISCHARGE
         return ECONOMIC_ACTION_IDLE
     return _LP_ROW_ACTION_TO_ECONOMIC.get(row.action, ECONOMIC_ACTION_IDLE)
 
@@ -2202,6 +2255,14 @@ def _economic_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
             )
             # The current LP quarter wins unless an owned command really runs.
             action = exec_action if exec_action == row_action or running else row_action
+            if running:
+                return action if action in ECONOMIC_ACTION_OPTIONS else None
+        if action == ECONOMIC_ACTION_CHARGE and _charge_impossible_now(coordinator):
+            return (
+                ECONOMIC_ACTION_HOLD
+                if _reserve_held(coordinator) is True
+                else ECONOMIC_ACTION_IDLE
+            )
         return action if action in ECONOMIC_ACTION_OPTIONS else None
     return None
 
@@ -2579,8 +2640,7 @@ def _lp_next_action(
 
 
 def _battery_held(coordinator: AlphaEmsCoordinator) -> bool:
-    held = getattr(coordinator, "battery_held_at_floor", None)
-    return callable(held) and held() is True
+    return _held_at_reserve(coordinator)
 
 
 def _next_planned_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
@@ -3982,8 +4042,28 @@ def _payback_descriptions(
     )
 
 
-#: The total payback equals the one device sensor when only one device has an
-#: amount, so it is created only when at least two device sensors exist.
+def _payback_total_possible(
+    payback: tuple[AlphaEmsSensorDescription, ...],
+) -> bool:
+    """True when at least two created device sensors have a measured return.
+
+    The total only sums devices with a realised-benefit source (the others are
+    listed in ``devices_without_measured_return``), so it is created only when
+    two such devices have an investment. The set is read at call time.
+    """
+    measured = sensor_provider.measured_return_devices()
+    return (
+        sum(
+            1
+            for device, description in PAYBACK_DEVICE_SENSORS.items()
+            if description in payback and device in measured
+        )
+        >= 2
+    )
+
+
+#: The total payback is created only when at least two devices have both an
+#: investment amount and a measured-return source (see above).
 PAYBACK_TOTAL_SENSOR = _payback_description(
     SENSOR_PAYBACK_TOTAL, "Payback total", "mdi:timer-sand"
 )
@@ -5798,7 +5878,7 @@ async def async_setup_entry(
     descriptions = descriptions + _trend_descriptions(options)
     payback = _payback_descriptions(coordinator)
     descriptions = descriptions + payback
-    if len(payback) >= 2:
+    if _payback_total_possible(payback):
         descriptions = (*descriptions, PAYBACK_TOTAL_SENSOR)
     descriptions = descriptions + _expectation_descriptions(options, coordinator)
     if _has_boiler_options(options):

@@ -488,7 +488,12 @@ def test_upgrade_stops_before_the_restart_when_the_state_is_not_saved(
 def test_install_waits_for_the_saved_state_before_the_restart(tmp_path, monkeypatch):
     log = []
     session = FakeSession(log, tmp_path)
-    monkeypatch.setattr(scenarios.harness, "prepare", lambda *a: session)
+    prepared = {}
+    monkeypatch.setattr(
+        scenarios.harness,
+        "prepare",
+        lambda *a, **kw: prepared.update(kw) or session,
+    )
     monkeypatch.setattr(
         scenarios,
         "wait_first_boot_saved",
@@ -498,13 +503,14 @@ def test_install_waits_for_the_saved_state_before_the_restart(tmp_path, monkeypa
     args = argparse.Namespace(workdir=tmp_path, python="p", timeout=1, ha_version="1")
     scenarios.SCENARIOS["install"].run(RestartResult("install", "1", "1"), args)
     assert [k for k, _ in log] == ["start", "saved", "restart", "stop"]
+    assert prepared == {"charge_ahead": True}
 
 
 @pytest.mark.parametrize("name", ["install", "core-update"])
 def test_scenarios_do_not_stop_when_the_state_is_not_saved(tmp_path, monkeypatch, name):
     log = []
     session = FakeSession(log, tmp_path)
-    monkeypatch.setattr(scenarios.harness, "prepare", lambda *a: session)
+    monkeypatch.setattr(scenarios.harness, "prepare", lambda *a, **kw: session)
     monkeypatch.setattr(
         scenarios,
         "wait_first_boot_saved",

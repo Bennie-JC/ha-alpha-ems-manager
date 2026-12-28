@@ -1,0 +1,205 @@
+"""Diagnostics block battery_flow_register (synthetic evidence, fixed clock)."""
+
+from __future__ import annotations
+
+import ast
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+import numpy as np
+import pytest
+
+from custom_components.alpha_ems_manager import diagnostics
+from custom_components.alpha_ems_manager.diagnostics import (
+    BATTERY_FLOW_REGISTER_FIELDS,
+    _battery_flow_register_block,
+)
+from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
+
+from .test_investment_plan_unchanged import _night_problem
+
+TZ = ZoneInfo("Europe/Amsterdam")
+NOW = datetime(2027, 3, 12, 12, 7, tzinfo=TZ)  # last closed quarter 11:45
+
+
+def _entry(grid=1.0, pv=0.5, to_grid=0.25, to_house=0.75, reason=None):
+    return {
+        "grid_charge_kwh": grid,
+        "pv_charge_kwh": pv,
+        "battery_to_grid_kwh": to_grid,
+        "battery_to_house_kwh": to_house,
+        "reason": reason,
+    }
+
+
+class FakeEvidence:
+    def __init__(self, quarters_by_day: dict[str, dict[str, dict]]):
+        self.data = quarters_by_day
+        self.get_calls: list[str] = []
+        self.other_calls: list[str] = []
+
+    def get_day(self, day):
+        self.get_calls.append(day)
+        quarters = self.data.get(day)
+        return (
+            None if quarters is None else {"battery_allocation": {"quarters": quarters}}
+        )
+
+    def __getattr__(self, name):  # any other access is a side-effect risk
+        self.other_calls.append(name)
+        raise AttributeError(name)
+
+
+def _block(data, now=NOW):
+    return _battery_flow_register_block(
+        SimpleNamespace(evidence_store=FakeEvidence(data)), now
+    )
+
+
+def test_block_is_registered_in_the_report_source() -> None:  # AC-1
+    tree = ast.parse(Path(diagnostics.__file__).read_text())
+    keys = [
+        t.slice.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        for t in node.targets
+        if isinstance(t, ast.Subscript)
+        and isinstance(t.slice, ast.Constant)
+        and isinstance(t.slice.value, str)
+    ]
+    assert "battery_flow_register" in keys
+
+
+def test_block_has_totals_label_and_coverage_fields() -> None:  # AC-1
+    block = _block(
+        {"2027-03-12": {"10:00": _entry(), "10:15": _entry(2.0, 0.0, 0.0, 1.5)}}
+    )
+    assert block["label"] == "estimated"
+    assert block["grid_charge_kwh"] == pytest.approx(3.0)
+    assert block["pv_charge_kwh"] == pytest.approx(0.5)
+    assert block["battery_to_grid_kwh"] == pytest.approx(0.25)
+    assert block["battery_to_house_kwh"] == pytest.approx(2.25)
+    assert block["quarters_recorded"] == 2
+    assert block["quarters_expected"] == 8  # 10:00 .. 11:45
+    assert block["coverage_ratio"] == pytest.approx(0.25)
+    assert block["reason"] is None
+    assert block["year"] == 2027
+
+
+def test_no_recorded_quarters_gives_none_totals_with_a_reason() -> None:  # AC-3
+    block = _block({})
+    for name in BATTERY_FLOW_REGISTER_FIELDS:
+        assert block[name] is None, name
+        assert block["field_reasons"][name] == "no_quarters"
+    assert block["reason"] == "no_quarters"
+    assert block["quarters_recorded"] is None
+    assert block["quarters_expected"] is None
+    assert block["coverage_ratio"] is None
+
+
+def test_missing_evidence_store_does_not_raise() -> None:  # AC-3
+    block = _battery_flow_register_block(SimpleNamespace(), NOW)
+    assert block["reason"] == "no_evidence_store"
+    assert all(block[name] is None for name in BATTERY_FLOW_REGISTER_FIELDS)
+
+
+def test_failing_store_does_not_raise() -> None:  # AC-3
+    class Boom:
+        def get_day(self, day):
+            raise RuntimeError("x")
+
+    block = _battery_flow_register_block(SimpleNamespace(evidence_store=Boom()), NOW)
+    assert block["reason"] == "read_failed"
+
+
+def test_unknown_quarters_lower_coverage_and_are_not_zero() -> None:  # AC-4
+    unknown = _entry(None, None, None, None, "unknown_flow")
+    block = _block(
+        {"2027-03-12": {"10:00": _entry(), "10:15": unknown, "10:30": unknown}}
+    )
+    assert block["quarters_recorded"] == 1
+    assert block["quarters_expected"] == 8
+    assert block["coverage_ratio"] == pytest.approx(1 / 8)
+    assert block["grid_charge_kwh"] == pytest.approx(
+        1.0
+    )  # not 1.0 + 0 + 0 changes nothing, but:
+    only_unknown = _block({"2027-03-12": {"10:00": unknown}})
+    for name in BATTERY_FLOW_REGISTER_FIELDS:
+        assert only_unknown[name] is None, name
+        assert only_unknown["field_reasons"][name] == "no_known_figures"
+    assert only_unknown["quarters_recorded"] == 0
+    assert only_unknown["coverage_ratio"] == 0.0
+
+
+def test_only_the_current_calendar_year_is_summed() -> None:  # AC-5
+    data = {
+        "2026-12-31": {"23:45": _entry(100.0, 100.0, 100.0, 100.0)},
+        "2027-01-01": {"00:00": _entry(1.0, 2.0, 3.0, 4.0)},
+    }
+    store = FakeEvidence(data)
+    block = _battery_flow_register_block(SimpleNamespace(evidence_store=store), NOW)
+    assert block["grid_charge_kwh"] == pytest.approx(1.0)
+    assert block["pv_charge_kwh"] == pytest.approx(2.0)
+    assert block["battery_to_grid_kwh"] == pytest.approx(3.0)
+    assert block["battery_to_house_kwh"] == pytest.approx(4.0)
+    assert "2026-12-31" not in store.get_calls
+
+
+def test_first_entry_on_10_march_starts_the_expected_count_there() -> None:  # AC-6
+    now = datetime(2027, 3, 10, 10, 0, tzinfo=TZ)  # last closed quarter 09:45
+    block = _block({"2027-03-10": {"09:00": _entry()}}, now)
+    assert block["quarters_expected"] == 4  # 09:00, 09:15, 09:30, 09:45
+    block = _block({"2027-03-10": {"00:00": _entry()}}, now)
+    assert block["quarters_expected"] == 40  # 00:00 .. 09:45
+    now = datetime(2027, 3, 12, 0, 0, tzinfo=TZ)
+    block = _block({"2027-03-10": {"09:00": _entry()}}, now)
+    # 10 March 09:00 up to 11 March 23:45
+    assert block["quarters_expected"] == (60 + 96)
+
+
+def test_first_entry_at_1_january_gives_a_full_year_count() -> None:  # AC-6
+    now = datetime(2027, 12, 31, 23, 59, tzinfo=TZ)  # last closed 23:30
+    block = _block({"2027-01-01": {"00:00": _entry()}}, now)
+    start = datetime(2027, 1, 1, tzinfo=TZ)
+    last = datetime(2027, 12, 31, 23, 30, tzinfo=TZ)
+    assert block["quarters_expected"] == int((last - start) / timedelta(minutes=15)) + 1
+
+
+def test_year_is_read_per_day_in_one_pass_without_side_effects() -> None:  # AC-7
+    store = FakeEvidence({"2027-03-12": {"10:00": _entry()}})
+    _battery_flow_register_block(SimpleNamespace(evidence_store=store), NOW)
+    expected_days = [
+        (datetime(2027, 1, 1) + timedelta(days=i)).date().isoformat() for i in range(71)
+    ]
+    assert store.get_calls == expected_days  # 1 Jan .. 12 Mar, each exactly once
+    assert store.other_calls == []
+
+
+def test_fields_are_documented() -> None:  # AC-8
+    root = Path(diagnostics.__file__).parents[2]
+    for doc in ("docs/en/diagnostics.md", "docs/LEARNED_DATA_INVENTORY.md"):
+        text = (root / doc).read_text()
+        assert "battery_flow_register" in text, doc
+        for name in (
+            *BATTERY_FLOW_REGISTER_FIELDS,
+            "quarters_recorded",
+            "quarters_expected",
+            "coverage_ratio",
+        ):
+            assert f"`{name}`" in text, (doc, name)
+
+
+def test_night_plan_equal_with_the_block_called() -> None:  # AC-9
+    before = build_and_solve(_night_problem(0.05))
+    _block({"2027-03-12": {"10:00": _entry()}})
+    after = build_and_solve(_night_problem(0.05))
+    for name in (
+        "charge_ac_kwh",
+        "discharge_ac_kwh",
+        "soc_kwh",
+        "emergency_floor_kwh",
+        "physical_floor_kwh",
+    ):
+        assert np.array_equal(getattr(before, name), getattr(after, name)), name

@@ -668,6 +668,52 @@ niet voor nodig.
 | **UIT** | Alpha EMS mag een verkoopkans wél berekenen en tonen, maar voert hem niet uit. |
 | **AAN** | Verkopen mag onderdeel worden van het plan, en mag worden uitgevoerd zodra Control Mode op *Live* staat en het versturen van commando's aan staat. |
 
+### Kwartieroverdracht (`quarter_handover_continues`)
+
+**Standaard: aan.** Geavanceerde opties. Een opgeslagen configuratie zonder de sleutel telt als aan; expliciet uit herstelt het gedrag van beta.113.
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen (beta.113): eindigt een ontlaadrij en dekt geen uitvoerbare rij het volgende moment, dan stopt de dispatch met `quarter_expired`. |
+| **AAN** | Volgt op de afgelopen ontlaadrij een rij die ook ontlaadt en precies op de grens begint, dan loopt de run door zonder stop of herstart-schrijfactie. Is die volgende rij kleiner dan de minimale levering van de actuator (niet uitvoerbaar), dan blijft de dispatch actief en vervangt één nul-vermogenschrijfactie het setpoint van de vorige rij. Een ontlaadrij gevolgd door een niet-ontlaadrij of een gat stopt nog steeds met `quarter_expired`. |
+
+De eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden nooit gewijzigd.
+
+### Geplande actie volgt het model (`planned_action_follows_model`)
+
+**Standaard: uit.** Geavanceerde opties. Wordt nooit door een migratie ingeschakeld.
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: een hold die de planweergave als eigen verbruik modelleert, wordt in `quarter_history` vastgelegd met `planned_action` `hold`, naast de gemodelleerde (niet-nul) geplande batterij-energie. |
+| **AAN** | Zo'n gemodelleerde hold wordt vastgelegd als `self_consume`, zodat label en gepland getal overeenkomen. Een echte hold (geen batterijstroom, niet gemodelleerd) blijft `hold` met geplande energie 0. De hold-lek- en hold-aanpassingsbewijzen tellen een gemodelleerde hold dan niet meer als hold. De oorspronkelijke beslissing blijft zichtbaar in `execution.hold_execution`. |
+
+Er wordt in beide gevallen niets naar de omvormer geschreven.
+
+### Kwartierstart in de grenstick (`quarter_start_same_tick`)
+
+**Standaard: uit.** Geavanceerde opties.
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: vanaf de start van een kwartier tot de grensvernieuwing klaar is (ca. 30 s, hoogstens 120 s) stelt de fysieke tick niets bij en start hij niets. |
+| **AAN** | Bevat het bevroren schema, vóór de grens toegelaten, al een uitvoerbare rij die precies op de grens begint, dan handelt de grenstick direct (geen extra stop- en startpaar). Zonder zo'n rij wacht de tick nog op de vernieuwing. |
+
+De eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden nooit gewijzigd. Zie de diagnostiekpagina voor de oorzaak.
+
+### Stuurschrijfacties serialiseren (`serialize_control_writes`)
+
+**Standaard: aan.** Geavanceerde opties. Een ontbrekende sleutel telt als aan; alleen een expliciete uit herstelt het oude gedrag.
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: elke stuurschrijfactie wordt in volgorde verstuurd, ook als een eerdere schrijfactie naar dezelfde entiteit, of de Home Assistant-automatisering die daardoor startte, nog loopt. |
+| **AAN** | Een schrijfactie naar een entiteit waarvan de vorige schrijfactie nog wordt afgewacht, wordt overgeslagen (niet in de wachtrij gezet). Een schrijfactie naar de helper voor dispatchvermogen of dispatchduur terwijl de automatisering die de vorige schrijfactie startte (`automation.alphaess_update_dispatch_power`, `automation.alphaess_update_force_charging_duration_2`, modus `single`) nog loopt, wordt vastgehouden en verstuurd zodra die automatisering weer rust (hooguit ongeveer 10 seconden); van meerdere vastgehouden schrijfacties gaat alleen de laatste door, zodat het eindsetpoint altijd aankomt. Elke schrijfactie die niet direct wordt verstuurd, telt als `skipped_overlapping_writes` in het blok `control` van de diagnostiek. Schrijfacties naar andere entiteiten wachten niet. Een mislukte of geannuleerde schrijfactie geeft de entiteit vrij. Zonder die automatiseringen wordt niets vastgehouden. |
+
+Bevestigde bron: het Home Assistant-systeemlog van de installatie toonde `Already running`-waarschuwingen voor die twee automatiseringen (10 en 1 keer in 30 uur). De integratie schreef de helper twee keer binnen 0,3 tot 2,7 seconden (bijvoorbeeld force-charging-duur 3,0 en daarna 2,5), waardoor de tweede statuswijziging de `single`-automatisering raakte terwijl die nog liep.
+
+De eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden nooit gewijzigd.
+
 ### Schrijfbudget in plan (`write_budget_constraint`)
 
 **Standaard: uit.** Geavanceerde opties. Zet de optie pas aan als er praktijkbewijs van de schrijfbudget-schaduw is.

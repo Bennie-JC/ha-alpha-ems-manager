@@ -87,22 +87,89 @@ def test_round_trip_and_unknown_schema():
     assert decode_settlement("nope") is None
 
 
-def test_encoded_settlement_is_schema_2_with_the_price_comparison_basis():
+def test_encoded_settlement_is_schema_3_with_the_price_comparison_basis():
     raw = encode_settlement(settle_hold(_decision(), {"q1": 0.1, "q2": 0.3}, WEAR, RT))
-    assert raw["schema"] == 2 == hs.SCHEMA
+    assert raw["schema"] == 3 == hs.SCHEMA
+    assert raw["cash"] is False and raw["settled_kwh"] == 2.0
     assert raw["basis"] == "price_comparison"
     assert raw["leak_kwh"] is None and raw["leak_eur_indicative"] is None
 
 
-def test_schema_1_decodes_with_the_leak_fields_none_and_schema_3_is_rejected():
+def test_schema_1_decodes_with_the_leak_fields_none_and_schema_4_is_rejected():
     s = settle_hold(_decision(), {"q1": 0.10, "q2": 0.30}, WEAR, RT)
     old = {k: v for k, v in encode_settlement(s).items() if k in hs.FIELDS[:10]}
     old["schema"] = 1
     old.update(leak_kwh=9.0, leak_eur_indicative=9.0, leak_reason="x")
     got = decode_settlement(old)
-    assert got == s
+    assert got.realised_eur == s.realised_eur
     assert (got.leak_kwh, got.leak_eur_indicative, got.leak_reason) == (None,) * 3
-    assert decode_settlement({**old, "schema": 3}) is None
+    assert (got.settled_kwh, got.cash) == (None, None)
+    assert decode_settlement({**old, "schema": 4}) is None
+
+
+PRICES = {"q1": 0.10, "q2": 0.30}
+
+
+def test_cap_below_hold_kwh_settles_the_capped_volume():
+    full = settle_hold(_decision(hold_kwh=2.0), PRICES, WEAR, RT)
+    capped = settle_hold(
+        _decision(hold_kwh=2.0), PRICES, WEAR, RT, max_dischargeable_kwh=0.5
+    )
+    assert capped.settled_kwh == 0.5 and capped.decision.hold_kwh == 2.0
+    assert capped.cash is False
+    assert capped.settlement_eur == pytest.approx(full.settlement_eur / 4, abs=1e-6)
+    assert capped.realised_eur == pytest.approx(full.realised_eur / 4, abs=1e-6)
+    assert capped.counterfactual_eur == pytest.approx(
+        full.counterfactual_eur / 4, abs=1e-6
+    )
+
+
+@pytest.mark.parametrize("cap", [None, math.nan, math.inf, -1.0, 5.0, "x"])
+def test_no_usable_cap_equals_the_uncapped_figures(cap):
+    base = settle_hold(_decision(), PRICES, WEAR, RT)
+    got = settle_hold(_decision(), PRICES, WEAR, RT, max_dischargeable_kwh=cap)
+    assert got == base
+    assert got.settled_kwh == 2.0
+    assert got.settlement_eur == pytest.approx(0.2 * 0.9 * 2.0, abs=1e-6)
+
+
+def test_cap_of_zero_settles_zero_never_none():
+    s = settle_hold(_decision(), PRICES, WEAR, RT, max_dischargeable_kwh=0.0)
+    assert s.settled_kwh == 0.0
+    assert (s.realised_eur, s.counterfactual_eur, s.settlement_eur) == (0.0,) * 3
+    assert s.reason is None
+
+
+def test_schema_3_round_trip_keeps_cap_and_leak_fields():
+    s = settle_hold(_decision(), PRICES, WEAR, RT, max_dischargeable_kwh=0.5)
+    s = with_leak(s, [("q1", 0.1)], {"q1": 0.2})
+    raw = encode_settlement(s)
+    assert raw["settled_kwh"] == 0.5 and raw["cash"] is False
+    assert raw["leak_kwh"] == 0.1 and raw["leak_eur_indicative"] == 0.02
+    assert decode_settlement(raw) == s
+
+
+def test_with_leak_copies_settled_kwh_and_cash():
+    s = settle_hold(_decision(), PRICES, WEAR, RT, max_dischargeable_kwh=0.5)
+    for leaks in (None, [], [("q1", 0.1)]):
+        got = with_leak(s, leaks, {"q1": 0.2}, "r")
+        assert (got.settled_kwh, got.cash) == (0.5, False)
+
+
+def test_schema_2_row_keeps_its_leak_fields_and_has_no_cap_fields():
+    s = settle_hold(_decision(), PRICES, WEAR, RT)
+    row = {k: v for k, v in encode_settlement(s).items() if k in hs.FIELDS[:14]}
+    row.update(
+        schema=2, leak_reason="no_price", leak_kwh=0.25, leak_eur_indicative=0.05
+    )
+    row.update(settled_kwh=9.0, cash=True)  # not part of schema 2: ignored
+    got = decode_settlement(row)
+    assert (got.leak_reason, got.leak_kwh, got.leak_eur_indicative) == (
+        "no_price",
+        0.25,
+        0.05,
+    )
+    assert (got.settled_kwh, got.cash) == (None, None)
 
 
 def test_leak_round_trip_and_valuation_at_the_export_price_of_each_quarter():
@@ -171,3 +238,58 @@ def test_only_allowed_modules_import_hold_settlement():
         ):
             readers.add(path.stem)
     assert readers == set(ALLOWED_READERS)
+
+
+# --- physical discharge cap (#4783) ------------------------------------------
+
+Q0 = "2026-12-20T22:00:00+00:00"
+Q1 = "2026-12-20T22:15:00+00:00"
+Q2 = "2026-12-20T22:30:00+00:00"
+Q3 = "2026-12-20T22:45:00+00:00"
+
+
+def _cap(loads, power=5.0, limit=0.4, start=Q0, end=Q1):
+    return hs.dischargeable_cap_kwh(start, end, loads, power, limit)
+
+
+def test_cap_is_house_load_plus_export_limit_when_below_the_power_limit() -> None:
+    # load 0.075 kWh + export 0.4 kW * 0.25 h = 0.175 kWh; power 5 kW = 1.25 kWh
+    assert _cap({Q0: 0.075}) == (pytest.approx(0.175), None)
+
+
+def test_cap_is_the_power_limit_when_load_and_export_are_large() -> None:
+    assert _cap({Q0: 2.0}, power=2.0, limit=10.0) == (pytest.approx(0.5), None)
+
+
+def test_cap_at_the_boundary_is_that_value() -> None:
+    # load + export == power * 0.25
+    assert _cap({Q0: 0.25}, power=2.0, limit=1.0) == (pytest.approx(0.5), None)
+
+
+def test_cap_with_zero_load_is_the_export_limit_part() -> None:
+    assert _cap({Q0: 0.0}) == (pytest.approx(0.1), None)
+
+
+def test_cap_sums_the_quarters_of_the_window() -> None:
+    loads = {Q0: 0.0, Q1: 0.1, Q2: 0.2}
+    assert _cap(loads, start=Q0, end=Q3) == (pytest.approx(0.1 + 0.2 + 0.3), None)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "reason"),
+    [
+        ({"loads": {}}, "cap_no_load"),
+        ({"loads": {Q0: None}}, "cap_no_load"),
+        ({"loads": {Q0: float("nan")}}, "cap_no_load"),
+        ({"loads": {Q0: 0.1}, "power": None}, "cap_no_discharge_power"),
+        ({"loads": {Q0: 0.1}, "limit": None}, "cap_no_export_limit"),
+        ({"loads": {Q0: 0.1}, "start": Q1, "end": Q1}, "cap_no_window"),
+        ({"loads": {Q0: 0.1}, "start": "x"}, "cap_no_window"),
+    ],
+)
+def test_unknown_input_gives_no_cap_and_a_reason(kwargs, reason) -> None:
+    assert _cap(**kwargs) == (None, reason)
+
+
+def test_a_missing_quarter_in_the_window_gives_no_cap() -> None:
+    assert _cap({Q0: 0.1, Q2: 0.1}, start=Q0, end=Q3) == (None, "cap_no_load")

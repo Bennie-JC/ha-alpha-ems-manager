@@ -1341,10 +1341,11 @@ CONF_PERMIT_BOILER: Final = "permit_boiler"
 CONF_PERMIT_AIRCO: Final = "permit_airco"
 CONF_PERMIT_PV_CURTAIL: Final = "permit_pv_curtail"
 
-#: Plan-authority switch (default off). Plumbing only: nothing reads it yet, so
-#: the executed plan and the inverter writes do not depend on it.
+#: Plan-authority switch (default on per D-0513). The newest publication that
+#: re-affirms the carried run is spliced into the frozen schedule; an explicit
+#: False restores the frozen-plan behaviour of beta.113.
 CONF_EXECUTION_SINGLE_AUTHORITY: Final = "execution_single_authority"
-DEFAULT_EXECUTION_SINGLE_AUTHORITY: Final = False
+DEFAULT_EXECUTION_SINGLE_AUTHORITY: Final = True
 CONF_EXECUTION_STOP_ON_LIVE_HOLD: Final = "execution_stop_on_live_hold"
 DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD: Final = False
 CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE: Final = (
@@ -1382,6 +1383,12 @@ MAX_STOP_HOLD_GAPS_REMEMBERED: Final = 20
 #: self-consumption phase is a planner decision, never a side effect of this option.
 CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP: Final = "execution_hold_after_charge_stop"
 DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP: Final = False
+
+#: Dead-man review guard (default off, D-0480). When on, a rest value written by a
+#: stop (or an inactive dispatch) is not judged as a failed short dead-man write.
+#: An absent key resolves to off; never switched on by a migration.
+CONF_DEADMAN_REVIEW_AFTER_STOP_GUARD: Final = "deadman_review_after_stop_guard"
+DEFAULT_DEADMAN_REVIEW_AFTER_STOP_GUARD: Final = False
 
 #: Anchor the plan start to the SoC at the start of the running quarter (default
 #: off). Plumbing only: nothing reads it yet, so the plan does not depend on it.
@@ -1830,6 +1837,33 @@ START_REFUSAL_REASONS: Final = (
     START_REFUSAL_SIGN_MISMATCH,
     START_REFUSAL_ZERO_SETPOINT,
     START_REFUSAL_NO_SETPOINT,
+)
+#: One plain-language sentence per ``start_refused`` dispatch-gap reason (#4806).
+START_REFUSED_EXPLANATION: Final[dict[str, str]] = {
+    "deadman_not_short": (
+        "The plan row was executable, but the short dead-man timer was not "
+        "confirmed, so no run was started."
+    ),
+    START_REFUSAL_CUTOFF_BELOW_INVERTER: (
+        "The plan row was executable, but its cutoff was below the inverter's "
+        "own cutoff, so no run was started."
+    ),
+    START_REFUSAL_SIGN_MISMATCH: (
+        "The plan row was executable, but the setpoint direction did not match "
+        "the plan, so no run was started."
+    ),
+    START_REFUSAL_ZERO_SETPOINT: (
+        "The plan row was executable, but the safe setpoint was zero, so no "
+        "run was started."
+    ),
+    START_REFUSAL_NO_SETPOINT: (
+        "The plan row was executable, but no safe setpoint could be computed, "
+        "so no run was started."
+    ),
+}
+#: Fallback sentence for a refusal reason without its own explanation.
+START_REFUSED_EXPLANATION_FALLBACK: Final = (
+    "The plan row was executable, but a start guard refused it, so no run was started."
 )
 
 # Why the advisory branch planned an arm but handed nothing to execution: its steps
@@ -6602,6 +6636,28 @@ def clamp_regret_min_coverage(raw: object) -> float:
 
 CONF_WRITE_BUDGET_CONSTRAINT: Final = "write_budget_constraint"
 DEFAULT_WRITE_BUDGET_CONSTRAINT: Final = False
+#: Quarter hand-over: an ended discharge row whose successor row continues in the
+#: same direction does not stop the dispatch with ``quarter_expired``. On by
+#: default (D-0509): an absent key reads as on, an explicit False stays off.
+CONF_QUARTER_HANDOVER_CONTINUES: Final = "quarter_handover_continues"
+DEFAULT_QUARTER_HANDOVER_CONTINUES: Final = True
+#: Planned action follows the model (#4797): a modelled hold (the plan view shows
+#: self_consume with a discharge while the LP step holds) is recorded in
+#: ``quarter_history`` as ``self_consume``. Off by default; never switched on by a
+#: migration.
+CONF_PLANNED_ACTION_FOLLOWS_MODEL: Final = "planned_action_follows_model"
+DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL: Final = False
+#: Quarter start in the same tick (#4795): the physical tick of a quarter boundary
+#: does not wait for the boundary refresh when the frozen schedule already holds
+#: the row that starts there. Off by default; never switched on by a migration.
+CONF_QUARTER_START_SAME_TICK: Final = "quarter_start_same_tick"
+DEFAULT_QUARTER_START_SAME_TICK: Final = False
+#: Serialize control writes: a write to an entity whose earlier write is still in
+#: flight is skipped, and a write to a helper whose triggered automation still runs
+#: is queued (latest wins); both are counted. On by default (#4780): an absent key
+#: reads as on, an explicit False stays off.
+CONF_SERIALIZE_CONTROL_WRITES: Final = "serialize_control_writes"
+DEFAULT_SERIALIZE_CONTROL_WRITES: Final = True
 #: Shadow probe: re-solve the LP in four variants after each run (never applied).
 CONF_EVENING_HOLD_PROBE: Final = "evening_hold_probe"
 DEFAULT_EVENING_HOLD_PROBE: Final = False

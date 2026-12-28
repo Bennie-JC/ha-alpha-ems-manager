@@ -167,6 +167,18 @@ cannot prove it started the dispatch, so it keeps away. That is deliberate.
 
 Most common cause: the `input_boolean.alpha_ems_dispatch_owner` helper does not exist.
 
+### "Already running" lines in the Home Assistant log
+
+Around the night charge the Home Assistant log can show lines like `<automation name>: Already running`.
+
+**Source.** In HA's system log the records came from `helpers/script.py:2549`. They name two user-made Home Assistant automations that write the AlphaESS Force Charging Duration and Dispatch Power entities, both in mode `single`: 10 records for the Force Charging Duration automation and 1 for the Dispatch Power one. HA logs this line when a `single`-mode automation or script is triggered again while its previous run is still going; the new trigger is dropped. This is the helper-script-mode outcome. The record counts were read from HA's system log by the orchestrator; the logger name was not quoted in that report and is not stated here.
+
+**What it means.** Nothing in Alpha EMS failed. Two triggers arrived close together and HA dropped the second run. Alpha EMS wrote the helpers twice within a few seconds; the default-on option `serialize_control_writes` now prevents that retrigger (pinned by `tests/test_serialize_control_writes_replay.py`).
+
+**What to do.** Advice only: in the Home Assistant automation editor, set the `mode` of those two automations to `queued` (run every trigger one after the other) or `restart` (the newest trigger wins) instead of `single`. The option `serialize_control_writes` is on by default: the integration holds a write to those two helpers until the automation its earlier write started is idle, sends only the latest held value, and counts the held write in `control.skipped_overlapping_writes` (see [diagnostics](diagnostics.md) and [configuration](configuration.md#serialize-control-writes-serialize_control_writes)). Only an explicit off in the options restores the old behaviour. The automation `mode` advice stays as advice for writes that do not come from the integration.
+
+The guard is pinned by `test_overlapping_write_to_the_same_entity_is_skipped_and_counted` (option on) and `test_without_the_guard_the_same_overlap_doubles_the_write` (option off) in `tests/test_alphaess_actuator.py`.
+
 ### Battery planning reads `unknown`
 
 A hardware fact is missing. Usually the capacity or a power limit was cleared on the

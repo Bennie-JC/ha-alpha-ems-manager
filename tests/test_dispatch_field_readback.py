@@ -47,7 +47,7 @@ def _rig(hass: HomeAssistant, monkeypatch, *, drop: str | None, drops: int):
     coord = object.__new__(coord_mod.AlphaEmsCoordinator)
     coord.hass = hass
     coord._schedule_options = None
-    coord.config = SimpleNamespace(dry_run=False)
+    coord.config = SimpleNamespace(dry_run=False, serialize_control_writes=False)
     coord.own_contexts = None
     coord._executing_intent = lambda: None
     coord._send_failure = None

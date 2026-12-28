@@ -13,6 +13,7 @@ import pytest
 from custom_components.alpha_ems_manager import sensor as sensor_module
 from custom_components.alpha_ems_manager.const import (
     ECONOMIC_ACTION_CHARGE,
+    ECONOMIC_ACTION_DISCHARGE,
     ECONOMIC_ACTION_EXPORT,
     ECONOMIC_ACTION_IDLE,
     ECONOMIC_ACTION_OPTIONS,
@@ -1101,10 +1102,16 @@ _ROW_CASES = {
         {"discharge_ac_kwh": 1.0, "export_kwh": 1.0},
         ECONOMIC_ACTION_EXPORT,
     ),
-    # #2796: export below the discharge is partly house load, not a sale.
+    # #2796/#4809: export below the discharge is partly house load, not a sale,
+    # but the battery discharges, so it reads discharge (never idle).
     "export_below_discharge": (
         {"discharge_ac_kwh": 0.40, "export_kwh": 0.15},
-        ECONOMIC_ACTION_IDLE,
+        ECONOMIC_ACTION_DISCHARGE,
+    ),
+    # #4809: the 18:28 shape, export 1.16 kWh against battery 1.52 kWh.
+    "export_below_discharge_1828": (
+        {"discharge_ac_kwh": 1.52, "export_kwh": 1.16},
+        ECONOMIC_ACTION_DISCHARGE,
     ),
     "export_equals_discharge": (
         {"discharge_ac_kwh": 0.40, "export_kwh": 0.40},
@@ -1134,6 +1141,32 @@ def test_economic_action_falls_back_to_the_current_lp_step(monkeypatch, name):
     value = sensor_module._economic_action_value(coord)
     assert value == expected
     assert value in ECONOMIC_ACTION_OPTIONS
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"discharge_ac_kwh": 1.52, "export_kwh": 1.16},
+        {"discharge_ac_kwh": 0.40, "export_kwh": 0.40},
+        {"discharge_ac_kwh": 1.0, "export_kwh": 1.0},
+    ],
+)
+def test_economic_action_and_next_action_family_agree_and_steering_executes(
+    monkeypatch, kwargs
+):
+    from custom_components.alpha_ems_manager import steering_status
+    from custom_components.alpha_ems_manager.ems_plan_view import advice_action
+
+    coord = fake_coordinator(source="lp", view=_row_view(_row_step(0, **kwargs)))
+    monkeypatch.setattr(sensor_module, "_plan", lambda _c: None)
+    _at(monkeypatch, ANCHOR + timedelta(minutes=5))
+    row = sensor_module._lp_current_row(coord, coord.lp_plan_view())
+    economic = sensor_module._economic_action_value(coord)
+    next_family = advice_action(row.action)
+    assert next_family == ECONOMIC_ACTION_DISCHARGE
+    export_row = kwargs["export_kwh"] >= kwargs["discharge_ac_kwh"]
+    assert economic == (ECONOMIC_ACTION_EXPORT if export_row else next_family)
+    assert steering_status._executable_action(coord) is True
 
 
 def test_every_row_action_maps_to_an_economic_option():

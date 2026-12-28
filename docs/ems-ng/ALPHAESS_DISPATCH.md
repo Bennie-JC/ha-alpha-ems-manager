@@ -136,10 +136,17 @@ Result: all four lines are used by financial runs, so none was removed.
 |---|---|---|
 | `DISPATCH_DEADMAN_MINUTES=(3.0, 2.5)` and the 60 s renewal alternation (`alphaess_device.py`, `dispatch.py` `deadman_minutes`) | Keep | `_duration_to_command` feeds it to every live financial arm and re-arm (`CONTROL_LIVE_DISPATCH_INTENTS`). The vendor automation fires on a state change of the duration helper, so writing the same value twice re-arms nothing; the alternation is needed by financial runs too, not only the hold. Covered by `tests/test_deadman_rearm_alternation.py` and `tests/test_dispatch_deadman_short.py`. |
 | `LEGACY_DISPATCH_DEADMAN_MINUTES=(20, 25)` and `is_own_deadman_minutes` | Keep | `is_own_deadman_minutes` is part of the ownership evidence of a financial run (`coordinator.py` duration verdict). A financial run armed before an upgrade still carries 20 or 25 minutes and must stay recognised and stoppable. Never written any more. Covered by `test_legacy_20_and_25_minutes_are_recognised_as_own`. |
-| `DEADMAN_FALLBACK_MINUTES=(5.0, 10.0)`, `_deadman_review`, `_deadman_not_applied` | Keep | The vendor helper is an input_number with step 5, so 3.0/2.5 needs a verified read-back. Since D-0387 no run is armed, renewed or kept while the fallback is active: a run start is refused and a running run is stopped at once with `deadman_not_short`, and no run is written in dispatch mode 1.  Diagnostics `deadman_fallback_active` and `deadman_rule` follow this rule and stay. Covered by `tests/test_dispatch_deadman_fallback.py`. |
+| `DEADMAN_FALLBACK_MINUTES=(5.0, 10.0)`, `_deadman_review`, `_deadman_not_applied` | Keep | The vendor helper is an input_number with step 5, so 3.0/2.5 needs a verified read-back. Since D-0387 no run is armed, renewed or kept while the fallback is active: a run start is refused and a running run is stopped at once with `deadman_not_short`, and no run is written in dispatch mode 1.  Diagnostics `deadman_fallback_active` and `deadman_rule` follow this rule and stay. Option `deadman_review_after_stop_guard` (default off): the review discards a pending short write without a verdict once a rest-value write (`CONTROL_MIN_DURATION_MINUTES`) followed it or the dispatch is no longer active, so a correct stop is not read as a refused short timer; a short timer ignored while the dispatch is active still enters the fallback. Covered by `tests/test_dispatch_deadman_fallback.py` and `tests/test_deadman_review_after_stop.py`. |
 | `FLOOR_HOLD_RENEW_*` constants | Keep | Only the renewal timing constants remain; `_async_renew_floor_hold` is gone with the dispatch hold. The dead-man minutes stay above this renewal interval, and a financial run renews through the normal 60 s run tick. |
 
 Guards unchanged: the dispatch time never goes below `DISPATCH_TIME_MIN_SECONDS`,
 the cutoff stays `max(wanted, inverter cutoff)`, and registers 0x0712 and 0x084F
 are never written. A charge start and a discharge start both write a
 self-expiring duration (`test_a_financial_start_writes_a_duration_that_expires_on_its_own`).
+
+## Refused starts (`start_refused` gap records, #4806)
+
+Every refusal of the start branch (`deadman_not_short` first, then the other reasons of
+`_start_refusal_reason` and the Mode 1 floor refusal) files one `start_refused` record in
+`dispatch_gap_records`: `kind`, `at`, `reason`, `explanation`, `quarter_start`; once per quarter and
+reason. Record only: no register write and no plan row changes.

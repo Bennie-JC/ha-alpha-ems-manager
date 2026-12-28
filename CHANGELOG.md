@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.115]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.115.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.115.md). Publish as a full release (Latest) with `prerelease` set to false. 1.0.0-beta.114 was never published: its content (next section) is first published in this release.
+
+### Changed
+
+- Options on by default: `quarter_handover_continues` (#4800, from #4788), `serialize_control_writes` (#4780, from #4798 and #4802) and `execution_single_authority` (#4829, D-0513). An absent key resolves to on, an explicit stored `false` stays off. [P0 fix]
+- Option `deadman_review_after_stop_guard` (default off) with options flow, translations and keymap (#4813). Late dispatch start at a quarter boundary fixed behind a default-off option (#4810). The `quarter_history` label agrees with the planned number for a modelled hold, behind a default-off option (#4826).
+- `next_action` and `economic_action` never show charge at the charge ceiling or when PV cannot cover the load, `held_at_reserve` is consistent (#4790); `economic_action` no longer shows idle for an LP export row with discharge (#4811); the flex-route load bias is shown as not applied by design (#4830).
+- Executed-charge figures in diagnostics are unambiguous and match the inverter counters (#4812); the base-load error trend uses mature learner quarters only (#4827); `payback_total` is created only with two measured-return devices (#4792).
+- Hold settlement: the settled volume is capped at what was physically dischargeable and the value is labelled a valuation (#4783, #4785, #4793).
+
+### Fixed
+
+- Single plan authority: a carried export run with no open row and no active dispatch now yields to the newest publication whose charge row starts within the lead time, so a planned night charge is no longer refused as lp_other_intent (#4833, option off keeps beta.113 behaviour) [P0 fix]
+
+### Added
+
+- Per-quarter battery flow allocation record with evidence, day totals and diagnostics, record only (#4819, #4832). `start_refused` record, refused-start steering text and row-size figure docs (#4831). Hold execution diagnostics and a backup reserve write guard test (#4789). Documented source of the "Already running" log lines (#4801). [shadow]
+- Tests: restart-cycle scenario with charge ahead (#4791), `no_realised_source` pinned for boiler and heat pump (#4787), replay tests for the commanded export rows and sale (#4825, #4829). Base merge without release (#4786).
+
 ## [1.0.0-beta.114]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.114.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.114.md). Publish as a full release (Latest) with `prerelease` set to false.

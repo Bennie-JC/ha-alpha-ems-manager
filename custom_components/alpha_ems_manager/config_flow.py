@@ -98,6 +98,7 @@ from .const import (
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
     CONF_CONTROL_MODE,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
+    CONF_DEADMAN_REVIEW_AFTER_STOP_GUARD,
     CONF_DEVICE_POWER_ENTITIES,
     CONF_DEVICE_ROLES,
     CONF_DEVICE_ROLES_CONFIRMED,
@@ -194,6 +195,7 @@ from .const import (
     CONF_PERMIT_PV_CURTAIL,
     CONF_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
     CONF_PLAN_QUARTER_START_SOC_ANCHOR,
+    CONF_PLANNED_ACTION_FOLLOWS_MODEL,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PROBE_HUB,
     CONF_PROBE_INTERVAL,
@@ -203,6 +205,8 @@ from .const import (
     CONF_PV_POWER_ALT_ENTITY,
     CONF_PV_POWER_ENTITY,
     CONF_PV_SOURCE_OVERRIDE,
+    CONF_QUARTER_HANDOVER_CONTINUES,
+    CONF_QUARTER_START_SAME_TICK,
     CONF_REGISTRY_REMOTE_UPDATE,
     CONF_REGRET_GAP_TOLERANT_ISSUED,
     CONF_REGRET_ISSUED_MIN_COVERAGE,
@@ -214,6 +218,7 @@ from .const import (
     CONF_SCHEDULE_DISCHARGE_STOP,
     CONF_SCHEDULE_ENABLED,
     CONF_SELECTED_SOLCAST_SITE_IDS,
+    CONF_SERIALIZE_CONTROL_WRITES,
     CONF_SOLCAST_ENTRY_ID,
     CONF_STEERING,
     CONF_SUPPLIER_ID,
@@ -253,6 +258,7 @@ from .const import (
     DEFAULT_CONTRACT_ID,
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
+    DEFAULT_DEADMAN_REVIEW_AFTER_STOP_GUARD,
     DEFAULT_DRY_RUN,
     DEFAULT_DWELL_RUN_SHIFT,
     DEFAULT_EMERGENCY_DSO,
@@ -301,10 +307,13 @@ from .const import (
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
+    DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_PROBE_HUB,
     DEFAULT_PROBE_UNIT,
     DEFAULT_PV_CURTAIL_SUPPORTED,
+    DEFAULT_QUARTER_HANDOVER_CONTINUES,
+    DEFAULT_QUARTER_START_SAME_TICK,
     DEFAULT_REGISTRY_REMOTE_UPDATE,
     DEFAULT_REGRET_GAP_TOLERANT_ISSUED,
     DEFAULT_ROOM_AWAY_C,
@@ -312,6 +321,7 @@ from .const import (
     DEFAULT_ROOM_MODE,
     DEFAULT_ROOM_OVERRIDE_MINUTES,
     DEFAULT_ROOM_STAGE,
+    DEFAULT_SERIALIZE_CONTROL_WRITES,
     DEFAULT_STEERING,
     DEFAULT_SUPPLIER_ID,
     DEFAULT_TAX_REDUCTION_EUR_YEAR,
@@ -2997,6 +3007,16 @@ def _control_mode_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
     ] = selector.BooleanSelector()
     fields[
         vol.Required(
+            CONF_DEADMAN_REVIEW_AFTER_STOP_GUARD,
+            default=current(
+                CONF_DEADMAN_REVIEW_AFTER_STOP_GUARD,
+                DEFAULT_DEADMAN_REVIEW_AFTER_STOP_GUARD,
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
             CONF_EXECUTION_SAFE_START_ORDER,
             default=current(
                 CONF_EXECUTION_SAFE_START_ORDER,
@@ -4651,6 +4671,41 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_QUARTER_HANDOVER_CONTINUES,
+                    default=bool(
+                        current(
+                            CONF_QUARTER_HANDOVER_CONTINUES,
+                            DEFAULT_QUARTER_HANDOVER_CONTINUES,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_PLANNED_ACTION_FOLLOWS_MODEL,
+                    default=current(
+                        CONF_PLANNED_ACTION_FOLLOWS_MODEL,
+                        DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL,
+                    )
+                    is True,
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_QUARTER_START_SAME_TICK,
+                    default=bool(
+                        current(
+                            CONF_QUARTER_START_SAME_TICK,
+                            DEFAULT_QUARTER_START_SAME_TICK,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_SERIALIZE_CONTROL_WRITES,
+                    default=bool(
+                        current(
+                            CONF_SERIALIZE_CONTROL_WRITES,
+                            DEFAULT_SERIALIZE_CONTROL_WRITES,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_EVENING_HOLD_PROBE,
                     default=bool(
                         current(CONF_EVENING_HOLD_PROBE, DEFAULT_EVENING_HOLD_PROBE)
@@ -4745,6 +4800,22 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_WRITE_BUDGET_CONSTRAINT in user_input:
                     merged[CONF_WRITE_BUDGET_CONSTRAINT] = bool(
                         user_input[CONF_WRITE_BUDGET_CONSTRAINT]
+                    )
+                if CONF_QUARTER_HANDOVER_CONTINUES in user_input:
+                    merged[CONF_QUARTER_HANDOVER_CONTINUES] = bool(
+                        user_input[CONF_QUARTER_HANDOVER_CONTINUES]
+                    )
+                if CONF_PLANNED_ACTION_FOLLOWS_MODEL in user_input:
+                    merged[CONF_PLANNED_ACTION_FOLLOWS_MODEL] = bool(
+                        user_input[CONF_PLANNED_ACTION_FOLLOWS_MODEL]
+                    )
+                if CONF_QUARTER_START_SAME_TICK in user_input:
+                    merged[CONF_QUARTER_START_SAME_TICK] = bool(
+                        user_input[CONF_QUARTER_START_SAME_TICK]
+                    )
+                if CONF_SERIALIZE_CONTROL_WRITES in user_input:
+                    merged[CONF_SERIALIZE_CONTROL_WRITES] = bool(
+                        user_input[CONF_SERIALIZE_CONTROL_WRITES]
                     )
                 if CONF_EVENING_HOLD_PROBE in user_input:
                     merged[CONF_EVENING_HOLD_PROBE] = bool(

@@ -104,6 +104,7 @@ from .ems.ev.plan_compare import start_plan_summary
 from .ems.ev.switch_over import build_switch_over
 from .ems.execution.decision import QuarterDecision, effective_hold_label
 from .ems.execution.decision import as_view as decision_view
+from .ems.execution.hold_execution import hold_execution_view
 from .ems.execution.room_block import RoomBlockState, block_reason
 from .ems.execution.rooms import read_rooms
 from .ems.execution.translate import DWELL_SMOOTHED, plan_to_quarter_rows
@@ -338,7 +339,33 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
     block["stop_hold_gap"] = list(getattr(coordinator, "stop_hold_gap", None) or [])
     block["planner_flaps"] = list(getattr(coordinator, "planner_flaps", None) or [])
     block["published_age_s"] = _published_age_s(block.get("published_at"))
+    block["hold_execution"] = _hold_execution_block(coordinator)
     return block
+
+
+def _hold_execution_block(coordinator: Any) -> dict[str, Any]:
+    """Read-only ``execution.hold_execution`` for the external monitor (rule P)."""
+    decision = None
+    for name in ("display_quarter_decision", "current_quarter_decision"):
+        reader = getattr(coordinator, name, None)
+        try:
+            decision = reader() if callable(reader) else None
+        except (TypeError, AttributeError):  # needs a clock, or a bare shell
+            decision = None
+        if isinstance(decision, QuarterDecision):
+            break
+    reader = getattr(coordinator, "read_flows", None)
+    try:
+        flows = reader() if callable(reader) else None
+    except Exception:  # diagnostics must never fail on a missing source
+        flows = None
+    return hold_execution_view(
+        decision if isinstance(decision, QuarterDecision) else None,
+        getattr(flows, "battery_discharge_w", None),
+        getattr(flows, "battery_charge_w", None),
+        getattr(flows, "house_load_w", None),
+        getattr(flows, "grid_import_w", None),
+    )
 
 
 def _published_age_s(published_at: Any) -> float | None:
@@ -4203,6 +4230,111 @@ def _purchase_value_block(coordinator: Any) -> dict[str, Any]:
     return purchase_value_view(coordinator)
 
 
+#: Year-to-date totals of the battery flow register (kWh, label ``estimated``).
+BATTERY_FLOW_REGISTER_FIELDS = (
+    "grid_charge_kwh",
+    "pv_charge_kwh",
+    "battery_to_grid_kwh",
+    "battery_to_house_kwh",
+)
+_QUARTER = timedelta(minutes=15)
+
+
+def _battery_flow_register_block(
+    coordinator: Any, now: datetime | None = None
+) -> dict[str, Any]:
+    """Year-to-date battery flow register totals with their coverage.
+
+    Read-only and never raises: it reads the evidence ``battery_allocation``
+    section day by day (``get_day``, one pass from 1 January to today) and
+    changes nothing. A quarter counts as recorded when its entry has at least
+    one known figure; quarters with unknown figures are coverage gaps and are
+    never added as 0. ``quarters_expected`` counts the quarters from the later
+    of 1 January 00:00 local and the first recorded entry up to the last closed
+    quarter. Unknown totals are ``None`` with ``reason`` / ``field_reasons``.
+    """
+    local = now if now is not None else dt_util.now()
+    block: dict[str, Any] = {
+        "year": local.year,
+        "label": "estimated",
+        **dict.fromkeys(BATTERY_FLOW_REGISTER_FIELDS),
+        "quarters_recorded": None,
+        "quarters_expected": None,
+        "coverage_ratio": None,
+        "reason": None,
+        "field_reasons": {},
+    }
+    try:
+        store = getattr(coordinator, "evidence_store", None)
+        if store is None:
+            block["reason"] = "no_evidence_store"
+            return block
+        tz = local.tzinfo
+        totals: dict[str, float | None] = dict.fromkeys(BATTERY_FLOW_REGISTER_FIELDS)
+        recorded = 0
+        first: datetime | None = None
+        day = date(local.year, 1, 1)
+        while day <= local.date():
+            section = (store.get_day(day.isoformat()) or {}).get("battery_allocation")
+            quarters = section.get("quarters") if isinstance(section, dict) else None
+            for key, entry in sorted((quarters or {}).items()):
+                if not isinstance(entry, dict):
+                    continue
+                try:
+                    hour, minute = (int(part) for part in key.split(":"))
+                    start = datetime(
+                        day.year, day.month, day.day, hour, minute, tzinfo=tz
+                    )
+                except (TypeError, ValueError):
+                    continue
+                if first is None or start < first:
+                    first = start
+                known = False
+                for name in BATTERY_FLOW_REGISTER_FIELDS:
+                    value = entry.get(name)
+                    if (
+                        isinstance(value, (int, float))
+                        and not isinstance(value, bool)
+                        and math.isfinite(value)
+                        and value >= 0
+                    ):
+                        totals[name] = (totals[name] or 0.0) + float(value)
+                        known = True
+                recorded += known
+            day += timedelta(days=1)
+        if first is None:
+            block["reason"] = "no_quarters"
+            block["quarters_expected"] = None
+            block["field_reasons"] = dict.fromkeys(
+                BATTERY_FLOW_REGISTER_FIELDS, "no_quarters"
+            )
+            return block
+        year_start = datetime(local.year, 1, 1, tzinfo=tz)
+        start_utc = max(year_start, first).astimezone(UTC)
+        now_utc = local.astimezone(UTC)
+        last_closed = (
+            now_utc.replace(
+                minute=now_utc.minute - now_utc.minute % 15, second=0, microsecond=0
+            )
+            - _QUARTER
+        )
+        expected = max(0, int((last_closed - start_utc) / _QUARTER) + 1)
+        block["quarters_recorded"] = recorded
+        block["quarters_expected"] = expected
+        block["coverage_ratio"] = round(recorded / expected, 4) if expected else None
+        for name in BATTERY_FLOW_REGISTER_FIELDS:
+            value = totals[name]
+            block[name] = None if value is None else round(value, 4)
+            if value is None:
+                block["field_reasons"][name] = "no_known_figures"
+        if recorded == 0:
+            block["reason"] = "no_known_figures"
+        return block
+    except Exception:
+        block["reason"] = "read_failed"
+        return block
+
+
 REGRET_ATTRIBUTION_DAYS = 7
 _ATTRIBUTION_EUR_FIELDS = (
     "forecast_load",
@@ -4935,9 +5067,13 @@ def _control_block(hass: HomeAssistant, coordinator: Any) -> Any:
         except Exception:
             age = None
         device["age_s"] = age
+    # Option ``serialize_control_writes``: writes skipped because an earlier write
+    # to the same entity was still in flight. Always 0 while the option is off.
+    guard = getattr(coordinator, "control_write_guard", None)
+    skipped = {"skipped_overlapping_writes": int(getattr(guard, "skipped", 0) or 0)}
     if execution is report.get("execution"):
-        return {**report, "device": device}
-    return {**report, "device": device, "execution": execution}
+        return {**report, "device": device, **skipped}
+    return {**report, "device": device, "execution": execution, **skipped}
 
 
 #: Largest serialised pre-rebuild dashboard config shown in diagnostics (bytes).
@@ -5719,6 +5855,7 @@ async def async_get_config_entry_diagnostics(
     report["decision_days"] = _decision_days_block(coordinator)
     report["hold_settlements"] = _hold_settlements_block(coordinator)
     report["purchase_value"] = _purchase_value_block(coordinator)
+    report["battery_flow_register"] = _battery_flow_register_block(coordinator)
     report["performance_windows"] = _performance_windows_block(coordinator)
     report["regret_attribution"] = _regret_attribution_block(coordinator)
     # Outage shadow validation evidence: counts, durations, modes, safety hits.

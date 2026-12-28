@@ -853,8 +853,10 @@ de verzegelde historie lezen. Onder 30 volledige dagen zijn beide waarden `null`
 bedrag geeft `no_investment_configured`. Het verschilt van `payback_seasonal_*` (een seizoensgecorrigeerde
 terugverdientijd in dagen). Alleen rapportage (shadow): geen plan of sturingsbeslissing leest het.
 
-Deze sensor wordt alleen aangemaakt als minstens twee apparaten een investeringsbedrag
-hebben; anders wordt hij niet aangemaakt en een bestaande entiteit stil verwijderd.
+Deze sensor wordt alleen aangemaakt als minstens twee apparaten zowel een investeringsbedrag
+als een gemeten-opbrengstbron hebben (anders zou hij gelijk zijn aan de ene apparaatsensor, of
+onbekend blijven). Wanneer hij niet wordt aangemaakt, wordt een bestaande entiteit stil
+verwijderd; er komt geen reparatiemelding.
 
 ---
 

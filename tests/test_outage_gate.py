@@ -20,6 +20,7 @@ from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager import coordinator as coord_mod
 from custom_components.alpha_ems_manager.alphaess_adapter import (
     ControlActionNotPermitted,
+    ControlWriteGuard,
     async_execute,
 )
 from custom_components.alpha_ems_manager.alphaess_device import (
@@ -217,10 +218,19 @@ def test_publish_outage_without_a_status_is_inactive() -> None:
 # -- AC-7: every async_execute call site passes the flag ------------------------
 
 
-async def test_the_single_stage_send_passes_the_flag(hass: HomeAssistant) -> None:
+@pytest.mark.parametrize("serialize", [True, False])
+async def test_the_single_stage_send_passes_the_flag(
+    hass: HomeAssistant, serialize: bool
+) -> None:
+    """The flag reaches ``async_execute`` on both write paths.
+
+    ``serialize_control_writes`` defaults to ON in beta.115, so the serialized
+    path (guard registry present) is the default one and is covered too.
+    """
     coord = object.__new__(coord_mod.AlphaEmsCoordinator)
     coord.hass = hass
-    coord.config = SimpleNamespace(dry_run=False)
+    coord.config = SimpleNamespace(dry_run=False, serialize_control_writes=serialize)
+    coord.control_write_guard = ControlWriteGuard()
     coord.own_contexts = None
     coord._executing_intent = lambda: None
     coord._pv_restore_pending = False

@@ -85,6 +85,10 @@ async def test_advanced_page_has_only_optional_fields(
         "inverter_guards_reserve",
         "hold_value_worthy",
         "write_budget_constraint",
+        "quarter_handover_continues",
+        "planned_action_follows_model",
+        "quarter_start_same_tick",
+        "serialize_control_writes",
         "evening_hold_probe",
         "regret_gap_tolerant_issued",
         "regret_issued_min_coverage",
@@ -264,6 +268,30 @@ async def test_export_margin_field_defaults_and_saves(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options[CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH] == 0.0
+
+
+async def test_quarter_handover_field_defaults_on(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """D-0509: the form offers the option on when nothing is stored."""
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    schema = {str(k): k for k in result["data_schema"].schema}
+    marker = schema["quarter_handover_continues"]
+    # The field carries its default (the form pre-fills it), not a suggestion.
+    assert marker.default() is True
+
+
+async def test_quarter_handover_false_is_stored_and_reaches_the_config(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"quarter_handover_continues": False}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["quarter_handover_continues"] is False
+    assert setup_integration.runtime_data.config.quarter_handover_continues is False
 
 
 async def test_netting_ytd_balance_is_saved_and_reaches_the_config(
@@ -658,3 +686,20 @@ def test_baseline_errors_are_translated(lang: str) -> None:
         "netting_baseline_incomplete",
     ):
         assert data["options"]["error"][key].strip()
+
+
+async def test_planned_action_follows_model_defaults_off_and_is_stored(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """#4797: the field is offered off; on is stored and reaches the config."""
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    schema = {str(k): k for k in result["data_schema"].schema}
+    assert schema["planned_action_follows_model"].default() is False
+    assert setup_integration.runtime_data.config.planned_action_follows_model is False
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"planned_action_follows_model": True}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["planned_action_follows_model"] is True
+    assert setup_integration.runtime_data.config.planned_action_follows_model is True

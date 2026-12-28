@@ -681,6 +681,52 @@ not needed for that.
 | **OFF** | Alpha EMS may calculate and show a selling opportunity, but will not act on it. |
 | **ON** | Selling may become part of the plan, and may be executed once Control Mode is *Live* and command sending is enabled. |
 
+### Quarter hand-over (`quarter_handover_continues`)
+
+**Default: on.** Advanced options. A stored configuration without the key counts as on; an explicit off restores the beta.113 behaviour.
+
+| | |
+|---|---|
+| **OFF** | As before (beta.113): when a discharge row ends and no executable row covers the next instant, the dispatch stops with `quarter_expired`. |
+| **ON** | When the ended discharge row is followed by a row that also discharges and starts exactly at the boundary, the run continues without a stop or a restart write. When that next row is below the actuator's minimum delivery (not executable), the dispatch stays armed and one zero power write replaces the previous row's setpoint. A discharge row followed by a non-discharge row or a gap still stops with `quarter_expired`. |
+
+The inverter's own 10 % discharge cutoff and the inverter registers are never changed.
+
+### Planned action follows the model (`planned_action_follows_model`)
+
+**Default: off.** Advanced options. Never switched on by a migration.
+
+| | |
+|---|---|
+| **OFF** | As before: a hold that the plan view models as self-consumption is recorded in `quarter_history` with `planned_action` `hold`, next to the modelled (non-zero) planned battery energy. |
+| **ON** | Such a modelled hold is recorded as `self_consume`, so label and planned number agree. A genuine hold (no battery flow, not modelled) stays `hold` with planned energy 0. The hold-leak and hold-adjustment evidence then no longer count a modelled hold as a hold. The original decision stays visible in `execution.hold_execution`. |
+
+Nothing is written to the inverter either way.
+
+### Quarter start in the boundary tick (`quarter_start_same_tick`)
+
+**Default: off.** Advanced options.
+
+| | |
+|---|---|
+| **OFF** | As before: from a quarter start until the boundary refresh completes (about 30 s, at most 120 s) the physical tick neither retunes nor starts anything. |
+| **ON** | When the frozen schedule, admitted before the boundary, already holds an executable row that starts exactly at the boundary, the boundary tick acts on it at once (no extra stop and start pair). Without such a row the tick still waits for the refresh. |
+
+The inverter's own 10 % discharge cutoff and the inverter registers are never changed. See the diagnostics page for the cause.
+
+### Serialize control writes (`serialize_control_writes`)
+
+**Default: on.** Advanced options. A missing key counts as on; only an explicit off restores the old behaviour.
+
+| | |
+|---|---|
+| **OFF** | As before: every control write is sent in order, even when an earlier write to the same entity, or the Home Assistant automation it started, is still running. |
+| **ON** | A write to an entity whose earlier write is still being awaited is skipped, not queued. A write to the dispatch power or dispatch duration helper while the automation that the previous write started (`automation.alphaess_update_dispatch_power`, `automation.alphaess_update_force_charging_duration_2`, mode `single`) is still running is held back and sent once that automation is idle again (at most about 10 seconds); of several held writes only the latest is sent, so the final setpoint always arrives. Every write that is not sent at once is counted as `skipped_overlapping_writes` in the `control` block of the diagnostics. Writes to other entities are not held up. A failing or cancelled write frees its entity. Without those automations nothing is held. |
+
+Confirmed source: the Home Assistant system log of the installation showed `Already running` warnings for those two automations (10 and 1 times in 30 hours). The integration wrote the helper twice within 0.3 to 2.7 seconds (for example the force-charging duration 3.0, then 2.5), so the second state change hit the `single`-mode automation while it still ran.
+
+The inverter's own 10 % discharge cutoff and the inverter registers are never changed.
+
 ### Write budget in plan (`write_budget_constraint`)
 
 **Default: off.** Advanced options. It must not be switched on until practice evidence of the write-budget shadow exists.

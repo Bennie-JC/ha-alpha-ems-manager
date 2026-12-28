@@ -1985,9 +1985,10 @@ def splice_plan(
 ) -> AdmittedPlan:
     """Return ``carried`` with every row from the next quarter boundary replaced.
 
-    Pure; its one caller is ``splice_affirmed_plan``, behind the default-off
-    option ``execution_single_authority``. The past and the currently open quarter
-    (every carried row starting before the next boundary) stay frozen. Each later
+    Pure; its one caller is ``splice_affirmed_plan``, behind the option
+    ``execution_single_authority`` (default on per D-0513). The past and the
+    currently open quarter (every carried row starting before the next boundary)
+    stay frozen. Each later
     row comes from ``published``, whatever its plan id. ``run_id``, ``plan_id`` and
     ``admitted_at`` (so the admission key) are kept. A published row marked
     ``lp_other_intent`` and every quarter the publication does not cover before its
@@ -2013,6 +2014,60 @@ def splice_plan(
         spliced.append(row)
         cursor = row.end
     return replace(carried, rows=frozen + tuple(spliced))
+
+
+def cross_intent_takeover_plan_id(
+    plan: AdmittedPlan,
+    run: CarriedRun,
+    targets: tuple[dict[str, Any], ...] | list[dict[str, Any]],
+    now: datetime,
+    *,
+    executable_intents: frozenset[str],
+    dispatch_idle: bool,
+) -> str | None:
+    """Return the plan id of a newest publication that takes over a carried run.
+
+    Used only behind ``execution_single_authority``, on a boundary refresh after a
+    completed LP cycle (the caller checks those). The carried run keeps its rows,
+    so a row of another intent stays ``lp_other_intent`` in it, although the newest
+    publication authorises that quarter (28-12: frozen ``net_export``, then a newer
+    ``grid_charge`` for the night). The newest publication takes over only when all
+    of these hold: no dispatch is active (``dispatch_idle``); the plan has no open
+    executable row now; the publication has an executable charge row that starts
+    within ``ACTIONABLE_LEAD_MINUTES`` (or covers ``now``); and the plan has no
+    executable row in that same quarter. Returns ``None`` otherwise.
+    """
+    if not dispatch_idle:
+        return None
+    open_row = plan.row_covering(now)
+    if open_row is not None and open_row.executable:
+        return None
+    best: Target | None = None
+    for raw in targets:
+        target = parse_target(raw)
+        if (
+            target is None
+            or target.intent == run.intent
+            or target.intent not in executable_intents
+            or target.plan_id == run.plan_id
+            or now >= target.window_end
+        ):
+            continue
+        for row in target.quarter_schedule:
+            if (
+                not row.executable
+                or row.battery_kwh <= 0.0
+                or row.end <= now
+                or (row.start - now).total_seconds() / 60.0 > ACTIONABLE_LEAD_MINUTES
+            ):
+                continue
+            own = plan.row_covering(max(row.start, now))
+            if own is not None and own.executable:
+                continue
+            if best is None or target.revision > best.revision:
+                best = target
+            break
+    return None if best is None else best.plan_id
 
 
 def splice_affirmed_plan(
@@ -2828,6 +2883,7 @@ def carry_forward(
     reserve_breach: ReserveBreach = ReserveBreach.NO,
     restored: bool = False,
     keep_open_row: bool = False,
+    yield_to_plan_id: str | None = None,
 ) -> CarryOutcome:
     """Return the carried run after this refresh's publication.
 
@@ -2865,6 +2921,30 @@ def carry_forward(
         for parsed in (parse_target(raw) for raw in targets)
         if parsed is not None and parsed.intent in executable_intents
     ]
+
+    if carried is not None and yield_to_plan_id is not None:
+        # Single authority, cross intent (#4821): the caller found that the newest
+        # publication, of another intent, executes the coming quarter while the
+        # carried run has nothing open. The run ends and that publication is
+        # admitted in the same refresh; the ended run's own publication is not a
+        # candidate again here.
+        inner = carry_forward(
+            None,
+            [
+                raw
+                for raw in targets
+                if (parsed := parse_target(raw)) is not None
+                and parsed.plan_id == yield_to_plan_id
+            ],
+            now,
+            executable_intents=executable_intents,
+            abandoned_admissions=abandoned_admissions,
+            final_campaigns=final_campaigns,
+            reserve_breach=reserve_breach,
+        )
+        if inner.admitted:
+            return replace(inner, ended=EXECUTION_STOP_PLAN_REPLACED, ended_run=carried)
+        # Not admittable after all (final campaign, below minimum): nothing changes.
 
     if carried is None:
         candidate = actionable_target(targets, now)

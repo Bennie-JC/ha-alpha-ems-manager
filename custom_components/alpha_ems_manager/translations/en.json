@@ -835,6 +835,10 @@
           "inverter_guards_reserve": "Release hold if inverter guards reserve",
           "hold_value_worthy": "Hold value counts (off by default)",
           "write_budget_constraint": "Write budget in plan (off by default)",
+          "quarter_handover_continues": "Quarter hand-over (on by default)",
+          "planned_action_follows_model": "Planned action follows the model",
+          "quarter_start_same_tick": "Quarter start same tick (off by default)",
+          "serialize_control_writes": "Serialize writes (on by default)",
           "evening_hold_probe": "Evening hold probe (shadow, off)",
           "regret_gap_tolerant_issued": "Regret: allow plan gaps (default off)",
           "regret_issued_min_coverage": "Regret: minimum plan coverage",
@@ -894,6 +898,10 @@
           "hold_value_worthy": "Let the value of holding the reserve count when deciding whether a hold may take the last raise slot of the day. The daily write budget, the 15-minute spacing and the flash limits stay as they are.",
           "evening_hold_probe": "Shadow only: after each plan, solve the problem four more times (variants) and record the numbers in the diagnostics. Applies nothing. Four extra solves per run.",
           "write_budget_constraint": "Forbid holds the daily write budget cannot carry out and plan once more (2 solves at most). Reserve floor and inverter cutoff stay.",
+          "planned_action_follows_model": "Off by default. A hold that the plan view models as self-consumption with a discharge is recorded as self_consume instead of hold, so the label matches the planned number.",
+          "quarter_handover_continues": "When a discharge row ends and the next row also discharges, keep running instead of a quarter_expired stop. Anything else still stops. On by default; off restores the old stop. Inverter cutoff stays.",
+          "quarter_start_same_tick": "When a quarter starts and the frozen schedule already holds its row, act on it in the boundary tick instead of waiting for the boundary refresh (about 30 s). Off by default. Inverter cutoff stays.",
+          "serialize_control_writes": "Hold back and count a write to a helper while the automation its earlier write started still runs, instead of retriggering it (skipped_overlapping_writes). Inverter cutoff stays.",
           "regret_gap_tolerant_issued": "Report only. Replay the stored issued plan for the day regret with missing quarters held at 0 kWh when enough quarters are stored. Never changes the live plan.",
           "regret_issued_min_coverage": "Share of the 96 quarters that must be stored (0.5-1.0, default 0.8).",
           "daily_house_load_entity": "Optional cumulative daily total in kWh, used only as an end-of-day cross-check.",
@@ -998,6 +1006,7 @@
           "execution_stop_wait_dispatch_inactive": "Execution: stop waits for dispatch end",
           "execution_post_stop_peak_shadow": "Execution: post-stop peak shadow",
           "execution_hold_after_charge_stop": "Execution: hold after charge stop",
+          "deadman_review_after_stop_guard": "Execution: dead-man review stop guard",
           "execution_safe_start_order": "Execution: safe start order",
           "plan_quarter_start_soc_anchor": "Plan: anchor to quarter-start SoC",
           "plan_charge_keep_min_price_advantage": "Plan: keep a charging quarter",
@@ -1010,11 +1019,12 @@
           "permit_boiler": "Off by default. Allows commands to the boiler.",
           "permit_airco": "Off by default. Allows commands to the airco devices.",
           "permit_pv_curtail": "Off by default. Allows PV curtailment commands.",
-          "execution_single_authority": "Off by default. Reserved for a later plan-authority fix; it changes nothing yet.",
+          "execution_single_authority": "On by default; off restores the frozen-plan behaviour (the frozen plan is not updated).",
           "execution_stop_on_live_hold": "Off by default. When on, a live hold stops a running own charge or export row.",
           "execution_stop_wait_dispatch_inactive": "On by default. When on, an own stop defers its cleanup writes until Dispatch Start reads 0.",
           "execution_post_stop_peak_shadow": "On by default. When on, records battery and grid peaks in the 30 s after an own stop in diagnostics. Records only.",
           "execution_hold_after_charge_stop": "Off by default. Arms the hold right after a charge stop before a hold. Better self-consumption is the planner's call.",
+          "deadman_review_after_stop_guard": "Off by default. A rest value after a stop, or an inactive dispatch, is not a failed short dead-man.",
           "execution_safe_start_order": "Off by default. Plumbing only for now: nothing reads it yet, so the writes are unchanged.",
           "plan_quarter_start_soc_anchor": "Off by default. Reserved for a later plan-start fix (quarter-start SoC); it changes nothing yet.",
           "plan_charge_keep_min_price_advantage": "EUR/kWh, 0.0 = off (default). Keeps a charging quarter for a smaller price gain. Suggested: 0.005.",
@@ -1460,6 +1470,15 @@
     },
     "steering_status_step_battery_action_not_executable": {
       "message": "Nothing to do: commands are sent when the plan calls for a charge, discharge or export."
+    },
+    "steering_status_blocker_battery_start_refused": {
+      "message": "The plan asks for a battery command, but the start was refused ({refusal}), so nothing was sent."
+    },
+    "steering_status_blocker_battery_start_refused_deadman": {
+      "message": "The plan asks for a battery command, but the start was refused because the short dead-man timer is not confirmed, so nothing was sent."
+    },
+    "steering_status_step_battery_start_refused": {
+      "message": "Wait for the next quarter, or look up the refusal in the dispatch gap report (start_refused) and the control events."
     },
     "steering_status_blocker_ev_not_planned": {
       "message": "There is no optimizer plan yet, so there is nothing to send to the EV charger."
@@ -2179,6 +2198,7 @@
           "battery_dry_run": "Battery: dry run",
           "battery_owner_not_automatic": "Battery: not under automatic control",
           "battery_action_not_executable": "Battery: nothing to send now",
+          "battery_start_refused": "Battery: start refused",
           "ev_not_planned": "EV: no plan",
           "ev_recovering": "EV: plan recovering",
           "ev_mode_not_active": "EV: Control Mode not Live",

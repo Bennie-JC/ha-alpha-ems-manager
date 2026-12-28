@@ -196,7 +196,12 @@ def _boot(result: RestartResult, session, timeout: int, name: str) -> None:
 
 def install(result: RestartResult, args: argparse.Namespace) -> None:
     session = harness.prepare(
-        args.workdir, args.ha_version, args.python, SEED_SCENARIO, _reserve(args)
+        args.workdir,
+        args.ha_version,
+        args.python,
+        SEED_SCENARIO,
+        _reserve(args),
+        charge_ahead=True,
     )
     try:
         _boot(result, session, args.timeout, "boot_settled")

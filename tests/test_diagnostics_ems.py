@@ -714,7 +714,7 @@ async def test_diagnostics_load_forecast_metric_is_wired_and_read_only(
     from homeassistant.util import dt as dt_util
 
     from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
-        LOAD_CHAMPION_ID,
+        LOAD_CHAMPION_MATURE_ID,
     )
     from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
     from custom_components.alpha_ems_manager.history_store import DayIndexRow
@@ -729,7 +729,7 @@ async def test_diagnostics_load_forecast_metric_is_wired_and_read_only(
     }.items():
         coordinator.forecast_error_trend.record(
             "load",
-            LOAD_CHAMPION_ID,
+            LOAD_CHAMPION_MATURE_ID,
             today - timedelta(days=offset),
             ForecastScore(1.0, bias, 0, 0, 0, 0, n),
         )
@@ -771,7 +771,7 @@ async def test_diagnostics_load_bias_is_one_definition_in_both_blocks(
     from homeassistant.util import dt as dt_util
 
     from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
-        LOAD_CHAMPION_ID,
+        LOAD_CHAMPION_MATURE_ID,
     )
     from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
     from custom_components.alpha_ems_manager.history_store import DayIndexRow
@@ -781,7 +781,7 @@ async def test_diagnostics_load_bias_is_one_definition_in_both_blocks(
     for offset in (1, 2, 3):
         coordinator.forecast_error_trend.record(
             "load",
-            LOAD_CHAMPION_ID,
+            LOAD_CHAMPION_MATURE_ID,
             today - timedelta(days=offset),
             ForecastScore(1.0, 4.0, 0, 0, 0, 0, 96),
         )
@@ -2072,7 +2072,7 @@ async def test_hold_settlements_block_is_reported(
     assert (first["leak_kwh"], first["leak_eur_indicative"]) == (0.5, 0.07)
     assert first["leak_reason"] is None
     assert block["recent"][1]["leak_kwh"] is None
-    assert block["schema"] == 2
+    assert block["schema"] == 3
     for lang in ("en", "nl"):
         text = (
             Path(__file__).parent.parent / "docs" / lang / "diagnostics.md"

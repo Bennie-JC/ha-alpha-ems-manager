@@ -366,6 +366,12 @@ def complete_finance_row(coord: Any, day: date | str, *, repair: bool = False) -
 def _decision_external(coord: Any, day: date) -> dict[str, Any]:
     """Bias, WAPE and regime of ``day`` from the stored forecast history."""
     out: dict[str, Any] = {"regime": _regime_of(day)}
+    try:
+        delta, flag = coord.daily_charge_counter_delta(day)
+        out["battery_charged_total_kwh"] = delta
+        out["battery_charged_total_reason"] = flag
+    except Exception:
+        out["battery_charged_total_reason"] = "counter_missing"
     history = getattr(coord, "history", None)
     if history is None:
         return out

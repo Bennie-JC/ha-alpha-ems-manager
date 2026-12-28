@@ -63,7 +63,11 @@ def _coordinator(hass: HomeAssistant, reserve, *, mode=const.CONTROL_MODE_ACTIVE
     coord.hass = hass
     coord._schedule_options = None
     coord.control_mode = mode
-    coord.config = SimpleNamespace(control_execution_enabled=True, dry_run=False)
+    coord.config = SimpleNamespace(
+        control_execution_enabled=True,
+        dry_run=False,
+        quarter_start_same_tick=False,
+    )
     coord.ems_live = SimpleNamespace(own_mode_active=True)
     coord.store = SimpleNamespace(
         execution_record=None,

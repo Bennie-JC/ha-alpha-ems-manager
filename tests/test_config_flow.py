@@ -3275,10 +3275,10 @@ async def test_inverter_ac_max_reaches_the_coordinator_config(
     assert (cfg.inverter_ac_max_kw, cfg.inverter_model) == (7.5, "Z")
 
 
-async def test_execution_single_authority_defaults_off_and_round_trips(
+async def test_execution_single_authority_defaults_on_and_round_trips(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    """Default False for a fresh and an upgraded entry; the form saves True/False."""
+    """Default True (D-0513) for an upgraded entry; an explicit False stays off."""
     import voluptuous_serialize
     from homeassistant.helpers import config_validation as cv
     from homeassistant.helpers.json import json_dumps
@@ -3292,9 +3292,7 @@ async def test_execution_single_authority_defaults_off_and_round_trips(
         if k != "execution_single_authority"
     }
     hass.config_entries.async_update_entry(setup_integration, options=options)
-    assert (
-        SourceConfig.from_entry(setup_integration).execution_single_authority is False
-    )
+    assert SourceConfig.from_entry(setup_integration).execution_single_authority is True
 
     page = await _control_mode_page(hass, setup_integration.entry_id)
     json_dumps(
@@ -3307,12 +3305,12 @@ async def test_execution_single_authority_defaults_off_and_round_trips(
         for k in page["data_schema"].schema
         if k.default is not vol.UNDEFINED
     }
-    assert defaults["execution_single_authority"] is False
+    assert defaults["execution_single_authority"] is True
     result = await hass.config_entries.options.async_configure(page["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert setup_integration.options["execution_single_authority"] is False
+    assert setup_integration.options["execution_single_authority"] is True
 
-    for value in (True, False):
+    for value in (False, True, False):
         page = await _control_mode_page(hass, setup_integration.entry_id)
         result = await hass.config_entries.options.async_configure(
             page["flow_id"], {"execution_single_authority": value}
@@ -3706,3 +3704,26 @@ async def test_plan_charge_keep_min_price_advantage_defaults_off_and_round_trips
     assert setup_integration.options[key] == 0.005
     runner._share_keep_option(entry_options(SimpleNamespace(entry=setup_integration)))
     assert runner.non_steerable_source.keep_min_price_advantage == 0.005
+
+
+async def test_deadman_review_after_stop_guard_defaults_off_and_round_trips(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    defaults = {
+        str(k): k.default()
+        for k in page["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    assert defaults["deadman_review_after_stop_guard"] is False
+    for value in (True, False):
+        page = await _control_mode_page(hass, setup_integration.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            page["flow_id"], {"deadman_review_after_stop_guard": value}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert setup_integration.options["deadman_review_after_stop_guard"] is value
+        cfg = SourceConfig.from_entry(setup_integration)
+        assert cfg.deadman_review_after_stop_guard is value

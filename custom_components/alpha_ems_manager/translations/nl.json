@@ -835,6 +835,10 @@
           "inverter_guards_reserve": "Hold los als omvormer reserve bewaakt",
           "hold_value_worthy": "Houdwaarde telt mee (standaard uit)",
           "write_budget_constraint": "Schrijfbudget in plan (standaard uit)",
+          "quarter_handover_continues": "Kwartieroverdracht (standaard aan)",
+          "planned_action_follows_model": "Geplande actie volgt het model",
+          "quarter_start_same_tick": "Kwartierstart direct (standaard uit)",
+          "serialize_control_writes": "Schrijfacties serialiseren (aan)",
           "evening_hold_probe": "Avondhold-meting (schaduw, uit)",
           "regret_gap_tolerant_issued": "Regret: planhiaten toestaan (uit)",
           "regret_issued_min_coverage": "Regret: minimale plandekking",
@@ -894,6 +898,10 @@
           "hold_value_worthy": "Laat de waarde van het vasthouden meetellen bij de keuze of een hold het laatste verhoogslot van de dag mag nemen. Dagbudget, 15 minuten tussentijd en flashgrenzen blijven gelijk.",
           "evening_hold_probe": "Alleen schaduw: los na elk plan het probleem nog vier keer op (varianten) en leg de getallen vast in de diagnostiek. Past niets toe. Vier extra berekeningen per run.",
           "write_budget_constraint": "Verbied holds die het dagbudget niet haalt en plan opnieuw (hooguit 2 berekeningen). Reservevloer en omvormergrens blijven.",
+          "planned_action_follows_model": "Standaard uit. Een hold die de planweergave als eigen verbruik met ontlading modelleert, wordt als self_consume vastgelegd in plaats van hold, zodat het label bij het geplande getal past.",
+          "quarter_handover_continues": "Eindigt een ontlaadrij en ontlaadt de volgende ook, dan loopt de run door zonder quarter_expired-stop. Anders stopt hij nog. Standaard aan; uit herstelt de oude stop. Omvormer-afsluiting blijft.",
+          "quarter_start_same_tick": "Begint een kwartier en bevat het bevroren schema al de rij, dan handelt de grenstick direct in plaats van op de grensvernieuwing (ca. 30 s) te wachten. Standaard uit. Omvormer-afsluiting blijft.",
+          "serialize_control_writes": "Houd een schrijfactie naar een helper tegen en tel hem zolang de automatisering van de vorige schrijfactie loopt, i.p.v. die te herstarten (skipped_overlapping_writes). Omvormer-afsluiting blijft.",
           "regret_gap_tolerant_issued": "Alleen rapportage. Speel het opgeslagen uitgegeven plan voor de dagregret af met ontbrekende kwartieren als 0 kWh zodra genoeg kwartieren zijn opgeslagen. Wijzigt het live plan nooit.",
           "regret_issued_min_coverage": "Aandeel van de 96 kwartieren dat opgeslagen moet zijn (0,5-1,0, standaard 0,8).",
           "daily_house_load_entity": "Optioneel cumulatief dagtotaal in kWh, alleen als controle aan het eind van de dag.",
@@ -998,6 +1006,7 @@
           "execution_stop_wait_dispatch_inactive": "Uitvoering: stop wacht op dispatch-einde",
           "execution_post_stop_peak_shadow": "Uitvoering: schaduw piek na stop",
           "execution_hold_after_charge_stop": "Uitvoering: hold na laadstop",
+          "deadman_review_after_stop_guard": "Uitvoering: dead-man-controle na stop",
           "execution_safe_start_order": "Uitvoering: veilige startvolgorde",
           "plan_quarter_start_soc_anchor": "Plan: anker op SoC bij kwartierstart",
           "plan_charge_keep_min_price_advantage": "Plan: laadkwartier behouden",
@@ -1010,11 +1019,12 @@
           "permit_boiler": "Standaard uit. Staat opdrachten aan de boiler toe.",
           "permit_airco": "Standaard uit. Staat opdrachten aan de airco-apparaten toe.",
           "permit_pv_curtail": "Standaard uit. Staat PV-begrenzingsopdrachten toe.",
-          "execution_single_authority": "Standaard uit. Gereserveerd voor een latere plan-autoriteit-fix; het verandert nu niets.",
+          "execution_single_authority": "Standaard aan; uit herstelt het gedrag met een bevroren plan (niet bijgewerkt).",
           "execution_stop_on_live_hold": "Standaard uit. Indien aan stopt een live hold een lopende eigen laad- of exportrij.",
           "execution_stop_wait_dispatch_inactive": "Standaard aan. Indien aan stelt een eigen stop de opruimschrijfacties uit tot Dispatch Start 0 meldt.",
           "execution_post_stop_peak_shadow": "Standaard aan. Indien aan legt diagnostiek batterij- en netpieken in de 30 s na een eigen stop vast.",
           "execution_hold_after_charge_stop": "Standaard uit. Zet de hold direct na een laadstop voor een hold. Beter zelfverbruik is aan de planner.",
+          "deadman_review_after_stop_guard": "Standaard uit. Een rustwaarde na een stop, of een niet-actieve dispatch, telt niet als mislukte korte dead-man.",
           "execution_safe_start_order": "Standaard uit. Voorlopig alleen bedrading: niets leest de optie nog, dus de schrijfacties blijven gelijk.",
           "plan_quarter_start_soc_anchor": "Standaard uit. Gereserveerd voor een latere planstart-fix (SoC bij kwartierstart); verandert nu niets.",
           "plan_charge_keep_min_price_advantage": "EUR/kWh, 0,0 = uit (standaard). Behoudt een laadkwartier bij kleiner prijsvoordeel. Voorstel: 0,005.",
@@ -1460,6 +1470,15 @@
     },
     "steering_status_step_battery_action_not_executable": {
       "message": "Niets te doen: commando's gaan weg zodra het plan laden, ontladen of exporteren vraagt."
+    },
+    "steering_status_blocker_battery_start_refused": {
+      "message": "Het plan vraagt een batterijcommando, maar de start is geweigerd ({refusal}); er is niets verstuurd."
+    },
+    "steering_status_blocker_battery_start_refused_deadman": {
+      "message": "Het plan vraagt een batterijcommando, maar de start is geweigerd omdat de korte dead-mantimer niet bevestigd is; er is niets verstuurd."
+    },
+    "steering_status_step_battery_start_refused": {
+      "message": "Wacht op het volgende kwartier, of zoek de weigering op in het dispatch-gaprapport (start_refused) en de controlegebeurtenissen."
     },
     "steering_status_blocker_ev_not_planned": {
       "message": "Er is nog geen plan van de optimizer, dus er valt niets naar de EV-lader te sturen."
@@ -2179,6 +2198,7 @@
           "battery_dry_run": "Batterij: proefdraaien",
           "battery_owner_not_automatic": "Batterij: niet automatisch",
           "battery_action_not_executable": "Batterij: nu niets te sturen",
+          "battery_start_refused": "Batterij: start geweigerd",
           "ev_not_planned": "EV: geen plan",
           "ev_recovering": "EV: plan herstelt",
           "ev_mode_not_active": "EV: Control Mode niet Live",

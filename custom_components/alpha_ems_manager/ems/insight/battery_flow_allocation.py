@@ -1,0 +1,150 @@
+"""Per-quarter battery flow allocation record (pure, record only).
+
+Turns the inputs of one closed quarter into a plain dict: how much of the
+battery charge came from grid versus own PV, and how much of the discharge
+went to the house versus the grid. Nothing calls this module yet and nothing
+branches on its output.
+
+* Charge figures are DC (the metered ``measured.charge_kwh``). There is no
+  metered AC figure for the quarter, so ``charge_ac_kwh`` is always ``None``
+  with reason ``ac_charge_not_metered``; the key stays for a later source.
+* The discharge split is ``battery_inventory_buckets.draw`` on the bucket
+  state from BEFORE the quarter was applied (``pre_state``). The builder
+  never reads a store and discards the state ``draw`` returns.
+* ``battery_to_grid_kwh = min(export_kwh, discharge_dc_kwh)`` is an upper
+  bound, defined as in the realized day book, but on the DC discharge (the
+  day book applies the discharge efficiency; this record does not).
+* Unknown figures are ``None`` with a ``reason``, never 0. Every figure is
+  labelled ``estimated``.
+"""
+
+from __future__ import annotations
+
+import math
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
+from ..tariffs.netting_period import NETTING_END
+from .battery_inventory_buckets import BucketState, draw
+
+SCHEMA = "battery_flow_allocation_v1"
+LABEL = "estimated"
+REGIME_NETTING = "netting"
+REGIME_POST_NETTING = "post_netting"
+
+REASON_AC_NOT_METERED = "ac_charge_not_metered"
+REASON_NO_METER_COVERAGE = "no_meter_coverage"
+REASON_UNKNOWN_DISCHARGE = "unknown_discharge"
+REASON_UNKNOWN_EXPORT = "unknown_export"
+REASON_DRAW_SHORTFALL = "draw_shortfall"
+REASON_UNKNOWN_IMPORT_PRICE = "unknown_import_price"
+REASON_UNKNOWN_EXPORT_PRICE = "unknown_export_price"
+REASON_UNKNOWN_SHARE = "unknown_grid_share"
+
+_TZ = ZoneInfo("Europe/Amsterdam")
+_EPS = 1e-6
+_ROUND = 6
+
+
+def _ok(x: object) -> bool:
+    return (
+        isinstance(x, (int, float))
+        and not isinstance(x, bool)
+        and math.isfinite(x)
+        and x >= 0
+    )
+
+
+def _num(x: object) -> bool:
+    """Finite number, not bool, any sign (prices may be negative)."""
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def _r(x: float) -> float:
+    return round(float(x), _ROUND)
+
+
+def _regime(quarter_start: datetime) -> str:
+    if quarter_start.tzinfo is not None:
+        day: date = quarter_start.astimezone(_TZ).date()
+    else:
+        day = quarter_start.date()
+    return REGIME_NETTING if day < NETTING_END else REGIME_POST_NETTING
+
+
+def build_allocation_record(
+    quarter_start: datetime,
+    charge_dc_kwh: float | None,
+    grid_share: float | None,
+    discharge_dc_kwh: float | None,
+    pre_state: BucketState,
+    export_kwh: float | None,
+    import_price: float | None,
+    export_price: float | None,
+) -> dict:
+    """Return the allocation record of one closed quarter (no side effects)."""
+    reasons: list[str] = []
+
+    charge_dc = grid_charge = pv_charge = None
+    if not _ok(charge_dc_kwh):
+        reasons.append(REASON_NO_METER_COVERAGE)
+    elif not (_ok(grid_share) and float(grid_share) <= 1.0):
+        reasons.append(REASON_UNKNOWN_SHARE)
+        charge_dc = _r(charge_dc_kwh)
+    else:
+        charge_dc = _r(charge_dc_kwh)
+        grid_charge = _r(float(charge_dc_kwh) * float(grid_share))
+        pv_charge = _r(charge_dc - grid_charge)
+
+    discharge = from_grid = from_pv = to_grid = to_house = None
+    if not _ok(discharge_dc_kwh):
+        reasons.append(REASON_UNKNOWN_DISCHARGE)
+    else:
+        discharge = _r(discharge_dc_kwh)
+        res = draw(pre_state, float(discharge_dc_kwh))
+        if res.grid_kwh is None or res.pv_kwh is None:
+            reasons.append(res.reason or REASON_UNKNOWN_DISCHARGE)
+        elif res.reason is not None or (
+            abs(res.grid_kwh + res.pv_kwh - float(discharge_dc_kwh)) > _EPS
+        ):
+            reasons.append(res.reason or REASON_DRAW_SHORTFALL)
+        else:
+            from_grid = _r(res.grid_kwh)
+            from_pv = _r(discharge - from_grid)
+        if _ok(export_kwh):
+            to_grid = _r(min(float(export_kwh), float(discharge_dc_kwh)))
+            to_house = _r(max(0.0, discharge - to_grid))
+
+    export = None
+    if _ok(export_kwh):
+        export = _r(export_kwh)
+    else:
+        reasons.append(REASON_UNKNOWN_EXPORT)
+
+    import_p = float(import_price) if _num(import_price) else None
+    if import_p is None:
+        reasons.append(REASON_UNKNOWN_IMPORT_PRICE)
+    export_p = float(export_price) if _num(export_price) else None
+    if export_p is None:
+        reasons.append(REASON_UNKNOWN_EXPORT_PRICE)
+
+    return {
+        "schema": SCHEMA,
+        "quarter_start": quarter_start.isoformat(),
+        "label": LABEL,
+        "charge_ac_kwh": None,
+        "charge_ac_reason": REASON_AC_NOT_METERED,
+        "charge_dc_kwh": charge_dc,
+        "grid_charge_kwh": grid_charge,
+        "pv_charge_kwh": pv_charge,
+        "discharge_dc_kwh": discharge,
+        "discharge_from_grid_kwh": from_grid,
+        "discharge_from_pv_kwh": from_pv,
+        "battery_to_grid_kwh": to_grid,
+        "battery_to_house_kwh": to_house,
+        "export_kwh": export,
+        "import_price_eur_kwh": import_p,
+        "export_price_eur_kwh": export_p,
+        "regime": _regime(quarter_start),
+        "reason": ",".join(dict.fromkeys(reasons)) or None,
+    }

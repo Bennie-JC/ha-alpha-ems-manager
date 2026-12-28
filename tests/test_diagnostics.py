@@ -160,6 +160,8 @@ async def test_diagnostics_report_every_documented_section(
         "hold_settlements",
         # Battery purchase-value inventory, sunk cost, display only.
         "purchase_value",
+        # Year-to-date battery flow register totals with coverage (estimated).
+        "battery_flow_register",
         # KPIs over 7/14/30 closed days from the finance rows.
         "performance_windows",
         # Per-day regret attribution and recurring categories (O-0125).
@@ -1025,7 +1027,9 @@ async def test_bias_evidence_block_is_exposed_and_never_applied(
     block = payload["bias_evidence"]
     assert block["route"] == "flex"
     assert block["evidence_days"] == 1
-    assert block["required_days"] == 5
+    assert block["required_days"] is None
+    assert block["status"] == "not_applied_by_design"
+    assert block["applied"] is False
     assert block["applied"] is False
     assert "positive means over-forecast" in block["sign_convention"]
     assert block["days"][0]["day"] == "2027-01-05"
@@ -1068,7 +1072,7 @@ async def test_flex_bias_shadow_block_carries_gate_and_is_never_applied(
 async def test_bias_correction_load_reason_follows_flex_role_options(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    """A mapped boiler turns the load reason into flex_basis_not_supported."""
+    """A mapped boiler turns the load reason into not_applied_by_design."""
     from unittest.mock import patch
 
     from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
@@ -1087,10 +1091,10 @@ async def test_bias_correction_load_reason_follows_flex_role_options(
         return payload["bias_correction"]
 
     mapped = await _bias({"sensor.synthetic_boiler": "boiler"})
-    assert mapped["load"]["reason"] == "flex_basis_not_supported"
+    assert mapped["load"]["reason"] == "not_applied_by_design"
     assert mapped["load"]["applied_factor"] == 1.0
     assert mapped["load"]["evidence_block"] == "bias_evidence"
-    assert "not applied by design" in mapped["load"]["note"]
+    assert "Not applied by design" in mapped["load"]["note"]
     assert mapped["pv"]["reason"] == "below_minimum_evidence"
     assert "evidence_block" not in mapped["pv"]
     unmapped = await _bias({})
@@ -2063,6 +2067,19 @@ async def test_the_control_block_reports_the_extended_dispatch_gate(
         "reason": "not_recognised",
     }
     assert control["pv_switch_gate"] == {"open": False, "reason": "mode1_closed"}
+
+
+async def test_the_control_block_reports_skipped_overlapping_writes(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """#4780: the counter is in the control block, 0 by default, live after a skip."""
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["control"]["skipped_overlapping_writes"] == 0
+
+    coordinator = setup_integration.runtime_data
+    coordinator.control_write_guard.skipped = 3
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["control"]["skipped_overlapping_writes"] == 3
 
 
 async def test_the_control_block_reports_the_recognition(
@@ -6906,3 +6923,33 @@ async def test_evening_hold_probe_reaches_the_diagnostics_payload(
     assert block["variants"]["envelope_off"] == entry
     assert block["variants"]["combined"] is None
     assert "entity_id" not in block
+
+
+def test_decision_row_key_set_pins_the_charged_total() -> None:
+    from custom_components.alpha_ems_manager.ems.insight import decision_row as dr
+
+    assert dr.SCHEMA == 4
+    assert dr.FIELDS[-1] == "battery_charged_total_kwh"
+    assert len(dr.FIELDS) == len(set(dr.FIELDS)) == 31
+
+
+def test_start_refused_gap_record_key_set_and_ring_size_are_pinned() -> None:
+    """#4806: the new ``start_refused`` kind adds records, never keys or rings."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.const import MAX_CONTROL_EVENTS_REPORTED
+
+    coordinator = _counters_coordinator(_FakeStore())
+    coordinator._export_refusals = {}
+    coordinator._note_start_refusal(
+        datetime(2026, 12, 28, 18, 0, tzinfo=UTC), "deadman_not_short"
+    )
+    (record,) = coordinator.dispatch_gap_report
+    assert set(record) == {"kind", "at", "reason", "explanation", "quarter_start"}
+    assert record["kind"] == "start_refused"
+    for minute in range(MAX_CONTROL_EVENTS_REPORTED + 5):
+        coordinator._note_start_refusal(
+            datetime(2026, 12, 29, minute // 4, 15 * (minute % 4), tzinfo=UTC),
+            "zero_setpoint",
+        )
+    assert len(coordinator.dispatch_gap_report) == MAX_CONTROL_EVENTS_REPORTED

@@ -91,7 +91,7 @@ def _full():
 def test_field_set_and_schema() -> None:
     row = _full()
     assert tuple(row) == dr.FIELDS
-    assert row["schema"] == dr.SCHEMA == 3
+    assert row["schema"] == dr.SCHEMA == 4
     assert row["date"] == "2026-03-02"
     assert row["missed_eur"] == 0.7 and row["tariff"] == "dynamic"
     assert row["regime"] == "post_netting" and row["minutes_below_reserve"] == 15
@@ -145,7 +145,10 @@ def test_empty_sources_give_none_with_reason_never_zero() -> None:
         if name in ("date", "schema", "reasons", "holds"):
             continue
         assert row[name] is None, name
-        assert row["reasons"][name] in {"no_source"}, name
+        expected = (
+            "counter_missing" if name == "battery_charged_total_kwh" else "no_source"
+        )
+        assert row["reasons"][name] == expected, name
 
 
 def test_gaps_only_quarters_no_measurement() -> None:
@@ -247,11 +250,12 @@ def test_replace_hold_appends_without_a_match_and_keeps_the_cap() -> None:
     assert dr.replace_hold(holds, "junk") == holds
 
 
-def test_replace_hold_keeps_a_stored_schema_1_neighbour_as_schema_2() -> None:
+def test_replace_hold_keeps_a_stored_schema_1_neighbour_as_the_current_schema() -> None:
     holds = [_hold_v1(0), _hold(1)]
     got = dr.replace_hold(holds, {**_hold(1), "leak_kwh": 0.2})
     assert [h["start_quarter"] for h in got] == ["q0", "q1"]
-    assert got[0]["schema"] == 2 and got[0]["leak_kwh"] is None
+    assert got[0]["schema"] == 3 and got[0]["leak_kwh"] is None
+    assert got[0]["settled_kwh"] is None  # unknown for a legacy row, not invented
     assert got[0]["settlement_eur"] == 0.5 and got[1]["leak_kwh"] == 0.2
 
 
@@ -276,3 +280,36 @@ def test_utilisation_fields_from_the_finance_row_and_schema_1_decodes_none() -> 
     assert got is not None
     assert got["utilisation_ratio"] is None
     assert got["utilisation_numerator_eur"] is None
+
+
+def test_charged_total_is_the_counter_delta_next_to_the_traced_quarters() -> None:
+    external = {
+        **EXTERNAL,
+        "battery_charged_total_kwh": 2.4,
+        "battery_charged_total_reason": None,
+    }
+    row = dr.build_decision_row("2026-03-02", _sections(), FINANCE, external)
+    assert row["battery_charged_total_kwh"] == 2.4
+    assert row["executed_charge_kwh"] == 1.3  # traced quarters only
+    assert row["reasons"]["unmeasured_quarters"] == "1"
+    assert "battery_charged_total_kwh" not in row["reasons"]
+
+
+def test_charged_total_missing_is_null_with_a_reason_never_zero() -> None:
+    row = _full()
+    assert row["battery_charged_total_kwh"] is None
+    assert row["reasons"]["battery_charged_total_kwh"] == "counter_missing"
+    external = {
+        "battery_charged_total_kwh": None,
+        "battery_charged_total_reason": "counter_reset",
+    }
+    row = dr.build_decision_row("2026-03-02", _sections(), FINANCE, external)
+    assert row["battery_charged_total_kwh"] is None
+    assert row["reasons"]["battery_charged_total_kwh"] == "counter_reset"
+
+
+def test_schema_3_row_decodes_with_the_charged_total_null() -> None:
+    old = {k: v for k, v in _full().items() if k != "battery_charged_total_kwh"}
+    old["schema"] = 3
+    got = dr.decode_row(old)
+    assert got["schema"] == 4 and got["battery_charged_total_kwh"] is None

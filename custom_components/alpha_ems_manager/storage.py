@@ -1101,6 +1101,26 @@ def sanitise_reserve_decisions(value: Any) -> list[dict[str, Any]]:
     return kept[-RESERVE_DECISION_LOG_MAX:]
 
 
+MAX_DAY_CHARGE_COUNTERS = 4
+
+
+def sanitise_day_charge_counters(value: Any) -> dict[str, float]:
+    """The valid ``{iso_date: kWh}`` day-start snapshots, newest few only."""
+    if not isinstance(value, dict):
+        return {}
+    out: dict[str, float] = {}
+    for key, kwh in value.items():
+        try:
+            date.fromisoformat(str(key))
+        except ValueError:
+            continue
+        if isinstance(kwh, bool) or not isinstance(kwh, (int, float)):
+            continue
+        if math.isfinite(kwh):
+            out[str(key)] = float(kwh)
+    return dict(sorted(out.items())[-MAX_DAY_CHARGE_COUNTERS:])
+
+
 def sanitise_diagnostics_counters(value: Any) -> dict[str, Any] | None:
     """Validate a stored diagnostics counters block; corrupt or missing is ``None``."""
     if not isinstance(value, dict):
@@ -1217,6 +1237,8 @@ class LearningStore:
         #: ``restart_count``. Counters only, no entity names. ``None`` until the
         #: coordinator has set it up once.
         self.diagnostics_counters: dict[str, Any] | None = None
+        #: ISO local day -> battery charge counter (kWh) at the first tick of that day.
+        self.day_charge_counters: dict[str, float] = {}
         # Last successfully read inverter discharge cutoff (percent). Read-only
         # memory; nothing ever writes it to the inverter.
         self.last_inverter_cutoff_percent: float | None = None
@@ -1378,6 +1400,9 @@ class LearningStore:
         self.diagnostics_counters = sanitise_diagnostics_counters(
             raw.get("diagnostics_counters")
         )
+        self.day_charge_counters = sanitise_day_charge_counters(
+            raw.get("day_charge_counters")
+        )
 
         # Absent on every document written before beta.19, and absence means
         # nothing was running -- never an assertion that something was.
@@ -1532,6 +1557,8 @@ class LearningStore:
             payload["execution"] = execution
         if self.diagnostics_counters is not None:
             payload["diagnostics_counters"] = dict(self.diagnostics_counters)
+        if self.day_charge_counters:
+            payload["day_charge_counters"] = dict(self.day_charge_counters)
         if self.open_integration is not None:
             # Omitted unless a graceful stop is actually in progress, exactly as
             # ``execution`` is omitted while nothing has been armed. So the ninety-odd
