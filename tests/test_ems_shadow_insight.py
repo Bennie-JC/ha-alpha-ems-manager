@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from types import SimpleNamespace
 
 import pytest
@@ -17,6 +18,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
     options_from_config,
     prices_for_quarters,
 )
+from custom_components.alpha_ems_manager.ems_plan_view import lp_series_rows
 from custom_components.alpha_ems_manager.storage import interval_start_utc
 
 from .test_ems_shadow_runner import NOW, TZ, _coordinator, _view
@@ -194,3 +196,76 @@ def test_last_plan_view_stays_empty_without_an_ok_plan(status):
     runner.loop.step = lambda now, inputs: PlannerOutcome(None, status, 1.0, None)
     asyncio.run(runner.async_run(coord, NOW, _view()))
     assert runner.last_plan_view is None
+
+
+def test_plan_view_carries_the_cost_inputs_of_its_solve_and_keeps_the_plan():
+    """Display only (#4527): the view gets wear and assessment; plan untouched."""
+    coord = _real_coordinator()
+    runner = coord.ems_shadow
+    outcome = _run(coord)
+    view = runner.last_plan_view
+    assert view.plan is outcome.plan
+    assert view.tariff_assessment is runner.tariff_assessment
+    assert isinstance(view.wear_eur_per_ac_kwh, float)
+    rows = lp_series_rows(view, None)
+    assert rows and all("benefit_reason" in r for r in rows)
+
+
+def test_wear_helper_is_dc_wear_over_the_discharge_efficiency():
+    seg = SimpleNamespace(eta_discharge=0.8)
+    battery = SimpleNamespace(
+        wear_eur_per_dc_kwh=0.04, discharge_segments=lambda step_h: [seg]
+    )
+    problem = SimpleNamespace(battery=battery, step_h=0.25)
+    assert ems_runner._wear_eur_per_ac_kwh(problem) == pytest.approx(0.05)
+    battery.discharge_segments = lambda step_h: []
+    assert ems_runner._wear_eur_per_ac_kwh(problem) == pytest.approx(0.04)
+
+
+def _run_recording(strip_view_fields: bool):
+    """One real run; optionally the view fields are never set (the 'before')."""
+    from dataclasses import replace as real_replace
+    from unittest.mock import MagicMock, patch
+
+    from custom_components.alpha_ems_manager.ems_plan_view import LpPlanView
+
+    writes = MagicMock()
+    coord = _coordinator(
+        solver=lambda p, s: solve_plan(p, time_limit_s=s), writes=writes
+    )
+    coord.entry = SimpleNamespace(data={}, options={})
+    coord.insight = _real_coordinator().insight
+
+    def maybe_replace(obj, **kw):
+        if strip_view_fields and isinstance(obj, LpPlanView):
+            return obj
+        return real_replace(obj, **kw)
+
+    with patch.object(ems_runner, "replace", maybe_replace):
+        outcome = _run(coord)
+    return coord, outcome, writes
+
+
+def test_view_fields_change_nothing_but_the_view():
+    """Same inputs with and without the view fields: plan, intent, calls equal."""
+    before, out_before, writes_before = _run_recording(strip_view_fields=True)
+    after, out_after, writes_after = _run_recording(strip_view_fields=False)
+    view_before = before.ems_shadow.last_plan_view
+    view_after = after.ems_shadow.last_plan_view
+    assert view_before.wear_eur_per_ac_kwh is None
+    assert view_after.wear_eur_per_ac_kwh is not None
+    assert view_after.plan is out_after.plan
+    assert view_before.plan is out_before.plan
+    assert out_after.plan.steps == out_before.plan.steps
+    assert out_after.status == out_before.status
+    assert writes_after.mock_calls == writes_before.mock_calls
+    assert getattr(after, "decision_explanation", None) == getattr(
+        before, "decision_explanation", None
+    )
+    # nothing but the two display fields differs between the views
+    stripped = dataclasses.replace(
+        view_after, wear_eur_per_ac_kwh=None, tariff_assessment=None
+    )
+    assert stripped.plan is view_after.plan
+    assert stripped.import_price == view_before.import_price
+    assert stripped.soc0_kwh == view_before.soc0_kwh

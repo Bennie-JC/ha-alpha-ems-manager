@@ -109,6 +109,7 @@
   },
   "options": {
     "error": {
+      "out_of_range": "Buiten bereik: voer een waarde binnen de toegestane limieten in.",
       "auto_dashboard_off": "Het Alpha EMS-dashboard staat uit (Geavanceerd: besturing), dus het wordt niet opnieuw opgebouwd.",
       "rebuild_failed": "Het dashboard kon niet opnieuw worden opgebouwd. Je dashboard is ongewijzigd gebleven; zie het log voor details.",
       "netting_period_invalid_date": "Maand en dag vormen geen echte datum. Gebruik een geldige datum zoals 1 juli (29 februari wordt niet geaccepteerd).",
@@ -229,9 +230,13 @@
           "battery_min_soc_percent": "Minimale laadtoestand",
           "battery_max_charge_kw": "Maximaal laadvermogen (AC)",
           "battery_max_discharge_kw": "Maximaal ontlaadvermogen (AC)",
+          "inverter_ac_max_kw": "AC-limiet omvormer (kW)",
+          "inverter_model": "Omvormermodel (alleen weergave)",
           "clear_battery_capacity_kwh": "Wissen: Bruikbare accucapaciteit (DC)",
           "clear_battery_max_charge_kw": "Wissen: Maximaal laadvermogen (AC)",
-          "clear_battery_max_discharge_kw": "Wissen: Maximaal ontlaadvermogen (AC)"
+          "clear_battery_max_discharge_kw": "Wissen: Maximaal ontlaadvermogen (AC)",
+          "clear_inverter_ac_max_kw": "Wissen: AC-limiet omvormer (kW)",
+          "clear_inverter_model": "Wissen: Omvormermodel (alleen weergave)"
         },
         "data_description": {
           "battery_soc_entity": "Een percentagesensor, bijvoorbeeld AlphaESS SoC Battery.",
@@ -241,9 +246,13 @@
           "battery_min_soc_percent": "Harde ondergrens bij reserve uit; bij aan is het veld verborgen en beslist de reserve. Apparaatbeveiliging geldt altijd.",
           "battery_max_charge_kw": "Maximaal laadvermogen in kW (AC-zijde), meestal het vermogen van de omvormer.",
           "battery_max_discharge_kw": "Het maximale ontlaadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer.",
+          "inverter_ac_max_kw": "Continu AC-vermogen van de omvormer, 1 tot 10 kW (standaard 10). De piek van 15 kW wordt nooit ingepland.",
+          "inverter_model": "Naam van het omvormermodel, alleen getoond in de interface. Niets leest het.",
           "clear_battery_capacity_kwh": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
           "clear_battery_max_charge_kw": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
-          "clear_battery_max_discharge_kw": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan."
+          "clear_battery_max_discharge_kw": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_inverter_ac_max_kw": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_inverter_model": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan."
         }
       },
       "control": {
@@ -298,8 +307,12 @@
         "data": {
           "max_export_kw": "Exportlimiet van de woning (kW)",
           "grid_connection_a_per_phase": "Aansluitwaarde per fase (A)",
+          "grid_phase_power_entity_l1": "Vermogenssensor netfase 1",
+          "grid_phase_power_entity_l2": "Vermogenssensor netfase 2",
+          "grid_phase_power_entity_l3": "Vermogenssensor netfase 3",
           "allow_grid_charging": "Inkopen vanaf het net toestaan",
           "allow_battery_export": "Verkopen uit de accu toestaan",
+          "dwell_run_shift": "Korte laadblokken eerder laten starten",
           "battery_investment_eur": "Investering batterij (bruto)",
           "battery_subsidy_eur": "Ontvangen subsidie",
           "battery_expected_life_cycles": "Verwachte levensduur batterij (cycli)",
@@ -310,11 +323,15 @@
           "battery_wear_basis": "Slijtagebasis batterij",
           "other_one_time_credit_eur": "Overige eenmalige vergoeding",
           "battery_investment_date": "Aankoopdatum",
+          "battery_investment_require_configured": "Batterij-investering verplicht instellen",
           "boiler_investment_eur": "Investering boiler",
           "pv_investment_eur": "Investering zonnepanelen",
           "heat_pump_investment_eur": "Investering warmtepomp of airco",
           "clear_max_export_kw": "Wissen: Exportlimiet van de woning (kW)",
           "clear_grid_connection_a_per_phase": "Wissen: Aansluitwaarde per fase (A)",
+          "clear_grid_phase_power_entity_l1": "Wissen: Vermogenssensor netfase 1",
+          "clear_grid_phase_power_entity_l2": "Wissen: Vermogenssensor netfase 2",
+          "clear_grid_phase_power_entity_l3": "Wissen: Vermogenssensor netfase 3",
           "clear_battery_investment_eur": "Wissen: Investering batterij (bruto)",
           "clear_battery_subsidy_eur": "Wissen: Ontvangen subsidie",
           "clear_other_one_time_credit_eur": "Wissen: Overige eenmalige vergoeding",
@@ -325,9 +342,13 @@
         },
         "data_description": {
           "max_export_kw": "Optioneel maximaal terugleververmogen op de meter, in kW. Leeg laten voor geen limiet.",
-          "grid_connection_a_per_phase": "Optioneel. Hoofdzekering per fase in A (230 V aangenomen). Alleen schaduwplan en diagnostiek. Leeg: geen limiet.",
+          "grid_connection_a_per_phase": "Optioneel. Hoofdzekering per fase in A (230 V). Begrenst het uitgevoerde plan en de laadbewaking. Leeg: geen limiet.",
+          "grid_phase_power_entity_l1": "Optioneel. P1-fase 1 vermogenssensor. Met de aansluitwaarde per fase bewaakt de limiet ook deze fase.",
+          "grid_phase_power_entity_l2": "Optioneel. P1-fase 2 vermogenssensor. Met de aansluitwaarde per fase bewaakt de limiet ook deze fase.",
+          "grid_phase_power_entity_l3": "Optioneel. P1-fase 3 vermogenssensor. Met de aansluitwaarde per fase bewaakt de limiet ook deze fase.",
           "allow_grid_charging": "Laat het plan in goedkope uren netenergie inkopen voor de accu. Standaard uit. Eigen zon vraagt geen toestemming.",
           "allow_battery_export": "Laat het plan opgeslagen energie aan het net verkopen. Standaard uit. Alleen bij een prijs boven de waarde voor je huis.",
+          "dwell_run_shift": "Ingekort laadblok mag een kwartier eerder starten (behoudt energie). Kost een kwartier eerder laden. Standaard uit.",
           "battery_investment_eur": "Kosten van de batterij in euro voor subsidie. Optioneel. Voedt de slijtagekosten, niet direct de aansturing.",
           "battery_subsidy_eur": "Ontvangen subsidie in euro. Wordt van de investering afgetrokken. Voedt de slijtagekosten, niet de aansturing.",
           "battery_expected_life_cycles": "Technische levensduur in volle cycli. Standaard 10000. Wint van de oude garantiecycli. Garantie blijft.",
@@ -338,11 +359,15 @@
           "battery_wear_basis": "Slijtage per kWh. Huidig (standaard): kalenderfactor. Marginaal: verwacht gebruik van 3.110 garantiecycli. Grens: alle.",
           "other_one_time_credit_eur": "Elke andere eenmalige vergoeding, in euro, zoals inruil. Wordt als de subsidie afgetrokken.",
           "battery_investment_date": "Wanneer de batterij is gekocht. Alleen gebruikt om te melden welke periode het totaal dekt; hiaten worden nooit geschat.",
+          "battery_investment_require_configured": "Uit: leeg gebruikt het standaard 11.000 euro (1.250 subsidie). Aan: onbekend. Geen invloed op het plan.",
           "boiler_investment_eur": "Wat de slimme boiler kostte, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing.",
           "pv_investment_eur": "Wat de zonnepanelen kostten, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing.",
           "heat_pump_investment_eur": "Wat de warmtepomp of airco kostte, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing.",
           "clear_max_export_kw": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_grid_connection_a_per_phase": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_grid_phase_power_entity_l1": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_grid_phase_power_entity_l2": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_grid_phase_power_entity_l3": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_battery_investment_eur": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_battery_subsidy_eur": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_other_one_time_credit_eur": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
@@ -463,6 +488,8 @@
           "ev_power_entity": "Laadvermogen auto (optioneel)",
           "ev_planning_enabled": "EV-laden plannen",
           "ev_shadow_joint_enabled": "EV-schaduw gezamenlijk (geavanceerd)",
+          "ev_hold_when_idle_enabled": "Lader vasthouden buiten het plan",
+          "ev_require_exit_checks": "Exitcontroles voor live writes",
           "ev_power_min_w": "Minimaal laadvermogen",
           "ev_power_max_w": "Maximaal laadvermogen",
           "ev_max_current_a": "Maximale laadstroom",
@@ -491,6 +518,8 @@
           "ev_departure_sun": "Vertrek zondag",
           "ev_window_start": "Start laadvenster",
           "ev_window_end": "Einde laadvenster",
+          "ev_charge_stop_enabled": "Stoptijd laden auto toepassen",
+          "ev_charge_stop_time": "Stoptijd laden auto",
           "ev_manual_kwh": "Handmatige energiebehoefte",
           "ev_manual_km": "Handmatige afstandsbehoefte",
           "ev_kwh_per_100km": "Verbruik",
@@ -507,6 +536,7 @@
           "clear_ev_departure_sun": "Wissen: Vertrek zondag",
           "clear_ev_window_start": "Wissen: Start laadvenster",
           "clear_ev_window_end": "Wissen: Einde laadvenster",
+          "clear_ev_charge_stop_time": "Wissen: Stoptijd laden auto",
           "clear_ev_manual_kwh": "Wissen: Handmatige energiebehoefte",
           "clear_ev_manual_km": "Wissen: Handmatige afstandsbehoefte",
           "clear_ev_kwh_per_100km": "Wissen: Verbruik",
@@ -518,6 +548,8 @@
           "ev_power_entity": "Optionele flexibele belasting. Het geleerde verbruik sluit het laden van de auto uit wanneer dit is ingesteld.",
           "ev_planning_enabled": "Standaard uit. Indien aan wordt EV-laden meegenomen in de planning.",
           "ev_shadow_joint_enabled": "Standaard uit. Aparte schaduwberekening; verandert nooit lader-writes.",
+          "ev_hold_when_idle_enabled": "Standaard uit. Alleen live: een ladende auto gaat buiten geplande kwartieren op 0 A, ook zonder eerdere write.",
+          "ev_require_exit_checks": "Standaard uit. Alleen live: geen eerste laadpaalwrite zolang een exitcontrole (niet de read-back) rood is.",
           "ev_power_min_w": "Het laagste vermogen in W waarmee de lader kan laden.",
           "ev_power_max_w": "Het hoogste vermogen in W dat de lader kan leveren.",
           "ev_max_current_a": "Het maximum in A per fase van elke stroom die naar de lader wordt gestuurd.",
@@ -546,6 +578,8 @@
           "ev_departure_sun": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
           "ev_window_start": "Optioneel. Lokale tijd. Het plan laadt alleen binnen het venster; stel zowel start als einde in.",
           "ev_window_end": "Optioneel. Lokale tijd. Het plan laadt alleen binnen het venster; stel zowel start als einde in.",
+          "ev_charge_stop_enabled": "Plan geen EV-laden na de eigen stoptijd van de auto (hieronder). Standaard uit.",
+          "ev_charge_stop_time": "Lokale tijd waarop de auto stopt met laden (standaard 02:30). Daarna wordt niets gepland. Wissen zet uit.",
           "ev_manual_kwh": "Optioneel. Energie die de auto nodig heeft, alleen gebruikt zonder laadniveausensor.",
           "ev_manual_km": "Optioneel. Te rijden afstand, alleen gebruikt zonder laadniveausensor. Vereist het verbruik.",
           "ev_kwh_per_100km": "Optioneel. Het verbruik van de auto, nodig bij een afstand.",
@@ -562,6 +596,7 @@
           "clear_ev_departure_sun": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
           "clear_ev_window_start": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
           "clear_ev_window_end": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_charge_stop_time": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
           "clear_ev_manual_kwh": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
           "clear_ev_manual_km": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
           "clear_ev_kwh_per_100km": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
@@ -801,14 +836,21 @@
           "hold_value_worthy": "Houdwaarde telt mee (standaard uit)",
           "write_budget_constraint": "Schrijfbudget in plan (standaard uit)",
           "quarter_handover_continues": "Kwartieroverdracht (standaard uit)",
+          "evening_hold_probe": "Avondhold-meting (schaduw, uit)",
+          "regret_gap_tolerant_issued": "Regret: planhiaten toestaan (uit)",
+          "regret_issued_min_coverage": "Regret: minimale plandekking",
           "daily_house_load_entity": "Dagelijks huisverbruik (validatie)",
           "grid_import_energy_entity": "Cumulatieve afnamemeter (optioneel)",
           "grid_export_energy_entity": "Cumulatieve teruglevermeter (optioneel)",
+          "inverter_grid_import_energy_entity": "Omvormer netafname-teller",
+          "inverter_grid_export_energy_entity": "Omvormer netteruglevering-teller",
           "battery_charge_energy_entity": "Batterij-laadteller (cumulatief)",
           "battery_discharge_energy_entity": "Batterij-ontlaadteller (cumulatief)",
           "clear_daily_house_load_entity": "Wissen: Dagelijks huisverbruik",
           "clear_grid_import_energy_entity": "Wissen: Cumulatieve afnamemeter",
           "clear_grid_export_energy_entity": "Wissen: Cumulatieve teruglevermeter",
+          "clear_inverter_grid_import_energy_entity": "Wissen: Omvormer netafname-teller",
+          "clear_inverter_grid_export_energy_entity": "Wissen: Omvormer netteruglevering-teller",
           "clear_battery_charge_energy_entity": "Wissen: Batterij-laadteller (cumulatief)",
           "clear_battery_discharge_energy_entity": "Wissen: Batterij-ontlaadteller",
           "clear_battery_efficiency_override": "Wissen: Rendement-override (geavanceerd)",
@@ -851,16 +893,23 @@
           "managed_backup_reserve": "Laat de integratie de back-upreserve van de omvormer beheren vanuit het reserveniveau. Vereist de probe-hub. Nog niet actief: er wordt niets geschreven; de beoogde actie staat in de diagnostiek.",
           "inverter_guards_reserve": "Laat de EMS-reserve-hold los zolang de back-upreserve van de omvormer bewaakt (actief, verse uitlezing gelijk aan doel, geen afwijking, geen schrijfactie open). Anders, of uit: hold blijft.",
           "hold_value_worthy": "Laat de waarde van het vasthouden meetellen bij de keuze of een hold het laatste verhoogslot van de dag mag nemen. Dagbudget, 15 minuten tussentijd en flashgrenzen blijven gelijk.",
+          "evening_hold_probe": "Alleen schaduw: los na elk plan het probleem nog vier keer op (varianten) en leg de getallen vast in de diagnostiek. Past niets toe. Vier extra berekeningen per run.",
           "write_budget_constraint": "Verbied holds die het dagbudget niet haalt en plan opnieuw (hooguit 2 berekeningen). Reservevloer en omvormergrens blijven.",
           "quarter_handover_continues": "Eindigt een ontlaadrij en ontlaadt de volgende ook, dan loopt de run door zonder quarter_expired-stop. Anders stopt hij nog. Omvormer-afsluiting blijft.",
+          "regret_gap_tolerant_issued": "Alleen rapportage. Speel het opgeslagen uitgegeven plan voor de dagregret af met ontbrekende kwartieren als 0 kWh zodra genoeg kwartieren zijn opgeslagen. Wijzigt het live plan nooit.",
+          "regret_issued_min_coverage": "Aandeel van de 96 kwartieren dat opgeslagen moet zijn (0,5-1,0, standaard 0,8).",
           "daily_house_load_entity": "Optioneel cumulatief dagtotaal in kWh, alleen als controle aan het eind van de dag.",
           "grid_import_energy_entity": "Een totaalteller voor afgenomen energie van de meter zelf, in kWh. Optioneel en alleen-lezen; wordt alleen gebruikt voor de jaarlijkse saldering. Heeft geen invloed op planning, handel of aansturing.",
           "grid_export_energy_entity": "Een totale teruggeleverde-energieteller van de meter, in kWh. Optioneel; alleen gebruikt om gerapporteerde export te controleren. Beïnvloedt planning, handel of besturing nooit.",
+          "inverter_grid_import_energy_entity": "De eigen cumulatieve netafnameteller van de omvormer, in kWh. Optioneel en alleen-lezen; alleen ter controle. Heeft geen invloed op planning, handel of aansturing.",
+          "inverter_grid_export_energy_entity": "De eigen cumulatieve netterugleveringsteller van de omvormer, in kWh. Optioneel en alleen-lezen; alleen ter controle. Heeft geen invloed op planning, handel of aansturing.",
           "battery_charge_energy_entity": "Optionele, alleen-lezen batterij-laadteller in kWh. Alleen diagnostiek: bepaalt of hij DC- of AC-zijde telt. Beïnvloedt de besturing nooit.",
           "battery_discharge_energy_entity": "Optionele, alleen-lezen batterij-ontlaadteller in kWh. Alleen diagnostiek: bepaalt of hij DC- of AC-zijde telt. Beïnvloedt de besturing nooit.",
           "clear_daily_house_load_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_grid_import_energy_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_grid_export_energy_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_inverter_grid_import_energy_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_inverter_grid_export_energy_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_battery_charge_energy_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_battery_discharge_energy_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_battery_efficiency_override": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
@@ -946,6 +995,14 @@
           "permit_boiler": "Toestemming: boiler",
           "permit_airco": "Toestemming: airco",
           "permit_pv_curtail": "Toestemming: PV-begrenzing",
+          "execution_single_authority": "Uitvoering: één plan-autoriteit",
+          "execution_stop_on_live_hold": "Uitvoering: stoppen bij een live hold",
+          "execution_stop_wait_dispatch_inactive": "Uitvoering: stop wacht op dispatch-einde",
+          "execution_post_stop_peak_shadow": "Uitvoering: schaduw piek na stop",
+          "execution_hold_after_charge_stop": "Uitvoering: hold na laadstop",
+          "execution_safe_start_order": "Uitvoering: veilige startvolgorde",
+          "plan_quarter_start_soc_anchor": "Plan: anker op SoC bij kwartierstart",
+          "plan_charge_keep_min_price_advantage": "Plan: laadkwartier behouden",
           "airco_devices": "Airco-apparaten"
         },
         "data_description": {
@@ -955,6 +1012,14 @@
           "permit_boiler": "Standaard uit. Staat opdrachten aan de boiler toe.",
           "permit_airco": "Standaard uit. Staat opdrachten aan de airco-apparaten toe.",
           "permit_pv_curtail": "Standaard uit. Staat PV-begrenzingsopdrachten toe.",
+          "execution_single_authority": "Standaard uit. Gereserveerd voor een latere plan-autoriteit-fix; het verandert nu niets.",
+          "execution_stop_on_live_hold": "Standaard uit. Indien aan stopt een live hold een lopende eigen laad- of exportrij.",
+          "execution_stop_wait_dispatch_inactive": "Standaard aan. Indien aan stelt een eigen stop de opruimschrijfacties uit tot Dispatch Start 0 meldt.",
+          "execution_post_stop_peak_shadow": "Standaard aan. Indien aan legt diagnostiek batterij- en netpieken in de 30 s na een eigen stop vast.",
+          "execution_hold_after_charge_stop": "Standaard uit. Zet de hold direct na een laadstop voor een hold. Beter zelfverbruik is aan de planner.",
+          "execution_safe_start_order": "Standaard uit. Voorlopig alleen bedrading: niets leest de optie nog, dus de schrijfacties blijven gelijk.",
+          "plan_quarter_start_soc_anchor": "Standaard uit. Gereserveerd voor een latere planstart-fix (SoC bij kwartierstart); verandert nu niets.",
+          "plan_charge_keep_min_price_advantage": "EUR/kWh, 0,0 = uit (standaard). Behoudt een laadkwartier bij kleiner prijsvoordeel. Voorstel: 0,005.",
           "airco_devices": "De airco-apparaten (met een climate-entiteit) die een setpoint mogen krijgen. Optioneel; zonder wordt niets verstuurd."
         }
       },
@@ -1279,8 +1344,10 @@
         "too_few_samples": "Er zijn minder dan 96 beoordeelde kwartieren beschikbaar, te weinig voor een betrouwbaarheid.",
         "trend_bias_missing": "De foutentrend van de verbruiksverwachting heeft genoeg metingen maar geen bias, dus er is geen betrouwbaarheid af te leiden.",
         "active_predictor_missing": "De foutentrend van de verbruiksverwachting noemt geen actieve voorspeller, dus er is geen betrouwbaarheid af te leiden.",
+        "battery_investment_not_configured": "Er is geen batterij-investering ingesteld en de optie om die te eisen staat aan, dus er is geen rendement of terugverdientijd om te tonen.",
         "no_investment_configured": "Er is geen investeringsbedrag ingesteld, dus er is geen rendement om te tonen.",
         "no_realised_benefit": "Er is nog geen voordeel gerealiseerd, dus er is geen terugverdientijd om te tonen.",
+        "no_realised_source": "Dit apparaat heeft nog geen geregistreerde bron voor gerealiseerd voordeel (de boiler draait in schaduwmodus, waar de afrekening geen besparing is), dus er is geen terugverdientijd om te tonen.",
         "insufficient_history": "Er zijn minder dan 30 volledige dagen gemeten rendement, dus er is nog geen terugverdientijd om te tonen."
       }
     },
@@ -2336,13 +2403,41 @@
         "name": "Verwacht resterend verbruik"
       },
       "expected_net_import": {
-        "name": "Verwachte netto afname"
+        "name": "Verwachte netto afname",
+        "state_attributes": {
+          "plan_totals": {
+            "name": "Plantotalen"
+          },
+          "horizon_start": {
+            "name": "Horizon start"
+          },
+          "horizon_end": {
+            "name": "Horizon einde"
+          },
+          "prices_estimated_from": {
+            "name": "Prijzen geschat vanaf"
+          }
+        }
       },
       "expected_net_export": {
         "name": "Verwachte netto teruglevering"
       },
       "expected_energy_cost": {
-        "name": "Verwachte energiekosten"
+        "name": "Verwachte energiekosten",
+        "state_attributes": {
+          "tomorrow_eur": {
+            "name": "Kosten morgen"
+          },
+          "horizon_eur": {
+            "name": "Kosten horizon"
+          },
+          "wear_eur": {
+            "name": "Slijtagekosten accu"
+          },
+          "terminal_value_eur": {
+            "name": "Eindwaarde"
+          }
+        }
       },
       "forecast_reliability": {
         "name": "Betrouwbaarheid voorspelling"

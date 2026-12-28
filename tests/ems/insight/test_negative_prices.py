@@ -194,3 +194,23 @@ def test_rolling_windows_per_regime() -> None:
     assert out["30d"]["a"]["actions"]["charged_from_grid"]["eur"] == 2.5
     assert out["7d"]["b"]["actions"]["held"]["eur"] is None
     assert np_.rolling_negative_prices([]) == {"7d": {}, "30d": {}}
+
+
+def test_report_reads_the_sample_mean_not_the_p1_integral() -> None:
+    """AC-6: P1 differs from the mean (also in sign); the output stays the same."""
+    mean_only = _q(export_price_eur_kwh=-0.05, grid_net_kwh=-2.0)
+    with_p1 = _q(
+        export_price_eur_kwh=-0.05,
+        grid_net_kwh=0.3,
+        grid_net_source="p1_integral",
+        grid_net_sample_mean_kwh=-2.0,
+    )
+    assert _run([with_p1]) == _run([mean_only])
+    assert _run([with_p1])["classes"]["exported_at_negative_price"]["kwh"] == 2.0
+
+
+def test_old_rows_without_the_mean_key_fall_back_to_grid_net_kwh() -> None:
+    """AC-6: rows stored before the new key keep working."""
+    old = _q(export_price_eur_kwh=-0.05, grid_net_kwh=-2.0)
+    assert "grid_net_sample_mean_kwh" not in old
+    assert _run([old])["classes"]["exported_at_negative_price"]["kwh"] == 2.0

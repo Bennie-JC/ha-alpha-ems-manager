@@ -219,6 +219,10 @@ def _config(options: dict) -> SimpleNamespace:
         battery_power_entity=None,
         battery_power_sign="negative_is_charge",
         battery_max_discharge_kw=5.0,
+        # Read by the writer step through resolved_entity("grid") (post-write peak).
+        grid_power_entity=None,
+        grid_power_sign="negative_is_export",
+        pv_power_entity=None,
     )
 
 
@@ -230,6 +234,7 @@ def _coordinator(hub: _Hub, options: dict, store: dict) -> AlphaEmsCoordinator:
     coord.entry = SimpleNamespace(data={}, options=options)
     coord.config = _config(options)
     coord.emergency_reserve = None
+    coord.source_resolution = {}
     coord._outage_active = False
     coord.runtime_store = SimpleNamespace(
         set_section=lambda name, value: store.__setitem__(name, value),

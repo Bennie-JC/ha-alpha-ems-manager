@@ -9,12 +9,19 @@ called an estimate, and it is never shown on unconfirmed tariffs.
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..optimizer.result import StepPlan
 from ..tariffs.assessment import TariffAssessment
-from .decision_benefit import ActionCost, DecisionBenefit, decision_benefit
+from .decision_benefit import (
+    NO_ALTERNATIVE_REASON,
+    RECOVERY_REASON,
+    ActionCost,
+    DecisionBenefit,
+    decision_benefit,
+)
 from .explain import Action
 from .recovery_label import RecoveryStep
 
@@ -52,6 +59,17 @@ TERMINAL_SHARE_TEXT_NL = (
 )
 
 HOLD_ALTERNATIVE = "hold"
+#: Display name of the alternative to a hold: discharging in this quarter.
+DISCHARGE_NOW_ALTERNATIVE = "discharge_now"
+#: Action wording key of a hold that waits for a better price tomorrow.
+HOLD_FOR_TOMORROW = "hold_for_tomorrow"
+SELF_CONSUME_ALTERNATIVE = "self_consume"
+#: Names ``rejected_alternatives`` can return.
+BEST_ALTERNATIVE_NAMES = (
+    HOLD_ALTERNATIVE,
+    SELF_CONSUME_ALTERNATIVE,
+    DISCHARGE_NOW_ALTERNATIVE,
+)
 _EPS_KWH = 1e-3
 
 
@@ -76,6 +94,80 @@ class DecisionExplanation:
     level_source: str | None = None
     #: True when the battery is held at the emergency reserve (display only).
     held_at_reserve: bool = False
+    #: Cheapest rejected feasible alternative (display only; never a gate input).
+    best_alternative: str | None = None
+    best_alternative_benefit_eur: float | None = None
+    best_alternative_cost_eur: float | None = None
+    best_alternative_reason: str | None = None
+    #: Complete texts (display only). Empty means "same as ``text_*``".
+    text_full_en: str = ""
+    text_full_nl: str = ""
+    #: Display-only values of a hold, mapped in the sensor attributes only.
+    #: NEVER a gate input: execution code reads ``benefit_eur``, ``reasons``
+    #: and ``alternative`` above, which stay untouched. ``display_alternative``
+    #: being set (not None) means the four ``display_*`` values replace them.
+    display_benefit_eur: float | None = None
+    display_alternative: str | None = None
+    display_alternative_cost_eur: float | None = None
+    display_chosen_cost_eur: float | None = None
+    display_reasons: tuple[str, ...] | None = None
+
+
+def full_text(explanation: DecisionExplanation, lang: str) -> str:
+    """Complete text of ``explanation``; falls back to the short ``text_*``."""
+    if lang == "nl":
+        return explanation.text_full_nl or explanation.text_nl
+    return explanation.text_full_en or explanation.text_en
+
+
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
+_ELLIPSIS = "..."
+
+
+def fit_state_text(parts: Sequence[str], limit: int = MAX_STATE_CHARS) -> str:
+    """Join whole sentences of ``parts`` in order within ``limit`` characters.
+
+    Never slices a sentence: trailing sentences that do not fit are dropped.
+    The first sentence is always kept; only when it alone is too long it is cut
+    at the last word boundary and closed with an ellipsis.
+    """
+    sentences = [
+        sentence
+        for part in parts
+        for sentence in _SENTENCE_SPLIT.split(part.strip())
+        if sentence
+    ]
+    if not sentences:
+        return ""
+    out = sentences[0]
+    if len(out) > limit:
+        room = limit - len(_ELLIPSIS)
+        cut = out[:room]
+        if not out[room].isspace() and " " in cut:
+            cut = cut.rsplit(" ", 1)[0]
+        return cut.rstrip(" ,;:-") + _ELLIPSIS
+    for sentence in sentences[1:]:
+        if len(out) + 1 + len(sentence) > limit:
+            break
+        out = f"{out} {sentence}"
+    return out
+
+
+def append_note(
+    explanation: DecisionExplanation, note_en: str | None, note_nl: str | None
+) -> DecisionExplanation:
+    """Append a note per language: short form fitted, full form complete."""
+    if not note_en and not note_nl:
+        return explanation
+    full_en = " ".join(p for p in (full_text(explanation, "en"), note_en) if p)
+    full_nl = " ".join(p for p in (full_text(explanation, "nl"), note_nl) if p)
+    return replace(
+        explanation,
+        text_en=fit_state_text([full_en]),
+        text_nl=fit_state_text([full_nl]),
+        text_full_en=full_en,
+        text_full_nl=full_nl,
+    )
 
 
 #: LP actions that the held-at-reserve state replaces (one shared rule).
@@ -88,6 +180,7 @@ _ACTION_EN = {
     Action.HOLD: "holding the battery",
     Action.CURTAIL: "curtailing solar power",
     Action.SELF_CONSUME: "discharging the battery for own consumption",
+    HOLD_FOR_TOMORROW: "holding the battery for tomorrow",
 }
 _ACTION_NL = {
     Action.CHARGE: "de batterij laden",
@@ -95,9 +188,18 @@ _ACTION_NL = {
     Action.HOLD: "de batterij vasthouden",
     Action.CURTAIL: "zonnestroom begrenzen",
     Action.SELF_CONSUME: "de batterij ontlaadt voor eigen verbruik",
+    HOLD_FOR_TOMORROW: "de batterij vasthouden voor morgen",
 }
-_ALT_EN = {HOLD_ALTERNATIVE: "leaving the battery idle"}
-_ALT_NL = {HOLD_ALTERNATIVE: "de batterij ongebruikt laten"}
+_ALT_EN = {
+    HOLD_ALTERNATIVE: "leaving the battery idle",
+    SELF_CONSUME_ALTERNATIVE: "letting the battery cover only the house load",
+    DISCHARGE_NOW_ALTERNATIVE: "discharging now",
+}
+_ALT_NL = {
+    HOLD_ALTERNATIVE: "de batterij ongebruikt laten",
+    SELF_CONSUME_ALTERNATIVE: "de batterij alleen het huisverbruik laten dekken",
+    DISCHARGE_NOW_ALTERNATIVE: "nu ontladen",
+}
 
 
 def step_costs(
@@ -130,6 +232,50 @@ def step_costs(
     return chosen, idle
 
 
+def rejected_alternatives(
+    action: Action,
+    step: StepPlan,
+    *,
+    soc0_kwh: float,
+    import_price: float,
+    export_price: float,
+    wear_eur_per_ac_kwh: float,
+) -> list[ActionCost]:
+    """Rejected feasible alternatives of the chosen step (hold first).
+
+    hold: battery flow 0, house net ``n = I - X - C + D``. self_consume-only
+    (only when D > 0, C == 0 and the chosen action is not self_consume): the
+    discharge shrinks to ``min(D, max(n, 0))`` with its wear and its share of
+    the stored-energy value. The chosen action's own name is never listed.
+    """
+    discharge = step.discharge_ac_kwh
+    net = step.import_kwh - step.export_kwh - step.charge_ac_kwh + discharge
+    out: list[ActionCost] = []
+    if action is not Action.HOLD:
+        out.append(
+            ActionCost(
+                HOLD_ALTERNATIVE,
+                import_cost_eur=max(net, 0.0) * import_price,
+                export_revenue_eur=max(-net, 0.0) * export_price,
+            )
+        )
+    if action is not Action.SELF_CONSUME and discharge > 0 and step.charge_ac_kwh == 0:
+        used = min(discharge, max(net, 0.0))
+        grid = net - used
+        out.append(
+            ActionCost(
+                SELF_CONSUME_ALTERNATIVE,
+                import_cost_eur=max(grid, 0.0) * import_price,
+                export_revenue_eur=max(-grid, 0.0) * export_price,
+                wear_eur=used * wear_eur_per_ac_kwh,
+                terminal_value_eur=step.stored_energy_value_eur_kwh
+                * (step.soc_kwh - soc0_kwh)
+                * (used / discharge),
+            )
+        )
+    return out
+
+
 def _euro(value: float, lang: str) -> str:
     text = f"{abs(value):.2f}"
     return "€" + (text.replace(".", ",") if lang == "nl" else text)
@@ -141,6 +287,7 @@ def _text(
     assessment: TariffAssessment,
     lang: str,
     recovery: RecoveryStep | None = None,
+    best: DecisionBenefit | None = None,
 ) -> str:
     nl = lang == "nl"
     now = (_ACTION_NL if nl else _ACTION_EN)[action]
@@ -158,13 +305,31 @@ def _text(
             else f"Now: {now}. Prices are not confirmed, so no euro benefit "
             "is calculated."
         )
+    alts = _ALT_NL if nl else _ALT_EN
+    # A self-consume step claims no euro figure in the text (the card shows it).
+    if (
+        best is not None
+        and action is not Action.SELF_CONSUME
+        and best.benefit_eur is not None
+        and round(best.benefit_eur, 2) > 0
+    ):
+        best_alt = alts.get(best.alternative, best.alternative)
+        best_amount = _euro(best.benefit_eur, lang)
+        return (
+            f"Nu: {now}. Beste verworpen alternatief: {best_alt}; de "
+            f"gekozen stap is geschat {best_amount} beter (schatting, op "
+            "basis van de planning)."
+            if nl
+            else f"Now: {now}. Best rejected alternative: {best_alt}; the "
+            f"chosen step is estimated {best_amount} better (estimate, "
+            "based on the plan)."
+        )
     if benefit.benefit_eur is None:
         return (
             f"Nu: {now}. Geen eurovoordeel beschikbaar."
             if nl
             else f"Now: {now}. No euro benefit available."
         )
-    alts = _ALT_NL if nl else _ALT_EN
     alt = alts.get(benefit.alternative, benefit.alternative)
     amount = _euro(benefit.benefit_eur, lang)
     if benefit.benefit_eur < 0:
@@ -210,14 +375,34 @@ def explain_decision(
     benefit = decision_benefit(chosen, alternatives, assessment)
     is_recovery = recovery is not None and action is Action.CHARGE
     show = benefit.benefit_eur is not None and not is_recovery
-    texts = {
-        lang: _text(action, benefit, assessment, lang, recovery)[:MAX_STATE_CHARS]
+    best = decision_benefit(
+        chosen,
+        rejected_alternatives(
+            action,
+            step,
+            soc0_kwh=soc0_kwh,
+            import_price=import_price,
+            export_price=export_price,
+            wear_eur_per_ac_kwh=wear_eur_per_ac_kwh,
+        ),
+        assessment,
+    )
+    full = {
+        lang: _text(action, benefit, assessment, lang, recovery, best)
         for lang in ("en", "nl")
     }
+    texts = {lang: fit_state_text([full[lang]]) for lang in full}
+    best_show = best.benefit_eur is not None and not is_recovery
+    if is_recovery:
+        best_reason: str | None = RECOVERY_REASON
+    else:
+        best_reason = best.reasons[0] if best.reasons else None
     return DecisionExplanation(
         action=action.value,
         text_en=texts["en"],
         text_nl=texts["nl"],
+        text_full_en=full["en"],
+        text_full_nl=full["nl"],
         benefit_eur=round(benefit.benefit_eur, 2) if show else None,
         alternative=benefit.alternative,
         tariffs_confirmed=assessment.confirmed,
@@ -226,6 +411,14 @@ def explain_decision(
         alternative_cost_eur=(
             round(chosen.cost_eur + benefit.benefit_eur, 4) if show else None
         ),
+        best_alternative=best.alternative or None,
+        best_alternative_benefit_eur=(
+            round(best.benefit_eur, 2) if best_show else None
+        ),
+        best_alternative_cost_eur=(
+            round(chosen.cost_eur + best.benefit_eur, 4) if best_show else None
+        ),
+        best_alternative_reason=best_reason,
     )
 
 
@@ -250,8 +443,10 @@ def explain_held_at_reserve(
         nl += f" Volgende geplande batterijactie: {next_moment}."
     return DecisionExplanation(
         action=Action.HOLD.value,
-        text_en=en[:MAX_STATE_CHARS],
-        text_nl=nl[:MAX_STATE_CHARS],
+        text_en=fit_state_text([en]),
+        text_nl=fit_state_text([nl]),
+        text_full_en=en,
+        text_full_nl=nl,
         benefit_eur=None,
         alternative=HOLD_ALTERNATIVE,
         tariffs_confirmed=tariffs_confirmed,
@@ -286,14 +481,14 @@ def explain_refused_charge(
     """
     en = _REFUSED_PHRASE_EN.get(reason or "", "the plan is not executed")
     nl = _REFUSED_PHRASE_NL.get(reason or "", "het plan wordt niet uitgevoerd")
+    full_en = f"Now: holding. The planned charge is not executed: {en}."
+    full_nl = f"Nu: vasthouden. De geplande lading wordt niet uitgevoerd: {nl}."
     return DecisionExplanation(
         action=Action.HOLD.value,
-        text_en=f"Now: holding. The planned charge is not executed: {en}."[
-            :MAX_STATE_CHARS
-        ],
-        text_nl=f"Nu: vasthouden. De geplande lading wordt niet uitgevoerd: {nl}."[
-            :MAX_STATE_CHARS
-        ],
+        text_en=fit_state_text([full_en]),
+        text_nl=fit_state_text([full_nl]),
+        text_full_en=full_en,
+        text_full_nl=full_nl,
         benefit_eur=None,
         alternative=HOLD_ALTERNATIVE,
         tariffs_confirmed=tariffs_confirmed,
@@ -307,15 +502,17 @@ def explain_native_mode(reserve_held: bool | None = None) -> DecisionExplanation
     ``reserve_held`` is the fresh read-back verdict of the managed reserve;
     ``held_at_reserve`` is only True when it is True.
     """
+    en = "Now: the inverter runs its own mode; the EMS is not steering the battery."
+    nl = (
+        "Nu: de omvormer draait in zijn eigen modus; het EMS stuurt de "
+        "batterij niet aan."
+    )
     return DecisionExplanation(
         action="native",
-        text_en=(
-            "Now: the inverter runs its own mode; the EMS is not steering the battery."
-        ),
-        text_nl=(
-            "Nu: de omvormer draait in zijn eigen modus; het EMS stuurt de "
-            "batterij niet aan."
-        ),
+        text_en=en,
+        text_nl=nl,
+        text_full_en=en,
+        text_full_nl=nl,
         benefit_eur=None,
         alternative=HOLD_ALTERNATIVE,
         tariffs_confirmed=False,
@@ -324,40 +521,35 @@ def explain_native_mode(reserve_held: bool | None = None) -> DecisionExplanation
     )
 
 
+def holding_benefit_note(benefit_eur: float | None, lang: str) -> str | None:
+    """Sentence on the holding benefit; ``None`` unless it is positive."""
+    if benefit_eur is None or benefit_eur <= 0:
+        return None
+    amount = _euro(benefit_eur, lang)
+    if lang == "nl":
+        return (
+            f"Vasthouden levert geschat {amount} op ten opzichte van nu "
+            "ontladen (schatting)."
+        )
+    return f"Holding is estimated to earn {amount} versus discharging now (estimate)."
+
+
 def with_holding_benefit(text: str, benefit_eur: float | None, lang: str) -> str:
     """Append the holding benefit to ``text``; unchanged unless it is positive."""
-    if benefit_eur is None or benefit_eur <= 0:
+    note = holding_benefit_note(benefit_eur, lang)
+    if note is None:
         return text
-    amount = _euro(benefit_eur, lang)
-    note = (
-        f"Vasthouden levert geschat {amount} op ten opzichte van nu "
-        "ontladen (schatting)."
-        if lang == "nl"
-        else f"Holding is estimated to earn {amount} versus discharging now (estimate)."
-    )
-    room = MAX_STATE_CHARS - len(note) - 1
-    if room <= 0:
-        return note[:MAX_STATE_CHARS]
-    return f"{text[:room]} {note}"
+    return fit_state_text([text, note])
 
 
-def multiday_tradeoff_line(
+def _multiday_figures(
     steps: Sequence[StepPlan],
     import_price: Sequence[float],
     step_dates: Sequence[object],
-    *,
     wear_eur_per_ac_kwh: float,
     efficiency: float,
-    lang: str,
-) -> str | None:
-    """One display-only line on holding today for a better price tomorrow.
-
-    ``step_dates`` holds the local date of every plan step; the first one is
-    today. Compares today's best remaining import price with the best price on
-    the next date, moves the plan's discharge of that date back to today and
-    values it after ``efficiency`` and wear. ``None`` unless the net value is
-    positive and every input is finite.
-    """
+) -> tuple[float, float, float, float] | None:
+    """``(p_today, p_tomorrow, kwh_moved, net_eur)`` or ``None`` (see the line)."""
     n = min(len(steps), len(import_price), len(step_dates))
     if n < 2:
         return None
@@ -386,6 +578,47 @@ def multiday_tradeoff_line(
     net = kwh * (p_tom * eff - p_today - wear)
     if net <= 0 or p_tom <= p_today:
         return None
+    return p_today, p_tom, kwh, net
+
+
+def multiday_tradeoff_net_eur(
+    steps: Sequence[StepPlan],
+    import_price: Sequence[float],
+    step_dates: Sequence[object],
+    *,
+    wear_eur_per_ac_kwh: float,
+    efficiency: float,
+) -> float | None:
+    """Net value of the multiday trade-off line; ``None`` when no line is shown."""
+    figures = _multiday_figures(
+        steps, import_price, step_dates, wear_eur_per_ac_kwh, efficiency
+    )
+    return None if figures is None else figures[3]
+
+
+def multiday_tradeoff_line(
+    steps: Sequence[StepPlan],
+    import_price: Sequence[float],
+    step_dates: Sequence[object],
+    *,
+    wear_eur_per_ac_kwh: float,
+    efficiency: float,
+    lang: str,
+) -> str | None:
+    """One display-only line on holding today for a better price tomorrow.
+
+    ``step_dates`` holds the local date of every plan step; the first one is
+    today. Compares today's best remaining import price with the best price on
+    the next date, moves the plan's discharge of that date back to today and
+    values it after ``efficiency`` and wear. ``None`` unless the net value is
+    positive and every input is finite.
+    """
+    figures = _multiday_figures(
+        steps, import_price, step_dates, wear_eur_per_ac_kwh, efficiency
+    )
+    if figures is None:
+        return None
+    p_today, p_tom, kwh, net = figures
     num = (
         (lambda v: f"{v:.2f}".replace(".", ","))
         if lang == "nl"
@@ -408,7 +641,66 @@ def with_multiday_tradeoff(text: str, line: str | None) -> str:
     """Append ``line`` to ``text`` within the state limit; unchanged if None."""
     if not line:
         return text
-    room = MAX_STATE_CHARS - len(line) - 1
-    if room <= 0:
-        return line[:MAX_STATE_CHARS]
-    return f"{text[:room]} {line}"
+    return fit_state_text([text, line])
+
+
+def with_hold_display(
+    explanation: DecisionExplanation,
+    benefit_eur: float | None,
+    *,
+    for_tomorrow: bool,
+    chosen_cost_eur: float,
+) -> DecisionExplanation:
+    """One amount and one alternative for a hold; display fields only.
+
+    The text names exactly one euro amount, ``benefit_eur`` (rounded to cents),
+    and the alternative ``discharge_now``; the ``display_*`` values and the
+    ``best_*`` values come from the same source. Stored ``benefit_eur``,
+    ``alternative`` and ``reasons`` stay as they are (gate inputs). Unchanged
+    unless the tariffs are confirmed and the amount is positive.
+    """
+    if (
+        not explanation.tariffs_confirmed
+        or benefit_eur is None
+        or not math.isfinite(benefit_eur)
+        or round(benefit_eur, 2) <= 0
+    ):
+        return explanation
+    amount = round(benefit_eur, 2)
+    key = HOLD_FOR_TOMORROW if for_tomorrow else Action.HOLD
+    texts = {}
+    for lang in ("en", "nl"):
+        nl = lang == "nl"
+        now = (_ACTION_NL if nl else _ACTION_EN)[key]
+        alt = (_ALT_NL if nl else _ALT_EN)[DISCHARGE_NOW_ALTERNATIVE]
+        basis = (
+            ("na rendement en slijtage" if nl else "after efficiency and wear")
+            if for_tomorrow
+            else ("schatting" if nl else "estimate")
+        )
+        texts[lang] = (
+            f"Nu: {now}. Alternatief: {alt}. "
+            f"Geschat voordeel: {_euro(amount, lang)} ({basis})."
+            if nl
+            else f"Now: {now}. Alternative: {alt}. "
+            f"Estimated benefit: {_euro(amount, lang)} ({basis})."
+        )
+    alt_cost = round(chosen_cost_eur + amount, 4)
+    return replace(
+        explanation,
+        text_en=fit_state_text([texts["en"]]),
+        text_nl=fit_state_text([texts["nl"]]),
+        text_full_en=texts["en"],
+        text_full_nl=texts["nl"],
+        display_benefit_eur=amount,
+        display_alternative=DISCHARGE_NOW_ALTERNATIVE,
+        display_alternative_cost_eur=alt_cost,
+        display_chosen_cost_eur=round(chosen_cost_eur, 4),
+        display_reasons=tuple(
+            r for r in explanation.reasons if r != NO_ALTERNATIVE_REASON
+        ),
+        best_alternative=DISCHARGE_NOW_ALTERNATIVE,
+        best_alternative_benefit_eur=amount,
+        best_alternative_cost_eur=alt_cost,
+        best_alternative_reason=None,
+    )

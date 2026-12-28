@@ -363,3 +363,78 @@ async def test_unconfirmed_version_with_unknown_kind_gives_no_total(
     assert out["unavailable_reason"] == "supplier_profile_unconfirmed"
     assert out["unknown_kinds"] == kinds
     assert "own_unconfirmed" not in out
+
+
+def _competitor_registry(*other: Component) -> Registry:
+    src = Source("https://example.invalid", date(2027, 1, 5), date(2027, 1, 2))
+    own_comp = Component("purchase_markup", 0.02, "eur_per_kwh", True, None, True, None)
+    return Registry(
+        1,
+        1,
+        None,
+        (
+            Profile(
+                "demo",
+                "own",
+                date(2000, 1, 1),
+                None,
+                1,
+                src,
+                "quarter",
+                "no",
+                (own_comp,),
+            ),
+            Profile(
+                "demo",
+                "other",
+                date(2000, 1, 1),
+                None,
+                1,
+                src,
+                "quarter",
+                "no",
+                other,
+            ),
+        ),
+    )  # type: ignore[arg-type]
+
+
+async def test_competitor_rows_flag_unconfirmed_components(
+    hass: HomeAssistant, setup_integration
+) -> None:
+    coordinator = setup_integration.runtime_data
+    _select(coordinator)
+    _configure(coordinator, user_terms={})
+    _seed(coordinator)
+    markup = Component("purchase_markup", 0.02, "eur_per_kwh", True, None, True, None)
+    fee = Component("fixed_monthly", 5.0, "eur_per_month", True, None, False, None)
+    bad_markup = Component(
+        "purchase_markup", 0.02, "eur_per_kwh", True, None, False, None
+    )
+
+    plain = await _report(hass, setup_integration, _competitor_registry(markup))
+    own, other = plain["contracts"]
+    assert other["indicative"] is False
+    assert other["unconfirmed_components"] == []
+    assert "indicative" not in own
+    assert "unconfirmed_components" not in own
+    assert "own_unconfirmed" not in plain
+
+    registry = _competitor_registry(fee, markup, bad_markup)
+    flagged = await _report(hass, setup_integration, registry)
+    other = flagged["contracts"][1]
+    assert other["indicative"] is True
+    assert other["unconfirmed_components"] == ["fixed_monthly", "purchase_markup"]
+    assert "own_unconfirmed" not in flagged
+
+    # pricing is identical to a run without the flag helper
+    with patch(
+        "custom_components.alpha_ems_manager.contract_comparison._unconfirmed_kinds",
+        return_value=(),
+    ):
+        base = await _report(hass, setup_integration, registry)
+    base_other = base["contracts"][1]
+    assert base_other["indicative"] is False
+    for key in ("annual_cost_eur", "components"):
+        assert other[key] == base_other[key]
+    assert flagged["contracts"][0] == base["contracts"][0]

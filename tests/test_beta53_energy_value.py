@@ -238,7 +238,9 @@ def test_self_consumption_survives_a_missing_sell_price() -> None:
     """
     holed = _window(export_price_eur_kwh=[0.10, None], grid_export_kwh=[0.0, None])
 
-    assert holed.realized_self_consumption_value_eur == pytest.approx(0.35, abs=1e-4)
+    # The spilling interval is left out of both inputs, so the figure is the one
+    # over the remaining interval (gross 0.8 less counterfactual import cost 0.6).
+    assert holed.realized_self_consumption_value_eur == pytest.approx(0.2, abs=1e-4)
 
 
 def test_mismatched_interval_coverage_withholds_the_shifting_component() -> None:
@@ -296,7 +298,7 @@ def test_an_absent_component_is_none_and_takes_the_total_with_it() -> None:
 
 
 def test_the_gates_do_not_move_a_single_existing_figure() -> None:
-    """**Byte-identical, including where the known defect biases them.**
+    """**Byte-identical, except that a missing sell price now leaves the interval out.**
 
     The decomposition holds itself to a stricter standard than the ledger it sits
     beside. That asymmetry is deliberate: repairing ``no_battery_export_revenue_eur``
@@ -306,10 +308,15 @@ def test_the_gates_do_not_move_a_single_existing_figure() -> None:
     """
     holed = _window(export_price_eur_kwh=[0.10, None], grid_export_kwh=[0.0, None])
 
-    # Interval 1 spills 1.5 kWh and has no sell price, so the ledger prices it at
-    # nothing -- exactly the bias -- and beta.53 leaves that untouched.
-    assert holed.realized_no_battery_export_kwh == pytest.approx(1.5, abs=1e-3)
+    # Interval 1 spills 1.5 kWh and has no sell price: it is left out of the whole
+    # counterfactual (kWh, cost, revenue, gross load value) and only counted.
+    assert holed.realized_no_battery_import_kwh == pytest.approx(1.5, abs=1e-3)
+    assert holed.realized_no_battery_cost_eur == pytest.approx(0.6, abs=1e-4)
+    assert holed.realized_gross_load_value_eur == pytest.approx(0.8, abs=1e-4)
+    assert holed.realized_no_battery_export_kwh == pytest.approx(0.0, abs=1e-3)
     assert holed.realized_no_battery_export_revenue_eur == pytest.approx(0.0, abs=1e-4)
+    assert holed.counterfactual_intervals_missing_sell_price == 1
+    assert holed.counterfactual_intervals_priced == 1
     assert holed.realized_no_battery_net_cash_eur == pytest.approx(0.6, abs=1e-4)
     assert holed.realized_battery_benefit_eur == pytest.approx(0.2, abs=1e-4)
     assert holed.realized_net_value_eur is not None
@@ -452,28 +459,27 @@ def test_the_two_baselines_agree_for_a_non_negative_sell_price(load, pv, sell) -
     assert window.counterfactual_intervals_missing_sell_price == 0
 
 
-def test_the_baselines_differ_at_a_negative_sell_price() -> None:
-    """Known, sealed difference: ``baseline_step`` curtails, ``realized`` does not.
-
-    ``realized_window`` books the spill at the negative price (negative revenue);
-    ``baseline_step`` exports nothing. Repairing it changes a sealed figure.
-    """
+def test_the_baselines_agree_at_a_negative_sell_price() -> None:
+    """Both paths curtail the spilled export at a negative sell price."""
     window, (imp, exp) = _both_baselines(0.5, 2.0, -0.05)
 
     assert exp == 0.0
     assert window.realized_no_battery_import_kwh == pytest.approx(imp)
-    assert window.realized_no_battery_export_kwh == pytest.approx(1.5)
-    assert window.realized_no_battery_export_revenue_eur == pytest.approx(-0.075)
+    assert window.realized_no_battery_export_kwh == pytest.approx(exp)
+    assert window.realized_no_battery_export_revenue_eur == pytest.approx(0.0)
+    assert window.counterfactual_intervals_missing_sell_price == 0
 
 
 def test_the_baselines_differ_when_the_sell_price_is_missing() -> None:
-    """Known, sealed difference: kWh are counted but earn no revenue.
+    """``baseline_step`` has no missing-price case.
 
-    ``baseline_step`` has no missing-price case. ``realized_window`` adds the spill
-    to ``no_battery_export`` without revenue and increments the counter.
+    ``realized_window`` leaves the spilling interval out of the whole counterfactual
+    (import, export, cost) and increments the counter.
     """
     window, _ = _both_baselines(0.5, 2.0, None)
 
-    assert window.realized_no_battery_export_kwh == pytest.approx(1.5)
+    assert window.realized_no_battery_import_kwh == pytest.approx(0.0)
+    assert window.realized_no_battery_export_kwh == pytest.approx(0.0)
+    assert window.realized_no_battery_cost_eur == pytest.approx(0.0)
     assert window.realized_no_battery_export_revenue_eur == pytest.approx(0.0)
     assert window.counterfactual_intervals_missing_sell_price == 1

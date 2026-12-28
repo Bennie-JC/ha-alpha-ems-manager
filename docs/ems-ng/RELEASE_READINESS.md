@@ -20,10 +20,14 @@ default steering from the legacy DP to the EMS LP.
 
 ## Programme health
 
-The programme branch has no CI. Before approving a merge into it, reviewers run
-`python scripts/programme_health.py` on the programme branch. It runs
-`tests/ems` and the guard tests of `tests/guard_tests.txt`, and ends with
-`programme health: pass` or `programme health: fail`. Record only that word.
+The programme branch has no CI. The programme health run happens once per
+release candidate on the programme branch, preferably as a manually dispatched
+CI run on that branch, otherwise by one reviewer just before the release. It
+runs `python scripts/programme_health.py`: `tests/ems` and the guard tests of
+`tests/guard_tests.txt`, and ends with `programme health: pass` or
+`programme health: fail`. Record only that word. Builders and reviewers do not
+run it per round; per round they run only the project's fixed check command
+and the affected tests.
 
 ## Gates
 

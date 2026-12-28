@@ -69,6 +69,7 @@ from .const import (
     CONF_BATTERY_HOLD_THRESHOLD_EUR_PER_KWH,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
+    CONF_BATTERY_INVESTMENT_REQUIRE_CONFIGURED,
     CONF_BATTERY_MAX_CHARGE_KW,
     CONF_BATTERY_MAX_DISCHARGE_KW,
     CONF_BATTERY_MIN_SOC_PERCENT,
@@ -101,6 +102,7 @@ from .const import (
     CONF_DEVICE_ROLES,
     CONF_DEVICE_ROLES_CONFIRMED,
     CONF_DRY_RUN,
+    CONF_DWELL_RUN_SHIFT,
     CONF_EMERGENCY_CALENDAR_ENTITY,
     CONF_EMERGENCY_CRITICAL_LOAD_KW,
     CONF_EMERGENCY_DSO,
@@ -127,6 +129,7 @@ from .const import (
     CONF_EV_CONTROL_ENABLED,
     CONF_EV_CONTROL_STAGE,
     CONF_EV_DEPARTURE_TIME,
+    CONF_EV_HOLD_WHEN_IDLE_ENABLED,
     CONF_EV_KWH_DAY_OVERRIDE,
     CONF_EV_LIMIT_READBACK_ENTITY,
     CONF_EV_MAX_CURRENT_A,
@@ -135,10 +138,18 @@ from .const import (
     CONF_EV_POWER_ENTITY,
     CONF_EV_POWER_MAX_W,
     CONF_EV_POWER_MIN_W,
+    CONF_EV_REQUIRE_EXIT_CHECKS,
     CONF_EV_REQUIRED_ENERGY_KWH,
     CONF_EV_SHADOW_JOINT_ENABLED,
     CONF_EV_SOC_AGE_ENTITY,
     CONF_EV_SOC_MAX_AGE_MIN,
+    CONF_EVENING_HOLD_PROBE,
+    CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
+    CONF_EXECUTION_POST_STOP_PEAK_SHADOW,
+    CONF_EXECUTION_SAFE_START_ORDER,
+    CONF_EXECUTION_SINGLE_AUTHORITY,
+    CONF_EXECUTION_STOP_ON_LIVE_HOLD,
+    CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
     CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
@@ -158,7 +169,11 @@ from .const import (
     CONF_HOLD_VALUE_WORTHY,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_HOUSE_LOAD_ENTITY,
+    CONF_INVERTER_AC_MAX_KW,
+    CONF_INVERTER_GRID_EXPORT_ENERGY_ENTITY,
+    CONF_INVERTER_GRID_IMPORT_ENERGY_ENTITY,
     CONF_INVERTER_GUARDS_RESERVE,
+    CONF_INVERTER_MODEL,
     CONF_MANAGED_BACKUP_RESERVE,
     CONF_MARGINAL_WEAR_FLOOR,
     CONF_MAX_EXPORT_KW,
@@ -177,6 +192,8 @@ from .const import (
     CONF_PERMIT_BOILER,
     CONF_PERMIT_EV,
     CONF_PERMIT_PV_CURTAIL,
+    CONF_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
+    CONF_PLAN_QUARTER_START_SOC_ANCHOR,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PROBE_HUB,
     CONF_PROBE_INTERVAL,
@@ -188,6 +205,8 @@ from .const import (
     CONF_PV_SOURCE_OVERRIDE,
     CONF_QUARTER_HANDOVER_CONTINUES,
     CONF_REGISTRY_REMOTE_UPDATE,
+    CONF_REGRET_GAP_TOLERANT_ISSUED,
+    CONF_REGRET_ISSUED_MIN_COVERAGE,
     CONF_ROOM_OVERRIDE_MINUTES,
     CONF_ROOMS,
     CONF_SCHEDULE_CHARGE_START,
@@ -236,6 +255,7 @@ from .const import (
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
     DEFAULT_DRY_RUN,
+    DEFAULT_DWELL_RUN_SHIFT,
     DEFAULT_EMERGENCY_DSO,
     DEFAULT_EMERGENCY_RESERVE_ALLOW_LOAD_BELOW_TARGET,
     DEFAULT_EMERGENCY_RESERVE_ENABLED,
@@ -250,12 +270,21 @@ from .const import (
     DEFAULT_EV_CONTROL_ENABLED,
     DEFAULT_EV_CONTROL_STAGE,
     DEFAULT_EV_DEPARTURE_TIME,
+    DEFAULT_EV_HOLD_WHEN_IDLE_ENABLED,
     DEFAULT_EV_MAX_CURRENT_A,
     DEFAULT_EV_PLANNING_ENABLED,
     DEFAULT_EV_POWER_MAX_W,
     DEFAULT_EV_POWER_MIN_W,
+    DEFAULT_EV_REQUIRE_EXIT_CHECKS,
     DEFAULT_EV_REQUIRED_ENERGY_KWH,
     DEFAULT_EV_SHADOW_JOINT_ENABLED,
+    DEFAULT_EVENING_HOLD_PROBE,
+    DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
+    DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW,
+    DEFAULT_EXECUTION_SAFE_START_ORDER,
+    DEFAULT_EXECUTION_SINGLE_AUTHORITY,
+    DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD,
+    DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
     DEFAULT_EXPORT_FLOOR_EUR_KWH,
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
@@ -264,17 +293,22 @@ from .const import (
     DEFAULT_HOLD_VALUE_WORTHY,
     DEFAULT_HORIZON_EXTENDED_ENABLED,
     DEFAULT_INSTANCE_NAME,
+    DEFAULT_INVERTER_AC_MAX_KW,
     DEFAULT_INVERTER_GUARDS_RESERVE,
+    DEFAULT_INVERTER_MODEL,
     DEFAULT_MANAGED_BACKUP_RESERVE,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
+    DEFAULT_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
+    DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_PROBE_HUB,
     DEFAULT_PROBE_UNIT,
     DEFAULT_PV_CURTAIL_SUPPORTED,
     DEFAULT_QUARTER_HANDOVER_CONTINUES,
     DEFAULT_REGISTRY_REMOTE_UPDATE,
+    DEFAULT_REGRET_GAP_TOLERANT_ISSUED,
     DEFAULT_ROOM_AWAY_C,
     DEFAULT_ROOM_COMFORT_C,
     DEFAULT_ROOM_MODE,
@@ -293,6 +327,7 @@ from .const import (
     EMERGENCY_DSO_CHOICES,
     EV_CONTROL_STAGE_LIVE,
     EV_CONTROL_STAGE_SHADOW,
+    GRID_PHASE_POWER_ENTITIES,
     GRID_SIGN_OPTIONS,
     MAX_AIRCO_POWER_MAX_KW,
     MAX_BATTERY_CAPACITY_KWH,
@@ -317,9 +352,11 @@ from .const import (
     MAX_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     MAX_GRID_CHARGE_BUDGET_KWH,
     MAX_GRID_CHARGE_MARGIN_EUR_PER_KWH,
+    MAX_INVERTER_AC_MAX_KW,
     MAX_MARGINAL_WEAR_FLOOR,
     MAX_MIN_CHARGE_NET_BENEFIT_EUR,
     MAX_MINIMUM_TRADE_GAIN_EUR,
+    MAX_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
     MAX_PRICE_RETENTION_DAYS,
     MAX_ROOM_OVERRIDE_MINUTES,
     MIN_AIRCO_POWER_MAX_KW,
@@ -340,12 +377,16 @@ from .const import (
     MIN_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     MIN_GRID_CHARGE_BUDGET_KWH,
     MIN_GRID_CHARGE_MARGIN_EUR_PER_KWH,
+    MIN_INVERTER_AC_MAX_KW,
     MIN_MARGINAL_WEAR_FLOOR,
     MIN_MIN_CHARGE_NET_BENEFIT_EUR,
     MIN_MINIMUM_TRADE_GAIN_EUR,
+    MIN_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
     PRICE_SOURCES,
     PROBE_INTERVAL_MAX,
     PROBE_INTERVAL_MIN,
+    REGRET_ISSUED_MIN_COVERAGE_MAX,
+    REGRET_ISSUED_MIN_COVERAGE_MIN,
     ROOM_MODES,
     ROOM_STAGES,
     SOURCE_OVERRIDE_AUTO,
@@ -354,11 +395,14 @@ from .const import (
     STEERING_EMS_LP,
     STEERING_OPTIONS,
     WEAR_BASES,
+    clamp_regret_min_coverage,
 )
 from .ems.ev.const import (
     CONF_EV_BATTERY_KWH,
     CONF_EV_CHARGE_EFFICIENCY,
     CONF_EV_CHARGE_LIMIT_ENTITY,
+    CONF_EV_CHARGE_STOP_ENABLED,
+    CONF_EV_CHARGE_STOP_TIME,
     CONF_EV_CHARGE_SWITCH_ENTITY,
     CONF_EV_CURRENT_NUMBER_ENTITY,
     CONF_EV_ENERGY_ADDED_ENTITY,
@@ -379,6 +423,8 @@ from .ems.ev.const import (
     CONF_EV_WINDOW_END,
     CONF_EV_WINDOW_START,
     DEFAULT_EV_CHARGE_EFFICIENCY,
+    DEFAULT_EV_CHARGE_STOP_ENABLED,
+    DEFAULT_EV_CHARGE_STOP_TIME,
     DEFAULT_EV_MIN_SOC,
     DEFAULT_EV_PHASES,
     DEFAULT_EV_TARGET_SOC,
@@ -543,6 +589,12 @@ _CAPACITY_SELECTOR = _number_selector(
 _BATTERY_POWER_SELECTOR = _number_selector(
     minimum=MIN_BATTERY_POWER_KW,
     maximum=MAX_BATTERY_POWER_KW,
+    step=0.1,
+    unit="kW",
+)
+_INVERTER_AC_SELECTOR = _number_selector(
+    minimum=MIN_INVERTER_AC_MAX_KW,
+    maximum=MAX_INVERTER_AC_MAX_KW,
     step=0.1,
     unit="kW",
 )
@@ -893,6 +945,7 @@ def _page_clearable(schema: vol.Schema) -> tuple[str, ...]:
 _ECONOMICS_CLEARABLE: tuple[str, ...] = (
     CONF_MAX_EXPORT_KW,
     CONF_GRID_CONNECTION_A_PER_PHASE,
+    *GRID_PHASE_POWER_ENTITIES,
     CONF_BATTERY_INVESTMENT_EUR,
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
@@ -923,6 +976,13 @@ _TRADE_GAIN_SELECTOR = _number_selector(
 #: Per kilowatt-hour rather than per trade, and the unit says so. A step of one
 #: cent, because a tenth of a cent per kWh is below anything a price curve can
 #: justify caring about.
+_KEEP_ADVANTAGE_SELECTOR = _number_selector(
+    minimum=MIN_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
+    maximum=MAX_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
+    step=0.001,
+    unit="EUR/kWh",
+)
+
 _GRID_CHARGE_MARGIN_SELECTOR = _number_selector(
     minimum=MIN_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     maximum=MAX_GRID_CHARGE_MARGIN_EUR_PER_KWH,
@@ -1107,6 +1167,7 @@ _EV_PERCENT_KEYS = (
 #: power entity. The other vehicle fields always carry a form default.
 _EV_CLEARABLE = (
     CONF_EV_POWER_ENTITY,
+    CONF_EV_CHARGE_STOP_TIME,
     *EV_DEPARTURE_DAY_KEYS,
     CONF_EV_WINDOW_START,
     CONF_EV_WINDOW_END,
@@ -1201,6 +1262,32 @@ def _ev_vehicle_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
                     )
                 ]
                 + [
+                    (
+                        vol.Required(
+                            CONF_EV_CHARGE_STOP_ENABLED,
+                            default=bool(
+                                current(
+                                    CONF_EV_CHARGE_STOP_ENABLED,
+                                    DEFAULT_EV_CHARGE_STOP_ENABLED,
+                                )
+                            ),
+                        ),
+                        selector.BooleanSelector(),
+                    ),
+                    (
+                        vol.Optional(
+                            CONF_EV_CHARGE_STOP_TIME,
+                            description={
+                                "suggested_value": current(
+                                    CONF_EV_CHARGE_STOP_TIME,
+                                    DEFAULT_EV_CHARGE_STOP_TIME,
+                                )
+                            },
+                        ),
+                        selector.TimeSelector(),
+                    ),
+                ]
+                + [
                     optional(
                         CONF_EV_MANUAL_KWH,
                         _number_selector(
@@ -1290,6 +1377,18 @@ def _ev_schema(
                 CONF_EV_SHADOW_JOINT_ENABLED,
                 default=current(
                     CONF_EV_SHADOW_JOINT_ENABLED, DEFAULT_EV_SHADOW_JOINT_ENABLED
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_EV_HOLD_WHEN_IDLE_ENABLED,
+                default=current(
+                    CONF_EV_HOLD_WHEN_IDLE_ENABLED, DEFAULT_EV_HOLD_WHEN_IDLE_ENABLED
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_EV_REQUIRE_EXIT_CHECKS,
+                default=current(
+                    CONF_EV_REQUIRE_EXIT_CHECKS, DEFAULT_EV_REQUIRE_EXIT_CHECKS
                 ),
             ): selector.BooleanSelector(),
             vol.Optional(
@@ -1554,6 +1653,14 @@ def _economics_schema(
                     "suggested_value": current(CONF_GRID_CONNECTION_A_PER_PHASE, None)
                 },
             ): _GRID_CONNECTION_A_SELECTOR,
+            **{
+                vol.Optional(
+                    key, description={"suggested_value": current(key, None)}
+                ): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain=["sensor"])
+                )
+                for key in GRID_PHASE_POWER_ENTITIES
+            },
             vol.Optional(
                 CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
                 description={
@@ -1592,6 +1699,10 @@ def _economics_schema(
                 default=current(
                     CONF_ALLOW_BATTERY_EXPORT, DEFAULT_ALLOW_BATTERY_EXPORT
                 ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_DWELL_RUN_SHIFT,
+                default=current(CONF_DWELL_RUN_SHIFT, DEFAULT_DWELL_RUN_SHIFT),
             ): selector.BooleanSelector(),
             # **Optional, and that is the whole of their semantics.** These four are
             # genuinely absent on an installation that has not entered them, exactly
@@ -1691,6 +1802,13 @@ def _economics_schema(
                     "suggested_value": current(CONF_HEAT_PUMP_INVESTMENT_EUR, None)
                 },
             ): _INVESTMENT_SELECTOR,
+            # Default off: finance readers show an unset battery amount as unknown.
+            vol.Optional(
+                CONF_BATTERY_INVESTMENT_REQUIRE_CONFIGURED,
+                default=bool(
+                    current(CONF_BATTERY_INVESTMENT_REQUIRE_CONFIGURED, False)
+                ),
+            ): selector.BooleanSelector(),
             # Tariff options. The rules date is not a field: the rules are
             # automatic, a stored ``tariff_rules_from`` stays an override and is
             # shown read-only in the page description.
@@ -2221,7 +2339,17 @@ BATTERY_HARDWARE_KEYS = (
     CONF_BATTERY_CAPACITY_KWH,
     CONF_BATTERY_MAX_CHARGE_KW,
     CONF_BATTERY_MAX_DISCHARGE_KW,
+    CONF_INVERTER_AC_MAX_KW,
+    CONF_INVERTER_MODEL,
 )
+
+
+def _stored_inverter_ac_max(current: Callable[[str, Any], Any]) -> float:
+    """Stored AC limit as the form default; a cleared or stale value shows 10."""
+    raw = current(CONF_INVERTER_AC_MAX_KW, None)
+    if not _in_range(raw, MIN_INVERTER_AC_MAX_KW, MAX_INVERTER_AC_MAX_KW):
+        return DEFAULT_INVERTER_AC_MAX_KW
+    return float(raw)
 
 
 def _battery_planning_schema(
@@ -2252,6 +2380,12 @@ def _battery_planning_schema(
                 ): _MIN_SOC_SELECTOR,
                 vol.Required(CONF_BATTERY_MAX_CHARGE_KW): _BATTERY_POWER_SELECTOR,
                 vol.Required(CONF_BATTERY_MAX_DISCHARGE_KW): _BATTERY_POWER_SELECTOR,
+                vol.Optional(
+                    CONF_INVERTER_AC_MAX_KW, default=DEFAULT_INVERTER_AC_MAX_KW
+                ): _INVERTER_AC_SELECTOR,
+                vol.Optional(
+                    CONF_INVERTER_MODEL, default=DEFAULT_INVERTER_MODEL
+                ): selector.TextSelector(),
             }
         )
     # With the emergency reserve ON the reserve sets the floor, so the manual
@@ -2303,6 +2437,17 @@ def _battery_planning_schema(
                     )
                 },
             ): _BATTERY_POWER_SELECTOR,
+            vol.Optional(
+                CONF_INVERTER_AC_MAX_KW,
+                default=_stored_inverter_ac_max(current),
+            ): _INVERTER_AC_SELECTOR,
+            vol.Optional(
+                CONF_INVERTER_MODEL,
+                description={
+                    "suggested_value": current(CONF_INVERTER_MODEL, None)
+                    or DEFAULT_INVERTER_MODEL
+                },
+            ): selector.TextSelector(),
         }
     )
 
@@ -2511,6 +2656,11 @@ def _validate_battery(user_input: dict[str, Any]) -> dict[str, str]:
         and minimum >= BATTERY_MAX_SOC_PERCENT
     ):
         errors[CONF_BATTERY_MIN_SOC_PERCENT] = "min_soc_not_below_max"
+    ac_max = user_input.get(CONF_INVERTER_AC_MAX_KW)
+    if ac_max is not None and not _in_range(
+        ac_max, MIN_INVERTER_AC_MAX_KW, MAX_INVERTER_AC_MAX_KW
+    ):
+        errors[CONF_INVERTER_AC_MAX_KW] = "out_of_range"
     return errors
 
 
@@ -2799,6 +2949,83 @@ def _control_mode_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
         fields[vol.Required(key, default=current(key, False) is True)] = (
             selector.BooleanSelector()
         )
+    fields[
+        vol.Required(
+            CONF_EXECUTION_SINGLE_AUTHORITY,
+            default=current(
+                CONF_EXECUTION_SINGLE_AUTHORITY, DEFAULT_EXECUTION_SINGLE_AUTHORITY
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_EXECUTION_STOP_ON_LIVE_HOLD,
+            default=current(
+                CONF_EXECUTION_STOP_ON_LIVE_HOLD, DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
+            default=current(
+                CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
+                DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_EXECUTION_POST_STOP_PEAK_SHADOW,
+            default=current(
+                CONF_EXECUTION_POST_STOP_PEAK_SHADOW,
+                DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW,
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
+            default=current(
+                CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
+                DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_EXECUTION_SAFE_START_ORDER,
+            default=current(
+                CONF_EXECUTION_SAFE_START_ORDER,
+                DEFAULT_EXECUTION_SAFE_START_ORDER,
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_PLAN_QUARTER_START_SOC_ANCHOR,
+            default=current(
+                CONF_PLAN_QUARTER_START_SOC_ANCHOR,
+                DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
+            default=current(
+                CONF_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
+                DEFAULT_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
+            ),
+        )
+    ] = _KEEP_ADVANTAGE_SELECTOR
     devices = current(CONF_AIRCO_DEVICES, None)
     fields[
         vol.Optional(
@@ -3674,6 +3901,8 @@ _ADVANCED_METER_KEYS: tuple[str, ...] = (
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
+    CONF_INVERTER_GRID_IMPORT_ENERGY_ENTITY,
+    CONF_INVERTER_GRID_EXPORT_ENERGY_ENTITY,
     CONF_BATTERY_CHARGE_ENERGY_ENTITY,
     CONF_BATTERY_DISCHARGE_ENERGY_ENTITY,
 )
@@ -4432,6 +4661,41 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         )
                     ),
                 ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_EVENING_HOLD_PROBE,
+                    default=bool(
+                        current(CONF_EVENING_HOLD_PROBE, DEFAULT_EVENING_HOLD_PROBE)
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_REGRET_GAP_TOLERANT_ISSUED,
+                    default=bool(
+                        current(
+                            CONF_REGRET_GAP_TOLERANT_ISSUED,
+                            DEFAULT_REGRET_GAP_TOLERANT_ISSUED,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_REGRET_ISSUED_MIN_COVERAGE,
+                    default=clamp_regret_min_coverage(
+                        current(CONF_REGRET_ISSUED_MIN_COVERAGE)
+                    ),
+                ): vol.All(
+                    selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=REGRET_ISSUED_MIN_COVERAGE_MIN,
+                            max=REGRET_ISSUED_MIN_COVERAGE_MAX,
+                            step=0.01,
+                            mode=selector.NumberSelectorMode.BOX,
+                        )
+                    ),
+                    vol.Coerce(float),
+                    vol.Range(
+                        min=REGRET_ISSUED_MIN_COVERAGE_MIN,
+                        max=REGRET_ISSUED_MIN_COVERAGE_MAX,
+                    ),
+                ),
             }
         )
         schema = vol.Schema({**schema.schema, **meters.schema, **probe.schema})
@@ -4496,6 +4760,18 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_QUARTER_HANDOVER_CONTINUES in user_input:
                     merged[CONF_QUARTER_HANDOVER_CONTINUES] = bool(
                         user_input[CONF_QUARTER_HANDOVER_CONTINUES]
+                    )
+                if CONF_EVENING_HOLD_PROBE in user_input:
+                    merged[CONF_EVENING_HOLD_PROBE] = bool(
+                        user_input[CONF_EVENING_HOLD_PROBE]
+                    )
+                if CONF_REGRET_GAP_TOLERANT_ISSUED in user_input:
+                    merged[CONF_REGRET_GAP_TOLERANT_ISSUED] = bool(
+                        user_input[CONF_REGRET_GAP_TOLERANT_ISSUED]
+                    )
+                if CONF_REGRET_ISSUED_MIN_COVERAGE in user_input:
+                    merged[CONF_REGRET_ISSUED_MIN_COVERAGE] = clamp_regret_min_coverage(
+                        user_input[CONF_REGRET_ISSUED_MIN_COVERAGE]
                     )
                 if CONF_PRICE_RETENTION_DAYS in user_input:
                     merged[CONF_PRICE_RETENTION_DAYS] = int(
@@ -5297,7 +5573,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         *_EV_CLEARABLE,
                     ],
                     clearable=_EV_CLEARABLE,
-                    none_on_clear=(CONF_EV_POWER_ENTITY,),
+                    none_on_clear=(CONF_EV_POWER_ENTITY, CONF_EV_CHARGE_STOP_TIME),
                 )
                 return self.async_create_entry(title="", data=merged)
 

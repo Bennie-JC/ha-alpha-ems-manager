@@ -247,11 +247,12 @@ def test_replace_hold_appends_without_a_match_and_keeps_the_cap() -> None:
     assert dr.replace_hold(holds, "junk") == holds
 
 
-def test_replace_hold_keeps_a_stored_schema_1_neighbour_as_schema_2() -> None:
+def test_replace_hold_keeps_a_stored_schema_1_neighbour_as_the_current_schema() -> None:
     holds = [_hold_v1(0), _hold(1)]
     got = dr.replace_hold(holds, {**_hold(1), "leak_kwh": 0.2})
     assert [h["start_quarter"] for h in got] == ["q0", "q1"]
-    assert got[0]["schema"] == 2 and got[0]["leak_kwh"] is None
+    assert got[0]["schema"] == 3 and got[0]["leak_kwh"] is None
+    assert got[0]["settled_kwh"] is None  # unknown for a legacy row, not invented
     assert got[0]["settlement_eur"] == 0.5 and got[1]["leak_kwh"] == 0.2
 
 

@@ -498,3 +498,50 @@ async def test_setup_with_steps_done_marker_activates_and_refreshes_marker(
         await hass.async_block_till_done()
     assert len(calls) == 1
     assert calls[0][1] == mock_config_entry.entry_id
+
+
+# -- planned-cost repair scheduling -----------------------------------------
+
+
+@pytest.mark.parametrize("option_on", [False, True])
+async def test_repair_is_scheduled_only_with_the_option_on(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    source_entities: None,
+    option_on: bool,
+) -> None:
+    """The repair runs as a background task; setup never waits for it."""
+    import asyncio
+
+    from custom_components.alpha_ems_manager.const import (
+        CONF_REGRET_GAP_TOLERANT_ISSUED,
+    )
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls: list[object] = []
+
+    async def blocked(coordinator, tz) -> int:
+        calls.append(tz)
+        started.set()
+        await release.wait()
+        return 0
+
+    await hass.config.async_set_time_zone(TEST_TIMEZONE)
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, options={CONF_REGRET_GAP_TOLERANT_ISSUED: option_on}
+    )
+    with patch(
+        "custom_components.alpha_ems_manager.async_repair_planned_cost", blocked
+    ):
+        # Returns while the blocked repair is still pending.
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        if option_on:
+            await asyncio.wait_for(started.wait(), 5)
+            assert not release.is_set() and len(calls) == 1
+        else:
+            assert calls == []
+        release.set()
+        await hass.async_block_till_done()
+    assert len(calls) == (1 if option_on else 0)

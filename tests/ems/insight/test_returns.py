@@ -246,3 +246,120 @@ def test_plain_payback_is_unchanged_by_the_seasonal_estimate():
     b = returns.device_return("battery", NET, **kw)
     assert a.payback_days.value == b.payback_days.value
     assert a.payback_days.basis == {"recovered": False}
+
+
+# --- device_roi: separate realised and forecast blocks -----------------------
+# Hand-derived: investment 1000 EUR, 300 EUR realised in 100 days, trailing
+# mean 2 EUR/day.
+#   realised annual return = 300/1000*365/100 = 109.5 %  (realised)
+#   recovered              = 300/1000 = 30 %
+#   forecast annual return = 2*365/1000 = 73 %           (forecast)
+#   remaining              = 700/(2*365) years = 350 days / 365 years
+
+
+def test_device_roi_hand_example():
+    real, fc = returns.device_roi(1000.0, 300.0, 100, 2.0, 100)
+    assert real.annual_return_pct == pytest.approx(109.5)
+    assert real.recovered_pct == pytest.approx(30.0)
+    assert real.investment_eur == 1000.0
+    assert real.realised_net_saving_eur == 300.0
+    assert real.reason is None
+    assert fc.forecast_annual_return_pct == pytest.approx(73.0)
+    assert fc.remaining_payback_years * 365 == pytest.approx(350.0)
+    assert fc.basis == "trailing_mean"
+    assert fc.reason is None
+
+
+@pytest.mark.parametrize("inv", [None, 0.0, -5.0, float("nan")])
+def test_device_roi_no_investment(inv):
+    real, fc = returns.device_roi(inv, 300.0, 100, 2.0, 100)
+    for block in (real, fc):
+        assert block.reason == ROI_UNAVAILABLE_NO_INVESTMENT
+    assert real.investment_eur is None
+    assert real.annual_return_pct is None and real.recovered_pct is None
+    assert fc.forecast_annual_return_pct is None
+    assert fc.remaining_payback_years is None
+
+
+def test_device_roi_realised_ignores_trailing_mean():
+    a = returns.device_roi(1000.0, 300.0, 100, 2.0, 100)[0]
+    b = returns.device_roi(1000.0, 300.0, 100, 9.0, 5)[0]
+    c = returns.device_roi(1000.0, 300.0, 100, None, 0)[0]
+    assert a == b == c
+
+
+def test_device_roi_forecast_annual_ignores_realised_sum():
+    _, a = returns.device_roi(1000.0, 300.0, 100, 2.0, 100)
+    _, b = returns.device_roi(1000.0, 500.0, 200, 2.0, 100)
+    assert a.forecast_annual_return_pct == b.forecast_annual_return_pct
+    assert a.remaining_payback_years != b.remaining_payback_years
+    assert b.remaining_payback_years * 365 == pytest.approx(500 / 2)
+
+
+def test_device_roi_recovered_is_zero_remaining():
+    real, fc = returns.device_roi(1000.0, 1200.0, 100, 2.0, 100)
+    assert fc.remaining_payback_years == 0.0
+    assert real.recovered_pct == pytest.approx(120.0)
+    real, fc = returns.device_roi(1000.0, 1000.0, 100, 2.0, 100)
+    assert fc.remaining_payback_years == 0.0
+
+
+@pytest.mark.parametrize("mean", [0.0, -1.0])
+def test_device_roi_non_positive_mean(mean):
+    _, fc = returns.device_roi(1000.0, 300.0, 100, mean, 100)
+    assert fc.reason == ROI_PAYBACK_UNAVAILABLE_NO_BENEFIT
+    assert fc.remaining_payback_years is None
+    assert fc.forecast_annual_return_pct is None
+
+
+def test_device_roi_no_realised_benefit():
+    real, _ = returns.device_roi(1000.0, 0.0, 100, 2.0, 100)
+    assert real.reason == ROI_PAYBACK_UNAVAILABLE_NO_BENEFIT
+    assert real.annual_return_pct is None
+    assert real.recovered_pct == 0.0
+
+
+def test_device_roi_unknown_cumulative_is_none_not_zero():
+    real, fc = returns.device_roi(1000.0, None, 100, 2.0, 100)
+    assert real.realised_net_saving_eur is None and real.recovered_pct is None
+    assert fc.remaining_payback_years is None
+    assert fc.forecast_annual_return_pct == pytest.approx(73.0)
+
+
+@pytest.mark.parametrize(
+    ("days", "ok"), [(29, False), (30, True), (31, True), (0, False)]
+)
+def test_device_roi_default_min_sample_boundary(days, ok):
+    _, fc = returns.device_roi(1000.0, 300.0, days, 2.0, days)
+    real2, _ = returns.device_roi(1000.0, 300.0, days, 2.0, days)
+    for r in (real2.reason, fc.reason):
+        assert (r is None) is ok
+        assert ok or r == "insufficient_history"
+    assert (real2.annual_return_pct is not None) is ok
+    assert (fc.forecast_annual_return_pct is not None) is ok
+
+
+def test_device_roi_custom_min_sample_days():
+    real, fc = returns.device_roi(1000.0, 30.0, 10, 2.0, 10, min_sample_days=10)
+    assert real.annual_return_pct is not None
+    assert fc.forecast_annual_return_pct is not None
+    real, fc = returns.device_roi(1000.0, 30.0, 9, 2.0, 9, min_sample_days=10)
+    assert real.annual_return_pct is None and fc.forecast_annual_return_pct is None
+
+
+def test_optimizer_never_imports_device_roi():
+    import custom_components.alpha_ems_manager.ems.optimizer as opt
+
+    for path in Path(opt.__file__).parent.rglob("*.py"):
+        for n in ast.walk(ast.parse(path.read_text())):
+            if isinstance(n, ast.ImportFrom):
+                mod = n.module or ""
+                assert not mod.endswith("insight.returns"), path
+                names = [a.name for a in n.names]
+                assert not (mod.endswith("insight") and "returns" in names), path
+                assert not (mod == "" and "returns" in names), path
+                assert "device_roi" not in [a.name for a in n.names], path
+            elif isinstance(n, ast.Import):
+                assert all("insight.returns" not in a.name for a in n.names), path
+            elif isinstance(n, ast.Attribute):
+                assert n.attr != "device_roi", path

@@ -530,7 +530,7 @@ technical settings, which now live on **Advanced**.
 | `supplier_terms` | Confirm your supplier terms | `confirm_profile`, `confirmed_conditions`, `confirm_*` and `override_*` per component |
 | `supplier_terms_next` | Confirm your next supplier terms | The same fields (`confirm_profile`, `confirmed_conditions`, `confirm_*`, `override_*`) for the upcoming profile, so it is confirmed before its start date; each purchase markup and fixed fee override has an incl. VAT switch (also on the supplier terms step) |
 | `supplier_advanced` | Statutory values - override only (menu entry: Supplier: statutory values) | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update`, `clear_energy_tax_eur_kwh`, `clear_export_tax_refund_eur_kwh`, `clear_export_floor_eur_kwh`, `clear_feed_in_fee_eur_kwh` (tick and save to clear the stored value; leaving a field empty keeps it) |
-| `economics` | Trading and battery economics (menu entry: Supplier: trading and economics) | `max_export_kw`, `grid_connection_a_per_phase`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur`, `battery_residual_value_percent`, `battery_expected_life_cycles` (technical life, wear divisor, default 10000; wins over the legacy `battery_warranty_cycles`), `battery_warranty_cycles`, `calendar_life_years` (calendar life, default 15), `marginal_wear_floor` (lowest marginal wear factor, default 0.25), `battery_wear_basis` (wear basis: current (default), marginal or throughput-bound), `clear_max_export_kw`, `clear_grid_connection_a_per_phase`, `clear_battery_investment_eur`, `clear_battery_subsidy_eur`, `clear_other_one_time_credit_eur`, `clear_battery_investment_date`, `clear_boiler_investment_eur`, `clear_pv_investment_eur`, `clear_heat_pump_investment_eur` (tick and save to clear the stored value; leaving a field empty keeps it) |
+| `economics` | Trading and battery economics (menu entry: Supplier: trading and economics) | `max_export_kw`, `grid_connection_a_per_phase`, `grid_phase_power_entity_l1`, `grid_phase_power_entity_l2`, `grid_phase_power_entity_l3`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur`, `battery_investment_require_configured` (show an unset battery investment as unknown in the finance figures instead of 11,000 / 1,250 euro, default off; no effect on the plan), `battery_residual_value_percent`, `battery_expected_life_cycles` (technical life, wear divisor, default 10000; wins over the legacy `battery_warranty_cycles`), `battery_warranty_cycles`, `calendar_life_years` (calendar life, default 15), `marginal_wear_floor` (lowest marginal wear factor, default 0.25), `battery_wear_basis` (wear basis: current (default), marginal or throughput-bound), `dwell_run_shift` (let a cut charge run start a quarter earlier, default off), `clear_max_export_kw`, `clear_grid_connection_a_per_phase`, `clear_battery_investment_eur`, `clear_battery_subsidy_eur`, `clear_other_one_time_credit_eur`, `clear_battery_investment_date`, `clear_boiler_investment_eur`, `clear_pv_investment_eur`, `clear_heat_pump_investment_eur` (tick and save to clear the stored value; leaving a field empty keeps it), `clear_grid_phase_power_entity_l1`, `clear_grid_phase_power_entity_l2`, `clear_grid_phase_power_entity_l3` |
 | `advanced` | Advanced: learned values (menu entry: Advanced: learned and overrides) | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, `netting_ytd_balance_kwh`, plus the source and override fields of the control and sensor settings |
 
 **You confirm** your contract data on `supplier` and `supplier_terms`. **Automatic** are the
@@ -541,20 +541,23 @@ The technical trading settings (wear cost, extra margin, minimum gain) and the p
 
 The `economics` page has seven fields. **Three affect the plan** (`max_export_kw`,
 `allow_grid_charging`, `allow_battery_export`) and **seven affect only reporting**. `max_export_kw`
-is your site export limit in kW. `grid_connection_a_per_phase` is the main fuse value per phase in A (three phases, 230 V assumed, so 25 A is 5.75 kW per phase). Empty means no per-phase limit. It only feeds the EV shadow joint plan and its diagnostics (`phase_limit_binding_quarters`); the executed plan ignores it, and boiler and airco are assumed to load all three phases.
+is your site export limit in kW. `grid_connection_a_per_phase` is the main fuse value per phase in A (three phases, 230 V assumed, so 25 A is 5.75 kW per phase). Empty means no per-phase limit. It sets the effective import limit (the smaller of this value and `ev_grid_import_limit_kw`). That limit caps the grid import of the executed plan and drives the battery charge guard (see `grid_import_guard` in the diagnostics); it also feeds the EV shadow joint plan (`phase_limit_binding_quarters`). While the EV is outside the plan (stage off or shadow) and charging with a fresh power reading, the measured car power is deducted from the cap. Boiler and airco are assumed to load all three phases. The three optional phase sensors (`grid_phase_power_entity_l1`, `_l2`, `_l3`, P1 power per phase) let the guard also keep each phase under the value per phase: import is positive, export and negative readings count as zero, and the battery charge is assumed to split evenly over the three phases. The house-load sensor must include the car, because the guard counts the car only through the house load.
 
 In Active mode the plan also stops planning battery-to-grid export while a Live export is known to be refused for a persistent reason (execution disabled, a missing entity, no failsafe automation or a conflicting feature). PV surplus export stays planned, and `max_export_kw` is not changed. Unknown signals never close this gate, and Off and Shadow are unaffected.
 
 | Setting | Key | Page | Affects |
 |---|---|---|---|
 | Site export limit (kW) | `max_export_kw` | `economics` | **the plan** |
-| Grid connection per phase (A) | `grid_connection_a_per_phase` | `economics` | shadow joint plan and diagnostics only (the executed plan is unchanged) |
+| Grid connection per phase (A) | `grid_connection_a_per_phase` | `economics` | the executed plan and the charge guard (and the EV shadow joint plan) |
+| Grid phase 1 power sensor | `grid_phase_power_entity_l1` | `economics` | the charge guard only: import positive, export counts as zero, even charge split over the phases |
+| Grid phase 2 power sensor | `grid_phase_power_entity_l2` | `economics` | the charge guard only: import positive, export counts as zero, even charge split over the phases |
+| Grid phase 3 power sensor | `grid_phase_power_entity_l3` | `economics` | the charge guard only: import positive, export counts as zero, even charge split over the phases |
 | Allow buying from the grid | `allow_grid_charging` | `economics` | **the plan** |
 | Allow selling from the battery | `allow_battery_export` | `economics` | **the plan** |
 | Minimum gain per trade | `minimum_trade_gain_eur` | `advanced` | **the plan** |
 | Extra margin per grid-charged kWh | `grid_charge_margin_eur_per_kwh` | `advanced` | **the plan** |
 | Battery wear cost floor (EUR per AC kWh, optional) | `battery_throughput_cost_eur_per_kwh` | `advanced` | **the plan** |
-| Battery investment (gross) | `battery_investment_eur` | `economics` | Battery Return and the wear cost (empty: 11,000 EUR) |
+| Battery investment (gross) | `battery_investment_eur` | `economics` | Battery Return and the wear cost (empty: 11,000 EUR; unknown in the finance figures when `battery_investment_require_configured` is on) |
 | Subsidy received | `battery_subsidy_eur` | `economics` | Battery Return and the wear cost (empty: 1,250 EUR) |
 | Other one-time credit | `other_one_time_credit_eur` | `economics` | Battery Return |
 | Purchase date | `battery_investment_date` | `economics` | reporting only |
@@ -702,6 +705,17 @@ With the option on, the plan's discharge power limit also gets the same 5 % marg
 
 The option only removes holds. The emergency reserve floor, the inverter's own 10 % discharge cutoff and the inverter registers are never changed. The two costs are shown in `write_feasibility.lp_constraint` of the diagnostics.
 
+### Evening hold probe (`evening_hold_probe`)
+
+**Default: off.** Advanced options. Shadow only: nothing the probe computes is ever applied.
+
+| | |
+|---|---|
+| **OFF** | No extra solve happens; the plan and the diagnostics are as before. |
+| **ON** | After each planner run the same problem is solved four more times: with the charge-ceiling envelope off, with the hold threshold at 0, with the terminal value replaced by a constant slope (the first-segment slope of the real one), and with all three combined. Per variant the diagnostics record the plan cost, the cost difference against the plan in use, the evening hold in kWh above the reserve and the end SoC. This costs four extra solves per run. |
+
+The probe measures why the battery can stay above the reserve in the evening; it proves no fix. The reserve, the inverter's own 10 % discharge cutoff and the registers are never touched. The record is `write_feasibility.evening_hold_probe` in the diagnostics.
+
 ### Battery investment (gross)
 
 **What do I enter?** What your battery cost, including tax and installation.
@@ -713,7 +727,7 @@ recovered, and for the derived battery wear cost.
 
 **Leave it empty?** Then the default of 11,000 EUR gross is used, together with the
 default subsidy of 1,250 EUR (net 9,750 EUR, no boiler). An investment you enter
-always wins, and an explicit subsidy of 0 is kept.
+always wins, and an explicit subsidy of 0 is kept. With the option `battery_investment_require_configured` on (default off), an empty amount is shown as unknown (`battery_investment_not_configured`) in the finance figures instead; the wear cost and the plan still use the default.
 
 ### Subsidy received · Other one-time credit
 

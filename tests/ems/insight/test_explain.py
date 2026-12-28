@@ -210,14 +210,14 @@ def test_decision_text_names_the_holding_benefit_only_when_positive():
     assert "€0,42" in with_holding_benefit("Nu: vasthouden.", 0.42, "nl")
     assert with_holding_benefit("Now: holding.", 0.0, "en") == "Now: holding."
     assert with_holding_benefit("Now: holding.", None, "en") == "Now: holding."
-    long = with_holding_benefit("x" * 400, 1.0, "en")
-    assert len(long) <= MAX_STATE_CHARS and "€1.00" in long
+    long = with_holding_benefit("Sentence here. " * 20 + "Last.", 1.0, "en")
+    assert len(long) <= MAX_STATE_CHARS and long.endswith(".")
 
 
 # --- #3912: hold label compares like with like (AC price vs DC value) ---
-ETA = 0.94276
+ETA = 0.94
 WEAR = 0.01564
-PRICE_DC = 0.2920 * ETA - WEAR  # 0.2597 EUR per DC kWh
+PRICE_DC = 0.2920 * ETA - WEAR  # EUR per DC kWh
 
 
 def _hold(lam, **kw):

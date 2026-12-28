@@ -1,23 +1,23 @@
 """Net-return accounting against a no-battery baseline (pure, no Home Assistant).
 
-Two "no battery" baselines exist in this package and they are not the same:
+Two "no battery" baselines exist in this package; they differ for a missing price:
 
 * ``baseline_step`` here curtails export when the export price is negative, so
   a household without a battery earns and pays nothing for that step.
-* ``realized.realized_window`` counts ``max(0, production - load)`` as
-  ``no_battery_export`` at any price, and adds revenue only when a sell price is
-  present. A negative price therefore books negative revenue, and a missing
-  price books kWh with no revenue (counted in
-  ``counterfactual_intervals_missing_sell_price``).
+* ``realized.realized_window`` curtails the spilled export at a negative price by
+  the same rule (``curtail_spilled_export``). A missing price leaves the spilling
+  interval out of the whole no-battery reference (counted in
+  ``counterfactual_intervals_missing_sell_price``); ``baseline_step`` has no
+  missing-price case.
 
-The realized figures are sealed (write-once), so the difference is documented
-and pinned by ``tests/test_beta53_energy_value.py`` rather than repaired.
+Days sealed earlier keep their old figures (write-once rows); the behaviour is
+pinned by ``tests/test_beta53_energy_value.py``.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from typing import Literal
@@ -74,15 +74,26 @@ class PeriodReturn:
     steps: int
 
 
+def curtail_spilled_export(export_kwh: float, sell_price: float | None) -> float:
+    """Return the no-battery export after the negative-sell-price curtailment.
+
+    One rule for the sensor baseline (``baseline_step``) and the realised
+    no-battery reference (``realized_window``): at a negative sell price the
+    spilled export is curtailed to 0; at zero, positive or unknown prices it is
+    returned unchanged.
+    """
+    if sell_price is not None and sell_price < 0:
+        return 0.0
+    return export_kwh
+
+
 def baseline_step(flow: StepFlow, price: StepPrice) -> tuple[float, float]:
     """Return (import_kwh, export_kwh) without a battery (negative export curtails)."""
     load = flow.load_kwh if flow.baseline_load_kwh is None else flow.baseline_load_kwh
     net = load - flow.pv_kwh
     imp = max(0.0, net)
     exp = max(0.0, -net)
-    if price[1] < 0:
-        exp = 0.0
-    return imp, exp
+    return imp, curtail_spilled_export(exp, price[1])
 
 
 def stored_value_eur_kwh(
@@ -209,11 +220,14 @@ def aggregate(
     stored_value_eur_kwh: float,
     tz: tzinfo,
     period: Literal["day", "month"],
+    stored_value_by_key: Mapping[str, float] | None = None,
 ) -> dict[str, PeriodReturn]:
     """Net return per local day (``YYYY-MM-DD``) or month (``YYYY-MM``) in ``tz``.
 
     Flows must be in chronological order; each bucket starts at the previous
     bucket's last ``soc_end_kwh`` so SoC adjustments chain (and telescope).
+    ``stored_value_by_key`` overrides ``stored_value_eur_kwh`` for the buckets
+    it names (a sealed day carries the rate of its own last price).
     """
     if period not in ("day", "month"):
         raise ValueError(f"unknown period: {period!r}")
@@ -231,7 +245,8 @@ def aggregate(
     result: dict[str, PeriodReturn] = {}
     soc = soc_start_kwh
     for key, (fl, pr) in buckets.items():
-        net = net_return(fl, pr, wear_eur_per_dc_kwh, soc, stored_value_eur_kwh)
+        rate = (stored_value_by_key or {}).get(key, stored_value_eur_kwh)
+        net = net_return(fl, pr, wear_eur_per_dc_kwh, soc, rate)
         result[key] = PeriodReturn(net=net, steps=len(fl))
         soc = fl[-1].soc_end_kwh
     return result

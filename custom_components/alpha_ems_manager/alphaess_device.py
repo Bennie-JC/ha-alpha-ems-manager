@@ -1441,8 +1441,15 @@ def plan_dispatch_arm(
     cutoff_soc_percent: int,
     duration_minutes: int,
     pv_enabled: bool = True,
+    interim_power_kw: float | None = None,
 ) -> tuple[CommandStep, ...]:
     """Return stage two of a Dispatch arm: parameters settled, **enable last**.
+
+    ``interim_power_kw`` (option ``execution_safe_start_order``, default ``None``):
+    when given, the power is written once *before* the mode, so a mode switch over
+    an enabled dispatch never meets a stale power. Callers pass the new row's
+    value or 0, never a larger magnitude or the opposite sign. ``None`` keeps the
+    beta.113 order.
 
     Stage one is the ownership claim, which is :func:`plan_marker_claim` and is
     shared with the helper path -- the marker is not part of either surface.
@@ -1456,7 +1463,11 @@ def plan_dispatch_arm(
     and a previous run of ours may have left it off; re-asserting one boolean is
     cheaper than reasoning about who set it last.
     """
+    interim: list[CommandStep] = []
+    if interim_power_kw is not None:
+        interim = [CommandStep(*SERVICE_SET_VALUE, DISPATCH_POWER, interim_power_kw)]
     return (
+        *interim,
         dispatch_mode_step(mode, planning_mode_labels(mode_labels)),
         CommandStep(*SERVICE_SET_VALUE, DISPATCH_POWER, power_kw),
         CommandStep(*SERVICE_SET_VALUE, DISPATCH_CUTOFF_SOC, float(cutoff_soc_percent)),
@@ -1558,6 +1569,8 @@ def plan_dispatch_stop() -> tuple[CommandStep, ...]:
 
 def plan_dispatch_cleanup(
     cutoff_percent: float | None = None,
+    *,
+    values: bool = True,
 ) -> tuple[CommandStep, ...]:
     """Return stage two of a Dispatch stop: resting values, then the marker.
 
@@ -1575,7 +1588,22 @@ def plan_dispatch_cleanup(
     ``cutoff_percent`` is that read-back value: the step writes it. With ``None``
     (not readable) the step is omitted, so the register is left as it is and no
     value of ours can undercut the inverter cutoff.
+
+    ``values=False`` is the *reduced* cleanup of a two-phase stop whose wait for
+    Dispatch Start to read 0 timed out: the duration step, the PV-on step and the
+    marker-off step only. It writes no power and no cutoff, so a dispatch that may
+    still be running is never handed a new power or floor value.
     """
+    if not values:
+        return (
+            CommandStep(
+                *SERVICE_SET_VALUE,
+                DISPATCH_DURATION,
+                float(CONTROL_MIN_DURATION_MINUTES),
+            ),
+            CommandStep(*SERVICE_TURN_ON, DISPATCH_PV_SWITCH),
+            CommandStep(*SERVICE_TURN_OFF, BOOLEAN_EXECUTION_OWNER),
+        )
     cutoff: tuple[CommandStep, ...] = ()
     if cutoff_percent is not None:
         cutoff = (
@@ -1595,6 +1623,8 @@ def plan_dispatch_cleanup(
 def is_stop_or_cleanup_steps(steps: tuple[CommandStep, ...]) -> bool:
     """Return whether ``steps`` is exactly the stop set or exactly a cleanup set.
 
+    A cleanup set is the full one or the reduced one of a timed-out two-phase stop.
+
     The outage gate lets exactly these through. Classified by the full shape and
     values, not by entity ids: the stop set equals :func:`plan_dispatch_stop`,
     and a cleanup set equals :func:`plan_dispatch_cleanup` for some cutoff (or
@@ -1608,6 +1638,8 @@ def is_stop_or_cleanup_steps(steps: tuple[CommandStep, ...]) -> bool:
     if steps == plan_dispatch_stop():
         return True
     if steps == plan_dispatch_cleanup(None):
+        return True
+    if steps == plan_dispatch_cleanup(values=False):
         return True
     cutoffs = [step for step in steps if step.entity_id == DISPATCH_CUTOFF_SOC]
     if len(cutoffs) != 1 or cutoffs[0].value is None:

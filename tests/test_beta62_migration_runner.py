@@ -20,6 +20,7 @@ from custom_components.alpha_ems_manager.const import (
 DATA = {"name": "Home", "house_load_entity": "sensor.load"}
 
 
+INVERTER = {"inverter_ac_max_kw": 10.0, "inverter_model": "SMILE-G3-T10"}
 PERMITS_OFF = {"ev_control_stage": "shadow"} | dict.fromkeys(
     (
         "permit_battery",
@@ -107,7 +108,12 @@ async def test_2_8_entry_gains_only_value_origin(hass: HomeAssistant) -> None:
     entry = _entry(hass, minor=8, options={"ev_label": "Car"})
     assert await async_migrate_entry(hass, entry) is True
     assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION
-    assert dict(entry.options) == {"ev_label": "Car", "value_origin": {}, **PERMITS_OFF}
+    assert dict(entry.options) == {
+        "ev_label": "Car",
+        "value_origin": {},
+        **PERMITS_OFF,
+        **INVERTER,
+    }
 
 
 async def test_newer_minor_version_is_left_untouched(hass: HomeAssistant) -> None:
@@ -187,7 +193,12 @@ async def test_2_7_discovery_failure_keeps_options_and_bumps(
     with _profile_patches(error=RuntimeError("boom")):
         assert await async_migrate_entry(hass, entry) is True
     assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION
-    assert dict(entry.options) == {"a": 1, "value_origin": {}, **PERMITS_OFF}
+    assert dict(entry.options) == {
+        "a": 1,
+        "value_origin": {},
+        **PERMITS_OFF,
+        **INVERTER,
+    }
 
 
 async def test_2_7_nothing_discovered_adds_no_marker(hass: HomeAssistant) -> None:
@@ -195,4 +206,9 @@ async def test_2_7_nothing_discovered_adds_no_marker(hass: HomeAssistant) -> Non
     with _profile_patches({}):
         assert await async_migrate_entry(hass, entry) is True
     assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION
-    assert dict(entry.options) == {"a": 1, "value_origin": {}, **PERMITS_OFF}
+    assert dict(entry.options) == {
+        "a": 1,
+        "value_origin": {},
+        **PERMITS_OFF,
+        **INVERTER,
+    }

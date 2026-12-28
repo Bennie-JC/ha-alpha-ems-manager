@@ -109,6 +109,7 @@
   },
   "options": {
     "error": {
+      "out_of_range": "Out of range: enter a value within the allowed limits.",
       "auto_dashboard_off": "The Alpha EMS dashboard is switched off (Advanced: control), so it is not rebuilt.",
       "rebuild_failed": "The dashboard could not be rebuilt. Your dashboard was left as it was; see the log for details.",
       "netting_period_invalid_date": "Month and day do not form a real date. Use a valid date such as 1 July (29 February is not accepted).",
@@ -229,9 +230,13 @@
           "battery_min_soc_percent": "Minimum state of charge",
           "battery_max_charge_kw": "Maximum charge power (AC)",
           "battery_max_discharge_kw": "Maximum discharge power (AC)",
+          "inverter_ac_max_kw": "Inverter AC limit (kW)",
+          "inverter_model": "Inverter model (display only)",
           "clear_battery_capacity_kwh": "Clear: Usable battery capacity (DC)",
           "clear_battery_max_charge_kw": "Clear: Maximum charge power (AC)",
-          "clear_battery_max_discharge_kw": "Clear: Maximum discharge power (AC)"
+          "clear_battery_max_discharge_kw": "Clear: Maximum discharge power (AC)",
+          "clear_inverter_ac_max_kw": "Clear: Inverter AC limit (kW)",
+          "clear_inverter_model": "Clear: Inverter model (display only)"
         },
         "data_description": {
           "battery_soc_entity": "A percentage sensor, for example AlphaESS SoC Battery.",
@@ -241,9 +246,13 @@
           "battery_min_soc_percent": "Hard floor with the reserve off. Hidden with it on: the automatic reserve decides. Device protection always applies.",
           "battery_max_charge_kw": "Maximum charge power in kW (AC side), usually the inverter rating.",
           "battery_max_discharge_kw": "The most the battery can be discharged at, measured on the AC side, in kW. Usually the inverter's rating.",
+          "inverter_ac_max_kw": "Continuous AC rating of the inverter, 1 to 10 kW (default 10). The 15 kW peak is never planned.",
+          "inverter_model": "Inverter model name, shown in the interface only. Nothing reads it.",
           "clear_battery_capacity_kwh": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_battery_max_charge_kw": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
-          "clear_battery_max_discharge_kw": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
+          "clear_battery_max_discharge_kw": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_inverter_ac_max_kw": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_inverter_model": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       },
       "control": {
@@ -298,8 +307,12 @@
         "data": {
           "max_export_kw": "Site export limit (kW)",
           "grid_connection_a_per_phase": "Grid connection per phase (A)",
+          "grid_phase_power_entity_l1": "Grid phase 1 power sensor",
+          "grid_phase_power_entity_l2": "Grid phase 2 power sensor",
+          "grid_phase_power_entity_l3": "Grid phase 3 power sensor",
           "allow_grid_charging": "Allow buying from the grid",
           "allow_battery_export": "Allow selling from the battery",
+          "dwell_run_shift": "Shift short charge runs earlier",
           "battery_investment_eur": "Battery investment (gross)",
           "battery_subsidy_eur": "Subsidy received",
           "battery_expected_life_cycles": "Battery expected life (cycles)",
@@ -310,11 +323,15 @@
           "battery_wear_basis": "Battery wear basis",
           "other_one_time_credit_eur": "Other one-time credit",
           "battery_investment_date": "Purchase date",
+          "battery_investment_require_configured": "Require a set battery investment",
           "boiler_investment_eur": "Boiler investment",
           "pv_investment_eur": "Solar panels investment",
           "heat_pump_investment_eur": "Heat pump or air conditioner investment",
           "clear_max_export_kw": "Clear: Site export limit (kW)",
           "clear_grid_connection_a_per_phase": "Clear: Grid connection per phase (A)",
+          "clear_grid_phase_power_entity_l1": "Clear: Grid phase 1 power sensor",
+          "clear_grid_phase_power_entity_l2": "Clear: Grid phase 2 power sensor",
+          "clear_grid_phase_power_entity_l3": "Clear: Grid phase 3 power sensor",
           "clear_battery_investment_eur": "Clear: Battery investment (gross)",
           "clear_battery_subsidy_eur": "Clear: Subsidy received",
           "clear_other_one_time_credit_eur": "Clear: Other one-time credit",
@@ -325,9 +342,13 @@
         },
         "data_description": {
           "max_export_kw": "Optional maximum export power at the meter, in kW. Leave empty for no limit.",
-          "grid_connection_a_per_phase": "Optional. Main fuse per phase in A (230 V assumed). Shadow joint plan and diagnostics only. Empty: no limit.",
+          "grid_connection_a_per_phase": "Optional. Main fuse per phase in A (230 V). Limits the executed plan and the charge guard. Empty: no limit.",
+          "grid_phase_power_entity_l1": "Optional. P1 phase 1 power sensor. With the per-phase connection set, the guard also keeps this phase under its limit.",
+          "grid_phase_power_entity_l2": "Optional. P1 phase 2 power sensor. With the per-phase connection set, the guard also keeps this phase under its limit.",
+          "grid_phase_power_entity_l3": "Optional. P1 phase 3 power sensor. With the per-phase connection set, the guard also keeps this phase under its limit.",
           "allow_grid_charging": "Lets the plan buy grid energy for the battery in cheap hours. Off by default. Own solar needs no permission.",
           "allow_battery_export": "Lets the plan sell stored energy to the grid. Off by default. It only sells if the price beats its value to your home.",
+          "dwell_run_shift": "A cut charge run may start a quarter earlier to keep its energy. Costs a quarter of earlier charging. Default off.",
           "battery_investment_eur": "Battery cost in euros before subsidy. Optional. Feeds the wear cost, not the dispatch directly.",
           "battery_subsidy_eur": "Subsidy received, in euros. Subtracted from the investment. Feeds the wear cost, not the dispatch.",
           "battery_expected_life_cycles": "Technical life in full cycles. Default 10000. Wins over the legacy warranty cycles. Warranty terms stay.",
@@ -338,11 +359,15 @@
           "battery_wear_basis": "Wear per kWh. Current (default): calendar factor. Marginal: expected use of 3,110 warranty cycles. Bound: all of them.",
           "other_one_time_credit_eur": "Any other one-time credit, in euros, such as a trade-in. Subtracted like the subsidy.",
           "battery_investment_date": "When the battery was bought. Only used to state what period the cumulative figure covers; gaps are never estimated.",
+          "battery_investment_require_configured": "Off: an empty amount uses the standard 11,000 euro (1,250 subsidy). On: shown as unknown. No effect on the plan.",
           "boiler_investment_eur": "What the smart boiler cost, in euros. Optional; empty means unknown, not zero. No effect on dispatch.",
           "pv_investment_eur": "What the solar panels cost, in euros. Optional; empty means unknown, not zero. No effect on dispatch.",
           "heat_pump_investment_eur": "What the heat pump or air conditioner cost, in euros. Optional; empty means unknown, not zero. No effect on dispatch.",
           "clear_max_export_kw": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_grid_connection_a_per_phase": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_grid_phase_power_entity_l1": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_grid_phase_power_entity_l2": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_grid_phase_power_entity_l3": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_battery_investment_eur": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_battery_subsidy_eur": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_other_one_time_credit_eur": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
@@ -463,6 +488,8 @@
           "ev_power_entity": "EV charger power (optional)",
           "ev_planning_enabled": "Plan EV charging",
           "ev_shadow_joint_enabled": "EV shadow joint solve (advanced)",
+          "ev_hold_when_idle_enabled": "Hold a charging car outside the plan",
+          "ev_require_exit_checks": "Exit checks before live writes",
           "ev_power_min_w": "Minimum charge power",
           "ev_power_max_w": "Maximum charge power",
           "ev_max_current_a": "Maximum charge current",
@@ -491,6 +518,8 @@
           "ev_departure_sun": "Departure Sunday",
           "ev_window_start": "Charger window start",
           "ev_window_end": "Charger window end",
+          "ev_charge_stop_enabled": "Apply car charge stop time",
+          "ev_charge_stop_time": "Car charge stop time",
           "ev_manual_kwh": "Manual energy need",
           "ev_manual_km": "Manual distance need",
           "ev_kwh_per_100km": "Consumption",
@@ -507,6 +536,7 @@
           "clear_ev_departure_sun": "Clear: Departure Sunday",
           "clear_ev_window_start": "Clear: Charger window start",
           "clear_ev_window_end": "Clear: Charger window end",
+          "clear_ev_charge_stop_time": "Clear: Car charge stop time",
           "clear_ev_manual_kwh": "Clear: Manual energy need",
           "clear_ev_manual_km": "Clear: Manual distance need",
           "clear_ev_kwh_per_100km": "Clear: Consumption",
@@ -518,6 +548,8 @@
           "ev_power_entity": "Optional flexible load. Learned demand excludes EV charging when this is set.",
           "ev_planning_enabled": "Off by default. When on, EV charging is included in planning.",
           "ev_shadow_joint_enabled": "Off by default. Runs a separate shadow solve; never changes charger writes.",
+          "ev_hold_when_idle_enabled": "Off by default. Live only: a charging car is held at 0 A outside planned quarters, even if never written.",
+          "ev_require_exit_checks": "Off by default. Live only: no first charger write while an exit check (not the read-back) is red.",
           "ev_power_min_w": "The lowest power the charger can deliver while charging, in W.",
           "ev_power_max_w": "The highest power the charger can deliver, in W.",
           "ev_max_current_a": "The ceiling, in A per phase, of any current sent to the charger.",
@@ -546,6 +578,8 @@
           "ev_departure_sun": "Optional. Leave empty to use the default departure time.",
           "ev_window_start": "Optional. Local time. The plan charges only inside the window; both start and end must be set.",
           "ev_window_end": "Optional. Local time. The plan charges only inside the window; both start and end must be set.",
+          "ev_charge_stop_enabled": "Plan no EV charging after the car's own stop time (set below). Off by default.",
+          "ev_charge_stop_time": "Local time the car stops charging (default 02:30). No quarter is planned after it. Clear to switch off.",
           "ev_manual_kwh": "Optional. Energy the car needs, used only when no state-of-charge sensor is set.",
           "ev_manual_km": "Optional. Distance to be driven, used only when no state-of-charge sensor is set. Needs the consumption.",
           "ev_kwh_per_100km": "Optional. The car's consumption, needed with a distance.",
@@ -562,6 +596,7 @@
           "clear_ev_departure_sun": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_ev_window_start": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_ev_window_end": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_charge_stop_time": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_ev_manual_kwh": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_ev_manual_km": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_ev_kwh_per_100km": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
@@ -801,14 +836,21 @@
           "hold_value_worthy": "Hold value counts (off by default)",
           "write_budget_constraint": "Write budget in plan (off by default)",
           "quarter_handover_continues": "Quarter hand-over (off by default)",
+          "evening_hold_probe": "Evening hold probe (shadow, off)",
+          "regret_gap_tolerant_issued": "Regret: allow plan gaps (default off)",
+          "regret_issued_min_coverage": "Regret: minimum plan coverage",
           "daily_house_load_entity": "Daily house load (validation, optional)",
           "grid_import_energy_entity": "Cumulative grid import counter",
           "grid_export_energy_entity": "Cumulative grid export counter",
+          "inverter_grid_import_energy_entity": "Inverter grid import counter",
+          "inverter_grid_export_energy_entity": "Inverter grid export counter",
           "battery_charge_energy_entity": "Cumulative battery charge counter",
           "battery_discharge_energy_entity": "Cumulative battery discharge counter",
           "clear_daily_house_load_entity": "Clear: Daily house load",
           "clear_grid_import_energy_entity": "Clear: Cumulative grid import counter",
           "clear_grid_export_energy_entity": "Clear: Cumulative grid export counter",
+          "clear_inverter_grid_import_energy_entity": "Clear: Inverter grid import counter",
+          "clear_inverter_grid_export_energy_entity": "Clear: Inverter grid export counter",
           "clear_battery_charge_energy_entity": "Clear: Cumulative battery charge counter",
           "clear_battery_discharge_energy_entity": "Clear: Battery discharge counter",
           "clear_battery_efficiency_override": "Clear: Efficiency override (advanced)",
@@ -851,16 +893,23 @@
           "managed_backup_reserve": "Let the integration manage the inverter's backup reserve from its reserve level. Needs the probe hub. Not active yet: nothing is written, the intended action only shows in diagnostics.",
           "inverter_guards_reserve": "Release the EMS reserve hold while the inverter's own backup reserve guards it (armed, fresh read-back equals the target, no mismatch, no write pending). Otherwise, or off, the hold stays.",
           "hold_value_worthy": "Let the value of holding the reserve count when deciding whether a hold may take the last raise slot of the day. The daily write budget, the 15-minute spacing and the flash limits stay as they are.",
+          "evening_hold_probe": "Shadow only: after each plan, solve the problem four more times (variants) and record the numbers in the diagnostics. Applies nothing. Four extra solves per run.",
           "write_budget_constraint": "Forbid holds the daily write budget cannot carry out and plan once more (2 solves at most). Reserve floor and inverter cutoff stay.",
           "quarter_handover_continues": "When a discharge row ends and the next row also discharges, keep running instead of a quarter_expired stop. Anything else still stops. Inverter cutoff stays.",
+          "regret_gap_tolerant_issued": "Report only. Replay the stored issued plan for the day regret with missing quarters held at 0 kWh when enough quarters are stored. Never changes the live plan.",
+          "regret_issued_min_coverage": "Share of the 96 quarters that must be stored (0.5-1.0, default 0.8).",
           "daily_house_load_entity": "Optional cumulative daily total in kWh, used only as an end-of-day cross-check.",
           "grid_import_energy_entity": "A total imported energy counter from the meter itself, in kWh. Optional and read-only; it is used only for the annual netting position. It never influences planning, trading or control.",
           "grid_export_energy_entity": "A total exported energy counter from the meter, in kWh. Optional; only used to audit reported export. It never influences planning, trading or control.",
+          "inverter_grid_import_energy_entity": "The inverter's own cumulative grid import counter, in kWh. Optional and read-only; audit only. It never influences planning, trading or control.",
+          "inverter_grid_export_energy_entity": "The inverter's own cumulative grid export counter, in kWh. Optional and read-only; audit only. It never influences planning, trading or control.",
           "battery_charge_energy_entity": "Optional, read-only battery charge counter in kWh. Diagnostics only: tells whether it counts DC or AC side. Never affects control.",
           "battery_discharge_energy_entity": "Optional, read-only battery discharge counter in kWh. Diagnostics only: tells whether it counts DC or AC side. Never affects control.",
           "clear_daily_house_load_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_grid_import_energy_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_grid_export_energy_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_inverter_grid_import_energy_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_inverter_grid_export_energy_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_battery_charge_energy_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_battery_discharge_energy_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_battery_efficiency_override": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
@@ -946,6 +995,14 @@
           "permit_boiler": "Permit: boiler",
           "permit_airco": "Permit: airco",
           "permit_pv_curtail": "Permit: PV curtailment",
+          "execution_single_authority": "Execution: single plan authority",
+          "execution_stop_on_live_hold": "Execution: stop on a live hold",
+          "execution_stop_wait_dispatch_inactive": "Execution: stop waits for dispatch end",
+          "execution_post_stop_peak_shadow": "Execution: post-stop peak shadow",
+          "execution_hold_after_charge_stop": "Execution: hold after charge stop",
+          "execution_safe_start_order": "Execution: safe start order",
+          "plan_quarter_start_soc_anchor": "Plan: anchor to quarter-start SoC",
+          "plan_charge_keep_min_price_advantage": "Plan: keep a charging quarter",
           "airco_devices": "Airco devices"
         },
         "data_description": {
@@ -955,6 +1012,14 @@
           "permit_boiler": "Off by default. Allows commands to the boiler.",
           "permit_airco": "Off by default. Allows commands to the airco devices.",
           "permit_pv_curtail": "Off by default. Allows PV curtailment commands.",
+          "execution_single_authority": "Off by default. Reserved for a later plan-authority fix; it changes nothing yet.",
+          "execution_stop_on_live_hold": "Off by default. When on, a live hold stops a running own charge or export row.",
+          "execution_stop_wait_dispatch_inactive": "On by default. When on, an own stop defers its cleanup writes until Dispatch Start reads 0.",
+          "execution_post_stop_peak_shadow": "On by default. When on, records battery and grid peaks in the 30 s after an own stop in diagnostics. Records only.",
+          "execution_hold_after_charge_stop": "Off by default. Arms the hold right after a charge stop before a hold. Better self-consumption is the planner's call.",
+          "execution_safe_start_order": "Off by default. Plumbing only for now: nothing reads it yet, so the writes are unchanged.",
+          "plan_quarter_start_soc_anchor": "Off by default. Reserved for a later plan-start fix (quarter-start SoC); it changes nothing yet.",
+          "plan_charge_keep_min_price_advantage": "EUR/kWh, 0.0 = off (default). Keeps a charging quarter for a smaller price gain. Suggested: 0.005.",
           "airco_devices": "The airco devices (with a climate entity) that may receive a setpoint. Optional; without any nothing is sent."
         }
       },
@@ -1279,8 +1344,10 @@
         "too_few_samples": "Fewer than 96 scored quarter-hours are available, which is too few to call a reliability.",
         "trend_bias_missing": "The load forecast error trend has enough samples but no bias value, so no reliability can be derived.",
         "active_predictor_missing": "The load forecast error trend names no active predictor, so no reliability can be derived.",
+        "battery_investment_not_configured": "No battery investment is set and the option to require one is on, so there is no return or payback to show.",
         "no_investment_configured": "No investment amount is configured, so there is no return to show.",
         "no_realised_benefit": "No benefit has been realised yet, so there is no payback to show.",
+        "no_realised_source": "This device has no registered realised-benefit source yet (the boiler is in shadow mode, where its settlement is not a saving), so there is no payback to show.",
         "insufficient_history": "Fewer than 30 complete days of measured return are available, so there is no payback to show yet."
       }
     },
@@ -2336,13 +2403,41 @@
         "name": "Expected remaining load"
       },
       "expected_net_import": {
-        "name": "Expected net import"
+        "name": "Expected net import",
+        "state_attributes": {
+          "plan_totals": {
+            "name": "Plan totals"
+          },
+          "horizon_start": {
+            "name": "Horizon start"
+          },
+          "horizon_end": {
+            "name": "Horizon end"
+          },
+          "prices_estimated_from": {
+            "name": "Prices estimated from"
+          }
+        }
       },
       "expected_net_export": {
         "name": "Expected net export"
       },
       "expected_energy_cost": {
-        "name": "Expected energy cost"
+        "name": "Expected energy cost",
+        "state_attributes": {
+          "tomorrow_eur": {
+            "name": "Tomorrow cost"
+          },
+          "horizon_eur": {
+            "name": "Horizon cost"
+          },
+          "wear_eur": {
+            "name": "Battery wear cost"
+          },
+          "terminal_value_eur": {
+            "name": "Terminal value"
+          }
+        }
       },
       "forecast_reliability": {
         "name": "Forecast reliability"

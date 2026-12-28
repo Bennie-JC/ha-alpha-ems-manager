@@ -20,6 +20,7 @@ import math
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date as date_type
+from datetime import timedelta
 from typing import Any
 
 SCHEMA = 2
@@ -51,12 +52,26 @@ REQUIRED_FIELDS = (
     "cycles",
     "missed_eur",
 )
+#: Day benefit figures (EUR) of the overview: panel benefit (a), battery benefit
+#: (b), extra EMS benefit (c) and export revenue. ``None`` (never 0) until a
+#: caller supplies them.
+BENEFIT_FIELDS = (
+    "pv_benefit_eur",
+    "battery_benefit_eur",
+    "ems_extra_eur",
+    "export_revenue_eur",
+)
+#: Text fields of the v3 row: where the figures came from and how complete they are.
+DATA_SOURCE_SEALED = "sealed"
+DATA_SOURCE_RECONSTRUCTED = "reconstructed"
 #: Extra fields that ``aggregate()`` also sums (None when no day has a value).
 AGGREGATE_EXTRA_FIELDS = (
     "cash_saving_eur",
     "stored_value_eur",
     "net_result_eur",
     "conversion_loss_eur",
+    "price_revaluation_eur",
+    *BENEFIT_FIELDS,
 )
 #: Measured day flows (kWh); stored on the row, never summed or required.
 FLOW_FIELDS = (
@@ -89,7 +104,7 @@ CYCLE_FIELDS = (
 )
 #: Information and check fields of the row. They are not part of
 #: ``NUMERIC_FIELDS`` or ``REQUIRED_FIELDS``, so they never change ``complete``.
-#: Four of them are summed in the aggregates (``AGGREGATE_EXTRA_FIELDS``) so a
+#: Five of them are summed in the aggregates (``AGGREGATE_EXTRA_FIELDS``) so a
 #: week total reconciles with the sensor sums; that still never changes
 #: ``complete``. ``conversion_loss_eur`` is not added to anything else; the loss
 #: is already inside the realised grid flows, so ``cash_saving_eur`` is net of it.
@@ -115,6 +130,10 @@ BACKFILL_PREFIX = "backfill:"
 UNRESOLVED_EFFICIENCY_SOURCE = "unresolved"
 EXTRA_FIELDS = (
     "conversion_loss_eur",
+    # Cost of buying the whole AC load from the grid with no solar and no
+    # battery (``no_solar_no_battery_cost``). Information only, in no sum; not
+    # required, so an older row stays complete.
+    "cost_no_solar_no_battery_eur",
     "cash_saving_eur",
     "gross_cash_saving_eur",
     # Legacy mixed-basis gap ``cash_saving - (cost_without_battery -
@@ -153,6 +172,10 @@ EXTRA_FIELDS = (
     # EUR). Information only, in no sum and not in ``sum_check``.
     "meter_basis_diff_kwh",
     "meter_basis_diff_eur",
+    # Where the day figure came from (``quarters`` or ``counters``) and, when
+    # it is None, why. Text, information only.
+    "meter_basis_source",
+    "meter_basis_day_reason",
     # Day sum of the raw battery energy of the quarters without an EMS command:
     # signed net kWh (charge minus discharge) and its EUR at each quarter's own
     # price (positive = cost, like ``conversion_loss_eur``). Information only:
@@ -166,6 +189,10 @@ EXTRA_FIELDS = (
     "expected_quarters",
     "price_source",
     "tariff",
+    # Tariff regime and tax year the day was closed under (local date). Text and
+    # count; ``None`` (never a default) on an old row. In no sum.
+    "regime",
+    "tax_year",
     # Shadow signal: rolling missed value per regime (nothing reads it).
     "shadow_missed",
     # Missed value split (regret ladder): planned but not executed, and the
@@ -196,6 +223,11 @@ EXTRA_FIELDS = (
     # cycle still open at the day end. ``None`` (never 0) on an old row or
     # when no detector ran; the net yield is ``None`` when any cycle's is.
     *CYCLE_FIELDS,
+    # Day benefit figures (version 3): ``None`` until a caller supplies them, then
+    # where the row came from (``sealed`` or ``reconstructed``) and its coverage.
+    *BENEFIT_FIELDS,
+    "data_source",
+    "coverage",
 )
 #: Extra fields that hold a small dict (decoded as stored, never summed).
 DICT_EXTRA_FIELDS = (
@@ -209,8 +241,22 @@ BOOL_EXTRA_FIELDS = ("end_inventory_unequal",)
 #: Extra fields that hold a list of small dicts.
 LIST_EXTRA_FIELDS = ("cycle_details",)
 #: Extra fields that hold text; the integer counts are ``COUNT_EXTRA_FIELDS``.
-TEXT_EXTRA_FIELDS = ("sum_check", "price_source", "tariff")
-COUNT_EXTRA_FIELDS = ("priced_quarters", "expected_quarters", "cycle_count")
+TEXT_EXTRA_FIELDS = (
+    "sum_check",
+    "price_source",
+    "tariff",
+    "regime",
+    "data_source",
+    "coverage",
+    "meter_basis_source",
+    "meter_basis_day_reason",
+)
+COUNT_EXTRA_FIELDS = (
+    "priced_quarters",
+    "expected_quarters",
+    "cycle_count",
+    "tax_year",
+)
 #: Tolerance of the sum check, in EUR.
 SUM_CHECK_TOLERANCE_EUR = 0.01
 SUM_CHECK_OK = "ok"
@@ -231,8 +277,13 @@ _NO_REASON_EXTRAS = (
     "stored_value_rate_eur_kwh",
     "price_revaluation_eur",
     "load_basis_offset_eur",
+    "cost_no_solar_no_battery_eur",  # the reason is set from the builder keyword
     "meter_basis_diff_kwh",
     "meter_basis_diff_eur",
+    # Where the day figure came from (``quarters`` or ``counters``) and, when
+    # it is None, why. Text, information only.
+    "meter_basis_source",
+    "meter_basis_day_reason",
     "battery_standby_kwh",
     "battery_standby_eur",
     "boiler_kwh",
@@ -243,6 +294,8 @@ _NO_REASON_EXTRAS = (
     *DISCHARGE_FIELDS,
     *FLOW_FIELDS,
     *CYCLE_FIELDS,
+    "data_source",
+    "coverage",
 )
 REASON_MISSING = "missing"
 
@@ -304,6 +357,10 @@ class FinanceDay:
     #: ``net_result_eur``; ``None`` when no quarter has a value or the row is old.
     meter_basis_diff_kwh: float | None = None
     meter_basis_diff_eur: float | None = None
+    #: ``quarters`` or ``counters`` (the source of the two figures above) and, when
+    #: they are None, the reason; ``None`` on an old row. Information only.
+    meter_basis_source: str | None = None
+    meter_basis_day_reason: str | None = None
     #: Standby battery energy of the quarters without an EMS command: net kWh
     #: (charge minus discharge) and EUR (positive = cost). Information only, in
     #: no sum; ``None`` without raw values or the row is old.
@@ -311,6 +368,10 @@ class FinanceDay:
     battery_standby_eur: float | None = None
     #: Modelled inverter conversion loss at the import price; information only.
     conversion_loss_eur: float | None = None
+    #: Cost of the whole AC load bought from the grid with no solar and no
+    #: battery (EUR, positive = cost); ``None`` with a reason when a quarter is
+    #: unpriced. Information only.
+    cost_no_solar_no_battery_eur: float | None = None
     #: Sealed LP day: import saving plus export gain (a saving, not a cost).
     cash_saving_eur: float | None = None
     #: ``cash_saving_eur + conversion_loss_eur`` (None when either is unknown).
@@ -350,6 +411,10 @@ class FinanceDay:
     expected_quarters: int | None = None
     price_source: str | None = None
     tariff: str | None = None
+    #: Regime (``netting`` or ``post_netting_2027``) and tax year of the local
+    #: date the day was closed under; ``None`` on an old row.
+    regime: str | None = None
+    tax_year: int | None = None
     #: ``rolling_missed`` result: 7d and 30d sums per regime; information only.
     shadow_missed: dict[str, Any] | None = None
     #: Missed value split: planned but not executed, and the hindsight gap.
@@ -394,6 +459,15 @@ class FinanceDay:
     cycle_net_yield_eur: float | None = None
     cycle_details: list[dict[str, Any]] | None = None
     cycle_carry: dict[str, Any] | None = None
+    #: Day benefit in EUR (``BENEFIT_FIELDS``): panels (a), battery (b), extra
+    #: EMS benefit (c) and export revenue. ``None`` (never 0) when not supplied.
+    pv_benefit_eur: float | None = None
+    battery_benefit_eur: float | None = None
+    ems_extra_eur: float | None = None
+    export_revenue_eur: float | None = None
+    #: ``sealed`` or ``reconstructed``, and a free coverage label; ``None`` if unknown.
+    data_source: str | None = None
+    coverage: str | None = None
     #: Execution cost per fault cause (EUR); empty when none or unavailable.
     fault_causes: dict[str, float] = field(default_factory=dict)
     reasons: dict[str, str] = field(default_factory=dict)
@@ -782,6 +856,8 @@ def build_day_row(
     load_basis_offset_eur: float | None = None,
     meter_basis_diff_kwh: float | None = None,
     meter_basis_diff_eur: float | None = None,
+    meter_basis_source: str | None = None,
+    meter_basis_day_reason: str | None = None,
     battery_standby_kwh: float | None = None,
     battery_standby_eur: float | None = None,
     conversion_loss_eur: float | None = None,
@@ -801,6 +877,12 @@ def build_day_row(
     discharge_value_eur: float | None = None,
     discharge_wear_eur: float | None = None,
     discharge_saving_eur: float | None = None,
+    pv_benefit_eur: float | None = None,
+    battery_benefit_eur: float | None = None,
+    ems_extra_eur: float | None = None,
+    export_revenue_eur: float | None = None,
+    no_solar_no_battery_cost: float | None = None,
+    no_solar_no_battery_reason: str = "",
 ) -> FinanceDay:
     """The row of one day.
 
@@ -852,6 +934,7 @@ def build_day_row(
     extras: dict[str, Any] = {
         **inventory,
         "conversion_loss_eur": _finite(conversion_loss_eur),
+        "cost_no_solar_no_battery_eur": _finite(no_solar_no_battery_cost),
         "cash_saving_eur": _finite(cash_saving_eur),
         "stored_value_eur": _finite(stored_value_eur),
         "net_result_eur": _finite(net_result_eur),
@@ -871,6 +954,8 @@ def build_day_row(
         "load_basis_offset_eur": _finite(load_basis_offset_eur),
         "meter_basis_diff_kwh": _finite(meter_basis_diff_kwh),
         "meter_basis_diff_eur": _finite(meter_basis_diff_eur),
+        "meter_basis_source": meter_basis_source or None,
+        "meter_basis_day_reason": meter_basis_day_reason or None,
         "battery_standby_kwh": _finite(battery_standby_kwh),
         "battery_standby_eur": _finite(battery_standby_eur),
         "boiler_kwh": _finite(boiler_kwh),
@@ -909,6 +994,10 @@ def build_day_row(
     for name in (*extras,):
         if name not in _NO_REASON_EXTRAS and extras[name] is None:
             reasons[name] = REASON_NO_INPUT
+    if extras["cost_no_solar_no_battery_eur"] is None:
+        reasons["cost_no_solar_no_battery_eur"] = (
+            no_solar_no_battery_reason or REASON_MISSING
+        )
     if status == SUM_CHECK_FAILED:
         reasons["sum_check"] = REASON_SUM_CHECK_FAILED
     if flows is not None:
@@ -940,6 +1029,15 @@ def build_day_row(
 
     for name in CYCLE_FIELDS:
         extras[name] = (cycle_fields or {}).get(name)
+    # Benefit figures: stored only when a caller passes them; else None + reason.
+    for name, raw in zip(
+        BENEFIT_FIELDS,
+        (pv_benefit_eur, battery_benefit_eur, ems_extra_eur, export_revenue_eur),
+        strict=True,
+    ):
+        extras[name] = _finite(raw)
+        if extras[name] is None:
+            reasons[name] = REASON_NO_INPUT
 
     causes = _clean_causes(fault_causes)
     if not causes and fault_causes_reason:
@@ -1121,13 +1219,28 @@ def rolling_missed(
     return result
 
 
+def _calendar_regime(day: date_type) -> str:
+    """Tariff regime of a local date (lazy import keeps this module light)."""
+    from ..tariffs.gate import REGIME_NETTING, REGIME_POST_NETTING
+    from ..tariffs.rules import DUTCH_RULES, netting_active_at
+
+    return (
+        REGIME_NETTING if netting_active_at(day, DUTCH_RULES) else REGIME_POST_NETTING
+    )
+
+
 def _key(row: FinanceDay, by: str) -> str:
     if by == BY_VERSION:
         return row.version or "unknown"
     day = date_type.fromisoformat(row.date)
     if by == BY_WEEK:
         iso = day.isocalendar()
-        return f"{iso.year}-W{iso.week:02d}"
+        key = f"{iso.year}-W{iso.week:02d}"
+        monday = day - timedelta(days=day.weekday())
+        if _calendar_regime(monday) == _calendar_regime(monday + timedelta(days=6)):
+            return key
+        # The week spans two tariff regimes: one cell per regime, same prefix.
+        return f"{key}:{row.regime or _calendar_regime(day)}"
     if by == BY_MONTH:
         return f"{day.year}-{day.month:02d}"
     return f"{day.year}"
@@ -1137,8 +1250,9 @@ def aggregate(rows: Iterable[FinanceDay], by: str) -> dict[str, dict[str, Any]]:
     """Sums per ``week`` (ISO), ``month``, ``year`` or ``version``, keyed by period.
 
     Each group has the summed numeric and aggregate extra fields (None when
-    no day has it),
-    ``days`` and ``complete_days``.
+    no day has it), ``days`` and ``complete_days``. ``field_days`` counts per
+    summed field the days that contributed a value: a field with fewer
+    contributing days than ``days`` is a partial total (never read as complete).
     """
     if by not in AGGREGATE_BY:
         raise ValueError(f"unknown aggregate: {by!r}")
@@ -1151,6 +1265,9 @@ def aggregate(rows: Iterable[FinanceDay], by: str) -> dict[str, dict[str, Any]]:
                 **dict.fromkeys(AGGREGATE_EXTRA_FIELDS),
                 "days": 0,
                 "complete_days": 0,
+                "field_days": dict.fromkeys(
+                    (*NUMERIC_FIELDS, *AGGREGATE_EXTRA_FIELDS), 0
+                ),
             },
         )
         group["days"] += 1
@@ -1159,4 +1276,109 @@ def aggregate(rows: Iterable[FinanceDay], by: str) -> dict[str, dict[str, Any]]:
             value = getattr(row, name)
             if value is not None:
                 group[name] = (group[name] or 0.0) + value
+                group["field_days"][name] += 1
     return dict(sorted(groups.items()))
+
+
+#: Decimals kept in a stored period record (stable sums, idempotent rebuilds).
+PERIOD_DECIMALS = 6
+#: The price revaluation is summed by ``aggregate()`` only; the stored period
+#: records keep their field set and their ``unknown_days`` rule.
+_PERIOD_EXTRA_FIELDS = tuple(
+    n for n in AGGREGATE_EXTRA_FIELDS if n != "price_revaluation_eur"
+)
+#: Euro fields and measured flows a month or year record sums.
+PERIOD_SUM_FIELDS = (*NUMERIC_FIELDS, *_PERIOD_EXTRA_FIELDS, *FLOW_FIELDS)
+#: Euro fields that decide whether a day carries any financial data at all.
+_PERIOD_EURO_FIELDS = (*NUMERIC_FIELDS, *_PERIOD_EXTRA_FIELDS)
+
+
+def _period_round(value: float | None) -> float | None:
+    return None if value is None else round(value, PERIOD_DECIMALS)
+
+
+def _empty_period() -> dict[str, Any]:
+    return {
+        **dict.fromkeys(PERIOD_SUM_FIELDS),
+        "days": 0,
+        "complete_days": 0,
+        "unknown_days": 0,
+        "regimes": [],
+        "sources": [],
+    }
+
+
+def _finish_period(record: dict[str, Any], regimes: set[str], sources: set[str]):
+    for name in PERIOD_SUM_FIELDS:
+        record[name] = _period_round(record[name])
+    record["regimes"] = sorted(regimes)
+    record["sources"] = sorted(sources)
+    return record
+
+
+def build_month_records(rows: Iterable[FinanceDay]) -> dict[str, dict[str, Any]]:
+    """Month records ``{YYYY-MM: record}`` summed from the day rows.
+
+    A field stays ``None`` when no day has a value (never 0). ``unknown_days``
+    counts days with no euro value at all; ``days`` counts every row and
+    ``complete_days`` the rows with every required field. ``regimes`` and
+    ``sources`` list the distinct non-None regimes and data sources seen.
+    """
+    groups: dict[str, dict[str, Any]] = {}
+    regimes: dict[str, set[str]] = {}
+    sources: dict[str, set[str]] = {}
+    for row in rows:
+        key = _key(row, BY_MONTH)
+        group = groups.setdefault(key, _empty_period())
+        group["days"] += 1
+        group["complete_days"] += int(row.complete)
+        if all(getattr(row, n) is None for n in _PERIOD_EURO_FIELDS):
+            group["unknown_days"] += 1
+        for name in PERIOD_SUM_FIELDS:
+            value = getattr(row, name)
+            if value is not None:
+                group[name] = (group[name] or 0.0) + value
+        if row.regime is not None:
+            regimes.setdefault(key, set()).add(row.regime)
+        if row.data_source is not None:
+            sources.setdefault(key, set()).add(row.data_source)
+    return {
+        key: _finish_period(rec, regimes.get(key, set()), sources.get(key, set()))
+        for key, rec in sorted(groups.items())
+    }
+
+
+def build_year_records(
+    months: Mapping[str, Mapping[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """Year records ``{YYYY: record}`` summed from month records, never from rows.
+
+    A month whose field is ``None`` contributes nothing to that field (the year
+    field stays ``None`` when no month has it); the days of such a month are
+    already in its ``unknown_days``, which the year adds up.
+    """
+    groups: dict[str, dict[str, Any]] = {}
+    regimes: dict[str, set[str]] = {}
+    sources: dict[str, set[str]] = {}
+    for month_key in sorted(months):
+        month = months[month_key]
+        key = month_key[:4]
+        group = groups.setdefault(key, _empty_period())
+        for name in ("days", "complete_days", "unknown_days"):
+            group[name] += int(month.get(name) or 0)
+        for name in PERIOD_SUM_FIELDS:
+            value = month.get(name)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                group[name] = (group[name] or 0.0) + value
+        regimes.setdefault(key, set()).update(month.get("regimes") or ())
+        sources.setdefault(key, set()).update(month.get("sources") or ())
+    return {
+        key: _finish_period(rec, regimes[key], sources[key])
+        for key, rec in sorted(groups.items())
+    }
+
+
+def build_period_records(rows: Iterable[FinanceDay]) -> dict[str, dict[str, Any]]:
+    """``{"months": {...}, "years": {...}}`` derived from the day rows (pure)."""
+    months = build_month_records(rows)
+    return {"months": months, "years": build_year_records(months)}

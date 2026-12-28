@@ -225,3 +225,34 @@ async def test_external_reset_helpers(hass: HomeAssistant) -> None:
 
     fake.external_reset_helpers(duration=10, cutoff=6)
     assert fake.read_back()[DISPATCH_DURATION] == 10.0
+
+
+async def test_conversion_efficiency_is_opt_in_and_lossy(hass: HomeAssistant) -> None:
+    fake = FakeAlphaEss(hass)
+    fake.battery_capacity_kwh = 10.0
+    fake.soc = 50.0
+    # Default (lossless): 1 kW charged for an hour stores 1 kWh = 10 %.
+    await _arm(hass, power=-1.0, duration=60.0)
+    fake.advance(60)
+    assert fake.soc == pytest.approx(60.0)
+
+    fake.charge_efficiency = 0.9
+    fake.discharge_efficiency = 0.8
+    fake.soc = 50.0
+    fake.elapsed_minutes = 0.0
+    fake.advance(60)  # charge: less reaches the pack
+    assert fake.soc == pytest.approx(59.0)
+
+    await _arm(hass, power=1.0, duration=60.0)
+    fake.soc = 50.0
+    fake.advance(60)  # discharge: the pack gives up more than the AC side gets
+    assert fake.soc == pytest.approx(50.0 - 10.0 / 0.8)
+
+
+async def test_mode_options_are_published_only_when_set(hass: HomeAssistant) -> None:
+    fake = FakeAlphaEss(hass)
+    assert "options" not in hass.states.get(DISPATCH_MODE_SELECT).attributes
+    fake.mode_options = ("State of Charge Control (2)",)
+    fake.write(DISPATCH_MODE_SELECT, "State of Charge Control (2)")
+    state = hass.states.get(DISPATCH_MODE_SELECT)
+    assert state.attributes["options"] == ["State of Charge Control (2)"]

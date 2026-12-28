@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -283,7 +284,8 @@ def test_boiler_load_with_its_legionella_rows_reaches_the_shadow_problem(
     _run(coord)
     res = coord.ems_shadow.shadow_joint
     assert res.status == "ok"
-    joint = [p for p in calls if _has_ev(p)]
+    # the ordered solve plus its counterfactual solve (#4430)
+    joint = [p for p in calls if _has_ev(p) and p.boiler_before_ev]
     assert len(joint) == 1
     boilers = [x for x in joint[0].loads if x.spec.name != "ev"]
     assert len(boilers) == 1
@@ -358,9 +360,9 @@ def _spec_spy(monkeypatch):
     specs = []
     real = ems_runner.shadow_joint_problem
 
-    def spy(base, spec, rows, limit, *rest):
+    def spy(base, spec, rows, limit, *rest, **kw):
         specs.append(spec)
-        return real(base, spec, rows, limit, *rest)
+        return real(base, spec, rows, limit, *rest, **kw)
 
     monkeypatch.setattr(ems_runner, "shadow_joint_problem", spy)
     return specs
@@ -722,7 +724,11 @@ def test_executed_run_is_identical_with_the_connection_option_set():
     on, solved_on = _coord({**ON, "grid_connection_a_per_phase": 25})
     _run(off)
     _run(on)
-    assert solved_on == solved_off
+    # The connection limit now caps the executed problem (P-2143): only that
+    # field differs, and no write happens.
+    assert len(solved_on) == len(solved_off) == 1
+    assert solved_on[0].max_import_kw is not None
+    assert replace(solved_on[0], max_import_kw=None) == solved_off[0]
     assert on.ems_shadow.shadow_evidence == off.ems_shadow.shadow_evidence
     on.hass.services.async_call.assert_not_called()
 
@@ -812,6 +818,117 @@ def _exec_coord(options, state="on", writes=None):
 def _series(coord):
     plan = coord.ems_shadow.last_outcome.plan
     return [s.import_kwh / 0.25 for s in plan.steps]  # 0, 1, 2, 3 kW repeating
+
+
+def test_runner_reports_cap_dropped_when_the_planner_drops_the_cap():
+    """Through the real runner and loop: an infeasible capped solve is retried."""
+    from custom_components.alpha_ems_manager.ems.optimizer.model import SolveError
+
+    from .test_ems_ev_bridge import _coordinator
+
+    seen = []
+
+    def solver(problem, seconds):
+        seen.append(problem.max_import_kw)
+        if problem.max_import_kw is not None:
+            raise SolveError("capped problem is infeasible")
+        steps = tuple(
+            SimpleNamespace(import_kwh=0.25, export_kwh=0.0)
+            for _ in range(problem.steps)
+        )
+        return SimpleNamespace(steps=steps)
+
+    coord = _coordinator(solver)
+    states = MagicMock()
+    states.get.return_value = SimpleNamespace(state="on")
+    coord.hass.states = states
+    coord.hass.services = MagicMock()
+    coord.entry = SimpleNamespace(
+        data={}, options={**ON, "ev_grid_import_limit_kw": 2.5}
+    )
+    coord.ems_shadow.recognition_ok = True
+    _run(coord)
+    out = coord.ems_shadow.executed_import
+    assert seen[0] == 2.5 and seen[-1] is None
+    assert (out["cap_applied"], out["cap_dropped"]) == (True, True)
+    assert coord.ems_shadow.last_outcome.dropped_devices[-1] == "import_limit"
+    coord.hass.services.async_call.assert_not_called()
+
+
+def _battery_rows(plan):
+    return [
+        (
+            round(st.charge_ac_kwh, 9),
+            round(st.discharge_ac_kwh, 9),
+            round(st.soc_kwh, 9),
+        )
+        for st in plan.steps
+    ]
+
+
+@pytest.mark.parametrize("options", [OPTS, ON])
+def test_default_config_keeps_the_executed_battery_plan(monkeypatch, options):
+    """No limit configured: the wrapper changes nothing (rule 73043559).
+
+    The same round is solved for real with the wrapper and with the stage body
+    alone (the behaviour before the cap); the battery rows and the problem the
+    solver sees must be identical.
+    """
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+
+    from .test_ems_ev_bridge import _coordinator
+
+    def round_plan():
+        solved = []
+
+        def solver(problem, seconds):
+            solved.append(problem)
+            return solve_plan(problem, time_limit_s=seconds)
+
+        coord = _coordinator(solver)
+        states = MagicMock()
+        states.get.return_value = SimpleNamespace(state="on")
+        coord.hass.states = states
+        coord.hass.services = MagicMock()
+        coord.entry = SimpleNamespace(data={}, options=options)
+        coord.ems_shadow.recognition_ok = True
+        _run(coord)
+        return coord.ems_shadow.last_outcome, solved
+
+    with_wrapper, solved_new = round_plan()
+    monkeypatch.setattr(
+        ems_runner.ShadowRunner,
+        "_with_ev",
+        lambda self, c, n, i: self._with_ev_stage(c, n, i),
+    )
+    before, solved_old = round_plan()
+    assert with_wrapper.status == before.status == "ok"
+    assert solved_new[0].max_import_kw is None
+    assert solved_new == solved_old
+    assert _battery_rows(with_wrapper.plan) == _battery_rows(before.plan)
+    assert any(c or d for c, d, _soc in _battery_rows(with_wrapper.plan))
+
+
+def test_runner_reports_cap_applied_without_a_drop():
+    coord, _ = _exec_coord({**ON, "ev_grid_import_limit_kw": 2.5})
+    _run(coord)
+    out = coord.ems_shadow.executed_import
+    assert (out["cap_applied"], out["cap_dropped"]) == (True, False)
+
+
+def test_executed_import_check_cap_flags():
+    from types import SimpleNamespace as NS
+
+    plan = NS(steps=[NS(import_kwh=0.25)])
+    done = sj.ShadowJointResult(status="ok")
+    capped = NS(step_h=0.25, max_import_kw=3.0)
+    out = sj.executed_import_check(plan, capped, 3.0, done, None)
+    assert (out["cap_applied"], out["cap_dropped"]) == (True, False)
+    out = sj.executed_import_check(plan, capped, 3.0, done, None, cap_dropped=True)
+    assert (out["cap_applied"], out["cap_dropped"]) == (True, True)
+    out = sj.executed_import_check(plan, NS(step_h=0.25), 3.0, done, None)
+    assert out["cap_applied"] is False
+    assert out["status"] == "ok"
 
 
 def test_executed_import_check_pure_statuses():
@@ -957,8 +1074,9 @@ def test_runner_executed_import_is_shadow_only(monkeypatch):
     assert seen[0].fallback_problem is not None
     assert seen[0].fallback_problem == ref_seen[0].fallback_problem
     assert seen[0].problem.max_import_kw == ref_seen[0].problem.max_import_kw
-    assert seen[0].problem.max_import_kw != limit  # the limit never reaches it
-    assert getattr(seen[0].fallback_problem, "max_import_kw", None) != limit
+    # The effective limit now caps the executed problems (P-2143).
+    assert seen[0].problem.max_import_kw == limit
+    assert seen[0].fallback_problem.max_import_kw == limit
     # no EV was added to the executed problem and nothing was written
     assert not _has_ev(seen[0].problem)
     coord.hass.services.async_call.assert_not_called()
@@ -1060,3 +1178,213 @@ def test_skipped_joint_actual_failure_names_the_skip_reason(
     res = coord.ems_shadow.shadow_joint
     assert res.reason == reason
     assert res.actual == {"unknown_reason": reason}
+
+
+def test_executed_import_check_reports_the_deducted_ev_load():
+    from types import SimpleNamespace as NS
+
+    plan = NS(steps=[NS(import_kwh=0.25)])
+    problem = NS(step_h=0.25, max_import_kw=5.125)
+    done = sj.ShadowJointResult(status="ok")
+    assert (
+        sj.executed_import_check(plan, problem, 15.5, done, None)["ev_load_deducted_kw"]
+        == 0.0
+    )
+    out = sj.executed_import_check(
+        plan, problem, 15.5, done, None, ev_load_deducted_kw=10.4
+    )
+    assert out["ev_load_deducted_kw"] == 10.4
+    assert out["cap_applied"] is True
+
+
+class _EveryQuarter(dict):
+    """Price lookup that answers every quarter start with the same pair."""
+
+    def get(self, key, default=None):
+        return (0.77, 0.0)
+
+
+def test_shadow_solve_gets_the_all_in_prices_of_the_price_service(monkeypatch):
+    calls = _spy(monkeypatch)
+    monkeypatch.setattr(
+        ems_runner.ShadowRunner,
+        "_quarter_prices",
+        staticmethod(lambda coordinator: _EveryQuarter()),
+    )
+    coord, _ = _coord(ON)
+    _run(coord)
+    problem = next(p for p in calls if _has_ev(p))
+    assert problem.all_in_import_price == (0.77,) * problem.steps
+
+
+def test_shadow_solve_falls_back_to_the_problem_import_price(monkeypatch):
+    calls = _spy(monkeypatch)
+    monkeypatch.setattr(
+        ems_runner.ShadowRunner, "_quarter_prices", staticmethod(lambda c: {})
+    )
+    coord, _ = _coord(ON)
+    _run(coord)
+    problem = next(p for p in calls if _has_ev(p))
+    assert problem.all_in_import_price == tuple(problem.import_price)
+
+
+def test_executed_problem_never_carries_the_exclusivity_field(monkeypatch):
+    # The executed path (``_with_ev``) is untouched: the field stays None there.
+    calls = _spy(monkeypatch)
+    coord, _ = _coord(ON)
+    _run(coord)
+    others = [p for p in calls if not _has_ev(p)]
+    assert all(p.all_in_import_price is None for p in others)
+
+
+def _negative_price_rows(first, bare, all_in):
+    from datetime import timedelta
+
+    return [
+        (first + timedelta(minutes=15 * i), bare(i), all_in(i), 0.0) for i in range(400)
+    ]
+
+
+def test_runner_counts_negative_bare_and_all_in_quarters(monkeypatch):
+    # Through the real call site: bare -0.05 (positive all-in) on quarters 0-3,
+    # all-in negative on quarters 2-5, so the two counters differ.
+    first = ems_runner._quarter_floor(NOW)
+    _spy(monkeypatch)
+    coord, _ = _coord(ON)
+    coord.priced_quarters = lambda: _negative_price_rows(
+        first,
+        lambda i: -0.05 if i < 4 else 0.1,
+        lambda i: -0.01 if 2 <= i < 6 else 0.2,
+    )
+    monkeypatch.setattr(
+        ems_runner.ShadowRunner,
+        "_quarter_prices",
+        staticmethod(lambda c: {r[0]: (r[2], r[3]) for r in coord.priced_quarters()}),
+    )
+    _run(coord)
+    block = coord.ems_shadow.shadow_joint.negative_price
+    assert block["negative_bare_quarters"] == 4
+    assert block["negative_all_in_quarters"] == 4
+    assert block["exception_quarters_used"] >= 0
+
+
+def test_negative_price_counters_stay_none_without_a_price_service():
+    coord, _ = _coord(ON)
+    _run(coord)
+    block = coord.ems_shadow.shadow_joint.negative_price
+    assert block is None or block.get("negative_bare_quarters") is None
+
+
+def test_runner_reports_the_boiler_ordering_extra_cost_of_two_explicit_solves(
+    monkeypatch,
+):
+    # Through the real call site: the extra cost is the ordered plan's cost minus
+    # the same problem solved with the ordering off.
+    from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
+
+    calls = _spy(monkeypatch)
+    coord = _boiler_coord(ON)
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    joint = [p for p in calls if _has_ev(p)]
+    assert res.status == "ok"
+    assert len(joint) == 2  # ordered solve plus one counterfactual solve
+    ordered, free = joint
+    assert ordered.boiler_before_ev is True and free.boiler_before_ev is False
+    expected = solve_plan(ordered).objective_eur - solve_plan(free).objective_eur
+    assert res.boiler_ordering_extra_eur == pytest.approx(expected, abs=1e-6)
+    assert res.boiler_ordering_extra_eur >= -1e-9
+    assert isinstance(res.boiler_ordering_relaxed, bool)
+
+
+def test_a_failing_counterfactual_solve_leaves_the_key_none(monkeypatch):
+    real = ems_runner.solve_joint
+
+    def flaky(problem, *, time_limit_s=None):
+        if _has_ev(problem) and not problem.boiler_before_ev:
+            raise RuntimeError("counterfactual down")
+        return real(problem, time_limit_s=time_limit_s)
+
+    monkeypatch.setattr(ems_runner, "solve_joint", flaky)
+    coord = _boiler_coord(ON)
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    assert res.status == "ok"
+    assert res.boiler_ordering_extra_eur is None
+
+
+def test_without_a_boiler_there_is_no_ordering_and_no_counterfactual(monkeypatch):
+    calls = _spy(monkeypatch)
+    coord, _ = _coord(ON)
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    joint = [p for p in calls if _has_ev(p)]
+    assert len(joint) == 1 and joint[0].boiler_before_ev is False
+    assert res.boiler_ordering_extra_eur is None
+    assert res.boiler_ordering_relaxed is None
+
+
+def test_default_02_30_stop_and_the_ordering_hold_through_the_runner(monkeypatch):
+    # The default stop (``ev_charge_stop_enabled`` on, time unset = 02:30 NL):
+    # no EV quarter at or after 02:30 and the boiler stays before the first EV
+    # quarter, through the real shadow call site.
+    from datetime import timedelta
+
+    from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
+
+    from .test_ems_shadow_runner import TZ
+
+    calls = _spy(monkeypatch)
+    coord = _boiler_coord({**ON, "ev_charge_stop_enabled": True})
+    _run(coord)
+    assert coord.ems_shadow.shadow_joint.stop_time_local == "02:30"
+    ordered = next(p for p in calls if _has_ev(p) and p.boiler_before_ev)
+    first = ems_runner._quarter_floor(NOW)
+    stop = datetime(2027, 1, 6, 2, 30, tzinfo=TZ)
+    stop_step = int((stop - first) / timedelta(minutes=15))
+    plan = solve_plan(ordered)
+    ev = plan.loads["ev"]
+    boiler = next(v for k, v in plan.loads.items() if k != "ev")
+    ev_steps = [t for t, v in enumerate(ev) if v > 1e-6]
+    assert ev_steps and all(t < stop_step for t in ev_steps)
+    heating = [t for t, v in enumerate(boiler) if v > 1e-6]
+    if plan.raw is not None and not plan.raw.ordering_relaxed:
+        assert all(t < ev_steps[0] for t in heating)
+
+
+def test_default_flag_leaves_the_solve_and_the_executed_problem_unchanged(
+    monkeypatch,
+):
+    # Default (flag off): the joint solve equals a solve with the ordering code
+    # switched off, and the executed problem never carries the flag.
+    import numpy as np
+
+    from custom_components.alpha_ems_manager.ems.optimizer import model
+
+    from .test_ems_bridge_boiler import _night
+
+    problem, _ = _night(ordered=False)
+    assert problem.boiler_before_ev is False
+    default = model.build_and_solve(problem)
+    monkeypatch.setattr(model, "ordering_active", lambda p: False)
+    reference = model.build_and_solve(problem)
+    monkeypatch.undo()
+    assert default.objective == pytest.approx(reference.objective)
+    assert default.ordering_relaxed is False
+    for field in ("charge_ac_kwh", "discharge_ac_kwh", "import_kwh", "soc_kwh"):
+        assert np.allclose(getattr(default, field), getattr(reference, field))
+    # the same night with the flag on does change the plan (mutation check)
+    ordered, _ = _night(ordered=True)
+    assert model.build_and_solve(ordered).objective > default.objective
+
+    seen = []
+    coord = _boiler_coord(ON)
+    orig = coord.ems_shadow.loop.step
+
+    def step(now, inputs, *a):
+        seen.append(inputs.problem)
+        return orig(now, inputs, *a)
+
+    coord.ems_shadow.loop.step = step
+    _run(coord)
+    assert seen and all(p.boiler_before_ev is False for p in seen)

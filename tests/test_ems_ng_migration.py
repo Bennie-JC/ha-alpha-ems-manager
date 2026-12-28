@@ -37,11 +37,18 @@ OPTIONS = {"control_horizon_minutes": 35, "custom": [1, 2]}
 
 
 def _opts(entry):
-    """Options without the backup marker and the add-only 2.9 keys."""
+    """Options without the backup marker and the add-only 2.9 and 2.17 keys."""
     return {
         k: v
         for k, v in entry.options.items()
-        if k not in ("migration_backup", "value_origin", "ev_control_stage")
+        if k
+        not in (
+            "migration_backup",
+            "value_origin",
+            "ev_control_stage",
+            "inverter_ac_max_kw",
+            "inverter_model",
+        )
         and not k.startswith("permit_")
     }
 
@@ -72,7 +79,7 @@ def _entry(hass, *, version=2, minor=1, data=None, options=None):
 
 def test_versions_are_declared() -> None:
     assert CONFIG_ENTRY_VERSION == 2
-    assert CONFIG_ENTRY_MINOR_VERSION == 16
+    assert CONFIG_ENTRY_MINOR_VERSION == 17
     # A constant bump without a migration step (or a step without a bump) fails.
     assert max(minor for _, minor in _MINOR_STEPS) + 1 == CONFIG_ENTRY_MINOR_VERSION
     assert AlphaEmsConfigFlow.VERSION == 2
@@ -527,7 +534,7 @@ async def test_2_13_moves_the_unread_horizon_key_into_retired_options(
     entry = _entry(hass, minor=12, options={**OPTIONS, "unknown": {"a": 1}})
     assert await async_migrate_entry(hass, entry) is True
     assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION
-    assert dict(entry.options) == {
+    assert _opts(entry) == {
         "custom": [1, 2],
         "unknown": {"a": 1},
         "_retired_options": {"control_horizon_minutes": 35},
@@ -539,7 +546,7 @@ async def test_2_13_without_the_key_creates_no_container(hass: HomeAssistant) ->
     entry = _entry(hass, minor=12, options={"custom": [1, 2]})
     assert await async_migrate_entry(hass, entry) is True
     assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION
-    assert dict(entry.options) == {"custom": [1, 2]}
+    assert _opts(entry) == {"custom": [1, 2]}
 
 
 async def test_2_13_keeps_an_existing_retired_value(hass: HomeAssistant) -> None:
@@ -553,6 +560,6 @@ async def test_2_13_keeps_an_existing_retired_value(hass: HomeAssistant) -> None
         },
     )
     assert await async_migrate_entry(hass, entry) is True
-    assert dict(entry.options) == {
+    assert _opts(entry) == {
         "_retired_options": {"control_horizon_minutes": 10, "ev_label": "Car"}
     }

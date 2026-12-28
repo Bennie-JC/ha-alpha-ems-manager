@@ -293,8 +293,10 @@ RUNTIME_STORAGE_VERSION: Final = 1
 RUNTIME_STORE_SAVE_DELAY: Final = 30
 # Finance day store: one sealed row per local day, own key and version.
 FINANCE_DAY_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.finance_days"
-FINANCE_DAY_STORAGE_VERSION: Final = 2
+FINANCE_DAY_STORAGE_VERSION: Final = 3
 FINANCE_DAY_SAVE_DELAY: Final = 30
+# Compaction window: rows older than this behind the newest day lose only
+# ``cycle_details``; no finance day row is ever deleted by age.
 FINANCE_DAY_RETENTION_DAYS: Final = 400
 
 # Shadow quarter log (EV, climate, boiler): one compact row per quarter.
@@ -354,7 +356,7 @@ CONFIG_ENTRY_VERSION: Final = 2
 #: Minor 8 fills source sensors that were never stored from discovery.
 #: Minor 12 stores ``ev_control_stage`` explicitly as shadow when absent.
 #: Minor 13 moves the unread ``control_horizon_minutes`` into ``_retired_options``.
-CONFIG_ENTRY_MINOR_VERSION: Final = 16
+CONFIG_ENTRY_MINOR_VERSION: Final = 17
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -836,6 +838,11 @@ CONF_EV_DEPARTURE_TIME: Final = "ev_departure_time"
 #: Optional charger window in local time (both set to apply; see ems/ev/const.py).
 CONF_EV_WINDOW_START: Final = "ev_window_start"
 CONF_EV_WINDOW_END: Final = "ev_window_end"
+#: Local time the car stops charging (default 02:30; empty = off).
+CONF_EV_CHARGE_STOP_ENABLED: Final = "ev_charge_stop_enabled"
+DEFAULT_EV_CHARGE_STOP_ENABLED: Final = False
+CONF_EV_CHARGE_STOP_TIME: Final = "ev_charge_stop_time"
+DEFAULT_EV_CHARGE_STOP_TIME: Final = "02:30"
 CONF_EV_REQUIRED_ENERGY_KWH: Final = "ev_required_energy_kwh"
 CONF_EV_SOC_MAX_AGE_MIN: Final = "ev_soc_max_age_min"
 #: Optional sensor with the age of the car's own data (timestamp or number).
@@ -856,6 +863,11 @@ CONF_EV_TARGET_SOC_OVERRIDE: Final = "ev_target_soc_override"
 CONF_EV_ENERGY_CORRECTION: Final = "ev_energy_correction"
 CONF_EV_SHADOW_JOINT_ENABLED: Final = "ev_shadow_joint_enabled"
 DEFAULT_EV_SHADOW_JOINT_ENABLED: Final = False
+#: Live hold of a charger that charges although nothing was ever written (#4436).
+CONF_EV_HOLD_WHEN_IDLE_ENABLED: Final = "ev_hold_when_idle_enabled"
+DEFAULT_EV_HOLD_WHEN_IDLE_ENABLED: Final = False
+CONF_EV_REQUIRE_EXIT_CHECKS: Final = "ev_require_exit_checks"
+DEFAULT_EV_REQUIRE_EXIT_CHECKS: Final = False
 #: ``time_to_live`` (minutes, the service accepts 0-1080) sent with every EV
 #: charger limit write: a few write intervals long, so a live integration keeps
 #: renewing the limit (at half this age) and a stopped one lets it expire on the
@@ -967,6 +979,13 @@ CONF_GRID_IMPORT_ENERGY_ENTITY: Final = "grid_import_energy_entity"
 #: physically crossed the meter, and nothing else.
 CONF_GRID_EXPORT_ENERGY_ENTITY: Final = "grid_export_energy_entity"
 
+#: Optional cumulative grid **import** / **export** energy counters of the
+#: inverter itself (kWh). Read-only audit counters: they never reach planning or
+#: control, and the default is empty (off). They exist so the daily meter basis
+#: can be derived from counters.
+CONF_INVERTER_GRID_IMPORT_ENERGY_ENTITY: Final = "inverter_grid_import_energy_entity"
+CONF_INVERTER_GRID_EXPORT_ENERGY_ENTITY: Final = "inverter_grid_export_energy_entity"
+
 #: Optional cumulative battery **charge** / **discharge** energy counters (kWh),
 #: read-only. Only the diagnostics read them, to tell whether a counter counts
 #: on the DC or the AC side of the inverter. They never reach planning or control.
@@ -1000,6 +1019,16 @@ CONF_BATTERY_MIN_SOC_PERCENT: Final = "battery_min_soc_percent"
 #: Maximum charge and discharge power, **AC side**.
 CONF_BATTERY_MAX_CHARGE_KW: Final = "battery_max_charge_kw"
 CONF_BATTERY_MAX_DISCHARGE_KW: Final = "battery_max_discharge_kw"
+#: Continuous AC rating of the inverter, in kW (AlphaESS SMILE-G3-T10: 10 kW).
+#: Never above 10: the 15 kW peak (30 s or less) is never planned. Configuration
+#: only; read by no planner or dispatch code yet.
+CONF_INVERTER_AC_MAX_KW: Final = "inverter_ac_max_kw"
+DEFAULT_INVERTER_AC_MAX_KW: Final = 10.0
+MIN_INVERTER_AC_MAX_KW: Final = 1.0
+MAX_INVERTER_AC_MAX_KW: Final = 10.0
+#: Display-only inverter model text; read by nothing but the UI.
+CONF_INVERTER_MODEL: Final = "inverter_model"
+DEFAULT_INVERTER_MODEL: Final = "SMILE-G3-T10"
 #: Round-trip efficiency, **AC to AC**, as a percentage.
 CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT: Final = (
     "battery_round_trip_efficiency_percent"
@@ -1174,6 +1203,12 @@ ACTION_CHARGE: Final = "charge"
 ACTION_DISCHARGE: Final = "discharge"
 ACTION_NO_DECISION: Final = "no_decision"
 
+#: ``not_executable`` reasons the controller (``execution.py``) reads. Defined here
+#: so the controller needs no import of the translation layer; ``translate`` re-uses
+#: them (the stage B boundary guard allows ``const`` only).
+NO_CHARGE: Final = "lp_no_charge"
+OTHER_INTENT: Final = "lp_other_intent"
+
 #: The three states the published recommendation entity can take. ``NO_DECISION``
 #: is *not* among them: it renders as ``unknown``, the same way an unresolved
 #: forecast error does.
@@ -1305,6 +1340,64 @@ CONF_PERMIT_EV: Final = "permit_ev"
 CONF_PERMIT_BOILER: Final = "permit_boiler"
 CONF_PERMIT_AIRCO: Final = "permit_airco"
 CONF_PERMIT_PV_CURTAIL: Final = "permit_pv_curtail"
+
+#: Plan-authority switch (default off). Plumbing only: nothing reads it yet, so
+#: the executed plan and the inverter writes do not depend on it.
+CONF_EXECUTION_SINGLE_AUTHORITY: Final = "execution_single_authority"
+DEFAULT_EXECUTION_SINGLE_AUTHORITY: Final = False
+CONF_EXECUTION_STOP_ON_LIVE_HOLD: Final = "execution_stop_on_live_hold"
+DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD: Final = False
+CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE: Final = (
+    "execution_stop_wait_dispatch_inactive"
+)
+DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE: Final = True
+#: Safe start order switch (default off). Plumbing only: nothing reads it yet.
+CONF_EXECUTION_SAFE_START_ORDER: Final = "execution_safe_start_order"
+DEFAULT_EXECUTION_SAFE_START_ORDER: Final = False
+#: Bounded wait of the two-phase own stop: the cleanup waits for Dispatch Start to
+#: read 0 for this many polls of ``STOP_WAIT_POLL_SECONDS`` (about 10 s), then runs
+#: reduced (no power and no cutoff step).
+STOP_WAIT_DISPATCH_INACTIVE_POLLS: Final = 2
+STOP_WAIT_POLL_SECONDS: Final = 5
+STOP_CLEANUP_REASON_REGISTER_INACTIVE: Final = "start_register_inactive"
+STOP_CLEANUP_REASON_REGISTER_TIMEOUT: Final = "start_register_timeout"
+#: Shadow diagnostic (default on, D-0497): after an own stop, sample battery
+#: and grid power for ``POST_STOP_PEAK_WINDOW_S`` seconds and publish
+#: ``execution.post_stop_peak``.
+CONF_EXECUTION_POST_STOP_PEAK_SHADOW: Final = "execution_post_stop_peak_shadow"
+DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW: Final = True
+POST_STOP_PEAK_WINDOW_S: Final = 30
+POST_STOP_PEAK_SAMPLE_S: Final = 1
+#: Peak (W) above which a closed record is flagged ``post_stop_discharge_spike``.
+POST_STOP_PEAK_FLAG_W: Final = 2000
+MAX_POST_STOP_PEAKS_REMEMBERED: Final = 32
+#: Quiet time (s) below the plan ceiling that closes a shadow ``mid`` peak record.
+MID_PEAK_QUIET_S: Final = 10
+#: Bound of the ``execution.stop_hold_gap`` records (shadow, recorded with
+#: ``execution_post_stop_peak_shadow``).
+MAX_STOP_HOLD_GAPS_REMEMBERED: Final = 20
+#: Option (default off, D-0480): after an own charge row stops and the next
+#: quarter is a hold, arm the volatile dispatch hold at once instead of leaving the
+#: inverter in self-consumption until the hold write. A financially better
+#: self-consumption phase is a planner decision, never a side effect of this option.
+CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP: Final = "execution_hold_after_charge_stop"
+DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP: Final = False
+
+#: Anchor the plan start to the SoC at the start of the running quarter (default
+#: off). Plumbing only: nothing reads it yet, so the plan does not depend on it.
+CONF_PLAN_QUARTER_START_SOC_ANCHOR: Final = "plan_quarter_start_soc_anchor"
+DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR: Final = False
+
+#: Planner hysteresis (EUR/kWh, default 0.0 = off). A grid-charge quarter that
+#: charged in the previous plan keeps its charge, instead of the energy moving to
+#: another quarter, when the price advantage of moving is below this value.
+#: Suggested value when on: 0.005.
+CONF_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE: Final = (
+    "plan_charge_keep_min_price_advantage"
+)
+DEFAULT_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE: Final = 0.0
+MIN_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE: Final = 0.0
+MAX_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE: Final = 0.1
 
 #: Who steers the battery (the planner), a different axis from the control mode
 #: above, which is only the permission to send. An entry without the key means
@@ -1451,6 +1544,8 @@ BOILER_DAILY_DRAW_KWH_TH: Final = 4.0
 #: Clamp of the thermal draw per day derived from a measured boiler demand.
 BOILER_DRAW_TH_FLOOR_KWH: Final = 0.5
 BOILER_DRAW_TH_CAP_KWH: Final = 12.0
+#: Share of a day's quarters that must hold a boiler reading for the median.
+BOILER_DRAW_MIN_DAY_COVERAGE: Final = 0.9
 #: Accepted range of a boiler temperature entity reading.
 BOILER_TEMP_RANGE_C: Final = (0.0, 100.0)
 #: Boiler temperature filter: a sample further than this from the median of the
@@ -1697,6 +1792,27 @@ BOOKING_SKIP_NO_OWNERSHIP: Final = "booking_no_ownership"
 #: Reasons of a ``charge_not_started`` dispatch-gap record (#3224).
 CHARGE_NOT_STARTED_NO_SOC_HEADROOM: Final = "no_soc_headroom"
 CHARGE_NOT_STARTED_NO_OWNERSHIP: Final = "no_ownership"
+CHARGE_NOT_STARTED_NO_SCHEDULE_ROW: Final = "no_schedule_row"
+CHARGE_NOT_STARTED_NOTHING_TO_COMMAND: Final = "nothing_to_command"
+#: One plain-language sentence per ``charge_not_started`` reason.
+CHARGE_NOT_STARTED_EXPLANATION: Final[dict[str, str]] = {
+    CHARGE_NOT_STARTED_NO_SOC_HEADROOM: (
+        "The battery was already at or above the level the plan charges to, "
+        "so there was no room to charge."
+    ),
+    CHARGE_NOT_STARTED_NO_OWNERSHIP: (
+        "The plan wanted to charge, but no charge run belonging to this "
+        "integration was active, so no energy was booked for the quarter."
+    ),
+    CHARGE_NOT_STARTED_NO_SCHEDULE_ROW: (
+        "The plan wanted to charge, but the execution schedule had no row for "
+        "this quarter, so nothing was started."
+    ),
+    CHARGE_NOT_STARTED_NOTHING_TO_COMMAND: (
+        "The plan wanted to charge, but the safety check found no command to "
+        "send for this quarter, so nothing was started."
+    ),
+}
 BOOKING_SKIP_NOT_MEASURABLE: Final = "booking_not_measurable"
 
 # Why the start branch of the execution step armed nothing. A pending cutoff
@@ -3000,6 +3116,13 @@ CONF_BATTERY_INVESTMENT_DATE: Final = "battery_investment_date"
 #: key means "unknown", never zero, and the same bound as the battery applies.
 CONF_BOILER_INVESTMENT_EUR: Final = "boiler_investment_eur"
 CONF_PV_INVESTMENT_EUR: Final = "pv_investment_eur"
+#: Default-off option: the two finance readers (device investments and the lifetime
+#: return) treat an unset battery investment as unknown instead of applying
+#: DEFAULT_BATTERY_INVESTMENT_EUR / DEFAULT_BATTERY_SUBSIDY_EUR. The planner and the
+#: wear derivation keep :func:`resolve_battery_investment` unchanged.
+CONF_BATTERY_INVESTMENT_REQUIRE_CONFIGURED: Final = (
+    "battery_investment_require_configured"
+)
 CONF_HEAT_PUMP_INVESTMENT_EUR: Final = "heat_pump_investment_eur"
 
 MAX_BATTERY_INVESTMENT_EUR: Final = 1_000_000.0
@@ -3316,6 +3439,16 @@ CONF_MAX_EXPORT_KW: Final = "max_export_kw"
 #: Optional grid connection value per phase, in A (three phases). Empty means no
 #: per-phase limit. Only the shadow joint solve reads it; the executed LP never does.
 CONF_GRID_CONNECTION_A_PER_PHASE: Final = "grid_connection_a_per_phase"
+#: Optional per-phase grid power sensors (P1 phase 1, 2, 3). When set, the grid
+#: import guard also keeps each phase under the connection value per phase.
+CONF_GRID_PHASE_POWER_ENTITY_L1: Final = "grid_phase_power_entity_l1"
+CONF_GRID_PHASE_POWER_ENTITY_L2: Final = "grid_phase_power_entity_l2"
+CONF_GRID_PHASE_POWER_ENTITY_L3: Final = "grid_phase_power_entity_l3"
+GRID_PHASE_POWER_ENTITIES: Final = (
+    CONF_GRID_PHASE_POWER_ENTITY_L1,
+    CONF_GRID_PHASE_POWER_ENTITY_L2,
+    CONF_GRID_PHASE_POWER_ENTITY_L3,
+)
 #: Assumed phase voltage that turns the connection value into a kW limit.
 GRID_PHASE_VOLTAGE_V: Final = 230.0
 DEFAULT_GRID_CHARGE_BUDGET_KWH: Final = 0.0
@@ -3338,6 +3471,11 @@ CONF_ALLOW_GRID_CHARGING: Final = "allow_grid_charging"
 CONF_ALLOW_BATTERY_EXPORT: Final = "allow_battery_export"
 DEFAULT_ALLOW_GRID_CHARGING: Final = False
 DEFAULT_ALLOW_BATTERY_EXPORT: Final = False
+#: Dwell run shift. Default off: live behaviour stays equal to beta.113. When on
+#: (read by later plan code, not here) a charge run cut by dwell smoothing may
+#: start one quarter earlier instead of losing LP charge energy.
+CONF_DWELL_RUN_SHIFT: Final = "dwell_run_shift"
+DEFAULT_DWELL_RUN_SHIFT: Final = False
 
 #: Entity key. One, and only one: the counterfactual plans, the per-run detail,
 #: the solver figures and the provenance are all diagnostics.
@@ -4323,6 +4461,10 @@ DISPATCH_LIMIT_REMAINING_GRID_ENERGY: Final = "remaining_grid_energy"
 DISPATCH_LIMIT_HEADROOM: Final = "headroom"
 DISPATCH_LIMIT_EXPORT_SAFETY: Final = "export_safety"
 DISPATCH_LIMIT_GRID_LIMIT: Final = "grid_limit"
+#: A charge was cut so the measured import stays under the effective grid import
+#: limit (house load plus the planned charge would have exceeded it). Distinct from
+#: :data:`DISPATCH_LIMIT_GRID_LIMIT`, which is the export bound.
+DISPATCH_LIMIT_GRID_IMPORT_LIMIT: Final = "grid_import_limit"
 DISPATCH_LIMIT_QUANTISATION: Final = "quantisation"
 DISPATCH_LIMIT_DIRECTION_GATE: Final = "direction_gate"
 DISPATCH_LIMIT_DEADBAND: Final = "deadband"
@@ -4396,7 +4538,7 @@ DISPATCH_CLAMP_ORDER: Final = (
     DISPATCH_LIMIT_REMAINING_GRID_ENERGY,
     DISPATCH_LIMIT_HEADROOM,
     DISPATCH_LIMIT_EXPORT_SAFETY,
-    DISPATCH_LIMIT_GRID_LIMIT,
+    DISPATCH_LIMIT_GRID_IMPORT_LIMIT,
     DISPATCH_LIMIT_QUANTISATION,
 )
 
@@ -4625,10 +4767,14 @@ DISPATCH_LIMIT_MAX_DISCHARGE: Final = "inverter_discharge"
 DISPATCH_LIMIT_REMAINING_DISCHARGE: Final = "remaining_discharge_energy"
 DISPATCH_LIMIT_REMAINING_EXPORT: Final = "remaining_export_energy"
 DISPATCH_LIMIT_TICK_HORIZON: Final = "tick_energy_horizon"
+#: The inverter AC limit on battery + PV (``inverter_ac_max_kw``).
+DISPATCH_LIMIT_INVERTER_AC: Final = "inverter_ac_limit"
 
 #: The deterministic export clamp order, written once so the code and the
 #: documentation cannot drift. Battery-side and meter-side entries are converted
 #: through the canonical identity, never compared directly.
+#: :data:`DISPATCH_LIMIT_REMAINING_EXPORT` keeps its slot as a naming reference
+#: only: the remaining grid-side energy no longer caps export power.
 DISPATCH_EXPORT_CLAMP_ORDER: Final = (
     DISPATCH_LIMIT_MAX_DISCHARGE,
     DISPATCH_LIMIT_MIN_SOC,
@@ -4636,6 +4782,7 @@ DISPATCH_EXPORT_CLAMP_ORDER: Final = (
     DISPATCH_LIMIT_REMAINING_DISCHARGE,
     DISPATCH_LIMIT_REMAINING_EXPORT,
     DISPATCH_LIMIT_TICK_HORIZON,
+    DISPATCH_LIMIT_INVERTER_AC,
     DISPATCH_LIMIT_GRID_LIMIT,
     DISPATCH_LIMIT_EXPORT_SAFETY,
     DISPATCH_LIMIT_QUANTISATION,
@@ -5987,9 +6134,9 @@ LEDGER_BASES: Final = (
 #: ``no_counterfactual_evidence`` means no load or production series reached the
 #: window at all, so there is nothing to compare against.
 #: ``export_price_missing_on_spilled_intervals`` means an interval spilled production
-#: with no sell price recorded: the counterfactual export volume accumulates there
-#: and its revenue does not, which understates the export component by exactly the
-#: amount it overstates the shifting one. ``interval_coverage_incomplete`` means
+#: with no sell price recorded: that interval is left out of the whole counterfactual
+#: and only counted, so the export component and the shifting one would not be
+#: like for like and are withheld. ``interval_coverage_incomplete`` means
 #: actual cash was accumulated over more intervals than the counterfactual reached,
 #: so the two sides are not like for like.
 DECOMPOSITION_UNAVAILABLE_NO_EVIDENCE: Final = "no_counterfactual_evidence"
@@ -6429,6 +6576,30 @@ DEFAULT_HOLD_VALUE_WORTHY: Final = False
 #: Plan with the write budget: after the first solve the hold quarters the
 #: writer could not carry out are forbidden and the LP is solved once more
 #: (at most 2 solves). Off by default; never switched on by a migration.
+#: Report-only: replay a stored issued plan with missing quarters held (0 kWh)
+#: in the day regret step when at least the minimum share is stored. Off by
+#: default; the executed and live plan never read it.
+CONF_REGRET_GAP_TOLERANT_ISSUED: Final = "regret_gap_tolerant_issued"
+DEFAULT_REGRET_GAP_TOLERANT_ISSUED: Final = False
+CONF_REGRET_ISSUED_MIN_COVERAGE: Final = "regret_issued_min_coverage"
+DEFAULT_REGRET_ISSUED_MIN_COVERAGE: Final = 0.8
+REGRET_ISSUED_MIN_COVERAGE_MIN: Final = 0.5
+REGRET_ISSUED_MIN_COVERAGE_MAX: Final = 1.0
+
+
+def clamp_regret_min_coverage(raw: object) -> float:
+    """Stored minimum coverage: 0.8 when unusable, else clamped to 0.5-1.0."""
+    try:
+        value = float(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return DEFAULT_REGRET_ISSUED_MIN_COVERAGE
+    if value != value or value in (float("inf"), float("-inf")):
+        return DEFAULT_REGRET_ISSUED_MIN_COVERAGE
+    return min(
+        max(value, REGRET_ISSUED_MIN_COVERAGE_MIN), REGRET_ISSUED_MIN_COVERAGE_MAX
+    )
+
+
 CONF_WRITE_BUDGET_CONSTRAINT: Final = "write_budget_constraint"
 DEFAULT_WRITE_BUDGET_CONSTRAINT: Final = False
 #: Quarter hand-over: an ended discharge row whose successor row continues in the
@@ -6436,6 +6607,9 @@ DEFAULT_WRITE_BUDGET_CONSTRAINT: Final = False
 #: default; never switched on by a migration.
 CONF_QUARTER_HANDOVER_CONTINUES: Final = "quarter_handover_continues"
 DEFAULT_QUARTER_HANDOVER_CONTINUES: Final = False
+#: Shadow probe: re-solve the LP in four variants after each run (never applied).
+CONF_EVENING_HOLD_PROBE: Final = "evening_hold_probe"
+DEFAULT_EVENING_HOLD_PROBE: Final = False
 PRICE_SOURCE_NORDPOOL: Final = "nordpool"
 PRICE_SOURCE_ENERGYCHARTS: Final = "energycharts"
 PRICE_SOURCE_ENTSOE: Final = "entsoe"

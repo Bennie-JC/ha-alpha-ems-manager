@@ -18,6 +18,7 @@ Per-site tests (each goes red when only its own site is reverted):
 
 from __future__ import annotations
 
+from collections import deque
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -79,6 +80,7 @@ def _bare() -> COORD:
     coordinator._deadman_fallback_since = None
     coordinator._deadman_pending = None
     coordinator._deadman_warned = False
+    coordinator._deadman_write_times = deque(maxlen=240)
     return coordinator
 
 

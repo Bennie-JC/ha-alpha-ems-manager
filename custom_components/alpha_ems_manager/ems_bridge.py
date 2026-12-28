@@ -37,6 +37,7 @@ from .const import (
     DEFAULT_ALLOW_GRID_CHARGING,
     DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
+    DEFAULT_INVERTER_AC_MAX_KW,
     DEFAULT_STEERING,
     EXECUTION_INTENT_GRID_CHARGE,
     GRID_PHASE_VOLTAGE_V,
@@ -109,6 +110,7 @@ from .ems.optimizer.wear_derivation import (
     WearResolution,
     resolve_wear_dc,
 )
+from .ems.planner.grid_limit import effective_import_limit_kw
 from .ems.planner.loop import PlannerInputs
 from .ems.reserve_model.recovery_mode import resolve_recovery_mode
 from .ems.reserve_model.rounding import rounded_cutoff_percent
@@ -117,6 +119,7 @@ from .ems.tariffs.marginal_export import marginal_export_prices
 from .ems.tariffs.model import TariffRules, quarter_prices
 from .ems.tariffs.netting_headroom import NettingHeadroom
 from .ems.tariffs.year_totals import YearTotals
+from .net_return import _quarter_floor
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -346,6 +349,10 @@ class BridgeSnapshot:
     # Cap of the forecast-uncertainty export margin (EUR per exported AC kWh);
     # 0 disables it. Only ever part of ``Problem.export_margin_eur_kwh``.
     export_uncertainty_cap_eur_per_kwh: float = 0.0
+    # Option flag and the battery SoC at the start of the running quarter (kWh; None
+    # when unknown or stale). Carried only: nothing reads either field yet.
+    plan_quarter_start_soc_anchor: bool = False
+    quarter_start_soc_kwh: float | None = None
     # Longest horizon to plan (quarters); above MAX_STEPS a 192-step fallback
     # problem is built as well.
     horizon_steps: int = MAX_STEPS
@@ -375,6 +382,9 @@ class BridgeResult:
     # Netting budget the LP used (see ``_netting_exports``), or None when no
     # marginal-export result applied (no netting window, flat haircut).
     netting: dict[str, Any] | None = None
+    # Which SoC started row 0: ``live``, ``quarter_start`` or ``fallback`` (the
+    # quarter-start anchor was on but unusable). None when no problem was built.
+    soc0_anchor: str | None = None
     # Devices whose load could not be built (left out of the problem).
     device_build_failed: tuple[str, ...] = ()
 
@@ -974,7 +984,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         _LOGGER.info("Export price above import price at %d step(s); clamped", clamped)
     ac = snap.inverter_max_ac_kw
     if ac is None:
-        ac = battery.max_charge_kw + battery.max_discharge_kw
+        ac = DEFAULT_INVERTER_AC_MAX_KW
     if final:
         # Final prices carry no tariff: the runner's flags mark the netting quarters.
         netted = any(snap.netting_quarters[off : off + steps])
@@ -985,10 +995,9 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
     netting_report: dict[str, Any] = {}
     if netted:
         exports = _netting_exports(snap, imports, exports, off, ac, netting_report)
-    soc = min(
-        max(snap.soc_kwh, 0.0),
-        battery.capacity_kwh * battery.max_soc_frac,
-    )
+    soc_hi = battery.capacity_kwh * battery.max_soc_frac
+    live_soc = min(max(snap.soc_kwh, 0.0), soc_hi)
+    soc, soc0_anchor = _soc0_with_anchor(snap, live_soc, soc_hi)
     hurdle, battery = _hurdle_and_wear(snap, battery)
     export_margins = _export_margins(snap, start, steps, imports)
     scenario_bands = None
@@ -1048,8 +1057,38 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         OK,
         export_clamped_steps=clamped,
         netting=netting_report or None,
+        soc0_anchor=soc0_anchor,
         device_build_failed=tuple(sorted(set(device_failed))),
     )
+
+
+def _soc0_with_anchor(
+    snap: BridgeSnapshot, live_soc: float, soc_hi: float
+) -> tuple[float, str]:
+    """The SoC that starts row 0 and the anchor label.
+
+    Row 0 is a full quarter step, so with ``plan_quarter_start_soc_anchor`` on it
+    starts at the quarter-start SoC instead of the live one. An unknown anchor, an
+    unknown power limit or an anchor further from the live SoC than the battery
+    can move in one quarter falls back to the live SoC.
+    """
+    if not snap.plan_quarter_start_soc_anchor:
+        return live_soc, "live"
+    anchor = snap.quarter_start_soc_kwh
+    powers = [
+        x
+        for x in (snap.battery_max_charge_kw, snap.battery_max_discharge_kw)
+        if _fin(x)
+    ]
+    max_kw = max(powers) if powers else 0.0
+    if (
+        not _fin(anchor)
+        or not _fin(snap.soc_kwh)
+        or max_kw <= 0
+        or abs(anchor - snap.soc_kwh) > max_kw * STEP_H
+    ):
+        return live_soc, "fallback"
+    return min(max(float(anchor), 0.0), soc_hi), "quarter_start"
 
 
 def _make_problem(
@@ -1186,14 +1225,32 @@ def phase_limit_from_amps(
     return (kw, kw, kw)
 
 
+def effective_grid_import_limit_kw(options: Mapping[str, Any]) -> float | None:
+    """Effective total grid import limit in kW (see ``ems.planner.grid_limit``)."""
+    return effective_import_limit_kw(options, GRID_PHASE_VOLTAGE_V)
+
+
 def shadow_joint_problem(
     base: Problem,
     ev_spec: Any,
     phases: tuple[int, ...] | None = None,
     max_import_kw: float | None = None,
     phase_limit_kw: Sequence[float] | None = None,
+    all_in_prices: Sequence[float] | None = None,
+    *,
+    boiler_before_ev: bool = False,
+    element_peak_kw: float | None = None,
 ) -> Problem:
     """EV-free ``base`` (boiler already in its loads) plus the shadow EV spec.
+
+    ``boiler_before_ev`` orders the boiler ahead of the EV (``Problem``
+    flag, set only when both loads are present). With a learned
+    ``element_peak_kw`` the boiler then heats at the element level on every step
+    (the scalar ``power_max_kw``) instead of the heat-pump level; without one the
+    per-step heat-pump bound stays.
+
+    ``all_in_prices`` (EUR/kWh per step) switches on the joint exclusivity rule
+    of ``Problem.all_in_import_price``; None leaves the plain joint LP.
 
     For the shadow solve only; ``base`` is not touched and the boiler load is
     reused as the executed path built it. ``phase_limit_kw`` fills the phase
@@ -1204,7 +1261,23 @@ def shadow_joint_problem(
         base = replace(base, max_import_kw=max_import_kw)
     if phase_limit_kw is not None:
         base = replace(base, phase_limit_kw=tuple(phase_limit_kw))
-    return JointProblemBuilder(base).add_ev(ev_spec, phases=phases).build()
+    if boiler_before_ev and element_peak_kw is not None:
+        base = replace(
+            base,
+            loads=tuple(
+                replace(x, power_max_kw_by_step=None)
+                if isinstance(x, BoilerBufferLoad)
+                else x
+                for x in base.loads
+            ),
+        )
+    return (
+        JointProblemBuilder(base)
+        .add_ev(ev_spec, phases=phases)
+        .with_all_in_prices(all_in_prices)
+        .with_boiler_before_ev(boiler_before_ev)
+        .build()
+    )
 
 
 def _arbitrage_block(
@@ -1408,6 +1481,27 @@ class JointProblemBuilder:
     def __init__(self, problem: Problem) -> None:
         self._problem = problem
         self._devices: list[JointDevice] = []
+        self._all_in_prices: tuple[float, ...] | None = None
+        self._boiler_before_ev = False
+
+    def with_boiler_before_ev(self, on: bool) -> JointProblemBuilder:
+        """Order the boiler ahead of the EV (``Problem.boiler_before_ev``).
+
+        Takes effect only when the boiler and the EV load are both present.
+        """
+        self._boiler_before_ev = bool(on)
+        return self
+
+    def with_all_in_prices(self, prices: Sequence[float] | None) -> JointProblemBuilder:
+        """Set ``Problem.all_in_import_price`` (None clears it).
+
+        Only used when an EV load is added: grid charge, EV and boiler then
+        exclude each other in quarters with an all-in price >= 0.
+        """
+        self._all_in_prices = (
+            None if prices is None else tuple(float(p) for p in prices)
+        )
+        return self
 
     def add(self, device: JointDevice) -> JointProblemBuilder:
         self._devices.append(device)
@@ -1454,6 +1548,12 @@ class JointProblemBuilder:
             changes["discharge_house_only_steps"] = tuple(
                 any(t < len(a) and a[t] for a in ev_steps) for t in range(n)
             )
+            if self._all_in_prices is not None:
+                changes["all_in_import_price"] = self._all_in_prices
+            if self._boiler_before_ev and any(
+                isinstance(x, BoilerBufferLoad) for x in changes["loads"]
+            ):
+                changes["boiler_before_ev"] = True
         return replace(problem, **changes)
 
     def solve(self, *, time_limit_s: float | None = None) -> PlanResult:
@@ -1981,6 +2081,29 @@ def efficiency_evidence_fields(learned: Any) -> dict[str, Any]:
 
 
 # Attribute names read from the coordinator (all optional, read-only).
+def _finite_number(x: Any) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def _quarter_start_soc_kwh(
+    quarter_key: Any, soc_first_percent: Any, capacity_kwh: Any, now: datetime
+) -> float | None:
+    """The SoC at the start of the running quarter in kWh, or None.
+
+    None when the coordinator's quarter is not the quarter of ``now`` (stale), or
+    the percent or the capacity is missing, non-finite or not usable.
+    """
+    if not isinstance(quarter_key, datetime) or quarter_key.tzinfo is None:
+        return None
+    if quarter_key.astimezone(UTC) != _quarter_floor(now):
+        return None
+    if not _finite_number(soc_first_percent) or not _finite_number(capacity_kwh):
+        return None
+    if capacity_kwh <= 0:
+        return None
+    return float(soc_first_percent) / 100.0 * float(capacity_kwh)
+
+
 def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot:
     """Read the coordinator into a snapshot; only ``getattr``, never writes."""
     cfg = getattr(coordinator, "config", None)
@@ -2044,6 +2167,13 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         ),
         battery_hold_threshold_eur_per_kwh=c("battery_hold_threshold_eur_per_kwh", 0.0),
         export_uncertainty_cap_eur_per_kwh=c("export_uncertainty_cap_eur_per_kwh", 0.0),
+        plan_quarter_start_soc_anchor=c("plan_quarter_start_soc_anchor", False) is True,
+        quarter_start_soc_kwh=_quarter_start_soc_kwh(
+            g("_quarter_key"),
+            g("_quarter_soc_first"),
+            c("battery_capacity_kwh"),
+            now,
+        ),
     )
 
 

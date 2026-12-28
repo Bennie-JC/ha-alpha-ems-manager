@@ -546,9 +546,20 @@ def test_fingerprint_uses_clamped_exports():
     assert run(tuple(other)) != run(exp)
 
 
-def test_missing_inverter_ac_limit_keeps_the_charge_plus_discharge_fallback():
+def test_ac_limit_defaults_to_10kw_continuous_without_helper():
+    # A 20 kW battery (10 + 10) must not become a 20 kW inverter limit.
+    snap = _snap(
+        inverter_max_ac_kw=None,
+        battery_max_charge_kw=10.0,
+        battery_max_discharge_kw=10.0,
+    )
+    p = b.build_problem_inputs(snap).inputs.problem
+    assert p.inverter.max_ac_kw == 10.0
+
+
+def test_missing_inverter_ac_limit_uses_the_option_default_not_the_battery():
     p = b.build_problem_inputs(_snap(inverter_max_ac_kw=None)).inputs.problem
-    assert p.inverter.max_ac_kw == 10.0  # 5 kW charge + 5 kW discharge
+    assert p.inverter.max_ac_kw == 10.0
     p = b.build_problem_inputs(_snap(inverter_max_ac_kw=6.0)).inputs.problem
     assert p.inverter.max_ac_kw == 6.0
 
@@ -1595,7 +1606,6 @@ def test_resolver_headroom_does_not_carry_into_non_netting_quarters():
 
 # --- per-charge net-benefit gate (solve_joint_gated) -----------------------------
 
-from custom_components.alpha_ems_manager import ems_runner as _runner  # noqa: E402
 from custom_components.alpha_ems_manager.ems.assets.battery import (  # noqa: E402
     BatterySpec,
     EfficiencyBand,
@@ -1790,10 +1800,25 @@ def test_snapshot_threshold_reaches_the_problem_with_a_non_default_value():
 
 
 def test_gate_note_is_appended_within_the_state_limit():
+    from dataclasses import replace
+
+    from custom_components.alpha_ems_manager.ems.insight.decision_text import (
+        append_note,
+        explain_held_at_reserve,
+    )
+
     note = "Planned grid charge skipped: expected net benefit is below the minimum."
-    out = _runner._with_gate_note("x" * 400, note)
-    assert out.endswith(note) and len(out) <= 255
-    assert _runner._with_gate_note("Hold.", note) == f"Hold. {note}"
+    base = explain_held_at_reserve("18:30")
+    long = " ".join(f"Sentence {i} is here." for i in range(20))
+    ex = replace(base, text_en=long, text_nl=long, text_full_en="", text_full_nl="")
+    out = append_note(ex, note, note)
+    assert len(out.text_en) <= 255 and out.text_en.endswith(".")
+    assert out.text_full_en.endswith(note) and long in out.text_full_en
+    hold = replace(
+        base, text_en="Hold.", text_nl="Hold.", text_full_en="", text_full_nl=""
+    )
+    short = append_note(hold, note, note)
+    assert short.text_en == f"Hold. {note}" == short.text_full_en
 
 
 def test_cpy_reason_distinguishes_missing_exposure_and_non_dict_days():
@@ -1828,3 +1853,119 @@ def test_settlement_assumptions_labels_a_failing_efficiency_resolver():
         out = b.settlement_assumptions(_wear_coordinator(_exposure(40, 12.0)))
     assert out["round_trip_source"] == "unresolved"
     assert out["round_trip_percent"] is None
+
+
+def _coord_with_helper(state, option=10.0):
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    states = {} if state is None else {"x": SimpleNamespace(state=state)}
+    hass = SimpleNamespace(
+        states=SimpleNamespace(
+            get=lambda _eid: states.get("x"),
+        )
+    )
+    coord = SimpleNamespace(
+        hass=hass, config=SimpleNamespace(inverter_ac_max_kw=option)
+    )
+    coord._inverter_ac_limit_kw = lambda: AlphaEmsCoordinator._inverter_ac_limit_kw(
+        coord
+    )
+    return coord, AlphaEmsCoordinator
+
+
+@pytest.mark.parametrize(
+    ("state", "option", "expected"),
+    [
+        ("15 kW", 10.0, 10.0),
+        ("8 kW", 10.0, 8.0),
+        ("15 kW", 6.0, 6.0),
+        (None, 10.0, 10.0),
+        (None, 7.0, 7.0),
+        ("unknown", 10.0, 10.0),
+        ("unavailable", 10.0, 10.0),
+        ("", 10.0, 10.0),
+        ("0 kW", 10.0, 10.0),
+        ("20 kW", 10.0, 10.0),
+    ],
+)
+def test_effective_ac_limit_is_min_of_helper_and_option(state, option, expected):
+    coord, cls = _coord_with_helper(state, option)
+    value = cls.inverter_max_ac_kw.fget(coord)
+    assert value == expected and value is not None and value <= 10.0
+
+
+@pytest.mark.parametrize("state", [None, "unknown", "unavailable"])
+def test_helper_only_reader_stays_none_without_a_usable_helper(state):
+    coord, cls = _coord_with_helper(state)
+    assert cls.inverter_helper_ac_kw.fget(coord) is None
+
+
+def _quarter_coord(**over) -> SimpleNamespace:
+    from custom_components.alpha_ems_manager.net_return import _quarter_floor
+
+    cfg = SimpleNamespace(battery_capacity_kwh=10.0, plan_quarter_start_soc_anchor=True)
+    base = {
+        "config": cfg,
+        "_quarter_key": _quarter_floor(NOW),
+        "_quarter_soc_first": 49.2,
+    }
+    base.update(over)
+    return SimpleNamespace(**base)
+
+
+def test_quarter_start_soc_is_percent_times_capacity_for_the_running_quarter():
+    snap = b.snapshot_from_coordinator(_quarter_coord(), NOW)
+    assert snap.quarter_start_soc_kwh == pytest.approx(4.92)
+    assert snap.plan_quarter_start_soc_anchor is True
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"_quarter_soc_first": None},
+        {"_quarter_soc_first": float("nan")},
+        {"_quarter_key": None},
+        {"_quarter_key": "stale"},
+        {"_quarter_key": datetime(2026, 1, 1, 0, 0)},  # naive
+    ],
+)
+def test_quarter_start_soc_is_none_when_missing_or_invalid(over):
+    snap = b.snapshot_from_coordinator(_quarter_coord(**over), NOW)
+    assert snap.quarter_start_soc_kwh is None
+
+
+def test_quarter_start_soc_is_none_for_the_previous_quarter():
+    from custom_components.alpha_ems_manager.net_return import _quarter_floor
+
+    stale = _quarter_floor(NOW) - timedelta(minutes=15)
+    snap = b.snapshot_from_coordinator(_quarter_coord(_quarter_key=stale), NOW)
+    assert snap.quarter_start_soc_kwh is None
+
+
+@pytest.mark.parametrize("capacity", [None, 0.0, -5.0])
+def test_quarter_start_soc_is_none_without_a_usable_capacity(capacity):
+    coord = _quarter_coord()
+    coord.config.battery_capacity_kwh = capacity
+    assert b.snapshot_from_coordinator(coord, NOW).quarter_start_soc_kwh is None
+
+
+def test_quarter_anchor_option_defaults_off_in_snapshot():
+    snap = b.snapshot_from_coordinator(SimpleNamespace(), NOW)
+    assert snap.plan_quarter_start_soc_anchor is False
+    assert snap.quarter_start_soc_kwh is None
+    assert _snap().plan_quarter_start_soc_anchor is False
+
+
+def test_problem_is_unchanged_by_the_quarter_start_fields_with_option_off():
+    with_fields = _snap(
+        soc_kwh=4.6, quarter_start_soc_kwh=4.92, plan_quarter_start_soc_anchor=False
+    )
+    without = _snap(soc_kwh=4.6)
+    assert with_fields != without
+    assert with_fields.quarter_start_soc_kwh != with_fields.soc_kwh
+    a = b.build_problem_inputs(with_fields)
+    c = b.build_problem_inputs(without)
+    assert a.inputs is not None and c.inputs is not None
+    assert a.inputs.problem == c.inputs.problem

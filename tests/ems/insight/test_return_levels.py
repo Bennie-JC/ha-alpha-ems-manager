@@ -12,6 +12,8 @@ from custom_components.alpha_ems_manager.sensor_provider import (
     SAVINGS_LEVEL_INCL_STORED_VALUE,
 )
 
+SCOPE_NAMES = ("day", "last_7_days", "month")
+
 
 def _day(d: str, *, hind=1.0, plan=2.0, real=3.0, base=5.0) -> FinanceDay:
     return FinanceDay(
@@ -31,7 +33,7 @@ def test_single_day_levels_and_gap() -> None:
     assert day["realised_saving_eur"] == 2.0
     assert day["plan_gap_eur"] == 1.0
     assert (day["days"], day["complete_days"], day["reason"]) == (1, 1, None)
-    assert set(out) == {"day", "last_7_days", "month"}
+    assert set(out) == {"day", "last_7_days", "last_7_days_by_regime", "month"}
 
 
 def test_window_is_calendar_dates_with_gap_and_old_row_excluded() -> None:
@@ -77,7 +79,7 @@ def test_partial_days_only_sum_where_baseline_present() -> None:
 
 def test_empty_input() -> None:
     out = return_levels([])
-    for scope in out.values():
+    for scope in (out[s] for s in ("day", "last_7_days", "month")):
         assert scope["realised_cost_eur"] is None
         assert scope["days"] == 0
         assert scope["reason"]
@@ -118,7 +120,7 @@ def test_present_achievable_counts_the_day_complete() -> None:
 def test_scopes_name_baseline_level_wear_and_stored_value() -> None:
     levels = return_levels([_day("2027-01-05")])
     empty = return_levels([])
-    for block in (*levels.values(), *empty.values()):
+    for block in (*(levels[s] for s in SCOPE_NAMES), *(empty[s] for s in SCOPE_NAMES)):
         assert block["baseline"] == "plain_self_consumption"
         assert block["level"] == "realised_incl_stored_value"
         assert block["level"] == SAVINGS_LEVEL_INCL_STORED_VALUE
@@ -157,8 +159,8 @@ def test_two_savings_are_separate_keys_over_the_same_days() -> None:
 
 def test_saving_keys_are_none_not_zero_without_a_usable_day() -> None:
     for block in (
-        *return_levels([_paired("2026-12-10", None)]).values(),
-        *return_levels([]).values(),
+        *(return_levels([_paired("2026-12-10", None)])[s] for s in SCOPE_NAMES),
+        *(return_levels([])[s] for s in SCOPE_NAMES),
     ):
         assert block["saving_vs_no_battery_eur"] is None
         assert block["saving_vs_plain_self_consumption_eur"] is None
@@ -177,3 +179,76 @@ def test_no_battery_saving_is_never_derived_from_a_cash_level_and_a_return() -> 
         == b["saving_vs_plain_self_consumption_eur"]
         == 2.0
     )
+
+
+def _regime(d: date) -> str:
+    return "post_netting_2027" if d >= date(2027, 1, 1) else "netting"
+
+
+def _window_rows() -> list[FinanceDay]:
+    return [_day(f"2026-12-{n}") for n in (28, 29, 30, 31)] + [
+        _day(f"2027-01-0{n}") for n in (1, 2, 3)
+    ]
+
+
+def test_last_7_days_covers_only_the_newest_regime() -> None:
+    out = return_levels(_window_rows(), regime_of=_regime)
+    week = out["last_7_days"]
+    assert week["regime"] == "post_netting_2027"
+    assert week["days"] == 3
+    assert week["window"] == "2027-01-01/2027-01-03"
+    assert week["excluded_other_regime_days"] == 4
+    assert week["realised_cost_eur"] == 9.0
+
+
+def test_by_regime_scopes_add_up_to_the_window() -> None:
+    out = return_levels(_window_rows(), regime_of=_regime)
+    by = out["last_7_days_by_regime"]
+    assert set(by) == {"netting", "post_netting_2027"}
+    assert by["netting"]["days"] == 4
+    assert by["post_netting_2027"]["days"] == 3
+    assert sum(v["days"] for v in by.values()) == 7
+
+
+def test_window_inside_one_regime_is_unchanged_and_gap_stays_absent() -> None:
+    rows = [_day("2026-12-10"), _day("2026-12-12"), _day("2026-12-14")]
+    out = return_levels(rows, regime_of=_regime)
+    week = out["last_7_days"]
+    assert week["days"] == 3
+    assert week["excluded_other_regime_days"] == 0
+    assert week["realised_cost_eur"] == 9.0
+    assert out["last_7_days_by_regime"]["netting"]["days"] == 3
+
+
+def test_stored_regime_wins_over_the_date() -> None:
+    rows = _window_rows()
+    rows[-1] = FinanceDay(**{**rows[-1].__dict__, "regime": "netting"})
+    out = return_levels(rows, regime_of=_regime)
+    assert out["last_7_days"]["regime"] == "netting"
+    assert out["last_7_days"]["days"] == 5
+
+
+def test_default_regime_of_and_empty_input() -> None:
+    assert return_levels(_window_rows())["last_7_days"]["days"] == 3
+    out = return_levels([])
+    assert out["last_7_days"]["regime"] is None
+    assert out["last_7_days_by_regime"] == {}
+
+
+def test_battery_plan_is_unchanged_by_the_regime_split() -> None:
+    """Financial layer only: same battery rows and reserve before and after."""
+    from custom_components.alpha_ems_manager import ems_bridge
+    from custom_components.alpha_ems_manager.ems_runner import solve_joint
+    from tests.test_ems_bridge import _snap
+
+    def solve() -> object:
+        problem = ems_bridge.build_problem_inputs(_snap()).inputs.problem
+        plan = solve_joint(problem, time_limit_s=10.0)
+        return [
+            (s.charge_ac_kwh, s.discharge_ac_kwh, getattr(s, "soc_kwh", None))
+            for s in plan.steps
+        ], plan.intents
+
+    before = solve()
+    return_levels(_window_rows(), regime_of=_regime)
+    assert solve() == before

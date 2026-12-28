@@ -342,6 +342,29 @@ def test_live_snapshot_carries_the_export_and_ac_limits() -> None:
     assert bare.max_export_kw is None and bare.inverter_max_ac_kw is None
 
 
+def test_solver_never_plans_pv_plus_discharge_above_the_ac_limit() -> None:
+    t0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
+    pv = ForecastSeries(t0, t0, 15, (3.25,) * 400, (3.25,) * 400, (3.25,) * 400)
+    load = ForecastSeries(t0, t0, 15, (0.0,) * 400, (0.0,) * 400, (0.0,) * 400)
+    snap = _snap(
+        soc_kwh=9.0,
+        battery_max_charge_kw=20.0,
+        battery_max_discharge_kw=20.0,
+        market_prices=(0.30,) * 400,
+        load_forecast=load,
+        pv_forecast=pv,
+        inverter_max_ac_kw=None,  # no helper: the bridge falls back to 10 kW
+        tariff=TariffRules(
+            energy_tax=0.0, purchase_margin=0.015, export_adjustment=0.0182
+        ),
+    )
+    plan = solve_plan(bridge.build_problem_inputs(snap).inputs.problem)
+    # the model's AC row is pv_used + discharge - spill <= limit (excess spills)
+    through = [s.pv_used_kwh + s.discharge_ac_kwh - s.spill_kwh for s in plan.steps]
+    assert max(through) <= 2.5 + 1e-6
+    assert max(through) > 2.0  # the 10 kW limit is what binds, not an empty plan
+
+
 # --- configured minimum SoC (restored from the deleted DP-era coverage) -------
 
 

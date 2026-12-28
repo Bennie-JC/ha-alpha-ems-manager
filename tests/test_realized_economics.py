@@ -392,3 +392,29 @@ def test_every_published_name_is_marked_realised() -> None:
     ):
         assert hasattr(realized_module.RealizedWindow, "__annotations__")
         assert field in realized_module.RealizedWindow.__annotations__
+
+
+# ===========================================================================
+# Z. the no-battery export is curtailed like ``baseline_step`` at a negative sell
+# ===========================================================================
+
+
+@pytest.mark.parametrize(
+    ("sell", "exp_kwh", "exp_revenue"),
+    [(-0.05, 0.0, 0.0), (0.0, 1.5, 0.0), (0.10, 1.5, 0.15)],
+)
+def test_no_battery_export_is_curtailed_only_at_a_negative_sell_price(
+    sell: float, exp_kwh: float, exp_revenue: float
+) -> None:
+    """Load 0.5 and production 2.0 spill 1.5 kWh; only a negative price curtails."""
+    window = realized_window(
+        grid_import_kwh=[0.0],
+        grid_export_kwh=[0.0],
+        import_price_eur_kwh=[0.30],
+        export_price_eur_kwh=[sell],
+        load_kwh=[0.5],
+        production_kwh=[2.0],
+    )
+
+    assert window.realized_no_battery_export_kwh == pytest.approx(exp_kwh)
+    assert window.realized_no_battery_export_revenue_eur == pytest.approx(exp_revenue)

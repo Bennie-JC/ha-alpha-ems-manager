@@ -114,3 +114,37 @@ def test_counter_proof_a_zero_tolerance_display_disagrees(
     assert _agrees(kwhs, floor, soc)
     monkeypatch.setattr(decision_module, "EXECUTION_TARGET_TOLERANCE_KWH", 0.0)
     assert not _agrees(kwhs, floor, soc)
+
+
+@pytest.mark.parametrize("dwell_run_shift", [False, True])
+def test_display_matches_execution_for_translated_rows_with_the_option(
+    dwell_run_shift: bool,
+) -> None:
+    """Rows of a charge, hold, charge, charge plan agree with the run target."""
+    from custom_components.alpha_ems_manager.ems.execution.translate import (
+        plan_to_quarter_rows,
+    )
+    from custom_components.alpha_ems_manager.ems.optimizer.result import (
+        ObjectiveBreakdown,
+        PlanResult,
+        StepPlan,
+    )
+
+    def step(i, imp=0.0, ch=0.0):
+        return StepPlan(i, imp, 0.0, ch, 0.0, 0.0, 0.0, 0.0, 5.0, 0.0)
+
+    steps = (
+        step(0, 1.0, 0.5),
+        step(1),
+        step(2, 1.0, 0.5),
+        step(3, 1.0, 0.6),
+        step(4),
+        step(5),
+    )
+    plan = PlanResult(
+        "optimal", 0.0, ObjectiveBreakdown(0, 0, 0, 0, 0, 0), steps, 5.0, 0.0, 0.0
+    )
+    translated = plan_to_quarter_rows(plan, START, dwell_run_shift=dwell_run_shift)
+    assert any(r.gap_filled for r in translated) == dwell_run_shift
+    rows = _build(list(translated), 3.0, 3.0)
+    assert _display_moves(rows) == _execution_moves(rows, 3.0, 3.0)

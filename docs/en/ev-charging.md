@@ -35,6 +35,7 @@ page, so existing installations keep working unchanged.
 | Car charge limit sensor | `ev_charge_limit_entity` | Optional number or sensor of the car integration with the car's own charge limit (percent; a value of 1 or less without a `%` unit counts as a fraction; above 100 is clamped to 100). When readable it is the target SoC, so there is nothing to set per session. When it is set but unreadable, `ev_target_soc` is used and the plan reason is `car_limit_unavailable`. Read only: nothing is ever written to the car. |
 | Use target instead of car limit | `ev_target_soc_override` | Off by default. When on, `ev_target_soc` wins over the car's limit. |
 | Charger window | `ev_window_start`, `ev_window_end` | Optional local times. When both are set, the shadow plan schedules charging steps only inside the window (it may run past midnight). With none or only one set there is no window. `ev_shadow` diagnostics show `window_source` (`option` or `none`). A window with too little room gives the `capped` reason. |
+| Charge stop time | `ev_charge_stop_enabled`, `ev_charge_stop_time` | The bound is off by default (`ev_charge_stop_enabled`, so plans stay as before); switch it on to apply it. Local time the car itself stops charging (default `02:30`; the car or charger setting, nothing is written to it). The plan and the shadow joint plan allow no charging step from this time until the charger window start (when a window is set), otherwise until the departure time, or the horizon end without a departure; quarters before the stop stay allowed. It is combined with the charger window (both masks apply). Clear the field to switch the bound off. `ev_shadow_joint` diagnostics show `stop_time_local` and `stop_shortfall_kwh` (the kWh the bound removes from the reachable need). |
 | Departure times | `ev_departure_mon` … `ev_departure_sun` | One optional time per weekday. A day without a time falls back to `ev_departure_time`, and without that there is no departure. |
 | Power limits | `ev_power_min_w`, `ev_power_max_w` | Lowest and highest charge power the charger accepts. |
 | Phases | `ev_phases` | One or three phases (default 1). |
@@ -124,7 +125,9 @@ last EV write result show the reason: `takeover_failed` (it did not start chargi
 limit write failed after the resume), `authorization_required` (the charger was still
 awaiting authorization at the deadline; authorize it with its RFID or app) or `status_unavailable` (the status could not be read at
 the deadline). If the status is unknown at switch-on, no resume is sent and the limit is
-written.
+written. When the status is `awaiting_authorization`, a `start` action is sent instead (once
+per off-to-on write cycle, also for the automatic plan in the `live` stage), see
+*Waiting for authorization* below. For the automatic plan no switch is involved: if the charger is still `awaiting_authorization` 300 seconds after that release, `ev_write.planned_release_failure` in the diagnostics shows `authorization_required` (no second command is sent).
 
 ---
 
@@ -221,11 +224,19 @@ The other EV plan sensors are unknown while planning is off. Example cards are o
   as `ev_write.session` (`decision`: `none`, `left_running` or `adopted`, plus `since`);
   it lives in memory only. In the shadow stage it is reported but nothing is sent.
 - **Waiting for authorization.** A car whose charger reports `awaiting_authorization` counts
-  as connected but not charging; the plan reason is `awaiting_authorization` and nothing is
-  written. In the shadow stage the side plan and the shadow joint solve still run while the
+  as connected but not charging; the plan reason is `awaiting_authorization`. In the shadow stage the side plan and the shadow joint solve still run while the
   charger waits, so the plan (next start, energy, cost) shows beside the unchanged
-  `awaiting_authorization` reason; in the `live` stage and for manual charge now nothing changes.
-  Authorization itself stays an open point: Alpha EMS does not authorize the charger.
+  `awaiting_authorization` reason; in the `live` stage and for manual charge now, a limit write with the charge intent on is
+  preceded by one Easee `action_command` with the action `start`, sent once per off-to-on write
+  cycle (not again until a limit 0 write has ended the cycle). The `start` is a release request
+  only: a charger that needs a physical RFID may ignore it, and Alpha EMS does not authorize
+  the charger. When the limit is unchanged and not due for renewal, no `start` is sent.
+- **One load per quarter (shadow joint solve only).** In the shadow joint solve, a quarter
+  whose all-in import price is 0 or higher never has two of battery charging from the grid,
+  EV charging and boiler heating. If that cannot meet the EV need, the EV need is relaxed
+  first; if that is still not enough the rule is lifted. Reserve and the legionella cycle are
+  never relaxed. The executed plan is unchanged.
+- **Import cap while the EV is outside the plan.** In the off and shadow stages the car is not in the executed plan, so the executed import cap (the effective grid import limit) is lowered by the measured car power, but only while the car is charging and its power reading is fresh. The amount is shown as `ev_load_deducted_kw` in the `ev_executed_import` diagnostics block.
 - **Min on and min off.** A charge block is not switched off again within 5 minutes of
   starting, and not switched on within 2 minutes of stopping, to protect the car and relay.
 - **Writes on change only.** A value is sent only when it differs from the last one sent.
@@ -266,9 +277,23 @@ The steering status shows the blocker `ev.shadow` when the charger is permitted 
 
 Unknown EV plan sensors name the reason in `unavailable_reason` (`not_connected`, `not_planned`, `ev_shadow_only`); with `not_connected` they also carry `applicable: false` and `not_applicable_reason: ev_not_connected`; see [Sensors and entities](entities.md#ev-sensors).
 
+## Switching from shadow to live: order and fallback
+
+Go live in this order:
+
+1. Every check of the Diagnostics `ev_shadow_exit_checks` block is `ok`. The read-only `ev_switch_over` block shows this: `ready_for_live`, and while it is `false` the name and status of the first blocking check in `blocking_check` and `blocking_status`. It never switches the stage itself; you set `ev_control_stage` to `live` yourself. With the option `ev_require_exit_checks` (default off) the first live write of a series is also refused (`skipped`, `exit_check_blocked`) while a check is not `ok`; `write_gate_enabled` and `write_gate_blocker` show this. `charger_write_readback` is exempt, because it can only turn `ok` after a live write. A limit the EMS already holds is still released or set to 0 while a check is red. With the option off, nothing changes.
+2. The first live cycle reads the charger status before it sends anything (the same status read the writer always uses, no second read). Only then does the release command or the limit write follow.
+3. Every limit write carries `time_to_live` (30 minutes) and is renewed at half of it.
+
+Fallback when Alpha EMS stops (dead-man): the charger drops the limit by itself when the time to live ends and returns to its own behaviour. After a restart a restored write that is already past its time to live is treated as expired and cleared, and an off intent then sends nothing. `ev_switch_over` also shows `dead_man_ttl_min`.
+
 ---
 
 ## Further reading
 
 [Configuration](configuration.md) · [Control and safety](control-and-safety.md) ·
 [Sensors and entities](entities.md) · [Troubleshooting](troubleshooting.md)
+
+## Hold a charging car outside planned quarters
+
+With the option `ev_hold_when_idle_enabled` (default off) and the `live` stage, an off intent for a charger that reports `charging` sends one limit write of 0 A even when the EMS never wrote a limit before (for example right after authorization). The write goes through the same single write site, the same three gates and the same time to live, and the existing limit read-back confirms it; a mismatch is recorded and not retried in a loop. A charger that is not charging, or whose status cannot be read, is left alone (`never_written`). With the option off, an off intent for a never-written charger sends nothing, as before. The status is read only after every gate has passed, never in the shadow stage.

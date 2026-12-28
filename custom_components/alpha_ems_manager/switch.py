@@ -124,8 +124,9 @@ class AlphaEmsEvChargeNowSwitch(
 
         ``takeover_failed`` (the charger did not start charging within the
         confirmation window), ``authorization_required`` (the charger still waited
-        for authorization at the deadline) or ``status_unavailable`` (its status
-        could not be read); ``None`` otherwise.
+        for authorization at the deadline), ``status_unavailable`` (its status
+        could not be read) or ``mode_trial`` (the Control Mode is Proef, so no
+        write is made); ``None`` otherwise.
         """
         runner = getattr(self.coordinator, "ems_shadow", None)
         return {"takeover_failure": getattr(runner, "ev_takeover_failure", None)}

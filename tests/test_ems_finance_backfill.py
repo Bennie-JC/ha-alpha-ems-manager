@@ -1,0 +1,425 @@
+"""Finance backfill from recorder statistics: synthetic data only."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+from custom_components.alpha_ems_manager.const import (
+    CONF_BATTERY_CHARGE_ENERGY_ENTITY,
+    CONF_BATTERY_DISCHARGE_ENERGY_ENTITY,
+    CONF_GRID_EXPORT_ENERGY_ENTITY,
+    CONF_GRID_IMPORT_ENERGY_ENTITY,
+)
+from custom_components.alpha_ems_manager.ems.insight.day_history import (
+    decode_row,
+)
+from custom_components.alpha_ems_manager.ems_finance_day_store import FinanceDayStore
+from custom_components.alpha_ems_manager.ems_runtime import finance_backfill as fb
+from custom_components.alpha_ems_manager.ems_runtime.finance_backfill import (
+    OPT_PRICE_STATISTICS_ENTITY,
+    OPT_PV_ENERGY_ENTITY,
+    async_backfill_finance_days,
+)
+
+IMP, EXP, PV, CHG, DIS, PRICE = (
+    "sensor.imp",
+    "sensor.exp",
+    "sensor.pv",
+    "sensor.chg",
+    "sensor.dis",
+    "sensor.price",
+)
+OPTIONS = {
+    CONF_GRID_IMPORT_ENERGY_ENTITY: IMP,
+    CONF_GRID_EXPORT_ENERGY_ENTITY: EXP,
+    OPT_PV_ENERGY_ENTITY: PV,
+    CONF_BATTERY_CHARGE_ENERGY_ENTITY: CHG,
+    CONF_BATTERY_DISCHARGE_ENERGY_ENTITY: DIS,
+    OPT_PRICE_STATISTICS_ENTITY: PRICE,
+}
+NOW = datetime(2027, 3, 10, 12, 0, tzinfo=UTC)
+FIRST = datetime(2027, 3, 1, 0, 0, tzinfo=UTC)
+#: kWh per hour: import 1.0, export 0.25, pv 0.5, charge 0.25, discharge 0.5
+#: -> load = 1.0 + 0.5 + 0.5 - 0.25 - 0.25 = 1.5 kWh per hour.
+RATES = {IMP: 1.0, EXP: 0.25, PV: 0.5, CHG: 0.25, DIS: 0.5}
+
+
+@pytest.fixture(autouse=True)
+def _utc_days():
+    from homeassistant.util import dt as dt_util
+
+    before = dt_util.DEFAULT_TIME_ZONE
+    dt_util.set_default_time_zone(UTC)
+    yield
+    dt_util.set_default_time_zone(before)
+
+
+def _sums(per_hour, hours=10 * 24, skip=(), reset_at=None, scale=1.0):
+    rows, total = [], 0.0
+    for i in range(hours):
+        if i in skip:
+            total += per_hour * scale
+            continue
+        total = per_hour * scale if i == reset_at else total + per_hour * scale
+        rows.append({"start": FIRST + timedelta(hours=i), "sum": total})
+    return rows
+
+
+def _prices(hours=10 * 24, price=0.25, skip=()):
+    return [
+        {"start": FIRST + timedelta(hours=i), "mean": price}
+        for i in range(hours)
+        if i not in skip
+    ]
+
+
+def _stats(**over):
+    stats = {e: _sums(r) for e, r in RATES.items()}
+    stats[PRICE] = _prices()
+    stats.update(over)
+    return stats
+
+
+class _Recorder:
+    def __init__(self, rows):
+        self.rows, self.calls = rows, []
+
+    async def async_add_executor_job(self, func, *args):
+        self.calls.append(args)
+        ids, types = args[1], args[4]
+        return {e: v for e, v in self.rows.items() if e in ids and types}
+
+
+class _Hass:
+    def __init__(self, recorder=True, unit="kWh"):
+        self.config = SimpleNamespace(components={"recorder"} if recorder else set())
+        self._unit = unit
+        self.services = None
+
+    @property
+    def states(self):
+        unit = self._unit
+        return SimpleNamespace(
+            get=lambda e: SimpleNamespace(attributes={"unit_of_measurement": unit})
+        )
+
+
+async def _store(hass, rows=None):
+    store = FinanceDayStore(hass, "E")
+    await store.async_load()
+    for day, row in (rows or {}).items():
+        assert store.put_row(day, row)
+    return store
+
+
+def _coord(hass, store):
+    return SimpleNamespace(
+        hass=hass,
+        entry=SimpleNamespace(data={}, options=OPTIONS),
+        finance_day_store=store,
+    )
+
+
+def _run(coord, rec, now=NOW):
+    with patch("homeassistant.components.recorder.get_instance", return_value=rec):
+        return asyncio.run(async_backfill_finance_days(coord, now))
+
+
+SEALED = {
+    "date": "2027-03-05",
+    "planned_net_cost_eur": 1.5,
+    "data_source": "sealed",
+    "reasons": {},
+}
+
+
+async def test_backfill_never_overwrites_sealed_row(hass) -> None:  # AC-1
+    store = await _store(hass, {"2027-03-05": dict(SEALED)})
+    before = store.get_row("2027-03-05")
+    written = await _in_loop(_coord(_Hass(), store), _Recorder(_stats()))
+    after = store.get_row("2027-03-05")
+    # the sealed row keeps its figures; only its missing kWh flows are repaired
+    assert after["planned_net_cost_eur"] == before["planned_net_cost_eur"] == 1.5
+    assert after["data_source"] == "sealed"
+    # only days before the first sealed row get a row
+    assert all(d < "2027-03-05" for d in store.days() if d != "2027-03-05")
+    assert written == 3  # 03-02 .. 03-04 (03-01 lacks its predecessor hour)
+    assert store.days() == ["2027-03-02", "2027-03-03", "2027-03-04", "2027-03-05"]
+
+
+async def _in_loop(coord, rec, now=NOW):
+    with patch("homeassistant.components.recorder.get_instance", return_value=rec):
+        return await async_backfill_finance_days(coord, now)
+
+
+async def test_reconstructed_row_unknowns_are_none(hass) -> None:  # AC-2
+    store = await _store(hass, {"2027-03-08": {**SEALED, "date": "2027-03-08"}})
+    await _in_loop(_coord(_Hass(), store), _Recorder(_stats()))
+    row = store.get_row("2027-03-03") or {}
+    assert row["data_source"] == "reconstructed"
+    assert row["regime"] == "post_netting_2027"
+    for name in (
+        "planned_net_cost_eur",
+        "missed_eur",
+        "wear_rate_eur_per_dc_kwh",
+        "stored_value_eur",
+        "stored_value_rate_eur_kwh",
+        "ems_extra_eur",
+        "boiler_kwh",
+        "ev_kwh",
+    ):
+        assert row[name] is None, name
+        assert row["reasons"][name] == "not_derivable"
+    assert row["import_kwh"] == 24.0
+    assert row["load_kwh"] == 36.0
+    assert row["cost_no_solar_no_battery_eur"] == pytest.approx(36.0 * 0.25)
+    assert decode_row(row) is not None
+
+
+async def test_gap_and_reset_give_none(hass) -> None:  # AC-3
+    store = await _store(hass, {"2027-03-08": {**SEALED, "date": "2027-03-08"}})
+    stats = _stats(
+        **{
+            IMP: _sums(1.0, skip=(30,)),  # hour of 03-02 missing: a gap
+            EXP: _sums(0.25, reset_at=54),  # counter drops in 03-03
+            PRICE: _prices(skip=(80,)),  # 03-04 hour missing
+        }
+    )
+    await _in_loop(_coord(_Hass(), store), _Recorder(stats))
+    gap = store.get_row("2027-03-02") or {}
+    assert gap["import_kwh"] is None
+    assert gap["reasons"]["import_kwh"] == "statistics_gap"
+    assert gap["load_kwh"] is None and gap["cost_no_solar_no_battery_eur"] is None
+    assert gap["export_kwh"] == 6.0  # unaffected fields stay known
+    reset = store.get_row("2027-03-03") or {}
+    assert reset["export_kwh"] is None
+    assert reset["reasons"]["export_kwh"] == "counter_reset"
+    assert reset["load_kwh"] is None
+    price = store.get_row("2027-03-04") or {}
+    assert price["load_kwh"] == 36.0
+    assert price["cost_no_solar_no_battery_eur"] is None
+    assert price["reasons"]["cost_no_solar_no_battery_eur"] == "price_gap"
+
+
+async def test_missing_sensor_gives_none_not_zero(hass) -> None:  # AC-3
+    store = await _store(hass, {"2027-03-08": {**SEALED, "date": "2027-03-08"}})
+    stats = _stats()
+    del stats[PV]
+    await _in_loop(_coord(_Hass(), store), _Recorder(stats))
+    row = store.get_row("2027-03-03") or {}
+    assert row["pv_kwh"] is None
+    assert row["reasons"]["pv_kwh"] == "statistics_gap"
+    assert row["load_kwh"] is None
+
+
+async def test_wh_and_kwh_conversion(hass) -> None:  # AC-4
+    kwh = await _store(hass, {"2027-03-08": {**SEALED, "date": "2027-03-08"}})
+    await _in_loop(_coord(_Hass(), kwh), _Recorder(_stats()))
+    wh = FinanceDayStore(hass, "W")
+    await wh.async_load()
+    wh.put_row("2027-03-08", {**SEALED, "date": "2027-03-08"})
+    stats = {e: _sums(r, scale=1000.0) for e, r in RATES.items()}
+    stats[PRICE] = _prices()
+    await _in_loop(_coord(_Hass(unit="Wh"), wh), _Recorder(stats))
+    for key in ("import_kwh", "pv_kwh", "load_kwh", "charge_dc_kwh"):
+        assert (kwh.get_row("2027-03-03") or {})[key] == pytest.approx(
+            (wh.get_row("2027-03-03") or {})[key]
+        )
+    assert (wh.get_row("2027-03-03") or {})["import_kwh"] == pytest.approx(24.0)
+
+
+async def test_unsupported_unit_is_unknown(hass) -> None:  # AC-3
+    store = await _store(hass, {"2027-03-08": {**SEALED, "date": "2027-03-08"}})
+    await _in_loop(_coord(_Hass(unit="MJ"), store), _Recorder(_stats()))
+    assert store.days() == ["2027-03-08"]  # nothing derivable: no rows
+
+
+async def test_no_recorder_no_marker(hass) -> None:  # AC-5
+    store = await _store(hass)
+    rec = _Recorder(_stats())
+    written = await _in_loop(_coord(_Hass(recorder=False), store), rec)
+    assert written == 0 and rec.calls == []
+    assert store.days() == [] and store.backfill is None
+
+    # a failing recorder read ends without error and without marker as well
+    class _Boom:
+        async def async_add_executor_job(self, *_a):
+            raise RuntimeError("recorder down")
+
+    assert await _in_loop(_coord(_Hass(), store), _Boom()) == 0
+    assert store.backfill is None and store.days() == []
+
+
+async def test_second_run_is_noop(hass) -> None:  # AC-6
+    store = await _store(hass, {"2027-03-08": {**SEALED, "date": "2027-03-08"}})
+    coord = _coord(_Hass(), store)
+    assert await _in_loop(coord, _Recorder(_stats())) > 0
+    marker, days = store.backfill, store.days()
+    assert marker is not None
+    rec = _Recorder(_stats())
+    assert await _in_loop(coord, rec) == 0
+    assert rec.calls == [] and store.days() == days and store.backfill == marker
+
+
+async def test_marker_extends_only_to_new_dates(hass) -> None:  # AC-6
+    store = await _store(hass, {"2027-03-08": {**SEALED, "date": "2027-03-08"}})
+    store.set_backfill("2027-03-03", "2027-03-05")
+    await _in_loop(_coord(_Hass(), store), _Recorder(_stats()))
+    days = store.days()
+    assert "2027-03-04" not in days  # inside the covered range: untouched
+    assert "2027-03-06" in days and "2027-03-07" in days
+    assert "2027-03-02" not in days  # the window never slides back past the marker
+    assert store.backfill == {"first": "2027-03-03", "last": "2027-03-07"}
+
+
+async def test_months_rebuilt_with_reconstructed_source(hass) -> None:
+    store = await _store(hass, {"2027-03-08": {**SEALED, "date": "2027-03-08"}})
+    await _in_loop(_coord(_Hass(), store), _Recorder(_stats()))
+    month = store.period_records()["months"]["2027-03"]
+    assert "reconstructed" in month["sources"]
+
+
+async def test_backfill_marker_additive_on_v3(hass, hass_storage) -> None:  # AC-7
+    key = FinanceDayStore(hass, "E")._store.key
+    hass_storage[key] = {
+        "version": 3,
+        "minor_version": 1,
+        "key": key,
+        "data": {"days": {"2027-03-08": {**SEALED, "date": "2027-03-08"}}},
+    }
+    store = FinanceDayStore(hass, "E")
+    await store.async_load()
+    assert store.backfill is None  # a document without the key: never run
+    store.set_backfill("2027-02-01", "2027-03-07")
+    await store.async_flush()
+    assert hass_storage[key]["version"] == 3
+    assert hass_storage[key]["data"]["backfill"] == {
+        "first": "2027-02-01",
+        "last": "2027-03-07",
+    }
+    again = FinanceDayStore(hass, "E")
+    await again.async_load()
+    assert again.backfill == {"first": "2027-02-01", "last": "2027-03-07"}
+    hass_storage[key]["data"]["backfill"] = {"first": "bad"}
+    broken = FinanceDayStore(hass, "E")
+    await broken.async_load()
+    assert broken.backfill is None and not broken.read_only
+
+
+def test_candidate_days_stop_before_first_row() -> None:
+    class _S:
+        backfill = None
+
+        @staticmethod
+        def days():
+            return ["2027-03-05"]
+
+    out = fb.candidate_days(_S(), date(2027, 3, 10), backfill_days=3)
+    assert out == [date(2027, 3, 2), date(2027, 3, 3), date(2027, 3, 4)]
+
+
+async def test_setup_entry_schedules_finance_backfill(
+    hass, mock_config_entry, source_entities
+) -> None:  # AC-6, startup wiring through the real hook
+    seen: dict = {}
+
+    async def _fake(coord):
+        # The store must already be attached when the task body runs.
+        seen["coord"] = coord
+        seen["store"] = getattr(coord, "finance_day_store", None)
+        return 0
+
+    mock_config_entry.add_to_hass(hass)
+    with patch(
+        "custom_components.alpha_ems_manager.async_backfill_finance_days",
+        side_effect=_fake,
+    ) as backfill:
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+    backfill.assert_called_once()
+    coord = mock_config_entry.runtime_data
+    assert seen["coord"] is coord
+    assert seen["store"] is coord.finance_day_store is not None
+
+
+def _stored(day, **over):
+    return {**SEALED, "date": day, "reasons": {}, **over}
+
+
+async def test_repair_fills_none_flows_only(hass) -> None:  # AC-1, AC-3
+    row = _stored(
+        "2027-03-05",
+        import_kwh=99.0,  # existing value: never changed
+        reasons={"export_kwh": "no_input"},
+        ev_kwh=None,
+        boiler_kwh=None,
+    )
+    store = await _store(hass, {"2027-03-05": row})
+    before = store.get_row("2027-03-05")
+    with patch(
+        "homeassistant.components.recorder.get_instance",
+        return_value=_Recorder(_stats()),
+    ):
+        assert await fb.async_repair_finance_flows(_coord(_Hass(), store), NOW) == 1
+    after = store.get_row("2027-03-05")
+    assert after["import_kwh"] == 99.0
+    assert after["export_kwh"] == pytest.approx(6.0)
+    assert after["pv_kwh"] == pytest.approx(12.0)
+    assert after["load_kwh"] == pytest.approx(36.0)
+    assert "export_kwh" not in after["reasons"]
+    assert after["reasons"][fb.REPAIR_MARKER] == "repaired"
+    for name in (
+        "planned_net_cost_eur",
+        "ev_kwh",
+        "boiler_kwh",
+        "actual_net_cost_eur",
+        "cost_no_solar_no_battery_eur",
+    ):
+        assert after.get(name) == before.get(name)
+
+
+async def test_repair_gap_stays_none_with_reason(hass) -> None:  # AC-2
+    store = await _store(hass, {"2027-03-05": _stored("2027-03-05")})
+    stats = _stats(**{PV: _sums(RATES[PV], skip={4 * 24 + 5})})
+    with patch(
+        "homeassistant.components.recorder.get_instance",
+        return_value=_Recorder(stats),
+    ):
+        await fb.async_repair_finance_flows(_coord(_Hass(), store), NOW)
+    after = store.get_row("2027-03-05")
+    assert after.get("pv_kwh") is None and after.get("load_kwh") is None
+    assert after["reasons"]["pv_kwh"]
+    assert after["reasons"]["load_kwh"]
+    assert after["import_kwh"] == pytest.approx(24.0)
+
+
+async def test_repair_is_idempotent(hass) -> None:  # AC-4
+    store = await _store(hass, {"2027-03-05": _stored("2027-03-05")})
+    coord = _coord(_Hass(), store)
+    rec = _Recorder(_stats())
+    with patch("homeassistant.components.recorder.get_instance", return_value=rec):
+        assert await fb.async_repair_finance_flows(coord, NOW) == 1
+        first = store.get_row("2027-03-05")
+        calls = len(rec.calls)
+        assert await fb.async_repair_finance_flows(coord, NOW) == 0
+    assert store.get_row("2027-03-05") == first
+    assert len(rec.calls) == calls
+
+
+async def test_repair_never_raises_and_no_recorder(hass) -> None:
+    store = await _store(hass, {"2027-03-05": _stored("2027-03-05")})
+    assert (
+        await fb.async_repair_finance_flows(_coord(_Hass(recorder=False), store)) == 0
+    )
+    assert "statistics_backfill" not in store.get_row("2027-03-05")["reasons"]
+
+
+async def test_entry_point_runs_repair(hass) -> None:  # AC-5
+    store = await _store(hass, {"2027-03-05": _stored("2027-03-05")})
+    await _in_loop(_coord(_Hass(), store), _Recorder(_stats()))
+    assert store.get_row("2027-03-05")["reasons"][fb.REPAIR_MARKER] == "repaired"
