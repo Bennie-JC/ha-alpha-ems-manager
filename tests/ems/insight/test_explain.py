@@ -215,9 +215,9 @@ def test_decision_text_names_the_holding_benefit_only_when_positive():
 
 
 # --- #3912: hold label compares like with like (AC price vs DC value) ---
-ETA = 0.94276
+ETA = 0.94
 WEAR = 0.01564
-PRICE_DC = 0.2920 * ETA - WEAR  # 0.2597 EUR per DC kWh
+PRICE_DC = 0.2920 * ETA - WEAR  # EUR per DC kWh
 
 
 def _hold(lam, **kw):
