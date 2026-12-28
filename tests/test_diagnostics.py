@@ -6435,6 +6435,8 @@ async def test_flex_bias_shadow_indicative_eur_in_diagnostics(
         {"mean_price_eur_per_kwh", "saving_eur_price_based"} <= set(d)
         for d in ind["days"]
     )
+    assert "price_based_saving_eur" in payload["flex_bias_shadow"]["promotion"]
+    assert "days_without_regret" in payload["flex_bias_shadow"]["promotion"]
     assert payload["flex_bias_shadow"]["applied"] is False
     assert set(payload["flex_bias_shadow"]) == {
         "route",

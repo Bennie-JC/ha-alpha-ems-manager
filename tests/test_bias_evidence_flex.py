@@ -112,8 +112,13 @@ def test_collect_missing_record_is_not_eligible():
     assert row["forecast_share"] is None
 
 
-def test_collect_bad_split_is_not_eligible():
+def test_collect_unavailable_split_has_its_own_reason():
     row = collect_flex_evidence(_regret(split="unavailable"), 4.0)
+    assert (row["eligible"], row["reason"]) == (False, "regret_unavailable")
+
+
+def test_collect_other_bad_split_is_not_eligible():
+    row = collect_flex_evidence(_regret(split="weird"), 4.0)
     assert (row["eligible"], row["reason"]) == (False, "split_not_computed")
 
 
@@ -168,7 +173,7 @@ def test_missing_record_and_bad_split_do_not_count():
     _run_days(coord, 4)
     block = learned_mod.bias_evidence_block(coord, flex=True)
     by_day = {r["day"]: r for r in block["days"]}
-    assert by_day[DAY.isoformat()]["reason"] == "split_not_computed"
+    assert by_day[DAY.isoformat()]["reason"] == "regret_unavailable"
     assert by_day[(DAY + timedelta(days=1)).isoformat()]["reason"] == (
         "no_regret_record"
     )

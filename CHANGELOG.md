@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Bias evidence: a day whose regret split is `unavailable` now reports reason `regret_unavailable`; `flex_bias_shadow.promotion` adds `price_based_saving_eur` and `days_without_regret`. Shadow only; eligibility and `applied` are unchanged.
 - Flex load-bias shadow: `flex_bias_shadow.promotion.indicative_eur` adds a price-weighted euro estimate per closed day (`saving_eur_price_based`, `mean_price_eur_per_kwh`, `total_saving_eur_price_based`) that does not need the regret split. Shadow only; `applied` stays false and no LP input changes.
 
 ## [1.0.0-beta.114]
