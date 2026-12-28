@@ -19,6 +19,10 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.115.md`](docs/ems-ng/
 - Executed-charge figures in diagnostics are unambiguous and match the inverter counters (#4812); the base-load error trend uses mature learner quarters only (#4827); `payback_total` is created only with two measured-return devices (#4792).
 - Hold settlement: the settled volume is capped at what was physically dischargeable and the value is labelled a valuation (#4783, #4785, #4793).
 
+### Fixed
+
+- Single plan authority: a carried export run with no open row and no active dispatch now yields to the newest publication whose charge row starts within the lead time, so a planned night charge is no longer refused as lp_other_intent (option off keeps beta.113 behaviour) [P0 fix]
+
 ### Added
 
 - Per-quarter battery flow allocation record with evidence, day totals and diagnostics, record only (#4819, #4832). `start_refused` record, refused-start steering text and row-size figure docs (#4831). Hold execution diagnostics and a backup reserve write guard test (#4789). Documented source of the "Already running" log lines (#4801). [shadow]
