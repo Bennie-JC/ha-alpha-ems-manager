@@ -1108,6 +1108,7 @@ from .soc_coherence import SocCoherenceMonitor
 from .solcast_source import SolcastCapability, SolcastFacts, read_facts, read_forecast
 from .solcast_source import discover as discover_solcast
 from .storage import (
+    MAX_DAY_CHARGE_COUNTERS,
     MAX_PERSISTED_DIAGNOSTIC_RECORDS,
     DayRecord,
     LearningStore,
@@ -5982,6 +5983,46 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self._read_energy_counter_kwh(
             self.config.battery_discharge_energy_entity
         )
+
+    @callback
+    def _snapshot_day_charge_counter(self, moment: datetime) -> None:
+        """Remember the charge counter at the first reading of each local day.
+
+        Diagnostics only (the daily ``battery_charged_total_kwh``); never raises.
+        A day without a reading keeps no snapshot and reads as ``counter_missing``.
+        """
+        try:
+            snaps = self.store.day_charge_counters
+            today = moment.date().isoformat()
+            if today in snaps:
+                return
+            reading = self.read_battery_charge_counter_kwh()
+            if reading is None:
+                return
+            snaps[today] = reading
+            for key in sorted(snaps)[:-MAX_DAY_CHARGE_COUNTERS]:
+                del snaps[key]
+            self.store.schedule_save()
+        except Exception:
+            _LOGGER.debug("Day-start charge counter not recorded", exc_info=True)
+
+    def daily_charge_counter_delta(self, day: date) -> tuple[float | None, str | None]:
+        """``(kWh, flag)`` the charge counter rose over local ``day`` (never raises).
+
+        From the day-start snapshots of ``day`` and the next day; a missing
+        snapshot or counter is ``(None, "counter_missing")``, never 0.
+        """
+        try:
+            configured = bool(self.config.battery_charge_energy_entity)
+            snaps = self.store.day_charge_counters
+            start = snaps.get(day.isoformat())
+            end = snaps.get((day + timedelta(days=1)).isoformat())
+        except Exception:
+            return None, "counter_missing"
+        delta, flag = self._counter_window_delta(start, end, configured)
+        if delta is None and flag is None:
+            flag = "counter_missing"  # not configured: still a reason, never 0
+        return delta, flag
 
     @callback
     def _record_battery_counter_sample(self, now: datetime) -> None:
@@ -14978,6 +15019,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         one-for-one even when the two sources update at completely different
         rates. Neither has to wait for the other.
         """
+        self._snapshot_day_charge_counter(moment)
         house_w = self._read_house_load_w()
         house_results = self._accumulator.add_sample(moment, house_w)
 

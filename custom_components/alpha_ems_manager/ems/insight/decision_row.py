@@ -11,6 +11,8 @@ bridge key list was not supplied, so these names stand until it is:
 
 * date -> ``date``; schema number -> ``schema``
 * planned / executed charge kWh -> ``planned_charge_kwh`` / ``executed_charge_kwh``
+  (executed: traced quarters only, ``reasons.unmeasured_quarters`` counts the rest);
+  ``battery_charged_total_kwh`` is the day's charge-counter delta (all quarters)
 * planned / executed discharge kWh -> ``planned_discharge_kwh`` /
   ``executed_discharge_kwh`` (positive numbers)
 * deviation quarters -> ``deviation_quarters`` (quarters with an ``execution_gap``)
@@ -44,7 +46,7 @@ from .negative_prices import day_negative_prices
 from .regret_attribution import CATEGORIES, SECTION_ATTRIBUTION, SPLIT_COMPUTED
 from .utilisation import day_utilisation
 
-SCHEMA: Final = 3
+SCHEMA: Final = 4
 MAX_REASON_CHARS: Final = 48
 #: Settled holds kept per day; the oldest is dropped first.
 MAX_HOLDS_PER_DAY: Final = 24
@@ -85,6 +87,7 @@ FIELDS: Final = (
     "negative_import_quarters",
     "negative_export_quarters",
     "negative_price_actions",
+    "battery_charged_total_kwh",
 )
 #: Fields copied from the sealed finance row (row name -> finance row name).
 _FINANCE_FIELDS: Final = {
@@ -104,6 +107,12 @@ _EXTERNAL_FIELDS: Final = (
     "regime",
 )
 _DECIMALS: Final = 6
+_NEGATIVE_FIELDS: Final = (
+    "negative_import_quarters",
+    "negative_export_quarters",
+    "negative_price_actions",
+)
+REASON_COUNTER_MISSING: Final = "counter_missing"
 
 
 def _num(value: Any) -> float | None:
@@ -256,12 +265,12 @@ def _negative_prices(row: dict[str, Any], secs: Mapping[str, Any]) -> None:
     execution = secs.get(SECTION_EXECUTION)
     exe = execution.get("quarters") if isinstance(execution, Mapping) else None
     if not isinstance(hist, Mapping) or not hist:
-        for name in FIELDS[-3:]:
+        for name in _NEGATIVE_FIELDS:
             reasons[name] = REASON_NO_SOURCE
         return
     found = day_negative_prices(hist, exe)
     if found["reason"]:
-        for name in FIELDS[-3:]:
+        for name in _NEGATIVE_FIELDS:
             reasons[name] = _reason(found["reason"])
         return
     row["negative_import_quarters"] = found["negative_import_quarters"]
@@ -278,6 +287,19 @@ def _negative_prices(row: dict[str, Any], secs: Mapping[str, Any]) -> None:
             reasons[f"negative_price_{name}"] = _reason(cls["reason"])
     for why, count in found["skipped_quarters"].items():
         reasons[f"negative_price_skipped_{why}"] = str(count)
+
+
+def _charged_total(row: dict[str, Any], external: Any) -> None:
+    """Daily charge-counter delta from ``external``: a number or None plus a reason."""
+    ext = external if isinstance(external, Mapping) else {}
+    value = _num(ext.get("battery_charged_total_kwh"))
+    if value is None or value < 0:
+        code = ext.get("battery_charged_total_reason")
+        row["reasons"]["battery_charged_total_kwh"] = _reason(
+            code or REASON_COUNTER_MISSING
+        )
+    else:
+        row["battery_charged_total_kwh"] = round(value, _DECIMALS)
 
 
 def build_decision_row(
@@ -303,6 +325,7 @@ def build_decision_row(
         _attribution(row, secs.get(SECTION_ATTRIBUTION))
         _signals(row, secs.get(SECTION_FINDINGS))
         _negative_prices(row, secs)
+        _charged_total(row, external)
         ext = external if isinstance(external, Mapping) else {}
         for name in _EXTERNAL_FIELDS:
             value = ext.get(name)
