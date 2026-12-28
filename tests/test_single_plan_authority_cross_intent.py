@@ -1,4 +1,4 @@
-# ruff: noqa: F811, E501
+# ruff: noqa: F811
 """Frozen ``net_export`` plan, then a newer ``grid_charge`` publication (28-12).
 
 On the installation (28-12, 20:22 UTC) the admitted net_export plan f5abe298
