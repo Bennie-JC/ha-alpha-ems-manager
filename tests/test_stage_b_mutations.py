@@ -158,7 +158,19 @@ def test_the_controller_choosing_its_own_export_window_is_caught() -> None:
     # And nothing here sorts or compares windows by anything at all: the only
     # ordering in the module is the freshness tie-break in ``actionable_target``,
     # which is on the window start and the revision, never on a quantity.
-    assert "sorted(" not in source
+    # ``splice_plan`` (#4582) orders spliced rows by their start time only, which
+    # is a time order and not a worth comparison; no other function may sort.
+    sorters = {
+        fn.name
+        for fn in ast.walk(tree)
+        if isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef)
+        and any(
+            isinstance(n, ast.Call) and getattr(n.func, "id", None) == "sorted"
+            for n in ast.walk(fn)
+        )
+    }
+    assert sorters == {"splice_plan"}
+    assert "key=lambda r: r.start)" in source
     assert "max(" in source  # arithmetic clamps only
     assert "export" not in {name.lower() for name in functions} - {
         "battery_power_for_export_kw"
