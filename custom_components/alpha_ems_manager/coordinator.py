@@ -234,6 +234,7 @@ from .const import (
     CONF_EXECUTION_POST_STOP_PEAK_SHADOW,
     CONF_EXECUTION_SINGLE_AUTHORITY,
     CONF_EXECUTION_STOP_ON_LIVE_HOLD,
+    CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
     CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
@@ -345,6 +346,7 @@ from .const import (
     DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW,
     DEFAULT_EXECUTION_SINGLE_AUTHORITY,
     DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD,
+    DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_POWER_SIGN,
@@ -2310,6 +2312,11 @@ class SourceConfig:
     execution_single_authority: bool = DEFAULT_EXECUTION_SINGLE_AUTHORITY
     #: Stop-on-live-hold switch (default off): a live hold stops an own run.
     execution_stop_on_live_hold: bool = DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD
+    #: Wait-for-dispatch-inactive switch (default off). Plumbing only: nothing
+    #: reads it yet.
+    execution_stop_wait_dispatch_inactive: bool = (
+        DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE
+    )
     execution_post_stop_peak_shadow: bool = DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW
     #: Quarter-start SoC anchor switch (default off). Plumbing only: the bridge
     #: snapshot carries it, nothing reads it yet.
@@ -2562,6 +2569,13 @@ class SourceConfig:
                 value(
                     CONF_EXECUTION_STOP_ON_LIVE_HOLD,
                     DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD,
+                )
+                is True
+            ),
+            execution_stop_wait_dispatch_inactive=(
+                value(
+                    CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
+                    DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
                 )
                 is True
             ),
