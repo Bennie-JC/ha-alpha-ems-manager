@@ -121,3 +121,32 @@ def test_alt_slots_are_not_carried_across_a_restart() -> None:
     attrs = {attribute for _key, attribute in _OPEN_INTEGRATION_SLOTS}
     assert "_alt_import_accumulator" not in attrs
     assert "_alt_export_accumulator" not in attrs
+
+
+async def test_grid_p1_net_is_kept_without_alt_source(
+    hass, config_data, source_entities, frank, live_surface, monkeypatch
+) -> None:
+    """AC-4: the P1 net exists while meter_basis_for stays no_alt_source."""
+    coordinator, start = await _start(hass, config_data, frank, monkeypatch, False)
+    _feed(hass, coordinator, start, 525, 500, 7)
+    assert coordinator.meter_basis_for(start) == (None, "no_alt_source")
+    net = coordinator.grid_p1_net_for(start)
+    assert net == pytest.approx(0.13125, abs=1e-4)
+    row = history_entry(_trace(start), None, (None, "no_alt_source"), None, None, net)
+    assert row["grid_net_kwh"] == pytest.approx(0.13125, abs=1e-4)
+    assert row["grid_net_source"] == "p1_integral"
+    assert row["meter_basis_reason"] == "no_alt_source"
+
+
+async def test_grid_p1_net_is_none_for_low_coverage_or_unknown_quarter(
+    hass, config_data, source_entities, frank, live_surface, monkeypatch
+) -> None:
+    """AC-2: a partly seen quarter gives None, never 0."""
+    coordinator, start = await _start(hass, config_data, frank, monkeypatch, False)
+    for i in range(4):
+        set_sensor(hass, GRID_POWER, 525 if i == 3 else "unavailable", "W", "power")
+        coordinator._sample(start + timedelta(minutes=5 * i))
+    set_sensor(hass, GRID_POWER, 525, "W", "power")
+    coordinator._sample(start + timedelta(minutes=20))
+    assert coordinator.grid_p1_net_for(start) is None
+    assert coordinator.grid_p1_net_for(start + timedelta(days=1)) is None

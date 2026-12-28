@@ -230,6 +230,9 @@ HISTORY_FIELDS = {
     "export_price_eur_kwh",
     "market_price_eur_kwh",
     "grid_net_kwh",
+    "grid_net_source",
+    "grid_net_sample_mean_kwh",
+    "grid_net_samples",
     "price_estimated",
     "price_estimated_reason",
     "measured_battery_kw",
@@ -1015,3 +1018,42 @@ async def test_old_format_row_without_the_keys_still_loads(
     block = _quarter_history_block(SimpleNamespace(evidence_store=fresh))
     assert len(block["quarters"]) == 2
     assert len(json.dumps(block)) < 20_000
+
+
+def test_history_entry_p1_integral_wins_and_keeps_the_mean() -> None:
+    """AC-1, AC-3, AC-5: a spike makes the sample mean differ from the integral."""
+    row = history_entry(
+        _trace(measured_grid_kw=2.0, grid_samples=15), grid_p1_net_kwh=0.047
+    )
+    assert row["grid_net_kwh"] == 0.047
+    assert row["grid_net_source"] == "p1_integral"
+    assert row["grid_net_sample_mean_kwh"] == 0.5
+    assert row["grid_net_samples"] == 15
+
+
+def test_history_entry_falls_back_to_the_sample_mean() -> None:
+    """AC-2, AC-7: no P1 value (low coverage or not closed yet) never raises."""
+    row = history_entry(_trace(measured_grid_kw=2.0), grid_p1_net_kwh=None)
+    assert row["grid_net_kwh"] == 0.5
+    assert row["grid_net_source"] == "sample_mean"
+    late = history_entry(_trace(measured_grid_kw=2.0), grid_p1_net_kwh=-0.1)
+    assert late["grid_net_kwh"] == -0.1
+    assert late["grid_net_source"] == "p1_integral"
+
+
+def test_history_entry_without_any_grid_value_and_keys_in_every_row() -> None:
+    """AC-2, AC-3: both unknown gives None; every row type carries the keys."""
+    from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
+        no_plan_history_entry,
+        no_trace_history_entry,
+    )
+
+    rows = [
+        history_entry(_trace(measured_grid_kw=None)),
+        no_trace_history_entry(T0),
+        no_plan_history_entry(T0, None),
+    ]
+    for row in rows:
+        assert row["grid_net_kwh"] is None
+        for key in ("grid_net_source", "grid_net_sample_mean_kwh", "grid_net_samples"):
+            assert key in row and row[key] is None

@@ -6109,6 +6109,8 @@ class ShadowRunner:
                 execution["outage"] = True
             basis = getattr(coordinator, "meter_basis_for", None)
             meter_basis = basis(trace.slot_start) if callable(basis) else (None, None)
+            p1_net = getattr(coordinator, "grid_p1_net_for", None)
+            grid_p1_net = p1_net(trace.slot_start) if callable(p1_net) else None
             raw_flow = self._raw_flow(coordinator, trace.slot_start)
             entries = (
                 (SECTION_PLANS, plan_entry(trace, self.committed_samples)),
@@ -6121,6 +6123,7 @@ class ShadowRunner:
                         meter_basis,
                         raw_flow,
                         self._history_prices(coordinator, trace, tz),
+                        grid_p1_net,
                     ),
                 ),
             )

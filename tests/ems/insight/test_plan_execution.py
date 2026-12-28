@@ -1438,3 +1438,8 @@ def test_summary_daily_not_executed_follows_the_latest_plan_day() -> None:
     block = trace.summary()["daily_not_executed"]
     assert block["day"] == T0.date().isoformat()
     assert block["charge"]["not_executed_quarters"] == 1
+
+
+def test_grid_samples_counts_the_instant_grid_samples() -> None:
+    q = _powered(_Metered(), 3.0)
+    assert q.grid_samples == 15

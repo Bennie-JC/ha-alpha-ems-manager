@@ -226,6 +226,7 @@ def history_entry(
     meter_basis: tuple[float | None, str | None] = (None, None),
     raw_flow: tuple[float, float] | None = None,
     prices: tuple[Any, Any, Any, Any] | None = None,
+    grid_p1_net_kwh: float | None = None,
 ) -> dict[str, Any]:
     """The ``quarter_history`` row: plain numbers, strings, bools or None.
 
@@ -246,8 +247,12 @@ def history_entry(
     had an EMS battery command.
     ``prices`` is ``(export_price, market_price, price_estimated,
     price_estimated_reason)`` (None: all unknown). ``grid_net_kwh`` is
-    ``measured_grid_kw * 0.25`` (import positive, export negative): a net mean of
-    instant samples, so approximate; None when the grid power is unknown.
+    the P1 quarter integral (import minus export kWh, ``grid_p1_net_kwh``) when
+    it is a number, with ``grid_net_source`` ``p1_integral``; otherwise
+    ``measured_grid_kw * 0.25`` (``sample_mean``, an approximate equal-weight mean
+    of instant samples), None when neither is known. Import is positive, export
+    negative. ``grid_net_sample_mean_kwh`` always holds the sample mean and
+    ``grid_net_samples`` its sample count (None when unknown). Diagnostics only.
     """
     export_price, market_price, estimated, estimated_reason = prices or (
         None,
@@ -256,6 +261,13 @@ def history_entry(
         None,
     )
     grid_kw = getattr(trace, "measured_grid_kw", None)
+    sample_mean = grid_kw * _QUARTER_H if _is_number(grid_kw) else None
+    if _is_number(grid_p1_net_kwh):
+        grid_net, grid_source = float(grid_p1_net_kwh), "p1_integral"
+    elif sample_mean is not None:
+        grid_net, grid_source = sample_mean, "sample_mean"
+    else:
+        grid_net, grid_source = None, None
     planned = trace.planned_battery_kwh
     soc_delta, soc_mismatch = soc_cross_check(
         trace.measured_battery_kwh,
@@ -280,7 +292,10 @@ def history_entry(
         "price": trace.price,
         "export_price_eur_kwh": export_price if _is_number(export_price) else None,
         "market_price_eur_kwh": market_price if _is_number(market_price) else None,
-        "grid_net_kwh": grid_kw * _QUARTER_H if _is_number(grid_kw) else None,
+        "grid_net_kwh": grid_net,
+        "grid_net_source": grid_source,
+        "grid_net_sample_mean_kwh": sample_mean,
+        "grid_net_samples": getattr(trace, "grid_samples", None),
         "price_estimated": estimated,
         "price_estimated_reason": estimated_reason,
         "measured_battery_kw": trace.measured_battery_kw,
@@ -356,6 +371,9 @@ def no_trace_history_entry(
         "export_price_eur_kwh": None,
         "market_price_eur_kwh": None,
         "grid_net_kwh": None,
+        "grid_net_source": None,
+        "grid_net_sample_mean_kwh": None,
+        "grid_net_samples": None,
         "price_estimated": None,
         "price_estimated_reason": None,
         "measured_battery_kw": measured_battery_kw,

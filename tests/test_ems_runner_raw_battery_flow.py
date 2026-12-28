@@ -185,3 +185,30 @@ async def test_failing_lookups_still_store_the_quarter(hass: Any) -> None:
     assert row["market_price_eur_kwh"] is None
     assert row["price_estimated"] is None
     assert row["price_estimated_reason"] == "no_plan_input_record"
+
+
+@pytest.mark.parametrize(
+    ("p1_net", "kwh", "source"),
+    [(0.047, 0.047, "p1_integral"), (None, 0.025, "sample_mean")],
+)
+async def test_history_row_takes_the_p1_net_of_the_same_slot(
+    hass: Any, p1_net: float | None, kwh: float, source: str
+) -> None:
+    """AC-7: a P1 value for the slot wins; a missing one falls back, no raise."""
+    store = EmsEvidenceStore(hass, "e", now=lambda: T0)
+    await store.async_load()
+    seen: list[Any] = []
+
+    def p1_for(slot: Any) -> float | None:
+        seen.append(slot)
+        return p1_net
+
+    coordinator = SimpleNamespace(evidence_store=store, grid_p1_net_for=p1_for)
+    ShadowRunner()._record_closed_quarter(
+        coordinator, _trace(measured_grid_kw=0.1), UTC
+    )
+    assert seen == [T0]
+    row = store.get_day(DAY)["quarter_history"]["quarters"]["10:00"]
+    assert row["grid_net_kwh"] == pytest.approx(kwh)
+    assert row["grid_net_source"] == source
+    assert row["grid_net_sample_mean_kwh"] == pytest.approx(0.025)
