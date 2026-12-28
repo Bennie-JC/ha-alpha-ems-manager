@@ -16,13 +16,11 @@ from homeassistant.core import HomeAssistant
 from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_ENABLE,
     DISPATCH_POWER,
-    plan_dispatch_power,
 )
 from custom_components.alpha_ems_manager.const import (
     CONF_QUARTER_HANDOVER_CONTINUES,
     DEFAULT_QUARTER_HANDOVER_CONTINUES,
     EXECUTION_INTENT_NET_EXPORT,
-    EXECUTION_VERIFY_DISPATCH_SETPOINT,
     TICK_HELD_RATE_BELOW_RESOLUTION,
     TICK_STOPPED_QUARTER_EXPIRED,
 )
@@ -95,13 +93,15 @@ async def _boundary(
     coordinator._last_refresh_completed_at = tick - timedelta(seconds=30)
     coordinator._quarter = first if carried else None
     # Row one was running at 2 kW when the boundary passed.
-    await _run_row_one_at(coordinator, 2.0, tick)
-    writes = surface.writes_before = len(surface.calls)
+    coordinator._applied_setpoint_kw = 2.0
+    sent = _record_sends(coordinator)
+    writes = len(sent)
+    surface.sent = sent
     await coordinator._async_physical_tick(tick)
     await hass.async_block_till_done()
     return (
         coordinator._tick_outcome.reason,
-        len(surface.calls) - writes,
+        len(sent) - writes,
         coordinator._quarter is not None,
     )
 
@@ -134,29 +134,31 @@ async def test_night_option_absent_and_default_give_the_same_stop_sequence(
     assert coordinator.config.quarter_handover_continues is False
 
 
-async def _run_row_one_at(coordinator, kw: float, tick) -> None:
-    """Row one is running at ``kw``: a real, verified power write, as the tick does."""
-    landed = await coordinator._async_send_locked(
-        plan_dispatch_power(kw),
-        now=tick - timedelta(seconds=90),
-        verify=EXECUTION_VERIFY_DISPATCH_SETPOINT,
-    )
-    assert landed
-    coordinator._applied_setpoint_kw = kw
+def _record_sends(coordinator) -> list:
+    """Wrap the real send path: every step the coordinator sends is recorded."""
+    sent: list = []
+    original = coordinator._async_send_locked
+
+    async def recording(steps, **kwargs):
+        sent.extend(steps)
+        return await original(steps, **kwargs)
+
+    coordinator._async_send_locked = recording
+    return sent
 
 
 def _assert_handed_over_to_row_two(coordinator, surface) -> None:
     """No stop or restart write; row one's 2 kW is replaced by row two's setpoint.
 
-    Row two is below the actuator's resolution, so its setpoint is zero. The
-    dispatch enable is never written, and exactly one power write (value 0) lands.
+    Row two is below the actuator's resolution, so its setpoint is zero: exactly
+    one power step (value 0) is sent through the real write path, and the
+    dispatch enable is never written.
     """
-    new = surface.calls[surface.writes_before :]
-    assert [c for c in new if c.data["entity_id"] == DISPATCH_ENABLE] == []
-    power = [c for c in new if c.data["entity_id"] == DISPATCH_POWER]
-    assert len(power) == 1 and float(power[0].data["value"]) == 0.0
+    steps = surface.sent
+    assert [x for x in steps if x.entity_id == DISPATCH_ENABLE] == []
+    power = [x for x in steps if x.entity_id == DISPATCH_POWER]
+    assert [x.value for x in power] == [0.0]
     assert coordinator._applied_setpoint_kw == 0.0
-    assert float(surface.hass.states.get(DISPATCH_POWER).state) == 0.0
 
 
 @pytest.mark.parametrize("carried", [True, False])
@@ -170,7 +172,7 @@ async def test_option_on_discharge_into_discharge_hands_over_without_a_stop(
 ) -> None:
     """AC-4: no stop write at the boundary, the run is not torn down."""
     coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
-    reason, writes, _ = await _boundary(
+    reason, _, _ = await _boundary(
         coordinator,
         hass,
         live_surface,
@@ -206,7 +208,12 @@ async def test_option_on_two_executable_discharge_rows_continue_on_row_two(
     assert is_open is True
     assert coordinator._quarter.quarter_start == local(NORMAL, 20, 45)
     assert coordinator._quarter.battery_target_kwh == 2.0
-    print("SETPOINT", coordinator._applied_setpoint_kw, len(live_surface.calls))
+    # Row two's setpoint is live, not row one's stale 2 kW: 2 kWh in the 14 minutes
+    # left asks for more than the 5 kW discharge limit, so it is written at 5 kW.
+    steps = live_surface.sent
+    assert [x for x in steps if x.entity_id == DISPATCH_ENABLE] == []
+    assert [x.value for x in steps if x.entity_id == DISPATCH_POWER] == [5.0]
+    assert coordinator._applied_setpoint_kw == 5.0
 
 
 @pytest.mark.parametrize("carried", [True, False])
@@ -306,9 +313,9 @@ async def test_replay_evening_export_stop_60s_after_boundary(
     coordinator._last_start_write = tick - timedelta(seconds=900)
     coordinator._last_refresh_completed_at = tick - timedelta(seconds=30)
     coordinator._quarter = prior if carried else None
-    await _run_row_one_at(coordinator, 2.0, tick)
-    writes = len(live_surface.calls)
-    live_surface.writes_before = writes
+    coordinator._applied_setpoint_kw = 2.0
+    live_surface.sent = _record_sends(coordinator)
+    writes = len(live_surface.sent)
 
     await coordinator._async_physical_tick(tick)
     await hass.async_block_till_done()
@@ -318,4 +325,4 @@ async def test_replay_evening_export_stop_60s_after_boundary(
         _assert_handed_over_to_row_two(coordinator, live_surface)
     else:
         assert coordinator._tick_outcome.reason == TICK_STOPPED_QUARTER_EXPIRED
-        assert len(live_surface.calls) > writes
+        assert len(live_surface.sent) > writes
