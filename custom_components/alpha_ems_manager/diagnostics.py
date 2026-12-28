@@ -323,6 +323,9 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
         block.update(extra)
     block["last_stop"] = getattr(coordinator, "last_stop", None)
     block["recent_stops"] = list(getattr(coordinator, "recent_stops", None) or [])
+    block["live_hold_conflicts"] = list(
+        getattr(coordinator, "live_hold_conflicts", None) or []
+    )
     block["published_age_s"] = _published_age_s(block.get("published_at"))
     return block
 

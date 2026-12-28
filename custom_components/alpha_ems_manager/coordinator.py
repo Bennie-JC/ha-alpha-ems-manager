@@ -119,6 +119,8 @@ from .backup_reserve import (
     FINANCIAL_MAX_RAISE_S,
     FINANCIAL_RELEASE_MIN_BENEFIT_EUR,
     GUARD_INVERTER,
+    KIND_FINANCIAL,
+    KIND_FINANCIAL_REASSERT,
     READBACK_REFRESH_S,
     UNLOAD_KEPT,
     UNLOAD_PATHS,
@@ -230,6 +232,7 @@ from .const import (
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_POWER_ENTITY,
     CONF_EXECUTION_SINGLE_AUTHORITY,
+    CONF_EXECUTION_STOP_ON_LIVE_HOLD,
     CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
@@ -339,6 +342,7 @@ from .const import (
     DEFAULT_EMERGENCY_WINTER_END_MONTH,
     DEFAULT_EMERGENCY_WINTER_START_MONTH,
     DEFAULT_EXECUTION_SINGLE_AUTHORITY,
+    DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD,
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_POWER_SIGN,
@@ -682,7 +686,7 @@ from .ems.ev.sessions import (
     minutes_to_soc,
     power_profile,
 )
-from .ems.execution.decision import decision_at
+from .ems.execution.decision import decision_at, is_hold_decision
 from .ems.execution.export_gate import (
     battery_export_block_reason,
     option_block_reason,
@@ -2298,6 +2302,8 @@ class SourceConfig:
     dry_run: bool = DEFAULT_DRY_RUN
     #: Plan-authority switch (default off). Plumbing only: nothing reads it yet.
     execution_single_authority: bool = DEFAULT_EXECUTION_SINGLE_AUTHORITY
+    #: Stop-on-live-hold switch (default off). Declared only: nothing reads it yet.
+    execution_stop_on_live_hold: bool = DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD
     #: Quarter-start SoC anchor switch (default off). Plumbing only: the bridge
     #: snapshot carries it, nothing reads it yet.
     plan_quarter_start_soc_anchor: bool = DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR
@@ -2535,6 +2541,13 @@ class SourceConfig:
             execution_single_authority=(
                 value(
                     CONF_EXECUTION_SINGLE_AUTHORITY, DEFAULT_EXECUTION_SINGLE_AUTHORITY
+                )
+                is True
+            ),
+            execution_stop_on_live_hold=(
+                value(
+                    CONF_EXECUTION_STOP_ON_LIVE_HOLD,
+                    DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD,
                 )
                 is True
             ),
@@ -4173,6 +4186,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._recovery_kept_quarter: datetime | None = None
         #: Quarters (start, ISO) in which an attempt aborted: nothing starts in them.
         self._abandoned_quarters: list[str] = []
+        #: Shadow record of quarters whose live decision is a hold while an own
+        #: run is open (diagnostics only; nothing reads it for behaviour).
+        self._live_hold_conflicts: list[dict[str, Any]] = []
         #: Delivered energy as of each refresh, and the share of it that predates the
         #: publication now governing the run (#4400 AC-7 b).
         self._execution_delivered_log: list[tuple[datetime, float]] = []
@@ -4883,7 +4899,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _soc = self._read_soc_percent()
                 if _soc is not None:
                     financial = {**financial, "soc_pct": _soc}
+            seen = {
+                (e.get("at"), e.get("kind"))
+                for e in getattr(getattr(writer, "_real", None), "write_log", None)
+                or []
+            }
             await self._async_run_backup_reserve_step(writer, now, **financial)
+            self._note_reserve_hold_writes(writer, now, seen)
             self._note_reserve_refusal(writer, now)
         except Exception:
             _LOGGER.debug("Backup reserve step failed", exc_info=True)
@@ -6048,6 +6070,81 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ).total_seconds() <= PLAN_ADMISSION_LOOKBACK_SECONDS
 
     @callback
+    def _note_live_hold_conflict(self, now: datetime) -> None:
+        """Shadow: record a quarter whose live decision is a hold under an own run.
+
+        Diagnostics only: writes nothing, stops nothing, changes no return value.
+        One entry per quarter, bounded by ``MAX_ABORTED_CAMPAIGNS_REMEMBERED``.
+        """
+        try:
+            start = containing_quarter_start(now)
+            key = start.isoformat()
+            if any(
+                e["kind"] == "live_hold_flip" and e["quarter_start"] == key
+                for e in self._live_hold_conflicts
+            ):
+                return
+            live = self.current_quarter_decision(now)
+            if not is_hold_decision(live):
+                return
+            found, latched = latched_decision(self._decision_latch, now)
+            self._live_hold_conflicts.append(
+                {
+                    "kind": "live_hold_flip",
+                    "quarter_start": key,
+                    "detected_at": now.isoformat(),
+                    "latched_action": (
+                        getattr(latched, "action", None) if found else None
+                    ),
+                    "live_decision": live.action,
+                    "hold_reason": live.hold_reason,
+                    "would_stop": True,
+                }
+            )
+            del self._live_hold_conflicts[:-MAX_ABORTED_CAMPAIGNS_REMEMBERED]
+        except Exception:  # noqa: BLE001 - a shadow record must never break the tick
+            _LOGGER.debug("live hold shadow check failed", exc_info=True)
+
+    @callback
+    def _note_reserve_hold_writes(
+        self, writer: Any, now: datetime, seen: set[tuple[Any, Any]]
+    ) -> None:
+        """Shadow: record a hold-reserve write made while an own run is open.
+
+        ``seen`` is the write log before the step, so only writes of this step
+        count. Reads the writer's log only: no write, nothing suppressed.
+        """
+        try:
+            log = getattr(getattr(writer, "_real", None), "write_log", None) or []
+            fresh = [
+                e
+                for e in log
+                if (e.get("at"), e.get("kind")) not in seen
+                and e.get("kind") in (KIND_FINANCIAL, KIND_FINANCIAL_REASSERT)
+            ]
+            if not fresh or self._authority_run_id() is None:
+                return
+            key = containing_quarter_start(now).isoformat()
+            for e in fresh:
+                self._live_hold_conflicts.append(
+                    {
+                        "kind": "reserve_hold_during_charge",
+                        "quarter_start": key,
+                        "detected_at": now.isoformat(),
+                        "reserve_pct": e.get("level"),
+                        "written_at": e.get("at"),
+                    }
+                )
+            del self._live_hold_conflicts[:-MAX_ABORTED_CAMPAIGNS_REMEMBERED]
+        except Exception:  # noqa: BLE001 - a shadow record must never break the step
+            _LOGGER.debug("reserve hold shadow check failed", exc_info=True)
+
+    @property
+    def live_hold_conflicts(self) -> list[dict[str, Any]]:
+        """Return the shadow live-hold conflicts, oldest first, read-only."""
+        return [dict(item) for item in self._live_hold_conflicts]
+
+    @callback
     def _recovery_hold_exempt(self, now: datetime, running: bool) -> bool:
         """Shared by tick and refresh: a running recovery run beside a hold (#4401)."""
         plan = self.battery_plan
@@ -6316,6 +6413,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._note_tick(now, TICK_SKIPPED_OWNERSHIP)
             return
 
+        self._note_live_hold_conflict(now)
         if self._decision_hold_stops(now) and not self._recovery_hold_exempt(now, True):
             # #4401: the decision latched for this quarter is a hold, and the
             # running dispatch is our own charge or export. Row scope: never an

@@ -166,6 +166,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "own_price_source_order",
         "permit_airco",
         "execution_single_authority",
+        "execution_stop_on_live_hold",
         "plan_quarter_start_soc_anchor",
         "permit_battery",
         "permit_boiler",

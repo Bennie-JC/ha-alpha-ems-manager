@@ -145,6 +145,8 @@ bevroren schema vanaf de volgende kwartiergrens, en `execution_splice` meldt of 
 publicatie (`from_plan_id`, `from_revision`, `at`) en of er een rij veranderde (`rows_changed`). Het is `null` zolang
 de optie uit staat.
 
+**Is het plan onder een lopende lading naar hold gedraaid?** De optie `execution_stop_on_live_hold` (pagina *Regelmodus en toestemmingen*) staat standaard uit en verandert nu niets: ze is gereserveerd voor een latere fix. Los daarvan toont `execution.live_hold_conflicts` elk kwartier waarin de live beslissing een hold is (`hold`, of `self_consume` met `hold_not_executable`) terwijl een eigen laadrun open staat. Vermeldingen hebben een `kind`. `live_hold_flip` (de live beslissing is een hold onder een gelatchte lading) heeft `quarter_start`, `detected_at`, `latched_action`, `live_decision`, `hold_reason` en `would_stop` (altijd `true`: wat de latere fix zou hebben gedaan). `reserve_hold_during_charge` (een hold-verhoging van de back-upreserve terwijl een eigen laadrun open staat) heeft `quarter_start`, `detected_at`, `reserve_pct` en `written_at`. De lijst is alleen een schaduwregistratie, bevat één vermelding per kwartier en bewaart de nieuwste 64.
+
 ---
 
 ## Is een run gestopt voordat zijn rij afliep? (`early_stop`-records)

@@ -145,6 +145,8 @@ the frozen schedule from the next quarter boundary, and `execution_splice` repor
 publication (`from_plan_id`, `from_revision`, `at`) and whether any row changed (`rows_changed`). It is `null` while the
 option is off.
 
+**Did the plan flip to a hold under a running charge?** The option `execution_stop_on_live_hold` (page *Control mode and permits*) is off by default and changes nothing yet: it is reserved for a later fix. Independent of it, `execution.live_hold_conflicts` lists each quarter in which the live decision is a hold (`hold`, or `self_consume` with `hold_not_executable`) while an own charge run is open. Entries have a `kind`. `live_hold_flip` (the live decision is a hold under a latched charge) has `quarter_start`, `detected_at`, `latched_action`, `live_decision`, `hold_reason` and `would_stop` (always `true`: what the later fix would have done). `reserve_hold_during_charge` (a hold raise of the backup reserve written while an own charge run is open) has `quarter_start`, `detected_at`, `reserve_pct` and `written_at`. The list is a shadow record only, holds one entry per quarter and keeps the newest 64.
+
 ---
 
 ## Was a run stopped before its row ended? (`early_stop` records)
