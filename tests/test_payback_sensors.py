@@ -37,11 +37,16 @@ from custom_components.alpha_ems_manager.sensor import (
     _payback_descriptions,
 )
 from custom_components.alpha_ems_manager.sensor_provider import (
+    _REALISED_DAY_SOURCES,
     NET_RETURN_AFTER_WEAR_KEY,
     PAYBACK_DEVICE_KEYS,
     PAYBACK_TOTAL_KEY,
     SAVINGS_NO_BATTERY_KEY,
     UNAVAILABLE_REASONS,
+    _device_returns,
+    device_realised_days,
+    measured_return_devices,
+    measured_sealed_days,
     net_return_after_wear_reading,
     payback_attributes,
     payback_reading,
@@ -761,3 +766,46 @@ def test_boiler_keeps_no_realised_benefit_and_shows_its_investment():
     assert attrs["investment_eur"] == 800.0
     assert attrs["realised_net_saving_eur"] is None
     assert attrs["annual_return_reason"] == REASON_NO_REALISED_BENEFIT
+
+
+def test_device_realised_days_seam_wraps_the_battery_ledger():
+    days = [_day(i) for i in range(5)]
+    coord = _coordinator(days, config=BATTERY_CONFIG)
+    assert device_realised_days(coord, "battery") == measured_sealed_days(coord)
+    assert device_realised_days(coord, "pv") is None
+    assert device_realised_days(coord, "boiler") is None
+    assert measured_return_devices() == frozenset({"battery"})
+
+
+def test_pv_and_boiler_keep_no_realised_benefit_without_a_source():
+    config = {
+        **BATTERY_CONFIG,
+        "pv_investment_eur": 8000.0,
+        "boiler_investment_eur": 3000.0,
+    }
+    coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=config)
+    returns, _sealed, _reason = _device_returns(coord, TODAY)
+    assert set(returns) == {"battery"}
+    for key in ("payback_pv", "payback_boiler"):
+        reading_ = payback_reading(coord, key, TODAY)
+        assert reading_.value is None
+        assert reading_.reason == REASON_NO_REALISED_BENEFIT
+    total = payback_attributes(coord, PAYBACK_TOTAL_KEY, TODAY)
+    assert {"pv", "boiler"} <= set(total["devices_without_measured_return"])
+
+
+def test_a_registered_pv_source_is_included_and_removal_restores_the_default():
+    config = {**BATTERY_CONFIG, "pv_investment_eur": 8000.0}
+    coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=config)
+    _REALISED_DAY_SOURCES["pv"] = lambda _c: tuple(_day(i) for i in range(MIN_DAYS))
+    try:
+        returns, _sealed, _reason = _device_returns(coord, TODAY)
+        assert set(returns) == {"battery", "pv"}
+        assert payback_reading(coord, "payback_pv", TODAY).value is not None
+    finally:
+        del _REALISED_DAY_SOURCES["pv"]
+    returns, _sealed, _reason = _device_returns(coord, TODAY)
+    assert set(returns) == {"battery"}
+    assert (
+        payback_reading(coord, "payback_pv", TODAY).reason == REASON_NO_REALISED_BENEFIT
+    )
