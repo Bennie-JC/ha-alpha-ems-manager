@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "data_version": 22,
-  "generated_at": "2026-12-25T00:00:00+00:00",
+  "data_version": 23,
+  "generated_at": "2026-12-28T00:00:00+00:00",
   "statutory_rules": [
     {
       "year": 2026,
@@ -64,15 +64,15 @@
         },
         {
           "kind": "fixed_monthly",
-          "value": 7.0,
+          "value": 7.25,
           "unit": "eur",
           "incl_vat": true,
           "condition": null,
           "confirmed": false,
           "status": "assumed",
-          "source_url": "https://www.frankenergie.nl/nl/bang-voor-dynamisch5",
-          "source_date": "2026-12-16",
-          "note": "Unconfirmed: the page states 'Vaste vergoeding van €7 euro per maand'; its example breakdown shows 84.00 per year (12 x 7). VAT basis is incl. 21% VAT, derived from Frank's worked example (2400 kWh x 0.01815 = 43.56, i.e. 0.015 x 1.21, shown rounded as 0.0182) and supported by a secondary source. Frank itself states no VAT basis. Sources: https://www.frankenergie.nl/nl/bang-voor-dynamisch5 (checked 2026-12-16) and https://jouweigenenergie.nl/en/energieprijzen/ (checked 2026-12-14; fee 0.0182/kWh incl. VAT, excl. energy tax; fixed fee 7.00 per month incl. VAT; valid since 2026-09-28). calculator.py counts only confirmed fixed_monthly components, so this value stays out of the cost sensors until confirmed."
+          "source_url": "https://frankenergie.nl/nl/dynamisch-energiecontract/dynamisch-energiecontract-vergelijken",
+          "source_date": "2026-12-28",
+          "note": "Unconfirmed: the Frank compare page (https://frankenergie.nl/nl/dynamisch-energiecontract/dynamisch-energiecontract-vergelijken, checked 2026-12-28) shows 7.25 EUR per month and gives no validity date, so the value is not confirmed for 2026. Earlier reading of 7.00: the page states 'Vaste vergoeding van €7 euro per maand'; its example breakdown shows 84.00 per year (12 x 7). VAT basis is incl. 21% VAT, derived from Frank's worked example (2400 kWh x 0.01815 = 43.56, i.e. 0.015 x 1.21, shown rounded as 0.0182) and supported by a secondary source. Frank itself states no VAT basis. Sources: https://www.frankenergie.nl/nl/bang-voor-dynamisch5 (checked 2026-12-16) and https://jouweigenenergie.nl/en/energieprijzen/ (checked 2026-12-14; fee 0.0182/kWh incl. VAT, excl. energy tax; fixed fee 7.00 per month incl. VAT; valid since 2026-09-28). calculator.py counts only confirmed fixed_monthly components, so this value stays out of the cost sensors until confirmed."
         },
         {
           "kind": "feed_in_bonus",
@@ -82,7 +82,9 @@
           "condition": "frank_panel_control_daytime",
           "confirmed": false,
           "status": "assumed",
-          "note": "Unconfirmed: roughly 15% extra feed-in bonus, only when Frank may control the solar panels, during daytime. Stated on the same Frank page but not verified against an official tariff sheet, so it never counts in a computed price."
+          "note": "Unconfirmed: roughly 15% extra feed-in bonus, only when Frank may control the solar panels, during daytime. Stated on the same Frank page but not verified against an official tariff sheet, so it never counts in a computed price. Re-checked 2026-12-28 on the Frank knowledge-base page: it states the bonus of roughly 15% with no end date.",
+          "source_url": "https://frankenergie.nl/nl/kennisbank/zonnepanelen/terugleververgoeding",
+          "source_date": "2026-12-28"
         }
       ]
     },
@@ -147,6 +149,18 @@
           "source_url": "https://www.frankenergie.nl/nl/dynamisch-energiecontract/dynamisch-energiecontract-vergelijken",
           "source_date": "2026-12-21",
           "note": "Source quote: table row 'Vaste leveringsvergoeding (€/m) | € 7,25 | € 6,25 | € 5,99 | € 5,99 | € 8,50 | € 7,00' on the Frank dynamic contract comparison page (checked 2026-12-21); the first column is Frank (identified by elimination: the other columns are Zonneplan, Next Energy, Tibber, ANWB Energie, Eneco). The table is marked as updated April 2026. Frank states no VAT basis for this fee, so incl_vat=true is the nearest schema value. Frank published no explicit 2027 statement: the April 2026 value is assumed to hold for 2027. Supplier site currently shows 7.00 EUR/month (https://www.frankenergie.nl/nl/bang-voor-dynamisch5: 'Vaste vergoeding van €7 euro per maand', tariffs dated 03-01-2025, read 22-12-2026); re-confirmation from the official 2027 tariff sheet pending; neither page names 2027. The confirmed 7.25 stays in force and this note changes no calculation. Never read as 0. This does not block trading (fixed_monthly is a non-blocking kind)."
+        },
+        {
+          "kind": "feed_in_bonus",
+          "value": 0.15,
+          "unit": "fraction",
+          "incl_vat": false,
+          "condition": "frank_panel_control_daytime",
+          "confirmed": false,
+          "status": "assumed",
+          "source_url": "https://frankenergie.nl/nl/kennisbank/zonnepanelen/terugleververgoeding",
+          "source_date": "2026-12-28",
+          "note": "Unconfirmed: roughly 15% extra feed-in bonus, only when Frank may control the solar panels, during daytime. The Frank knowledge-base page (checked 2026-12-28) states the bonus with no end date; not verified against an official 2027 tariff sheet, so it never counts in a computed price."
         }
       ]
     },
@@ -300,7 +314,9 @@
           "condition": null,
           "confirmed": false,
           "note": "Evidence review run 2026-12-13: stays unconfirmed. The page states no VAT basis for this figure. Candidate evidence, retrieved 2026-12-13: Source quote: 'plus een inkoopvergoeding van €0,0180 per kWh voor stroom' (valid per 1 september 2026). The page does not state VAT for this figure; incl_vat=true is the nearest schema value. Retrieved 2026-12-13. An earlier evidence review of issue 500 reported 0.0248 EUR/kWh for this contract; the official page shows 0.0180, which is used.",
-          "status": "assumed"
+          "status": "assumed",
+          "source_url": "https://tibber.com/nl/energiecontract",
+          "source_date": "2026-12-28"
         },
         {
           "kind": "fixed_monthly",
@@ -310,7 +326,9 @@
           "condition": null,
           "confirmed": false,
           "note": "Evidence review run 2026-12-13: stays unconfirmed. The page states no VAT basis for this figure. Candidate evidence, retrieved 2026-12-13: Source quote: 'Per 1 september 2026 zijn je enige vaste kosten bij Tibber €6,99 per maand voor stroom'. VAT not stated; incl_vat=true is the nearest schema value. Retrieved 2026-12-13.",
-          "status": "assumed"
+          "status": "assumed",
+          "source_url": "https://tibber.com/nl/energiecontract",
+          "source_date": "2026-12-28"
         },
         {
           "kind": "feed_in_fee_per_kwh",
@@ -400,7 +418,9 @@
           "condition": null,
           "confirmed": false,
           "note": "Evidence review run 2026-12-13: stays unconfirmed. The page states no VAT basis and no date. Candidate evidence, retrieved 2026-12-13: Source quote: 'Bij ANWB Energie bedragen de vaste leveringskosten voor stroom €8,50 ... per aansluiting per maand'. The page carries no date and no VAT statement; incl_vat=true is the nearest schema value. Retrieved 2026-12-13.",
-          "status": "assumed"
+          "status": "assumed",
+          "source_url": "https://www.anwb.nl/energie/vaste-leveringskosten-energie",
+          "source_date": "2026-12-28"
         },
         {
           "kind": "purchase_markup",
@@ -409,8 +429,10 @@
           "incl_vat": true,
           "condition": null,
           "confirmed": false,
-          "note": "Evidence review run 2026-12-13: stays unconfirmed. The page states no VAT basis, and the asterisk changes the figure per 2027-01-01. Candidate evidence, retrieved 2026-12-13: Source https://www.anwb.nl/energie/wat-kost-1-kwh, quote: 'betaal je over elke kilowattuur altijd de inkoopkosten (€0,018*)'; the asterisk lowers it per 2027-01-01 (see the 2027 profile). The page does not state VAT; incl_vat=true is the nearest schema value. Retrieved 2026-12-13.",
-          "status": "assumed"
+          "note": "Evidence review run 2026-12-13: stays unconfirmed. The page states no VAT basis, and the asterisk changes the figure per 2027-01-01. Candidate evidence, retrieved 2026-12-13: Source https://www.anwb.nl/energie/wat-kost-1-kwh, quote: 'betaal je over elke kilowattuur altijd de inkoopkosten (€0,018*)'; the asterisk lowers it per 2027-01-01 (see the 2027 profile). The page does not state VAT; incl_vat=true is the nearest schema value. Retrieved 2026-12-13. Re-checked 2026-12-28: the 0.018 figure was not found on https://www.anwb.nl/energie/vaste-leveringskosten-energie, so it stays unconfirmed.",
+          "status": "assumed",
+          "source_url": "https://www.anwb.nl/energie/vaste-leveringskosten-energie",
+          "source_date": "2026-12-28"
         }
       ]
     },
@@ -436,7 +458,7 @@
           "condition": null,
           "confirmed": false,
           "status": "assumed",
-          "note": "Unconfirmed: ANWB publishes a 2027 figure, but the page states no VAT basis. Source https://www.anwb.nl/energie/wat-kost-1-kwh, quote: 'Per 1 januari 2027 verlagen wij onze inkoopkosten per kWh naar € 0,015 voor aansluitingen zonder teruglevering en € 0,017 voor aansluitingen mét teruglevering.' Retrieved 2026-12-16. The 0.017 figure applies to connections with feed-in, as for an EMS user with solar or a battery. This is the published 2027 value, not a copy of 2026 (0.018).",
+          "note": "Unconfirmed: ANWB publishes a 2027 figure, but the page states no VAT basis. Source https://www.anwb.nl/energie/wat-kost-1-kwh, quote: 'Per 1 januari 2027 verlagen wij onze inkoopkosten per kWh naar € 0,015 voor aansluitingen zonder teruglevering en € 0,017 voor aansluitingen mét teruglevering.' Retrieved 2026-12-16. The 0.017 figure applies to connections with feed-in, as for an EMS user with solar or a battery. This is the published 2027 value, not a copy of 2026 (0.018). Re-checked 2026-12-28: the 0.017 figure was not found on https://www.anwb.nl/energie/vaste-leveringskosten-energie, so it stays unconfirmed.",
           "source_url": "https://www.anwb.nl/energie/wat-kost-1-kwh",
           "source_date": "2026-12-16"
         },
@@ -573,8 +595,8 @@
           "confirmed": false,
           "status": "assumed",
           "source_url": "https://www.nextenergy.nl/2027",
-          "source_date": "2026-12-25",
-          "note": "Unconfirmed, cap only. Source https://www.nextenergy.nl/2027, quote: 'Per 1 januari 2027 is de Zonnebonus maximaal EUR 75 per contractjaar'. The value is the cap per contract year, not a rate: the bonus percentage is not published and the contract confirmation may state another maximum. The bonus lapses with a battery, V2G or a wind turbine, and the EMS user has a battery. Effective 2027-01-01. Retrieved 2026-12-25. Never priced per kWh and never used in planning or the comparison."
+          "source_date": "2026-12-28",
+          "note": "Unconfirmed, cap only. Source https://www.nextenergy.nl/2027, quote: 'Per 1 januari 2027 is de Zonnebonus maximaal EUR 75 per contractjaar'. The value is the cap per contract year, not a rate: the bonus percentage is not published and the contract confirmation may state another maximum. The bonus lapses with a battery, V2G or a wind turbine, and the EMS user has a battery. Effective 2027-01-01. Retrieved 2026-12-25. Never priced per kWh and never used in planning or the comparison. Re-checked 2026-12-28: the page states the cap of EUR 75 per contract year. Stays unconfirmed: the calculator supports a bonus only per kWh."
         }
       ]
     }
