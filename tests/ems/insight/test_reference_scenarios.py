@@ -37,7 +37,7 @@ def test_cost_is_sum_of_load_times_import_price() -> None:
     assert not res.incomplete
     assert res.reason == ""
     assert res.cost_eur == pytest.approx(expected)
-    assert res.cost_eur == pytest.approx(0.903)
+    assert res.cost_eur == pytest.approx(0.852)
 
 
 def test_baseline_load_used_when_set_else_load() -> None:

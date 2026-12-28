@@ -39,7 +39,9 @@ def no_solar_no_battery_cost(
     for i, (flow, price) in enumerate(zip(flows, prices, strict=True)):
         if price is None:
             return ReferenceCost(None, True, f"no import price for step {i}")
-        load = flow.load_kwh if flow.baseline_load_kwh is None else flow.baseline_load_kwh
+        load = (
+            flow.load_kwh if flow.baseline_load_kwh is None else flow.baseline_load_kwh
+        )
         if not math.isfinite(load) or not math.isfinite(price[0]):
             return ReferenceCost(None, True, f"non-finite load or price at step {i}")
         total += max(load, 0.0) * price[0]
