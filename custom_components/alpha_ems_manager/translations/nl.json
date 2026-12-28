@@ -1471,6 +1471,15 @@
     "steering_status_step_battery_action_not_executable": {
       "message": "Niets te doen: commando's gaan weg zodra het plan laden, ontladen of exporteren vraagt."
     },
+    "steering_status_blocker_battery_start_refused": {
+      "message": "Het plan vraagt een batterijcommando, maar de start is geweigerd ({refusal}); er is niets verstuurd."
+    },
+    "steering_status_blocker_battery_start_refused_deadman": {
+      "message": "Het plan vraagt een batterijcommando, maar de start is geweigerd omdat de korte dead-mantimer niet bevestigd is; er is niets verstuurd."
+    },
+    "steering_status_step_battery_start_refused": {
+      "message": "Wacht op het volgende kwartier, of zoek de weigering op in het dispatch-gaprapport (start_refused) en de controlegebeurtenissen."
+    },
     "steering_status_blocker_ev_not_planned": {
       "message": "Er is nog geen plan van de optimizer, dus er valt niets naar de EV-lader te sturen."
     },
@@ -2189,6 +2198,7 @@
           "battery_dry_run": "Batterij: proefdraaien",
           "battery_owner_not_automatic": "Batterij: niet automatisch",
           "battery_action_not_executable": "Batterij: nu niets te sturen",
+          "battery_start_refused": "Batterij: start geweigerd",
           "ev_not_planned": "EV: geen plan",
           "ev_recovering": "EV: plan herstelt",
           "ev_mode_not_active": "EV: Control Mode niet Live",

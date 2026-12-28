@@ -632,6 +632,8 @@ from .const import (
     START_REFUSAL_NO_SETPOINT,
     START_REFUSAL_SIGN_MISMATCH,
     START_REFUSAL_ZERO_SETPOINT,
+    START_REFUSED_EXPLANATION,
+    START_REFUSED_EXPLANATION_FALLBACK,
     STEERING_ALPHAESS_OWN,
     STEERING_EMS_LP,
     STOP_CLEANUP_REASON_REGISTER_INACTIVE,
@@ -14048,6 +14050,33 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             },
         )
         del self._control_events[MAX_CONTROL_EVENTS_REPORTED:]
+        self._note_start_refused(reason, quarter_floor(now))
+
+    @callback
+    def _note_start_refused(self, reason: str, quarter_start: datetime) -> None:
+        """File a ``start_refused`` gap record, once per quarter and reason (#4806).
+
+        Record only: no write path and no plan row is touched.
+        """
+        key = quarter_start.isoformat()
+        for record in self._dispatch_gap_records:
+            if (
+                record.get("kind") == "start_refused"
+                and record.get("quarter_start") == key
+                and record.get("reason") == reason
+            ):
+                return
+        self._note_dispatch_gap(
+            {
+                "kind": "start_refused",
+                "at": dt_util.utcnow().isoformat(),
+                "reason": reason,
+                "explanation": START_REFUSED_EXPLANATION.get(
+                    reason, START_REFUSED_EXPLANATION_FALLBACK
+                ),
+                "quarter_start": key,
+            }
+        )
 
     @callback
     def _note_advisory_arm_skipped(self, now: datetime, reason: str) -> None:

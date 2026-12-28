@@ -72,6 +72,8 @@ def _all_blockers(monkeypatch):
         + steering_blockers(replace(worst, lp_recovering=True))
         + steering_blockers(replace(worst, lp_recovery_timed_out=True))
         + steering_blockers(replace(worst, lp_recovering=True, lp_startup_check=True))
+        + steering_blockers(replace(worst, battery_start_refusal="sign_mismatch"))
+        + steering_blockers(replace(worst, battery_start_refusal="deadman_not_short"))
     )
 
 
@@ -467,3 +469,139 @@ def test_status_permit_matches_the_write_path_for_the_same_options() -> None:
         coordinator = _device_coordinator(**flags)
         devices = ss.status_report(coordinator)["devices"]
         assert devices["ev"]["permit"] is ev_permit(coordinator.entry.options), flags
+
+
+# -- refused start (#4807) ---------------------------------------------------
+
+_NOW = datetime(2026, 12, 28, 18, 7, tzinfo=UTC)
+
+
+def _refusal_coordinator(events, row_action="export"):
+    base = _device_coordinator()
+    base._control_events = events
+    base._row_action = row_action
+    return base
+
+
+def _refusal_event(at, reason="deadman_not_short", branch="start"):
+    return {
+        "at": at.isoformat(),
+        "state": reason,
+        "inhibit_reason": None,
+        "refusal": reason,
+        "branch": branch,
+    }
+
+
+@pytest.fixture
+def refusal_env(monkeypatch):
+    """Frozen clock; economic action idle (as during a refusal); row from the stub."""
+    monkeypatch.setattr(ss, "_executable_action", lambda c: False)
+    monkeypatch.setattr(ss.dt_util, "utcnow", lambda: _NOW)
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.sensor._lp_current_row_action",
+        lambda c: c._row_action,
+    )
+
+
+def _battery_codes(coordinator):
+    return [
+        b.code
+        for b in steering_blockers(ss.build_facts(coordinator))
+        if b.component == "battery"
+    ]
+
+
+def test_ac1_refused_start_in_the_open_quarter_names_the_refusal(refusal_env) -> None:
+    coordinator = _refusal_coordinator([_refusal_event(_NOW.replace(minute=2))])
+    facts = ss.build_facts(coordinator)
+    assert facts.battery_start_refusal == "deadman_not_short"
+    codes = _battery_codes(coordinator)
+    assert "battery.start_refused" in codes
+    assert "battery.action_not_executable" not in codes
+    report = ss.status_report(coordinator, _load("en"))
+    texts = {b["code"]: b for b in report["blockers"]}
+    assert "dead-man" in texts["battery.start_refused"]["reason"]
+    assert "battery.action_not_executable" not in texts
+    assert "no battery command" not in str(report["blockers"])
+    assert (
+        "refus" in texts["battery.start_refused"]["step"]
+        or "start" in (texts["battery.start_refused"]["step"])
+    )
+
+
+def test_ac1_other_reason_uses_the_generic_text(refusal_env) -> None:
+    coordinator = _refusal_coordinator(
+        [_refusal_event(_NOW.replace(minute=2), "sign_mismatch")]
+    )
+    blocker = next(
+        b
+        for b in steering_blockers(ss.build_facts(coordinator))
+        if b.code == "battery.start_refused"
+    )
+    assert dict(blocker.params) == {"refusal": "sign_mismatch"}
+    assert blocker.reason_key.endswith("start_refused")
+
+
+def test_ac2_refusal_from_an_earlier_quarter_keeps_the_normal_text(
+    refusal_env,
+) -> None:
+    coordinator = _refusal_coordinator(
+        [_refusal_event(_NOW.replace(minute=59, hour=17))]
+    )
+    assert ss.build_facts(coordinator).battery_start_refusal is None
+    codes = _battery_codes(coordinator)
+    assert "battery.action_not_executable" in codes
+    assert "battery.start_refused" not in codes
+
+
+def test_only_the_newest_start_branch_event_counts(refusal_env) -> None:
+    old = _refusal_event(_NOW.replace(minute=1), "sign_mismatch")
+    newer_other_branch = _refusal_event(_NOW.replace(minute=5), "x", branch="advisory")
+    newest_start = _refusal_event(_NOW.replace(minute=6), "deadman_not_short")
+    coordinator = _refusal_coordinator([newer_other_branch, newest_start, old])
+    assert ss.build_facts(coordinator).battery_start_refusal == "deadman_not_short"
+    # The newest start event is from an earlier quarter: the older in-quarter
+    # refusal behind it must not resurface.
+    stale = _refusal_event(_NOW.replace(hour=17, minute=50))
+    coordinator = _refusal_coordinator([stale, old])
+    assert ss.build_facts(coordinator).battery_start_refusal is None
+
+
+@pytest.mark.parametrize("row_action", ["idle", "hold"])
+def test_ac3_no_executable_row_keeps_the_no_command_blocker(
+    refusal_env, row_action
+) -> None:
+    coordinator = _refusal_coordinator(
+        [_refusal_event(_NOW.replace(minute=2))], row_action=row_action
+    )
+    assert ss.build_facts(coordinator).battery_start_refusal is None
+    codes = _battery_codes(coordinator)
+    assert "battery.action_not_executable" in codes
+    assert "battery.start_refused" not in codes
+
+
+def test_refusal_does_not_show_while_the_action_is_executable(
+    refusal_env, monkeypatch
+) -> None:
+    monkeypatch.setattr(ss, "_executable_action", lambda c: True)
+    coordinator = _refusal_coordinator([_refusal_event(_NOW.replace(minute=2))])
+    codes = _battery_codes(coordinator)
+    assert "battery.start_refused" not in codes
+    assert "battery.action_not_executable" not in codes
+
+
+@pytest.mark.parametrize("language", ["en", "nl"])
+def test_ac4_start_refused_texts_exist_in_both_languages(language) -> None:
+    texts = _load(language)
+    for key in (
+        "steering_status_blocker_battery_start_refused",
+        "steering_status_blocker_battery_start_refused_deadman",
+        "steering_status_step_battery_start_refused",
+    ):
+        assert texts[key].strip()
+    assert "{refusal}" in texts["steering_status_blocker_battery_start_refused"]
+    data = json.loads((TRANSLATIONS / f"{language}.json").read_text("utf-8"))
+    states = data["entity"]["sensor"]["steering_status"]["state"]
+    assert states["battery_start_refused"].strip()
+    assert "battery_start_refused" in ss.STATE_OPTIONS

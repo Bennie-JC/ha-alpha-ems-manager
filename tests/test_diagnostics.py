@@ -6929,3 +6929,25 @@ def test_decision_row_key_set_pins_the_charged_total() -> None:
     assert dr.SCHEMA == 4
     assert dr.FIELDS[-1] == "battery_charged_total_kwh"
     assert len(dr.FIELDS) == len(set(dr.FIELDS)) == 31
+
+
+def test_start_refused_gap_record_key_set_and_ring_size_are_pinned() -> None:
+    """#4806: the new ``start_refused`` kind adds records, never keys or rings."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.const import MAX_CONTROL_EVENTS_REPORTED
+
+    coordinator = _counters_coordinator(_FakeStore())
+    coordinator._export_refusals = {}
+    coordinator._note_start_refusal(
+        datetime(2026, 12, 28, 18, 0, tzinfo=UTC), "deadman_not_short"
+    )
+    (record,) = coordinator.dispatch_gap_report
+    assert set(record) == {"kind", "at", "reason", "explanation", "quarter_start"}
+    assert record["kind"] == "start_refused"
+    for minute in range(MAX_CONTROL_EVENTS_REPORTED + 5):
+        coordinator._note_start_refusal(
+            datetime(2026, 12, 29, minute // 4, 15 * (minute % 4), tzinfo=UTC),
+            "zero_setpoint",
+        )
+    assert len(coordinator.dispatch_gap_report) == MAX_CONTROL_EVENTS_REPORTED

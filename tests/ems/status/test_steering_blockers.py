@@ -105,6 +105,13 @@ def test_recovering_never_hides_the_tariff_block(released):
         ({"dry_run": True}, "battery.dry_run"),
         ({"battery_owner_automatic": False}, "battery.owner_not_automatic"),
         ({"battery_action_executable": False}, "battery.action_not_executable"),
+        (
+            {
+                "battery_action_executable": False,
+                "battery_start_refusal": "zero_setpoint",
+            },
+            "battery.start_refused",
+        ),
         ({"lp_plan_exists": False}, "ev.not_planned"),
         ({"mode": "off"}, "ev.mode_not_active"),
         ({"ev_control_enabled": False}, "ev.control_disabled"),
@@ -509,3 +516,28 @@ async def test_diagnostics_steering_boiler_has_ownership(hass, setup_integration
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     own = payload["steering"]["devices"]["boiler"]["ownership"]
     assert set(own) == _OWNERSHIP_KEYS
+
+
+def test_start_refusal_replaces_the_no_command_blocker_only_when_set(released):
+    refused = replace(
+        OPEN, battery_action_executable=False, battery_start_refusal="sign_mismatch"
+    )
+    assert "battery.action_not_executable" not in codes(refused)
+    assert "battery.start_refused" in codes(refused)
+    plain = replace(OPEN, battery_action_executable=False)
+    assert "battery.action_not_executable" in codes(plain)
+    assert "battery.start_refused" not in codes(plain)
+    # An executable action shows neither.
+    executable = replace(OPEN, battery_start_refusal="sign_mismatch")
+    assert codes(executable) == []
+
+
+def test_deadman_refusal_gets_its_own_reason_text_key(released):
+    facts = replace(
+        OPEN, battery_action_executable=False, battery_start_refusal="deadman_not_short"
+    )
+    (blocker,) = [
+        b for b in steering_blockers(facts) if b.code == "battery.start_refused"
+    ]
+    assert blocker.reason_key.endswith("start_refused_deadman")
+    assert blocker.step_key.endswith("battery.start_refused")

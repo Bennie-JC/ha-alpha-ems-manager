@@ -160,6 +160,7 @@ def _review_fake(readback_s: float, minutes: float = 2.5):
     )
     fake._deadman_check = AlphaEmsCoordinator._deadman_check
     fake._deadman_not_applied = AlphaEmsCoordinator._deadman_not_applied
+    fake._deadman_review_guard_on = lambda: False
     snapshot = SimpleNamespace(dispatch_time_s=readback_s)
     AlphaEmsCoordinator._deadman_review(fake, snapshot, NOW + timedelta(minutes=2))
     return fake, AlphaEmsCoordinator.dispatch_diagnostics(fake)
@@ -268,3 +269,69 @@ async def test_balance_is_none_without_a_live_reading(
     block = coordinator._controller_block(None, NOW)
     assert block["balance"] is None
     assert block["actual_grid_kw"] is None
+
+
+# -- which figure shows "2.5 kWh" after a refused start (#4804, #4808) --------
+#
+# On 28-12 the rows of the last started runs were 2.5 kWh (16:45, 17:15); the
+# admitted rows after them were 1.74 (18:00) and 2.0 (18:15) kWh and the start
+# was refused in between. The only published row-size figures that can read 2.5
+# then are the history entries ``quarter.completed_quarters[].planned_battery_kwh``
+# of those started rows. The figures that follow the open quarter follow the
+# admitted row. This pins each checked field so a later change flips exactly one.
+
+from custom_components.alpha_ems_manager.const import (  # noqa: E402
+    EXECUTION_INTENT_NET_EXPORT,
+)
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: E402,F401
+
+from .forecast_helpers import NORMAL as _NORMAL_DAY  # noqa: E402
+from .forecast_helpers import local as _local  # noqa: E402
+from .test_beta24_live_charge import LiveSurface, owned_live_charge  # noqa: E402
+from .test_beta27_quarter_execution import install, quarter_at  # noqa: E402
+
+
+@pytest.fixture
+def live_surface(hass: HomeAssistant, control_surface: None) -> LiveSurface:
+    return LiveSurface(hass)
+
+
+@pytest.mark.usefixtures("confirmed_tariffs")
+async def test_row_size_figures_after_a_refused_start_are_pinned(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    # The start of the next admitted row (1.74 kWh) is refused.
+    coordinator._note_start_refusal(_local(_NORMAL_DAY, 18, 0), "deadman_not_short")
+    for hour, minute, battery in ((18, 0, 1.74), (18, 15, 2.0)):
+        install(
+            coordinator,
+            quarter_at(
+                hour,
+                minute,
+                intent=EXECUTION_INTENT_NET_EXPORT,
+                battery=battery,
+                export=battery * 0.8,
+            ),
+        )
+        # ``install`` clears the history, so the last started row closes after it.
+        # The last started row (2.5 kWh) closed into the history.
+        coordinator._completed_quarters.clear()
+        coordinator._completed_quarters.append(
+            {
+                "quarter_start": _local(_NORMAL_DAY, 17, 15).isoformat(),
+                "intent": EXECUTION_INTENT_NET_EXPORT,
+                "planned_battery_kwh": 2.5,
+                "realized_battery_kwh": 2.35,
+            }
+        )
+        block = coordinator._quarter_block(_local(_NORMAL_DAY, hour, minute + 5))
+        # Follows the current admitted row, not the last started run.
+        assert block["battery_target_this_quarter_kwh"] == pytest.approx(battery)
+        # History: the newest completed entry is still the last started row.
+        assert [q["planned_battery_kwh"] for q in block["completed_quarters"]] == [2.5]
+        assert block["completed_quarters"][-1]["quarter_start"] == (
+            _local(_NORMAL_DAY, 17, 15).isoformat()
+        )
+        # Nothing was delivered for the refused row.
+        assert block["battery_realized_this_quarter_kwh"] == 0.0
