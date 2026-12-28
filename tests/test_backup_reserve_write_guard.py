@@ -3,7 +3,10 @@
 Drives ``BackupReserveWriter`` through the recording fake hub of
 ``test_backup_reserve_writer`` for 96 quarter-hour cycles with varying SoC,
 emergency level and financial target, and bounds the writes the hub receives.
-Every written value must be in the allowed set of its write source. Synthetic
+Line-116 source (backup_reserve.py): daily gates at ``_Ledger.allows`` (:393)
+and ``_held_back`` (:1366, :1369); the financial level is
+``floor(min(target, SoC))`` (:350, :1716); the resolver level is
+``target_level`` (:293). Every written value must be in the allowed set of its write source. Synthetic
 data only; nothing else than the managed reserve register is written.
 """
 
