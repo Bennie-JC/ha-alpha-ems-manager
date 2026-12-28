@@ -681,6 +681,17 @@ Met de optie aan krijgt ook de ontlaadlimiet van het plan dezelfde marge van 5 %
 
 De optie haalt alleen holds weg. De noodreservevloer, de eigen 10 %-afschakeling van de omvormer en de omvormerregisters worden nooit aangepast. De twee kosten staan in `write_feasibility.lp_constraint` van de diagnostiek.
 
+### Avondhold-meting (`evening_hold_probe`)
+
+**Standaard: uit.** Geavanceerde opties. Alleen schaduw: wat de meting berekent wordt nooit toegepast.
+
+| | |
+|---|---|
+| **UIT** | Er draait geen extra berekening; plan en diagnostiek zijn zoals voorheen. |
+| **AAN** | Na elke planner-run wordt hetzelfde probleem nog vier keer opgelost: met de laadplafond-envelop uit, met de holddrempel op 0, met de eindwaarde vervangen door een constante helling (de helling van het eerste segment van de echte) en met alle drie samen. Per variant legt de diagnostiek de plankosten, het kostenverschil met het gebruikte plan, de avondhold in kWh boven de reserve en de eind-SoC vast. Dit kost vier extra berekeningen per run. |
+
+De meting laat zien waarom de batterij 's avonds boven de reserve kan blijven staan; ze bewijst geen oplossing. De reserve, de eigen 10 %-afschakeling van de omvormer en de registers worden nooit aangeraakt. Het record is `write_feasibility.evening_hold_probe` in de diagnostiek.
+
 ### Battery investment (gross)
 
 **Wat vul ik in?** Wat je batterij heeft gekost, inclusief btw en installatie.

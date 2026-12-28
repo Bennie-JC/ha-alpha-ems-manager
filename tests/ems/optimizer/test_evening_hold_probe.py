@@ -5,7 +5,6 @@ Synthetic data only. Mode: shadow: the probe never changes the plan.
 
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -32,7 +31,7 @@ from custom_components.alpha_ems_manager.ems.optimizer.terminal import TerminalV
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
 from custom_components.alpha_ems_manager.ems_bridge import solve_joint_gated
 
-from ..lp_scenario_helpers import INV, make_problem
+from ..lp_scenario_helpers import make_problem
 
 N = 96
 CAP = 10.0
@@ -102,7 +101,12 @@ def test_hold_kwh_is_zero_without_a_hold_above_the_reserve() -> None:
     )
     assert evening_hold_kwh(at_reserve, 4.0) == 0.0
     # below the reserve never gives a negative value
-    assert evening_hold_kwh(SimpleNamespace(steps=(_step(1.0, soc=3.0), _step(soc=3.0))), 4.0) == 0.0
+    assert (
+        evening_hold_kwh(
+            SimpleNamespace(steps=(_step(1.0, soc=3.0), _step(soc=3.0))), 4.0
+        )
+        == 0.0
+    )
 
 
 def test_hold_kwh_is_zero_without_discharge_or_steps() -> None:
@@ -185,7 +189,7 @@ def test_failing_variant_is_none_and_the_others_stay() -> None:
 
     def solver(p):
         seen.append(p)
-        if p.hold_threshold_eur_kwh == 0.0 and p.terminal == problem.terminal:
+        if p.battery is problem.battery and p.terminal == problem.terminal:
             raise RuntimeError("boom")
         return solve_joint_gated(p, time_limit_s=10.0)
 

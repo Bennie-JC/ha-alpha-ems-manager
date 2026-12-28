@@ -351,6 +351,7 @@ from .ems.insight.ev_metrics import (
     shadow_side_plan,
     weekly_ev_metrics,
 )
+from .ems.insight.evening_hold_probe import probe as probe_evening_hold
 from .ems.insight.evidence_sections import (
     SECTION_EXECUTION,
     SECTION_PLANS,
@@ -363,7 +364,6 @@ from .ems.insight.evidence_sections import (
     plan_entry,
     quarter_key,
 )
-from .ems.insight.evening_hold_probe import probe as probe_evening_hold
 from .ems.insight.explain import Action, holding_benefit_explanation
 from .ems.insight.hold_settlement import (
     HoldDecision,
