@@ -4185,6 +4185,7 @@ def _plan_residual_explain_block(coordinator: Any) -> dict[str, Any]:
         reserve_kwh=reserve_kwh,
         hurdle=hurdle,
         terminal_basis=getattr(insight, "plan_terminal_basis", None),
+        as_local=dt_util.as_local,
     )
 
 

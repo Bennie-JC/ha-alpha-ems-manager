@@ -33,6 +33,7 @@ from collections.abc import Callable, Iterable
 from datetime import date, timedelta
 from typing import Any
 
+from ..tariffs.gate import regime_of as default_regime_of
 from .day_history import FinanceDay
 
 SCOPES = ("day", "last_7_days", "month")
@@ -199,11 +200,9 @@ def return_levels(
     names it in ``regime`` and counts the other-regime days of the window in
     ``excluded_other_regime_days``); ``last_7_days_by_regime`` holds one scope
     per regime present in the window. ``regime_of`` defaults to the public
-    ``ems_runtime.missed.regime_of``.
+    ``ems.tariffs.gate.regime_of``.
     """
     if regime_of is None:
-        from ...ems_runtime.missed import regime_of as default_regime_of
-
         regime_of = default_regime_of
     dated: dict[date, FinanceDay] = {}
     for d in days:

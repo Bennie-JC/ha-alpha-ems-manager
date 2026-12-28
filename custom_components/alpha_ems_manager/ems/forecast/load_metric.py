@@ -72,6 +72,12 @@ LOAD_BIAS_DEFINITION_TEXT = (
 )
 
 
+def window_stats(rows: list[dict[str, object]]) -> tuple[int, float | None]:
+    """Compared days and WAPE percent of the usable summary rows."""
+    window = window_from_summaries(rows)
+    return window.days_compared, window.wape_percent
+
+
 def pooled_bias_pct(rows: list[dict[str, object]]) -> float | None:
     """100 x (predicted - actual) / actual over usable summary rows."""
     window = window_from_summaries(rows)

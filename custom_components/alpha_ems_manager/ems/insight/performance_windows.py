@@ -39,10 +39,13 @@ from collections.abc import Callable, Iterable, Mapping
 from datetime import date, datetime, timedelta, tzinfo
 from typing import Any
 
-from ...metrics import window_from_summaries
 from ..ev.plan_compare import compare_session, session_actual_cost
 from ..forecast.error_trend import PV_CORRECTION_ID, ErrorTrend
-from ..forecast.load_metric import LOAD_BIAS_DEFINITION_NAME, pooled_bias_pct
+from ..forecast.load_metric import (
+    LOAD_BIAS_DEFINITION_NAME,
+    pooled_bias_pct,
+    window_stats,
+)
 from .day_history import BACKFILL_PREFIX, FinanceDay
 from .hold_settlement import decode_settlement
 from .recurring_faults import recurring_faults
@@ -169,8 +172,7 @@ def _load_kpis(
     if not rows:
         bias, wape = _unknown("not_recorded"), _unknown("not_recorded")
     else:
-        window = window_from_summaries(rows)  # type: ignore[arg-type]
-        n = window.days_compared
+        n, wape_percent = window_stats(rows)  # type: ignore[arg-type]
         if n == 0:
             bias, wape = _unknown("not_recorded"), _unknown("not_recorded")
         elif n < PERFORMANCE_MIN_DAYS:
@@ -185,8 +187,8 @@ def _load_kpis(
             )
             wape = (
                 _unknown("zero_actual", n)
-                if window.wape_percent is None
-                else _kpi(round(window.wape_percent, 2), n, None)
+                if wape_percent is None
+                else _kpi(round(wape_percent, 2), n, None)
             )
     bias["definition"] = LOAD_BIAS_DEFINITION_NAME
     wape["definition"] = LOAD_BIAS_DEFINITION_NAME

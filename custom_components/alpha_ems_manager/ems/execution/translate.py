@@ -29,6 +29,8 @@ from ...const import (
     BATTERY_STATE_PV_OFF,
     BATTERY_STATE_PV_ONLY_CHARGE,
     CONTROL_MIN_DWELL_STEPS,
+    NO_CHARGE,
+    OTHER_INTENT,
 )
 from ..optimizer.result import PlanResult, StepPlan
 
@@ -50,12 +52,10 @@ ACTION_SELF_CONSUME = "self_consume"
 
 NOT_SUPPORTED = "lp_action_not_supported"
 BELOW_MINIMUM = "below_minimum_delivery"
-NO_CHARGE = "lp_no_charge"
 GRID_CHARGING_DISABLED = "grid_charging_disabled"
 PV_CHARGE_NOT_STEERABLE = "pv_charge_not_steerable"
 SELF_CONSUME = "lp_self_consume"
 PV_EXPORT = "lp_pv_export"
-OTHER_INTENT = "lp_other_intent"
 SIMULTANEOUS_BATTERY = "lp_simultaneous_battery"
 #: A row was smoothed to hold because the plan changed battery state inside the
 #: minimum dwell, or switched directly between states that must pass through hold.

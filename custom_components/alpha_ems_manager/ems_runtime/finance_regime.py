@@ -11,19 +11,9 @@ from datetime import date
 from typing import Any
 
 from ..ems.insight.day_history import DATA_SOURCE_SEALED
-from ..ems.tariffs.gate import REGIME_NETTING, REGIME_POST_NETTING
-from ..ems.tariffs.rules import DUTCH_RULES, netting_active_at
+from ..ems.tariffs.gate import regime_of
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def regime_of(local_date: date) -> str:
-    """Tariff regime of a local date (netting before 2027-01-01)."""
-    return (
-        REGIME_NETTING
-        if netting_active_at(local_date, DUTCH_RULES)
-        else REGIME_POST_NETTING
-    )
 
 
 def apply_regime(coord: Any, day: date | str) -> bool:
