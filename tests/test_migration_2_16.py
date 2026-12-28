@@ -28,7 +28,7 @@ def _entry(hass, options, minor=15):
 
 
 def test_step_is_registered() -> None:
-    assert CONFIG_ENTRY_MINOR_VERSION == 16
+    assert CONFIG_ENTRY_MINOR_VERSION >= 16
     assert (2, 15) in _MINOR_STEPS
 
 
@@ -36,8 +36,10 @@ async def test_charge_limit_is_dropped_and_target_kept(hass: HomeAssistant) -> N
     """AC-1."""
     entry = _entry(hass, {"ev_charge_limit": 0.8, "ev_target_soc": 0.8, "x": 1})
     assert await async_migrate_entry(hass, entry) is True
-    assert (entry.version, entry.minor_version) == (2, 16)
-    assert dict(entry.options) == {"ev_target_soc": 0.8, "x": 1}
+    assert (entry.version, entry.minor_version) == (2, CONFIG_ENTRY_MINOR_VERSION)
+    assert "ev_charge_limit" not in entry.options
+    assert entry.options["ev_target_soc"] == 0.8
+    assert entry.options["x"] == 1
     assert dict(entry.data) == {"n": 1}
 
 
@@ -65,16 +67,16 @@ async def test_entry_without_the_key_is_otherwise_unchanged(
     options = {"ev_target_soc": 0.7, "other": {"a": 1}}
     entry = _entry(hass, options)
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 16
-    assert dict(entry.options) == options
+    assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION
+    assert {k: v for k, v in entry.options.items() if k in options} == options
 
 
 async def test_newer_minor_version_is_left_untouched(hass: HomeAssistant) -> None:
     """AC-4: a downgrade keeps the entry exactly as it is."""
     options = {"ev_charge_limit": 0.8}
-    entry = _entry(hass, options, minor=17)
+    entry = _entry(hass, options, minor=18)
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 17
+    assert entry.minor_version == 18
     assert dict(entry.options) == options
 
 

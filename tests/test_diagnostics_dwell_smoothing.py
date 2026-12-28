@@ -142,3 +142,105 @@ def test_dwell_smoothing_soc_peak_matches_lp_series_rows():
     rows = lp_series_rows(view, _Limits(), True)
     assert block["published_soc_peak_percent"] == max(r["soc_pct"] for r in rows)
     assert not ({"price", "address", "capacity_kwh"} & set(block))
+
+
+# --- dwell_run_shift wiring (#4577) ------------------------------------------
+
+
+def _shift_coord(view, on):
+    coord = _coord(view)
+    coord.config = SimpleNamespace(allow_grid_charging=True, dwell_run_shift=on)
+    return coord
+
+
+def test_dwell_smoothing_default_config_matches_the_option_off():
+    """AC-1: no option on the config and the option off give the same block."""
+    default = _dwell_smoothing_block(_coord(_smoothed_view()))
+    off = _dwell_smoothing_block(_shift_coord(_smoothed_view(), False))
+    assert default == off
+    assert default["published_charge_kwh"] == 3.0
+    assert default["lp_charge_kwh"] == 4.5
+    assert default["smoothed_rows"] == 1
+    assert default["lp_soc_peak_percent"] == 95.0
+
+
+def test_dwell_smoothing_with_the_option_publishes_the_lp_charge():
+    """AC-3 (rows at diagnostics.py _dwell_smoothing_block pub_rows)."""
+    block = _dwell_smoothing_block(_shift_coord(_smoothed_view(), True))
+    assert set(block) == KEYS
+    assert block["published_charge_kwh"] == block["lp_charge_kwh"] == 4.5
+    assert block["smoothed_rows"] == 0
+    assert block["smoothed_charge_kwh"] == 0.0
+
+
+def test_dwell_smoothing_soc_peak_series_follows_the_option():
+    """The published SoC peak comes from lp_series_rows with the option."""
+    view = _smoothed_view()
+    on = _dwell_smoothing_block(_shift_coord(view, True))
+    off = _dwell_smoothing_block(_shift_coord(view, False))
+    shifted = lp_series_rows(view, _Limits(), True, dwell_run_shift=True)
+    assert on["published_soc_peak_percent"] == max(r["soc_pct"] for r in shifted)
+    assert on["published_soc_peak_percent"] != off["published_soc_peak_percent"]
+
+
+def _ceiling_coord(on):
+    return SimpleNamespace(
+        config=SimpleNamespace(allow_grid_charging=True, dwell_run_shift=on),
+        lp_plan_view=lambda: _smoothed_view(),
+    )
+
+
+def test_charge_ceiling_report_follows_the_option():
+    """The 1.5 kWh (6 kW) quarter counts only when it is published as charge."""
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        charge_ceiling_report,
+    )
+
+    view = _smoothed_view()
+    off = charge_ceiling_report(view, 6.0)
+    on = charge_ceiling_report(view, 6.0, dwell_run_shift=True)
+    assert off["quarters_at_ceiling"] == 0
+    assert on["quarters_at_ceiling"] == 1
+
+
+def test_charge_ceiling_block_passes_the_option(monkeypatch):
+    from custom_components.alpha_ems_manager import diagnostics
+
+    monkeypatch.setattr(
+        diagnostics, "_planner_power_limits", lambda *a, **k: (6.0, 6.0)
+    )
+    off = diagnostics._charge_ceiling_block(_ceiling_coord(False))
+    on = diagnostics._charge_ceiling_block(_ceiling_coord(True))
+    assert off["quarters_at_ceiling"] == 0
+    assert on["quarters_at_ceiling"] == 1
+
+
+def test_plan_residual_block_publishes_shifted_rows_and_keeps_raw_rows(monkeypatch):
+    """The #4511 block: smoothed rows follow the option, raw rows never do."""
+    from custom_components.alpha_ems_manager import diagnostics
+
+    def run(on):
+        seen = {}
+
+        def spy(**kw):
+            seen.update(kw)
+            return {}
+
+        monkeypatch.setattr(diagnostics, "build_plan_residual", spy)
+        monkeypatch.setattr(diagnostics, "hurdle_report", lambda *a, **k: None)
+        coord = SimpleNamespace(
+            display_plan_view=lambda: _smoothed_view(),
+            config=SimpleNamespace(allow_grid_charging=True, dwell_run_shift=on),
+        )
+        diagnostics._plan_residual_explain_block(coord)
+        return (
+            sum(r.battery_kwh for r in seen["raw_rows"] if r.action == "charge"),
+            sum(
+                r.battery_kwh
+                for r in seen["smoothed_rows"]
+                if r.action == "charge" and r.not_executable is None
+            ),
+        )
+
+    assert run(False) == (4.5, 3.0)
+    assert run(True) == (4.5, 4.5)

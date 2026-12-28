@@ -27,6 +27,9 @@ BOUND_UPPER = "upper_bound"
 BOUND_NEAR = "near_upper_bound"
 FLAG_TOLERANCE_EXCEEDED = "tolerance_exceeded"
 FLAG_PARTIAL_COVERAGE = "partial_coverage"
+#: Hindsight cost above baseline cost beyond tolerance. Not a bug claim: the
+#: baseline may end with more stored energy (see ``hindsight_vs_baseline``).
+FLAG_HINDSIGHT_WORSE_THAN_BASELINE = "hindsight_worse_than_baseline"
 
 _FIELDS = (
     "realised_cost_eur",
@@ -97,12 +100,27 @@ def build_record(
     ``hindsight_cost_eur`` and ``baseline_cost_eur`` are their NEGATIVES, so they
     are not cash expenses. A cash figure such as ``cost_without_battery_eur`` is
     another kind of number and is not comparable to them.
+
+    Because of that convention, a cost HIGHER than the baseline cost is a lower
+    return: ``hindsight_worse_than_baseline`` is flagged when the hindsight cost
+    exceeds the baseline cost by more than ``tolerance_eur`` (never when the
+    baseline is missing). ``hindsight_vs_baseline`` holds hindsight minus
+    baseline for the cost and for the end SoC (``None`` when either is missing).
     """
     realised = -report.realised_eur
     hindsight = -report.perfect_eur
     regret = realised - hindsight
     flags = [FLAG_TOLERANCE_EXCEEDED] if regret < -tolerance_eur else []
     no_base = "no_baseline"
+    baseline = None if baseline_return_eur is None else -baseline_return_eur
+    if baseline is not None and hindsight > baseline + tolerance_eur:
+        flags.append(FLAG_HINDSIGHT_WORSE_THAN_BASELINE)
+
+    def _gap(a: float | None, b: float | None) -> float | None:
+        if a is None or b is None or not (math.isfinite(a) and math.isfinite(b)):
+            return None
+        return round(float(a) - float(b), 6)
+
     extra: dict[str, Any] = {"assumptions": dict(assumptions)} if assumptions else {}
     if coverage_quarters is not None:
         extra["coverage_quarters"] = coverage_quarters
@@ -123,6 +141,10 @@ def build_record(
             "realised": _num(report.end_soc_actual_kwh, LABEL_DERIVED, "no_soc"),
             "hindsight": _num(report.end_soc_perfect_kwh, LABEL_MODEL, "no_soc"),
             "baseline": _num(baseline_end_soc_kwh, LABEL_MODEL, no_base),
+        },
+        "hindsight_vs_baseline": {
+            "cost_gap_eur": _gap(hindsight, baseline),
+            "end_soc_gap_kwh": _gap(report.end_soc_perfect_kwh, baseline_end_soc_kwh),
         },
         "bound_label": BOUND_UPPER if same_physics else BOUND_NEAR,
         "flags": flags,

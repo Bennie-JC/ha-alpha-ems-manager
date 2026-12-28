@@ -228,7 +228,9 @@ def test_releasing_expression_and_release_branch_are_unchanged():
         if isinstance(n, ast.Call)
         and getattr(n.func, "id", None) == "plan_release_marker"
     ]
-    assert len(calls) == 2
+    # Two sites in the release path and one in the stop-hold arm (#4697), which
+    # releases the claim again when its own hold write does not land.
+    assert len(calls) == 3
 
 
 def test_runner_imports_nothing_that_can_write():
@@ -476,12 +478,23 @@ def _pv_only_coordinator(sent, *, stop_lands=True):
     from types import SimpleNamespace
 
     from custom_components.alpha_ems_manager.const import (
+        CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
         EXECUTION_INTENT_PV_ONLY_CHARGE,
         OWNERSHIP_OWNED,
     )
 
     coord = object.__new__(coord_mod.AlphaEmsCoordinator)
     coord._discharge_cutoff_readback = lambda: 4
+    # Read by the stop path (live flows): no power entities configured. This test
+    # pins the single-phase cleanup, so the two-phase wait (default on since
+    # D-0497, needs hass and the Dispatch Start sensor) is set off explicitly.
+    coord.config = coord_mod.SourceConfig.from_entry(
+        SimpleNamespace(
+            data={},
+            options={CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE: False},
+        )
+    )
+    coord.source_resolution = {}
     # Neither a carried quarter nor a carried run: the claim record answers.
     coord._quarter = None
     coord._carried = None

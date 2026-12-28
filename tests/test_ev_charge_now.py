@@ -22,6 +22,8 @@ from custom_components.alpha_ems_manager.switch import AlphaEmsEvChargeNowSwitch
 TZ = ZoneInfo("Europe/Amsterdam")
 NOW = datetime(2027, 1, 5, 10, 7, tzinfo=TZ)
 OPTS = {
+    # Charge stop bound off: these tests pin the plan without it.
+    "ev_charge_stop_time": "",
     "ev_planning_enabled": True,
     "ev_departure_time": "23:00:00",
     "ev_required_energy_kwh": 10.0,
@@ -84,8 +86,8 @@ class _Inp:
     fallback_problem: object = None
 
 
-def _runner(monkeypatch, *, connected=True, outage=None, options=OPTS):
-    options = {**options, "ev_control_stage": "live"}  # shadow adds no LP load
+def _runner(monkeypatch, *, connected=True, outage=None, options=OPTS, stage="live"):
+    options = {**options, "ev_control_stage": stage}  # shadow adds no LP load
     monkeypatch.setattr(ems_runner, "ev_options", lambda c: options)
     monkeypatch.setattr(
         ems_runner, "read_ev_state", lambda *a: EvState(connected, soc=None)
@@ -101,6 +103,74 @@ def test_runner_plans_charge_now(monkeypatch):
     assert len(result.problem.loads) == 1
     assert runner._ev_spec.departure_step == 6
     assert coordinator.ev_charge_now is True
+
+
+def _capped_runner(monkeypatch, stage, options=None, **kw):
+    opts = {**OPTS, "grid_connection_a_per_phase": 25, **(options or {})}
+    runner, coordinator = _runner(monkeypatch, options=opts, **kw)
+    monkeypatch.setattr(
+        ems_runner,
+        "ev_options",
+        lambda c: {**opts, "ev_control_stage": stage},
+    )
+    return runner, coordinator
+
+
+@pytest.mark.parametrize("stage", ["off", "shadow", "live"])
+@pytest.mark.parametrize("connected", [True, False])
+def test_cap_applies_in_every_stage(monkeypatch, stage, connected):
+    runner, coordinator = _capped_runner(monkeypatch, stage, connected=connected)
+    result = runner._with_ev(coordinator, NOW, _Inp(_P(), _P(steps=4)))
+    limit = ems_runner.effective_grid_import_limit_kw(
+        {"grid_connection_a_per_phase": 25}
+    )
+    assert limit is not None
+    assert result.problem.max_import_kw == limit
+    assert result.fallback_problem.max_import_kw == limit
+
+
+def test_cap_applies_without_ev_spec_and_in_outage(monkeypatch):
+    runner, coordinator = _capped_runner(monkeypatch, "shadow", outage="outage")
+    result = runner._with_ev(coordinator, NOW, _Inp(_P(), _P(steps=4)))
+    assert result.problem.max_import_kw is not None
+    assert result.fallback_problem.max_import_kw == result.problem.max_import_kw
+    runner, coordinator = _capped_runner(
+        monkeypatch, "live", options={"ev_planning_enabled": False}
+    )
+    result = runner._with_ev(coordinator, NOW, _Inp(_P(), _P(steps=4)))
+    assert runner._ev_spec is None
+    assert result.problem.max_import_kw is not None
+
+
+@pytest.mark.parametrize("stage", ["off", "shadow", "live"])
+def test_no_limit_returns_the_same_objects(monkeypatch, stage):
+    # A disconnected car gives no EV spec, so no stage rebuilds the problems.
+    runner, coordinator = _runner(monkeypatch, connected=False)
+    monkeypatch.setattr(
+        ems_runner, "ev_options", lambda c: {**OPTS, "ev_control_stage": stage}
+    )
+    inputs = _Inp(_P(), _P(steps=4))
+    result = runner._with_ev(coordinator, NOW, inputs)
+    assert result is inputs
+    assert result.problem is inputs.problem
+    assert result.fallback_problem is inputs.fallback_problem
+    assert result.problem.max_import_kw is None
+    assert result.fallback_problem.max_import_kw is None
+
+
+def test_live_without_limit_adds_the_ev_but_sets_no_cap(monkeypatch):
+    runner, coordinator = _runner(monkeypatch)
+    result = runner._with_ev(coordinator, NOW, _Inp(_P(), _P(steps=4)))
+    assert len(result.problem.loads) == 1
+    assert result.problem.max_import_kw is None
+    assert result.fallback_problem.max_import_kw is None
+
+
+def test_live_with_only_ev_limit_uses_it(monkeypatch):
+    opts = {**OPTS, ev_c.CONF_EV_GRID_IMPORT_LIMIT_KW: 5.0}
+    runner, coordinator = _runner(monkeypatch, options=opts)
+    result = runner._with_ev(coordinator, NOW, _Inp(_P(), _P(steps=4)))
+    assert result.problem.max_import_kw == 5.0
 
 
 def test_cable_removal_clears_charge_now(monkeypatch):
@@ -472,3 +542,159 @@ def test_4266_ac3_no_estimate_equals_unchanged_function(
     )
     assert coordinator.ev_charge_now is (not stops)
     assert runner.ev_reason == ref.reason
+
+
+# --- #4434: Control Mode trial makes no manual write and says why ------------
+
+
+def _trial_setup(monkeypatch, *, stage="shadow", connected=True, mode="trial"):
+    from .test_ev_manual_charge import _setup, _shadow_options
+
+    opts = _shadow_options()
+    if stage != "shadow":
+        opts["ev_control_stage"] = stage
+    return _setup(monkeypatch, options=opts, connected=connected, mode=mode)
+
+
+def _trial_cycle(runner, coord):
+    asyncio.run(runner._write_ev(coord))
+
+
+@pytest.mark.parametrize("stage", ["shadow", "live"])
+def test_4434_ac1_ac2_trial_makes_no_call_and_names_the_reason(monkeypatch, stage):
+    coord, runner, _ = _trial_setup(monkeypatch, stage=stage)
+    _trial_cycle(runner, coord)
+    assert coord.hass.services.async_call.await_args_list == []
+    assert coord.ev_charge_now is False
+    assert runner.ev_takeover_failure == "mode_trial"
+    assert runner.ev_write.last_result.status == "skipped"
+    assert runner.ev_write.last_result.detail == "mode_trial"
+    assert runner._ev_manual_active is False
+    assert runner._ev_manual_stop_pending is False
+    switch = AlphaEmsEvChargeNowSwitch.__new__(AlphaEmsEvChargeNowSwitch)
+    switch.coordinator = SimpleNamespace(ems_shadow=runner)
+    assert switch.extra_state_attributes == {"takeover_failure": "mode_trial"}
+
+
+def test_4434_ac3_trial_unplugged_keeps_ev_not_connected(monkeypatch):
+    coord, runner, _ = _trial_setup(monkeypatch, connected=False)
+    _trial_cycle(runner, coord)
+    assert coord.hass.services.async_call.await_args_list == []
+    assert runner.ev_write.last_result.detail == "ev_not_connected"
+    assert runner.ev_takeover_failure is None
+
+
+def test_4434_ac3_trial_restored_on_unplugged_makes_no_call(monkeypatch):
+    coord, runner, _ = _trial_setup(monkeypatch, connected=False)
+    coord.ev_charge_now_restored = True
+    _trial_cycle(runner, coord)
+    assert coord.hass.services.async_call.await_args_list == []
+    assert coord.ev_charge_now is False
+
+
+def test_4434_ac5_back_to_active_clears_the_reason(monkeypatch):
+    coord, runner, _ = _trial_setup(monkeypatch)
+    _trial_cycle(runner, coord)
+    assert runner.ev_takeover_failure == "mode_trial"
+    coord.control_mode = "active"
+    _trial_cycle(runner, coord)
+    assert runner.ev_takeover_failure is None
+    assert coord.ev_charge_now is False
+
+
+def _deducted_cap(monkeypatch, state, stage="shadow", limit=15.525):
+    options = {**OPTS, ev_c.CONF_EV_GRID_IMPORT_LIMIT_KW: limit}
+    runner, coordinator = _runner(monkeypatch, options=options, stage=stage)
+    monkeypatch.setattr(ems_runner, "read_ev_state", lambda *a: state)
+    result = runner._with_ev(coordinator, NOW, _Inp(_P(), _P(steps=4)))
+    return result, runner
+
+
+def _car(**kw):
+    base = {"connected": True, "charging_now": True, "power_health": "ok"}
+    return EvState(**{"power_kw": 10.4, **base, **kw})
+
+
+def test_4427_ac1_shadow_deducts_measured_power_on_problem_and_fallback(
+    monkeypatch,
+):
+    result, runner = _deducted_cap(monkeypatch, _car(), limit=15.525)
+    assert result.problem.max_import_kw == pytest.approx(5.125)
+    assert result.fallback_problem.max_import_kw == pytest.approx(5.125)
+    assert runner._ev_import_deduct_kw == pytest.approx(10.4)
+
+
+def test_4427_ac2_live_stage_deducts_nothing(monkeypatch):
+    result, runner = _deducted_cap(monkeypatch, _car(), stage="live")
+    assert result.problem.max_import_kw == pytest.approx(15.525)
+    assert runner._ev_import_deduct_kw == 0.0
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        _car(power_kw=None),
+        _car(power_health="stale"),
+        _car(power_health="unavailable"),
+        _car(power_health=None),
+        _car(charging_now=False),
+        _car(power_kw=0.0),
+        _car(power_kw=-1.0),
+        _car(power_kw=float("nan")),
+        None,
+    ],
+)
+def test_4427_ac3_no_deduction_without_a_fresh_charging_reading(monkeypatch, state):
+    result, runner = _deducted_cap(monkeypatch, state)
+    assert result.problem.max_import_kw == pytest.approx(15.525)
+    assert runner._ev_import_deduct_kw == 0.0
+
+
+def test_4427_ac4_deduction_above_the_limit_floors_at_zero(monkeypatch):
+    result, _ = _deducted_cap(monkeypatch, _car(power_kw=20.0))
+    assert result.problem.max_import_kw == 0.0
+    assert result.fallback_problem.max_import_kw == 0.0
+
+
+def test_4427_no_limit_stays_uncapped(monkeypatch):
+    runner, coordinator = _runner(monkeypatch, stage="shadow")
+    monkeypatch.setattr(ems_runner, "read_ev_state", lambda *a: _car())
+    result = runner._with_ev(coordinator, NOW, _Inp(_P()))
+    assert result.problem.max_import_kw is None
+
+
+def test_4427_stale_reading_through_the_real_reader(monkeypatch):
+    """Real ``read_ev_state``: a 2000 s old power state is not deducted."""
+    from datetime import timedelta
+
+    options = {
+        **OPTS,
+        "ev_power_entity": "sensor.ev_p",
+        "ev_state_entity": "sensor.ev_s",
+        "ev_grid_import_limit_kw": 15.525,
+        "ev_control_stage": "shadow",
+    }
+    monkeypatch.setattr(ems_runner, "ev_options", lambda c: options)
+
+    def run(age_s):
+        def get(entity):
+            if entity == "sensor.ev_s":
+                return SimpleNamespace(
+                    state="charging", attributes={}, last_changed=NOW
+                )
+            at = NOW - timedelta(seconds=age_s)
+            return SimpleNamespace(
+                state="10.4",
+                attributes={"unit_of_measurement": "kW"},
+                last_updated=at,
+                last_changed=at,
+            )
+
+        hass = SimpleNamespace(states=SimpleNamespace(get=get))
+        coord = SimpleNamespace(data=None, ev_charge_now=False, hass=hass)
+        runner = ems_runner.ShadowRunner()
+        result = runner._with_ev(coord, NOW, _Inp(_P()))
+        return runner._ev_import_deduct_kw, result.problem.max_import_kw
+
+    assert run(60) == (pytest.approx(10.4), pytest.approx(5.125))
+    assert run(2000) == (0.0, pytest.approx(15.525))

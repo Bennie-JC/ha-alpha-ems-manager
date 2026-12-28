@@ -518,3 +518,49 @@ def test_report_tolerates_a_snapshot_with_every_plan_field_cleared() -> None:
         assert out[key] is None, key
     assert out["fallback_reason"] == "no_solver"
     json.dumps(out)
+
+
+def test_hindsight_worse_flag_and_gap_are_shown() -> None:
+    gaps = {"cost_gap_eur": 0.06, "end_soc_gap_kwh": 3.0}
+    cmp = _settle(
+        {
+            **_SETTLED,
+            "flags": ["hindsight_worse_than_baseline"],
+            "hindsight_vs_baseline": gaps,
+        },
+        assumptions=_SET,
+    )
+    assert "hindsight_worse_than_baseline" in cmp["flags"]
+    assert cmp["hindsight_vs_baseline"] == gaps
+    old = _settle(_SETTLED, assumptions=_SET)
+    assert old["hindsight_vs_baseline"] is None
+    assert "hindsight_worse_than_baseline" not in old["flags"]
+
+
+def test_shadow_blocks_are_published_as_finite_numbers_or_none() -> None:
+    snap = SimpleNamespace(
+        plan_terminal_detail=(
+            ("soc_end_kwh", 5.0),
+            ("breakpoints_kwh", (2.0, float("nan"))),
+            ("binding_segment", 1),
+            ("x_kwh", float("inf")),
+            ("terminal_basis", "horizon_tail"),
+        ),
+        plan_objective_breakdown=(("import_eur", 1.5), ("eta_discharge", None)),
+    )
+    out = insight_report(snap, None, None)
+    assert out["plan_terminal_detail"] == {
+        "soc_end_kwh": 5.0,
+        "breakpoints_kwh": [2.0, None],
+        "binding_segment": 1.0,
+        "x_kwh": None,
+        "terminal_basis": "horizon_tail",
+    }
+    assert out["plan_objective_breakdown"] == {
+        "import_eur": 1.5,
+        "eta_discharge": None,
+    }
+    empty = insight_report(None, None, None)
+    assert empty["plan_terminal_detail"] is None
+    assert empty["plan_objective_breakdown"] is None
+    json.dumps(out)

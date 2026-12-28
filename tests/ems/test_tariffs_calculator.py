@@ -7,10 +7,21 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from custom_components.alpha_ems_manager.ems.tariffs import from_options
+from custom_components.alpha_ems_manager.ems.tariffs.all_in import AllInPriceService
 from custom_components.alpha_ems_manager.ems.tariffs.calculator import (
     supplier_quarter_tariffs,
 )
+from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
+    TariffOptions,
+    tax_at,
+)
 from custom_components.alpha_ems_manager.ems.tariffs.registry import load_registry
+from custom_components.alpha_ems_manager.ems.tariffs.rules import (
+    DUTCH_RULES,
+    rules_at,
+    with_user_tax_reduction,
+)
 
 AMS = ZoneInfo("Europe/Amsterdam")
 VAT = 0.21
@@ -283,6 +294,71 @@ def test_tax_and_vat_applied_exactly_once():
     assert zero.import_price == pytest.approx(0.1 * 1.21)
     assert taxed.import_price - zero.import_price == pytest.approx(0.09 * 1.21)
     assert taxed.net_feed_in == zero.net_feed_in == pytest.approx(0.1)
+
+
+_DAY_2027 = date(2027, 1, 1)
+
+
+def _prices(rules):
+    """Tax, calculator prices and all-in prices for one 2027 day under ``rules``."""
+    starts = day_starts(_DAY_2027)
+    market = [0.05 + 0.001 * i for i in range(len(starts))]
+    tax = tax_at(TariffOptions(), _DAY_2027, rules)
+    calculator = supplier_quarter_tariffs(
+        market,
+        starts,
+        registry(profile(BASE)),
+        "demo",
+        "dyn",
+        AMS,
+        energy_tax_excl=tax,
+        vat=VAT,
+    )
+    all_in = AllInPriceService.quarters(
+        market, starts, TariffOptions(rules_from=_DAY_2027), AMS, rules
+    )
+    assert len(calculator) == len(all_in) == 96
+    return (
+        tax,
+        [(t.import_price, t.net_feed_in) for t in calculator],
+        [(q.import_price, q.export_price) for q in all_in],
+    )
+
+
+def _assert_reduction_neutral(rules):
+    """The tax and every quarter price equal the DUTCH_RULES ones (both paths)."""
+    base_tax, base_calc, base_all_in = _prices(DUTCH_RULES)
+    tax, calculator, all_in = _prices(rules)
+    assert tax == pytest.approx(base_tax)
+    assert calculator == pytest.approx(base_calc)
+    assert all_in == pytest.approx(base_all_in)
+
+
+@pytest.mark.parametrize("amount", ["0", "5000"])
+def test_tax_reduction_never_enters_per_kwh_prices(amount):
+    rules = with_user_tax_reduction(DUTCH_RULES, amount, "2027-01-01")
+    # The reduction really changed, so the test varies something.
+    assert rules_at(_DAY_2027, rules).tax_reduction_eur_year.value == float(amount)
+    assert rules_at(_DAY_2027, DUTCH_RULES).tax_reduction_eur_year.value != float(
+        amount
+    )
+    tax, _, _ = _prices(rules)
+    assert tax == pytest.approx(0.08802)
+    _assert_reduction_neutral(rules)
+
+
+def test_counter_proof_reduction_spread_per_kwh_is_detected(monkeypatch):
+    def spread(local_date, rules=DUTCH_RULES):
+        year = rules_at(local_date, rules)
+        value = (
+            year.energy_tax_eur_kwh.value - year.tax_reduction_eur_year.value / 2900.0
+        )
+        return value, year.energy_tax_eur_kwh.status
+
+    monkeypatch.setattr(from_options, "energy_tax_at", spread)
+    rules = with_user_tax_reduction(DUTCH_RULES, "5000", "2027-01-01")
+    with pytest.raises(AssertionError):
+        _assert_reduction_neutral(rules)
 
 
 def test_spring_day_has_92_quarters():

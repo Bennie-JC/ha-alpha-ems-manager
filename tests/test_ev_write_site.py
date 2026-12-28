@@ -51,7 +51,8 @@ def _hass() -> MagicMock:
     hass.limit = None
 
     async def call(domain, service, data, **_):
-        hass.limit = data["current"]
+        if service != "action_command":
+            hass.limit = data["current"]
 
     hass.services.async_call = AsyncMock(side_effect=call)
     # The read-back entity reports a numeric limit (A), 6 A before any write.
@@ -170,7 +171,7 @@ def _check_easee_source(source: str) -> None:
             )
             == SEAMS[name]
         )
-    # Callers of _call_action pass only the literal ``resume``.
+    # Callers of _call_action pass only a literal ``resume`` or ``start``.
     for n in ast.walk(tree):
         if (
             isinstance(n, ast.Call)
@@ -185,7 +186,8 @@ def _check_easee_source(source: str) -> None:
                 if isinstance(k, ast.Constant)
             }
             action = pairs.get("action_command")
-            assert isinstance(action, ast.Constant) and action.value == "resume"
+            assert isinstance(action, ast.Constant)
+            assert action.value in {"resume", "start"}
 
 
 def _callers() -> set[str]:
@@ -236,6 +238,7 @@ GOOD = (
         GOOD.replace("'action_command', None", "name, None"),
         GOOD.replace("'action_command': 'resume'", "'action_command': act"),
         GOOD.replace("'action_command': 'resume'", "'action_command': 'stop'"),
+        GOOD.replace("'action_command': 'resume'", "'action_command': 'pause'"),
         GOOD.replace(
             "async def f",
             "async def _call_limit2(hass, b):\n"
@@ -264,6 +267,7 @@ GOOD = (
         "computed_action_service",
         "computed_action_value",
         "other_action_value",
+        "pause_action_value",
         "third_service_helper",
         "second_call_of_same_service",
         "literal_call",
@@ -273,6 +277,10 @@ GOOD = (
 def test_mutated_easee_source_fails_the_checker(mutated):
     with pytest.raises(AssertionError):
         _check_easee_source(mutated)
+
+
+def test_start_literal_is_accepted_by_the_checker():
+    _check_easee_source(GOOD.replace("'resume'", "'start'"))
 
 
 def test_good_source_passes_and_coordinator_call_is_detected():
@@ -1155,3 +1163,459 @@ def test_write_above_max_current_is_clamped_and_counter_stays_zero(released):
     assert hass.services.async_call.call_args.args[2]["current"] == 16
     assert state.max_written == 16.0
     assert state.writes_over_limit == 0
+
+
+# -- Easee release: start (awaiting authorization) and resume (#4435) ---------
+
+
+def _status(monkeypatch, word):
+    monkeypatch.setattr(easee_write, "read_easee_status", lambda hass, options: word)
+
+
+def _actions(hass):
+    return [
+        c.args[2]["action_command"]
+        for c in hass.services.async_call.await_args_list
+        if c.args[1] == "action_command"
+    ]
+
+
+def _order(hass):
+    return [c.args[1] for c in hass.services.async_call.await_args_list]
+
+
+@pytest.mark.parametrize("manual", [True, False], ids=["manual", "planned"])
+def test_ac2_awaiting_authorization_sends_one_start_before_the_limit(
+    released, monkeypatch, manual
+):
+    _status(monkeypatch, "awaiting_authorization")
+    hass = _hass()
+    r = _write_manual(hass, _intent(10.0), _options(), manual=manual)
+    assert r.status == "written"
+    assert _order(hass)[0] == "action_command"
+    assert _actions(hass) == ["start"]
+    assert hass.services.async_call.await_args_list[0].args[2] == {
+        "device_id": DEVICE,
+        "action_command": "start",
+    }
+
+
+def _write_manual(hass, intent, options, *, manual, state=None, now=NOW):
+    state = state if state is not None else EvWriteState()
+    return asyncio.run(
+        async_write_ev_limit(
+            hass,
+            intent,
+            options,
+            control_mode="active",
+            state=state,
+            read_limit=_echo(hass, state),
+            now=now,
+            manual=manual,
+        )
+    )
+
+
+@pytest.mark.parametrize("word", ["paused", "awaiting_start"])
+def test_ac3_resumable_status_manual_resume_planned_nothing(
+    released, monkeypatch, word
+):
+    _status(monkeypatch, word)
+    hass = _hass()
+    _write_manual(hass, _intent(10.0), _options(), manual=True)
+    assert _actions(hass) == ["resume"]
+    hass = _hass()
+    _write_manual(hass, _intent(10.0), _options(), manual=False)
+    assert _actions(hass) == []
+
+
+def test_start_is_once_per_off_on_cycle(released, monkeypatch):
+    _status(monkeypatch, "awaiting_authorization")
+    hass = _hass()
+    state = EvWriteState()
+    for i, amps in enumerate((10.0, 12.0, 8.0)):
+        later = NOW + timedelta(minutes=i)
+        _write_manual(
+            hass, _intent(amps), _options(), manual=False, state=state, now=later
+        )
+    assert _actions(hass) == ["start"]
+    r = _write_manual(
+        hass, _intent(0.0, on=False), _options(), manual=False, state=state
+    )
+    assert r.status == "written"
+    assert _actions(hass) == ["start"]
+    _write_manual(hass, _intent(10.0), _options(), manual=False, state=state)
+    assert _actions(hass) == ["start", "start"]
+
+
+def test_ac5_unchanged_limit_sends_no_release(released, monkeypatch):
+    hass = _hass()
+    state = EvWriteState()
+    _status(monkeypatch, "awaiting_start")
+    _write_manual(hass, _intent(10.0), _options(), manual=False, state=state)
+    state.resume_sent = False
+    _status(monkeypatch, "awaiting_authorization")
+    hass.services.async_call.reset_mock()
+    r = _write_manual(hass, _intent(10.0), _options(), manual=False, state=state)
+    assert r.status == "unchanged"
+    assert _actions(hass) == []
+
+
+def test_ac7_off_intent_sends_no_release(released, monkeypatch):
+    _status(monkeypatch, "awaiting_authorization")
+    hass = _hass()
+    state = EvWriteState(last_written=10.0, written_at=NOW)
+    for manual in (True, False):
+        _write_manual(
+            hass, _intent(0.0, on=False), _options(), manual=manual, state=state
+        )
+    assert _actions(hass) == []
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"ev_control_stage": "shadow"}, {"ev_control_enabled": False}],
+    ids=["shadow", "disabled"],
+)
+def test_ac8_shadow_or_disabled_sends_no_release(monkeypatch, extra):
+    _status(monkeypatch, "awaiting_authorization")
+    hass = _hass()
+    _write_manual(hass, _intent(10.0), _options(**extra), manual=False)
+    hass.services.async_call.assert_not_called()
+
+
+def test_ac8_trial_mode_sends_no_release(monkeypatch):
+    _status(monkeypatch, "awaiting_authorization")
+    hass = _hass()
+    state = EvWriteState()
+    asyncio.run(
+        async_write_ev_limit(
+            hass,
+            _intent(10.0),
+            _options(),
+            control_mode="trial",
+            state=state,
+            read_limit=_echo(hass, state),
+            now=NOW,
+            manual=True,
+        )
+    )
+    hass.services.async_call.assert_not_called()
+
+
+def test_ac11_manual_resume_repeats_on_every_non_unchanged_write(released, monkeypatch):
+    _status(monkeypatch, "paused")
+    hass = _hass()
+    state = EvWriteState(resume_sent=True)
+    _write_manual(hass, _intent(10.0), _options(), manual=True, state=state)
+    _write_manual(
+        hass,
+        _intent(12.0),
+        _options(),
+        manual=True,
+        state=state,
+        now=NOW + timedelta(minutes=1),
+    )
+    assert _actions(hass) == ["resume", "resume"]
+
+
+def test_start_failure_and_missing_service_are_reported(released, monkeypatch):
+    _status(monkeypatch, "awaiting_authorization")
+    hass = _hass()
+    hass.services.has_service = lambda d, s: False
+    r = _write_manual(hass, _intent(10.0), _options(), manual=False)
+    assert r.detail == "resume_unavailable"
+    hass = _hass()
+    hass.services.has_service = lambda d, s: True
+    hass.services.async_call.side_effect = RuntimeError("boom")
+    r = _write_manual(hass, _intent(10.0), _options(), manual=False)
+    assert r.detail == "resume_failed"
+
+
+# -- Hold outside planned quarters when nothing was ever written (#4436) ------
+
+HOLD = {"ev_hold_when_idle_enabled": True}
+
+
+def test_off_intent_never_written_charging_sends_one_zero_write(released, monkeypatch):
+    _status(monkeypatch, "charging")
+    hass = _hass()
+    state = EvWriteState()
+    r = _write(hass, _intent(0.0, on=False), _options(**HOLD), state=state)
+    assert r.status == "written"
+    assert hass.services.async_call.await_count == 1
+    assert hass.services.async_call.await_args.args[1] == "set_charger_dynamic_limit"
+    assert hass.services.async_call.await_args.args[2]["current"] == 0.0
+    assert state.last_written == 0.0
+    assert state.last_readback == 0.0
+
+
+@pytest.mark.parametrize(
+    "word", ["ready_to_charge", "awaiting_start", "paused", "disconnected", None]
+)
+def test_off_intent_never_written_not_charging_sends_nothing(
+    released, monkeypatch, word
+):
+    _status(monkeypatch, word)
+    hass = _hass()
+    r = _write(hass, _intent(0.0, on=False), _options(**HOLD))
+    assert (r.status, r.detail) == ("unchanged", "never_written")
+    hass.services.async_call.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow"])
+def test_hold_never_reads_status_or_sends_in_shadow_or_off(released, monkeypatch, mode):
+    def boom(hass, options):
+        raise AssertionError("status read before the gates")
+
+    monkeypatch.setattr(easee_write, "read_easee_status", boom)
+    hass = _hass()
+    r = _write(
+        hass, _intent(0.0, on=False), _options(**HOLD, ev_control_stage="shadow")
+    )
+    assert r.status == "skipped"
+    r = _write(hass, _intent(0.0, on=False), _options(**HOLD), mode=mode)
+    assert r.status == "skipped"
+    hass.services.async_call.assert_not_called()
+
+
+def test_hold_readback_mismatch_is_recorded_not_looped(released, monkeypatch):
+    _status(monkeypatch, "charging")
+    hass = _hass()
+    state = EvWriteState()
+
+    async def stuck():
+        return 10.0
+
+    r = _write(hass, _intent(0.0, on=False), _options(**HOLD), state=state, read=stuck)
+    # The mismatch is recorded (bounded actuator retry, then fallback), never
+    # counted as written and never looped.
+    assert (r.status, r.detail) == ("fallback", "verify_failed")
+    assert hass.services.async_call.await_count == 2
+    assert all(
+        c.args[2]["current"] == 0.0 for c in hass.services.async_call.await_args_list
+    )
+    assert state.last_readback == 10.0
+    assert state.last_written is None
+
+
+@pytest.mark.parametrize("opts", [{}, {"ev_hold_when_idle_enabled": False}])
+def test_hold_option_off_keeps_never_written_even_when_charging(
+    released, monkeypatch, opts
+):
+    def boom(hass, options):
+        raise AssertionError("status read with the hold option off")
+
+    monkeypatch.setattr(easee_write, "read_easee_status", boom)
+    hass = _hass()
+    state = EvWriteState()
+    r = _write(hass, _intent(0.0, on=False), _options(**opts), state=state)
+    assert (r.status, r.detail) == ("unchanged", "never_written")
+    hass.services.async_call.assert_not_called()
+    assert state.last_written is None
+
+
+def test_hold_option_defaults_off_and_planned_limit_write_unchanged(released):
+    from custom_components.alpha_ems_manager.const import (
+        DEFAULT_EV_HOLD_WHEN_IDLE_ENABLED,
+    )
+
+    assert DEFAULT_EV_HOLD_WHEN_IDLE_ENABLED is False
+    hass = _hass()
+    r = _write(hass, _intent(10.0), _options())
+    assert r.status == "written"
+    assert hass.services.async_call.await_args.args[2]["current"] == 10.0
+
+
+# -- read-back verdict --------------------------------------------------------
+
+
+def test_snapshot_round_trips_the_verdict_and_old_snapshots_load():
+    state = EvWriteState(
+        last_written=10.0, written_at=NOW, readback_matches_write=False
+    )
+    snap = state.snapshot()
+    assert snap["readback_matches_write"] is False
+    back = EvWriteState()
+    assert back.restore(snap, NOW)
+    assert back.readback_matches_write is False
+    old = {k: v for k, v in snap.items() if k != "readback_matches_write"}
+    fresh = EvWriteState()
+    assert fresh.restore(old, NOW)
+    assert fresh.readback_matches_write is None
+    assert "readback_matches_write" not in EvWriteState().snapshot()
+    junk = EvWriteState()
+    junk.restore({**snap, "readback_matches_write": "yes"}, NOW)
+    assert junk.readback_matches_write is None
+
+
+def test_live_write_with_matching_readback_sets_true(released):
+    state = EvWriteState()
+    r = _write(_hass(), _intent(10.0), _options(), state=state)
+    assert r.status == "written"
+    assert state.readback_matches_write is True
+
+
+def test_live_write_with_mismatching_readback_sets_false(released):
+    hass = _hass()
+    state = EvWriteState()
+
+    async def stale():
+        return 6.0
+
+    r = _write(hass, _intent(10.0), _options(), state=state, read=stale)
+    assert r.status != "written"
+    assert state.readback_matches_write is False
+
+
+def test_shadow_read_test_records_verdict_without_a_service_call(released):
+    coord = _coordinator(_options(ev_control_stage="shadow"), "active")
+    coord.hass.limit = 10.0
+    runner = _runner(_intent(10.0))
+    asyncio.run(runner._write_ev(coord))
+    assert runner.ev_write.readback_matches_write is True
+    coord.hass.services.async_call.assert_not_called()
+    assert runner.ev_write.last_written is None
+    coord.hass.limit = 16.0
+    asyncio.run(runner._write_ev(coord))
+    assert runner.ev_write.readback_matches_write is False
+    coord.hass.services.async_call.assert_not_called()
+
+
+def test_shadow_read_test_keeps_verdict_when_charger_unreadable(released):
+    coord = _coordinator(_options(ev_control_stage="shadow"), "active")
+    coord.hass.states.get = lambda eid: None
+    runner = _runner(_intent(10.0))
+    asyncio.run(runner._write_ev(coord))
+    assert runner.ev_write.readback_matches_write is None
+
+
+# -- switch-over order and dead-man fallback ----------------------------------
+
+
+def test_first_live_cycle_reads_status_before_any_write(released, monkeypatch):
+    order: list[str] = []
+    hass = _hass()
+    inner = hass.services.async_call.side_effect
+
+    async def call(domain, service, data, **kw):
+        order.append(f"write:{service}")
+        return await inner(domain, service, data, **kw)
+
+    hass.services.async_call = AsyncMock(side_effect=call)
+    hass.services.has_service = lambda *_: True
+
+    def status(_hass, _options):
+        order.append("read_status")
+        return "awaiting_start"
+
+    monkeypatch.setattr(easee_write, "read_easee_status", status)
+    r = _write(hass, _intent(10.0), _options())
+    assert r.status == "written"
+    assert order[0] == "read_status"
+    assert order.index("read_status") < min(
+        i for i, e in enumerate(order) if e.startswith("write:")
+    )
+
+
+def test_restored_entry_past_ttl_is_expired_and_off_intent_sends_nothing(released):
+    written = _written_state(NOW)
+    later = NOW + timedelta(minutes=EV_WRITE_TIME_TO_LIVE_MINUTES)
+    restored = EvWriteState()
+    assert restored.restore(written.snapshot(), later) is False
+    assert restored.last_written is None
+    # An entry that expires after the restore is cleared by the next cycle.
+    held = EvWriteState()
+    assert held.restore(written.snapshot(), NOW + timedelta(minutes=1))
+    hass = _hass()
+    r = _write(hass, _intent(0.0, on=False), _options(), state=held, now=later)
+    assert r.status == "unchanged"
+    assert held.last_written is None and held.written_at is None
+    hass.services.async_call.assert_not_called()
+
+
+# -- exit-check write gate (ev_require_exit_checks) ---------------------------
+
+
+def _green_runner(intent):
+    runner = _runner(intent)
+    runner._ev_plan_restore_outcome = "restored"
+    return runner
+
+
+def test_red_exit_check_blocks_the_first_live_write_through_the_runner(released):
+    coord = _coordinator(
+        _options(ev_require_exit_checks=True, ev_grid_import_limit_kw=9.0), "active"
+    )
+    runner = _runner(_intent(10.0))  # no restart measured: plan_restore is unknown
+    asyncio.run(runner._write_ev(coord))
+    coord.hass.services.async_call.assert_not_called()
+    assert runner.ev_write.last_written is None
+    assert (runner.ev_write.last_result.status, runner.ev_write.last_result.detail) == (
+        "skipped",
+        "exit_check_blocked",
+    )
+
+
+def test_missing_import_limit_blocks_and_names_the_check(released):
+    coord = _coordinator(_options(ev_require_exit_checks=True), "active")
+    runner = _green_runner(_intent(10.0))
+    assert runner._ev_exit_blocker(coord, _options(ev_require_exit_checks=True)) == (
+        "import_limit_known"
+    )
+    asyncio.run(runner._write_ev(coord))
+    coord.hass.services.async_call.assert_not_called()
+
+
+def test_green_checks_let_the_first_write_through_without_a_readback(released):
+    # charger_write_readback is unknown before any write: it is exempt.
+    coord = _coordinator(
+        _options(ev_require_exit_checks=True, ev_grid_import_limit_kw=9.0), "active"
+    )
+    runner = _green_runner(_intent(10.0))
+    asyncio.run(runner._write_ev(coord))
+    assert runner.ev_write.last_written == 10.0
+    assert coord.hass.services.async_call.await_count == 1
+
+
+def test_gate_is_off_by_default_so_a_red_check_changes_nothing(released):
+    coord = _coordinator(_options(), "active")
+    runner = _runner(_intent(10.0))  # same red state as the blocked test
+    asyncio.run(runner._write_ev(coord))
+    assert runner.ev_write.last_written == 10.0
+
+
+def test_a_held_limit_is_still_released_while_a_check_is_red(released):
+    hass = _hass()
+    state = EvWriteState()
+    _write(hass, _intent(10.0), _options(), state=state)
+    r = asyncio.run(
+        async_write_ev_limit(
+            hass,
+            _intent(0.0, on=False),
+            _options(),
+            control_mode="active",
+            state=state,
+            read_limit=_echo(hass, state),
+            now=NOW,
+            exit_blocker="import_limit_known",
+        )
+    )
+    assert r.status == "written"
+    assert hass.services.async_call.await_args.args[2]["current"] == 0.0
+
+
+def test_shadow_stage_keeps_its_own_reason_with_a_blocker(released):
+    r = asyncio.run(
+        async_write_ev_limit(
+            _hass(),
+            _intent(10.0),
+            _options(ev_control_stage="shadow"),
+            control_mode="active",
+            state=EvWriteState(),
+            read_limit=_echo(_hass()),
+            now=NOW,
+            exit_blocker="import_limit_known",
+        )
+    )
+    assert (r.status, r.detail) == ("skipped", "ev_shadow")

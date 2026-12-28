@@ -96,3 +96,50 @@ def test_battery_outlook_chart_counts_self_consume_discharge(page):
     assert "battery_kw < 0" in generator
     assert "-q.battery_kw" in generator
     assert "* 0.25" in chart["apex_config"]["tooltip"]["y"]["formatter"]
+
+
+NOT_INTEGRATION = (
+    "sensor.alpha_ems_battery_savings_today",
+    "sensor.alpha_ems_trade_result",
+    "input_number.alpha_ems_trade_result",
+    "automation.alpha_ems_daily_battery_accounting",
+)
+
+
+@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.parent.name)
+def test_page_names_entities_that_are_not_part_of_the_integration(page):
+    text = page.read_text(encoding="utf-8")
+    for name in (*NOT_INTEGRATION, "last_campaign_trade_result_eur", "net return"):
+        if name == "net return" and page.parent.name == "nl":
+            name = "nettoresultaat van vandaag"
+        assert name in text, name
+
+
+def test_dashboard_yaml_references_none_of_the_foreign_entities():
+    text = (DOCS / "dashboards" / "alpha-ems.yaml").read_text(encoding="utf-8")
+    for name in NOT_INTEGRATION:
+        assert name not in text, name
+
+
+def test_dashboard_yaml_prints_the_ev_expectation_reason():
+    # Parse the yaml: the generator dumps the card content as a quoted scalar in
+    # which single quotes are doubled, so the raw file text is no stable pin.
+    config = yaml.safe_load((DOCS / "dashboards" / "alpha-ems.yaml").read_text("utf-8"))
+    text = "\n".join(
+        card["content"]
+        for view in config["views"]
+        for section in view.get("sections", [])
+        for card in section.get("cards", [])
+        if card.get("type") == "markdown"
+    )
+    for day in ("today", "tomorrow"):
+        entity = f"sensor.alpha_ems_expected_ev_charging_{day}"
+        assert f"state_attr('{entity}', 'unavailable_reason_text')" in text
+
+
+@pytest.mark.parametrize("page", PAGES, ids=["en", "nl"])
+def test_finance_card_and_comparison_view_are_documented(page: Path):
+    text = page.read_text(encoding="utf-8")
+    assert "seven periods" in text or "zeven perioden" in text
+    assert "not final" in text or "nog niet definitief" in text
+    assert "Month and year comparison" in text or "Vergelijking maand en jaar" in text

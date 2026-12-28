@@ -328,7 +328,7 @@ def test_missing_profiles_without_supplier_block_only_from_netting_end() -> None
         assert blocked is (start.astimezone(AMS).date() >= DUTCH_RULES.netting_ends)
 
 
-def test_bundled_frank_2027_has_no_notice_since_fixed_monthly_is_confirmed() -> None:
+def test_bundled_frank_2027_notice_names_only_the_unconfirmed_feed_in_bonus() -> None:
     from custom_components.alpha_ems_manager.ems.tariffs.registry import (
         load_bundled,
         profile_at,
@@ -336,9 +336,11 @@ def test_bundled_frank_2027_has_no_notice_since_fixed_monthly_is_confirmed() -> 
 
     profile = profile_at(load_bundled(), "frank-energie", "dynamic", D27)
     out = assess_tariffs(OPTS_TAX, Resolution(profile, False, ()), D27)
+    # fixed_monthly is confirmed (#3397); since #4698/#4700 the profile carries an
+    # unconfirmed, non-blocking feed_in_bonus, which is the one notice left.
     assert out.confirmed
     assert out.reasons == ()
-    assert out.notices == ()
+    assert out.notices == ("unconfirmed_supplier_profile:feed_in_bonus",)
 
 
 _BLOCKING = ["purchase_markup", "feed_in_markup", "feed_in_fee_per_kwh", "mystery_kind"]

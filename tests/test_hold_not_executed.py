@@ -193,6 +193,40 @@ async def test_ac2_sensors_show_self_consume_with_the_reason(env) -> None:
     assert "levert niets op" in found.text_nl
 
 
+async def test_4587_ac7_attributes_name_no_amount_and_the_alternative(
+    env, monkeypatch
+) -> None:
+    coord = env.coord
+    monkeypatch.setattr(sensor_module, "_display_quarter_decision", lambda _c: None)
+    await _step(env)
+    coord.decision_explanation = DecisionExplanation(
+        action="hold",
+        text_en="Now: holding",
+        text_nl="Nu: vasthouden",
+        benefit_eur=None,
+        alternative="",
+        tariffs_confirmed=True,
+        reasons=("no_alternative",),
+        display_benefit_eur=1.18,
+        display_alternative="discharge_now",
+        display_reasons=(),
+        best_alternative="discharge_now",
+        best_alternative_benefit_eur=1.18,
+    )
+    attrs = sensor_module._ng_decision_explanation_attributes(coord)
+    assert attrs["benefit_eur"] is None
+    assert attrs["alternative"] == "self_consume"
+    assert HOLD_NOT_EXECUTED_NO_BENEFIT in attrs["reasons"]
+    assert "no_alternative" not in attrs["reasons"]
+    assert attrs["best_alternative_benefit_eur"] is None
+    assert "€" not in attrs["text_en"] and "€" not in attrs["text_nl"]
+    assert "Alternative: the battery covers the house" in attrs["text_en"]
+    assert "Alternatief: de batterij dekt het huis" in attrs["text_nl"]
+    # the stored explanation (gate input) is untouched
+    assert coord.decision_explanation.benefit_eur is None
+    assert coord.decision_explanation.reasons == ("no_alternative",)
+
+
 async def test_ac3_a_worthy_written_hold_stays_hold(env) -> None:
     _worthy(env)
     await _step(env)

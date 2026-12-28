@@ -1720,3 +1720,293 @@ async def test_export_publication_does_not_cut_off_a_charge_row_of_the_quarter(
     assert _stale_row(c).executable
     assert len(_enable_calls(live_surface, "turn_on")) == 2
     assert len(_enable_calls(live_surface, "turn_off")) == stops
+
+
+# == #4667: execution_stop_on_live_hold ======================================
+
+
+def _live_hold(c, on=True):
+    """Switch the stop-on-live-hold option on or off for this coordinator."""
+    from dataclasses import replace
+
+    c.config = replace(c.config, execution_stop_on_live_hold=on)
+
+
+def _flip_decide(shape, flip_at=None, back_at=None):
+    """Charge, a hold of the given shape from ``flip_at``, optionally charge again."""
+
+    flip_at = flip_at or t(10, 2, 31)
+
+    def decide(now):
+        if now < flip_at or (back_at is not None and now >= back_at):
+            return ("charge", 9.0)
+        if shape == "hold":
+            return ("hold", 0.0)
+        return ("self_consume", 0.0, "hold_not_executable", "hold_not_executable")
+
+    return decide
+
+
+SHAPES = ["hold", "self_consume_hold_not_executable"]
+
+
+def _patch_hold_reason(c):
+    inner = c.current_quarter_decision
+
+    def decision(now=None):
+        got = inner(now)
+        if got is not None and got.reason == "hold_not_executable":
+            from dataclasses import replace
+
+            return replace(got, hold_reason="hold_not_executable")
+        return got
+
+    c.current_quarter_decision = decision
+
+
+async def _flip_run(hass, config_data, frank, surface, shape, back_at=None):
+    c, box = await setup(
+        hass, config_data, frank, surface, _flip_decide(shape, back_at=back_at)
+    )
+    _patch_hold_reason(c)
+    _live_hold(c)
+    stops = _spy_stops(c)
+    box["targets"] = (pub(t(10, 0), t(14, 0), {t(10, 0): 2.0}),)
+    await refresh(hass, c, surface, t(10, 0, 5))
+    assert await tick(hass, c, surface, t(10, 1, 10)) == "on"
+    return c, box, stops
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+async def test_live_hold_option_on_stops_once_and_writes_nothing_after(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    shape,
+):
+    """AC-1, AC-3, AC-4: one row-scope stop, then no start, re-arm or planned entry."""
+    c, _box, stops = await _flip_run(hass, config_data, frank, live_surface, shape)
+    ons = len(_enable_calls(live_surface, "turn_on"))
+    assert await tick(hass, c, live_surface, t(10, 3, 10)) == "off"
+    assert stops == [("quarter_decision_hold", "row")]
+    writes = len(live_surface.calls)
+    assert await refresh(hass, c, live_surface, t(10, 6, 5)) == "off"
+    assert await tick(hass, c, live_surface, t(10, 7, 10)) == "off"
+    assert await tick(hass, c, live_surface, t(10, 14, 10)) == "off"
+    assert stops == [("quarter_decision_hold", "row")]
+    assert len(_enable_calls(live_surface, "turn_on")) == ons
+    assert len(live_surface.calls) == writes
+    assert c._abandoned_quarters == [t(10, 0).isoformat()]
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+async def test_live_hold_option_on_flip_back_to_charge_starts_nothing(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    shape,
+):
+    """AC-2, AC-3: a charge decision again at 10:08 starts nothing in the quarter."""
+    c, _box, stops = await _flip_run(
+        hass, config_data, frank, live_surface, shape, back_at=t(10, 8)
+    )
+    ons = len(_enable_calls(live_surface, "turn_on"))
+    assert await tick(hass, c, live_surface, t(10, 3, 10)) == "off"
+    assert await refresh(hass, c, live_surface, t(10, 8, 5)) == "off"
+    assert await tick(hass, c, live_surface, t(10, 9, 10)) == "off"
+    assert await tick(hass, c, live_surface, t(10, 14, 10)) == "off"
+    assert len(_enable_calls(live_surface, "turn_on")) == ons
+    assert stops == [("quarter_decision_hold", "row")]
+
+
+async def test_live_hold_option_on_unchanged_decision_keeps_charging(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+):
+    """AC-7: no flip, nothing stops."""
+    c, box = await setup(
+        hass, config_data, frank, live_surface, lambda now: ("charge", 9.0)
+    )
+    _live_hold(c)
+    stops = _spy_stops(c)
+    box["targets"] = (pub(t(10, 0), t(14, 0), {t(10, 0): 2.0}),)
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    assert await tick(hass, c, live_surface, t(10, 1, 10)) == "on"
+    assert await refresh(hass, c, live_surface, t(10, 6, 5)) == "on"
+    assert await tick(hass, c, live_surface, t(10, 14, 10)) == "on"
+    assert stops == []
+    assert c._abandoned_quarters == []
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+async def test_live_hold_option_off_changes_nothing(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    shape,
+):
+    """AC-8: with the option off a live flip to hold stops nothing (as before)."""
+    c, box = await setup(hass, config_data, frank, live_surface, _flip_decide(shape))
+    _patch_hold_reason(c)
+    stops = _spy_stops(c)
+    box["targets"] = (pub(t(10, 0), t(14, 0), {t(10, 0): 2.0}),)
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    assert await tick(hass, c, live_surface, t(10, 1, 10)) == "on"
+    assert await tick(hass, c, live_surface, t(10, 3, 10)) == "on"
+    assert await refresh(hass, c, live_surface, t(10, 6, 5)) == "on"
+    assert await tick(hass, c, live_surface, t(10, 14, 10)) == "on"
+    assert stops == []
+    assert c._abandoned_quarters == []
+
+
+async def test_live_hold_option_on_eight_quarters_no_write_after_hold(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+):
+    """AC-5: from the first tick that sees the hold there is no enable-on."""
+    held = {t(10, 15) + timedelta(minutes=30 * k) for k in range(4)}
+
+    def decide(now):
+        start = t(10, 0) + timedelta(
+            minutes=15 * ((now - t(10, 0)) // timedelta(minutes=15))
+        )
+        flipped = now >= start + timedelta(minutes=2, seconds=31)
+        return ("hold", 0.0) if start in held and flipped else ("charge", 9.0)
+
+    c, box = await setup(hass, config_data, frank, live_surface, decide)
+    _live_hold(c)
+    rows = {t(10, 0) + timedelta(minutes=15 * k): 2.0 for k in range(8)}
+    box["targets"] = (pub(t(10, 0), t(14, 0), rows, pid="P0"),)
+    await refresh(hass, c, live_surface, t(9, 45, 5))
+    for k in range(8):
+        q = t(10, 0) + timedelta(minutes=15 * k)
+        box["targets"] = (pub(q, t(14, 0), rows, pid=f"P{k % 2}x{k}"),)
+        await refresh(hass, c, live_surface, q + timedelta(seconds=5))
+        await tick(hass, c, live_surface, q + timedelta(seconds=70))
+        await tick(hass, c, live_surface, q + timedelta(minutes=3))
+        ons = len(_enable_calls(live_surface, "turn_on"))
+        calls = len(live_surface.calls)
+        await refresh(hass, c, live_surface, q + timedelta(minutes=6))
+        await tick(hass, c, live_surface, q + timedelta(minutes=8))
+        last = await tick(hass, c, live_surface, q + timedelta(minutes=14, seconds=10))
+        if q in held:
+            assert last == "off", k
+            assert len(_enable_calls(live_surface, "turn_on")) == ons, k
+            assert len(live_surface.calls) == calls, k
+
+
+# (emergency reserve state, effective write floor %, SoC %, recovery exempt)
+RECOVERY_STATES = [
+    ("off", 10.0, 2.0, True),
+    ("on_not_raised", 10.0, 2.0, True),
+    ("on_raised", 40.0, 2.0, True),
+    ("off", 10.0, 25.0, False),
+    ("on_not_raised", 10.0, 25.0, False),
+    # Raised: the higher floor wins, so 25 % is still below the floor.
+    ("on_raised", 40.0, 25.0, True),
+]
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("state_name,floor,soc,exempt", RECOVERY_STATES)
+async def test_live_hold_option_on_recovery_matrix(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+    shape,
+    state_name,
+    floor,
+    soc,
+    exempt,
+):
+    """AC-6: a recovery charge below the write floor keeps running beside a live
+    hold (emergency reserve off, on-not-raised, on-raised); above it, it stops."""
+    c, box = await setup(
+        hass, config_data, frank, live_surface, _flip_decide(shape, flip_at=t(10, 17))
+    )
+    _patch_hold_reason(c)
+    _live_hold(c)
+    from custom_components.alpha_ems_manager import coordinator as m
+
+    real = m.recovery_run_exempt_from_hold
+
+    def with_floor(**kwargs):
+        # The effective write floor of the emergency-reserve state under test.
+        return real(**{**kwargs, "floor_percent": floor})
+
+    monkeypatch.setattr(m, "recovery_run_exempt_from_hold", with_floor)
+    stops = _spy_stops(c)
+    _soc(hass, soc)
+    box["targets"] = (
+        pub(
+            t(10, 0), t(14, 0), {t(10, 15): 2.0}, purchase_class="reserve_recovery_buy"
+        ),
+    )
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    assert await refresh(hass, c, live_surface, t(10, 15, 5)) == "on"
+    assert await tick(hass, c, live_surface, t(10, 16, 10)) == "on"
+    after = await tick(hass, c, live_surface, t(10, 18, 10))
+    await refresh(hass, c, live_surface, t(10, 20, 5))
+    after_refresh = await tick(hass, c, live_surface, t(10, 28, 10))
+    hold_stops = [r for r, _ in stops if r == "quarter_decision_hold"]
+    quarter = t(10, 15).isoformat()
+    if exempt:
+        assert (after, after_refresh) == ("on", "on")
+        assert hold_stops == []
+        assert quarter not in c._abandoned_quarters
+    else:
+        assert after == "off"
+        assert hold_stops == ["quarter_decision_hold"]
+        assert quarter in c._abandoned_quarters
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+async def test_live_hold_option_on_keeps_the_shadow_conflict_record(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    shape,
+):
+    """AC-9: the P-2314 shadow diagnostic still records the flip with the option on."""
+    c, _box, _stops = await _flip_run(hass, config_data, frank, live_surface, shape)
+    await tick(hass, c, live_surface, t(10, 3, 10))
+    flips = [e for e in c.live_hold_conflicts if e["kind"] == "live_hold_flip"]
+    assert len(flips) == 1
+    assert flips[0]["quarter_start"] == t(10, 0).isoformat()
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+async def test_live_hold_option_on_refresh_alone_starts_and_rearms_nothing(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    shape,
+):
+    """AC-4: a refresh that sees the flip before any tick adds no start or write."""
+    c, _box, _stops = await _flip_run(hass, config_data, frank, live_surface, shape)
+    ons = len(_enable_calls(live_surface, "turn_on"))
+    writes = len(live_surface.calls)
+    await refresh(hass, c, live_surface, t(10, 3, 5))
+    assert len(_enable_calls(live_surface, "turn_on")) == ons
+    assert len(live_surface.calls) == writes
+    report = (c.control_report or {}).get("commands_planned")
+    assert not report

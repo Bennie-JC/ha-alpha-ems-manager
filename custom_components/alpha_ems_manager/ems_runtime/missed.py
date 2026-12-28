@@ -16,7 +16,14 @@ from typing import Any
 
 from homeassistant.util import dt as dt_util
 
-from ..const import CONF_CONTRACT_ID, CONF_PV_CURTAIL_SUPPORTED, CONF_SUPPLIER_ID
+from ..const import (
+    CONF_CONTRACT_ID,
+    CONF_PV_CURTAIL_SUPPORTED,
+    CONF_REGRET_GAP_TOLERANT_ISSUED,
+    CONF_REGRET_ISSUED_MIN_COVERAGE,
+    CONF_SUPPLIER_ID,
+    clamp_regret_min_coverage,
+)
 from ..ems.assets.pv import InverterSpec
 from ..ems.insight.baseline import (
     self_consumption_net_return,
@@ -40,18 +47,18 @@ from ..ems.insight.findings import SECTION_FINDINGS, build_findings
 from ..ems.insight.missed import curtailment_value, missed_value
 from ..ems.insight.regret_attribution import SECTION_ATTRIBUTION, build_attribution
 from ..ems.insight.regret_ladder import (
+    REASON_ISSUED_COVERAGE_BELOW_MIN,
     REASON_NO_ISSUED_PLAN,
     SECTION_REGRET,
     STEP_CONSTRAINED,
     STEP_ISSUED,
     STEP_UNCONSTRAINED,
+    issued_coverage,
     issued_plan_from_evidence,
     ladder_from_flows,
     replay_issued,
     unavailable_record,
 )
-from ..ems.tariffs.gate import REGIME_NETTING, REGIME_POST_NETTING
-from ..ems.tariffs.rules import DUTCH_RULES, netting_active_at
 from ..ems_bridge import (
     _battery,
     entry_options,
@@ -59,6 +66,7 @@ from ..ems_bridge import (
     snapshot_from_coordinator,
     wear_for_battery,
 )
+from ..ems_finance_day_store import REPAIRABLE_PLANNED_COST_REASONS
 from ..ems_insight_inputs import (
     MIN_HINDSIGHT_COVERAGE_QUARTERS,
     build_day_inputs,
@@ -68,6 +76,7 @@ from ..ems_insight_inputs import (
 from ..metrics import window_from_summaries
 from ..pv_forecast import pv_error_metrics
 from ..storage import interval_start_utc
+from .finance_regime import regime_of as finance_regime_of
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -151,6 +160,8 @@ def _store_price_coverage(
             "expected_quarters": expected,
             "price_source": source,
             "tariff": tariff,
+            "regime": _regime_of(day),
+            "tax_year": day.year,
             "reasons": (
                 {"priced_quarters": "partial_coverage"} if priced < expected else {}
             ),
@@ -295,7 +306,7 @@ def apply_missed_split(coord: Any, day: date | str) -> bool:
         return False
 
 
-def apply_planned_cost(coord: Any, day: date | str) -> bool:
+def apply_planned_cost(coord: Any, day: date | str, *, repair: bool = False) -> bool:
     """Store the issued plan cost of ``day`` in its row once the regret exists.
 
     The row can be sealed before the regret section is written; this completes
@@ -311,18 +322,14 @@ def apply_planned_cost(coord: Any, day: date | str) -> bool:
         if not isinstance(regret, dict):
             return False
         value, reason = planned_cost_from_regret(regret)
-        return bool(finance.complete_planned_cost(iso, value, reason))
+        return bool(finance.complete_planned_cost(iso, value, reason, repair=repair))
     except Exception:
         _LOGGER.debug("Planned cost of %s not stored", day, exc_info=True)
         return False
 
 
 def _regime_of(local_date: date) -> str:
-    return (
-        REGIME_NETTING
-        if netting_active_at(local_date, DUTCH_RULES)
-        else REGIME_POST_NETTING
-    )
+    return finance_regime_of(local_date)
 
 
 def regime_of(local_date: date) -> str:
@@ -330,7 +337,7 @@ def regime_of(local_date: date) -> str:
     return _regime_of(local_date)
 
 
-def complete_finance_row(coord: Any, day: date | str) -> bool:
+def complete_finance_row(coord: Any, day: date | str, *, repair: bool = False) -> bool:
     """Fill the open evaluation figures of the sealed finance row of ``day``.
 
     Reads the stored evaluation of the day; returns whether the row changed
@@ -349,7 +356,7 @@ def complete_finance_row(coord: Any, day: date | str) -> bool:
             values, reasons = evaluation_fields(evaluation)
             changed = bool(finance.complete_row(iso, values, reasons))
         split = apply_missed_split(coord, iso)
-        planned = apply_planned_cost(coord, iso)
+        planned = apply_planned_cost(coord, iso, repair=repair)
         return apply_shadow_missed(coord, iso) or split or planned or changed
     except Exception:
         _LOGGER.debug("Finance row of %s not completed", day, exc_info=True)
@@ -531,6 +538,14 @@ def _store_attribution(
         _LOGGER.debug("Attribution for %s not stored", day, exc_info=True)
 
 
+def _gap_tolerant_min_coverage(coord: Any) -> float | None:
+    """The minimum issued coverage when the report-only option is on, else None."""
+    options = entry_options(coord)
+    if options.get(CONF_REGRET_GAP_TOLERANT_ISSUED) is not True:
+        return None
+    return clamp_regret_min_coverage(options.get(CONF_REGRET_ISSUED_MIN_COVERAGE))
+
+
 def _regret_record(
     coord: Any,
     day: date,
@@ -546,15 +561,30 @@ def _regret_record(
     """The cost ladder of the day (runs in the executor, never raises)."""
     failures: dict[str, str] = {}
     issued = constrained = None
+    min_coverage = _gap_tolerant_min_coverage(coord)
+    filled: int | None = None
+    coverage: float | None = None
     try:
         store = getattr(coord, "evidence_store", None)
         day_sections = store.get_day(day.isoformat()) if store is not None else None
         plan = issued_plan_from_evidence(
             (day_sections or {}).get("plans"), [a.start for a in inputs.actuals], tz
         )
-        issued = replay_issued(plan, inputs.actuals, battery, inputs.run.soc_start_kwh)
+        if min_coverage is not None:
+            coverage = issued_coverage(plan)
+            filled = sum(1 for v in plan if v is None)
+        issued = replay_issued(
+            plan,
+            inputs.actuals,
+            battery,
+            inputs.run.soc_start_kwh,
+            **({} if min_coverage is None else {"min_coverage": min_coverage}),
+        )
     except ValueError as err:
-        failures[STEP_ISSUED] = str(err) or REASON_NO_ISSUED_PLAN
+        text = str(err) or REASON_NO_ISSUED_PLAN
+        if text.startswith(REASON_ISSUED_COVERAGE_BELOW_MIN):
+            text = REASON_ISSUED_COVERAGE_BELOW_MIN
+        failures[STEP_ISSUED] = text
     except Exception as err:
         failures[STEP_ISSUED] = type(err).__name__
     try:
@@ -584,11 +614,80 @@ def _regret_record(
         issued_flows=issued,
         constrained_flows=constrained,
         unconstrained_flows=report.perfect_flows or None,
+        issued_filled_quarters=filled,
+        issued_coverage=coverage,
         failures={
             **failures,
             **({} if report.perfect_flows else {STEP_UNCONSTRAINED: "no_hindsight"}),
         },
     )
+
+
+REPAIR_MAX_DAYS = 7
+
+
+def repairable_planned_cost_days(coord: Any) -> list[date]:
+    """The last ``REPAIR_MAX_DAYS`` sealed days whose planned cost can be redone.
+
+    A day qualifies when its row has no ``planned_net_cost_eur`` with a repairable
+    reason and the day record still exists. Oldest first; never raises.
+    """
+    days: list[date] = []
+    try:
+        finance = getattr(coord, "finance_day_store", None)
+        if finance is None:
+            return days
+        for row in finance.rows():
+            if row.get("planned_net_cost_eur") is not None:
+                continue
+            reasons = row.get("reasons")
+            reason = (
+                reasons.get("planned_net_cost_eur")
+                if isinstance(reasons, dict)
+                else None
+            )
+            if reason not in REPAIRABLE_PLANNED_COST_REASONS:
+                continue
+            try:
+                day = date.fromisoformat(str(row.get("date")))
+            except ValueError:
+                continue
+            if day in coord.store.days:
+                days.append(day)
+    except Exception:
+        _LOGGER.debug("Repairable planned-cost days not listed", exc_info=True)
+        return []
+    return days[-REPAIR_MAX_DAYS:]
+
+
+async def async_repair_planned_cost(coord: Any, tz: Any) -> int:
+    """Redo the day close of recent sealed days without a planned cost (never raises).
+
+    Only with the report-only option ``regret_gap_tolerant_issued`` on; with it
+    off nothing is read or written. Days run strictly one after another through
+    the normal day-close path, then the row is completed with ``repair`` so the
+    first reason stays in ``planned_net_cost_eur_previous``. Returns the number of
+    rows that gained a value.
+    """
+    repaired = 0
+    try:
+        if entry_options(coord).get(CONF_REGRET_GAP_TOLERANT_ISSUED) is not True:
+            return 0
+        finance = getattr(coord, "finance_day_store", None)
+        for day in repairable_planned_cost_days(coord):
+            try:
+                iso = day.isoformat()
+                finance.note_previous_planned_reason(iso)
+                await async_close_day(coord, day, tz)
+                complete_finance_row(coord, iso, repair=True)
+                row = finance.get_row(iso) or {}
+                if row.get("planned_net_cost_eur") is not None:
+                    repaired += 1
+            except Exception:
+                _LOGGER.debug("Planned cost of %s not repaired", day, exc_info=True)
+    except Exception:
+        _LOGGER.debug("Planned-cost repair failed", exc_info=True)
+    return repaired
 
 
 async def async_close_day(coord: Any, day: date, tz: Any) -> None:

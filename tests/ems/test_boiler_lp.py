@@ -237,8 +237,18 @@ def test_model_has_no_integer_variables_and_solves_fast() -> None:
     assert raw.status.lower() == "optimal"
     import re
 
+    pattern = r"integrality|HighsVarType\.kInteger|setIntegrality"
+    # The boiler LP itself stays integer-free.
+    assert not re.search(pattern, BOILER_SOURCE.read_text())
+    # Issue #4488 added binaries to the *joint* plan (battery grid charge, EV and
+    # boiler never in the same quarter). That is the one approved place: a single
+    # ``kInteger`` declaration in the model for the exclusivity/ordering
+    # binaries (relaxed again for the dual re-solve). Any other integer
+    # declaration is still rejected here.
     src = (BOILER_SOURCE.parents[1] / "optimizer/model.py").read_text()
-    assert not re.search(r"integrality|HighsVarType\.kInteger|setIntegrality", src)
+    assert len(re.findall(r"HighsVarType\.kInteger", src)) == 1
+    assert len(re.findall(r"changeColsIntegrality", src)) == 2  # set, then relax
+    assert not re.search(r"setIntegrality|\.integrality", src)
 
 
 def test_element_deadline_eight_quarters_reaches_sixty() -> None:

@@ -1183,6 +1183,122 @@ async def test_sealed_row_without_quarter_diffs_holds_none_not_zero(
     assert row["meter_basis_diff_eur"] is None
 
 
+_PAIRS = {
+    "p1_import": (10.0, 14.0),
+    "p1_export": (5.0, 6.0),
+    "inv_import": (20.0, 23.0),
+    "inv_export": (8.0, 8.5),
+    "reasons": {},
+}
+
+
+def _patch_pairs(monkeypatch, pairs):
+    from custom_components.alpha_ems_manager import coordinator as module
+
+    calls = []
+
+    async def fake(hass, coord, day):
+        calls.append(day)
+        return pairs
+
+    monkeypatch.setattr(module, "day_counter_pairs", fake)
+    return calls
+
+
+async def test_sealed_row_takes_the_meter_basis_from_counters(
+    sealable, monkeypatch
+) -> None:
+    """AC-1: no quarter value, four counter pairs: the counter difference."""
+    calls = _patch_pairs(monkeypatch, _PAIRS)
+    row = await _seal_with_diffs(sealable, [])
+    # (4 - 1) - (3 - 0.5) = 0.5
+    assert row["meter_basis_diff_kwh"] == pytest.approx(0.5)
+    assert row["meter_basis_diff_eur"] is None  # no price known
+    assert row["meter_basis_source"] == "counters"
+    assert row["meter_basis_day_reason"] is None
+    assert len(calls) == 1
+    assert row["cash_saving_eur"] == pytest.approx(1.5)
+    assert row["net_result_eur"] == pytest.approx(1.2)
+
+
+async def test_sealed_row_prices_the_counter_basis_with_the_mean_price(
+    sealable, monkeypatch
+) -> None:
+    from custom_components.alpha_ems_manager.coordinator import _day_meter_basis
+
+    sections = {
+        "quarter_history": {
+            "quarters": {"a": {"price": 0.2}, "b": {"price": 0.4}, "c": {"price": None}}
+        }
+    }
+    kwh, eur, source, reason = _day_meter_basis(sections, _PAIRS)
+    assert (kwh, source, reason) == (pytest.approx(0.5), "counters", None)
+    assert eur == pytest.approx(0.15)
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"inv_export": None}, "no_counter"),
+        ({"p1_import": (10.0, float("nan"))}, "no_counter"),
+        ({"inv_import": (20.0, 1.0)}, "counter_reset"),
+    ],
+)
+async def test_sealed_row_counter_gap_holds_none_with_a_reason(
+    sealable, monkeypatch, change, reason
+) -> None:
+    """AC-2: a missing or reset counter gives None plus a reason, never 0."""
+    _patch_pairs(monkeypatch, {**_PAIRS, **change})
+    row = await _seal_with_diffs(sealable, [])
+    assert row["meter_basis_diff_kwh"] is None
+    assert row["meter_basis_diff_eur"] is None
+    assert row["meter_basis_source"] is None
+    assert row["meter_basis_day_reason"] == reason
+
+
+async def test_sealed_row_counter_read_failure_holds_none(
+    sealable, monkeypatch
+) -> None:
+    from custom_components.alpha_ems_manager import coordinator as module
+
+    async def boom(hass, coord, day):
+        raise RuntimeError("recorder gone")
+
+    monkeypatch.setattr(module, "day_counter_pairs", boom)
+    row = await _seal_with_diffs(sealable, [])
+    assert row["meter_basis_diff_kwh"] is None
+    assert row["meter_basis_day_reason"] == "no_counter"
+
+
+async def test_quarter_sum_wins_over_counters(sealable, monkeypatch) -> None:
+    """AC-3: quarter values keep the quarter sum; counters are not even read."""
+    calls = _patch_pairs(monkeypatch, _PAIRS)
+    row = await _seal_with_diffs(sealable, [(0.01, 0.0025)] * 96)
+    assert row["meter_basis_diff_kwh"] == pytest.approx(0.96)
+    assert row["meter_basis_source"] == "quarters"
+    assert row["meter_basis_day_reason"] is None
+    assert calls == []
+
+
+@pytest.mark.parametrize("pairs", [{"reasons": {}}, _PAIRS])
+async def test_counters_leave_the_plan_and_the_sums_unchanged(
+    sealable, monkeypatch, pairs
+) -> None:
+    """AC-4: the plan input and every sum equal the no-counter constants."""
+    _coordinator, plan, _yesterday, _today = sealable
+    before = repr(plan)
+    _patch_pairs(monkeypatch, pairs)
+    row = await _seal_with_diffs(sealable, [])
+    assert repr(plan) == before
+    # Same values as test_sealed_row_carries_the_load_basis_offset (no counters).
+    assert row["cash_saving_eur"] == pytest.approx(1.5)
+    assert row["net_result_eur"] == pytest.approx(1.2)
+    assert row["sum_check"] == "ok"
+    assert row["gross_cash_saving_eur"] == pytest.approx(
+        row["cash_saving_eur"] + row["conversion_loss_eur"]
+    )
+
+
 def test_day_meter_basis_diff_tolerates_bad_sections() -> None:
     from custom_components.alpha_ems_manager.coordinator import _day_meter_basis_diff
 
@@ -1603,3 +1719,52 @@ async def test_sealing_settles_planned_against_measured_boiler(sealable) -> None
     assert got["delta_eur"] == pytest.approx(sum(0.25 * p for p in buy))
     assert got["overlap_kwh"] == pytest.approx(0.25 * n)
     assert got["coverage"] == pytest.approx(1.0)
+
+
+async def test_sealed_row_stores_the_no_solar_no_battery_cost(sealable) -> None:
+    """The real seal path stores the AC-load reference cost, other fields intact."""
+    from custom_components.alpha_ems_manager.ems_runner import SealedDay
+
+    coordinator, plan, yesterday, today = sealable
+    iso = yesterday.isoformat()
+    record = coordinator.store.days[yesterday]
+    coordinator.ems_shadow.net_return._sealed_days = [
+        SealedDay(iso, 1.0, 0.5, -0.4, 0.1, 1.2, 96, 0.0, True, None, 10.0, 0)
+    ]
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    row = coordinator.finance_day_store.get_row(iso)
+    buy, sell, _ = coordinator._prices_for_day(yesterday, record.interval_count)
+    series = coordinator._realized_series(
+        record, (buy, sell), plan.state.limits, ac_load=True
+    )
+    expected = sum(
+        load * buy[i]
+        for i, load in enumerate(series["load_kwh"])
+        if i not in coordinator._day_gap_indexes(record)
+    )
+    assert expected > 0
+    assert row["cost_no_solar_no_battery_eur"] == pytest.approx(expected)
+    assert "cost_no_solar_no_battery_eur" not in row["reasons"]
+    assert row["cost_no_solar_no_battery_eur"] != pytest.approx(
+        row["cost_without_battery_eur"]
+    )
+
+
+def test_no_solar_no_battery_cost_none_with_reason_for_unpriced_quarter(
+    sealable,
+) -> None:
+    coordinator, plan, yesterday, _today = sealable
+    record = coordinator.store.days[yesterday]
+    buy, sell, basis = coordinator._prices_for_day(yesterday, record.interval_count)
+    buy = list(buy)
+    buy[7] = None
+    coordinator._prices_for_day = lambda *_a, **_k: (buy, sell, basis)
+    value, reason = coordinator._no_solar_no_battery_cost(
+        record, yesterday, plan.state.limits
+    )
+    assert value is None
+    assert reason == "incomplete_quarters"
+    coordinator._prices_for_day = lambda *_a, **_k: None
+    assert coordinator._no_solar_no_battery_cost(
+        record, yesterday, plan.state.limits
+    ) == (None, "no_prices")

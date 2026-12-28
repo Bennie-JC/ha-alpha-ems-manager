@@ -92,6 +92,21 @@ def _num(value: Any) -> float | None:
     return float(value) if value == value and abs(value) != float("inf") else None
 
 
+def _detail(value: Any) -> dict[str, Any] | None:
+    """Shadow block from ``(name, value)`` pairs: finite numbers, lists or None."""
+    if not isinstance(value, tuple):
+        return None
+    out: dict[str, Any] = {}
+    for name, item in value:
+        if isinstance(item, tuple):
+            out[name] = [_num(v) for v in item]
+        elif isinstance(item, str):
+            out[name] = _enum(item, TERMINAL_BASES)
+        else:
+            out[name] = _num(item)
+    return out
+
+
 def _bool(value: Any) -> bool | None:
     return value if isinstance(value, bool) else None
 
@@ -221,6 +236,7 @@ def _comparison(
         "assumptions_mismatch": False,
         "assumptions_mismatch_fields": [],
         "flags": [],
+        "hindsight_vs_baseline": None,
         "reason": None,
         "coverage_quarters": None,
         "planning_regret_drivers": None,
@@ -273,6 +289,13 @@ def _comparison(
     stored_flags = stored_record.get("flags")
     if isinstance(stored_flags, list) and "partial_coverage" in stored_flags:
         out["flags"].append("partial_coverage")
+    if (
+        isinstance(stored_flags, list)
+        and "hindsight_worse_than_baseline" in stored_flags
+    ):
+        out["flags"].append("hindsight_worse_than_baseline")
+    gaps = stored_record.get("hindsight_vs_baseline")
+    out["hindsight_vs_baseline"] = dict(gaps) if isinstance(gaps, dict) else None
     fig_sources = {
         "realised": stored_record,
         "baseline": stored_record,
@@ -438,6 +461,8 @@ def insight_report(
         "plan_terminal_slope_eur_kwh": _num(snap("plan_terminal_slope_eur_kwh")),
         "plan_terminal_basis": _enum(snap("plan_terminal_basis"), TERMINAL_BASES),
         "plan_terminal_share": share,
+        "plan_terminal_detail": _detail(snap("plan_terminal_detail")),
+        "plan_objective_breakdown": _detail(snap("plan_objective_breakdown")),
         "plan_terminal_breakeven_avoided_ac_eur_kwh": breakeven,
         "plan_terminal_share_explanation": (
             {"unit": "ratio", **terminal_share_texts(share, breakeven)}

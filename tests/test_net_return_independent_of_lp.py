@@ -13,6 +13,7 @@ from custom_components.alpha_ems_manager import ems_runner
 from custom_components.alpha_ems_manager.normalization import PowerFlows
 
 TZ = ZoneInfo("Europe/Amsterdam")
+ETA_DISCHARGE = 0.94
 VIEW = SimpleNamespace(tz=TZ)
 T0 = datetime(2027, 3, 10, 9, 0, tzinfo=TZ)
 
@@ -135,7 +136,7 @@ def test_set_insight_passes_battery_efficiency_and_wear_to_the_hold_label():
     )  # fmt: skip
     battery = BatterySpec(
         capacity_kwh=10.0,
-        bands=(EfficiencyBand(5.0, 0.95, 0.94276),),
+        bands=(EfficiencyBand(5.0, 0.95, ETA_DISCHARGE),),
         wear_eur_per_dc_kwh=0.01564,
     )
     problem = SimpleNamespace(

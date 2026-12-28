@@ -125,3 +125,24 @@ def test_default_language_is_english():
     assert build_dashboard(FULL, _resolve) == build_dashboard(
         FULL, _resolve, language="en"
     )
+
+
+@pytest.mark.parametrize("language", ["nl", "en"])
+def test_no_bare_export_label_in_the_generated_dashboard(language):
+    """Every export label names battery or net (#4498), in both languages."""
+    import json
+
+    text = json.dumps(
+        build_dashboard(FULL, _resolve, language=language), ensure_ascii=False
+    )
+    titles = TITLES[language]
+    for key in ("plan_action_export", "energy_row_export"):
+        assert key in titles
+    assert titles["plan_action_export"] in text
+    assert titles["energy_row_export"] in text
+    battery, net = ("batterij", "Netto") if language == "nl" else ("battery", "Net")
+    assert battery in titles["plan_action_export"]
+    assert net in titles["energy_row_export"]
+    # The old bare labels are gone from the generated output.
+    for bare in ("Export (kWh)", "Export, ", "Terugleveren, "):
+        assert bare not in text

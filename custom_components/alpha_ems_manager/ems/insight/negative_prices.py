@@ -3,8 +3,11 @@
 Input: the ``quarter_history`` and ``execution`` quarters of the day (dicts keyed
 by quarter). A quarter is *negative-import* when ``price < 0`` and
 *negative-export* when ``export_price_eur_kwh < 0``; a price of exactly 0 counts
-in neither. ``grid_net_kwh`` is a mean of instant samples (import positive,
-export negative), so the kWh classes are approximate.
+in neither. The grid kWh is read from
+``grid_net_sample_mean_kwh`` on purpose (a mean of instant samples, import
+positive, export negative; old rows without that key fall back to
+``grid_net_kwh``), so the kWh classes are approximate and unchanged by the P1
+integral in ``grid_net_kwh``.
 
 Classes (``planned_action`` as in ``plan_execution``):
 
@@ -98,7 +101,11 @@ def day_negative_prices(
         if not isinstance(q, Mapping):
             continue
         price = _num(q.get("price"))
-        grid = _num(q.get("grid_net_kwh"))
+        grid = _num(
+            q["grid_net_sample_mean_kwh"]
+            if "grid_net_sample_mean_kwh" in q
+            else q.get("grid_net_kwh")
+        )
         if price is None or grid is None:
             reason = SKIP_NO_PRICE if price is None else SKIP_NO_GRID
             skipped[reason] = skipped.get(reason, 0) + 1

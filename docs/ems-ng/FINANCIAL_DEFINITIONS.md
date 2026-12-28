@@ -56,7 +56,7 @@ every figure is the one named in the table above (`sealed_days` and `period`, or
 |---|---|---|---|---|---|
 | `savings_vs_no_battery` | no battery, no smart boiler (`accounting.baseline_step`) | return (`realised_cash`) | no (gross) | no | `sealed_days` over `period` |
 | `savings_vs_self_consumption` | plain self-consumption total of the same flows | return (`realised_incl_stored_value`) | yes | yes | sealed days with a baseline total |
-| `return_levels_*_realised_saving` (diagnostics, per scope `day`, `last_7_days`, `month`) | `plain_self_consumption_cost_eur` minus `actual_net_cost_eur` (evaluation path) | return (`realised_incl_stored_value`) | yes | yes | scope `window` and `days` |
+| `return_levels_*_realised_saving` (diagnostics, per scope `day`, `last_7_days` (newest day's regime only), `month`) | `plain_self_consumption_cost_eur` minus `actual_net_cost_eur` (evaluation path) | return (`realised_incl_stored_value`) | yes | yes | scope `window` and `days` |
 | `cost_without_battery_eur` | no battery, cash on the AC load | cash level | no | no | the day row window |
 | `cash_saving_eur` | no battery, on the P1 meter (`baseline_meter_basis` = `p1`) or the house load for earlier days | return (a saving) | no (conversion loss inside) | no | the day row window |
 | `plain_self_consumption_cost_eur` | simulated plain self-consumption, evaluation path | negative of a net return | yes | yes | the day row window |
@@ -76,7 +76,10 @@ covers. `savings_vs_self_consumption` sums every sealed day of the net-return le
 that carries a stored baseline total (the newest `SEALED_DAYS_KEPT` days, not a fixed
 number of dates); sealed days without that total are left out and counted in
 `legacy_baseline_days_excluded`. `last_7_days` sums the finance-day rows of the 7
-calendar dates ending at the newest sealed day; a date without a row is a gap, and a
+calendar dates ending at the newest sealed day, limited to the tariff regime of that
+day (`regime`; the other-regime days of the window are left out and counted in
+`excluded_other_regime_days`, so `days` can be lower than the window;
+`last_7_days_by_regime` has one scope per regime); a date without a row is a gap, and a
 row missing a saving input is listed in `saving_days_excluded`. Compare `days` and
 `window` first (the block `savings_definitions` and the scope `last_7_days` both carry
 them), then `legacy_baseline_days_excluded` and `saving_days_excluded`. A figure over
@@ -155,12 +158,14 @@ at the export price when it exports on both, and a blend when the quarter crosse
 import to export. So it is not the loss at the import price alone (`conversion_loss_eur`),
 and the loss is counted once. It is information only: in no sum, not in `NUMERIC_FIELDS`, `REQUIRED_FIELDS` or the aggregates, and no basis
 is rewritten. `None` when either window is unavailable; old rows decode it as `None`.
+It is not a meter difference; see `meter_basis_diff_*`: the offset is a modelled no-battery cash difference between two loads, not P1 minus inverter grid register.
 Meter-basis difference: `meter_basis_diff_kwh` and `meter_basis_diff_eur` are the day sums of the
 per-quarter P1 net import minus the inverter grid-register net import and of that kWh priced at
 the quarter's import price (quarters without a value are skipped). They are information only: in
 no sum, not in `sum_check`, `cash_saving_eur` or `net_result_eur`. On days sealed on the P1 basis
 they explain `delta_basis_gap_eur`. `None` when no quarter of the day has a value (never 0); old
 rows decode them as `None`.
+Counter source: with no quarter value the day figure comes from the four cumulative grid counters (P1 import and export, inverter import and export): the day delta of P1 import minus export minus the same on the inverter. `meter_basis_source` is `quarters` (sum of the quarter values), `counters` (cumulative counters) or `None` (no figure). With no figure `meter_basis_day_reason` says why: `no_counter` (a counter pair is missing or not finite), `counter_reset` (a counter ended below its start), or the reasons `no_alt_source` and `low_coverage`. The EUR figure is the kWh at the day's mean import price, only when that price is known.
 Battery standby: `battery_standby_kwh` is the day sum of the raw battery charge minus discharge
 (signed net) of the quarters without an EMS command; `battery_standby_eur` prices each quarter's
 net at its own import price. Sign: positive = cost, the same convention as `conversion_loss_eur`
@@ -350,6 +355,12 @@ Running rate = net return after wear of the period / days in the period.
 - Investment - residual value <= 0 (already recovered): value 0 days with
   `basis["recovered"] = True`.
 - Otherwise: (investment - residual) / rate, in days.
+
+`recovered_pct` (attribute of each payback sensor, per device and total): cumulative net return divided by the net investment, times 100, rounded to one decimal. It is not clamped, so values above 100 occur once the investment is recovered. It is None when the investment is unknown or not above 0, when no cumulative net return is available, and for devices without a registered realised source (`no_realised_source`).
+
+`realised_net_saving_eur`, `annual_return_pct_realised` and `annual_return_reason` (attributes of each payback sensor; the total also carries `investment_eur`, the sum over `devices_included`): the realised net saving is the cumulative net return of the sealed days counted from the purchase date; the annual return is that saving divided by the investment, times 365 over the counted days, in percent (one decimal). It is None with `insufficient_history` below 30 counted complete days (the total counts its sealed days), `no_realised_benefit` when the saving is not positive, `no_investment_configured` without a known investment, and `no_realised_source` for devices without a registered realised source (boiler, heat pump). Reporting only: the sensor state and the plan do not read it.
+
+`forecast`, `forecast_remaining_payback_years`, `forecast_annual_return_pct`, `forecast_basis` and `forecast_reason` (the separate forecast group of the same sensors, always exactly these five keys, `forecast` is `true`): trailing-mean based (`forecast_basis` = `trailing_mean`), years remaining = max(investment - realised saving, 0) / (mean x 365), annual return = mean x 365 / investment in percent. The total uses the summed investment, saving and trailing means of its included devices. None with `insufficient_history` below 30 complete days, `no_realised_benefit` for a mean that is not positive (a device without a registered realised source gives `no_realised_source`), `no_investment_configured` without a known investment. Shadow reporting only; no realised key carries a forecast value.
 
 ## Replay fixtures
 

@@ -7,6 +7,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.114]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.114.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.114.md). Publish as a full release (Latest) with `prerelease` set to false.
+
+### Added
+
+- Option `dwell_run_shift` (off by default) keeps the LP charge energy when dwell smoothing drops a charge run after a hold gap: option, translations and coordinator config (#4601, #4581), display callers of `plan_to_quarter_rows` (#4602, #4576), executed rows, runner readers and diagnostics blocks plus a repo-wide caller guard (#4603, #4577). With the default the executed rows and inverter writes are unchanged. [off by default]
+- Option `execution_single_authority` (off by default): option plumbing (#4580) and `splice_plan` wired into the affirm path with the 18:30 CET regression test (#4582). With the option off nothing runs. [off by default]
+- Option `plan_quarter_start_soc_anchor` (off by default): the quarter-start SoC reaches the bridge snapshot (#4583) and row 0 of the planner starts from it so the elapsed part of the quarter is not discharged twice (#4585). [off by default]
+- Option `plan_charge_keep_min_price_advantage` (off by default): the planner keeps an already-charging quarter for a tiny price advantage (#4676). [off by default]
+- Option `execution_stop_on_live_hold` (off by default) with a live-hold conflict diagnostic (#4671); with it on, a running own charge row is stopped and not re-armed when the live decision is hold (#4673). [off by default]
+- Option `execution_stop_wait_dispatch_inactive` (on by default, correction, coordinator decision D-0497): plumbing (#4686) and a two-phase own stop that defers the dispatch cleanup until Dispatch Start reads 0, with a bounded wait (#4687), plus a stop-reason matrix test (#4690). Only the order of the cleanup writes at a stop changes; no planning changes and a cutoff below the actual SoC is never written while a dispatch is active. An explicit owner value stays. [P0 fix]
+- Stop charge to hold: the dispatch hold is armed immediately as part of the stop sequence (option, default off) with a self-consumption gap shadow (#4697). [off by default]
+- Shadow diagnostic `execution.post_stop_peak`: battery and grid peaks in the 30 s after an own stop (option `execution_post_stop_peak_shadow`, on by default as a measurement, D-0497) (#4685). [shadow]
+- Shadow diagnostic for planner flaps: a charging quarter that moves to another quarter for a tiny price advantage is recorded (#4674). [shadow]
+- Shadow diagnostics: terminal-value building blocks and the full plan objective breakdown (#4694), estimated lost value (EUR) per unprotected hold in `write_feasibility` with a per-day total (#4696), grid export, time above the AC limit and write kind of the discharge transient after a reserve write (#4599, #4598). [shadow]
+- Quarter history: `grid_net_kwh` comes from the P1 quarter integral and the sample mean is kept as its own field (#4691); the dispatch clamp reason and the export and row targets are kept as diagnostics (#4568). Evidence only. [shadow]
+- Diagnostics: the `wear_cost.wear_derivation_chain` block (display only) (#4561), dispatch duration written versus read back with the tolerance verdict (#4572) and a battery, PV, house and net grid naming in the controller diagnostics and simulation output (#4592). [shadow]
+- EV: the write read-back verdict is persisted with a read-only read test in shadow (#4564) and an opt-in safe shadow-to-live switch-over order with a charger fallback when the EMS drops out (#4595). [off by default]
+- Config: `inverter_ac_max_kw` (AC limit in kW, bounded and defaulting to the supported maximum) and a display-only `inverter_model` (#4570). The effective planner AC limit is `min(helper, option)`, never None (#4578). [P0 fix]
+- Per-phase grid import guard from optional P1 phase power sensors; with them unset the guard does nothing (#4565). [P0 fix]
+- Finance and payback (sensors and storage only): day row v3 with benefit, regime and source fields and a v2 to v3 migration (#4648), regime and tax year stored on closed days (#4629), the day's own last price values stored energy (#4631), the no-solar-no-battery reference cost (#4647, #4656) with one curtailment rule for negative sell prices (#4655) and a like-for-like total when a sell price is missing (#4660), finance day rows kept permanently (#4635), persistent month and year records (#4653), the six separated figures per day, month and year (#4657, #4661, #4662), month and year totals that mark skipped days (#4664) and the daily price revaluation in the day aggregates (#4663). Display and storage only. [P0 fix]
+- Payback sensors: a per-device ROI function with separate realised and forecast blocks (#4634), realised ROI attributes (#4638), forecast attributes (#4649), documentation (#4651), a realised-benefit seam for non-battery devices (#4644), a solar panel source (#4670) and reason `no_realised_source` for devices without a source, kept out of `payback_total` (#4675). Display only. [P0 fix]
+- Past days reconstructed from HA long-term statistics as read-only labelled rows (#4659), an offline meter reconciliation script (#4658) and a reconciliation test harness (#4654). Tooling and read-only. [P0 fix]
+- Decision card and plan view text: best rejected alternative (#4579), per-quarter alternative and benefit (#4566, #4589), an explicit "not calculated" reason (#4571), full text never cut mid-sentence (#4591, #4600) and one amount and one alternative for a hold (#4597). Display only. [P0 fix]
+- Labels for battery power, PV, house load and net grid in the plan view, sensor attributes and dashboard (#4584). Display only. [P0 fix]
+- Docs and tooling: grid import limit and guard (en and nl) (#4590), dashboard export options and a decision-card regression test (#4567), simulation README scope line (#4594), a repository privacy guard test (#4650), a pin that the PV and battery investment options stay display-only (#4630) and resolved issue links (#4554, #4570, #4565). [P0 fix]
+- Planned cost repair: with `regret_gap_tolerant_issued` on (off by default, report only), startup redoes the day close of the last 7 sealed days whose `planned_net_cost_eur` reason is `no_input`, `no_issued_plan` or `issued_coverage_below_min`, sequentially in a background task; the first reason is kept in `reasons.planned_net_cost_eur_previous`. `planned_cost_by_day` entries add `missing_input` and `previous_reason`. The live plan is unchanged. (#4740) [shadow]
+- Day regret: option `regret_gap_tolerant_issued` (off by default, report only) replays a stored issued plan with missing quarters held at 0 kWh when at least `regret_issued_min_coverage` (default 0.8, range 0.5-1.0) of the quarters are stored, so `planned_net_cost_eur` and the split are filled; below the minimum the reason is `issued_coverage_below_min`. Diagnostics `planned_cost_by_day` adds `issued_filled_quarters` and `issued_coverage`. The live plan is unchanged. (#4737) [off by default]
+- Bias evidence: a day whose regret split is `unavailable` now reports reason `regret_unavailable`; `flex_bias_shadow.promotion` adds `price_based_saving_eur` and `days_without_regret`. Shadow only; eligibility and `applied` are unchanged. (#4733) [shadow]
+- Flex load-bias shadow: `flex_bias_shadow.promotion.indicative_eur` adds a price-weighted euro estimate per closed day (`saving_eur_price_based`, `mean_price_eur_per_kwh`, `total_saving_eur_price_based`) that does not need the regret split. Shadow only; `applied` stays false and no LP input changes. (#4728) [shadow]
+- Regret ladder: missing issued-plan quarters are tolerated behind a coverage threshold, pure logic, strict by default (#4730). Report only. [off by default]
+- Option `execution_safe_start_order` (off by default): option plumbing (#4750) and the safe write order for own dispatch rows, setpoint first and enable last, never a transient full-power command on a mode switch (#4753). With the option off the write order is unchanged. [off by default]
+- Execution: `execution.post_stop_peak` gets a post-START peak (kind `start`) and the docs separate executed from absorbed export (#4756). Diagnostics only. [shadow]
+- Shadow: `execution.post_stop_peak` records kind `mid` for battery peaks in hold or idle with no own write in the window (#4758, PR #4761), `post_write_peak` of the backup reserve block adds the release direction and the previous level (#4759, PR #4762), and the docs (en, nl) describe kind `mid`, `mid_peak_day` and the direction fields (#4760, PR #4763). Diagnostics only; the executed plan and the inverter writes are unchanged. [shadow]
+- Guard test: starting an own charge or discharge row writes power and mode before the dispatch enable, never above the row's power, never a forbidden register (#4749). Tests only. [P0 fix]
+- Optional inverter grid import and export counter options (#4731), read-only and info only, empty by default; the planner and the executed battery plan are unchanged. [off by default]
+- Battery investment: finance readers show 'not configured' instead of the fixed 11000/1250 default, behind a default-off option; the planner is untouched (#4741). [off by default]
+- Dashboard: a per-component investment card for solar panels and the home battery, realised versus forecast (#4751). Display only. [P0 fix]
+- Six figures: feed-in revenue and battery loss (conversion, standby, wear) figures with a reconciliation check (#4735). Sensors only, no planner input. [P0 fix]
+- Docs (en and nl): finance periods, new figures, per-component card, comparison view and battery option (#4754). Docs only. [P0 fix]
+- Six figures: yesterday, last month, last year and since-commissioning scopes (#4726); diagnostics show the two month figures (insight `net_month_eur` and aggregates `net_result`) side by side with their day sets (#4755).
+- Meter basis and finance rows: a pure daily meter-basis function from cumulative P1 and inverter grid counters (#4727), the day row takes the meter basis from cumulative counters when the quarter path is empty (#4739), day counter pairs from HA long-term statistics for the four grid counters (#4734), kWh fields of existing finance day rows repaired from long-term statistics, never 0 (#4742), and `planned_net_cost_eur` recomputed for sealed days with `no_issued_plan`. Sensors and stored rows only.
+- Diagnostics: the day `import_kwh` is measured against the P1 counter per quarter (#4748). Diagnose first, no behaviour change.
+- Dashboard: one finance card with all periods, realised and theoretical separated (#4738), and a month and year comparison view, this versus last with the difference (#4752).
+- Reconciliation script: reads the real HA snapshot format and loads only the meter basis without Home Assistant (#4729), and writes a per-day closure table with a documented re-run on a real snapshot (#4736). Tooling only.
+- Docs: `load_basis_offset_eur` is not a meter difference; the counter-based meter basis is described (#4743). Docs only.
+
+### Changed
+
+- Docs (en and nl) and the option help text for `grid_connection_a_per_phase` state that it sets the effective import limit of the executed plan and the battery charge guard (#4431). Docs only. [P0 fix]
+- Dispatch: the export setpoint follows the LP optimum per quarter and the AC-limited energy balance; the grid target no longer caps battery power (#4573). Live behaviour fix. [P0 fix]
+- LP targets stop the executable window at the first gap (`lp_export_target`, `lp_target_classified`) (#4569). Live behaviour fix. [P0 fix]
+- Payback and the 30/90-day trailing mean use only sealed days of the current regime (#4632), return levels publish `last_7_days` per regime (#4633), an unpriced quarter makes the net return incomplete (#4636) and the ISO week 2026-W53 is split per tariff regime (#4637). Sensors only. [P0 fix]
+- Execution guard and replay tests: a stop of an own charge row writes only the dispatch stop and cleanup steps (#4684), and a replay of an observed stop transient (#4695). Tests only. [P0 fix]
+- Tariff registry: the 28-12-2026 catalogue check findings are applied, data and metadata only (#4700), and the primary sources for the 2027 energy tax and the Frank 2027 evidence note are recorded without value changes (#4701). Registry data only. [P0 fix]
+- Integration step for this release: version bump, changelog, notes file and health report (#4702). Release bookkeeping only. [P0 fix]
+- Proof tests: replan with the same start delivers export and charge quarters per the energy balance (#4596), year-boundary proofs H4, H5, H7 (#4554) and H6, H8 (#4550), a closed 2026 day keeps its figures (#4652), and executed planned export quarters are counted in `practice_evidence` (#4560). Tests and evidence only. [P0 fix]
+
 ## [1.0.0-beta.113]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.113.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.113.md). Publish as a full release (Latest) with `prerelease` set to false.

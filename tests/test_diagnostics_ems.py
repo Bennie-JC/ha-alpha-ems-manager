@@ -204,7 +204,9 @@ def test_plan_execution_block_has_eight_keys_and_hold_divergence() -> None:
         "executed_basis",
         "hold_divergence",
         "hold_leak",
+        "daily_not_executed",
     }
+    block.pop("daily_not_executed")
     assert block.pop("executed_basis") in ("dc", None)
     assert block.pop("hold_leak") == {
         "days": {},
@@ -746,7 +748,10 @@ async def test_diagnostics_load_forecast_metric_is_wired_and_read_only(
         "load_forecast_metric"
     ]
     w = block["windows"]["7"]
-    assert (w["bias_pct"], w["wape_pct"], w["status"]) == (4.0, 16.25, "known")
+    assert (w["bias_pct"], w["wape_pct"], w["status"]) == (2.5, 16.25, "known")
+    assert w["base_load_bias_pct"] == 4.0
+    assert block["definition"] == "house_load_without_ev_pooled"
+    assert block["cross_check"]["b_bias_pct"] == 2.5
     assert block["cross_check"]["delta_pp"] == 1.5
     gap = block["gap_breakdown"]
     assert gap["retention"] == "in_memory_capped"
@@ -756,6 +761,47 @@ async def test_diagnostics_load_forecast_metric_is_wired_and_read_only(
     assert set(shadow) == {"days", "bias_pct", "mae_kwh_per_day", "champion"}
     assert coordinator.forecast_error_trend.to_dict() == trend_before
     assert coordinator.data is runner_before
+
+
+async def test_diagnostics_load_bias_is_one_definition_in_both_blocks(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        LOAD_CHAMPION_ID,
+    )
+    from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
+    from custom_components.alpha_ems_manager.history_store import DayIndexRow
+
+    coordinator = setup_integration.runtime_data
+    today = dt_util.now().date()
+    for offset in (1, 2, 3):
+        coordinator.forecast_error_trend.record(
+            "load",
+            LOAD_CHAMPION_ID,
+            today - timedelta(days=offset),
+            ForecastScore(1.0, 4.0, 0, 0, 0, 0, 96),
+        )
+    for offset, (pred, act, err) in {
+        1: (11, 10, 2),
+        2: (9, 10, 1.5),
+        3: (21, 20, 3),
+    }.items():
+        coordinator.history.days[today - timedelta(days=offset)] = DayIndexRow(
+            summary={"c": 96, "ps": pred, "as": act, "ae": err}
+        )
+
+    report = await async_get_config_entry_diagnostics(hass, setup_integration)
+    metric = report["load_forecast_metric"]
+    metric_window = metric["windows"]["7"]
+    perf = report["performance_windows"]["7"]["kpis"]["load_bias_pct"]
+    assert metric_window["status"] == "known" and perf["status"] == "known"
+    assert metric_window["bias_pct"] == 2.5
+    assert perf["value"] == metric_window["bias_pct"]
+    assert perf["definition"] == metric["definition"] == "house_load_without_ev_pooled"
 
 
 async def test_diagnostics_double_count_check_uses_recorded_alignment_rows(

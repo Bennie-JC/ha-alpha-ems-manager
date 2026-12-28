@@ -55,6 +55,8 @@ def test_reason_codes():
         "first_day_in_progress",
         "no_investment_configured",
         "no_realised_benefit",
+        "no_realised_source",
+        "battery_investment_not_configured",
     }
     assert expected <= set(reasons.REASON_CODES)
     # The catalogue also holds every code of sensor_provider.

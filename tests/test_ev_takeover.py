@@ -378,3 +378,191 @@ def test_other_words_at_deadline_still_takeover_failed(monkeypatch, word):
     _round(coord, T0)
     _round(coord, T0 + timedelta(seconds=EV_TAKEOVER_CONFIRM_S + 1))
     assert coord.ems_shadow.ev_takeover_failure == "takeover_failed"
+
+
+def _start_calls(calls):
+    return [
+        s
+        for s in _sent(calls)
+        if s[1] == "action_command" and s[2]["action_command"] == "start"
+    ]
+
+
+def test_ac1_awaiting_authorization_sends_one_start_before_the_limit(monkeypatch):
+    coord, _, calls = _world(monkeypatch, status="awaiting_authorization")
+    _round(coord, T0)
+    sent = _sent(calls)
+    assert [(d, s) for d, s, _ in sent] == [
+        ("easee", "action_command"),
+        ("easee", "set_charger_dynamic_limit"),
+    ]
+    assert sent[0][2] == {"device_id": DEV, "action_command": "start"}
+
+
+def test_ac6_start_count_stays_one_over_ten_cycles_until_authorization_required(
+    monkeypatch,
+):
+    coord, _, calls = _world(monkeypatch, status="awaiting_authorization")
+    _round(coord, T0)
+    for i in range(10):
+        _round(coord, T0 + timedelta(seconds=EV_TAKEOVER_CONFIRM_S + 1 + i))
+    assert coord.ems_shadow.ev_takeover_failure == "authorization_required"
+    assert coord.ev_charge_now is False
+    assert len(_start_calls(calls)) == 1
+
+
+# -- Planned-quarter release: authorization_required marker (#4438) ----------
+
+
+def _planned(monkeypatch, *, status="awaiting_authorization", **extra):
+    """A live-stage runner with a planned (not manual) EV intent that is on."""
+    coord, live, calls = _world(
+        monkeypatch, status=status, on=False, ev_control_stage="live", **extra
+    )
+    coord.ems_shadow.ev_plan = SimpleNamespace(
+        intent=EvIntent(True, 9000.0, 13.0, T0), would_write={}
+    )
+    return coord, live, calls
+
+
+def _cycle(coord, at):
+    CLOCK["now"] = at
+    asyncio.run(coord.ems_shadow._write_ev(coord))
+
+
+def _off(coord, at):
+    coord.ems_shadow.ev_plan = SimpleNamespace(
+        intent=EvIntent(False, 0.0, 0.0, at), would_write={}
+    )
+
+
+def _after(s):
+    return T0 + timedelta(seconds=s)
+
+
+def test_planned_ac1_marker_only_at_300s(monkeypatch):
+    coord, _, _ = _planned(monkeypatch)
+    _cycle(coord, T0)
+    runner = coord.ems_shadow
+    assert runner.ev_write.resume_sent is True
+    assert runner._ev_planned_release_at == T0
+    _cycle(coord, _after(EV_TAKEOVER_CONFIRM_S - 1))
+    assert runner.ev_planned_release_failure is None
+    _cycle(coord, _after(EV_TAKEOVER_CONFIRM_S))
+    assert runner.ev_planned_release_failure == "authorization_required"
+
+
+def test_planned_ac2_marker_persists_and_no_second_start(monkeypatch):
+    coord, _, calls = _planned(monkeypatch)
+    _cycle(coord, T0)
+    _cycle(coord, _after(EV_TAKEOVER_CONFIRM_S))
+    for i in range(10):
+        _cycle(coord, _after(EV_TAKEOVER_CONFIRM_S + 1 + i))
+        assert coord.ems_shadow.ev_planned_release_failure == "authorization_required"
+    assert coord.ems_shadow._ev_planned_release_at is None
+    assert len(_start_calls(calls)) == 1
+
+
+def test_planned_ac3_charging_before_deadline_no_marker(monkeypatch):
+    coord, live, _ = _planned(monkeypatch)
+    _cycle(coord, T0)
+    live["status"], live["power"] = "charging", "2.5"
+    _cycle(coord, _after(60))
+    live["status"] = "awaiting_authorization"
+    _cycle(coord, _after(EV_TAKEOVER_CONFIRM_S + 60))
+    assert coord.ems_shadow.ev_planned_release_failure is None
+
+
+def test_planned_ac4_switch_and_charge_now_untouched(monkeypatch):
+    coord, _, _ = _planned(monkeypatch)
+    _cycle(coord, T0)
+    _cycle(coord, _after(EV_TAKEOVER_CONFIRM_S))
+    assert coord.ems_shadow.ev_planned_release_failure == "authorization_required"
+    assert coord.ems_shadow.ev_takeover_failure is None
+    assert coord.ev_charge_now is False
+
+
+def test_planned_ac5_off_intent_clears_and_next_release_restarts(monkeypatch):
+    coord, _, calls = _planned(monkeypatch)
+    runner = coord.ems_shadow
+    _cycle(coord, T0)
+    _cycle(coord, _after(EV_TAKEOVER_CONFIRM_S))
+    assert runner.ev_planned_release_failure is not None
+    _off(coord, _after(400))
+    _cycle(coord, _after(400))
+    assert runner.ev_write.resume_sent is False
+    assert runner.ev_planned_release_failure is None
+    assert runner._ev_planned_release_at is None
+    coord.ems_shadow.ev_plan = SimpleNamespace(
+        intent=EvIntent(True, 9000.0, 13.0, _after(500)), would_write={}
+    )
+    _cycle(coord, _after(500))
+    assert runner._ev_planned_release_at == _after(500)
+    assert len(_start_calls(calls)) == 2
+
+
+@pytest.mark.parametrize("how", ["unplug", "charge_now", "manual_active"])
+def test_planned_ac8_ac9_unplug_or_charge_now_clears(monkeypatch, how):
+    coord, _, calls = _planned(monkeypatch)
+    runner = coord.ems_shadow
+    _cycle(coord, T0)
+    runner.ev_planned_release_failure = "authorization_required"
+    if how == "unplug":
+        monkeypatch.setattr(
+            ems_runner,
+            "read_ev_state",
+            lambda *a, **k: SimpleNamespace(connected=False, power_kw=0.0),
+        )
+        calls.reset_mock()
+        _cycle(coord, _after(10))
+        assert calls.await_count == 0
+    elif how == "charge_now":
+        coord.ev_charge_now = True
+        _cycle(coord, _after(10))
+    else:
+        runner._ev_manual_active = True
+        _cycle(coord, _after(10))
+    assert runner.ev_planned_release_failure is None
+    assert runner._ev_planned_release_at is None
+    assert runner._ev_planned_release_confirmed is False
+
+
+def test_planned_ac10_start_sent_limit_failed_then_timer_starts(monkeypatch):
+    coord, _, calls = _planned(monkeypatch)
+    runner = coord.ems_shadow
+    inner = calls.side_effect
+    fail = {"on": True}
+
+    async def flaky(domain, service, data, **kw):
+        if fail["on"] and service == "set_charger_dynamic_limit":
+            raise RuntimeError("boom")
+        await inner(domain, service, data, **kw)
+
+    calls.side_effect = flaky
+    _cycle(coord, T0)
+    assert runner.ev_write.resume_sent is True
+    assert runner._ev_planned_release_at is None
+    fail["on"] = False
+    _cycle(coord, _after(30))
+    assert runner._ev_planned_release_at == _after(30)
+    _cycle(coord, _after(30 + EV_TAKEOVER_CONFIRM_S))
+    assert runner.ev_planned_release_failure == "authorization_required"
+    assert len(_start_calls(calls)) == 1
+
+
+def test_planned_ac6_shadow_stage_starts_no_timer_and_clears_marker(monkeypatch):
+    coord, _, _calls = _planned(monkeypatch)
+    runner = coord.ems_shadow
+    _cycle(coord, T0)
+    _cycle(coord, _after(EV_TAKEOVER_CONFIRM_S))
+    assert runner.ev_planned_release_failure == "authorization_required"
+    coord.entry.options["ev_control_stage"] = "shadow"
+    _cycle(coord, _after(EV_TAKEOVER_CONFIRM_S + 5))
+    assert runner.ev_planned_release_failure is None
+    assert runner._ev_planned_release_at is None
+    # A fresh runner in shadow never starts a timer.
+    coord2, _, calls2 = _planned(monkeypatch, status="awaiting_authorization")
+    coord2.entry.options["ev_control_stage"] = "shadow"
+    _cycle(coord2, T0)
+    assert coord2.ems_shadow._ev_planned_release_at is None
+    assert _start_calls(calls2) == []
