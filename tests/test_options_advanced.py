@@ -268,6 +268,30 @@ async def test_export_margin_field_defaults_and_saves(
     assert setup_integration.options[CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH] == 0.0
 
 
+async def test_quarter_handover_field_defaults_on(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """D-0509: the form offers the option on when nothing is stored."""
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    schema = {str(k): k for k in result["data_schema"].schema}
+    marker = schema["quarter_handover_continues"]
+    # The field carries its default (the form pre-fills it), not a suggestion.
+    assert marker.default() is True
+
+
+async def test_quarter_handover_false_is_stored_and_reaches_the_config(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"quarter_handover_continues": False}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["quarter_handover_continues"] is False
+    assert setup_integration.runtime_data.config.quarter_handover_continues is False
+
+
 async def test_netting_ytd_balance_is_saved_and_reaches_the_config(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
