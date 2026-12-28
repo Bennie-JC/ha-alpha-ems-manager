@@ -99,6 +99,7 @@ from .ems_runtime.dashboard_sync import (
     dashboard_store,
     drop_sync_lock,
 )
+from .ems_runtime.finance_backfill import async_backfill_finance_days
 from .ems_runtime.health_collect import run_health
 from .ems_runtime.health_notices import clear_health_issues
 from .ems_runtime.missed import complete_open_finance_rows
@@ -820,6 +821,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     finance_day_store = FinanceDayStore(hass, entry.entry_id)
     await finance_day_store.async_load()
     coordinator.finance_day_store = finance_day_store
+    # One-time, read only reconstruction of past days; background, never blocks
+    # setup (the store exists only here, after the coordinator's own prepare).
+    entry.async_create_background_task(
+        hass, async_backfill_finance_days(coordinator), "alpha_ems_finance_backfill"
+    )
     shadow_log_store = ShadowLogStore(hass, entry.entry_id)
     await shadow_log_store.async_load()
     coordinator.shadow_log_store = shadow_log_store
