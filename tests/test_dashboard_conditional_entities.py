@@ -39,6 +39,7 @@ INVESTMENTS = {
     "none": {},
     "one": {"battery": 5000.0},
     "two": {"battery": 5000.0, "boiler": 1500.0},
+    "measured_two": {"battery": 5000.0, "pv": 8000.0},
 }
 
 
@@ -61,7 +62,7 @@ def _created(monkeypatch, investments, options) -> set[str]:
     coordinator = SimpleNamespace(ev_configured=False)
     payback = sensor._payback_descriptions(coordinator)
     created = {d.key for d in payback}
-    if len(payback) >= 2:
+    if sensor._payback_total_possible(payback):
         created.add(sensor.PAYBACK_TOTAL_SENSOR.key)
     created |= {d.key for d in sensor._expectation_descriptions(options, coordinator)}
     return created
@@ -110,11 +111,22 @@ def test_battery_only_without_boiler_plan_has_no_payback_total_or_boiler(monkeyp
     assert const.SENSOR_EXPECTED_BOILER not in text
 
 
-def test_both_cards_present_with_boiler_plan_and_two_investments(monkeypatch):
+def test_battery_and_boiler_investments_have_no_payback_total_card(monkeypatch):
     config, present = _dashboard(
         monkeypatch,
         FULL,
         INVESTMENTS["two"],
+        {const.CONF_BOILER_PLANNING_ENABLED: True},
+    )
+    assert const.SENSOR_PAYBACK_TOTAL not in present
+    assert const.SENSOR_PAYBACK_TOTAL not in _text(config)
+
+
+def test_both_cards_present_with_boiler_plan_and_two_measured_investments(monkeypatch):
+    config, present = _dashboard(
+        monkeypatch,
+        FULL,
+        INVESTMENTS["measured_two"],
         {const.CONF_BOILER_PLANNING_ENABLED: True},
     )
     text = _text(config)

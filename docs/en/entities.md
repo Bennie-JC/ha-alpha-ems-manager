@@ -869,9 +869,10 @@ a mean that is not positive gives `no_realised_benefit`; an unknown amount gives
 `no_investment_configured`. It differs from `payback_seasonal_*` (a seasonally scaled payback
 in days). Reporting only (shadow): no plan or dispatch decision reads it.
 
-This sensor is created only when at least two devices have an investment amount (otherwise
-it would equal the single device sensor). When it is not created, an existing entry is
-removed silently at setup; no repair notice is raised.
+This sensor is created only when at least two devices have both an investment amount and a
+measured-return source (otherwise it would equal the single device sensor, or stay unknown).
+When it is not created, an existing entry is removed silently at setup; no repair notice is
+raised.
 
 ---
 
