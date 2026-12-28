@@ -74,6 +74,18 @@ WEAR_COMPLETION_FIELDS = (
 )
 
 #: Every field that may differ between the sealed row and a completed row.
+#: Flows a statistics repair may fill on an existing row (never ev/boiler/loss).
+REPAIR_FLOW_FIELDS = (
+    "import_kwh",
+    "export_kwh",
+    "charge_dc_kwh",
+    "discharge_dc_kwh",
+    "pv_kwh",
+    "load_kwh",
+)
+#: ``reasons`` key and value that record a finished statistics repair of a row.
+REPAIR_MARKER = "statistics_backfill"
+REPAIR_MARKER_VALUE = "repaired"
 _LATE_FIELDS = (
     "shadow_missed",
     "regime",
@@ -540,6 +552,50 @@ class FinanceDayStore:
             self._dirty = True
             self.schedule_save()
         return changed
+
+    def repair_flow_fields(
+        self,
+        day: str,
+        values: Mapping[str, Any],
+        reasons: Mapping[str, str] | None = None,
+    ) -> bool:
+        """Fill ``None`` day kWh flows of an existing row from statistics, once.
+
+        Only keys of ``REPAIR_FLOW_FIELDS`` that are ``None`` on the row and have
+        a finite number in ``values`` are set (their ``no_input`` reason is
+        removed); an existing value, every other field, an unknown day and a
+        read-only store stay untouched. A flow that stays ``None`` keeps its
+        reason, or gets the one in ``reasons`` when it has none. The row is then
+        marked ``reasons[REPAIR_MARKER]`` so a later run skips it. Returns
+        whether anything changed.
+        """
+        if self._read_only:
+            return False
+        row = self._days.get(day)
+        if row is None:
+            return False
+        row_reasons = row.get("reasons")
+        if not isinstance(row_reasons, dict):
+            row_reasons = row["reasons"] = {}
+        if REPAIR_MARKER in row_reasons:
+            return False
+        for name in REPAIR_FLOW_FIELDS:
+            if row.get(name) is not None:
+                continue
+            value = (values or {}).get(name)
+            if (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and math.isfinite(value)
+            ):
+                row[name] = float(value)
+                row_reasons.pop(name, None)
+            elif name not in row_reasons and (reasons or {}).get(name):
+                row_reasons[name] = str((reasons or {})[name])
+        row_reasons[REPAIR_MARKER] = REPAIR_MARKER_VALUE
+        self._dirty = True
+        self.schedule_save()
+        return True
 
     def complete_efficiency_source(
         self, day: str, label: str | None, reason: str | None = None
