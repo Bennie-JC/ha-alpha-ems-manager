@@ -3,8 +3,9 @@
 One ``.storage`` document per entry, ``{"days": {day: row}}``, where a row is
 the dict of ``ems.insight.day_history.encode_row``. A row is written once, when
 the day is sealed, and is never replaced: a different row for a sealed date is
-ignored and counted. The newest ``FINANCE_DAY_RETENTION_DAYS`` days are kept,
-counted back from the newest stored date.
+ignored and counted. Rows are kept permanently: a row more than
+``FINANCE_DAY_RETENTION_DAYS`` days behind the newest stored date only loses its
+``cycle_details`` (compaction); every financial field stays.
 
 A document that cannot be read, or that carries a newer version than this code
 knows, loads empty and read-only: nothing is written and the file on disk stays
@@ -192,6 +193,7 @@ class FinanceDayStore:
             )
             return
         self._days = {k: dict(v) for k, v in days.items()}
+        self._prune()
         # Additive document key; anything unusable is ignored, never fatal.
         cycles = raw.get("cycles")
         by_day = cycles.get("by_day") if isinstance(cycles, dict) else None
@@ -221,7 +223,7 @@ class FinanceDayStore:
 
         A date that already has a row keeps it: an identical row is a no-op
         (True), a different one is ignored and counted (False). A read-only
-        store and a day older than the retention are refused.
+        store is refused. Old dates are accepted; rows are never deleted by age.
         """
         date.fromisoformat(day)
         if self._read_only:
@@ -248,8 +250,6 @@ class FinanceDayStore:
             if existing == row or masked == incoming:
                 return True
             self._ignored += 1
-            return False
-        if day < self._cutoff(day):
             return False
         self._days[day] = dict(row)
         self._dirty = True
@@ -586,12 +586,12 @@ class FinanceDayStore:
         ).isoformat()
 
     def _prune(self) -> None:
+        """Compact old rows: drop ``cycle_details`` only, never delete a row."""
         cutoff = self._cutoff()
-        old = [d for d in self._days if d < cutoff]
-        for day in old:
-            del self._days[day]
-        if old:
-            self._dirty = True
+        for day, row in self._days.items():
+            if day < cutoff and row.get("cycle_details") is not None:
+                self._days[day] = {**row, "cycle_details": None}
+                self._dirty = True
 
     def schedule_save(self) -> None:
         """Schedule a delayed save when something changed."""

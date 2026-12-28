@@ -20,13 +20,16 @@ with ``saving_days_used`` and ``saving_days_excluded`` (date and reasons). A
 cash level is never subtracted from a return.
 
 Scopes: ``day`` is the newest sealed day, ``last_7_days`` the 7 CALENDAR dates
-ending at it (a date without a row is a gap and is not counted), ``month`` the
-calendar month of that day up to it.
+ending at it (a date without a row is a gap and is not counted) restricted to the
+tariff regime of the newest day (days of the other regime are never summed in:
+``regime`` names it, ``excluded_other_regime_days`` counts them), ``month`` the
+calendar month of that day up to it. ``last_7_days_by_regime`` holds one scope
+per regime present in the window; their ``days`` add up to the window's rows.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import date, timedelta
 from typing import Any
 
@@ -172,25 +175,58 @@ def _scope(days: list[FinanceDay]) -> dict[str, Any]:
     return block
 
 
+def _regime(day: FinanceDay, parsed: date, regime_of: Callable[[date], str]) -> str:
+    """The stored regime of a sealed day, else the regime of its date."""
+    stored = getattr(day, "regime", None)
+    if isinstance(stored, str) and stored:
+        return stored
+    return regime_of(parsed)
+
+
 def return_levels(
-    days: Iterable[FinanceDay], reference: date | None = None
-) -> dict[str, dict[str, Any]]:
+    days: Iterable[FinanceDay],
+    reference: date | None = None,
+    regime_of: Callable[[date], str] | None = None,
+) -> dict[str, Any]:
     """The three levels for ``day``, ``last_7_days`` and ``month``.
 
     ``reference`` defaults to the newest sealed day; rows after it are ignored.
+    ``last_7_days`` covers only the days of the regime of the newest day (it
+    names it in ``regime`` and counts the other-regime days of the window in
+    ``excluded_other_regime_days``); ``last_7_days_by_regime`` holds one scope
+    per regime present in the window. ``regime_of`` defaults to the public
+    ``ems_runtime.missed.regime_of``.
     """
+    if regime_of is None:
+        from ...ems_runtime.missed import regime_of as default_regime_of
+
+        regime_of = default_regime_of
     dated: dict[date, FinanceDay] = {}
     for d in days:
         parsed = _date(d)
         if parsed is not None and (reference is None or parsed <= reference):
             dated[parsed] = d
     if not dated:
-        return {s: _empty("no sealed finance days stored yet") for s in SCOPES}
+        out: dict[str, Any] = {
+            s: _empty("no sealed finance days stored yet") for s in SCOPES
+        }
+        out["last_7_days"].update(regime=None, excluded_other_regime_days=0)
+        out["last_7_days_by_regime"] = {}
+        return out
     newest = max(dated)
     start = newest - timedelta(days=WINDOW_DAYS - 1)
+    window = [(k, v) for k, v in sorted(dated.items()) if k >= start]
+    by_regime: dict[str, list[FinanceDay]] = {}
+    for k, v in window:
+        by_regime.setdefault(_regime(v, k, regime_of), []).append(v)
+    newest_regime = _regime(dated[newest], newest, regime_of)
+    week = _scope(by_regime[newest_regime])
+    week["regime"] = newest_regime
+    week["excluded_other_regime_days"] = len(window) - len(by_regime[newest_regime])
     return {
         "day": _scope([dated[newest]]),
-        "last_7_days": _scope([v for k, v in sorted(dated.items()) if k >= start]),
+        "last_7_days": week,
+        "last_7_days_by_regime": {r: _scope(v) for r, v in by_regime.items()},
         "month": _scope(
             [
                 v

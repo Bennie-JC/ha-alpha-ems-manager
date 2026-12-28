@@ -177,6 +177,9 @@ from .ems.insight.return_levels import (
     return_levels,
     savings_reconciliation,
 )
+from .ems.insight.return_levels import (
+    SCOPES as RETURN_LEVEL_SCOPES,
+)
 from .ems.insight.shadow_joint_report import shadow_joint_block
 from .ems.insight.shadow_log import COMPONENT_CLIMATE, summarise
 from .ems.insight.utilisation import rolling_utilisation
@@ -3555,7 +3558,7 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     block["aggregates"] = {
         by: aggregate_finance_days(decoded, by) for by in AGGREGATE_BY
     }
-    block["return_levels"] = return_levels(decoded)
+    block["return_levels"] = return_levels(decoded, regime_of=regime_of)
     block["utilisation"] = _utilisation_block(rows)
     block["recurring_faults"] = recurring_faults(decoded)
     return block
@@ -3685,7 +3688,8 @@ def _savings_definitions_block(
             SAVINGS_LEVEL_AFTER_WEAR, 0, None
         )
     levels = finance_days.get("return_levels") or {}
-    for scope, block in levels.items():
+    for scope in RETURN_LEVEL_SCOPES:
+        block = levels.get(scope) or {}
         figures[f"return_levels_{scope}_realised_saving"] = entry(
             SAVINGS_LEVEL_INCL_STORED_VALUE,
             block.get("days"),

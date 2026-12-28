@@ -41,6 +41,8 @@ LEARNED_STORES: tuple[tuple[str, str, int | None], ...] = (
     ("const", "PRICE_STORAGE_VERSION", 1),
     ("const", "REGISTRY_CACHE_STORAGE_KEY", None),
     ("const", "REGISTRY_CACHE_STORAGE_VERSION", 1),
+    ("const", "FINANCE_DAY_STORAGE_KEY", None),
+    ("const", "FINANCE_DAY_STORAGE_VERSION", 2),
     ("ems_flow_store", "NET_RETURN_STORAGE_KEY", None),
     ("ems_flow_store", "NET_RETURN_STORAGE_VERSION", 1),
     ("storage_migration", "S1_PARTITION_KEY", None),

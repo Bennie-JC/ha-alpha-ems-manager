@@ -514,7 +514,7 @@ Savings are always measured against `plain_self_consumption_cost_eur`. Each scop
 | `complete_days` | Days with all three costs and the baseline. |
 | `reason` | What is missing, or `null` when nothing is. |
 
-`last_7_days` is a 7 CALENDAR date window ending at the newest sealed day: a date without a row is a gap and is not counted. A figure that no day can give is `null`, never 0.
+`last_7_days` is a 7 CALENDAR date window ending at the newest sealed day: a date without a row is a gap and is not counted. A figure that no day can give is `null`, never 0. `last_7_days` covers only the days of the regime of the newest sealed day (it names it in `regime` and counts the other-regime days of the window in `excluded_other_regime_days`), so days of two tariff regimes are never summed (for example the days before and after 1-1-2027). `last_7_days_by_regime` has one such scope per regime present in the window; their `days` add up to the sealed days of the window.
 
 Each scope also has `window`: the first and last date counted, as `YYYY-MM-DD/YYYY-MM-DD` (`null` without days).
 

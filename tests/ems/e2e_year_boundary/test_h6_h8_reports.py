@@ -151,7 +151,10 @@ async def test_h6_day_reports_exist_once_and_aggregate_once(harness):
             "2026-12": 1,
             "2027-01": 1,
         }
-        assert sum(v["days"] for v in aggregate(rows, "week").values()) == 2
+        by_week = aggregate(rows, "week")
+        assert sum(v["days"] for v in by_week.values()) == 2
+        assert set(by_week) == {"2026-W53:netting_2026", "2026-W53:post_netting_2027"}
+        assert math.fsum(v[field] for v in by_week.values()) == pytest.approx(total)
         assert math.fsum(v[field] for v in by_year.values()) == pytest.approx(total)
         assert math.fsum(v[field] for v in by_month.values()) == pytest.approx(total)
     # The same two rows fed twice would double the aggregate: the guard is real.

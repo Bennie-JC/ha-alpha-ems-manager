@@ -56,7 +56,7 @@ every figure is the one named in the table above (`sealed_days` and `period`, or
 |---|---|---|---|---|---|
 | `savings_vs_no_battery` | no battery, no smart boiler (`accounting.baseline_step`) | return (`realised_cash`) | no (gross) | no | `sealed_days` over `period` |
 | `savings_vs_self_consumption` | plain self-consumption total of the same flows | return (`realised_incl_stored_value`) | yes | yes | sealed days with a baseline total |
-| `return_levels_*_realised_saving` (diagnostics, per scope `day`, `last_7_days`, `month`) | `plain_self_consumption_cost_eur` minus `actual_net_cost_eur` (evaluation path) | return (`realised_incl_stored_value`) | yes | yes | scope `window` and `days` |
+| `return_levels_*_realised_saving` (diagnostics, per scope `day`, `last_7_days` (newest day's regime only), `month`) | `plain_self_consumption_cost_eur` minus `actual_net_cost_eur` (evaluation path) | return (`realised_incl_stored_value`) | yes | yes | scope `window` and `days` |
 | `cost_without_battery_eur` | no battery, cash on the AC load | cash level | no | no | the day row window |
 | `cash_saving_eur` | no battery, on the P1 meter (`baseline_meter_basis` = `p1`) or the house load for earlier days | return (a saving) | no (conversion loss inside) | no | the day row window |
 | `plain_self_consumption_cost_eur` | simulated plain self-consumption, evaluation path | negative of a net return | yes | yes | the day row window |
@@ -76,7 +76,10 @@ covers. `savings_vs_self_consumption` sums every sealed day of the net-return le
 that carries a stored baseline total (the newest `SEALED_DAYS_KEPT` days, not a fixed
 number of dates); sealed days without that total are left out and counted in
 `legacy_baseline_days_excluded`. `last_7_days` sums the finance-day rows of the 7
-calendar dates ending at the newest sealed day; a date without a row is a gap, and a
+calendar dates ending at the newest sealed day, limited to the tariff regime of that
+day (`regime`; the other-regime days of the window are left out and counted in
+`excluded_other_regime_days`, so `days` can be lower than the window;
+`last_7_days_by_regime` has one scope per regime); a date without a row is a gap, and a
 row missing a saving input is listed in `saving_days_excluded`. Compare `days` and
 `window` first (the block `savings_definitions` and the scope `last_7_days` both carry
 them), then `legacy_baseline_days_excluded` and `saving_days_excluded`. A figure over
