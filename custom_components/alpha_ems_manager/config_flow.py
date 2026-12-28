@@ -201,6 +201,8 @@ from .const import (
     CONF_PV_POWER_ENTITY,
     CONF_PV_SOURCE_OVERRIDE,
     CONF_REGISTRY_REMOTE_UPDATE,
+    CONF_REGRET_GAP_TOLERANT_ISSUED,
+    CONF_REGRET_ISSUED_MIN_COVERAGE,
     CONF_ROOM_OVERRIDE_MINUTES,
     CONF_ROOMS,
     CONF_SCHEDULE_CHARGE_START,
@@ -299,6 +301,7 @@ from .const import (
     DEFAULT_PROBE_UNIT,
     DEFAULT_PV_CURTAIL_SUPPORTED,
     DEFAULT_REGISTRY_REMOTE_UPDATE,
+    DEFAULT_REGRET_GAP_TOLERANT_ISSUED,
     DEFAULT_ROOM_AWAY_C,
     DEFAULT_ROOM_COMFORT_C,
     DEFAULT_ROOM_MODE,
@@ -375,6 +378,8 @@ from .const import (
     PRICE_SOURCES,
     PROBE_INTERVAL_MAX,
     PROBE_INTERVAL_MIN,
+    REGRET_ISSUED_MIN_COVERAGE_MAX,
+    REGRET_ISSUED_MIN_COVERAGE_MIN,
     ROOM_MODES,
     ROOM_STAGES,
     SOURCE_OVERRIDE_AUTO,
@@ -383,6 +388,7 @@ from .const import (
     STEERING_EMS_LP,
     STEERING_OPTIONS,
     WEAR_BASES,
+    clamp_regret_min_coverage,
 )
 from .ems.ev.const import (
     CONF_EV_BATTERY_KWH,
@@ -4622,6 +4628,35 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         )
                     ),
                 ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_REGRET_GAP_TOLERANT_ISSUED,
+                    default=bool(
+                        current(
+                            CONF_REGRET_GAP_TOLERANT_ISSUED,
+                            DEFAULT_REGRET_GAP_TOLERANT_ISSUED,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_REGRET_ISSUED_MIN_COVERAGE,
+                    default=clamp_regret_min_coverage(
+                        current(CONF_REGRET_ISSUED_MIN_COVERAGE)
+                    ),
+                ): vol.All(
+                    selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=REGRET_ISSUED_MIN_COVERAGE_MIN,
+                            max=REGRET_ISSUED_MIN_COVERAGE_MAX,
+                            step=0.01,
+                            mode=selector.NumberSelectorMode.BOX,
+                        )
+                    ),
+                    vol.Coerce(float),
+                    vol.Range(
+                        min=REGRET_ISSUED_MIN_COVERAGE_MIN,
+                        max=REGRET_ISSUED_MIN_COVERAGE_MAX,
+                    ),
+                ),
             }
         )
         schema = vol.Schema({**schema.schema, **meters.schema, **probe.schema})
@@ -4682,6 +4717,14 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_WRITE_BUDGET_CONSTRAINT in user_input:
                     merged[CONF_WRITE_BUDGET_CONSTRAINT] = bool(
                         user_input[CONF_WRITE_BUDGET_CONSTRAINT]
+                    )
+                if CONF_REGRET_GAP_TOLERANT_ISSUED in user_input:
+                    merged[CONF_REGRET_GAP_TOLERANT_ISSUED] = bool(
+                        user_input[CONF_REGRET_GAP_TOLERANT_ISSUED]
+                    )
+                if CONF_REGRET_ISSUED_MIN_COVERAGE in user_input:
+                    merged[CONF_REGRET_ISSUED_MIN_COVERAGE] = clamp_regret_min_coverage(
+                        user_input[CONF_REGRET_ISSUED_MIN_COVERAGE]
                     )
                 if CONF_PRICE_RETENTION_DAYS in user_input:
                     merged[CONF_PRICE_RETENTION_DAYS] = int(

@@ -3448,6 +3448,25 @@ def _issued_plan_state(coordinator: Any, day: Any) -> dict[str, Any]:
     return {"state": "present" if count else "no_quarters", "quarters": count}
 
 
+def _issued_coverage_figures(store: Any, day: Any) -> dict[str, Any]:
+    """``issued_filled_quarters`` and ``issued_coverage`` of the stored regret.
+
+    Both are ``None`` unless the gap-tolerant replay was on when the day closed.
+    Read-only and total.
+    """
+    figures: dict[str, Any] = {"issued_filled_quarters": None, "issued_coverage": None}
+    try:
+        regret = (store.get_day(str(day)) or {}).get("regret")
+    except Exception:
+        return figures
+    if isinstance(regret, dict):
+        for key in figures:
+            value = regret.get(key)
+            if isinstance(value, int | float) and not isinstance(value, bool):
+                figures[key] = value
+    return figures
+
+
 def _planned_cost_diagnosis(
     coordinator: Any, rows: list[dict[str, Any]]
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
@@ -3456,10 +3475,13 @@ def _planned_cost_diagnosis(
     ``planned_cost_reason`` is ``None`` when the day has a value, else the stored
     reason (``unrecorded`` when the row holds none). The counts key is the reason,
     or ``has_value``. Each entry also carries the issued-plan state the regret
-    step reads. Read-only; changes no stored figure.
+    step reads and, with the gap-tolerant option on, ``issued_filled_quarters``
+    and ``issued_coverage`` of the stored regret (``issued_coverage_below_min``
+    is then a possible reason). Read-only; changes no stored figure.
     """
     per_day: list[dict[str, Any]] = []
     counts: dict[str, int] = {}
+    store = getattr(coordinator, "evidence_store", None)
     for row in rows:
         value = row.get("planned_net_cost_eur")
         reasons = row.get("reasons")
@@ -3479,6 +3501,7 @@ def _planned_cost_diagnosis(
                 "planned_net_cost_eur": value,
                 "planned_cost_reason": reason,
                 "issued_plan": _issued_plan_state(coordinator, row.get("date")),
+                **_issued_coverage_figures(store, row.get("date")),
             }
         )
     return per_day, counts

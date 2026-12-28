@@ -292,6 +292,8 @@ def ladder_from_flows(
     constrained_flows: Sequence[StepFlow] | None,
     unconstrained_flows: Sequence[StepFlow] | None,
     failures: Mapping[str, str] | None = None,
+    issued_filled_quarters: int | None = None,
+    issued_coverage: float | None = None,
 ) -> dict[str, Any]:
     """The ``regret`` record from the flows of the four rungs (``None``: failed).
 
@@ -324,7 +326,15 @@ def ladder_from_flows(
             costs[step] = None
             failed.setdefault(step, type(err).__name__)
     labels = [a.start.astimezone(tz).strftime("%H:%M") for a in actuals]
-    return build_regret_record(LadderInput(costs, labels, failed))
+    return build_regret_record(
+        LadderInput(
+            costs,
+            labels,
+            failed,
+            issued_filled_quarters=issued_filled_quarters,
+            issued_coverage=issued_coverage,
+        )
+    )
 
 
 def unavailable_record(reason: str, steps: int | None = None) -> dict[str, Any]:
