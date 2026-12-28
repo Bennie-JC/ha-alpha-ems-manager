@@ -766,6 +766,7 @@ def test_coverage_survives_a_close_that_comes_before_the_seal() -> None:
 
     coord._no_solar_no_battery_cost = lambda r, d, lim: (None, "no_prices")
     coord._conversion_loss = lambda r, d, lim: (None, None)
+    coord._day_realized_window = lambda *a, **k: None
     coord.ems_shadow = SimpleNamespace(
         net_return=SimpleNamespace(sealed_days=lambda: ())
     )
@@ -932,6 +933,7 @@ def test_seal_hook_stores_the_split_when_the_close_came_first() -> None:
     coord._no_battery_cost = lambda r, d, lim: (1.0, "")
     coord._no_solar_no_battery_cost = lambda r, d, lim: (None, "no_prices")
     coord._conversion_loss = lambda r, d, lim: (None, None)
+    coord._day_realized_window = lambda *a, **k: None
     coord.ems_shadow = SimpleNamespace(
         net_return=SimpleNamespace(sealed_days=lambda: ())
     )
@@ -1312,3 +1314,174 @@ def test_apply_regime_fills_once() -> None:
         date(2027, 1, 1)
     )
     assert finance_regime.apply_regime(coord, "2020-01-01") is False  # unknown day
+
+
+# --- planned-cost repair pass (option regret_gap_tolerant_issued) -----------
+
+_REPAIR_GAP = [0.0, 0.0, None, 0.0, 0.0, 0.0]
+
+
+def _repair_coord(values: list[float | None] = _REPAIR_GAP) -> Any:
+    """A coordinator whose sealed row was closed with the option off."""
+    coord = _finance_coord(_Evidence({DAY.isoformat(): {"plans": _plans(values)}}))
+    coord.entry.options[CONF_REGRET_GAP_TOLERANT_ISSUED] = False
+    _reseal_without_plan(coord)
+    _run(coord)
+    assert _split_row(coord)["reasons"]["planned_net_cost_eur"] == "no_issued_plan"
+    return coord
+
+
+def _repair(coord: Any) -> int:
+    return asyncio.run(missed_mod.async_repair_planned_cost(coord, TZ))
+
+
+def _snapshot(coord: Any) -> tuple[Any, Any]:
+    import copy
+
+    return (
+        copy.deepcopy(coord.finance_day_store._days),
+        copy.deepcopy(coord.evidence_store.days),
+    )
+
+
+def test_repair_off_leaves_rows_byte_identical() -> None:
+    coord = _repair_coord()
+    before = _snapshot(coord)
+    assert _repair(coord) == 0
+    assert _snapshot(coord) == before
+    assert coord.hass.tasks == []
+
+
+def test_repair_on_fills_a_no_issued_plan_row_and_keeps_the_first_reason() -> None:
+    coord = _repair_coord()
+    coord.entry.options[CONF_REGRET_GAP_TOLERANT_ISSUED] = True
+    assert _repair(coord) == 1
+    row = _split_row(coord)
+    assert isinstance(row["planned_net_cost_eur"], float)
+    assert "planned_net_cost_eur" not in row["reasons"]
+    assert row["reasons"]["planned_net_cost_eur_previous"] == "no_issued_plan"
+    day, counts = _planned_diag(coord)
+    assert day["previous_reason"] == "no_issued_plan"
+    assert day["missing_input"] is None
+    assert counts == {"has_value": 1}
+
+
+def test_repair_twice_is_idempotent() -> None:
+    coord = _repair_coord()
+    coord.entry.options[CONF_REGRET_GAP_TOLERANT_ISSUED] = True
+    _repair(coord)
+    after_first = _snapshot(coord)
+    assert _repair(coord) == 0
+    assert _snapshot(coord) == after_first
+
+
+def test_repair_keeps_a_specific_reason_and_never_writes_zero() -> None:
+    coord = _repair_coord([0.0, 0.0, None, None, 0.0, 0.0])
+    coord.entry.options[CONF_REGRET_GAP_TOLERANT_ISSUED] = True
+    assert _repair(coord) == 0
+    row = _split_row(coord)
+    assert row["planned_net_cost_eur"] is None
+    assert row["reasons"]["planned_net_cost_eur"] == "issued_coverage_below_min"
+    assert row["reasons"]["planned_net_cost_eur_previous"] == "no_issued_plan"
+    again = _snapshot(coord)
+    _repair(coord)
+    assert _snapshot(coord) == again
+
+
+def test_repair_does_not_duplicate_or_corrupt_sections() -> None:
+    coord = _repair_coord()
+    sections_before = set(coord.evidence_store.days[DAY.isoformat()])
+    coord.entry.options[CONF_REGRET_GAP_TOLERANT_ISSUED] = True
+    _repair(coord)
+    assert list(coord.evidence_store.days) == [DAY.isoformat()]
+    sections = coord.evidence_store.days[DAY.isoformat()]
+    assert set(sections) == sections_before
+    for name in ("regret", "evaluation", "plans"):
+        assert isinstance(sections[name], dict) and sections[name]
+    assert sections["regret"]["split"] == "computed"
+    assert len(coord.finance_day_store.rows()) == 1
+
+
+def test_repair_skips_days_without_a_record_and_caps_at_seven() -> None:
+    coord = _repair_coord()
+    coord.store.days.clear()
+    assert missed_mod.repairable_planned_cost_days(coord) == []
+    coord.store.days[DAY] = _record()
+    assert missed_mod.repairable_planned_cost_days(coord) == [DAY]
+    store = coord.finance_day_store
+    for i in range(1, 10):
+        d = DAY - timedelta(days=i)
+        row = dict(store.get_row(DAY.isoformat()))
+        row["date"] = d.isoformat()
+        store._days[d.isoformat()] = row
+        coord.store.days[d] = _record()
+    days = missed_mod.repairable_planned_cost_days(coord)
+    assert len(days) == 7 and days[-1] == DAY
+
+
+def test_repair_runs_days_one_after_another_and_never_raises() -> None:
+    coord = _repair_coord()
+    coord.entry.options[CONF_REGRET_GAP_TOLERANT_ISSUED] = True
+    store = coord.finance_day_store
+    row = dict(store.get_row(DAY.isoformat()))
+    row["date"] = (DAY - timedelta(days=1)).isoformat()
+    store._days[row["date"]] = row
+    coord.store.days[DAY - timedelta(days=1)] = _record()
+    active = 0
+    peak = 0
+    order: list[date] = []
+
+    async def fake_close(c: Any, day: date, tz: Any) -> None:
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        order.append(day)
+        await asyncio.sleep(0)
+        active -= 1
+        if day == DAY:
+            raise RuntimeError("boom")
+
+    with patch.object(missed_mod, "async_close_day", fake_close):
+        _repair(coord)
+    assert order == [DAY - timedelta(days=1), DAY]
+    assert peak == 1
+    assert _repair(SimpleNamespace(entry=None)) == 0
+
+
+def test_diagnosis_names_only_what_is_observed() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _missing_planned_cost_input as missing,
+    )
+
+    ev = _Evidence()
+    assert missing(ev, "d") == "regret_record_absent"
+    ev.days["d"] = {"regret": {"steps": {"issued": {"value": 1.0}}}}
+    assert missing(ev, "d") == "unknown"  # computed but row null: undecided
+    ev.days["d"] = {
+        "regret": {
+            "steps": {"issued": {"value": None}},
+            "failure_reasons": {"issued": "no_issued_plan"},
+        }
+    }
+    assert missing(ev, "d") == "issued_step_failed"
+    ev.days["d"] = {"regret": {"steps": {}, "split": "unavailable"}}
+    assert missing(ev, "d") == "split_not_computed"
+    ev.days["d"] = {"regret": {"steps": {}, "split": "computed"}}
+    assert missing(ev, "d") == "unknown"
+    assert missing(SimpleNamespace(get_day=None), "d") == "unknown"
+
+
+def test_planned_cost_diagnosis_entry_key_set_is_pinned() -> None:
+    coord = _finance_coord(_Evidence({DAY.isoformat(): {"plans": _plans([0.0] * 6)}}))
+    _reseal_without_plan(coord)
+    day, _ = _planned_diag(coord)
+    assert set(day) == {
+        "day",
+        "planned_net_cost_eur",
+        "planned_cost_reason",
+        "issued_plan",
+        "issued_filled_quarters",
+        "issued_coverage",
+        "missing_input",
+    }
+    assert day["missing_input"] == "regret_record_absent"

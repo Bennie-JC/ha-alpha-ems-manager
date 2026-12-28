@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Planned cost repair: with `regret_gap_tolerant_issued` on (off by default, report only), startup redoes the day close of the last 7 sealed days whose `planned_net_cost_eur` reason is `no_input`, `no_issued_plan` or `issued_coverage_below_min`, sequentially in a background task; the first reason is kept in `reasons.planned_net_cost_eur_previous`. `planned_cost_by_day` entries add `missing_input` and `previous_reason`. The live plan is unchanged.
 - Day regret: option `regret_gap_tolerant_issued` (off by default, report only) replays a stored issued plan with missing quarters held at 0 kWh when at least `regret_issued_min_coverage` (default 0.8, range 0.5-1.0) of the quarters are stored, so `planned_net_cost_eur` and the split are filled; below the minimum the reason is `issued_coverage_below_min`. Diagnostics `planned_cost_by_day` adds `issued_filled_quarters` and `issued_coverage`. The live plan is unchanged.
 - Bias evidence: a day whose regret split is `unavailable` now reports reason `regret_unavailable`; `flex_bias_shadow.promotion` adds `price_based_saving_eur` and `days_without_regret`. Shadow only; eligibility and `applied` are unchanged.
 - Flex load-bias shadow: `flex_bias_shadow.promotion.indicative_eur` adds a price-weighted euro estimate per closed day (`saving_eur_price_based`, `mean_price_eur_per_kwh`, `total_saving_eur_price_based`) that does not need the regret split. Shadow only; `applied` stays false and no LP input changes.

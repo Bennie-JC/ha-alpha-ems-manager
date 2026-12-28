@@ -66,17 +66,25 @@ async def test_meter_basis_diff_survives_restart_and_completes_once(
         **_row("2026-06-01", 1),
         "meter_basis_diff_kwh": 0.96,
         "meter_basis_diff_eur": 0.24,
+        "meter_basis_source": "counters",
+        "meter_basis_day_reason": None,
     }
     assert store.put_row("2026-06-01", row)
+    old = _row("2026-06-02", 1)  # an old row without the new fields
+    assert store.put_row("2026-06-02", old)
     await store.async_flush()
     again = await _restart(hass)
+    assert again.get_row("2026-06-02").get("meter_basis_source") is None
     got = again.get_row("2026-06-01")
+    assert got["meter_basis_source"] == "counters"
     assert got["meter_basis_diff_kwh"] == 0.96
     assert got["meter_basis_diff_eur"] == 0.24
     from custom_components.alpha_ems_manager.ems_finance_day_store import _LATE_FIELDS
 
     assert "meter_basis_diff_kwh" in _LATE_FIELDS
     assert "meter_basis_diff_eur" in _LATE_FIELDS
+    assert "meter_basis_source" in _LATE_FIELDS
+    assert "meter_basis_day_reason" in _LATE_FIELDS
 
 
 async def test_battery_standby_survives_restart_and_is_a_late_field(
@@ -2036,3 +2044,78 @@ async def test_seal_row_export_revenue_none_when_not_fully_priced(
         _fake_coordinator(other, store, window=None), other, _export_record(96), None
     )
     assert store.get_row("2026-06-02")["export_revenue_eur"] is None
+
+
+def _planned_row(reason: str, value: float | None = None) -> dict[str, Any]:
+    from custom_components.alpha_ems_manager.ems.insight import day_history
+
+    return day_history.encode_row(
+        day_history.build_day_row(
+            date(2026, 6, 1),
+            "v",
+            None,
+            1.0,
+            "",
+            value,
+            0.1,
+            0.5,
+            plan_cost_reason=reason,
+        )
+    )
+
+
+def _planned_store() -> Any:
+    from types import SimpleNamespace
+
+    store = FinanceDayStore.__new__(FinanceDayStore)
+    store._days = {}
+    store._dirty = False
+    store._read_only = False
+    store._ignored = 0
+    store._store = SimpleNamespace(async_delay_save=lambda *a, **k: None)
+    return store
+
+
+def test_planned_cost_repair_reasons_need_the_repair_flag() -> None:
+    store = _planned_store()
+    store.put_row("2026-06-01", _planned_row("no_issued_plan"))
+    assert store.complete_planned_cost("2026-06-01", None, "regret_not_stored") is False
+    assert (
+        store.complete_planned_cost("2026-06-01", None, "issued_coverage_below_min")
+        is False
+    )
+    assert store.complete_planned_cost(
+        "2026-06-01", None, "issued_coverage_below_min", repair=True
+    )
+    assert store.get_row("2026-06-01")["reasons"]["planned_net_cost_eur"] == (
+        "issued_coverage_below_min"
+    )
+    assert store.complete_planned_cost("2026-06-01", float("nan"), repair=True) is False
+
+
+def test_previous_planned_reason_is_kept_once_and_survives_the_round_trip() -> None:
+    from custom_components.alpha_ems_manager.ems.insight import day_history
+
+    store = _planned_store()
+    store.put_row("2026-06-01", _planned_row("no_issued_plan"))
+    assert store.note_previous_planned_reason("2026-06-01") is True
+    assert store.complete_planned_cost("2026-06-01", 2.5, repair=True) is True
+    assert store.note_previous_planned_reason("2026-06-01") is False
+    row = store.get_row("2026-06-01")
+    assert row["planned_net_cost_eur"] == 2.5
+    assert row["reasons"] == {"planned_net_cost_eur_previous": "no_issued_plan"} | {
+        k: v for k, v in row["reasons"].items() if k != "planned_net_cost_eur"
+    }
+    decoded = day_history.decode_row(row)
+    assert decoded.reasons["planned_net_cost_eur_previous"] == "no_issued_plan"
+    assert (
+        day_history.encode_row(decoded)["reasons"]["planned_net_cost_eur_previous"]
+        == "no_issued_plan"
+    )
+
+
+def test_previous_planned_reason_ignores_other_rows() -> None:
+    store = _planned_store()
+    store.put_row("2026-06-01", _planned_row("regret_not_stored"))
+    assert store.note_previous_planned_reason("2026-06-01") is False
+    assert store.note_previous_planned_reason("2026-06-09") is False

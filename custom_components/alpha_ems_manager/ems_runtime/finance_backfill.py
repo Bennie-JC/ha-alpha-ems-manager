@@ -37,8 +37,10 @@ from ..const import (
 from ..ems.insight.day_history import (
     DATA_SOURCE_RECONSTRUCTED,
     FinanceDay,
+    decode_row,
     encode_row,
 )
+from ..ems_finance_day_store import REPAIR_FLOW_FIELDS, REPAIR_MARKER
 from ..year_stats import _points, read_hourly_statistics
 from .finance_regime import regime_of
 
@@ -238,10 +240,17 @@ def candidate_days(
 
 
 async def async_backfill_finance_days(coord: Any, now: datetime | None = None) -> int:
-    """Write reconstructed rows once; never raises (except cancellation).
+    """Write reconstructed rows once, then repair stored rows' missing kWh.
 
-    Returns the number of rows written.
+    Never raises (except cancellation). Returns the number of rows written.
     """
+    written = await _backfill_missing_rows(coord, now)
+    await async_repair_finance_flows(coord, now)
+    return written
+
+
+async def _backfill_missing_rows(coord: Any, now: datetime | None = None) -> int:
+    """Write reconstructed rows for days without a row; never raises."""
     try:
         store = getattr(coord, "finance_day_store", None)
         hass = getattr(coord, "hass", None)
@@ -395,3 +404,87 @@ async def day_counter_pairs(hass: Any, coord: Any, day: date) -> dict[str, Any]:
             reasons[name] = reason
     result["reasons"] = reasons
     return result
+
+
+def repair_candidate_days(
+    store: Any, today: date, backfill_days: int = BACKFILL_DAYS
+) -> list[date]:
+    """Stored days in the window with a ``None`` repairable flow, not yet repaired."""
+    oldest = (today - timedelta(days=backfill_days)).isoformat()
+    out = []
+    for iso in store.days():
+        if iso < oldest or iso >= today.isoformat():
+            continue
+        row = store.get_row(iso) or {}
+        reasons = row.get("reasons")
+        if isinstance(reasons, dict) and REPAIR_MARKER in reasons:
+            continue
+        if any(row.get(n) is None for n in REPAIR_FLOW_FIELDS):
+            out.append(date.fromisoformat(iso))
+    return out
+
+
+async def async_repair_finance_flows(coord: Any, now: datetime | None = None) -> int:
+    """Fill ``None`` kWh flows of stored rows from hourly statistics.
+
+    Never overwrites a value, never touches money fields, ``ev_kwh`` or
+    ``boiler_kwh``; a day with an incomplete hour stays ``None`` with its reason.
+    Each repaired row is marked, so a second run changes nothing. Never raises
+    (except cancellation). Returns the number of rows changed.
+    """
+    try:
+        store = getattr(coord, "finance_day_store", None)
+        hass = getattr(coord, "hass", None)
+        if store is None or hass is None or store.read_only:
+            return 0
+        if "recorder" not in hass.config.components:
+            return 0
+        options = _options(coord)
+        entities = {n: options.get(k) for n, k in _FLOWS}
+        entities = {n: e for n, e in entities.items() if e}
+        if not entities:
+            return 0
+        today = dt_util.as_local(now or datetime.now(UTC)).date()
+        days = repair_candidate_days(store, today)
+        if not days:
+            return 0
+        from homeassistant.components.recorder import get_instance
+
+        start = dt_util.as_utc(dt_util.start_of_local_day(days[0])) - _HOUR
+        stop = dt_util.as_utc(dt_util.start_of_local_day(days[-1] + timedelta(days=1)))
+        factors = {n: _factor(hass, e) for n, e in entities.items()}
+        usable = {n: e for n, e in entities.items() if factors[n] is not None}
+        if not usable:
+            return 0
+        rows = await get_instance(hass).async_add_executor_job(
+            read_hourly_statistics, hass, set(usable.values()), start, stop, {"sum"}
+        )
+        series: dict[str, Hourly | None] = dict.fromkeys((n for n, _k in _FLOWS))
+        resets: dict[str, set[datetime]] = {}
+        for name, entity in usable.items():
+            series[name], resets[name] = hourly_deltas(
+                (rows or {}).get(entity),
+                factors[name],  # type: ignore[arg-type]
+            )
+        changed, months = 0, set()
+        for day in days:
+            built = build_reconstructed_row(day, series, resets, None)
+            if built is None:
+                continue  # nothing known for this day: no marker, retry later
+            fresh = decode_row(built)
+            if fresh is None:
+                continue
+            values = {n: getattr(fresh, n) for n in REPAIR_FLOW_FIELDS}
+            if store.repair_flow_fields(day.isoformat(), values, fresh.reasons):
+                changed += 1
+                months.add(day.isoformat()[:7])
+        for month in sorted(months):
+            store.rebuild_periods(month)
+        return changed
+    except asyncio.CancelledError:
+        raise
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS finance flow repair skipped (%s: %s)", type(err).__name__, err
+        )
+        return 0
