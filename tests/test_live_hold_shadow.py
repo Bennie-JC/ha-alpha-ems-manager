@@ -57,6 +57,8 @@ FIELDS = {
     "live_decision",
     "hold_reason",
     "would_stop",
+    "stop_route",
+    "post_stop_peak_ref",
 }
 
 
@@ -135,8 +137,11 @@ async def test_flip_to_hold_under_an_open_run_is_recorded_once(
     assert entry["live_decision"] == "hold"
     assert entry["hold_reason"] is None
     assert entry["would_stop"] is True
-    # Shadow: the stale latch still governs, the run is not stopped by it.
-    assert states[1:] == ["on", "on"]
+    # #4678 AC-6: the route the option takes, and no stop landed yet.
+    assert entry["stop_route"] == ("live_hold_stop" if option else "none")
+    assert entry["post_stop_peak_ref"] is None
+    # Option off: the stale latch still governs. Option on (#4673): the hold stops it.
+    assert states[1:] == (["off", "off"] if option else ["on", "on"])
 
 
 async def test_not_executable_hold_records_its_reason(

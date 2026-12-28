@@ -231,6 +231,7 @@ from .const import (
     CONF_EV_KWH_DAY_OVERRIDE,
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_POWER_ENTITY,
+    CONF_EXECUTION_POST_STOP_PEAK_SHADOW,
     CONF_EXECUTION_SINGLE_AUTHORITY,
     CONF_EXECUTION_STOP_ON_LIVE_HOLD,
     CONF_EXPORT_FLOOR_EUR_KWH,
@@ -341,6 +342,7 @@ from .const import (
     DEFAULT_EMERGENCY_TARGET_WINTER,
     DEFAULT_EMERGENCY_WINTER_END_MONTH,
     DEFAULT_EMERGENCY_WINTER_START_MONTH,
+    DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW,
     DEFAULT_EXECUTION_SINGLE_AUTHORITY,
     DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD,
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
@@ -457,6 +459,10 @@ from .const import (
     LIFETIME_INCOMPLETE_HISTORY_STARTS_LATE,
     LIFETIME_INCOMPLETE_NO_INVESTMENT_DATE,
     MAX_ABORTED_CAMPAIGNS_REMEMBERED,
+    MAX_POST_STOP_PEAKS_REMEMBERED,
+    POST_STOP_PEAK_FLAG_W,
+    POST_STOP_PEAK_SAMPLE_S,
+    POST_STOP_PEAK_WINDOW_S,
     MAX_ARM_MEASUREMENTS_REPORTED,
     MAX_CAMPAIGN_BOOKING_ROWS,
     MAX_CATCHUP_SECONDS,
@@ -2304,6 +2310,7 @@ class SourceConfig:
     execution_single_authority: bool = DEFAULT_EXECUTION_SINGLE_AUTHORITY
     #: Stop-on-live-hold switch (default off): a live hold stops an own run.
     execution_stop_on_live_hold: bool = DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD
+    execution_post_stop_peak_shadow: bool = DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW
     #: Quarter-start SoC anchor switch (default off). Plumbing only: the bridge
     #: snapshot carries it, nothing reads it yet.
     plan_quarter_start_soc_anchor: bool = DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR
@@ -2541,6 +2548,13 @@ class SourceConfig:
             execution_single_authority=(
                 value(
                     CONF_EXECUTION_SINGLE_AUTHORITY, DEFAULT_EXECUTION_SINGLE_AUTHORITY
+                )
+                is True
+            ),
+            execution_post_stop_peak_shadow=(
+                value(
+                    CONF_EXECUTION_POST_STOP_PEAK_SHADOW,
+                    DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW,
                 )
                 is True
             ),
@@ -4189,6 +4203,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Shadow record of quarters whose live decision is a hold while an own
         #: run is open (diagnostics only; nothing reads it for behaviour).
         self._live_hold_conflicts: list[dict[str, Any]] = []
+        #: Shadow post-stop peak records (diagnostics only): the open one and the
+        #: closed ones, plus the 1 s sampler that runs only while one is open.
+        self._post_stop_pending: dict[str, Any] | None = None
+        self._post_stop_peaks: list[dict[str, Any]] = []
+        self._post_stop_unsub: Any = None
         #: Delivered energy as of each refresh, and the share of it that predates the
         #: publication now governing the run (#4400 AC-7 b).
         self._execution_delivered_log: list[tuple[datetime, float]] = []
@@ -5243,6 +5262,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry.async_on_unload(self._battery_soc_refresh_debouncer.async_shutdown)
         self.entry.async_on_unload(self.ems_shadow.cancel_retry)
         self.entry.async_on_unload(self._cancel_quarter_watchdog_handle)
+        self.entry.async_on_unload(self._cancel_post_stop_peak_timer)
 
         watched = [
             entity_id
@@ -6113,11 +6133,168 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "live_decision": live.action,
                     "hold_reason": live.hold_reason,
                     "would_stop": True,
+                    "stop_route": (
+                        "live_hold_stop"
+                        if self.config.execution_stop_on_live_hold
+                        else "none"
+                    ),
+                    "post_stop_peak_ref": None,
                 }
             )
             del self._live_hold_conflicts[:-MAX_ABORTED_CAMPAIGNS_REMEMBERED]
         except Exception:  # a shadow record must never break the tick
             _LOGGER.debug("live hold shadow check failed", exc_info=True)
+
+    @property
+    def post_stop_peak(self) -> list[dict[str, Any]]:
+        """Return the shadow post-stop peak records, oldest first, read-only."""
+        return [dict(item) for item in getattr(self, "_post_stop_peaks", [])]
+
+    @callback
+    def _open_post_stop_peak(
+        self,
+        now: datetime,
+        reason: str | None,
+        scope: str,
+        applied_kw: float | None,
+        house_load_kw: float | None,
+    ) -> None:
+        """Shadow: open a post-stop peak record. Never raises, writes nothing."""
+        try:
+            if not self.config.execution_post_stop_peak_shadow:
+                return
+            self._close_post_stop_peak(now, force=True)
+            stop_at = now.isoformat()
+            self._post_stop_pending = {
+                "stop_at": stop_at,
+                "_t0": now,
+                "reason": reason,
+                "scope": scope,
+                "applied_kw_before": applied_kw,
+                "_house_load_kw": house_load_kw,
+                "window_s": POST_STOP_PEAK_WINDOW_S,
+                "max_battery_discharge_w": 0.0,
+                "max_grid_export_w": 0.0,
+                "t_max_discharge_s": None,
+                "t_max_export_s": None,
+                "samples": 0,
+                "discharge_wh_over_load": 0.0 if house_load_kw is not None else None,
+                "export_wh": 0.0,
+                "sign_convention": {
+                    "battery": "negative_is_charge",
+                    "grid": "positive_is_import",
+                },
+                "_last": None,
+            }
+            key = containing_quarter_start(now).isoformat()
+            for e in self._live_hold_conflicts:
+                if (
+                    e.get("kind") == "live_hold_flip"
+                    and e.get("quarter_start") == key
+                    and e.get("post_stop_peak_ref") is None
+                ):
+                    e["post_stop_peak_ref"] = stop_at
+            if self._post_stop_unsub is None:
+                self._post_stop_unsub = async_track_time_interval(
+                    self.hass,
+                    self._handle_post_stop_peak_sample,
+                    timedelta(seconds=POST_STOP_PEAK_SAMPLE_S),
+                )
+        except Exception:  # a shadow record must never break a stop
+            _LOGGER.debug("post stop peak open failed", exc_info=True)
+
+    async def _handle_post_stop_peak_sample(self, now: datetime) -> None:
+        """Timer callback of the 1 s post-stop sampler (shadow only)."""
+        self._note_post_stop_peak(now)
+
+    def _cancel_post_stop_peak_timer(self) -> None:
+        """Cancel the post-stop sampler timer, if any."""
+        unsub, self._post_stop_unsub = self._post_stop_unsub, None
+        if unsub is not None:
+            try:
+                unsub()
+            except Exception:  # never raise from a shadow helper
+                _LOGGER.debug("post stop peak timer cancel failed", exc_info=True)
+
+    @callback
+    def _note_post_stop_peak(self, now: datetime) -> None:
+        """Shadow: take one battery and grid sample for the open post-stop record.
+
+        Battery power is read canonically (negative is charge) and grid power
+        positive is import; both end as positive watts of discharge and export.
+        Energy is a sample-and-hold integral, so indicative only. Never raises,
+        writes nothing, changes no return value; O(1) per call.
+        """
+        try:
+            rec = getattr(self, "_post_stop_pending", None)
+            if rec is None:
+                self._cancel_post_stop_peak_timer()
+                return
+            t0 = rec["_t0"]
+            end_s = float(rec["window_s"])
+            t_s = (now - t0).total_seconds()
+            last = rec["_last"]
+            if last is not None:
+                dt = min(t_s, end_s) - last[0]
+                if dt > 0:
+                    load_w = (rec["_house_load_kw"] or 0.0) * 1000.0
+                    if rec["discharge_wh_over_load"] is not None:
+                        rec["discharge_wh_over_load"] += (
+                            max(0.0, last[1] - load_w) * dt / 3600.0
+                        )
+                    rec["export_wh"] += last[2] * dt / 3600.0
+            if t_s >= end_s:
+                self._close_post_stop_peak(now)
+                return
+            if t_s < 0:
+                return
+            charge = self._canonical_battery_power_w()
+            _, export = split_grid_power(
+                self._read_power(self.resolved_entity("grid")),
+                self.config.grid_power_sign,
+            )
+            discharge_w = 0.0 if charge is None else max(0.0, -charge)
+            export_w = 0.0 if export is None else max(0.0, export)
+            if charge is None and export is None:
+                rec["_last"] = None
+                return
+            rec["samples"] += 1
+            if discharge_w > rec["max_battery_discharge_w"]:
+                rec["max_battery_discharge_w"] = discharge_w
+                rec["t_max_discharge_s"] = round(t_s, 1)
+            if export_w > rec["max_grid_export_w"]:
+                rec["max_grid_export_w"] = export_w
+                rec["t_max_export_s"] = round(t_s, 1)
+            rec["_last"] = (t_s, discharge_w, export_w)
+        except Exception:  # a shadow record must never break the tick
+            _LOGGER.debug("post stop peak sample failed", exc_info=True)
+
+    @callback
+    def _close_post_stop_peak(self, now: datetime, *, force: bool = False) -> None:
+        """Close the open post-stop record and append it to the bounded list."""
+        try:
+            rec = getattr(self, "_post_stop_pending", None)
+            self._post_stop_pending = None
+            self._cancel_post_stop_peak_timer()
+            if rec is None:
+                return
+            out = {k: v for k, v in rec.items() if not k.startswith("_")}
+            for key in ("max_battery_discharge_w", "max_grid_export_w"):
+                out[key] = round(out[key], 1)
+            for key in ("discharge_wh_over_load", "export_wh"):
+                if out[key] is not None:
+                    out[key] = round(out[key], 2)
+            before = out["applied_kw_before"]
+            if (
+                out["max_battery_discharge_w"] > POST_STOP_PEAK_FLAG_W
+                and before is not None
+                and before < 0
+            ) or out["max_grid_export_w"] > POST_STOP_PEAK_FLAG_W:
+                out["flag"] = "post_stop_discharge_spike"
+            self._post_stop_peaks.append(out)
+            del self._post_stop_peaks[:-MAX_POST_STOP_PEAKS_REMEMBERED]
+        except Exception:  # a shadow record must never break the tick
+            _LOGGER.debug("post stop peak close failed", exc_info=True)
 
     @callback
     def _note_reserve_hold_writes(
@@ -13552,6 +13729,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             entry.update(self._stop_progress_fields(now))
             self._last_stop = entry
             self._recent_stops.append(dict(entry))
+            self._open_post_stop_peak(
+                now,
+                reason,
+                scope,
+                self._applied_setpoint_kw,
+                entry["house_load_kw"],
+            )
             self._note_early_own_stop(now, reason)
             ring = {
                 "controller_refresh_at": now.isoformat(),

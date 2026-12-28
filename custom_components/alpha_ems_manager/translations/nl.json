@@ -978,6 +978,7 @@
           "permit_pv_curtail": "Toestemming: PV-begrenzing",
           "execution_single_authority": "Uitvoering: één plan-autoriteit",
           "execution_stop_on_live_hold": "Uitvoering: stoppen bij een live hold",
+          "execution_post_stop_peak_shadow": "Uitvoering: schaduw piek na stop",
           "plan_quarter_start_soc_anchor": "Plan: anker op SoC bij kwartierstart",
           "plan_charge_keep_min_price_advantage": "Plan: laadkwartier behouden",
           "airco_devices": "Airco-apparaten"
@@ -991,6 +992,7 @@
           "permit_pv_curtail": "Standaard uit. Staat PV-begrenzingsopdrachten toe.",
           "execution_single_authority": "Standaard uit. Gereserveerd voor een latere plan-autoriteit-fix; het verandert nu niets.",
           "execution_stop_on_live_hold": "Standaard uit. Indien aan stopt een live hold een lopende eigen laad- of exportrij.",
+          "execution_post_stop_peak_shadow": "Standaard uit. Indien aan legt diagnostiek batterij- en netpieken in de 30 s na een eigen stop vast.",
           "plan_quarter_start_soc_anchor": "Standaard uit. Gereserveerd voor een latere planstart-fix (SoC bij kwartierstart); verandert nu niets.",
           "plan_charge_keep_min_price_advantage": "EUR/kWh, 0,0 = uit (standaard). Behoudt een laadkwartier bij kleiner prijsvoordeel. Voorstel: 0,005.",
           "airco_devices": "De airco-apparaten (met een climate-entiteit) die een setpoint mogen krijgen. Optioneel; zonder wordt niets verstuurd."
