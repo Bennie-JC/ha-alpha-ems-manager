@@ -2393,8 +2393,8 @@ class SourceConfig:
     hold_value_worthy: bool = False
     #: Forbid the holds the write budget cannot carry out in the LP (default off).
     write_budget_constraint: bool = False
-    #: Continue over a quarter boundary into a same-direction row (default off).
-    quarter_handover_continues: bool = False
+    #: Continue over a quarter boundary into a same-direction row (default on).
+    quarter_handover_continues: bool = True
     #: Skip and count overlapping control writes per entity (default off).
     serialize_control_writes: bool = False
     #: Shadow probe of the evening hold (four extra solves per run, default off).
@@ -13419,7 +13419,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     ) -> bool:
         """Return whether a discharge row hands over to a same-direction row.
 
-        Option ``quarter_handover_continues`` (default off). True only when the
+        Option ``quarter_handover_continues`` (default on). True only when the
         plan is a net export, the row covering ``now`` also discharges, and the row
         before it (the ``ended`` one, or else the plan row ending where the covering
         row starts) discharges and ends exactly where it starts. That row is not

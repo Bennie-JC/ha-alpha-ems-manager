@@ -60,11 +60,27 @@ def live_surface(hass: HomeAssistant, control_surface: None) -> LiveSurface:
     return LiveSurface(hass)
 
 
-def test_option_default_is_off_and_absent_key_reads_as_default() -> None:
-    assert DEFAULT_QUARTER_HANDOVER_CONTINUES is False
+def test_option_default_is_on_and_absent_key_reads_as_default() -> None:
+    assert DEFAULT_QUARTER_HANDOVER_CONTINUES is True
     assert CONF_QUARTER_HANDOVER_CONTINUES == "quarter_handover_continues"
     field = SourceConfig.__dataclass_fields__["quarter_handover_continues"]
-    assert field.default is False
+    assert field.default is True
+
+
+async def test_absent_key_resolves_on_and_explicit_false_stays_off(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """D-0509: no stored key gives on; a stored False gives off."""
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    assert CONF_QUARTER_HANDOVER_CONTINUES not in coordinator.entry.options
+    assert CONF_QUARTER_HANDOVER_CONTINUES not in coordinator.entry.data
+    assert coordinator.config.quarter_handover_continues is True
+    hass.config_entries.async_update_entry(
+        coordinator.entry,
+        options={**coordinator.entry.options, CONF_QUARTER_HANDOVER_CONTINUES: False},
+    )
+    coordinator.config = SourceConfig.from_entry(coordinator.entry)
+    assert coordinator.config.quarter_handover_continues is False
 
 
 async def _boundary(
@@ -127,7 +143,7 @@ async def _boundary(
 
 @pytest.mark.parametrize("carried", [True, False])
 @pytest.mark.parametrize("option", [None, False])
-async def test_night_option_absent_and_default_give_the_same_stop_sequence(
+async def test_night_explicit_off_gives_beta113_stop_sequence_default_hands_over(
     hass: HomeAssistant,
     config_data: dict,
     source_entities: None,
@@ -136,7 +152,7 @@ async def test_night_option_absent_and_default_give_the_same_stop_sequence(
     option,
     carried: bool,
 ) -> None:
-    """AC-3/AC-6: absent and default (off) both stop, with the same writes."""
+    """AC-3: explicit off stops as beta.113; absent (default on) hands over."""
     coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
     reason, writes, is_open = await _boundary(
         coordinator,
@@ -147,13 +163,21 @@ async def test_night_option_absent_and_default_give_the_same_stop_sequence(
         successor_executable=False,
         carried=carried,
     )
-    assert [(x.service, x.entity_id, x.value) for x in live_surface.sent] == (
-        _BETA113_STOP_SEQUENCE
-    )
-    assert reason == TICK_STOPPED_QUARTER_EXPIRED
-    assert writes >= 1
-    assert is_open is False
-    assert coordinator.config.quarter_handover_continues is False
+    if option is False:
+        assert [(x.service, x.entity_id, x.value) for x in live_surface.sent] == (
+            _BETA113_STOP_SEQUENCE
+        )
+        assert reason == TICK_STOPPED_QUARTER_EXPIRED
+        assert writes >= 1
+        assert is_open is False
+        assert coordinator.config.quarter_handover_continues is False
+    else:
+        assert coordinator.config.quarter_handover_continues is True
+        assert reason != TICK_STOPPED_QUARTER_EXPIRED
+        assert [x for x in live_surface.sent if x.entity_id == DISPATCH_ENABLE] == []
+        assert [
+            (x.service, x.entity_id, x.value) for x in live_surface.sent
+        ] != _BETA113_STOP_SEQUENCE
 
 
 def _record_sends(coordinator) -> list:
@@ -407,7 +431,7 @@ def test_night_plan_is_identical_with_option_absent_default_and_on(option) -> No
     is. The fixture really has all three row kinds, so the comparison is not empty.
     """
     config = SourceConfig.__dataclass_fields__["quarter_handover_continues"]
-    assert config.default is False
+    assert config.default is True
     problem = _night_problem()
     plan = solve_joint_gated(problem, time_limit_s=10.0)
     got = _plan_fingerprint(plan, problem)
