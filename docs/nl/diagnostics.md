@@ -157,6 +157,22 @@ de optie uit staat.
 
 ---
 
+## Batterijpiek zonder eigen schrijfactie
+
+Deze sectie verbindt de piekrecords van `execution.post_stop_peak`, de dagsamenvatting `execution.mid_peak_day` en het veld `post_write_peak` van het blok `backup_reserve`. De optie `execution_post_stop_peak_shadow` (pagina *Regelmodus en toestemmingen*) stuurt dit alles aan. Ze staat standaard uit en niets hier verandert gedrag: geen schrijfactie, geen planwijziging, geen poort.
+
+**Hoe lees ik de records van `execution.post_stop_peak`?** Elk record heeft `kind`. `stop` is een piek na een eigen stop, `start` is een piek na een eigen dispatchstart en `mid` is een batterijontlading boven het plafond van het plan terwijl er geen eigen dispatch actief is en geen stop- of startrecord de piek bezit. Een record zonder `kind` telt als `stop`.
+
+**Welke velden heeft een `mid`-record?** `started_at` (lokale tijdstempel), `window_s` (s, 30), `max_battery_discharge_w` (W), `max_grid_export_w` (W), `export_wh` (Wh, sample-and-hold-integraal van de export), `samples` (aantal), `soc_before` en `soc_after` (%), `soc_crossed_reserve` (true of false), `reserve_readback_pct` (%), `ceiling_w` (W, het plafond van het plan), `last_own_write_kind` (`reserve_raise`, `reserve_lower`, `dispatch_start`, `dispatch_stop`, `helper` of `none`), `seconds_since_last_own_write` (s, `null` als die er niet was), `sign_convention` (batterij: negatief is laden; net: positief is import) en de vlag `mid_discharge_spike`. Een record sluit na 10 s op of onder het plafond, of na 30 s.
+
+**Welke velden heeft `execution.mid_peak_day`?** `day` (lokale datum), `count` (gesloten `mid`-records die dag), `export_kwh` (kWh) en `eur` (euro; alleen records met een bekende prijs tellen mee). Het begint op een nieuwe lokale dag weer bij nul.
+
+**Wat zegt `post_write_peak`?** In het blok `backup_reserve` bewaakt het de 60 s na elke echte schrijfactie op de back-upreserve: `write_level` (%), `previous_level` (% vóór de schrijfactie, `null` als onbekend), `direction`, `peak_kw` en `peak_export_kw` (kW), `ceiling_kw` (kW), `above_ceiling`, `samples_above_ceiling` (aantal), `seconds_above_ceiling` (s), `window_closed` en `first_above_ceiling_after_s` (s na de schrijfactie waarop de ontlading het plafond voor het eerst overschreed, `null` als dat nooit gebeurde). `direction` is `lowering` als het nieuwe niveau onder `previous_level` ligt, `raising` als het erboven ligt, `same` als het gelijk is en `null` als `previous_level` onbekend is.
+
+**Volgde de piek op een reserveverlaging of op een dispatchstart?** Een piek met `direction: lowering` en een kleine `first_above_ceiling_after_s` is een piek *na reserveverlaging*. Vergelijk met een `start`-record van `execution.post_stop_peak` (een piek *na dispatchstart*, met `start_at`): komt het `start`-record eerst en is `direction` `raising` of `same`, dan hoort de piek bij de dispatchstart en niet bij de reserveschrijfactie.
+
+**Wat betekent een `mid`-record met `last_own_write_kind: none`?** De batterij ontlaadde boven het plafond zonder dat wij een eigen schrijfactie kennen. Dat wijst op omvormergedrag dat wij niet veroorzaakt hebben. Een andere waarde dan `none` samen met een kleine `seconds_since_last_own_write` wijst op de daar genoemde schrijfactie.
+
 ## Is een run gestopt voordat zijn rij afliep? (`early_stop`-records)
 
 **Kijk in:** het dispatch-gaprapport (`kind: early_stop`)
