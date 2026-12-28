@@ -65,6 +65,7 @@ FEED_IN_VAT_FLAG: dict[Key, bool] = {
     ("frank-energie", "2026-01-01", "feed_in_markup"): True,
     ("frank-energie", "2026-01-01", "feed_in_bonus"): False,
     ("frank-energie", "2027-01-01", "feed_in_markup"): False,
+    ("frank-energie", "2027-01-01", "feed_in_bonus"): False,  # #4698
     ("frank-energie", "2027-01-01", "feed_in_markup:eur_per_kwh"): True,
     ("zonneplan", "2026-01-01", "feed_in_markup"): True,
     ("zonneplan", "2026-01-01", "feed_in_bonus"): False,
