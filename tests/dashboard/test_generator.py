@@ -43,9 +43,9 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: change since the previous hash; the old hash still held on a6c5ad5^).
 #: Updated for #4528: the decision card reads the best-alternative attributes.
 #: Updated for #4490: the plan view gained the planned-versus-executed card.
-#: Updated for the main merge: the plan view also carries main's "Now (this
-#: quarter)" line and the "Next planned actions" wording next to the line's cards.
-FULL_HASH = "1076c6fbe276d3dc270a88ee9a72f2f5dce84f2b27f15c30041c123fa07b1418"
+#: Updated for the six-figure finance card. Earlier: the main merge, the plan view
+#: also carries "Now (this quarter)" and the "Next planned actions" wording.
+FULL_HASH = "8dc1775bbfa275c67287254b12e7cd8915fee82ec40e7f22f02c4fac0743f2db"
 
 
 class _Entry:
@@ -514,3 +514,62 @@ def test_learning_card_shows_the_reliability_reason_while_unknown():
     # Without any reason the row still never renders blank.
     bare = _render(cards[0]["content"], {entity: "unknown"}, {})
     assert "No value yet (no reason reported)" in bare
+
+
+def _six_card(config):
+    return _card(config, "Six figures separated")
+
+
+def test_six_figures_card_values_reasons_and_explanation():
+    card = _six_card(_build(FULL))
+    ent = "sensor.reg_net_return_after_wear"
+    attrs = {
+        "day_net_return_eur": "1.5",
+        "month_net_return_eur": "40",
+        "year_net_return_eur": "300",
+        "day_bill_saving_eur": None,
+        "day_bill_saving_eur_reason": "no sealed day",
+    }
+    text = _render(card["content"], {ent: "1.5"}, {ent: attrs})
+    assert "1.5 / 40 / 300" in text
+    assert "no sealed day" in text
+    assert "Net return = bill saving minus wear cost" in text
+    assert text.count("**") == 12
+    assert "None" not in text.replace("None of", "")
+
+
+def test_six_figures_card_absent_without_the_sensor_entity():
+    entries = [
+        e for e in _all_present() if e.unique_id != f"{ENTRY_ID}_net_return_after_wear"
+    ]
+    resolve = registry_resolver(entries, ENTRY_ID)
+    assert resolve("net_return_after_wear") is None
+    assert "Six figures separated" not in {
+        c.get("title") for c in _cards(build_dashboard(FULL, resolve))
+    }
+
+
+def test_six_figures_card_dutch():
+    card = _card(
+        build_dashboard(
+            FULL, registry_resolver(_all_present(), ENTRY_ID), language="nl"
+        ),
+        "Zes cijfers apart",
+    )
+    assert "min slijtagekosten" in card["content"]
+
+
+@pytest.mark.parametrize("zero", [0, 0.0])
+def test_six_figures_card_shows_a_zero_value_not_its_reason(zero):
+    card = _six_card(_build(FULL))
+    ent = "sensor.reg_net_return_after_wear"
+    attrs = {
+        "day_net_return_eur": zero,
+        "day_net_return_eur_reason": "stale reason",
+        "month_net_return_eur": None,
+        "month_net_return_eur_reason": "no sealed day",
+        # year_net_return_eur absent: no reason either, so a dash
+    }
+    text = _render(card["content"], {ent: "0"}, {ent: attrs})
+    assert f"{zero} / no sealed day / -" in text
+    assert "stale reason" not in text

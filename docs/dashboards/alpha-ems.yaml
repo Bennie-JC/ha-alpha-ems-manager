@@ -712,6 +712,83 @@ views:
         endif %}'
   - type: grid
     cards:
+    - type: markdown
+      title: Six figures separated
+      content: 'Day / month / year
+
+
+        **Bill saving:** {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''day_bill_saving_eur'') %}{{ v if v is not none else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''day_bill_saving_eur_reason'') or ''-'') }} / {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_bill_saving_eur'') %}{{ v if v is not none else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_bill_saving_eur_reason'') or ''-'') }} / {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_bill_saving_eur'') %}{{ v if v is not none else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_bill_saving_eur_reason'') or ''-'') }}
+
+
+        _How much lower the bill is thanks to the system._
+
+
+        **Wear cost:** {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''day_wear_cost_eur'') %}{{ v if v is not none else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''day_wear_cost_eur_reason'') or ''-'') }} / {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_wear_cost_eur'') %}{{ v if v is not none else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_wear_cost_eur_reason'') or ''-'') }} / {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_wear_cost_eur'') %}{{ v if v is not none else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_wear_cost_eur_reason'') or ''-'') }}
+
+
+        _Cost of the battery wear._
+
+
+        **Net return:** {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''day_net_return_eur'') %}{{ v if v is not none else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''day_net_return_eur_reason'') or ''-'') }} / {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_net_return_eur'') %}{{ v if v is not none else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_net_return_eur_reason'') or ''-'') }} / {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_net_return_eur'') %}{{ v if v is not none else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_net_return_eur_reason'') or ''-'') }}
+
+
+        _Net return = bill saving minus wear cost._
+
+
+        **Solar benefit:** {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''day_solar_benefit_eur'') %}{{ v if v is not none else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''day_solar_benefit_eur_reason'') or ''-'') }} / {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_solar_benefit_eur'') %}{{ v if v is not none else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_solar_benefit_eur_reason'') or ''-'') }} / {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_solar_benefit_eur'') %}{{ v if v is not none else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_solar_benefit_eur_reason'') or ''-'') }}
+
+
+        _The part of the return the solar panels deliver._
+
+
+        **Battery benefit:** {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''day_battery_benefit_eur'') %}{{ v if v is not none else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''day_battery_benefit_eur_reason'') or ''-'') }} / {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_battery_benefit_eur'') %}{{ v if v is not none else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_battery_benefit_eur_reason'') or ''-'') }} / {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_battery_benefit_eur'') %}{{ v if v is not none else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_battery_benefit_eur_reason'') or ''-'') }}
+
+
+        _The part of the return the battery delivers._
+
+
+        **EMS extra:** {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''day_ems_extra_eur'') %}{{ v if v is not none else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''day_ems_extra_eur_reason'') or ''-'') }} / {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_ems_extra_eur'') %}{{ v if v is not none else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_ems_extra_eur_reason'') or ''-'') }} / {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_ems_extra_eur'') %}{{ v if v is not none else (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_ems_extra_eur_reason'') or ''-'') }}
+
+
+        _What the EMS adds on top of plain self-consumption._'
+  - type: grid
+    cards:
     - type: entities
       title: Net return after wear and savings
       entities:
