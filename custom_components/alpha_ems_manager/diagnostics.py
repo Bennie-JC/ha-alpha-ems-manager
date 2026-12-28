@@ -13,6 +13,7 @@ the summary a support conversation actually needs is included.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import math
@@ -158,6 +159,7 @@ from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.evidence_sections import ev_discharge_quarters
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.hold_settlement import SCHEMA as HOLD_SETTLEMENT_SCHEMA
+from .ems.insight.meter_basis import _counter_delta as counter_delta
 from .ems.insight.negative_prices import rolling_negative_prices
 from .ems.insight.performance_windows import build_performance_windows, hold_counts
 from .ems.insight.plan_execution import planned_vs_ceiling
@@ -241,6 +243,7 @@ from .ems_runner import (
 )
 from .ems_runtime.boiler_evidence import boiler_role_evidence
 from .ems_runtime.dashboard_sync import dashboard_backup_store, dashboard_state
+from .ems_runtime.finance_backfill import day_counter_pairs
 from .ems_runtime.health_collect import summarize
 from .ems_runtime.learned import (
     SCORE_KEY,
@@ -3645,6 +3648,126 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     return block
 
 
+IMPORT_CHECK_DAYS = 7
+
+
+def _import_num(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _import_check_quarters(sections: Any) -> dict[str, Any]:
+    """Quarter coverage counts of one day from its ``quarter_history`` section.
+
+    ``quarters_below_coverage`` counts quarters without a P1 integral (the
+    quarter fell back to the sample mean or has no grid figure).
+    ``largest_gap_quarter_index`` is the 0-based position (in quarter order) of
+    the quarter whose P1 integral and sample mean differ most; an index only.
+    """
+    history = sections.get("quarter_history") if isinstance(sections, dict) else None
+    quarters = history.get("quarters") if isinstance(history, dict) else None
+    if not isinstance(quarters, dict) or not quarters:
+        return {
+            "quarters_total": None,
+            "quarters_sampled": None,
+            "quarters_below_coverage": None,
+            "largest_gap_quarter_index": None,
+            "largest_gap_quarter_kwh": None,
+            "quarters_reason": "no_quarter_history",
+        }
+    sampled = below = 0
+    best_index: int | None = None
+    best_gap: float | None = None
+    for index, entry in enumerate(quarters.values()):
+        entry = entry if isinstance(entry, dict) else {}
+        samples = _import_num(entry.get("grid_net_samples"))
+        if samples is not None and samples > 0:
+            sampled += 1
+        if entry.get("grid_net_source") != "p1_integral":
+            below += 1
+            continue
+        integral = _import_num(entry.get("grid_net_kwh"))
+        mean = _import_num(entry.get("grid_net_sample_mean_kwh"))
+        if integral is not None and mean is not None:
+            gap = abs(integral - mean)
+            if best_gap is None or gap > best_gap:
+                best_index, best_gap = index, gap
+    return {
+        "quarters_total": len(quarters),
+        "quarters_sampled": sampled,
+        "quarters_below_coverage": below,
+        "largest_gap_quarter_index": best_index,
+        "largest_gap_quarter_kwh": best_gap,
+        "quarters_reason": None if best_index is not None else "no_p1_integral",
+    }
+
+
+async def _import_energy_check_block(
+    coordinator: Any, finance_days: dict[str, Any]
+) -> dict[str, Any]:
+    """Measure the day row ``import_kwh`` against the P1 cumulative counter.
+
+    A measurement, not a diagnosis: it names no cause. Per sealed day (last
+    ``IMPORT_CHECK_DAYS``) it lists the row import, the P1 counter delta (hourly
+    statistics, read only), their difference, the quarter coverage counts and
+    the day's EV energy as a number. A missing value is None with a reason,
+    never 0. No entity ids or addresses. Never raises (except cancellation).
+    """
+    block: dict[str, Any] = {"days": [], "reason": None}
+    try:
+        decoded = [
+            d for d in map(decode_finance_row, finance_days.get("rows") or []) if d
+        ][-IMPORT_CHECK_DAYS:]
+    except Exception:
+        block["reason"] = "finance_rows_unreadable"
+        return block
+    if not decoded:
+        block["reason"] = "no_finance_rows"
+        return block
+    store = getattr(coordinator, "evidence_store", None)
+    for row in decoded:
+        row_import = _import_num(getattr(row, "import_kwh", None))
+        entry: dict[str, Any] = {
+            "date": row.date,
+            "row_import_kwh": row_import,
+            "row_import_reason": None if row_import is not None else "no_row_value",
+            "ev_kwh": _import_num(getattr(row, "ev_kwh", None)),
+        }
+        delta: float | None = None
+        reason: str | None = "no_counter"
+        try:
+            pairs = await day_counter_pairs(
+                coordinator.hass, coordinator, date.fromisoformat(row.date)
+            )
+            pair = (pairs or {}).get("p1_import")
+            if pair is None:
+                reason = ((pairs or {}).get("reasons") or {}).get(
+                    "p1_import", "no_counter"
+                )
+            else:
+                delta = counter_delta(pair)
+                reason = None if delta is not None else "no_counter"
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            reason = "counter_read_failed"
+        diff = None if delta is None or row_import is None else row_import - delta
+        entry["p1_counter_delta_kwh"] = delta
+        entry["p1_counter_reason"] = reason
+        entry["difference_kwh"] = diff
+        entry["difference_reason"] = (
+            None if diff is not None else entry["row_import_reason"] or reason
+        )
+        try:
+            sections = None if store is None else store.get_day(row.date)
+        except Exception:
+            sections = None
+        entry.update(_import_check_quarters(sections))
+        block["days"].append(entry)
+    return block
+
+
 def _savings_reconciliation_block(
     coordinator: Any, finance_days: dict[str, Any]
 ) -> dict[str, Any]:
@@ -5473,6 +5596,9 @@ async def async_get_config_entry_diagnostics(
     report["plan_meta"] = _plan_meta_block(coordinator)
     report["plan_residual_explain"] = _plan_residual_explain_block(coordinator)
     report["finance_days"] = _finance_days_block(coordinator)
+    report["finance_days"]["import_energy_check"] = await _import_energy_check_block(
+        coordinator, report["finance_days"]
+    )
     report["savings_definitions"] = _savings_definitions_block(
         coordinator, report["finance_days"]
     )
