@@ -235,6 +235,7 @@ from .const import (
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_POWER_ENTITY,
     CONF_EVENING_HOLD_PROBE,
+    CONF_DEADMAN_REVIEW_AFTER_STOP_GUARD,
     CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
     CONF_EXECUTION_POST_STOP_PEAK_SHADOW,
     CONF_EXECUTION_SAFE_START_ORDER,
@@ -305,6 +306,7 @@ from .const import (
     CONTROL_CUTOFF_MAX_PERCENT,
     CONTROL_CUTOFF_MIN_PERCENT,
     CONTROL_EXECUTION_AVAILABLE,
+    CONTROL_MIN_DURATION_MINUTES,
     CONTROL_GATED_DISPATCH_SIGNS,
     CONTROL_HORIZON_MINUTES,
     CONTROL_LIVE_DISPATCH_INTENTS,
@@ -355,6 +357,7 @@ from .const import (
     DEFAULT_EMERGENCY_WINTER_END_MONTH,
     DEFAULT_EMERGENCY_WINTER_START_MONTH,
     DEFAULT_EVENING_HOLD_PROBE,
+    DEFAULT_DEADMAN_REVIEW_AFTER_STOP_GUARD,
     DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
     DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW,
     DEFAULT_EXECUTION_SAFE_START_ORDER,
@@ -2423,6 +2426,9 @@ class SourceConfig:
     #: Arm the volatile dispatch hold right after an own charge row stop when the
     #: next quarter is a hold (default off, D-0480).
     execution_hold_after_charge_stop: bool = DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP
+    #: Do not judge a short dead-man write once a stop/rest write followed it or the
+    #: dispatch is no longer active (default off).
+    deadman_review_after_stop_guard: bool = DEFAULT_DEADMAN_REVIEW_AFTER_STOP_GUARD
     #: Quarter-start SoC anchor switch (default off). Plumbing only: the bridge
     #: snapshot carries it, nothing reads it yet.
     plan_quarter_start_soc_anchor: bool = DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR
@@ -2697,6 +2703,13 @@ class SourceConfig:
                 value(
                     CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
                     DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
+                )
+                is True
+            ),
+            deadman_review_after_stop_guard=(
+                value(
+                    CONF_DEADMAN_REVIEW_AFTER_STOP_GUARD,
+                    DEFAULT_DEADMAN_REVIEW_AFTER_STOP_GUARD,
                 )
                 is True
             ),
@@ -12215,6 +12228,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         same call then writes the fallback, so nothing lapses). One warning per
         fallback episode; the short values are retried at most once per hour.
         Returns whether the fallback was entered by this call.
+
+        With ``deadman_review_after_stop_guard`` on, a pending write is discarded
+        without a verdict once a rest-value write followed it
+        (:meth:`_deadman_write_landed`) or the dispatch is no longer active; a short
+        timer ignored while the dispatch is still active still enters the fallback.
         """
         entered = False
         pending = getattr(self, "_deadman_pending", None)
@@ -12230,6 +12248,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if now - pending[1] > timedelta(minutes=10):
                 self._deadman_pending = None
                 self._deadman_unlanded = False
+        elif (
+            pending is not None
+            and snapshot is not None
+            and self.config.deadman_review_after_stop_guard is True
+            and getattr(snapshot, "dispatch_active", None) is False
+        ):
+            # Guard: the dispatch is no longer active (a stop ran), so a register
+            # at the rest value says nothing about the short write. No verdict.
+            self._deadman_pending = None
+            self._deadman_unlanded = False
         elif pending is not None and snapshot is not None:
             minutes, written_at = pending
             age = now - written_at
@@ -12272,6 +12300,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._deadman_write_times.append(now)
         pending = getattr(self, "_deadman_pending", None)
         if pending is None:
+            return
+        if self.config.deadman_review_after_stop_guard is True and any(
+            step.entity_id == DISPATCH_DURATION
+            and step.value is not None
+            and abs(float(step.value) - float(CONTROL_MIN_DURATION_MINUTES)) < 1e-9
+            for step in commands
+        ):
+            # Guard: a stop wrote the rest value after the short write; the
+            # read-back now shows the rest value, so the short write is not judged.
+            self._deadman_pending = None
+            self._deadman_unlanded = False
             return
         if any(
             step.entity_id == DISPATCH_DURATION

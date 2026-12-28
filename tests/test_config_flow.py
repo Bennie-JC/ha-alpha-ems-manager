@@ -3706,3 +3706,24 @@ async def test_plan_charge_keep_min_price_advantage_defaults_off_and_round_trips
     assert setup_integration.options[key] == 0.005
     runner._share_keep_option(entry_options(SimpleNamespace(entry=setup_integration)))
     assert runner.non_steerable_source.keep_min_price_advantage == 0.005
+
+
+async def test_deadman_review_after_stop_guard_defaults_off_and_round_trips(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    defaults = {
+        str(k): k.default()
+        for k in page["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert defaults["deadman_review_after_stop_guard"] is False
+    for value in (True, False):
+        page = await _control_mode_page(hass, setup_integration.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            page["flow_id"], {"deadman_review_after_stop_guard": value}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert setup_integration.options["deadman_review_after_stop_guard"] is value
+        cfg = SourceConfig.from_entry(setup_integration)
+        assert cfg.deadman_review_after_stop_guard is value
