@@ -473,12 +473,13 @@ group (`investment_eur`, `realised_net_saving_eur`, `recovered_pct`, `annual_ret
 `annual_return_reason`) reads only sealed days. The **forecast** group (`forecast`,
 `forecast_remaining_payback_years`, `forecast_annual_return_pct`, `forecast_basis`,
 `forecast_reason`) is a clearly marked estimate from the trailing mean of the last 30 complete
-days. Reason codes: `insufficient_history`, `no_realised_benefit`, `no_investment_configured`.
+days. Reason codes: `insufficient_history`, `no_realised_benefit`, `no_realised_source`, `no_investment_configured`.
 Both groups are reporting only. See [Sensors and entities](entities.md) for the full table.
 
 An amount that is not set means unknown, never zero, and no solar panel price is assumed. Only
-the battery amount feeds the wear cost; the other amounts are reporting only. PV and boiler
-sensors keep `no_realised_benefit` until a realised source exists for them.
+the battery amount feeds the wear cost; the other amounts are reporting only. The boiler and heat pump
+sensors show `no_realised_source` until a realised source is registered (the boiler is in
+shadow mode); PV shows `no_realised_benefit` only until metered days exist.
 
 ## Two boundaries not to confuse
 

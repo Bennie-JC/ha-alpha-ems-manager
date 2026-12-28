@@ -27,6 +27,7 @@ from custom_components.alpha_ems_manager.data_provider.reasons import (
     REASON_NO_DAY_DATA,
     REASON_NO_INVESTMENT,
     REASON_NO_REALISED_BENEFIT,
+    REASON_NO_REALISED_SOURCE,
 )
 from custom_components.alpha_ems_manager.ems.insight.returns import (
     DAYS_PER_YEAR,
@@ -415,7 +416,7 @@ def test_devices_without_a_measured_return_say_so_and_stay_out_of_the_total():
     }
     coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=config)
     assert payback_reading(coord, "payback_boiler", TODAY).reason == (
-        REASON_NO_REALISED_BENEFIT
+        REASON_NO_REALISED_SOURCE
     )
     assert payback_reading(coord, "payback_heat_pump", TODAY).reason == (
         REASON_NO_INVESTMENT
@@ -762,14 +763,36 @@ def test_total_without_included_device_has_none_keys_and_no_investment_reason():
     assert attrs["annual_return_reason"] == REASON_NO_INVESTMENT
 
 
-def test_boiler_keeps_no_realised_benefit_and_shows_its_investment():
+def test_boiler_shows_no_realised_source_and_its_investment():
     config = {**BATTERY_CONFIG, "boiler_investment_eur": 800.0}
     coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=config)
     assert payback_reading(coord, "payback_boiler", TODAY).value is None
     attrs = payback_attributes(coord, "payback_boiler", TODAY)
     assert attrs["investment_eur"] == 800.0
     assert attrs["realised_net_saving_eur"] is None
-    assert attrs["annual_return_reason"] == REASON_NO_REALISED_BENEFIT
+    assert attrs["annual_return_reason"] == REASON_NO_REALISED_SOURCE
+    reading_ = payback_reading(coord, "payback_boiler", TODAY)
+    assert reading_.reason == REASON_NO_REALISED_SOURCE
+
+
+def test_heat_pump_with_an_amount_shows_no_realised_source():
+    config = {**BATTERY_CONFIG, "heat_pump_investment_eur": 5000.0}
+    coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=config)
+    reading_ = payback_reading(coord, "payback_heat_pump", TODAY)
+    assert reading_.value is None
+    assert reading_.reason == REASON_NO_REALISED_SOURCE
+    attrs = payback_attributes(coord, "payback_heat_pump", TODAY)
+    assert attrs["investment_eur"] == 5000.0
+    assert attrs["realised_net_saving_eur"] is None
+    assert attrs["annual_return_reason"] == REASON_NO_REALISED_SOURCE
+    assert attrs["forecast_reason"] == REASON_NO_REALISED_SOURCE
+    total = payback_attributes(coord, PAYBACK_TOTAL_KEY, TODAY)
+    assert "heat_pump" in total["devices_without_measured_return"]
+    assert "heat_pump" not in total["devices_included"]
+    battery = payback_reading(coord, "payback_battery", TODAY)
+    assert payback_reading(coord, PAYBACK_TOTAL_KEY, TODAY).value == pytest.approx(
+        battery.value
+    )
 
 
 def test_device_realised_days_seam_wraps_the_battery_ledger():
@@ -790,10 +813,12 @@ def test_pv_without_metered_days_and_boiler_keep_no_realised_benefit():
     coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=config)
     returns, _sealed, _reason = _device_returns(coord, TODAY)
     assert set(returns) == {"battery"}
-    for key in ("payback_pv", "payback_boiler"):
-        reading_ = payback_reading(coord, key, TODAY)
-        assert reading_.value is None
-        assert reading_.reason == REASON_NO_REALISED_BENEFIT
+    pv = payback_reading(coord, "payback_pv", TODAY)
+    assert pv.value is None
+    assert pv.reason == REASON_NO_REALISED_BENEFIT
+    boiler = payback_reading(coord, "payback_boiler", TODAY)
+    assert boiler.value is None
+    assert boiler.reason == REASON_NO_REALISED_SOURCE
     total = payback_attributes(coord, PAYBACK_TOTAL_KEY, TODAY)
     assert {"pv", "boiler"} <= set(total["devices_without_measured_return"])
 
@@ -803,12 +828,12 @@ def test_a_registered_pv_source_is_included_and_removal_restores_the_default():
     coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=config)
     real_source = _REALISED_DAY_SOURCES.pop("pv")
     try:
-        # Without a PV source the panels have no realised benefit.
+        # Without a PV source the panels have no registered realised source.
         returns, _sealed, _reason = _device_returns(coord, TODAY)
         assert set(returns) == {"battery"}
         assert (
             payback_reading(coord, "payback_pv", TODAY).reason
-            == REASON_NO_REALISED_BENEFIT
+            == REASON_NO_REALISED_SOURCE
         )
         _REALISED_DAY_SOURCES["pv"] = lambda _c: tuple(_day(i) for i in range(MIN_DAYS))
         returns, _sealed, _reason = _device_returns(coord, TODAY)
@@ -904,9 +929,16 @@ def test_forecast_unknown_amount_is_no_investment():
         assert attrs["forecast"] is True
 
 
-def test_forecast_of_a_device_without_a_measured_return():
-    attrs = payback_attributes(_forecast_coord(), "payback_boiler", TODAY)
-    assert attrs["forecast_reason"] == REASON_NO_REALISED_BENEFIT
+@pytest.mark.parametrize("key", ["payback_boiler", "payback_heat_pump"])
+def test_forecast_of_a_device_without_a_measured_return(key):
+    config = {
+        **BATTERY_CONFIG,
+        "boiler_investment_eur": 800.0,
+        "heat_pump_investment_eur": 5000.0,
+    }
+    coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=config)
+    attrs = payback_attributes(coord, key, TODAY)
+    assert attrs["forecast_reason"] == REASON_NO_REALISED_SOURCE
     assert attrs["forecast_remaining_payback_years"] is None
 
 

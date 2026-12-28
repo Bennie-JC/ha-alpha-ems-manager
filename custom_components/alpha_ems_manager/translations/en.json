@@ -1317,6 +1317,7 @@
         "active_predictor_missing": "The load forecast error trend names no active predictor, so no reliability can be derived.",
         "no_investment_configured": "No investment amount is configured, so there is no return to show.",
         "no_realised_benefit": "No benefit has been realised yet, so there is no payback to show.",
+        "no_realised_source": "This device has no registered realised-benefit source yet (the boiler is in shadow mode, where its settlement is not a saving), so there is no payback to show.",
         "insufficient_history": "Fewer than 30 complete days of measured return are available, so there is no payback to show yet."
       }
     },
