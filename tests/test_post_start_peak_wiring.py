@@ -33,6 +33,11 @@ def _option(coordinator, value: bool) -> None:
     coordinator.config = dataclasses.replace(
         coordinator.config, execution_post_stop_peak_shadow=value
     )
+    # D-0497: the option is on by default, so the setup start may have opened
+    # records already; each test starts from a clean slate.
+    coordinator._post_start_pending = None
+    coordinator._post_stop_pending = None
+    coordinator._post_stop_peaks = []
 
 
 async def _restart(hass, coordinator, live_surface) -> None:

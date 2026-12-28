@@ -67,6 +67,12 @@ def test_source_config_differs_only_in_the_option_field() -> None:
     on = dataclasses.asdict(
         SourceConfig.from_entry(_Entry({CONF_EXECUTION_POST_STOP_PEAK_SHADOW: True}))
     )
-    assert base.pop("execution_post_stop_peak_shadow") is False
+    base_off = dataclasses.asdict(
+        SourceConfig.from_entry(_Entry({CONF_EXECUTION_POST_STOP_PEAK_SHADOW: False}))
+    )
+    # D-0497: the measurement is on by default; an explicit owner value stays.
+    assert base.pop("execution_post_stop_peak_shadow") is True
+    assert base_off.pop("execution_post_stop_peak_shadow") is False
     assert on.pop("execution_post_stop_peak_shadow") is True
+    assert base_off == on
     assert base == on
