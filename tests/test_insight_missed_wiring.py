@@ -18,11 +18,17 @@ pytest.importorskip("highspy")
 from custom_components.alpha_ems_manager import diagnostics
 from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    CONF_REGRET_GAP_TOLERANT_ISSUED,
+    CONF_REGRET_ISSUED_MIN_COVERAGE,
+    clamp_regret_min_coverage,
 )
+from custom_components.alpha_ems_manager.ems.assets.battery import BatterySpec
+from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
 from custom_components.alpha_ems_manager.ems.insight.missed import (
     CurtailValue,
     MissedReport,
 )
+from custom_components.alpha_ems_manager.ems.optimizer import Problem, solve_plan
 from custom_components.alpha_ems_manager.ems_insight_inputs import PRICE_CAPTURE_DAYS
 from custom_components.alpha_ems_manager.ems_runtime import finance_regime
 from custom_components.alpha_ems_manager.ems_runtime import missed as missed_mod
@@ -275,6 +281,122 @@ def test_day_close_without_issued_plans_marks_the_split_unavailable() -> None:
     assert regret["failure_reasons"]["issued"] == "no_issued_plan"
     assert "value" in regret["regret_eur"]
     assert "value" in days["evaluation"]["realised_cost_eur"]
+
+
+_ZERO_WEAR = {CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.0}
+
+
+def _gap_close(values: list[float | None], **options: Any) -> dict[str, Any]:
+    coord = _coord(_record(), options={**_ZERO_WEAR, **options})
+    coord.evidence_store = _Evidence({DAY.isoformat(): {"plans": _plans(values)}})
+    _run(coord)
+    return coord.evidence_store.days[DAY.isoformat()]["regret"]
+
+
+_GAP = [0.0, 0.0, None, 0.0, 0.0, 0.0]  # 5 of 6 quarters = 0.833
+
+
+def test_gap_off_by_default_keeps_no_issued_plan_and_adds_no_keys() -> None:
+    regret = _gap_close(_GAP)
+    assert regret["split"] == "unavailable"
+    assert regret["failure_reasons"]["issued"] == "no_issued_plan"
+    assert "issued_coverage" not in regret
+    assert "issued_filled_quarters" not in regret
+    off = _gap_close(_GAP, **{CONF_REGRET_GAP_TOLERANT_ISSUED: False})
+    assert off == regret
+
+
+def test_gap_on_computes_the_split_and_the_planned_cost() -> None:
+    regret = _gap_close(_GAP, **{CONF_REGRET_GAP_TOLERANT_ISSUED: True})
+    assert regret["split"] == "computed"
+    assert regret["steps"]["issued"]["label"] != "not computed"
+    assert isinstance(regret["steps"]["issued"]["value"], float)
+    assert regret["issued_filled_quarters"] == 1
+    assert regret["issued_coverage"] == pytest.approx(5 / 6, abs=1e-3)
+    full = _gap_close([0.0] * 6)
+    assert regret["steps"]["issued"]["value"] == full["steps"]["issued"]["value"]
+
+
+def test_gap_on_below_the_minimum_reports_the_reason_and_counts() -> None:
+    regret = _gap_close(
+        [0.0, 0.0, None, None, 0.0, 0.0],
+        **{CONF_REGRET_GAP_TOLERANT_ISSUED: True},
+    )
+    assert regret["split"] == "unavailable"
+    assert regret["failure_reasons"]["issued"] == "issued_coverage_below_min"
+    assert regret["issued_filled_quarters"] == 2
+    assert regret["issued_coverage"] == pytest.approx(4 / 6, abs=1e-3)
+    lowered = _gap_close(
+        [0.0, 0.0, None, None, 0.0, 0.0],
+        **{CONF_REGRET_GAP_TOLERANT_ISSUED: True, CONF_REGRET_ISSUED_MIN_COVERAGE: 0.5},
+    )
+    assert lowered["split"] == "computed"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("x", 0.8),
+        (None, 0.8),
+        (float("nan"), 0.8),
+        (float("inf"), 0.8),
+        (0.1, 0.5),
+        (7, 1.0),
+        (0.9, 0.9),
+    ],
+)
+def test_min_coverage_falls_back_or_clamps(raw: Any, expected: float) -> None:
+    assert clamp_regret_min_coverage(raw) == expected
+
+
+def test_invalid_stored_coverage_uses_the_default_in_the_close() -> None:
+    # 4 of 6 = 0.667 < the 0.8 default that a non-numeric value falls back to.
+    regret = _gap_close(
+        [0.0, 0.0, None, None, 0.0, 0.0],
+        **{CONF_REGRET_GAP_TOLERANT_ISSUED: True, CONF_REGRET_ISSUED_MIN_COVERAGE: "x"},
+    )
+    assert regret["failure_reasons"]["issued"] == "issued_coverage_below_min"
+
+
+def _night_problem() -> Problem:
+    n = 8
+    return Problem(
+        steps=n,
+        step_h=0.25,
+        import_price=[0.10] * 4 + [0.40] * 4,
+        export_price=[0.05] * n,
+        load_kwh=[0.5] * n,
+        pv_kwh=[0.0] * n,
+        battery=BatterySpec(capacity_kwh=10.0, min_soc_frac=0.1, max_soc_frac=0.95),
+        inverter=InverterSpec(max_ac_kw=5.0, curtail_supported=False),
+        soc0_kwh=3.0,
+    )
+
+
+def _rows(plan: Any) -> list[tuple[float, float, float]]:
+    return [(s.charge_ac_kwh, s.discharge_ac_kwh, s.soc_kwh) for s in plan.steps]
+
+
+def test_default_off_keeps_battery_plan_and_reserve() -> None:
+    """The retrospective close never feeds the executed plan: rows and reserve equal."""
+    problem = _night_problem()
+    before = solve_plan(problem)
+    reserve_before = problem.battery.min_soc_frac
+    inputs_before = (
+        list(problem.import_price),
+        list(problem.load_kwh),
+        problem.soc0_kwh,
+    )
+    assert any(c > 0 for c, _, _ in _rows(before))  # a real, non-trivial plan
+    _gap_close(_GAP)  # default off, same fixture family
+    _gap_close(_GAP, **{CONF_REGRET_GAP_TOLERANT_ISSUED: True})
+    after = solve_plan(problem)
+    assert _rows(after) == _rows(before)
+    assert after.end_soc_kwh == before.end_soc_kwh
+    assert problem.battery.min_soc_frac == reserve_before
+    assert (list(problem.import_price), list(problem.load_kwh), problem.soc0_kwh) == (
+        inputs_before
+    )
 
 
 def test_a_current_reserve_adds_a_constrained_hindsight_solve() -> None:
@@ -1107,6 +1229,37 @@ def test_planned_cost_diagnosis_issued_plan_present_shows_the_value() -> None:
     assert day["planned_cost_reason"] is None
     assert counts == {"has_value": 1}
     assert "planned_net_cost_eur" not in _split_row(coord)["reasons"]
+
+
+def _gap_planned(values: list[float | None], on: bool) -> tuple[Any, Any, Any]:
+    coord = _finance_coord(_Evidence({DAY.isoformat(): {"plans": _plans(values)}}))
+    coord.entry.options[CONF_REGRET_GAP_TOLERANT_ISSUED] = on
+    _reseal_without_plan(coord)
+    _run(coord)
+    day, counts = _planned_diag(coord)
+    return coord, day, counts
+
+
+def test_gap_tolerant_option_fills_planned_cost_and_shows_the_coverage() -> None:
+    gap = [0.0, 0.0, None, 0.0, 0.0, 0.0]
+    _, off_day, _ = _gap_planned(gap, False)
+    assert off_day["planned_net_cost_eur"] is None
+    assert off_day["planned_cost_reason"] == "no_issued_plan"
+    assert off_day["issued_coverage"] is None
+    _, day, counts = _gap_planned(gap, True)
+    assert isinstance(day["planned_net_cost_eur"], float)
+    assert day["issued_filled_quarters"] == 1
+    assert day["issued_coverage"] == pytest.approx(5 / 6, abs=1e-3)
+    assert counts == {"has_value": 1}
+
+
+def test_gap_below_the_minimum_shows_the_reason_and_counts_in_diagnostics() -> None:
+    _, day, counts = _gap_planned([0.0, 0.0, None, None, 0.0, 0.0], True)
+    assert day["planned_net_cost_eur"] is None
+    assert day["planned_cost_reason"] == "issued_coverage_below_min"
+    assert day["issued_filled_quarters"] == 2
+    assert day["issued_coverage"] == pytest.approx(4 / 6, abs=1e-3)
+    assert counts == {"issued_coverage_below_min": 1}
 
 
 def test_planned_cost_diagnosis_no_issued_plan_shows_the_stored_reason() -> None:

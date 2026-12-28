@@ -16,7 +16,14 @@ from typing import Any
 
 from homeassistant.util import dt as dt_util
 
-from ..const import CONF_CONTRACT_ID, CONF_PV_CURTAIL_SUPPORTED, CONF_SUPPLIER_ID
+from ..const import (
+    CONF_CONTRACT_ID,
+    CONF_PV_CURTAIL_SUPPORTED,
+    CONF_REGRET_GAP_TOLERANT_ISSUED,
+    CONF_REGRET_ISSUED_MIN_COVERAGE,
+    CONF_SUPPLIER_ID,
+    clamp_regret_min_coverage,
+)
 from ..ems.assets.pv import InverterSpec
 from ..ems.insight.baseline import (
     self_consumption_net_return,
@@ -40,11 +47,13 @@ from ..ems.insight.findings import SECTION_FINDINGS, build_findings
 from ..ems.insight.missed import curtailment_value, missed_value
 from ..ems.insight.regret_attribution import SECTION_ATTRIBUTION, build_attribution
 from ..ems.insight.regret_ladder import (
+    REASON_ISSUED_COVERAGE_BELOW_MIN,
     REASON_NO_ISSUED_PLAN,
     SECTION_REGRET,
     STEP_CONSTRAINED,
     STEP_ISSUED,
     STEP_UNCONSTRAINED,
+    issued_coverage,
     issued_plan_from_evidence,
     ladder_from_flows,
     replay_issued,
@@ -528,6 +537,14 @@ def _store_attribution(
         _LOGGER.debug("Attribution for %s not stored", day, exc_info=True)
 
 
+def _gap_tolerant_min_coverage(coord: Any) -> float | None:
+    """The minimum issued coverage when the report-only option is on, else None."""
+    options = entry_options(coord)
+    if options.get(CONF_REGRET_GAP_TOLERANT_ISSUED) is not True:
+        return None
+    return clamp_regret_min_coverage(options.get(CONF_REGRET_ISSUED_MIN_COVERAGE))
+
+
 def _regret_record(
     coord: Any,
     day: date,
@@ -543,15 +560,30 @@ def _regret_record(
     """The cost ladder of the day (runs in the executor, never raises)."""
     failures: dict[str, str] = {}
     issued = constrained = None
+    min_coverage = _gap_tolerant_min_coverage(coord)
+    filled: int | None = None
+    coverage: float | None = None
     try:
         store = getattr(coord, "evidence_store", None)
         day_sections = store.get_day(day.isoformat()) if store is not None else None
         plan = issued_plan_from_evidence(
             (day_sections or {}).get("plans"), [a.start for a in inputs.actuals], tz
         )
-        issued = replay_issued(plan, inputs.actuals, battery, inputs.run.soc_start_kwh)
+        if min_coverage is not None:
+            coverage = issued_coverage(plan)
+            filled = sum(1 for v in plan if v is None)
+        issued = replay_issued(
+            plan,
+            inputs.actuals,
+            battery,
+            inputs.run.soc_start_kwh,
+            **({} if min_coverage is None else {"min_coverage": min_coverage}),
+        )
     except ValueError as err:
-        failures[STEP_ISSUED] = str(err) or REASON_NO_ISSUED_PLAN
+        text = str(err) or REASON_NO_ISSUED_PLAN
+        if text.startswith(REASON_ISSUED_COVERAGE_BELOW_MIN):
+            text = REASON_ISSUED_COVERAGE_BELOW_MIN
+        failures[STEP_ISSUED] = text
     except Exception as err:
         failures[STEP_ISSUED] = type(err).__name__
     try:
@@ -581,6 +613,8 @@ def _regret_record(
         issued_flows=issued,
         constrained_flows=constrained,
         unconstrained_flows=report.perfect_flows or None,
+        issued_filled_quarters=filled,
+        issued_coverage=coverage,
         failures={
             **failures,
             **({} if report.perfect_flows else {STEP_UNCONSTRAINED: "no_hindsight"}),

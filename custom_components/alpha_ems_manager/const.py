@@ -6563,6 +6563,30 @@ DEFAULT_HOLD_VALUE_WORTHY: Final = False
 #: Plan with the write budget: after the first solve the hold quarters the
 #: writer could not carry out are forbidden and the LP is solved once more
 #: (at most 2 solves). Off by default; never switched on by a migration.
+#: Report-only: replay a stored issued plan with missing quarters held (0 kWh)
+#: in the day regret step when at least the minimum share is stored. Off by
+#: default; the executed and live plan never read it.
+CONF_REGRET_GAP_TOLERANT_ISSUED: Final = "regret_gap_tolerant_issued"
+DEFAULT_REGRET_GAP_TOLERANT_ISSUED: Final = False
+CONF_REGRET_ISSUED_MIN_COVERAGE: Final = "regret_issued_min_coverage"
+DEFAULT_REGRET_ISSUED_MIN_COVERAGE: Final = 0.8
+REGRET_ISSUED_MIN_COVERAGE_MIN: Final = 0.5
+REGRET_ISSUED_MIN_COVERAGE_MAX: Final = 1.0
+
+
+def clamp_regret_min_coverage(raw: object) -> float:
+    """Stored minimum coverage: 0.8 when unusable, else clamped to 0.5-1.0."""
+    try:
+        value = float(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return DEFAULT_REGRET_ISSUED_MIN_COVERAGE
+    if value != value or value in (float("inf"), float("-inf")):
+        return DEFAULT_REGRET_ISSUED_MIN_COVERAGE
+    return min(
+        max(value, REGRET_ISSUED_MIN_COVERAGE_MIN), REGRET_ISSUED_MIN_COVERAGE_MAX
+    )
+
+
 CONF_WRITE_BUDGET_CONSTRAINT: Final = "write_budget_constraint"
 DEFAULT_WRITE_BUDGET_CONSTRAINT: Final = False
 PRICE_SOURCE_NORDPOOL: Final = "nordpool"
