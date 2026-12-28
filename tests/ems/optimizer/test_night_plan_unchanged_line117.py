@@ -129,3 +129,35 @@ def test_night_plan_unchanged_by_next_action_charge_display(monkeypatch) -> None
     after = solve_plan(_night_problem())
     assert _rows(after) == rows_before
     assert _reserve(after, problem) == _reserve(before, problem)
+
+
+def test_night_plan_unchanged_by_runner_hold_cap(monkeypatch) -> None:
+    """A hold closed through ``_hold_close`` with the cap changes only the row (#4783).
+
+    Mode: shadow. Default configuration, same synthetic night Problem.
+    """
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.ems.insight.explain import Action
+
+    from ...test_hold_settlement_capture import _rig, _round
+
+    problem = _night_problem()
+    before = solve_plan(problem)
+
+    t0 = datetime(2026, 12, 20, 22, 0, tzinfo=UTC)
+    runner, coord, inputs, outcome = _rig(monkeypatch, None)
+    coord.config = SimpleNamespace(
+        battery_round_trip_efficiency_percent=81.0,
+        battery_max_discharge_kw=5.0,
+        max_export_kw=0.4,
+    )
+    inputs.problem.load_kwh = [0.1] * 12
+    _round(runner, coord, inputs, outcome, Action.HOLD, t0)
+    _round(runner, coord, inputs, outcome, Action.DISCHARGE, t0 + timedelta(minutes=15))
+    assert runner.hold_cap_reason is None  # the cap was computed and fed
+
+    after = solve_plan(_night_problem())
+    assert _rows(after) == _rows(before)
+    assert _reserve(after, problem) == _reserve(before, problem)

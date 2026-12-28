@@ -368,6 +368,7 @@ from .ems.insight.explain import Action, holding_benefit_explanation
 from .ems.insight.hold_settlement import (
     HoldDecision,
     HoldSettlement,
+    dischargeable_cap_kwh,
     encode_settlement,
     settle_hold,
     with_leak,
@@ -5325,6 +5326,8 @@ class ShadowRunner:
     #: Closed holds whose last window quarter was not resolved yet (memory only;
     #: lost on restart, the stored entry then keeps ``window_unresolved``).
     _hold_pending: list[dict[str, Any]] | None = None
+    #: Reason the last closed hold got no physical cap (``None``: capped).
+    hold_cap_reason: str | None = None
 
     def _track_hold(
         self, coordinator: Any, problem: Any, action: Any, now: datetime | None
@@ -5339,6 +5342,7 @@ class ShadowRunner:
             self._hold_resolve_pending(coordinator, base)
             if action is Action.HOLD:
                 self._hold_capture(coordinator, problem, base)
+                self._hold_note_load(problem, base)
             elif self._hold_open is not None:
                 self._hold_close(coordinator, base)
         except Exception:
@@ -5359,6 +5363,22 @@ class ShadowRunner:
             "wear": float(battery.wear_eur_per_dc_kwh),
         }
 
+    def _hold_note_load(self, problem: Any, now: datetime) -> None:
+        """Remember the house load (kWh) of the current quarter while holding.
+
+        Basis: the planner's load of step 0 as read in the hold round (a
+        forecast, the last round of a quarter wins); not a measurement.
+        """
+        opened = self._hold_open
+        if opened is None:
+            return
+        try:
+            load = float(problem.load_kwh[0])
+        except (AttributeError, IndexError, TypeError, ValueError):
+            return
+        if math.isfinite(load):
+            opened.setdefault("loads", {})[_quarter_floor(now).isoformat()] = load
+
     def _hold_close(self, coordinator: Any, now: datetime) -> None:
         opened, self._hold_open = self._hold_open, None
         if opened is None:
@@ -5376,11 +5396,21 @@ class ShadowRunner:
             for start, (_imp, exp) in self._quarter_prices(coordinator).items()
         }
         config = getattr(coordinator, "config", None)
+        cap, cap_reason = dischargeable_cap_kwh(
+            decision.start_quarter,
+            decision.end_quarter,
+            opened.get("loads") or {},
+            getattr(config, "battery_max_discharge_kw", None),
+            getattr(config, "max_export_kw", None),
+        )
+        #: Why the last closed hold was not capped (None: capped); diagnostics only.
+        self.hold_cap_reason = cap_reason
         settlement = settle_hold(
             decision,
             prices,
             opened["wear"],
             getattr(config, "battery_round_trip_efficiency_percent", None),
+            max_dischargeable_kwh=cap,
         )
         export = self._hold_export_prices(coordinator, prices)
         settlement = self._hold_with_leak(

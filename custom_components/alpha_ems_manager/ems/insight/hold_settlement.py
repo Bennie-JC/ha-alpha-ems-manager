@@ -33,6 +33,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 from typing import Any, Final
 
 from .accounting import stored_value_eur_kwh
@@ -53,6 +54,12 @@ REASON_NO_END_PRICE: Final = "no_end_price"
 REASON_NO_EFFICIENCY: Final = "no_efficiency"
 REASON_NO_WEAR: Final = "no_wear"
 REASON_NO_LEAK_PRICE: Final = "no_price"
+#: Why no physical cap was applied (the settlement is then uncapped).
+CAP_NO_WINDOW: Final = "cap_no_window"
+CAP_NO_LOAD: Final = "cap_no_load"
+CAP_NO_DISCHARGE_POWER: Final = "cap_no_discharge_power"
+CAP_NO_EXPORT_LIMIT: Final = "cap_no_export_limit"
+_QUARTER_H: Final = 0.25
 
 FIELDS: Final = (
     "schema",
@@ -165,6 +172,46 @@ def settle_hold(
         round(realised - counter, _DECIMALS),
         settled_kwh=settled,
     )
+
+
+def dischargeable_cap_kwh(
+    start_quarter: str,
+    end_quarter: str,
+    load_kwh_by_quarter: Mapping[str, Any],
+    max_discharge_kw: float | None,
+    export_limit_kw: float | None,
+) -> tuple[float | None, str | None]:
+    """Energy that could physically leave the battery in the hold window.
+
+    The sum over the quarters in [``start_quarter``, ``end_quarter``) of
+    ``min(max discharge power, house load + export limit) * quarter length``
+    (a power-times-time cap; conversion losses are not modelled). The load is
+    the house load per quarter in kWh keyed by the quarter's ISO start. Any
+    unknown input gives ``(None, reason)``: no cap, never an invented zero.
+    Pure, never raises.
+    """
+    try:
+        start = datetime.fromisoformat(start_quarter)
+        end = datetime.fromisoformat(end_quarter)
+    except (TypeError, ValueError):
+        return None, CAP_NO_WINDOW
+    if end <= start:
+        return None, CAP_NO_WINDOW
+    power = _num(max_discharge_kw)
+    if power is None or power < 0:
+        return None, CAP_NO_DISCHARGE_POWER
+    limit = _num(export_limit_kw)
+    if limit is None or limit < 0:
+        return None, CAP_NO_EXPORT_LIMIT
+    parts: list[float] = []
+    slot = start
+    while slot < end and len(parts) <= 4 * 24 * 3:
+        load = _num(load_kwh_by_quarter.get(slot.isoformat()))
+        if load is None or load < 0:
+            return None, CAP_NO_LOAD
+        parts.append(min(power * _QUARTER_H, load + limit * _QUARTER_H))
+        slot += timedelta(minutes=15)
+    return round(math.fsum(parts), _DECIMALS), None
 
 
 def with_leak(
