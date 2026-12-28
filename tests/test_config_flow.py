@@ -3371,10 +3371,10 @@ async def test_execution_stop_on_live_hold_defaults_off_and_round_trips(
         assert cfg.execution_stop_on_live_hold is value
 
 
-async def test_execution_stop_wait_dispatch_inactive_defaults_off_and_round_trips(
+async def test_execution_stop_wait_dispatch_inactive_default_on_round_trips(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    """Default False for a fresh and an upgraded entry; the form saves True/False."""
+    """D-0497: default True, also for an upgraded entry; the form saves True/False."""
     import voluptuous_serialize
     from homeassistant.helpers import config_validation as cv
     from homeassistant.helpers.json import json_dumps
@@ -3390,7 +3390,7 @@ async def test_execution_stop_wait_dispatch_inactive_defaults_off_and_round_trip
     hass.config_entries.async_update_entry(setup_integration, options=options)
     assert (
         SourceConfig.from_entry(setup_integration).execution_stop_wait_dispatch_inactive
-        is False
+        is True
     )
 
     page = await _control_mode_page(hass, setup_integration.entry_id)
@@ -3404,10 +3404,10 @@ async def test_execution_stop_wait_dispatch_inactive_defaults_off_and_round_trip
         for k in page["data_schema"].schema
         if k.default is not vol.UNDEFINED
     }
-    assert defaults["execution_stop_wait_dispatch_inactive"] is False
+    assert defaults["execution_stop_wait_dispatch_inactive"] is True
     result = await hass.config_entries.options.async_configure(page["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert setup_integration.options["execution_stop_wait_dispatch_inactive"] is False
+    assert setup_integration.options["execution_stop_wait_dispatch_inactive"] is True
 
     for value in (True, False):
         page = await _control_mode_page(hass, setup_integration.entry_id)
@@ -3519,10 +3519,10 @@ def test_execution_safe_start_order_source_config_wiring() -> None:
     assert SourceConfig.from_entry(entry).execution_safe_start_order is False
 
 
-async def test_execution_post_stop_peak_shadow_defaults_off_and_round_trips(
+async def test_execution_post_stop_peak_shadow_default_on_round_trips(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    """Default False for a fresh and an upgraded entry; the form saves True/False."""
+    """D-0497: default True, also for an upgraded entry; the form saves True/False."""
     import voluptuous_serialize
     from homeassistant.helpers import config_validation as cv
     from homeassistant.helpers.json import json_dumps
@@ -3538,7 +3538,7 @@ async def test_execution_post_stop_peak_shadow_defaults_off_and_round_trips(
     hass.config_entries.async_update_entry(setup_integration, options=options)
     assert (
         SourceConfig.from_entry(setup_integration).execution_post_stop_peak_shadow
-        is False
+        is True
     )
 
     page = await _control_mode_page(hass, setup_integration.entry_id)
@@ -3552,10 +3552,10 @@ async def test_execution_post_stop_peak_shadow_defaults_off_and_round_trips(
         for k in page["data_schema"].schema
         if k.default is not vol.UNDEFINED
     }
-    assert defaults["execution_post_stop_peak_shadow"] is False
+    assert defaults["execution_post_stop_peak_shadow"] is True
     result = await hass.config_entries.options.async_configure(page["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert setup_integration.options["execution_post_stop_peak_shadow"] is False
+    assert setup_integration.options["execution_post_stop_peak_shadow"] is True
 
     for value in (True, False):
         page = await _control_mode_page(hass, setup_integration.entry_id)

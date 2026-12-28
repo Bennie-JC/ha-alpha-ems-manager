@@ -1350,7 +1350,7 @@ DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD: Final = False
 CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE: Final = (
     "execution_stop_wait_dispatch_inactive"
 )
-DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE: Final = False
+DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE: Final = True
 #: Safe start order switch (default off). Plumbing only: nothing reads it yet.
 CONF_EXECUTION_SAFE_START_ORDER: Final = "execution_safe_start_order"
 DEFAULT_EXECUTION_SAFE_START_ORDER: Final = False
@@ -1361,10 +1361,11 @@ STOP_WAIT_DISPATCH_INACTIVE_POLLS: Final = 2
 STOP_WAIT_POLL_SECONDS: Final = 5
 STOP_CLEANUP_REASON_REGISTER_INACTIVE: Final = "start_register_inactive"
 STOP_CLEANUP_REASON_REGISTER_TIMEOUT: Final = "start_register_timeout"
-#: Shadow diagnostic (default off): after an own stop, sample battery and grid power
-#: for ``POST_STOP_PEAK_WINDOW_S`` seconds and publish ``execution.post_stop_peak``.
+#: Shadow diagnostic (default on, D-0497): after an own stop, sample battery
+#: and grid power for ``POST_STOP_PEAK_WINDOW_S`` seconds and publish
+#: ``execution.post_stop_peak``.
 CONF_EXECUTION_POST_STOP_PEAK_SHADOW: Final = "execution_post_stop_peak_shadow"
-DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW: Final = False
+DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW: Final = True
 POST_STOP_PEAK_WINDOW_S: Final = 30
 POST_STOP_PEAK_SAMPLE_S: Final = 1
 #: Peak (W) above which a closed record is flagged ``post_stop_discharge_spike``.

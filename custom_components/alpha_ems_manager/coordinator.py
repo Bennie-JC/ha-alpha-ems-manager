@@ -2394,8 +2394,7 @@ class SourceConfig:
     execution_single_authority: bool = DEFAULT_EXECUTION_SINGLE_AUTHORITY
     #: Stop-on-live-hold switch (default off): a live hold stops an own run.
     execution_stop_on_live_hold: bool = DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD
-    #: Wait-for-dispatch-inactive switch (default off). Plumbing only: nothing
-    #: reads it yet.
+    #: Wait-for-dispatch-inactive switch (default on, D-0497): two-phase own stop.
     execution_stop_wait_dispatch_inactive: bool = (
         DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE
     )
