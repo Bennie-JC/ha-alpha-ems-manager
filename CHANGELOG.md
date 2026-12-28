@@ -21,7 +21,7 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.115.md`](docs/ems-ng/
 
 ### Fixed
 
-- Single plan authority: a carried export run with no open row and no active dispatch now yields to the newest publication whose charge row starts within the lead time, so a planned night charge is no longer refused as lp_other_intent (option off keeps beta.113 behaviour) [P0 fix]
+- Single plan authority: a carried export run with no open row and no active dispatch now yields to the newest publication whose charge row starts within the lead time, so a planned night charge is no longer refused as lp_other_intent (#4833, option off keeps beta.113 behaviour) [P0 fix]
 
 ### Added
 

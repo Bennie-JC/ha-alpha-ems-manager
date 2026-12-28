@@ -50,7 +50,7 @@ other. `release.yml` is dispatched only when they are green.
 - **Diagnostics and records (#4789, #4812, #4819, #4831, #4832, #4801):** hold execution diagnostics, unambiguous executed-charge figures that match the inverter counters, the per-quarter battery flow allocation record with day totals, the start_refused record with refused-start steering text, row-size figure docs and a documented source of the "Already running" log lines. Record and display only.
 - **Display (#4790, #4811, #4830, #4787, #4792, #4827):** next and economic action never show charge at the charge ceiling or when PV cannot cover the load, an LP export row with discharge is no longer shown as idle, the flex-route load bias is shown as not applied by design, `no_realised_source` is pinned for boiler and heat pump, `payback_total` needs two measured devices, and the base-load error trend counts mature learner quarters only.
 - **Tests (#4791, #4825, #4786):** the restart-cycle install scenario seeds charge ahead, replay tests for the commanded export rows and sale, and the base merge.
-- **Fix (pending merge of the cross-intent P0 fix):** Single plan authority: a carried export run with no open row and no active dispatch now yields to the newest publication whose charge row starts within the lead time, so a planned night charge is no longer refused as lp_other_intent (option off keeps beta.113 behaviour).
+- **Fix (#4833):** Single plan authority: a carried export run with no open row and no active dispatch now yields to the newest publication whose charge row starts within the lead time, so a planned night charge is no longer refused as lp_other_intent (option off keeps beta.113 behaviour).
 - **Content from beta.114:** everything in the beta.114 notes.
 
 ## Known limits
