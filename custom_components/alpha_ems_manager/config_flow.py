@@ -143,6 +143,7 @@ from .const import (
     CONF_EV_SOC_AGE_ENTITY,
     CONF_EV_SOC_MAX_AGE_MIN,
     CONF_EXECUTION_SINGLE_AUTHORITY,
+    CONF_EXECUTION_STOP_ON_LIVE_HOLD,
     CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
@@ -266,6 +267,7 @@ from .const import (
     DEFAULT_EV_REQUIRED_ENERGY_KWH,
     DEFAULT_EV_SHADOW_JOINT_ENABLED,
     DEFAULT_EXECUTION_SINGLE_AUTHORITY,
+    DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD,
     DEFAULT_EXPORT_FLOOR_EUR_KWH,
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
@@ -2913,6 +2915,15 @@ def _control_mode_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
             CONF_EXECUTION_SINGLE_AUTHORITY,
             default=current(
                 CONF_EXECUTION_SINGLE_AUTHORITY, DEFAULT_EXECUTION_SINGLE_AUTHORITY
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_EXECUTION_STOP_ON_LIVE_HOLD,
+            default=current(
+                CONF_EXECUTION_STOP_ON_LIVE_HOLD, DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD
             )
             is True,
         )

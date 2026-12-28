@@ -1332,6 +1332,8 @@ CONF_PERMIT_PV_CURTAIL: Final = "permit_pv_curtail"
 #: the executed plan and the inverter writes do not depend on it.
 CONF_EXECUTION_SINGLE_AUTHORITY: Final = "execution_single_authority"
 DEFAULT_EXECUTION_SINGLE_AUTHORITY: Final = False
+CONF_EXECUTION_STOP_ON_LIVE_HOLD: Final = "execution_stop_on_live_hold"
+DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD: Final = False
 
 #: Anchor the plan start to the SoC at the start of the running quarter (default
 #: off). Plumbing only: nothing reads it yet, so the plan does not depend on it.
