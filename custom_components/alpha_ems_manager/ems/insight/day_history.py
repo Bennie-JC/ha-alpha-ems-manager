@@ -1238,3 +1238,102 @@ def aggregate(rows: Iterable[FinanceDay], by: str) -> dict[str, dict[str, Any]]:
             if value is not None:
                 group[name] = (group[name] or 0.0) + value
     return dict(sorted(groups.items()))
+
+
+#: Decimals kept in a stored period record (stable sums, idempotent rebuilds).
+PERIOD_DECIMALS = 6
+#: Euro fields and measured flows a month or year record sums.
+PERIOD_SUM_FIELDS = (*NUMERIC_FIELDS, *AGGREGATE_EXTRA_FIELDS, *FLOW_FIELDS)
+#: Euro fields that decide whether a day carries any financial data at all.
+_PERIOD_EURO_FIELDS = (*NUMERIC_FIELDS, *AGGREGATE_EXTRA_FIELDS)
+
+
+def _period_round(value: float | None) -> float | None:
+    return None if value is None else round(value, PERIOD_DECIMALS)
+
+
+def _empty_period() -> dict[str, Any]:
+    return {
+        **dict.fromkeys(PERIOD_SUM_FIELDS),
+        "days": 0,
+        "complete_days": 0,
+        "unknown_days": 0,
+        "regimes": [],
+        "sources": [],
+    }
+
+
+def _finish_period(record: dict[str, Any], regimes: set[str], sources: set[str]):
+    for name in PERIOD_SUM_FIELDS:
+        record[name] = _period_round(record[name])
+    record["regimes"] = sorted(regimes)
+    record["sources"] = sorted(sources)
+    return record
+
+
+def build_month_records(rows: Iterable[FinanceDay]) -> dict[str, dict[str, Any]]:
+    """Month records ``{YYYY-MM: record}`` summed from the day rows.
+
+    A field stays ``None`` when no day has a value (never 0). ``unknown_days``
+    counts days with no euro value at all; ``days`` counts every row and
+    ``complete_days`` the rows with every required field. ``regimes`` and
+    ``sources`` list the distinct non-None regimes and data sources seen.
+    """
+    groups: dict[str, dict[str, Any]] = {}
+    regimes: dict[str, set[str]] = {}
+    sources: dict[str, set[str]] = {}
+    for row in rows:
+        key = _key(row, BY_MONTH)
+        group = groups.setdefault(key, _empty_period())
+        group["days"] += 1
+        group["complete_days"] += int(row.complete)
+        if all(getattr(row, n) is None for n in _PERIOD_EURO_FIELDS):
+            group["unknown_days"] += 1
+        for name in PERIOD_SUM_FIELDS:
+            value = getattr(row, name)
+            if value is not None:
+                group[name] = (group[name] or 0.0) + value
+        if row.regime is not None:
+            regimes.setdefault(key, set()).add(row.regime)
+        if row.data_source is not None:
+            sources.setdefault(key, set()).add(row.data_source)
+    return {
+        key: _finish_period(rec, regimes.get(key, set()), sources.get(key, set()))
+        for key, rec in sorted(groups.items())
+    }
+
+
+def build_year_records(
+    months: Mapping[str, Mapping[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """Year records ``{YYYY: record}`` summed from month records, never from rows.
+
+    A month whose field is ``None`` contributes nothing to that field (the year
+    field stays ``None`` when no month has it); the days of such a month are
+    already in its ``unknown_days``, which the year adds up.
+    """
+    groups: dict[str, dict[str, Any]] = {}
+    regimes: dict[str, set[str]] = {}
+    sources: dict[str, set[str]] = {}
+    for month_key in sorted(months):
+        month = months[month_key]
+        key = month_key[:4]
+        group = groups.setdefault(key, _empty_period())
+        for name in ("days", "complete_days", "unknown_days"):
+            group[name] += int(month.get(name) or 0)
+        for name in PERIOD_SUM_FIELDS:
+            value = month.get(name)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                group[name] = (group[name] or 0.0) + value
+        regimes.setdefault(key, set()).update(month.get("regimes") or ())
+        sources.setdefault(key, set()).update(month.get("sources") or ())
+    return {
+        key: _finish_period(rec, regimes[key], sources[key])
+        for key, rec in sorted(groups.items())
+    }
+
+
+def build_period_records(rows: Iterable[FinanceDay]) -> dict[str, dict[str, Any]]:
+    """``{"months": {...}, "years": {...}}`` derived from the day rows (pure)."""
+    months = build_month_records(rows)
+    return {"months": months, "years": build_year_records(months)}

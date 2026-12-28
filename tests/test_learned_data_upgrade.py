@@ -694,3 +694,24 @@ async def test_finance_days_v2_survives_upgrade_restart(
     row = again.get_row("2026-08-01") or {}
     assert all(row[k] == v for k, v in old.items())
     assert all(row[name] is None for name in V3_FIELDS)
+
+
+async def test_finance_days_v3_without_periods_loads_empty(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    from custom_components.alpha_ems_manager.ems_finance_day_store import (
+        FinanceDayStore,
+    )
+
+    key = f"{DOMAIN}.E.finance_days"
+    days = {"2026-08-01": {"date": "2026-08-01", "planned_net_cost_eur": 1}}
+    hass_storage[key] = {
+        "version": 3,
+        "minor_version": 1,
+        "key": key,
+        "data": {"days": copy.deepcopy(days)},
+    }
+    store = FinanceDayStore(hass, "E")
+    await store.async_load()
+    assert store.period_records() == {"months": {}, "years": {}}
+    assert store.days() == ["2026-08-01"]

@@ -19963,8 +19963,27 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             insight_missed.apply_missed_split(self, iso)
             insight_missed.apply_planned_cost(self, iso)
             finance_regime.apply_regime(self, iso)
+            AlphaEmsCoordinator._rebuild_finance_periods(store, day)
         except Exception as err:
             _LOGGER.warning("Finance row of sealed day %s failed: %s", day, err)
+
+    @staticmethod
+    def _rebuild_finance_periods(store: Any, day: date) -> None:
+        """Replace the month record(s) closed by ``day`` from the day rows.
+
+        The month of ``day`` is rebuilt when ``day`` is its last day or the month
+        already has a record (a late completion of a closed month); the previous
+        month is rebuilt when it has none (restart catch-up). Never adds on top.
+        """
+        month = f"{day.year}-{day.month:02d}"
+        if (day + timedelta(days=1)).month != day.month or store.has_month_record(
+            month
+        ):
+            store.rebuild_periods(month)
+        prev = day.replace(day=1) - timedelta(days=1)
+        prev_month = f"{prev.year}-{prev.month:02d}"
+        if not store.has_month_record(prev_month):
+            store.rebuild_periods(prev_month)
 
     def _complete_finance_wear_fields(self) -> int:
         """Fill the open wear fields of retained finance rows. Never raises.

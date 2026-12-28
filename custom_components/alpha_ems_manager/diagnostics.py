@@ -3520,6 +3520,7 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
         "recurring_faults": recurring_faults([]),
         "planned_cost_by_day": [],
         "planned_cost_reason_counts": {},
+        "periods": {"months": {}, "years": {}},
     }
     report_fn = getattr(coordinator, "_seal_pass_report", None)
     if callable(report_fn):
@@ -3550,6 +3551,8 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
         block.update(_unsealed_finance_days_detail(coordinator))
         return block
     block["rows"] = rows
+    with contextlib.suppress(Exception):
+        block["periods"] = store.period_records()
     block["missing_days"] = _missing_finance_days(rows)
     block["planned_cost_by_day"], block["planned_cost_reason_counts"] = (
         _planned_cost_diagnosis(coordinator, rows)

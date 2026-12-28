@@ -43,6 +43,9 @@ from .ems.insight.day_history import (
     REASON_NO_INPUT,
     REASON_SUM_CHECK_FAILED,
     SUM_CHECK_FAILED,
+    build_month_records,
+    build_year_records,
+    decode_row,
     delta_basis_gap,
     idle_residual,
     sum_check,
@@ -150,6 +153,8 @@ class FinanceDayStore:
         self._read_only = False
         self._ignored = 0
         self._cycle_doc: dict[str, Any] | None = None
+        self._months: dict[str, dict[str, Any]] = {}
+        self._years: dict[str, dict[str, Any]] = {}
 
     @property
     def cycle_doc(self) -> dict[str, Any] | None:
@@ -182,6 +187,8 @@ class FinanceDayStore:
         """Load the document; an unreadable or newer one leaves the store read-only."""
         self._days = {}
         self._cycle_doc = None
+        self._months = {}
+        self._years = {}
         self._dirty = False
         self._read_only = False
         try:
@@ -218,6 +225,66 @@ class FinanceDayStore:
             for k, v in by_day.items()
         ):
             self._cycle_doc = copy.deepcopy(cycles)
+        # Additive ``periods`` key (same version-3 document); unusable shape is
+        # ignored and the records are rebuilt from the day rows when a month closes.
+        periods = raw.get("periods")
+        if isinstance(periods, dict):
+            months, years = periods.get("months"), periods.get("years")
+            if all(
+                isinstance(sec, dict)
+                and all(
+                    isinstance(k, str) and isinstance(v, dict) for k, v in sec.items()
+                )
+                for sec in (months, years)
+            ):
+                self._months = copy.deepcopy(months)
+                self._years = copy.deepcopy(years)
+
+    def period_records(self) -> dict[str, dict[str, dict[str, Any]]]:
+        """Copy of the stored month and year records (``months``, ``years``)."""
+        return {
+            "months": copy.deepcopy(self._months),
+            "years": copy.deepcopy(self._years),
+        }
+
+    def rebuild_periods(self, month: str | None) -> bool:
+        """Replace the record of ``YYYY-MM`` and its year from the stored rows.
+
+        Always recomputed (never added on top of the earlier record): the month
+        from its day rows, the year from its month records. ``None`` or a month
+        without rows changes nothing. Returns whether a record changed.
+        """
+        if self._read_only or not month:
+            return False
+        decoded = []
+        for day in sorted(self._days):
+            if day[:7] == month:
+                row = decode_row(self._days[day])
+                if row is not None:
+                    decoded.append(row)
+        if not decoded:
+            return False
+        record = build_month_records(decoded).get(month)
+        if record is None:
+            return False
+        changed = self._months.get(month) != record
+        if changed:
+            self._months[month] = record
+        year = month[:4]
+        year_record = build_year_records(
+            {k: v for k, v in self._months.items() if k[:4] == year}
+        ).get(year)
+        if year_record is not None and self._years.get(year) != year_record:
+            self._years[year] = year_record
+            changed = True
+        if changed:
+            self._dirty = True
+            self.schedule_save()
+        return changed
+
+    def has_month_record(self, month: str) -> bool:
+        """Whether a month record is stored for ``YYYY-MM``."""
+        return month in self._months
 
     def days(self) -> list[str]:
         """Return every stored day, oldest first."""
@@ -616,6 +683,8 @@ class FinanceDayStore:
         data: dict[str, Any] = {"days": self._days}
         if self._cycle_doc is not None:
             data["cycles"] = self._cycle_doc
+        if self._months or self._years:
+            data["periods"] = {"months": self._months, "years": self._years}
         return data
 
     async def async_flush(self) -> None:
@@ -627,5 +696,7 @@ class FinanceDayStore:
     async def async_remove(self) -> None:
         """Delete the stored document of this entry."""
         self._days = {}
+        self._months = {}
+        self._years = {}
         self._dirty = False
         await self._store.async_remove()
