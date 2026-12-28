@@ -142,9 +142,9 @@ fout die het melden waard is. Het `plan_id` van Stage A hoort wél elke vijftien
 veranderen — dat is de schuivende horizon.
 
 **Staat de optie enkele plan-autoriteit aan?** Het controlerapport bevat
-`execution_single_authority` (`false`, tenzij je het in de opties aanzet, pagina
-*Regelmodus en toestemmingen*). Standaard uit, en dan zijn het uitgevoerde plan en de
-schrijfacties ongewijzigd. Staat de optie aan, dan vervangt een nieuwere publicatie die de lopende run bevestigt het
+`execution_single_authority` (`true` standaard volgens D-0513; `false` alleen als je het in de opties uitzet, pagina
+*Regelmodus en toestemmingen*). Staat de optie uit, dan zijn het uitgevoerde plan en de
+schrijfacties die van het bevroren plan. Staat de optie aan, dan vervangt een nieuwere publicatie die de lopende run bevestigt het
 bevroren schema vanaf de volgende kwartiergrens, en `execution_splice` meldt of die splice liep, vanuit welke
 publicatie (`from_plan_id`, `from_revision`, `at`) en of er een rij veranderde (`rows_changed`). Het is `null` zolang
 de optie uit staat.
@@ -864,6 +864,8 @@ Sleutel `evening_hold_probe` (optie "Avondhold-meting", `evening_hold_probe`, st
 Alleen schaduw: dit blok stuurt niets aan en schrijft niets, en beschrijft altijd de echte regel, ongeacht de optie "Houdwaarde telt mee" (`hold_value_worthy`, geavanceerde opties, standaard uit). De echte laatste-slotregel van de back-upreserve laat een hold alleen door via `protects`, omdat het beslissingsvoordeel van een hold altijd leeg is. Het blok toont wat dezelfde regel had besloten als de houdwaarde (`what_if.holding.benefit_eur`) als voordeel was gebruikt. Sleutels: `hold_value_eur_shadow` (EUR, of `null` als er geen houdvoordeel beschikbaar is, nooit 0), `hold_value_reason` (`no_hold_benefit`, `not_evaluated` vóór de eerste beoordeling, anders `null`), `worthy_with_hold_value_shadow` (de schaduwbeslissing), `worthy_real` (de beslissing van de echte regel; met de optie aan kan de writer toch `true` krijgen als de schaduwbeslissing `true` is), `differs` (beide verschillen), `protects`, `window_seconds`, `min_benefit_eur`, `min_quarters` en `steers_nothing` (altijd `true`). Het blok wordt ververst telkens de financiële reserve-overdracht draait.
 
 Dezelfde schaduw staat ook in het `backup_reserve`-blok als `would_be_worthy`: `worthy` (de echte regel), `would_be_worthy` (de regel met de houdwaarde meegeteld), `reason` (`no_hold_value` als de houdwaarde onbekend is, `not_evaluated` vóór de eerste beoordeling, anders `null`), `hold_value_eur` en `steers_nothing` (altijd `true`, een vaste markering van het record zelf). Het record is een waarneming. Alleen met de optie "Houdwaarde telt mee" aan gebruikt de laatste-slotregel de waarde `would_be_worthy`: dan mag een hold met een houdwaarde boven de drempel over een lang genoeg venster het laatste verhoogslot van de dag nemen. Het dagbudget voor schrijfacties, de 15 minuten tussentijd en de flashgrenzen blijven gelijk, en het record toont in `worthy` nog steeds de echte regel.
+
+Optie `planned_action_follows_model` (standaard uit): een holdkwartier dat als eigen verbruik is gemodelleerd, wordt in `quarter_history` opgeslagen met `planned_action` `self_consume` in plaats van `hold`, zodat het label bij `planned_battery_kwh` past. Uit houdt de rij `hold` naast de gemodelleerde ontlading. Lezers van het label (`raw_command_flag`, `execution_gap`, `hold_leak_kwh`, `hold_adjustment`) behandelen een gemodelleerde hold dan niet meer als hold. `negative_prices` en `practice_evidence` zijn ongewijzigd: ze lezen het opgeslagen label en volgen het.
 
 ## Wat las de register-probe? (`register_probe`-blok)
 

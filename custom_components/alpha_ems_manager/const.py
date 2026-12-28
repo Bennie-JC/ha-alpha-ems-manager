@@ -1341,10 +1341,11 @@ CONF_PERMIT_BOILER: Final = "permit_boiler"
 CONF_PERMIT_AIRCO: Final = "permit_airco"
 CONF_PERMIT_PV_CURTAIL: Final = "permit_pv_curtail"
 
-#: Plan-authority switch (default off). Plumbing only: nothing reads it yet, so
-#: the executed plan and the inverter writes do not depend on it.
+#: Plan-authority switch (default on per D-0513). The newest publication that
+#: re-affirms the carried run is spliced into the frozen schedule; an explicit
+#: False restores the frozen-plan behaviour of beta.113.
 CONF_EXECUTION_SINGLE_AUTHORITY: Final = "execution_single_authority"
-DEFAULT_EXECUTION_SINGLE_AUTHORITY: Final = False
+DEFAULT_EXECUTION_SINGLE_AUTHORITY: Final = True
 CONF_EXECUTION_STOP_ON_LIVE_HOLD: Final = "execution_stop_on_live_hold"
 DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD: Final = False
 CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE: Final = (
@@ -6640,6 +6641,12 @@ DEFAULT_WRITE_BUDGET_CONSTRAINT: Final = False
 #: default (D-0509): an absent key reads as on, an explicit False stays off.
 CONF_QUARTER_HANDOVER_CONTINUES: Final = "quarter_handover_continues"
 DEFAULT_QUARTER_HANDOVER_CONTINUES: Final = True
+#: Planned action follows the model (#4797): a modelled hold (the plan view shows
+#: self_consume with a discharge while the LP step holds) is recorded in
+#: ``quarter_history`` as ``self_consume``. Off by default; never switched on by a
+#: migration.
+CONF_PLANNED_ACTION_FOLLOWS_MODEL: Final = "planned_action_follows_model"
+DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL: Final = False
 #: Quarter start in the same tick (#4795): the physical tick of a quarter boundary
 #: does not wait for the boundary refresh when the frozen schedule already holds
 #: the row that starts there. Off by default; never switched on by a migration.

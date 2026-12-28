@@ -195,6 +195,7 @@ from .const import (
     CONF_PERMIT_PV_CURTAIL,
     CONF_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
     CONF_PLAN_QUARTER_START_SOC_ANCHOR,
+    CONF_PLANNED_ACTION_FOLLOWS_MODEL,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PROBE_HUB,
     CONF_PROBE_INTERVAL,
@@ -306,6 +307,7 @@ from .const import (
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
+    DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_PROBE_HUB,
     DEFAULT_PROBE_UNIT,
@@ -4678,6 +4680,14 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_PLANNED_ACTION_FOLLOWS_MODEL,
+                    default=current(
+                        CONF_PLANNED_ACTION_FOLLOWS_MODEL,
+                        DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL,
+                    )
+                    is True,
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_QUARTER_START_SAME_TICK,
                     default=bool(
                         current(
@@ -4794,6 +4804,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_QUARTER_HANDOVER_CONTINUES in user_input:
                     merged[CONF_QUARTER_HANDOVER_CONTINUES] = bool(
                         user_input[CONF_QUARTER_HANDOVER_CONTINUES]
+                    )
+                if CONF_PLANNED_ACTION_FOLLOWS_MODEL in user_input:
+                    merged[CONF_PLANNED_ACTION_FOLLOWS_MODEL] = bool(
+                        user_input[CONF_PLANNED_ACTION_FOLLOWS_MODEL]
                     )
                 if CONF_QUARTER_START_SAME_TICK in user_input:
                     merged[CONF_QUARTER_START_SAME_TICK] = bool(

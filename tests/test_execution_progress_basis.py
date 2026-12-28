@@ -83,7 +83,7 @@ async def test_without_a_plan_efficiency_the_basis_says_unconverted(
 async def test_the_stage_b_report_shows_the_single_authority_option(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    """The report carries the option: False by default, True once stored."""
+    """The report carries the option: True by default (D-0513), False once set."""
     coordinator = await stage_b_coordinator(hass, setup_integration)
 
     def run() -> dict:
@@ -91,6 +91,6 @@ async def test_the_stage_b_report_shows_the_single_authority_option(
             plan=None, snapshot=None, now=WINDOW_START, mode=CONTROL_MODE_TRIAL
         )
 
-    assert run()["execution_single_authority"] is False
-    coordinator.config = replace(coordinator.config, execution_single_authority=True)
     assert run()["execution_single_authority"] is True
+    coordinator.config = replace(coordinator.config, execution_single_authority=False)
+    assert run()["execution_single_authority"] is False

@@ -8,6 +8,7 @@ tick against a simulated inverter; all data is synthetic.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -80,6 +81,8 @@ def pub(start, end, exec_rows, intent="grid_charge", pid="A", **overrides):
 
 async def setup(hass, config_data, frank, surface, decide):
     c = await live_coordinator(hass, config_data)
+    # These tests pin the frozen-plan path; the option defaults on (D-0513).
+    c.config = replace(c.config, execution_single_authority=False)
     seed(c, history_before(NORMAL))
     frank.publish(today=synthetic_day(NORMAL, price_at=charge_now_price), tomorrow=None)
     allow_trading(c, allow_grid_charging=True, allow_battery_export=True)

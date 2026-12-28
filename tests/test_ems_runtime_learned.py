@@ -888,7 +888,7 @@ def test_flex_champion_only_uses_the_flex_switch():
         patch.object(learned, "flex_roles", return_value=frozenset({"airco"})),
     ):
         _day(coord, 0, quarters=1, role_kwh={"airco": 0.0}, challenger_kwh=None)
-    assert only.call_args.kwargs == {"flex": True}
+    assert only.call_args.kwargs == {"flex": True, "mature": False}
 
 
 def test_non_flex_champion_only_keeps_the_duplicated_champion_and_no_marker():
@@ -903,7 +903,7 @@ def test_non_flex_gate_day_is_stored_without_marker_or_nan():
     coord = _flex_coord()
     _day(coord, 0, quarters=3)
     stored = coord.ems_learned.extra[learned.SCORE_KEY]
-    assert set(stored) == {"day", "actual", "champion", "challenger"}
+    assert set(stored) == {"day", "actual", "champion", "challenger", "mature"}
     assert stored["challenger"] == [1.0, 1.0, 1.0]
 
 
@@ -1079,3 +1079,155 @@ def test_intraday_forecast_keeps_the_legacy_basis_with_flexible_roles():
     # champion (diagnostics) is on the base basis, the intraday forecast is not
     assert coord._ems_issued_champion[_D0] == pytest.approx(0.7 * corr)
     assert coord._ems_intraday_load[_D0] == (0.5, pytest.approx(1.0 * corr))
+
+
+# --- maturity split of the champion trend (observation only) -----------------
+from custom_components.alpha_ems_manager.ems.forecast.error_trend import (  # noqa: E402
+    LOAD_CHAMPION_IMMATURE_ID,
+    LOAD_CHAMPION_MATURE_ID,
+)
+from custom_components.alpha_ems_manager.ems_runtime import (  # noqa: E402
+    load_challenge as _lc,
+)
+
+
+def _pretrained(coord, start, samples, quarters=1):
+    learner = BiasCorrectedLoadForecaster(FixedSeriesForecaster(None))
+    for q in range(quarters):
+        for _ in range(samples):
+            learner.record(start + timedelta(minutes=15 * q), 1.0, 1.0)
+    coord.ems_learned = dataclasses.replace(coord.ems_learned, load=learner.to_state())
+
+
+def test_maturity_is_decided_before_the_quarter_is_recorded():
+    coord = _flex_coord()
+    start = _D0
+    _pretrained(coord, start, 7)  # one more sample makes the bucket mature
+    _quarter(coord, start)
+    assert BiasCorrectedLoadForecaster.from_state(
+        coord.ems_learned.load, FixedSeriesForecaster(None)
+    ).is_mature(start)
+    assert coord.ems_learned.extra[learned.SCORE_KEY]["mature"] == [False]
+    _quarter(coord, start + timedelta(days=7))
+    assert coord.ems_learned.extra[learned.SCORE_KEY]["mature"] == [True]
+
+
+def _trend_buckets(coord):
+    return {
+        fid: coord.forecast_error_trend.day_errors("load", fid)
+        for fid in ("load_champion", "load_challenger")
+    }
+
+
+def _scenario(coord, *, flex):
+    patcher = patch.object(
+        learned, "flex_roles", return_value=frozenset({"airco"} if flex else ())
+    )
+    with patcher:
+        for n in range(3):
+            _day(coord, n, quarters=96, role_kwh={"airco": 0.0} if flex else None)
+        _day(coord, 3, quarters=1)
+    return coord
+
+
+@pytest.mark.parametrize(
+    ("flex", "challenger_kwh"), [(False, 1.0), (False, None), (True, 1.0), (True, None)]
+)
+def test_maturity_split_leaves_old_buckets_gate_and_bias_unchanged(
+    flex, challenger_kwh
+):
+    results = []
+    for split in (True, False):
+        coord = _flex_coord()
+        coord.ems_learned = dataclasses.replace(coord.ems_learned)
+        orig = _lc.record_maturity_trend
+        noop = (lambda *a, **k: None) if not split else orig
+        with patch.object(_lc, "record_maturity_trend", noop):
+            patcher = patch.object(
+                learned,
+                "flex_roles",
+                return_value=frozenset({"airco"} if flex else ()),
+            )
+            with patcher:
+                for n in range(3):
+                    _day(
+                        coord,
+                        n,
+                        challenger_kwh=challenger_kwh,
+                        role_kwh={"airco": 0.0} if flex else None,
+                    )
+                _day(
+                    coord,
+                    3,
+                    quarters=1,
+                    challenger_kwh=challenger_kwh,
+                    role_kwh={"airco": 0.0} if flex else None,
+                )
+        extra = {
+            k: v
+            for k, v in coord.ems_learned.extra.items()
+            if k in (learned.SCORE_KEY, learned.TREND_DAY_KEY)
+        }
+        for v in extra.values():
+            v.pop("mature", None)
+        results.append(
+            (
+                _trend_buckets(coord),
+                extra,
+                coord.ems_learned.extra.get("challenger_gate"),
+                coord.ems_learned.load,
+                {
+                    k: v
+                    for k, v in coord.ems_learned.extra.items()
+                    if "bias" in k or "gate" in k
+                },
+                [
+                    coord.forecast_error_trend.day_bias(
+                        "load", "load_champion", _D0.date() + timedelta(days=n)
+                    )
+                    for n in range(3)
+                ],
+            )
+        )
+        has_split = bool(
+            coord.forecast_error_trend.day_errors("load", LOAD_CHAMPION_IMMATURE_ID)
+        )
+        assert has_split is split
+    assert results[0][0]["load_champion"]  # something was recorded
+    assert results[0] == results[1]
+
+
+def test_mature_and_immature_quarters_reach_their_own_trend_ids():
+    coord = _flex_coord()
+    _pretrained(coord, _D0, 8, quarters=48)  # first half of the day is mature
+    for q in range(96):
+        _quarter(coord, _D0 + timedelta(minutes=15 * q))
+    _quarter(coord, _D0 + timedelta(days=1))
+    mature = coord.forecast_error_trend.day_errors("load", LOAD_CHAMPION_MATURE_ID)
+    immature = coord.forecast_error_trend.day_errors("load", LOAD_CHAMPION_IMMATURE_ID)
+    assert [n for _, n, *_ in mature] == [48]
+    assert [n for _, n, *_ in immature] == [48]
+
+
+def test_night_plan_rows_and_reserve_unchanged_by_the_maturity_split():
+    # Same night Problem solved with the maturity record off and on: the split
+    # is diagnostics only (skipped_immature_quarters), so battery rows match.
+    import numpy as np
+
+    from custom_components.alpha_ems_manager.ems.optimizer import model
+
+    from .test_ems_bridge_boiler import _night
+
+    solved = []
+    for split in (False, True):
+        coord = _flex_coord()
+        noop = (lambda *a, **k: None) if not split else _lc.record_maturity_trend
+        with patch.object(_lc, "record_maturity_trend", noop):
+            _day(coord, 0)
+            _day(coord, 1, quarters=1)
+        problem, _ = _night(ordered=False)
+        solved.append(model.build_and_solve(problem))
+    off, on = solved
+    for field in ("charge_ac_kwh", "discharge_ac_kwh", "import_kwh", "soc_kwh"):
+        assert np.allclose(getattr(off, field), getattr(on, field))
+    assert off.objective == pytest.approx(on.objective)

@@ -139,8 +139,8 @@ That is a bug worth reporting. Stage A's `plan_id` *should* change every fifteen
 that is the rolling horizon.
 
 **Is the single-authority option on?** The control report carries `execution_single_authority`
-(`false` unless you switched it on in the options, page *Control mode and permits*). It is off by default, and then the
-executed plan and the writes are unchanged. When it is on, a newer publication that re-affirms the running run replaces
+(`true` by default per D-0513; `false` only if you switched it off in the options, page *Control mode and permits*). When it is off, the
+executed plan and the writes are those of the frozen plan. When it is on, a newer publication that re-affirms the running run replaces
 the frozen schedule from the next quarter boundary, and `execution_splice` reports whether that splice ran, from which
 publication (`from_plan_id`, `from_revision`, `at`) and whether any row changed (`rows_changed`). It is `null` while the
 option is off.
@@ -865,6 +865,8 @@ There is one guard block, `backup_reserve`. It names the active guard (`reserve_
 - `fallback_hold_armed`: true while a floor hold is recorded.
 - `fallback_hold_last_write_at`: ISO time the armed hold was last written, or `null`.
 - `fallback_hold_last_reason`: result of the last enforcement attempt (for example `written` or a block reason), or `null`.
+
+Option `planned_action_follows_model` (default off): a hold quarter that is modelled as self-consumption is stored in `quarter_history` with `planned_action` `self_consume` instead of `hold`, so the label matches `planned_battery_kwh`. Off, the row keeps `hold` next to the modelled discharge. Readers of the label (`raw_command_flag`, `execution_gap`, `hold_leak_kwh`, `hold_adjustment`) then no longer treat a modelled hold as a hold. `negative_prices` and `practice_evidence` are unchanged: they read the stored label and follow it.
 
 ## Why is a hold quarter modelled instead of written? (`hold_execution` block)
 

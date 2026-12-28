@@ -692,6 +692,17 @@ not needed for that.
 
 The inverter's own 10 % discharge cutoff and the inverter registers are never changed.
 
+### Planned action follows the model (`planned_action_follows_model`)
+
+**Default: off.** Advanced options. Never switched on by a migration.
+
+| | |
+|---|---|
+| **OFF** | As before: a hold that the plan view models as self-consumption is recorded in `quarter_history` with `planned_action` `hold`, next to the modelled (non-zero) planned battery energy. |
+| **ON** | Such a modelled hold is recorded as `self_consume`, so label and planned number agree. A genuine hold (no battery flow, not modelled) stays `hold` with planned energy 0. The hold-leak and hold-adjustment evidence then no longer count a modelled hold as a hold. The original decision stays visible in `execution.hold_execution`. |
+
+Nothing is written to the inverter either way.
+
 ### Quarter start in the boundary tick (`quarter_start_same_tick`)
 
 **Default: off.** Advanced options.
