@@ -451,6 +451,20 @@ old plan-based forecast no longer exists.
 
 ---
 
+### Realised and forecast attributes
+
+The payback sensors (per device and the total) show two separate groups. The **realised**
+group (`investment_eur`, `realised_net_saving_eur`, `recovered_pct`, `annual_return_pct_realised`,
+`annual_return_reason`) reads only sealed days. The **forecast** group (`forecast`,
+`forecast_remaining_payback_years`, `forecast_annual_return_pct`, `forecast_basis`,
+`forecast_reason`) is a clearly marked estimate from the trailing mean of the last 30 complete
+days. Reason codes: `insufficient_history`, `no_realised_benefit`, `no_investment_configured`.
+Both groups are reporting only. See [Sensors and entities](entities.md) for the full table.
+
+An amount that is not set means unknown, never zero, and no solar panel price is assumed. Only
+the battery amount feeds the wear cost; the other amounts are reporting only. PV and boiler
+sensors keep `no_realised_benefit` until a realised source exists for them.
+
 ## Two boundaries not to confuse
 
 On a sale, more energy leaves the battery than arrives at the meter, because your house

@@ -836,6 +836,28 @@ observed; otherwise it is `null` with `insufficient_history`. The basis names `f
 `months_covered`. It is a reporting estimate; the sensor value itself is unchanged and no
 dispatch decision uses it.
 
+Every payback sensor, the total included, carries a separate **realised** group next to
+the forecast group below. It only reads sealed history and never the forecast:
+
+| Attribute | Group | Meaning | Reason codes |
+|---|---|---|---|
+| `investment_eur` | realised | The amount the sensor is measured against; unset is `null` | |
+| `realised_net_saving_eur` | realised | Cumulative sealed net saving after wear | |
+| `recovered_pct` | realised | Share of the investment recovered | |
+| `annual_return_pct_realised` | realised | Realised saving per year as a percentage of the investment, from the counted complete days | |
+| `annual_return_reason` | realised | Why the annual return is `null` | `insufficient_history` (below 30 counted days), `no_realised_benefit`, `no_investment_configured` |
+| `forecast` | forecast | Always `true`; marks the forecast group | |
+| `forecast_remaining_payback_years` | forecast | Remaining payback from the trailing mean | |
+| `forecast_annual_return_pct` | forecast | Annual return from the trailing mean | |
+| `forecast_basis` | forecast | `trailing_mean` | |
+| `forecast_reason` | forecast | Why the forecast values are `null` | `insufficient_history`, `no_realised_benefit`, `no_investment_configured` |
+
+An amount that is not set is unknown, never zero: the values stay `null` with
+`no_investment_configured`. No solar panel price is assumed. The battery amount
+(`battery_investment_eur`) also feeds the wear cost; the solar panel, heat pump and boiler
+amounts are reporting only and change no plan. The PV and boiler sensors keep
+`no_realised_benefit` until a realised source exists for them.
+
 Every payback sensor, the total included, also carries a separate, clearly marked forecast
 group of exactly five attributes: `forecast` (always `true`), `forecast_remaining_payback_years`,
 `forecast_annual_return_pct`, `forecast_basis` (`trailing_mean`) and `forecast_reason`. It is
