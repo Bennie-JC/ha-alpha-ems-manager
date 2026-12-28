@@ -42,6 +42,8 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.114.md`](docs/ems-ng/
 - LP targets stop the executable window at the first gap (`lp_export_target`, `lp_target_classified`) (#4569). Live behaviour fix. [P0 fix]
 - Payback and the 30/90-day trailing mean use only sealed days of the current regime (#4632), return levels publish `last_7_days` per regime (#4633), an unpriced quarter makes the net return incomplete (#4636) and the ISO week 2026-W53 is split per tariff regime (#4637). Sensors only. [P0 fix]
 - Execution guard and replay tests: a stop of an own charge row writes only the dispatch stop and cleanup steps (#4684), and a replay of an observed stop transient (#4695). Tests only. [P0 fix]
+- Tariff registry: the 28-12-2026 catalogue check findings are applied, data and metadata only (#4700), and the primary sources for the 2027 energy tax and the Frank 2027 evidence note are recorded without value changes (#4701). Registry data only. [P0 fix]
+- Integration step for this release: version bump, changelog, notes file and health report (#4702). Release bookkeeping only. [P0 fix]
 - Proof tests: replan with the same start delivers export and charge quarters per the energy balance (#4596), year-boundary proofs H4, H5, H7 (#4554) and H6, H8 (#4550), a closed 2026 day keeps its figures (#4652), and executed planned export quarters are counted in `practice_evidence` (#4560). Tests and evidence only. [P0 fix]
 
 ## [1.0.0-beta.113]

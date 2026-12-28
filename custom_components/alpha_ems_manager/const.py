@@ -1196,6 +1196,12 @@ ACTION_CHARGE: Final = "charge"
 ACTION_DISCHARGE: Final = "discharge"
 ACTION_NO_DECISION: Final = "no_decision"
 
+#: ``not_executable`` reasons the controller (``execution.py``) reads. Defined here
+#: so the controller needs no import of the translation layer; ``translate`` re-uses
+#: them (the stage B boundary guard allows ``const`` only).
+NO_CHARGE: Final = "lp_no_charge"
+OTHER_INTENT: Final = "lp_other_intent"
+
 #: The three states the published recommendation entity can take. ``NO_DECISION``
 #: is *not* among them: it renders as ``unknown``, the same way an unresolved
 #: forecast error does.

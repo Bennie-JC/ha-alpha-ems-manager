@@ -7,11 +7,9 @@ already reports. It never touches the executed LP.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
-from datetime import timedelta
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime, timedelta
 from typing import Any, Final
-
-from homeassistant.util import dt as dt_util
 
 #: Local hour the night window starts and ends (exclusive) at.
 NIGHT_START_HOUR: Final = 22
@@ -51,7 +49,11 @@ def smoothing_delta(
 
 
 def unused_above_reserve(
-    steps: Sequence[Any], anchor: Any, step_h: float, reserve_kwh: float | None
+    steps: Sequence[Any],
+    anchor: Any,
+    step_h: float,
+    reserve_kwh: float | None,
+    as_local: Callable[[datetime], datetime],
 ) -> dict[str, Any]:
     """Minimum SoC of the next night window and the energy above reserve it keeps."""
     empty = {"night_min_soc_kwh": None, "unused_above_reserve_kwh_dc": None}
@@ -62,7 +64,7 @@ def unused_above_reserve(
     started = False
     for k, step in enumerate(steps):
         # The plan anchor is UTC: the night is a local-time window (DST-safe).
-        local = dt_util.as_local(anchor + timedelta(hours=step_h * k))
+        local = as_local(anchor + timedelta(hours=step_h * k))
         if _night(local.hour):
             started = True
             soc = _num(getattr(step, "soc_kwh", None))
@@ -87,6 +89,7 @@ def build(
     reserve_kwh: float | None,
     hurdle: Mapping[str, Any] | None,
     terminal_basis: Any,
+    as_local: Callable[[datetime], datetime],
 ) -> dict[str, Any]:
     """The ``plan_residual_explain`` block; null fields for missing inputs."""
     hurdle = hurdle if isinstance(hurdle, Mapping) else {}
@@ -110,6 +113,8 @@ def build(
     steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
     if view is None or not steps:
         return block
-    block.update(unused_above_reserve(steps, view.anchor, view.step_h, reserve_kwh))
+    block.update(
+        unused_above_reserve(steps, view.anchor, view.step_h, reserve_kwh, as_local)
+    )
     block["smoothing_delta"] = smoothing_delta(raw_rows, smoothed_rows, view.step_h)
     return block

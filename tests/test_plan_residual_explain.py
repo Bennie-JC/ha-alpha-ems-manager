@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from homeassistant.util import dt as dt_util
 
 from custom_components.alpha_ems_manager.diagnostics import (
     _plan_residual_explain_block,
@@ -71,6 +72,7 @@ def test_known_unused_energy_and_hurdle() -> None:
         reserve_kwh=2.3,
         hurdle=HURDLE,
         terminal_basis="mean_price",
+        as_local=dt_util.as_local,
     )
     assert block["effective_hurdle_eur_per_kwh"] == 0.05
     assert block["binding_margin"] == "wear"
@@ -94,6 +96,7 @@ def test_missing_inputs_give_null_fields() -> None:
         reserve_kwh=None,
         hurdle=None,
         terminal_basis=None,
+        as_local=dt_util.as_local,
     )
     assert block["effective_hurdle_eur_per_kwh"] is None
     assert block["hold_threshold_eur_per_kwh"] is None
@@ -108,6 +111,7 @@ def test_missing_inputs_give_null_fields() -> None:
         reserve_kwh=None,
         hurdle={},
         terminal_basis=3,
+        as_local=dt_util.as_local,
     )
     assert block["unused_above_reserve_kwh_dc"] is None
     assert block["terminal_basis"] is None
@@ -116,9 +120,13 @@ def test_missing_inputs_give_null_fields() -> None:
 def test_unused_never_negative_and_first_night_only() -> None:
     # 28 quarters = 22:00..05:00 night, then day (07:00+) which must be ignored.
     socs = [2.0] * 36 + [0.5] * 4
-    out = plan_residual.unused_above_reserve(_view(socs).plan.steps, ANCHOR, 0.25, 2.3)
+    out = plan_residual.unused_above_reserve(
+        _view(socs).plan.steps, ANCHOR, 0.25, 2.3, dt_util.as_local
+    )
     assert out["unused_above_reserve_kwh_dc"] == 0.0
-    out = plan_residual.unused_above_reserve(_view(socs).plan.steps, ANCHOR, 0.25, 1.0)
+    out = plan_residual.unused_above_reserve(
+        _view(socs).plan.steps, ANCHOR, 0.25, 1.0, dt_util.as_local
+    )
     assert out["night_min_soc_kwh"] == 2.0
 
 
@@ -177,7 +185,7 @@ def _zone_case(anchor: datetime, night_end_utc: datetime) -> float | None:
     previous = _local_zone("Europe/Amsterdam")
     try:
         out = plan_residual.unused_above_reserve(
-            _view(socs).plan.steps, anchor, 0.25, 2.0
+            _view(socs).plan.steps, anchor, 0.25, 2.0, dt_util.as_local
         )
     finally:
         _restore_zone(previous)
