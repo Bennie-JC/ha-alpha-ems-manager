@@ -31,9 +31,9 @@ def _only_plan(monkeypatch):
     monkeypatch.setattr(loop_mod, "_detect_events", lambda last, inputs: [])
 
 
-def _record(monkeypatch, *, option, modelled, now=NOW):
-    """Run the real recording block with a hold row; return (action, kwh)."""
-    coord = _coordinator(_lp_solver)
+def _run(monkeypatch, *, option, modelled, now=NOW, writes=None):
+    """Run the real recording block with a hold row; return the coordinator."""
+    coord = _coordinator(_lp_solver, writes)
     if option is not None:
         coord.config.planned_action_follows_model = option
     row = SimpleNamespace(
@@ -48,6 +48,12 @@ def _record(monkeypatch, *, option, modelled, now=NOW):
         lambda self, c, action: modelled if action == ACTION_HOLD else None,
     )
     asyncio.run(coord.ems_shadow.async_run(coord, now, _view()))
+    return coord
+
+
+def _record(monkeypatch, *, option, modelled, now=NOW):
+    """Run the real recording block with a hold row; return (action, kwh)."""
+    coord = _run(monkeypatch, option=option, modelled=modelled, now=now)
     record = coord.ems_shadow.plan_execution._planned[ems_runner._quarter_floor(now)]
     return record.action, record.battery_kwh
 
