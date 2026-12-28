@@ -5,17 +5,29 @@ compares the finance day rows with the hourly meter statistics of a Home
 Assistant snapshot, per day.
 
 ```
-python -m scripts.finance_meter_reconciliation --snapshot <dir> [--out <file>]
+python -m scripts.finance_meter_reconciliation --snapshot <dir> [--map <file>] [--out <file>]
 ```
 
-The snapshot directory must live outside the repository. It holds:
+It needs no Home Assistant installation: only `ems/insight/meter_basis.py`
+and the two modules it imports are loaded, by file path.
 
-- `statistics.json`: hourly rows with `start` (ISO time) and the kWh fields
-  `p1_import_kwh`, `p1_export_kwh`, `battery_charge_kwh`,
-  `battery_discharge_kwh`, `pv_kwh`, `house_load_kwh`.
-- `finance_days.json`: day rows with `day` (ISO date) and the EUR fields
-  `zero_reference_eur`, `conversion_loss_eur`, `sell_revenue_eur`, `wear_eur`,
+The snapshot directory must live outside the repository. It is a real
+`ha_snapshot` folder and holds:
+
+- `statistics.json`: an object keyed by entity id. Each value is a list of
+  hourly rows with `start` (epoch milliseconds) and `change` (kWh in that
+  hour). Hours are grouped into local Europe/Amsterdam days (23 or 25 hours on
+  DST days).
+- `diagnostics*.json`: the integration diagnostics file. The finance day rows
+  are `data.finance_days.rows`, with `date` (ISO date) and the EUR fields
+  `cost_without_battery_eur`, `conversion_loss_eur`, `wear_eur`,
   `stored_value_eur`.
+
+The kWh fields (`p1_import_kwh`, `p1_export_kwh`, `battery_charge_kwh`,
+`battery_discharge_kwh`, `pv_kwh`, `house_load_kwh`) are read from the entity
+given by `DEFAULT_ENTITY_MAP` in the script (generic AlphaESS and P1 total
+names). `--map` takes a JSON object `{"<field>": "<entity id>"}` that replaces
+single defaults for another installation.
 
 Per day the output lists those items, the daily kWh sums, and
 `p1_minus_inverter_kwh` (P1 net import minus the inverter-side net import
