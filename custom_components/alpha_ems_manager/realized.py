@@ -60,7 +60,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .ems.insight.accounting import curtail_spilled_export
 from .const import (
     ACCOUNTING_BASIS_POSITION,
     ACCOUNTING_RECONCILIATION_TOLERANCE_EUR,
@@ -78,6 +77,7 @@ from .const import (
     LEDGER_BASIS_REVALUED,
     METERED_EXPORT_RULE,
 )
+from .ems.insight.accounting import curtail_spilled_export
 
 #: Rounding for published energies and euro figures, matching the rest of Phase 8.
 _KWH_DECIMALS = 3
