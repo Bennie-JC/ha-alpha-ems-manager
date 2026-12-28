@@ -106,6 +106,7 @@ from .ems.insight.returns import (
 from .ems.outage.const import CONF_OUTAGE_ENABLED
 from .ems_runtime.tariff_applied import last_applied
 from .ems_runtime.tariff_auto_confirm import has_confirmation
+from .net_return import SealedDay
 
 #: Tolerance of the sum invariant, in kWh.
 SUM_TOLERANCE_KWH = 1e-6
@@ -1141,11 +1142,50 @@ def _investment_date(coordinator: Any, device: str) -> date | None:
 
 #: Realised-benefit sources per device: ``source(coordinator)`` returns the
 #: sealed per-day saving (tuples with ``date``, ``realized_eur``, ``complete``)
-#: or None when nothing is available. Only the battery has one today; the PV
-#: and boiler sources plug in here (shadow: reporting only, no plan effect).
+#: or None when nothing is available. The battery and the panels have one; the
+#: boiler source plugs in here (shadow: reporting only, no plan effect).
 _REALISED_DAY_SOURCES: dict[str, Callable[[Any], tuple[Any, ...] | None]] = {
     "battery": lambda coordinator: measured_sealed_days(coordinator),
+    "pv": lambda coordinator: pv_sealed_days(coordinator),
 }
+
+
+def pv_sealed_days(coordinator: Any) -> tuple[Any, ...] | None:
+    """Sealed per-day saving of the panels, from the stored finance day rows.
+
+    Per day: self-consumed PV kWh at the import price plus exported kWh at the
+    export price, priced per quarter with the integration's own prices. The
+    stored rows carry it as the cash of the whole load without panels and
+    battery (``cost_no_solar_no_battery_eur``) minus the cash of the same load
+    with the panels and no battery (``cost_without_battery_eur``); the two
+    differ by exactly those two terms. Only a day with a measured PV meter
+    (``pv_kwh``) and both costs counts; nothing is estimated. ``None`` when no
+    day qualifies. Reporting only, never read by the plan.
+    """
+    from .ems.insight.day_history import decode_row
+
+    store = getattr(coordinator, "finance_day_store", None)
+    if store is None:
+        return None
+    try:
+        rows = store.rows()
+    except Exception:
+        return None
+    days: list[SealedDay] = []
+    for raw in rows:
+        row = decode_row(raw)
+        if (
+            row is None
+            or row.pv_kwh is None
+            or row.cost_no_solar_no_battery_eur is None
+            or row.cost_without_battery_eur is None
+        ):
+            continue
+        saving = row.cost_no_solar_no_battery_eur - row.cost_without_battery_eur
+        # The two terms are not stored apart: the whole saving sits in the
+        # import leg; wear and stored value are zero (no battery involved).
+        days.append(SealedDay(row.date, saving, 0.0, 0.0, 0.0, saving, 0, 0.0, True))
+    return tuple(days) or None
 
 
 def device_realised_days(coordinator: Any, device: str) -> tuple[Any, ...] | None:
@@ -1284,7 +1324,11 @@ def payback_attributes(
             "devices_without_measured_return": sorted(
                 d
                 for d, a in investments.items()
-                if _known_investment(a) and d not in measured_return_devices()
+                if _known_investment(a)
+                and (
+                    d not in measured_return_devices()
+                    or not device_realised_days(coordinator, d)
+                )
             ),
             "residual_value_eur": _total_residual(returns, investments, sealed),
             "investment_eur": total_investment,
