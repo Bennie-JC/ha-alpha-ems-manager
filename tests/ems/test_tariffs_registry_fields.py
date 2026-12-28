@@ -34,7 +34,7 @@ EXPECTED: dict[ROW, dict[CompKey, tuple[float | None, str, bool, bool]]] = {
         ("purchase_markup", None): (0.01815, "supplier_cost", True, False),
         ("feed_in_markup", None): (0.01815, "compensation", True, False),
         # VAT basis corrected to incl. 21% by #2338; still unconfirmed.
-        ("fixed_monthly", None): (7.0, "fixed_cost", True, False),
+        ("fixed_monthly", None): (7.25, "fixed_cost", True, False),
         ("feed_in_bonus", "frank_panel_control_daytime"): (
             0.15,
             "conditional_bonus",
@@ -48,6 +48,13 @@ EXPECTED: dict[ROW, dict[CompKey, tuple[float | None, str, bool, bool]]] = {
         ("feed_in_markup", None): (0.5, "compensation", False, True),
         # Second feed_in_markup of the profile, keyed by its unit (see _ckey).
         ("feed_in_markup", "eur_per_kwh"): (0.01815, "compensation", True, True),
+        # unconfirmed, added by #4698
+        ("feed_in_bonus", "frank_panel_control_daytime"): (
+            0.15,
+            "conditional_bonus",
+            False,
+            False,
+        ),
     },
     ("zonneplan", D("2026-01-01")): {
         ("feed_in_markup", None): (0.02, "compensation", True, True),

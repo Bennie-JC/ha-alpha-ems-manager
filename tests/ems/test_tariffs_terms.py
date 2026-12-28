@@ -509,7 +509,9 @@ def test_bundled_frank_2027_has_no_unconfirmed_kinds():
     )
 
     profile = profile_at(load_bundled(), "frank-energie", "dynamic", date(2027, 6, 1))
-    assert unconfirmed_kinds(profile) == ()
+    # #4698: the unconfirmed bonus is listed; nothing decision-relevant is.
+    assert unconfirmed_kinds(profile) == ("feed_in_bonus",)
+    assert unconfirmed_kinds(profile, decision_relevant=True) == ()
 
 
 def test_decision_relevant_kinds_come_from_the_registry_kinds():
