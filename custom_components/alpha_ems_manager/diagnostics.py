@@ -3467,6 +3467,38 @@ def _issued_coverage_figures(store: Any, day: Any) -> dict[str, Any]:
     return figures
 
 
+def _missing_planned_cost_input(store: Any, day: Any) -> str:
+    """Name the input a day without ``planned_net_cost_eur`` lacks (observed only).
+
+    ``regret_record_absent`` (no stored regret), ``issued_step_failed`` (the
+    ``issued`` step has no value and a failure reason), ``split_not_computed``
+    (no value, no named failure, split not computed), ``window_mismatch`` (only
+    when the stored failure reason says so) and otherwise ``unknown``. A regret
+    whose ``issued`` step holds a value is ``unknown``: the data cannot say why
+    the row stayed null. Read-only and total.
+    """
+    try:
+        regret = (store.get_day(str(day)) or {}).get("regret")
+    except Exception:
+        return "unknown"
+    if not isinstance(regret, dict):
+        return "regret_record_absent"
+    steps = regret.get("steps")
+    step = steps.get("issued") if isinstance(steps, dict) else None
+    value = step.get("value") if isinstance(step, dict) else None
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return "unknown"
+    failures = regret.get("failure_reasons")
+    failure = failures.get("issued") if isinstance(failures, dict) else None
+    if failure == "window_mismatch":
+        return "window_mismatch"
+    if failure:
+        return "issued_step_failed"
+    if regret.get("split") != "computed":
+        return "split_not_computed"
+    return "unknown"
+
+
 def _planned_cost_diagnosis(
     coordinator: Any, rows: list[dict[str, Any]]
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
@@ -3477,7 +3509,9 @@ def _planned_cost_diagnosis(
     or ``has_value``. Each entry also carries the issued-plan state the regret
     step reads and, with the gap-tolerant option on, ``issued_filled_quarters``
     and ``issued_coverage`` of the stored regret (``issued_coverage_below_min``
-    is then a possible reason). Read-only; changes no stored figure.
+    is then a possible reason). ``missing_input`` names the missing input of a day
+    without a value (``None`` otherwise) and ``previous_reason`` the reason kept
+    by the repair pass, when present. Read-only; changes no stored figure.
     """
     per_day: list[dict[str, Any]] = []
     counts: dict[str, int] = {}
@@ -3495,15 +3529,26 @@ def _planned_cost_diagnosis(
             reason = str(stored) if stored else "unrecorded"
         key = reason or "has_value"
         counts[key] = counts.get(key, 0) + 1
-        per_day.append(
-            {
-                "day": row.get("date"),
-                "planned_net_cost_eur": value,
-                "planned_cost_reason": reason,
-                "issued_plan": _issued_plan_state(coordinator, row.get("date")),
-                **_issued_coverage_figures(store, row.get("date")),
-            }
+        entry: dict[str, Any] = {
+            "day": row.get("date"),
+            "planned_net_cost_eur": value,
+            "planned_cost_reason": reason,
+            "issued_plan": _issued_plan_state(coordinator, row.get("date")),
+            **_issued_coverage_figures(store, row.get("date")),
+            "missing_input": (
+                None
+                if value is not None
+                else _missing_planned_cost_input(store, row.get("date"))
+            ),
+        }
+        previous = (
+            reasons.get("planned_net_cost_eur_previous")
+            if isinstance(reasons, dict)
+            else None
         )
+        if previous:
+            entry["previous_reason"] = str(previous)
+        per_day.append(entry)
     return per_day, counts
 
 
