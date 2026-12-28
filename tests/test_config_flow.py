@@ -3089,6 +3089,43 @@ async def test_options_advanced_write_budget_constraint_serialises_and_submits(
     assert setup_integration.options["write_budget_constraint"] is (not expected)
 
 
+@pytest.mark.parametrize(
+    ("stored", "expected_cov"),
+    [
+        ({}, 0.8),
+        ({"regret_issued_min_coverage": "x"}, 0.8),
+        ({"regret_issued_min_coverage": 0.2}, 0.5),
+    ],
+)
+async def test_options_advanced_regret_gap_tolerant_serialises_and_submits(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    stored: dict[str, Any],
+    expected_cov: float,
+) -> None:
+    """Default off, bounded coverage, serialises like the frontend and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    assert not setup_integration.options.get("regret_gap_tolerant_issued", False)
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    by_name = {f["name"]: f for f in fields}
+    assert by_name["regret_gap_tolerant_issued"]["default"] is False
+    assert by_name["regret_issued_min_coverage"]["default"] == expected_cov
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["regret_gap_tolerant_issued"] is False
+    assert setup_integration.options["regret_issued_min_coverage"] == expected_cov
+
+
 def test_write_budget_constraint_config_default_is_off() -> None:
     from custom_components.alpha_ems_manager.coordinator import SourceConfig
 

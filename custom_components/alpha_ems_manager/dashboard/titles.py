@@ -209,29 +209,35 @@ TITLES: dict[str, dict[str, str]] = {
         ),
         "card_net_return_savings": "Nettorendement na slijtage en besparing",
         "card_six_figures": "Zes cijfers apart",
-        "six_figures_header": "Dag / maand / jaar",
+        "six_period_today": "Vandaag (nog niet definitief)",
+        "six_period_yesterday": "Gisteren",
+        "six_period_month": "Deze maand",
+        "six_period_last_month": "Vorige maand",
+        "six_period_year": "Dit jaar",
+        "six_period_last_year": "Vorig jaar",
+        "six_period_lifetime": "Sinds start",
+        "six_not_final": "(nog niet definitief)",
+        "six_section_realised": "Gerealiseerd (gemeten, geld)",
+        "six_section_realised_explain": (
+            "Gemeten geld: besparing op de rekening, terugleververgoeding en "
+            "slijtagekosten. Nettorendement = besparing op de rekening min "
+            "slijtagekosten."
+        ),
+        "six_section_theoretical": "Theoretisch (berekend)",
+        "six_section_theoretical_explain": (
+            "Elk cijfer vergelijkt met een referentiescenario, dus geen ervan "
+            "is gerealiseerd geld en ze worden niet opgeteld."
+        ),
+        "six_feed_in_revenue_eur": "Terugleververgoeding",
+        "six_battery_loss_eur": (
+            "Batterijverlies (al verwerkt in besparing, behalve slijtage)"
+        ),
         "six_bill_saving_eur": "Besparing op de rekening",
-        "six_bill_saving_eur_explain": (
-            "Wat de rekening lager uitvalt dankzij het systeem."
-        ),
         "six_wear_cost_eur": "Slijtagekosten",
-        "six_wear_cost_eur_explain": "Kosten van de slijtage van de batterij.",
         "six_net_return_eur": "Nettorendement",
-        "six_net_return_eur_explain": (
-            "Nettorendement = besparing op de rekening min slijtagekosten."
-        ),
         "six_solar_benefit_eur": "Voordeel zonnepanelen",
-        "six_solar_benefit_eur_explain": (
-            "Het deel van het rendement dat de zonnepanelen leveren."
-        ),
         "six_battery_benefit_eur": "Voordeel batterij",
-        "six_battery_benefit_eur_explain": (
-            "Het deel van het rendement dat de batterij levert."
-        ),
         "six_ems_extra_eur": "Extra door EMS",
-        "six_ems_extra_eur_explain": (
-            "Wat het EMS extra oplevert boven eenvoudig zelfverbruik."
-        ),
         "card_payback": "Terugverdientijd",
         "payback_total": "Totaal",
         "payback_battery": "Batterij",
@@ -418,27 +424,34 @@ TITLES: dict[str, dict[str, str]] = {
         ),
         "card_net_return_savings": "Net return after wear and savings",
         "card_six_figures": "Six figures separated",
-        "six_figures_header": "Day / month / year",
+        "six_period_today": "Today (not final)",
+        "six_period_yesterday": "Yesterday",
+        "six_period_month": "This month",
+        "six_period_last_month": "Last month",
+        "six_period_year": "This year",
+        "six_period_last_year": "Last year",
+        "six_period_lifetime": "Since start",
+        "six_not_final": "(not final)",
+        "six_section_realised": "Realised (metered, cash)",
+        "six_section_realised_explain": (
+            "Metered money: bill saving, feed-in revenue and wear cost. Net "
+            "return = bill saving minus wear cost."
+        ),
+        "six_section_theoretical": "Theoretical (modelled)",
+        "six_section_theoretical_explain": (
+            "Each figure compares with a reference scenario, so none is "
+            "realised cash and they are not added up."
+        ),
+        "six_feed_in_revenue_eur": "Feed-in revenue",
+        "six_battery_loss_eur": (
+            "Battery loss (already inside bill saving, except wear)"
+        ),
         "six_bill_saving_eur": "Bill saving",
-        "six_bill_saving_eur_explain": (
-            "How much lower the bill is thanks to the system."
-        ),
         "six_wear_cost_eur": "Wear cost",
-        "six_wear_cost_eur_explain": "Cost of the battery wear.",
         "six_net_return_eur": "Net return",
-        "six_net_return_eur_explain": "Net return = bill saving minus wear cost.",
         "six_solar_benefit_eur": "Solar benefit",
-        "six_solar_benefit_eur_explain": (
-            "The part of the return the solar panels deliver."
-        ),
         "six_battery_benefit_eur": "Battery benefit",
-        "six_battery_benefit_eur_explain": (
-            "The part of the return the battery delivers."
-        ),
         "six_ems_extra_eur": "EMS extra",
-        "six_ems_extra_eur_explain": (
-            "What the EMS adds on top of plain self-consumption."
-        ),
         "card_payback": "Payback",
         "payback_total": "Total",
         "payback_battery": "Battery",
