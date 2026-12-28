@@ -7,13 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- Planned cost repair: with `regret_gap_tolerant_issued` on (off by default, report only), startup redoes the day close of the last 7 sealed days whose `planned_net_cost_eur` reason is `no_input`, `no_issued_plan` or `issued_coverage_below_min`, sequentially in a background task; the first reason is kept in `reasons.planned_net_cost_eur_previous`. `planned_cost_by_day` entries add `missing_input` and `previous_reason`. The live plan is unchanged.
-- Day regret: option `regret_gap_tolerant_issued` (off by default, report only) replays a stored issued plan with missing quarters held at 0 kWh when at least `regret_issued_min_coverage` (default 0.8, range 0.5-1.0) of the quarters are stored, so `planned_net_cost_eur` and the split are filled; below the minimum the reason is `issued_coverage_below_min`. Diagnostics `planned_cost_by_day` adds `issued_filled_quarters` and `issued_coverage`. The live plan is unchanged.
-- Bias evidence: a day whose regret split is `unavailable` now reports reason `regret_unavailable`; `flex_bias_shadow.promotion` adds `price_based_saving_eur` and `days_without_regret`. Shadow only; eligibility and `applied` are unchanged.
-- Flex load-bias shadow: `flex_bias_shadow.promotion.indicative_eur` adds a price-weighted euro estimate per closed day (`saving_eur_price_based`, `mean_price_eur_per_kwh`, `total_saving_eur_price_based`) that does not need the regret split. Shadow only; `applied` stays false and no LP input changes.
-
 ## [1.0.0-beta.114]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.114.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.114.md). Publish as a full release (Latest) with `prerelease` set to false.
@@ -41,6 +34,25 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.114.md`](docs/ems-ng/
 - Decision card and plan view text: best rejected alternative (#4579), per-quarter alternative and benefit (#4566, #4589), an explicit "not calculated" reason (#4571), full text never cut mid-sentence (#4591, #4600) and one amount and one alternative for a hold (#4597). Display only. [P0 fix]
 - Labels for battery power, PV, house load and net grid in the plan view, sensor attributes and dashboard (#4584). Display only. [P0 fix]
 - Docs and tooling: grid import limit and guard (en and nl) (#4590), dashboard export options and a decision-card regression test (#4567), simulation README scope line (#4594), a repository privacy guard test (#4650), a pin that the PV and battery investment options stay display-only (#4630) and resolved issue links (#4554, #4570, #4565). [P0 fix]
+- Planned cost repair: with `regret_gap_tolerant_issued` on (off by default, report only), startup redoes the day close of the last 7 sealed days whose `planned_net_cost_eur` reason is `no_input`, `no_issued_plan` or `issued_coverage_below_min`, sequentially in a background task; the first reason is kept in `reasons.planned_net_cost_eur_previous`. `planned_cost_by_day` entries add `missing_input` and `previous_reason`. The live plan is unchanged. (#4740) [shadow]
+- Day regret: option `regret_gap_tolerant_issued` (off by default, report only) replays a stored issued plan with missing quarters held at 0 kWh when at least `regret_issued_min_coverage` (default 0.8, range 0.5-1.0) of the quarters are stored, so `planned_net_cost_eur` and the split are filled; below the minimum the reason is `issued_coverage_below_min`. Diagnostics `planned_cost_by_day` adds `issued_filled_quarters` and `issued_coverage`. The live plan is unchanged. (#4737) [off by default]
+- Bias evidence: a day whose regret split is `unavailable` now reports reason `regret_unavailable`; `flex_bias_shadow.promotion` adds `price_based_saving_eur` and `days_without_regret`. Shadow only; eligibility and `applied` are unchanged. (#4733) [shadow]
+- Flex load-bias shadow: `flex_bias_shadow.promotion.indicative_eur` adds a price-weighted euro estimate per closed day (`saving_eur_price_based`, `mean_price_eur_per_kwh`, `total_saving_eur_price_based`) that does not need the regret split. Shadow only; `applied` stays false and no LP input changes. (#4728) [shadow]
+- Regret ladder: missing issued-plan quarters are tolerated behind a coverage threshold, pure logic, strict by default (#4730). Report only. [off by default]
+- Option `execution_safe_start_order` (off by default): option plumbing (#4750) and the safe write order for own dispatch rows, setpoint first and enable last, never a transient full-power command on a mode switch (#4753). With the option off the write order is unchanged. [off by default]
+- Execution: `execution.post_stop_peak` gets a post-START peak (kind `start`) and the docs separate executed from absorbed export (#4756). Diagnostics only. [shadow]
+- Guard test: starting an own charge or discharge row writes power and mode before the dispatch enable, never above the row's power, never a forbidden register (#4749). Tests only. [P0 fix]
+- Optional inverter grid import and export counter options (#4731), read-only and info only, empty by default; the planner and the executed battery plan are unchanged. [off by default]
+- Battery investment: finance readers show 'not configured' instead of the fixed 11000/1250 default, behind a default-off option; the planner is untouched (#4741). [off by default]
+- Dashboard: a per-component investment card for solar panels and the home battery, realised versus forecast (#4751). Display only. [P0 fix]
+- Six figures: feed-in revenue and battery loss (conversion, standby, wear) figures with a reconciliation check (#4735). Sensors only, no planner input. [P0 fix]
+- Docs (en and nl): finance periods, new figures, per-component card, comparison view and battery option (#4754). Docs only. [P0 fix]
+- Six figures: yesterday, last month, last year and since-commissioning scopes (#4726); diagnostics show the two month figures (insight `net_month_eur` and aggregates `net_result`) side by side with their day sets (#4755).
+- Meter basis and finance rows: a pure daily meter-basis function from cumulative P1 and inverter grid counters (#4727), the day row takes the meter basis from cumulative counters when the quarter path is empty (#4739), day counter pairs from HA long-term statistics for the four grid counters (#4734), kWh fields of existing finance day rows repaired from long-term statistics, never 0 (#4742), and `planned_net_cost_eur` recomputed for sealed days with `no_issued_plan`. Sensors and stored rows only.
+- Diagnostics: the day `import_kwh` is measured against the P1 counter per quarter (#4748). Diagnose first, no behaviour change.
+- Dashboard: one finance card with all periods, realised and theoretical separated (#4738), and a month and year comparison view, this versus last with the difference (#4752).
+- Reconciliation script: reads the real HA snapshot format and loads only the meter basis without Home Assistant (#4729), and writes a per-day closure table with a documented re-run on a real snapshot (#4736). Tooling only.
+- Docs: `load_basis_offset_eur` is not a meter difference; the counter-based meter basis is described (#4743). Docs only.
 
 ### Changed
 

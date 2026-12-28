@@ -6,6 +6,8 @@ This release adds default-off options and shadow diagnostics around the executed
 
 1.0.0-beta.114 is a full release (Latest, prerelease false). That keeps the Home Assistant update entity from offering an older version as an update.
 
+Content merged after the integration commit (#4726 to #4756) is classified in the changelog: `execution_safe_start_order`, `regret_gap_tolerant_issued`, the regret ladder coverage threshold, the optional inverter grid counter options and the battery investment `not configured` reader are off by default; the flex load-bias euro effect, the bias evidence reason, the planned cost repair and `post_stop_peak` (including the post-START peak) are shadow or report only; the rest is sensors, stored rows, dashboard cards, diagnostics, tooling, tests and docs. With the default configuration the executed battery plan and the inverter writes are identical to beta.113.
+
 No inverter register, cutoff, reserve level or threshold is changed. The 10 % inverter cutoff and the registers 0x0712 and 0x084F are untouched; 0x0850 is written only through the backup reserve writer.
 
 ## Release gates 7-11
