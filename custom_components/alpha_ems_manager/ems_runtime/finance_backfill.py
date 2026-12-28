@@ -21,6 +21,7 @@ import asyncio
 import logging
 import math
 from datetime import UTC, date, datetime, timedelta
+from itertools import pairwise
 from typing import Any
 
 from homeassistant.util import dt as dt_util
@@ -30,6 +31,8 @@ from ..const import (
     CONF_BATTERY_DISCHARGE_ENERGY_ENTITY,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_GRID_IMPORT_ENERGY_ENTITY,
+    CONF_INVERTER_GRID_EXPORT_ENERGY_ENTITY,
+    CONF_INVERTER_GRID_IMPORT_ENERGY_ENTITY,
 )
 from ..ems.insight.day_history import (
     DATA_SOURCE_RECONSTRUCTED,
@@ -310,3 +313,85 @@ async def async_backfill_finance_days(coord: Any, now: datetime | None = None) -
             "EMS finance backfill skipped (%s: %s)", type(err).__name__, err
         )
         return 0
+
+
+_COUNTERS = (
+    ("p1_import", CONF_GRID_IMPORT_ENERGY_ENTITY),
+    ("p1_export", CONF_GRID_EXPORT_ENERGY_ENTITY),
+    ("inv_import", CONF_INVERTER_GRID_IMPORT_ENERGY_ENTITY),
+    ("inv_export", CONF_INVERTER_GRID_EXPORT_ENERGY_ENTITY),
+)
+
+
+def _counter_pair(
+    rows: Any, factor: float, first: datetime, last: datetime
+) -> tuple[tuple[float, float] | None, str]:
+    """``(start, end)`` kWh from the boundary hours, or None with the reason."""
+    points = dict(_points(rows))
+    start, end = points.get(first), points.get(last)
+    if start is None or end is None:
+        return None, REASON_STATISTICS_GAP
+    values = [v for _t, v in sorted(points.items())]
+    if any(b < a for a, b in pairwise(values)):
+        return None, REASON_COUNTER_RESET
+    pair = (start * factor, end * factor)
+    if not all(math.isfinite(v) for v in pair):
+        return None, REASON_STATISTICS_GAP
+    return pair, ""
+
+
+async def day_counter_pairs(hass: Any, coord: Any, day: date) -> dict[str, Any]:
+    """Start and end cumulative kWh of the four grid counters for one local day.
+
+    Read only. The start is the hourly ``sum`` of the hour before local
+    midnight, the end that of the last hour of the day. A counter that is not
+    configured, has no usable unit, lacks a boundary hour or decreases within
+    the window gives ``None`` for its key and a reason under ``reasons``; the
+    other counters are unaffected. Never raises (except cancellation).
+    """
+    options = _options(coord)
+    hours = _day_hours(day)
+    first, last = hours[0] - _HOUR, hours[-1]
+    result: dict[str, Any] = dict.fromkeys((n for n, _k in _COUNTERS))
+    reasons: dict[str, str] = {}
+    entities: dict[str, str] = {}
+    factors: dict[str, float] = {}
+    for name, key in _COUNTERS:
+        entity = options.get(key)
+        if not entity:
+            reasons[name] = REASON_NO_SENSOR
+            continue
+        factor = _factor(hass, entity)
+        if factor is None:
+            reasons[name] = REASON_STATISTICS_GAP
+            continue
+        entities[name], factors[name] = entity, factor
+    rows: Any = {}
+    if entities:
+        try:
+            if "recorder" not in hass.config.components:
+                raise LookupError("no recorder")
+            from homeassistant.components.recorder import get_instance
+
+            rows = await get_instance(hass).async_add_executor_job(
+                read_hourly_statistics,
+                hass,
+                set(entities.values()),
+                first,
+                last + _HOUR,
+                {"sum"},
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:
+            _LOGGER.debug("EMS day counter pairs unavailable (%s)", err)
+            rows = {}
+    for name, entity in entities.items():
+        pair, reason = _counter_pair(
+            (rows or {}).get(entity), factors[name], first, last
+        )
+        result[name] = pair
+        if reason:
+            reasons[name] = reason
+    result["reasons"] = reasons
+    return result
