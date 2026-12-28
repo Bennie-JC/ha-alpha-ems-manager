@@ -9,17 +9,23 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager import diagnostics as diagnostics_module
 from custom_components.alpha_ems_manager.const import (
     HOLD_NOT_EXECUTABLE,
     HOLD_NOT_EXECUTED_NO_BENEFIT,
 )
+from custom_components.alpha_ems_manager.diagnostics import (
+    async_get_config_entry_diagnostics,
+)
 from custom_components.alpha_ems_manager.ems.execution.decision import QuarterDecision
 from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
     HOLD_LOAD_TOLERANCE_W,
     hold_execution_view,
 )
+from custom_components.alpha_ems_manager.normalization import PowerFlows
 
 KEYS = {
     "hold_deliberately_not_executed",
@@ -166,3 +172,39 @@ def test_execution_block_without_sources_publishes_the_stable_keys() -> None:
         "battery_covers_load_only": False,
         "hold_deviation": False,
     }
+
+
+async def test_rendered_diagnostics_carry_hold_execution(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Through the real consumer and the real coordinator (lesson 5d2f8705)."""
+    coordinator = setup_integration.runtime_data
+    flows = [
+        PowerFlows(
+            battery_discharge_w=1370.0,
+            battery_charge_w=0.0,
+            house_load_w=1388.0,
+            grid_import_w=0.0,
+        )
+    ]
+    monkeypatch.setattr(coordinator, "display_quarter_decision", lambda *a: SKIP)
+    monkeypatch.setattr(coordinator, "read_flows", lambda: flows[0])
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["execution"]["hold_execution"]
+    assert set(block) == KEYS
+    assert block == {
+        "hold_deliberately_not_executed": True,
+        "hold_skip_reason": HOLD_NOT_EXECUTABLE,
+        "battery_covers_load_only": True,
+        "hold_deviation": False,
+    }
+    flows[0] = PowerFlows(
+        battery_discharge_w=3000.0,
+        battery_charge_w=0.0,
+        house_load_w=1388.0,
+        grid_import_w=0.0,
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["execution"]["hold_execution"]["hold_deviation"] is True
