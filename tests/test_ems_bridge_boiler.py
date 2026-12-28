@@ -335,36 +335,26 @@ def _with_and_without_run(monkeypatch, options):
     return with_run, r.boiler_from_options(coord, options, now=T0)
 
 
-def test_due_day_draw_carries_the_extra_energy(monkeypatch) -> None:
+def test_due_day_draw_does_not_carry_the_extra_energy(monkeypatch) -> None:
+    # Issue #4420: the legionella heat is the LP heat-up to 60 C, counted once;
+    # the extra constant no longer enters the draw.
     with_run, no_run = _with_and_without_run(monkeypatch, SIGNAL)
-    assert sum(with_run.draw_kwh_th) - sum(no_run.draw_kwh_th) == pytest.approx(
-        1.6 * r.BOILER_ELEMENT_EFFICIENCY
-    )
-    due = _due_steps()
-    # Only the steps of the local due day carry the extra energy.
-    assert with_run.draw_kwh_th[: due[0]] == no_run.draw_kwh_th[: due[0]]
-    assert all(with_run.draw_kwh_th[i] > no_run.draw_kwh_th[i] for i in due)
+    assert with_run.draw_kwh_th == no_run.draw_kwh_th
+    assert with_run.legionella_by_step == no_run.legionella_by_step
 
 
-def test_due_day_extra_energy_is_planned_in_the_cheapest_steps(monkeypatch) -> None:
+def test_due_day_plan_does_not_depend_on_the_extra_energy(monkeypatch) -> None:
     with_run, no_run = _with_and_without_run(monkeypatch, SIGNAL)
-    kw_run, kw_base = _boiler_kw(with_run), _boiler_kw(no_run)
-    cheap_extra = sum(kw_run[i] - kw_base[i] for i in _CHEAP) * 0.25
-    other_extra = (
-        sum(kw_run[i] - kw_base[i] for i in range(192) if i not in _CHEAP) * 0.25
-    )
-    assert cheap_extra > 0.1
-    assert cheap_extra > other_extra
+    assert _boiler_kw(with_run) == pytest.approx(_boiler_kw(no_run))
 
 
-def test_due_day_extra_energy_raises_the_planned_boiler_energy(monkeypatch) -> None:
-    # Comfort band collapsed onto 60 C: the tank cannot absorb the run's draw,
-    # so the planned electric energy rises by at least the full extra 1.6 kWh.
-    opts = {**SIGNAL, CONF_BOILER_T_MIN_C: 60, CONF_BOILER_VOLUME_L: 50}
-    with_run, no_run = _with_and_without_run(monkeypatch, opts)
-    extra = (sum(_boiler_kw(with_run)) - sum(_boiler_kw(no_run))) * 0.25
-    assert extra >= 1.6 - 1e-6
-    assert extra <= 1.6 + 0.05
+def test_due_day_still_heats_to_60_without_the_extra_draw(monkeypatch) -> None:
+    with_run, _ = _with_and_without_run(monkeypatch, SIGNAL)
+    problem = _loads(_cheap_snap(with_run))
+    (load,) = problem.loads
+    raw = build_and_solve(problem)
+    temps = raw.load_values[load.name][load.steps : 2 * load.steps + 1]
+    assert max(temps[: with_run.legionella_by_step + 1]) >= 60.0 - 1e-6
 
 
 def test_unknown_next_due_leaves_the_plan_unchanged() -> None:
@@ -456,3 +446,164 @@ def test_default_factor_without_data_or_confidence(coord) -> None:
 )
 def test_learned_above_band_factor_is_clamped(low, high, expected) -> None:
     assert _planned_factor(_band_coord(low, high)) == expected
+
+
+# --- boiler before the EV charge quarters (shadow joint, #4430) ---
+
+
+def _night(*, ordered: bool, peak=None, relax=False, stop=None):
+    """Joint problem: cheap quarters 16-31, the boiler needs heat before step 36."""
+    from dataclasses import replace
+
+    from custom_components.alpha_ems_manager.ems.assets.ev import EvCharger
+
+    price = tuple(0.10 if 16 <= t < 32 else 0.30 for t in range(192))
+    draw = [0.0] * 192
+    draw[36] = 1.2 if not relax else 40.0
+    snap = _snap(
+        import_prices=price,
+        boiler=_boiler(start_temp_c=46.0, draw_kwh_th=tuple(draw)),
+    )
+    base = _loads(snap)
+    ev = EvCharger(
+        steps=base.steps,
+        plugged_in=True,
+        departure_step=stop if stop is not None else 40,
+        required_kwh=6.0,
+        power_min_kw=1.4,
+        power_max_kw=4.0,
+        min_kwh=6.0,
+        soft_target_kwh=6.0,
+        shortfall_cost_eur_per_kwh=1.0,
+    )
+    problem = b.shadow_joint_problem(
+        base,
+        ev,
+        None,
+        None,
+        None,
+        price,
+        boiler_before_ev=ordered,
+        element_peak_kw=peak,
+    )
+    return replace(problem, all_in_import_price=price), price
+
+
+def _series(raw, name):
+    return [float(v) for v in raw.load_kw[name]]
+
+
+@pytest.mark.parametrize("stop", [None, 24])
+def test_boiler_quarters_are_strictly_before_the_first_ev_quarter(stop) -> None:
+    # stop=None: no charge-stop bound (departure only); 24: an early stop bound
+    problem, _ = _night(ordered=True, stop=stop)
+    assert problem.boiler_before_ev is True
+    raw = build_and_solve(problem)
+    boiler = _series(raw, "boiler_buffer")
+    ev = _series(raw, "ev")
+    first_ev = min(t for t, v in enumerate(ev) if v > 1e-6)
+    heating = [t for t, v in enumerate(boiler) if v > 1e-6]
+    assert heating and max(heating) < first_ev
+    assert not raw.ordering_relaxed
+    # never in the same quarter, and the car need is met
+    assert not any(boiler[t] > 1e-6 and ev[t] > 1e-6 for t in range(192))
+    assert sum(ev) * 0.25 >= 6.0 - 1e-6
+    assert max(t for t, v in enumerate(ev) if v > 1e-6) < (stop or 40)
+    load = next(x for x in problem.loads if isinstance(x, BoilerBufferLoad))
+    n = load.steps
+    temps = raw.load_values[load.name][n : 2 * n + 1]
+    assert all(t >= load.t_min_c - 1e-6 for t in temps)
+
+
+def test_ordering_costs_a_little_against_the_free_solve() -> None:
+    ordered, _ = _night(ordered=True)
+    free, _ = _night(ordered=False)
+    assert free.boiler_before_ev is False
+    a, f = build_and_solve(ordered), build_and_solve(free)
+    extra = a.objective - f.objective
+    assert 0.0 < extra < 1.0
+    fb, fe = _series(f, "boiler_buffer"), _series(f, "ev")
+    first_ev = min(t for t, v in enumerate(fe) if v > 1e-6)
+    # without the ordering the boiler takes the cheap quarters of the EV block
+    assert max(t for t, v in enumerate(fb) if v > 1e-6) > first_ev
+
+
+def test_flag_is_off_without_a_boiler_or_without_the_option() -> None:
+    from custom_components.alpha_ems_manager.ems.assets.ev import EvCharger
+
+    base = _loads(_snap())
+    ev = EvCharger(
+        steps=base.steps,
+        plugged_in=True,
+        departure_step=40,
+        required_kwh=2.0,
+        power_min_kw=1.4,
+        power_max_kw=4.0,
+    )
+    assert (
+        b.shadow_joint_problem(base, ev, boiler_before_ev=True).boiler_before_ev
+        is False
+    )
+    assert b.shadow_joint_problem(base, ev).boiler_before_ev is False
+
+
+def test_infeasible_ordering_is_relaxed_and_keeps_the_boiler_alive() -> None:
+    # Step 1 draw empties the tank unless it heats at once; the car may start at
+    # step 0 only: with the ordering the boiler cannot be before the first EV
+    # quarter, so the ordering is dropped.
+    from dataclasses import replace
+
+    from custom_components.alpha_ems_manager.ems.assets.ev import EvCharger
+
+    problem, _ = _night(ordered=True)
+    ev_k = next(k for k, x in enumerate(problem.loads) if isinstance(x, EvCharger))
+    ev = problem.loads[ev_k]
+    only_first = replace(
+        ev,
+        departure_step=1,
+        required_kwh=1.0,
+        min_kwh=1.0,
+        soft_target_kwh=1.0,
+        shortfall_cost_eur_per_kwh=1.0,
+        power_min_kw=1.0,
+    )
+    loads = list(problem.loads)
+    loads[ev_k] = only_first
+    tight = replace(problem, loads=tuple(loads))
+    raw = build_and_solve(tight)
+    assert raw.ordering_relaxed is True
+    boiler = _series(raw, "boiler_buffer")
+    ev_kw = _series(raw, "ev")
+    assert not any(boiler[t] > 1e-6 and ev_kw[t] > 1e-6 for t in range(192))
+    load = next(x for x in tight.loads if isinstance(x, BoilerBufferLoad))
+    n = load.steps
+    assert all(
+        t >= load.t_min_c - 1e-6 for t in raw.load_values[load.name][n : 2 * n + 1]
+    )
+
+
+def test_element_peak_replaces_the_per_step_heat_pump_bound() -> None:
+    from dataclasses import replace
+
+    problem, _ = _night(ordered=True, peak=None)
+    load = next(x for x in problem.loads if isinstance(x, BoilerBufferLoad))
+    capped = replace(load, power_max_kw_by_step=(0.55,) * load.steps)
+    base = replace(
+        problem,
+        loads=tuple(
+            capped if isinstance(x, BoilerBufferLoad) else x for x in problem.loads
+        ),
+        boiler_before_ev=False,
+    )
+    ev = next(x for x in base.loads if x.spec.name == "ev")
+    plain = replace(base, loads=tuple(x for x in base.loads if x is not ev))
+    with_peak = b.shadow_joint_problem(
+        plain, ev, None, None, None, None, boiler_before_ev=True, element_peak_kw=2.0
+    )
+    without = b.shadow_joint_problem(
+        plain, ev, None, None, None, None, boiler_before_ev=True, element_peak_kw=None
+    )
+    got = next(x for x in with_peak.loads if isinstance(x, BoilerBufferLoad))
+    kept = next(x for x in without.loads if isinstance(x, BoilerBufferLoad))
+    assert got.power_max_kw_by_step is None
+    assert kept.power_max_kw_by_step == (0.55,) * load.steps

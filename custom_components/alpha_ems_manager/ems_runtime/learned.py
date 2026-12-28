@@ -6,7 +6,7 @@ import dataclasses
 import logging
 import math
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
@@ -652,6 +652,31 @@ def flex_shadow_days(coord: Any) -> list[dict[str, Any]]:
     return out
 
 
+def mean_import_price_by_day(coord: Any, days: Iterable[str]) -> dict[str, float]:
+    """Mean finite quarter buy price per ISO day; days without prices are absent.
+
+    Reads ``coord._prices_for_day`` (persisted issuances for past days). Never
+    raises; a day without a finite price maps to nothing.
+    """
+    out: dict[str, float] = {}
+    for iso in days:
+        try:
+            resolved = coord._prices_for_day(date.fromisoformat(iso), 96)
+            buy = resolved[0] if resolved is not None else ()
+            vals = [
+                float(v)
+                for v in buy
+                if isinstance(v, (int, float))
+                and not isinstance(v, bool)
+                and math.isfinite(v)
+            ]
+        except Exception:
+            continue
+        if vals:
+            out[iso] = sum(vals) / len(vals)
+    return out
+
+
 def flex_shadow_block(
     coord: Any,
     *,
@@ -662,7 +687,17 @@ def flex_shadow_block(
     rows = flex_shadow_days(coord) if flex else []
     promotion = promotion_status(rows)
     promotion["indicative_eur"] = indicative_eur_block(
-        rows, promotion["window_days"], forecast_load_eur
+        rows,
+        promotion["window_days"],
+        forecast_load_eur,
+        mean_import_price_by_day(coord, promotion["window_days"]),
+    )
+    ind = promotion["indicative_eur"]
+    promotion["price_based_saving_eur"] = ind["total_saving_eur_price_based"]
+    promotion["days_without_regret"] = sum(
+        1
+        for d in ind["days"]
+        if d["saving_eur"] is None and d.get("saving_eur_price_based") is not None
     )
     return {
         "route": "flex" if flex else "standard",

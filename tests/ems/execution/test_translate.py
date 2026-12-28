@@ -560,3 +560,93 @@ def test_plan_without_gap_is_unchanged():
     rows = t.plan_to_quarter_rows(p, NOW)
     assert not any(r.gap_filled for r in rows)
     assert rows == t._smooth_battery_states(t.plan_to_quarter_rows(p, NOW, True, False))
+
+
+# --- dwell run shift: a charge run after a hold gap keeps its LP energy (opt-in) ----
+
+
+def _shift_plan(n_run, *tail):
+    return plan(
+        step(0, imp=1.0, ch=0.5),
+        step(1),
+        *[step(2 + k, imp=1.0, ch=0.5 + 0.1 * k) for k in range(n_run)],
+        *tail,
+    )
+
+
+def test_run_shift_off_equals_default_and_baseline():
+    p = _shift_plan(2, step(4), step(5))
+    base = t.plan_to_quarter_rows(p, NOW)
+    assert t.plan_to_quarter_rows(p, NOW, dwell_run_shift=False) == base
+    assert not any(r.gap_filled for r in base)
+    assert _kinds(base)[:4] == [
+        ("charge", None),
+        ("hold", "lp_no_charge"),
+        ("hold", t.DWELL_SMOOTHED),
+        ("charge", None),
+    ]
+
+
+@pytest.mark.parametrize("n_run", [2, 3, 4])
+def test_run_shift_keeps_lp_energy(n_run):
+    p = _shift_plan(n_run, step(2 + n_run), step(3 + n_run))
+    lp = t.plan_to_quarter_rows(p, NOW, smooth_battery_states=False)
+    rows = t.plan_to_quarter_rows(p, NOW, dwell_run_shift=True)
+    assert _executable_charge_kwh(rows) == pytest.approx(
+        _executable_charge_kwh(lp), abs=1e-9
+    )
+    assert t.battery_transition_issues([t.row_battery_state(r) for r in rows]) == []
+    last = 1 + n_run
+    assert [r.gap_filled for r in rows] == [False] + [True] * (n_run) + [False] * 3
+    assert all(r.action == "charge" and r.not_executable is None for r in rows[:last])
+    assert (rows[last].action, rows[last].not_executable) == ("hold", t.NO_CHARGE)
+    assert rows[last].battery_kwh == 0.0 and rows[last].grid_authorised_kwh == 0.0
+    cap = max(r.battery_kwh for r in lp[2:])
+    assert max(r.battery_kwh for r in rows[1:]) <= cap + 1e-9
+    # Shifted rows carry exactly the LP energy of the next quarter.
+    for k in range(1, last):
+        assert rows[k].battery_kwh == lp[k + 1].battery_kwh
+    # Price effect measured: one quarter earlier, with distinct prices per quarter.
+    prices = [0.130 + 0.002 * k for k in range(9)]
+    cost = lambda rs: sum(r.battery_kwh * prices[i] for i, r in enumerate(rs))  # noqa: E731
+    assert abs(cost(rows) - cost(lp)) <= 0.002 * n_run
+
+
+def test_run_shift_rejected_when_new_issue_and_equals_unshifted():
+    # The run's last quarter becomes a hold of 1 before an executable discharge.
+    p = plan(
+        step(0, imp=1.0, ch=0.5),
+        step(1),
+        step(2, imp=1.0, ch=0.5),
+        step(3, imp=1.0, ch=0.5),
+        step(4, exp=1.0, dis=1.0),
+        step(5, exp=1.0, dis=1.0),
+        step(6),
+        step(7),
+    )
+    lp = t.plan_to_quarter_rows(p, NOW, smooth_battery_states=False)
+    assert t.row_battery_state(lp[4]) == "discharge"
+    rows = (lp[0], lp[1], t._held(lp[2]), t._held(lp[3]), lp[4], lp[5], lp[6], lp[7])
+    assert t.battery_transition_issues([t.row_battery_state(r) for r in rows]) == []
+    assert t._shift_charge_runs(lp, rows) == rows
+    # The same shape with a quiet quarter after the run is shifted.
+    q = plan(*p.steps[:4], step(4), step(5), step(6))
+    lq = t.plan_to_quarter_rows(q, NOW, smooth_battery_states=False)
+    unshifted = t.plan_to_quarter_rows(q, NOW)
+    shifted = t.plan_to_quarter_rows(q, NOW, dwell_run_shift=True)
+    assert shifted != unshifted and any(r.gap_filled for r in shifted)
+    assert _executable_charge_kwh(shifted) == _executable_charge_kwh(lq)
+
+
+def test_run_shift_needs_plain_hold_gap():
+    p = plan(
+        step(0, imp=1.0, ch=0.5),
+        step(1, exp=0.3),
+        step(2, imp=1.0, ch=0.5),
+        step(3, imp=1.0, ch=0.5),
+        step(4),
+        step(5),
+    )
+    assert t.plan_to_quarter_rows(p, NOW, dwell_run_shift=True) == (
+        t.plan_to_quarter_rows(p, NOW)
+    )

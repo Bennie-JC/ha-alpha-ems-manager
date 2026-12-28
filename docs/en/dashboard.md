@@ -48,7 +48,7 @@ entities:
 
 The "Reserve and outages" view starts with the reserve floor and the rule that set it (the reserve level and level source of the decision explanation), followed by the emergency reserve sensors. The "Current decision" card on the plan view ends with the decision reason. When the decision has not reported a value, the card shows an explanatory text instead of an unknown state. The "Emergency reserve status" card also shows the reserve guard (`inverter` or `ems_fallback`) and the dispatch mode the inverter reports. Both come from attributes of the emergency reserve reason sensor (`reserve_guard`, `dispatch_mode`) and are read-only.
 
-The "Current decision" card on the plan view has a "Now (this quarter)" line: the action and battery power of the plan quarter that covers the current time (hold shows "Hold (no action)"), or "-" when no quarter covers it. The "Next planned actions" card lists only later quarters with a charge, discharge or export action (and runs of the battery covering the house load), each with its local start time as HH:MM; the quarter in progress is never listed there, so a later export is not mistaken for the current action.
+The "Current decision" card on the plan view shows the state of the decision explanation (the short form), then the action in the dashboard language (for example "Hold" or "Charge"; an unknown value is shown as is), then the full explanation from `text_full_en` (`text_full_nl` in a Dutch dashboard) when it is not empty and differs from the state; an older sensor without that attribute shows no extra line. It also has a "Now (this quarter)" line: the action and battery power of the plan quarter that covers the current time (hold shows "Hold (no action)"), or "-" when no quarter covers it. The "Next planned actions" card lists only later quarters with a charge, discharge or export action (and runs of the battery covering the house load), each with its local start time as HH:MM; the quarter in progress is never listed there, so a later export is not mistaken for the current action.
 
 When the plan holds the battery today for a better price tomorrow, the decision explanation ends with one estimate line: the best price left today against tomorrow, the kWh moved and the net value after efficiency and wear. It is display only: it sends no notification and changes no setting, and it is left out when tomorrow has no better price or any input is missing.
 
@@ -66,7 +66,9 @@ The "Reserve and outages" view also has a "Recovery and reserve" card with the r
 
 ## Net return, savings and payback
 
-The financial view shows, next to the net return cards, a card with the net return after wear and the savings versus no battery and versus self-consumption. The "Payback" card lists the payback in years in total and per device that has an investment amount. Only the battery has a measured return, so a payback that cannot be computed (for example `no_realised_benefit` or `no_investment_configured`) shows the reason text from the `unavailable_reason_text` attribute of the sensor, never a bare unknown.
+The financial view shows, next to the net return cards, a card with the net return after wear and the savings versus no battery and versus self-consumption. The "Payback" card lists the payback in years in total and per device that has an investment amount. Only the battery has a measured return, so a payback that cannot be computed (for example `no_realised_benefit` or `no_investment_configured`) shows the reason text from the `unavailable_reason_text` attribute of the sensor, never a bare unknown. Per component present (solar panels, battery, boiler) an "Investment" card shows the investment, a labelled "Realised" block (net saving, paid back, annual return) and a labelled "Forecast" block (remaining payback time, annual return). Each value is read from the payback sensor's attributes; while the sensor reports none, the card shows its reason (`annual_return_reason`, `forecast_reason` or `unavailable_reason_text`), never an amount of its own.
+
+The financial view also has a finance card with every figure for seven periods (today, yesterday, this month, last month, this year, last year, since start), in two tables that never share a total: "Realised" (metered cash: bill saving, feed-in revenue, wear cost, net return, plus the battery loss as an information row) and "Theoretical" (solar benefit, battery benefit, EMS extra; each compared with a reference scenario). The today column is always marked "not final", because the day is not sealed yet. A second card, "Month and year comparison", puts this month next to last month and this year next to last year with the difference and a text bar per value. Both cards only read the finance figures; they never change the plan. Definitions and the reconciliation are in the economics page, section "The six separated figures".
 
 ```yaml
 type: horizontal-stack
@@ -80,6 +82,12 @@ cards:
     stat_type: state
     name: Net return this month
 ```
+
+The "Expected today and tomorrow" view also has an "Expected EV charging" card. While no car is connected or the charging pattern is not reliable yet, the sensors stay unknown on purpose and the card prints the reason (`unavailable_reason_text`, with `unavailable_reason` as fallback) instead of a bare unknown.
+
+## Entities that are not part of the integration
+
+This integration does not create `sensor.alpha_ems_battery_savings_today`, `sensor.alpha_ems_trade_result`, `input_number.alpha_ems_trade_result` or `automation.alpha_ems_daily_battery_accounting`. Use the net return today sensor and the `last_campaign_trade_result_eur` attribute instead. If these entities exist on your system, they most likely come from your own Home Assistant package (this is not confirmed). Such entities are stale by design and you can remove them from your dashboard by hand. The integration never writes to them.
 
 ## Solve time and plan cost
 
@@ -157,12 +165,15 @@ boiler, outage management). The recommended route is the automatic dashboard
 by the device name or by translated entity ids. Use the manual export only if you switch
 `auto_dashboard` off. Paste it into a dashboard in raw configuration mode.
 
-The export hardcodes the prefix `sensor.alpha_ems_`, but the real prefix follows the device
-name: a device named "Alpha EMS Manager" gives `sensor.alpha_ems_manager_*`. Older sensors
+The export uses the prefix `sensor.alpha_ems_` of a default install (device name "Alpha EMS"),
+but the real prefix follows the device name: a device named "Alpha EMS Manager" gives `sensor.alpha_ems_manager_*`. Older sensors
 can also have translated object ids (for example in Dutch). If cards show "entity not found",
 find your real ids under Settings > Devices & services > Alpha EMS > entities, or in
-Developer tools > States filtered on the device name, then search and replace the prefix in
-the YAML. Remove the cards for equipment you do not have.
+Developer tools > States filtered on the device name. For a renamed device, generate a matching
+file instead of editing the YAML:
+`python scripts/export_dashboard.py --prefix alpha_ems_manager_ --output my-dashboard.yaml`
+(`--prefix` requires `--output`, the committed file is not touched, and `--check` cannot be
+combined with either option). Add `--json <path>` for the same dashboard as JSON. Remove the cards for equipment you do not have.
 
 The file is generated: do not edit it by hand. Run `python scripts/export_dashboard.py` to
 rewrite it after the generator changes; a test checks that the committed file equals the

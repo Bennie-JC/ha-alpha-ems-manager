@@ -11,8 +11,10 @@ the row and is not part of the comparison.
 A KPI is ``known`` only with at least ``PERFORMANCE_MIN_DAYS`` usable days. A
 missing field is never read as zero.
 
-The forecast-error KPIs (load and PV bias and WAPE) read the champion error
-trend over the same closed days and do not depend on the finance assumptions.
+The PV forecast-error KPIs read the champion error trend over the same closed
+days; the load bias and WAPE KPIs come from the forecast history with the
+shared pooled definition and carry its name. Neither depends on the finance
+assumptions.
 ``forecast_regret_share`` uses the equal-assumption rows. A day without an
 actual sum (old shape) or a row without ``missed_forecast_eur`` is not counted.
 
@@ -38,7 +40,12 @@ from datetime import date, datetime, timedelta, tzinfo
 from typing import Any
 
 from ..ev.plan_compare import compare_session, session_actual_cost
-from ..forecast.error_trend import LOAD_CHAMPION_ID, PV_CORRECTION_ID, ErrorTrend
+from ..forecast.error_trend import PV_CORRECTION_ID, ErrorTrend
+from ..forecast.load_metric import (
+    LOAD_BIAS_DEFINITION_NAME,
+    pooled_bias_pct,
+    window_stats,
+)
 from .day_history import BACKFILL_PREFIX, FinanceDay
 from .hold_settlement import decode_settlement
 from .recurring_faults import recurring_faults
@@ -65,7 +72,7 @@ FORECAST_KPIS = (
     "forecast_regret_share",
     "plan_execution_deviation",
 )
-_CHAMPIONS = (("load", LOAD_CHAMPION_ID), ("pv", PV_CORRECTION_ID))
+_CHAMPIONS = (("pv", PV_CORRECTION_ID),)
 
 RecurringFn = Callable[..., dict[str, Any]]
 
@@ -147,10 +154,54 @@ def _wape_kpi(days: list[tuple[Any, ...]]) -> dict[str, Any]:
     return _kpi(round(100.0 * sum(a for a, _ in full) / actual, 4), len(full), None)
 
 
-def _forecast_error_kpis(
-    trend: ErrorTrend | None, first: date, last: date
+def _load_kpis(
+    history_days: Mapping[date, Mapping[str, Any]] | None, first: date, last: date
 ) -> dict[str, dict[str, Any]]:
-    out: dict[str, dict[str, Any]] = {}
+    """Load bias and WAPE from the forecast history, with the shared definition."""
+    rows: list[Mapping[str, Any]] = []
+    try:
+        rows = [
+            history_days[d]
+            for d in sorted(history_days or {})
+            if first <= d <= last and history_days[d]
+        ]
+    except Exception:
+        rows = []
+    bias: dict[str, Any]
+    wape: dict[str, Any]
+    if not rows:
+        bias, wape = _unknown("not_recorded"), _unknown("not_recorded")
+    else:
+        n, wape_percent = window_stats(rows)  # type: ignore[arg-type]
+        if n == 0:
+            bias, wape = _unknown("not_recorded"), _unknown("not_recorded")
+        elif n < PERFORMANCE_MIN_DAYS:
+            bias = _unknown("insufficient_days", n)
+            wape = _unknown("insufficient_days", n)
+        else:
+            pooled = pooled_bias_pct(rows)  # type: ignore[arg-type]
+            bias = (
+                _unknown("zero_actual", n)
+                if pooled is None
+                else _kpi(round(pooled, 2), n, None)
+            )
+            wape = (
+                _unknown("zero_actual", n)
+                if wape_percent is None
+                else _kpi(round(wape_percent, 2), n, None)
+            )
+    bias["definition"] = LOAD_BIAS_DEFINITION_NAME
+    wape["definition"] = LOAD_BIAS_DEFINITION_NAME
+    return {"load_bias_pct": bias, "load_wape_pct": wape}
+
+
+def _forecast_error_kpis(
+    trend: ErrorTrend | None,
+    first: date,
+    last: date,
+    history_days: Mapping[date, Mapping[str, Any]] | None = None,
+) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = dict(_load_kpis(history_days, first, last))
     for quantity, fid in _CHAMPIONS:
         days: list[tuple[Any, ...]] = []
         if trend is not None:
@@ -322,8 +373,9 @@ def _window(
     trend: ErrorTrend | None = None,
     hold_days: dict[date, list[float]] | None = None,
     decision_rows: Iterable[Mapping[str, Any]] = (),
+    history_days: Mapping[date, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    block = _finance_window(rows, today, size, recurring_fn, trend)
+    block = _finance_window(rows, today, size, recurring_fn, trend, history_days)
     last = today - timedelta(days=1)
     first = today - timedelta(days=size)
     block["settled_holds"] = _settled_holds(hold_days or {}, first, last)
@@ -378,6 +430,7 @@ def _finance_window(
     size: int,
     recurring_fn: RecurringFn,
     trend: ErrorTrend | None = None,
+    history_days: Mapping[date, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     last = today - timedelta(days=1)
     first = today - timedelta(days=size)
@@ -400,7 +453,7 @@ def _finance_window(
     }
     block["backfilled_days"] = sum(1 for r in kept.values() if _is_backfilled(r))
     block.update(_exclusion_diagnostics(in_window, reference, kept.values()))
-    fc = _forecast_error_kpis(trend, first, last)
+    fc = _forecast_error_kpis(trend, first, last, history_days)
     fc["plan_execution_deviation"] = _unknown("not_recorded_per_day")
     if len(kept) < PERFORMANCE_MIN_DAYS:
         reason = "no_rows_in_window" if not in_window else "insufficient_days"
@@ -515,6 +568,7 @@ def build_performance_windows(
     ev_sessions: Iterable[Any] | None = None,
     prices: Mapping[datetime, float] | None = None,
     tz: tzinfo | None = None,
+    history_days: Mapping[date, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Per window 7/14/30: coverage, exclusions, the ten KPIs and settled holds.
 
@@ -526,8 +580,11 @@ def build_performance_windows(
     ``decision_rows`` are the stored decision rows (dicts with ``date`` and
     ``holds``); without them ``settled_holds`` is ``unknown``.
 
-    ``trend`` is the champion error trend (read-only); without it the
+    ``trend`` is the champion error trend (read-only); without it the PV
     forecast-error KPIs are ``unknown`` with reason ``not_recorded``.
+    ``history_days`` are the forecast-history summaries by day; the load KPIs
+    use them with the shared definition (``LOAD_BIAS_DEFINITION_NAME``), and
+    without them they are ``unknown`` with ``not_recorded``.
     """
     rows: dict[date, FinanceDay] = {}
     for d in finance_days:
@@ -541,7 +598,14 @@ def build_performance_windows(
     out: dict[str, Any] = {}
     for size in PERFORMANCE_WINDOWS:
         block = _window(
-            rows, today, size, recurring_fn, trend, hold_days, decision_rows
+            rows,
+            today,
+            size,
+            recurring_fn,
+            trend,
+            hold_days,
+            decision_rows,
+            history_days,
         )
         block["ev_sessions"] = ev_session_kpis(sessions, today, size, prices, tz)
         out[str(size)] = block

@@ -397,3 +397,28 @@ async def test_economics_form_with_only_the_legacy_key_changes_no_stored_key(
     assert after.get("battery_expected_life_cycles") == before.get(
         "battery_expected_life_cycles"
     )
+
+
+@pytest.mark.parametrize("stored", [None, "sensor.p1_l1"])
+async def test_economics_phase_sensor_fields_serialise_and_submit(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored
+) -> None:
+    """The three optional phase sensors serialise with a None or a stored value."""
+    keys = [f"grid_phase_power_entity_l{n}" for n in (1, 2, 3)]
+    options = dict(setup_integration.options)
+    options.update(dict.fromkeys(keys, stored))
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    result = await _open(hass, setup_integration.entry_id, "economics")
+    names = {str(k) for k in result["data_schema"].schema}
+    assert set(keys) <= names
+    assert {f"clear_{key}" for key in keys} <= names
+    fields = _serialise(result)
+    by_name = {f["name"]: f for f in fields}
+    for key in keys:
+        shown = by_name[key].get("description", {}).get("suggested_value")
+        assert shown == stored
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], _defaults(fields)
+    )
+    assert not result.get("errors"), result.get("errors")
+    assert result["type"] is FlowResultType.CREATE_ENTRY

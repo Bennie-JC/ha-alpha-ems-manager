@@ -14,7 +14,12 @@ from datetime import UTC, datetime
 from typing import Any, Final
 from zoneinfo import ZoneInfo
 
-from ..execution.translate import ACTION_CHARGE, ACTION_DISCHARGE, ACTION_HOLD
+from ..execution.translate import (
+    ACTION_CHARGE,
+    ACTION_DISCHARGE,
+    ACTION_EXPORT,
+    ACTION_HOLD,
+)
 
 SCHEMA: Final = 1
 TIMEZONE: Final = "Europe/Amsterdam"
@@ -179,7 +184,9 @@ def _trace_events(
             hold = _hold_event(trace, at, soc_start, soc_end)
             if hold is not None:
                 events.append(hold)
-        if action == ACTION_DISCHARGE and not trace.get("measured_reason"):
+        if action in (ACTION_DISCHARGE, ACTION_EXPORT) and not trace.get(
+            "measured_reason"
+        ):
             discharged = _discharge_kwh(trace)
             if discharged is not None and discharged >= PRACTICE_DISCHARGE_MIN_KWH:
                 events.append(
@@ -187,6 +194,7 @@ def _trace_events(
                         "kind": KIND_DISCHARGE_EXECUTED,
                         "at": at,
                         "evidence": {
+                            "planned_action": action,
                             "planned_kwh": _num(trace.get("planned_battery_kwh")),
                             "measured_kwh": round(-discharged, 4),
                             "soc_start_pct": soc_start,

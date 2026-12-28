@@ -24,6 +24,16 @@ SafeBehaviour = Literal["none", "truncate_horizon", "block_arbitrage"]
 REGIME_NETTING: Regime = "netting_2026"
 REGIME_POST_NETTING: Regime = "post_netting_2027"
 
+
+def regime_of(local_date: date) -> Regime:
+    """Tariff regime of a local date (netting before 2027-01-01)."""
+    return (
+        REGIME_NETTING
+        if netting_active_at(local_date, DUTCH_RULES)
+        else REGIME_POST_NETTING
+    )
+
+
 # Worst last; a presentation order only.
 _STATUS_ORDER: tuple[TariffStatus, ...] = (
     "confirmed",

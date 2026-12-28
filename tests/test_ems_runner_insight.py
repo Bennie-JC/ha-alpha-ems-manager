@@ -765,3 +765,38 @@ def test_load_source_reaches_diagnostics_from_the_real_refresh(expected, monkeyp
     report = diagnostics._load_components_report(coord)
     assert report["load_source"]["source"] == expected
     assert report["load_source"]["promotion_gate_switched"] is False
+
+
+def test_terminal_detail_is_shadow_only_and_reproduces_the_plan_figures(monkeypatch):
+    """Mode: shadow. The plan and the dispatch targets are identical with and
+    without the new snapshot inputs; the published blocks reproduce the totals."""
+    real = ems_runner.build_snapshot
+
+    def run(strip: bool):
+        def spy(*args, **kwargs):
+            if strip:
+                kwargs.pop("terminal", None)
+                kwargs.pop("soc_lo_kwh", None)
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(ems_runner, "build_snapshot", spy)
+        coord = _live_coordinator("ems_lp")
+        targets = asyncio.run(live_targets(coord, NOW, _view()))
+        return coord, targets
+
+    plain, plain_targets = run(strip=True)
+    full, full_targets = run(strip=False)
+    assert plain.insight.plan_terminal_detail is None
+    assert full.ems_shadow.last_outcome.plan == plain.ems_shadow.last_outcome.plan
+    assert full_targets == plain_targets
+    detail = dict(full.insight.plan_terminal_detail)
+    breakdown = dict(full.insight.plan_objective_breakdown)
+    value = min(
+        a + s * detail["x_kwh"]
+        for a, s in zip(detail["intercepts_eur"], detail["slopes_eur_kwh"], strict=True)
+    )
+    assert full.insight.plan_terminal_value_eur == pytest.approx(value, abs=1e-6)
+    assert full.insight.plan_net_cost_eur == pytest.approx(
+        breakdown["import_eur"] + breakdown["export_eur"] + breakdown["wear_eur"]
+    )
+    assert detail["slopes_eur_kwh"][0] == full.insight.plan_terminal_slope_eur_kwh

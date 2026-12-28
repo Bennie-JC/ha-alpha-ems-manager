@@ -722,3 +722,19 @@ def test_running_session_on_the_generic_adapter_is_left_running():
     asyncio.run(runner._write_ev(coord))
     assert _calls(hass) == []
     assert runner.ev_write.session_decision == "left_running"
+
+
+def test_intent_off_after_the_target_stops_a_charging_car_once():
+    hass = _hass({SWITCH: "on"})
+    _, state = _write(hass, SWITCH_ONLY)
+    hass.services.async_call.reset_mock()
+    later = NOW + timedelta(seconds=400)
+    off = _intent(0.0, on=False)
+    result, state = _write(hass, SWITCH_ONLY, off, state, now=later)
+    assert result.status == "written"
+    assert _calls(hass) == [("switch", "turn_off", {"entity_id": SWITCH})]
+    hass.services.async_call.reset_mock()
+    again = later + timedelta(seconds=400)
+    result, _ = _write(hass, SWITCH_ONLY, off, state, now=again)
+    assert result.status == "unchanged"
+    hass.services.async_call.assert_not_called()

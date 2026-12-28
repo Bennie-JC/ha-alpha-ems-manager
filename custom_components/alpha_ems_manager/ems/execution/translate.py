@@ -29,6 +29,8 @@ from ...const import (
     BATTERY_STATE_PV_OFF,
     BATTERY_STATE_PV_ONLY_CHARGE,
     CONTROL_MIN_DWELL_STEPS,
+    NO_CHARGE,
+    OTHER_INTENT,
 )
 from ..optimizer.result import PlanResult, StepPlan
 
@@ -50,12 +52,10 @@ ACTION_SELF_CONSUME = "self_consume"
 
 NOT_SUPPORTED = "lp_action_not_supported"
 BELOW_MINIMUM = "below_minimum_delivery"
-NO_CHARGE = "lp_no_charge"
 GRID_CHARGING_DISABLED = "grid_charging_disabled"
 PV_CHARGE_NOT_STEERABLE = "pv_charge_not_steerable"
 SELF_CONSUME = "lp_self_consume"
 PV_EXPORT = "lp_pv_export"
-OTHER_INTENT = "lp_other_intent"
 SIMULTANEOUS_BATTERY = "lp_simultaneous_battery"
 #: A row was smoothed to hold because the plan changed battery state inside the
 #: minimum dwell, or switched directly between states that must pass through hold.
@@ -369,12 +369,75 @@ def _fill_dwell_gaps(
     return tuple(out)
 
 
+def _shift_charge_runs(
+    lp_rows: tuple[RowSpec, ...], rows: tuple[RowSpec, ...]
+) -> tuple[RowSpec, ...]:
+    """Move a charge run that follows a plain hold gap one quarter earlier.
+
+    Pattern: executable charge row i-1, plain hold row i, row i+1 smoothed from an
+    executable LP charge, and LP rows i+1..j all executable charge. Rows i..j-1
+    take the energy of LP rows i+1..j (power stays within an existing LP charge
+    row) and row j becomes a plain hold, so the LP charge energy is kept. A shift
+    that makes ``battery_transition_issues`` report a new issue is dropped.
+    """
+    out = list(rows)
+
+    def lp_charge(k: int) -> bool:
+        return (
+            row_battery_state(lp_rows[k]) == BATTERY_STATE_CHARGE
+            and lp_rows[k].action == ACTION_CHARGE
+        )
+
+    for i in range(1, len(out) - 1):
+        prev, gap, nxt = out[i - 1], out[i], out[i + 1]
+        if not (
+            row_battery_state(prev) == BATTERY_STATE_CHARGE
+            and gap.action == ACTION_HOLD
+            and gap.not_executable == NO_CHARGE
+            and nxt.not_executable == DWELL_SMOOTHED
+            and lp_charge(i + 1)
+        ):
+            continue
+        j = i + 1
+        while j + 1 < len(out) and lp_charge(j + 1):
+            j += 1
+        trial = list(out)
+        for k in range(i, j):
+            src = lp_rows[k + 1]
+            trial[k] = replace(
+                out[k],
+                action=ACTION_CHARGE,
+                battery_kwh=src.battery_kwh,
+                grid_authorised_kwh=src.grid_authorised_kwh,
+                grid_export_target_kwh=src.grid_export_target_kwh,
+                desired_grid_kw=src.desired_grid_kw,
+                not_executable=None,
+                gap_filled=True,
+            )
+        trial[j] = replace(
+            out[j],
+            action=gap.action,
+            battery_kwh=gap.battery_kwh,
+            grid_authorised_kwh=gap.grid_authorised_kwh,
+            grid_export_target_kwh=gap.grid_export_target_kwh,
+            desired_grid_kw=gap.desired_grid_kw,
+            not_executable=NO_CHARGE,
+            gap_filled=False,
+        )
+        old = {n for n, _ in battery_transition_issues(map(row_battery_state, out))}
+        new = {n for n, _ in battery_transition_issues(map(row_battery_state, trial))}
+        if new <= old:
+            out = trial
+    return tuple(out)
+
+
 def plan_to_quarter_rows(
     plan: PlanResult,
     now: datetime,
     allow_grid_charging: bool = True,
     smooth_battery_states: bool = True,
     pv_charge_executable: bool = False,
+    dwell_run_shift: bool = False,
 ) -> tuple[RowSpec, ...]:
     """Return one row per plan step, step 0 starting on the quarter of ``now``.
 
@@ -388,6 +451,10 @@ def plan_to_quarter_rows(
     hold row marked ``battery_dwell_smoothed``, so it is never silent.
     When a plain hold quarter separates two charge quarters and the second one is
     smoothed, the hold gap takes over its energy (``gap_filled``).
+    With ``dwell_run_shift`` (default off) a charge run that follows a plain hold
+    gap and that smoothing cut is moved one quarter earlier, so the LP charge
+    energy is kept; the last quarter of the run becomes a plain hold
+    (``_shift_charge_runs``). The default output is unchanged.
     ``smooth_battery_states`` False returns the rows as the LP planned them.
     """
     first = _floor_quarter(now)
@@ -404,7 +471,8 @@ def plan_to_quarter_rows(
     )
     if not smooth_battery_states:
         return rows
-    return _fill_dwell_gaps(rows, _smooth_battery_states(rows))
+    out = _fill_dwell_gaps(rows, _smooth_battery_states(rows))
+    return _shift_charge_runs(rows, out) if dwell_run_shift else out
 
 
 def rows_for_intent(rows: Iterable[RowSpec], intent: str) -> tuple[RowSpec, ...]:

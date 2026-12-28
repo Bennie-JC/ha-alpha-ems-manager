@@ -43,8 +43,21 @@ Every entry has the same keys:
   benefit of the charge is below the minimum; `reason` is `below_min_benefit`.
 - `refusal`: the writer held a write back; `reason` is the writer's reason
   (for example `min_interval`).
-- `charge_not_started`: a planned charge did not start; `reason` is the
-  not-started reason, once per quarter and reason.
+- `charge_not_started`: a planned grid charge did not start; `reason` is the
+  not-started reason, once per quarter and reason. Reasons:
+  - `no_soc_headroom`: the battery was already at or above the level the plan
+    charges to.
+  - `no_ownership`: the charge was booked without a run that belongs to this
+    integration.
+  - `no_schedule_row`: the plan has a charge for this quarter, but the execution
+    schedule has no row for it.
+  - `nothing_to_command`: the safety check found no command to send for the
+    planned charge quarter.
+
+  The matching `dispatch_gap_records` entry (kind `charge_not_started`) also has
+  an `explanation` field: one plain-language sentence per reason
+  (`CHARGE_NOT_STARTED_EXPLANATION`). The `explanation` is on that gap record
+  only; the decision log entry keeps the fixed key set above.
 
 ## Sources
 

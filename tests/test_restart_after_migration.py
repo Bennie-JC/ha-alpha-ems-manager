@@ -73,7 +73,12 @@ async def test_migration_that_changes_options_sets_a_token(hass: HomeAssistant):
 
 async def test_migration_without_option_change_sets_no_token(hass: HomeAssistant):
     entry = MockConfigEntry(
-        domain=DOMAIN, version=2, minor_version=14, data={}, options={}
+        domain=DOMAIN,
+        version=2,
+        minor_version=16,
+        data={},
+        # The 2.16 -> 2.17 step adds these when missing; present, it changes nothing.
+        options={"inverter_ac_max_kw": 10.0, "inverter_model": "SMILE-G3-T10"},
     )
     entry.add_to_hass(hass)
     assert await async_migrate_entry(hass, entry) is True

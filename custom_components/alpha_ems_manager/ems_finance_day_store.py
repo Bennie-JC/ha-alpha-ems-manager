@@ -3,8 +3,9 @@
 One ``.storage`` document per entry, ``{"days": {day: row}}``, where a row is
 the dict of ``ems.insight.day_history.encode_row``. A row is written once, when
 the day is sealed, and is never replaced: a different row for a sealed date is
-ignored and counted. The newest ``FINANCE_DAY_RETENTION_DAYS`` days are kept,
-counted back from the newest stored date.
+ignored and counted. Rows are kept permanently: a row more than
+``FINANCE_DAY_RETENTION_DAYS`` days behind the newest stored date only loses its
+``cycle_details`` (compaction); every financial field stays.
 
 A document that cannot be read, or that carries a newer version than this code
 knows, loads empty and read-only: nothing is written and the file on disk stays
@@ -31,6 +32,7 @@ from .const import (
 )
 from .ems.insight.day_history import (
     BACKFILL_PREFIX,
+    BENEFIT_FIELDS,
     CYCLE_FIELDS,
     DICT_EXTRA_FIELDS,
     EVALUATION_FIELDS,
@@ -41,6 +43,9 @@ from .ems.insight.day_history import (
     REASON_NO_INPUT,
     REASON_SUM_CHECK_FAILED,
     SUM_CHECK_FAILED,
+    build_month_records,
+    build_year_records,
+    decode_row,
     delta_basis_gap,
     idle_residual,
     sum_check,
@@ -69,8 +74,23 @@ WEAR_COMPLETION_FIELDS = (
 )
 
 #: Every field that may differ between the sealed row and a completed row.
+#: Flows a statistics repair may fill on an existing row (never ev/boiler/loss).
+REPAIR_FLOW_FIELDS = (
+    "import_kwh",
+    "export_kwh",
+    "charge_dc_kwh",
+    "discharge_dc_kwh",
+    "pv_kwh",
+    "load_kwh",
+)
+#: ``reasons`` key and value that record a finished statistics repair of a row.
+REPAIR_MARKER = "statistics_backfill"
+REPAIR_MARKER_VALUE = "repaired"
 _LATE_FIELDS = (
     "shadow_missed",
+    "regime",
+    "data_source",
+    "tax_year",
     "planned_net_cost_eur",
     *CYCLE_FIELDS,
     *SPLIT_FIELDS,
@@ -82,6 +102,8 @@ _LATE_FIELDS = (
     "load_basis_offset_eur",
     "meter_basis_diff_kwh",
     "meter_basis_diff_eur",
+    "meter_basis_source",
+    "meter_basis_day_reason",
     "battery_standby_kwh",
     "battery_standby_eur",
     "boiler_kwh",
@@ -92,7 +114,19 @@ _LATE_FIELDS = (
     *IDLE_RESIDUAL_FIELDS,
 )
 
+#: Keys the version 3 migration adds as ``None`` to every stored row.
+V3_FIELDS = (*BENEFIT_FIELDS, "regime", "data_source", "coverage")
+
 _LOGGER = logging.getLogger(__name__)
+
+# Reasons of a sealed row's ``planned_net_cost_eur`` the repair pass may redo, and
+# the ``reasons`` key that keeps the first one (no new column, no schema bump).
+REPAIRABLE_PLANNED_COST_REASONS = (
+    "no_input",
+    "no_issued_plan",
+    "issued_coverage_below_min",
+)
+PLANNED_COST_PREVIOUS_KEY = "planned_net_cost_eur_previous"
 
 
 class _FinanceBackend(Store[dict[str, Any]]):
@@ -115,6 +149,15 @@ class _FinanceBackend(Store[dict[str, Any]]):
                     if isinstance(row, dict):
                         for name in CYCLE_FIELDS:
                             row.setdefault(name, None)
+        if old_major_version < 3:
+            # Version 3 adds the benefit, source and coverage fields: old rows
+            # carry ``None`` (unknown), never 0. ``regime`` already exists.
+            days = old_data.get("days") if isinstance(old_data, dict) else None
+            if isinstance(days, dict):
+                for row in days.values():
+                    if isinstance(row, dict):
+                        for name in V3_FIELDS:
+                            row.setdefault(name, None)
         return old_data
 
 
@@ -133,6 +176,27 @@ class FinanceDayStore:
         self._read_only = False
         self._ignored = 0
         self._cycle_doc: dict[str, Any] | None = None
+        self._months: dict[str, dict[str, Any]] = {}
+        self._years: dict[str, dict[str, Any]] = {}
+        self._backfill: dict[str, Any] | None = None
+
+    @property
+    def backfill(self) -> dict[str, Any] | None:
+        """The statistics backfill marker (``first``, ``last``), or None: never run."""
+        return None if self._backfill is None else dict(self._backfill)
+
+    def set_backfill(self, first: str, last: str) -> bool:
+        """Record the date range the backfill covered; False when refused."""
+        if self._read_only:
+            return False
+        date.fromisoformat(first)
+        date.fromisoformat(last)
+        new = {"first": first, "last": last}
+        if new != self._backfill:
+            self._backfill = new
+            self._dirty = True
+            self.schedule_save()
+        return True
 
     @property
     def cycle_doc(self) -> dict[str, Any] | None:
@@ -165,6 +229,9 @@ class FinanceDayStore:
         """Load the document; an unreadable or newer one leaves the store read-only."""
         self._days = {}
         self._cycle_doc = None
+        self._months = {}
+        self._years = {}
+        self._backfill = None
         self._dirty = False
         self._read_only = False
         try:
@@ -190,6 +257,7 @@ class FinanceDayStore:
             )
             return
         self._days = {k: dict(v) for k, v in days.items()}
+        self._prune()
         # Additive document key; anything unusable is ignored, never fatal.
         cycles = raw.get("cycles")
         by_day = cycles.get("by_day") if isinstance(cycles, dict) else None
@@ -200,6 +268,75 @@ class FinanceDayStore:
             for k, v in by_day.items()
         ):
             self._cycle_doc = copy.deepcopy(cycles)
+        # Additive ``periods`` key (same version-3 document); unusable shape is
+        # ignored and the records are rebuilt from the day rows when a month closes.
+        marker = raw.get("backfill")
+        if isinstance(marker, dict):
+            try:
+                first, last = str(marker["first"]), str(marker["last"])
+                date.fromisoformat(first)
+                date.fromisoformat(last)
+                self._backfill = {"first": first, "last": last}
+            except (KeyError, ValueError):
+                self._backfill = None  # unusable marker: never run
+        periods = raw.get("periods")
+        if isinstance(periods, dict):
+            months, years = periods.get("months"), periods.get("years")
+            if all(
+                isinstance(sec, dict)
+                and all(
+                    isinstance(k, str) and isinstance(v, dict) for k, v in sec.items()
+                )
+                for sec in (months, years)
+            ):
+                self._months = copy.deepcopy(months)
+                self._years = copy.deepcopy(years)
+
+    def period_records(self) -> dict[str, dict[str, dict[str, Any]]]:
+        """Copy of the stored month and year records (``months``, ``years``)."""
+        return {
+            "months": copy.deepcopy(self._months),
+            "years": copy.deepcopy(self._years),
+        }
+
+    def rebuild_periods(self, month: str | None) -> bool:
+        """Replace the record of ``YYYY-MM`` and its year from the stored rows.
+
+        Always recomputed (never added on top of the earlier record): the month
+        from its day rows, the year from its month records. ``None`` or a month
+        without rows changes nothing. Returns whether a record changed.
+        """
+        if self._read_only or not month:
+            return False
+        decoded = []
+        for day in sorted(self._days):
+            if day[:7] == month:
+                row = decode_row(self._days[day])
+                if row is not None:
+                    decoded.append(row)
+        if not decoded:
+            return False
+        record = build_month_records(decoded).get(month)
+        if record is None:
+            return False
+        changed = self._months.get(month) != record
+        if changed:
+            self._months[month] = record
+        year = month[:4]
+        year_record = build_year_records(
+            {k: v for k, v in self._months.items() if k[:4] == year}
+        ).get(year)
+        if year_record is not None and self._years.get(year) != year_record:
+            self._years[year] = year_record
+            changed = True
+        if changed:
+            self._dirty = True
+            self.schedule_save()
+        return changed
+
+    def has_month_record(self, month: str) -> bool:
+        """Whether a month record is stored for ``YYYY-MM``."""
+        return month in self._months
 
     def days(self) -> list[str]:
         """Return every stored day, oldest first."""
@@ -219,7 +356,7 @@ class FinanceDayStore:
 
         A date that already has a row keeps it: an identical row is a no-op
         (True), a different one is ignored and counted (False). A read-only
-        store and a day older than the retention are refused.
+        store is refused. Old dates are accepted; rows are never deleted by age.
         """
         date.fromisoformat(day)
         if self._read_only:
@@ -246,8 +383,6 @@ class FinanceDayStore:
             if existing == row or masked == incoming:
                 return True
             self._ignored += 1
-            return False
-        if day < self._cutoff(day):
             return False
         self._days[day] = dict(row)
         self._dirty = True
@@ -294,14 +429,44 @@ class FinanceDayStore:
             self.schedule_save()
         return changed
 
+    def note_previous_planned_reason(self, day: str) -> bool:
+        """Keep the open repairable reason of a row under ``..._previous`` (once).
+
+        Only a row without a value whose reason is one of
+        ``REPAIRABLE_PLANNED_COST_REASONS`` is marked, and only while the key is
+        absent, so the first reason survives repeated repairs.
+        """
+        if self._read_only:
+            return False
+        row = self._days.get(day)
+        if row is None or row.get("planned_net_cost_eur") is not None:
+            return False
+        reasons = row.setdefault("reasons", {})
+        old = reasons.get("planned_net_cost_eur")
+        if old not in REPAIRABLE_PLANNED_COST_REASONS:
+            return False
+        if PLANNED_COST_PREVIOUS_KEY in reasons:
+            return False
+        reasons[PLANNED_COST_PREVIOUS_KEY] = str(old)
+        self._dirty = True
+        self.schedule_save()
+        return True
+
     def complete_planned_cost(
-        self, day: str, value: float | None, reason: str = ""
+        self,
+        day: str,
+        value: float | None,
+        reason: str = "",
+        *,
+        repair: bool = False,
     ) -> bool:
         """Complete ``planned_net_cost_eur`` of an existing row once the regret exists.
 
         A finite ``value`` is set only while the field is ``None`` (its reason is
         removed). Without a value the reason replaces ``regret_not_stored`` only;
         a figure already present and every other reason stay. Never writes 0.
+        With ``repair`` (the gap-tolerant repair pass) the reasons
+        ``no_issued_plan`` and ``issued_coverage_below_min`` are replaceable too.
         """
         if self._read_only:
             return False
@@ -318,6 +483,7 @@ class FinanceDayStore:
             None,
             "no_input",
             "regret_not_stored",
+            *(REPAIRABLE_PLANNED_COST_REASONS if repair else ()),
         ):
             if reasons.get("planned_net_cost_eur") == reason:
                 return False
@@ -386,6 +552,50 @@ class FinanceDayStore:
             self._dirty = True
             self.schedule_save()
         return changed
+
+    def repair_flow_fields(
+        self,
+        day: str,
+        values: Mapping[str, Any],
+        reasons: Mapping[str, str] | None = None,
+    ) -> bool:
+        """Fill ``None`` day kWh flows of an existing row from statistics, once.
+
+        Only keys of ``REPAIR_FLOW_FIELDS`` that are ``None`` on the row and have
+        a finite number in ``values`` are set (their ``no_input`` reason is
+        removed); an existing value, every other field, an unknown day and a
+        read-only store stay untouched. A flow that stays ``None`` keeps its
+        reason, or gets the one in ``reasons`` when it has none. The row is then
+        marked ``reasons[REPAIR_MARKER]`` so a later run skips it. Returns
+        whether anything changed.
+        """
+        if self._read_only:
+            return False
+        row = self._days.get(day)
+        if row is None:
+            return False
+        row_reasons = row.get("reasons")
+        if not isinstance(row_reasons, dict):
+            row_reasons = row["reasons"] = {}
+        if REPAIR_MARKER in row_reasons:
+            return False
+        for name in REPAIR_FLOW_FIELDS:
+            if row.get(name) is not None:
+                continue
+            value = (values or {}).get(name)
+            if (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and math.isfinite(value)
+            ):
+                row[name] = float(value)
+                row_reasons.pop(name, None)
+            elif name not in row_reasons and (reasons or {}).get(name):
+                row_reasons[name] = str((reasons or {})[name])
+        row_reasons[REPAIR_MARKER] = REPAIR_MARKER_VALUE
+        self._dirty = True
+        self.schedule_save()
+        return True
 
     def complete_efficiency_source(
         self, day: str, label: str | None, reason: str | None = None
@@ -584,12 +794,12 @@ class FinanceDayStore:
         ).isoformat()
 
     def _prune(self) -> None:
+        """Compact old rows: drop ``cycle_details`` only, never delete a row."""
         cutoff = self._cutoff()
-        old = [d for d in self._days if d < cutoff]
-        for day in old:
-            del self._days[day]
-        if old:
-            self._dirty = True
+        for day, row in self._days.items():
+            if day < cutoff and row.get("cycle_details") is not None:
+                self._days[day] = {**row, "cycle_details": None}
+                self._dirty = True
 
     def schedule_save(self) -> None:
         """Schedule a delayed save when something changed."""
@@ -600,6 +810,10 @@ class FinanceDayStore:
         data: dict[str, Any] = {"days": self._days}
         if self._cycle_doc is not None:
             data["cycles"] = self._cycle_doc
+        if self._months or self._years:
+            data["periods"] = {"months": self._months, "years": self._years}
+        if self._backfill is not None:
+            data["backfill"] = self._backfill
         return data
 
     async def async_flush(self) -> None:
@@ -611,5 +825,8 @@ class FinanceDayStore:
     async def async_remove(self) -> None:
         """Delete the stored document of this entry."""
         self._days = {}
+        self._months = {}
+        self._years = {}
+        self._backfill = None
         self._dirty = False
         await self._store.async_remove()

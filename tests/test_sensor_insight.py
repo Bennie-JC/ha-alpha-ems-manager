@@ -709,14 +709,22 @@ def test_decision_explanation_follows_the_ha_language(language, word) -> None:
         "reasons",
         "chosen_cost_eur",
         "alternative_cost_eur",
+        "best_alternative",
+        "best_alternative_benefit_eur",
+        "best_alternative_cost_eur",
+        "best_alternative_reason",
         "text_en",
         "text_nl",
+        "text_full_en",
+        "text_full_nl",
         "recovery_mode",
         "reserve_level",
         "level_source",
         "held_at_reserve",
         "purchase_value",
     }
+    assert attrs["text_full_en"] == attrs["text_en"]
+    assert attrs["text_full_nl"] == attrs["text_nl"]
     assert attrs["held_at_reserve"] is False
     assert attrs["recovery_mode"] is None
     assert attrs["reserve_level"] is None and attrs["level_source"] is None
@@ -1314,10 +1322,17 @@ def test_next_planned_action_charge_without_energy_is_none_with_a_reason() -> No
     assert attrs["expected_value_eur"] == 0.0
 
 
+_LIVE_CAP, _LIVE_ETA, _LIVE_AC = 22.8, 0.94, 12.395
+_LIVE_SOC0_FRACTION = 0.404
+# Room to 100 % in AC kWh: (1 - start fraction) * capacity / eta.
+_LIVE_ROOM_KWH = (1 - _LIVE_SOC0_FRACTION) * _LIVE_CAP / _LIVE_ETA
+
+
 def _live_shape_view():
     """Real StepPlan rows: 12.395 kWh AC from 40.4 % to 91.65 % of 22.8 kWh.
 
-    The target room to 100 % is (1 - 0.404) * 22.8 / 0.9428 = 14.41 kWh.
+    The target room to 100 % is (1 - 0.404) * 22.8 / eta kWh AC (see
+    ``_LIVE_ROOM_KWH``).
     """
     from custom_components.alpha_ems_manager.ems.optimizer.result import (
         PlanResult,
@@ -1326,8 +1341,8 @@ def _live_shape_view():
     from custom_components.alpha_ems_manager.ems_plan_view import LpPlanView
     from tests.test_battery_plan_lp_parity import ANCHOR
 
-    cap, eta, ac = 22.8, 0.9428, 12.395
-    soc0 = 0.404 * cap
+    cap, eta, ac = _LIVE_CAP, _LIVE_ETA, _LIVE_AC
+    soc0 = _LIVE_SOC0_FRACTION * cap
     per_q = ac / 4
     soc, steps = soc0, []
     for i in range(8):
@@ -1384,7 +1399,7 @@ def _live_shape_attrs(view, window):
             **_LP_TARGET,
             "window_start": (base + timedelta(minutes=15 * first)).isoformat(),
             "window_end": (base + timedelta(minutes=15 * last)).isoformat(),
-            "battery_target_kwh": 14.41,
+            "battery_target_kwh": _LIVE_ROOM_KWH,
         }
     ]
     return sensor_module._next_planned_action_attributes(coordinator)
@@ -1399,14 +1414,15 @@ def test_live_shape_planned_kwh_is_the_lp_energy_not_the_room_to_full() -> None:
     charged = sum(r["battery_kw"] * 0.25 for r in rows if r["battery_kw"] > 0)
     end_pct = 100 * view.plan.steps[4].soc_kwh / cap
     room = (cap - soc0) / eta
+    expected_end_pct = 100 * (soc0 + _LIVE_AC * eta) / cap
     assert (round(charged, 3), round(end_pct, 2), round(room, 2)) == (
-        12.395,
-        91.65,
-        14.41,
+        round(_LIVE_AC, 3),
+        round(expected_end_pct, 2),
+        round(_LIVE_ROOM_KWH, 2),
     )
     attrs = _live_shape_attrs(view, (1, 5))
-    assert attrs["planned_kwh"] == pytest.approx(12.395, abs=0.01)
-    assert attrs["expected_value_eur"] == pytest.approx(-0.157 * 12.395, abs=1e-3)
+    assert attrs["planned_kwh"] == pytest.approx(_LIVE_AC, abs=0.01)
+    assert attrs["expected_value_eur"] == pytest.approx(-0.157 * _LIVE_AC, abs=1e-3)
 
 
 @pytest.mark.usefixtures("_frozen_now")
@@ -1416,3 +1432,58 @@ def test_live_shape_window_off_the_charge_rows_is_not_the_room_to_full() -> None
     attrs = _live_shape_attrs(view, (6, 7))
     assert attrs["planned_kwh"] is None
     assert attrs["planned_kwh_reason"] == "no_planned_energy_in_window"
+
+
+def _long_stored_explanation():
+    from dataclasses import replace
+
+    long = " ".join(f"Stored sentence {i} is here." for i in range(20))
+    return replace(
+        _explanation(True),
+        text_en=long[:250].rsplit(".", 1)[0] + ".",
+        text_nl=long[:250].rsplit(".", 1)[0] + ".",
+        text_full_en=long,
+        text_full_nl=long,
+    )
+
+
+def test_sensor_overrides_keep_short_and_full_text_in_sync(monkeypatch) -> None:
+    """#4586 AC-4: every override replaces the stored full text as well."""
+    from custom_components.alpha_ems_manager import sensor as sensor_module
+
+    stored = _long_stored_explanation()
+    coord = SimpleNamespace(decision_explanation=stored)
+    monkeypatch.setattr(sensor_module, "_lp_not_steering", lambda _c: False)
+
+    monkeypatch.setattr(sensor_module, "_hold_not_executed_now", lambda _c: object())
+    held = sensor_module._decision_explanation(coord)
+    assert held.text_en == held.text_full_en != stored.text_full_en
+    assert held.text_nl == held.text_full_nl != stored.text_full_nl
+
+    monkeypatch.setattr(sensor_module, "_hold_not_executed_now", lambda _c: None)
+    monkeypatch.setattr(
+        sensor_module,
+        "_refused_charge_decision",
+        lambda _c: (None, "precautionary_buy_blocked"),
+    )
+    refused = sensor_module._decision_explanation(coord)
+    assert refused.text_en == refused.text_full_en != stored.text_full_en
+    assert refused.text_nl == refused.text_full_nl != stored.text_full_nl
+
+    monkeypatch.setattr(sensor_module, "_refused_charge_decision", lambda _c: None)
+    monkeypatch.setattr(sensor_module, "_lp_not_steering", lambda _c: True)
+    monkeypatch.setattr(sensor_module, "_reserve_held", lambda _c: False)
+    native = sensor_module._decision_explanation(coord)
+    assert native.action == "native"
+    assert native.text_en == native.text_full_en != stored.text_full_en
+
+
+def test_sensor_exposes_the_full_text_and_state_follows_language() -> None:
+    stored = _long_stored_explanation()
+    for language in ("nl", "en"):
+        sensor = _explanation_sensor(language, stored)
+        attrs = sensor.extra_state_attributes
+        assert sensor.native_value == attrs[f"text_{language}"]
+        assert attrs["text_full_en"] == stored.text_full_en
+        assert attrs["text_full_nl"] == stored.text_full_nl
+        assert len(sensor.native_value) <= 255

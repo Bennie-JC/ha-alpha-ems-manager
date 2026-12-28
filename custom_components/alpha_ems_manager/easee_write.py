@@ -2,15 +2,20 @@
 
 Home Assistant adapter, kept outside the pure ``ems/`` core. It turns an
 :class:`EvIntent` into one limit call, ``easee.set_charger_dynamic_limit``
-(``_call_limit``), preceded only for the manual "charge now" switch by one
-``easee.action_command`` with the action ``resume`` (``_call_action``) when the
-charger is paused or awaiting start. Both calls need ALL of these:
+(``_call_limit``), preceded by at most one
+``easee.action_command`` (``_send_release``): ``resume`` for the manual switch
+when the charger is paused or awaiting start, ``start`` (both paths, once per
+off->on write cycle) when it awaits authorization. Both calls need ALL of these:
 
 * the option ``ev_control_stage`` is exactly ``live`` (default ``shadow``: the
   hard shadow gate, nothing is sent, the result is ``skipped``/``ev_shadow``);
 * the option ``ev_control_enabled`` is true (default false);
 * the control mode is ``active``;
 * the battery owner is ``automatic`` (an unknown owner state does not block).
+
+One exception to "never written means untouched": with the default-off option
+``ev_hold_when_idle_enabled`` an off intent for a charger that reports
+``charging`` sends one limit write of 0 although nothing was written yet.
 
 In every other case nothing is sent. A limit is written only when it differs from
 the last successfully written one (no re-send every cycle, no retry loop). A
@@ -48,11 +53,19 @@ from homeassistant.helpers import device_registry as dr
 
 from .const import (
     CONF_EV_CHARGER_DEVICE,
+    CONF_EV_HOLD_WHEN_IDLE_ENABLED,
     CONF_EV_MAX_CURRENT_A,
+    DEFAULT_EV_HOLD_WHEN_IDLE_ENABLED,
     DEFAULT_EV_MAX_CURRENT_A,
     EV_WRITE_TIME_TO_LIVE_MINUTES,
 )
-from .easee_status import STATUS_RESUMABLE, read_easee_status
+from .easee_status import (
+    STATUS_CHARGING,
+    STATUS_DISCONNECTED,
+    STATUS_RELEASABLE,
+    STATUS_RESUMABLE,
+    read_easee_status,
+)
 from .ems.execution.actuator import Capabilities, Command
 from .ems.execution.ev import EvIntent
 from .ems.execution.ownership import Decision, OwnershipState, decide
@@ -140,6 +153,9 @@ class EvWriteState:
     #: The last limit read back from the charger and when; memory only.
     last_readback: float | None = None
     readback_at: datetime | None = None
+    #: Whether the charger limit read back matched the written (live) or planned
+    #: (shadow read test) limit; ``None`` until a verdict exists. Persisted.
+    readback_matches_write: bool | None = None
     #: A resume command was sent for the manual switch-on and no stop (limit 0)
     #: has been written since; memory only.
     resume_sent: bool = False
@@ -157,6 +173,8 @@ class EvWriteState:
         if self.max_written is not None or self.writes_over_limit:
             data["max_written"] = self.max_written
             data["writes_over_limit"] = self.writes_over_limit
+        if self.readback_matches_write is not None:
+            data["readback_matches_write"] = self.readback_matches_write
         if self.last_written is None or self.written_at is None:
             return data
         data["last_written"] = [self.last_written]
@@ -185,6 +203,8 @@ class EvWriteState:
         leaves the state empty. The evidence counters are restored regardless.
         """
         self._restore_counters(data)
+        verdict = data.get("readback_matches_write") if isinstance(data, dict) else None
+        self.readback_matches_write = verdict if isinstance(verdict, bool) else None
         try:
             written_at = datetime.fromisoformat(data["written_at"])
             raw = data["last_written"]
@@ -227,6 +247,24 @@ async def _call_limit(hass: Any, body: dict[str, Any], extra: dict[str, Any]) ->
             type(err).__name__,
         )
         raise
+
+
+#: The ``action_command`` values this writer may send (one named place).
+EASEE_ACTIONS = frozenset({"resume", "start"})
+
+
+async def _send_release(
+    hass: Any, device_id: str, action: str, extra: dict[str, Any]
+) -> None:
+    """Send one literal ``start`` or ``resume`` action (never a built value)."""
+    if action == "start":
+        await _call_action(
+            hass, {"device_id": device_id, "action_command": "start"}, extra
+        )
+    else:
+        await _call_action(
+            hass, {"device_id": device_id, "action_command": "resume"}, extra
+        )
 
 
 async def _call_action(hass: Any, body: dict[str, Any], extra: dict[str, Any]) -> None:
@@ -305,11 +343,18 @@ async def async_write_ev_limit(
     read_limit: ReadLimit,
     now: datetime,
     manual: bool = False,
+    exit_blocker: str | None = None,
 ) -> WriteResult:
     """Send ``intent`` to the configured charger device when every gate allows.
 
     ``manual=True`` skips only the ``ev_control_stage`` check; it is passed by
     the runner's manual "charge now" branch alone (pinned by an AST test).
+
+    ``exit_blocker`` is the name of the first shadow-exit check that is not green
+    (the runner passes it only with the default-off option
+    ``ev_require_exit_checks``). While it is set, the first live write of a cycle
+    series is refused (``skipped``/``exit_check_blocked``); once the EMS holds a
+    written limit, a release or off write is never refused.
     """
     if not manual and not ev_write_allowed(options):
         return _result(state, WriteResult(SKIPPED, "ev_shadow"))
@@ -317,6 +362,8 @@ async def async_write_ev_limit(
     permission = ev_permission(control_mode, permit, owner_state)
     if not permission.allowed:
         return _result(state, WriteResult(SKIPPED, permission.blocker_code))
+    if exit_blocker and not manual and state.last_written is None:
+        return _result(state, WriteResult(SKIPPED, "exit_check_blocked"))
     device_id = options.get(CONF_EV_CHARGER_DEVICE)
     if not isinstance(device_id, str) or not device_id.strip():
         return _result(state, WriteResult(INVALID, "no_device"))
@@ -340,10 +387,31 @@ async def async_write_ev_limit(
             state.written_at = None
         else:
             renew = age >= _TTL / 2
+            if (
+                renew
+                and current == 0.0
+                and state.last_written == 0.0
+                and read_easee_status(hass, options) == STATUS_DISCONNECTED
+            ):
+                # An unplugged charger needs no keep-alive of its hold.
+                renew = False
     if current == state.last_written and not renew:
         return _result(state, WriteResult(UNCHANGED))
-    if state.last_written is None and not intent.on and not state.resume_sent:
-        # Nothing (live) was written: an off intent leaves the charger alone.
+    # Nothing (live) was written: an off intent leaves an idle charger alone.
+    # Only an explicit charging status falls through to the normal limit write
+    # of 0 (hold), and only with the default-off option ``ev_hold_when_idle_enabled``;
+    # the status is read here, after every gate.
+    if (
+        state.last_written is None
+        and not intent.on
+        and not state.resume_sent
+        and not (
+            options.get(
+                CONF_EV_HOLD_WHEN_IDLE_ENABLED, DEFAULT_EV_HOLD_WHEN_IDLE_ENABLED
+            )
+            and read_easee_status(hass, options) == STATUS_CHARGING
+        )
+    ):
         return _result(state, WriteResult(UNCHANGED, "never_written"))
     written = state.last_written
     read = None
@@ -367,18 +435,24 @@ async def async_write_ev_limit(
         "time_to_live": EV_WRITE_TIME_TO_LIVE_MINUTES,
     }
 
-    if manual and intent.on:
-        # Resume a paused charger first; the limit write follows. The status is
-        # read only here, after every gate and skip check has passed.
+    if intent.on:
+        # Release the charger first; the limit write follows. The status is read
+        # only here, after every gate and skip check has passed.
         status = read_easee_status(hass, options)
-        if status in STATUS_RESUMABLE:
+        action: str | None = None
+        if status in STATUS_RELEASABLE:
+            # Once per off->on write cycle (``resume_sent`` is reset by a
+            # written off intent).
+            if not state.resume_sent:
+                action = "start"
+        elif manual and status in STATUS_RESUMABLE:
+            action = "resume"
+        if action is not None:
             if not hass.services.has_service("easee", "action_command"):
                 return _result(state, WriteResult(SKIPPED, "resume_unavailable"))
             try:
-                await _call_action(
-                    hass,
-                    {"device_id": data["device_id"], "action_command": "resume"},
-                    _context(context_registry),
+                await _send_release(
+                    hass, data["device_id"], action, _context(context_registry)
                 )
             except Exception:
                 return _result(state, WriteResult(FAILED, "resume_failed"))
@@ -395,6 +469,7 @@ async def async_write_ev_limit(
             raise ValueError("charger limit unreadable")
         state.last_readback = float(read)
         state.readback_at = now
+        compared.append(float(read))
         return read
 
     def observe(_: Any, observed: Any) -> list[float]:
@@ -403,6 +478,7 @@ async def async_write_ev_limit(
             raise ValueError("charger limit not finite")
         return [value]
 
+    compared: list[float] = []
     commands_sent = [Command("current", current)]
     actuator = ChargerActuator(
         loop=asyncio.get_running_loop(),
@@ -414,6 +490,12 @@ async def async_write_ev_limit(
     )
     result = await async_actuate(actuator, intent, permission, EV_LIMIT_TOLERANCE_A)
     status, detail = actuation_outcome(result, actuator)
+    if result.wrote and compared:
+        # The verdict of the read-back that followed this live write.
+        state.readback_matches_write = (
+            math.isfinite(compared[-1])
+            and abs(compared[-1] - current) <= EV_LIMIT_TOLERANCE_A
+        )
     if status == WRITTEN:
         state.last_written = current
         state.written_at = now
@@ -421,6 +503,31 @@ async def async_write_ev_limit(
         if not intent.on:
             state.resume_sent = False
     return _result(state, WriteResult(status, detail, data))
+
+
+def record_shadow_readback(
+    state: EvWriteState, intent: EvIntent | None, options: Any, read: float | None
+) -> bool:
+    """Shadow read test: compare the charger limit with the planned one.
+
+    Read-only: no service call. Returns whether the verdict changed; an
+    unreadable limit or an invalid plan leaves the verdict as it was.
+    """
+    if intent is None or read is None:
+        return False
+    try:
+        max_a = float(options.get(CONF_EV_MAX_CURRENT_A, DEFAULT_EV_MAX_CURRENT_A))
+        planned = _charger_current(intent, max_a)
+        observed = float(read)
+    except (TypeError, ValueError, AttributeError):
+        return False
+    if planned is None or not math.isfinite(max_a) or not math.isfinite(observed):
+        return False
+    verdict = abs(observed - planned) <= EV_LIMIT_TOLERANCE_A
+    changed = state.readback_matches_write is not verdict
+    state.readback_matches_write = verdict
+    state.last_readback = observed
+    return changed
 
 
 def _schema_keys(entry: Any) -> set[str] | None:

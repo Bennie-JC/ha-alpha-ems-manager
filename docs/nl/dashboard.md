@@ -49,7 +49,7 @@ entities:
 
 De weergave "Reserve en storingen" begint met de reservegrens en de regel die deze bepaalt (het reserveniveau en de bron van het niveau uit de beslissingsuitleg), gevolgd door de sensoren van de noodreserve. De kaart "Huidige beslissing" op de planweergave eindigt met de reden van de beslissing. Meldt de beslissing nog geen waarde, dan toont de kaart een uitleg in plaats van een onbekende status. De kaart "Status noodreserve" toont ook de reservebewaking (`inverter` of `ems_fallback`) en de dispatchmodus die de omvormer meldt. Beide komen uit attributen van de redensensor van de noodreserve (`reserve_guard`, `dispatch_mode`) en zijn alleen-lezen.
 
-De kaart "Huidige beslissing" op de planweergave heeft een regel "Nu (dit kwartier)": de actie en het batterijvermogen van het plankwartier dat het huidige tijdstip dekt (vasthouden toont "Vasthouden (geen actie)"), of "-" als geen kwartier dit dekt. De kaart "Volgende geplande acties" toont alleen latere kwartieren met laden, ontladen of terugleveren (en blokken waarin de batterij het huis dekt), elk met de lokale starttijd als UU:MM; het lopende kwartier staat daar nooit in, zodat een latere teruglevering niet voor de huidige actie wordt aangezien.
+De kaart "Huidige beslissing" op de planweergave toont de state van de beslissingsuitleg (de korte vorm), daarna de actie in de dashboardtaal (bijvoorbeeld "Vasthouden" of "Laden"; een onbekende waarde wordt ongewijzigd getoond), daarna de volledige uitleg uit `text_full_nl` (`text_full_en` in een Engels dashboard) als die niet leeg is en afwijkt van de state; een oudere sensor zonder dat attribuut toont geen extra regel. De kaart heeft ook een regel "Nu (dit kwartier)": de actie en het batterijvermogen van het plankwartier dat het huidige tijdstip dekt (vasthouden toont "Vasthouden (geen actie)"), of "-" als geen kwartier dit dekt. De kaart "Volgende geplande acties" toont alleen latere kwartieren met laden, ontladen of terugleveren (en blokken waarin de batterij het huis dekt), elk met de lokale starttijd als UU:MM; het lopende kwartier staat daar nooit in, zodat een latere teruglevering niet voor de huidige actie wordt aangezien.
 
 Als het plan de batterij vandaag vasthoudt voor een betere prijs morgen, eindigt de beslisuitleg met één schattingsregel: de beste prijs die vandaag nog rest tegenover morgen, de verschoven kWh en de nettowaarde na rendement en slijtage. Dit is alleen weergave: er gaat geen melding uit en er verandert geen instelling. De regel ontbreekt als morgen geen betere prijs heeft of een invoer ontbreekt.
 
@@ -67,7 +67,9 @@ De weergave "Reserve en storingen" heeft ook een kaart "Herstel en reserve" met 
 
 ## Nettorendement, besparing en terugverdientijd
 
-De financiële weergave toont naast de kaarten met het nettoresultaat een kaart met het nettorendement na slijtage en de besparing ten opzichte van geen batterij en van eigen verbruik. De kaart "Terugverdientijd" toont de terugverdientijd in jaren, totaal en per apparaat met een investeringsbedrag. Alleen de batterij heeft een gemeten rendement, dus een terugverdientijd die niet te berekenen is (bijvoorbeeld `no_realised_benefit` of `no_investment_configured`) toont de redenstekst uit het attribuut `unavailable_reason_text` van de sensor, nooit een kale onbekende status.
+De financiële weergave toont naast de kaarten met het nettoresultaat een kaart met het nettorendement na slijtage en de besparing ten opzichte van geen batterij en van eigen verbruik. De kaart "Terugverdientijd" toont de terugverdientijd in jaren, totaal en per apparaat met een investeringsbedrag. Alleen de batterij heeft een gemeten rendement, dus een terugverdientijd die niet te berekenen is (bijvoorbeeld `no_realised_benefit` of `no_investment_configured`) toont de redenstekst uit het attribuut `unavailable_reason_text` van de sensor, nooit een kale onbekende status. Per aanwezig onderdeel (zonnepanelen, batterij, boiler) toont een kaart "Investering" de investering, een gelabeld blok "Gerealiseerd" (netto besparing, terugverdiend, jaarlijks rendement) en een gelabeld blok "Prognose" (resterende terugverdientijd, jaarlijks rendement). Elke waarde komt uit de attributen van de terugverdiensensor; meldt de sensor niets, dan staat de reden erbij (`annual_return_reason`, `forecast_reason` of `unavailable_reason_text`), nooit een eigen bedrag.
+
+De financiële weergave heeft ook een financiekaart met elk cijfer voor zeven perioden (vandaag, gisteren, deze maand, vorige maand, dit jaar, vorig jaar, sinds start), in twee tabellen die nooit een totaal delen: "Gerealiseerd" (gemeten cash: besparing op de rekening, terugleververgoeding, slijtagekosten, nettorendement, plus het batterijverlies als informatierij) en "Theoretisch" (zonnevoordeel, batterijvoordeel, EMS-extra; elk vergeleken met een referentiescenario). De kolom vandaag is altijd gemarkeerd als "nog niet definitief", omdat de dag nog niet verzegeld is. Een tweede kaart, "Vergelijking maand en jaar", zet deze maand naast vorige maand en dit jaar naast vorig jaar met het verschil en een tekstbalk per waarde. Beide kaarten lezen alleen de financiële cijfers; ze wijzigen het plan nooit. Definities en de afstemming staan op de pagina economie, sectie "De zes gescheiden cijfers".
 
 ## Nettoresultaat
 
@@ -83,6 +85,12 @@ cards:
     stat_type: state
     name: Nettoresultaat deze maand
 ```
+
+De weergave "Verwacht vandaag en morgen" heeft ook een kaart "Verwacht laden van de auto". Zolang er geen auto is aangesloten of het laadpatroon nog niet betrouwbaar is, blijven de sensoren bewust onbekend en toont de kaart de reden (`unavailable_reason_text`, met `unavailable_reason` als terugval) in plaats van een kale onbekend.
+
+## Entiteiten die geen deel van de integratie zijn
+
+Deze integratie maakt `sensor.alpha_ems_battery_savings_today`, `sensor.alpha_ems_trade_result`, `input_number.alpha_ems_trade_result` en `automation.alpha_ems_daily_battery_accounting` niet aan. Gebruik in plaats daarvan de sensor voor het nettoresultaat van vandaag en het attribuut `last_campaign_trade_result_eur`. Bestaan deze entiteiten op jouw systeem, dan komen ze waarschijnlijk uit je eigen Home Assistant-package (niet bevestigd). Zulke entiteiten zijn bewust verouderd en je kunt ze met de hand van je dashboard halen. De integratie schrijft er nooit naar.
 
 ## Rekentijd en plankosten
 
@@ -161,12 +169,17 @@ dat zoekt entiteiten op via het entiteitenregister en heeft dus geen last van de
 apparaatnaam of vertaalde entiteit-id's. Gebruik de handmatige export alleen als je
 `auto_dashboard` uitzet. Plak het in een dashboard in de ruwe configuratiemodus.
 
-De export gebruikt vast het voorvoegsel `sensor.alpha_ems_`, maar het echte voorvoegsel volgt
-de apparaatnaam: een apparaat met de naam "Alpha EMS Manager" geeft `sensor.alpha_ems_manager_*`.
+De export gebruikt het voorvoegsel `sensor.alpha_ems_` van een standaardinstallatie
+(apparaatnaam "Alpha EMS"), maar het echte voorvoegsel volgt de apparaatnaam: een apparaat met de naam "Alpha EMS Manager" geeft `sensor.alpha_ems_manager_*`.
 Oudere sensoren kunnen ook vertaalde object-id's hebben (bijvoorbeeld in het Nederlands).
 Tonen kaarten "entiteit niet gevonden", zoek dan je echte id's via Instellingen > Apparaten en
 diensten > Alpha EMS > entiteiten, of via Ontwikkelaarstools > Statussen gefilterd op de
-apparaatnaam, en vervang daarna het voorvoegsel in de YAML. Haal de kaarten weg voor
+apparaatnaam. Heet je apparaat anders, genereer dan een passend bestand in plaats van de YAML
+aan te passen:
+`python scripts/export_dashboard.py --prefix alpha_ems_manager_ --output mijn-dashboard.yaml`
+(`--prefix` vereist `--output`, het vastgelegde bestand blijft ongemoeid en `--check` kan niet
+met een van beide worden gecombineerd). Met `--json <pad>` krijg je hetzelfde dashboard als
+JSON. Haal de kaarten weg voor
 apparatuur die je niet hebt.
 
 Het bestand wordt gegenereerd: pas het niet met de hand aan. Draai

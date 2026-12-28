@@ -66,17 +66,25 @@ async def test_meter_basis_diff_survives_restart_and_completes_once(
         **_row("2026-06-01", 1),
         "meter_basis_diff_kwh": 0.96,
         "meter_basis_diff_eur": 0.24,
+        "meter_basis_source": "counters",
+        "meter_basis_day_reason": None,
     }
     assert store.put_row("2026-06-01", row)
+    old = _row("2026-06-02", 1)  # an old row without the new fields
+    assert store.put_row("2026-06-02", old)
     await store.async_flush()
     again = await _restart(hass)
+    assert again.get_row("2026-06-02").get("meter_basis_source") is None
     got = again.get_row("2026-06-01")
+    assert got["meter_basis_source"] == "counters"
     assert got["meter_basis_diff_kwh"] == 0.96
     assert got["meter_basis_diff_eur"] == 0.24
     from custom_components.alpha_ems_manager.ems_finance_day_store import _LATE_FIELDS
 
     assert "meter_basis_diff_kwh" in _LATE_FIELDS
     assert "meter_basis_diff_eur" in _LATE_FIELDS
+    assert "meter_basis_source" in _LATE_FIELDS
+    assert "meter_basis_day_reason" in _LATE_FIELDS
 
 
 async def test_battery_standby_survives_restart_and_is_a_late_field(
@@ -117,14 +125,96 @@ async def test_finance_rows_survive_schema_upgrade(
     assert decoded is not None and decoded.planned_net_cost_eur == 1.0
 
 
-async def test_finance_retention_400_days(hass: HomeAssistant) -> None:
-    store = await _restart(hass)
+def _details_row(day: str, cost: float = 1.0) -> dict[str, Any]:
+    return {
+        **_row(day, cost),
+        "cycle_count": 2,
+        "cycle_charged_kwh": 5.0,
+        "cycle_net_yield_eur": 0.7,
+        "cycle_details": [{"n": 1}, {"n": 2}],
+    }
+
+
+def _days(n: int) -> list[str]:
     start = date(2025, 1, 1)
-    days = [(start + timedelta(days=i)).isoformat() for i in range(450)]
+    return [(start + timedelta(days=i)).isoformat() for i in range(n)]
+
+
+async def test_finance_rows_older_than_400_days_are_kept(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    days = _days(450)
     for day in days:
         assert store.put_row(day, _row(day))
-    assert store.days() == days[-400:]
-    assert not store.put_row(days[0], _row(days[0]))
+    assert store.days() == days
+    assert store.get_row(days[0]) == _row(days[0])
+    # An old date is accepted too, and its financial fields stay as given.
+    old = "2020-01-01"
+    assert store.put_row(old, _row(old, 3.0))
+    assert store.get_row(old)["planned_net_cost_eur"] == 3.0
+    await store.async_flush()
+    assert old in (await _restart(hass)).days()
+
+
+async def test_old_rows_are_compacted_at_load_and_put_row(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = await _restart(hass)
+    days = _days(401)  # newest 2026-02-06; cutoff = newest - 399 days
+    for day in days[:2]:
+        assert store.put_row(day, _details_row(day))
+    assert store.get_row(days[0])["cycle_details"] is not None
+    assert store.put_row(days[-1], _details_row(days[-1]))  # put_row compacts
+    old, edge, new = (store.get_row(d) for d in (days[0], days[1], days[-1]))
+    assert old["cycle_details"] is None
+    assert old["cycle_count"] == 2 and old["cycle_charged_kwh"] == 5.0
+    assert old["cycle_net_yield_eur"] == 0.7
+    assert old["planned_net_cost_eur"] == _row(days[0])["planned_net_cost_eur"]
+    assert edge["cycle_details"] is not None  # exactly on the cutoff: kept
+    assert new["cycle_details"] == [{"n": 1}, {"n": 2}]
+    # A document written before compaction existed is compacted at load.
+    hass_storage[KEY] = {
+        "version": 2,
+        "minor_version": 1,
+        "key": KEY,
+        "data": {"days": {d: _details_row(d) for d in (days[0], days[-1])}},
+    }
+    loaded = await _restart(hass)
+    assert loaded.get_row(days[0])["cycle_details"] is None
+    assert loaded.get_row(days[0])["cycle_count"] == 2
+    assert loaded.get_row(days[-1])["cycle_details"] is not None
+
+
+async def test_compaction_is_idempotent(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    days = _days(450)
+    hass_storage[KEY] = {
+        "version": 2,
+        "minor_version": 1,
+        "key": KEY,
+        "data": {"days": {d: _details_row(d) for d in days}},
+    }
+    store = await _restart(hass)
+    assert store._dirty  # compaction at load changed rows
+    before = {d: store.get_row(d) for d in store.days()}
+    await store.async_flush()
+    assert not store._dirty
+    store._prune()
+    assert not store._dirty
+    again = await _restart(hass)
+    assert not again._dirty
+    assert {d: again.get_row(d) for d in again.days()} == before
+
+
+async def test_800_days_survive_reload(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    days = _days(800)
+    for day in days:
+        assert store.put_row(day, _details_row(day))
+    await store.async_flush()
+    again = await _restart(hass)
+    assert again.days() == days
+    assert len(again.rows()) == 800
 
 
 async def test_sealed_row_not_replaced(hass: HomeAssistant) -> None:
@@ -168,7 +258,11 @@ async def test_finance_store_malformed_is_read_only(
 
 
 def _fake_coordinator(
-    day: date, store: FinanceDayStore | None, *, with_sources: bool = True
+    day: date,
+    store: FinanceDayStore | None,
+    *,
+    with_sources: bool = True,
+    window: Any = None,
 ) -> Any:
     iso = day.isoformat()
     sections = (
@@ -197,7 +291,9 @@ def _fake_coordinator(
         finance_day_store=store,
         evidence_store=SimpleNamespace(get_day=lambda d: sections),
         _no_battery_cost=lambda r, d, lim: (None, "no_prices"),
+        _no_solar_no_battery_cost=lambda r, d, lim: (None, "no_prices"),
         _conversion_loss=lambda r, d, lim: (0.5, 0.15),
+        _day_realized_window=lambda r, d, lim, ac_load=False: window,
         ems_shadow=SimpleNamespace(
             net_return=SimpleNamespace(
                 sealed_days=lambda: (sealed,) if with_sources else ()
@@ -462,6 +558,24 @@ async def test_seal_row_carries_end_inventory_comparison(
     assert row["missed_eur"] == 0.5
     assert row["regret_equal_inventory_eur"] == pytest.approx(0.5 - 0.5 * 0.1)
     assert "realised_end_soc_kwh" not in row
+
+
+async def test_seal_row_gets_regime_and_source_at_the_call_site(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    store = await _restart(hass)
+    for day, regime in (
+        (date(2026, 12, 31), "netting_2026"),
+        (date(2027, 1, 1), "post_netting_2027"),
+    ):
+        coord = _fake_coordinator(day, store)
+        AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+        row = store.get_row(day.isoformat())
+        assert row["regime"] == regime
+        assert row["data_source"] == "sealed"
 
 
 async def test_day_close_seals_row_dst(hass: HomeAssistant, monkeypatch: Any) -> None:
@@ -1010,7 +1124,9 @@ def _revaluation_coordinator(store: Any, sealed: list[Any]) -> Any:
         finance_day_store=store,
         evidence_store=None,
         _no_battery_cost=lambda r, d, lim: (None, "no_prices"),
+        _no_solar_no_battery_cost=lambda r, d, lim: (None, "no_prices"),
         _conversion_loss=lambda r, d, lim: (0.5, 0.15),
+        _day_realized_window=lambda r, d, lim, ac_load=False: None,
         ems_shadow=SimpleNamespace(
             net_return=SimpleNamespace(sealed_days=lambda: tuple(sealed))
         ),
@@ -1462,7 +1578,7 @@ async def test_previous_version_migrates_with_cycle_fields_none(
 ) -> None:
     from custom_components.alpha_ems_manager.const import FINANCE_DAY_STORAGE_VERSION
 
-    assert FINANCE_DAY_STORAGE_VERSION == 2
+    assert FINANCE_DAY_STORAGE_VERSION == 3
     old = _row("2026-06-01")
     for name in day_history.CYCLE_FIELDS:
         del old[name]
@@ -1716,3 +1832,290 @@ def test_expired_last_trusted_is_never_a_backfill_label() -> None:
             today=today,
         )
         assert res.source == expected, age
+
+
+_V3_NAMES = (*day_history.BENEFIT_FIELDS, "regime", "data_source", "coverage")
+
+
+async def test_finance_v2_document_migrates_to_v3(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    old = _row("2026-06-01")
+    for name in day_history.BENEFIT_FIELDS:
+        del old[name]
+    del old["data_source"], old["coverage"], old["regime"]
+    hass_storage[KEY] = {
+        "version": 2,
+        "minor_version": 1,
+        "key": KEY,
+        "data": {"days": {"2026-06-01": dict(old)}},
+    }
+    store = await _restart(hass)
+    assert not store.read_only
+    row = store.get_row("2026-06-01") or {}
+    for name in _V3_NAMES:
+        assert row[name] is None
+    assert {k: v for k, v in row.items() if k not in _V3_NAMES} == old
+
+
+async def test_finance_store_newer_than_v3_read_only(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    doc = {
+        "version": 4,
+        "minor_version": 1,
+        "key": KEY,
+        "data": {"days": {"2026-06-01": {"date": "2026-06-01", "future": 1}}},
+    }
+    hass_storage[KEY] = dict(doc)
+    store = await _restart(hass)
+    assert store.read_only and store.days() == []
+    assert not store.put_row("2026-06-02", _row("2026-06-02"))
+    await store.async_flush()
+    assert hass_storage[KEY] == doc
+
+
+def test_new_euro_fields_none_with_reason() -> None:
+    row = day_history.build_day_row("2026-06-01", "1.0.0", None, None, "", 1, 0.1, 0.5)
+    for name in day_history.BENEFIT_FIELDS:
+        assert getattr(row, name) is None
+        assert row.reasons[name] == "no_input"
+    assert row.data_source is None and row.coverage is None
+    given = day_history.build_day_row(
+        "2026-06-01",
+        "1.0.0",
+        None,
+        None,
+        "",
+        1,
+        0.1,
+        0.5,
+        pv_benefit_eur=0.0,
+        export_revenue_eur=2.5,
+    )
+    assert given.pv_benefit_eur == 0.0 and given.export_revenue_eur == 2.5
+    assert given.battery_benefit_eur is None
+    assert "pv_benefit_eur" not in given.reasons
+    back = day_history.decode_row(day_history.encode_row(given))
+    assert back is not None and back.export_revenue_eur == 2.5
+
+
+def _month_rows(store: FinanceDayStore, year: int, month: int, days: int) -> None:
+    for d in range(1, days + 1):
+        iso = f"{year}-{month:02d}-{d:02d}"
+        assert store.put_row(iso, _row(iso, float(d)))
+
+
+async def test_month_record_is_idempotent(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    _month_rows(store, 2026, 6, 30)
+    assert store.rebuild_periods("2026-06")
+    first = store.period_records()
+    assert not store.rebuild_periods("2026-06")
+    assert store.period_records() == first
+    total = sum(store.get_row(d)["planned_net_cost_eur"] for d in store.days())
+    assert first["months"]["2026-06"]["planned_net_cost_eur"] == pytest.approx(total)
+    assert first["years"]["2026"] == {**first["years"]["2026"], "days": 30}
+
+
+async def test_periods_absent_loads_empty(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = await _restart(hass)
+    _month_rows(store, 2026, 6, 3)
+    await store.async_flush()
+    assert "periods" not in hass_storage[KEY]["data"]
+    again = await _restart(hass)
+    assert again.period_records() == {"months": {}, "years": {}}
+    assert again.days() == store.days()
+    hass_storage[KEY]["data"]["periods"] = {"months": [1], "years": {}}
+    bad = await _restart(hass)
+    assert bad.period_records() == {"months": {}, "years": {}}
+    assert not bad.read_only
+
+
+async def test_periods_survive_restart(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    from custom_components.alpha_ems_manager.const import FINANCE_DAY_STORAGE_VERSION
+
+    store = await _restart(hass)
+    _month_rows(store, 2026, 6, 30)
+    store.rebuild_periods("2026-06")
+    await store.async_flush()
+    assert hass_storage[KEY]["version"] == FINANCE_DAY_STORAGE_VERSION == 3
+    again = await _restart(hass)
+    assert again.period_records() == store.period_records()
+
+
+def test_periods_key_keeps_version_3() -> None:
+    from pathlib import Path
+
+    from custom_components.alpha_ems_manager.const import FINANCE_DAY_STORAGE_VERSION
+
+    assert FINANCE_DAY_STORAGE_VERSION == 3
+    text = (Path(__file__).parents[1] / "docs/LEARNED_DATA_INVENTORY.md").read_text()
+    assert "Additive key `periods`" in text and "no version 4" in text
+
+
+async def test_restart_catch_up_builds_previous_month(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    _month_rows(store, 2026, 6, 29)  # the 30th was never sealed in time
+    day = date(2026, 7, 1)
+    AlphaEmsCoordinator._rebuild_finance_periods(store, day)
+    assert store.period_records()["months"]["2026-06"]["days"] == 29
+    # a month without any row is not invented
+    assert "2026-07" not in store.period_records()["months"]
+
+
+async def test_seal_rebuilds_month_on_last_day_and_replaces(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    store = await _restart(hass)
+    _month_rows(store, 2026, 6, 29)
+    last = date(2026, 6, 30)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(last, store), last, None, None
+    )
+    records = store.period_records()
+    assert records["months"]["2026-06"]["days"] == 30
+    assert records["years"]["2026"]["days"] == 30
+    # a mid-month seal builds nothing; repeating the last day changes nothing
+    mid = date(2026, 7, 10)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(mid, store), mid, None, None
+    )
+    assert "2026-07" not in store.period_records()["months"]
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(last, store), last, None, None
+    )
+    assert store.period_records() == records
+
+
+async def test_reference_cost_survives_flush_and_restart(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    built = day_history.build_day_row(
+        date(2026, 6, 1),
+        "1",
+        {"realized": {}},
+        no_battery_cost=2.0,
+        no_battery_reason="",
+        plan_cost=1.0,
+        wear=0.1,
+        cycles=0.5,
+        no_solar_no_battery_cost=3.5,
+    )
+    assert store.put_row("2026-06-01", day_history.encode_row(built))
+    await store.async_flush()
+    again = await _restart(hass)
+    assert again.get_row("2026-06-01")["cost_no_solar_no_battery_eur"] == 3.5
+    decoded = day_history.decode_row(again.get_row("2026-06-01"))
+    assert decoded.cost_no_solar_no_battery_eur == 3.5
+
+
+def _export_record(count: int) -> Any:
+    return SimpleNamespace(interval_count=count)
+
+
+async def test_seal_row_stores_metered_export_revenue(hass: HomeAssistant) -> None:
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    window = SimpleNamespace(intervals_priced=96, realized_export_revenue_eur=1.37)
+    coord = _fake_coordinator(day, store, window=window)
+    AlphaEmsCoordinator._seal_finance_row(coord, day, _export_record(96), None)
+    assert store.get_row("2026-06-01")["export_revenue_eur"] == 1.37
+
+
+async def test_seal_row_export_revenue_none_when_not_fully_priced(
+    hass: HomeAssistant,
+) -> None:
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    partial = SimpleNamespace(intervals_priced=90, realized_export_revenue_eur=1.0)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(day, store, window=partial), day, _export_record(96), None
+    )
+    assert store.get_row("2026-06-01")["export_revenue_eur"] is None
+    other = date(2026, 6, 2)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(other, store, window=None), other, _export_record(96), None
+    )
+    assert store.get_row("2026-06-02")["export_revenue_eur"] is None
+
+
+def _planned_row(reason: str, value: float | None = None) -> dict[str, Any]:
+    from custom_components.alpha_ems_manager.ems.insight import day_history
+
+    return day_history.encode_row(
+        day_history.build_day_row(
+            date(2026, 6, 1),
+            "v",
+            None,
+            1.0,
+            "",
+            value,
+            0.1,
+            0.5,
+            plan_cost_reason=reason,
+        )
+    )
+
+
+def _planned_store() -> Any:
+    from types import SimpleNamespace
+
+    store = FinanceDayStore.__new__(FinanceDayStore)
+    store._days = {}
+    store._dirty = False
+    store._read_only = False
+    store._ignored = 0
+    store._store = SimpleNamespace(async_delay_save=lambda *a, **k: None)
+    return store
+
+
+def test_planned_cost_repair_reasons_need_the_repair_flag() -> None:
+    store = _planned_store()
+    store.put_row("2026-06-01", _planned_row("no_issued_plan"))
+    assert store.complete_planned_cost("2026-06-01", None, "regret_not_stored") is False
+    assert (
+        store.complete_planned_cost("2026-06-01", None, "issued_coverage_below_min")
+        is False
+    )
+    assert store.complete_planned_cost(
+        "2026-06-01", None, "issued_coverage_below_min", repair=True
+    )
+    assert store.get_row("2026-06-01")["reasons"]["planned_net_cost_eur"] == (
+        "issued_coverage_below_min"
+    )
+    assert store.complete_planned_cost("2026-06-01", float("nan"), repair=True) is False
+
+
+def test_previous_planned_reason_is_kept_once_and_survives_the_round_trip() -> None:
+    from custom_components.alpha_ems_manager.ems.insight import day_history
+
+    store = _planned_store()
+    store.put_row("2026-06-01", _planned_row("no_issued_plan"))
+    assert store.note_previous_planned_reason("2026-06-01") is True
+    assert store.complete_planned_cost("2026-06-01", 2.5, repair=True) is True
+    assert store.note_previous_planned_reason("2026-06-01") is False
+    row = store.get_row("2026-06-01")
+    assert row["planned_net_cost_eur"] == 2.5
+    assert row["reasons"] == {"planned_net_cost_eur_previous": "no_issued_plan"} | {
+        k: v for k, v in row["reasons"].items() if k != "planned_net_cost_eur"
+    }
+    decoded = day_history.decode_row(row)
+    assert decoded.reasons["planned_net_cost_eur_previous"] == "no_issued_plan"
+    assert (
+        day_history.encode_row(decoded)["reasons"]["planned_net_cost_eur_previous"]
+        == "no_issued_plan"
+    )
+
+
+def test_previous_planned_reason_ignores_other_rows() -> None:
+    store = _planned_store()
+    store.put_row("2026-06-01", _planned_row("regret_not_stored"))
+    assert store.note_previous_planned_reason("2026-06-01") is False
+    assert store.note_previous_planned_reason("2026-06-09") is False

@@ -56,6 +56,9 @@ STOP_KEYS = {
     "grid_remaining_kwh",
     "quarter_objective_kwh",
 }
+#: With ``execution_stop_wait_dispatch_inactive`` on (default since D-0497) the
+#: two-phase stop adds ``cleanup_reason`` (docs/en/diagnostics.md).
+STOP_KEYS_WAIT_ON = STOP_KEYS | {"cleanup_reason"}
 
 
 @pytest.fixture
@@ -183,7 +186,7 @@ async def test_satisfied_row_stop_records_reason_and_tick(
     await coordinator._async_physical_tick(tick)
 
     stop = coordinator.last_stop
-    assert stop is not None and set(stop) == STOP_KEYS
+    assert stop is not None and set(stop) == STOP_KEYS_WAIT_ON
     assert stop["reason"] in (
         EXECUTION_STOP_QUARTER_TARGET_REACHED,
         EXECUTION_STOP_WINDOW_ENDED,
@@ -327,7 +330,7 @@ async def test_diagnostics_block_exposes_stops_without_republish(
     )
     block = _execution_block(coordinator)
 
-    assert set(block["last_stop"]) == STOP_KEYS
+    assert set(block["last_stop"]) == STOP_KEYS_WAIT_ON
     assert block["recent_stops"] == [block["last_stop"]]
     listeners.assert_not_called()
     assert coordinator.data is data
