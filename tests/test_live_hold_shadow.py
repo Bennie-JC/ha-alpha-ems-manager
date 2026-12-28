@@ -139,7 +139,9 @@ async def test_flip_to_hold_under_an_open_run_is_recorded_once(
     assert entry["would_stop"] is True
     # #4678 AC-6: the route the option takes, and no stop landed yet.
     assert entry["stop_route"] == ("live_hold_stop" if option else "none")
-    assert entry["post_stop_peak_ref"] is None
+    # D-0497: the post-stop peak shadow is on by default, so a stop that lands
+    # (option on) stamps the entry with its stop time; without a stop it stays None.
+    assert entry["post_stop_peak_ref"] == (t(10, 4, 13).isoformat() if option else None)
     # Option off: the stale latch still governs. Option on (#4673): the hold stops it.
     assert states[1:] == (["off", "off"] if option else ["on", "on"])
 
