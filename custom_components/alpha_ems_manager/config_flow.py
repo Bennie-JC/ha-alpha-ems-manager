@@ -224,6 +224,7 @@ from .const import (
     CONF_WEATHER_ENTITY,
     CONF_WEATHER_FALLBACK_ENTITY,
     CONF_WEATHER_LOAD_ENABLED,
+    CONF_EVENING_HOLD_PROBE,
     CONF_WRITE_BUDGET_CONSTRAINT,
     CONFIG_ENTRY_MINOR_VERSION,
     CONFIG_ENTRY_VERSION,
@@ -315,6 +316,7 @@ from .const import (
     DEFAULT_TAX_REDUCTION_EUR_YEAR,
     DEFAULT_TAX_REDUCTION_FROM,
     DEFAULT_WEATHER_LOAD_ENABLED,
+    DEFAULT_EVENING_HOLD_PROBE,
     DEFAULT_WRITE_BUDGET_CONSTRAINT,
     DEVICE_ROLES,
     DOMAIN,
@@ -4649,6 +4651,12 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_EVENING_HOLD_PROBE,
+                    default=bool(
+                        current(CONF_EVENING_HOLD_PROBE, DEFAULT_EVENING_HOLD_PROBE)
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_REGRET_GAP_TOLERANT_ISSUED,
                     default=bool(
                         current(
@@ -4737,6 +4745,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_WRITE_BUDGET_CONSTRAINT in user_input:
                     merged[CONF_WRITE_BUDGET_CONSTRAINT] = bool(
                         user_input[CONF_WRITE_BUDGET_CONSTRAINT]
+                    )
+                if CONF_EVENING_HOLD_PROBE in user_input:
+                    merged[CONF_EVENING_HOLD_PROBE] = bool(
+                        user_input[CONF_EVENING_HOLD_PROBE]
                     )
                 if CONF_REGRET_GAP_TOLERANT_ISSUED in user_input:
                     merged[CONF_REGRET_GAP_TOLERANT_ISSUED] = bool(

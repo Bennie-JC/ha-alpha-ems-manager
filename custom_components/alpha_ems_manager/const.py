@@ -6602,6 +6602,9 @@ def clamp_regret_min_coverage(raw: object) -> float:
 
 CONF_WRITE_BUDGET_CONSTRAINT: Final = "write_budget_constraint"
 DEFAULT_WRITE_BUDGET_CONSTRAINT: Final = False
+#: Shadow probe: re-solve the LP in four variants after each run (never applied).
+CONF_EVENING_HOLD_PROBE: Final = "evening_hold_probe"
+DEFAULT_EVENING_HOLD_PROBE: Final = False
 PRICE_SOURCE_NORDPOOL: Final = "nordpool"
 PRICE_SOURCE_ENERGYCHARTS: Final = "energycharts"
 PRICE_SOURCE_ENTSOE: Final = "entsoe"

@@ -2070,6 +2070,7 @@ def _write_feasibility_block(coordinator: Any) -> dict[str, Any]:
             "would_change_outcome": False,
         },
         "lp_shadow": None,
+        "evening_hold_probe": None,
     }
     shadow = getattr(coordinator, "write_feasibility_shadow", None)
     if isinstance(shadow, dict):
@@ -2078,6 +2079,7 @@ def _write_feasibility_block(coordinator: Any) -> dict[str, Any]:
                 "lp_constraint",
                 "hold_gate_benefit_shadow",
                 "lp_shadow",
+                "evening_hold_probe",
             ):
                 block[key] = shadow[key]
     record = getattr(getattr(coordinator, "ems_shadow", None), "write_budget", None)
@@ -2115,7 +2117,26 @@ def _write_feasibility_block(coordinator: Any) -> dict[str, Any]:
     block["lp_shadow"] = _lp_shadow_block(
         getattr(getattr(coordinator, "ems_shadow", None), "write_budget_shadow", None)
     )
+    block["evening_hold_probe"] = _evening_hold_probe_block(
+        getattr(getattr(coordinator, "ems_shadow", None), "evening_hold_probe", None)
+    )
     return block
+
+
+def _evening_hold_probe_block(record: Any) -> dict[str, Any] | None:
+    """Numbers-only copy of the evening hold probe; ``None`` without a run."""
+    if not isinstance(record, dict):
+        return None
+    return {
+        key: record.get(key)
+        for key in (
+            "solves",
+            "envelope_already_off",
+            "terminal_slope_available",
+            "baseline",
+            "variants",
+        )
+    }
 
 
 _LP_SHADOW_KEYS = (

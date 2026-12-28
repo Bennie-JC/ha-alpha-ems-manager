@@ -363,6 +363,7 @@ from .ems.insight.evidence_sections import (
     plan_entry,
     quarter_key,
 )
+from .ems.insight.evening_hold_probe import probe as probe_evening_hold
 from .ems.insight.explain import Action, holding_benefit_explanation
 from .ems.insight.hold_settlement import (
     HoldDecision,
@@ -4162,6 +4163,9 @@ class ShadowRunner:
     #: Shadow run of the write-budget pre-pass while the option is off (the
     #: ``write_feasibility.lp_shadow`` block), or ``None``; cleared every run.
     write_budget_shadow: dict[str, Any] | None = None
+    #: Shadow probe of the evening hold (option ``evening_hold_probe``): numbers
+    #: per variant, never applied; ``None`` while the option is off; cleared every run.
+    evening_hold_probe: dict[str, Any] | None = None
     #: Latest round that produced no plan (since start; survives success and the
     #: suspend reset): ``at``, ``status``, ``reason``, ``input_reason`` (closed enums).
     last_failure: dict[str, Any] | None = None
@@ -4787,11 +4791,42 @@ class ShadowRunner:
             _LOGGER.debug("Write-budget shadow failed", exc_info=True)
             self.write_budget_shadow = None
 
+    async def _async_evening_hold_probe(
+        self, coordinator: Any, inputs: Any, outcome: PlannerOutcome
+    ) -> None:
+        """Shadow probe (option ``evening_hold_probe``, default off, never applied).
+
+        Re-solves the problem in four variants in the executor and sets only
+        ``evening_hold_probe``; the plan and the other records are not touched.
+        Without the option no solve runs.
+        """
+        if not bool(getattr(coordinator.config, "evening_hold_probe", False)):
+            return
+        if outcome.status != STATUS_OK or outcome.plan is None:
+            return
+        problem = (
+            inputs.fallback_problem
+            if outcome.horizon_fallback and inputs.fallback_problem is not None
+            else inputs.problem
+        )
+
+        def _solve(p: Any) -> Any:
+            return solve_joint_gated(p, time_limit_s=10.0)
+
+        try:
+            self.evening_hold_probe = await coordinator.hass.async_add_executor_job(
+                lambda: probe_evening_hold(problem, outcome.plan, _solve)
+            )
+        except Exception:  # a shadow measurement never fails the plan
+            _LOGGER.debug("Evening hold probe failed", exc_info=True)
+            self.evening_hold_probe = None
+
     async def async_run(
         self, coordinator: Any, now: datetime, view: RefreshView
     ) -> PlannerOutcome | None:
         """Plan once in shadow; returns the outcome, ``None`` without inputs."""
         self.write_budget_shadow = None
+        self.evening_hold_probe = None
         self.sync_suspension(coordinator)
         suspended = self.suspended
         steering = _live_steering(coordinator)
@@ -4920,6 +4955,7 @@ class ShadowRunner:
             self.loop.step, now, inputs, *((events,) if events else ())
         )
         outcome = await self._async_write_budget(coordinator, now, inputs, outcome)
+        await self._async_evening_hold_probe(coordinator, inputs, outcome)
         if outcome.trigger == SEASON and outcome.status == STATUS_OK:
             self._season_replan_at = now
         if outcome.retry_after_s is not None:

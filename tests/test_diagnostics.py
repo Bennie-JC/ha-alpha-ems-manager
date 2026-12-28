@@ -6271,6 +6271,7 @@ _WF_KEYS = {
     "lp_constraint",
     "hold_gate_benefit_shadow",
     "lp_shadow",
+    "evening_hold_probe",
 }
 _LP_KEYS = {"enabled", "solves", "cost_with", "cost_without"}
 

@@ -296,6 +296,7 @@ from .const import (
     CONF_TAX_REDUCTION_FROM,
     CONF_USE_PV_FORECAST,
     CONF_USER_TERMS,
+    CONF_EVENING_HOLD_PROBE,
     CONF_WRITE_BUDGET_CONSTRAINT,
     CONTROL_CUTOFF_MAX_PERCENT,
     CONTROL_CUTOFF_MIN_PERCENT,
@@ -368,6 +369,7 @@ from .const import (
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_STEERING,
+    DEFAULT_EVENING_HOLD_PROBE,
     DEFAULT_WRITE_BUDGET_CONSTRAINT,
     DISPATCH_LIMIT_GRID_IMPORT_LIMIT,
     DISPATCH_LIMIT_LOAD_ABOVE_FORECAST_PAUSED,
@@ -2386,6 +2388,8 @@ class SourceConfig:
     hold_value_worthy: bool = False
     #: Forbid the holds the write budget cannot carry out in the LP (default off).
     write_budget_constraint: bool = False
+    #: Shadow probe of the evening hold (four extra solves per run, default off).
+    evening_hold_probe: bool = False
     #: Days of price history to keep; 0 means unlimited.
     price_retention_days: int = DEFAULT_PRICE_RETENTION_DAYS
     #: Log and count the command list at the send site instead of writing.
@@ -2644,6 +2648,9 @@ class SourceConfig:
             ),
             write_budget_constraint=bool(
                 value(CONF_WRITE_BUDGET_CONSTRAINT, DEFAULT_WRITE_BUDGET_CONSTRAINT)
+            ),
+            evening_hold_probe=bool(
+                value(CONF_EVENING_HOLD_PROBE, DEFAULT_EVENING_HOLD_PROBE)
             ),
             price_retention_days=_retention_days(value(CONF_PRICE_RETENTION_DAYS)),
             dry_run=bool(value(CONF_DRY_RUN, DEFAULT_DRY_RUN)),
