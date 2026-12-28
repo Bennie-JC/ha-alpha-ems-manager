@@ -767,9 +767,13 @@ from .ems.insight.day_history import (
 )
 from .ems.insight.hold_value_shadow import worthy_shadow
 from .ems.insight.meter_basis import (
+    METER_BASIS_SOURCE_COUNTERS,
+    METER_BASIS_SOURCE_QUARTERS,
     REASON_LOW_COVERAGE,
     REASON_NO_ALT_SOURCE,
+    counter_meter_basis_diff,
     meter_basis_diff,
+    meter_basis_eur,
 )
 from .ems.insight.reconcile_campaign import (
     campaign_measured_kwh,
@@ -889,6 +893,7 @@ from .ems_runtime import (
     quality as insight_quality,
 )
 from .ems_runtime.device_functions import DeviceFunction
+from .ems_runtime.finance_backfill import day_counter_pairs
 from .ems_runtime.health_collect import run_health
 from .ems_runtime.learned import (
     SourceResolution,
@@ -1370,6 +1375,52 @@ def _day_meter_basis_diff(sections: Any) -> tuple[float | None, float | None]:
             total = value if total is None else total + value
         sums.append(total)
     return sums[0], sums[1]
+
+
+def _day_mean_import_price(sections: Any) -> float | None:
+    """Mean of the finite quarter import prices of the day, or None when unknown."""
+    history = sections.get("quarter_history") if isinstance(sections, dict) else None
+    quarters = history.get("quarters") if isinstance(history, dict) else None
+    if not isinstance(quarters, dict):
+        return None
+    prices = [
+        entry["price"]
+        for entry in quarters.values()
+        if isinstance(entry, dict)
+        and isinstance(entry.get("price"), (int, float))
+        and not isinstance(entry.get("price"), bool)
+        and math.isfinite(entry["price"])
+    ]
+    return sum(prices) / len(prices) if prices else None
+
+
+def _day_meter_basis(
+    sections: Any, counter_pairs: Any = None
+) -> tuple[float | None, float | None, str | None, str | None]:
+    """Day ``(kwh, eur, source, reason)`` of the P1 minus inverter-grid basis.
+
+    The quarter sum wins when present (``quarters``). Otherwise the four
+    cumulative counter pairs give the difference (``counters``), priced at the
+    day's mean import price only when that is known. With no figure the source
+    is None and the reason names why, never 0. Information only; never raises.
+    """
+    kwh, eur = _day_meter_basis_diff(sections)
+    if kwh is not None:
+        return kwh, eur, METER_BASIS_SOURCE_QUARTERS, None
+    pairs = counter_pairs if isinstance(counter_pairs, dict) else {}
+    kwh, reason = counter_meter_basis_diff(
+        pairs.get("p1_import"),
+        pairs.get("p1_export"),
+        pairs.get("inv_import"),
+        pairs.get("inv_export"),
+    )
+    if kwh is None:
+        return None, None, None, reason
+    try:
+        price = _day_mean_import_price(sections)
+    except Exception:
+        price = None
+    return kwh, meter_basis_eur(kwh, price), METER_BASIS_SOURCE_COUNTERS, None
 
 
 def _day_battery_standby(sections: Any) -> tuple[float | None, float | None]:
@@ -20504,7 +20555,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         }
                     )
                 await self._dual_write_sealed(day, record)
-                self._seal_finance_row(day, record, limits)
+                pairs = await self._seal_counter_pairs(day)
+                self._seal_finance_row(day, record, limits, pairs)
         if sealed:
             self.store.schedule_save()
         self._last_seal_count = sealed
@@ -20611,7 +20663,31 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception as err:
             _LOGGER.debug("Cycle state could not be restored: %s", err)
 
-    def _seal_finance_row(self, day: date, record: Any, limits: Any) -> None:
+    async def _seal_counter_pairs(self, day: date) -> dict[str, Any] | None:
+        """The day's grid counter pairs, only when the quarters have no basis.
+
+        Read only and information only; None when the quarter sum exists or the
+        read fails. Never raises (except cancellation).
+        """
+        try:
+            evidence = getattr(self, "evidence_store", None)
+            sections = evidence.get_day(day.isoformat()) if evidence else None
+            if _day_meter_basis_diff(sections)[0] is not None:
+                return None
+            return await day_counter_pairs(self.hass, self, day)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            _LOGGER.debug("Day counter pairs unavailable for sealing", exc_info=True)
+            return None
+
+    def _seal_finance_row(
+        self,
+        day: date,
+        record: Any,
+        limits: Any,
+        counter_pairs: Any = None,
+    ) -> None:
         """Seal the finance row of one just-sealed day. Never raises.
 
         Skipped when the finance store is not attached. Each input comes from its
@@ -20661,7 +20737,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "conversion_loss_kwh": loss_kwh,
             }
             offset = _load_basis_offset(self, record, day, limits)
-            meter_kwh, meter_eur = _day_meter_basis_diff(sections)
+            meter_kwh, meter_eur, meter_source, meter_reason = _day_meter_basis(
+                sections, counter_pairs
+            )
             standby_kwh, standby_eur = _day_battery_standby(sections)
             fault_causes, fault_reason = fault_causes_from_sections(sections)
             boiler = _boiler_day_cost(self, record, day)
@@ -20692,6 +20770,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 load_basis_offset_eur=offset,
                 meter_basis_diff_kwh=meter_kwh,
                 meter_basis_diff_eur=meter_eur,
+                meter_basis_source=meter_source,
+                meter_basis_day_reason=meter_reason,
                 battery_standby_kwh=standby_kwh,
                 battery_standby_eur=standby_eur,
                 fault_causes=fault_causes,
