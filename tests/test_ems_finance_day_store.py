@@ -2119,3 +2119,84 @@ def test_previous_planned_reason_ignores_other_rows() -> None:
     store.put_row("2026-06-01", _planned_row("regret_not_stored"))
     assert store.note_previous_planned_reason("2026-06-01") is False
     assert store.note_previous_planned_reason("2026-06-09") is False
+
+
+_ALLOC_SECTION = {
+    "quarters": {
+        "10:00": {
+            "grid_charge_kwh": 1.0,
+            "pv_charge_kwh": 0.5,
+            "battery_to_grid_kwh": 0.25,
+            "battery_to_house_kwh": 0.75,
+            "reason": None,
+        },
+        "10:15": {
+            "grid_charge_kwh": 2.0,
+            "pv_charge_kwh": 0.0,
+            "battery_to_grid_kwh": 0.0,
+            "battery_to_house_kwh": 1.5,
+            "reason": None,
+        },
+    }
+}
+
+
+async def _sealed_with_sections(hass, monkeypatch, sections):
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(
+        mod,
+        "settlement_assumptions",
+        lambda _c: {"efficiency_source": "learned", "wear_source": "option"},
+    )
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    coord = _fake_coordinator(day, store)
+    base = coord.evidence_store.get_day
+    coord.evidence_store = SimpleNamespace(
+        get_day=lambda d: {**(base(d) or {}), **sections}
+    )
+    AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+    row = store.get_row("2026-06-01")
+    assert row is not None
+    return store, row
+
+
+async def test_seal_row_sums_the_day_allocation(  # AC-1 (sealing path)
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    _, row = await _sealed_with_sections(
+        hass, monkeypatch, {"battery_allocation": _ALLOC_SECTION}
+    )
+    assert row["grid_charge_kwh"] == pytest.approx(3.0)
+    assert row["pv_charge_kwh"] == pytest.approx(0.5)
+    assert row["battery_to_grid_kwh"] == pytest.approx(0.25)
+    assert row["battery_to_house_kwh"] == pytest.approx(2.25)
+    assert row["allocation_quarters_recorded"] == 2
+
+
+async def test_seal_row_without_allocation_names_reasons(  # AC-2 (sealing path)
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    _, row = await _sealed_with_sections(hass, monkeypatch, {})
+    for name in day_history.ALLOCATION_FIELDS:
+        assert row[name] is None, name
+        assert row["reasons"][name] == "no_allocation", name
+    assert row["allocation_quarters_recorded"] == 0
+
+
+async def test_reconstructed_row_stays_none_after_repair(  # AC-4
+    hass: HomeAssistant,
+) -> None:
+    store = await _restart(hass)
+    row = day_history.encode_row(
+        day_history.FinanceDay(date="2026-06-01", data_source="reconstructed")
+    )
+    assert store.put_row("2026-06-01", row)
+    store.repair_flow_fields(
+        "2026-06-01", dict.fromkeys(day_history.ALLOCATION_FIELDS, 5.0)
+    )
+    got = store.get_row("2026-06-01")
+    assert got is not None
+    for name in day_history.ALLOCATION_FIELDS:
+        assert got.get(name) is None, name
