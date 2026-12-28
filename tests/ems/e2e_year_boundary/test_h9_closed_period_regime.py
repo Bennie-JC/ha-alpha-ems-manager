@@ -117,7 +117,7 @@ async def test_h9_trailing_window_uses_sealed_values_of_the_current_regime(harne
     sealed = {NYE: 3.0, NEW_YEAR: 5.0}
     for day, benefit in sealed.items():
         record = coord.store.get_or_create(day, h.AMS)
-        record.benefit_eur_final = benefit
+        record.final_benefit = {"v": benefit}
     today = dt.date(2027, 1, 2)
     result = coord._trailing_benefit(today, 30)
     # Only the 1-1 day (regime of today) counts, at its own sealed value.
@@ -125,7 +125,7 @@ async def test_h9_trailing_window_uses_sealed_values_of_the_current_regime(harne
     # The 31-12 row is never revalued: a stored 2026 regime keeps it out.
     assert store.get_row(NYE.isoformat())["regime"] == REGIME_NETTING
     # AC-4: a day without a sealed value is skipped, never counted as 0.
-    coord.store.get_or_create(NEW_YEAR, h.AMS).benefit_eur_final = None
+    coord.store.get_or_create(NEW_YEAR, h.AMS).final_benefit = None
     assert coord._trailing_benefit(today, 30)["days"] == 0
 
 
@@ -171,4 +171,3 @@ def test_h9_battery_plan_is_identical_across_solves_of_the_night_fixture():
     first, second = solve(), solve()
     assert first == second
     assert first[0], "the night fixture yields battery rows"
-    assert pytest.approx(0.0) != 1.0  # keep pytest import honest
