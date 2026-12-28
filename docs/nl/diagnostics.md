@@ -191,6 +191,18 @@ omdat het rij-, venster- of campagnedoel bereikt is, is een afronding en schrijf
 als een stop op of na het einde van de rij. Een run jonger dan 120 s houdt zijn extra records
 voor een voorkomen of uitgevoerde `quarter_expired`-stop. Eén stop schrijft één record.
 
+## Is een start geweigerd? (`start_refused`-records)
+
+**Kijk in:** het dispatch-gaprapport (`kind: start_refused`)
+
+Als de startstap van de uitvoering niets inschakelt voor een uitvoerbare planrij, schrijft hij
+één `start_refused`-record met `at`, `reason` (bijvoorbeeld `deadman_not_short`, `sign_mismatch`,
+`zero_setpoint`, `no_setpoint`, `cutoff_below_inverter`, of de weigering van de Mode 1-drempel),
+`explanation` (één gewone zin bij de reden) en `quarter_start` (UTC-start van het kwartier van de
+weigering). Het schrijft één record per kwartier en reden: een herhaalde weigering met dezelfde
+reden in hetzelfde kwartier voegt niets toe. Het record meldt alleen; het wijzigt geen schrijfactie
+en geen planrij. Dezelfde weigering blijft ook in `control.events` (`branch: start`).
+
 ---
 
 ## Welke dispatchmodus liep en is de dead-man toegepast?

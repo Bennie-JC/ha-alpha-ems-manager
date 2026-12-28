@@ -187,6 +187,18 @@ row, window or campaign target was reached is a completion and writes no record,
 does a stop at or after the row's end. A run younger than 120 s keeps its extra records for a
 `quarter_expired` stop that was prevented or carried out. One stop writes one record.
 
+## Was a start refused? (`start_refused` records)
+
+**Look in:** the dispatch gap report (`kind: start_refused`)
+
+When the start branch of the execution step arms nothing for an executable plan row, it writes
+one `start_refused` record with `at`, `reason` (for example `deadman_not_short`, `sign_mismatch`,
+`zero_setpoint`, `no_setpoint`, `cutoff_below_inverter`, or the Mode 1 floor refusal),
+`explanation` (one plain sentence for the reason) and `quarter_start` (UTC start of the quarter
+of the refusal). It writes one record per quarter and reason: repeated refusals with the same reason
+in the same quarter add nothing. The record only reports; it changes no write and no plan row.
+The same refusal also stays in `control.events` (`branch: start`).
+
 ---
 
 ## Which dispatch mode ran, and was its dead-man applied?

@@ -179,6 +179,8 @@ from .const import (
     CAMPAIGN_UNREACHABLE_WINDOW,
     CAP_NONE,
     CHARGE_NOT_STARTED_EXPLANATION,
+    START_REFUSED_EXPLANATION,
+    START_REFUSED_EXPLANATION_FALLBACK,
     CHARGE_NOT_STARTED_NO_OWNERSHIP,
     CHARGE_NOT_STARTED_NO_SCHEDULE_ROW,
     CHARGE_NOT_STARTED_NO_SOC_HEADROOM,
@@ -14037,6 +14039,33 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             },
         )
         del self._control_events[MAX_CONTROL_EVENTS_REPORTED:]
+        self._note_start_refused(reason, quarter_floor(now))
+
+    @callback
+    def _note_start_refused(self, reason: str, quarter_start: datetime) -> None:
+        """File a ``start_refused`` gap record, once per quarter and reason (#4806).
+
+        Record only: no write path and no plan row is touched.
+        """
+        key = quarter_start.isoformat()
+        for record in self._dispatch_gap_records:
+            if (
+                record.get("kind") == "start_refused"
+                and record.get("quarter_start") == key
+                and record.get("reason") == reason
+            ):
+                return
+        self._note_dispatch_gap(
+            {
+                "kind": "start_refused",
+                "at": dt_util.utcnow().isoformat(),
+                "reason": reason,
+                "explanation": START_REFUSED_EXPLANATION.get(
+                    reason, START_REFUSED_EXPLANATION_FALLBACK
+                ),
+                "quarter_start": key,
+            }
+        )
 
     @callback
     def _note_advisory_arm_skipped(self, now: datetime, reason: str) -> None:
