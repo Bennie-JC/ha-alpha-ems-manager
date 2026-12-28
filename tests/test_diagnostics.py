@@ -5475,6 +5475,7 @@ def test_diagnostics_finance_days_aggregates() -> None:
     for by in agg:
         for group in agg[by].values():
             assert set(group) >= {*keys, "conversion_loss_eur"}
+            assert "price_revaluation_eur" in group
     v1 = agg["version"]["v1"]
     assert (v1["cash_saving_eur"], v1["stored_value_eur"]) == (3.0, 0.75)
     assert (v1["net_result_eur"], v1["conversion_loss_eur"]) == (3.0, 0.75)
