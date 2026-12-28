@@ -193,3 +193,17 @@ def test_economics_docs_describe_the_frank_2027_feed_in_rule():
         assert zero in section
         # The general "not assumed" sentence is qualified, not contradicted.
         assert exception in section
+
+
+def test_2027_primary_sources_listed_in_both_languages() -> None:
+    for lang, heading, end in (
+        ("en", "## Supplier registry, 2027 rules", "## Further reading"),
+        ("nl", "## Leveranciersregister, regels voor 2027", "## Verder lezen"),
+    ):
+        text = _section(DOCS / lang / "economics.md", heading, end)
+        assert "https://zoek.officielebekendmakingen.nl/stcrt-2026-41510.html" in text
+        assert (
+            "https://www.frankenergie.nl/nl/dynamisch-energiecontract/"
+            "dynamisch-energiecontract-vergelijken"
+        ) in text
+        assert "28-12-2026" in text
