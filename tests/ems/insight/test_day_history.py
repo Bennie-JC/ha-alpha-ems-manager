@@ -161,7 +161,8 @@ def test_aggregate_week_month_year():
     week = aggregate(rows, "week")
     # 2026-01-01 is a Thursday: ISO week 1 holds 4 days; 2026-12-28..31 is week 53
     assert week["2026-W01"]["days"] == 4
-    assert week["2026-W53"]["days"] == 4
+    # the boundary week is split per regime; the full-year fixture holds only 2026
+    assert week["2026-W53:netting_2026"]["days"] == 4
     assert week["2026-W10"]["days"] == 7
     assert sum(g["days"] for g in week.values()) == 365
     assert sum(g["missed_eur"] for g in week.values()) == pytest.approx(182.5)
@@ -1019,8 +1020,9 @@ def test_build_day_row_runs_the_loss_leg_and_route_two():
 def test_aggregate_splits_the_year_boundary():
     rows = [_row(date(2026, 12, 31)), _row(date(2027, 1, 1))]
     week = aggregate(rows, "week")
-    assert set(week) == {"2026-W53"}
-    assert week["2026-W53"]["days"] == 2
+    assert set(week) == {"2026-W53:netting_2026", "2026-W53:post_netting_2027"}
+    assert week["2026-W53:netting_2026"]["days"] == 1
+    assert week["2026-W53:post_netting_2027"]["days"] == 1
     month = aggregate(rows, "month")
     assert {k: v["days"] for k, v in month.items()} == {"2026-12": 1, "2027-01": 1}
     year = aggregate(rows, "year")
@@ -1552,3 +1554,50 @@ def test_regime_and_tax_year_are_late_fields_of_the_store():
     from custom_components.alpha_ems_manager.ems_finance_day_store import _LATE_FIELDS
 
     assert "regime" in _LATE_FIELDS and "tax_year" in _LATE_FIELDS
+
+
+def test_week_split_per_regime_sums_to_the_week_total():
+    days = [date(2026, 12, 28) + timedelta(days=i) for i in range(7)]
+    rows = [_row(d, plan_cost=1.0 + i, wear=0.1 * (i + 1)) for i, d in enumerate(days)]
+    week = aggregate(rows, "week")
+    assert set(week) == {"2026-W53:netting_2026", "2026-W53:post_netting_2027"}
+    assert week["2026-W53:netting_2026"]["days"] == 4
+    assert week["2026-W53:post_netting_2027"]["days"] == 3
+    for field in ("wear_eur", "actual_net_cost_eur"):
+        parts = sum(g[field] for g in week.values())
+        assert parts == pytest.approx(sum(getattr(r, field) for r in rows))
+    assert week["2026-W53:netting_2026"]["wear_eur"] == pytest.approx(1.0)
+    assert week["2026-W53:post_netting_2027"]["wear_eur"] == pytest.approx(1.8)
+    # a week inside one regime keeps its plain key
+    assert set(aggregate([_row(date(2027, 1, 6))], "week")) == {"2027-W01"}
+
+
+def test_week_split_keeps_missing_fields_none():
+    rows = [
+        _row(date(2026, 12, 31), cash_saving_eur=None),
+        _row(date(2027, 1, 1), cash_saving_eur=None, stored_value_eur=None),
+    ]
+    week = aggregate(rows, "week")
+    for cell in week.values():
+        assert cell["cash_saving_eur"] is None
+        assert cell["days"] == 1
+
+
+def test_week_split_leaves_the_battery_plan_unchanged():
+    """Financial layer only: the same solve before and after the split aggregate."""
+    from custom_components.alpha_ems_manager import ems_bridge
+    from custom_components.alpha_ems_manager.ems_runner import solve_joint
+    from tests.test_ems_bridge import _snap
+
+    def solve():
+        problem = ems_bridge.build_problem_inputs(_snap()).inputs.problem
+        plan = solve_joint(
+            ems_bridge.shadow_joint_problem(problem, None, (0,), None),
+            time_limit_s=10.0,
+        )
+        return [(s.charge_ac_kwh, s.discharge_ac_kwh) for s in plan.steps]
+
+    before = solve()
+    days = [date(2026, 12, 28) + timedelta(days=i) for i in range(7)]
+    assert len(aggregate([_row(d) for d in days], "week")) == 2
+    assert before and solve() == before
