@@ -315,6 +315,8 @@ bedrag legde een ander rendement of een andere slijtage vast dan het blok), `fla
 (`coverage`, `bias`, `n`, `calibrated`) en `missed` (`lost_eur`, `bound_label`).
 Onbekende waarden zijn `null`. Alleen getallen en vaste labels: geen entiteits-id's en geen reeksen.
 
+De shadow-blokken `plan_terminal_detail` (`soc_end_kwh`, `soc_lo_kwh`, `x_kwh`, `usable_kwh`, `breakpoints_kwh`, `slopes_eur_kwh`, `intercepts_eur`, `binding_segment`, `terminal_basis`: `plan_terminal_value_eur` is het minimum over de segmenten van `intercepts_eur[i] + slopes_eur_kwh[i] * x_kwh`, en `binding_segment` is de index van dat minimum) en `plan_objective_breakdown` (`import_eur`, `export_eur`, `wear_eur`, `margin_eur`, `spill_eur`, `terminal_eur`, `penalty_eur`, `discharge_dc_kwh`, `wear_eur_per_dc_kwh`, `eta_discharge`; `plan_net_cost_eur` is import + export + slijtage) laten een externe controle die bedragen narekenen. Alleen diagnostiek (shadow): niets werkt terug op het plan. Beide zijn `null` zonder plan, het terminalblok ook zonder terminale waarde. `plan_terminal_slope_eur_kwh` en `plan_terminal_basis` zijn ongewijzigd.
+
 Het geneste blok `insight.year_totals` verklaart de jaar-tot-nu netafname- en teruglevertotalen
 achter de saldeerruimte: `source` (`statistics` of `ledger`), `partial_year`, `import_kwh`,
 `export_kwh` en per meter `import_reason` en `export_reason`. Een reden geeft aan waarom

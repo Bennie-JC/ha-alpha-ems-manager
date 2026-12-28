@@ -1172,6 +1172,8 @@ async def test_insight_block_has_all_keys_and_none_without_data(
         "plan_terminal_slope_eur_kwh",
         "plan_terminal_basis",
         "plan_terminal_share",
+        "plan_terminal_detail",
+        "plan_objective_breakdown",
         "plan_terminal_breakeven_avoided_ac_eur_kwh",
         "plan_terminal_share_explanation",
         "net_today_eur",
