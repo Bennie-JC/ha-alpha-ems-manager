@@ -142,7 +142,10 @@ async def test_backfill_never_overwrites_sealed_row(hass) -> None:  # AC-1
     store = await _store(hass, {"2027-03-05": dict(SEALED)})
     before = store.get_row("2027-03-05")
     written = await _in_loop(_coord(_Hass(), store), _Recorder(_stats()))
-    assert before == store.get_row("2027-03-05")
+    after = store.get_row("2027-03-05")
+    # the sealed row keeps its figures; only its missing kWh flows are repaired
+    assert after["planned_net_cost_eur"] == before["planned_net_cost_eur"] == 1.5
+    assert after["data_source"] == "sealed"
     # only days before the first sealed row get a row
     assert all(d < "2027-03-05" for d in store.days() if d != "2027-03-05")
     assert written == 3  # 03-02 .. 03-04 (03-01 lacks its predecessor hour)
@@ -342,3 +345,81 @@ async def test_setup_entry_schedules_finance_backfill(
     coord = mock_config_entry.runtime_data
     assert seen["coord"] is coord
     assert seen["store"] is coord.finance_day_store is not None
+
+
+def _stored(day, **over):
+    return {**SEALED, "date": day, "reasons": {}, **over}
+
+
+async def test_repair_fills_none_flows_only(hass) -> None:  # AC-1, AC-3
+    row = _stored(
+        "2027-03-05",
+        import_kwh=99.0,  # existing value: never changed
+        reasons={"export_kwh": "no_input"},
+        ev_kwh=None,
+        boiler_kwh=None,
+    )
+    store = await _store(hass, {"2027-03-05": row})
+    before = store.get_row("2027-03-05")
+    with patch(
+        "homeassistant.components.recorder.get_instance",
+        return_value=_Recorder(_stats()),
+    ):
+        assert await fb.async_repair_finance_flows(_coord(_Hass(), store), NOW) == 1
+    after = store.get_row("2027-03-05")
+    assert after["import_kwh"] == 99.0
+    assert after["export_kwh"] == pytest.approx(6.0)
+    assert after["pv_kwh"] == pytest.approx(12.0)
+    assert after["load_kwh"] == pytest.approx(36.0)
+    assert "export_kwh" not in after["reasons"]
+    assert after["reasons"][fb.REPAIR_MARKER] == "repaired"
+    for name in (
+        "planned_net_cost_eur",
+        "ev_kwh",
+        "boiler_kwh",
+        "actual_net_cost_eur",
+        "cost_no_solar_no_battery_eur",
+    ):
+        assert after.get(name) == before.get(name)
+
+
+async def test_repair_gap_stays_none_with_reason(hass) -> None:  # AC-2
+    store = await _store(hass, {"2027-03-05": _stored("2027-03-05")})
+    stats = _stats(**{PV: _sums(RATES[PV], skip={4 * 24 + 5})})
+    with patch(
+        "homeassistant.components.recorder.get_instance",
+        return_value=_Recorder(stats),
+    ):
+        await fb.async_repair_finance_flows(_coord(_Hass(), store), NOW)
+    after = store.get_row("2027-03-05")
+    assert after.get("pv_kwh") is None and after.get("load_kwh") is None
+    assert after["reasons"]["pv_kwh"]
+    assert after["reasons"]["load_kwh"]
+    assert after["import_kwh"] == pytest.approx(24.0)
+
+
+async def test_repair_is_idempotent(hass) -> None:  # AC-4
+    store = await _store(hass, {"2027-03-05": _stored("2027-03-05")})
+    coord = _coord(_Hass(), store)
+    rec = _Recorder(_stats())
+    with patch("homeassistant.components.recorder.get_instance", return_value=rec):
+        assert await fb.async_repair_finance_flows(coord, NOW) == 1
+        first = store.get_row("2027-03-05")
+        calls = len(rec.calls)
+        assert await fb.async_repair_finance_flows(coord, NOW) == 0
+    assert store.get_row("2027-03-05") == first
+    assert len(rec.calls) == calls
+
+
+async def test_repair_never_raises_and_no_recorder(hass) -> None:
+    store = await _store(hass, {"2027-03-05": _stored("2027-03-05")})
+    assert (
+        await fb.async_repair_finance_flows(_coord(_Hass(recorder=False), store)) == 0
+    )
+    assert "statistics_backfill" not in store.get_row("2027-03-05")["reasons"]
+
+
+async def test_entry_point_runs_repair(hass) -> None:  # AC-5
+    store = await _store(hass, {"2027-03-05": _stored("2027-03-05")})
+    await _in_loop(_coord(_Hass(), store), _Recorder(_stats()))
+    assert store.get_row("2027-03-05")["reasons"][fb.REPAIR_MARKER] == "repaired"
