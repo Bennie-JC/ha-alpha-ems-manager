@@ -201,3 +201,75 @@ def test_runs_without_homeassistant_in_isolated_interpreter(tmp_path):
     )
     assert proc.returncode == 0, proc.stderr
     assert "2027-01-05 | " in proc.stdout
+
+
+def _row(day, **over):
+    row = {
+        "date": day,
+        "import_kwh": 24.0,
+        "export_kwh": 0.0,
+        "pv_kwh": 0.0,
+        "charge_dc_kwh": 0.0,
+        "discharge_dc_kwh": 0.0,
+        "load_kwh": 24.0,
+    }
+    return {**row, **over}
+
+
+def _closure_days(tmp_path):
+    days = ("2027-01-05", "2027-01-06", "2027-01-07", "2027-01-08")
+    stats = _stats(days, house_load_kwh=1.0)
+    fin = [
+        _row(days[0]),
+        _row(days[1], import_kwh=19.0),  # row import 5 kWh too low
+        _row(days[3], load_kwh=None),
+    ]
+    snap = _snapshot(tmp_path, stats, fin)
+    return m.build_days(
+        m.load_statistics(snap, m.DEFAULT_ENTITY_MAP), m.load_finance(snap)
+    )
+
+
+def test_closure_columns_flags_and_status(tmp_path):
+    ok, gap, missing, none = _closure_days(tmp_path)
+    assert ok["closes"] is True and ok["row_status"] == "ok"
+    assert ok["p1_net_import_kwh"] == pytest.approx(24.0)
+    assert ok["inverter_net_import_kwh"] == pytest.approx(24.0)
+    assert ok["meter_basis_kwh"] == pytest.approx(0.0)
+    assert ok["inverter_balance_residual_kwh"] == pytest.approx(0.0)
+    assert ok["row_balance_residual_kwh"] == pytest.approx(0.0)
+    assert gap["row_balance_residual_kwh"] == pytest.approx(-5.0)
+    assert gap["closes"] is False
+    assert missing["row_status"] == "missing_finance_row"
+    assert missing["row_balance_residual_kwh"] is None
+    assert missing["row_balance_residual_reason"] == "missing_finance_row"
+    assert missing["closes"] is False
+    assert none["row_status"] == "gaps"
+    assert none["row_balance_residual_kwh"] is None
+    assert none["row_balance_residual_reason"] == m.REASON_MISSING_VALUE
+
+
+def test_render_has_status_and_no_euro_without_price(tmp_path):
+    days = _closure_days(tmp_path)
+    text = m.render(days)
+    assert "row_status=missing_finance_row" in text
+    assert "row_balance_residual_kwh=None (missing_finance_row)" in text
+    assert "closes=false" in text and "closes=true" in text
+    assert "meter_basis_eur" not in text
+    assert "meter_basis_eur=+0.0000" in m.render(days, 0.3).splitlines()[0]
+    assert m.summary(days) == ("days=4 non_closing_days=3 missing_finance_row_days=1\n")
+
+
+def test_cli_price_and_tolerance(tmp_path, capsys):
+    days = ("2027-01-05",)
+    snap = _snapshot(
+        tmp_path, _stats(days, house_load_kwh=1.0), [_row(days[0], import_kwh=23.9)]
+    )
+    assert m.main(["--snapshot", str(snap)]) == 0
+    cap = capsys.readouterr()
+    assert "meter_basis_eur" not in cap.out and "closes=false" in cap.out
+    assert "non_closing_days=1" in cap.err
+    args = ["--snapshot", str(snap), "--tolerance-kwh", "0.2", "--price-eur-kwh", "0.3"]
+    assert m.main(args) == 0
+    cap = capsys.readouterr()
+    assert "closes=true" in cap.out and "meter_basis_eur=" in cap.out

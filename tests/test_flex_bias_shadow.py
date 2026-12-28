@@ -559,6 +559,9 @@ def test_block_price_based_euro_without_regret_split() -> None:
     assert ind["days"][0]["mean_price_eur_per_kwh"] == pytest.approx(0.25)
     assert ind["days"][-1]["mean_price_eur_per_kwh"] is None
     assert ind["total_saving_eur_price_based"] == pytest.approx(9.0)
+    promo = block["promotion"]
+    assert promo["price_based_saving_eur"] == pytest.approx(9.0)
+    assert promo["days_without_regret"] == 6
 
 
 def test_block_key_set_is_pinned() -> None:

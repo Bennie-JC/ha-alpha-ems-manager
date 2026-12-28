@@ -112,9 +112,26 @@ def test_collect_missing_record_is_not_eligible():
     assert row["forecast_share"] is None
 
 
-def test_collect_bad_split_is_not_eligible():
+def test_collect_unavailable_split_has_its_own_reason():
     row = collect_flex_evidence(_regret(split="unavailable"), 4.0)
+    assert (row["eligible"], row["reason"]) == (False, "regret_unavailable")
+
+
+def test_collect_other_bad_split_is_not_eligible():
+    row = collect_flex_evidence(_regret(split="weird"), 4.0)
     assert (row["eligible"], row["reason"]) == (False, "split_not_computed")
+
+
+def test_eligibility_gate_and_thresholds_are_pinned():
+    # The live gate is out of scope: constants and the dominance rule stay put,
+    # and an unavailable split is never eligible there either.
+    assert error_trend.BIAS_MIN_FORECAST_SHARE == 0.4
+    assert BIAS_MIN_EVIDENCE_DAYS == 5
+    assert error_trend.forecast_day_eligible(_regret()) is True
+    assert error_trend.forecast_day_eligible(_regret(split="unavailable")) is False
+    # share 0.4 exactly is eligible, just below is not
+    assert error_trend.forecast_day_eligible(_regret(0.3, 0.4, 0.3)) is True
+    assert error_trend.forecast_day_eligible(_regret(0.31, 0.38, 0.31)) is False
 
 
 def test_collect_without_bias_figure_is_not_eligible():
@@ -168,7 +185,7 @@ def test_missing_record_and_bad_split_do_not_count():
     _run_days(coord, 4)
     block = learned_mod.bias_evidence_block(coord, flex=True)
     by_day = {r["day"]: r for r in block["days"]}
-    assert by_day[DAY.isoformat()]["reason"] == "split_not_computed"
+    assert by_day[DAY.isoformat()]["reason"] == "regret_unavailable"
     assert by_day[(DAY + timedelta(days=1)).isoformat()]["reason"] == (
         "no_regret_record"
     )

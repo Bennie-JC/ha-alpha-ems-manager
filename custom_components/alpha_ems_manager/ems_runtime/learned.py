@@ -692,6 +692,13 @@ def flex_shadow_block(
         forecast_load_eur,
         mean_import_price_by_day(coord, promotion["window_days"]),
     )
+    ind = promotion["indicative_eur"]
+    promotion["price_based_saving_eur"] = ind["total_saving_eur_price_based"]
+    promotion["days_without_regret"] = sum(
+        1
+        for d in ind["days"]
+        if d["saving_eur"] is None and d.get("saving_eur_price_based") is not None
+    )
     return {
         "route": "flex" if flex else "standard",
         "days": [dict(r) for r in rows],
