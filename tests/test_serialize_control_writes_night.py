@@ -96,9 +96,7 @@ async def _write_list(hass, rows, guard) -> list:
 def test_option_is_default_on_and_absent_key_reads_as_default() -> None:
     assert DEFAULT_SERIALIZE_CONTROL_WRITES is True
     assert CONF_SERIALIZE_CONTROL_WRITES == "serialize_control_writes"
-    assert (
-        SourceConfig.__dataclass_fields__["serialize_control_writes"].default is True
-    )
+    assert SourceConfig.__dataclass_fields__["serialize_control_writes"].default is True
 
 
 async def test_night_rows_reserve_and_write_list_equal_for_absent_default_and_on(
@@ -122,9 +120,7 @@ async def test_night_rows_reserve_and_write_list_equal_for_absent_default_and_on
         control_write_guard=ControlWriteGuard(),
     )
     assert shell.config.serialize_control_writes is DEFAULT_SERIALIZE_CONTROL_WRITES
-    assert (
-        AlphaEmsCoordinator._control_write_guard(shell) is shell.control_write_guard
-    )
+    assert AlphaEmsCoordinator._control_write_guard(shell) is shell.control_write_guard
 
     writes_absent = await _write_list(hass, rows_a, None)
     assert writes_absent, "the night has charge rows, so writes are sent"
@@ -134,3 +130,57 @@ async def test_night_rows_reserve_and_write_list_equal_for_absent_default_and_on
     guard = ControlWriteGuard()
     assert await _write_list(hass, rows_d, guard) == writes_absent
     assert guard.skipped == 0 and guard.in_flight == set()
+
+
+async def test_night_write_list_is_equal_with_idle_helper_automations(
+    hass: HomeAssistant,
+) -> None:
+    """Option on and the helper automations present but idle: same write list.
+
+    The rows are a quarter apart, so every hold is over before the next row; the
+    hold sleeps are instant here, the automations never run.
+    """
+    import asyncio
+
+    from custom_components.alpha_ems_manager.alphaess_adapter import (
+        HELPER_TRIGGERED_AUTOMATIONS,
+    )
+
+    hass.states.async_set(
+        DISPATCH_MODE_SELECT,
+        STANDARD_OPTIONS[1],
+        {"options": list(STANDARD_OPTIONS)},
+    )
+    _, rows, _ = _fingerprint(_night_problem())
+    writes_off = await _write_list(hass, rows, None)
+    for automation in HELPER_TRIGGERED_AUTOMATIONS.values():
+        hass.states.async_set(automation, "on", {"current": 0})
+
+    async def instant(_seconds: float) -> None:
+        await asyncio.sleep(0)
+
+    guard = ControlWriteGuard(sleep=instant)
+    calls: list = []
+
+    async def record(call) -> None:
+        calls.append((call.domain, call.service, call.data.get("entity_id"), call.data))
+
+    for domain, service in PERMITTED_SERVICES:
+        hass.services.async_remove(domain, service)
+        hass.services.async_register(domain, service, record)
+    for row in rows:
+        if row.action != "charge":
+            continue
+        steps = plan_dispatch_arm(
+            mode=2,
+            mode_labels=STANDARD_MODE_LABELS,
+            power_kw=-round(row.battery_kwh * 4, 3),
+            cutoff_soc_percent=95,
+            duration_minutes=20,
+        )
+        await async_execute(
+            hass, steps, intent=EXECUTION_INTENT_GRID_CHARGE, write_guard=guard
+        )
+        await asyncio.gather(*guard.tasks)
+    assert calls == writes_off
+    assert guard.skipped == 0 and guard.held == set()

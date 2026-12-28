@@ -897,7 +897,7 @@
           "evening_hold_probe": "Shadow only: after each plan, solve the problem four more times (variants) and record the numbers in the diagnostics. Applies nothing. Four extra solves per run.",
           "write_budget_constraint": "Forbid holds the daily write budget cannot carry out and plan once more (2 solves at most). Reserve floor and inverter cutoff stay.",
           "quarter_handover_continues": "When a discharge row ends and the next row also discharges, keep running instead of a quarter_expired stop. Anything else still stops. Inverter cutoff stays.",
-          "serialize_control_writes": "Hold back and count a write to a helper while its earlier write or the Home Assistant automation it started is still running, instead of retriggering it (skipped_overlapping_writes). Inverter cutoff stays.",
+          "serialize_control_writes": "Hold back and count a write to a helper while the automation its earlier write started still runs, instead of retriggering it (skipped_overlapping_writes). Inverter cutoff stays.",
           "regret_gap_tolerant_issued": "Report only. Replay the stored issued plan for the day regret with missing quarters held at 0 kWh when enough quarters are stored. Never changes the live plan.",
           "regret_issued_min_coverage": "Share of the 96 quarters that must be stored (0.5-1.0, default 0.8).",
           "daily_house_load_entity": "Optional cumulative daily total in kWh, used only as an end-of-day cross-check.",

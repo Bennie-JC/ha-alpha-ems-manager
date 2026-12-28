@@ -858,7 +858,7 @@ async def _hold_until_idle(
                 return
             try:
                 await _send_write(hass, *pending)
-            except Exception:  # noqa: BLE001 - a failed flush must free the entity
+            except Exception:  # a failed flush must free the entity
                 _LOGGER.warning("Held control write to %s failed", entity_id)
                 return
     finally:

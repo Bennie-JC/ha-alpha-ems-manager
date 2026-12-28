@@ -411,9 +411,7 @@ def test_the_coordinator_passes_a_guard_only_when_the_option_is_on():
     )
     pick = AlphaEmsCoordinator._control_write_guard
     # AC-C: on by default (missing key), an explicit False is off.
-    assert (
-        SourceConfig.__dataclass_fields__["serialize_control_writes"].default is True
-    )
+    assert SourceConfig.__dataclass_fields__["serialize_control_writes"].default is True
     absent = SourceConfig.from_entry(SimpleNamespace(data={}, options={}))
     explicit_off = SourceConfig.from_entry(
         SimpleNamespace(data={}, options={"serialize_control_writes": False})
