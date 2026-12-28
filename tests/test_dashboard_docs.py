@@ -135,3 +135,11 @@ def test_dashboard_yaml_prints_the_ev_expectation_reason():
     for day in ("today", "tomorrow"):
         entity = f"sensor.alpha_ems_expected_ev_charging_{day}"
         assert f"state_attr('{entity}', 'unavailable_reason_text')" in text
+
+
+@pytest.mark.parametrize("page", PAGES, ids=["en", "nl"])
+def test_finance_card_and_comparison_view_are_documented(page: Path):
+    text = page.read_text(encoding="utf-8")
+    assert "seven periods" in text or "zeven perioden" in text
+    assert "not final" in text or "nog niet definitief" in text
+    assert "Month and year comparison" in text or "Vergelijking maand en jaar" in text
