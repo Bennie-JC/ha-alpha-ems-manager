@@ -125,6 +125,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "execution_stop_wait_dispatch_inactive",
         "execution_post_stop_peak_shadow",
         "execution_hold_after_charge_stop",
+        "execution_safe_start_order",
         "plan_quarter_start_soc_anchor",
         "plan_charge_keep_min_price_advantage",
         "airco_devices",

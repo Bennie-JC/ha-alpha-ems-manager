@@ -995,6 +995,7 @@
           "execution_stop_wait_dispatch_inactive": "Uitvoering: stop wacht op dispatch-einde",
           "execution_post_stop_peak_shadow": "Uitvoering: schaduw piek na stop",
           "execution_hold_after_charge_stop": "Uitvoering: hold na laadstop",
+          "execution_safe_start_order": "Uitvoering: veilige startvolgorde",
           "plan_quarter_start_soc_anchor": "Plan: anker op SoC bij kwartierstart",
           "plan_charge_keep_min_price_advantage": "Plan: laadkwartier behouden",
           "airco_devices": "Airco-apparaten"
@@ -1011,6 +1012,7 @@
           "execution_stop_wait_dispatch_inactive": "Standaard uit. Indien aan stelt een eigen stop de opruimschrijfacties uit tot Dispatch Start 0 meldt.",
           "execution_post_stop_peak_shadow": "Standaard uit. Indien aan legt diagnostiek batterij- en netpieken in de 30 s na een eigen stop vast.",
           "execution_hold_after_charge_stop": "Standaard uit. Zet de hold direct na een laadstop voor een hold. Beter zelfverbruik is aan de planner.",
+          "execution_safe_start_order": "Standaard uit. Voorlopig alleen bedrading: niets leest de optie nog, dus de schrijfacties blijven gelijk.",
           "plan_quarter_start_soc_anchor": "Standaard uit. Gereserveerd voor een latere planstart-fix (SoC bij kwartierstart); verandert nu niets.",
           "plan_charge_keep_min_price_advantage": "EUR/kWh, 0,0 = uit (standaard). Behoudt een laadkwartier bij kleiner prijsvoordeel. Voorstel: 0,005.",
           "airco_devices": "De airco-apparaten (met een climate-entiteit) die een setpoint mogen krijgen. Optioneel; zonder wordt niets verstuurd."
