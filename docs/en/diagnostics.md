@@ -312,6 +312,8 @@ record) and a `reason` when nothing is stored and a `planning_regret_drivers` bl
 (`coverage`, `bias`, `n`, `calibrated`) and `missed` (`lost_eur`, `bound_label`).
 Unknown values are `null`. Only numbers and fixed labels appear: no entity ids and no series.
 
+The shadow blocks `plan_terminal_detail` (`soc_end_kwh`, `soc_lo_kwh`, `x_kwh`, `usable_kwh`, `breakpoints_kwh`, `slopes_eur_kwh`, `intercepts_eur`, `binding_segment`, `terminal_basis`: `plan_terminal_value_eur` is the minimum over the segments of `intercepts_eur[i] + slopes_eur_kwh[i] * x_kwh`, and `binding_segment` is the index of that minimum) and `plan_objective_breakdown` (`import_eur`, `export_eur`, `wear_eur`, `margin_eur`, `spill_eur`, `terminal_eur`, `penalty_eur`, `discharge_dc_kwh`, `wear_eur_per_dc_kwh`, `eta_discharge`; `plan_net_cost_eur` is import + export + wear) let an outside check reproduce those figures. Diagnostics only (shadow): nothing feeds back into the plan. Both are `null` without a plan, the terminal block also without a terminal value. `plan_terminal_slope_eur_kwh` and `plan_terminal_basis` are unchanged.
+
 The nested block `insight.year_totals` explains the year-to-date grid totals behind the
 netting headroom: `source` (`statistics` or `ledger`), `partial_year`, `import_kwh`,
 `export_kwh`, and per meter `import_reason` and `export_reason`. A reason says why recorder

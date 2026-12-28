@@ -3817,6 +3817,8 @@ _PLAN_FIELDS_CLEARED: Mapping[str, None] = dict.fromkeys(
         "plan_horizon_limit_reason",
         "plan_day2_pv_used",
         "plan_terminal_breakeven_avoided_ac_eur_kwh",
+        "plan_terminal_detail",
+        "plan_objective_breakdown",
     )
 )
 
@@ -5266,6 +5268,10 @@ class ShadowRunner:
                     discharge_segments[0].eta_discharge if discharge_segments else 1.0
                 ),
                 wear_eur_per_dc_kwh=problem.battery.wear_eur_per_dc_kwh,
+                terminal=problem.terminal,
+                soc_lo_kwh=(
+                    problem.battery.capacity_kwh * problem.battery.min_soc_frac
+                ),
                 **self.net_return.snapshot_fields(),
             )
             self._set_decision_explanation(
