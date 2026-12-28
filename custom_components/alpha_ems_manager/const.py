@@ -1334,6 +1334,15 @@ CONF_EXECUTION_SINGLE_AUTHORITY: Final = "execution_single_authority"
 DEFAULT_EXECUTION_SINGLE_AUTHORITY: Final = False
 CONF_EXECUTION_STOP_ON_LIVE_HOLD: Final = "execution_stop_on_live_hold"
 DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD: Final = False
+#: Shadow diagnostic (default off): after an own stop, sample battery and grid power
+#: for ``POST_STOP_PEAK_WINDOW_S`` seconds and publish ``execution.post_stop_peak``.
+CONF_EXECUTION_POST_STOP_PEAK_SHADOW: Final = "execution_post_stop_peak_shadow"
+DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW: Final = False
+POST_STOP_PEAK_WINDOW_S: Final = 30
+POST_STOP_PEAK_SAMPLE_S: Final = 1
+#: Peak (W) above which a closed record is flagged ``post_stop_discharge_spike``.
+POST_STOP_PEAK_FLAG_W: Final = 2000
+MAX_POST_STOP_PEAKS_REMEMBERED: Final = 32
 
 #: Anchor the plan start to the SoC at the start of the running quarter (default
 #: off). Plumbing only: nothing reads it yet, so the plan does not depend on it.

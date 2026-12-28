@@ -6718,6 +6718,41 @@ def test_ev_shadow_joint_block_pins_the_boiler_ordering_keys() -> None:
     json.dumps(filled)
 
 
+def test_execution_block_publishes_post_stop_peak() -> None:
+    """#4678: ``execution.post_stop_peak`` is pinned with the record key set."""
+    from types import SimpleNamespace
+
+    entry = {
+        "stop_at": "2026-12-28T03:16:05+00:00",
+        "reason": "x",
+        "scope": "row",
+        "applied_kw_before": -1.8,
+        "window_s": 30,
+        "max_battery_discharge_w": 11000.0,
+        "max_grid_export_w": 10000.0,
+        "t_max_discharge_s": 3.0,
+        "t_max_export_s": 3.0,
+        "samples": 30,
+        "discharge_wh_over_load": 29.4,
+        "export_wh": 27.8,
+        "sign_convention": {
+            "battery": "negative_is_charge",
+            "grid": "positive_is_import",
+        },
+        "flag": "post_stop_discharge_spike",
+    }
+    shell = SimpleNamespace(control_report=None, post_stop_peak=[entry])
+    block = diagnostics_module._execution_block(shell)
+    assert block["post_stop_peak"] == [entry]
+    assert set(block["post_stop_peak"][0]) == set(entry)
+    assert (
+        diagnostics_module._execution_block(SimpleNamespace(control_report=None))[
+            "post_stop_peak"
+        ]
+        == []
+    )
+
+
 def test_execution_block_publishes_planner_flaps() -> None:
     """#4668: ``execution.planner_flaps`` is pinned with the entry shape."""
     from types import SimpleNamespace
