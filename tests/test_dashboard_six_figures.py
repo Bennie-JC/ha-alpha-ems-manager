@@ -22,7 +22,7 @@ def test_card_has_six_rows_with_three_values(lang: str) -> None:
         for scope in ("day", "month", "year"):
             assert f"state_attr('{ENTITY}', '{scope}_{figure}')" in content
             assert f"state_attr('{ENTITY}', '{scope}_{figure}_reason')" in content
-    assert content.count(" / {{") == 12  # two separators per row, six rows
+    assert content.count("}} / {% set") == 12  # two separators per row, six rows
 
 
 def test_net_return_explanation() -> None:

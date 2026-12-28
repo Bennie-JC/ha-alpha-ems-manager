@@ -240,11 +240,12 @@ _SIX_FIGURE_NAMES: tuple[str, ...] = (
 )
 _SIX_FIGURE_SCOPES: tuple[str, ...] = ("day", "month", "year")
 
-#: One value of a six-figure row: the attribute, else its reason, else ``-``.
+#: One value of a six-figure row: the attribute (a real 0 or 0.0 included), else
+#: its reason, else ``-``. Only None falls back, so no ``default(.., true)``.
 _SIX_FIGURE_VALUE = (
-    "{{ state_attr('@E@', '@SCOPE@_@FIGURE@') "
-    "| default(state_attr('@E@', '@SCOPE@_@FIGURE@_reason'), true) "
-    "| default('-', true) }}"
+    "{% set v = state_attr('@E@', '@SCOPE@_@FIGURE@') %}"
+    "{{ v if v is not none else "
+    "(state_attr('@E@', '@SCOPE@_@FIGURE@_reason') or '-') }}"
 )
 
 #: One row: label, the three values and the short explanation.

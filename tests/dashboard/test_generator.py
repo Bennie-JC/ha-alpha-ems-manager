@@ -45,7 +45,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #4490: the plan view gained the planned-versus-executed card.
 #: Updated for the six-figure finance card. Earlier: the main merge, the plan view
 #: also carries "Now (this quarter)" and the "Next planned actions" wording.
-FULL_HASH = "b89191c863973e60041a41d22ee02fe7398906657243505ccd6c09a4f651c03b"
+FULL_HASH = "8dc1775bbfa275c67287254b12e7cd8915fee82ec40e7f22f02c4fac0743f2db"
 
 
 class _Entry:
@@ -557,3 +557,19 @@ def test_six_figures_card_dutch():
         "Zes cijfers apart",
     )
     assert "min slijtagekosten" in card["content"]
+
+
+@pytest.mark.parametrize("zero", [0, 0.0])
+def test_six_figures_card_shows_a_zero_value_not_its_reason(zero):
+    card = _six_card(_build(FULL))
+    ent = "sensor.reg_net_return_after_wear"
+    attrs = {
+        "day_net_return_eur": zero,
+        "day_net_return_eur_reason": "stale reason",
+        "month_net_return_eur": None,
+        "month_net_return_eur_reason": "no sealed day",
+        # year_net_return_eur absent: no reason either, so a dash
+    }
+    text = _render(card["content"], {ent: "0"}, {ent: attrs})
+    assert f"{zero} / no sealed day / -" in text
+    assert "stale reason" not in text
