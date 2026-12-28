@@ -766,6 +766,7 @@ def test_coverage_survives_a_close_that_comes_before_the_seal() -> None:
 
     coord._no_solar_no_battery_cost = lambda r, d, lim: (None, "no_prices")
     coord._conversion_loss = lambda r, d, lim: (None, None)
+    coord._day_realized_window = lambda *a, **k: None
     coord.ems_shadow = SimpleNamespace(
         net_return=SimpleNamespace(sealed_days=lambda: ())
     )
@@ -932,6 +933,7 @@ def test_seal_hook_stores_the_split_when_the_close_came_first() -> None:
     coord._no_battery_cost = lambda r, d, lim: (1.0, "")
     coord._no_solar_no_battery_cost = lambda r, d, lim: (None, "no_prices")
     coord._conversion_loss = lambda r, d, lim: (None, None)
+    coord._day_realized_window = lambda *a, **k: None
     coord.ems_shadow = SimpleNamespace(
         net_return=SimpleNamespace(sealed_days=lambda: ())
     )
