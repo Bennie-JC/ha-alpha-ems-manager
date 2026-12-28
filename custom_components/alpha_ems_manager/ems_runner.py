@@ -89,6 +89,7 @@ from .const import (
     CONF_EV_SOC_MAX_AGE_MIN,
     CONF_GRID_CONNECTION_A_PER_PHASE,
     CONF_HORIZON_EXTENDED_ENABLED,
+    CONF_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_ROOM_OVERRIDE_MINUTES,
     CONF_ROOMS,
@@ -107,6 +108,7 @@ from .const import (
     DEFAULT_EV_CONTROL_STAGE,
     DEFAULT_EV_MAX_CURRENT_A,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
+    DEFAULT_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
     DEFAULT_WEATHER_LOAD_ENABLED,
     ECONOMIC_REASON_RESERVE_RECOVERY,
     EMS_MAX_PRICE_AGE_MINUTES,
@@ -397,7 +399,13 @@ from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.insight.surplus_routing import route_surplus
 from .ems.insight.trading_gain import trading_gain_vs_self_consumption_eur
-from .ems.optimizer.flap_watch import CHARGE_TOL_KWH, detect_flaps, merge_flaps
+from .ems.optimizer.flap_watch import (
+    CHARGE_TOL_KWH,
+    KeepLimits,
+    apply_keep_charging,
+    detect_flaps,
+    merge_flaps,
+)
 from .ems.optimizer.hold_rounding import round_to_hold
 from .ems.optimizer.hold_value import hold_value_eur
 from .ems.optimizer.model import (
@@ -4897,6 +4905,7 @@ class ShadowRunner:
         )
         self.recovery_status = recovery_status(inputs.problem)
         self._share_plan_limits(result.inputs.problem)
+        self._share_keep_option(entry_options(coordinator))
         self.measured_soc_kwh = getattr(
             result.inputs.problem, "recovery_soc0_kwh", None
         )
@@ -8929,6 +8938,23 @@ class ShadowRunner:
         except Exception:  # an estimate must never stop the planning run
             return None
 
+    def _share_keep_option(self, options: Mapping[str, Any]) -> None:
+        """Hand the keep-charging option to the selector; never raises."""
+        try:
+            target = self.non_steerable_source
+            if target is None:
+                return
+            raw = options.get(
+                CONF_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
+                DEFAULT_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
+            )
+            value = float(raw) if not isinstance(raw, bool) else 0.0
+            target.keep_min_price_advantage = (
+                value if math.isfinite(value) and value > 0 else 0.0
+            )
+        except Exception:  # pragma: no cover - a bad option means off
+            _LOGGER.debug("keep charging option unreadable", exc_info=True)
+
     def _share_plan_limits(self, problem: Any) -> None:
         """Hand the limits of this run's problem to the shadow count; never raises."""
         try:
@@ -9785,6 +9811,11 @@ class LiveSelector:
         #: Grid-charge kWh per quarter start of the previous fresh plan (shadow
         #: input of ``flap_watch``; never read by the plan).
         self._prev_charge_kwh: dict[datetime, float] = {}
+        #: Price advantage (EUR/kWh) below which a quarter that charged in the
+        #: previous plan keeps its charge; 0.0 (default) is off. Set by the runner.
+        self.keep_min_price_advantage: float = 0.0
+        #: Count of swaps applied by that option (diagnostics only).
+        self.kept_charge_quarters: int = 0
         #: Shadow record of charge quarters that hopped to a cheaper quarter.
         self.planner_flaps: list[dict[str, Any]] = []
         #: Re-solves of the last fresh plan that pinned no-command quarters to
@@ -10254,6 +10285,7 @@ class LiveSelector:
         if not hold_executable:
             reasons = self._mark_unexecutable_holds(held_steps, reasons, anchor)
         if anchor is not None:
+            rounded = self._keep_charging(rounded, anchor, hold_executable)
             self._watch_flaps(rounded, anchor)
             self._prev_charge_starts = frozenset(
                 anchor + st.step * _STEP
@@ -10262,6 +10294,70 @@ class LiveSelector:
             )
         self._held = (plan, rounded, reasons, recovery_kwh, hold_executable)
         return rounded, reasons
+
+    def _keep_charging(
+        self, rounded: PlanResult, anchor: datetime, hold_executable: bool
+    ) -> PlanResult:
+        """Keep a quarter that charged before when moving it gains too little.
+
+        Only with ``plan_charge_keep_min_price_advantage`` above 0 (default off:
+        the plan comes back as it is). Any failure keeps the plan unchanged.
+        """
+        threshold = self.keep_min_price_advantage
+        problem, capability = self.problem, self.capability
+        if not threshold > 0 or problem is None or capability is None:
+            return rounded
+        try:
+            bat = problem.battery
+            h = float(problem.step_h)
+            if bat.charge_ceiling_bands:
+                return rounded  # the SoC-dependent ceiling is not re-checked here
+            segments = bat.charge_segments(h)
+
+            def stored(ac_kwh: float) -> float:
+                left, dc = ac_kwh, 0.0
+                for seg in segments:
+                    take = min(left, seg.max_ac_kwh)
+                    dc += take * seg.eta_charge
+                    left -= take
+                return dc if left <= 1e-9 else math.nan
+
+            price = {
+                anchor + i * _STEP: float(p) for i, p in enumerate(problem.import_price)
+            }
+            max_import = getattr(problem, "max_import_kw", None)
+            lim = KeepLimits(
+                step_h=h,
+                max_charge_kwh=min(bat.max_charge_kw, capability.max_power_kw) * h,
+                min_charge_kwh=capability.min_command_kw * h,
+                soc_max_kwh=bat.capacity_kwh * bat.max_soc_frac,
+                floor_kwh=lambda i: _natural_floor_kwh(problem, i),
+                stored_kwh=stored,
+                max_import_kwh=None if max_import is None else float(max_import) * h,
+                deficit_steps=frozenset(
+                    st.step
+                    for st in rounded.steps
+                    if not hold_executable
+                    and float(problem.load_kwh[st.step])
+                    > float(problem.pv_kwh[st.step])
+                ),
+            )
+            steps, applied = apply_keep_charging(
+                rounded.steps,
+                anchor,
+                _STEP,
+                self._prev_charge_kwh,
+                price,
+                threshold,
+                lim,
+            )
+            if not applied:
+                return rounded
+            self.kept_charge_quarters += len(applied)
+            return replace(rounded, steps=steps)
+        except Exception:  # the plan must never fail on this step
+            _LOGGER.debug("keep charging quarter failed", exc_info=True)
+            return rounded
 
     def _watch_flaps(self, rounded: PlanResult, anchor: datetime) -> None:
         """Shadow-record charge quarters that hopped to another quarter.

@@ -123,6 +123,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "execution_single_authority",
         "execution_stop_on_live_hold",
         "plan_quarter_start_soc_anchor",
+        "plan_charge_keep_min_price_advantage",
         "airco_devices",
     ],
     "energy": ["energy_prefill_sources"],

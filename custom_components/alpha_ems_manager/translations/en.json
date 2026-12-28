@@ -979,6 +979,7 @@
           "execution_single_authority": "Execution: single plan authority",
           "execution_stop_on_live_hold": "Execution: stop on a live hold",
           "plan_quarter_start_soc_anchor": "Plan: anchor to quarter-start SoC",
+          "plan_charge_keep_min_price_advantage": "Plan: keep a charging quarter",
           "airco_devices": "Airco devices"
         },
         "data_description": {
@@ -991,6 +992,7 @@
           "execution_single_authority": "Off by default. Reserved for a later plan-authority fix; it changes nothing yet.",
           "execution_stop_on_live_hold": "Off by default. When on, a live hold decision (hold, or self-consume with hold not executable) stops a running own charge or export row, also after the first two minutes of the quarter, and nothing is started or re-armed in that quarter. A reserve recovery charge below the reserve keeps running.",
           "plan_quarter_start_soc_anchor": "Off by default. Reserved for a later plan-start fix (quarter-start SoC); it changes nothing yet.",
+          "plan_charge_keep_min_price_advantage": "EUR/kWh, 0.0 = off (default). Keeps a charging quarter for a smaller price gain. Suggested: 0.005.",
           "airco_devices": "The airco devices (with a climate entity) that may receive a setpoint. Optional; without any nothing is sent."
         }
       },

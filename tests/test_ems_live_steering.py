@@ -2461,3 +2461,125 @@ def test_no_planner_flap_when_the_charge_stays():
         o = _charge_outcome(1.2)
         selector._hold_rounded(o, o.plan, t)
     assert selector.planner_flaps == []
+
+
+# --- plan_charge_keep_min_price_advantage (#4669) ---------------------------
+
+
+def _rows(plan):
+    return [
+        (s.step, s.charge_ac_kwh, s.discharge_ac_kwh, s.import_kwh, s.soc_kwh)
+        for s in plan.steps
+    ]
+
+
+def _keep_run(threshold, prices=None, soc_cap=None):
+    problem = replace(
+        _invented_problem(), import_price=prices or [0.1311, 0.12988, 0.30, 0.30]
+    )
+    selector = _shared_selector(problem)
+    selector.keep_min_price_advantage = threshold
+    out = []
+    for o in (_charge_outcome(1.2), _charge_outcome(0.0, 1.2)):
+        out.append(selector._hold_rounded(o, o.plan, NOW))
+    return selector, out
+
+
+def test_keep_option_off_leaves_the_flap_plan_identical():
+    """AC-1: default 0.0 gives the same rows and reasons as the pre-option code."""
+    _selector, got = _keep_run(0.0)
+    assert ems_runner.LiveSelector().keep_min_price_advantage == 0.0
+    plan, _reasons = got[1]
+    assert _rows(plan)[0][1] == 0.0 and _rows(plan)[1][1] == pytest.approx(1.2)
+    other = _flap_selector()
+    ref = [
+        other._hold_rounded(o, o.plan, NOW)
+        for o in (_charge_outcome(1.2), _charge_outcome(0.0, 1.2))
+    ]
+    assert [(_rows(p), r) for p, r in got] == [(_rows(p), r) for p, r in ref]
+    assert _selector.kept_charge_quarters == 0
+
+
+def test_keep_option_on_keeps_the_charging_quarter_and_is_stable():
+    """AC-2/AC-4/AC-5: X keeps the charge, Y holds, replans do not flip."""
+    selector, got = _keep_run(0.005)
+    plan, _ = got[1]
+    rows = _rows(plan)
+    assert rows[0][1] == pytest.approx(1.2) and rows[1][1] == 0.0
+    assert rows[2][1] == 0.0 and rows[3][1] == 0.0
+    assert sum(r[1] for r in rows) == pytest.approx(1.2)
+    assert rows[0][4] > 5.0  # the SoC rises from X to Y
+    assert rows[1][4] == 5.0 and rows[3][4] == 5.0  # end of the path unchanged
+    for _ in range(3):
+        again = _charge_outcome(0.0, 1.2)
+        replan, _ = selector._hold_rounded(again, again.plan, NOW)
+        assert _rows(replan) == rows
+    assert selector.kept_charge_quarters >= 1
+
+
+def test_keep_option_on_but_advantage_above_threshold_moves_as_today():
+    """AC-3: advantage 0.02 is above the threshold, the quarter moves."""
+    _, got = _keep_run(0.005, prices=[0.15, 0.13, 0.30, 0.30])
+    rows = _rows(got[1][0])
+    assert rows[0][1] == 0.0 and rows[1][1] == pytest.approx(1.2)
+
+
+def test_keep_swap_infeasible_by_charge_limit_keeps_the_lp_plan():
+    """AC-5: a charge above the per-quarter limit is never swapped in."""
+    selector = _shared_selector(
+        replace(_invented_problem(), import_price=[0.1311, 0.12988, 0.30, 0.30])
+    )
+    selector.keep_min_price_advantage = 0.005
+    first = _charge_outcome(1.2)
+    selector._hold_rounded(first, first.plan, NOW)
+    selector.capability = replace(selector.capability, max_power_kw=4.0)  # 1.0 kWh
+    second = _charge_outcome(0.0, 1.2)
+    held, _ = selector._hold_rounded(second, second.plan, NOW)
+    assert selector.kept_charge_quarters == 0
+    assert _rows(held)[0][1] == 0.0 and _rows(held)[1][1] == pytest.approx(1.2)
+
+
+def test_keep_swap_blocked_by_soc_ceiling_and_floor():
+    """AC-5/AC-7: SoC bound or raised floor on the span blocks the swap."""
+    from custom_components.alpha_ems_manager.ems.optimizer.flap_watch import (
+        KeepLimits,
+        apply_keep_charging,
+    )
+
+    plan = _charge_outcome(0.0, 1.2).plan
+    anchor, q = NOW, timedelta(minutes=15)
+    prices = {anchor + i * q: p for i, p in enumerate([0.1311, 0.12988, 0.3, 0.3])}
+    prev = {anchor: 1.2}
+
+    def lim(**kw):
+        base = {
+            "step_h": 0.25,
+            "max_charge_kwh": 1.25,
+            "min_charge_kwh": 0.1,
+            "soc_max_kwh": 9.5,
+            "floor_kwh": lambda i: 1.0,
+            "stored_kwh": lambda e: e * 0.97,
+        }
+        base.update(kw)
+        return KeepLimits(**base)
+
+    def run(lm, threshold=0.005):
+        return apply_keep_charging(plan.steps, anchor, q, prev, prices, threshold, lm)
+
+    assert run(lim())[1]
+    assert not run(lim(soc_max_kwh=5.5))[1]
+    assert not run(lim(max_charge_kwh=1.0))[1]
+    assert not run(lim(max_import_kwh=1.0))[1]
+    assert run(lim(max_import_kwh=1.0))[0] == plan.steps
+    # Recovery matrix: later charge (y before x) lowers the span, floor decides.
+    plan_b = _charge_outcome(1.2).plan
+    prev_b = {anchor + q: 1.2}
+    prices_b = {anchor + i * q: p for i, p in enumerate([0.12988, 0.1311, 0.3, 0.3])}
+
+    def go(lm):
+        return apply_keep_charging(plan_b.steps, anchor, q, prev_b, prices_b, 0.005, lm)
+
+    assert go(lim(floor_kwh=lambda i: 3.0))[1]  # off or lower floor: swaps
+    assert not go(lim(floor_kwh=lambda i: 4.9))[1]  # raised floor wins
+    assert go(lim())[0] != plan_b.steps
+    assert run(lim(), threshold=0.0)[0] == plan.steps
