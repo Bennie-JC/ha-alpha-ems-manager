@@ -301,3 +301,84 @@ def test_diagnostics_default_is_none_and_has_no_names() -> None:
     coord = SimpleNamespace(ems_shadow=SimpleNamespace(evening_hold_probe=record))
     block = _write_feasibility_block(coord)["evening_hold_probe"]
     assert "entity_id" not in block and "other" not in block
+
+
+# --- real call site: ShadowRunner.async_run, coordinator config, diagnostics --
+
+
+def _real_runner_coordinator(monkeypatch, **cfg):
+    """A real coordinator + runner pair solving the real LP; counts probe solves."""
+    from ...test_ems_shadow_runner import _coordinator
+
+    calls = []
+
+    def counting(p, time_limit_s=None):
+        calls.append(p)
+        return solve_joint_gated(p, time_limit_s=time_limit_s)
+
+    monkeypatch.setattr(ems_runner, "solve_joint_gated", counting)
+    coord = _coordinator(lambda p, s: solve_joint_gated(p, time_limit_s=s))
+    for key, value in cfg.items():
+        setattr(coord.config, key, value)
+    return coord, calls
+
+
+async def _async_run(coord):
+    from ...test_ems_shadow_runner import NOW, _view
+
+    return await coord.ems_shadow.async_run(coord, NOW, _view())
+
+
+async def test_async_run_fills_the_probe_when_the_option_is_on(monkeypatch) -> None:
+    coord, calls = _real_runner_coordinator(monkeypatch, evening_hold_probe=True)
+    outcome = await _async_run(coord)
+    assert outcome is not None and outcome.status == "ok"
+    record = coord.ems_shadow.evening_hold_probe
+    assert record is not None and record["solves"] == 4
+    assert set(record["variants"]) == set(VARIANTS)
+    assert len(calls) == 4
+    # the executed plan is the baseline solve, untouched by the probe
+    assert outcome.plan is coord.ems_shadow.last_outcome.plan
+
+
+async def test_async_run_runs_no_probe_with_the_option_off(monkeypatch) -> None:
+    for cfg in ({}, {"evening_hold_probe": False}):
+        coord, calls = _real_runner_coordinator(monkeypatch, **cfg)
+        outcome = await _async_run(coord)
+        assert outcome is not None and outcome.status == "ok"
+        assert coord.ems_shadow.evening_hold_probe is None
+        assert calls == []
+
+
+async def test_async_run_probe_failure_keeps_the_plan(monkeypatch) -> None:
+    coord, _calls = _real_runner_coordinator(monkeypatch, evening_hold_probe=True)
+    real = ems_runner.solve_joint_gated
+
+    def failing(p, time_limit_s=None):
+        raise RuntimeError("solver down")
+
+    monkeypatch.setattr(ems_runner, "solve_joint_gated", failing)
+    outcome = await _async_run(coord)
+    assert outcome is not None and outcome.status == "ok"
+    record = coord.ems_shadow.evening_hold_probe
+    assert all(v is None for v in record["variants"].values())
+    assert real is not failing
+
+
+async def test_async_run_clears_a_stale_probe_record(monkeypatch) -> None:
+    coord, _calls = _real_runner_coordinator(monkeypatch)
+    coord.ems_shadow.evening_hold_probe = {"solves": 4}
+    await _async_run(coord)
+    assert coord.ems_shadow.evening_hold_probe is None
+
+
+def test_options_reach_the_source_config() -> None:
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    def config(options):
+        entry = SimpleNamespace(data={}, options=options)
+        return SourceConfig.from_entry(entry)
+
+    assert config({}).evening_hold_probe is False
+    assert config({CONF_EVENING_HOLD_PROBE: True}).evening_hold_probe is True
+    assert config({CONF_EVENING_HOLD_PROBE: False}).evening_hold_probe is False
