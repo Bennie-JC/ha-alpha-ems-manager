@@ -3,8 +3,11 @@
 Computed per closed day by `ems/insight/negative_prices.py` from the
 `quarter_history` and `execution` sections. A quarter is negative-import when
 `price < 0` and negative-export when `export_price_eur_kwh < 0`; a price of exactly 0
-counts in neither. `grid_net_kwh` is a mean of instant samples (import positive,
-export negative), so all kWh figures are approximate.
+counts in neither. The report reads
+`grid_net_sample_mean_kwh` (a mean of instant samples, import positive, export
+negative; rows stored before it existed fall back to `grid_net_kwh`), so all kWh
+figures are approximate. It does not read the P1 integral in `grid_net_kwh`; that
+is a separate, later decision.
 
 | Field | Meaning |
 | --- | --- |

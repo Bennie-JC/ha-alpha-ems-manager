@@ -149,6 +149,8 @@ class QuarterTrace:
     measured_reason: str | None = None
     #: Coverage (0..1) of the meter quarter the values come from, when held.
     measured_coverage: float | None = None
+    #: Number of instant grid samples behind ``measured_grid_kw``.
+    grid_samples: int | None = None
     #: Why a configured counter delta was not used (``counter_reset`` or
     #: ``counter_missing``); None otherwise.
     counter_reason: str | None = None
@@ -627,6 +629,7 @@ class PlanExecutionTrace:
                 measured_grid_kw=(
                     self._grid_w_sum / self._grid_n / 1000.0 if self._grid_n else None
                 ),
+                grid_samples=self._grid_n,
                 first_response_s=self._response_s if command else None,
                 planned_action=None if record is None else record.action,
                 price=None if record is None else record.price,

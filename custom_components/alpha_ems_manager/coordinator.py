@@ -3569,6 +3569,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._alt_export_accumulator: QuarterAccumulator | None = None
         #: Closed quarters' (P1 - alt) net import, keyed by quarter start (UTC).
         self._meter_basis_diffs: dict[datetime, tuple[float | None, str | None]] = {}
+        self._grid_p1_net: dict[datetime, float] = {}
         #: Sub-meter energy per classified device role (EMS-NG, additive evidence).
         self._role_entities: dict[str, tuple[str, ...]] = {}
         #: Role statistics skipped at setup: no power mapping and a non-power state.
@@ -14270,6 +14271,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 moment, None if flows is None else flows.grid_export_w
             )
 
+        self._record_grid_p1_net(grid_import_results, grid_export_results)
         self._sample_meter_basis(moment, grid_import_results, grid_export_results)
 
         role_results = sample_roles(
@@ -14347,6 +14349,25 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         for old in sorted(self._meter_basis_diffs)[:-_METER_BASIS_KEEP]:
             del self._meter_basis_diffs[old]
+
+    def _record_grid_p1_net(
+        self, p1_import: list[QuarterResult], p1_export: list[QuarterResult]
+    ) -> None:
+        """Keep P1 import minus export kWh per closed quarter with usable coverage.
+
+        Independent of the alt grid source: it also runs without one.
+        """
+        exports = {r.start_utc: r for r in p1_export}
+        for imp in p1_import:
+            exp = exports.get(imp.start_utc)
+            if exp is not None and imp.accepted and exp.accepted:
+                self._grid_p1_net[imp.start_utc] = imp.energy_kwh - exp.energy_kwh
+        for old in sorted(self._grid_p1_net)[:-_METER_BASIS_KEEP]:
+            del self._grid_p1_net[old]
+
+    def grid_p1_net_for(self, slot_start: datetime) -> float | None:
+        """P1 net import kWh of a closed quarter; None when missing or low coverage."""
+        return self._grid_p1_net.get(slot_start)
 
     def meter_basis_for(self, slot_start: datetime) -> tuple[float | None, str | None]:
         """``(kwh, reason)`` of a closed quarter; never 0 for a missing one."""
