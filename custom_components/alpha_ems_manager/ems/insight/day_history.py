@@ -1232,8 +1232,9 @@ def aggregate(rows: Iterable[FinanceDay], by: str) -> dict[str, dict[str, Any]]:
     """Sums per ``week`` (ISO), ``month``, ``year`` or ``version``, keyed by period.
 
     Each group has the summed numeric and aggregate extra fields (None when
-    no day has it),
-    ``days`` and ``complete_days``.
+    no day has it), ``days`` and ``complete_days``. ``field_days`` counts per
+    summed field the days that contributed a value: a field with fewer
+    contributing days than ``days`` is a partial total (never read as complete).
     """
     if by not in AGGREGATE_BY:
         raise ValueError(f"unknown aggregate: {by!r}")
@@ -1246,6 +1247,9 @@ def aggregate(rows: Iterable[FinanceDay], by: str) -> dict[str, dict[str, Any]]:
                 **dict.fromkeys(AGGREGATE_EXTRA_FIELDS),
                 "days": 0,
                 "complete_days": 0,
+                "field_days": dict.fromkeys(
+                    (*NUMERIC_FIELDS, *AGGREGATE_EXTRA_FIELDS), 0
+                ),
             },
         )
         group["days"] += 1
@@ -1254,6 +1258,7 @@ def aggregate(rows: Iterable[FinanceDay], by: str) -> dict[str, dict[str, Any]]:
             value = getattr(row, name)
             if value is not None:
                 group[name] = (group[name] or 0.0) + value
+                group["field_days"][name] += 1
     return dict(sorted(groups.items()))
 
 
