@@ -2583,3 +2583,36 @@ def test_keep_swap_blocked_by_soc_ceiling_and_floor():
     assert not go(lim(floor_kwh=lambda i: 4.9))[1]  # raised floor wins
     assert go(lim())[0] != plan_b.steps
     assert run(lim(), threshold=0.0)[0] == plan.steps
+
+
+@pytest.mark.parametrize(
+    ("floor_frac", "swapped"),
+    [
+        (None, True),  # emergency reserve off: write floor 1.0 kWh
+        ((0.1,) * 4, True),  # on, not raised: floor equals the write floor
+        ((0.5,) * 4, False),  # on, raised to 5.0 kWh: above the swapped path
+    ],
+)
+def test_keep_swap_recovery_matrix_never_goes_below_the_applicable_floor(
+    floor_frac, swapped
+):
+    """AC-7: through the runner, a swap that lowers the path honours the floor."""
+    problem = replace(
+        _invented_problem(),
+        import_price=[0.12988, 0.1311, 0.30, 0.30],
+        emergency_floor_frac=floor_frac,
+    )
+    selector = _shared_selector(problem)
+    selector.keep_min_price_advantage = 0.005
+    first = _charge_outcome(0.0, 1.2)  # previous plan charged at step 1
+    selector._hold_rounded(first, first.plan, NOW)
+    second = _charge_outcome(1.2)  # LP now moves it to the slightly cheaper step 0
+    held, _ = selector._hold_rounded(second, second.plan, NOW)
+    rows = _rows(held)
+    if swapped:
+        assert rows[1][1] == pytest.approx(1.2) and rows[0][1] == 0.0
+    else:
+        assert rows[0][1] == pytest.approx(1.2) and rows[1][1] == 0.0
+        assert selector.kept_charge_quarters == 0
+    floor = ems_runner._natural_floor_kwh(problem, 0)
+    assert all(r[4] >= min(floor, 5.0) - 1e-9 for r in rows)
