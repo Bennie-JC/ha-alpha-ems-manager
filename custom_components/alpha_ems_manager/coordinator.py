@@ -120,6 +120,7 @@ from .backup_reserve import (
     FINANCIAL_RELEASE_MIN_BENEFIT_EUR,
     GUARD_INVERTER,
     KIND_FINANCIAL,
+    KIND_FINANCIAL_END,
     KIND_FINANCIAL_REASSERT,
     READBACK_REFRESH_S,
     UNLOAD_KEPT,
@@ -491,6 +492,7 @@ from .const import (
     METER_COUNTER_OK,
     METER_COUNTER_RESET,
     METER_COUNTER_UNAVAILABLE,
+    MID_PEAK_QUIET_S,
     MIN_CONTROLLABLE_QUARTER_KWH,
     MIN_EXECUTABLE_QUARTER_KWH,
     MIN_LEARNED_STANDBY_CONFIDENCE,
@@ -723,6 +725,7 @@ from .ems.execution.financial_reserve_target import (
     next_hold_window,
     next_value_discharge,
 )
+from .ems.execution.mid_peak_shadow import MidPeakTracker
 from .ems.execution.room_block import RoomBlockState
 from .ems.execution.translate import ACTION_CHARGE, ACTION_HOLD, plan_to_quarter_rows
 from .ems.execution.write_feasibility import (
@@ -4335,6 +4338,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._post_start_pending: dict[str, Any] | None = None
         self._post_stop_peaks: list[dict[str, Any]] = []
         self._post_stop_unsub: Any = None
+        #: Shadow ``mid`` peak tracker and its per-day summary (diagnostics only).
+        self._mid_peak = MidPeakTracker(
+            window_s=POST_STOP_PEAK_WINDOW_S, quiet_s=MID_PEAK_QUIET_S
+        )
+        self._mid_peak_day_acc: dict[str, Any] = {}
         #: Shadow gap record (``execution.stop_hold_gap``): the open one and the
         #: closed ones. Fed by the same 1 s sampler as the post-stop peak.
         self._stop_hold_gap_pending: dict[str, Any] | None = None
@@ -6056,6 +6064,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         moment = dt_util.as_local(now)
         self._sample(moment)
+        self._arm_mid_sampler()
         self._step_battery_owner(reading=True)
         # **So an ungraceful restart has something to resume. beta.54.** Kept in
         # memory only -- see ``_snapshot_open_integration`` for why this schedules no
@@ -6283,6 +6292,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             {"kind": "stop", **item} for item in getattr(self, "_post_stop_peaks", [])
         ]
 
+    @property
+    def mid_peak_day(self) -> dict[str, Any]:
+        """Return today's shadow ``mid`` peak count, export kWh and euro figure."""
+        acc = getattr(self, "_mid_peak_day_acc", None) or {}
+        today = dt_util.now().date().isoformat()
+        if acc.get("day") != today:
+            return {"day": today, "count": 0, "export_kwh": 0.0, "eur": 0.0}
+        return {
+            "day": today,
+            "count": acc["count"],
+            "export_kwh": round(acc["export_kwh"], 4),
+            "eur": round(acc["eur"], 4),
+        }
+
     @callback
     def _open_post_stop_peak(
         self,
@@ -6404,11 +6427,132 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _maybe_cancel_post_stop_timer(self) -> None:
         """Cancel the 1 s sampler only when no record (30 s or gap) is open."""
         if (
-            getattr(self, "_post_stop_pending", None) is None
+            not self._mid_sampler_wanted()
+            and getattr(self, "_post_stop_pending", None) is None
             and getattr(self, "_post_start_pending", None) is None
             and getattr(self, "_stop_hold_gap_pending", None) is None
         ):
             self._cancel_post_stop_peak_timer()
+
+    def _mid_sampler_wanted(self) -> bool:
+        """Return whether the idle ``mid`` shadow wants the 1 s sampler armed.
+
+        True only with the option on and no own dispatch active (idle or hold),
+        or while a ``mid`` record is still open. Never raises.
+        """
+        try:
+            if not self.config.execution_post_stop_peak_shadow:
+                return False
+            if self._mid_peak.is_open:
+                return True
+            return self._applied_setpoint_kw in (None, 0.0)
+        except Exception:
+            return False
+
+    def _arm_mid_sampler(self) -> None:
+        """Arm the 1 s sampler for the ``mid`` shadow from the coordinator tick."""
+        try:
+            if self._post_stop_unsub is None and self._mid_sampler_wanted():
+                self._post_stop_unsub = async_track_time_interval(
+                    self.hass,
+                    self._handle_post_stop_peak_sample,
+                    timedelta(seconds=POST_STOP_PEAK_SAMPLE_S),
+                )
+        except Exception:
+            _LOGGER.debug("mid peak sampler arm failed", exc_info=True)
+
+    def _last_own_write(self) -> tuple[datetime, str] | None:
+        """Return ``(when, kind)`` of the latest own write, read-only."""
+        found: list[tuple[datetime, str]] = []
+        try:
+            log = (
+                getattr(
+                    getattr(self._bind_backup_reserve_writer(), "_real", None),
+                    "write_log",
+                    None,
+                )
+                or []
+            )
+            prev: Any = None
+            for e in log:
+                level = e.get("level")
+                if prev is None:
+                    lower = str(e.get("kind")) == KIND_FINANCIAL_END
+                else:
+                    lower = (
+                        isinstance(level, int | float)
+                        and isinstance(prev, int | float)
+                        and level < prev
+                    )
+                prev = level
+                at = dt_util.parse_datetime(str(e.get("at")))
+                if at is not None:
+                    found.append((at, "reserve_lower" if lower else "reserve_raise"))
+        except Exception:
+            _LOGGER.debug("mid peak reserve write read failed", exc_info=True)
+        stamp = getattr(self, "_last_control_write", None)
+        if isinstance(stamp, datetime):
+            kind = (
+                "dispatch_stop"
+                if self._applied_setpoint_kw in (None, 0.0)
+                else "dispatch_start"
+            )
+            found.append((stamp, kind))
+        return max(found, key=lambda x: x[0]) if found else None
+
+    def _step_mid_peak(self, now: datetime, sample: Any) -> None:
+        """Advance the shadow ``mid`` tracker by one sample. Never raises."""
+        try:
+            if not self.config.execution_post_stop_peak_shadow:
+                self._mid_peak.reset()
+                return
+            if self._applied_setpoint_kw not in (None, 0.0):
+                return
+            discharge_w, export_w, import_w = sample()
+            writer = self._bind_backup_reserve_writer()
+            readback = getattr(writer, "fresh_readback_pct", None)
+            reserve = readback() if callable(readback) else None
+            ceiling_kw = self.config.battery_max_discharge_kw
+            events = self._mid_peak.step(
+                now,
+                discharge_w,
+                export_w,
+                import_w,
+                self._read_soc_percent(),
+                reserve,
+                None if ceiling_kw is None else ceiling_kw * 1000.0,
+                self._last_own_write(),
+                blocked=(
+                    self._post_stop_pending is not None
+                    or self._post_start_pending is not None
+                ),
+            )
+            for name, rec in events:
+                if name == "open":
+                    try:
+                        rec["_price"] = self.current_prices(now)[1]
+                    except Exception:
+                        rec["_price"] = None
+                else:
+                    self._close_mid_peak(now, rec)
+        except Exception:  # a shadow record must never break the tick
+            _LOGGER.debug("mid peak sample failed", exc_info=True)
+
+    def _close_mid_peak(self, now: datetime, rec: dict[str, Any]) -> None:
+        """Append a closed ``mid`` record and fold it into the day summary."""
+        price = rec.pop("_price", None)
+        self._post_stop_peaks.append(rec)
+        del self._post_stop_peaks[:-MAX_POST_STOP_PEAKS_REMEMBERED]
+        day = dt_util.as_local(now).date().isoformat()
+        acc = self._mid_peak_day_acc
+        if acc.get("day") != day:
+            acc.clear()
+            acc.update({"day": day, "count": 0, "export_kwh": 0.0, "eur": 0.0})
+        kwh = float(rec["export_wh"]) / 1000.0
+        acc["count"] += 1
+        acc["export_kwh"] += kwh
+        if isinstance(price, int | float):
+            acc["eur"] += kwh * float(price)
 
     def _post_stop_sample(self) -> tuple[float | None, float | None, float | None]:
         """Read one battery and grid sample: discharge, export, import (W).
@@ -6453,6 +6597,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._step_stop_hold_gap(now, sample)
         except Exception:  # a shadow record must never break the tick
             _LOGGER.debug("stop hold gap sample failed", exc_info=True)
+        self._step_mid_peak(now, sample)
         self._maybe_cancel_post_stop_timer()
 
     def _step_post_stop_peak(

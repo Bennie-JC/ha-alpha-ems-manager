@@ -1370,6 +1370,8 @@ POST_STOP_PEAK_SAMPLE_S: Final = 1
 #: Peak (W) above which a closed record is flagged ``post_stop_discharge_spike``.
 POST_STOP_PEAK_FLAG_W: Final = 2000
 MAX_POST_STOP_PEAKS_REMEMBERED: Final = 32
+#: Quiet time (s) below the plan ceiling that closes a shadow ``mid`` peak record.
+MID_PEAK_QUIET_S: Final = 10
 #: Bound of the ``execution.stop_hold_gap`` records (shadow, recorded with
 #: ``execution_post_stop_peak_shadow``).
 MAX_STOP_HOLD_GAPS_REMEMBERED: Final = 20
