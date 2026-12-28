@@ -13407,13 +13407,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         return self._quarter_expired_is_early(now) and now < row.quarter_end
 
-    @callback
     def _control_write_guard(self) -> ControlWriteGuard | None:
         """The in-flight registry while ``serialize_control_writes`` is on."""
         if self.config.serialize_control_writes:
             return self.control_write_guard
         return None
 
+    @callback
     def _quarter_handover_continues_into(
         self, now: datetime, ended: CarriedQuarter | None
     ) -> bool:
