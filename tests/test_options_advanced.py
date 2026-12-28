@@ -86,6 +86,7 @@ async def test_advanced_page_has_only_optional_fields(
         "hold_value_worthy",
         "write_budget_constraint",
         "quarter_handover_continues",
+        "serialize_control_writes",
         "evening_hold_probe",
         "regret_gap_tolerant_issued",
         "regret_issued_min_coverage",

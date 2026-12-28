@@ -215,6 +215,7 @@ from .const import (
     CONF_SCHEDULE_DISCHARGE_STOP,
     CONF_SCHEDULE_ENABLED,
     CONF_SELECTED_SOLCAST_SITE_IDS,
+    CONF_SERIALIZE_CONTROL_WRITES,
     CONF_SOLCAST_ENTRY_ID,
     CONF_STEERING,
     CONF_SUPPLIER_ID,
@@ -314,6 +315,7 @@ from .const import (
     DEFAULT_ROOM_MODE,
     DEFAULT_ROOM_OVERRIDE_MINUTES,
     DEFAULT_ROOM_STAGE,
+    DEFAULT_SERIALIZE_CONTROL_WRITES,
     DEFAULT_STEERING,
     DEFAULT_SUPPLIER_ID,
     DEFAULT_TAX_REDUCTION_EUR_YEAR,
@@ -4662,6 +4664,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_SERIALIZE_CONTROL_WRITES,
+                    default=bool(
+                        current(
+                            CONF_SERIALIZE_CONTROL_WRITES,
+                            DEFAULT_SERIALIZE_CONTROL_WRITES,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_EVENING_HOLD_PROBE,
                     default=bool(
                         current(CONF_EVENING_HOLD_PROBE, DEFAULT_EVENING_HOLD_PROBE)
@@ -4760,6 +4771,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_QUARTER_HANDOVER_CONTINUES in user_input:
                     merged[CONF_QUARTER_HANDOVER_CONTINUES] = bool(
                         user_input[CONF_QUARTER_HANDOVER_CONTINUES]
+                    )
+                if CONF_SERIALIZE_CONTROL_WRITES in user_input:
+                    merged[CONF_SERIALIZE_CONTROL_WRITES] = bool(
+                        user_input[CONF_SERIALIZE_CONTROL_WRITES]
                     )
                 if CONF_EVENING_HOLD_PROBE in user_input:
                     merged[CONF_EVENING_HOLD_PROBE] = bool(

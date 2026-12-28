@@ -2065,6 +2065,19 @@ async def test_the_control_block_reports_the_extended_dispatch_gate(
     assert control["pv_switch_gate"] == {"open": False, "reason": "mode1_closed"}
 
 
+async def test_the_control_block_reports_skipped_overlapping_writes(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """#4780: the counter is in the control block, 0 by default, live after a skip."""
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["control"]["skipped_overlapping_writes"] == 0
+
+    coordinator = setup_integration.runtime_data
+    coordinator.control_write_guard.skipped = 3
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["control"]["skipped_overlapping_writes"] == 3
+
+
 async def test_the_control_block_reports_the_recognition(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:

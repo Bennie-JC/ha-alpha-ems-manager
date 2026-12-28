@@ -765,6 +765,20 @@ def steps_outside_capability(steps: tuple[CommandStep, ...]) -> tuple[str, ...]:
     return tuple(step.entity_id for step in steps if step.entity_id not in permitted)
 
 
+class ControlWriteGuard:
+    """Per-entity in-flight registry for option ``serialize_control_writes``.
+
+    A step whose entity still has an earlier write awaiting is skipped (not
+    queued) and counted in ``skipped``: never two concurrent writes to one
+    entity. A skipped step is not retried by the adapter; the next tick re-plans
+    and writes the then-current setpoint, so no stale value is replayed.
+    """
+
+    def __init__(self) -> None:
+        self.in_flight: set[str] = set()
+        self.skipped = 0
+
+
 async def async_execute(
     hass: HomeAssistant,
     steps: tuple[CommandStep, ...],
@@ -774,8 +788,13 @@ async def async_execute(
     extended_open: bool = False,
     pv_switch_open: bool = False,
     outage_active: bool = False,
+    write_guard: ControlWriteGuard | None = None,
 ) -> int:
     """Send a planned command, and return how many steps were sent.
+
+    ``write_guard`` (option ``serialize_control_writes``, default ``None`` = off)
+    skips and counts a step whose entity has a write still in flight; the
+    entity is released in a ``finally``, so a failing or cancelled write frees it.
 
     ``outage_active`` is the outage gate: while true every step set except the
     stop set and the cleanup set is refused before any service call. It does not
@@ -863,16 +882,26 @@ async def async_execute(
             data["value"] = step.value
         if step.option is not None:
             data["option"] = step.option
-        if context_registry is None:
-            await hass.services.async_call(domain, service, data, blocking=True)
-        else:
-            await hass.services.async_call(
-                domain,
-                service,
-                data,
-                blocking=True,
-                context=context_registry.new_context(),
-            )
+        if write_guard is not None:
+            if entity_id in write_guard.in_flight:
+                write_guard.skipped += 1
+                _LOGGER.debug("Control write to %s skipped: one in flight", entity_id)
+                continue
+            write_guard.in_flight.add(entity_id)
+        try:
+            if context_registry is None:
+                await hass.services.async_call(domain, service, data, blocking=True)
+            else:
+                await hass.services.async_call(
+                    domain,
+                    service,
+                    data,
+                    blocking=True,
+                    context=context_registry.new_context(),
+                )
+        finally:
+            if write_guard is not None:
+                write_guard.in_flight.discard(entity_id)
         sent += 1
     _LOGGER.debug("Control command sent as %d steps", sent)
     return sent
