@@ -178,7 +178,10 @@ def test_the_internal_horizon_is_a_constant_and_not_a_user_setting() -> None:
     assert "CONF_CONTROL_HORIZON_MINUTES" not in source
     # And the dead-man is not offered in its place, under any name.
     assert "DISPATCH_DEADMAN_MINUTES" not in source
-    assert "deadman" not in source.lower()
+    # The #4803 review-after-stop guard toggle (D-0511) is a boolean option, not
+    # a dead-man duration; it is the only name allowed to carry the word.
+    rest = source.lower().replace("deadman_review_after_stop_guard", "")
+    assert "deadman" not in rest
 
     assert "control_horizon_minutes" not in SourceConfig.__dataclass_fields__
 

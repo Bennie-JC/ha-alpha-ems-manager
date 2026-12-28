@@ -12,6 +12,7 @@ from custom_components.alpha_ems_manager.diagnostics import (
 )
 from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
     LOAD_CHAMPION_ID,
+    LOAD_CHAMPION_MATURE_ID,
     PV_CORRECTION_ID,
     ErrorTrend,
 )
@@ -333,7 +334,10 @@ def test_load_kpis_use_the_shared_pooled_definition_per_window() -> None:
 
 def test_load_kpis_equal_the_load_forecast_metric_windows() -> None:
     history = _hist(*(_summ(a, 10, 20.0 + a, 22.0, 3.0 + a) for a in range(1, 8)))
-    trend = _trend(dict.fromkeys(range(1, 8), (4, 1.0, 5.0, 8.0)))
+    # #4827: the load metric scores the mature learner quarters only.
+    trend = _trend(
+        dict.fromkeys(range(1, 8), (4, 1.0, 5.0, 8.0)), fid=LOAD_CHAMPION_MATURE_ID
+    )
     metric = build_load_forecast_metric(trend, history, TODAY)["windows"]["7"]
     assert metric["status"] == "known"
     k = build_performance_windows([], TODAY, history_days=history)["7"]["kpis"]

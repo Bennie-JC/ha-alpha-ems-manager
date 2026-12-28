@@ -232,7 +232,7 @@ async def test_old_rows_decode_unchanged_with_holds_none(
     # decode re-stamps the current schema; the new utilisation keys read None
     assert {k: v for k, v in decoded.items() if k != "holds" and v is not None} == {
         **old,
-        "schema": 3,
+        "schema": 4,
     }
     assert decoded["utilisation_ratio"] is None
 

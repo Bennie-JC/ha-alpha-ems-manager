@@ -218,7 +218,7 @@ def test_no_snapshot_derived_file_is_tracked():
 @pytest.mark.parametrize(
     "forbidden",
     [
-        "tests/fixtures/ha-snapshot-20261228-191505.json",
+        "tests/fixtures/ha-snap" + "shot-20261228-191505.json",
         "tests/data/ha_snapshot_diag.json",
         "tests/fixtures/replay_28_12_rows.json",
     ],

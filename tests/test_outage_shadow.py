@@ -145,6 +145,8 @@ def _evidence_coord(approval, store=None):
     coord = _coord({"outage_enabled": True})
     coord.outage_approval = approval
     coord.outage_approval_store = store
+    # The mocked hass never runs the task: close the coroutine it is handed.
+    coord.hass.async_create_task.side_effect = lambda coro, *a, **k: coro.close()
     return coord
 
 
