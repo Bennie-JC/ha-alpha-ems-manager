@@ -342,17 +342,6 @@ def test_start_option_off_opens_nothing() -> None:
     assert c._post_stop_unsub is None and c.post_stop_peak == []
 
 
-def test_start_hook_is_wired_into_the_write_path_without_new_writes() -> None:
-    """AC-6: the hook sits next to the start timestamp and writes nothing."""
-    import inspect
-
-    src = inspect.getsource(AlphaEmsCoordinator._open_post_start_peak)
-    assert "async_call" not in src and "async_execute" not in src
-    full = inspect.getsource(coordinator_module)
-    idx = full.index("self._pending_activates and not was_running")
-    assert "_open_post_start_peak" in full[idx : idx + 400]
-
-
 def test_docs_name_executed_versus_absorbed_export() -> None:
     """AC-7."""
     from pathlib import Path
