@@ -6,8 +6,9 @@ emergency level and financial target, and bounds the writes the hub receives.
 Line-116 source (backup_reserve.py): daily gates at ``_Ledger.allows`` (:393)
 and ``_held_back`` (:1366, :1369); the financial level is
 ``floor(min(target, SoC))`` (:350, :1716); the resolver level is
-``target_level`` (:293). Every written value must be in the allowed set of its write source. Synthetic
-data only; nothing else than the managed reserve register is written.
+``target_level`` (:293). Every written value must be in the allowed set of
+its write source. Synthetic data only; nothing else than the managed reserve
+register is written.
 """
 
 from __future__ import annotations
