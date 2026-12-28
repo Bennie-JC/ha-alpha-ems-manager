@@ -2426,3 +2426,38 @@ def test_cold_restart_shows_recovering_until_three_ok_rounds():
     assert _status_of(selector, at) == "battery.recovering"
     _gate_select(selector)
     assert _status_of(selector, at) != "battery.recovering"
+
+
+def _flap_selector():
+    prices = [0.1311, 0.12988, 0.30, 0.30]
+    return _shared_selector(replace(_invented_problem(), import_price=prices))
+
+
+def test_planner_flap_is_recorded_and_the_plan_is_unchanged():
+    """#4668 AC-1/AC-3/AC-5: 0.1311 -> 0.12988 hop is recorded, plan equal."""
+    watched, plain = _flap_selector(), _flap_selector()
+    first, second = _charge_outcome(1.2), _charge_outcome(0.0, 1.2)
+    with patch.object(ems_runner.LiveSelector, "_watch_flaps", lambda *a: None):
+        base = []
+        for o, t in ((first, NOW), (second, NOW)):
+            base.append(plain._hold_rounded(o, o.plan, t))
+    got = []
+    for o, t in ((first, NOW), (second, NOW)):
+        got.append(watched._hold_rounded(o, o.plan, t))
+    assert got == base
+    assert plain.planner_flaps == []
+    [rec] = watched.planner_flaps
+    assert rec["advantage_eur_kwh"] == pytest.approx(0.0012, abs=5e-5)
+    assert rec["energy_kwh"] == pytest.approx(1.2)
+    # The same inputs again add nothing.
+    again = _charge_outcome(0.0, 1.2)
+    watched._hold_rounded(again, again.plan, NOW)
+    assert len(watched.planner_flaps) == 1
+
+
+def test_no_planner_flap_when_the_charge_stays():
+    selector = _flap_selector()
+    for t in (NOW, NOW):
+        o = _charge_outcome(1.2)
+        selector._hold_rounded(o, o.plan, t)
+    assert selector.planner_flaps == []
