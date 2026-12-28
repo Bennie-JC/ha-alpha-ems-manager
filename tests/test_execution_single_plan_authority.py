@@ -1732,8 +1732,10 @@ def _live_hold(c, on=True):
     c.config = replace(c.config, execution_stop_on_live_hold=on)
 
 
-def _flip_decide(shape, flip_at=t(10, 2, 31), back_at=None):
+def _flip_decide(shape, flip_at=None, back_at=None):
     """Charge, a hold of the given shape from ``flip_at``, optionally charge again."""
+
+    flip_at = flip_at or t(10, 2, 31)
 
     def decide(now):
         if now < flip_at or (back_at is not None and now >= back_at):
@@ -1746,11 +1748,6 @@ def _flip_decide(shape, flip_at=t(10, 2, 31), back_at=None):
 
 
 SHAPES = ["hold", "self_consume_hold_not_executable"]
-
-
-@pytest.fixture
-def _real_hold_shape(monkeypatch):
-    """Let the decision helper pass a ``hold_reason`` through."""
 
 
 def _patch_hold_reason(c):
@@ -1790,7 +1787,7 @@ async def test_live_hold_option_on_stops_once_and_writes_nothing_after(
     shape,
 ):
     """AC-1, AC-3, AC-4: one row-scope stop, then no start, re-arm or planned entry."""
-    c, box, stops = await _flip_run(hass, config_data, frank, live_surface, shape)
+    c, _box, stops = await _flip_run(hass, config_data, frank, live_surface, shape)
     ons = len(_enable_calls(live_surface, "turn_on"))
     assert await tick(hass, c, live_surface, t(10, 3, 10)) == "off"
     assert stops == [("quarter_decision_hold", "row")]
@@ -1814,7 +1811,7 @@ async def test_live_hold_option_on_flip_back_to_charge_starts_nothing(
     shape,
 ):
     """AC-2, AC-3: a charge decision again at 10:08 starts nothing in the quarter."""
-    c, box, stops = await _flip_run(
+    c, _box, stops = await _flip_run(
         hass, config_data, frank, live_surface, shape, back_at=t(10, 8)
     )
     ons = len(_enable_calls(live_surface, "turn_on"))
@@ -1858,9 +1855,7 @@ async def test_live_hold_option_off_changes_nothing(
     shape,
 ):
     """AC-8: with the option off a live flip to hold stops nothing (as before)."""
-    c, box = await setup(
-        hass, config_data, frank, live_surface, _flip_decide(shape)
-    )
+    c, box = await setup(hass, config_data, frank, live_surface, _flip_decide(shape))
     _patch_hold_reason(c)
     stops = _spy_stops(c)
     box["targets"] = (pub(t(10, 0), t(14, 0), {t(10, 0): 2.0}),)
@@ -1910,3 +1905,108 @@ async def test_live_hold_option_on_eight_quarters_no_write_after_hold(
             assert last == "off", k
             assert len(_enable_calls(live_surface, "turn_on")) == ons, k
             assert len(live_surface.calls) == calls, k
+
+
+# (emergency reserve state, effective write floor %, SoC %, recovery exempt)
+RECOVERY_STATES = [
+    ("off", 10.0, 2.0, True),
+    ("on_not_raised", 10.0, 2.0, True),
+    ("on_raised", 40.0, 2.0, True),
+    ("off", 10.0, 25.0, False),
+    ("on_not_raised", 10.0, 25.0, False),
+    # Raised: the higher floor wins, so 25 % is still below the floor.
+    ("on_raised", 40.0, 25.0, True),
+]
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("state_name,floor,soc,exempt", RECOVERY_STATES)
+async def test_live_hold_option_on_recovery_matrix(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+    shape,
+    state_name,
+    floor,
+    soc,
+    exempt,
+):
+    """AC-6: a recovery charge below the write floor keeps running beside a live
+    hold (emergency reserve off, on-not-raised, on-raised); above it, it stops."""
+    c, box = await setup(
+        hass, config_data, frank, live_surface, _flip_decide(shape, flip_at=t(10, 17))
+    )
+    _patch_hold_reason(c)
+    _live_hold(c)
+    from custom_components.alpha_ems_manager import coordinator as m
+
+    real = m.recovery_run_exempt_from_hold
+
+    def with_floor(**kwargs):
+        # The effective write floor of the emergency-reserve state under test.
+        return real(**{**kwargs, "floor_percent": floor})
+
+    monkeypatch.setattr(m, "recovery_run_exempt_from_hold", with_floor)
+    stops = _spy_stops(c)
+    _soc(hass, soc)
+    box["targets"] = (
+        pub(
+            t(10, 0), t(14, 0), {t(10, 15): 2.0}, purchase_class="reserve_recovery_buy"
+        ),
+    )
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    assert await refresh(hass, c, live_surface, t(10, 15, 5)) == "on"
+    assert await tick(hass, c, live_surface, t(10, 16, 10)) == "on"
+    after = await tick(hass, c, live_surface, t(10, 18, 10))
+    await refresh(hass, c, live_surface, t(10, 20, 5))
+    after_refresh = await tick(hass, c, live_surface, t(10, 28, 10))
+    hold_stops = [r for r, _ in stops if r == "quarter_decision_hold"]
+    quarter = t(10, 15).isoformat()
+    if exempt:
+        assert (after, after_refresh) == ("on", "on")
+        assert hold_stops == []
+        assert quarter not in c._abandoned_quarters
+    else:
+        assert after == "off"
+        assert hold_stops == ["quarter_decision_hold"]
+        assert quarter in c._abandoned_quarters
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+async def test_live_hold_option_on_keeps_the_shadow_conflict_record(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    shape,
+):
+    """AC-9: the P-2314 shadow diagnostic still records the flip with the option on."""
+    c, _box, _stops = await _flip_run(hass, config_data, frank, live_surface, shape)
+    await tick(hass, c, live_surface, t(10, 3, 10))
+    flips = [e for e in c.live_hold_conflicts if e["kind"] == "live_hold_flip"]
+    assert len(flips) == 1
+    assert flips[0]["quarter_start"] == t(10, 0).isoformat()
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+async def test_live_hold_option_on_refresh_alone_starts_and_rearms_nothing(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    shape,
+):
+    """AC-4: a refresh that sees the flip before any tick adds no start or write."""
+    c, _box, _stops = await _flip_run(hass, config_data, frank, live_surface, shape)
+    ons = len(_enable_calls(live_surface, "turn_on"))
+    writes = len(live_surface.calls)
+    await refresh(hass, c, live_surface, t(10, 3, 5))
+    assert len(_enable_calls(live_surface, "turn_on")) == ons
+    assert len(live_surface.calls) == writes
+    report = (c.control_report or {}).get("commands_planned")
+    assert not report
