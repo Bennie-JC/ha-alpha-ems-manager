@@ -1145,7 +1145,7 @@ def test_next_action_charge_is_unchanged_while_held() -> None:
     assert sensor_module._ng_next_action_value(coordinator) == "charge"
     assert (
         sensor_module._ng_next_action_attributes(coordinator)["held_at_reserve"]
-        is False
+        is True  # one verdict with next_planned_action (#4782)
     )
 
 

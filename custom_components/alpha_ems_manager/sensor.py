@@ -119,6 +119,7 @@ from .const import (
     ECONOMIC_ACTION_CURTAIL,
     ECONOMIC_ACTION_DISCHARGE,
     ECONOMIC_ACTION_EXPORT,
+    ECONOMIC_ACTION_HOLD,
     ECONOMIC_ACTION_IDLE,
     ECONOMIC_ACTION_MIXED_BUY,
     ECONOMIC_ACTION_OPTIONS,
@@ -708,6 +709,8 @@ def _ng_next_action_normal(coordinator: AlphaEmsCoordinator) -> str | None:
     effective = modelled if modelled is not None else advice_action(row.action)
     if _held_overrides(coordinator, effective):
         return "hold"
+    if effective == ACTION_CHARGE and _charge_impossible_now(coordinator):
+        return ACTION_SELF_CONSUME
     return effective
 
 
@@ -761,11 +764,56 @@ def _held_overrides(coordinator: AlphaEmsCoordinator, action: str | None) -> boo
     """
     if action not in {a.value for a in HELD_OVERRIDE_ACTIONS}:
         return False
+    return _held_at_reserve(coordinator)
+
+
+def _held_at_reserve(coordinator: AlphaEmsCoordinator) -> bool:
+    """The one reserve-hold verdict of ``next_action`` and ``next_planned_action``.
+
+    The reserve read-back when it is known, else ``battery_held_at_floor``.
+    """
     verdict = _reserve_held(coordinator)
     if verdict is not None:
         return verdict
     held = getattr(coordinator, "battery_held_at_floor", None)
     return callable(held) and held() is True
+
+
+#: Display only: at or above this SoC (percent) a charge cannot take energy.
+_CHARGE_CEILING_SOC_PERCENT = 99.0
+#: Display only: a planned battery power at or below this (kW) counts as zero.
+_PLANNED_POWER_ZERO_KW = 0.005
+
+
+def _charge_impossible_now(coordinator: AlphaEmsCoordinator) -> bool:
+    """True when a displayed ``charge`` cannot physically happen right now.
+
+    Display only, never read by planning or execution. Either the SoC is at the
+    charge ceiling, or the current row is a charge with a planned battery power
+    of 0 while the measured PV is below the house load. Unknown inputs give
+    False, so the value stays what it was.
+    """
+    try:
+        soc = coordinator.read_soc_percent()
+    except Exception:
+        soc = None
+    if (
+        isinstance(soc, int | float)
+        and not isinstance(soc, bool)
+        and soc >= _CHARGE_CEILING_SOC_PERCENT
+    ):
+        return True
+    try:
+        row = _lp_current_row(coordinator, coordinator.lp_plan_view())
+        flows = coordinator.read_flows()
+        pv_w, load_w = flows.pv_w, flows.house_load_w
+    except Exception:
+        return False
+    if row is None or row.action != ACTION_CHARGE:
+        return False
+    if not isinstance(pv_w, int | float) or not isinstance(load_w, int | float):
+        return False
+    return row.battery_kwh / STEP_H <= _PLANNED_POWER_ZERO_KW and pv_w < load_w
 
 
 def _ng_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
@@ -2085,7 +2133,7 @@ def _ng_next_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
     held = _ng_next_action_held(coordinator)
     return {
         "planned_battery_kw": None if held else _self_consume_power_kw(coordinator),
-        "held_at_reserve": held,
+        "held_at_reserve": _held_at_reserve(coordinator),
         **recovery,
         **_lp_row_attributes(coordinator),
     }
@@ -2202,6 +2250,14 @@ def _economic_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
             )
             # The current LP quarter wins unless an owned command really runs.
             action = exec_action if exec_action == row_action or running else row_action
+            if running:
+                return action if action in ECONOMIC_ACTION_OPTIONS else None
+        if action == ECONOMIC_ACTION_CHARGE and _charge_impossible_now(coordinator):
+            return (
+                ECONOMIC_ACTION_HOLD
+                if _reserve_held(coordinator) is True
+                else ECONOMIC_ACTION_IDLE
+            )
         return action if action in ECONOMIC_ACTION_OPTIONS else None
     return None
 
@@ -2579,8 +2635,7 @@ def _lp_next_action(
 
 
 def _battery_held(coordinator: AlphaEmsCoordinator) -> bool:
-    held = getattr(coordinator, "battery_held_at_floor", None)
-    return callable(held) and held() is True
+    return _held_at_reserve(coordinator)
 
 
 def _next_planned_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
