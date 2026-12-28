@@ -100,6 +100,17 @@ FINANCE_FIELDS = (
     "wear_eur",
     "stored_value_eur",
 )
+#: kWh fields of a finance day row used for the row's own closure.
+ROW_KWH_FIELDS = (
+    "import_kwh",
+    "export_kwh",
+    "pv_kwh",
+    "charge_dc_kwh",
+    "discharge_dc_kwh",
+    "load_kwh",
+)
+DEFAULT_TOLERANCE_KWH = 0.05
+ROW_OK, ROW_GAPS, ROW_MISSING = "ok", "gaps", "missing_finance_row"
 REASON_MISSING_FINANCE = "missing_finance_row"
 REASON_MISSING_STAT = "missing_statistic"
 REASON_MISSING_VALUE = "missing_value"
@@ -202,7 +213,61 @@ def _finance_day(row: dict) -> str | None:
         return None
 
 
-def build_days(stats: dict[str, dict], finance: list[dict]) -> list[dict]:
+def _closure(item: dict, frow: dict | None, tolerance: float) -> None:
+    """Add the closure columns. Unknown residuals are None with a reason."""
+    p1i, p1e = item["p1_import_kwh"], item["p1_export_kwh"]
+    p1_net = None if p1i is None or p1e is None else p1i - p1e
+    item["p1_net_import_kwh"] = p1_net
+    item["p1_net_import_reason"] = None if p1_net is not None else REASON_MISSING_STAT
+    inv = item.pop("_inv_net")
+    item["inverter_net_import_kwh"] = inv
+    item["inverter_net_import_reason"] = (
+        None if inv is not None else REASON_MISSING_STAT
+    )
+    item["meter_basis_kwh"] = item["p1_minus_inverter_kwh"]
+    item["meter_basis_reason"] = item["p1_minus_inverter_reason"]
+    # house load + charge - discharge - PV - net grid import (P1).
+    res = None
+    if p1_net is not None and inv is not None:
+        res = inv - p1_net
+    item["inverter_balance_residual_kwh"] = res
+    item["inverter_balance_residual_reason"] = (
+        None if res is not None else REASON_MISSING_STAT
+    )
+    row_res, row_reason = None, None
+    if frow is None:
+        item["row_status"] = ROW_MISSING
+        row_reason = REASON_MISSING_FINANCE
+    else:
+        v = {k: _num(frow.get(k)) for k in ROW_KWH_FIELDS}
+        if any(x is None for x in v.values()):
+            item["row_status"] = ROW_GAPS
+            row_reason = REASON_MISSING_VALUE
+        else:
+            item["row_status"] = ROW_OK
+            row_res = (
+                v["pv_kwh"]
+                + v["import_kwh"]
+                + v["discharge_dc_kwh"]
+                - v["charge_dc_kwh"]
+                - v["export_kwh"]
+                - v["load_kwh"]
+            )
+    item["row_balance_residual_kwh"] = row_res
+    item["row_balance_residual_reason"] = row_reason
+    item["closes"] = (
+        res is not None
+        and row_res is not None
+        and abs(res) <= tolerance
+        and abs(row_res) <= tolerance
+    )
+
+
+def build_days(
+    stats: dict[str, dict],
+    finance: list[dict],
+    tolerance: float = DEFAULT_TOLERANCE_KWH,
+) -> list[dict]:
     """One allow-listed aggregate row per day, sorted by day."""
     stat_days = {
         h.astimezone(TZ).date().isoformat() for hours in stats.values() for h in hours
@@ -240,8 +305,10 @@ def build_days(stats: dict[str, dict], finance: list[dict]) -> list[dict]:
             )
             alt_import = SimpleNamespace(energy_kwh=max(inv, 0.0), coverage=1.0)
             alt_export = SimpleNamespace(energy_kwh=max(-inv, 0.0), coverage=1.0)
+            item["_inv_net"] = inv
         else:
             alt_import = alt_export = None
+            item["_inv_net"] = None
         p1 = [
             None
             if sums[k] is None
@@ -251,6 +318,7 @@ def build_days(stats: dict[str, dict], finance: list[dict]) -> list[dict]:
         diff, reason = meter_basis_diff(p1[0], p1[1], alt_import, alt_export)
         item["p1_minus_inverter_kwh"] = diff
         item["p1_minus_inverter_reason"] = reason
+        _closure(item, frow, tolerance)
         out.append(item)
     return out
 
@@ -259,12 +327,29 @@ def _fmt(value: Any) -> str:
     return "None" if value is None else f"{value:+.4f}"
 
 
-def render(days: list[dict]) -> str:
-    """Text table. Every line is checked against the entity-id pattern."""
+CLOSURE_FIELDS = (
+    "p1_net_import_kwh",
+    "inverter_net_import_kwh",
+    "meter_basis_kwh",
+    "inverter_balance_residual_kwh",
+    "row_balance_residual_kwh",
+)
+
+
+def render(days: list[dict], price_eur_kwh: float | None = None) -> str:
+    """Text table. Every line is checked against the entity-id pattern.
+
+    A euro column is only printed when a price is given.
+    """
     lines = []
     for d in days:
         parts = [d["day"]]
-        for field in (*FINANCE_FIELDS, *STAT_FIELDS, "p1_minus_inverter_kwh"):
+        for field in (
+            *FINANCE_FIELDS,
+            *STAT_FIELDS,
+            "p1_minus_inverter_kwh",
+            *CLOSURE_FIELDS,
+        ):
             text = f"{field}={_fmt(d[field])}"
             reason = d.get(field + "_reason") or d.get(
                 field.removesuffix("_kwh") + "_reason"
@@ -272,12 +357,30 @@ def render(days: list[dict]) -> str:
             if d[field] is None and reason:
                 text += f" ({reason})"
             parts.append(text)
+        parts.append(f"row_status={d['row_status']}")
+        parts.append(f"closes={'true' if d['closes'] else 'false'}")
+        if price_eur_kwh is not None:
+            diff = d["meter_basis_kwh"]
+            parts.append(
+                "meter_basis_eur="
+                + ("None" if diff is None else f"{diff * price_eur_kwh:+.4f}")
+            )
         lines.append(" | ".join(parts))
     for line in lines:
         for token in re.split(r"[\s|]+", line):
             if _ENTITY_ID_RE.match(token):
                 raise ReconciliationError("output rejected: entity-id shaped string")
     return "\n".join(lines) + ("\n" if lines else "")
+
+
+def summary(days: list[dict]) -> str:
+    """Counts only: days, non-closing days, days without a finance row."""
+    open_days = sum(1 for d in days if not d["closes"])
+    missing = sum(1 for d in days if d["row_status"] == ROW_MISSING)
+    return (
+        f"days={len(days)} non_closing_days={open_days} "
+        f"missing_finance_row_days={missing}\n"
+    )
 
 
 def inside_git_tree(path: Path) -> bool:
@@ -291,6 +394,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--map", help="JSON file {field: entity id} overriding defaults"
     )
+    parser.add_argument(
+        "--price-eur-kwh",
+        type=float,
+        default=None,
+        help="optional price; without it no euro column is printed",
+    )
+    parser.add_argument(
+        "--tolerance-kwh",
+        type=float,
+        default=DEFAULT_TOLERANCE_KWH,
+        help="closure tolerance per day (default 0.05)",
+    )
     parser.add_argument("--out", help="output file, must be outside any git tree")
     args = parser.parse_args(argv)
     out = Path(args.out) if args.out else None
@@ -301,9 +416,11 @@ def main(argv: list[str] | None = None) -> int:
         directory = Path(args.snapshot)
         entity_map = load_entity_map(Path(args.map) if args.map else None)
         days = build_days(
-            load_statistics(directory, entity_map), load_finance(directory)
+            load_statistics(directory, entity_map),
+            load_finance(directory),
+            args.tolerance_kwh,
         )
-        text = render(days)
+        text = render(days, args.price_eur_kwh)
     except ReconciliationError as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
@@ -311,6 +428,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(text)
     else:
         out.write_text(text, encoding="utf-8")
+    sys.stderr.write(summary(days))
     return 0
 
 
