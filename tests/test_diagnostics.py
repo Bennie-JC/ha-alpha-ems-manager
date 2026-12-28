@@ -6774,8 +6774,9 @@ def test_execution_block_publishes_post_stop_peak() -> None:
     }
     shell = SimpleNamespace(control_report=None, post_stop_peak=[entry])
     block = diagnostics_module._execution_block(shell)
-    assert block["post_stop_peak"] == [entry]
-    assert set(block["post_stop_peak"][0]) == set(entry)
+    # A record without ``kind`` is published as a stop record (#4747).
+    assert block["post_stop_peak"] == [{"kind": "stop", **entry}]
+    assert set(block["post_stop_peak"][0]) == set(entry) | {"kind"}
     assert (
         diagnostics_module._execution_block(SimpleNamespace(control_report=None))[
             "post_stop_peak"

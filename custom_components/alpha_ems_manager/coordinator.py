@@ -4332,6 +4332,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Shadow post-stop peak records (diagnostics only): the open one and the
         #: closed ones, plus the 1 s sampler that runs only while one is open.
         self._post_stop_pending: dict[str, Any] | None = None
+        self._post_start_pending: dict[str, Any] | None = None
         self._post_stop_peaks: list[dict[str, Any]] = []
         self._post_stop_unsub: Any = None
         #: Shadow gap record (``execution.stop_hold_gap``): the open one and the
@@ -6278,7 +6279,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @property
     def post_stop_peak(self) -> list[dict[str, Any]]:
         """Return the shadow post-stop peak records, oldest first, read-only."""
-        return [dict(item) for item in getattr(self, "_post_stop_peaks", [])]
+        return [
+            {"kind": "stop", **item} for item in getattr(self, "_post_stop_peaks", [])
+        ]
 
     @callback
     def _open_post_stop_peak(
@@ -6293,29 +6296,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             if not self.config.execution_post_stop_peak_shadow:
                 return
-            self._close_post_stop_peak(now, force=True)
+            self._close_post_stop_peak(now, force=True, kind="stop")
             stop_at = now.isoformat()
-            self._post_stop_pending = {
-                "stop_at": stop_at,
-                "_t0": now,
-                "reason": reason,
-                "scope": scope,
-                "applied_kw_before": applied_kw,
-                "_house_load_kw": house_load_kw,
-                "window_s": POST_STOP_PEAK_WINDOW_S,
-                "max_battery_discharge_w": 0.0,
-                "max_grid_export_w": 0.0,
-                "t_max_discharge_s": None,
-                "t_max_export_s": None,
-                "samples": 0,
-                "discharge_wh_over_load": 0.0 if house_load_kw is not None else None,
-                "export_wh": 0.0,
-                "sign_convention": {
-                    "battery": "negative_is_charge",
-                    "grid": "positive_is_import",
-                },
-                "_last": None,
-            }
+            self._post_stop_pending = self._new_post_peak_record(
+                "stop",
+                "stop_at",
+                now,
+                reason,
+                scope,
+                applied_kw,
+                house_load_kw,
+            )
             key = containing_quarter_start(now).isoformat()
             for e in self._live_hold_conflicts:
                 if (
@@ -6332,6 +6323,70 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
         except Exception:  # a shadow record must never break a stop
             _LOGGER.debug("post stop peak open failed", exc_info=True)
+
+    @callback
+    def _open_post_start_peak(
+        self,
+        now: datetime,
+        applied_kw: float | None,
+        house_load_kw: float | None,
+    ) -> None:
+        """Shadow: open a post-start peak record. Never raises, writes nothing.
+
+        One pending record per kind: a new start closes only an earlier start,
+        never a pending stop record. Gated by the same option as the stop record.
+        """
+        try:
+            if not self.config.execution_post_stop_peak_shadow:
+                return
+            self._close_post_stop_peak(now, force=True, kind="start")
+            rec = self._new_post_peak_record(
+                "start", "start_at", now, "start", "row", None, house_load_kw
+            )
+            rec["applied_kw"] = applied_kw
+            self._post_start_pending = rec
+            if self._post_stop_unsub is None:
+                self._post_stop_unsub = async_track_time_interval(
+                    self.hass,
+                    self._handle_post_stop_peak_sample,
+                    timedelta(seconds=POST_STOP_PEAK_SAMPLE_S),
+                )
+        except Exception:  # a shadow record must never break a start
+            _LOGGER.debug("post start peak open failed", exc_info=True)
+
+    @staticmethod
+    def _new_post_peak_record(
+        kind: str,
+        at_key: str,
+        now: datetime,
+        reason: str | None,
+        scope: str,
+        applied_kw: float | None,
+        house_load_kw: float | None,
+    ) -> dict[str, Any]:
+        """Return a fresh pending post-peak record of ``kind`` (stop or start)."""
+        return {
+            "kind": kind,
+            at_key: now.isoformat(),
+            "_t0": now,
+            "reason": reason,
+            "scope": scope,
+            "applied_kw_before": applied_kw,
+            "_house_load_kw": house_load_kw,
+            "window_s": POST_STOP_PEAK_WINDOW_S,
+            "max_battery_discharge_w": 0.0,
+            "max_grid_export_w": 0.0,
+            "t_max_discharge_s": None,
+            "t_max_export_s": None,
+            "samples": 0,
+            "discharge_wh_over_load": 0.0 if house_load_kw is not None else None,
+            "export_wh": 0.0,
+            "sign_convention": {
+                "battery": "negative_is_charge",
+                "grid": "positive_is_import",
+            },
+            "_last": None,
+        }
 
     async def _handle_post_stop_peak_sample(self, now: datetime) -> None:
         """Timer callback of the 1 s post-stop sampler (shadow only)."""
@@ -6350,6 +6405,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Cancel the 1 s sampler only when no record (30 s or gap) is open."""
         if (
             getattr(self, "_post_stop_pending", None) is None
+            and getattr(self, "_post_start_pending", None) is None
             and getattr(self, "_stop_hold_gap_pending", None) is None
         ):
             self._cancel_post_stop_peak_timer()
@@ -6388,19 +6444,26 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 cache.append(self._post_stop_sample())
             return cache[0]
 
-        try:
-            self._step_post_stop_peak(now, sample)
-        except Exception:  # a shadow record must never break the tick
-            _LOGGER.debug("post stop peak sample failed", exc_info=True)
+        for kind in ("stop", "start"):
+            try:
+                self._step_post_stop_peak(now, sample, kind)
+            except Exception:  # a shadow record must never break the tick
+                _LOGGER.debug("post %s peak sample failed", kind, exc_info=True)
         try:
             self._step_stop_hold_gap(now, sample)
         except Exception:  # a shadow record must never break the tick
             _LOGGER.debug("stop hold gap sample failed", exc_info=True)
         self._maybe_cancel_post_stop_timer()
 
-    def _step_post_stop_peak(self, now: datetime, sample: Any) -> None:
-        """Advance the 30 s post-stop record by one tick (see the caller)."""
-        rec = getattr(self, "_post_stop_pending", None)
+    def _step_post_stop_peak(
+        self, now: datetime, sample: Any, kind: str = "stop"
+    ) -> None:
+        """Advance the 30 s post-stop or post-start record by one tick."""
+        rec = getattr(
+            self,
+            "_post_start_pending" if kind == "start" else "_post_stop_pending",
+            None,
+        )
         if rec is None:
             return
         t0 = rec["_t0"]
@@ -6417,7 +6480,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
                 rec["export_wh"] += last[2] * dt / 3600.0
         if t_s >= end_s:
-            self._close_post_stop_peak(now)
+            self._close_post_stop_peak(now, kind=kind)
             return
         if t_s < 0:
             return
@@ -6583,11 +6646,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("stop hold gap close failed", exc_info=True)
 
     @callback
-    def _close_post_stop_peak(self, now: datetime, *, force: bool = False) -> None:
-        """Close the open post-stop record and append it to the bounded list."""
+    def _close_post_stop_peak(
+        self, now: datetime, *, force: bool = False, kind: str = "stop"
+    ) -> None:
+        """Close the open record of ``kind`` and append it to the bounded list."""
         try:
-            rec = getattr(self, "_post_stop_pending", None)
-            self._post_stop_pending = None
+            if kind == "start":
+                rec = getattr(self, "_post_start_pending", None)
+                self._post_start_pending = None
+            else:
+                rec = getattr(self, "_post_stop_pending", None)
+                self._post_stop_pending = None
             self._maybe_cancel_post_stop_timer()
             if rec is None:
                 return
@@ -6598,7 +6667,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if out[key] is not None:
                     out[key] = round(out[key], 2)
             before = out["applied_kw_before"]
-            if (
+            if kind == "start":
+                own_w = abs(out.get("applied_kw") or 0.0) * 1000.0
+                if (
+                    out["max_battery_discharge_w"] > POST_STOP_PEAK_FLAG_W
+                    or out["max_grid_export_w"] > POST_STOP_PEAK_FLAG_W
+                ) and own_w < POST_STOP_PEAK_FLAG_W:
+                    out["flag"] = "post_start_discharge_spike"
+            elif (
                 out["max_battery_discharge_w"] > POST_STOP_PEAK_FLAG_W
                 and before is not None
                 and before < 0
@@ -23480,6 +23556,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     _execution["last_successful_write"] = now.isoformat()
             self._last_control_power_kw = self._pending_power_kw
             if self._pending_activates and not was_running:
+                try:
+                    live_now = self._live_kw()
+                    self._open_post_start_peak(
+                        now,
+                        self._applied_setpoint_kw,
+                        None if live_now is None else round(live_now[0], 3),
+                    )
+                except Exception:  # a shadow record must never break a start
+                    _LOGGER.debug("post start peak hook failed", exc_info=True)
                 # Every off-to-on start of the own dispatch, whatever power the
                 # previous run had: it feeds the run age and the early-stop
                 # records (#4402). A power change of a running dispatch is not
