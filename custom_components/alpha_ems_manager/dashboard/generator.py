@@ -228,28 +228,47 @@ _PAYBACK_ROWS: tuple[tuple[str, str, str | None], ...] = (
     (const.SENSOR_PAYBACK_HEAT_PUMP, "payback_heat_pump", "has_heating_cooling"),
 )
 
-#: Six separated figures (flat attributes of ``net_return_after_wear``), in
-#: row order. Names match ``sensor_provider.SIX_FIGURE_NAMES``.
-_SIX_FIGURE_NAMES: tuple[str, ...] = (
+#: Six-figure rows (flat attributes of ``net_return_after_wear``) in two fixed
+#: sections. Names match ``sensor_provider.SIX_FIGURE_NAMES``. The sections never
+#: share a total: realised is metered cash, theoretical compares with a
+#: counterfactual scenario.
+_SIX_REALISED_FIGURES: tuple[str, ...] = (
     "bill_saving_eur",
+    "feed_in_revenue_eur",
     "wear_cost_eur",
     "net_return_eur",
+    "battery_loss_eur",
+)
+_SIX_THEORETICAL_FIGURES: tuple[str, ...] = (
     "solar_benefit_eur",
     "battery_benefit_eur",
     "ems_extra_eur",
 )
-_SIX_FIGURE_SCOPES: tuple[str, ...] = ("day", "month", "year")
+_SIX_FIGURE_NAMES: tuple[str, ...] = _SIX_REALISED_FIGURES + _SIX_THEORETICAL_FIGURES
+#: Column order and header title key of every period. ``today`` is not final.
+_SIX_FIGURE_SCOPES: tuple[tuple[str, str], ...] = (
+    ("today", "six_period_today"),
+    ("yesterday", "six_period_yesterday"),
+    ("month", "six_period_month"),
+    ("last_month", "six_period_last_month"),
+    ("year", "six_period_year"),
+    ("last_year", "six_period_last_year"),
+    ("lifetime", "six_period_lifetime"),
+)
 
-#: One value of a six-figure row: the attribute (a real 0 or 0.0 included), else
-#: its reason, else ``-``. Only None falls back, so no ``default(.., true)``.
+#: One cell: the attribute (a real 0 or 0.0 included), else its reason, else
+#: ``-``. Only None falls back, so no ``default(.., true)``. A today value is
+#: followed by a "not final" marker (``@NF@``); a reason text needs none.
 _SIX_FIGURE_VALUE = (
     "{% set v = state_attr('@E@', '@SCOPE@_@FIGURE@') %}"
     "{{ v if v is not none else "
     "(state_attr('@E@', '@SCOPE@_@FIGURE@_reason') or '-') }}"
 )
-
-#: One row: label, the three values and the short explanation.
-_SIX_FIGURE_ROW = "**@LABEL@:** @VALUES@\n\n_@EXPLAIN@_"
+_SIX_FIGURE_TODAY_VALUE = (
+    "{% set v = state_attr('@E@', 'today_@FIGURE@') %}"
+    "{{ (v ~ ' @NF@') if v is not none else "
+    "(state_attr('@E@', 'today_@FIGURE@_reason') or '-') }}"
+)
 
 _RESERVE_STATUS_TEMPLATE = """\
 **@LABEL_LEVEL@:** {{ state_attr('@E@', 'level') | default('-', true) }}
@@ -417,28 +436,60 @@ def _fill(template: str, values: dict[str, str]) -> str:
     return template
 
 
-def _six_figures_card(entity: str, t: TitleLookup) -> dict[str, Any]:
-    """One markdown block: six rows, each with day / month / year values."""
-    rows = []
-    for figure in _SIX_FIGURE_NAMES:
-        values = " / ".join(
-            _fill(_SIX_FIGURE_VALUE, {"E": entity, "SCOPE": scope, "FIGURE": figure})
-            for scope in _SIX_FIGURE_SCOPES
-        )
-        rows.append(
-            _fill(
-                _SIX_FIGURE_ROW,
-                {
-                    "LABEL": t(f"six_{figure}"),
-                    "VALUES": values,
-                    "EXPLAIN": t(f"six_{figure}_explain"),
-                },
+def _six_section(
+    entity: str, t: TitleLookup, heading: str, explain: str, figures: tuple[str, ...]
+) -> str:
+    """One labelled section: heading, one-line explanation, one table."""
+    head = " | ".join(["", *(t(key) for _, key in _SIX_FIGURE_SCOPES)])
+    lines = [
+        f"**{t(heading)}**",
+        f"_{t(explain)}_",
+        f"|{head} |",
+        "|" + "---|" * (len(_SIX_FIGURE_SCOPES) + 1),
+    ]
+    for figure in figures:
+        cells = []
+        for scope, _key in _SIX_FIGURE_SCOPES:
+            template = _SIX_FIGURE_VALUE
+            if scope == "today":
+                template = _SIX_FIGURE_TODAY_VALUE
+            cells.append(
+                _fill(
+                    template,
+                    {
+                        "E": entity,
+                        "SCOPE": scope,
+                        "FIGURE": figure,
+                        "NF": t("six_not_final"),
+                    },
+                )
             )
-        )
+        lines.append(f"| {t(f'six_{figure}')} | " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
+def _six_figures_card(entity: str, t: TitleLookup) -> dict[str, Any]:
+    """One markdown card: realised and theoretical tables, seven periods each."""
+    sections = [
+        _six_section(
+            entity,
+            t,
+            "six_section_realised",
+            "six_section_realised_explain",
+            _SIX_REALISED_FIGURES,
+        ),
+        _six_section(
+            entity,
+            t,
+            "six_section_theoretical",
+            "six_section_theoretical_explain",
+            _SIX_THEORETICAL_FIGURES,
+        ),
+    ]
     return {
         "type": "markdown",
         "title": t("card_six_figures"),
-        "content": f"{t('six_figures_header')}\n\n" + "\n\n".join(rows),
+        "content": "\n\n".join(sections),
     }
 
 
