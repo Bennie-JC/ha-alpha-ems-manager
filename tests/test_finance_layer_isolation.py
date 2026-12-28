@@ -14,6 +14,7 @@ FINANCE_MODULES = (
     "ems_finance_day_store.py",
     "ems/insight/day_history.py",
     "ems_runtime/finance_backfill.py",
+    "ems_runtime/finance_regime.py",
 )
 FORBIDDEN = ("ems.optimizer", "ems_runner", "ems_executor", "ems_bridge", "ems.plan")
 
@@ -69,3 +70,7 @@ def test_guard_detects_violations() -> None:
     assert _violations(src, "ems_finance_day_store.py") != []
     assert _violations("from ...ems_runner import X\n", "ems/insight/day_history.py")
     assert _violations("import json\n", "ems_finance_day_store.py") == []
+
+
+def test_guard_rejects_bridge_import_in_finance_regime() -> None:
+    assert _violations("from ..ems_bridge import X\n", "ems_runtime/finance_regime.py")

@@ -29,7 +29,6 @@ from ..ems.insight.daily_evaluation import (
 )
 from ..ems.insight.daily_evaluation import read_record as read_evaluation_record
 from ..ems.insight.day_history import (
-    DATA_SOURCE_SEALED,
     EVALUATION_FIELDS,
     evaluation_fields,
     missed_split_fields,
@@ -51,8 +50,7 @@ from ..ems.insight.regret_ladder import (
     replay_issued,
     unavailable_record,
 )
-from ..ems.tariffs.gate import REGIME_NETTING, REGIME_POST_NETTING
-from ..ems.tariffs.rules import DUTCH_RULES, netting_active_at
+from .finance_regime import regime_of as finance_regime_of
 from ..ems_bridge import (
     _battery,
     entry_options,
@@ -320,31 +318,8 @@ def apply_planned_cost(coord: Any, day: date | str) -> bool:
         return False
 
 
-def apply_regime(coord: Any, day: date | str) -> bool:
-    """Store ``regime`` and ``data_source = sealed`` in the row of ``day``.
-
-    Only an absent value is filled (an existing one is never overwritten); the
-    regime comes from the local date alone. Never raises.
-    """
-    try:
-        finance = getattr(coord, "finance_day_store", None)
-        if finance is None:
-            return False
-        local = day if isinstance(day, date) else date.fromisoformat(str(day))
-        iso = local.isoformat()
-        fields = {"regime": _regime_of(local), "data_source": DATA_SOURCE_SEALED}
-        return bool(finance.complete_extra_fields(iso, fields))
-    except Exception:
-        _LOGGER.debug("Regime of %s not stored", day, exc_info=True)
-        return False
-
-
 def _regime_of(local_date: date) -> str:
-    return (
-        REGIME_NETTING
-        if netting_active_at(local_date, DUTCH_RULES)
-        else REGIME_POST_NETTING
-    )
+    return finance_regime_of(local_date)
 
 
 def regime_of(local_date: date) -> str:

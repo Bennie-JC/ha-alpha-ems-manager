@@ -24,6 +24,7 @@ from custom_components.alpha_ems_manager.ems.insight.missed import (
     MissedReport,
 )
 from custom_components.alpha_ems_manager.ems_insight_inputs import PRICE_CAPTURE_DAYS
+from custom_components.alpha_ems_manager.ems_runtime import finance_regime
 from custom_components.alpha_ems_manager.ems_runtime import missed as missed_mod
 from custom_components.alpha_ems_manager.storage import DayRecord, interval_start_utc
 
@@ -1142,16 +1143,16 @@ def test_apply_regime_fills_once() -> None:
     coord = _finance_coord()
     store = coord.finance_day_store
     iso = DAY.isoformat()
-    assert missed_mod.apply_regime(coord, iso) is True
+    assert finance_regime.apply_regime(coord, iso) is True
     row = store.get_row(iso)
-    assert row["regime"] == missed_mod.regime_of(DAY)
+    assert row["regime"] == finance_regime.regime_of(DAY)
     assert row["data_source"] == "sealed"
     # A second call and a different stored value are not overwritten.
-    assert missed_mod.apply_regime(coord, iso) is False
+    assert finance_regime.apply_regime(coord, iso) is False
     store._days[iso]["regime"] = "custom"
-    assert missed_mod.apply_regime(coord, iso) is False
+    assert finance_regime.apply_regime(coord, iso) is False
     assert store.get_row(iso)["regime"] == "custom"
-    assert missed_mod.regime_of(date(2026, 12, 31)) != missed_mod.regime_of(
+    assert finance_regime.regime_of(date(2026, 12, 31)) != missed_mod.regime_of(
         date(2027, 1, 1)
     )
-    assert missed_mod.apply_regime(coord, "2020-01-01") is False  # unknown day
+    assert finance_regime.apply_regime(coord, "2020-01-01") is False  # unknown day

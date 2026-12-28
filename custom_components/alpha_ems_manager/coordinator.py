@@ -860,6 +860,9 @@ from .ems_runtime import (
     teach_pv,
 )
 from .ems_runtime import (
+    finance_regime,
+)
+from .ems_runtime import (
     missed as insight_missed,
 )
 from .ems_runtime import (
@@ -19961,7 +19964,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             insight_missed.apply_shadow_missed(self, iso)
             insight_missed.apply_missed_split(self, iso)
             insight_missed.apply_planned_cost(self, iso)
-            insight_missed.apply_regime(self, iso)
+            finance_regime.apply_regime(self, iso)
         except Exception as err:
             _LOGGER.warning("Finance row of sealed day %s failed: %s", day, err)
 
