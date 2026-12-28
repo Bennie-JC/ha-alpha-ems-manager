@@ -310,6 +310,10 @@ the sensor:
 If you are building a dashboard, look here: adding amounts with different bases gives a
 number you cannot use.
 
+## Two month figures that differ
+
+The diagnostics block `finance_days.month_figures` shows the insight month figure (`net_month_eur`: realised import saving plus export gain minus wear, with gap correction, without stored-value revaluation) next to the sum of the stored day rows' `net_result_eur` (over the days that have a value, including the stored-value revaluation). They are different definitions over possibly different day sets, so a gap between them is not an error by itself. Compare them only together with their day counts. Nothing is computed differently; which figure to keep is a separate decision.
+
 ## Four savings figures and what each includes
 
 The sensors and diagnostics show several savings figures that differ **by definition and by window**, not by arithmetic. Each carries a `level` next to its value, plus the days it counts and the period it covers.

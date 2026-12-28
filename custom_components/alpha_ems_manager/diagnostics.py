@@ -3657,6 +3657,84 @@ def _import_num(value: Any) -> float | None:
     return float(value) if math.isfinite(value) else None
 
 
+MONTH_FIGURE_DEFINITIONS = {
+    "insight_net_month_eur": (
+        "Realised import saving plus export gain minus wear over every step of "
+        "the running month, with gap correction and without stored-value "
+        "revaluation (net return accumulator)."
+    ),
+    "aggregate_net_result_eur": (
+        "Sum of the stored day rows' net_result_eur of the month, over the days "
+        "that have a value, including the stored-value revaluation."
+    ),
+}
+
+
+def _month_figures_block(coordinator: Any, aggregates: Any) -> dict[str, Any]:
+    """Both month figures side by side with their day sets (read-only).
+
+    A missing side is ``None`` with a reason, never 0. Nothing is computed
+    differently here: the values are read from the two existing paths.
+    """
+    now = dt_util.now()
+    month_key = now.strftime("%Y-%m")
+    out: dict[str, Any] = {
+        "month": month_key,
+        "insight_net_month_eur": None,
+        "insight_days_covered": None,
+        "insight_reason": None,
+        "aggregate_net_result_eur": None,
+        "aggregate_days_with_value": None,
+        "aggregate_days_total": None,
+        "aggregate_reason": None,
+        "difference_eur": None,
+        "difference_reason": None,
+        "field_days": {"actual": None, "without_battery": None, "net_result": None},
+        "definitions": dict(MONTH_FIGURE_DEFINITIONS),
+    }
+    snapshot = getattr(coordinator, "insight", None)
+    value = _import_num(getattr(snapshot, "net_month_eur", None))
+    if value is None:
+        out["insight_reason"] = "no insight month figure"
+    else:
+        out["insight_net_month_eur"] = value
+    try:
+        flows = coordinator.ems_shadow.net_return._flows
+        out["insight_days_covered"] = len(
+            {
+                f.start.astimezone(now.tzinfo).strftime("%Y-%m-%d")
+                for f in flows
+                if f.start.astimezone(now.tzinfo).strftime("%Y-%m") == month_key
+            }
+        )
+    except Exception:
+        out["insight_days_covered"] = None
+    group = (aggregates or {}).get("month", {}).get(month_key) if aggregates else None
+    if not isinstance(group, dict):
+        out["aggregate_reason"] = "no stored finance days in this month"
+    else:
+        days = group.get("field_days") or {}
+        out["aggregate_days_total"] = group.get("days")
+        out["aggregate_days_with_value"] = days.get("net_result_eur")
+        out["field_days"] = {
+            "actual": days.get("actual_net_cost_eur"),
+            "without_battery": days.get("cost_without_battery_eur"),
+            "net_result": days.get("net_result_eur"),
+        }
+        agg = _import_num(group.get("net_result_eur"))
+        if agg is None:
+            out["aggregate_reason"] = "no day with a net_result_eur value"
+        else:
+            out["aggregate_net_result_eur"] = agg
+    if out["insight_net_month_eur"] is None or out["aggregate_net_result_eur"] is None:
+        out["difference_reason"] = "one of the two figures is missing"
+    else:
+        out["difference_eur"] = round(
+            out["aggregate_net_result_eur"] - out["insight_net_month_eur"], 6
+        )
+    return out
+
+
 def _import_check_quarters(sections: Any) -> dict[str, Any]:
     """Quarter coverage counts of one day from its ``quarter_history`` section.
 
@@ -5598,6 +5676,9 @@ async def async_get_config_entry_diagnostics(
     report["finance_days"] = _finance_days_block(coordinator)
     report["finance_days"]["import_energy_check"] = await _import_energy_check_block(
         coordinator, report["finance_days"]
+    )
+    report["finance_days"]["month_figures"] = _month_figures_block(
+        coordinator, report["finance_days"].get("aggregates")
     )
     report["savings_definitions"] = _savings_definitions_block(
         coordinator, report["finance_days"]

@@ -154,7 +154,11 @@ async def test_report_carries_the_block_and_leaves_finance_days_unchanged(
     assert day["row_import_kwh"] == 43.27
     assert day["p1_counter_delta_kwh"] == pytest.approx(48.29)
     assert day["difference_kwh"] == pytest.approx(-5.02)
-    rest = {k: v for k, v in finance.items() if k != "import_energy_check"}
+    rest = {
+        k: v
+        for k, v in finance.items()
+        if k not in ("import_energy_check", "month_figures")
+    }
     assert json.dumps(rest, default=str, sort_keys=True) == json.dumps(
         expected, default=str, sort_keys=True
     )
