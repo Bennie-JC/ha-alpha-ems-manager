@@ -138,9 +138,12 @@ def test_module_imports_nothing_forbidden():  # AC-5
 
 # The pure per-cycle settlement (#3791) and the display-only store that
 # persists the bucket state (#3790) are the allowed readers; diagnostics reads
-# only the two valuation ids for the ``valuation_basis`` block.
+# only the two valuation ids for the ``valuation_basis`` block. The pure,
+# record-only flow allocation (#4814) reads ``draw`` on a passed-in pre-quarter
+# state for the discharge split and never touches a store.
 ALLOWED_READERS = frozenset(
     {
+        "battery_flow_allocation.py",
         "cycle_settlement.py",
         "cycle_detection.py",
         "ems_purchase_value_store.py",
