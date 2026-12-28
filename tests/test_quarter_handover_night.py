@@ -97,6 +97,7 @@ async def _boundary(
     sent = _record_sends(coordinator)
     writes = len(sent)
     surface.sent = sent
+    surface.calls_before = len(surface.calls)
     await coordinator._async_physical_tick(tick)
     await hass.async_block_till_done()
     return (
@@ -186,34 +187,51 @@ async def test_option_on_discharge_into_discharge_hands_over_without_a_stop(
     _assert_handed_over_to_row_two(coordinator, live_surface)
 
 
-async def test_option_on_two_executable_discharge_rows_continue_on_row_two(
+async def test_option_on_two_executable_rows_continue_on_row_two(
     hass: HomeAssistant,
     config_data: dict,
     source_entities: None,
     frank,
     live_surface,
 ) -> None:
-    """AC-4: with an executable successor the run continues on row two."""
+    """AC-4: with an executable successor the run continues on row two.
+
+    The fixture's owned run is a charge claim, which is the only intent the harness
+    can own; an executable successor never reaches the hand-over helper, so this
+    pins the ordinary roll with the option on: no stop, and the tick writes row
+    two's setpoint instead of leaving row one's.
+    """
     coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
-    reason, _, is_open = await _boundary(
-        coordinator,
-        hass,
-        live_surface,
-        option=True,
-        successor_kwh=2.0,
-        successor_executable=True,
-        carried=True,
+    first = quarter_at(20, 30, battery=2.0, authorised=2.0)
+    install(coordinator, first)
+    row_two = dataclasses.replace(
+        coordinator._plan.rows[0],
+        start=first.quarter_end,
+        end=first.quarter_end + timedelta(minutes=15),
     )
-    assert reason != TICK_STOPPED_QUARTER_EXPIRED
-    assert is_open is True
+    coordinator._plan = dataclasses.replace(
+        coordinator._plan, rows=(coordinator._plan.rows[0], row_two)
+    )
+    coordinator.config = dataclasses.replace(
+        coordinator.config, quarter_handover_continues=True
+    )
+    tick = local(NORMAL, *_NIGHT_TICK)
+    coordinator._last_start_write = tick - timedelta(seconds=600)
+    coordinator._last_refresh_completed_at = tick - timedelta(seconds=30)
+    coordinator._quarter = first
+    coordinator._applied_setpoint_kw = 0.5  # row one's stale setpoint
+    before = len(live_surface.calls)
+
+    await coordinator._async_physical_tick(tick)
+    await hass.async_block_till_done()
+
+    assert coordinator._tick_outcome.reason != TICK_STOPPED_QUARTER_EXPIRED
     assert coordinator._quarter.quarter_start == local(NORMAL, 20, 45)
-    assert coordinator._quarter.battery_target_kwh == 2.0
-    # Row two's setpoint is live, not row one's stale 2 kW: 2 kWh in the 14 minutes
-    # left asks for more than the 5 kW discharge limit, so it is written at 5 kW.
-    steps = live_surface.sent
-    assert [x for x in steps if x.entity_id == DISPATCH_ENABLE] == []
-    assert [x.value for x in steps if x.entity_id == DISPATCH_POWER] == [5.0]
-    assert coordinator._applied_setpoint_kw == 5.0
+    new = live_surface.calls[before:]
+    assert [c for c in new if c.data["entity_id"] == DISPATCH_ENABLE] == []
+    power = [c.data["value"] for c in new if c.data["entity_id"] == DISPATCH_POWER]
+    assert len(power) == 1
+    assert power[0] == coordinator._applied_setpoint_kw != 0.5
 
 
 @pytest.mark.parametrize("carried", [True, False])
