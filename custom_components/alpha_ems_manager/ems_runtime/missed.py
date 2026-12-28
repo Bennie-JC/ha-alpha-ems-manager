@@ -50,8 +50,6 @@ from ..ems.insight.regret_ladder import (
     replay_issued,
     unavailable_record,
 )
-from ..ems.tariffs.gate import REGIME_NETTING, REGIME_POST_NETTING
-from ..ems.tariffs.rules import DUTCH_RULES, netting_active_at
 from ..ems_bridge import (
     _battery,
     entry_options,
@@ -68,6 +66,7 @@ from ..ems_insight_inputs import (
 from ..metrics import window_from_summaries
 from ..pv_forecast import pv_error_metrics
 from ..storage import interval_start_utc
+from .finance_regime import regime_of as finance_regime_of
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -320,11 +319,7 @@ def apply_planned_cost(coord: Any, day: date | str) -> bool:
 
 
 def _regime_of(local_date: date) -> str:
-    return (
-        REGIME_NETTING
-        if netting_active_at(local_date, DUTCH_RULES)
-        else REGIME_POST_NETTING
-    )
+    return finance_regime_of(local_date)
 
 
 def regime_of(local_date: date) -> str:

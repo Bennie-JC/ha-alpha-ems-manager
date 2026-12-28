@@ -293,7 +293,7 @@ RUNTIME_STORAGE_VERSION: Final = 1
 RUNTIME_STORE_SAVE_DELAY: Final = 30
 # Finance day store: one sealed row per local day, own key and version.
 FINANCE_DAY_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.finance_days"
-FINANCE_DAY_STORAGE_VERSION: Final = 2
+FINANCE_DAY_STORAGE_VERSION: Final = 3
 FINANCE_DAY_SAVE_DELAY: Final = 30
 # Compaction window: rows older than this behind the newest day lose only
 # ``cycle_details``; no finance day row is ever deleted by age.

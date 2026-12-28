@@ -7,6 +7,7 @@ import pytest
 from custom_components.alpha_ems_manager.ems.insight import day_history
 from custom_components.alpha_ems_manager.ems.insight.day_history import (
     AGGREGATE_EXTRA_FIELDS,
+    BENEFIT_FIELDS,
     EXTRA_FIELDS,
     NUMERIC_FIELDS,
     REQUIRED_FIELDS,
@@ -43,6 +44,11 @@ def _extras(**kw):
     }
     args.update(kw)
     return args
+
+
+def _open(reasons):
+    """Reasons without the benefit fields (``None`` until a caller supplies them)."""
+    return {k: v for k, v in reasons.items() if k not in BENEFIT_FIELDS}
 
 
 def _row(day, version="1", **kw):
@@ -101,7 +107,7 @@ def test_build_day_row_fields():
     assert row.missed_eur == 0.5
     assert row.hindsight_cost_eur == 1.5
     assert row.efficiency_source == "measured"
-    assert row.reasons == {}
+    assert _open(row.reasons) == {}
     assert row.complete
 
 
@@ -272,7 +278,7 @@ def test_old_row_without_wear_rate_keys_decodes_unchanged():
     del data["wear_rate_eur_per_dc_kwh"], data["wear_cpy_known"]
     back = decode_row(data)
     assert back.wear_rate_eur_per_dc_kwh is None and back.wear_cpy_known is None
-    assert back.reasons == {} and back.complete
+    assert _open(back.reasons) == {} and back.complete
     assert decode_row({"date": "2026-03-01"}).reasons.keys() == set(NUMERIC_FIELDS)
 
 
@@ -302,7 +308,7 @@ def test_old_row_without_soc_keys_decodes_as_none():
     back = decode_row(data)
     assert back.soc_start_kwh is None and back.soc_end_kwh is None
     assert back.stored_value_rate_eur_kwh is None
-    assert back.complete and back.reasons == {}
+    assert back.complete and _open(back.reasons) == {}
 
 
 def test_sum_check_passes_and_fails():
@@ -1601,3 +1607,25 @@ def test_week_split_leaves_the_battery_plan_unchanged():
     days = [date(2026, 12, 28) + timedelta(days=i) for i in range(7)]
     assert len(aggregate([_row(d) for d in days], "week")) == 2
     assert before and solve() == before
+
+
+def test_aggregate_new_fields_unknown_is_none():
+    unknown = day_history.build_day_row("2026-06-01", "v", None, None, "", 1, 0.1, 0.5)
+    known = day_history.build_day_row(
+        "2026-06-02",
+        "v",
+        None,
+        None,
+        "",
+        1,
+        0.1,
+        0.5,
+        pv_benefit_eur=1.5,
+        ems_extra_eur=0.0,
+    )
+    both = day_history.aggregate([unknown, known], "month")["2026-06"]
+    assert both["pv_benefit_eur"] == 1.5 and both["ems_extra_eur"] == 0.0
+    assert both["battery_benefit_eur"] is None
+    assert both["export_revenue_eur"] is None
+    only = day_history.aggregate([unknown], "month")["2026-06"]
+    assert all(only[name] is None for name in day_history.BENEFIT_FIELDS)

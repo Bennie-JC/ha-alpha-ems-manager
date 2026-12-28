@@ -546,6 +546,24 @@ async def test_seal_row_carries_end_inventory_comparison(
     assert "realised_end_soc_kwh" not in row
 
 
+async def test_seal_row_gets_regime_and_source_at_the_call_site(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    store = await _restart(hass)
+    for day, regime in (
+        (date(2026, 12, 31), "netting_2026"),
+        (date(2027, 1, 1), "post_netting_2027"),
+    ):
+        coord = _fake_coordinator(day, store)
+        AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+        row = store.get_row(day.isoformat())
+        assert row["regime"] == regime
+        assert row["data_source"] == "sealed"
+
+
 async def test_day_close_seals_row_dst(hass: HomeAssistant, monkeypatch: Any) -> None:
     from custom_components.alpha_ems_manager import coordinator as mod
 
@@ -1544,7 +1562,7 @@ async def test_previous_version_migrates_with_cycle_fields_none(
 ) -> None:
     from custom_components.alpha_ems_manager.const import FINANCE_DAY_STORAGE_VERSION
 
-    assert FINANCE_DAY_STORAGE_VERSION == 2
+    assert FINANCE_DAY_STORAGE_VERSION == 3
     old = _row("2026-06-01")
     for name in day_history.CYCLE_FIELDS:
         del old[name]
@@ -1798,3 +1816,69 @@ def test_expired_last_trusted_is_never_a_backfill_label() -> None:
             today=today,
         )
         assert res.source == expected, age
+
+
+_V3_NAMES = (*day_history.BENEFIT_FIELDS, "regime", "data_source", "coverage")
+
+
+async def test_finance_v2_document_migrates_to_v3(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    old = _row("2026-06-01")
+    for name in day_history.BENEFIT_FIELDS:
+        del old[name]
+    del old["data_source"], old["coverage"], old["regime"]
+    hass_storage[KEY] = {
+        "version": 2,
+        "minor_version": 1,
+        "key": KEY,
+        "data": {"days": {"2026-06-01": dict(old)}},
+    }
+    store = await _restart(hass)
+    assert not store.read_only
+    row = store.get_row("2026-06-01") or {}
+    for name in _V3_NAMES:
+        assert row[name] is None
+    assert {k: v for k, v in row.items() if k not in _V3_NAMES} == old
+
+
+async def test_finance_store_newer_than_v3_read_only(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    doc = {
+        "version": 4,
+        "minor_version": 1,
+        "key": KEY,
+        "data": {"days": {"2026-06-01": {"date": "2026-06-01", "future": 1}}},
+    }
+    hass_storage[KEY] = dict(doc)
+    store = await _restart(hass)
+    assert store.read_only and store.days() == []
+    assert not store.put_row("2026-06-02", _row("2026-06-02"))
+    await store.async_flush()
+    assert hass_storage[KEY] == doc
+
+
+def test_new_euro_fields_none_with_reason() -> None:
+    row = day_history.build_day_row("2026-06-01", "1.0.0", None, None, "", 1, 0.1, 0.5)
+    for name in day_history.BENEFIT_FIELDS:
+        assert getattr(row, name) is None
+        assert row.reasons[name] == "no_input"
+    assert row.data_source is None and row.coverage is None
+    given = day_history.build_day_row(
+        "2026-06-01",
+        "1.0.0",
+        None,
+        None,
+        "",
+        1,
+        0.1,
+        0.5,
+        pv_benefit_eur=0.0,
+        export_revenue_eur=2.5,
+    )
+    assert given.pv_benefit_eur == 0.0 and given.export_revenue_eur == 2.5
+    assert given.battery_benefit_eur is None
+    assert "pv_benefit_eur" not in given.reasons
+    back = day_history.decode_row(day_history.encode_row(given))
+    assert back is not None and back.export_revenue_eur == 2.5

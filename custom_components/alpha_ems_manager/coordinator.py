@@ -836,6 +836,7 @@ from .ems_runner import _tariff_options as _runner_tariff_options
 from .ems_runtime import (
     EmsHooks,
     feed_weekly_ledger,
+    finance_regime,
     fire_finalised_quarter,
     fire_refresh,
     learn_battery,
@@ -19961,6 +19962,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             insight_missed.apply_shadow_missed(self, iso)
             insight_missed.apply_missed_split(self, iso)
             insight_missed.apply_planned_cost(self, iso)
+            finance_regime.apply_regime(self, iso)
         except Exception as err:
             _LOGGER.warning("Finance row of sealed day %s failed: %s", day, err)
 
