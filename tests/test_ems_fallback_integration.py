@@ -228,7 +228,9 @@ def test_releasing_expression_and_release_branch_are_unchanged():
         if isinstance(n, ast.Call)
         and getattr(n.func, "id", None) == "plan_release_marker"
     ]
-    assert len(calls) == 2
+    # Two sites in the release path and one in the stop-hold arm (#4697), which
+    # releases the claim again when its own hold write does not land.
+    assert len(calls) == 3
 
 
 def test_runner_imports_nothing_that_can_write():
@@ -482,6 +484,12 @@ def _pv_only_coordinator(sent, *, stop_lands=True):
 
     coord = object.__new__(coord_mod.AlphaEmsCoordinator)
     coord._discharge_cutoff_readback = lambda: 4
+    # Read by the stop path (live flows, the dispatch-inactive wait): the options
+    # at their defaults, no power entities configured.
+    coord.config = coord_mod.SourceConfig.from_entry(
+        SimpleNamespace(data={}, options={})
+    )
+    coord.source_resolution = {}
     # Neither a carried quarter nor a carried run: the claim record answers.
     coord._quarter = None
     coord._carried = None
