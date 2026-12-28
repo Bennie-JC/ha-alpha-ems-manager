@@ -409,6 +409,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "boiler_investment_eur",
         "pv_investment_eur",
         "heat_pump_investment_eur",
+        "battery_investment_require_configured",
         "clear_max_export_kw",
         "clear_grid_connection_a_per_phase",
         "clear_grid_phase_power_entity_l1",

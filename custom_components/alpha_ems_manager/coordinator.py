@@ -197,6 +197,7 @@ from .const import (
     CONF_BATTERY_HOLD_THRESHOLD_EUR_PER_KWH,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
+    CONF_BATTERY_INVESTMENT_REQUIRE_CONFIGURED,
     CONF_BATTERY_MAX_CHARGE_KW,
     CONF_BATTERY_MAX_DISCHARGE_KW,
     CONF_BATTERY_MIN_SOC_PERCENT,
@@ -653,6 +654,7 @@ from .control import (
     decision_intent,
     recovery_run_exempt_from_hold,
 )
+from .data_provider.reasons import REASON_BATTERY_INVESTMENT_NOT_CONFIGURED
 from .discharge_cutoff_read import discharge_cutoff_entity_pending
 from .dispatch import (
     ChargeLimits,
@@ -2313,6 +2315,8 @@ class SourceConfig:
     battery_wear_basis: str = DEFAULT_BATTERY_WEAR_BASIS
     #: Optional per-device amounts (None = unknown, never 0).
     boiler_investment_eur: float | None = None
+    #: Default-off: an unset battery amount is unknown for the finance readers.
+    battery_investment_require_configured: bool = False
     pv_investment_eur: float | None = None
     heat_pump_investment_eur: float | None = None
     #: Tariff options for the shadow runner prices. Off (empty date, None) means
@@ -2593,6 +2597,9 @@ class SourceConfig:
             ),
             battery_investment_date=_optional_date(value(CONF_BATTERY_INVESTMENT_DATE)),
             boiler_investment_eur=_optional_number(value(CONF_BOILER_INVESTMENT_EUR)),
+            battery_investment_require_configured=bool(
+                value(CONF_BATTERY_INVESTMENT_REQUIRE_CONFIGURED, False)
+            ),
             pv_investment_eur=_optional_number(value(CONF_PV_INVESTMENT_EUR)),
             heat_pump_investment_eur=_optional_number(
                 value(CONF_HEAT_PUMP_INVESTMENT_EUR)
@@ -19897,6 +19904,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         without a day having passed.
         """
         config = self.config
+        # Default-off option: an unset amount is unknown, never the default one.
+        # Gated before the DP/LP split so both branches read the same answer; an
+        # owner value of 0 is a set value.
+        if (
+            config.battery_investment_require_configured
+            and config.battery_investment_eur is None
+        ):
+            return {
+                "available": False,
+                "unavailable_reason": REASON_BATTERY_INVESTMENT_NOT_CONFIGURED,
+                "gross_investment_eur": None,
+                "subsidy_eur": None,
+                "other_one_time_credit_eur": config.other_one_time_credit_eur or 0.0,
+                "net_investment_eur": None,
+            }
         gross, subsidy = resolve_battery_investment(
             config.battery_investment_eur, config.battery_subsidy_eur
         )

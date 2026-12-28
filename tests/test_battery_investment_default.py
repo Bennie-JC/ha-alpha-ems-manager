@@ -68,3 +68,103 @@ def test_const_has_no_numeric_default_for_the_pv_amount() -> None:
 
     names = [n for n in dir(const) if "PV_INVESTMENT" in n and n.startswith("DEFAULT")]
     assert names == []
+
+
+# --- option battery_investment_require_configured (default off) -------------------
+
+from datetime import date  # noqa: E402
+
+import pytest  # noqa: E402
+
+from custom_components.alpha_ems_manager.coordinator import (  # noqa: E402
+    AlphaEmsCoordinator,
+    SourceConfig,
+)
+from custom_components.alpha_ems_manager.sensor_provider import (  # noqa: E402
+    battery_investment_unknown_reason,
+    payback_reading,
+)
+
+REASON = "battery_investment_not_configured"
+
+
+def _opt_coordinator(require, gross=None, subsidy=None):
+    coordinator = _coordinator(gross, subsidy, 0.0)
+    coordinator.config.battery_investment_require_configured = require
+    return coordinator
+
+
+def test_option_default_is_off_in_the_config_dataclass() -> None:
+    assert (
+        SourceConfig.__dataclass_fields__[
+            "battery_investment_require_configured"
+        ].default
+        is False
+    )
+
+
+def test_device_investments_option_off_keeps_the_default() -> None:
+    got = device_investments(_opt_coordinator(False))
+    assert got["battery"] == 9750.0
+    assert battery_investment_unknown_reason(_opt_coordinator(False)) is None
+
+
+def test_device_investments_option_on_unset_is_unknown() -> None:
+    coordinator = _opt_coordinator(True)
+    assert device_investments(coordinator)["battery"] is None
+    assert battery_investment_unknown_reason(coordinator) == REASON
+
+
+def test_device_investments_option_on_with_value_changes_nothing() -> None:
+    assert device_investments(_opt_coordinator(True, 8000.0, 0.0))["battery"] == 8000.0
+    assert battery_investment_unknown_reason(_opt_coordinator(True, 8000.0)) is None
+    # An owner value of 0 is a set value, not unknown.
+    zero = _opt_coordinator(True, 0.0, 0.0)
+    assert battery_investment_unknown_reason(zero) is None
+    assert device_investments(zero)["battery"] == 0.0
+
+
+def test_payback_sensors_show_the_reason_not_a_default_amount() -> None:
+    coordinator = _opt_coordinator(True)
+    for key in ("payback_battery", "payback_total"):
+        reading = payback_reading(coordinator, key, date(2026, 9, 1))
+        assert (reading.value, reading.reason) == (None, REASON)
+
+
+class _Reached(Exception):
+    """Raised by the fake coordinator once the gate let the call through."""
+
+
+def _lifetime_self(require, gross):
+    def start(today):
+        raise _Reached
+
+    return SimpleNamespace(
+        config=SimpleNamespace(
+            battery_investment_eur=gross,
+            battery_subsidy_eur=None,
+            other_one_time_credit_eur=None,
+            battery_investment_require_configured=require,
+        ),
+        _accounting_start=start,
+    )
+
+
+def test_lifetime_method_option_on_unset_is_unavailable_with_reason() -> None:
+    got = AlphaEmsCoordinator.battery_return(
+        _lifetime_self(True, None), date(2026, 9, 1)
+    )
+    assert got["available"] is False
+    assert got["unavailable_reason"] == REASON
+    assert got["gross_investment_eur"] is None
+    assert got["net_investment_eur"] is None
+
+
+@pytest.mark.parametrize(
+    ("require", "gross"), [(False, None), (True, 8000.0), (True, 0.0)]
+)
+def test_lifetime_method_gate_lets_other_cases_through(require, gross) -> None:
+    with pytest.raises(_Reached):
+        AlphaEmsCoordinator.battery_return(
+            _lifetime_self(require, gross), date(2026, 9, 1)
+        )

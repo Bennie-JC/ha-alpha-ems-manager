@@ -426,7 +426,8 @@ your battery trades. See [Configuration](configuration.md#economics).
 
 | Reason | Meaning |
 |---|---|
-| `no_investment_configured` | The net investment is zero or negative, or there is no purchase date. An empty investment is not this case: the default of 9,750 EUR net applies. |
+| `no_investment_configured` | The net investment is zero or negative, or there is no purchase date. An empty investment is not this case: the default of 9,750 EUR net applies, unless `battery_investment_require_configured` is on (then see the next row). |
+| `battery_investment_not_configured` | `battery_investment_require_configured` is on and no battery investment is set: the finance figures show it as unknown instead of the default amount. Only the finance readers change; the plan does not. |
 | `no_finalised_days` | No day has closed yet. |
 | `sealing_pending` | Finalised days exist, but the net return has not sealed one yet; the next day is sealed after the next day change. The last attempt is in the diagnostics as `net_return_last_seal`. |
 | `no_finalised_days_in_accounting_period` | Closed days exist, but none inside the period since your purchase date. |
@@ -480,7 +481,7 @@ group (`investment_eur`, `realised_net_saving_eur`, `recovered_pct`, `annual_ret
 `annual_return_reason`) reads only sealed days. The **forecast** group (`forecast`,
 `forecast_remaining_payback_years`, `forecast_annual_return_pct`, `forecast_basis`,
 `forecast_reason`) is a clearly marked estimate from the trailing mean of the last 30 complete
-days. Reason codes: `insufficient_history`, `no_realised_benefit`, `no_realised_source`, `no_investment_configured`.
+days. Reason codes: `insufficient_history`, `no_realised_benefit`, `no_realised_source`, `no_investment_configured`, `battery_investment_not_configured`.
 Both groups are reporting only. See [Sensors and entities](entities.md) for the full table.
 
 An amount that is not set means unknown, never zero, and no solar panel price is assumed. Only

@@ -808,6 +808,40 @@ async def test_options_economics_dwell_run_shift_defaults_off(
     assert setup_integration.options["dwell_run_shift"] is False
 
 
+@pytest.mark.parametrize(
+    "stored", [{}, {"battery_investment_require_configured": False}]
+)
+async def test_options_economics_require_configured_defaults_off(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The option serialises like the frontend, defaults to off and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    options = {**setup_integration.options}
+    options.pop("battery_investment_require_configured", None)
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**options, **stored}
+    )
+    config = SourceConfig.from_entry(setup_integration)
+    assert config.battery_investment_require_configured is False
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(
+        f for f in fields if f["name"] == "battery_investment_require_configured"
+    )
+    assert field["default"] is False
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["battery_investment_require_configured"] is False
+
+
 async def test_options_economics_dwell_run_shift_stored_true_reads_back(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:

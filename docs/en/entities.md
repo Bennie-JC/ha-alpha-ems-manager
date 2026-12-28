@@ -792,7 +792,7 @@ cash only; no forecast reaches it.
 `unsealed_past_days`, `unsealed_by_reason`, `lifetime_history_complete` and more — these
 say which days were counted, which were not, and why.
 
-**When `unknown`?** `no_investment_configured` (the net investment is zero or negative, or there is no purchase date),
+**When `unknown`?** `battery_investment_not_configured` (option `battery_investment_require_configured` is on and no battery amount is set), `no_investment_configured` (the net investment is zero or negative, or there is no purchase date),
 `no_finalised_days` (no day has closed yet) or `no_finalised_days_in_accounting_period`.
 
 ### Realised savings and payback
@@ -845,17 +845,17 @@ the forecast group below. It only reads sealed history and never the forecast:
 | `realised_net_saving_eur` | realised | Cumulative sealed net saving after wear | |
 | `recovered_pct` | realised | Share of the investment recovered | |
 | `annual_return_pct_realised` | realised | Realised saving per year as a percentage of the investment, from the counted complete days | |
-| `annual_return_reason` | realised | Why the annual return is `null` | `insufficient_history` (below 30 counted days), `no_realised_benefit`, `no_realised_source`, `no_investment_configured` |
+| `annual_return_reason` | realised | Why the annual return is `null` | `insufficient_history` (below 30 counted days), `no_realised_benefit`, `no_realised_source`, `no_investment_configured`, `battery_investment_not_configured` |
 | `forecast` | forecast | Always `true`; marks the forecast group | |
 | `forecast_remaining_payback_years` | forecast | Remaining payback from the trailing mean | |
 | `forecast_annual_return_pct` | forecast | Annual return from the trailing mean | |
 | `forecast_basis` | forecast | `trailing_mean` | |
-| `forecast_reason` | forecast | Why the forecast values are `null` | `insufficient_history`, `no_realised_benefit`, `no_realised_source`, `no_investment_configured` |
+| `forecast_reason` | forecast | Why the forecast values are `null` | `insufficient_history`, `no_realised_benefit`, `no_realised_source`, `no_investment_configured`, `battery_investment_not_configured` |
 
 An amount that is not set is unknown, never zero: the values stay `null` with
 `no_investment_configured`. No solar panel price is assumed. The battery amount
 (`battery_investment_eur`) also feeds the wear cost; the solar panel, heat pump and boiler
-amounts are reporting only and change no plan. The boiler and heat pump sensors show
+amounts are reporting only and change no plan. When the option `battery_investment_require_configured` is on (default off), an unset battery amount is also unknown here (`battery_investment_not_configured`) instead of the default 9,750 EUR net; the wear cost and the plan keep the default. The boiler and heat pump sensors show
 `no_realised_source` until a realised source is registered (the boiler is in shadow mode); PV
 shows `no_realised_benefit` only until metered days exist.
 

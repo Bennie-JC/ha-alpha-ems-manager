@@ -69,6 +69,7 @@ from .const import (
     CONF_BATTERY_HOLD_THRESHOLD_EUR_PER_KWH,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
+    CONF_BATTERY_INVESTMENT_REQUIRE_CONFIGURED,
     CONF_BATTERY_MAX_CHARGE_KW,
     CONF_BATTERY_MAX_DISCHARGE_KW,
     CONF_BATTERY_MIN_SOC_PERCENT,
@@ -1795,6 +1796,13 @@ def _economics_schema(
                     "suggested_value": current(CONF_HEAT_PUMP_INVESTMENT_EUR, None)
                 },
             ): _INVESTMENT_SELECTOR,
+            # Default off: finance readers show an unset battery amount as unknown.
+            vol.Optional(
+                CONF_BATTERY_INVESTMENT_REQUIRE_CONFIGURED,
+                default=bool(
+                    current(CONF_BATTERY_INVESTMENT_REQUIRE_CONFIGURED, False)
+                ),
+            ): selector.BooleanSelector(),
             # Tariff options. The rules date is not a field: the rules are
             # automatic, a stored ``tariff_rules_from`` stays an override and is
             # shown read-only in the page description.
