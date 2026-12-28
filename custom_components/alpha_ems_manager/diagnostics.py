@@ -4230,6 +4230,111 @@ def _purchase_value_block(coordinator: Any) -> dict[str, Any]:
     return purchase_value_view(coordinator)
 
 
+#: Year-to-date totals of the battery flow register (kWh, label ``estimated``).
+BATTERY_FLOW_REGISTER_FIELDS = (
+    "grid_charge_kwh",
+    "pv_charge_kwh",
+    "battery_to_grid_kwh",
+    "battery_to_house_kwh",
+)
+_QUARTER = timedelta(minutes=15)
+
+
+def _battery_flow_register_block(
+    coordinator: Any, now: datetime | None = None
+) -> dict[str, Any]:
+    """Year-to-date battery flow register totals with their coverage.
+
+    Read-only and never raises: it reads the evidence ``battery_allocation``
+    section day by day (``get_day``, one pass from 1 January to today) and
+    changes nothing. A quarter counts as recorded when its entry has at least
+    one known figure; quarters with unknown figures are coverage gaps and are
+    never added as 0. ``quarters_expected`` counts the quarters from the later
+    of 1 January 00:00 local and the first recorded entry up to the last closed
+    quarter. Unknown totals are ``None`` with ``reason`` / ``field_reasons``.
+    """
+    local = now if now is not None else dt_util.now()
+    block: dict[str, Any] = {
+        "year": local.year,
+        "label": "estimated",
+        **dict.fromkeys(BATTERY_FLOW_REGISTER_FIELDS),
+        "quarters_recorded": None,
+        "quarters_expected": None,
+        "coverage_ratio": None,
+        "reason": None,
+        "field_reasons": {},
+    }
+    try:
+        store = getattr(coordinator, "evidence_store", None)
+        if store is None:
+            block["reason"] = "no_evidence_store"
+            return block
+        tz = local.tzinfo
+        totals: dict[str, float | None] = dict.fromkeys(BATTERY_FLOW_REGISTER_FIELDS)
+        recorded = 0
+        first: datetime | None = None
+        day = date(local.year, 1, 1)
+        while day <= local.date():
+            section = (store.get_day(day.isoformat()) or {}).get("battery_allocation")
+            quarters = section.get("quarters") if isinstance(section, dict) else None
+            for key, entry in sorted((quarters or {}).items()):
+                if not isinstance(entry, dict):
+                    continue
+                try:
+                    hour, minute = (int(part) for part in key.split(":"))
+                    start = datetime(
+                        day.year, day.month, day.day, hour, minute, tzinfo=tz
+                    )
+                except (TypeError, ValueError):
+                    continue
+                if first is None or start < first:
+                    first = start
+                known = False
+                for name in BATTERY_FLOW_REGISTER_FIELDS:
+                    value = entry.get(name)
+                    if (
+                        isinstance(value, (int, float))
+                        and not isinstance(value, bool)
+                        and math.isfinite(value)
+                        and value >= 0
+                    ):
+                        totals[name] = (totals[name] or 0.0) + float(value)
+                        known = True
+                recorded += known
+            day += timedelta(days=1)
+        if first is None:
+            block["reason"] = "no_quarters"
+            block["quarters_expected"] = None
+            block["field_reasons"] = dict.fromkeys(
+                BATTERY_FLOW_REGISTER_FIELDS, "no_quarters"
+            )
+            return block
+        year_start = datetime(local.year, 1, 1, tzinfo=tz)
+        start_utc = max(year_start, first).astimezone(UTC)
+        now_utc = local.astimezone(UTC)
+        last_closed = (
+            now_utc.replace(
+                minute=now_utc.minute - now_utc.minute % 15, second=0, microsecond=0
+            )
+            - _QUARTER
+        )
+        expected = max(0, int((last_closed - start_utc) / _QUARTER) + 1)
+        block["quarters_recorded"] = recorded
+        block["quarters_expected"] = expected
+        block["coverage_ratio"] = round(recorded / expected, 4) if expected else None
+        for name in BATTERY_FLOW_REGISTER_FIELDS:
+            value = totals[name]
+            block[name] = None if value is None else round(value, 4)
+            if value is None:
+                block["field_reasons"][name] = "no_known_figures"
+        if recorded == 0:
+            block["reason"] = "no_known_figures"
+        return block
+    except Exception:
+        block["reason"] = "read_failed"
+        return block
+
+
 REGRET_ATTRIBUTION_DAYS = 7
 _ATTRIBUTION_EUR_FIELDS = (
     "forecast_load",
@@ -5750,6 +5855,7 @@ async def async_get_config_entry_diagnostics(
     report["decision_days"] = _decision_days_block(coordinator)
     report["hold_settlements"] = _hold_settlements_block(coordinator)
     report["purchase_value"] = _purchase_value_block(coordinator)
+    report["battery_flow_register"] = _battery_flow_register_block(coordinator)
     report["performance_windows"] = _performance_windows_block(coordinator)
     report["regret_attribution"] = _regret_attribution_block(coordinator)
     # Outage shadow validation evidence: counts, durations, modes, safety hits.

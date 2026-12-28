@@ -160,6 +160,8 @@ async def test_diagnostics_report_every_documented_section(
         "hold_settlements",
         # Battery purchase-value inventory, sunk cost, display only.
         "purchase_value",
+        # Year-to-date battery flow register totals with coverage (estimated).
+        "battery_flow_register",
         # KPIs over 7/14/30 closed days from the finance rows.
         "performance_windows",
         # Per-day regret attribution and recurring categories (O-0125).
