@@ -207,6 +207,104 @@ def payback_time(
     return _payback(open_amount / mean, None, {"recovered": False})
 
 
+@dataclass(frozen=True)
+class RealisedRoi:
+    """Realised block: sealed history only (cumulative saving, counted days)."""
+
+    investment_eur: float | None
+    realised_net_saving_eur: float | None
+    recovered_pct: float | None
+    annual_return_pct: float | None
+    reason: str | None
+
+
+@dataclass(frozen=True)
+class ForecastRoi:
+    """Forecast block: trailing mean only; the realised sum only sets the rest."""
+
+    remaining_payback_years: float | None
+    forecast_annual_return_pct: float | None
+    basis: str
+    reason: str | None
+
+
+FORECAST_BASIS: Final = "trailing_mean"
+_ROI_YEAR_DAYS: Final = 365.0
+
+
+def _finite(value: float | None) -> bool:
+    return value is not None and math.isfinite(value)
+
+
+def device_roi(
+    investment_eur: float | None,
+    cumulative_realised_eur: float | None,
+    realised_days: int,
+    trailing_mean_eur_per_day: float | None,
+    sample_days: int,
+    *,
+    min_sample_days: int = ROI_MIN_SAMPLE_DAYS,
+) -> tuple[RealisedRoi, ForecastRoi]:
+    """Per-device ROI with strictly separate realised and forecast blocks.
+
+    Realised: ``cumulative / investment`` (recovered) and
+    ``cumulative / investment * 365 / realised_days`` (annual return); it never
+    reads the trailing mean. Forecast: ``mean * 365 / investment`` and
+    ``max(investment - cumulative, 0) / (mean * 365)`` years; the annual
+    forecast never reads the realised sum. Unknown or non-positive investment:
+    no-investment reason; fewer than ``min_sample_days`` days:
+    insufficient-history; no positive mean (forecast) or no positive realised
+    saving (annual return): no-benefit. Unknown never becomes zero.
+    """
+    if not _known_amount(investment_eur):
+        return (
+            RealisedRoi(None, None, None, None, ROI_UNAVAILABLE_NO_INVESTMENT),
+            ForecastRoi(None, None, FORECAST_BASIS, ROI_UNAVAILABLE_NO_INVESTMENT),
+        )
+    invest = float(investment_eur)
+    cum = cumulative_realised_eur if _finite(cumulative_realised_eur) else None
+
+    # Realised block: investment, cumulative saving and counted days only.
+    if cum is None:
+        realised = RealisedRoi(
+            invest, None, None, None, ROI_PAYBACK_UNAVAILABLE_INSUFFICIENT_HISTORY
+        )
+    else:
+        recovered = cum / invest * 100.0
+        if realised_days < min_sample_days:
+            annual, reason = None, ROI_PAYBACK_UNAVAILABLE_INSUFFICIENT_HISTORY
+        elif cum <= 0:
+            annual, reason = None, ROI_PAYBACK_UNAVAILABLE_NO_BENEFIT
+        else:
+            annual = cum / invest * _ROI_YEAR_DAYS / realised_days * 100.0
+            reason = None
+        realised = RealisedRoi(invest, cum, recovered, annual, reason)
+
+    # Forecast block: trailing mean and sample days; cumulative only for the rest.
+    mean = trailing_mean_eur_per_day
+    if sample_days < min_sample_days or not _finite(mean):
+        forecast = ForecastRoi(
+            None, None, FORECAST_BASIS, ROI_PAYBACK_UNAVAILABLE_INSUFFICIENT_HISTORY
+        )
+    elif not mean > 0:
+        forecast = ForecastRoi(
+            None, None, FORECAST_BASIS, ROI_PAYBACK_UNAVAILABLE_NO_BENEFIT
+        )
+    else:
+        annual_fc = mean * _ROI_YEAR_DAYS / invest * 100.0
+        if cum is None:
+            forecast = ForecastRoi(
+                None,
+                annual_fc,
+                FORECAST_BASIS,
+                ROI_PAYBACK_UNAVAILABLE_INSUFFICIENT_HISTORY,
+            )
+        else:
+            remaining = max(invest - cum, 0.0) / (mean * _ROI_YEAR_DAYS)
+            forecast = ForecastRoi(remaining, annual_fc, FORECAST_BASIS, None)
+    return realised, forecast
+
+
 def _payback(value, reason, basis=None) -> Reading:
     return reading(
         "payback_time", Kind.REALISED, value, "d", reason=reason, basis=basis

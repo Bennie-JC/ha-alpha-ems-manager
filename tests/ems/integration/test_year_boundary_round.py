@@ -260,3 +260,142 @@ def test_rounds_across_the_year_boundary(
     assert isinstance(gate_block["ok_streak"], int)
     assert gate_block["recovery_cycles"] == ems_runner.RECOVERY_CYCLES
     assert snaps[-1].tariffs_confirmed is confirm_2027
+
+
+# --- half-known price window: only 31-12 published at 22:00 local ----------
+
+KNOWN_QUARTERS = 8  # 22:00 .. 23:45 local
+
+
+def _history_before(first: datetime, days: int = 8) -> dict[datetime, float]:
+    """Synthetic market prices of the days before ``first`` (quarter starts, UTC)."""
+    start = first - timedelta(days=days)
+    return {
+        start + timedelta(minutes=15 * i): _market(start + timedelta(minutes=15 * i))
+        for i in range(days * 96)
+    }
+
+
+def _half_known_rig(monkeypatch, now: datetime):
+    supplier, contract = catalogue_suppliers()[0].values
+    tl, registry = _bundled_timeline(supplier, contract, confirm_2027=True)
+    monkeypatch.setattr(registry_notice, "resolve_timeline", lambda cfg, tz: tl)
+    coord = _rig(supplier, contract, tl)
+    clock = {"now": now}
+    monkeypatch.setattr(dt_util, "now", lambda tzinfo=None: clock["now"])
+    monkeypatch.setattr(dt_util, "utcnow", lambda: clock["now"].astimezone(UTC))
+    monkeypatch.setattr(
+        registry_notice,
+        "resolve_supplier",
+        lambda cfg: tl.resolutions([clock["now"].astimezone(UTC)])[0],
+    )
+    snaps = []
+    real_snapshot = ems_runner.snapshot_from_refresh
+
+    def spy(*args, **kwargs):
+        snap = real_snapshot(*args, **kwargs)
+        snaps.append(snap)
+        return snap
+
+    monkeypatch.setattr(ems_runner, "snapshot_from_refresh", spy)
+    return coord, clock, snaps, registry, (supplier, contract)
+
+
+def _planning_basis(coord, now: datetime):
+    return _tariff_gate_block(coord, now.date())["planning_basis"]
+
+
+def _half_known_round(monkeypatch, coord, clock, now, days, history=None):
+    clock["now"] = now
+    view = _round_view(monkeypatch, now)
+    view = replace(view, price_forecasts=_price_forecasts(days))
+    if history is not None:
+        view = replace(view, price_history=history)
+    else:
+        assert not view.price_history  # no history by default
+    out = asyncio.run(coord.ems_shadow.async_run(coord, now, view))
+    assert out is not None
+    return view
+
+
+def test_half_known_window_without_history_plans_known_quarters_only(
+    monkeypatch, no_registry_cache
+):
+    coord, clock, snaps, _, _ = _half_known_rig(monkeypatch, FIRST_ROUND)
+    _half_known_round(monkeypatch, coord, clock, FIRST_ROUND, [FIRST_DAY])
+    snap, shadow_runner = snaps[-1], coord.ems_shadow
+    now = FIRST_ROUND
+
+    assert len(snap.import_prices) == KNOWN_QUARTERS
+    assert not any(snap.price_low_confidence)
+    first = FIRST_ROUND.astimezone(UTC)
+    starts = [first + timedelta(minutes=15 * i) for i in range(KNOWN_QUARTERS)]
+    assert all(s < MIDNIGHT for s in starts)
+    fill = shadow_runner.price_fill
+    assert fill["filled_quarters"] == 0
+    assert fill["prices_estimated"] is False
+    assert fill["first_estimated_start"] is None
+    assert _planning_basis(coord, now) == "confirmed"
+
+
+def test_half_known_window_with_history_flags_estimated_quarters(
+    monkeypatch, no_registry_cache
+):
+    coord, clock, snaps, _, _ = _half_known_rig(monkeypatch, FIRST_ROUND)
+    first = FIRST_ROUND.astimezone(UTC)
+    _half_known_round(
+        monkeypatch, coord, clock, FIRST_ROUND, [FIRST_DAY], _history_before(first)
+    )
+    snap, shadow_runner = snaps[-1], coord.ems_shadow
+    now = FIRST_ROUND
+
+    total = len(snap.import_prices)
+    assert total > KNOWN_QUARTERS
+    low = list(snap.price_low_confidence)
+    assert low == [False] * KNOWN_QUARTERS + [True] * (total - KNOWN_QUARTERS)
+    fill = shadow_runner.price_fill
+    assert fill["prices_estimated"] is True
+    assert fill["first_estimated_start"] == MIDNIGHT.isoformat()
+    assert fill["total_quarters"] == total
+    assert fill["filled_quarters"] == total - KNOWN_QUARTERS
+    # 2027 feed-in is never netted, also not on an estimated quarter.
+    assert not any(list(snap.netting_quarters)[KNOWN_QUARTERS:])
+    assert _planning_basis(coord, now) == "confirmed"
+
+
+def test_half_known_window_follows_when_the_new_year_prices_arrive(
+    monkeypatch, no_registry_cache
+):
+    coord, clock, snaps, registry, (supplier, contract) = _half_known_rig(
+        monkeypatch, FIRST_ROUND
+    )
+    first = FIRST_ROUND.astimezone(UTC)
+    _half_known_round(
+        monkeypatch, coord, clock, FIRST_ROUND, [FIRST_DAY], _history_before(first)
+    )
+    assert coord.ems_shadow.price_fill["prices_estimated"] is True
+
+    now = FIRST_ROUND + timedelta(minutes=15)
+    view = _half_known_round(
+        monkeypatch,
+        coord,
+        clock,
+        now,
+        [FIRST_DAY, date(2027, 1, 1)],
+        _history_before(now.astimezone(UTC)),
+    )
+    snap = snaps[-1]
+    assert len(snaps) == 2
+    assert _planning_basis(coord, now) == "confirmed"
+    count = len(snap.import_prices)
+    base = now.astimezone(UTC)
+    offset = (MIDNIGHT - base) // timedelta(minutes=15)
+    known = 7 + 96  # 22:15 .. 23:45 plus all of 1 January
+    expected = _calculator_expected(registry, supplier, contract, view, base, known)
+    assert count >= known > offset
+    # The supplier part of the window is real, none of it is estimated.
+    assert not any(list(snap.price_low_confidence)[:known])
+    assert list(snap.import_prices)[offset:known] == pytest.approx(
+        [t.import_price for t in expected[offset:known]]
+    )
+    assert not any(list(snap.netting_quarters)[offset:known])

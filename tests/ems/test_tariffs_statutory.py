@@ -176,7 +176,7 @@ def test_bundled_index_matches_file_and_version():
     data = Path(load_bundled.__globals__["BUNDLED_PATH"])
     index = json.loads((data.parent / "registry_index.json").read_text())
     assert index["sha256"] == hashlib.sha256(data.read_bytes()).hexdigest()
-    assert index["data_version"] == load_bundled().data_version == 22
+    assert index["data_version"] == load_bundled().data_version == 23
 
 
 def _update(block):
@@ -241,3 +241,58 @@ def test_bundled_2027_note_names_both_sources_and_the_unread_statute():
         for s in tariff_rule_statuses(rules_from_registry(reg), date(2027, 1, 2))
     }
     assert statuses[FIELD_ENERGY_TAX].status == CONFIRMED
+
+
+_STCRT_2027 = "https://zoek.officielebekendmakingen.nl/stcrt-2026-41510.html"
+_MINFIN_2027 = (
+    "https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/"
+    "069a9693-c0ec-4c94-ac6e-249532632171"
+)
+_FRANK_COMPARE = (
+    "https://www.frankenergie.nl/nl/dynamisch-energiecontract/"
+    "dynamisch-energiecontract-vergelijken"
+)
+_FRANK_VAT_NOTE = (
+    "VAT basis derived (incl. VAT) from Frank's worked example; no primary "
+    "source with VAT basis or 2027 start date found, checked 28-12-2026"
+)
+
+
+def _raw_registry():
+    path = Path(load_bundled.__globals__["BUNDLED_PATH"])
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_2027_statutory_values_and_primary_sources_pinned():
+    rule = next(r for r in _raw_registry()["statutory_rules"] if r["year"] == 2027)
+    assert rule["energy_tax_eur_kwh"] == 0.08802
+    assert rule["tax_reduction_eur_year"] == 519.58
+    assert rule["status"] == "confirmed"
+    assert rule["source_url"] == _MINFIN_2027
+    assert _STCRT_2027 in rule["note"]
+    assert "found only in the Ministry of Finance overview" in rule["note"]
+
+
+def test_frank_2027_values_status_and_evidence_pinned():
+    profile = next(
+        p
+        for p in _raw_registry()["profiles"]
+        if p["supplier_id"] == "frank-energie" and p["valid_from"] == "2027-01-01"
+    )
+    expected = {
+        "fixed_monthly": 7.25,
+        "purchase_markup": 0.01815,
+        "feed_in_markup": 0.01815,
+    }
+    for kind, value in expected.items():
+        comp = next(
+            c
+            for c in profile["components"]
+            if c["kind"] == kind and c["unit"] in ("eur", "eur_per_kwh")
+        )
+        assert comp["value"] == value
+        assert comp["incl_vat"] is True
+        assert comp["confirmed"] is True
+        assert comp["status"] == "confirmed"
+        assert _FRANK_COMPARE in comp.get("source_url", "") + comp["note"]
+        assert _FRANK_VAT_NOTE in comp["note"]

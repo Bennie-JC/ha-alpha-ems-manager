@@ -21,6 +21,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.terms import (
     UserTerms,
     field_status,
     resolve,
+    unconfirmed_kinds,
 )
 from custom_components.alpha_ems_manager.ems.tariffs.timeline import ProfileTimeline
 
@@ -83,15 +84,21 @@ def test_plan_window_over_the_year_end_has_no_purchase_markup_block():
     assert out.blocked == (False,) * 8
 
 
-def test_frank_2027_fixed_monthly_is_confirmed_and_has_no_feed_in_bonus():
+def test_frank_2027_fixed_monthly_is_confirmed_and_the_bonus_is_unconfirmed():
     by_kind = {c.kind: c for c in _frank(2027).components}
-    assert set(by_kind) == {"feed_in_markup", "purchase_markup", "fixed_monthly"}
+    # #4698 adds an unconfirmed, non-blocking feed_in_bonus (never counted).
+    assert set(by_kind) == {
+        "feed_in_markup",
+        "purchase_markup",
+        "fixed_monthly",
+        "feed_in_bonus",
+    }
+    assert by_kind["feed_in_bonus"].confirmed is False
     assert (by_kind["fixed_monthly"].value, by_kind["fixed_monthly"].status) == (
         7.25,
         "confirmed",
     )
     assert by_kind["purchase_markup"].confirmed is True
-    assert "feed_in_bonus" not in by_kind
 
 
 def _no_user_terms_resolution(on: date):
@@ -177,7 +184,9 @@ def test_frank_2027_still_passes_the_gate_with_confirmed_purchase_markup():
     res = _no_user_terms_resolution(date(2027, 1, 1))
     assert res.blocks_gate is False
     assert not res.reasons
-    assert _quarter_2027().unconfirmed_kinds == ()
+    # #4698: only the unconfirmed, non-blocking bonus is listed.
+    assert _quarter_2027().unconfirmed_kinds == ("feed_in_bonus",)
+    assert unconfirmed_kinds(_frank(2027), decision_relevant=True) == ()
 
 
 def test_frank_2027_feed_in_models_the_advertised_markup_next_to_the_floor():

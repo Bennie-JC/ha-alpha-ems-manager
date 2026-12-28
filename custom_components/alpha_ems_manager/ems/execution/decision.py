@@ -27,6 +27,7 @@ from .translate import (
     ACTION_DISCHARGE,
     ACTION_EXPORT,
     ACTION_HOLD,
+    ACTION_SELF_CONSUME,
     BELOW_MINIMUM,
     STEP_H,
 )
@@ -304,6 +305,22 @@ def effective_hold_label(
     if readback_holds_soc(readback_pct, soc_pct):
         return EFFECTIVE_HOLD_BY_RESERVE
     return None
+
+
+def is_hold_decision(decision: QuarterDecision | None) -> bool:
+    """Return whether a decision is a hold: ``hold``, or a not-executable hold.
+
+    A not-executable hold is ``self_consume`` carrying ``HOLD_NOT_EXECUTABLE``.
+    Plain self-consume, charge, discharge and ``None`` are not holds.
+    """
+    if decision is None:
+        return False
+    if decision.action == ACTION_HOLD:
+        return True
+    return (
+        decision.action == ACTION_SELF_CONSUME
+        and decision.hold_reason == HOLD_NOT_EXECUTABLE
+    )
 
 
 def as_view(

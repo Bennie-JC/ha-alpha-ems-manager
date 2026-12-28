@@ -8,9 +8,10 @@ is ``None``, never 0.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from ..optimizer.result import PlanResult
 from .accounting import NetReturn
@@ -62,6 +63,78 @@ class InsightSnapshot:
     #: Avoided import price (EUR per kWh AC) at which a kWh stored at the plan
     #: end breaks even: ``(slope + wear) / eta_d``; ``None`` without a slope.
     plan_terminal_breakeven_avoided_ac_eur_kwh: float | None = None
+    #: Shadow diagnostics: building blocks of the terminal value and the full
+    #: objective breakdown, as ``(name, value)`` pairs so the
+    #: snapshot stays hashable (values: number, str, tuple of numbers or None).
+    #: ``None`` without a plan; the terminal block also without a terminal value.
+    plan_terminal_detail: tuple[tuple[str, Any], ...] | None = None
+    plan_objective_breakdown: tuple[tuple[str, Any], ...] | None = None
+
+
+def _finite(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def terminal_detail(
+    terminal: Any,
+    soc_end_kwh: Any,
+    soc_lo_kwh: Any,
+    basis: str | None,
+) -> tuple[tuple[str, Any], ...] | None:
+    """Building blocks of the terminal value ``min_i(a_i + s_i * x)`` (shadow).
+
+    ``x = soc_end - soc_lo`` (unclamped, as in the LP segment rows).
+    ``binding_segment`` is the index of the minimising
+    segment. Read-only; ``None`` without a terminal value.
+    """
+    if terminal is None:
+        return None
+    slopes = tuple(float(v) for v in terminal.slopes_eur_kwh)
+    intercepts = tuple(float(v) for v in terminal.intercepts())
+    end, lo = _finite(soc_end_kwh), _finite(soc_lo_kwh)
+    x = None if end is None or lo is None else end - lo
+    binding = None
+    if x is not None and slopes:
+        values = [a + s * x for a, s in zip(intercepts, slopes, strict=True)]
+        binding = values.index(min(values))
+    return (
+        ("soc_end_kwh", end),
+        ("soc_lo_kwh", lo),
+        ("x_kwh", x),
+        ("usable_kwh", _finite(terminal.usable_kwh)),
+        ("breakpoints_kwh", tuple(float(v) for v in terminal.breakpoints_kwh)),
+        ("slopes_eur_kwh", slopes),
+        ("intercepts_eur", intercepts),
+        ("binding_segment", binding),
+        ("terminal_basis", basis),
+    )
+
+
+def objective_breakdown(
+    result: Any, eta_discharge: float, wear_eur_per_dc_kwh: float
+) -> tuple[tuple[str, Any], ...]:
+    """Raw LP objective terms in EUR plus the wear inputs (shadow, read-only).
+
+    ``discharge_dc_kwh`` is the planned AC discharge divided by
+    ``eta_discharge`` (the DC form of the wear term).
+    """
+    b = result.breakdown
+    eta = _finite(eta_discharge)
+    ac = sum(s.discharge_ac_kwh for s in result.steps)
+    return (
+        ("import_eur", b.import_eur),
+        ("export_eur", b.export_eur),
+        ("wear_eur", b.wear_eur),
+        ("margin_eur", b.margin_eur),
+        ("spill_eur", b.spill_penalty_eur),
+        ("terminal_eur", b.terminal_eur),
+        ("penalty_eur", b.penalty_eur),
+        ("discharge_dc_kwh", None if not eta else ac / eta),
+        ("wear_eur_per_dc_kwh", _finite(wear_eur_per_dc_kwh)),
+        ("eta_discharge", eta),
+    )
 
 
 def build_snapshot(
@@ -92,6 +165,8 @@ def build_snapshot(
     net_month: NetReturn | None = None,
     eta_discharge: float = 1.0,
     wear_eur_per_dc_kwh: float = 0.0,
+    terminal: Any = None,
+    soc_lo_kwh: float | None = None,
 ) -> InsightSnapshot:
     """Build the snapshot; step 0 of ``result`` is the current quarter.
 
@@ -173,6 +248,12 @@ def build_snapshot(
         plan_day2_pv_used=day2_pv_used,
         plan_terminal_breakeven_avoided_ac_eur_kwh=breakeven_avoided_ac(
             terminal_slope_eur_kwh, wear_eur_per_dc_kwh, eta_discharge
+        ),
+        plan_terminal_detail=terminal_detail(
+            terminal, result.end_soc_kwh, soc_lo_kwh, terminal_basis
+        ),
+        plan_objective_breakdown=objective_breakdown(
+            result, eta_discharge, wear_eur_per_dc_kwh
         ),
         **common,
     )

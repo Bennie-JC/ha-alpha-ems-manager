@@ -269,7 +269,7 @@ baseline); meng ze niet.
 | `cash_saving_eur` | delta | P1-meter (dagen met `baseline_meter_basis` = `p1`); huisload voor eerdere dagen | besparing ten opzichte van de nettoopbrengstbaseline | opbrengst |
 | `delta_basis_gap_eur` | delta | P1-ledger tegenover evaluatiepad op omvormerbasis; bevat het verschil tussen de meterbases | `cash_saving_eur + actual_net_cost_eur` | opbrengst |
 | `battery_standby_kwh` / `battery_standby_eur` | informatie | ruwe batterij-energie in kwartieren zonder EMS-commando | netto laden min ontladen (kWh) en de EUR tegen de importprijs van elk kwartier; positief = kosten, zoals `conversion_loss_eur`; zit al in `cash_saving_eur`, getoond en nooit nogmaals afgetrokken; geen waarde zonder ruwe waarden (EUR ook geen waarde bij een kwartier zonder prijs) | kWh / EUR |
-| `meter_basis_diff_kwh` / `meter_basis_diff_eur` | informatie | P1-meter min netregister omvormer | daggetal van de kwartierverschillen (kWh, geprijsd EUR); alleen informatie, in geen enkele som; verklaart `delta_basis_gap_eur` op dagen verzegeld op P1-basis; geen waarde zonder kwartierwaarden | kWh / EUR |
+| `meter_basis_diff_kwh` / `meter_basis_diff_eur` | informatie | P1-meter min netregister omvormer | daggetal van de kwartierverschillen (kWh, geprijsd EUR); alleen informatie, in geen enkele som; verklaart `delta_basis_gap_eur` op dagen verzegeld op P1-basis; geen waarde zonder kwartierwaarden of tellerparen; zonder kwartierwaarde geven de vier cumulatieve nettellers het daggetal (`meter_basis_source` = `counters`) | kWh / EUR |
 | `baseline_gap_eur` (legacy) | gemengd: delta min niveau | huisload en AC-load | alleen op rijen van vóór `delta_basis_gap_eur`; nieuwe rijen hebben geen waarde | opbrengst |
 | `net_result_eur` | delta | verzegelde LP-dag | besparing + exportwinst - slijtage + opgeslagen waarde | opbrengst |
 
@@ -302,7 +302,7 @@ documentatie en is niet in code geverifieerd.
 
 `stored_value_eur` waardeert de verandering in opgeslagen energie, `soc_end_kwh -
 soc_start_kwh`, tegen `stored_value_rate_eur_kwh`. `price_revaluation_eur` (de herwaardering
-van de beginvoorraad) is alleen informatie en **geen** term van deze brug. De getallen
+van de beginvoorraad) is alleen informatie en **geen** term van deze brug. `load_basis_offset_eur` is geen meterverschil; zie `meter_basis_diff_*` voor P1-meter min netregister omvormer. Dat verschil heeft een bron in `meter_basis_source`: `quarters` (daggetal van de kwartierwaarden), `counters` (de vier cumulatieve nettellers, bij ontbrekende kwartierwaarden) of geen; `meter_basis_day_reason` noemt dan de reden (`no_counter`, `counter_reset`, `no_alt_source`, `low_coverage`). De getallen
 hierboven zijn synthetisch, geen cijfers van een installatie.
 
 ### Welke bedragen mag je wél optellen?
@@ -320,6 +320,10 @@ grondslag:
 Bouw je een dashboard, kijk dan hier: bedragen met verschillende grondslag bij elkaar
 optellen geeft een getal waar je niets aan hebt.
 
+## Twee maandcijfers die verschillen
+
+Het diagnostics-blok `finance_days.month_figures` toont het insight-maandcijfer (`net_month_eur`: gerealiseerde importbesparing plus exportopbrengst min slijtage, met gapcorrectie, zonder herwaardering van opgeslagen energie) naast de som van `net_result_eur` van de opgeslagen dagrijen (over de dagen met een waarde, inclusief herwaardering van opgeslagen energie). Het zijn verschillende definities over mogelijk verschillende dagenset, dus een verschil is op zich geen fout. Vergelijk ze alleen samen met hun dagaantallen. Er wordt niets anders berekend; welk cijfer blijft is een aparte beslissing.
+
 ## Vier besparingscijfers en wat elk bevat
 
 De sensoren en de diagnostiek tonen meerdere besparingscijfers die verschillen **door definitie en periode**, niet door rekenwerk. Elk cijfer heeft naast de waarde een `level`, het aantal getelde dagen en de periode die het beslaat.
@@ -330,7 +334,7 @@ De sensoren en de diagnostiek tonen meerdere besparingscijfers die verschillen *
 | Sensor `savings_versus_self_consumption` | `realised_incl_stored_value` | ja | inbegrepen | afgesloten dagen met een basistotaal (`sealed_days`, `period`) |
 | Sensor `net_return_after_wear` | `after_wear` | nee | inbegrepen | bewaarde afgesloten dagen (`sealed_days`, `period`) |
 | `finance_days`-aggregaat `net_result_eur` | `realised_incl_stored_value` | ja | inbegrepen | de aggregatieperiode (week, maand, jaar, versie) |
-| `finance_days.return_levels` `realised_saving_eur` | `realised_incl_stored_value` | ja | inbegrepen (netto) | bereik `day`, `last_7_days` of `month` (`days`, `window`) |
+| `finance_days.return_levels` `realised_saving_eur` | `realised_incl_stored_value` | ja | inbegrepen (netto) | bereik `day`, `last_7_days` of `month` (`days`, `window`); `last_7_days` omvat alleen het regime van de nieuwste verzegelde dag, zie `last_7_days_by_regime` per regime |
 
 Beide besparingssensoren tonen ook de attributen `baseline`, `wear_included`, `stored_value_included`, `days` en `window`.
 
@@ -338,9 +342,52 @@ De niveaus: `realised_cash` is geld dat werkelijk bewoog, `realised_incl_stored_
 
 Het diagnostiekblok `savings_definitions` toont elk cijfer met `level`, `days`, `window` en `value`, gelezen uit dezelfde bronnen als de sensoren.
 
+### De zes gescheiden cijfers
+
+Zes cijfers worden per dag, maand en jaar (en per tariefregime) apart gehouden, allemaal gelezen uit de opgeslagen financiële dagrijen:
+
+| Cijfer | Formule | Basis |
+|---|---|---|
+| `bill_saving_eur` | `cash_saving_eur` | cash, zonder slijtage, zonder opgeslagen waarde |
+| `wear_cost_eur` | `wear_eur` | kost (positief getal) |
+| `net_return_eur` | `cash_saving_eur - wear_eur` | cash min slijtage |
+| `solar_benefit_eur` | `cost_no_solar_no_battery_eur - cost_without_battery_eur` | cash |
+| `battery_benefit_eur` | `net_result_eur` (cashbesparing - slijtage + opgeslagen waarde) | netto rendement |
+| `ems_extra_eur` | `plain_self_consumption_cost_eur - actual_net_cost_eur` | netto rendement |
+
+Het referentiescenario van `solar_benefit_eur` is een woning zonder zonnepanelen en zonder batterij (`cost_no_solar_no_battery_eur`, de kosten van de AC-belasting zonder beide). `cost_without_battery_eur` is dezelfde belasting met zonnepanelen maar zonder batterij, het verschil is dus wat de zonnepanelen alleen opleveren. `ems_extra_eur` vergelijkt met gewoon eigenverbruik (batterij zonder optimalisatie). `feed_in_revenue_eur` (`export_revenue_eur`) en `battery_loss_eur` (`conversion_loss_eur + battery_standby_eur + wear_eur`) zijn informatief: conversieverlies en standby zitten al in `cash_saving_eur`, slijtage zit erbuiten, en het verliescijfer wordt nooit nogmaals van het netto rendement afgetrokken. Cijfers 4 en 6 staan op verschillende bases en zijn onderling niet vergelijkbaar. Een cijfer met een ontbrekende invoer is `null` met een reden, nooit 0. Gepubliceerd als `finance_days.six_figures` en als platte attributen van de sensor `net_return_after_wear` (zie de diagnostiekpagina). Alleen weergave: het plan blijft ongewijzigd.
+
+De dashboardkaart met de financiële cijfers toont elk cijfer voor zeven perioden (vandaag, gisteren, deze maand, vorige maand, dit jaar, vorig jaar, sinds start) in twee aparte tabellen die nooit een totaal delen. **Gerealiseerd (gemeten, cash):** `bill_saving_eur`, `feed_in_revenue_eur`, `wear_cost_eur` en `net_return_eur`, plus `battery_loss_eur` als informatierij (al verwerkt in de besparing op de rekening, behalve slijtage). **Theoretisch (berekend):** `solar_benefit_eur`, `battery_benefit_eur` en `ems_extra_eur`, elk vergeleken met een referentiescenario, dus geen ervan is gerealiseerd geld. De kolom vandaag heeft altijd "nog niet definitief" in de kop: zolang de dag niet verzegeld is staat er de reden, anders een waarde gevolgd door "(nog niet definitief)". Een ontbrekende waarde toont zijn reden, een echte 0 toont 0.
+
+Een tweede kaart, "Vergelijking maand en jaar", zet deze maand naast vorige maand en dit jaar naast vorig jaar voor `net_return_eur`, `feed_in_revenue_eur`, `battery_loss_eur` (gerealiseerd) en `solar_benefit_eur`, `battery_benefit_eur`, `ems_extra_eur` (theoretisch), met het verschil (huidig min vorig) en een tekstbalk per waarde, geschaald op de grootste absolute waarde van het paar (een negatieve waarde krijgt een lichter blok). Een ontbrekende waarde toont de reden en krijgt geen balk of verschil. Alleen weergave; niets werkt terug op het plan.
+
 ---
 
 ---
+
+## Voordeel van een beslissing: beste verworpen alternatief
+
+*Alleen weergave.* Voor elk kwartier (één planstap) noemen de beslissingstekst en de
+beslissingskaart het goedkoopste alternatief dat het plan heeft verworpen en wat de
+gekozen stap daar tegenover bespaart.
+
+- **Voordeel per kwartier** (`best_alternative_benefit_eur`) = kosten van het goedkoopste
+  verworpen alternatief min kosten van de gekozen stap.
+- **Kosten** = importkosten + slijtage van de batterij - exportopbrengst - waarde van de
+  energie die in de batterij blijft (opgeslagen-energiewaarde).
+- **`hold`**: de batterij blijft ongebruikt, dus er is geen slijtageterm en geen
+  opgeslagen-waardeterm, omdat de laadtoestand niet verandert. Het huis importeert wat de
+  gekozen stap uit de batterij dekte.
+- **`self_consume`**: de batterij dekt alleen de importbehoefte van het huis, dus de
+  ontlading is daartoe begrensd. Het alternatief telt niet mee als het huis niets van het
+  net nodig heeft.
+- De bijbehorende attributen zijn `best_alternative`, `best_alternative_cost_eur` en
+  `best_alternative_reason` (waarom er geen voordeel getoond wordt, bijvoorbeeld
+  `no_alternative` of `recovery_charge`). Zonder berekend voordeel toont de kaart
+  "niet berekend" met die reden.
+
+Dit cijfer is **niet** `benefit_eur`. `benefit_eur` (gebruikt door de schrijfpoorten)
+vergelijkt alleen met het alternatief hold en blijft ongewijzigd.
 
 ## Waarom er geen winst per handel is
 
@@ -405,7 +452,8 @@ wanneer je batterij handelt. Zie [Configuratie](configuration.md#economie-econom
 
 | Reden | Betekenis |
 |---|---|
-| `no_investment_configured` | De netto investering is nul of negatief, of er is geen aankoopdatum. Een lege investering valt hier niet onder: dan geldt de standaard van 9.750 EUR netto. |
+| `no_investment_configured` | De netto investering is nul of negatief, of er is geen aankoopdatum. Een lege investering valt hier niet onder: dan geldt de standaard van 9.750 EUR netto, tenzij `battery_investment_require_configured` aan staat (zie de volgende rij). |
+| `battery_investment_not_configured` | `battery_investment_require_configured` staat aan en er is geen batterij-investering ingesteld: de financiële cijfers tonen die als onbekend in plaats van het standaardbedrag. Alleen de financiële uitlezing verandert; het plan niet. |
 | `no_finalised_days` | Er is nog geen enkele dag afgesloten. |
 | `sealing_pending` | Er zijn afgesloten dagen, maar het netto rendement heeft er nog geen verzegeld; de volgende dag wordt verzegeld na de eerstvolgende dagwisseling. De laatste poging staat in de diagnostiek als `net_return_last_seal`. |
 | `no_finalised_days_in_accounting_period` | Wel afgesloten dagen, maar geen binnen de periode sinds je aankoopdatum. |
@@ -428,6 +476,23 @@ het verzegelde tarief en het tarief in de opgeslagen evaluatie, en markeert een 
 Slijtage wordt maar één keer geteld, in het totaal.
 
 ---
+
+### Gerealiseerde en prognose-attributen
+
+De terugverdientijd-sensoren (per apparaat en het totaal) tonen twee aparte groepen. De
+**gerealiseerde** groep (`investment_eur`, `realised_net_saving_eur`, `recovered_pct`,
+`annual_return_pct_realised`, `annual_return_reason`) leest alleen verzegelde dagen. De
+**prognose**groep (`forecast`, `forecast_remaining_payback_years`, `forecast_annual_return_pct`,
+`forecast_basis`, `forecast_reason`) is een duidelijk gemarkeerde schatting uit het meelopende
+gemiddelde van de laatste 30 volledige dagen. Redencodes: `insufficient_history`,
+`no_realised_benefit`, `no_realised_source`, `no_investment_configured`, `battery_investment_not_configured`. Beide groepen zijn alleen rapportage. Zie
+[Sensoren en entiteiten](entities.md) voor de volledige tabel.
+
+Een bedrag dat niet is ingesteld is onbekend, nooit nul, en er wordt geen prijs voor zonnepanelen
+aangenomen. Alleen het batterijbedrag voedt de slijtagekosten; de andere bedragen zijn alleen
+rapportage. De boiler- en warmtepompsensoren tonen `no_realised_source` totdat er een gerealiseerde bron
+is geregistreerd (de boiler draait in schaduwmodus); PV toont `no_realised_benefit` alleen
+totdat er gemeten dagen zijn.
 
 ## Twee grenzen die je niet moet verwarren
 
@@ -512,8 +577,9 @@ Laat je "bevestigen" uit, dan blijft het profiel onbevestigd en wordt het niet t
 |---|---|---|---|
 | Energiebelasting 0,09161 EUR/kWh (tot 10.000 kWh) | 2026 | bevestigd | [Wet belastingen op milieugrondslag, art. 59](https://wetten.overheid.nl/jci1.3:c:BWBR0007168&hoofdstuk=4&artikel=59&z=2026-01-01&g=2026-01-01) |
 | Belastingvermindering 519,80 EUR/jaar per aansluiting | 2026 | bevestigd | [Wet belastingen op milieugrondslag, art. 63(1)](https://wetten.overheid.nl/BWBR0007168/2026-01-01) |
-| Energiebelasting 0,08802 EUR/kWh | 2027 | bevestigd | [Ministerie van Financiën: Belangrijkste wijzigingen belastingen 2027, tabel 35](https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/069a9693-c0ec-4c94-ac6e-249532632171); wettekst op wetten.overheid.nl niet gelezen (#3390) |
+| Energiebelasting 0,08802 EUR/kWh | 2027 | bevestigd | [Ministerie van Financiën: Belangrijkste wijzigingen belastingen 2027, tabel 35](https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/069a9693-c0ec-4c94-ac6e-249532632171); [Staatscourant 2026, 41510 (Bijstellingsregeling indirecte belastingen 2027, art. 59 lid 1 onderdeel c Wbm)](https://zoek.officielebekendmakingen.nl/stcrt-2026-41510.html); wettekst op wetten.overheid.nl niet gelezen (#3390) |
 | Belastingvermindering 519,58 EUR/jaar | 2027 | bevestigd | [Ministerie van Financiën: Belangrijkste wijzigingen belastingen 2027, tabel 35](https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/069a9693-c0ec-4c94-ac6e-249532632171); wettekst op wetten.overheid.nl niet gelezen (#3390) |
+| Frank Energie dynamisch 2027: vaste vergoeding 7,25 EUR/maand, inkoop- en terugleveropslag 0,01815 EUR/kWh (incl. btw) | 2027 | bevestigd | [Frank compare page](https://www.frankenergie.nl/nl/dynamisch-energiecontract/dynamisch-energiecontract-vergelijken); btw-grondslag afgeleid (incl. btw) uit het rekenvoorbeeld van Frank; geen primaire bron met btw-grondslag of startdatum 2027 gevonden, gecontroleerd 28-12-2026 |
 | Einde salderingsregeling 2027-01-01 | 2027 | bevestigd | [Rijksoverheid: Salderingsregeling stopt in 2027](https://www.rijksoverheid.nl/themas/klimaat-milieu-en-natuur/energie-thuis/salderingsregeling). Statussen: bevestigd, aangekondigd (nog niet definitief) of ontbreekt (niet gepubliceerd, nooit 0) |
 | Btw 21% | alle | bevestigd | [business.gov.nl](https://business.gov.nl/finance-and-taxes/vat/vat-rates-and-exemptions/) |
 

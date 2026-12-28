@@ -11,7 +11,7 @@ curtailment are not modelled. Pure: no Home Assistant.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import tzinfo
 
@@ -106,6 +106,7 @@ def self_consumption_realised_by_day(
     wear_eur_per_dc_kwh: float,
     tz: tzinfo,
     stored_value_eur_kwh: float = 0.0,
+    stored_value_by_key: Mapping[str, float] | None = None,
 ) -> dict[str, BaselineDay]:
     """Plain self-consumption return per local day (``YYYY-MM-DD``).
 
@@ -125,8 +126,9 @@ def self_consumption_realised_by_day(
     result: dict[str, BaselineDay] = {}
     soc = soc_start_kwh
     for key, (fl, pr) in buckets.items():
+        rate = (stored_value_by_key or {}).get(key, stored_value_eur_kwh)
         net = self_consumption_net_return(
-            fl, pr, battery, soc, wear_eur_per_dc_kwh, stored_value_eur_kwh
+            fl, pr, battery, soc, wear_eur_per_dc_kwh, rate
         )
         result[key] = BaselineDay(net.realized_eur, net.total_eur)
         soc = fl[-1].soc_end_kwh

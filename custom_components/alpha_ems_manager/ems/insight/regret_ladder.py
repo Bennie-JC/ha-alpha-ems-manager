@@ -51,6 +51,7 @@ COMPONENTS = {
 SPLIT_COMPUTED = "computed"
 SPLIT_UNAVAILABLE = "unavailable"
 REASON_NO_ISSUED_PLAN = "no_issued_plan"
+REASON_ISSUED_COVERAGE_BELOW_MIN = "issued_coverage_below_min"
 _DECIMALS = 6
 
 
@@ -81,21 +82,57 @@ def step_costs(
     return costs
 
 
+def _is_stored(value: float | None) -> bool:
+    return value is not None and math.isfinite(value)
+
+
+def issued_coverage(planned_battery_kwh: Sequence[float | None]) -> float:
+    """Share of steps with a finite issued battery value (1.0 for no steps)."""
+    total = len(planned_battery_kwh)
+    if total == 0:
+        return 1.0
+    return sum(1 for v in planned_battery_kwh if _is_stored(v)) / total
+
+
+def fill_issued_gaps(
+    planned_battery_kwh: Sequence[float | None], min_coverage: float | None
+) -> tuple[list[float | None], int]:
+    """The plan with missing steps filled with hold, and the filled count.
+
+    ``min_coverage=None`` is strict: nothing is filled and a missing step is
+    left as is. Otherwise the share of stored steps must reach ``min_coverage``
+    or ``ValueError("issued_coverage_below_min:<stored>/<total>")`` is raised.
+    """
+    plan = list(planned_battery_kwh)
+    if min_coverage is None:
+        return plan, 0
+    total = len(plan)
+    stored = sum(1 for v in plan if _is_stored(v))
+    if total and stored / total < min_coverage:
+        raise ValueError(f"{REASON_ISSUED_COVERAGE_BELOW_MIN}:{stored}/{total}")
+    return [v if _is_stored(v) else 0.0 for v in plan], total - stored
+
+
 def replay_issued(
     planned_battery_kwh: Sequence[float | None],
     actuals: Sequence[StepActual],
     battery: BatterySpec,
     soc_start_kwh: float,
     step_h: float = 0.25,
+    *,
+    min_coverage: float | None = None,
 ) -> list[StepFlow]:
     """Execute the issued battery plan perfectly on the actual load and PV.
 
     ``planned_battery_kwh`` is battery AC energy per step, charge positive. The
     grid takes the balance; the plan is cut only by the battery's own power and
-    SoC limits. Raises ``ValueError`` when a step has no issued plan.
+    SoC limits. Raises ``ValueError`` when a step has no issued plan. With
+    ``min_coverage`` set, missing steps are held (0 kWh) when the stored share
+    reaches it, else ``issued_coverage_below_min:<stored>/<total>`` is raised.
     """
     if len(planned_battery_kwh) != len(actuals):
         raise ValueError("plan and actuals must have the same number of steps")
+    planned_battery_kwh, _ = fill_issued_gaps(planned_battery_kwh, min_coverage)
     band = battery.bands[0]
     lo = battery.capacity_kwh * battery.min_soc_frac
     hi = battery.capacity_kwh * battery.max_soc_frac
@@ -138,10 +175,14 @@ def issued_plan_from_evidence(
     plans_section: Mapping[str, Any] | None,
     starts: Sequence[datetime],
     tz: tzinfo,
+    *,
+    min_coverage: float | None = None,
 ) -> list[float | None]:
     """The issued battery kWh per step from a stored ``plans`` day section.
 
-    A quarter without a stored, computed plan is ``None``.
+    A quarter without a stored, computed plan is ``None``. With ``min_coverage``
+    set those quarters become hold (0.0) when enough are stored, else
+    ``ValueError("issued_coverage_below_min:<stored>/<total>")``.
     """
     quarters = (plans_section or {}).get("quarters")
     if not isinstance(quarters, Mapping):
@@ -153,7 +194,7 @@ def issued_plan_from_evidence(
         value = cell.get("value") if isinstance(cell, Mapping) else None
         ok = isinstance(value, int | float) and not isinstance(value, bool)
         out.append(float(value) if ok and math.isfinite(value) else None)
-    return out
+    return fill_issued_gaps(out, min_coverage)[0]
 
 
 @dataclass(frozen=True)
@@ -163,6 +204,9 @@ class LadderInput:
     costs: Mapping[str, Sequence[float] | None]
     labels: Sequence[str]
     failures: Mapping[str, str] | None = None
+    #: gap-tolerant issued replay only; ``None`` keeps the record unchanged
+    issued_filled_quarters: int | None = None
+    issued_coverage: float | None = None
 
 
 def _num(value: float | None, reason: str) -> dict[str, Any]:
@@ -215,7 +259,7 @@ def build_regret_record(ladder: LadderInput) -> dict[str, Any]:
             for name, (hi, lo) in COMPONENTS.items():
                 row[name] = round(ladder.costs[hi][i] - ladder.costs[lo][i], _DECIMALS)  # type: ignore[index]
             quarters[label] = row
-    return {
+    record: dict[str, Any] = {
         "steps": {s: _num(totals[s], failures.get(s, "not_computed")) for s in STEPS},
         "regret_eur": _num(diff(STEP_REALISED, STEP_UNCONSTRAINED), regret_reason),
         "components": components,
@@ -229,6 +273,11 @@ def build_regret_record(ladder: LadderInput) -> dict[str, Any]:
         "quarters_note": "diagnostic only; the day value is the KPI",
         "steps_count": len(ladder.labels),
     }
+    if ladder.issued_filled_quarters is not None:
+        record["issued_filled_quarters"] = ladder.issued_filled_quarters
+    if ladder.issued_coverage is not None:
+        record["issued_coverage"] = round(ladder.issued_coverage, _DECIMALS)
+    return record
 
 
 def ladder_from_flows(
@@ -243,6 +292,8 @@ def ladder_from_flows(
     constrained_flows: Sequence[StepFlow] | None,
     unconstrained_flows: Sequence[StepFlow] | None,
     failures: Mapping[str, str] | None = None,
+    issued_filled_quarters: int | None = None,
+    issued_coverage: float | None = None,
 ) -> dict[str, Any]:
     """The ``regret`` record from the flows of the four rungs (``None``: failed).
 
@@ -275,7 +326,15 @@ def ladder_from_flows(
             costs[step] = None
             failed.setdefault(step, type(err).__name__)
     labels = [a.start.astimezone(tz).strftime("%H:%M") for a in actuals]
-    return build_regret_record(LadderInput(costs, labels, failed))
+    return build_regret_record(
+        LadderInput(
+            costs,
+            labels,
+            failed,
+            issued_filled_quarters=issued_filled_quarters,
+            issued_coverage=issued_coverage,
+        )
+    )
 
 
 def unavailable_record(reason: str, steps: int | None = None) -> dict[str, Any]:

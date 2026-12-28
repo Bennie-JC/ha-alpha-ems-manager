@@ -68,11 +68,25 @@ EXPECTED_KEYS: tuple[str, ...] = (
     "options.step.economics.data.boiler_investment_eur",
     "options.step.economics.data.pv_investment_eur",
     "options.step.economics.data.heat_pump_investment_eur",
+    "options.step.economics.data.battery_investment_require_configured",
+    "options.step.economics.data.dwell_run_shift",
     # #3915: optional main fuse per phase (en and nl texts exist).
     "options.step.economics.data.grid_connection_a_per_phase",
+    "options.step.economics.data.grid_phase_power_entity_l1",
+    "options.step.economics.data.grid_phase_power_entity_l2",
+    "options.step.economics.data.grid_phase_power_entity_l3",
     "options.step.economics.data.clear_grid_connection_a_per_phase",
+    "options.step.economics.data.clear_grid_phase_power_entity_l1",
+    "options.step.economics.data.clear_grid_phase_power_entity_l2",
+    "options.step.economics.data.clear_grid_phase_power_entity_l3",
     "options.step.economics.data_description.grid_connection_a_per_phase",
+    "options.step.economics.data_description.grid_phase_power_entity_l1",
+    "options.step.economics.data_description.grid_phase_power_entity_l2",
+    "options.step.economics.data_description.grid_phase_power_entity_l3",
     "options.step.economics.data_description.clear_grid_connection_a_per_phase",
+    "options.step.economics.data_description.clear_grid_phase_power_entity_l1",
+    "options.step.economics.data_description.clear_grid_phase_power_entity_l2",
+    "options.step.economics.data_description.clear_grid_phase_power_entity_l3",
     "options.step.economics.data_description.max_export_kw",
     "options.step.economics.data_description.allow_grid_charging",
     "options.step.economics.data_description.allow_battery_export",
@@ -83,6 +97,8 @@ EXPECTED_KEYS: tuple[str, ...] = (
     "options.step.economics.data_description.boiler_investment_eur",
     "options.step.economics.data_description.pv_investment_eur",
     "options.step.economics.data_description.heat_pump_investment_eur",
+    "options.step.economics.data_description.battery_investment_require_configured",
+    "options.step.economics.data_description.dwell_run_shift",
     "entity.sensor.net_return_after_wear.name",
     "entity.sensor.payback_total.name",
     "entity.sensor.payback_battery.name",
@@ -208,6 +224,22 @@ def test_investment_texts_say_that_empty_means_unknown():
     en = _load("en")["options"]["step"]["economics"]["data_description"]
     for field in NEW_INVESTMENT_FIELDS:
         assert "unknown" in en[field] and "not zero" in en[field]
+
+
+@pytest.mark.parametrize(
+    ("language", "stale", "expected"),
+    [
+        ("en", "Shadow joint plan", ("executed plan", "charge guard")),
+        ("nl", "Alleen schaduwplan", ("uitgevoerde plan", "laadbewaking")),
+    ],
+)
+def test_per_phase_connection_help_is_not_shadow_only(language, stale, expected):
+    text = _load(language)["options"]["step"]["economics"]["data_description"][
+        "grid_connection_a_per_phase"
+    ]
+    assert stale not in text
+    for phrase in expected:
+        assert phrase in text
 
 
 @pytest.mark.parametrize("language", ["en", "nl"])

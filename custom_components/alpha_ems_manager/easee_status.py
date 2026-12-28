@@ -22,9 +22,14 @@ STATUS_TRANSLATION_KEY = "status"
 #: Status values where a resume command is needed to start charging.
 STATUS_RESUMABLE = frozenset({"paused", "awaiting_start"})
 STATUS_CHARGING = "charging"
+#: No car plugged in: a held limit (0 A) needs no keep-alive renewal.
+STATUS_DISCONNECTED = "disconnected"
 #: The Easee word for a charger that waits for authorization (RFID / app). Same
 #: literal as the EV status sensor state in ``ems/ev/plan_view.py`` by design.
 EASEE_STATUS_AWAITING_AUTHORIZATION = "awaiting_authorization"
+#: Status values where a ``start`` release is sent (once per off->on write
+#: cycle). Deliberately not part of ``STATUS_RESUMABLE``.
+STATUS_RELEASABLE = frozenset({EASEE_STATUS_AWAITING_AUTHORIZATION})
 _NO_STATE = frozenset({"unknown", "unavailable", "", "none"})
 
 

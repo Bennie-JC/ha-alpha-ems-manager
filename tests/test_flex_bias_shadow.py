@@ -9,6 +9,7 @@ import pytest
 
 from custom_components.alpha_ems_manager.ems_runtime import learned as learned_mod
 from custom_components.alpha_ems_manager.ems_runtime_store import EmsRuntimeStore
+from tests.ems.integration.conftest import requires_solver
 from tests.test_bias_evidence_flex import _all_regret, _flex_coord, _run_days
 from tests.test_ems_load_alignment import DAY, _close, _prepared, _refresh, _teach_day
 
@@ -496,3 +497,150 @@ async def test_corrupt_stored_rows_are_skipped_without_losing_others(hass) -> No
     store = await _restore_store(hass, _old_sections(mixed))
     coord = SimpleNamespace(runtime_store=store)
     assert learned_mod.flex_shadow_days(coord) == good
+
+
+def _priced_coord(prices: dict, rows: list[dict]) -> SimpleNamespace:
+    def prices_for_day(day, count):
+        return prices[day.isoformat()](count)
+
+    return SimpleNamespace(
+        runtime_store=None, flex_bias_shadow_rows=rows, _prices_for_day=prices_for_day
+    )
+
+
+def test_mean_import_price_helper_none_for_missing_and_never_raises() -> None:
+    nan = float("nan")
+    coord = _priced_coord(
+        {
+            "2027-01-01": lambda n: ([0.2, 0.4, None, nan], [0.0] * 4, "issued"),
+            "2027-01-02": lambda n: None,
+            "2027-01-03": lambda n: ([None] * 4, [None] * 4, "issued"),
+            "2027-01-04": lambda n: (_ for _ in ()).throw(RuntimeError("boom")),
+        },
+        [],
+    )
+    out = learned_mod.mean_import_price_by_day(
+        coord, [f"2027-01-0{d}" for d in range(1, 5)] + ["bad-day"]
+    )
+    assert out == {"2027-01-01": pytest.approx(0.3)}
+    assert learned_mod.mean_import_price_by_day(SimpleNamespace(), ["2027-01-01"]) == {}
+
+
+def test_block_price_based_euro_without_regret_split() -> None:
+    days = [f"2027-01-{d:02d}" for d in range(1, 8)]
+    rows = [
+        {
+            "day": d,
+            "day_type": "weekend" if i >= 5 else "workday",
+            "actual_base_kwh": 10.0,
+            "bias_raw_pct": 40.0,
+            "bias_corrected_pct": 2.0,
+            "wape_raw_pct": 45.0,
+            "wape_corrected_pct": 20.0,
+            "under_corrected_pct": 1.0,
+            "lp_base_kwh": 20.0,
+            "ratio_shadow_kwh": 14.0,
+            "addback_kwh": 0.0,
+        }
+        for i, d in enumerate(days)
+    ]
+    prices = {d: (lambda n: ([0.25] * n, [0.0] * n, "issued")) for d in days[:-1]}
+    prices[days[-1]] = lambda n: None
+    block = learned_mod.flex_shadow_block(_priced_coord(prices, rows), flex=True)
+    ind = block["promotion"]["indicative_eur"]
+    assert block["applied"] is False
+    assert ind["label"] == "indicative, apportioned"
+    assert ind["price_based_label"] == "indicative, price-weighted"
+    assert ind["total_saving_eur"] is None  # no regret split at all
+    # raw error 10 kWh, corrected 4 kWh, 6 kWh * 0.25 EUR/kWh per priced day
+    assert [d["saving_eur_price_based"] for d in ind["days"]] == [
+        pytest.approx(1.5)
+    ] * 6 + [None]
+    assert ind["days"][0]["mean_price_eur_per_kwh"] == pytest.approx(0.25)
+    assert ind["days"][-1]["mean_price_eur_per_kwh"] is None
+    assert ind["total_saving_eur_price_based"] == pytest.approx(9.0)
+    promo = block["promotion"]
+    assert promo["price_based_saving_eur"] == pytest.approx(9.0)
+    assert promo["days_without_regret"] == 6
+
+
+def test_block_key_set_is_pinned() -> None:
+    block = learned_mod.flex_shadow_block(
+        SimpleNamespace(runtime_store=None), flex=True
+    )
+    assert set(block) == {
+        "route",
+        "days",
+        "applied",
+        "gate",
+        "promotion",
+        "promotion_fast",
+        "promotion_intraday",
+        "flagged_days",
+        "sign_convention",
+    }
+    assert set(block["promotion"]["indicative_eur"]) == {
+        "label",
+        "days",
+        "total_saving_eur",
+        "price_based_label",
+        "total_saving_eur_price_based",
+    }
+
+
+@requires_solver
+def test_flex_shadow_keeps_load_series_and_battery_plan(monkeypatch) -> None:
+    """The shadow rows and the price helper never reach the load series or the LP."""
+    from datetime import UTC, date, datetime
+
+    from custom_components.alpha_ems_manager import ems_runner
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        BiasCorrectionState,
+    )
+    from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
+    from custom_components.alpha_ems_manager.ems.optimizer import Problem, solve_plan
+    from tests.ems.optimizer.test_natural_hold import INV, _battery
+
+    t0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
+    base = ForecastSeries(t0, t0, 15, (2.0,), (2.0,), (2.0,))
+    monkeypatch.setattr(
+        ems_runner,
+        "_load_series_unscaled",
+        lambda *a: (base, ems_runner.LOAD_SOURCE_LEARNED),
+    )
+    view = SimpleNamespace(today=date(2027, 1, 5))
+    rows = [
+        {
+            "day": f"2027-01-0{d}",
+            "actual_base_kwh": 10.0,
+            "lp_base_kwh": 20.0,
+            "ratio_shadow_kwh": 14.0,
+            "addback_kwh": 0.0,
+        }
+        for d in range(1, 5)
+    ]
+    prices = {r["day"]: (lambda n: ([0.3] * n, [0.0] * n, "issued")) for r in rows}
+
+    def night() -> Problem:
+        n = 32  # 8 h night, cheap first half
+        return Problem(
+            steps=n,
+            step_h=0.25,
+            import_price=[0.10] * 16 + [0.40] * 16,
+            export_price=[0.0] * n,
+            load_kwh=[0.3] * n,
+            pv_kwh=[0.0] * n,
+            battery=_battery(),
+            inverter=INV,
+            soc0_kwh=2.0,
+        )
+
+    def snapshot(shadow_rows):
+        coord = _priced_coord(prices, shadow_rows)
+        coord.bias_correction = BiasCorrectionState()
+        learned_mod.flex_shadow_block(coord, flex=True)
+        series = ems_runner._load_series(coord, t0, view, None)[0]
+        plan = solve_plan(night())
+        return series, plan.steps, plan.end_soc_kwh, plan.status
+
+    assert snapshot([]) == snapshot(rows)

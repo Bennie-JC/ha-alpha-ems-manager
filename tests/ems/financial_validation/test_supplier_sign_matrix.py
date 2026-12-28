@@ -323,6 +323,8 @@ PINNED_2027 = {
         "purchase_markup": "confirmed",
         # confirmed by #3397 (Frank comparison page, April 2026 table)
         "fixed_monthly": "confirmed",
+        # unconfirmed, added by #4698 (catalogue check 2026-12-28)
+        "feed_in_bonus": "assumed",
     },
     "zonneplan": {
         "feed_in_markup": "confirmed",

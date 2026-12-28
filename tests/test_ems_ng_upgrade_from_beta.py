@@ -134,6 +134,9 @@ async def test_bare_migration_changes_only_the_options(
         "value_origin": {},
         # The 2.9 step defaults the EV shadow gate to "shadow" (#3522).
         "ev_control_stage": "shadow",
+        # The 2.17 step adds the inverter AC limit and the display model.
+        "inverter_ac_max_kw": 10.0,
+        "inverter_model": "SMILE-G3-T10",
         **dict.fromkeys(
             (
                 "permit_battery",
@@ -283,9 +286,9 @@ async def test_migrating_twice_gives_the_same_result(
 
 
 def _reset_steering_step(hass, entry) -> None:
-    """Mutant: a step that rewrites the options of an entry already at (2, 16)."""
+    """Mutant: a step that rewrites the options of an entry already at (2, 17)."""
     options = {**entry.options, CONF_STEERING: DEFAULT_STEERING}
-    hass.config_entries.async_update_entry(entry, options=options, minor_version=17)
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=18)
 
 
 async def _downgrade_run(
@@ -295,7 +298,7 @@ async def _downgrade_run(
     *,
     mutant: bool = False,
 ) -> tuple[str, dict, dict]:
-    """Set up a (2, 16) entry with code that only knows minor 1 (or the mutant)."""
+    """Set up a (2, 17) entry with code that only knows minor 1 (or the mutant)."""
     _, ems_key = _storage_keys(entry.entry_id)
     hass_storage[ems_key] = {
         "version": STORAGE_VERSION_EMS,
@@ -306,7 +309,7 @@ async def _downgrade_run(
     raw_before = json.dumps(hass_storage[ems_key], sort_keys=True)
     options_before = dict(entry.options)
 
-    minor = 17 if mutant else 1
+    minor = 18 if mutant else 1
     patches = [
         patch.object(integration, "CONFIG_ENTRY_MINOR_VERSION", minor),
         patch(
@@ -317,7 +320,7 @@ async def _downgrade_run(
     ]
     if mutant:
         patches.append(
-            patch.dict(integration._MINOR_STEPS, {(2, 16): _reset_steering_step})
+            patch.dict(integration._MINOR_STEPS, {(2, 17): _reset_steering_step})
         )
     for p in patches:
         p.start()

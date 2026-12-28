@@ -474,6 +474,10 @@ def planned_charge(result: RestartResult, args: argparse.Namespace) -> None:
         wait_s = (
             start - datetime.now(UTC)
         ).total_seconds() - PLANNED_CHARGE_RESTART_LEAD_S
+        print(
+            f"planned-charge: trough opens {start}, stopping in {wait_s:.0f}s",
+            flush=True,
+        )
         if wait_s > 0:
             time.sleep(wait_s)
         stopped = session.stop()
@@ -485,6 +489,7 @@ def planned_charge(result: RestartResult, args: argparse.Namespace) -> None:
         result.add("restart_settled", state == "loaded", f"entry state: {state}")
         if state != "loaded":
             return
+        print("planned-charge: restarted, waiting for the charge write", flush=True)
         drive.drive(
             session.base_url,
             session.access,

@@ -934,3 +934,53 @@ def test_intraday_wape_improves_on_high_start_and_equal_on_correct_day():
     assert ok["intraday_wape_corrected_pct"] == pytest.approx(
         ok["wape_raw_pct"], abs=0.01
     )
+
+
+_PRICE_ROW = {
+    "lp_base_kwh": 20.0,
+    "ratio_shadow_kwh": 17.0,
+    "addback_kwh": 2.0,
+    "actual_base_kwh": 10.0,
+}
+
+
+def test_indicative_eur_price_based_is_error_gain_times_price():
+    # raw 10 kWh, corrected 5 kWh -> 5 kWh * 0.30 EUR/kWh
+    assert fs.indicative_eur_price_based(_PRICE_ROW, 0.30) == pytest.approx(1.5)
+
+
+@pytest.mark.parametrize(
+    "key", ["lp_base_kwh", "ratio_shadow_kwh", "addback_kwh", "actual_base_kwh"]
+)
+def test_indicative_eur_price_based_none_when_a_field_is_missing(key):
+    assert fs.indicative_eur_price_based({**_PRICE_ROW, key: None}, 0.30) is None
+
+
+@pytest.mark.parametrize("price", [None, "x", float("nan")])
+def test_indicative_eur_price_based_none_without_price(price):
+    assert fs.indicative_eur_price_based(_PRICE_ROW, price) is None
+
+
+def test_indicative_eur_block_price_based_keeps_existing_keys_and_values():
+    def row(day):
+        return {**_PRICE_ROW, "day": day}
+
+    window = ["2027-01-01", "2027-01-02", "2027-01-03"]
+    rows = [row(d) for d in window[:2]]
+    eur = {"2027-01-01": 0.4}
+    plain = fs.indicative_eur_block(rows, window, eur)
+    assert "total_saving_eur_price_based" not in plain
+    assert all("saving_eur_price_based" not in d for d in plain["days"])
+    out = fs.indicative_eur_block(rows, window, eur, {"2027-01-02": 0.30})
+    for old, new in zip(plain["days"], out["days"], strict=True):
+        assert {k: new[k] for k in old} == old
+    assert out["total_saving_eur"] == plain["total_saving_eur"]
+    assert out["label"] == plain["label"]
+    # Day 1: regret split but no price; day 2: price but no regret split.
+    assert out["days"][0]["saving_eur_price_based"] is None
+    assert out["days"][1]["saving_eur"] is None
+    assert out["days"][1]["mean_price_eur_per_kwh"] == 0.30
+    assert out["days"][1]["saving_eur_price_based"] == pytest.approx(1.5)
+    assert out["days"][2]["saving_eur_price_based"] is None
+    assert out["price_based_label"] == "indicative, price-weighted"
+    assert out["total_saving_eur_price_based"] == pytest.approx(1.5)

@@ -6,6 +6,7 @@ All data is synthetic; the figures are derived by hand in the comments.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -26,23 +27,34 @@ from custom_components.alpha_ems_manager.data_provider.reasons import (
     REASON_NO_DAY_DATA,
     REASON_NO_INVESTMENT,
     REASON_NO_REALISED_BENEFIT,
+    REASON_NO_REALISED_SOURCE,
 )
-from custom_components.alpha_ems_manager.ems.insight.returns import DAYS_PER_YEAR
+from custom_components.alpha_ems_manager.ems.insight.returns import (
+    DAYS_PER_YEAR,
+    payback_seasonal,
+)
 from custom_components.alpha_ems_manager.net_return import SealedDay
 from custom_components.alpha_ems_manager.sensor import (
+    PAYBACK_DEVICE_SENSORS,
     PAYBACK_TOTAL_SENSOR,
     SENSORS,
     _payback_descriptions,
 )
 from custom_components.alpha_ems_manager.sensor_provider import (
+    _REALISED_DAY_SOURCES,
     NET_RETURN_AFTER_WEAR_KEY,
     PAYBACK_DEVICE_KEYS,
     PAYBACK_TOTAL_KEY,
     SAVINGS_NO_BATTERY_KEY,
     UNAVAILABLE_REASONS,
+    _device_returns,
+    device_realised_days,
+    measured_return_devices,
+    measured_sealed_days,
     net_return_after_wear_reading,
     payback_attributes,
     payback_reading,
+    pv_sealed_days,
     realised_savings,
     unavailable_reason,
 )
@@ -173,6 +185,68 @@ def test_payback_uses_the_trailing_window_for_the_mean_not_the_cumulative():
     expected = (6000.0 - cumulative) / 3.0
     result = payback_reading(coord, "payback_battery", TODAY)
     assert result.value == pytest.approx(expected / DAYS_PER_YEAR)
+
+
+YEAR_END_TODAY = date(2027, 1, 3)
+YEAR_END_START = date(2026, 12, 4)  # 28 days in 2026 + 2 days in 2027
+
+
+def _year_end_days():
+    """30 consecutive sealed days 2026-12-04 .. 2027-01-02, realised = imp."""
+    days = []
+    for i in range(30):
+        on = (YEAR_END_START + timedelta(days=i)).isoformat()
+        imp = 1.0 + 0.01 * i
+        days.append(SealedDay(on, imp, 0.0, 0.0, 0.0, imp, 96, 0.0, True))
+    return days
+
+
+def test_year_end_fixture_has_no_duplicate_or_missing_date():
+    days = _year_end_days()
+    dates = [d.date for d in days]
+    assert len(set(dates)) == 30
+    assert dates == [
+        (YEAR_END_START + timedelta(days=i)).isoformat() for i in range(30)
+    ]
+    assert dates[0] == "2026-12-04" and dates[-1] == "2027-01-02"
+    assert dates[-2:] == ["2027-01-01", "2027-01-02"]
+
+
+def test_payback_over_the_30_day_window_across_the_year_boundary():
+    days = _year_end_days()
+    coord = _coordinator(days, config=BATTERY_CONFIG)
+    values = [1.0 + 0.01 * i for i in range(30)]
+    cumulative = math.fsum(values)
+    mean = cumulative / 30
+    expected = (6000.0 - cumulative) / mean / DAYS_PER_YEAR
+    result = payback_reading(coord, "payback_battery", YEAR_END_TODAY)
+    assert result.value == pytest.approx(expected)
+    attrs = payback_attributes(coord, "payback_battery", YEAR_END_TODAY)
+    assert attrs["sealed_days"] == 30
+    assert "sample_days" not in attrs
+
+
+def test_each_2027_day_is_counted_once_in_the_payback_sample():
+    days = _year_end_days()
+    only_2026 = _coordinator(days[:28], config=BATTERY_CONFIG)
+    result = payback_reading(only_2026, "payback_battery", YEAR_END_TODAY)
+    assert (result.value, result.reason) == (None, "insufficient_history")
+    attrs = payback_attributes(only_2026, "payback_battery", YEAR_END_TODAY)
+    assert attrs["sample_days"] == 28
+    assert attrs["needed_days"] == MIN_DAYS == 30
+    assert days[27].date == "2026-12-31"
+    full = _coordinator(days, config=BATTERY_CONFIG)
+    assert payback_reading(full, "payback_battery", YEAR_END_TODAY).value is not None
+
+
+def test_investment_date_on_new_year_keeps_only_the_2027_days():
+    config = {**BATTERY_CONFIG, "battery_investment_date": "2027-01-01"}
+    coord = _coordinator(_year_end_days(), config=config)
+    result = payback_reading(coord, "payback_battery", YEAR_END_TODAY)
+    assert (result.value, result.reason) == (None, "insufficient_history")
+    attrs = payback_attributes(coord, "payback_battery", YEAR_END_TODAY)
+    assert attrs["sample_days"] == 2
+    assert attrs["sealed_days"] == 30
 
 
 def test_incomplete_days_do_not_count_towards_the_minimum():
@@ -342,7 +416,7 @@ def test_devices_without_a_measured_return_say_so_and_stay_out_of_the_total():
     }
     coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=config)
     assert payback_reading(coord, "payback_boiler", TODAY).reason == (
-        REASON_NO_REALISED_BENEFIT
+        REASON_NO_REALISED_SOURCE
     )
     assert payback_reading(coord, "payback_heat_pump", TODAY).reason == (
         REASON_NO_INVESTMENT
@@ -586,4 +660,387 @@ def test_payback_reading_value_is_independent_of_the_seasonal_attribute():
     )
     assert payback_attributes(coord, "payback_battery", TODAY)["investment_eur"] == (
         6000.0
+    )
+
+
+@pytest.mark.parametrize(
+    ("days", "investment", "expected"),
+    [
+        (1, 6000.0, 0.0),  # 1 day, cumulative 1.5 EUR -> 0.025 %
+        (MIN_DAYS, 6000.0, 0.8),  # 45 / 6000
+        (MIN_DAYS, 30.0, 150.0),  # above 100 %, not clamped
+        (MIN_DAYS, 0.0, None),  # unknown / zero investment
+    ],
+)
+def test_recovered_pct_is_cumulative_net_over_investment(days, investment, expected):
+    config = {**BATTERY_CONFIG, "battery_investment_eur": investment}
+    coord = _coordinator([_day(i) for i in range(days)], config=config)
+    for key in ("payback_battery", PAYBACK_TOTAL_KEY):
+        assert payback_attributes(coord, key, TODAY)["recovered_pct"] == expected
+
+
+def test_recovered_pct_is_none_for_a_device_without_realised_benefit():
+    coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=BATTERY_CONFIG)
+    for key in PAYBACK_DEVICE_KEYS.values():
+        if key != "payback_battery":
+            assert payback_attributes(coord, key, TODAY)["recovered_pct"] is None
+
+
+@pytest.mark.parametrize(
+    "key", sorted({PAYBACK_TOTAL_KEY, *PAYBACK_DEVICE_KEYS.values()})
+)
+def test_every_unknown_payback_key_has_a_reason(key):
+    # No investment amounts and no history: every payback key, including the
+    # total, must be unknown and say why (the dashboard prints the reason).
+    coord = _coordinator([], config={})
+    description = {
+        **SENSOR_BY_KEY,
+        **{d.key: d for d in PAYBACK_DEVICE_SENSORS.values()},
+    }[key]
+    assert description.value_fn(coord) is None
+    payload = unavailable_reason(coord, key)
+    assert payload is not None and payload["code"]
+    attrs = description.attributes_fn(coord)
+    assert attrs["unavailable_reason"] == payload["code"]
+
+
+def test_realised_net_saving_counts_only_days_from_the_purchase_date():
+    config = {**BATTERY_CONFIG, "battery_investment_date": "2026-03-11"}
+    coord = _coordinator([_day(i) for i in range(MIN_DAYS + 10)], config=config)
+    attrs = payback_attributes(coord, "payback_battery", TODAY)
+    # 30 days on/after 2026-03-11, 1.5 EUR net each; the 10 earlier days left out.
+    assert attrs["realised_net_saving_eur"] == pytest.approx(1.5 * MIN_DAYS)
+    assert attrs["investment_eur"] == 6000.0
+
+
+@pytest.mark.parametrize(
+    ("count", "has_number"), [(1, False), (MIN_DAYS - 1, False), (MIN_DAYS, True)]
+)
+def test_annual_return_needs_the_minimum_complete_days(count, has_number):
+    coord = _coordinator([_day(i) for i in range(count)], config=BATTERY_CONFIG)
+    attrs = payback_attributes(coord, "payback_battery", TODAY)
+    if has_number:
+        assert attrs["annual_return_reason"] is None
+        # 45 EUR over 30 days on 6000 EUR, per 365 days.
+        assert attrs["annual_return_pct_realised"] == pytest.approx(
+            45.0 / 6000.0 * 365.0 / 30.0 * 100.0, abs=0.05
+        )
+    else:
+        assert attrs["annual_return_pct_realised"] is None
+        assert attrs["annual_return_reason"] == "insufficient_history"
+    assert attrs["realised_net_saving_eur"] == pytest.approx(1.5 * count)
+
+
+def test_existing_payback_attributes_and_state_are_unchanged_by_the_roi_keys():
+    coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=BATTERY_CONFIG)
+    attrs = payback_attributes(coord, "payback_battery", TODAY)
+    assert attrs["recovered_pct"] == round(1.5 * MIN_DAYS / 6000.0 * 100.0, 1)
+    assert attrs["recovered"] is False
+    expected = (6000.0 - 1.5 * MIN_DAYS) / 1.5 / DAYS_PER_YEAR
+    assert payback_reading(coord, "payback_battery", TODAY).value == pytest.approx(
+        expected
+    )
+
+
+def test_total_carries_the_realised_roi_keys_summed_over_included_devices():
+    config = {**BATTERY_CONFIG, "boiler_investment_eur": 800.0}
+    coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=config)
+    attrs = payback_attributes(coord, PAYBACK_TOTAL_KEY, TODAY)
+    assert attrs["devices_included"] == ["battery"]
+    assert attrs["investment_eur"] == 6000.0
+    assert attrs["realised_net_saving_eur"] == pytest.approx(1.5 * MIN_DAYS)
+    assert attrs["annual_return_reason"] is None
+    assert attrs["annual_return_pct_realised"] is not None
+
+
+def test_total_without_included_device_has_none_keys_and_no_investment_reason():
+    coord = _coordinator(
+        [_day(0)], config={**NO_BATTERY_AMOUNT, "boiler_investment_eur": 800.0}
+    )
+    attrs = payback_attributes(coord, PAYBACK_TOTAL_KEY, TODAY)
+    assert attrs["realised_net_saving_eur"] is None
+    assert attrs["annual_return_pct_realised"] is None
+    assert attrs["annual_return_reason"] == REASON_NO_INVESTMENT
+
+
+def test_boiler_shows_no_realised_source_and_its_investment():
+    config = {**BATTERY_CONFIG, "boiler_investment_eur": 800.0}
+    coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=config)
+    assert payback_reading(coord, "payback_boiler", TODAY).value is None
+    attrs = payback_attributes(coord, "payback_boiler", TODAY)
+    assert attrs["investment_eur"] == 800.0
+    assert attrs["realised_net_saving_eur"] is None
+    assert attrs["annual_return_reason"] == REASON_NO_REALISED_SOURCE
+    reading_ = payback_reading(coord, "payback_boiler", TODAY)
+    assert reading_.reason == REASON_NO_REALISED_SOURCE
+
+
+def test_heat_pump_with_an_amount_shows_no_realised_source():
+    config = {**BATTERY_CONFIG, "heat_pump_investment_eur": 5000.0}
+    coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=config)
+    reading_ = payback_reading(coord, "payback_heat_pump", TODAY)
+    assert reading_.value is None
+    assert reading_.reason == REASON_NO_REALISED_SOURCE
+    attrs = payback_attributes(coord, "payback_heat_pump", TODAY)
+    assert attrs["investment_eur"] == 5000.0
+    assert attrs["realised_net_saving_eur"] is None
+    assert attrs["annual_return_reason"] == REASON_NO_REALISED_SOURCE
+    assert attrs["forecast_reason"] == REASON_NO_REALISED_SOURCE
+    total = payback_attributes(coord, PAYBACK_TOTAL_KEY, TODAY)
+    assert "heat_pump" in total["devices_without_measured_return"]
+    assert "heat_pump" not in total["devices_included"]
+    battery = payback_reading(coord, "payback_battery", TODAY)
+    assert payback_reading(coord, PAYBACK_TOTAL_KEY, TODAY).value == pytest.approx(
+        battery.value
+    )
+
+
+def test_device_realised_days_seam_wraps_the_battery_ledger():
+    days = [_day(i) for i in range(5)]
+    coord = _coordinator(days, config=BATTERY_CONFIG)
+    assert device_realised_days(coord, "battery") == measured_sealed_days(coord)
+    assert device_realised_days(coord, "pv") is None
+    assert device_realised_days(coord, "boiler") is None
+    assert measured_return_devices() == frozenset({"battery", "pv"})
+
+
+def test_pv_without_metered_days_and_boiler_keep_no_realised_benefit():
+    config = {
+        **BATTERY_CONFIG,
+        "pv_investment_eur": 8000.0,
+        "boiler_investment_eur": 3000.0,
+    }
+    coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=config)
+    returns, _sealed, _reason = _device_returns(coord, TODAY)
+    assert set(returns) == {"battery"}
+    pv = payback_reading(coord, "payback_pv", TODAY)
+    assert pv.value is None
+    assert pv.reason == REASON_NO_REALISED_BENEFIT
+    boiler = payback_reading(coord, "payback_boiler", TODAY)
+    assert boiler.value is None
+    assert boiler.reason == REASON_NO_REALISED_SOURCE
+    total = payback_attributes(coord, PAYBACK_TOTAL_KEY, TODAY)
+    assert {"pv", "boiler"} <= set(total["devices_without_measured_return"])
+
+
+def test_a_registered_pv_source_is_included_and_removal_restores_the_default():
+    config = {**BATTERY_CONFIG, "pv_investment_eur": 8000.0}
+    coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=config)
+    real_source = _REALISED_DAY_SOURCES.pop("pv")
+    try:
+        # Without a PV source the panels have no registered realised source.
+        returns, _sealed, _reason = _device_returns(coord, TODAY)
+        assert set(returns) == {"battery"}
+        assert (
+            payback_reading(coord, "payback_pv", TODAY).reason
+            == REASON_NO_REALISED_SOURCE
+        )
+        _REALISED_DAY_SOURCES["pv"] = lambda _c: tuple(_day(i) for i in range(MIN_DAYS))
+        returns, _sealed, _reason = _device_returns(coord, TODAY)
+        assert set(returns) == {"battery", "pv"}
+        assert payback_reading(coord, "payback_pv", TODAY).value is not None
+    finally:
+        _REALISED_DAY_SOURCES["pv"] = real_source
+
+
+FORECAST_KEYS = {
+    "forecast",
+    "forecast_remaining_payback_years",
+    "forecast_annual_return_pct",
+    "forecast_basis",
+    "forecast_reason",
+}
+ALL_PAYBACK_KEYS = [*PAYBACK_DEVICE_KEYS.values(), PAYBACK_TOTAL_KEY]
+
+
+def _forecast_coord(count=MIN_DAYS, **day_kwargs):
+    config = {
+        **BATTERY_CONFIG,
+        "boiler_investment_eur": 800.0,
+        "pv_investment_eur": 9000.0,
+    }
+    days = [_day(i, **day_kwargs) for i in range(count)]
+    return _coordinator(days, config=config)
+
+
+@pytest.mark.parametrize("key", ALL_PAYBACK_KEYS)
+def test_every_payback_sensor_carries_exactly_the_five_forecast_keys(key):
+    attrs = payback_attributes(_forecast_coord(), key, TODAY)
+    assert {k for k in attrs if k.startswith("forecast")} == FORECAST_KEYS
+    assert attrs["forecast"] is True
+    # Only the five forecast keys carry a forecast value or marker.
+    assert [k for k in attrs if "forecast" in k and k not in FORECAST_KEYS] == []
+
+
+@pytest.mark.parametrize("key", ALL_PAYBACK_KEYS)
+def test_forecast_attribute_set_is_the_realised_set_plus_five(key):
+    with_forecast = set(payback_attributes(_forecast_coord(), key, TODAY))
+    realised = {
+        "realised_net_saving_eur",
+        "annual_return_pct_realised",
+        "annual_return_reason",
+    }
+    assert realised <= with_forecast
+    assert with_forecast >= FORECAST_KEYS
+    assert len(with_forecast & FORECAST_KEYS) == 5
+
+
+def test_forecast_values_come_from_the_trailing_mean():
+    attrs = payback_attributes(_forecast_coord(), "payback_battery", TODAY)
+    assert attrs["forecast_reason"] is None
+    assert attrs["forecast_basis"] == "trailing_mean"
+    assert attrs["forecast_remaining_payback_years"] == pytest.approx(
+        (6000.0 - 1.5 * MIN_DAYS) / (1.5 * 365.0), abs=0.01
+    )
+    assert attrs["forecast_annual_return_pct"] == pytest.approx(
+        1.5 * 365.0 / 6000.0 * 100.0, abs=0.05
+    )
+    total = payback_attributes(_forecast_coord(), PAYBACK_TOTAL_KEY, TODAY)
+    assert total["forecast_annual_return_pct"] == attrs["forecast_annual_return_pct"]
+    assert total["forecast_remaining_payback_years"] == pytest.approx(
+        attrs["forecast_remaining_payback_years"]
+    )
+
+
+@pytest.mark.parametrize("key", ["payback_battery", PAYBACK_TOTAL_KEY])
+def test_forecast_below_the_minimum_days_is_insufficient_history(key):
+    attrs = payback_attributes(_forecast_coord(MIN_DAYS - 1), key, TODAY)
+    assert attrs["forecast_remaining_payback_years"] is None
+    assert attrs["forecast_annual_return_pct"] is None
+    assert attrs["forecast_reason"] == "insufficient_history"
+
+
+@pytest.mark.parametrize("key", ["payback_battery", PAYBACK_TOTAL_KEY])
+def test_forecast_with_a_non_positive_mean_is_no_realised_benefit(key):
+    attrs = payback_attributes(_forecast_coord(imp=0.0, wear=-0.5), key, TODAY)
+    assert attrs["forecast_remaining_payback_years"] is None
+    assert attrs["forecast_annual_return_pct"] is None
+    assert attrs["forecast_reason"] == "no_realised_benefit"
+
+
+def test_forecast_unknown_amount_is_no_investment():
+    coord = _coordinator(
+        [_day(i) for i in range(MIN_DAYS)], config={**NO_BATTERY_AMOUNT}
+    )
+    for key in ("payback_battery", "payback_heat_pump", PAYBACK_TOTAL_KEY):
+        attrs = payback_attributes(coord, key, TODAY)
+        assert attrs["forecast_reason"] == REASON_NO_INVESTMENT
+        assert attrs["forecast_annual_return_pct"] is None
+        assert attrs["forecast"] is True
+
+
+@pytest.mark.parametrize("key", ["payback_boiler", "payback_heat_pump"])
+def test_forecast_of_a_device_without_a_measured_return(key):
+    config = {
+        **BATTERY_CONFIG,
+        "boiler_investment_eur": 800.0,
+        "heat_pump_investment_eur": 5000.0,
+    }
+    coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=config)
+    attrs = payback_attributes(coord, key, TODAY)
+    assert attrs["forecast_reason"] == REASON_NO_REALISED_SOURCE
+    assert attrs["forecast_remaining_payback_years"] is None
+
+
+def test_realised_and_seasonal_values_are_unchanged_by_the_forecast_group():
+    coord = _forecast_coord()
+    attrs = payback_attributes(coord, "payback_battery", TODAY)
+    assert attrs["realised_net_saving_eur"] == pytest.approx(1.5 * MIN_DAYS)
+    assert attrs["annual_return_pct_realised"] == pytest.approx(
+        45.0 / 6000.0 * 365.0 / 30.0 * 100.0, abs=0.05
+    )
+    returns, _s, _r = _device_returns(coord, TODAY)
+    one = returns["battery"]
+    expected = payback_seasonal(
+        6000.0,
+        one.cumulative_net_eur,
+        one.trailing_mean_eur_per_day,
+        one.sample_days,
+        one.window_dates,
+    )
+    assert attrs["payback_seasonal_days"] == expected.value
+    assert attrs["payback_seasonal_reason"] == expected.reason
+    assert attrs["payback_seasonal_basis"] == expected.basis
+
+
+# --- PV realised benefit source (shadow, reporting only) ---------------------
+
+
+def _pv_row(index, *, pv=8.0, no_solar=1.5, without=-0.3):
+    # Hand-computed day: load 5 kWh, PV 8 kWh, import price 0.30, export 0.10.
+    # Self-consumed 5 kWh x 0.30 = 1.50; exported 3 kWh x 0.10 = 0.30.
+    # Cash without panels and battery: 5 x 0.30 = 1.50 cost.
+    # Cash with the panels: no import, 0.30 export revenue = -0.30 cost.
+    day = (date(2026, 3, 1) + timedelta(days=index)).isoformat()
+    return {
+        "date": day,
+        "pv_kwh": pv,
+        "cost_no_solar_no_battery_eur": no_solar,
+        "cost_without_battery_eur": without,
+    }
+
+
+def _pv_coordinator(rows, config=None):
+    coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=config)
+    coord.finance_day_store = SimpleNamespace(rows=lambda: list(rows))
+    return coord
+
+
+def test_pv_day_saving_is_self_consumed_at_import_plus_export_at_export_price():
+    coord = _pv_coordinator([_pv_row(0)])
+    (day,) = pv_sealed_days(coord)
+    assert day.realized_eur == pytest.approx(5.0 * 0.30 + 3.0 * 0.10)
+    assert day.complete is True
+
+
+def test_pv_days_without_a_measured_meter_or_cost_are_not_counted():
+    rows = [
+        _pv_row(0),
+        _pv_row(1, pv=None),
+        _pv_row(2, no_solar=None),
+        _pv_row(3, without=None),
+    ]
+    days = pv_sealed_days(_pv_coordinator(rows))
+    assert [d.date for d in days] == ["2026-03-01"]
+    assert pv_sealed_days(_pv_coordinator(rows[1:])) is None
+    assert pv_sealed_days(_coordinator()) is None
+
+
+def test_pv_payback_needs_an_investment_and_enough_measured_days():
+    rows = [_pv_row(i) for i in range(MIN_DAYS)]
+    config = {**BATTERY_CONFIG, "pv_investment_eur": 8000.0}
+    coord = _pv_coordinator(rows, config)
+    returns, _sealed, _reason = _device_returns(coord, TODAY)
+    assert set(returns) == {"battery", "pv"}
+    # 1.8 EUR per day: (8000 - 1.8 * MIN_DAYS) / 1.8 days.
+    value = payback_reading(coord, "payback_pv", TODAY).value
+    assert value == pytest.approx((8000.0 - 1.8 * MIN_DAYS) / 1.8 / DAYS_PER_YEAR)
+    # One day short of the minimum: a reason, no number.
+    short = _pv_coordinator(rows[: MIN_DAYS - 1], config)
+    reading_ = payback_reading(short, "payback_pv", TODAY)
+    assert reading_.value is None
+    assert reading_.reason == "insufficient_history"
+    # No configured investment.
+    none = _pv_coordinator(rows, BATTERY_CONFIG)
+    assert payback_reading(none, "payback_pv", TODAY).reason == REASON_NO_INVESTMENT
+
+
+def test_pv_total_counts_only_devices_with_a_measured_return():
+    config = {**BATTERY_CONFIG, "pv_investment_eur": 8000.0}
+    metered = _pv_coordinator([_pv_row(i) for i in range(MIN_DAYS)], config)
+    attrs = payback_attributes(metered, PAYBACK_TOTAL_KEY, TODAY)
+    assert attrs["devices_included"] == ["battery", "pv"]
+    unmetered = _pv_coordinator([_pv_row(i, pv=None) for i in range(3)], config)
+    attrs = payback_attributes(unmetered, PAYBACK_TOTAL_KEY, TODAY)
+    assert attrs["devices_included"] == ["battery"]
+    assert "pv" in attrs["devices_without_measured_return"]
+
+
+def test_battery_payback_is_identical_with_and_without_the_pv_source():
+    config = {**BATTERY_CONFIG, "pv_investment_eur": 8000.0}
+    with_pv = _pv_coordinator([_pv_row(i) for i in range(MIN_DAYS)], config)
+    without = _coordinator([_day(i) for i in range(MIN_DAYS)], config=config)
+    assert (
+        payback_reading(with_pv, "payback_battery", TODAY).value
+        == payback_reading(without, "payback_battery", TODAY).value
     )

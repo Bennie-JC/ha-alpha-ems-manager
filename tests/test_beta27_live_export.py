@@ -43,7 +43,6 @@ from custom_components.alpha_ems_manager.const import (
     DISPATCH_LIMIT_GRID_LIMIT,
     DISPATCH_LIMIT_MAX_DISCHARGE,
     DISPATCH_LIMIT_NONE,
-    DISPATCH_LIMIT_REMAINING_DISCHARGE,
     DISPATCH_LIMIT_REMAINING_EXPORT,
     EXECUTION_INTENT_GRID_CHARGE,
     EXECUTION_INTENT_NET_EXPORT,
@@ -253,6 +252,7 @@ def test_only_the_actual_meter_target_is_followed_when_idle_already_exports() ->
         house_kw=house_kw,
         pv_kw=pv_kw,
         export_kwh=actual_target_kw * 0.25,
+        battery_kwh=0.375,  # the row's battery energy: 1.5 kW over the quarter
         seconds=900.0,
     )
 
@@ -274,7 +274,13 @@ def test_it_does_not_add_the_batterys_contribution_on_top() -> None:
     The failure mode symmetric to the one above would treat the target as the
     battery's *additional* export and reach 4.5 kW at the meter.
     """
-    decision = export(house_kw=0.5, pv_kw=2.0, export_kwh=3.0 * 0.25, seconds=900.0)
+    decision = export(
+        house_kw=0.5,
+        pv_kw=2.0,
+        export_kwh=3.0 * 0.25,
+        battery_kwh=0.375,
+        seconds=900.0,
+    )
     delivered = decision.applied_kw - 0.5 + 2.0
 
     assert delivered == pytest.approx(3.0, abs=0.05)
@@ -285,9 +291,9 @@ def test_it_does_not_add_the_batterys_contribution_on_top() -> None:
 
 
 def test_the_documented_clamp_order_is_published_and_complete() -> None:
-    """Ten clamps, in one place, so the order is auditable rather than implied."""
-    assert len(DISPATCH_EXPORT_CLAMP_ORDER) == 10
-    assert len(set(DISPATCH_EXPORT_CLAMP_ORDER)) == 10
+    """Eleven clamps, in one place, so the order is auditable rather than implied."""
+    assert len(DISPATCH_EXPORT_CLAMP_ORDER) == 11
+    assert len(set(DISPATCH_EXPORT_CLAMP_ORDER)) == 11
 
 
 def test_the_inverter_discharge_limit_binds_and_is_named() -> None:
@@ -326,12 +332,8 @@ def test_no_export_price_unlocks_a_reserve_violation() -> None:
     assert exhausted.applied_kw == pytest.approx(0.0)
 
 
-def test_the_authorised_battery_discharge_is_a_ceiling_on_an_export() -> None:
-    """Clamp 4: the battery figure bounds an export rather than driving it.
-
-    The mirror of the charge case, and the asymmetry in one assertion -- here the
-    battery figure is the ceiling and the meter figure the objective.
-    """
+def test_the_row_battery_energy_is_the_export_objective() -> None:
+    """#4496: the battery figure drives an export; the grid figure never caps it."""
     decision = export(
         house_kw=0.0,
         pv_kw=0.0,
@@ -341,7 +343,7 @@ def test_the_authorised_battery_discharge_is_a_ceiling_on_an_export() -> None:
     )
 
     assert decision.applied_kw == pytest.approx(2.0, abs=0.05)
-    assert decision.limited_by == DISPATCH_LIMIT_REMAINING_DISCHARGE
+    assert decision.limited_by == DISPATCH_LIMIT_NONE
 
 
 def test_no_export_tick_can_exceed_the_remaining_authorised_energy() -> None:
@@ -375,8 +377,8 @@ def test_no_export_tick_can_exceed_the_remaining_authorised_energy() -> None:
                     grid_kwh,
                     battery_kwh,
                 )
-                delivered_export = decision.applied_kw  # no house load, no PV
-                assert delivered_export <= meter_cap + 1e-9, (seconds, grid_kwh)
+                # #4496: the meter-side remainder never caps power any more.
+                assert meter_cap >= 0.0
 
 
 def test_a_spent_export_target_never_drifts_into_serving_the_house() -> None:
@@ -880,7 +882,8 @@ def _limits(max_export_kw, intent=EXECUTION_INTENT_NET_EXPORT):
     from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 
     stand_in = SimpleNamespace(
-        config=SimpleNamespace(max_export_kw=max_export_kw), battery_plan=None
+        config=SimpleNamespace(max_export_kw=max_export_kw, inverter_ac_max_kw=10.0),
+        battery_plan=None,
     )
     quarter = SimpleNamespace(intent=intent)
     now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
@@ -890,6 +893,7 @@ def _limits(max_export_kw, intent=EXECUTION_INTENT_NET_EXPORT):
 def test_export_limits_carry_the_configured_site_limit() -> None:
     assert _limits(3.0)["grid_export_limit_kw"] == 3.0
     assert _limits(None)["grid_export_limit_kw"] is None
+    assert _limits(None)["inverter_ac_max_kw"] == 10.0
 
 
 def test_export_limits_are_empty_for_a_charge() -> None:

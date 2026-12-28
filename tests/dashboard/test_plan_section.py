@@ -42,13 +42,15 @@ def _keys():
     return set(seen)
 
 
-def _plan_section(absent=()):
+def _plan_section(absent=(), language="en"):
     entries = [
         _Entry(f"{ENTRY_ID}_{k}", f"sensor.reg_{k}")
         for k in sorted(_keys())
         if k not in absent
     ]
-    config = build_dashboard(PROFILE, registry_resolver(entries, ENTRY_ID))
+    config = build_dashboard(
+        PROFILE, registry_resolver(entries, ENTRY_ID), language=language
+    )
     views = [v for v in config["views"] if v["path"] == "plan"]
     if not views:
         return []
@@ -59,16 +61,19 @@ def _all_text(obj):
     return json.dumps(obj)
 
 
-def test_plan_section_has_the_five_cards():
+def test_plan_section_has_the_six_cards():
+    # The planned-versus-executed card (#4490) sits after the upcoming card.
     cards = _plan_section()
     assert [c["type"] for c in cards] == [
+        "markdown",
         "markdown",
         "markdown",
         "conditional",
         "markdown",
         "entities",
     ]
-    assert cards[4]["entities"] == [
+    assert cards[2]["title"] == TITLES["en"]["card_plan_vs_executed"]
+    assert cards[5]["entities"] == [
         f"sensor.reg_{const.SENSOR_IMPORT_PRICE}",
         f"sensor.reg_{const.SENSOR_EXPORT_PRICE}",
         f"sensor.reg_{const.SENSOR_BATTERY_PLANNED_POWER}",
@@ -83,7 +88,7 @@ def test_plan_is_the_first_view():
 
 def test_explanation_absent_drops_its_card_and_every_reference():
     cards = _plan_section(absent={const.SENSOR_NG_DECISION_EXPLANATION})
-    assert len(cards) == 3
+    assert len(cards) == 4
     assert EXPLANATION not in _all_text(cards)
 
 
@@ -112,7 +117,7 @@ def test_only_core_cards_in_the_section():
 
 def test_blocking_card_uses_the_real_reason_key_in_both_languages():
     assert generator.BLOCKED_UNCONFIRMED_TARIFFS in REASON_KEYS
-    blocked = _plan_section()[2]
+    blocked = _plan_section()[3]
     assert blocked["conditions"] == [
         {
             "condition": "state",
@@ -169,7 +174,8 @@ def test_decision_template_uses_the_explanation_attributes_of_the_code():
     import re
 
     attrs = set(re.findall(r"state_attr\('" + EXPLANATION + r"', '(\w+)'\)", template))
-    assert attrs == set(generator.EXPLANATION_ATTRS)
+    # The English card reads text_full_en only; the Dutch card reads text_full_nl.
+    assert attrs | {"text_full_nl"} == set(generator.EXPLANATION_ATTRS)
 
 
 def _render(template, entity_states):
@@ -236,7 +242,7 @@ def test_upcoming_template_renders_and_skips_idle_rows():
     assert "t1" not in lines[0]
     assert "Charge from grid, 1.00 kWh, 0.250 EUR/kWh" in lines[0]
     assert "Charge from solar" in lines[1]
-    assert "Export, 1.00 kWh, 0.300 EUR/kWh" in lines[2]
+    assert "Export (battery discharge), 1.00 kWh, 0.300 EUR/kWh" in lines[2]
 
 
 def _soc_states(soc, reserve, action="charge"):
@@ -285,6 +291,81 @@ def test_decision_template_renders_with_and_without_benefit(benefit):
     out = _render(_plan_section()[0]["content"], states)
     assert "Charging now" in out
     assert ("0.46 EUR" in out) == (benefit is not None)
+
+
+ACTION_WORDS = {
+    "nl": {
+        "hold": "Vasthouden",
+        "charge": "Laden",
+        "discharge": "Ontladen",
+        "curtail": "Zonnestroom begrenzen",
+        "self_consume": "Batterij dekt huisverbruik",
+        "native": "Eigen modus omvormer",
+        "export": "Terugleveren",
+    },
+    "en": {
+        "hold": "Hold",
+        "charge": "Charge",
+        "discharge": "Discharge",
+        "curtail": "Curtail solar",
+        "self_consume": "Battery covers house load",
+        "native": "Inverter own mode",
+        "export": "Export",
+    },
+}
+
+
+def _card_out(language, attrs, state="Short line."):
+    states = {
+        EXPLANATION: {"state": state, "attrs": attrs},
+        REASON: {"state": "ok", "attrs": {}},
+        PLAN: {"state": "0", "attrs": {}},
+    }
+    return _render(_plan_section(language=language)[0]["content"], states)
+
+
+@pytest.mark.parametrize("language", ["nl", "en"])
+@pytest.mark.parametrize("action", list(ACTION_WORDS["en"]))
+def test_decision_card_shows_the_action_in_the_dashboard_language(language, action):
+    out = _card_out(language, {"action": action})
+    assert f"{ACTION_WORDS[language][action]}\n" in out
+    assert f"**{TITLES[language]['plan_label_action']}:** {action}\n" not in out
+
+
+def test_decision_card_prints_an_unknown_action_raw():
+    out = _card_out("nl", {"action": "mystery"})
+    assert f"**{TITLES['nl']['plan_label_action']}:** mystery\n" in out
+
+
+@pytest.mark.parametrize(
+    ("language", "attrs", "shown"),
+    [
+        (
+            "nl",
+            {"text_full_nl": "Volledige uitleg.", "text_full_en": "Full."},
+            "Volledige uitleg.",
+        ),
+        ("en", {"text_full_nl": "Volledige uitleg.", "text_full_en": "Full."}, "Full."),
+    ],
+)
+def test_decision_card_shows_the_full_explanation_when_it_differs(
+    language, attrs, shown
+):
+    out = _card_out(language, {"action": "hold", **attrs})
+    assert shown in out
+    assert out.count(shown) == 1
+    other = "Full." if language == "nl" else "Volledige uitleg."
+    assert other not in out
+
+
+@pytest.mark.parametrize("full", ["Short line.", "  Short line. ", "", None, 5])
+def test_decision_card_adds_no_line_when_full_is_equal_missing_or_empty(full):
+    attrs = {"action": "hold"}
+    if full is not None:
+        attrs["text_full_en"] = full
+    out = _card_out("en", attrs)
+    assert out.count("Short line.") == 1
+    assert "None" not in out
 
 
 def _reserve_cards():
@@ -355,6 +436,7 @@ def test_upcoming_merges_self_consume_discharge_into_one_block():
     out, lines = _upcoming_lines(
         [_sc(900, -0.41, soc=50.0), _sc(1800, -1.35, soc=40.0)]
     )
+    lines = [x.split(" | ")[0] for x in lines]  # the benefit suffix: #4529
     assert lines == [
         "- t900\u2013t2700 Battery covers house load, \u2248 0.44 kWh, "
         "expected SoC 40 %"
@@ -427,6 +509,7 @@ def test_upcoming_shows_self_consume_from_real_lp_series_rows():
     out = env.from_string(_plan_section()[1]["content"]).render()
     start = int(anchor.timestamp())
     lines = [x for x in out.splitlines() if x.startswith("- ")]
+    lines = [x.split(" | ")[0] for x in lines]  # the benefit suffix: #4529
     assert lines == [
         f"- t{start}\u2013t{start + 1800} Battery covers house load, \u2248 0.75 kWh"
     ]
@@ -643,14 +726,17 @@ def test_upcoming_self_consume_run_ends_before_a_grid_charge_in_time_order():
 
 def test_upcoming_self_consume_run_at_series_end_is_flushed():
     _, lines = _upcoming_lines([_sc(900, 0.0, action="hold"), _sc(1800, -1.0)])
+    lines = [x.split(" | ")[0] for x in lines]  # the benefit suffix: #4529
     assert lines == ["- t1800\u2013t2700 Battery covers house load, \u2248 0.25 kWh"]
 
 
 def test_upcoming_skips_a_past_self_consume_quarter_without_starting_a_run():
     # now() is 0: a run in progress (start <= now) is shown in the now-line only.
     _, lines = _upcoming_lines([_sc(-1800, -4.0), _sc(-900, -1.0), _sc(0, -2.0)])
+    lines = [x.split(" | ")[0] for x in lines]  # the benefit suffix: #4529
     assert lines == ["- t0\u2013t900 Battery covers house load, \u2248 0.50 kWh"]
     _, lines = _upcoming_lines([_sc(-1800, -4.0), _sc(900, -2.0)])
+    lines = [x.split(" | ")[0] for x in lines]
     assert lines == ["- t900\u2013t1800 Battery covers house load, \u2248 0.50 kWh"]
 
 
@@ -734,6 +820,7 @@ def test_upcoming_finds_the_natural_deficit_block_in_real_lp_series_rows():
     battery_kwh = abs(rows[0]["battery_kw"]) * 0.25
     lines = [x for x in out.splitlines() if x.startswith("- ")]
     # The deficit quarter is one block; the PV-surplus charge is a separate line.
+    lines = [x.split(" | ")[0] for x in lines]  # the benefit suffix: #4529
     assert lines[0] == (
         f"- t{start}\u2013t{start + 900} Battery covers house load, "
         f"\u2248 {battery_kwh:.2f} kWh"
@@ -742,7 +829,7 @@ def test_upcoming_finds_the_natural_deficit_block_in_real_lp_series_rows():
 
 
 def _fallback():
-    return _plan_section()[3]
+    return _plan_section()[4]
 
 
 def test_fallback_card_is_gated_on_unconfirmed_tariffs_and_names_the_fields():
@@ -1011,7 +1098,7 @@ def test_now_line_shows_hold_and_the_export_only_in_the_next_actions():
 def test_now_line_shows_the_current_export_with_power_and_not_in_the_list():
     quarters = [_row(0, "export", -3.0), _row(900, "hold", 0.0)]
     now_line, lines = _render_cards(quarters, now=899)
-    assert now_line == f"**{NOW_LABEL}:** Export, 3.0 kW"
+    assert now_line == f"**{NOW_LABEL}:** Export (battery discharge), 3.0 kW"
     assert lines == []
 
 
@@ -1039,6 +1126,7 @@ def test_self_consume_run_in_progress_is_only_in_the_now_line():
     quarters = [_sc(0, -1.0), _sc(900, -1.0), _sc(1800, 0.0, action="hold")]
     now_line, lines = _render_cards(quarters, now=100)
     assert "Battery covers house load, 1.0 kW" in now_line
+    lines = [x.split(" | ")[0] for x in lines]  # the benefit suffix: #4529
     assert lines == ["- t900\u2013t1800 Battery covers house load, \u2248 0.25 kWh"]
 
 
@@ -1096,3 +1184,312 @@ def test_now_line_is_absent_without_the_plan_series():
     cards = _plan_section(absent=(const.SENSOR_LP_PLAN_SERIES,))
     assert NOW_LABEL not in cards[0]["content"]
     assert "@" not in cards[0]["content"]
+
+
+def _decision_out(attrs, lang="en"):
+    states = {
+        EXPLANATION: {"state": "Holding", "attrs": {"action": "hold", **attrs}},
+        REASON: {"state": "ok", "attrs": {}},
+        PLAN: {"state": "0", "attrs": {}},
+    }
+    return _render(_plan_section(language=lang)[0]["content"], states)
+
+
+@pytest.mark.parametrize(
+    ("attrs", "lang", "expected"),
+    [
+        (
+            {"alternative": "", "benefit_eur": None, "reasons": ["no_alternative"]},
+            "en",
+            "**Best alternative:** not calculated (no alternative to compare with)",
+        ),
+        (
+            {"alternative": "", "benefit_eur": None, "reasons": ["no_alternative"]},
+            "nl",
+            "niet berekend (geen alternatief om mee te vergelijken)",
+        ),
+        (
+            {"alternative": "hold", "benefit_eur": None, "reasons": ["no_cost_input"]},
+            "en",
+            "**Benefit (estimate):** not calculated (no cost input)",
+        ),
+        (
+            {
+                "alternative": "hold",
+                "benefit_eur": None,
+                "held_at_reserve": True,
+                "reasons": ["missing_vat"],
+            },
+            "en",
+            "**Benefit (estimate):** not calculated (battery held at the reserve)",
+        ),
+        (
+            {"alternative": "", "benefit_eur": None, "reasons": []},
+            "en",
+            "**Best alternative:** not calculated (no reason reported)",
+        ),
+        (
+            {"alternative": "", "benefit_eur": None, "reasons": ["brand_new"]},
+            "en",
+            "not calculated (no reason reported (brand_new))",
+        ),
+        (
+            {"alternative": "", "benefit_eur": None},
+            "en",
+            "**Benefit (estimate):** not calculated (no reason reported)",
+        ),
+    ],
+)
+def test_decision_card_shows_not_calculated_with_reason(attrs, lang, expected):
+    out = _decision_out(attrs, lang)
+    assert expected in out
+    assert "None" not in out
+
+
+def test_decision_card_numeric_benefit_and_alternative_unchanged():
+    out = _decision_out(
+        {
+            "alternative": "hold",
+            "benefit_eur": 0.4567,
+            "held_at_reserve": True,
+            "reasons": ["missing_vat"],
+        }
+    )
+    assert "**Best alternative:** hold" in out
+    assert "**Benefit (estimate):** 0.46 EUR" in out
+    assert "not calculated" not in out
+
+
+def test_every_reason_code_in_source_has_a_card_text():
+    import re
+    from pathlib import Path
+
+    from custom_components.alpha_ems_manager.dashboard.titles import (
+        DECISION_REASON_CODES,
+    )
+
+    root = Path(generator.__file__).resolve().parents[1] / "ems"
+    assessment = (root / "tariffs" / "assessment.py").read_text()
+    benefit = (root / "insight" / "decision_benefit.py").read_text()
+    codes = set(re.findall(r'reasons\.add\("([a-z_]+)"\)', assessment))
+    codes |= set(re.findall(r'^[A-Z_]+_REASON = "([a-z_]+)"', benefit, re.M))
+    assert len(codes) >= 12
+    for code in codes:
+        assert code in DECISION_REASON_CODES, code
+        for lang in ("en", "nl"):
+            assert f"decision_reason_{code}" in TITLES[lang], (code, lang)
+
+
+def test_decision_card_shows_best_alternative_fields():
+    out = _decision_out(
+        {
+            "alternative": "hold",
+            "benefit_eur": 0.3,
+            "best_alternative": "self_consume",
+            "best_alternative_benefit_eur": 0.21,
+            "best_alternative_reason": None,
+        }
+    )
+    assert "**Best alternative:** self_consume" in out
+    assert "**Benefit (estimate):** 0.21 EUR" in out
+
+
+def test_decision_card_best_alternative_none_uses_its_reason():
+    out = _decision_out(
+        {
+            "alternative": "hold",
+            "benefit_eur": 0.3,
+            "best_alternative": None,
+            "best_alternative_benefit_eur": None,
+            "best_alternative_reason": "recovery_charge",
+            "reasons": ["no_alternative"],
+        }
+    )
+    assert "**Best alternative:** not calculated (" in out
+    assert "**Benefit (estimate):** not calculated (" in out
+    assert TITLES["en"]["decision_reason_recovery_charge"] in out
+    assert TITLES["en"]["decision_reason_no_alternative"] not in out
+
+
+def test_decision_card_unknown_best_alternative_reason_has_fallback():
+    out = _decision_out({"best_alternative_reason": "brand_new"})
+    assert "(" + TITLES["en"]["decision_reason_other"] + " (brand_new))" in out
+
+
+def test_every_reason_code_p2246_emits_is_in_decision_reason_codes():
+    import importlib
+
+    from custom_components.alpha_ems_manager.dashboard.titles import (
+        DECISION_REASON_CODES,
+    )
+
+    db = importlib.import_module(
+        "custom_components.alpha_ems_manager.ems.insight.decision_benefit"
+    )
+
+    for code in (
+        db.CLAMPED_REASON,
+        db.NO_ALTERNATIVE_REASON,
+        db.NEGATIVE_BENEFIT_REASON,
+        db.RECOVERY_REASON,
+        db.NO_COST_INPUT_REASON,
+        db.NO_HOLD_RUN_REASON,
+    ):
+        assert code in DECISION_REASON_CODES, code
+    assert "recovery_charge" in DECISION_REASON_CODES
+    assert "no_cost_input" in DECISION_REASON_CODES
+
+
+# --- #4529: best alternative and benefit per upcoming line ---------------------
+
+
+def _render_upcoming(rows, language="en"):
+    from datetime import UTC, datetime
+
+    from tests.test_lp_plan_series import ANCHOR
+
+    env = Environment()
+    states = {PLAN: {"state": "x", "attrs": {"quarters": rows, "step_minutes": 15}}}
+    env.globals["states"] = lambda e: states[e]["state"]
+    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["as_timestamp"] = lambda v: (
+        datetime.fromisoformat(v).timestamp() if isinstance(v, str) else v
+    )
+    env.globals["now"] = lambda: ANCHOR.astimezone(UTC).isoformat()
+    env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
+    out = env.from_string(_plan_section(language=language)[1]["content"]).render()
+    return [x for x in out.splitlines() if x.startswith("- ")]
+
+
+def _alt_rows(start, specs):
+    """Hand-made self_consume rows: (alternative, benefit, reason) per row."""
+    return [
+        {
+            "start": start + 900 * i,
+            "action": "self_consume",
+            "battery_kw": -1.0,
+            "soc_pct": 50.0,
+            "best_alternative": alt,
+            "best_alternative_benefit_eur": benefit,
+            "benefit_reason": reason,
+        }
+        for i, (alt, benefit, reason) in enumerate(specs)
+    ]
+
+
+def test_upcoming_lines_show_alternative_and_benefit_from_real_rows():
+    from custom_components.alpha_ems_manager.ems_plan_view import lp_series_rows
+    from tests.test_lp_plan_series import _benefit_view, _Limits
+
+    rows = lp_series_rows(_benefit_view(), _Limits())
+    lines = _render_upcoming(rows)
+    # charge (0), export (3, 4) and the self_consume quarter (7); hold is skipped
+    assert len(lines) == 4
+    for line, k in zip(lines, (0, 3, 4, 7), strict=True):
+        r = rows[k]
+        if r["best_alternative_benefit_eur"] is None:
+            assert " | not calculated (" in line
+        else:
+            assert line.endswith(
+                f" | {r['best_alternative']}: "
+                f"{r['best_alternative_benefit_eur']:.2f} EUR"
+            )
+
+
+def test_upcoming_lines_without_benefit_show_translated_reason_from_real_rows():
+    from dataclasses import replace
+
+    from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+        TariffAssessment,
+    )
+    from custom_components.alpha_ems_manager.ems_plan_view import lp_series_rows
+    from tests.test_lp_plan_series import _benefit_view, _Limits
+
+    unconfirmed = replace(
+        _benefit_view(), tariff_assessment=TariffAssessment(False, ("missing_vat",))
+    )
+    lines = _render_upcoming(lp_series_rows(unconfirmed, _Limits()))
+    assert lines and all(" | not calculated (VAT missing)" in x for x in lines)
+    lines = _render_upcoming(lp_series_rows(unconfirmed, _Limits()), language="nl")
+    assert all(" | niet berekend (btw ontbreekt)" in x for x in lines)
+
+    no_wear = replace(_benefit_view(), wear_eur_per_ac_kwh=None)
+    lines = _render_upcoming(lp_series_rows(no_wear, _Limits()))
+    assert lines and all(" | not calculated (no cost input)" in x for x in lines)
+
+    unknown = replace(
+        _benefit_view(), tariff_assessment=TariffAssessment(False, ("brand_new",))
+    )
+    lines = _render_upcoming(lp_series_rows(unknown, _Limits()))
+    assert all("not calculated (no reason reported (brand_new))" in x for x in lines)
+
+
+def test_upcoming_self_consume_run_shows_the_summed_benefit():
+    from tests.test_lp_plan_series import ANCHOR
+
+    start = int(ANCHOR.timestamp()) + 900
+    rows = _alt_rows(start, [("hold", 0.10, None), ("hold", 0.25, None)])
+    rows = [dict(r, start=_iso(r["start"])) for r in rows]
+    lines = _render_upcoming(rows)
+    assert len(lines) == 1
+    assert "Battery covers house load" in lines[0]
+    assert lines[0].endswith(" | hold: 0.35 EUR")
+
+
+def _iso(ts):
+    from datetime import UTC, datetime
+
+    return datetime.fromtimestamp(ts, UTC).isoformat()
+
+
+def test_upcoming_self_consume_run_with_a_none_is_not_calculated():
+    from tests.test_lp_plan_series import ANCHOR
+
+    start = int(ANCHOR.timestamp()) + 900
+    rows = _alt_rows(
+        start,
+        [("hold", 0.10, None), (None, None, "missing_vat"), ("hold", 0.25, None)],
+    )
+    rows = [dict(r, start=_iso(r["start"])) for r in rows]
+    lines = _render_upcoming(rows)
+    assert len(lines) == 1
+    assert lines[0].endswith(" | not calculated (VAT missing)")
+    assert "0.35" not in lines[0] and "0.10" not in lines[0]
+
+
+def test_upcoming_run_with_a_none_first_row_and_mixed_alternatives():
+    from tests.test_lp_plan_series import ANCHOR
+
+    start = int(ANCHOR.timestamp()) + 900
+    first_none = _alt_rows(start, [(None, None, "no_cost_input"), ("hold", 0.2, None)])
+    lines = _render_upcoming([dict(r, start=_iso(r["start"])) for r in first_none])
+    assert lines[0].endswith(" | not calculated (no cost input)")
+    mixed = _alt_rows(start, [("hold", 0.1, None), ("export", 0.2, None)])
+    lines = _render_upcoming([dict(r, start=_iso(r["start"])) for r in mixed])
+    assert lines[0].endswith(" | -: 0.30 EUR")
+
+
+def test_upcoming_lines_tolerate_rows_without_the_benefit_keys():
+    from tests.test_lp_plan_series import ANCHOR
+
+    start = int(ANCHOR.timestamp()) + 900
+    row = {
+        "start": _iso(start),
+        "action": "charge",
+        "battery_kw": 1.0,
+        "import_kw": 1.0,
+        "import_price": 0.2,
+        "soc_pct": 40.0,
+    }
+    lines = _render_upcoming([row])
+    assert lines[0].endswith(" | not calculated (no reason reported)")
+
+
+def test_upcoming_template_reason_texts_cover_every_code_in_both_languages():
+    for language in ("en", "nl"):
+        content = _plan_section(language=language)[1]["content"]
+        assert "@" not in content
+        for code in generator.DECISION_REASON_CODES:
+            assert f"'{code}': '{TITLES[language]['decision_reason_' + code]}'" in (
+                content
+            )

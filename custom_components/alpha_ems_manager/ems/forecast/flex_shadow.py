@@ -632,12 +632,35 @@ def indicative_eur(
     return round(eur - eur * corrected / raw, 4)
 
 
+def indicative_eur_price_based(
+    row: Mapping[str, Any], mean_price_eur_per_kwh: Any
+) -> float | None:
+    """Price-weighted euro saving of the corrected base series for one day.
+
+    Independent of the regret split: ``(raw_abs_err - corrected_abs_err) *
+    mean import price``. A kWh error times a daily mean price ignores when in
+    the day the error fell, so it is a rough indicator. None when the shadow
+    row fields or the price are missing.
+    """
+    price = _number(mean_price_eur_per_kwh)
+    errors = day_errors(row) if isinstance(row, Mapping) else None
+    if price is None or errors is None:
+        return None
+    return round((errors[0] - errors[1]) * price, 4)
+
+
 def indicative_eur_block(
     rows: Iterable[Mapping[str, Any]],
     window_days: Sequence[str],
     forecast_load_eur: Mapping[str, Any] | None,
+    mean_price_by_day: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Per-window-day indicative euro effect; read-only, never raises."""
+    """Per-window-day indicative euro effect; read-only, never raises.
+
+    With ``mean_price_by_day`` every day also carries the price-based figure
+    (``mean_price_eur_per_kwh``, ``saving_eur_price_based``) and the block its
+    total; without it the output is unchanged.
+    """
     by_day: dict[str, Mapping[str, Any]] = {}
     try:
         for row in rows:
@@ -651,16 +674,32 @@ def indicative_eur_block(
         eur = _number(eur_map.get(day))
         errors = day_errors(by_day[day]) if day in by_day else None
         saving = indicative_eur(eur, *errors) if errors is not None else None
-        days.append(
-            {
-                "day": day,
-                "forecast_load_eur": eur if saving is not None else None,
-                "saving_eur": saving,
-            }
-        )
+        entry: dict[str, Any] = {
+            "day": day,
+            "forecast_load_eur": eur if saving is not None else None,
+            "saving_eur": saving,
+        }
+        if mean_price_by_day is not None:
+            price = _number(mean_price_by_day.get(day))
+            entry["mean_price_eur_per_kwh"] = price
+            entry["saving_eur_price_based"] = (
+                indicative_eur_price_based(by_day[day], price)
+                if day in by_day
+                else None
+            )
+        days.append(entry)
     savings = [d["saving_eur"] for d in days if d["saving_eur"] is not None]
-    return {
+    out: dict[str, Any] = {
         "label": "indicative, apportioned",
         "days": days,
         "total_saving_eur": round(sum(savings), 4) if savings else None,
     }
+    if mean_price_by_day is not None:
+        priced = [
+            d["saving_eur_price_based"]
+            for d in days
+            if d["saving_eur_price_based"] is not None
+        ]
+        out["price_based_label"] = "indicative, price-weighted"
+        out["total_saving_eur_price_based"] = round(sum(priced), 4) if priced else None
+    return out

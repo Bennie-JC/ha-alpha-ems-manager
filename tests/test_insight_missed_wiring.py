@@ -18,12 +18,19 @@ pytest.importorskip("highspy")
 from custom_components.alpha_ems_manager import diagnostics
 from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    CONF_REGRET_GAP_TOLERANT_ISSUED,
+    CONF_REGRET_ISSUED_MIN_COVERAGE,
+    clamp_regret_min_coverage,
 )
+from custom_components.alpha_ems_manager.ems.assets.battery import BatterySpec
+from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
 from custom_components.alpha_ems_manager.ems.insight.missed import (
     CurtailValue,
     MissedReport,
 )
+from custom_components.alpha_ems_manager.ems.optimizer import Problem, solve_plan
 from custom_components.alpha_ems_manager.ems_insight_inputs import PRICE_CAPTURE_DAYS
+from custom_components.alpha_ems_manager.ems_runtime import finance_regime
 from custom_components.alpha_ems_manager.ems_runtime import missed as missed_mod
 from custom_components.alpha_ems_manager.storage import DayRecord, interval_start_utc
 
@@ -274,6 +281,122 @@ def test_day_close_without_issued_plans_marks_the_split_unavailable() -> None:
     assert regret["failure_reasons"]["issued"] == "no_issued_plan"
     assert "value" in regret["regret_eur"]
     assert "value" in days["evaluation"]["realised_cost_eur"]
+
+
+_ZERO_WEAR = {CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.0}
+
+
+def _gap_close(values: list[float | None], **options: Any) -> dict[str, Any]:
+    coord = _coord(_record(), options={**_ZERO_WEAR, **options})
+    coord.evidence_store = _Evidence({DAY.isoformat(): {"plans": _plans(values)}})
+    _run(coord)
+    return coord.evidence_store.days[DAY.isoformat()]["regret"]
+
+
+_GAP = [0.0, 0.0, None, 0.0, 0.0, 0.0]  # 5 of 6 quarters = 0.833
+
+
+def test_gap_off_by_default_keeps_no_issued_plan_and_adds_no_keys() -> None:
+    regret = _gap_close(_GAP)
+    assert regret["split"] == "unavailable"
+    assert regret["failure_reasons"]["issued"] == "no_issued_plan"
+    assert "issued_coverage" not in regret
+    assert "issued_filled_quarters" not in regret
+    off = _gap_close(_GAP, **{CONF_REGRET_GAP_TOLERANT_ISSUED: False})
+    assert off == regret
+
+
+def test_gap_on_computes_the_split_and_the_planned_cost() -> None:
+    regret = _gap_close(_GAP, **{CONF_REGRET_GAP_TOLERANT_ISSUED: True})
+    assert regret["split"] == "computed"
+    assert regret["steps"]["issued"]["label"] != "not computed"
+    assert isinstance(regret["steps"]["issued"]["value"], float)
+    assert regret["issued_filled_quarters"] == 1
+    assert regret["issued_coverage"] == pytest.approx(5 / 6, abs=1e-3)
+    full = _gap_close([0.0] * 6)
+    assert regret["steps"]["issued"]["value"] == full["steps"]["issued"]["value"]
+
+
+def test_gap_on_below_the_minimum_reports_the_reason_and_counts() -> None:
+    regret = _gap_close(
+        [0.0, 0.0, None, None, 0.0, 0.0],
+        **{CONF_REGRET_GAP_TOLERANT_ISSUED: True},
+    )
+    assert regret["split"] == "unavailable"
+    assert regret["failure_reasons"]["issued"] == "issued_coverage_below_min"
+    assert regret["issued_filled_quarters"] == 2
+    assert regret["issued_coverage"] == pytest.approx(4 / 6, abs=1e-3)
+    lowered = _gap_close(
+        [0.0, 0.0, None, None, 0.0, 0.0],
+        **{CONF_REGRET_GAP_TOLERANT_ISSUED: True, CONF_REGRET_ISSUED_MIN_COVERAGE: 0.5},
+    )
+    assert lowered["split"] == "computed"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("x", 0.8),
+        (None, 0.8),
+        (float("nan"), 0.8),
+        (float("inf"), 0.8),
+        (0.1, 0.5),
+        (7, 1.0),
+        (0.9, 0.9),
+    ],
+)
+def test_min_coverage_falls_back_or_clamps(raw: Any, expected: float) -> None:
+    assert clamp_regret_min_coverage(raw) == expected
+
+
+def test_invalid_stored_coverage_uses_the_default_in_the_close() -> None:
+    # 4 of 6 = 0.667 < the 0.8 default that a non-numeric value falls back to.
+    regret = _gap_close(
+        [0.0, 0.0, None, None, 0.0, 0.0],
+        **{CONF_REGRET_GAP_TOLERANT_ISSUED: True, CONF_REGRET_ISSUED_MIN_COVERAGE: "x"},
+    )
+    assert regret["failure_reasons"]["issued"] == "issued_coverage_below_min"
+
+
+def _night_problem() -> Problem:
+    n = 8
+    return Problem(
+        steps=n,
+        step_h=0.25,
+        import_price=[0.10] * 4 + [0.40] * 4,
+        export_price=[0.05] * n,
+        load_kwh=[0.5] * n,
+        pv_kwh=[0.0] * n,
+        battery=BatterySpec(capacity_kwh=10.0, min_soc_frac=0.1, max_soc_frac=0.95),
+        inverter=InverterSpec(max_ac_kw=5.0, curtail_supported=False),
+        soc0_kwh=3.0,
+    )
+
+
+def _rows(plan: Any) -> list[tuple[float, float, float]]:
+    return [(s.charge_ac_kwh, s.discharge_ac_kwh, s.soc_kwh) for s in plan.steps]
+
+
+def test_default_off_keeps_battery_plan_and_reserve() -> None:
+    """The retrospective close never feeds the executed plan: rows and reserve equal."""
+    problem = _night_problem()
+    before = solve_plan(problem)
+    reserve_before = problem.battery.min_soc_frac
+    inputs_before = (
+        list(problem.import_price),
+        list(problem.load_kwh),
+        problem.soc0_kwh,
+    )
+    assert any(c > 0 for c, _, _ in _rows(before))  # a real, non-trivial plan
+    _gap_close(_GAP)  # default off, same fixture family
+    _gap_close(_GAP, **{CONF_REGRET_GAP_TOLERANT_ISSUED: True})
+    after = solve_plan(problem)
+    assert _rows(after) == _rows(before)
+    assert after.end_soc_kwh == before.end_soc_kwh
+    assert problem.battery.min_soc_frac == reserve_before
+    assert (list(problem.import_price), list(problem.load_kwh), problem.soc0_kwh) == (
+        inputs_before
+    )
 
 
 def test_a_current_reserve_adds_a_constrained_hindsight_solve() -> None:
@@ -640,7 +763,10 @@ def test_coverage_survives_a_close_that_comes_before_the_seal() -> None:
     assert coord.finance_day_store.get_row(iso) is None
 
     coord._no_battery_cost = lambda r, d, lim: (1.0, "")
+
+    coord._no_solar_no_battery_cost = lambda r, d, lim: (None, "no_prices")
     coord._conversion_loss = lambda r, d, lim: (None, None)
+    coord._day_realized_window = lambda *a, **k: None
     coord.ems_shadow = SimpleNamespace(
         net_return=SimpleNamespace(sealed_days=lambda: ())
     )
@@ -805,7 +931,9 @@ def test_seal_hook_stores_the_split_when_the_close_came_first() -> None:
     del coord.finance_day_store._days[iso]
     _run(coord)
     coord._no_battery_cost = lambda r, d, lim: (1.0, "")
+    coord._no_solar_no_battery_cost = lambda r, d, lim: (None, "no_prices")
     coord._conversion_loss = lambda r, d, lim: (None, None)
+    coord._day_realized_window = lambda *a, **k: None
     coord.ems_shadow = SimpleNamespace(
         net_return=SimpleNamespace(sealed_days=lambda: ())
     )
@@ -1105,6 +1233,37 @@ def test_planned_cost_diagnosis_issued_plan_present_shows_the_value() -> None:
     assert "planned_net_cost_eur" not in _split_row(coord)["reasons"]
 
 
+def _gap_planned(values: list[float | None], on: bool) -> tuple[Any, Any, Any]:
+    coord = _finance_coord(_Evidence({DAY.isoformat(): {"plans": _plans(values)}}))
+    coord.entry.options[CONF_REGRET_GAP_TOLERANT_ISSUED] = on
+    _reseal_without_plan(coord)
+    _run(coord)
+    day, counts = _planned_diag(coord)
+    return coord, day, counts
+
+
+def test_gap_tolerant_option_fills_planned_cost_and_shows_the_coverage() -> None:
+    gap = [0.0, 0.0, None, 0.0, 0.0, 0.0]
+    _, off_day, _ = _gap_planned(gap, False)
+    assert off_day["planned_net_cost_eur"] is None
+    assert off_day["planned_cost_reason"] == "no_issued_plan"
+    assert off_day["issued_coverage"] is None
+    _, day, counts = _gap_planned(gap, True)
+    assert isinstance(day["planned_net_cost_eur"], float)
+    assert day["issued_filled_quarters"] == 1
+    assert day["issued_coverage"] == pytest.approx(5 / 6, abs=1e-3)
+    assert counts == {"has_value": 1}
+
+
+def test_gap_below_the_minimum_shows_the_reason_and_counts_in_diagnostics() -> None:
+    _, day, counts = _gap_planned([0.0, 0.0, None, None, 0.0, 0.0], True)
+    assert day["planned_net_cost_eur"] is None
+    assert day["planned_cost_reason"] == "issued_coverage_below_min"
+    assert day["issued_filled_quarters"] == 2
+    assert day["issued_coverage"] == pytest.approx(4 / 6, abs=1e-3)
+    assert counts == {"issued_coverage_below_min": 1}
+
+
 def test_planned_cost_diagnosis_no_issued_plan_shows_the_stored_reason() -> None:
     coord = _finance_coord(_Evidence({DAY.isoformat(): {}}))
     _reseal_without_plan(coord)
@@ -1136,3 +1295,193 @@ def test_planned_cost_diagnosis_does_not_change_the_stored_row() -> None:
     before = repr(_split_row(coord))
     _planned_diag(coord)
     assert repr(_split_row(coord)) == before
+
+
+def test_apply_regime_fills_once() -> None:
+    coord = _finance_coord()
+    store = coord.finance_day_store
+    iso = DAY.isoformat()
+    assert finance_regime.apply_regime(coord, iso) is True
+    row = store.get_row(iso)
+    assert row["regime"] == finance_regime.regime_of(DAY)
+    assert row["data_source"] == "sealed"
+    # A second call and a different stored value are not overwritten.
+    assert finance_regime.apply_regime(coord, iso) is False
+    store._days[iso]["regime"] = "custom"
+    assert finance_regime.apply_regime(coord, iso) is False
+    assert store.get_row(iso)["regime"] == "custom"
+    assert finance_regime.regime_of(date(2026, 12, 31)) != missed_mod.regime_of(
+        date(2027, 1, 1)
+    )
+    assert finance_regime.apply_regime(coord, "2020-01-01") is False  # unknown day
+
+
+# --- planned-cost repair pass (option regret_gap_tolerant_issued) -----------
+
+_REPAIR_GAP = [0.0, 0.0, None, 0.0, 0.0, 0.0]
+
+
+def _repair_coord(values: list[float | None] = _REPAIR_GAP) -> Any:
+    """A coordinator whose sealed row was closed with the option off."""
+    coord = _finance_coord(_Evidence({DAY.isoformat(): {"plans": _plans(values)}}))
+    coord.entry.options[CONF_REGRET_GAP_TOLERANT_ISSUED] = False
+    _reseal_without_plan(coord)
+    _run(coord)
+    assert _split_row(coord)["reasons"]["planned_net_cost_eur"] == "no_issued_plan"
+    return coord
+
+
+def _repair(coord: Any) -> int:
+    return asyncio.run(missed_mod.async_repair_planned_cost(coord, TZ))
+
+
+def _snapshot(coord: Any) -> tuple[Any, Any]:
+    import copy
+
+    return (
+        copy.deepcopy(coord.finance_day_store._days),
+        copy.deepcopy(coord.evidence_store.days),
+    )
+
+
+def test_repair_off_leaves_rows_byte_identical() -> None:
+    coord = _repair_coord()
+    before = _snapshot(coord)
+    assert _repair(coord) == 0
+    assert _snapshot(coord) == before
+    assert coord.hass.tasks == []
+
+
+def test_repair_on_fills_a_no_issued_plan_row_and_keeps_the_first_reason() -> None:
+    coord = _repair_coord()
+    coord.entry.options[CONF_REGRET_GAP_TOLERANT_ISSUED] = True
+    assert _repair(coord) == 1
+    row = _split_row(coord)
+    assert isinstance(row["planned_net_cost_eur"], float)
+    assert "planned_net_cost_eur" not in row["reasons"]
+    assert row["reasons"]["planned_net_cost_eur_previous"] == "no_issued_plan"
+    day, counts = _planned_diag(coord)
+    assert day["previous_reason"] == "no_issued_plan"
+    assert day["missing_input"] is None
+    assert counts == {"has_value": 1}
+
+
+def test_repair_twice_is_idempotent() -> None:
+    coord = _repair_coord()
+    coord.entry.options[CONF_REGRET_GAP_TOLERANT_ISSUED] = True
+    _repair(coord)
+    after_first = _snapshot(coord)
+    assert _repair(coord) == 0
+    assert _snapshot(coord) == after_first
+
+
+def test_repair_keeps_a_specific_reason_and_never_writes_zero() -> None:
+    coord = _repair_coord([0.0, 0.0, None, None, 0.0, 0.0])
+    coord.entry.options[CONF_REGRET_GAP_TOLERANT_ISSUED] = True
+    assert _repair(coord) == 0
+    row = _split_row(coord)
+    assert row["planned_net_cost_eur"] is None
+    assert row["reasons"]["planned_net_cost_eur"] == "issued_coverage_below_min"
+    assert row["reasons"]["planned_net_cost_eur_previous"] == "no_issued_plan"
+    again = _snapshot(coord)
+    _repair(coord)
+    assert _snapshot(coord) == again
+
+
+def test_repair_does_not_duplicate_or_corrupt_sections() -> None:
+    coord = _repair_coord()
+    sections_before = set(coord.evidence_store.days[DAY.isoformat()])
+    coord.entry.options[CONF_REGRET_GAP_TOLERANT_ISSUED] = True
+    _repair(coord)
+    assert list(coord.evidence_store.days) == [DAY.isoformat()]
+    sections = coord.evidence_store.days[DAY.isoformat()]
+    assert set(sections) == sections_before
+    for name in ("regret", "evaluation", "plans"):
+        assert isinstance(sections[name], dict) and sections[name]
+    assert sections["regret"]["split"] == "computed"
+    assert len(coord.finance_day_store.rows()) == 1
+
+
+def test_repair_skips_days_without_a_record_and_caps_at_seven() -> None:
+    coord = _repair_coord()
+    coord.store.days.clear()
+    assert missed_mod.repairable_planned_cost_days(coord) == []
+    coord.store.days[DAY] = _record()
+    assert missed_mod.repairable_planned_cost_days(coord) == [DAY]
+    store = coord.finance_day_store
+    for i in range(1, 10):
+        d = DAY - timedelta(days=i)
+        row = dict(store.get_row(DAY.isoformat()))
+        row["date"] = d.isoformat()
+        store._days[d.isoformat()] = row
+        coord.store.days[d] = _record()
+    days = missed_mod.repairable_planned_cost_days(coord)
+    assert len(days) == 7 and days[-1] == DAY
+
+
+def test_repair_runs_days_one_after_another_and_never_raises() -> None:
+    coord = _repair_coord()
+    coord.entry.options[CONF_REGRET_GAP_TOLERANT_ISSUED] = True
+    store = coord.finance_day_store
+    row = dict(store.get_row(DAY.isoformat()))
+    row["date"] = (DAY - timedelta(days=1)).isoformat()
+    store._days[row["date"]] = row
+    coord.store.days[DAY - timedelta(days=1)] = _record()
+    active = 0
+    peak = 0
+    order: list[date] = []
+
+    async def fake_close(c: Any, day: date, tz: Any) -> None:
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        order.append(day)
+        await asyncio.sleep(0)
+        active -= 1
+        if day == DAY:
+            raise RuntimeError("boom")
+
+    with patch.object(missed_mod, "async_close_day", fake_close):
+        _repair(coord)
+    assert order == [DAY - timedelta(days=1), DAY]
+    assert peak == 1
+    assert _repair(SimpleNamespace(entry=None)) == 0
+
+
+def test_diagnosis_names_only_what_is_observed() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _missing_planned_cost_input as missing,
+    )
+
+    ev = _Evidence()
+    assert missing(ev, "d") == "regret_record_absent"
+    ev.days["d"] = {"regret": {"steps": {"issued": {"value": 1.0}}}}
+    assert missing(ev, "d") == "unknown"  # computed but row null: undecided
+    ev.days["d"] = {
+        "regret": {
+            "steps": {"issued": {"value": None}},
+            "failure_reasons": {"issued": "no_issued_plan"},
+        }
+    }
+    assert missing(ev, "d") == "issued_step_failed"
+    ev.days["d"] = {"regret": {"steps": {}, "split": "unavailable"}}
+    assert missing(ev, "d") == "split_not_computed"
+    ev.days["d"] = {"regret": {"steps": {}, "split": "computed"}}
+    assert missing(ev, "d") == "unknown"
+    assert missing(SimpleNamespace(get_day=None), "d") == "unknown"
+
+
+def test_planned_cost_diagnosis_entry_key_set_is_pinned() -> None:
+    coord = _finance_coord(_Evidence({DAY.isoformat(): {"plans": _plans([0.0] * 6)}}))
+    _reseal_without_plan(coord)
+    day, _ = _planned_diag(coord)
+    assert set(day) == {
+        "day",
+        "planned_net_cost_eur",
+        "planned_cost_reason",
+        "issued_plan",
+        "issued_filled_quarters",
+        "issued_coverage",
+        "missing_input",
+    }
+    assert day["missing_input"] == "regret_record_absent"

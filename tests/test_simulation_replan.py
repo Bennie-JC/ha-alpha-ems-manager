@@ -203,3 +203,16 @@ def test_alternative_forecast_load_changes_only_the_forecast_hours(bundle):
 def test_forecast_load_length_is_checked(bundle):
     with pytest.raises(replan.ReplanError):
         replan.Replanner(bundle, _assumptions(), forecast_load=[1.0])
+
+
+def test_report_names_the_four_quantities_and_the_export_basis(tmp_path):
+    assert _cli(tmp_path / "o", "--seed", "3") == 0
+    results = json.loads((tmp_path / "o" / "results.json").read_text())["results"]
+    assert results["export_basis"] == "net_grid"
+    assert "negative=export" in results["balance_basis"]
+    rows = results["hourly_balance"]
+    assert len(rows) == 6
+    for row in rows:
+        assert set(row) == {"hour", "battery_kw", "pv_kw", "house_kw", "net_grid_kw"}
+        total = row["battery_kw"] + row["pv_kw"] - row["house_kw"]
+        assert total == pytest.approx(-row["net_grid_kw"], abs=1e-4)

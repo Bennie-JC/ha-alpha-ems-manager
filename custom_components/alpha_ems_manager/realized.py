@@ -3,7 +3,8 @@
 Pure. Nothing here imports Home Assistant, and nothing here is read by the
 optimizer, the reserve, the policy, the safety gate or the control pipeline --
 which is the whole point and is asserted structurally rather than trusted. The one
-import beyond the standard library is ``const``, which is itself pure: a shared
+imports beyond the standard library are ``const`` and the pure accounting rule
+``ems.insight.accounting.curtail_spilled_export``, both pure: a shared
 vocabulary is not a dependency on a runtime.
 
 Realized is not expected
@@ -76,6 +77,7 @@ from .const import (
     LEDGER_BASIS_REVALUED,
     METERED_EXPORT_RULE,
 )
+from .ems.insight.accounting import curtail_spilled_export
 
 #: Rounding for published energies and euro figures, matching the rest of Phase 8.
 _KWH_DECIMALS = 3
@@ -1341,27 +1343,22 @@ def realized_window(
                 # Priced at the same interval's rates as everything else here, and
                 # counted only where the interval was priced at all, so the
                 # comparison is like for like.
-                # NOTE: unlike ``ems.insight.accounting.baseline_step`` this does
-                # not curtail at a negative sell price, and a missing sell price
-                # adds kWh without revenue. Sealed; pinned in
-                # tests/test_beta53_energy_value.py.
-                spilled = max(0.0, produced - load)
+                # NOTE: the spill is curtailed at a negative sell price by the
+                # same rule as ``ems.insight.accounting.baseline_step``
+                # (``curtail_spilled_export``). An interval that spills with no
+                # sell price is left out of the whole counterfactual (import,
+                # export, cost, revenue and gross load value) and only counted,
+                # so the raw totals stay like for like. Days sealed before this
+                # rule carry the old figures (write-once rows).
+                spilled = curtail_spilled_export(max(0.0, produced - load), sell)
+                if sell is None and spilled > 0.0:
+                    missing_sell_price += 1
+                    continue
                 no_battery_import += without_battery
                 no_battery_export += spilled
                 no_battery_cost += without_battery * buy
                 if sell is not None:
                     no_battery_revenue += spilled * sell
-                elif spilled > 0.0:
-                    # **Counted, because the line above silently biases two sealed
-                    # figures. beta.53.** The spilled energy is already in
-                    # ``no_battery_export`` and its revenue is not, so the
-                    # counterfactual export revenue is understated by exactly this
-                    # interval's worth and ``battery_benefit_eur`` is overstated by
-                    # the same amount. Repairing that changes a write-once sealed
-                    # figure and the recovery percentage built on it, which needs its
-                    # own release; counting it is what makes the size measurable, and
-                    # what lets the decomposition refuse to inherit it.
-                    missing_sell_price += 1
                 # World 0 for this interval, on the counterfactual's own gate: the
                 # whole house load at the price it would have been imported at.
                 gross_load_value += load * buy

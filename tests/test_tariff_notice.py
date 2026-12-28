@@ -156,7 +156,10 @@ def test_profile_terms_flag_non_blocking_unconfirmed_amounts():
     assert "fixed_monthly" in terms.unconfirmed_non_blocking
     assert "purchase_markup" not in terms.unconfirmed
     frank = profile_at(load_bundled(), "frank-energie", "dynamic", date(2027, 3, 1))
-    assert profile_terms_excl_vat(frank).unconfirmed == ()
+    # #4698: only the unconfirmed, non-blocking bonus is listed.
+    frank_terms = profile_terms_excl_vat(frank)
+    assert frank_terms.unconfirmed == ("feed_in_bonus",)
+    assert frank_terms.unconfirmed_non_blocking == ("feed_in_bonus",)
 
 
 async def test_setup_deletes_leftover_issues_of_the_retired_ids(

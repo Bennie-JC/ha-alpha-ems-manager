@@ -10,6 +10,14 @@ from typing import Any
 
 import pytest
 
+from custom_components.alpha_ems_manager.const import (
+    DISPATCH_LIMIT_EXPORT_SAFETY,
+    DISPATCH_LIMIT_GRID_LIMIT,
+    DISPATCH_LIMIT_HEADROOM,
+    DISPATCH_LIMIT_MIN_SOC,
+    DISPATCH_LIMIT_NONE,
+)
+from custom_components.alpha_ems_manager.diagnostics import _quarter_history_block
 from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
     battery_discharged_during_ev,
     ev_discharge_quarters,
@@ -222,6 +230,9 @@ HISTORY_FIELDS = {
     "export_price_eur_kwh",
     "market_price_eur_kwh",
     "grid_net_kwh",
+    "grid_net_source",
+    "grid_net_sample_mean_kwh",
+    "grid_net_samples",
     "price_estimated",
     "price_estimated_reason",
     "measured_battery_kw",
@@ -256,6 +267,10 @@ HISTORY_FIELDS = {
     "ev_charger_kw",
     "ev_charger_kwh",
     "ev_charger_reason",
+    "grid_export_target_kwh",
+    "battery_kwh",
+    "dispatch_limit_reason",
+    "dispatch_pre_clamp_kw",
 }
 
 
@@ -919,3 +934,126 @@ def test_no_plan_entry_carries_power_and_steering_and_is_kept() -> None:
     existing = {"quarters": {local.strftime("%H:%M"): row}}
     rows = missing_history_rows(existing, local.date().isoformat(), UTC)
     assert local.strftime("%H:%M") not in rows
+
+
+def _closed(tracker: PlanExecutionTrace) -> QuarterTrace:
+    tracker.sample(T0, 2000.0, 0.0)
+    closed = tracker.sample(T0 + timedelta(minutes=15), 2000.0, 0.0)
+    assert closed is not None
+    return closed
+
+
+def test_clamped_quarter_row_names_the_last_dispatch_limit() -> None:
+    tracker = PlanExecutionTrace()
+    tracker.plan(T0, -0.5, grid_export_target_kwh=2.1, row_battery_kwh=-2.5)
+    tracker.note_dispatch(T0, DISPATCH_LIMIT_EXPORT_SAFETY, -9.2)
+    tracker.note_dispatch(T0 + timedelta(minutes=1), DISPATCH_LIMIT_GRID_LIMIT, -8.0)
+    # a later unclamped tick keeps the last clamp of the quarter
+    tracker.note_dispatch(T0 + timedelta(minutes=2), DISPATCH_LIMIT_NONE, -3.0)
+    row = history_entry(_closed(tracker))
+    assert row["grid_export_target_kwh"] == 2.1
+    assert row["battery_kwh"] == -2.5
+    assert row["dispatch_limit_reason"] == DISPATCH_LIMIT_GRID_LIMIT
+    assert row["dispatch_pre_clamp_kw"] == -8.0
+    json.dumps(row, allow_nan=False)
+
+
+def test_unclamped_quarter_row_has_a_null_reason() -> None:
+    tracker = PlanExecutionTrace()
+    tracker.plan(T0, 0.5, grid_export_target_kwh=0.0, row_battery_kwh=0.5)
+    tracker.note_dispatch(T0, DISPATCH_LIMIT_NONE, 1.0)
+    row = history_entry(_closed(tracker))
+    assert row["dispatch_limit_reason"] is None
+    assert row["dispatch_pre_clamp_kw"] is None
+    assert row["battery_kwh"] == 0.5
+
+
+def test_non_finite_pre_clamp_value_is_dropped() -> None:
+    tracker = PlanExecutionTrace()
+    tracker.plan(T0, 0.5)
+    tracker.note_dispatch(T0, DISPATCH_LIMIT_MIN_SOC, float("nan"))
+    row = history_entry(_closed(tracker))
+    assert row["dispatch_limit_reason"] == DISPATCH_LIMIT_MIN_SOC
+    assert row["dispatch_pre_clamp_kw"] is None
+    json.dumps(row, allow_nan=False)
+
+
+async def test_old_format_row_without_the_keys_still_loads(
+    hass: Any, hass_storage: dict[str, Any]
+) -> None:
+    store = EmsEvidenceStore(hass, ENTRY, now=lambda: NOW)
+    await store.async_load()
+    old = history_entry(_trace())
+    for key in (
+        "grid_export_target_kwh",
+        "battery_kwh",
+        "dispatch_limit_reason",
+        "dispatch_pre_clamp_kw",
+    ):
+        del old[key]
+    new = history_entry(
+        _trace(
+            slot_start=T0 + timedelta(minutes=15),
+            grid_export_target_kwh=1.0,
+            row_battery_kwh=-1.2,
+            dispatch_limit_reason=DISPATCH_LIMIT_HEADROOM,
+            dispatch_pre_clamp_kw=-6.0,
+        )
+    )
+    store.merge_section(
+        "2030-01-01", "quarter_history", merge_quarter(None, "10:00", old)
+    )
+    store.merge_section(
+        "2030-01-01",
+        "quarter_history",
+        merge_quarter(store.get_day("2030-01-01")["quarter_history"], "10:15", new),
+    )
+    await store.async_flush()
+    fresh = EmsEvidenceStore(hass, ENTRY, now=lambda: NOW)
+    await fresh.async_load()
+    rows = fresh.recent_quarter_history(96)
+    assert "dispatch_limit_reason" not in rows[0]
+    assert rows[0].get("dispatch_limit_reason") is None
+    assert rows[1]["dispatch_limit_reason"] == DISPATCH_LIMIT_HEADROOM
+    block = _quarter_history_block(SimpleNamespace(evidence_store=fresh))
+    assert len(block["quarters"]) == 2
+    assert len(json.dumps(block)) < 20_000
+
+
+def test_history_entry_p1_integral_wins_and_keeps_the_mean() -> None:
+    """AC-1, AC-3, AC-5: a spike makes the sample mean differ from the integral."""
+    row = history_entry(
+        _trace(measured_grid_kw=2.0, grid_samples=15), grid_p1_net_kwh=0.047
+    )
+    assert row["grid_net_kwh"] == 0.047
+    assert row["grid_net_source"] == "p1_integral"
+    assert row["grid_net_sample_mean_kwh"] == 0.5
+    assert row["grid_net_samples"] == 15
+
+
+def test_history_entry_falls_back_to_the_sample_mean() -> None:
+    """AC-2, AC-7: no P1 value (low coverage or not closed yet) never raises."""
+    row = history_entry(_trace(measured_grid_kw=2.0), grid_p1_net_kwh=None)
+    assert row["grid_net_kwh"] == 0.5
+    assert row["grid_net_source"] == "sample_mean"
+    late = history_entry(_trace(measured_grid_kw=2.0), grid_p1_net_kwh=-0.1)
+    assert late["grid_net_kwh"] == -0.1
+    assert late["grid_net_source"] == "p1_integral"
+
+
+def test_history_entry_without_any_grid_value_and_keys_in_every_row() -> None:
+    """AC-2, AC-3: both unknown gives None; every row type carries the keys."""
+    from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
+        no_plan_history_entry,
+        no_trace_history_entry,
+    )
+
+    rows = [
+        history_entry(_trace(measured_grid_kw=None)),
+        no_trace_history_entry(T0),
+        no_plan_history_entry(T0, None),
+    ]
+    for row in rows:
+        assert row["grid_net_kwh"] is None
+        for key in ("grid_net_source", "grid_net_sample_mean_kwh", "grid_net_samples"):
+            assert key in row and row[key] is None

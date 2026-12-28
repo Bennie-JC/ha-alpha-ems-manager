@@ -18,6 +18,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from custom_components.alpha_ems_manager import sensor as sensor_module
+from custom_components.alpha_ems_manager.const import EXPORT_BASIS_SUPPLIER_FEED_IN
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.ems.prices.types import PriceDay
 from custom_components.alpha_ems_manager.ems_runner import _tariff_prices
@@ -717,11 +718,13 @@ def test_known_keys_keep_their_reason():
 def test_export_price_names_both_export_bases():
     attrs = attrs_of("export_price", make_coordinator())
     assert attrs["export_basis"] == "supplier_feed_in"
-    assert attrs["plan_export_basis"] == "supplier_feed_in"
+    # The fixed clock is in 2030: netting has ended, so no blend either.
+    assert attrs["plan_export_basis"] == EXPORT_BASIS_SUPPLIER_FEED_IN
 
 
-def test_export_bases_for_unresolved_supplier_follow_the_quarter_regime(monkeypatch):
-    # Unresolved supplier at a post-netting quarter: both labels name the feed-in.
+def test_export_bases_with_netting_config_and_unavailable_supplier(monkeypatch):
+    # Netting configuration, unresolved supplier: the labels follow the shown
+    # quarter (2030 here), not the configuration.
     _resolver(monkeypatch, False)
     config = make_config()
     config.supplier_id = "acme"
@@ -730,7 +733,7 @@ def test_export_bases_for_unresolved_supplier_follow_the_quarter_regime(monkeypa
     attrs = attrs_of("export_price", coord)
     assert state_of("export_price", coord) is None
     assert attrs["export_basis"] == "supplier_feed_in"
-    assert attrs["plan_export_basis"] == "supplier_feed_in"
+    assert attrs["plan_export_basis"] == EXPORT_BASIS_SUPPLIER_FEED_IN
 
 
 def test_import_price_has_no_export_basis_keys():

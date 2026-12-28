@@ -71,6 +71,23 @@ def _provider_from_forecast(monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def _fixed_clock(monkeypatch):
+    """The LP-series totals read the clock: pin it to the fixed NOW."""
+    real = sensor_module.period_totals
+    monkeypatch.setattr(
+        sensor_module,
+        "period_totals",
+        lambda view, rows, tz, now: real(view, rows, TZ, NOW),
+    )
+    real_costs = sensor_module.period_costs
+    monkeypatch.setattr(
+        sensor_module,
+        "period_costs",
+        lambda view, rows, tz, now, **kw: real_costs(view, rows, TZ, NOW, **kw),
+    )
+
+
 def _view(loads: dict[str, tuple[float, ...]] | None = None):
     steps = tuple(StepPlan(i, 0.3, 0.0, 0, 0, 0.2, 0, 0, 0, 0) for i in range(N))
     plan = PlanResult(
@@ -88,7 +105,7 @@ def _view(loads: dict[str, tuple[float, ...]] | None = None):
         import_price=[0.3] * N,
         export_price=[0.05] * N,
         load_kwh=[0.1] * N,
-        pv_kwh=[0.0] * N,
+        pv_kwh=[0.2] * N,
         soc0_kwh=1.0,
     )
     return build_plan_view(plan, problem, NOW, TZ)
@@ -298,7 +315,7 @@ def _view_with_flows(import_kwh: float, export_kwh: float, pv: float = 0.0):
         import_price=[0.3] * N,
         export_price=[0.05] * N,
         load_kwh=[0.1] * N,
-        pv_kwh=[0.0] * N,
+        pv_kwh=[0.2] * N,
         soc0_kwh=1.0,
     )
     return build_plan_view(plan, problem, NOW, TZ)
@@ -391,6 +408,17 @@ def test_net_import_export_cost_equal_the_expectation_fields() -> None:
     )
     assert _total(coordinator, "expected_energy_cost") == pytest.approx(
         day.cost_eur, abs=0.005
+    )
+
+
+def test_energy_cost_without_a_series_has_no_cost_attributes() -> None:
+    """Without a series there are no cost attributes (the state falls back)."""
+    view = _view_with_flows(0.4, 0.1, pv=0.2)
+    coordinator = _with_pv(_coordinator(view))
+    coordinator.display_plan_view = lambda: None
+    attrs = TOTAL_BY_KEY["expected_energy_cost"].attributes_fn(coordinator)
+    assert not {"tomorrow_eur", "horizon_eur", "wear_eur", "terminal_value_eur"} & set(
+        attrs
     )
 
 
@@ -676,6 +704,10 @@ def test_legacy_today_is_measured_plus_remaining_and_tomorrow_the_baseline(
         "ev_kwh": 36.0,
         "components": {},
         "measured_so_far_kwh": 64.0,
+        "covers": "plan_remaining_today",
+        "excludes": ["boiler", "airco", "other"],
+        "flexible_kwh": 36.0,
+        "residual_kwh": 0.0,
     }
     # Tomorrow is base + EV too; no plan and no history means EV = 0.
     tomorrow = sensor_module._source_attributes(coordinator, 1)
@@ -999,3 +1031,110 @@ def test_lp_early_return_total_follows_state_and_baseline_is_none() -> None:
         assert attrs["forecast_total_kwh"] == entity.native_value
         assert attrs["baseline_forecast_total_kwh"] is None
         assert attrs["source"] == "lp"
+
+
+SCOPE_NAMES = {"base", "ev", "boiler", "airco", "other"}
+
+
+def _assert_scope(attrs: dict) -> None:
+    inc, exc = set(attrs["includes"]), set(attrs["excludes"])
+    assert inc | exc == SCOPE_NAMES and not inc & exc
+    assert "heating_cooling" not in inc | exc
+    assert "base" in inc
+
+
+@pytest.mark.usefixtures("_pin_now")
+def test_house_load_scope_and_identity_on_the_lp_source() -> None:
+    coordinator = _total_coordinator(_view(FULL_LOADS))
+    for key, covers in (
+        ("expected_house_load_today", "plan_remaining_today"),
+        ("expected_house_load_tomorrow", "whole_day"),
+    ):
+        entity = _entity(coordinator, key)
+        attrs = entity.extra_state_attributes
+        assert attrs["covers"] == covers
+        _assert_scope(attrs)
+        parts = sum(attrs["components"].values()) + attrs["ev_kwh"]
+        assert attrs["flexible_kwh"] == pytest.approx(parts, abs=0.01)
+        assert attrs["flexible_kwh"] > 0
+        assert entity.native_value == pytest.approx(
+            attrs["base_kwh"] + attrs["flexible_kwh"] + attrs["residual_kwh"],
+            abs=0.01,
+        )
+
+
+@pytest.mark.usefixtures("_pin_now")
+def test_house_load_identity_with_a_nonzero_residual() -> None:
+    """A separate() clamp case: negative meter noise ends up in the residual."""
+    from custom_components.alpha_ems_manager.ems.energy.load_flow import separate
+
+    flow = separate([-0.01, 0.5], {"boiler": [0.0, 0.2]})
+    assert flow.residual[0] == pytest.approx(-0.01)
+    day = SimpleNamespace(
+        total_kwh=sum(flow.total),
+        base_kwh=sum(flow.base),
+        components_kwh={"boiler": 0.2},
+        flow=flow,
+    )
+    view = SimpleNamespace(expectation=SimpleNamespace(today=day, tomorrow=day))
+    coordinator = _total_coordinator(view)
+    coordinator.lp_plan_view = lambda: None
+    for key in ("expected_house_load_today", "expected_house_load_tomorrow"):
+        entity = _entity(coordinator, key)
+        attrs = entity.extra_state_attributes
+        assert attrs["residual_kwh"] == pytest.approx(-0.01)
+        assert attrs["flexible_kwh"] == pytest.approx(0.2)
+        assert entity.native_value == pytest.approx(
+            attrs["base_kwh"] + attrs["flexible_kwh"] + attrs["residual_kwh"],
+            abs=0.01,
+        )
+
+
+@pytest.mark.usefixtures("_pin_now")
+def test_house_load_scope_and_identity_on_the_legacy_source() -> None:
+    coordinator = _total_coordinator(None)
+    for key, covers in (
+        ("expected_house_load_today", "plan_remaining_today"),
+        ("expected_house_load_tomorrow", "whole_day"),
+    ):
+        entity = _entity(coordinator, key)
+        attrs = entity.extra_state_attributes
+        assert attrs["source"] == "legacy_forecast"
+        assert attrs["covers"] == covers
+        _assert_scope(attrs)
+        assert attrs["residual_kwh"] == 0.0
+        assert attrs["flexible_kwh"] == attrs["ev_kwh"]
+        assert entity.native_value == pytest.approx(
+            attrs["base_kwh"] + attrs["flexible_kwh"] + attrs["residual_kwh"],
+            abs=0.01,
+        )
+
+
+@pytest.mark.usefixtures("_pin_now")
+def test_base_load_sensors_describe_their_scope() -> None:
+    coordinator = _total_coordinator(_view())
+    for key in ("expected_base_load", "expected_base_load_tomorrow"):
+        d = next((d for d in sensor_module.SENSORS if d.key == key), None)
+        if d is None:
+            continue
+        entity = _entity(coordinator, key)
+        attrs = entity.extra_state_attributes
+        assert attrs["covers"] == "learned_baseline"
+        assert attrs["includes"] == ["base"]
+        assert attrs["excludes"] == ["ev", "boiler", "airco", "other"]
+        assert attrs["flexible_kwh"] == 0.0
+        assert "residual_kwh" not in attrs
+        assert "measured_so_far_kwh" not in attrs
+        assert entity.native_value == attrs["base_kwh"]
+
+
+@pytest.mark.usefixtures("_pin_now")
+def test_measured_so_far_stays_on_the_today_sensor_only() -> None:
+    coordinator = _total_coordinator(_view())
+    coordinator.data["measured_so_far_kwh"] = ACTUAL_SO_FAR
+    today = _entity(coordinator, "expected_house_load_today").extra_state_attributes
+    tomorrow = _entity(
+        coordinator, "expected_house_load_tomorrow"
+    ).extra_state_attributes
+    assert today["measured_so_far_kwh"] == pytest.approx(ACTUAL_SO_FAR)
+    assert "measured_so_far_kwh" not in tomorrow

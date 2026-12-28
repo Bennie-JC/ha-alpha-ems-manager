@@ -62,3 +62,21 @@ def test_economics_return_levels_row_agrees_with_comparison_basis():
             if ln.startswith("| `finance_days.return_levels`")
         ]
         assert len(rows) == 1 and yes in rows[0], page
+
+
+def test_load_basis_offset_is_not_a_meter_difference():
+    for rel in (
+        "docs/en/economics.md",
+        "docs/en/diagnostics.md",
+        "docs/ems-ng/FINANCIAL_DEFINITIONS.md",
+    ):
+        text = " ".join((ROOT / rel).read_text().split())
+        assert "`load_basis_offset_eur` is not a meter difference" in text or (
+            "It is not a meter difference; see `meter_basis_diff_*`" in text
+        ), rel
+        assert "`meter_basis_source`" in text, rel
+        assert "`counters`" in text, rel
+        assert "`meter_basis_day_reason`" in text, rel
+    for rel in ("docs/nl/economics.md", "docs/nl/diagnostics.md"):
+        text = (ROOT / rel).read_text()
+        assert "`load_basis_offset_eur` is geen meterverschil" in text, rel

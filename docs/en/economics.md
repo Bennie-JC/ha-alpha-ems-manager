@@ -259,7 +259,7 @@ level (a cash amount) or a delta (a saving or return against a baseline); do not
 | `cash_saving_eur` | delta | P1 meter (days with `baseline_meter_basis` = `p1`); house load for earlier days | saving against the net-return baseline | return |
 | `delta_basis_gap_eur` | delta | P1 ledger against inverter-basis evaluation path; carries the meter-basis difference | `cash_saving_eur + actual_net_cost_eur` | return |
 | `battery_standby_kwh` / `battery_standby_eur` | information | raw battery energy in quarters without an EMS command | net charge minus discharge (kWh) and its EUR at each quarter's import price; positive = cost, like `conversion_loss_eur`; already inside `cash_saving_eur`, shown and never subtracted again; none without raw values (EUR also none when a quarter has no price) | kWh / EUR |
-| `meter_basis_diff_kwh` / `meter_basis_diff_eur` | information | P1 meter minus inverter grid register | day sum of the quarter differences (kWh, priced EUR); information only, in no sum; explains `delta_basis_gap_eur` on days sealed on the P1 basis; none without quarter values | kWh / EUR |
+| `meter_basis_diff_kwh` / `meter_basis_diff_eur` | information | P1 meter minus inverter grid register | day sum of the quarter differences (kWh, priced EUR); information only, in no sum; explains `delta_basis_gap_eur` on days sealed on the P1 basis; none without quarter values or counter pairs; with no quarter value the four cumulative grid counters give the day figure (`meter_basis_source` = `counters`) | kWh / EUR |
 | `baseline_gap_eur` (legacy) | mixed: delta minus level | house load and AC load | only on rows sealed before `delta_basis_gap_eur`; new rows hold none | return |
 | `net_result_eur` | delta | sealed LP day | savings + export gain - wear + stored value | return |
 
@@ -310,6 +310,10 @@ the sensor:
 If you are building a dashboard, look here: adding amounts with different bases gives a
 number you cannot use.
 
+## Two month figures that differ
+
+The diagnostics block `finance_days.month_figures` shows the insight month figure (`net_month_eur`: realised import saving plus export gain minus wear, with gap correction, without stored-value revaluation) next to the sum of the stored day rows' `net_result_eur` (over the days that have a value, including the stored-value revaluation). They are different definitions over possibly different day sets, so a gap between them is not an error by itself. Compare them only together with their day counts. Nothing is computed differently; which figure to keep is a separate decision.
+
 ## Four savings figures and what each includes
 
 The sensors and diagnostics show several savings figures that differ **by definition and by window**, not by arithmetic. Each carries a `level` next to its value, plus the days it counts and the period it covers.
@@ -320,13 +324,32 @@ The sensors and diagnostics show several savings figures that differ **by defini
 | Sensor `savings_versus_self_consumption` | `realised_incl_stored_value` | yes | included | sealed days that carry a baseline total (`sealed_days`, `period`) |
 | Sensor `net_return_after_wear` | `after_wear` | no | included | sealed days kept (`sealed_days`, `period`) |
 | `finance_days` aggregate `net_result_eur` | `realised_incl_stored_value` | yes | included | the aggregate period (week, month, year, version) |
-| `finance_days.return_levels` `realised_saving_eur` | `realised_incl_stored_value` | yes | included (net) | scope `day`, `last_7_days` or `month` (`days`, `window`) |
+| `finance_days.return_levels` `realised_saving_eur` | `realised_incl_stored_value` | yes | included (net) | scope `day`, `last_7_days` or `month` (`days`, `window`); `last_7_days` covers only the regime of the newest sealed day, see `last_7_days_by_regime` for each regime |
 
 Both savings sensors also carry `baseline`, `wear_included`, `stored_value_included`, `days` and `window` attributes.
 
 The levels: `realised_cash` is money that moved, `realised_incl_stored_value` adds the value of the change in stored energy, and `after_wear` is the import saving plus export gain minus battery wear. A figure over 6 sealed days and one over 10 days are not comparable; compare `days` and `window` first. No figure is derived from another.
 
 The diagnostics block `savings_definitions` lists every figure with `level`, `days`, `window` and `value`, read from the same readers as the sensors.
+
+### The six separated figures
+
+Six figures are kept apart per day, month and year (and per tariff regime), all read from the stored finance day rows:
+
+| Figure | Formula | Basis |
+|---|---|---|
+| `bill_saving_eur` | `cash_saving_eur` | cash, no wear, no stored value |
+| `wear_cost_eur` | `wear_eur` | cost (positive number) |
+| `net_return_eur` | `cash_saving_eur - wear_eur` | cash minus wear |
+| `solar_benefit_eur` | `cost_no_solar_no_battery_eur - cost_without_battery_eur` | cash |
+| `battery_benefit_eur` | `net_result_eur` (cash saving - wear + stored value) | net return |
+| `ems_extra_eur` | `plain_self_consumption_cost_eur - actual_net_cost_eur` | net return |
+
+The reference scenario of `solar_benefit_eur` is a home with neither solar panels nor a battery (`cost_no_solar_no_battery_eur`, the AC-load cost without both). `cost_without_battery_eur` is the same load with solar but without the battery, so the difference is what the solar panels alone earn. `ems_extra_eur` compares against plain self-consumption (battery without optimisation). `feed_in_revenue_eur` (`export_revenue_eur`) and `battery_loss_eur` (`conversion_loss_eur + battery_standby_eur + wear_eur`) are informational: conversion loss and standby are already inside `cash_saving_eur`, wear is outside it, and the loss figure is never subtracted from the net return again. Figures 4 and 6 are on different bases and are not comparable with each other. A figure with a missing input is `null` with a reason, never 0. Published as `finance_days.six_figures` and as flat attributes of the sensor `net_return_after_wear` (see the diagnostics page). Display only: the plan is unchanged.
+
+The dashboard finance card shows every figure for seven periods (today, yesterday, this month, last month, this year, last year, since start) in two separate tables that never share a total. **Realised (metered, cash):** `bill_saving_eur`, `feed_in_revenue_eur`, `wear_cost_eur` and `net_return_eur`, plus `battery_loss_eur` as an information row (already inside the bill saving, except wear). **Theoretical (modelled):** `solar_benefit_eur`, `battery_benefit_eur` and `ems_extra_eur`, each compared with a reference scenario, so none is realised cash. The today column always carries "not final" in its header: it shows the reason text while the day is not sealed, and a value followed by "(not final)" otherwise. A missing value shows its reason, a real 0 shows 0.
+
+A second card, "Month and year comparison", puts this month next to last month and this year next to last year for `net_return_eur`, `feed_in_revenue_eur`, `battery_loss_eur` (realised) and `solar_benefit_eur`, `battery_benefit_eur`, `ems_extra_eur` (theoretical), with the difference (current minus previous) and a text bar per value, scaled to the larger absolute value of the pair (a negative value uses a lighter block). A missing value shows its reason and gets no bar or difference. Read-only display; nothing feeds back into the plan.
 
 ### Comparison basis
 
@@ -338,10 +361,37 @@ minus actual net cost) are net of wear and include stored value, and the
 latter carries the same level `realised_incl_stored_value`. `cost_without_battery_eur` is a cash level on the AC
 load and is never subtracted from a return; `load_basis_offset_eur` is the bridge
 between the house-load and AC-load zero-lines. No new formula is introduced.
+`load_basis_offset_eur` is not a meter difference; see `meter_basis_diff_*` for the P1 meter
+minus inverter grid register. That difference has two sources, given by `meter_basis_source`:
+`quarters` (day sum of the quarter values), `counters` (the four cumulative grid counters, used
+when no quarter value exists) or none; then `meter_basis_day_reason` names why (`no_counter`,
+`counter_reset`, `no_alt_source`, `low_coverage`).
 
 ---
 
 ---
+
+## Benefit of a decision: best rejected alternative
+
+*Display only.* For every quarter (one plan step) the decision text and the decision card
+name the cheapest alternative the plan rejected and what the chosen step saves against it.
+
+- **Benefit per quarter** (`best_alternative_benefit_eur`) = cost of the cheapest rejected
+  alternative minus cost of the chosen step.
+- **Cost** = import cost + battery wear - export revenue - value of the energy left in the
+  battery (stored-energy value).
+- **`hold`**: the battery stays idle, so it has no wear term and no stored-value term,
+  because the state of charge does not change. The house imports what the chosen step
+  covered from the battery.
+- **`self_consume`**: the battery only covers the house import need, so its discharge is
+  capped at that need. It is not offered when the house needs nothing from the grid.
+- The companion attributes are `best_alternative`, `best_alternative_cost_eur` and
+  `best_alternative_reason` (why no benefit is shown, for example `no_alternative` or
+  `recovery_charge`). When no benefit is calculated the card shows "not calculated" with
+  that reason.
+
+This figure is **not** `benefit_eur`. `benefit_eur` (used by the write gates) compares
+against the hold alternative only and is unchanged by this display.
 
 ## Why there is no profit-per-trade figure
 
@@ -382,7 +432,8 @@ your battery trades. See [Configuration](configuration.md#economics).
 
 | Reason | Meaning |
 |---|---|
-| `no_investment_configured` | The net investment is zero or negative, or there is no purchase date. An empty investment is not this case: the default of 9,750 EUR net applies. |
+| `no_investment_configured` | The net investment is zero or negative, or there is no purchase date. An empty investment is not this case: the default of 9,750 EUR net applies, unless `battery_investment_require_configured` is on (then see the next row). |
+| `battery_investment_not_configured` | `battery_investment_require_configured` is on and no battery investment is set: the finance figures show it as unknown instead of the default amount. Only the finance readers change; the plan does not. |
 | `no_finalised_days` | No day has closed yet. |
 | `sealing_pending` | Finalised days exist, but the net return has not sealed one yet; the next day is sealed after the next day change. The last attempt is in the diagnostics as `net_return_last_seal`. |
 | `no_finalised_days_in_accounting_period` | Closed days exist, but none inside the period since your purchase date. |
@@ -428,6 +479,21 @@ old plan-based forecast no longer exists.
 **Price revaluation of the opening stock.** Each day values its change in stored energy at its own `stored_value_rate_eur_kwh`; the opening stock is not revalued. Day sums therefore telescope into one closing valuation only while the rate is constant. The row carries the information term `price_revaluation_eur = soc_start_kwh * (stored_value_rate_eur_kwh - previous day's rate)`, using the sealed rate of the previous calendar day. Like `stored_value_eur` it is a return: positive means the opening stock became worth more. Then `sum(stored_value_eur) + sum(price_revaluation_eur)` equals the closing valuation minus the opening valuation over consecutive days. It is a design choice, information only: it is in no sum and `net_result_eur` is unchanged. It is unknown (not 0) when the previous day, its rate or `soc_start_kwh` is missing, for example for days sealed before those fields existed.
 
 ---
+
+### Realised and forecast attributes
+
+The payback sensors (per device and the total) show two separate groups. The **realised**
+group (`investment_eur`, `realised_net_saving_eur`, `recovered_pct`, `annual_return_pct_realised`,
+`annual_return_reason`) reads only sealed days. The **forecast** group (`forecast`,
+`forecast_remaining_payback_years`, `forecast_annual_return_pct`, `forecast_basis`,
+`forecast_reason`) is a clearly marked estimate from the trailing mean of the last 30 complete
+days. Reason codes: `insufficient_history`, `no_realised_benefit`, `no_realised_source`, `no_investment_configured`, `battery_investment_not_configured`.
+Both groups are reporting only. See [Sensors and entities](entities.md) for the full table.
+
+An amount that is not set means unknown, never zero, and no solar panel price is assumed. Only
+the battery amount feeds the wear cost; the other amounts are reporting only. The boiler and heat pump
+sensors show `no_realised_source` until a realised source is registered (the boiler is in
+shadow mode); PV shows `no_realised_benefit` only until metered days exist.
 
 ## Two boundaries not to confuse
 
@@ -512,8 +578,9 @@ Leave "confirm" off and the profile stays unconfirmed and is not applied.
 |---|---|---|---|
 | Energy tax 0.09161 EUR/kWh (up to 10,000 kWh) | 2026 | confirmed | [Wet belastingen op milieugrondslag, art. 59](https://wetten.overheid.nl/jci1.3:c:BWBR0007168&hoofdstuk=4&artikel=59&z=2026-01-01&g=2026-01-01) |
 | Tax reduction 519.80 EUR/year per connection | 2026 | confirmed | [Wet belastingen op milieugrondslag, art. 63(1)](https://wetten.overheid.nl/BWBR0007168/2026-01-01) |
-| Energy tax 0.08802 EUR/kWh | 2027 | confirmed | [Ministry of Finance: Belangrijkste wijzigingen belastingen 2027, table 35](https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/069a9693-c0ec-4c94-ac6e-249532632171); statute text on wetten.overheid.nl not read (#3390) |
+| Energy tax 0.08802 EUR/kWh | 2027 | confirmed | [Ministry of Finance: Belangrijkste wijzigingen belastingen 2027, table 35](https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/069a9693-c0ec-4c94-ac6e-249532632171); [Staatscourant 2026, 41510 (Bijstellingsregeling indirecte belastingen 2027, art. 59 lid 1 onderdeel c Wbm)](https://zoek.officielebekendmakingen.nl/stcrt-2026-41510.html); statute text on wetten.overheid.nl not read (#3390) |
 | Tax reduction 519.58 EUR/year | 2027 | confirmed | [Ministry of Finance: Belangrijkste wijzigingen belastingen 2027, table 35](https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/069a9693-c0ec-4c94-ac6e-249532632171); statute text on wetten.overheid.nl not read (#3390) |
+| Frank Energie dynamic 2027: fixed fee 7.25 EUR/month, purchase and feed-in markup 0.01815 EUR/kWh (incl. VAT) | 2027 | confirmed | [Frank compare page](https://www.frankenergie.nl/nl/dynamisch-energiecontract/dynamisch-energiecontract-vergelijken); VAT basis derived (incl. VAT) from Frank's worked example; no primary source with VAT basis or 2027 start date found, checked 28-12-2026 |
 | End of net metering 2027-01-01 | 2027 | confirmed | [Rijksoverheid: Salderingsregeling stopt in 2027](https://www.rijksoverheid.nl/themas/klimaat-milieu-en-natuur/energie-thuis/salderingsregeling). Statuses: confirmed, announced (not final yet) or missing (not published, never 0) |
 | VAT 21% | all | confirmed | [business.gov.nl](https://business.gov.nl/finance-and-taxes/vat/vat-rates-and-exemptions/) |
 

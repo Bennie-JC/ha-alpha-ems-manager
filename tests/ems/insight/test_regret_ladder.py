@@ -17,6 +17,9 @@ from custom_components.alpha_ems_manager.ems.insight.regret_ladder import (
     COMPONENTS,
     SPLIT_COMPUTED,
     SPLIT_UNAVAILABLE,
+    STEPS,
+    LadderInput,
+    build_regret_record,
     issued_plan_from_evidence,
     ladder_from_flows,
     replay_issued,
@@ -192,3 +195,85 @@ def test_issued_plan_read_from_evidence_section_in_local_time():
     }
     assert issued_plan_from_evidence(section, starts, tz) == [0.4, None, None]
     assert issued_plan_from_evidence(None, starts, tz) == [None, None, None]
+
+
+def _gappy(missing: int) -> list[float | None]:
+    return [None] * missing + [0.1] * (96 - missing)
+
+
+def _actuals96() -> list[StepActual]:
+    rnd = random.Random(3)
+    return [
+        StepActual(
+            T0 + timedelta(minutes=15 * i),
+            rnd.uniform(0.0, 0.6),
+            rnd.uniform(0.0, 0.4),
+            0.2,
+            0.05,
+        )
+        for i in range(96)
+    ]
+
+
+def test_strict_mode_unchanged_on_one_missing_quarter():
+    with pytest.raises(ValueError, match=r"^no_issued_plan$"):
+        replay_issued(_gappy(1), _actuals96(), BATT, SOC0, min_coverage=None)
+
+
+@pytest.mark.parametrize("missing", [10, 1])
+def test_tolerant_mode_holds_missing_quarters(missing):
+    actuals = _actuals96()
+    plan = _gappy(missing)
+    flows = replay_issued(plan, actuals, BATT, SOC0, min_coverage=0.8)
+    held = [0.0 if v is None else v for v in plan]
+    assert flows == replay_issued(held, actuals, BATT, SOC0)
+    assert flows[0].soc_end_kwh == SOC0
+
+
+def test_below_min_coverage_names_counts():
+    with pytest.raises(ValueError, match=r"^issued_coverage_below_min:26/96$"):
+        replay_issued(_gappy(70), _actuals96(), BATT, SOC0, min_coverage=0.8)
+
+
+def test_full_plan_identical_in_both_modes():
+    actuals = _actuals96()
+    plan = [0.1, -0.1] * 48
+    assert replay_issued(plan, actuals, BATT, SOC0) == replay_issued(
+        plan, actuals, BATT, SOC0, min_coverage=0.8
+    )
+
+
+def test_evidence_reader_tolerant_mode():
+    tz = timezone(timedelta(hours=1))
+    starts = [T0 + timedelta(minutes=15 * i) for i in range(5)]
+    section = {
+        "quarters": {
+            f"{1 + i // 4:02d}:{15 * (i % 4):02d}": {
+                "planned_battery_kwh": {"value": 0.4, "label": "model"}
+            }
+            for i in range(4)
+        }
+    }
+    assert issued_plan_from_evidence(section, starts, tz, min_coverage=0.8) == [
+        0.4
+    ] * 4 + [0.0]
+    with pytest.raises(ValueError, match="issued_coverage_below_min:4/5"):
+        issued_plan_from_evidence(section, starts, tz, min_coverage=0.9)
+
+
+def test_record_coverage_fields_only_when_supplied():
+    costs = {s: [1.0, 2.0] for s in STEPS}
+    base = build_regret_record(LadderInput(costs, ["00:00", "00:15"]))
+    assert "issued_filled_quarters" not in base
+    assert "issued_coverage" not in base
+    rec = build_regret_record(
+        LadderInput(
+            costs,
+            ["00:00", "00:15"],
+            issued_filled_quarters=10,
+            issued_coverage=0.895833,
+        )
+    )
+    assert rec["issued_filled_quarters"] == 10
+    assert rec["issued_coverage"] == 0.895833
+    assert {k: v for k, v in rec.items() if not k.startswith("issued_")} == base

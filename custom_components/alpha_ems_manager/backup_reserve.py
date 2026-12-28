@@ -489,6 +489,14 @@ class BackupReserveWriter:
         self._ppw_ceiling: float | None = None
         self._ppw_peak: float | None = None
         self._ppw_closed = False
+        self._ppw_kind: str | None = None
+        self._ppw_peak_export: float | None = None
+        self._ppw_above_n = 0
+        self._ppw_above_s = 0.0
+        self._ppw_last: float | None = None
+        self._ppw_previous: int | None = None
+        self._ppw_direction: str | None = None
+        self._ppw_first_above_s: float | None = None
         #: Benefit handed over this cycle (log and counter only, never a decision).
         self._write_benefit_eur: float | None = None
         #: Windows whose skip was already counted: ``(reason, window)``.
@@ -1054,6 +1062,7 @@ class BackupReserveWriter:
         charge_ahead: bool | None = None,
         protects_charge: bool | None = None,
         battery_power_kw: float | None = None,
+        grid_export_kw: float | None = None,
         ceiling_kw: float | None = None,
     ) -> None:
         """Run one cycle. Unarmed: compute only. Armed: may write and read back.
@@ -1061,10 +1070,12 @@ class BackupReserveWriter:
         ``financial_benefit_eur`` is only recorded in the write log and the
         low-benefit counter; no write decision reads it. ``battery_power_kw``
         (positive = discharging) and ``ceiling_kw`` only feed the observe-only
-        ``post_write_peak`` diagnostics field.
+        ``post_write_peak`` diagnostics field, as does ``grid_export_kw``
+        (unsigned, >= 0). The sample cadence is the coordinator cadence, so a
+        transient shorter than one cycle may be missed or under-counted.
         """
         self._ceiling_kw = ceiling_kw
-        self._fold_post_write_sample(now, battery_power_kw)
+        self._fold_post_write_sample(now, battery_power_kw, grid_export_kw)
         self._write_benefit_eur = financial_benefit_eur
         if charge_ahead is not None:
             self.charge_ahead = charge_ahead
@@ -1490,6 +1501,9 @@ class BackupReserveWriter:
             self.armed = False
             return
         await self._read_flag()  # before the write; read only
+        # Observe-only: the writer's own previous level, taken before the
+        # ledger overwrites it (never the readback).
+        previous_level = ledger.last_level
         ledger.record(
             now,
             now_iso,
@@ -1499,7 +1513,7 @@ class BackupReserveWriter:
             self._write_source(kind),
             self._write_benefit_eur,
         )
-        self._open_post_write_window(now, level)
+        self._open_post_write_window(now, level, kind, previous_level)
         try:
             await self._write(register, level)
         except Exception:
@@ -1713,7 +1727,9 @@ class BackupReserveWriter:
             "steers_nothing": True,
         }
 
-    def _open_post_write_window(self, now: float, level: int) -> None:
+    def _open_post_write_window(
+        self, now: float, level: int, kind: str, previous_level: int | None = None
+    ) -> None:
         """Start the observe-only peak window for a real write (display only)."""
         self._ppw_start = now
         self._ppw_start_at = datetime.now(UTC).isoformat()
@@ -1721,9 +1737,30 @@ class BackupReserveWriter:
         self._ppw_ceiling = self._ceiling_kw
         self._ppw_peak = None
         self._ppw_closed = False
+        self._ppw_kind = kind
+        previous = previous_level
+        self._ppw_previous = previous if isinstance(previous, int) else None
+        if self._ppw_previous is None:
+            self._ppw_direction = None
+        elif level < self._ppw_previous:
+            self._ppw_direction = "lowering"
+        elif level > self._ppw_previous:
+            self._ppw_direction = "raising"
+        else:
+            self._ppw_direction = "same"
+        self._ppw_first_above_s = None
+        self._ppw_peak_export = None
+        self._ppw_above_n = 0
+        self._ppw_above_s = 0.0
+        self._ppw_last = now
 
-    def _fold_post_write_sample(self, now: float, power_kw: float | None) -> None:
-        """Fold one discharge sample into the open window; never decides."""
+    def _fold_post_write_sample(
+        self,
+        now: float,
+        power_kw: float | None,
+        export_kw: float | None = None,
+    ) -> None:
+        """Fold one sample into the open window; never decides."""
         if self._ppw_start is None or self._ppw_closed:
             return
         if now - self._ppw_start > POST_WRITE_WINDOW_S:
@@ -1734,9 +1771,25 @@ class BackupReserveWriter:
             and not isinstance(power_kw, bool)
             and math.isfinite(power_kw)
             and power_kw > 0
-            and (self._ppw_peak is None or power_kw > self._ppw_peak)
         ):
-            self._ppw_peak = float(power_kw)
+            if self._ppw_peak is None or power_kw > self._ppw_peak:
+                self._ppw_peak = float(power_kw)
+            ceiling = self._ppw_ceiling
+            if ceiling is not None and power_kw > ceiling:
+                self._ppw_above_n += 1
+                if self._ppw_first_above_s is None:
+                    self._ppw_first_above_s = round(max(0.0, now - self._ppw_start), 3)
+                last = self._ppw_last if self._ppw_last is not None else now
+                self._ppw_above_s += max(0.0, now - last)
+        self._ppw_last = now
+        if (
+            isinstance(export_kw, int | float)
+            and not isinstance(export_kw, bool)
+            and math.isfinite(export_kw)
+            and export_kw >= 0
+            and (self._ppw_peak_export is None or export_kw > self._ppw_peak_export)
+        ):
+            self._ppw_peak_export = float(export_kw)
 
     def _post_write_peak(self, ref: float | None) -> dict[str, Any]:
         closed = self._ppw_closed or bool(
@@ -1755,6 +1808,13 @@ class BackupReserveWriter:
                 peak is not None and ceiling is not None and peak > ceiling
             ),
             "window_closed": closed,
+            "write_kind": self._ppw_kind,
+            "previous_level": self._ppw_previous,
+            "direction": self._ppw_direction,
+            "first_above_ceiling_after_s": self._ppw_first_above_s,
+            "peak_export_kw": self._ppw_peak_export,
+            "samples_above_ceiling": self._ppw_above_n,
+            "seconds_above_ceiling": round(self._ppw_above_s, 3),
         }
 
     def snapshot(self, now: float | None = None) -> dict[str, Any]:

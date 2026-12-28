@@ -45,6 +45,8 @@ async def test_diagnostics_report_every_documented_section(
         "ems_shadow",
         "ev_sessions",
         "ev_shadow_exit_checks",
+        "ev_switch_over",
+        "boiler_shadow_exit_checks",
         "climate_rooms",
         "shadow_log",
         "ev_write",
@@ -144,6 +146,8 @@ async def test_diagnostics_report_every_documented_section(
         "hold_value_shadow",
         # When the current LP plan was computed (#2823).
         "plan_meta",
+        # Why the plan may leave energy above reserve unused (#4511).
+        "plan_residual_explain",
         # Stored finance day rows and their aggregates (#2824).
         "finance_days",
         "savings_definitions",
@@ -1168,6 +1172,8 @@ async def test_insight_block_has_all_keys_and_none_without_data(
         "plan_terminal_slope_eur_kwh",
         "plan_terminal_basis",
         "plan_terminal_share",
+        "plan_terminal_detail",
+        "plan_objective_breakdown",
         "plan_terminal_breakeven_avoided_ac_eur_kwh",
         "plan_terminal_share_explanation",
         "net_today_eur",
@@ -1344,6 +1350,19 @@ async def test_ev_write_evidence_block_reaches_the_diagnostics_payload(
     assert evidence["readback_matches_write"] is True
     assert 9.5 <= evidence["ttl_age_min"] <= 10.5
     assert evidence["ttl_min"] == const.EV_WRITE_TIME_TO_LIVE_MINUTES
+
+
+async def test_planned_release_failure_reaches_the_diagnostics_payload(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The planned-release marker is in ``ev_write``; None when nothing failed."""
+    runner = setup_integration.runtime_data.ems_shadow
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert "ev_write" in payload
+    assert payload["ev_write"]["planned_release_failure"] is None
+    runner.ev_planned_release_failure = "authorization_required"
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["ev_write"]["planned_release_failure"] == "authorization_required"
 
 
 async def test_insight_year_totals_show_source_and_flag(
@@ -1733,6 +1752,13 @@ async def test_emergency_reserve_section_reports_the_live_decision(
         "ceiling_kw",
         "above_ceiling",
         "window_closed",
+        "write_kind",
+        "previous_level",
+        "direction",
+        "first_above_ceiling_after_s",
+        "peak_export_kw",
+        "samples_above_ceiling",
+        "seconds_above_ceiling",
     }
     # #3789: the shadow worthy record sits in the guard block.
     assert set(guard["would_be_worthy"]) == {
@@ -2685,6 +2711,40 @@ async def test_parameter_provenance_reports_the_derived_wear(
     )
 
 
+@pytest.mark.parametrize("basis", ["current", "marginal", "throughput_bound"])
+async def test_wear_derivation_chain_matches_resolved_wear(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, basis: str
+) -> None:
+    """The chain reads the same resolution as ``wear_cost.value``."""
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "battery_wear_basis": basis,
+            "battery_investment_eur": 10000.0,
+            "battery_subsidy_eur": 0.0,
+        },
+    )
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "wear_cost"
+    ]
+    chain = block["wear_derivation_chain"]
+    assert len(chain) == 17
+    assert chain["applied_eur_per_dc_kwh"]["value"] == block["value"]
+    assert chain["wear_basis"]["value"] == basis
+    assert chain["net_investment_eur"]["value"] == block["inputs"]["net_investment_eur"]
+    assert chain["average_eur_per_dc_kwh"]["value"] == block["average_eur_per_dc_kwh"]
+    assert (
+        chain["wear_basis_eur_per_dc_kwh"]["value"]
+        == block["wear_basis_eur_per_dc_kwh"]
+    )
+    if basis == "current":
+        assert chain["marginal_factor"]["value"] == block["marginal_factor"]
+    else:
+        assert chain["marginal_factor"]["value"] is None
+        assert chain["marginal_factor_binding"]["value"] == "not_applicable"
+
+
 async def test_wear_cost_block_shape_and_value(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -2753,6 +2813,7 @@ async def test_wear_cost_block_shape_and_value(
         "basis",
         "time_bound",
         "calendar_ageing",
+        "wear_derivation_chain",
         "wear_rate_audit",
     }
     assert block["wear_rate_audit"]["applied_now"] == block["value"]
@@ -3864,6 +3925,19 @@ async def test_options_block_is_the_redacted_effective_merge(
     json.dumps(block)
 
 
+async def test_options_block_shows_the_ev_charge_stop_time(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    for stored in ("03:00:00", None):
+        hass.config_entries.async_update_entry(
+            setup_integration,
+            options={**setup_integration.options, "ev_charge_stop_time": stored},
+        )
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+        assert payload["options"]["ev_charge_stop_time"] == stored
+        json.dumps(payload["options"])
+
+
 async def test_unloaded_entry_reports_the_options_block(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -4392,6 +4466,8 @@ def test_return_levels_and_recurring_faults_fields_are_documented(
             "fault_causes",
             "meter_basis_diff_kwh",
             "meter_basis_diff_eur",
+            "meter_basis_source",
+            "meter_basis_day_reason",
             "battery_standby_kwh",
             "battery_standby_eur",
             "discharge_value_eur",
@@ -4401,6 +4477,7 @@ def test_return_levels_and_recurring_faults_fields_are_documented(
             "end_inventory_gap_kwh",
             "end_inventory_unequal",
             "regret_equal_inventory_eur",
+            "cost_no_solar_no_battery_eur",
         )
     )
     names.update(FAULT_CAUSES)
@@ -5036,13 +5113,20 @@ def test_diagnostics_finance_days_rows() -> None:
         "missing_days",
         "baseline_meter_basis_by_day",
         "return_levels",
+        "six_figures",
         "utilisation",
         "recurring_faults",
         "planned_cost_by_day",
         "planned_cost_reason_counts",
+        "periods",
     }
     assert block["baseline_meter_basis_by_day"] == {}
-    assert set(block["return_levels"]) == {"day", "last_7_days", "month"}
+    assert set(block["return_levels"]) == {
+        "day",
+        "last_7_days",
+        "last_7_days_by_regime",
+        "month",
+    }
     assert block["return_levels"]["day"]["realised_cost_eur"] == 4.0
     assert set(block["utilisation"]) == {"7d", "30d"}
     json.dumps(block)
@@ -5072,6 +5156,9 @@ def _assert_populated_reconciliation(block: dict) -> None:
     # Ledger: total_eur - self_consumption_total_eur; evaluation: plain - actual.
     assert (first["ledger_saving_eur"], first["evaluation_saving_eur"]) == (4.0, 0.5)
     assert first["difference_eur"] == 3.5
+    assert set(first["terms"]) == {"ledger_soc_adjust_eur", "load_basis_offset_eur"}
+    assert "explained_eur" in first and "unexplained_eur" in first
+    assert "common_total_explained_eur" in block
     assert (second["ledger_saving_eur"], second["evaluation_saving_eur"]) == (0.5, 0.5)
     assert second["difference_eur"] == 0.0
     assert block["only_in_ledger"] == ["2026-11-30"]
@@ -5227,6 +5314,7 @@ def test_diagnostics_finance_days_shows_the_meter_basis_diff() -> None:
         **_FINANCE_ROWS[0],
         "meter_basis_diff_kwh": 0.96,
         "meter_basis_diff_eur": 0.24,
+        "meter_basis_source": "counters",
     }
     coord = SimpleNamespace(
         finance_day_store=_FakeFinanceStore([row, _FINANCE_ROWS[1]])
@@ -5234,6 +5322,7 @@ def test_diagnostics_finance_days_shows_the_meter_basis_diff() -> None:
     rows = _finance_days_block(coord)["rows"]
     assert rows[0]["meter_basis_diff_kwh"] == 0.96
     assert rows[0]["meter_basis_diff_eur"] == 0.24
+    assert rows[0]["meter_basis_source"] == "counters"
     assert rows[1].get("meter_basis_diff_kwh") is None
 
 
@@ -5366,10 +5455,12 @@ def test_diagnostics_finance_days_lists_the_new_row_fields() -> None:
         "missing_days",
         "baseline_meter_basis_by_day",
         "return_levels",
+        "six_figures",
         "utilisation",
         "recurring_faults",
         "planned_cost_by_day",
         "planned_cost_reason_counts",
+        "periods",
     }
 
 
@@ -5393,6 +5484,7 @@ def test_diagnostics_finance_days_aggregates() -> None:
     for by in agg:
         for group in agg[by].values():
             assert set(group) >= {*keys, "conversion_loss_eur"}
+            assert "price_revaluation_eur" in group
     v1 = agg["version"]["v1"]
     assert (v1["cash_saving_eur"], v1["stored_value_eur"]) == (3.0, 0.75)
     assert (v1["net_result_eur"], v1["conversion_loss_eur"]) == (3.0, 0.75)
@@ -5492,10 +5584,12 @@ def test_diagnostics_finance_days_sealed_unchanged_by_unsealed_detail() -> None:
         "missing_days",
         "baseline_meter_basis_by_day",
         "return_levels",
+        "six_figures",
         "utilisation",
         "recurring_faults",
         "planned_cost_by_day",
         "planned_cost_reason_counts",
+        "periods",
     }
 
 
@@ -5702,30 +5796,14 @@ async def test_diagnostics_report_carries_the_performance_windows(
 
     from homeassistant.util import dt as dt_util
 
-    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
-        LOAD_CHAMPION_ID,
-        ErrorTrend,
-    )
-    from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
+    today = dt_util.now().date()
+    from custom_components.alpha_ems_manager.history_store import DayIndexRow
 
-    trend = ErrorTrend()
+    history = setup_integration.runtime_data.history
     for age in (1, 2, 3):
-        trend.record(
-            "load",
-            LOAD_CHAMPION_ID,
-            dt_util.now().date() - timedelta(days=age),
-            ForecastScore(
-                mae_kwh=1.0,
-                bias_pct=7.0,
-                pinball_p10=0.0,
-                pinball_p50=0.0,
-                pinball_p90=0.0,
-                coverage_p10_p90=0.0,
-                n=4,
-                actual_kwh=8.0,
-            ),
+        history.days[today - timedelta(days=age)] = DayIndexRow(
+            summary={"c": 4, "as": 8.0, "ps": 8.56, "ae": 4.0}
         )
-    setup_integration.runtime_data.forecast_error_trend = trend
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     block = payload["performance_windows"]
     assert block["7"]["kpis"]["load_bias_pct"]["value"] == 7.0
@@ -6189,8 +6267,11 @@ _WF_KEYS = {
     "infeasible_total",
     "infeasible_by_reason",
     "infeasible",
+    "lost_value_eur_total",
     "lp_constraint",
+    "hold_gate_benefit_shadow",
     "lp_shadow",
+    "evening_hold_probe",
 }
 _LP_KEYS = {"enabled", "solves", "cost_with", "cost_without"}
 
@@ -6201,6 +6282,7 @@ def test_write_feasibility_default_has_exact_keys_and_is_safe() -> None:
         assert set(block) == _WF_KEYS
         assert block["available"] is False
         assert block["feasible"] is True
+        assert block["lost_value_eur_total"] == 0.0
         assert set(block["lp_constraint"]) == _LP_KEYS
         assert block["lp_constraint"]["enabled"] is False
         assert block["lp_constraint"]["cost_with"] is None
@@ -6236,6 +6318,7 @@ def test_write_feasibility_passes_the_shadow_through() -> None:
         "infeasible_total": 2,
         "infeasible_by_reason": {"hold_budget_spent": 2},
         "infeasible": [{"start_ts": 1.0, "reason": "hold_budget_spent"}],
+        "lost_value_eur_total": 0.42,
         "lp_constraint": {"enabled": True, "solves": 9},
         "extra": "dropped",
     }
@@ -6244,6 +6327,7 @@ def test_write_feasibility_passes_the_shadow_through() -> None:
     )
     assert set(block) == _WF_KEYS
     assert block["infeasible_by_reason"] == {"hold_budget_spent": 2}
+    assert block["lost_value_eur_total"] == 0.42
     # The shadow never supplies the pre-pass record.
     assert block["lp_constraint"]["solves"] == 0
 
@@ -6352,6 +6436,27 @@ async def test_flex_bias_shadow_indicative_eur_in_diagnostics(
     assert ind["days"][-1]["saving_eur"] == pytest.approx(0.24)
     assert ind["days"][0]["saving_eur"] is None
     assert ind["total_saving_eur"] == pytest.approx(0.24)
+    # Price-based figure (no priced day in this fixture): keys are pinned.
+    assert ind["price_based_label"] == "indicative, price-weighted"
+    assert "total_saving_eur_price_based" in ind
+    assert all(
+        {"mean_price_eur_per_kwh", "saving_eur_price_based"} <= set(d)
+        for d in ind["days"]
+    )
+    assert "price_based_saving_eur" in payload["flex_bias_shadow"]["promotion"]
+    assert "days_without_regret" in payload["flex_bias_shadow"]["promotion"]
+    assert payload["flex_bias_shadow"]["applied"] is False
+    assert set(payload["flex_bias_shadow"]) == {
+        "route",
+        "days",
+        "applied",
+        "gate",
+        "promotion",
+        "promotion_fast",
+        "promotion_intraday",
+        "flagged_days",
+        "sign_convention",
+    }
 
     coordinator.evidence_store = None
     with patch.object(diagnostics_module, "entry_options", return_value=options):
@@ -6414,6 +6519,51 @@ def test_practice_evidence_block_marks_plan_hold_after_restart():
         ]
 
 
+def _executed_quarter_block(monkeypatch, action, kwh=-1.78, reason=None):
+    """Drive one quarter through the real trace path into the diagnostics block."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import practice_evidence_block
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        PlanExecutionTrace,
+    )
+
+    slot = datetime(2026, 12, 27, 18, 0, tzinfo=UTC)
+    now = datetime(2026, 12, 27, 18, 30, tzinfo=UTC)
+    monkeypatch.setattr(diagnostics.dt_util, "utcnow", lambda: now)
+    tracker = PlanExecutionTrace()
+    tracker.plan(slot, -2.0, action=action)
+    tracker.sample(slot + timedelta(minutes=5), 0.0, 7120.0, soc_pct=60.0)
+    closed = tracker.sample(slot + timedelta(minutes=16), 0.0, 7120.0, soc_pct=58.0)
+    assert closed is not None and closed.planned_action == action
+    tracker.resolve(slot, -7.12, kwh, "meter", reason, 1.0)
+    coordinator = SimpleNamespace(
+        backup_reserve=None,
+        ems_shadow=SimpleNamespace(non_steerable_source=None, plan_execution=tracker),
+    )
+    return practice_evidence_block(coordinator)
+
+
+def test_practice_evidence_counts_executed_export_quarter(monkeypatch):
+    block = _executed_quarter_block(monkeypatch, "export")
+    assert block["counts_today"]["planned_discharge_executed"] == 1
+    event = block["events"][0]
+    assert event["kind"] == "planned_discharge_executed"
+    assert event["evidence"]["planned_action"] == "export"
+
+
+def test_practice_evidence_still_counts_discharge_and_skips_others(monkeypatch):
+    block = _executed_quarter_block(monkeypatch, "discharge")
+    assert block["counts_today"]["planned_discharge_executed"] == 1
+    assert block["events"][0]["evidence"]["planned_action"] == "discharge"
+    for action in ("hold", "charge", "native", "self_consume"):
+        block = _executed_quarter_block(monkeypatch, action)
+        assert block["counts_today"]["planned_discharge_executed"] == 0
+    pending = _executed_quarter_block(monkeypatch, "export", reason="pending")
+    assert pending["counts_today"]["planned_discharge_executed"] == 0
+
+
 async def test_ev_shadow_block_carries_the_connection_disagreement_keys(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -6473,3 +6623,286 @@ async def test_flexible_load_lists_the_ev_energy_correction(
     )
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert payload["flexible_load"]["ev_energy_correction"] == correction
+
+
+async def test_boiler_plan_energy_decomposition_is_pinned(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The decomposition is nested under ``boiler_plan``; top-level keys unchanged."""
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["boiler_plan"]["energy_decomposition"]
+    assert set(block) == {"next_24h", "last_settled_day"}
+    # No solve and no settled day in this fixture: both are null, not absent.
+    assert block["next_24h"] is None
+    assert block["last_settled_day"] is None
+    assert "energy_decomposition" not in payload
+    json.dumps(block)
+
+
+def test_boiler_energy_decomposition_sub_keys_are_pinned() -> None:
+    """A planned report carries every component and the settled-day pair."""
+    from types import SimpleNamespace
+
+    parts = {
+        "planned_kwh": 2.0,
+        "draw_kwh_el": 1.0,
+        "losses_kwh_el": 0.5,
+        "heat_up_kwh_el": 0.5,
+        "legionella_extra_kwh_el": 0.0,
+        "legionella_efficiency": 1.0,
+        "draw_basis": {"basis": "median"},
+    }
+    runner = SimpleNamespace(boiler_decomposition_for_day=lambda day: parts)
+    coord = SimpleNamespace(
+        finance_day_store=SimpleNamespace(
+            days=lambda: ["2027-01-04"],
+            get_row=lambda iso: {
+                "boiler_settlement": {
+                    "planned_kwh": 1.9,
+                    "measured_kwh": 2.0,
+                    "coverage": 1.0,
+                }
+            },
+        )
+    )
+    out = diagnostics_module._boiler_energy_decomposition(
+        coord, runner, {"energy_decomposition": parts}, True
+    )
+    assert set(out["next_24h"]) == {
+        "planned_kwh",
+        "draw_kwh_el",
+        "losses_kwh_el",
+        "heat_up_kwh_el",
+        "legionella_extra_kwh_el",
+        "legionella_efficiency",
+        "draw_basis",
+    }
+    assert set(out["last_settled_day"]) == {
+        "day",
+        "planned_kwh",
+        "measured_kwh",
+        "components",
+    }
+    assert set(out["last_settled_day"]["components"]) == {
+        "planned_kwh",
+        "draw_kwh_el",
+        "losses_kwh_el",
+        "heat_up_kwh_el",
+        "legionella_extra_kwh_el",
+    }
+
+
+def test_ev_shadow_joint_block_pins_the_nested_negative_price_keys() -> None:
+    """``ev_shadow_joint.negative_price`` has exactly the three counters (#4428)."""
+    from custom_components.alpha_ems_manager.ems.insight import shadow_joint as sj
+    from custom_components.alpha_ems_manager.ems.insight.shadow_joint_report import (
+        shadow_joint_block,
+    )
+
+    block = shadow_joint_block(sj.ShadowJointResult(status="ok"))
+    assert set(block["negative_price"]) == {
+        "negative_bare_quarters",
+        "negative_all_in_quarters",
+        "exception_quarters_used",
+    }
+    assert all(v is None for v in block["negative_price"].values())
+    json.dumps(block)
+
+
+async def test_grid_import_guard_block_only_while_a_limit_exists(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-8: the block carries the six keys and is absent without a limit."""
+    coordinator = setup_integration.runtime_data
+    coordinator._grid_import_guard = None
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert "grid_import_guard" not in payload
+
+    guard = {
+        "limit_kw": 15.5,
+        "non_battery_import_kw": 12.4,
+        "measured_import_kw": 12.4,
+        "allowed_charge_kw": 3.1,
+        "reduction_kw": 2.9,
+        "limited": True,
+        "phase_import_kw": [1.0, 1.0, 5.0],
+        "binding_phase": 3,
+    }
+    coordinator._grid_import_guard = guard
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["grid_import_guard"] == guard
+
+
+def test_ev_shadow_joint_block_pins_the_boiler_ordering_keys() -> None:
+    """``ev_shadow_joint`` always carries both ordering keys, null before a run."""
+    from custom_components.alpha_ems_manager.ems.insight import shadow_joint as sj
+    from custom_components.alpha_ems_manager.ems.insight.shadow_joint_report import (
+        shadow_joint_block,
+    )
+
+    block = shadow_joint_block(sj.ShadowJointResult(status="ok"))
+    assert block["boiler_ordering_extra_eur"] is None
+    assert block["boiler_ordering_relaxed"] is None
+    filled = shadow_joint_block(
+        sj.ShadowJointResult(
+            status="ok", boiler_ordering_extra_eur=0.04, boiler_ordering_relaxed=True
+        )
+    )
+    assert filled["boiler_ordering_extra_eur"] == 0.04
+    assert filled["boiler_ordering_relaxed"] is True
+    json.dumps(filled)
+
+
+def test_execution_block_publishes_post_stop_peak() -> None:
+    """#4678: ``execution.post_stop_peak`` is pinned with the record key set."""
+    from types import SimpleNamespace
+
+    entry = {
+        "stop_at": "2026-12-28T03:16:05+00:00",
+        "reason": "x",
+        "scope": "row",
+        "applied_kw_before": -1.8,
+        "window_s": 30,
+        "max_battery_discharge_w": 11000.0,
+        "max_grid_export_w": 10000.0,
+        "t_max_discharge_s": 3.0,
+        "t_max_export_s": 3.0,
+        "samples": 30,
+        "discharge_wh_over_load": 29.4,
+        "export_wh": 27.8,
+        "sign_convention": {
+            "battery": "negative_is_charge",
+            "grid": "positive_is_import",
+        },
+        "flag": "post_stop_discharge_spike",
+    }
+    shell = SimpleNamespace(control_report=None, post_stop_peak=[entry])
+    block = diagnostics_module._execution_block(shell)
+    # A record without ``kind`` is published as a stop record (#4747).
+    assert block["post_stop_peak"] == [{"kind": "stop", **entry}]
+    assert set(block["post_stop_peak"][0]) == set(entry) | {"kind"}
+    assert (
+        diagnostics_module._execution_block(SimpleNamespace(control_report=None))[
+            "post_stop_peak"
+        ]
+        == []
+    )
+
+
+def test_execution_block_publishes_stop_hold_gap() -> None:
+    """#4693: ``execution.stop_hold_gap`` is pinned with the record key set."""
+    from types import SimpleNamespace
+
+    entry = {
+        "stop_at": "2026-12-28T05:46:20+00:00",
+        "quarter_start": "2026-12-28T05:45:00+00:00",
+        "reason": "x",
+        "option_on": False,
+        "gap_s": 830.0,
+        "hold_written": True,
+        "discharge_wh_over_load": 95.0,
+        "export_wh": 0.0,
+        "grid_import_wh": 0.0,
+        "price_eur_per_kwh": None,
+        "cost_eur": None,
+    }
+    shell = SimpleNamespace(control_report=None, stop_hold_gap=[entry])
+    block = diagnostics_module._execution_block(shell)
+    assert block["stop_hold_gap"] == [entry]
+    assert set(block["stop_hold_gap"][0]) == set(entry)
+    assert (
+        diagnostics_module._execution_block(SimpleNamespace(control_report=None))[
+            "stop_hold_gap"
+        ]
+        == []
+    )
+
+
+def test_execution_block_publishes_planner_flaps() -> None:
+    """#4668: ``execution.planner_flaps`` is pinned with the entry shape."""
+    from types import SimpleNamespace
+
+    entry = {
+        "quarter_from": "2026-12-28T03:00:00+00:00",
+        "quarter_to": "2026-12-28T03:30:00+00:00",
+        "price_from": 0.1311,
+        "price_to": 0.12988,
+        "advantage_eur_kwh": 0.0012,
+        "energy_kwh": 1.2,
+        "detected_at": "2026-12-28T01:00:00+00:00",
+    }
+    shell = SimpleNamespace(control_report=None, planner_flaps=[entry])
+    block = diagnostics_module._execution_block(shell)
+    assert block["planner_flaps"] == [entry]
+    assert set(block["planner_flaps"][0]) == set(entry)
+    assert (
+        diagnostics_module._execution_block(SimpleNamespace(control_report=None))[
+            "planner_flaps"
+        ]
+        == []
+    )
+
+
+def test_planned_cost_diagnosis_entry_keys_and_missing_input() -> None:
+    rows = [
+        {"date": "2026-06-01", "planned_net_cost_eur": 1.0, "reasons": {}},
+        {
+            "date": "2026-06-02",
+            "planned_net_cost_eur": None,
+            "reasons": {
+                "planned_net_cost_eur": "no_input",
+                "planned_net_cost_eur_previous": "no_issued_plan",
+            },
+        },
+    ]
+    per_day, counts = diagnostics._planned_cost_diagnosis(SimpleNamespace(), rows)
+    base = {
+        "day",
+        "planned_net_cost_eur",
+        "planned_cost_reason",
+        "issued_plan",
+        "issued_filled_quarters",
+        "issued_coverage",
+        "missing_input",
+    }
+    assert set(per_day[0]) == base
+    assert per_day[0]["missing_input"] is None
+    assert set(per_day[1]) == base | {"previous_reason"}
+    assert per_day[1]["previous_reason"] == "no_issued_plan"
+    assert per_day[1]["missing_input"] == "unknown"
+    assert counts == {"has_value": 1, "no_input": 1}
+
+
+async def test_evening_hold_probe_reaches_the_diagnostics_payload(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A populated probe record is exported (numbers only), None before a run."""
+    runner = setup_integration.runtime_data.ems_shadow
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["write_feasibility"]["evening_hold_probe"] is None
+    entry = {
+        "plan_cost_eur": 1.5,
+        "cost_difference_eur": -0.25,
+        "evening_hold_kwh": 0.0,
+        "end_soc_kwh": 4.0,
+    }
+    runner.evening_hold_probe = {
+        "solves": 4,
+        "envelope_already_off": True,
+        "terminal_slope_available": True,
+        "baseline": {
+            "plan_cost_eur": 1.75,
+            "evening_hold_kwh": 2.9,
+            "end_soc_kwh": 4.0,
+        },
+        "variants": {"envelope_off": entry, "combined": None},
+        "entity_id": "sensor.dropped",
+    }
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["write_feasibility"]["evening_hold_probe"]
+    assert block["solves"] == 4
+    assert block["envelope_already_off"] is True
+    assert block["baseline"]["evening_hold_kwh"] == 2.9
+    assert block["variants"]["envelope_off"] == entry
+    assert block["variants"]["combined"] is None
+    assert "entity_id" not in block

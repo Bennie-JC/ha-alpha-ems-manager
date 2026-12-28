@@ -7,6 +7,7 @@ import pytest
 from custom_components.alpha_ems_manager.ems.insight import day_history
 from custom_components.alpha_ems_manager.ems.insight.day_history import (
     AGGREGATE_EXTRA_FIELDS,
+    BENEFIT_FIELDS,
     EXTRA_FIELDS,
     NUMERIC_FIELDS,
     REQUIRED_FIELDS,
@@ -45,6 +46,11 @@ def _extras(**kw):
     return args
 
 
+def _open(reasons):
+    """Reasons without the benefit fields (``None`` until a caller supplies them)."""
+    return {k: v for k, v in reasons.items() if k not in BENEFIT_FIELDS}
+
+
 def _row(day, version="1", **kw):
     args = {
         "evaluation": _ev(),
@@ -53,6 +59,7 @@ def _row(day, version="1", **kw):
         "plan_cost": 1.5,
         "wear": 0.2,
         "cycles": 0.8,
+        "no_solar_no_battery_cost": 5.0,
         **_extras(),
     }
     args.update(kw)
@@ -101,7 +108,7 @@ def test_build_day_row_fields():
     assert row.missed_eur == 0.5
     assert row.hindsight_cost_eur == 1.5
     assert row.efficiency_source == "measured"
-    assert row.reasons == {}
+    assert _open(row.reasons) == {}
     assert row.complete
 
 
@@ -161,7 +168,8 @@ def test_aggregate_week_month_year():
     week = aggregate(rows, "week")
     # 2026-01-01 is a Thursday: ISO week 1 holds 4 days; 2026-12-28..31 is week 53
     assert week["2026-W01"]["days"] == 4
-    assert week["2026-W53"]["days"] == 4
+    # the boundary week is split per regime; the full-year fixture holds only 2026
+    assert week["2026-W53:netting_2026"]["days"] == 4
     assert week["2026-W10"]["days"] == 7
     assert sum(g["days"] for g in week.values()) == 365
     assert sum(g["missed_eur"] for g in week.values()) == pytest.approx(182.5)
@@ -271,7 +279,7 @@ def test_old_row_without_wear_rate_keys_decodes_unchanged():
     del data["wear_rate_eur_per_dc_kwh"], data["wear_cpy_known"]
     back = decode_row(data)
     assert back.wear_rate_eur_per_dc_kwh is None and back.wear_cpy_known is None
-    assert back.reasons == {} and back.complete
+    assert _open(back.reasons) == {} and back.complete
     assert decode_row({"date": "2026-03-01"}).reasons.keys() == set(NUMERIC_FIELDS)
 
 
@@ -301,7 +309,7 @@ def test_old_row_without_soc_keys_decodes_as_none():
     back = decode_row(data)
     assert back.soc_start_kwh is None and back.soc_end_kwh is None
     assert back.stored_value_rate_eur_kwh is None
-    assert back.complete and back.reasons == {}
+    assert back.complete and _open(back.reasons) == {}
 
 
 def test_sum_check_passes_and_fails():
@@ -335,7 +343,11 @@ def test_row_carries_extras_and_the_check_marks_failure():
 
 
 def test_row_without_sealed_day_leaves_extras_none_with_reason():
-    row = _row(date(2026, 3, 1), **dict.fromkeys(_extras()))
+    row = _row(
+        date(2026, 3, 1),
+        no_solar_no_battery_cost=None,
+        **dict.fromkeys(_extras()),
+    )
     for name in EXTRA_FIELDS:
         assert getattr(row, name) is None
     assert row.reasons["sum_check"] == "no_input"
@@ -396,6 +408,45 @@ def test_week_net_result_is_sum_of_three_days_and_empty_is_none():
     for name in day_history.AGGREGATE_EXTRA_FIELDS:
         assert group[name] is None
     assert group["complete_days"] == 1
+
+
+def test_month_price_revaluation_is_summed_and_reconciles_stored_value():
+    # Opening stock S, closing stock E and stored-value rate r per day; each day
+    # opens where the previous one closed. Stored value of a day is (E - S) * r
+    # and its revaluation is S * (r - r_previous_day).
+    r0 = 0.10
+    days = [(2.0, 5.0, 0.12), (5.0, 3.0, 0.20), (3.0, 4.0, 0.15)]
+    rows = []
+    prev = r0
+    for i, (start, end, rate) in enumerate(days):
+        rows.append(
+            _row(
+                date(2026, 3, 2 + i),
+                **_extras(
+                    stored_value_eur=(end - start) * rate,
+                    price_revaluation_eur=start * (rate - prev),
+                ),
+            )
+        )
+        prev = rate
+    month = aggregate(rows, "month")["2026-03"]
+    reval = sum(
+        s * (r - p) for (s, _, r), p in zip(days, [r0, 0.12, 0.20], strict=True)
+    )
+    assert month["price_revaluation_eur"] == pytest.approx(reval)
+    # Sign: day stored values PLUS the summed revaluation equal the stock
+    # change valued at the end rate, minus the opening stock at the rate before
+    # the first day (the month figure at the end rate: E_n*r_n - S_1*r_0).
+    assert month["stored_value_eur"] + month["price_revaluation_eur"] == pytest.approx(
+        days[-1][1] * days[-1][2] - days[0][0] * r0
+    )
+    # Missing stays None, never 0; a partial month sums the days that have it.
+    none_rows = [_row(date(2026, 3, 2), **_extras(price_revaluation_eur=None))]
+    assert aggregate(none_rows, "month")["2026-03"]["price_revaluation_eur"] is None
+    partial = [*none_rows, _row(date(2026, 3, 3), **_extras(price_revaluation_eur=0.4))]
+    assert aggregate(partial, "month")["2026-03"][
+        "price_revaluation_eur"
+    ] == pytest.approx(0.4)
 
 
 def test_coverage_fields_round_trip_and_old_rows_decode_to_none():
@@ -812,13 +863,24 @@ def test_meter_basis_diff_round_trips_and_changes_nothing_else():
         cash_saving_eur=1.5,
         meter_basis_diff_kwh=0.96,
         meter_basis_diff_eur=0.24,
+        meter_basis_source="counters",
     )
+    assert base.meter_basis_source is None
+    assert decode_row(encode_row(row)).meter_basis_source == "counters"
+    none_row = build_day_row(*args, meter_basis_day_reason="counter_reset")
+    assert decode_row(encode_row(none_row)).meter_basis_day_reason == "counter_reset"
+    assert "meter_basis_source" not in none_row.reasons
     assert base.meter_basis_diff_kwh is None
     assert base.meter_basis_diff_eur is None
     assert "meter_basis_diff_kwh" not in row.reasons
     assert decode_row(encode_row(row)).meter_basis_diff_kwh == 0.96
     assert decode_row(encode_row(row)).meter_basis_diff_eur == 0.24
-    for name in ("meter_basis_diff_kwh", "meter_basis_diff_eur"):
+    for name in (
+        "meter_basis_diff_kwh",
+        "meter_basis_diff_eur",
+        "meter_basis_source",
+        "meter_basis_day_reason",
+    ):
         assert name in EXTRA_FIELDS
         assert name not in NUMERIC_FIELDS
         assert name not in REQUIRED_FIELDS
@@ -1019,8 +1081,9 @@ def test_build_day_row_runs_the_loss_leg_and_route_two():
 def test_aggregate_splits_the_year_boundary():
     rows = [_row(date(2026, 12, 31)), _row(date(2027, 1, 1))]
     week = aggregate(rows, "week")
-    assert set(week) == {"2026-W53"}
-    assert week["2026-W53"]["days"] == 2
+    assert set(week) == {"2026-W53:netting_2026", "2026-W53:post_netting_2027"}
+    assert week["2026-W53:netting_2026"]["days"] == 1
+    assert week["2026-W53:post_netting_2027"]["days"] == 1
     month = aggregate(rows, "month")
     assert {k: v["days"] for k, v in month.items()} == {"2026-12": 1, "2027-01": 1}
     year = aggregate(rows, "year")
@@ -1515,3 +1578,233 @@ def test_loss_and_wear_count_once_in_net_result():  # AC-3
             ),
         )
         assert bad.sum_check == "failed"
+
+
+def test_regime_and_tax_year_round_trip_and_old_rows_decode_to_none():
+    data = encode_row(_row(date(2026, 3, 1)))
+    data.update(regime="netting", tax_year=2026)
+    back = decode_row(data)
+    assert back.regime == "netting" and back.tax_year == 2026
+    assert isinstance(back.tax_year, int)
+    assert decode_row({**data, "tax_year": "x", "regime": 5}).tax_year is None
+    assert decode_row({**data, "regime": 5}).regime is None
+    for name in ("regime", "tax_year"):
+        data.pop(name)
+    old = decode_row(data)
+    assert old.regime is None and old.tax_year is None
+
+
+def test_regime_and_tax_year_are_in_no_aggregate_sum():
+    for name in ("regime", "tax_year"):
+        assert name not in day_history.AGGREGATE_EXTRA_FIELDS
+        assert name not in day_history.NUMERIC_FIELDS
+    rows = [
+        decode_row(
+            {
+                **encode_row(_row(date(2026, 3, 1))),
+                "regime": "netting",
+                "tax_year": 2026,
+            }
+        )
+    ]
+    group = aggregate(rows, "year")["2026"]
+    assert "regime" not in group and "tax_year" not in group
+
+
+def test_regime_and_tax_year_are_late_fields_of_the_store():
+    from custom_components.alpha_ems_manager.ems_finance_day_store import _LATE_FIELDS
+
+    assert "regime" in _LATE_FIELDS and "tax_year" in _LATE_FIELDS
+
+
+def test_week_split_per_regime_sums_to_the_week_total():
+    days = [date(2026, 12, 28) + timedelta(days=i) for i in range(7)]
+    rows = [_row(d, plan_cost=1.0 + i, wear=0.1 * (i + 1)) for i, d in enumerate(days)]
+    week = aggregate(rows, "week")
+    assert set(week) == {"2026-W53:netting_2026", "2026-W53:post_netting_2027"}
+    assert week["2026-W53:netting_2026"]["days"] == 4
+    assert week["2026-W53:post_netting_2027"]["days"] == 3
+    for field in ("wear_eur", "actual_net_cost_eur"):
+        parts = sum(g[field] for g in week.values())
+        assert parts == pytest.approx(sum(getattr(r, field) for r in rows))
+    assert week["2026-W53:netting_2026"]["wear_eur"] == pytest.approx(1.0)
+    assert week["2026-W53:post_netting_2027"]["wear_eur"] == pytest.approx(1.8)
+    # a week inside one regime keeps its plain key
+    assert set(aggregate([_row(date(2027, 1, 6))], "week")) == {"2027-W01"}
+
+
+def test_week_split_keeps_missing_fields_none():
+    rows = [
+        _row(date(2026, 12, 31), cash_saving_eur=None),
+        _row(date(2027, 1, 1), cash_saving_eur=None, stored_value_eur=None),
+    ]
+    week = aggregate(rows, "week")
+    for cell in week.values():
+        assert cell["cash_saving_eur"] is None
+        assert cell["days"] == 1
+
+
+def test_week_split_leaves_the_battery_plan_unchanged():
+    """Financial layer only: the same solve before and after the split aggregate."""
+    from custom_components.alpha_ems_manager import ems_bridge
+    from custom_components.alpha_ems_manager.ems_runner import solve_joint
+    from tests.test_ems_bridge import _snap
+
+    def solve():
+        problem = ems_bridge.build_problem_inputs(_snap()).inputs.problem
+        plan = solve_joint(
+            ems_bridge.shadow_joint_problem(problem, None, (0,), None),
+            time_limit_s=10.0,
+        )
+        return [(s.charge_ac_kwh, s.discharge_ac_kwh) for s in plan.steps]
+
+    before = solve()
+    days = [date(2026, 12, 28) + timedelta(days=i) for i in range(7)]
+    assert len(aggregate([_row(d) for d in days], "week")) == 2
+    assert before and solve() == before
+
+
+def test_aggregate_new_fields_unknown_is_none():
+    unknown = day_history.build_day_row("2026-06-01", "v", None, None, "", 1, 0.1, 0.5)
+    known = day_history.build_day_row(
+        "2026-06-02",
+        "v",
+        None,
+        None,
+        "",
+        1,
+        0.1,
+        0.5,
+        pv_benefit_eur=1.5,
+        ems_extra_eur=0.0,
+    )
+    both = day_history.aggregate([unknown, known], "month")["2026-06"]
+    assert both["pv_benefit_eur"] == 1.5 and both["ems_extra_eur"] == 0.0
+    assert both["battery_benefit_eur"] is None
+    assert both["export_revenue_eur"] is None
+    only = day_history.aggregate([unknown], "month")["2026-06"]
+    assert all(only[name] is None for name in day_history.BENEFIT_FIELDS)
+
+
+def _prow(day: str, net: float | None, **extra) -> FinanceDay:
+    return FinanceDay(
+        date=day,
+        actual_net_cost_eur=net,
+        cost_without_battery_eur=net,
+        plain_self_consumption_cost_eur=net,
+        planned_net_cost_eur=net,
+        wear_eur=net,
+        cycles=net,
+        missed_eur=net,
+        **extra,
+    )
+
+
+def test_month_record_is_idempotent():
+    rows = [_prow(f"2026-03-{d:02d}", float(d), import_kwh=1.5) for d in range(1, 32)]
+    first = day_history.build_period_records(rows)
+    again = day_history.build_period_records([*rows])
+    assert first == again
+    month = first["months"]["2026-03"]
+    assert month["actual_net_cost_eur"] == pytest.approx(sum(range(1, 32)))
+    assert month["import_kwh"] == pytest.approx(46.5)
+    assert month["days"] == 31 and month["complete_days"] == 31
+    assert first["years"]["2026"]["actual_net_cost_eur"] == pytest.approx(496.0)
+
+
+def test_year_record_unknown_is_not_zero():
+    rows = [
+        _prow("2026-01-10", 2.0),
+        _prow("2026-02-10", None),
+        _prow("2026-02-11", None),
+    ]
+    rec = day_history.build_period_records(rows)
+    assert rec["months"]["2026-02"]["actual_net_cost_eur"] is None
+    assert rec["months"]["2026-02"]["unknown_days"] == 2
+    year = rec["years"]["2026"]
+    assert year["actual_net_cost_eur"] == pytest.approx(2.0)
+    assert year["unknown_days"] == 2 and year["days"] == 3
+    only_unknown = day_history.build_period_records([_prow("2026-02-10", None)])
+    assert only_unknown["years"]["2026"]["actual_net_cost_eur"] is None
+
+
+def test_period_records_ignore_price_revaluation():
+    # A day whose only euro value is the revaluation stays unknown in the stored
+    # period record, and the record gets no revaluation key.
+    only_reval = FinanceDay(date="2026-05-01", price_revaluation_eur=0.4)
+    rec = day_history.build_period_records([only_reval])
+    month = rec["months"]["2026-05"]
+    assert month["unknown_days"] == 1
+    assert rec["years"]["2026"]["unknown_days"] == 1
+    assert "price_revaluation_eur" not in month
+    assert "price_revaluation_eur" not in rec["years"]["2026"]
+    # aggregate() still sums it
+    assert aggregate([only_reval], "month")["2026-05"][
+        "price_revaluation_eur"
+    ] == pytest.approx(0.4)
+
+
+def test_unknown_and_incomplete_days_counted():
+    incomplete = FinanceDay(date="2026-05-02", actual_net_cost_eur=1.0)
+    rows = [_prow("2026-05-01", 1.0), incomplete, FinanceDay(date="2026-05-03")]
+    month = day_history.build_period_records(rows)["months"]["2026-05"]
+    assert month["days"] == 3
+    assert month["complete_days"] == 1
+    assert month["unknown_days"] == 1
+    assert month["actual_net_cost_eur"] == pytest.approx(2.0)
+
+
+def test_period_regimes_and_sources_and_year_boundary():
+    rows = [
+        _prow("2026-12-31", 1.0, regime="netting_2026", data_source="sealed"),
+        _prow("2027-01-01", 1.0, regime="post_netting_2027", data_source="sealed"),
+        _prow("2027-01-02", 1.0),
+    ]
+    rec = day_history.build_period_records(rows)
+    assert set(rec["years"]) == {"2026", "2027"}
+    assert rec["months"]["2026-12"]["regimes"] == ["netting_2026"]
+    assert rec["months"]["2027-01"]["regimes"] == ["post_netting_2027"]
+    assert rec["months"]["2027-01"]["sources"] == ["sealed"]
+    assert rec["months"]["2027-01"]["days"] == 2
+
+
+def test_reference_cost_is_stored_and_round_trips():
+    row = _row(date(2026, 3, 1), no_solar_no_battery_cost=4.25)
+    assert row.cost_no_solar_no_battery_eur == 4.25
+    assert "cost_no_solar_no_battery_eur" not in row.reasons
+    decoded = decode_row(encode_row(row))
+    assert decoded is not None
+    assert decoded.cost_no_solar_no_battery_eur == 4.25
+
+
+def test_reference_cost_open_keeps_a_reason_on_that_field_only():
+    base = _row(date(2026, 3, 1), no_solar_no_battery_cost=4.25)
+    open_ = _row(
+        date(2026, 3, 1),
+        no_solar_no_battery_cost=None,
+        no_solar_no_battery_reason="incomplete_quarters",
+    )
+    assert open_.cost_no_solar_no_battery_eur is None
+    assert open_.reasons["cost_no_solar_no_battery_eur"] == "incomplete_quarters"
+    no_reason = _row(date(2026, 3, 1), no_solar_no_battery_cost=None)
+    assert no_reason.reasons["cost_no_solar_no_battery_eur"] == "missing"
+    a, b = encode_row(base), encode_row(open_)
+    for name in a:
+        if name not in ("cost_no_solar_no_battery_eur", "reasons"):
+            assert a[name] == b[name], name
+    assert dict(open_.reasons.items()) == {
+        **base.reasons,
+        "cost_no_solar_no_battery_eur": "incomplete_quarters",
+    }
+    assert open_.complete
+
+
+def test_row_sealed_before_the_reference_cost_decodes_none_and_complete():
+    old = encode_row(_row(date(2026, 3, 1), no_solar_no_battery_cost=4.25))
+    old.pop("cost_no_solar_no_battery_eur")
+    old["reasons"] = {}
+    decoded = decode_row(old)
+    assert decoded is not None
+    assert decoded.cost_no_solar_no_battery_eur is None
+    assert decoded.complete
+    assert "cost_no_solar_no_battery_eur" not in REQUIRED_FIELDS

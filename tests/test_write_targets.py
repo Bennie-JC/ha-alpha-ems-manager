@@ -232,6 +232,27 @@ def test_six_services_exactly() -> None:
     } == write_targets.ALLOWED_SERVICES
 
 
+def test_easee_actions_pinned_and_literals_match() -> None:
+    import ast
+
+    from custom_components.alpha_ems_manager import easee_write
+
+    assert frozenset({"resume", "start"}) == easee_write.EASEE_ACTIONS
+    tree = ast.parse(Path(easee_write.__file__).read_text(encoding="utf-8"))
+    found = {
+        v.value
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Name)
+        and n.func.id == "_call_action"
+        for k, v in zip(n.args[1].keys, n.args[1].values, strict=True)
+        if isinstance(k, ast.Constant)
+        and k.value == "action_command"
+        and isinstance(v, ast.Constant)
+    }
+    assert found == set(easee_write.EASEE_ACTIONS)
+
+
 def test_prefix_matches_the_stub() -> None:
     spec = importlib.util.spec_from_file_location(
         "sim_core", Path("scripts/dashboard_e2e/sim_inverter/core.py")
