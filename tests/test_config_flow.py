@@ -3717,6 +3717,8 @@ async def test_deadman_review_after_stop_guard_defaults_off_and_round_trips(
         for k in page["data_schema"].schema
         if k.default is not vol.UNDEFINED
     }
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
     assert defaults["deadman_review_after_stop_guard"] is False
     for value in (True, False):
         page = await _control_mode_page(hass, setup_integration.entry_id)

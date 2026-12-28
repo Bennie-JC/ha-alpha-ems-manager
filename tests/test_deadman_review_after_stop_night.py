@@ -8,6 +8,8 @@ key resolves to off.
 
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pytest
 
@@ -36,5 +38,8 @@ def test_night_plan_identical_with_the_option_absent_off_and_on(value) -> None:
 
 def test_default_is_off_and_key_name_is_pinned() -> None:
     assert const.DEFAULT_DEADMAN_REVIEW_AFTER_STOP_GUARD is False
-    assert const.CONF_DEADMAN_REVIEW_AFTER_STOP_GUARD == "deadman_review_after_stop_guard"
-    assert SourceConfig().deadman_review_after_stop_guard is False
+    assert (
+        const.CONF_DEADMAN_REVIEW_AFTER_STOP_GUARD == "deadman_review_after_stop_guard"
+    )
+    fields = {f.name: f for f in dataclasses.fields(SourceConfig)}
+    assert fields["deadman_review_after_stop_guard"].default is False

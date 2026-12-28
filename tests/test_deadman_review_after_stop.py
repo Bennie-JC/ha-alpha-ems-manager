@@ -36,7 +36,9 @@ def _coord(guard: bool):
 
 def _snap(*, active: bool, register_s: float):
     return SimpleNamespace(
-        dispatch_active=active, dispatch_time_s=register_s, dispatch_timer_finishes_at=None
+        dispatch_active=active,
+        dispatch_time_s=register_s,
+        dispatch_timer_finishes_at=None,
     )
 
 
@@ -46,7 +48,9 @@ def _cmd(minutes: float):
 
 def test_replay_rest_write_after_short_write_is_not_a_failure() -> None:
     c = _coord(True)
-    c._deadman_write_landed(_cmd(CONTROL_MIN_DURATION_MINUTES), T0 + timedelta(seconds=45))
+    c._deadman_write_landed(
+        _cmd(CONTROL_MIN_DURATION_MINUTES), T0 + timedelta(seconds=45)
+    )
     assert c._deadman_pending is None
     entered = c._deadman_review(
         _snap(active=True, register_s=90.0), T0 + timedelta(seconds=62)
@@ -57,7 +61,9 @@ def test_replay_rest_write_after_short_write_is_not_a_failure() -> None:
     )
 
 
-def test_review_before_the_rest_write_lands_with_inactive_dispatch_is_discarded() -> None:
+def test_review_before_the_rest_write_lands_with_inactive_dispatch_is_discarded() -> (
+    None
+):
     c = _coord(True)
     entered = c._deadman_review(
         _snap(active=False, register_s=90.0), T0 + timedelta(seconds=62)
@@ -80,7 +86,9 @@ def test_short_timer_really_ignored_while_active_still_falls_back() -> None:
 @pytest.mark.parametrize("active", [True, False])
 def test_option_off_keeps_todays_behaviour(active) -> None:
     c = _coord(False)
-    c._deadman_write_landed(_cmd(CONTROL_MIN_DURATION_MINUTES), T0 + timedelta(seconds=45))
+    c._deadman_write_landed(
+        _cmd(CONTROL_MIN_DURATION_MINUTES), T0 + timedelta(seconds=45)
+    )
     assert c._deadman_pending == (3.0, T0)
     entered = c._deadman_review(
         _snap(active=active, register_s=90.0), T0 + timedelta(seconds=62)
