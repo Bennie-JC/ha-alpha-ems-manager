@@ -137,6 +137,15 @@ change stay on the old basis, so the first days mix both.
   summed measured, over summed measured) when the trend kept the measured sums of at least
   three days, else the quarter-weighted mean of the day percentages. `days` counts the
   closed days of the trend.
+- `base_load_bias_pct` scores only quarters whose load-learner bucket was mature when the
+  quarter was scored (decided before the quarter was learned, so the quarter that makes a
+  bucket mature still counts as immature). `skipped_immature_quarters` reports the
+  immature quarters that were left out, per window and at the top level (all closed days).
+  A window that has closed days but no mature quarter reports `base_load_bias_pct: null`
+  with `reason: no_mature_quarters`. This is observation only: the champion trend, the
+  gate, the bias factors and the plan inputs are unchanged. Days stored before this change
+  carry no maturity record, so right after the upgrade a window can say
+  `insufficient_days` until enough new days exist.
 - One definition, two blocks: `load_forecast_metric` (`bias_pct`) and the performance
   windows (`load_bias_pct`) use the same definition, `house_load_without_ev_pooled`, over the
   same forecast-history days, so the 7-day values are equal for the same history. Both carry

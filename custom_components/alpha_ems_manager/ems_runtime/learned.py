@@ -1232,7 +1232,13 @@ def _open_trend_day(coord: Any) -> date | None:
 
 
 def _score_champion_only(
-    coord: Any, day: date, actual: float, champion: float, *, flex: bool = False
+    coord: Any,
+    day: date,
+    actual: float,
+    champion: float,
+    *,
+    flex: bool = False,
+    mature: bool | None = None,
 ):
     """Trend-only scoring of quarters that had no challenger; never touches the gate.
 
@@ -1245,13 +1251,20 @@ def _score_champion_only(
     ``advance_gate`` still only sees quarters with both forecasters.
     """
     if flex:
-        _score_trend_only(coord, day, actual, champion, math.nan)
+        _score_trend_only(coord, day, actual, champion, math.nan, mature=mature)
         return
-    _add_trend_quarter(coord, day, actual, champion, champion, split=False)
+    _add_trend_quarter(
+        coord, day, actual, champion, champion, split=False, mature=mature
+    )
 
 
 def _score_trend_only(
-    coord: Any, day: date, actual: float, champion: float, challenger: float
+    coord: Any,
+    day: date,
+    actual: float,
+    champion: float,
+    challenger: float,
+    mature: bool | None = None,
 ) -> None:
     """Flex-load quarter into the trend accumulator only (no gate, no bias).
 
@@ -1260,7 +1273,9 @@ def _score_trend_only(
     upgrade, challenger column copied from the champion) is finished as
     champion-only, so no day ever mixes marked and unmarked quarters.
     """
-    _add_trend_quarter(coord, day, actual, champion, challenger, split=True)
+    _add_trend_quarter(
+        coord, day, actual, champion, challenger, split=True, mature=mature
+    )
 
 
 def _add_trend_quarter(
@@ -1271,6 +1286,7 @@ def _add_trend_quarter(
     challenger: float,
     *,
     split: bool,
+    mature: bool | None = None,
 ) -> None:
     learned = coord.ems_learned
     raw = learned.extra.get(TREND_DAY_KEY)
@@ -1300,7 +1316,7 @@ def _add_trend_quarter(
                     "EMS load error trend failed (%s: %s)", type(err).__name__, err
                 )
         acc = LoadScoreDay(day, split=split)
-    acc.add(actual, champion, challenger)
+    acc.add(actual, champion, challenger, mature)
     coord.ems_learned = dataclasses.replace(
         learned, extra={**learned.extra, TREND_DAY_KEY: acc.to_dict()}
     )
@@ -1308,7 +1324,13 @@ def _add_trend_quarter(
         persist_learned(coord)
 
 
-def _score_quarter(coord: Any, result: Any, actual: float, tz: tzinfo) -> None:
+def _score_quarter(
+    coord: Any,
+    result: Any,
+    actual: float,
+    tz: tzinfo,
+    mature: bool | None = None,
+) -> None:
     """Add the quarter to the day accumulator; advance the gate at a day change."""
     start = result.start_utc
     champion = getattr(coord, "_ems_issued_champion", {}).get(start)
@@ -1317,7 +1339,7 @@ def _score_quarter(coord: Any, result: Any, actual: float, tz: tzinfo) -> None:
         return
     day = start.astimezone(tz).date()
     if challenger is None:
-        _score_champion_only(coord, day, actual, champion)
+        _score_champion_only(coord, day, actual, champion, mature=mature)
         return
     learned = coord.ems_learned
     raw = learned.extra.get(SCORE_KEY)
@@ -1340,7 +1362,7 @@ def _score_quarter(coord: Any, result: Any, actual: float, tz: tzinfo) -> None:
                     "EMS load error trend failed (%s: %s)", type(err).__name__, err
                 )
         acc = LoadScoreDay(day)
-    acc.add(actual, champion, challenger)
+    acc.add(actual, champion, challenger, mature)
     coord.ems_learned = dataclasses.replace(
         learned, extra={**learned.extra, SCORE_KEY: acc.to_dict()}
     )
@@ -1416,6 +1438,7 @@ def teach_load(
     With classified flexible sub-meters the learner trains on base load (the
     roles' energy is taken out); a changed basis first drops the learned bias.
     """
+    mature: bool | None = None
     try:
         flex = flex_roles(resolve_device_roles(entry_options(coord)))
         coord.ems_learned = ensure_load_basis(coord.ems_learned, load_basis(flex))
@@ -1430,6 +1453,9 @@ def teach_load(
         _remember_intraday(coord, result.start_utc, actual, issued, tz)
         _accumulate_alignment(coord, result, actual, load_basis(flex), tz)
         learner = _load_learner(coord)
+        # Decided on the state before this quarter is recorded, so the quarter
+        # that makes its bucket mature still counts as immature.
+        mature = learner.is_mature(result.start_utc.astimezone(tz))
         learner.record(result.start_utc.astimezone(tz), actual, issued)
         coord.ems_learned = dataclasses.replace(
             coord.ems_learned, load=learner.to_state()
@@ -1450,16 +1476,20 @@ def teach_load(
                 day = start.astimezone(tz).date()
                 before = _open_trend_day(coord)
                 if chall is None:
-                    _score_champion_only(coord, day, actual, champion, flex=True)
+                    _score_champion_only(
+                        coord, day, actual, champion, flex=True, mature=mature
+                    )
                 else:
-                    _score_trend_only(coord, day, actual, champion, chall)
+                    _score_trend_only(
+                        coord, day, actual, champion, chall, mature=mature
+                    )
                 if before is not None and before < day:
                     # The regret split of a day is written after it closes (async
                     # day close): read the day before, like the standard route.
                     _collect_flex_evidence(coord, before - timedelta(days=1))
                     _record_shadow_rows(coord)
             return
-        _score_quarter(coord, result, actual, tz)
+        _score_quarter(coord, result, actual, tz, mature)
     except Exception as err:
         _LOGGER.warning("EMS load gate update failed (%s: %s)", type(err).__name__, err)
 

@@ -26,6 +26,9 @@ MAX_FORECASTERS = 8
 
 LOAD_CHAMPION_ID = "load_champion"
 LOAD_CHALLENGER_ID = "load_challenger"
+# Observation-only split of the champion by learner maturity; nothing steers on it.
+LOAD_CHAMPION_MATURE_ID = "load_champion_mature"
+LOAD_CHAMPION_IMMATURE_ID = "load_champion_immature"
 PV_CORRECTION_ID = "pv_correction"
 
 # Bucket layout: [samples, sum of abs error, bias_pct * samples, samples with
