@@ -478,16 +478,21 @@ def _pv_only_coordinator(sent, *, stop_lands=True):
     from types import SimpleNamespace
 
     from custom_components.alpha_ems_manager.const import (
+        CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
         EXECUTION_INTENT_PV_ONLY_CHARGE,
         OWNERSHIP_OWNED,
     )
 
     coord = object.__new__(coord_mod.AlphaEmsCoordinator)
     coord._discharge_cutoff_readback = lambda: 4
-    # Read by the stop path (live flows, the dispatch-inactive wait): the options
-    # at their defaults, no power entities configured.
+    # Read by the stop path (live flows): no power entities configured. This test
+    # pins the single-phase cleanup, so the two-phase wait (default on since
+    # D-0497, needs hass and the Dispatch Start sensor) is set off explicitly.
     coord.config = coord_mod.SourceConfig.from_entry(
-        SimpleNamespace(data={}, options={})
+        SimpleNamespace(
+            data={},
+            options={CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE: False},
+        )
     )
     coord.source_resolution = {}
     # Neither a carried quarter nor a carried run: the claim record answers.
