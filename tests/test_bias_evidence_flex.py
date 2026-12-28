@@ -306,3 +306,39 @@ def test_standard_route_block_keeps_required_days_and_has_no_status():
     block = learned_mod.bias_evidence_block(_flex_coord(_all_regret(2)), flex=False)
     assert block["required_days"] == BIAS_MIN_EVIDENCE_DAYS
     assert "status" not in block and "route_note" not in block
+
+
+def test_night_plan_identical_with_and_without_flex_diagnostics():
+    """Night fixture: battery rows, end SoC and reserve ignore the diagnostics text."""
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        BiasCorrectionState,
+    )
+    from custom_components.alpha_ems_manager.ems.optimizer import Problem, solve_plan
+    from tests.ems.optimizer.test_natural_hold import INV, _battery
+
+    def night() -> Problem:
+        n = 32
+        return Problem(
+            steps=n,
+            step_h=0.25,
+            import_price=[0.10] * 16 + [0.40] * 16,
+            export_price=[0.0] * n,
+            load_kwh=[0.3] * n,
+            pv_kwh=[0.0] * n,
+            battery=_battery(),
+            inverter=INV,
+            soc0_kwh=2.0,
+        )
+
+    before = solve_plan(night())
+    coord = _flex_coord(_all_regret(8))
+    _run_days(coord, 4)
+    learned_mod.bias_evidence_block(coord, flex=True)
+    diag = BiasCorrectionState().diagnostics(date(2027, 1, 5), flex_load=True)
+    after = solve_plan(night())
+    assert diag["load"]["applied_factor"] == 1.0
+    assert (after.steps, after.end_soc_kwh, after.status) == (
+        before.steps,
+        before.end_soc_kwh,
+        before.status,
+    )
