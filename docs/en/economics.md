@@ -320,7 +320,7 @@ The sensors and diagnostics show several savings figures that differ **by defini
 | Sensor `savings_versus_self_consumption` | `realised_incl_stored_value` | yes | included | sealed days that carry a baseline total (`sealed_days`, `period`) |
 | Sensor `net_return_after_wear` | `after_wear` | no | included | sealed days kept (`sealed_days`, `period`) |
 | `finance_days` aggregate `net_result_eur` | `realised_incl_stored_value` | yes | included | the aggregate period (week, month, year, version) |
-| `finance_days.return_levels` `realised_saving_eur` | `realised_incl_stored_value` | yes | included (net) | scope `day`, `last_7_days` or `month` (`days`, `window`) |
+| `finance_days.return_levels` `realised_saving_eur` | `realised_incl_stored_value` | yes | included (net) | scope `day`, `last_7_days` or `month` (`days`, `window`); `last_7_days` covers only the regime of the newest sealed day, see `last_7_days_by_regime` for each regime |
 
 Both savings sensors also carry `baseline`, `wear_included`, `stored_value_included`, `days` and `window` attributes.
 
