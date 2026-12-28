@@ -266,7 +266,7 @@ feit.
 `control.recognition` is een alleen-lezen rapport: `recognised` plus een lijst benoemde controles (dispatch-helpers aanwezig, de dispatch-modus-select biedt alleen genummerde modi uit de gedocumenteerde set (1-7 en 19, 8 getolereerd) en bevat de modi die het EMS gebruikt (1, 2, 6, 7); versiesensoren en registeridentiteit worden alleen als informatie getoond en laten herkenning nooit falen). Het schrijft niets en verandert geen poort; een onleesbare invoer is een gefaalde controle.
 
 
-`control.skipped_overlapping_writes` telt stuurschrijfacties die zijn overgeslagen omdat een eerdere schrijfactie naar dezelfde entiteit nog liep (optie `serialize_control_writes`). Het is `0` zolang de optie uit staat.
+`control.skipped_overlapping_writes` telt stuurschrijfacties die niet direct zijn verstuurd omdat een eerdere schrijfactie naar dezelfde entiteit, of de automatisering die daardoor startte, nog liep (optie `serialize_control_writes`, standaard aan). Een vastgehouden schrijfactie gaat zodra de automatisering rust. Het is `0` zolang de optie uit staat.
 
 ## Is de energiebalans gezond?
 

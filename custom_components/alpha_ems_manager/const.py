@@ -6610,7 +6610,7 @@ DEFAULT_QUARTER_HANDOVER_CONTINUES: Final = False
 #: Serialize control writes: a write to an entity whose earlier write is still in
 #: flight is skipped and counted. Off by default; never switched on by a migration.
 CONF_SERIALIZE_CONTROL_WRITES: Final = "serialize_control_writes"
-DEFAULT_SERIALIZE_CONTROL_WRITES: Final = False
+DEFAULT_SERIALIZE_CONTROL_WRITES: Final = True
 #: Shadow probe: re-solve the LP in four variants after each run (never applied).
 CONF_EVENING_HOLD_PROBE: Final = "evening_hold_probe"
 DEFAULT_EVENING_HOLD_PROBE: Final = False

@@ -681,12 +681,14 @@ De eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden no
 
 ### Stuurschrijfacties serialiseren (`serialize_control_writes`)
 
-**Standaard: uit.** Geavanceerde opties.
+**Standaard: aan.** Geavanceerde opties. Een ontbrekende sleutel telt als aan; alleen een expliciete uit herstelt het oude gedrag.
 
 | | |
 |---|---|
-| **UIT** | Zoals voorheen: elke stuurschrijfactie wordt in volgorde verstuurd, ook als een eerdere schrijfactie naar dezelfde entiteit nog loopt. |
-| **AAN** | Een schrijfactie naar een entiteit waarvan de vorige schrijfactie nog loopt, wordt overgeslagen (niet in de wachtrij gezet) en geteld als `skipped_overlapping_writes` in het blok `control` van de diagnostiek. Schrijfacties naar andere entiteiten wachten niet. De volgende tick plant opnieuw en schrijft het dan geldende setpoint. Een mislukte of geannuleerde schrijfactie geeft de entiteit vrij. |
+| **UIT** | Zoals voorheen: elke stuurschrijfactie wordt in volgorde verstuurd, ook als een eerdere schrijfactie naar dezelfde entiteit, of de Home Assistant-automatisering die daardoor startte, nog loopt. |
+| **AAN** | Een schrijfactie naar een entiteit waarvan de vorige schrijfactie nog wordt afgewacht, wordt overgeslagen (niet in de wachtrij gezet). Een schrijfactie naar de helper voor dispatchvermogen of dispatchduur terwijl de automatisering die de vorige schrijfactie startte (`automation.alphaess_update_dispatch_power`, `automation.alphaess_update_force_charging_duration_2`, modus `single`) nog loopt, wordt vastgehouden en verstuurd zodra die automatisering weer rust (hooguit ongeveer 10 seconden); van meerdere vastgehouden schrijfacties gaat alleen de laatste door, zodat het eindsetpoint altijd aankomt. Elke schrijfactie die niet direct wordt verstuurd, telt als `skipped_overlapping_writes` in het blok `control` van de diagnostiek. Schrijfacties naar andere entiteiten wachten niet. Een mislukte of geannuleerde schrijfactie geeft de entiteit vrij. Zonder die automatiseringen wordt niets vastgehouden. |
+
+Bevestigde bron: het Home Assistant-systeemlog van de installatie toonde `Already running`-waarschuwingen voor die twee automatiseringen (10 en 1 keer in 30 uur). De integratie schreef de helper twee keer binnen 0,3 tot 2,7 seconden (bijvoorbeeld force-charging-duur 3,0 en daarna 2,5), waardoor de tweede statuswijziging de `single`-automatisering raakte terwijl die nog liep.
 
 De eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden nooit gewijzigd.
 

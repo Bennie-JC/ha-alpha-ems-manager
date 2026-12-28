@@ -93,11 +93,11 @@ async def _write_list(hass, rows, guard) -> list:
     return calls
 
 
-def test_option_is_default_off_and_absent_key_reads_as_default() -> None:
-    assert DEFAULT_SERIALIZE_CONTROL_WRITES is False
+def test_option_is_default_on_and_absent_key_reads_as_default() -> None:
+    assert DEFAULT_SERIALIZE_CONTROL_WRITES is True
     assert CONF_SERIALIZE_CONTROL_WRITES == "serialize_control_writes"
     assert (
-        SourceConfig.__dataclass_fields__["serialize_control_writes"].default is False
+        SourceConfig.__dataclass_fields__["serialize_control_writes"].default is True
     )
 
 
@@ -116,14 +116,15 @@ async def test_night_rows_reserve_and_write_list_equal_for_absent_default_and_on
     assert absent == default
     assert absent["reserve_min_soc_frac"] == 0.0
 
-    # Default config: the coordinator hands no guard to the send path.
+    # Default config (option on): the coordinator hands the guard to the send path.
     shell = SimpleNamespace(
-        config=SimpleNamespace(
-            serialize_control_writes=DEFAULT_SERIALIZE_CONTROL_WRITES
-        ),
+        config=SourceConfig.from_entry(SimpleNamespace(data={}, options={})),
         control_write_guard=ControlWriteGuard(),
     )
-    assert AlphaEmsCoordinator._control_write_guard(shell) is None
+    assert shell.config.serialize_control_writes is DEFAULT_SERIALIZE_CONTROL_WRITES
+    assert (
+        AlphaEmsCoordinator._control_write_guard(shell) is shell.control_write_guard
+    )
 
     writes_absent = await _write_list(hass, rows_a, None)
     assert writes_absent, "the night has charge rows, so writes are sent"

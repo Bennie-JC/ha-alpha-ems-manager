@@ -2396,7 +2396,7 @@ class SourceConfig:
     #: Continue over a quarter boundary into a same-direction row (default off).
     quarter_handover_continues: bool = False
     #: Skip and count overlapping control writes per entity (default off).
-    serialize_control_writes: bool = False
+    serialize_control_writes: bool = True
     #: Shadow probe of the evening hold (four extra solves per run, default off).
     evening_hold_probe: bool = False
     #: Days of price history to keep; 0 means unlimited.

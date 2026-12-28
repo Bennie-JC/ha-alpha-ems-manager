@@ -410,12 +410,25 @@ def test_the_coordinator_passes_a_guard_only_when_the_option_is_on():
         control_write_guard=ControlWriteGuard(),
     )
     pick = AlphaEmsCoordinator._control_write_guard
+    # AC-C: on by default (missing key), an explicit False is off.
     assert (
-        SourceConfig.__dataclass_fields__["serialize_control_writes"].default is False
+        SourceConfig.__dataclass_fields__["serialize_control_writes"].default is True
     )
+    absent = SourceConfig.from_entry(SimpleNamespace(data={}, options={}))
+    explicit_off = SourceConfig.from_entry(
+        SimpleNamespace(data={}, options={"serialize_control_writes": False})
+    )
+    explicit_on = SourceConfig.from_entry(
+        SimpleNamespace(data={}, options={"serialize_control_writes": True})
+    )
+    assert absent.serialize_control_writes is True
+    assert explicit_on.serialize_control_writes is True
+    assert explicit_off.serialize_control_writes is False
     assert pick(coordinator) is None
-    coordinator.config = SimpleNamespace(serialize_control_writes=True)
+    coordinator.config = absent
     assert pick(coordinator) is coordinator.control_write_guard
+    coordinator.config = explicit_off
+    assert pick(coordinator) is None
 
 
 async def test_writes_to_different_entities_do_not_block_each_other(
