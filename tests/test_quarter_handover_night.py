@@ -200,3 +200,86 @@ async def test_option_on_non_discharge_successor_or_gap_still_stops(
     assert reason == TICK_STOPPED_QUARTER_EXPIRED
     assert writes >= 1
     assert is_open is False
+
+
+def _evening_export_plan(coordinator, first, *, boundary: tuple[int, int]):
+    """Evening export 17:45-20:30 as live on 27-12: 11 consecutive discharge rows.
+
+    The row starting at ``boundary`` is the one Stage A flagged not executable
+    (below the minimum delivery); every other row is an ordinary 2 kWh export.
+    """
+    template = dataclasses.replace(
+        coordinator._plan.rows[0], grid_export_target_kwh=2.0, battery_kwh=2.0
+    )
+    start = local(NORMAL, 17, 45)
+    rows = []
+    for i in range(11):
+        opens = start + timedelta(minutes=15 * i)
+        flagged = (opens.hour, opens.minute) == boundary
+        rows.append(
+            dataclasses.replace(
+                template,
+                start=opens,
+                end=opens + timedelta(minutes=15),
+                battery_kwh=0.01 if flagged else 2.0,
+                grid_export_target_kwh=0.01 if flagged else 2.0,
+                not_executable="below_minimum" if flagged else None,
+            )
+        )
+    coordinator._plan = dataclasses.replace(
+        coordinator._plan, rows=tuple(rows), intent=EXECUTION_INTENT_NET_EXPORT
+    )
+
+
+@pytest.mark.parametrize("carried", [True, False])
+@pytest.mark.parametrize("boundary", [(18, 0), (18, 15)])
+@pytest.mark.parametrize("option", [False, True])
+async def test_replay_evening_export_stop_60s_after_boundary(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface,
+    option: bool,
+    boundary: tuple[int, int],
+    carried: bool,
+) -> None:
+    """Replay of 27-12: an evening export stopped ``quarter_expired`` 60 s after a
+    boundary (18:00, 18:15) although the next row was a discharge row as well.
+
+    Option off (beta.113 behaviour, asserted explicitly): the stop is written.
+    Option on: no stop write, the run is handed over.
+    """
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    prior = quarter_at(
+        boundary[0],
+        boundary[1],
+        intent=EXECUTION_INTENT_NET_EXPORT,
+        battery=2.0,
+        authorised=0.0,
+    )
+    prior = dataclasses.replace(
+        prior,
+        quarter_start=prior.quarter_start - timedelta(minutes=15),
+        quarter_end=prior.quarter_start,
+    )
+    install(coordinator, prior)
+    _evening_export_plan(coordinator, prior, boundary=boundary)
+    coordinator.config = dataclasses.replace(
+        coordinator.config, quarter_handover_continues=option
+    )
+    tick = local(NORMAL, *boundary) + timedelta(seconds=60)
+    coordinator._last_start_write = tick - timedelta(seconds=900)
+    coordinator._last_refresh_completed_at = tick - timedelta(seconds=30)
+    coordinator._quarter = prior if carried else None
+    writes = len(live_surface.calls)
+
+    await coordinator._async_physical_tick(tick)
+    await hass.async_block_till_done()
+
+    if option:
+        assert coordinator._tick_outcome.reason == TICK_SKIPPED_NO_QUARTER
+        assert len(live_surface.calls) == writes
+    else:
+        assert coordinator._tick_outcome.reason == TICK_STOPPED_QUARTER_EXPIRED
+        assert len(live_surface.calls) > writes
