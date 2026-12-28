@@ -1,10 +1,11 @@
-"""Option ``serialize_control_writes`` (#4780): the night is unchanged by default.
+"""Option ``serialize_control_writes`` (#4780, on by default): the night is unchanged.
 
 The option lives in the send path only. On one synthetic night (cheap charge,
 evening discharge, hold) a real ``solve_joint_gated`` gives the same charge,
-discharge and hold rows and the same reserve whether the option is absent or at
-its default, and the write list that ``async_execute`` sends for those rows is
-identical, also with the guard on and no overlap.
+discharge and hold rows and the same reserve whether the option is absent (on)
+or at its default, and the write list that ``async_execute`` sends for those rows
+is identical with the guard off and with the guard on (the default) when nothing
+overlaps.
 """
 
 from __future__ import annotations

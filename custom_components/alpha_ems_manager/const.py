@@ -6608,7 +6608,9 @@ DEFAULT_WRITE_BUDGET_CONSTRAINT: Final = False
 CONF_QUARTER_HANDOVER_CONTINUES: Final = "quarter_handover_continues"
 DEFAULT_QUARTER_HANDOVER_CONTINUES: Final = True
 #: Serialize control writes: a write to an entity whose earlier write is still in
-#: flight is skipped and counted. Off by default; never switched on by a migration.
+#: flight is skipped, and a write to a helper whose triggered automation still runs
+#: is queued (latest wins); both are counted. On by default (#4780): an absent key
+#: reads as on, an explicit False stays off.
 CONF_SERIALIZE_CONTROL_WRITES: Final = "serialize_control_writes"
 DEFAULT_SERIALIZE_CONTROL_WRITES: Final = True
 #: Shadow probe: re-solve the LP in four variants after each run (never applied).
