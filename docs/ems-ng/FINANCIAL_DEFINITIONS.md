@@ -158,12 +158,14 @@ at the export price when it exports on both, and a blend when the quarter crosse
 import to export. So it is not the loss at the import price alone (`conversion_loss_eur`),
 and the loss is counted once. It is information only: in no sum, not in `NUMERIC_FIELDS`, `REQUIRED_FIELDS` or the aggregates, and no basis
 is rewritten. `None` when either window is unavailable; old rows decode it as `None`.
+It is not a meter difference; see `meter_basis_diff_*`: the offset is a modelled no-battery cash difference between two loads, not P1 minus inverter grid register.
 Meter-basis difference: `meter_basis_diff_kwh` and `meter_basis_diff_eur` are the day sums of the
 per-quarter P1 net import minus the inverter grid-register net import and of that kWh priced at
 the quarter's import price (quarters without a value are skipped). They are information only: in
 no sum, not in `sum_check`, `cash_saving_eur` or `net_result_eur`. On days sealed on the P1 basis
 they explain `delta_basis_gap_eur`. `None` when no quarter of the day has a value (never 0); old
 rows decode them as `None`.
+Counter source: with no quarter value the day figure comes from the four cumulative grid counters (P1 import and export, inverter import and export): the day delta of P1 import minus export minus the same on the inverter. `meter_basis_source` is `quarters` (sum of the quarter values), `counters` (cumulative counters) or `None` (no figure). With no figure `meter_basis_day_reason` says why: `no_counter` (a counter pair is missing or not finite), `counter_reset` (a counter ended below its start), or the reasons `no_alt_source` and `low_coverage`. The EUR figure is the kWh at the day's mean import price, only when that price is known.
 Battery standby: `battery_standby_kwh` is the day sum of the raw battery charge minus discharge
 (signed net) of the quarters without an EMS command; `battery_standby_eur` prices each quarter's
 net at its own import price. Sign: positive = cost, the same convention as `conversion_loss_eur`

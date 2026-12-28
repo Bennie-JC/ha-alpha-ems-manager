@@ -302,7 +302,7 @@ documentatie en is niet in code geverifieerd.
 
 `stored_value_eur` waardeert de verandering in opgeslagen energie, `soc_end_kwh -
 soc_start_kwh`, tegen `stored_value_rate_eur_kwh`. `price_revaluation_eur` (de herwaardering
-van de beginvoorraad) is alleen informatie en **geen** term van deze brug. De getallen
+van de beginvoorraad) is alleen informatie en **geen** term van deze brug. `load_basis_offset_eur` is geen meterverschil; zie `meter_basis_diff_*` voor P1-meter min netregister omvormer. Dat verschil heeft een bron in `meter_basis_source`: `quarters` (daggetal van de kwartierwaarden), `counters` (de vier cumulatieve nettellers, bij ontbrekende kwartierwaarden) of geen; `meter_basis_day_reason` noemt dan de reden (`no_counter`, `counter_reset`, `no_alt_source`, `low_coverage`). De getallen
 hierboven zijn synthetisch, geen cijfers van een installatie.
 
 ### Welke bedragen mag je wél optellen?
