@@ -829,18 +829,19 @@ de prognosegroep hieronder. Die leest alleen de verzegelde historie en nooit de 
 | `realised_net_saving_eur` | gerealiseerd | Cumulatieve verzegelde nettobesparing na slijtage | |
 | `recovered_pct` | gerealiseerd | Terugverdiend deel van de investering | |
 | `annual_return_pct_realised` | gerealiseerd | Gerealiseerde besparing per jaar als percentage van de investering, uit de getelde volledige dagen | |
-| `annual_return_reason` | gerealiseerd | Waarom het jaarrendement `null` is | `insufficient_history` (onder 30 getelde dagen), `no_realised_benefit`, `no_investment_configured` |
+| `annual_return_reason` | gerealiseerd | Waarom het jaarrendement `null` is | `insufficient_history` (onder 30 getelde dagen), `no_realised_benefit`, `no_realised_source`, `no_investment_configured` |
 | `forecast` | prognose | Altijd `true`; markeert de prognosegroep | |
 | `forecast_remaining_payback_years` | prognose | Resterende terugverdientijd uit het meelopende gemiddelde | |
 | `forecast_annual_return_pct` | prognose | Jaarrendement uit het meelopende gemiddelde | |
 | `forecast_basis` | prognose | `trailing_mean` | |
-| `forecast_reason` | prognose | Waarom de prognosewaarden `null` zijn | `insufficient_history`, `no_realised_benefit`, `no_investment_configured` |
+| `forecast_reason` | prognose | Waarom de prognosewaarden `null` zijn | `insufficient_history`, `no_realised_benefit`, `no_realised_source`, `no_investment_configured` |
 
 Een bedrag dat niet is ingesteld is onbekend, nooit nul: de waarden blijven `null` met
 `no_investment_configured`. Er wordt geen prijs voor zonnepanelen aangenomen. Het
 batterijbedrag (`battery_investment_eur`) voedt ook de slijtagekosten; de bedragen voor
-zonnepanelen, warmtepomp en boiler zijn alleen rapportage en veranderen geen plan. De PV- en
-boilersensoren houden `no_realised_benefit` totdat er een gerealiseerde bron voor bestaat.
+zonnepanelen, warmtepomp en boiler zijn alleen rapportage en veranderen geen plan. De boiler- en
+warmtepompsensoren tonen `no_realised_source` totdat er een gerealiseerde bron is geregistreerd
+(de boiler draait in schaduwmodus); PV toont `no_realised_benefit` alleen totdat er gemeten dagen zijn.
 
 Elke terugverdientijd-sensor, ook het totaal, heeft daarnaast een aparte, duidelijk gemarkeerde
 prognosegroep van precies vijf attributen: `forecast` (altijd `true`), `forecast_remaining_payback_years`,

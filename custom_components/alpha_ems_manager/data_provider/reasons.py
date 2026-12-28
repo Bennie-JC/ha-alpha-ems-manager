@@ -45,6 +45,8 @@ REASON_SEALING_PENDING = "sealing_pending"
 # import const.
 REASON_NO_INVESTMENT = "no_investment_configured"
 REASON_NO_REALISED_BENEFIT = "no_realised_benefit"
+# A device with a known investment but no registered realised-benefit source.
+REASON_NO_REALISED_SOURCE = "no_realised_source"
 # Same value as const.ROI_PAYBACK_UNAVAILABLE_INSUFFICIENT_HISTORY.
 REASON_INSUFFICIENT_HISTORY = "insufficient_history"
 # Re-exported so pure insight code reads the payback sample threshold through this
@@ -139,6 +141,7 @@ REASON_CODES = frozenset(
         REASON_ACTIVE_PREDICTOR_MISSING,
         REASON_NO_INVESTMENT,
         REASON_NO_REALISED_BENEFIT,
+        REASON_NO_REALISED_SOURCE,
         REASON_INSUFFICIENT_HISTORY,
     }
 )
