@@ -688,7 +688,7 @@ not needed for that.
 | | |
 |---|---|
 | **OFF** | As before: when a discharge row ends and no executable row covers the next instant, the dispatch stops with `quarter_expired`. |
-| **ON** | When the ended discharge row is followed by a row that also discharges and starts exactly at the boundary, the run continues without a stop or a restart write. A discharge row followed by a non-discharge row or a gap still stops with `quarter_expired`. |
+| **ON** | When the ended discharge row is followed by a row that also discharges and starts exactly at the boundary, the run continues without a stop or a restart write. When that next row is below the actuator's minimum delivery (not executable), the dispatch stays armed and one zero power write replaces the previous row's setpoint. A discharge row followed by a non-discharge row or a gap still stops with `quarter_expired`. |
 
 The inverter's own 10 % discharge cutoff and the inverter registers are never changed.
 
