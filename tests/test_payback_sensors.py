@@ -53,6 +53,7 @@ from custom_components.alpha_ems_manager.sensor_provider import (
     net_return_after_wear_reading,
     payback_attributes,
     payback_reading,
+    pv_sealed_days,
     realised_savings,
     unavailable_reason,
 )
@@ -777,10 +778,10 @@ def test_device_realised_days_seam_wraps_the_battery_ledger():
     assert device_realised_days(coord, "battery") == measured_sealed_days(coord)
     assert device_realised_days(coord, "pv") is None
     assert device_realised_days(coord, "boiler") is None
-    assert measured_return_devices() == frozenset({"battery"})
+    assert measured_return_devices() == frozenset({"battery", "pv"})
 
 
-def test_pv_and_boiler_keep_no_realised_benefit_without_a_source():
+def test_pv_without_metered_days_and_boiler_keep_no_realised_benefit():
     config = {
         **BATTERY_CONFIG,
         "pv_investment_eur": 8000.0,
@@ -800,18 +801,21 @@ def test_pv_and_boiler_keep_no_realised_benefit_without_a_source():
 def test_a_registered_pv_source_is_included_and_removal_restores_the_default():
     config = {**BATTERY_CONFIG, "pv_investment_eur": 8000.0}
     coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=config)
-    _REALISED_DAY_SOURCES["pv"] = lambda _c: tuple(_day(i) for i in range(MIN_DAYS))
+    real_source = _REALISED_DAY_SOURCES.pop("pv")
     try:
+        # Without a PV source the panels have no realised benefit.
+        returns, _sealed, _reason = _device_returns(coord, TODAY)
+        assert set(returns) == {"battery"}
+        assert (
+            payback_reading(coord, "payback_pv", TODAY).reason
+            == REASON_NO_REALISED_BENEFIT
+        )
+        _REALISED_DAY_SOURCES["pv"] = lambda _c: tuple(_day(i) for i in range(MIN_DAYS))
         returns, _sealed, _reason = _device_returns(coord, TODAY)
         assert set(returns) == {"battery", "pv"}
         assert payback_reading(coord, "payback_pv", TODAY).value is not None
     finally:
-        del _REALISED_DAY_SOURCES["pv"]
-    returns, _sealed, _reason = _device_returns(coord, TODAY)
-    assert set(returns) == {"battery"}
-    assert (
-        payback_reading(coord, "payback_pv", TODAY).reason == REASON_NO_REALISED_BENEFIT
-    )
+        _REALISED_DAY_SOURCES["pv"] = real_source
 
 
 FORECAST_KEYS = {
@@ -925,3 +929,86 @@ def test_realised_and_seasonal_values_are_unchanged_by_the_forecast_group():
     assert attrs["payback_seasonal_days"] == expected.value
     assert attrs["payback_seasonal_reason"] == expected.reason
     assert attrs["payback_seasonal_basis"] == expected.basis
+
+
+# --- PV realised benefit source (shadow, reporting only) ---------------------
+
+
+def _pv_row(index, *, pv=8.0, no_solar=1.5, without=-0.3):
+    # Hand-computed day: load 5 kWh, PV 8 kWh, import price 0.30, export 0.10.
+    # Self-consumed 5 kWh x 0.30 = 1.50; exported 3 kWh x 0.10 = 0.30.
+    # Cash without panels and battery: 5 x 0.30 = 1.50 cost.
+    # Cash with the panels: no import, 0.30 export revenue = -0.30 cost.
+    day = (date(2026, 3, 1) + timedelta(days=index)).isoformat()
+    return {
+        "date": day,
+        "pv_kwh": pv,
+        "cost_no_solar_no_battery_eur": no_solar,
+        "cost_without_battery_eur": without,
+    }
+
+
+def _pv_coordinator(rows, config=None):
+    coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=config)
+    coord.finance_day_store = SimpleNamespace(rows=lambda: list(rows))
+    return coord
+
+
+def test_pv_day_saving_is_self_consumed_at_import_plus_export_at_export_price():
+    coord = _pv_coordinator([_pv_row(0)])
+    (day,) = pv_sealed_days(coord)
+    assert day.realized_eur == pytest.approx(5.0 * 0.30 + 3.0 * 0.10)
+    assert day.complete is True
+
+
+def test_pv_days_without_a_measured_meter_or_cost_are_not_counted():
+    rows = [
+        _pv_row(0),
+        _pv_row(1, pv=None),
+        _pv_row(2, no_solar=None),
+        _pv_row(3, without=None),
+    ]
+    days = pv_sealed_days(_pv_coordinator(rows))
+    assert [d.date for d in days] == ["2026-03-01"]
+    assert pv_sealed_days(_pv_coordinator(rows[1:])) is None
+    assert pv_sealed_days(_coordinator()) is None
+
+
+def test_pv_payback_needs_an_investment_and_enough_measured_days():
+    rows = [_pv_row(i) for i in range(MIN_DAYS)]
+    config = {**BATTERY_CONFIG, "pv_investment_eur": 8000.0}
+    coord = _pv_coordinator(rows, config)
+    returns, _sealed, _reason = _device_returns(coord, TODAY)
+    assert set(returns) == {"battery", "pv"}
+    # 1.8 EUR per day: (8000 - 1.8 * MIN_DAYS) / 1.8 days.
+    value = payback_reading(coord, "payback_pv", TODAY).value
+    assert value == pytest.approx((8000.0 - 1.8 * MIN_DAYS) / 1.8 / DAYS_PER_YEAR)
+    # One day short of the minimum: a reason, no number.
+    short = _pv_coordinator(rows[: MIN_DAYS - 1], config)
+    reading_ = payback_reading(short, "payback_pv", TODAY)
+    assert reading_.value is None
+    assert reading_.reason == "insufficient_history"
+    # No configured investment.
+    none = _pv_coordinator(rows, BATTERY_CONFIG)
+    assert payback_reading(none, "payback_pv", TODAY).reason == REASON_NO_INVESTMENT
+
+
+def test_pv_total_counts_only_devices_with_a_measured_return():
+    config = {**BATTERY_CONFIG, "pv_investment_eur": 8000.0}
+    metered = _pv_coordinator([_pv_row(i) for i in range(MIN_DAYS)], config)
+    attrs = payback_attributes(metered, PAYBACK_TOTAL_KEY, TODAY)
+    assert attrs["devices_included"] == ["battery", "pv"]
+    unmetered = _pv_coordinator([_pv_row(i, pv=None) for i in range(3)], config)
+    attrs = payback_attributes(unmetered, PAYBACK_TOTAL_KEY, TODAY)
+    assert attrs["devices_included"] == ["battery"]
+    assert "pv" in attrs["devices_without_measured_return"]
+
+
+def test_battery_payback_is_identical_with_and_without_the_pv_source():
+    config = {**BATTERY_CONFIG, "pv_investment_eur": 8000.0}
+    with_pv = _pv_coordinator([_pv_row(i) for i in range(MIN_DAYS)], config)
+    without = _coordinator([_day(i) for i in range(MIN_DAYS)], config=config)
+    assert (
+        payback_reading(with_pv, "payback_battery", TODAY).value
+        == payback_reading(without, "payback_battery", TODAY).value
+    )
