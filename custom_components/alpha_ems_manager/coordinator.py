@@ -14024,6 +14024,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             plan_marker_claim(), now=now, verify=EXECUTION_VERIFY_MARKER_ON
         ):
             return False
+        # Option execution_safe_start_order: over an already enabled dispatch the
+        # power is first set to the row's value (0 here), so the new mode never
+        # meets a stale power. Off (default): the beta.113 order.
+        enable_state = self.hass.states.get(DISPATCH_ENABLE)
+        interim_power = (
+            0.0
+            if self.config.execution_safe_start_order is True
+            and enable_state is not None
+            and enable_state.state == "on"
+            else None
+        )
         landed = await self._async_send_locked(
             plan_dispatch_arm(
                 mode=dispatch_mode_for_intent(None),
@@ -14032,6 +14043,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 cutoff_soc_percent=cutoff,
                 duration_minutes=self._deadman_minutes(snapshot, now, arm=True),
                 pv_enabled=True,
+                interim_power_kw=interim_power,
             ),
             now=now,
             verify=EXECUTION_VERIFY_DISPATCH_FIELDS,

@@ -92,7 +92,7 @@ def _idx(calls, entity):
     return [i for i, (_, _, d) in enumerate(calls) if d.get("entity_id") == entity]
 
 
-def check_start_list(calls, row_kw, before=None) -> None:
+def check_start_list(calls, row_kw, before=None, *, safe_order=False) -> None:
     """The safe start order and magnitudes for one sequence of writes."""
     limit = abs(row_kw) + EPS
     modes = _idx(calls, DISPATCH_MODE_SELECT)
@@ -104,7 +104,7 @@ def check_start_list(calls, row_kw, before=None) -> None:
     for i in powers:
         assert abs(float(calls[i][2]["value"])) <= limit, calls
     # Mode before power, always.
-    if modes and powers:
+    if modes and powers and not safe_order:
         assert max(modes) < min(powers), calls
     # The enable turn-on is the last dispatch write; everything else precedes it.
     turn_ons = [i for i in enables if calls[i][1] == "turn_on"]
@@ -367,14 +367,6 @@ async def test_hold_site_after_a_stop_writes_the_safe_start_order(
     assert rec.calls[-1][2]["entity_id"] == DISPATCH_ENABLE
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "plan_dispatch_arm writes the mode first; over an enabled dispatch whose "
-        "DISPATCH_POWER still holds a stale full value the new mode meets that "
-        "power until the power write follows (mode and power are not atomic)"
-    ),
-)
 async def test_seed_hold_site_over_an_enabled_dispatch_with_stale_power(
     hass: HomeAssistant,
     config_data,
@@ -383,10 +375,15 @@ async def test_seed_hold_site_over_an_enabled_dispatch_with_stale_power(
     live_surface: LiveSurface,
     monkeypatch,
 ):
-    """Seed case, hold site: ``_async_arm_hold_after_stop`` over an enabled dispatch."""
+    """Seed case, hold site over an enabled dispatch, option ON (flipped xfail).
+
+    With ``execution_safe_start_order`` off the mode meets the stale power (see
+    ``test_start_safe_order``); with it on the power is set to 0 first.
+    """
     c = await owned_live_charge(hass, config_data, frank, live_surface)
+    c.config = replace(c.config, execution_safe_start_order=True)
     rec = await _hold(hass, c, live_surface, monkeypatch, seeded=True)
-    check_start_list(rec.calls, 0.0, rec.before)
+    check_start_list(rec.calls, 0.0, rec.before, safe_order=True)
 
 
 async def test_replay_of_the_first_seconds_of_a_small_discharge_start(
