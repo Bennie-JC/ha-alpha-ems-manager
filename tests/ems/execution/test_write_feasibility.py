@@ -630,3 +630,135 @@ def test_pessimistic_count_is_reproduced_without_the_raise(monkeypatch) -> None:
     )
     blind = assess(holds, charges, SPENT, AssessConfig(now_ts=T0))
     assert [v.reason for v in blind.verdicts] == [wf.REASON_BUDGET_SPENT]
+
+
+# -- estimated lost value per unprotected hold (#4688, #4689) ------------------
+
+
+def _nine_hold_view():
+    """Nine cycles of 3 hold quarters and 1 value discharge, different spreads."""
+    steps = []
+    soc = 20.0
+    for i in range(36):
+        discharge = 0.5 if i % 4 == 3 else 0.0
+        soc -= discharge
+        steps.append(
+            SimpleNamespace(
+                step=i,
+                import_kwh=0.0,
+                export_kwh=0.0,
+                charge_ac_kwh=0.0,
+                discharge_ac_kwh=discharge,
+                pv_used_kwh=0.0,
+                grid_charge_kwh=0.0,
+                curtailed_kwh=0.0,
+                spill_kwh=0.0,
+                soc_kwh=soc,
+                stored_energy_value_eur_kwh=0.1,
+            )
+        )
+    load = [0.3 + 0.1 * (i // 4) for i in range(36)]  # kWh per quarter
+    price = [0.30 + 0.02 * (i // 4) if i % 4 == 3 else 0.10 for i in range(36)]
+    return LpPlanView(
+        anchor=START,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=tuple(steps), simultaneous_steps=()),
+        load_kwh=load,
+        pv_kwh=[0.0] * 36,
+        import_price=price,
+        export_price=[0.05] * 36,
+        soc0_kwh=20.0,
+    )
+
+
+def _expected_lost(k: int) -> float:
+    energy = 3 * (0.3 + 0.1 * k)  # kWh over the three hold quarters
+    # SoC at the hold start minus the plan floor (SoC start of the last row).
+    headroom = (20.0 - 0.5 * k) - (20.0 - 4.0)
+    spread = (0.30 + 0.02 * k) - 0.10
+    return round(min(energy, headroom) * spread, 4)
+
+
+def test_nine_holds_with_two_writes_left_flag_each_unprotected_hold() -> None:
+    rows = lp_series_rows(_nine_hold_view(), None)  # real lp_series_rows output
+    holds, charges = holds_from_rows(
+        rows, START, START + timedelta(hours=24), 0.5, None
+    )
+    assert len(holds) == 9
+    # Hand-computed per-hold figures, each different from the last.
+    expected = [_expected_lost(k) for k in range(9)]
+    assert [h.lost_value_eur for h in holds] == pytest.approx(expected)
+    assert len(set(expected)) > 3
+    # 3 plan slots a day (4 minus the restore slot): one used leaves two.
+    out = assess(holds, charges, 1, AssessConfig(now_ts=T0)).to_dict()
+    assert out["holds_planned"] == 9
+    infeasible = out["infeasible"]
+    assert out["infeasible_total"] == len(infeasible)
+    # The first hold takes the write; the last slot stays reserved for a worthy
+    # hold, so the other eight are flagged.
+    assert len(infeasible) == 8
+    assert out["infeasible_total"] == 8
+    assert {e["reason"] for e in infeasible} == {wf.REASON_LAST_SLOT_RESERVED}
+    assert [e["start_ts"] for e in infeasible] == [h.start_ts for h in holds[1:]]
+    by_start = {h.start_ts: e for h, e in zip(holds, expected, strict=True)}
+    for entry in infeasible:
+        assert isinstance(entry["lost_value_eur"], float)
+        assert entry["lost_value_eur"] == pytest.approx(by_start[entry["start_ts"]])
+        assert entry["estimate_basis"] == "plan_rows_import_price_spread_v1"
+    assert len({e["lost_value_eur"] for e in infeasible}) >= 2
+    assert out["lost_value_eur_total"] == pytest.approx(
+        sum(e["lost_value_eur"] for e in infeasible), abs=1e-4
+    )
+    assert out["writes_needed"] == 1
+
+
+def test_plan_without_holds_has_an_empty_result_and_zero_total() -> None:
+    out = assess([], [], 0, AssessConfig(now_ts=T0)).to_dict()
+    assert out["holds_planned"] == 0
+    assert out["infeasible"] == []
+    assert out["infeasible_total"] == 0
+    assert out["lost_value_eur_total"] == 0.0
+    assert out["feasible"] is True
+
+
+def _row(i, action, kw, soc, load=1.0, price=0.1):
+    return {
+        "start": (START + timedelta(minutes=15 * i)).isoformat(),
+        "action": action,
+        "battery_kw": kw,
+        "soc_start_kwh": soc,
+        "house_load_kw": load,
+        "import_price": price,
+    }
+
+
+def _lost(rows, eta=None):
+    holds, _ = holds_from_rows(
+        rows, START, START + timedelta(hours=24), 0.5, None, None, eta
+    )
+    return holds[0].lost_value_eur
+
+
+def test_lost_value_formula_and_missing_inputs() -> None:
+    def plan():
+        return [
+            _row(0, "hold", 0.0, 5.0, load=2.0),
+            _row(1, "hold", 0.0, 5.0, load=2.0),
+            _row(2, "self_consume", -4.0, 5.0, price=0.30),
+            _row(3, "self_consume", -4.0, 3.0, price=0.30),
+        ]
+
+    # energy 1.0 kWh, headroom 5 - 3 = 2: 1.0 * (0.30 * 0.9 - 0.1)
+    assert _lost(plan(), 0.9) == pytest.approx(0.17)
+    assert _lost(plan()) == pytest.approx(0.2)
+    # Not above the price now: 0.0, not None.
+    assert _lost(plan(), 0.3) == 0.0
+    for key, row in (
+        ("soc_start_kwh", 0),
+        ("house_load_kw", 1),
+        ("import_price", 0),
+    ):
+        rows = plan()
+        rows[row][key] = None
+        assert _lost(rows) is None, key
+    assert _lost(plan()[:2]) is None  # no later value discharge

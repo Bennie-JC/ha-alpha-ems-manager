@@ -46,7 +46,11 @@ REASON_TOO_SHORT = "hold_too_short"
 REASON_INTERVAL_BLOCKED = "hold_interval_blocked"
 REASON_BENEFIT_UNKNOWN = "hold_benefit_unknown"
 
+ESTIMATE_BASIS = "plan_rows_import_price_spread_v1"
+
 _QUARTER_S = 15 * 60.0
+#: Estimates are rounded to 4 decimals.
+_EUR_SCALE = 10_000.0
 
 
 @dataclass(frozen=True)
@@ -67,6 +71,9 @@ class PlannedHold:
     discharge_before: bool = False
     #: End (epoch s) of the raise a write for this hold would make.
     until_ts: float | None = None
+    #: Estimated value (EUR) lost when this hold cannot be written (shadow only);
+    #: None when the plan rows do not allow an estimate.
+    lost_value_eur: float | None = None
 
 
 @dataclass(frozen=True)
@@ -100,6 +107,7 @@ class HoldVerdict:
     start_ts: float
     feasible: bool
     reason: str | None
+    lost_value_eur: float | None = None
 
 
 @dataclass(frozen=True)
@@ -129,8 +137,23 @@ class FeasibilityResult:
             "infeasible_total": len(self.infeasible),
             "infeasible_by_reason": by_reason,
             "infeasible": [
-                {"start_ts": v.start_ts, "reason": v.reason} for v in self.infeasible
+                {
+                    "start_ts": v.start_ts,
+                    "reason": v.reason,
+                    "lost_value_eur": v.lost_value_eur,
+                    "estimate_basis": ESTIMATE_BASIS,
+                }
+                for v in self.infeasible
             ],
+            "lost_value_eur_total": round(
+                sum(
+                    v.lost_value_eur
+                    for v in self.infeasible
+                    if v.lost_value_eur is not None
+                )
+                * _EUR_SCALE
+            )
+            / _EUR_SCALE,
         }
 
 
@@ -289,7 +312,14 @@ def assess(
                 if wanted is None or hold.until_ts is None
                 else ActiveRaise(wanted[1], hold.until_ts, wanted[0])
             )
-        verdicts.append(HoldVerdict(hold.start_ts, reason is None, reason))
+        verdicts.append(
+            HoldVerdict(
+                hold.start_ts,
+                reason is None,
+                reason,
+                None if reason is None else hold.lost_value_eur,
+            )
+        )
     return FeasibilityResult(tuple(verdicts), needed, int(writes_used_today))
 
 
@@ -305,6 +335,50 @@ def _start_soc_pct(row: dict[str, Any], capacity_kwh: float | None) -> float | N
     return kwh / cap * 100.0
 
 
+def _lost_value_eur(
+    window: Sequence[tuple[datetime, dict[str, Any]]],
+    later: Sequence[tuple[datetime, dict[str, Any]]],
+    soc_floor_kwh: float | None,
+    discharge_efficiency: float | None,
+) -> float | None:
+    """Rough value (EUR) lost when a hold is not written (shadow estimate).
+
+    ``window`` are the hold rows, ``later`` the rows after the window end and
+    ``soc_floor_kwh`` the lowest ``soc_start_kwh`` the plan reaches from now on.
+    kWh at risk is ``min(sum(house_load_kw * 0.25 over the window),
+    soc_start_kwh at the hold start - floor)``, at least 0. The loss is
+    ``kwh_at_risk * max(later_price * eta - price_now, 0)`` with the
+    ``import_price`` of the first later value-discharge row and of the first
+    window row, ``eta`` the discharge efficiency (1.0 when unknown), rounded to
+    4 decimals. Any missing input (SoC, house load, price, later value
+    discharge) gives None. Not the LP objective: a spread estimate only.
+    """
+    if not window or soc_floor_kwh is None:
+        return None
+    soc_start = _number(window[0][1].get("soc_start_kwh"))
+    price_now = _number(window[0][1].get("import_price"))
+    if soc_start is None or price_now is None:
+        return None
+    energy = 0.0
+    for _t, r in window:
+        load = _number(r.get("house_load_kw"))
+        if load is None:
+            return None
+        energy += load * (_QUARTER_S / 3600.0)
+    later_price = next(
+        (_number(r.get("import_price")) for _t, r in later if _is_value_discharge(r)),
+        None,
+    )
+    if later_price is None:
+        return None
+    eta = _number(discharge_efficiency)
+    if eta is None:
+        eta = 1.0
+    at_risk = max(min(energy, soc_start - soc_floor_kwh), 0.0)
+    lost = at_risk * max(later_price * eta - price_now, 0.0)
+    return round(lost * _EUR_SCALE) / _EUR_SCALE
+
+
 def holds_from_rows(
     rows: Sequence[dict[str, Any]],
     now: datetime,
@@ -312,6 +386,7 @@ def holds_from_rows(
     benefit_eur: float | None,
     hold_value_eur: float | None,
     capacity_kwh: float | None = None,
+    discharge_efficiency: float | None = None,
 ) -> tuple[list[PlannedHold], list[float]]:
     """Hold windows and charge starts of the plan from ``now`` to ``day_end``.
 
@@ -320,9 +395,17 @@ def holds_from_rows(
     The planned SoC at a hold start comes from ``soc_start_pct`` of the row, else
     from ``soc_start_kwh`` and ``capacity_kwh`` (``lp_series_rows`` called
     without limits has no percentage); neither known: ``soc_pct`` stays None.
+    ``lost_value_eur`` per hold is a shadow estimate, see ``_lost_value_eur``.
     """
     starts = [_instant(r.get("start")) if isinstance(r, dict) else None for r in rows]
     items = [(s, r) for s, r in zip(starts, rows, strict=True) if s is not None]
+    socs = [
+        v
+        for k, (_t, r) in enumerate(items)
+        if (k + 1 >= len(items) or items[k + 1][0] > now)
+        and (v := _number(r.get("soc_start_kwh"))) is not None
+    ]
+    soc_floor = min(socs) if socs else None
     holds: list[PlannedHold] = []
     charges: list[float] = []
     i = 0
@@ -364,6 +447,12 @@ def holds_from_rows(
                     until.timestamp(), begin.timestamp() + FINANCIAL_MAX_RAISE_S
                 )
                 after_power = _number(after.get("battery_kw")) if after else None
+                lost = _lost_value_eur(
+                    items[i : j + 1],
+                    [(t, r) for t, r in items if t >= window_end],
+                    soc_floor,
+                    discharge_efficiency,
+                )
                 holds.append(
                     PlannedHold(
                         start_ts=begin.timestamp(),
@@ -377,6 +466,7 @@ def holds_from_rows(
                         charge_follows=charge_follows,
                         discharge_before=discharge_before,
                         until_ts=until_ts,
+                        lost_value_eur=lost,
                     )
                 )
             i = j + 1

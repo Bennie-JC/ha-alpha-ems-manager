@@ -6260,6 +6260,7 @@ _WF_KEYS = {
     "infeasible_total",
     "infeasible_by_reason",
     "infeasible",
+    "lost_value_eur_total",
     "lp_constraint",
     "hold_gate_benefit_shadow",
     "lp_shadow",
@@ -6273,6 +6274,7 @@ def test_write_feasibility_default_has_exact_keys_and_is_safe() -> None:
         assert set(block) == _WF_KEYS
         assert block["available"] is False
         assert block["feasible"] is True
+        assert block["lost_value_eur_total"] == 0.0
         assert set(block["lp_constraint"]) == _LP_KEYS
         assert block["lp_constraint"]["enabled"] is False
         assert block["lp_constraint"]["cost_with"] is None
@@ -6308,6 +6310,7 @@ def test_write_feasibility_passes_the_shadow_through() -> None:
         "infeasible_total": 2,
         "infeasible_by_reason": {"hold_budget_spent": 2},
         "infeasible": [{"start_ts": 1.0, "reason": "hold_budget_spent"}],
+        "lost_value_eur_total": 0.42,
         "lp_constraint": {"enabled": True, "solves": 9},
         "extra": "dropped",
     }
@@ -6316,6 +6319,7 @@ def test_write_feasibility_passes_the_shadow_through() -> None:
     )
     assert set(block) == _WF_KEYS
     assert block["infeasible_by_reason"] == {"hold_budget_spent": 2}
+    assert block["lost_value_eur_total"] == 0.42
     # The shadow never supplies the pre-pass record.
     assert block["lp_constraint"]["solves"] == 0
 
