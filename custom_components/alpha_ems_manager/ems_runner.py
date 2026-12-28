@@ -397,6 +397,7 @@ from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.insight.surplus_routing import route_surplus
 from .ems.insight.trading_gain import trading_gain_vs_self_consumption_eur
+from .ems.optimizer.flap_watch import CHARGE_TOL_KWH, detect_flaps, merge_flaps
 from .ems.optimizer.hold_rounding import round_to_hold
 from .ems.optimizer.hold_value import hold_value_eur
 from .ems.optimizer.model import (
@@ -9781,6 +9782,11 @@ class LiveSelector:
         #: Quarter starts that grid-charged in the previous fresh plan (the
         #: hysteresis input of the charge-campaign minimum).
         self._prev_charge_starts: frozenset[datetime] = frozenset()
+        #: Grid-charge kWh per quarter start of the previous fresh plan (shadow
+        #: input of ``flap_watch``; never read by the plan).
+        self._prev_charge_kwh: dict[datetime, float] = {}
+        #: Shadow record of charge quarters that hopped to a cheaper quarter.
+        self.planner_flaps: list[dict[str, Any]] = []
         #: Re-solves of the last fresh plan that pinned no-command quarters to
         #: the inverter's natural self-consumption (a count only).
         self.natural_replans: int = 0
@@ -9963,6 +9969,7 @@ class LiveSelector:
         self._held = None
         self.natural_replans = 0
         self._prev_charge_starts = frozenset()
+        self._prev_charge_kwh = {}
         self.commanded_battery_kw = None
         self.executed_step_kw = None
         self.current_row_action = None
@@ -10247,6 +10254,7 @@ class LiveSelector:
         if not hold_executable:
             reasons = self._mark_unexecutable_holds(held_steps, reasons, anchor)
         if anchor is not None:
+            self._watch_flaps(rounded, anchor)
             self._prev_charge_starts = frozenset(
                 anchor + st.step * _STEP
                 for st in rounded.steps
@@ -10254,6 +10262,30 @@ class LiveSelector:
             )
         self._held = (plan, rounded, reasons, recovery_kwh, hold_executable)
         return rounded, reasons
+
+    def _watch_flaps(self, rounded: PlanResult, anchor: datetime) -> None:
+        """Shadow-record charge quarters that hopped to another quarter.
+
+        Read-only: runs before ``_prev_charge_starts`` is replaced, touches no
+        plan and swallows its own errors.
+        """
+        try:
+            prices = getattr(self.problem, "import_price", None)
+            current: dict[datetime, float] = {}
+            price: dict[datetime, float] = {}
+            for st in rounded.steps:
+                start = anchor + st.step * _STEP
+                current[start] = max(0.0, st.charge_ac_kwh - st.pv_used_kwh)
+                if prices is not None and 0 <= st.step < len(prices):
+                    price[start] = float(prices[st.step])
+            found = detect_flaps(self._prev_charge_kwh, current, price, anchor)
+            if found:
+                self.planner_flaps = merge_flaps(self.planner_flaps, found)
+            self._prev_charge_kwh = {
+                s: k for s, k in current.items() if k > CHARGE_TOL_KWH
+            }
+        except Exception:  # a shadow record must never break the plan
+            _LOGGER.debug("planner flap watch failed", exc_info=True)
 
     def _mark_unexecutable_holds(
         self, plan: PlanResult, reasons: dict[int, str], anchor: datetime | None

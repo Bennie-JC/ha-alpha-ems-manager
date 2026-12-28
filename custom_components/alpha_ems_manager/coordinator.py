@@ -6158,6 +6158,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return the shadow live-hold conflicts, oldest first, read-only."""
         return [dict(item) for item in self._live_hold_conflicts]
 
+    @property
+    def planner_flaps(self) -> list[dict[str, Any]]:
+        """Return the shadow planner-flap records, oldest first, read-only."""
+        return [dict(item) for item in self.ems_live.planner_flaps]
+
     @callback
     def _recovery_hold_exempt(self, now: datetime, running: bool) -> bool:
         """Shared by tick and refresh: a running recovery run beside a hold (#4401)."""

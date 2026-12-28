@@ -6716,3 +6716,28 @@ def test_ev_shadow_joint_block_pins_the_boiler_ordering_keys() -> None:
     assert filled["boiler_ordering_extra_eur"] == 0.04
     assert filled["boiler_ordering_relaxed"] is True
     json.dumps(filled)
+
+
+def test_execution_block_publishes_planner_flaps() -> None:
+    """#4668: ``execution.planner_flaps`` is pinned with the entry shape."""
+    from types import SimpleNamespace
+
+    entry = {
+        "quarter_from": "2026-12-28T03:00:00+00:00",
+        "quarter_to": "2026-12-28T03:30:00+00:00",
+        "price_from": 0.1311,
+        "price_to": 0.12988,
+        "advantage_eur_kwh": 0.0012,
+        "energy_kwh": 1.2,
+        "detected_at": "2026-12-28T01:00:00+00:00",
+    }
+    shell = SimpleNamespace(control_report=None, planner_flaps=[entry])
+    block = diagnostics_module._execution_block(shell)
+    assert block["planner_flaps"] == [entry]
+    assert set(block["planner_flaps"][0]) == set(entry)
+    assert (
+        diagnostics_module._execution_block(SimpleNamespace(control_report=None))[
+            "planner_flaps"
+        ]
+        == []
+    )
