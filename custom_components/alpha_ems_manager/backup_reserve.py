@@ -494,6 +494,9 @@ class BackupReserveWriter:
         self._ppw_above_n = 0
         self._ppw_above_s = 0.0
         self._ppw_last: float | None = None
+        self._ppw_previous: int | None = None
+        self._ppw_direction: str | None = None
+        self._ppw_first_above_s: float | None = None
         #: Benefit handed over this cycle (log and counter only, never a decision).
         self._write_benefit_eur: float | None = None
         #: Windows whose skip was already counted: ``(reason, window)``.
@@ -1498,6 +1501,9 @@ class BackupReserveWriter:
             self.armed = False
             return
         await self._read_flag()  # before the write; read only
+        # Observe-only: the writer's own previous level, taken before the
+        # ledger overwrites it (never the readback).
+        previous_level = ledger.last_level
         ledger.record(
             now,
             now_iso,
@@ -1507,7 +1513,7 @@ class BackupReserveWriter:
             self._write_source(kind),
             self._write_benefit_eur,
         )
-        self._open_post_write_window(now, level, kind)
+        self._open_post_write_window(now, level, kind, previous_level)
         try:
             await self._write(register, level)
         except Exception:
@@ -1721,7 +1727,9 @@ class BackupReserveWriter:
             "steers_nothing": True,
         }
 
-    def _open_post_write_window(self, now: float, level: int, kind: str) -> None:
+    def _open_post_write_window(
+        self, now: float, level: int, kind: str, previous_level: int | None = None
+    ) -> None:
         """Start the observe-only peak window for a real write (display only)."""
         self._ppw_start = now
         self._ppw_start_at = datetime.now(UTC).isoformat()
@@ -1730,6 +1738,17 @@ class BackupReserveWriter:
         self._ppw_peak = None
         self._ppw_closed = False
         self._ppw_kind = kind
+        previous = previous_level
+        self._ppw_previous = previous if isinstance(previous, int) else None
+        if self._ppw_previous is None:
+            self._ppw_direction = None
+        elif level < self._ppw_previous:
+            self._ppw_direction = "lowering"
+        elif level > self._ppw_previous:
+            self._ppw_direction = "raising"
+        else:
+            self._ppw_direction = "same"
+        self._ppw_first_above_s = None
         self._ppw_peak_export = None
         self._ppw_above_n = 0
         self._ppw_above_s = 0.0
@@ -1758,6 +1777,8 @@ class BackupReserveWriter:
             ceiling = self._ppw_ceiling
             if ceiling is not None and power_kw > ceiling:
                 self._ppw_above_n += 1
+                if self._ppw_first_above_s is None:
+                    self._ppw_first_above_s = round(max(0.0, now - self._ppw_start), 3)
                 last = self._ppw_last if self._ppw_last is not None else now
                 self._ppw_above_s += max(0.0, now - last)
         self._ppw_last = now
@@ -1788,6 +1809,9 @@ class BackupReserveWriter:
             ),
             "window_closed": closed,
             "write_kind": self._ppw_kind,
+            "previous_level": self._ppw_previous,
+            "direction": self._ppw_direction,
+            "first_above_ceiling_after_s": self._ppw_first_above_s,
             "peak_export_kw": self._ppw_peak_export,
             "samples_above_ceiling": self._ppw_above_n,
             "seconds_above_ceiling": round(self._ppw_above_s, 3),
