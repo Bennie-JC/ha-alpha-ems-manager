@@ -841,6 +841,8 @@ There is one guard block, `backup_reserve`. It names the active guard (`reserve_
 - `fallback_hold_last_write_at`: ISO time the armed hold was last written, or `null`.
 - `fallback_hold_last_reason`: result of the last enforcement attempt (for example `written` or a block reason), or `null`.
 
+Option `planned_action_follows_model` (default off): a hold quarter that is modelled as self-consumption is stored in `quarter_history` with `planned_action` `self_consume` instead of `hold`, so the label matches `planned_battery_kwh`. Off, the row keeps `hold` next to the modelled discharge. Readers of the label (`raw_command_flag`, `execution_gap`, `hold_leak_kwh`, `hold_adjustment`) then no longer treat a modelled hold as a hold. `negative_prices` and `practice_evidence` are unchanged: they read the stored label and follow it.
+
 ## Why is a hold quarter modelled instead of written? (`hold_execution` block)
 
 `hold_execution.quarters` lists only the hold quarters that were really written. `hold_execution.current` explains the running quarter: `quarter_start` (ISO UTC), `decision` (for example `write_hold` or `model_self_consume`) and `reason` (for example `not_owned` or `no_readback`). It is `null` when there is no hold record or the record belongs to another quarter.

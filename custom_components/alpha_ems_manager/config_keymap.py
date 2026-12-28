@@ -192,6 +192,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "hold_value_worthy",
         "write_budget_constraint",
         "quarter_handover_continues",
+        "planned_action_follows_model",
         "quarter_start_same_tick",
         "serialize_control_writes",
         "evening_hold_probe",

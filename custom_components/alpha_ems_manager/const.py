@@ -6614,6 +6614,12 @@ DEFAULT_WRITE_BUDGET_CONSTRAINT: Final = False
 #: default (D-0509): an absent key reads as on, an explicit False stays off.
 CONF_QUARTER_HANDOVER_CONTINUES: Final = "quarter_handover_continues"
 DEFAULT_QUARTER_HANDOVER_CONTINUES: Final = True
+#: Planned action follows the model (#4797): a modelled hold (the plan view shows
+#: self_consume with a discharge while the LP step holds) is recorded in
+#: ``quarter_history`` as ``self_consume``. Off by default; never switched on by a
+#: migration.
+CONF_PLANNED_ACTION_FOLLOWS_MODEL: Final = "planned_action_follows_model"
+DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL: Final = False
 #: Quarter start in the same tick (#4795): the physical tick of a quarter boundary
 #: does not wait for the boundary refresh when the frozen schedule already holds
 #: the row that starts there. Off by default; never switched on by a migration.

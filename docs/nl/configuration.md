@@ -679,6 +679,17 @@ niet voor nodig.
 
 De eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden nooit gewijzigd.
 
+### Geplande actie volgt het model (`planned_action_follows_model`)
+
+**Standaard: uit.** Geavanceerde opties. Wordt nooit door een migratie ingeschakeld.
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: een hold die de planweergave als eigen verbruik modelleert, wordt in `quarter_history` vastgelegd met `planned_action` `hold`, naast de gemodelleerde (niet-nul) geplande batterij-energie. |
+| **AAN** | Zo'n gemodelleerde hold wordt vastgelegd als `self_consume`, zodat label en gepland getal overeenkomen. Een echte hold (geen batterijstroom, niet gemodelleerd) blijft `hold` met geplande energie 0. De hold-lek- en hold-aanpassingsbewijzen tellen een gemodelleerde hold dan niet meer als hold. De oorspronkelijke beslissing blijft zichtbaar in `execution.hold_execution`. |
+
+Er wordt in beide gevallen niets naar de omvormer geschreven.
+
 ### Kwartierstart in de grenstick (`quarter_start_same_tick`)
 
 **Standaard: uit.** Geavanceerde opties.

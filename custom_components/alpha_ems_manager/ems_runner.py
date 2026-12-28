@@ -5083,6 +5083,17 @@ class ShadowRunner:
                 modelled_kwh = self._modelled_self_consume_kwh(coordinator, action)
                 if modelled_kwh is not None:
                     planned_kwh = modelled_kwh
+                    if (
+                        getattr(
+                            getattr(coordinator, "config", None),
+                            "planned_action_follows_model",
+                            False,
+                        )
+                        is True
+                    ):
+                        # Option ``planned_action_follows_model``: the label
+                        # agrees with the modelled number (#4797).
+                        action = ACTION_SELF_CONSUME
                 self.plan_execution.plan(
                     _quarter_floor(now),
                     planned_kwh,

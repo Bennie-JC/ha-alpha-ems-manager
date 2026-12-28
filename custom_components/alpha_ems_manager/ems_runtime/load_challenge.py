@@ -20,6 +20,8 @@ from ..ems.forecast import challenger
 from ..ems.forecast.error_trend import (
     LOAD_CHALLENGER_ID,
     LOAD_CHAMPION_ID,
+    LOAD_CHAMPION_IMMATURE_ID,
+    LOAD_CHAMPION_MATURE_ID,
     ErrorTrend,
 )
 from ..ems.forecast.score import ForecastScore, score
@@ -40,11 +42,20 @@ class LoadScoreDay:
     # Trend-only day under flexible loads: the challenger column holds NaN for
     # quarters without a challenger. Unmarked days never yield challenger samples.
     split: bool = False
+    # Parallel to ``actual``: whether the learner bucket was mature when the
+    # quarter was scored. Empty for a day stored before the split existed.
+    mature: list[bool] = field(default_factory=list)
 
     def add(
-        self, actual_kwh: float, champion_kwh: float, challenger_kwh: float
+        self,
+        actual_kwh: float,
+        champion_kwh: float,
+        challenger_kwh: float,
+        mature: bool | None = None,
     ) -> None:
         """Append one quarter; use NaN for a value that is not known."""
+        if mature is not None:
+            self.mature.append(bool(mature))
         self.actual.append(float(actual_kwh))
         self.champion.append(float(champion_kwh))
         self.challenger.append(float(challenger_kwh))
@@ -58,6 +69,8 @@ class LoadScoreDay:
         }
         if self.split:
             out["split"] = True
+        if self.mature:
+            out["mature"] = list(self.mature)
         return out
 
     @classmethod
@@ -68,6 +81,7 @@ class LoadScoreDay:
             champion=[_num(v) for v in raw["champion"]],
             challenger=[_num(v) for v in raw["challenger"]],
             split=raw.get("split") is True,
+            mature=[v is True for v in raw.get("mature") or []],
         )
 
     def scores_split(self) -> tuple[ForecastScore | None, ForecastScore | None]:
@@ -173,6 +187,7 @@ def record_trend(trend: ErrorTrend, accumulator: LoadScoreDay) -> bool:
     s_champ, s_chall = scored
     trend.record("load", LOAD_CHAMPION_ID, accumulator.day, s_champ)
     trend.record("load", LOAD_CHALLENGER_ID, accumulator.day, s_chall)
+    record_maturity_trend(trend, accumulator)
     return True
 
 
@@ -185,6 +200,7 @@ def record_champion_trend(trend: ErrorTrend, accumulator: LoadScoreDay) -> bool:
     if scored is None or scored[0].n < challenger.MIN_SCORED_STEPS:
         return False
     trend.record("load", LOAD_CHAMPION_ID, accumulator.day, scored[0])
+    record_maturity_trend(trend, accumulator)
     return True
 
 
@@ -203,4 +219,36 @@ def record_trend_split(trend: ErrorTrend, accumulator: LoadScoreDay) -> bool:
     if s_chall is not None and s_chall.n >= challenger.MIN_SCORED_STEPS:
         trend.record("load", LOAD_CHALLENGER_ID, accumulator.day, s_chall)
         recorded = True
+    record_maturity_trend(trend, accumulator)
     return recorded
+
+
+def record_maturity_trend(trend: ErrorTrend, accumulator: LoadScoreDay) -> None:
+    """Record the champion split by learner maturity (observation only).
+
+    Mature quarters go under ``LOAD_CHAMPION_MATURE_ID`` (same minimum of valid
+    quarters as the main record), immature ones under
+    ``LOAD_CHAMPION_IMMATURE_ID`` without a minimum: their count is the number
+    of skipped quarters. Nothing is recorded for a day without a mask of the
+    same length as its series (stored before the split existed).
+    """
+    n = len(accumulator.actual)
+    if not n or len(accumulator.mature) != n or len(accumulator.champion) != n:
+        return
+    for flag, forecaster_id, minimum in (
+        (True, LOAD_CHAMPION_MATURE_ID, challenger.MIN_SCORED_STEPS),
+        (False, LOAD_CHAMPION_IMMATURE_ID, 1),
+    ):
+        picked = [
+            (a, c)
+            for a, c, m in zip(
+                accumulator.actual,
+                accumulator.champion,
+                accumulator.mature,
+                strict=True,
+            )
+            if m is flag
+        ]
+        side = _side_score([a for a, _ in picked], [c for _, c in picked])
+        if side is not None and side.n >= minimum:
+            trend.record("load", forecaster_id, accumulator.day, side)
