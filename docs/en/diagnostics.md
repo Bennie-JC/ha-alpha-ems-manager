@@ -139,8 +139,8 @@ That is a bug worth reporting. Stage A's `plan_id` *should* change every fifteen
 that is the rolling horizon.
 
 **Is the single-authority option on?** The control report carries `execution_single_authority`
-(`false` unless you switched it on in the options, page *Control mode and permits*). It is off by default, and then the
-executed plan and the writes are unchanged. When it is on, a newer publication that re-affirms the running run replaces
+(`true` by default per D-0513; `false` only if you switched it off in the options, page *Control mode and permits*). When it is off, the
+executed plan and the writes are those of the frozen plan. When it is on, a newer publication that re-affirms the running run replaces
 the frozen schedule from the next quarter boundary, and `execution_splice` reports whether that splice ran, from which
 publication (`from_plan_id`, `from_revision`, `at`) and whether any row changed (`rows_changed`). It is `null` while the
 option is off.

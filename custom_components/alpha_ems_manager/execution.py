@@ -1985,9 +1985,10 @@ def splice_plan(
 ) -> AdmittedPlan:
     """Return ``carried`` with every row from the next quarter boundary replaced.
 
-    Pure; its one caller is ``splice_affirmed_plan``, behind the default-off
-    option ``execution_single_authority``. The past and the currently open quarter
-    (every carried row starting before the next boundary) stay frozen. Each later
+    Pure; its one caller is ``splice_affirmed_plan``, behind the option
+    ``execution_single_authority`` (default on per D-0513). The past and the
+    currently open quarter (every carried row starting before the next boundary)
+    stay frozen. Each later
     row comes from ``published``, whatever its plan id. ``run_id``, ``plan_id`` and
     ``admitted_at`` (so the admission key) are kept. A published row marked
     ``lp_other_intent`` and every quarter the publication does not cover before its

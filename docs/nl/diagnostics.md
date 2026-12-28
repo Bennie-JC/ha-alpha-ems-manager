@@ -142,9 +142,9 @@ fout die het melden waard is. Het `plan_id` van Stage A hoort wél elke vijftien
 veranderen — dat is de schuivende horizon.
 
 **Staat de optie enkele plan-autoriteit aan?** Het controlerapport bevat
-`execution_single_authority` (`false`, tenzij je het in de opties aanzet, pagina
-*Regelmodus en toestemmingen*). Standaard uit, en dan zijn het uitgevoerde plan en de
-schrijfacties ongewijzigd. Staat de optie aan, dan vervangt een nieuwere publicatie die de lopende run bevestigt het
+`execution_single_authority` (`true` standaard volgens D-0513; `false` alleen als je het in de opties uitzet, pagina
+*Regelmodus en toestemmingen*). Staat de optie uit, dan zijn het uitgevoerde plan en de
+schrijfacties die van het bevroren plan. Staat de optie aan, dan vervangt een nieuwere publicatie die de lopende run bevestigt het
 bevroren schema vanaf de volgende kwartiergrens, en `execution_splice` meldt of die splice liep, vanuit welke
 publicatie (`from_plan_id`, `from_revision`, `at`) en of er een rij veranderde (`rows_changed`). Het is `null` zolang
 de optie uit staat.
