@@ -202,6 +202,7 @@ def run_replan(
     tot = dict.fromkeys(("net", "imp", "exp", "charge", "discharge", "wear"), 0.0)
     failures = 0
     hours: list[dict] = []
+    balance: list[dict] = []
     for t in range(count):
         problem = rp.problem(t, soc)
         try:
@@ -223,6 +224,16 @@ def run_replan(
         tot["discharge"] += d
         tot["wear"] += wear
         hours.append({"charge_ac_kwh": c, "discharge_ac_kwh": d, "soc_kwh": new_soc})
+        # One hour step, so kWh equals kW. Battery: positive = discharge.
+        balance.append(
+            {
+                "hour": t,
+                "battery_kw": round(d - c, 6),
+                "pv_kw": round(rp.act_pv[t], 6),
+                "house_kw": round(rp.act_load[t], 6),
+                "net_grid_kw": round(net, 6),
+            }
+        )
         soc = new_soc
     losses = tot["charge"] - tot["discharge"] - (soc - soc_start)
     corrected = tot["net"] + a.end_soc_value_eur_kwh * (soc - soc_start)
@@ -237,5 +248,13 @@ def run_replan(
         "soc_corrected_net_eur": corrected,
         "hours_simulated": count,
         "solve_failures": failures,
+        # Basis of every export figure above: the net meter, not the battery.
+        "export_basis": "net_grid",
+        "balance_basis": (
+            "battery_kw positive=discharge; net_grid_kw positive=import, "
+            "negative=export (net of PV and battery); "
+            "battery + pv - house = -net_grid"
+        ),
+        "hourly_balance": balance,
     }
     return {"results": results, "hours": hours}

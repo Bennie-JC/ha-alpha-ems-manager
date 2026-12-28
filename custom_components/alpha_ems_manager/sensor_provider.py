@@ -12,6 +12,7 @@ never an exception.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -28,6 +29,7 @@ from .const import (
 )
 from .data_provider.reasons import (
     REASON_ACTIVE_PREDICTOR_MISSING,
+    REASON_BATTERY_INVESTMENT_NOT_CONFIGURED,
     REASON_BOILER_INVALID_OPTIONS,
     REASON_BOILER_LEGIONELLA_UNREACHABLE,
     REASON_BOILER_NO_TEMPERATURE_SIGNAL,
@@ -58,6 +60,7 @@ from .data_provider.reasons import (
     REASON_NO_PV,
     REASON_NO_PV_FORECAST_ISSUED,
     REASON_NO_REALISED_BENEFIT,
+    REASON_NO_REALISED_SOURCE,
     REASON_NO_RESERVE_PROJECTION,
     REASON_NO_SELF_CONSUMPTION_BASELINE,
     REASON_NO_SOC_SOURCE,
@@ -93,8 +96,10 @@ from .ems.insight.return_levels import (
 )
 from .ems.insight.returns import (
     DAYS_PER_YEAR,
+    FORECAST_BASIS,
     DeviceReturn,
     device_return,
+    device_roi,
     net_return_after_wear,
     payback_seasonal,
     savings_vs_baseline,
@@ -103,6 +108,7 @@ from .ems.insight.returns import (
 from .ems.outage.const import CONF_OUTAGE_ENABLED
 from .ems_runtime.tariff_applied import last_applied
 from .ems_runtime.tariff_auto_confirm import has_confirmation
+from .net_return import SealedDay
 
 #: Tolerance of the sum invariant, in kWh.
 SUM_TOLERANCE_KWH = 1e-6
@@ -406,6 +412,15 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     REASON_NO_REALISED_BENEFIT: (
         "No benefit has been realised yet, so there is no payback to show."
     ),
+    REASON_BATTERY_INVESTMENT_NOT_CONFIGURED: (
+        "No battery investment is set and the option to require one is on, so "
+        "there is no return or payback to show."
+    ),
+    REASON_NO_REALISED_SOURCE: (
+        "This device has no registered realised-benefit source yet (the boiler "
+        "is in shadow mode, where its settlement is not a saving), so there is "
+        "no payback to show."
+    ),
     REASON_INSUFFICIENT_HISTORY: (
         "Fewer than 30 complete days of measured return are available, "
         "so there is no payback to show yet."
@@ -470,8 +485,6 @@ PAYBACK_DEVICE_KEYS: dict[str, str] = {
     "heat_pump": "payback_heat_pump",
 }
 PAYBACK_KEYS = frozenset({PAYBACK_TOTAL_KEY, *PAYBACK_DEVICE_KEYS.values()})
-#: Devices whose realised return the measured ledger can attribute.
-MEASURED_RETURN_DEVICES = frozenset({"battery"})
 #: Config fields holding the invested amount per device.
 _INVESTMENT_FIELDS: dict[str, str] = {
     "battery": "battery_investment_eur",
@@ -1010,12 +1023,14 @@ def _payback_empty_reason(coordinator: Any) -> str:
 
 
 def _summed_net(days: tuple[Any, ...]) -> NetReturn:
+    # A day sealed without a price has no stored-value term: it adds its cash
+    # and wear only (``realized_eur``), never an invented SoC value.
     return NetReturn(
         math.fsum(d.import_saving_eur for d in days),
         math.fsum(d.export_gain_eur for d in days),
         math.fsum(d.wear_eur for d in days),
-        math.fsum(d.soc_adjust_eur for d in days),
-        math.fsum(d.total_eur for d in days),
+        math.fsum(d.soc_adjust_eur or 0.0 for d in days),
+        math.fsum(d.realized_eur if d.total_eur is None else d.total_eur for d in days),
     )
 
 
@@ -1047,11 +1062,104 @@ def net_return_after_wear_reading(coordinator: Any) -> Reading:
     )
 
 
+SIX_FIGURE_NAMES: tuple[str, ...] = (
+    "bill_saving_eur",
+    "wear_cost_eur",
+    "net_return_eur",
+    "solar_benefit_eur",
+    "battery_benefit_eur",
+    "ems_extra_eur",
+    "feed_in_revenue_eur",
+    "battery_loss_eur",
+)
+SIX_FIGURE_SCOPES: tuple[str, ...] = (
+    "day",
+    "month",
+    "year",
+    "yesterday",
+    "last_month",
+    "last_year",
+    "lifetime",
+)
+#: The running day has no read-only source: finance rows hold sealed days only.
+SIX_FIGURE_TODAY_REASON = (
+    "today is not sealed yet: finance rows hold sealed days only, no value is guessed"
+)
+
+
+def flat_six_figures(six: dict[str, Any]) -> dict[str, Any]:
+    """Flatten ``six_figures`` output to ``<scope>_<figure>`` attributes.
+
+    Takes the block of the regime of the newest sealed day. A figure without a
+    value gets a sibling ``<scope>_<figure>_reason``. Never a nested mapping.
+    """
+    day_scope = six.get("day") or {}
+    regimes = day_scope.get("by_regime") or {}
+    regime = next(iter(regimes), None)
+    attrs: dict[str, Any] = {"six_figures_regime": regime}
+    for scope in SIX_FIGURE_SCOPES:
+        block = ((six.get(scope) or {}).get("by_regime") or {}).get(regime) or {}
+        scope_reason = (six.get(scope) or {}).get("reason") or (
+            "no sealed day of the current regime in this period"
+        )
+        for name in SIX_FIGURE_NAMES:
+            figure = block.get(name)
+            key = f"{scope}_{name}"
+            if not isinstance(figure, dict):
+                attrs[key] = None
+                attrs[f"{key}_reason"] = scope_reason
+                continue
+            attrs[key] = figure.get("value")
+            if name == "battery_loss_eur":
+                attrs[f"{key}_partial"] = figure.get("partial")
+                attrs[f"{key}_basis"] = figure.get("basis")
+                for comp, info in (figure.get("components") or {}).items():
+                    attrs[f"{scope}_{comp}_{info.get('position')}"] = info.get("value")
+            if figure.get("value") is None:
+                attrs[f"{key}_reason"] = figure.get("reason") or "no value"
+    for name in SIX_FIGURE_NAMES:
+        attrs[f"today_{name}"] = None
+        attrs[f"today_{name}_reason"] = SIX_FIGURE_TODAY_REASON
+    return attrs
+
+
+def six_figures_attributes(coordinator: Any) -> dict[str, Any]:
+    """Flat six-figure attributes from the stored finance day rows (read-only)."""
+    from .ems.insight.day_history import decode_row
+    from .ems.insight.six_figures import six_figures
+    from .ems_runtime.missed import regime_of
+
+    rows: list[Any] = []
+    store = getattr(coordinator, "finance_day_store", None)
+    if store is not None:
+        try:
+            rows = store.rows()
+        except Exception:
+            rows = []
+    decoded = [d for d in map(decode_row, rows) if d is not None]
+    return flat_six_figures(six_figures(decoded, regime_of))
+
+
 def _config_number(coordinator: Any, name: str) -> float | None:
     value = getattr(getattr(coordinator, "config", None), name, None)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return float(value) if math.isfinite(value) else None
+
+
+def battery_investment_unknown_reason(coordinator: Any) -> str | None:
+    """Reason code when the battery amount must be read as unknown, else ``None``.
+
+    Only with the default-off option ``battery_investment_require_configured`` and
+    no owner amount. An owner value of 0 is a set value. The planner and the wear
+    derivation never read this; they keep ``resolve_battery_investment``.
+    """
+    config = getattr(coordinator, "config", None)
+    if getattr(config, "battery_investment_require_configured", False) is not True:
+        return None
+    if _config_number(coordinator, "battery_investment_eur") is not None:
+        return None
+    return REASON_BATTERY_INVESTMENT_NOT_CONFIGURED
 
 
 def device_investments(coordinator: Any) -> dict[str, float | None]:
@@ -1063,6 +1171,9 @@ def device_investments(coordinator: Any) -> dict[str, float | None]:
         device: _config_number(coordinator, name)
         for device, name in _INVESTMENT_FIELDS.items()
     }
+    if battery_investment_unknown_reason(coordinator) is not None:
+        amounts["battery"] = None
+        return amounts
     gross, subsidy = resolve_battery_investment(
         amounts["battery"], _config_number(coordinator, "battery_subsidy_eur")
     )
@@ -1082,19 +1193,83 @@ def _investment_date(coordinator: Any, device: str) -> date | None:
         return None
 
 
+#: Realised-benefit sources per device: ``source(coordinator)`` returns the
+#: sealed per-day saving (tuples with ``date``, ``realized_eur``, ``complete``)
+#: or None when nothing is available. The battery and the panels have one; the
+#: boiler source plugs in here (shadow: reporting only, no plan effect).
+_REALISED_DAY_SOURCES: dict[str, Callable[[Any], tuple[Any, ...] | None]] = {
+    "battery": lambda coordinator: measured_sealed_days(coordinator),
+    "pv": lambda coordinator: pv_sealed_days(coordinator),
+}
+
+
+def pv_sealed_days(coordinator: Any) -> tuple[Any, ...] | None:
+    """Sealed per-day saving of the panels, from the stored finance day rows.
+
+    Per day: self-consumed PV kWh at the import price plus exported kWh at the
+    export price, priced per quarter with the integration's own prices. The
+    stored rows carry it as the cash of the whole load without panels and
+    battery (``cost_no_solar_no_battery_eur``) minus the cash of the same load
+    with the panels and no battery (``cost_without_battery_eur``); the two
+    differ by exactly those two terms. Only a day with a measured PV meter
+    (``pv_kwh``) and both costs counts; nothing is estimated. ``None`` when no
+    day qualifies. Reporting only, never read by the plan.
+    """
+    from .ems.insight.day_history import decode_row
+
+    store = getattr(coordinator, "finance_day_store", None)
+    if store is None:
+        return None
+    try:
+        rows = store.rows()
+    except Exception:
+        return None
+    days: list[SealedDay] = []
+    for raw in rows:
+        row = decode_row(raw)
+        if (
+            row is None
+            or row.pv_kwh is None
+            or row.cost_no_solar_no_battery_eur is None
+            or row.cost_without_battery_eur is None
+        ):
+            continue
+        saving = row.cost_no_solar_no_battery_eur - row.cost_without_battery_eur
+        # The two terms are not stored apart: the whole saving sits in the
+        # import leg; wear and stored value are zero (no battery involved).
+        days.append(SealedDay(row.date, saving, 0.0, 0.0, 0.0, saving, 0, 0.0, True))
+    return tuple(days) or None
+
+
+def device_realised_days(coordinator: Any, device: str) -> tuple[Any, ...] | None:
+    """Sealed per-day realised saving of a device, or None without a source."""
+    source = _REALISED_DAY_SOURCES.get(device)
+    return source(coordinator) if source is not None else None
+
+
+def measured_return_devices() -> frozenset[str]:
+    """Devices that have a realised-benefit source."""
+    return frozenset(_REALISED_DAY_SOURCES)
+
+
 def _device_returns(
     coordinator: Any, today: date
 ) -> tuple[dict[str, DeviceReturn], int, str | None]:
     """DeviceReturn of every device with a known investment and a measured return."""
-    days = measured_sealed_days(coordinator)
-    if days is None:
+    days_by_device = {
+        device: device_realised_days(coordinator, device)
+        for device in sorted(measured_return_devices())
+    }
+    available = {d: v for d, v in days_by_device.items() if v is not None}
+    if not available:
         return {}, 0, REASON_NO_LEDGER_YET
-    if not days:
+    if not any(available.values()):
         return {}, 0, _payback_empty_reason(coordinator)
+    sealed = max(len(v) for v in available.values())
     investments = device_investments(coordinator)
     result: dict[str, DeviceReturn] = {}
-    for device in MEASURED_RETURN_DEVICES:
-        if not _known_investment(investments.get(device)):
+    for device, days in available.items():
+        if not days or not _known_investment(investments.get(device)):
             continue
         invested_on = _investment_date(coordinator, device)
         # The ledger counts from the investment date when one is configured.
@@ -1118,7 +1293,7 @@ def _device_returns(
             sample_days=len(window),
             window_dates=tuple(date.fromisoformat(d.date) for d in window),
         )
-    return result, len(days), None
+    return result, sealed, None
 
 
 def _known_investment(amount: float | None) -> bool:
@@ -1144,25 +1319,34 @@ def payback_reading(coordinator: Any, key: str, today: date | None = None) -> Re
 
     A number only with a known investment, a purchase date and a positive
     running net-return rate over the sealed days; otherwise a catalogue reason,
-    never a guess. A device without a measured return in the ledger (boiler, PV,
-    heat pump) has an amount but nothing to recover it with: ``no_realised_benefit``.
+    never a guess. A device without a registered realised source (boiler, heat
+    pump) has an amount but nothing to recover it with: ``no_realised_source``.
+    A device with a source but no metered days keeps ``no_realised_benefit``.
     The total counts only devices with a known amount and a measured return.
     """
     today = today or dt_util.now().date()
     investments = device_investments(coordinator)
     device = next((d for d, k in PAYBACK_DEVICE_KEYS.items() if k == key), None)
+    battery_unknown = battery_investment_unknown_reason(coordinator)
     if device is not None and not _known_investment(investments.get(device)):
+        if device == "battery" and battery_unknown is not None:
+            return _years_none(battery_unknown)
         return _years_none(REASON_NO_INVESTMENT)
-    if device is not None and device not in MEASURED_RETURN_DEVICES:
-        return _years_none(REASON_NO_REALISED_BENEFIT)
-    counted = [d for d in MEASURED_RETURN_DEVICES if _known_investment(investments[d])]
+    if device is not None and device not in measured_return_devices():
+        return _years_none(REASON_NO_REALISED_SOURCE)
+    counted = [
+        d for d in measured_return_devices() if _known_investment(investments[d])
+    ]
     if device is None and not counted:
-        return _years_none(REASON_NO_INVESTMENT)
+        return _years_none(battery_unknown or REASON_NO_INVESTMENT)
     returns, sealed, empty_reason = _device_returns(coordinator, today)
     if empty_reason is not None:
         return _years_none(empty_reason)
     if device is not None:
-        return _years(returns[device].payback_days)
+        one = returns.get(device)
+        if one is None:
+            return _years_none(REASON_NO_REALISED_BENEFIT)
+        return _years(one.payback_days)
     summary = summarize(
         returns.values(),
         {d: investments[d] for d in returns},
@@ -1185,6 +1369,9 @@ def payback_attributes(
     device = next((d for d, k in PAYBACK_DEVICE_KEYS.items() if k == key), None)
     if device is None:
         included = sorted(returns)
+        total_investment = (
+            math.fsum(investments[d] or 0.0 for d in returns) if returns else None
+        )
         return {
             "devices_included": included,
             "basis": "net_return_after_wear",
@@ -1194,11 +1381,41 @@ def payback_attributes(
             "devices_without_measured_return": sorted(
                 d
                 for d, a in investments.items()
-                if _known_investment(a) and d not in MEASURED_RETURN_DEVICES
+                if _known_investment(a)
+                and (
+                    d not in measured_return_devices()
+                    or not device_realised_days(coordinator, d)
+                )
             ),
             "residual_value_eur": _total_residual(returns, investments, sealed),
+            "investment_eur": total_investment,
+            **_realised_roi_attributes(
+                total_investment,
+                math.fsum(r.cumulative_net_eur or 0.0 for r in returns.values())
+                if returns
+                and all(r.cumulative_net_eur is not None for r in returns.values())
+                else None,
+                sealed,
+                REASON_NO_INVESTMENT,
+            ),
+            "recovered_pct": _total_recovered_pct(returns, investments, sealed),
             **_provenance(returns.values()),
             "sealed_days": sealed,
+            **_forecast_roi_attributes(
+                total_investment,
+                math.fsum(r.cumulative_net_eur or 0.0 for r in returns.values())
+                if returns
+                and all(r.cumulative_net_eur is not None for r in returns.values())
+                else None,
+                math.fsum(r.trailing_mean_eur_per_day or 0.0 for r in returns.values())
+                if returns
+                and all(
+                    r.trailing_mean_eur_per_day is not None for r in returns.values()
+                )
+                else None,
+                min((r.sample_days for r in returns.values()), default=0),
+                REASON_INSUFFICIENT_HISTORY,
+            ),
             **_seasonal_attributes(
                 summarize(
                     returns.values(),
@@ -1220,15 +1437,125 @@ def payback_attributes(
         "residual_value_eur": None if residual is None else residual.value,
         **_provenance([one] if one is not None else []),
         "recovered": _recovered(payback),
+        "recovered_pct": _recovered_pct(
+            one.cumulative_net_eur if one is not None else None,
+            investments.get(device),
+        ),
         "sealed_days": sealed,
         **_seasonal_attributes(one, investments.get(device)),
     }
+    attributes.update(
+        _realised_roi_attributes(
+            investments.get(device) if one is not None else None,
+            one.cumulative_net_eur if one is not None else None,
+            _counted_complete_days(coordinator, device) if one is not None else 0,
+            REASON_NO_REALISED_SOURCE
+            if device not in measured_return_devices()
+            and _known_investment(investments.get(device))
+            else (
+                battery_investment_unknown_reason(coordinator)
+                if device == "battery"
+                else None
+            )
+            or REASON_NO_INVESTMENT,
+        )
+    )
+    attributes.update(
+        _forecast_roi_attributes(
+            investments.get(device),
+            one.cumulative_net_eur if one is not None else None,
+            one.trailing_mean_eur_per_day if one is not None else None,
+            one.sample_days if one is not None else 0,
+            REASON_NO_REALISED_SOURCE
+            if device not in measured_return_devices()
+            else REASON_INSUFFICIENT_HISTORY,
+        )
+    )
     if payback is not None and payback.reason == REASON_INSUFFICIENT_HISTORY:
         # The count the threshold compares (complete days in the trailing
         # window), not ``sealed_days``; progress towards the minimum.
         attributes["sample_days"] = one.sample_days
         attributes["needed_days"] = ROI_MIN_SAMPLE_DAYS
     return attributes
+
+
+def _counted_complete_days(coordinator: Any, device: str) -> int:
+    """Complete sealed days on or after the device's purchase date."""
+    invested_on = _investment_date(coordinator, device)
+    return sum(
+        1
+        for d in device_realised_days(coordinator, device) or ()
+        if d.complete and (invested_on is None or d.date >= invested_on.isoformat())
+    )
+
+
+def _realised_roi_attributes(
+    investment: float | None,
+    cumulative_net: float | None,
+    counted_days: int,
+    missing_reason: str,
+) -> dict[str, Any]:
+    """Realised net saving and annual return (shadow reporting, never read by the plan).
+
+    Delegates to ``device_roi``; its realised block never reads the forecast.
+    ``missing_reason`` is used when there is no measured return to report.
+    """
+    if investment is None or not _known_investment(investment):
+        return {
+            "realised_net_saving_eur": None,
+            "annual_return_pct_realised": None,
+            "annual_return_reason": missing_reason,
+        }
+    realised, _forecast = device_roi(investment, cumulative_net, counted_days, None, 0)
+    return {
+        "realised_net_saving_eur": realised.realised_net_saving_eur,
+        "annual_return_pct_realised": None
+        if realised.annual_return_pct is None
+        else round(realised.annual_return_pct, 1),
+        "annual_return_reason": realised.reason,
+    }
+
+
+def _forecast_roi_attributes(
+    investment: float | None,
+    cumulative_net: float | None,
+    trailing_mean: float | None,
+    sample_days: int,
+    no_data_reason: str,
+) -> dict[str, Any]:
+    """The forecast group: five ``forecast_`` keys, never mixed with realised ones.
+
+    Shadow reporting only (the executed plan never reads it). Delegates to the
+    forecast block of ``device_roi``. ``no_data_reason`` applies when the
+    investment is known but the device has no measured days to forecast from.
+    """
+    group: dict[str, Any] = {
+        "forecast": True,
+        "forecast_remaining_payback_years": None,
+        "forecast_annual_return_pct": None,
+        "forecast_basis": FORECAST_BASIS,
+        "forecast_reason": REASON_NO_INVESTMENT,
+    }
+    if not _known_investment(investment):
+        return group
+    if trailing_mean is None and sample_days == 0:
+        group["forecast_reason"] = no_data_reason
+        return group
+    _realised, forecast = device_roi(
+        investment, cumulative_net, 0, trailing_mean, sample_days
+    )
+    group["forecast_remaining_payback_years"] = (
+        None
+        if forecast.remaining_payback_years is None
+        else round(forecast.remaining_payback_years, 2)
+    )
+    group["forecast_annual_return_pct"] = (
+        None
+        if forecast.forecast_annual_return_pct is None
+        else round(forecast.forecast_annual_return_pct, 1)
+    )
+    group["forecast_reason"] = forecast.reason
+    return group
 
 
 def _seasonal_attributes(
@@ -1258,6 +1585,35 @@ def _seasonal_attributes(
 def _recovered(payback: Reading | None) -> bool | None:
     basis = None if payback is None else payback.basis
     return basis.get("recovered") if isinstance(basis, dict) else None
+
+
+def _recovered_pct(
+    cumulative_net: float | None, investment: float | None
+) -> float | None:
+    """Cumulative net return as a percentage of the net investment (not clamped)."""
+    if cumulative_net is None or investment is None or investment <= 0:
+        return None
+    return round(cumulative_net / investment * 100.0, 1)
+
+
+def _total_recovered_pct(
+    returns: dict[str, DeviceReturn],
+    investments: dict[str, float | None],
+    sealed: int,
+) -> float | None:
+    if not returns or not sealed:
+        return None
+    if not all(_known_investment(investments[d]) for d in returns):
+        return None
+    summary = summarize(
+        returns.values(),
+        {d: investments[d] for d in returns},
+        period_days=float(sealed),
+    )
+    return _recovered_pct(
+        summary.total.cumulative_net_eur,
+        math.fsum(investments[d] or 0.0 for d in returns),
+    )
 
 
 def _total_residual(
@@ -1341,8 +1697,8 @@ def realised_savings(coordinator: Any, key: str) -> Reading:
         math.fsum(d.import_saving_eur for d in used),
         math.fsum(d.export_gain_eur for d in used),
         math.fsum(d.wear_eur for d in used),
-        math.fsum(d.soc_adjust_eur for d in used),
-        math.fsum(d.total_eur for d in used),
+        math.fsum(d.soc_adjust_eur or 0.0 for d in used),
+        math.fsum(d.realized_eur if d.total_eur is None else d.total_eur for d in used),
     )
     period = f"{used[0].date}/{used[-1].date}"
     if key != SAVINGS_SELF_CONSUMPTION_KEY:

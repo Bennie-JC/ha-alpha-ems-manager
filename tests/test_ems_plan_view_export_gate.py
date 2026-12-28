@@ -70,3 +70,97 @@ def test_self_consume_keeps_negative_battery_kw_as_discharge_into_the_house() ->
     house = rows[1]
     assert house["action"] == "self_consume"
     assert house["battery_kw"] < 0
+
+
+# --- battery vs net labelling (#4498): additive only ----------------------
+
+
+def test_series_quantities_name_the_five_power_series() -> None:
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        LP_SERIES_QUANTITIES,
+    )
+
+    assert {k: v["quantity"] for k, v in LP_SERIES_QUANTITIES.items()} == {
+        "battery_kw": "battery_ac_power",
+        "pv_kw": "pv_power",
+        "house_load_kw": "house_load",
+        "import_kw": "net_grid_import",
+        "export_kw": "net_grid_export",
+    }
+    assert all(v["unit"] == "kW" for v in LP_SERIES_QUANTITIES.values())
+    # The series keys and row values stay as they were: only a table is added.
+    rows = _rows()
+    assert all(set(LP_SERIES_QUANTITIES) <= set(r) for r in rows)
+    assert all(set(LP_SERIES_KEYS) == set(r) for r in rows)
+
+
+def test_plan_sensor_publishes_series_quantities() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import sensor
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        LP_SERIES_QUANTITIES,
+    )
+
+    coordinator = SimpleNamespace()
+    patches = {
+        "_lp_series": lambda c: [],
+        "_plan_reserve_pct": lambda c: None,
+        "_not_executed_today": lambda c: None,
+        "_plan_vs_executed": lambda c: None,
+        "_plan_meta": lambda c: {},
+        "_display_only_meta": lambda c: {},
+    }
+    coordinator.display_plan_view = lambda: None
+    originals = {k: getattr(sensor, k) for k in patches}
+    try:
+        for k, v in patches.items():
+            setattr(sensor, k, v)
+        attrs = sensor._lp_plan_series_attributes(coordinator)
+    finally:
+        for k, v in originals.items():
+            setattr(sensor, k, v)
+    assert attrs["series_quantities"] == LP_SERIES_QUANTITIES
+    assert attrs["battery_kw_sign"] == "positive = charging, negative = discharging"
+
+
+def test_export_and_charge_targets_state_their_basis_and_keep_old_keys() -> None:
+    from datetime import timedelta
+
+    from custom_components.alpha_ems_manager import ems_runner
+    from custom_components.alpha_ems_manager.ems.execution.translate import RowSpec
+
+    def block(action: str) -> list[RowSpec]:
+        out = []
+        for i in range(4):
+            start = NOW + timedelta(minutes=15 * i)
+            out.append(
+                RowSpec(
+                    start=start,
+                    end=start + timedelta(minutes=15),
+                    action=action,
+                    battery_kwh=0.5,
+                    grid_authorised_kwh=0.5 if action == "charge" else 0.0,
+                    grid_export_target_kwh=0.25 if action == "export" else 0.0,
+                    grid_export_caused_kwh=0.0,
+                    desired_grid_kw=0.4,
+                )
+            )
+        return out
+
+    export = ems_runner.lp_export_target(block("export"), NOW, 0.0)
+    assert export["battery_target_basis"] == "battery_ac_discharge_energy"
+    assert export["grid_target_basis"] == "net_meter_export_energy"
+    # Golden: the pre-existing keys keep their values; battery and net differ.
+    assert export["battery_target_kwh"] == 2.0
+    assert export["grid_target_kwh"] == 1.0
+    assert export["average_power_kw"] == 2.0
+    assert export["first_power_kw"] == 2.0
+    assert export["charge_source"] is None
+    assert export["intent"] == "net_export"
+    charge = ems_runner.lp_target(block("charge"), NOW, 0.0)
+    assert charge["battery_target_basis"] == "battery_ac_charge_energy"
+    assert charge["grid_target_basis"] == "net_meter_import_energy"
+    assert charge["battery_target_kwh"] == 2.0
+    assert charge["grid_target_kwh"] is None
+    assert charge["charge_source"] == "grid"

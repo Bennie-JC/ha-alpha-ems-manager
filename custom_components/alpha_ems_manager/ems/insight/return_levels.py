@@ -20,16 +20,20 @@ with ``saving_days_used`` and ``saving_days_excluded`` (date and reasons). A
 cash level is never subtracted from a return.
 
 Scopes: ``day`` is the newest sealed day, ``last_7_days`` the 7 CALENDAR dates
-ending at it (a date without a row is a gap and is not counted), ``month`` the
-calendar month of that day up to it.
+ending at it (a date without a row is a gap and is not counted) restricted to the
+tariff regime of the newest day (days of the other regime are never summed in:
+``regime`` names it, ``excluded_other_regime_days`` counts them), ``month`` the
+calendar month of that day up to it. ``last_7_days_by_regime`` holds one scope
+per regime present in the window; their ``days`` add up to the window's rows.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import date, timedelta
 from typing import Any
 
+from ..tariffs.gate import regime_of as default_regime_of
 from .day_history import FinanceDay
 
 SCOPES = ("day", "last_7_days", "month")
@@ -172,25 +176,60 @@ def _scope(days: list[FinanceDay]) -> dict[str, Any]:
     return block
 
 
+def _regime(day: FinanceDay, parsed: date, regime_of: Callable[[date], str]) -> str:
+    """The stored regime of a sealed day, else the regime of its date."""
+    stored = getattr(day, "regime", None)
+    if isinstance(stored, str) and stored:
+        return stored
+    return regime_of(parsed)
+
+
+#: Public name of the per-day regime lookup, shared with ``six_figures``.
+regime_for_day = _regime
+
+
 def return_levels(
-    days: Iterable[FinanceDay], reference: date | None = None
-) -> dict[str, dict[str, Any]]:
+    days: Iterable[FinanceDay],
+    reference: date | None = None,
+    regime_of: Callable[[date], str] | None = None,
+) -> dict[str, Any]:
     """The three levels for ``day``, ``last_7_days`` and ``month``.
 
     ``reference`` defaults to the newest sealed day; rows after it are ignored.
+    ``last_7_days`` covers only the days of the regime of the newest day (it
+    names it in ``regime`` and counts the other-regime days of the window in
+    ``excluded_other_regime_days``); ``last_7_days_by_regime`` holds one scope
+    per regime present in the window. ``regime_of`` defaults to the public
+    ``ems.tariffs.gate.regime_of``.
     """
+    if regime_of is None:
+        regime_of = default_regime_of
     dated: dict[date, FinanceDay] = {}
     for d in days:
         parsed = _date(d)
         if parsed is not None and (reference is None or parsed <= reference):
             dated[parsed] = d
     if not dated:
-        return {s: _empty("no sealed finance days stored yet") for s in SCOPES}
+        out: dict[str, Any] = {
+            s: _empty("no sealed finance days stored yet") for s in SCOPES
+        }
+        out["last_7_days"].update(regime=None, excluded_other_regime_days=0)
+        out["last_7_days_by_regime"] = {}
+        return out
     newest = max(dated)
     start = newest - timedelta(days=WINDOW_DAYS - 1)
+    window = [(k, v) for k, v in sorted(dated.items()) if k >= start]
+    by_regime: dict[str, list[FinanceDay]] = {}
+    for k, v in window:
+        by_regime.setdefault(_regime(v, k, regime_of), []).append(v)
+    newest_regime = _regime(dated[newest], newest, regime_of)
+    week = _scope(by_regime[newest_regime])
+    week["regime"] = newest_regime
+    week["excluded_other_regime_days"] = len(window) - len(by_regime[newest_regime])
     return {
         "day": _scope([dated[newest]]),
-        "last_7_days": _scope([v for k, v in sorted(dated.items()) if k >= start]),
+        "last_7_days": week,
+        "last_7_days_by_regime": {r: _scope(v) for r, v in by_regime.items()},
         "month": _scope(
             [
                 v
@@ -227,8 +266,16 @@ def savings_reconciliation(
     both days (stored-value rate, SoC start/end, ``soc_adjust_eur``,
     ``stored_value_eur``, ``load_basis_offset_eur``, ``day_path_gap_eur``; ``None``
     when missing) and the two plain differences of rate and SoC end; no cause is
-    claimed. ``ledger_headline`` and ``evaluation_headline``
-    (``value``, ``days``, ``window``) are the figures each path reports today.
+    claimed. Each row also has ``terms`` (``ledger_soc_adjust_eur`` and
+    ``load_basis_offset_eur``, each as stored or ``None``), ``explained_eur`` (the
+    "stored-term sum": both terms added, ``None`` when either is missing, never 0)
+    and ``unexplained_eur`` (``difference_eur`` minus ``explained_eur``, ``None``
+    when either is missing). The remainder holds everything not stored, such as
+    the baseline's own SoC-change value. ``common_total_explained_eur`` and
+    ``common_total_unexplained_eur`` sum only rows where both exist. The sum is a
+    reading instrument, not a proven cause. ``ledger_headline`` and
+    ``evaluation_headline`` (``value``, ``days``, ``window``) are the figures each
+    path reports today.
     """
     ledger: dict[str, tuple[float | None, str | None]] = {}
     ledger_src: dict[str, Any] = {}
@@ -263,6 +310,8 @@ def savings_reconciliation(
     rows: list[dict[str, Any]] = []
     total_ledger = total_eval = 0.0
     counted: list[str] = []
+    total_explained = total_unexplained = 0.0
+    explained_days = 0
     for key in sorted(set(ledger) & set(evaluation)):
         led, led_reason = ledger[key]
         ev, ev_reason = evaluation[key]
@@ -283,6 +332,16 @@ def savings_reconciliation(
         led_rate = _l("stored_value_rate_eur_kwh")
         ev_rate = _f("stored_value_rate_eur_kwh")
         led_soc_end = _l("soc_end_kwh")
+        soc_adjust = _l("soc_adjust_eur")
+        offset = _f("load_basis_offset_eur")
+        explained = (
+            None if soc_adjust is None or offset is None else soc_adjust + offset
+        )
+        unexplained = None if diff is None or explained is None else diff - explained
+        if explained is not None and unexplained is not None:
+            total_explained += explained
+            total_unexplained += unexplained
+            explained_days += 1
         ev_soc_end = _f("soc_end_kwh")
         rows.append(
             {
@@ -309,6 +368,12 @@ def savings_reconciliation(
                 ),
                 "load_basis_offset_eur": _f("load_basis_offset_eur"),
                 "day_path_gap_eur": _f("day_path_gap_eur"),
+                "terms": {
+                    "ledger_soc_adjust_eur": soc_adjust,
+                    "load_basis_offset_eur": offset,
+                },
+                "explained_eur": explained,
+                "unexplained_eur": unexplained,
             }
         )
     ledger_headline = ledger_headline or {}
@@ -321,6 +386,8 @@ def savings_reconciliation(
         "common_total_ledger_eur": total_ledger if counted else None,
         "common_total_evaluation_eur": total_eval if counted else None,
         "common_total_difference_eur": total_ledger - total_eval if counted else None,
+        "common_total_explained_eur": total_explained if explained_days else None,
+        "common_total_unexplained_eur": (total_unexplained if explained_days else None),
         "ledger_headline": _headline(
             ledger_headline.get("value"),
             ledger_headline.get("days"),

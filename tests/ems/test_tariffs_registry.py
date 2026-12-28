@@ -279,7 +279,12 @@ def test_bundled_frank_2027_is_a_confirmed_lower_bound():
     assert kinds["feed_in_markup"].value == 0.5
     assert kinds["feed_in_markup"].confirmed
     assert "minimaal 50 procent" in kinds["feed_in_markup"].note
-    assert set(kinds) == {"feed_in_markup", "purchase_markup", "fixed_monthly"}
+    assert set(kinds) == {
+        "feed_in_markup",
+        "purchase_markup",
+        "fixed_monthly",
+        "feed_in_bonus",  # unconfirmed (#4698)
+    }
 
 
 def test_bundled_frank_2026_purchase_compensation_is_a_feed_in_markup():
@@ -325,11 +330,15 @@ def test_frank_2026_feed_in_markup_pins_value_vat_and_source():
 def test_frank_2026_fixed_monthly_is_unconfirmed_and_pinned():
     _, _, kinds = _frank_2026()
     c = kinds["fixed_monthly"]
-    assert (c.value, c.unit, c.incl_vat) == (7.0, "eur", True)
+    # #4698: 7.00 -> 7.25 from the compare page (catalogue check 2026-12-28).
+    assert (c.value, c.unit, c.incl_vat) == (7.25, "eur", True)
     assert c.confirmed is False
     assert c.status == "assumed"
-    assert c.source_url == "https://www.frankenergie.nl/nl/bang-voor-dynamisch5"
-    assert c.source_date == date(2026, 12, 16)
+    assert c.source_url == (
+        "https://frankenergie.nl/nl/dynamisch-energiecontract/"
+        "dynamisch-energiecontract-vergelijken"
+    )
+    assert c.source_date == date(2026, 12, 28)
     assert "confirmed" in c.note
 
 
@@ -352,7 +361,12 @@ def test_frank_2027_purchase_and_fixed_monthly_confirmed():
         for c in p.components
         if not (c.kind == "feed_in_markup" and c.unit == "eur_per_kwh")
     }
-    assert set(by_kind) == {"feed_in_markup", "purchase_markup", "fixed_monthly"}
+    assert set(by_kind) == {
+        "feed_in_markup",
+        "purchase_markup",
+        "fixed_monthly",
+        "feed_in_bonus",  # unconfirmed (#4698)
+    }
     pm = by_kind["purchase_markup"]
     assert (pm.value, pm.unit, pm.incl_vat) == (0.01815, "eur_per_kwh", True)
     assert (pm.confirmed, pm.status) == (True, "confirmed")
@@ -408,8 +422,8 @@ def test_frank_2026_confirmed_fixed_and_markup_vat_conversion():
         return t
 
     t = tariff(True)
-    assert t.fixed_monthly_eur == pytest.approx(7.0)
-    assert tariff(False).fixed_monthly_eur == pytest.approx(7.0 * 1.21)
+    assert t.fixed_monthly_eur == pytest.approx(7.25)
+    assert tariff(False).fixed_monthly_eur == pytest.approx(7.25 * 1.21)
     # incl-VAT markup is divided by 1.21 to excl. VAT, then VAT is added back.
     assert t.import_price == pytest.approx((0.10 + 0.01815 / 1.21 + 0.1) * 1.21)
 
@@ -629,6 +643,7 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
         "feed_in_markup": 0.5,
         "purchase_markup": 0.01815,
         "fixed_monthly": 7.25,
+        "feed_in_bonus": 0.15,  # unconfirmed (#4698)
     }
     assert got["zonneplan"] == {
         "feed_in_markup": 0.02,
@@ -700,8 +715,8 @@ def test_bundled_over_confirmed_terms_are_assumed_with_unchanged_value(
     assert comp.note
 
 
-def test_bundled_data_version_is_twenty():
-    assert load_bundled().data_version == 22
+def test_bundled_data_version_is_twenty_three():
+    assert load_bundled().data_version == 23
 
 
 @pytest.mark.parametrize("with_status", [False, True])
@@ -988,7 +1003,12 @@ def test_bundled_frank_2027_lists_missing_terms_never_as_zero():
     reg = load_bundled()
     profile = profile_at(reg, "frank-energie", "dynamic", date(2027, 6, 1))
     kinds = {c.kind: c for c in profile.components}
-    assert set(kinds) == {"feed_in_markup", "purchase_markup", "fixed_monthly"}
+    assert set(kinds) == {
+        "feed_in_markup",
+        "purchase_markup",
+        "fixed_monthly",
+        "feed_in_bonus",  # unconfirmed (#4698)
+    }
     assert kinds["purchase_markup"].status == "confirmed"
     assert kinds["fixed_monthly"].status == "confirmed"
     assert kinds["fixed_monthly"].value == 7.25
@@ -996,7 +1016,7 @@ def test_bundled_frank_2027_lists_missing_terms_never_as_zero():
     assert "left out" not in kinds["feed_in_markup"].note
     # the 2026 profile is a different version and keeps its values
     p26 = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
-    assert {c.kind: c for c in p26.components}["fixed_monthly"].value == 7.0
+    assert {c.kind: c for c in p26.components}["fixed_monthly"].value == 7.25
 
 
 def _rate(**over):

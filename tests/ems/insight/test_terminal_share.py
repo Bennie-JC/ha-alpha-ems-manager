@@ -12,6 +12,8 @@ from custom_components.alpha_ems_manager.ems.insight.terminal_share import (
     terminal_share_texts,
 )
 
+ETA = 0.94
+
 
 def test_share_is_terminal_over_gain_and_may_exceed_one() -> None:
     assert terminal_share(3.59, 0.59) == pytest.approx(6.08, abs=0.01)
@@ -27,8 +29,9 @@ def test_share_is_none_without_a_positive_gain_or_terminal(terminal, gain) -> No
 
 
 def test_breakeven_matches_the_example() -> None:
-    assert breakeven_avoided_ac(0.134, 0.0157, 0.9428) == pytest.approx(
-        0.159, abs=0.001
+    slope, wear = 0.134, 0.0157
+    assert breakeven_avoided_ac(slope, wear, ETA) == pytest.approx(
+        (slope + wear) / ETA, abs=0.001
     )
 
 

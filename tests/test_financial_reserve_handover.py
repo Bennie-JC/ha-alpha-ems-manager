@@ -1507,6 +1507,33 @@ def test_hold_below_the_minimum_benefit_is_skipped_and_logged(monkeypatch) -> No
     assert kw["benefit_eur"] == FINANCIAL_HOLD_MIN_BENEFIT_EUR - 0.005
 
 
+@pytest.mark.parametrize("worthy", [False, True])
+def test_zero_plan_benefit_yields_to_the_holding_value_only_when_worthy(
+    monkeypatch, worthy
+) -> None:
+    # #4444: a zero plan benefit must not mask a holding value above the hurdle.
+    h = _hold_gate(monkeypatch, _HOLD_TWO, 0.0)
+    h.coord.holding_benefit = {"benefit_eur": 0.5}
+    h.coord.config.hold_value_worthy = worthy
+    out = h.run(START)
+    reasons = [kw["reason"] for k, kw in h.coord.notes if k == "hold_skipped"]
+    if worthy:
+        assert reasons == []
+        assert out["financial_benefit_eur"] == 0.5  # handover_benefit
+        logged = [kw for k, kw in h.coord.notes if k == "financial_decision"]
+        assert logged and logged[0]["benefit_eur"] == 0.5
+    else:
+        assert out == {}
+        assert reasons == ["hold_below_min_benefit"]
+
+
+def test_positive_plan_benefit_wins_with_the_option_on(monkeypatch) -> None:
+    h = _hold_gate(monkeypatch, _HOLD_TWO, 0.3)
+    h.coord.holding_benefit = {"benefit_eur": 0.9}
+    h.coord.config.hold_value_worthy = True
+    assert h.run(START)["financial_benefit_eur"] == 0.3
+
+
 def _with_holding(h, value):
     h.coord.holding_benefit = {"benefit_eur": value}
     return h
@@ -2049,6 +2076,7 @@ async def test_the_finance_seal_with_discharge_fields_leaves_the_plan_and_writes
     c.finance_day_store = FinanceDayStore(c.hass, "entry")
     c.integration_version = "9.9.9"
     c._no_battery_cost = lambda r, d, lim: (None, "no_prices")
+    c._no_solar_no_battery_cost = lambda r, d, lim: (None, "no_prices")
     c._conversion_loss = lambda r, d, lim: (0.5, 0.15)
     day = date(2026, 6, 1)
     sealed = SimpleNamespace(
@@ -2068,7 +2096,10 @@ async def test_the_finance_seal_with_discharge_fields_leaves_the_plan_and_writes
     )
 
     await c._async_backup_reserve_step(_NOW)
-    mod.AlphaEmsCoordinator._seal_finance_row(c, day, None, None)
+    # The day record carries the interval count the export revenue is matched to
+    # (#4735).
+    record = SimpleNamespace(interval_count=96)
+    mod.AlphaEmsCoordinator._seal_finance_row(c, day, record, None)
     row = c.finance_day_store.get_row(day.isoformat())
     assert row is not None  # the real seal ran
     assert (row["discharge_value_eur"] is not None) is with_value
@@ -2108,12 +2139,14 @@ async def test_real_step_write_sequence_is_the_same_with_and_without_the_tradeof
     _real_step_setup(s, view, soc, 15.0)
     runner, _, inputs, outcome, now = _hold_setup(monkeypatch)
     if not feature:
-        monkeypatch.setattr(ems_runner, "multiday_tradeoff_line", lambda *a, **k: None)
+        monkeypatch.setattr(
+            ems_runner, "multiday_tradeoff_net_eur", lambda *a, **k: None
+        )
     s.coord.insight = SimpleNamespace(next_action=Action.HOLD)
     s.coord.holding_benefit = {"benefit_eur": 0.37}
     runner._set_decision_explanation(s.coord, inputs, outcome, None, now)
     text = s.coord.decision_explanation.text_en
-    assert ("Holding for tomorrow" in text) is feature
+    assert ("for tomorrow" in text) is feature
 
     await s.coord._async_backup_reserve_step(_NOW)
     # identical recorded sends in both runs: one raise to floor(96.4) = 96

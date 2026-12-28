@@ -35,6 +35,13 @@ def test_the_unarmed_shape_has_the_financial_keys_as_none() -> None:
         "ceiling_kw": None,
         "above_ceiling": False,
         "window_closed": False,
+        "write_kind": None,
+        "previous_level": None,
+        "direction": None,
+        "first_above_ceiling_after_s": None,
+        "peak_export_kw": None,
+        "samples_above_ceiling": 0,
+        "seconds_above_ceiling": 0.0,
     }
     assert block["release_failed"] is False
     assert block["raised_reserve_active"] is False

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -103,7 +104,104 @@ def test_house_load_above_cap_with_low_battery_raises_solve_error() -> None:
         solve_plan(problem)
 
 
+def test_problem_infeasible_with_cap_solves_without_it() -> None:
+    capped = _problem(load_kwh=2.0, soc0=1.0, max_import_kw=LIMIT_KW)
+    with pytest.raises(SolveError):
+        solve_plan(capped)
+    plan = solve_plan(_problem(load_kwh=2.0, soc0=1.0, max_import_kw=None))
+    assert plan is not None
+
+
 def test_soft_ev_target_shows_shortfall_without_infeasibility() -> None:
     """A load without a hard minimum just delivers less under the cap."""
     sol = build_and_solve(_problem([EvLoad(0.0)], max_import_kw=0.5))
     assert sol.import_kwh.max() <= 0.5 * DT + 1e-9
+
+
+# --- effective grid import limit (grid_limit.py) ---------------------------
+
+_EV = "ev_grid_import_limit_kw"
+_AMPS = "grid_connection_a_per_phase"
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        ({}, None),
+        ({_EV: None, _AMPS: None}, None),
+        ({_EV: "x", _AMPS: "x"}, None),
+        ({_AMPS: 25}, 15.525),
+        ({_AMPS: "25"}, 15.525),
+        ({_EV: 0}, 0.0),
+        ({_EV: 12.5}, 12.5),
+        ({_EV: 14, _AMPS: 25}, 14.0),
+        ({_EV: 20, _AMPS: 25}, 15.525),
+        ({_EV: 0, _AMPS: 25}, 0.0),
+        ({_EV: True, _AMPS: True}, None),
+        ({_EV: float("nan"), _AMPS: float("nan")}, None),
+        ({_EV: -3, _AMPS: -25}, None),
+        ({_EV: -3, _AMPS: 25}, 15.525),
+        ({_EV: 14, _AMPS: 0}, 14.0),
+        ({_EV: 14, _AMPS: float("inf")}, 14.0),
+        ({_EV: 14, _AMPS: "abc"}, 14.0),
+        ({_EV: 14, _AMPS: True}, 14.0),
+    ],
+)
+def test_effective_import_limit(options, expected) -> None:
+    from custom_components.alpha_ems_manager.ems.planner.grid_limit import (
+        effective_import_limit_kw,
+    )
+    from custom_components.alpha_ems_manager.ems_bridge import (
+        effective_grid_import_limit_kw,
+    )
+
+    for got in (
+        effective_import_limit_kw(options, 230.0),
+        effective_grid_import_limit_kw(options),
+    ):
+        if expected is None:
+            assert got is None
+        else:
+            assert got == pytest.approx(expected)
+
+
+def test_grid_limit_module_is_pure() -> None:
+    from custom_components.alpha_ems_manager.ems.planner import grid_limit
+
+    src = Path(grid_limit.__file__).read_text()
+    assert "homeassistant" not in src
+
+
+# --- per-phase charge allowance (phase_charge_limit_kw) ---------------------
+
+
+def test_phase_charge_limit_kw_example_from_the_issue() -> None:
+    """Phase 3 at 5.0 kW, 0.5 kW charge, 25 A x 230 V x 0.9 per phase."""
+    from custom_components.alpha_ems_manager.ems.planner.grid_limit import (
+        phase_charge_limit,
+        phase_charge_limit_kw,
+        phase_limit_kw,
+    )
+
+    limit = phase_limit_kw(25, 230.0)
+    assert limit == pytest.approx(5.175)
+    expected = 3 * (5.175 - (5.0 - 0.5 / 3))
+    readings = [1.0, 1.0, 5.0]
+    assert phase_charge_limit_kw(limit, readings, 0.5) == pytest.approx(expected)
+    assert phase_charge_limit_kw(limit, readings, 0.5) == pytest.approx(1.025, abs=1e-3)
+    assert phase_charge_limit(limit, readings, 0.5)[1] == 3
+
+
+def test_phase_charge_limit_skips_unreadable_and_floors_at_zero() -> None:
+    from custom_components.alpha_ems_manager.ems.planner.grid_limit import (
+        phase_charge_limit_kw,
+    )
+
+    assert phase_charge_limit_kw(5.0, [None, None, None], 1.0) is None
+    assert phase_charge_limit_kw(5.0, [], 1.0) is None
+    assert phase_charge_limit_kw(0.0, [1.0], 1.0) is None
+    assert phase_charge_limit_kw(5.0, [None, 2.0, None], 0.0) == pytest.approx(9.0)
+    assert phase_charge_limit_kw(5.0, [9.0, None, 1.0], 0.0) == 0.0
+    # Negative charge counts as zero; a reading below the share is zero import.
+    assert phase_charge_limit_kw(5.0, [0.1, None, None], 3.0) == pytest.approx(15.0)
+    assert phase_charge_limit_kw(5.0, [3.0], -4.0) == pytest.approx(6.0)

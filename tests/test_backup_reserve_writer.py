@@ -2501,3 +2501,19 @@ async def test_snapshot_differs_since_is_never_negative(hub, armed_constants) ->
     writer._differs_since = step_now + 800
     writer._readback_differs = lambda ref: True  # type: ignore[method-assign]
     assert writer.snapshot()["readback_target_differs_since_s"] == 0.0
+
+
+@pytest.mark.parametrize(
+    ("soc", "expected"),
+    [(99.6, 99), (99.0, 99), (99.99, 99), (100.0, 100)],
+)
+def test_financial_hold_level_floors_to_whole_soc_percent(
+    soc: float, expected: int
+) -> None:
+    """#4771: the 99 % seen at SoC 99.6 % is floor(min(target, SoC)), by design.
+
+    Rounding up would put the reserve above the SoC and the inverter would
+    grid-charge, so the level stays at ``floor(SoC)``.
+    """
+    assert effective_reserve(None, 100.0, soc) == expected
+    assert effective_reserve(30, 100.0, soc) == expected

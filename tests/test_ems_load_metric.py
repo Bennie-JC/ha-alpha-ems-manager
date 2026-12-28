@@ -13,9 +13,12 @@ from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
 )
 from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
     DOUBLE_COUNT_TOLERANCE,
+    LOAD_BIAS_DEFINITION_NAME,
+    LOAD_BIAS_DEFINITION_TEXT,
     LOAD_METRIC_MIN_DAYS,
     build_load_forecast_metric,
     double_count_verdict,
+    pooled_bias_pct,
 )
 from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
 
@@ -57,8 +60,13 @@ def test_full_history_values_and_today_excluded() -> None:
     assert block["basis_definition"]
     assert set(block["windows"]) == {"7", "14", "30"}
     w = block["windows"]["7"]
-    # (96*10 + 48*4 + 96*-2) / 240, today (50 %) excluded
-    assert w["bias_pct"] == 4.0
+    # (96*10 + 48*4 + 96*-2) / 240, today (50 %) excluded: system A
+    assert w["base_load_bias_pct"] == 4.0
+    # pooled house bias of the same rows as wape: 100 * (41 - 40) / 40
+    assert w["bias_pct"] == 2.5
+    assert w["bias_pct"] == round(
+        pooled_bias_pct([B_ROWS[_day(i)] for i in (1, 2, 3)]), 2
+    )
     assert w["days"] == 3
     assert w["quarters"] == 240
     # 100 * (2 + 1.5 + 3) / (10 + 10 + 20), today excluded
@@ -66,7 +74,22 @@ def test_full_history_values_and_today_excluded() -> None:
     assert w["wape_basis"] == "house_load_without_ev"
     assert (w["status"], w["reason"]) == ("known", None)
     for key in ("7", "14", "30"):
-        assert block["windows"][key]["bias_pct"] == 4.0
+        assert block["windows"][key]["base_load_bias_pct"] == 4.0
+        assert block["windows"][key]["bias_pct"] == 2.5
+
+
+def test_definition_name_and_text_name_the_boiler_side() -> None:
+    block = build_load_forecast_metric(_trend(A_ROWS), B_ROWS, TODAY)
+    assert block["definition"] == LOAD_BIAS_DEFINITION_NAME
+    assert block["definition_text"] == LOAD_BIAS_DEFINITION_TEXT
+    assert "boiler add-on is INSIDE the compared forecast" in block["definition_text"]
+    assert "predicted minus actual" in block["definition_text"]
+
+
+def test_pooled_bias_pct_is_pooled_over_summed_kwh() -> None:
+    assert pooled_bias_pct([_row(11, 10, 1), _row(9, 10, 1), _row(21, 20, 1)]) == 2.5
+    assert pooled_bias_pct([]) is None
+    assert pooled_bias_pct([_row(1, 0, 1)]) is None
 
 
 def test_two_day_history_is_unknown() -> None:
@@ -77,6 +100,7 @@ def test_two_day_history_is_unknown() -> None:
     assert w["status"] == "unknown"
     assert w["reason"] == "insufficient_days"
     assert w["bias_pct"] is None and w["wape_pct"] is None
+    assert w["base_load_bias_pct"] is None
     assert w["days"] == 2
 
 
@@ -113,6 +137,8 @@ def test_cross_check_differs_by_basis_without_error_status() -> None:
     assert cc["overlap_days"] == 3
     assert cc["basis_differs"] is True
     # A 4.0 %, B 100 * (41 - 40) / 40 = 2.5 %
+    assert cc["compares"] == "base_load_bias_pct vs bias_pct"
+    assert (cc["a_bias_pct"], cc["b_bias_pct"]) == (4.0, 2.5)
     assert cc["delta_pp"] == 1.5
     assert cc["status"] == "known"
     assert "error" not in cc["status"]
@@ -359,27 +385,27 @@ def _trend_actual(rows: dict[int, tuple[int, float, float]]) -> ErrorTrend:
     return trend
 
 
-def test_window_bias_is_pooled_not_a_mean_of_day_percentages() -> None:
+def test_window_base_load_bias_is_pooled_not_a_mean_of_day_percentages() -> None:
     # Low-load day with a huge percentage, two heavy days with small ones.
     trend = _trend_actual(
         {1: (96, 100.0, 2.0), 2: (96, 10.0, 20.0), 3: (96, 0.0, 20.0)}
     )
     w = build_load_forecast_metric(trend, {}, TODAY)["windows"]["7"]
     # predicted 4 + 22 + 20 = 46 against measured 42
-    assert w["bias_pct"] == round(100 * (46 - 42) / 42, 2)
+    assert w["base_load_bias_pct"] == round(100 * (46 - 42) / 42, 2)
     # the old quarter-weighted mean would give (100 + 10 + 0) / 3
-    assert w["bias_pct"] != round(110 / 3, 2)
+    assert w["base_load_bias_pct"] != round(110 / 3, 2)
     assert (w["days"], w["quarters"]) == (3, 288)
 
 
-def test_plan_basis_bias_matches_the_true_plan_error_not_plus_60() -> None:
+def test_plan_basis_base_load_bias_matches_the_true_plan_error_not_plus_60() -> None:
     # Champion on the base basis: true plan error about +21 % on every day.
     base = {1: 8.0, 2: 12.0, 3: 20.0, 4: 10.0}
     rows = {o: (96, 21.0, a) for o, a in base.items()}
     w = build_load_forecast_metric(_trend_actual(rows), {}, TODAY)["windows"]["7"]
-    assert abs(w["bias_pct"] - 21.0) <= 2.0
+    assert abs(w["base_load_bias_pct"] - 21.0) <= 2.0
 
 
 def test_days_without_an_actual_sum_fall_back_to_the_weighted_mean() -> None:
     w = build_load_forecast_metric(_trend(A_ROWS), B_ROWS, TODAY)["windows"]["7"]
-    assert w["bias_pct"] == 4.0
+    assert w["base_load_bias_pct"] == 4.0

@@ -366,3 +366,71 @@ def test_counter_proof_frozen_regime_fails_the_new_year_assertions() -> None:
         assert frozen_credit == 0.0
     assert netting_active_at(NEW_YEAR, frozen)
     assert not netting_active_at(NEW_YEAR)
+
+
+# --- regime and tax year stored when the day is closed -----------------------
+
+
+class _FinanceStub:
+    def __init__(self, row=None):
+        self.row = row or {}
+
+    def complete_extra_fields(self, day, fields, reasons=None):
+        for name, value in fields.items():
+            if self.row.get(name) is None and value is not None:
+                self.row[name] = value
+        return True
+
+
+def _close(day: date, finance: _FinanceStub) -> dict:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.ems_runtime import missed
+
+    coord = SimpleNamespace(
+        finance_day_store=finance, evidence_store=None, entry=None, config_entry=None
+    )
+    missed._store_price_coverage(coord, day, 96, 96, "capture")
+    return finance.row
+
+
+@pytest.mark.parametrize(
+    ("day", "regime", "year"),
+    [
+        (date(2026, 12, 31), REGIME_NETTING, 2026),
+        (date(2027, 1, 1), REGIME_POST_NETTING, 2027),
+    ],
+)
+def test_close_stores_regime_and_tax_year(day, regime, year) -> None:
+    row = _close(day, _FinanceStub())
+    assert row["regime"] == regime and row["tax_year"] == year
+
+
+def test_quarter_at_2300_utc_belongs_to_the_next_local_day() -> None:
+    start = datetime(2026, 12, 31, 23, 0, tzinfo=UTC)
+    local_day = start.astimezone(ZoneInfo("Europe/Amsterdam")).date()
+    assert local_day == date(2027, 1, 1) and start.year == 2026
+    row = _close(local_day, _FinanceStub())
+    assert row["tax_year"] == 2027 and row["regime"] == REGIME_POST_NETTING
+
+
+def test_close_never_changes_an_existing_regime() -> None:
+    sealed = {"regime": REGIME_NETTING, "tax_year": 2026}
+    row = _close(date(2027, 1, 1), _FinanceStub(sealed))
+    assert row["regime"] == REGIME_NETTING and row["tax_year"] == 2026
+
+
+def test_close_leaves_the_battery_plan_unchanged() -> None:
+    from custom_components.alpha_ems_manager import ems_bridge
+    from custom_components.alpha_ems_manager.ems_runner import solve_joint
+    from tests.test_ems_bridge import _snap
+
+    def solve():
+        problem = ems_bridge.build_problem_inputs(_snap()).inputs.problem
+        joint = ems_bridge.shadow_joint_problem(problem, None, (0,), None)
+        plan = solve_joint(joint, time_limit_s=10.0)
+        return [(s.charge_ac_kwh, s.discharge_ac_kwh) for s in plan.steps], plan.intents
+
+    before = solve()
+    _close(date(2026, 12, 31), _FinanceStub())
+    assert solve() == before

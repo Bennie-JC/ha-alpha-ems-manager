@@ -35,6 +35,7 @@ een pagina bewaart, dus bestaande installaties blijven ongewijzigd werken.
 | Laadlimiet-sensor auto | `ev_charge_limit_entity` | Optionele number of sensor van de auto-integratie met de eigen laadlimiet van de auto (procent; een waarde van 1 of lager zonder `%`-eenheid geldt als fractie; boven 100 wordt 100). Als die leesbaar is, is dit het doel-laadniveau, dus per sessie hoef je niets in te stellen. Is hij ingesteld maar onleesbaar, dan geldt `ev_target_soc` en is de planreden `car_limit_unavailable`. Alleen lezen: er wordt nooit iets naar de auto geschreven. |
 | Doel gebruiken i.p.v. autolimiet | `ev_target_soc_override` | Standaard uit. Als dit aan staat, wint `ev_target_soc` van de autolimiet. |
 | Laadvenster | `ev_window_start`, `ev_window_end` | Optionele lokale tijden. Zijn beide ingesteld, dan plant het schaduwplan laadstappen alleen binnen het venster (ook over middernacht heen). Zonder of met slechts één grens is er geen venster. De `ev_shadow`-diagnostiek toont `window_source` (`option` of `none`). Een venster met te weinig ruimte geeft de reden `capped`. |
+| Stoptijd laden | `ev_charge_stop_enabled`, `ev_charge_stop_time` | De grens staat standaard uit (`ev_charge_stop_enabled`, zodat plannen gelijk blijven); zet hem aan om hem toe te passen. Lokale tijd waarop de auto zelf stopt met laden (standaard `02:30`; een instelling van de auto of lader, er wordt niets naar geschreven). Het plan en het gezamenlijke schaduwplan staan vanaf dit moment geen laadstap toe tot de start van het laadvenster (als dat is ingesteld), anders tot de vertrektijd, of het einde van de horizon zonder vertrektijd; kwartieren vóór de stoptijd blijven toegestaan. Het werkt samen met het laadvenster (beide maskers gelden). Wis het veld om de grens uit te zetten. De `ev_shadow_joint`-diagnostiek toont `stop_time_local` en `stop_shortfall_kwh` (de kWh die de grens van de haalbare behoefte afhaalt). |
 | Vertrektijden | `ev_departure_mon` … `ev_departure_sun` | Eén optionele tijd per weekdag. Een dag zonder tijd valt terug op `ev_departure_time`, en zonder die is er geen vertrek. |
 | Vermogenslimieten | `ev_power_min_w`, `ev_power_max_w` | Laagste en hoogste laadvermogen dat de lader accepteert. |
 | Fasen | `ev_phases` | Eén of drie fasen (standaard 1). |
@@ -127,7 +128,9 @@ laatste EV-schrijfresultaat tonen de reden: `takeover_failed` (laden startte nie
 schrijven van de limiet mislukte na het hervatten), `authorization_required` (de lader wachtte op de deadline nog
 op autorisatie; autoriseer met de RFID-pas of de app) of `status_unavailable` (de status was op
 de deadline niet leesbaar). Is de status bij het aanzetten onbekend, dan volgt geen hervatten
-en wordt alleen de limiet geschreven.
+en wordt alleen de limiet geschreven. Is de status `awaiting_authorization`, dan volgt in plaats
+daarvan een `start`-actie (eenmaal per aan-uit-aan-schrijfcyclus, ook voor het automatische plan
+in de `live`-fase), zie *Wachten op autorisatie* hieronder. Voor het automatische plan is geen schakelaar betrokken: meldt de lader 300 seconden na die vrijgave nog `awaiting_authorization`, dan toont `ev_write.planned_release_failure` in de diagnose `authorization_required` (er wordt geen tweede commando verstuurd).
 
 ---
 
@@ -228,12 +231,16 @@ De andere EV-plansensoren zijn onbekend zolang plannen uit staat. Voorbeeldkaart
   `since`); ze leeft alleen in het geheugen. In de schaduwfase wordt ze gemeld maar niets
   verstuurd.
 - **Wachten op autorisatie.** Een auto waarvan de lader `awaiting_authorization` meldt,
-  telt als aangesloten maar niet ladend; de planreden is `awaiting_authorization` en er
-  wordt niets geschreven. In de schaduwfase lopen het zijplan en de gezamenlijke
+  telt als aangesloten maar niet ladend; de planreden is `awaiting_authorization`. In de schaduwfase lopen het zijplan en de gezamenlijke
   schaduwberekening wel door terwijl de lader wacht, zodat het plan (volgende start, energie,
   kosten) naast de ongewijzigde reden `awaiting_authorization` staat; in de `live`-fase en bij
-  handmatig laden nu verandert niets. Autorisatie zelf blijft een open punt: Alpha EMS
-  autoriseert de lader niet.
+  handmatig laden nu gaat voor een limietschrijfactie met laadintentie aan eerst één Easee-
+  `action_command` met actie `start`, eenmaal per aan-uit-aan-schrijfcyclus (pas weer na een
+  limiet-0-schrijfactie die de cyclus beëindigt). De `start` is alleen een verzoek om vrij te
+  geven: een lader die een fysieke RFID-pas nodig heeft kan hem negeren, en Alpha EMS
+  autoriseert de lader niet. Is de limiet ongewijzigd en niet aan verlenging toe, dan volgt
+  geen `start`.
+- **Importplafond terwijl de EV buiten het plan valt.** In de stages uit en schaduw zit de auto niet in het uitgevoerde plan; daarom gaat het gemeten autovermogen af van het uitgevoerde importplafond (de effectieve netimportlimiet), maar alleen als de auto laadt en de vermogensmeting recent is. Het bedrag staat als `ev_load_deducted_kw` in het diagnostiekblok `ev_executed_import`.
 - **Min aan en min uit.** Een laadblok wordt binnen 5 minuten na de start niet weer uitgezet,
   en binnen 2 minuten na het stoppen niet weer aangezet, ter bescherming van auto en relais.
 - **Alleen schrijven bij verandering.** Een waarde wordt alleen verstuurd als hij afwijkt van
@@ -277,7 +284,21 @@ De sturingsstatus toont de blokkade `ev.shadow` als de lader toestemming heeft m
 
 Onbekende EV-plansensoren noemen de reden in `unavailable_reason` (`not_connected`, `not_planned`, `ev_shadow_only`); bij `not_connected` dragen ze ook `applicable: false` en `not_applicable_reason: ev_not_connected`; zie [Sensoren en entiteiten](entities.md#ev-sensoren).
 
+## Van shadow naar live: volgorde en terugval
+
+Ga in deze volgorde live:
+
+1. Elke controle van het Diagnostics-blok `ev_shadow_exit_checks` is `ok`. Het alleen-lezen blok `ev_switch_over` toont dit: `ready_for_live`, en zolang dat `false` is de naam en status van de eerste blokkerende controle in `blocking_check` en `blocking_status`. Het schakelt zelf nooit de stage om; jij zet `ev_control_stage` zelf op `live`. Met de optie `ev_require_exit_checks` (standaard uit) wordt ook de eerste live write van een reeks geweigerd (`skipped`, `exit_check_blocked`) zolang een controle niet `ok` is; `write_gate_enabled` en `write_gate_blocker` tonen dit. `charger_write_readback` is uitgezonderd, want die kan pas `ok` worden na een live write. Een limiet die de EMS al vasthoudt wordt ook bij een rode controle nog losgelaten of op 0 gezet. Met de optie uit verandert er niets.
+2. De eerste live cyclus leest de laadpaalstatus voordat er iets wordt verstuurd (dezelfde statuslezing die de schrijver altijd gebruikt, geen tweede lezing). Pas daarna volgt het release-commando of de limietwrite.
+3. Elke limietwrite draagt `time_to_live` (30 minuten) en wordt op de helft vernieuwd.
+
+Terugval als Alpha EMS stopt (dead-man): de laadpaal laat de limiet zelf vallen als de time to live afloopt en keert terug naar zijn eigen gedrag. Een na een herstart teruggezette write die al voorbij de time to live is, geldt als verlopen en wordt gewist; een uit-intentie verstuurt dan niets. `ev_switch_over` toont ook `dead_man_ttl_min`.
+
 ## Verder lezen
 
 [Configuratie](configuration.md) · [Veiligheid en bediening](control-and-safety.md) ·
 [Sensoren en entiteiten](entities.md) · [Problemen oplossen](troubleshooting.md)
+
+## Laadpaal vasthouden buiten geplande kwartieren
+
+Met de optie `ev_hold_when_idle_enabled` (standaard uit) en de `live`-fase stuurt een uit-intentie voor een lader die `charging` meldt één limietwrite van 0 A, ook als de EMS nog nooit een limiet schreef (bijvoorbeeld direct na autorisatie). De write loopt via dezelfde ene schrijfplek, dezelfde drie poorten en dezelfde time to live; de bestaande limiet-uitlezing bevestigt hem en een afwijking wordt vastgelegd en niet in een lus herhaald. Een lader die niet laadt, of waarvan de status niet te lezen is, blijft met rust (`never_written`). Met de optie uit stuurt een uit-intentie voor een nooit beschreven lader niets, zoals voorheen. De status wordt pas gelezen nadat alle poorten zijn gepasseerd, nooit in de schaduwfase.

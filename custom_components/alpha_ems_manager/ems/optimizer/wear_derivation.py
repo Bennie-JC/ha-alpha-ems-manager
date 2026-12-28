@@ -60,6 +60,7 @@ from ...const import (
     WARRANTY_STATUS_ASSUMPTION,
     WARRANTY_TERMS,
     WEAR_BASES,
+    WEAR_BASIS_CURRENT,
     WEAR_BASIS_MARGINAL,
     WEAR_BASIS_THROUGHPUT_BOUND,
     WEAR_SOURCE_DERIVED,
@@ -94,6 +95,20 @@ def marginal_wear_factor(ratio: Any) -> float:
     return min(MARGINAL_FACTOR_CAP, 1.0 + (r - 1.0))
 
 
+def _raw_marginal_ratio(
+    cpy_est: Any, expected_life_cycles: Any, calendar_life_years: Any
+) -> float | None:
+    """``cpy / (cycles / years)``; None for unusable input."""
+    cpy = _number(cpy_est)
+    cycles = _number(expected_life_cycles)
+    years = _number(calendar_life_years)
+    if cpy is None or cpy < 0 or cycles is None or cycles <= 0:
+        return None
+    if years is None or years <= 0:
+        return None
+    return cpy / (cycles / years)
+
+
 def calendar_marginal_factor(
     cpy_est: Any,
     expected_life_cycles: Any,
@@ -106,22 +121,35 @@ def calendar_marginal_factor(
     below the cycles per year the calendar allows, an extra cycle costs less
     than the average. Unusable input returns 1.0 (the plain average).
     """
-    cpy = _number(cpy_est)
-    cycles = _number(expected_life_cycles)
-    years = _number(calendar_life_years)
+    ratio = _raw_marginal_ratio(cpy_est, expected_life_cycles, calendar_life_years)
     low = _number(floor)
-    if (
-        cpy is None
-        or cpy < 0
-        or cycles is None
-        or cycles <= 0
-        or years is None
-        or years <= 0
-        or low is None
-    ):
+    if ratio is None or low is None:
         return 1.0
     low = min(1.0, max(0.0, low))
-    return min(1.0, max(low, cpy / (cycles / years)))
+    return min(1.0, max(low, ratio))
+
+
+def marginal_factor_binding(
+    cpy_est: Any,
+    expected_life_cycles: Any,
+    calendar_life_years: Any,
+    floor: Any,
+) -> str | None:
+    """Which limit sets the marginal factor: ``floor``, ``cycles`` or ``calendar``.
+
+    ``floor`` when the raw ratio is at or below the floor, ``cycles`` when it is
+    1 or more, else ``calendar``. None for unusable input (the factor is 1.0).
+    """
+    ratio = _raw_marginal_ratio(cpy_est, expected_life_cycles, calendar_life_years)
+    low = _number(floor)
+    if ratio is None or low is None:
+        return None
+    low = min(1.0, max(0.0, low))
+    if ratio <= low:
+        return "floor"
+    if ratio >= 1.0:
+        return "cycles"
+    return "calendar"
 
 
 #: Diagnostic only: counted days from which the cycles-per-year blend equals
@@ -363,6 +391,126 @@ def _soh_percent(nominal: float | None, learned: float | None) -> float | None:
     return 100.0 * lrn / nom
 
 
+def _option_sources(opts: Mapping[str, Any]) -> dict[str, str]:
+    """``option`` or ``default`` per wear input (display only)."""
+
+    def src(key: str, low: float | None = None, high: float | None = None) -> str:
+        number = _number(opts.get(key))
+        if number is None or (low is not None and number < low):
+            return "default"
+        return "default" if high is not None and number > high else "option"
+
+    cycles = "default"
+    for key in (CONF_BATTERY_EXPECTED_LIFE_CYCLES, CONF_BATTERY_WARRANTY_CYCLES):
+        if (
+            src(key, MIN_BATTERY_EXPECTED_LIFE_CYCLES, MAX_BATTERY_EXPECTED_LIFE_CYCLES)
+            == "option"
+        ):
+            cycles = "option"
+            break
+    basis = opts.get(CONF_BATTERY_WEAR_BASIS)
+    stored = _number(opts.get(CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH))
+    return {
+        "investment": src(CONF_BATTERY_INVESTMENT_EUR),
+        "subsidy": src(CONF_BATTERY_SUBSIDY_EUR),
+        "residual": src(
+            CONF_BATTERY_RESIDUAL_VALUE_PERCENT,
+            MIN_BATTERY_RESIDUAL_VALUE_PERCENT,
+            MAX_BATTERY_RESIDUAL_VALUE_PERCENT,
+        ),
+        "cycles": cycles,
+        "basis": "option"
+        if isinstance(basis, str) and basis in WEAR_BASES
+        else "default",
+        "floor": "option" if stored is not None and stored > 0 else "default",
+    }
+
+
+def build_wear_derivation_chain(
+    inputs: Mapping[str, Any], applied: float | None
+) -> dict[str, dict[str, Any]]:
+    """The figures behind the applied wear, one source each (display only).
+
+    Every field is ``{value, source, confirmed}``. Sources: ``option`` (explicit
+    option), ``default`` (code default), ``learned`` (estimated from measured
+    data) and ``derived`` (computed from other fields). ``confirmed`` is true
+    only for ``option``; ``derived`` and ``default`` are true only when every
+    input is confirmed; ``learned`` is always false.
+
+    Identity: ``applied = max(floor, wear_basis_eur_per_dc_kwh x
+    capacity_raise_factor)``; the floor wins when ``floor_binding`` is true.
+    For basis ``current`` the basis value is ``average x marginal_factor``. For
+    ``marginal`` and ``throughput_bound`` the calendar factor is ignored, so
+    ``marginal_factor`` is None and its binding is ``not_applicable``.
+    """
+    src = inputs.get("input_sources")
+    src = src if isinstance(src, Mapping) else {}
+
+    def field(value: Any, source: str, confirmed: bool | None = None) -> dict[str, Any]:
+        if confirmed is None:
+            confirmed = source == "option"
+        return {"value": value, "source": source, "confirmed": bool(confirmed)}
+
+    def opt(name: str) -> str:
+        return "option" if src.get(name) == "option" else "default"
+
+    investment = field(inputs.get("battery_investment_eur"), opt("investment"))
+    subsidy = field(inputs.get("battery_subsidy_eur"), opt("subsidy"))
+    residual = field(inputs.get("residual_value_percent"), opt("residual"))
+    cycles = field(inputs.get("expected_life_cycles"), opt("cycles"))
+    net = field(
+        inputs.get("net_investment_eur"),
+        "derived",
+        investment["confirmed"] and subsidy["confirmed"],
+    )
+    learned = _number(inputs.get("learned_capacity_kwh"))
+    used = _number(inputs.get("used_capacity_kwh"))
+    fraction = used / learned if learned and used is not None and learned > 0 else None
+    basis = inputs.get("wear_basis")
+    current = basis == WEAR_BASIS_CURRENT
+    derived = inputs.get("average_eur_per_dc_kwh") is not None
+    marginal = inputs.get("marginal_factor") if current and derived else None
+    binding: str | None = None
+    if derived:
+        binding = (
+            marginal_factor_binding(
+                inputs.get("cpy_est_applied"),
+                inputs.get("expected_life_cycles"),
+                inputs.get("calendar_life_years"),
+                inputs.get("marginal_wear_floor"),
+            )
+            if current
+            else "not_applicable"
+        )
+    floor_dc = inputs.get("floor_eur_per_dc_kwh")
+    floor_src = opt("floor")
+    return {
+        "battery_investment_eur": investment,
+        "battery_subsidy_eur": subsidy,
+        "residual_value_percent": residual,
+        "net_investment_eur": net,
+        "learned_capacity_kwh": field(learned, "learned", False),
+        "usable_fraction": field(fraction, "derived", False),
+        "used_capacity_kwh": field(used, "derived", False),
+        "expected_life_cycles": cycles,
+        "wear_basis": field(basis, opt("basis")),
+        "average_eur_per_dc_kwh": field(
+            inputs.get("average_eur_per_dc_kwh"), "derived", False
+        ),
+        "marginal_factor": field(marginal, "derived", False),
+        "marginal_factor_binding": field(binding, "derived", False),
+        "wear_basis_eur_per_dc_kwh": field(
+            inputs.get("wear_basis_eur_per_dc_kwh"), "derived", False
+        ),
+        "capacity_raise_factor": field(
+            inputs.get("capacity_raise_factor"), "learned", False
+        ),
+        "floor_eur_per_dc_kwh": field(floor_dc, floor_src),
+        "floor_binding": field(bool(inputs.get("floor_binding")), "derived", False),
+        "applied_eur_per_dc_kwh": field(applied, "derived", False),
+    }
+
+
 def resolve_wear_dc(
     options: Mapping[str, Any] | None,
     capacity_kwh: float | None,
@@ -437,7 +585,15 @@ def resolve_wear_dc(
     usable = _number(usable_capacity_kwh)
     capacity = usable if usable is not None and usable > 0 else full_capacity
     net = None if investment is None else max(0.0, investment - subsidy)
+    raise_factor = combined_factor(None, capacity_raise)
     inputs: dict[str, Any] = {
+        # Display only (wear_derivation_chain); no planner code reads these.
+        "battery_investment_eur": investment,
+        "battery_subsidy_eur": subsidy,
+        "input_sources": _option_sources(opts),
+        "capacity_raise_factor": (
+            None if raise_factor is None or raise_factor == 1.0 else raise_factor
+        ),
         "net_investment_eur": net,
         "capacity_kwh": full_capacity if full_capacity > 0 else None,
         "capacity_source": capacity_source,

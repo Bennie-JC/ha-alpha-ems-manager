@@ -482,6 +482,8 @@ async def test_the_options_form_renders(
         keys |= found
     # The planning figures and the learned-efficiency override are not sources.
     keys -= set(BATTERY_PLANNING) | {
+        "inverter_ac_max_kw",
+        "inverter_model",
         CONF_BATTERY_EFFICIENCY_OVERRIDE,
         CONF_BOILER_KWH_DAY_OVERRIDE,
         CONF_EV_KWH_DAY_OVERRIDE,
@@ -772,6 +774,89 @@ async def test_options_economics_form_serialises_with_expected_life(
     assert not result.get("errors")
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert "battery_expected_life_cycles" not in setup_integration.options
+
+
+@pytest.mark.parametrize("stored", [{}, {"dwell_run_shift": False}])
+async def test_options_economics_dwell_run_shift_defaults_off(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The option serialises, defaults to off (also when absent) and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    options = {**setup_integration.options}
+    options.pop("dwell_run_shift", None)
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**options, **stored}
+    )
+    assert SourceConfig.from_entry(setup_integration).dwell_run_shift is False
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    names = [f["name"] for f in fields]
+    assert names.index("dwell_run_shift") == names.index("allow_battery_export") + 1
+    field = next(f for f in fields if f["name"] == "dwell_run_shift")
+    assert field["default"] is False
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert not result.get("errors")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["dwell_run_shift"] is False
+
+
+@pytest.mark.parametrize(
+    "stored", [{}, {"battery_investment_require_configured": False}]
+)
+async def test_options_economics_require_configured_defaults_off(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The option serialises like the frontend, defaults to off and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    options = {**setup_integration.options}
+    options.pop("battery_investment_require_configured", None)
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**options, **stored}
+    )
+    config = SourceConfig.from_entry(setup_integration)
+    assert config.battery_investment_require_configured is False
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(
+        f for f in fields if f["name"] == "battery_investment_require_configured"
+    )
+    assert field["default"] is False
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["battery_investment_require_configured"] is False
+
+
+async def test_options_economics_dwell_run_shift_stored_true_reads_back(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A stored True reaches the coordinator config and survives a submit."""
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "dwell_run_shift": True},
+    )
+    assert SourceConfig.from_entry(setup_integration).dwell_run_shift is True
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["dwell_run_shift"] is True
 
 
 @pytest.mark.parametrize(
@@ -2775,6 +2860,41 @@ async def test_an_emptied_investment_field_is_removed_not_zeroed(
     assert "heat_pump_investment_eur" not in options
 
 
+async def test_clear_pv_investment_removes_only_the_pv_amount(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The clear tickbox drops the PV amount and keeps the other amounts."""
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "boiler_investment_eur": 111.0,
+            "pv_investment_eur": 222.0,
+            "heat_pump_investment_eur": 333.0,
+        },
+    )
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    defaults = {
+        str(m): m.default()
+        for m in result["data_schema"].schema
+        if m.default is not vol.UNDEFINED
+    }
+    await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            **defaults,
+            "boiler_investment_eur": 111.0,
+            "heat_pump_investment_eur": 333.0,
+            "clear_pv_investment_eur": True,
+        },
+    )
+    await hass.async_block_till_done()
+    options = setup_integration.options
+    assert "pv_investment_eur" not in options
+    assert options["boiler_investment_eur"] == 111.0
+    assert options["heat_pump_investment_eur"] == 333.0
+
+
 _BATTERY_ECONOMICS_VALUES = {
     "battery_investment_eur": 4000.0,
     "battery_subsidy_eur": 500.0,
@@ -3003,7 +3123,586 @@ async def test_options_advanced_write_budget_constraint_serialises_and_submits(
     assert setup_integration.options["write_budget_constraint"] is (not expected)
 
 
+@pytest.mark.parametrize(
+    ("stored", "expected_cov"),
+    [
+        ({}, 0.8),
+        ({"regret_issued_min_coverage": "x"}, 0.8),
+        ({"regret_issued_min_coverage": 0.2}, 0.5),
+    ],
+)
+async def test_options_advanced_regret_gap_tolerant_serialises_and_submits(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    stored: dict[str, Any],
+    expected_cov: float,
+) -> None:
+    """Default off, bounded coverage, serialises like the frontend and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    assert not setup_integration.options.get("regret_gap_tolerant_issued", False)
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    by_name = {f["name"]: f for f in fields}
+    assert by_name["regret_gap_tolerant_issued"]["default"] is False
+    assert by_name["regret_issued_min_coverage"]["default"] == expected_cov
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["regret_gap_tolerant_issued"] is False
+    assert setup_integration.options["regret_issued_min_coverage"] == expected_cov
+
+
 def test_write_budget_constraint_config_default_is_off() -> None:
     from custom_components.alpha_ems_manager.coordinator import SourceConfig
 
     assert SourceConfig.__dataclass_fields__["write_budget_constraint"].default is False
+
+
+@pytest.mark.parametrize("bad", ["25:99:00", "junk", "2:30pm"])
+async def test_the_ev_page_rejects_an_invalid_charge_stop_time(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, bad: str
+) -> None:
+    """An unparsable stop time never reaches the stored options."""
+    result = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "ev"}
+    )
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], {"ev_charge_stop_time": bad}
+        )
+    assert setup_integration.options.get("ev_charge_stop_time") != bad
+
+
+def _battery_page_payload(**overrides: Any) -> dict[str, Any]:
+    """Return a full submission of the battery page (sources and figures)."""
+    return battery_options_payload(
+        **{
+            CONF_BATTERY_SOC_ENTITY: BATTERY_SOC,
+            CONF_BATTERY_POWER_ENTITY: BATTERY_POWER,
+            CONF_BATTERY_POWER_SIGN: DEFAULT_BATTERY_POWER_SIGN,
+            **overrides,
+        }
+    )
+
+
+async def test_options_battery_inverter_fields_serialise_and_default(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-1: the form serialises like the frontend; the AC limit defaults to 10."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    result = await open_options(hass, setup_integration.entry_id, "battery")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    ac = next(f for f in fields if f["name"] == "inverter_ac_max_kw")
+    assert ac["default"] == 10.0
+    assert ac["selector"]["number"]["min"] == 1
+    assert ac["selector"]["number"]["max"] == 10
+    model = next(f for f in fields if f["name"] == "inverter_model")
+    assert model["description"]["suggested_value"] == "SMILE-G3-T10"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], _battery_page_payload()
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["inverter_ac_max_kw"] == 10.0
+
+
+@pytest.mark.parametrize("bad", [0, 0.9, 11, 10.1, -1])
+async def test_options_inverter_ac_max_rejects_out_of_range(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, bad: float
+) -> None:
+    """AC-1: values outside 1..10 are rejected."""
+    result = await open_options(hass, setup_integration.entry_id, "battery")
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], _battery_page_payload(inverter_ac_max_kw=bad)
+        )
+
+
+@pytest.mark.parametrize("good", [1, 6.5, 10])
+async def test_options_inverter_ac_max_accepts_bounds(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, good: float
+) -> None:
+    """AC-1: 1 and 10 (and between) are stored, with the display model."""
+    result = await open_options(hass, setup_integration.entry_id, "battery")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        _battery_page_payload(inverter_ac_max_kw=good, inverter_model="Foo"),
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["inverter_ac_max_kw"] == good
+    assert setup_integration.options["inverter_model"] == "Foo"
+
+
+async def test_inverter_ac_max_reaches_the_coordinator_config(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-3: stored value is read; a missing or cleared key yields 10.0."""
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    options = {
+        k: v
+        for k, v in setup_integration.options.items()
+        if k not in ("inverter_ac_max_kw", "inverter_model")
+    }
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    cfg = SourceConfig.from_entry(setup_integration)
+    assert cfg.inverter_ac_max_kw == 10.0
+    assert cfg.inverter_model == "SMILE-G3-T10"
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**options, "inverter_ac_max_kw": None, "inverter_model": None},
+    )
+    assert SourceConfig.from_entry(setup_integration).inverter_ac_max_kw == 10.0
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**options, "inverter_ac_max_kw": 7.5, "inverter_model": "Z"},
+    )
+    cfg = SourceConfig.from_entry(setup_integration)
+    assert (cfg.inverter_ac_max_kw, cfg.inverter_model) == (7.5, "Z")
+
+
+async def test_execution_single_authority_defaults_off_and_round_trips(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Default False for a fresh and an upgraded entry; the form saves True/False."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    # Upgraded install: the key is absent from the stored options.
+    options = {
+        k: v
+        for k, v in setup_integration.options.items()
+        if k != "execution_single_authority"
+    }
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    assert (
+        SourceConfig.from_entry(setup_integration).execution_single_authority is False
+    )
+
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    json_dumps(
+        voluptuous_serialize.convert(
+            page["data_schema"], custom_serializer=cv.custom_serializer
+        )
+    )
+    defaults = {
+        str(k): k.default()
+        for k in page["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert defaults["execution_single_authority"] is False
+    result = await hass.config_entries.options.async_configure(page["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["execution_single_authority"] is False
+
+    for value in (True, False):
+        page = await _control_mode_page(hass, setup_integration.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            page["flow_id"], {"execution_single_authority": value}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert setup_integration.options["execution_single_authority"] is value
+        cfg = SourceConfig.from_entry(setup_integration)
+        assert cfg.execution_single_authority is value
+
+
+async def test_execution_stop_on_live_hold_defaults_off_and_round_trips(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Default False for a fresh and an upgraded entry; the form saves True/False."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    # Upgraded install: the key is absent from the stored options.
+    options = {
+        k: v
+        for k, v in setup_integration.options.items()
+        if k != "execution_stop_on_live_hold"
+    }
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    assert (
+        SourceConfig.from_entry(setup_integration).execution_stop_on_live_hold is False
+    )
+
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    json_dumps(
+        voluptuous_serialize.convert(
+            page["data_schema"], custom_serializer=cv.custom_serializer
+        )
+    )
+    defaults = {
+        str(k): k.default()
+        for k in page["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert defaults["execution_stop_on_live_hold"] is False
+    result = await hass.config_entries.options.async_configure(page["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["execution_stop_on_live_hold"] is False
+
+    for value in (True, False):
+        page = await _control_mode_page(hass, setup_integration.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            page["flow_id"], {"execution_stop_on_live_hold": value}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert setup_integration.options["execution_stop_on_live_hold"] is value
+        cfg = SourceConfig.from_entry(setup_integration)
+        assert cfg.execution_stop_on_live_hold is value
+
+
+async def test_execution_stop_wait_dispatch_inactive_default_on_round_trips(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """D-0497: default True, also for an upgraded entry; the form saves True/False."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    # Upgraded install: the key is absent from the stored options.
+    options = {
+        k: v
+        for k, v in setup_integration.options.items()
+        if k != "execution_stop_wait_dispatch_inactive"
+    }
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    assert (
+        SourceConfig.from_entry(setup_integration).execution_stop_wait_dispatch_inactive
+        is True
+    )
+
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    json_dumps(
+        voluptuous_serialize.convert(
+            page["data_schema"], custom_serializer=cv.custom_serializer
+        )
+    )
+    defaults = {
+        str(k): k.default()
+        for k in page["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert defaults["execution_stop_wait_dispatch_inactive"] is True
+    result = await hass.config_entries.options.async_configure(page["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["execution_stop_wait_dispatch_inactive"] is True
+
+    for value in (True, False):
+        page = await _control_mode_page(hass, setup_integration.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            page["flow_id"], {"execution_stop_wait_dispatch_inactive": value}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert (
+            setup_integration.options["execution_stop_wait_dispatch_inactive"] is value
+        )
+        cfg = SourceConfig.from_entry(setup_integration)
+        assert cfg.execution_stop_wait_dispatch_inactive is value
+
+
+async def test_execution_safe_start_order_defaults_off_and_round_trips(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Default False for a fresh and an upgraded entry; the form saves True/False."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    # Upgraded install: the key is absent from the stored options.
+    options = {
+        k: v
+        for k, v in setup_integration.options.items()
+        if k != "execution_safe_start_order"
+    }
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    assert (
+        SourceConfig.from_entry(setup_integration).execution_safe_start_order is False
+    )
+
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    json_dumps(
+        voluptuous_serialize.convert(
+            page["data_schema"], custom_serializer=cv.custom_serializer
+        )
+    )
+    defaults = {
+        str(k): k.default()
+        for k in page["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert defaults["execution_safe_start_order"] is False
+    result = await hass.config_entries.options.async_configure(page["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["execution_safe_start_order"] is False
+
+    for value in (True, False):
+        page = await _control_mode_page(hass, setup_integration.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            page["flow_id"], {"execution_safe_start_order": value}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert setup_integration.options["execution_safe_start_order"] is value
+        cfg = SourceConfig.from_entry(setup_integration)
+        assert cfg.execution_safe_start_order is value
+
+
+def test_execution_safe_start_order_is_read_only_by_from_entry() -> None:
+    """from_entry plus one reader: the gated hold arm (default off).
+
+    The only attribute read is inside ``_async_arm_hold_after_stop`` (merged with
+    the safe start order, #4697), whose first statement returns unless the
+    default-off option ``execution_hold_after_charge_stop`` is on.
+    """
+    import ast
+    import pathlib
+
+    root = pathlib.Path(__file__).parent.parent / "custom_components"
+    readers = []
+    for path in (root / "alpha_ems_manager").rglob("*.py"):
+        tree = ast.parse(path.read_text())
+        for fn in ast.walk(tree):
+            if not isinstance(fn, ast.AsyncFunctionDef | ast.FunctionDef):
+                continue
+            if any(
+                isinstance(n, ast.Attribute) and n.attr == "execution_safe_start_order"
+                for n in ast.walk(fn)
+            ):
+                readers.append((path.name, fn.name, ast.unparse(fn.body[1])))
+    assert [r[:2] for r in readers] == [
+        ("coordinator.py", "_async_arm_hold_after_stop")
+    ]
+    assert "execution_hold_after_charge_stop is not True" in readers[0][2]
+
+
+def test_execution_safe_start_order_source_config_wiring() -> None:
+    """Missing key gives False; the stored True is read; the default is off."""
+    from custom_components.alpha_ems_manager.const import (
+        CONF_EXECUTION_SAFE_START_ORDER,
+        DEFAULT_EXECUTION_SAFE_START_ORDER,
+    )
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    assert DEFAULT_EXECUTION_SAFE_START_ORDER is False
+    assert CONF_EXECUTION_SAFE_START_ORDER == "execution_safe_start_order"
+    for stored, expected in ((True, True), (False, False), (None, False)):
+        entry = MockConfigEntry(
+            domain="alpha_ems_manager",
+            data={},
+            options={CONF_EXECUTION_SAFE_START_ORDER: stored},
+        )
+        assert SourceConfig.from_entry(entry).execution_safe_start_order is expected
+    entry = MockConfigEntry(domain="alpha_ems_manager", data={}, options={})
+    assert SourceConfig.from_entry(entry).execution_safe_start_order is False
+
+
+async def test_execution_post_stop_peak_shadow_default_on_round_trips(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """D-0497: default True, also for an upgraded entry; the form saves True/False."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    # Upgraded install: the key is absent from the stored options.
+    options = {
+        k: v
+        for k, v in setup_integration.options.items()
+        if k != "execution_post_stop_peak_shadow"
+    }
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    assert (
+        SourceConfig.from_entry(setup_integration).execution_post_stop_peak_shadow
+        is True
+    )
+
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    json_dumps(
+        voluptuous_serialize.convert(
+            page["data_schema"], custom_serializer=cv.custom_serializer
+        )
+    )
+    defaults = {
+        str(k): k.default()
+        for k in page["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert defaults["execution_post_stop_peak_shadow"] is True
+    result = await hass.config_entries.options.async_configure(page["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["execution_post_stop_peak_shadow"] is True
+
+    for value in (True, False):
+        page = await _control_mode_page(hass, setup_integration.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            page["flow_id"], {"execution_post_stop_peak_shadow": value}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert setup_integration.options["execution_post_stop_peak_shadow"] is value
+        cfg = SourceConfig.from_entry(setup_integration)
+        assert cfg.execution_post_stop_peak_shadow is value
+
+
+async def test_execution_hold_after_charge_stop_defaults_off_and_round_trips(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """#4693: default False for a fresh and an upgraded entry; the form saves it."""
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    options = {
+        k: v
+        for k, v in setup_integration.options.items()
+        if k != "execution_hold_after_charge_stop"
+    }
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    assert (
+        SourceConfig.from_entry(setup_integration).execution_hold_after_charge_stop
+        is False
+    )
+
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    keys = [str(k) for k in page["data_schema"].schema]
+    assert (
+        keys.index("execution_hold_after_charge_stop")
+        == keys.index("execution_post_stop_peak_shadow") + 1
+    )
+    defaults = {
+        str(k): k.default()
+        for k in page["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert defaults["execution_hold_after_charge_stop"] is False
+    result = await hass.config_entries.options.async_configure(page["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["execution_hold_after_charge_stop"] is False
+
+    for value in (True, False):
+        page = await _control_mode_page(hass, setup_integration.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            page["flow_id"], {"execution_hold_after_charge_stop": value}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert setup_integration.options["execution_hold_after_charge_stop"] is value
+        cfg = SourceConfig.from_entry(setup_integration)
+        assert cfg.execution_hold_after_charge_stop is value
+
+
+async def test_plan_quarter_start_soc_anchor_defaults_off_and_round_trips(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Default False for a fresh and an upgraded entry; the form saves True/False."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    # Upgraded install: the key is absent from the stored options.
+    options = {
+        k: v
+        for k, v in setup_integration.options.items()
+        if k != "plan_quarter_start_soc_anchor"
+    }
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    assert (
+        SourceConfig.from_entry(setup_integration).plan_quarter_start_soc_anchor
+        is False
+    )
+
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    json_dumps(
+        voluptuous_serialize.convert(
+            page["data_schema"], custom_serializer=cv.custom_serializer
+        )
+    )
+    defaults = {
+        str(k): k.default()
+        for k in page["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert defaults["plan_quarter_start_soc_anchor"] is False
+    result = await hass.config_entries.options.async_configure(page["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["plan_quarter_start_soc_anchor"] is False
+
+    for value in (True, False):
+        page = await _control_mode_page(hass, setup_integration.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            page["flow_id"], {"plan_quarter_start_soc_anchor": value}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert setup_integration.options["plan_quarter_start_soc_anchor"] is value
+        cfg = SourceConfig.from_entry(setup_integration)
+        assert cfg.plan_quarter_start_soc_anchor is value
+
+
+async def test_plan_charge_keep_min_price_advantage_defaults_off_and_round_trips(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Default 0.0 for an upgraded entry; the serialised form saves a value (#4669)."""
+    from types import SimpleNamespace
+
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    from custom_components.alpha_ems_manager import ems_runner
+    from custom_components.alpha_ems_manager.ems_bridge import entry_options
+
+    key = "plan_charge_keep_min_price_advantage"
+    options = {k: v for k, v in setup_integration.options.items() if k != key}
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    runner = ems_runner.ShadowRunner.__new__(ems_runner.ShadowRunner)
+    runner.non_steerable_source = ems_runner.LiveSelector()
+    runner._share_keep_option(entry_options(SimpleNamespace(entry=setup_integration)))
+    assert runner.non_steerable_source.keep_min_price_advantage == 0.0
+
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    json_dumps(
+        voluptuous_serialize.convert(
+            page["data_schema"], custom_serializer=cv.custom_serializer
+        )
+    )
+    defaults = {
+        str(k): k.default()
+        for k in page["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert defaults[key] == 0.0
+    result = await hass.config_entries.options.async_configure(page["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[key] == 0.0
+
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        page["flow_id"], {key: 0.005}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[key] == 0.005
+    runner._share_keep_option(entry_options(SimpleNamespace(entry=setup_integration)))
+    assert runner.non_steerable_source.keep_min_price_advantage == 0.005

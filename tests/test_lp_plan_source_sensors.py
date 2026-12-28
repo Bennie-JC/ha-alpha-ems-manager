@@ -534,6 +534,7 @@ def _roi_coord(
 ):
     coord = SimpleNamespace()
     coord.config = SimpleNamespace(
+        battery_investment_require_configured=False,
         battery_investment_eur=600.0,
         battery_subsidy_eur=0.0,
         other_one_time_credit_eur=0.0,

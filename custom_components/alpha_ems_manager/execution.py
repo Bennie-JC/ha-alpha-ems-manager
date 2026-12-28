@@ -107,6 +107,8 @@ from .const import (
     EXECUTION_TARGET_TOLERANCE_KWH,
     INHIBIT_OWN_DISPATCH_RELEASING,
     MIN_SAFETY_BUY_KWH,
+    NO_CHARGE,
+    OTHER_INTENT,
     OWNERSHIP_DEGRADED,
     OWNERSHIP_FACTOR_CLAIM,
     OWNERSHIP_FACTOR_CUTOFF,
@@ -1954,6 +1956,85 @@ def carry_quarter(
             purchase_reason=target.purchase_reason,
         )
     return None
+
+
+def _next_quarter_boundary(now: datetime) -> datetime:
+    """Return the first quarter boundary strictly after ``now``."""
+    floor = now.replace(minute=now.minute - now.minute % 15, second=0, microsecond=0)
+    return floor + timedelta(minutes=15)
+
+
+def _hold_row(start: datetime, end: datetime) -> QuarterRow:
+    """Return an explicit hold row: no energy and no charge or export to execute."""
+    return QuarterRow(
+        start=start,
+        end=end,
+        battery_kwh=0.0,
+        grid_authorised_kwh=0.0,
+        grid_export_target_kwh=0.0,
+        grid_export_caused_kwh=0.0,
+        desired_grid_kw=0.0,
+        not_executable=NO_CHARGE,
+    )
+
+
+def splice_plan(
+    carried: AdmittedPlan,
+    published: AdmittedPlan | tuple[QuarterRow, ...] | list[QuarterRow],
+    now: datetime,
+) -> AdmittedPlan:
+    """Return ``carried`` with every row from the next quarter boundary replaced.
+
+    Pure; its one caller is ``splice_affirmed_plan``, behind the default-off
+    option ``execution_single_authority``. The past and the currently open quarter
+    (every carried row starting before the next boundary) stay frozen. Each later
+    row comes from ``published``, whatever its plan id. ``run_id``, ``plan_id`` and
+    ``admitted_at`` (so the admission key) are kept. A published row marked
+    ``lp_other_intent`` and every quarter the publication does not cover before its
+    last row becomes an explicit hold row. The plan end follows from the spliced
+    rows. An empty publication, or one that ends before the boundary, leaves the
+    carried plan unchanged.
+    """
+    rows = published.rows if isinstance(published, AdmittedPlan) else published
+    boundary = _next_quarter_boundary(now)
+    later = sorted((r for r in rows if r.start >= boundary), key=lambda r: r.start)
+    if not later:
+        return carried
+    frozen = tuple(r for r in carried.rows if r.start < boundary)
+    spliced: list[QuarterRow] = []
+    cursor = boundary
+    for row in later:
+        if row.start < cursor:
+            continue
+        if row.start > cursor:
+            spliced.append(_hold_row(cursor, row.start))
+        if row.not_executable == OTHER_INTENT:
+            row = _hold_row(row.start, row.end)
+        spliced.append(row)
+        cursor = row.end
+    return replace(carried, rows=frozen + tuple(spliced))
+
+
+def splice_affirmed_plan(
+    plan: AdmittedPlan, published: Target, now: datetime
+) -> tuple[AdmittedPlan, bool]:
+    """Return ``plan`` with the rows of an affirming publication spliced in.
+
+    Used only behind ``execution_single_authority``. A thin guard around
+    :func:`splice_plan`: the publication must carry a schedule, share the plan's
+    intent (so the row semantics the plan executes stay valid) and be a different
+    publication from the one the plan was admitted from. ``run_id``, ``plan_id``,
+    ``admitted_at`` and the accepted figures stay those of ``plan``; rows before
+    the next quarter boundary, the open quarter included, are never touched.
+
+    The boolean says whether any row changed.
+    """
+    if not published.quarter_schedule or published.intent != plan.intent:
+        return plan, False
+    if published.plan_id == plan.plan_id and published.revision == plan.revision:
+        return plan, False
+    spliced = splice_plan(plan, published.quarter_schedule, now)
+    return spliced, spliced.rows != plan.rows
 
 
 @dataclass(frozen=True, slots=True)

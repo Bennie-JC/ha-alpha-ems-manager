@@ -17,7 +17,7 @@ from typing import Any
 
 from .. import const
 from .profile_stub import DeviceView, InstallationProfile
-from .titles import TitleLookup, title_lookup
+from .titles import DECISION_REASON_CODES, TitleLookup, title_lookup
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -78,22 +78,96 @@ EXPLANATION_ATTRS = (
     "action",
     "alternative",
     "benefit_eur",
+    "best_alternative",
+    "best_alternative_benefit_eur",
+    "best_alternative_reason",
     "recovery_mode",
     "reserve_level",
     "level_source",
+    "held_at_reserve",
+    "reasons",
+    "text_full_en",
+    "text_full_nl",
 )
 #: Number of planned actions listed.
 UPCOMING_ACTIONS = 8
+#: Plan-series attribute of the plan-versus-executed card and the number of
+#: latest closed quarters it lists.
+PLAN_VS_EXECUTED_ATTR = "plan_vs_executed"
+PLAN_VS_EXECUTED_ROWS = 12
+
+#: Table of the latest closed quarters: planned versus executed battery kWh
+#: (charge positive); a quarter without a measurement shows a dash.
+_PLAN_VS_EXECUTED_TEMPLATE = (
+    "{% set d = state_attr('@E@', '@ATTR@') -%}\n"
+    "{% if d is mapping and d['quarter_start'] | length > 0 -%}\n"
+    "| @QUARTER@ | @PLANNED@ | @EXECUTED@ |\n"
+    "|---|---:|---:|\n"
+    "{% set n = d['quarter_start'] | length -%}\n"
+    "{% for i in range([n - @ROWS@, 0] | max, n) -%}\n"
+    "{% set x = d['executed_kwh'][i] -%}\n"
+    "| {{ d['quarter_start'][i][11:16] }} "
+    "| {{ '%.2f' | format(d['planned_kwh'][i]) }} "
+    "| {{ '%.2f' | format(x) if x is number else '-' }} |\n"
+    "{% endfor -%}\n"
+    "{%- else -%}\n"
+    "@NONE@\n"
+    "{%- endif %}"
+)
+
+#: Sensor ``action`` values the decision card shows in the dashboard language.
+DECISION_ACTIONS = (
+    "hold",
+    "charge",
+    "discharge",
+    "curtail",
+    "self_consume",
+    "native",
+    "export",
+)
 
 _DECISION_TEMPLATE = """\
 {{ states('@E@') }}
 
-**@LABEL_ACTION@:** {{ state_attr('@E@', 'action') }}
-@NOW@
-**@LABEL_ALT@:** {{ state_attr('@E@', 'alternative') }}
+{% set action_texts = {@ACTION_TEXTS@} -%}
+{% set act = state_attr('@E@', 'action') -%}
+**@LABEL_ACTION@:** {{ action_texts[act] if act in action_texts else act }}
+{% set full = state_attr('@E@', '@FULL_ATTR@') -%}
+{% if full is string and full | trim != '' and full | trim != states('@E@') | trim -%}
 
-{% set b = state_attr('@E@', 'benefit_eur') -%}
-{% if b is number %}**@LABEL_BENEFIT@:** {{ '%.2f' | format(b) }} EUR{% endif %}
+{{ full }}
+{% endif -%}
+@NOW@
+{% set reason_texts = {@REASON_TEXTS@} -%}
+{% set held = state_attr('@E@', 'held_at_reserve') -%}
+{% set ba = state_attr('@E@', 'best_alternative') -%}
+{% set bb = state_attr('@E@', 'best_alternative_benefit_eur') -%}
+{% set br = state_attr('@E@', 'best_alternative_reason') -%}
+{% set legacy = ba is none and bb is none and br is none -%}
+{% set rs = state_attr('@E@', 'reasons') -%}
+{% if held is sameas true -%}
+{% set code = 'held_at_reserve' -%}
+{% elif not legacy and br -%}
+{% set code = br -%}
+{% elif legacy and rs is iterable and rs is not string and rs | length > 0 -%}
+{% set code = rs[0] -%}
+{% else -%}
+{% set code = '' -%}
+{% endif -%}
+{% if code == '' -%}
+{% set reason_text = '@REASON_OTHER@' -%}
+{% elif code in reason_texts -%}
+{% set reason_text = reason_texts[code] -%}
+{% else -%}
+{% set reason_text = '@REASON_OTHER@ (' ~ code ~ ')' -%}
+{% endif -%}
+{% set alt = state_attr('@E@', 'alternative') if legacy else ba -%}
+**@LABEL_ALT@:** {% if alt %}{{ alt }}
+{%- else %}@NOT_CALC@ ({{ reason_text }}){% endif %}
+
+{% set b = state_attr('@E@', 'benefit_eur') if legacy else bb -%}
+**@LABEL_BENEFIT@:** {% if b is number %}{{ '%.2f' | format(b) }} EUR
+{%- else %}@NOT_CALC@ ({{ reason_text }}){% endif %}
 
 **@LABEL_MODE@:** {{ state_attr('@E@', 'recovery_mode') | default('-', true) }}
 
@@ -154,6 +228,117 @@ _PAYBACK_ROWS: tuple[tuple[str, str, str | None], ...] = (
     (const.SENSOR_PAYBACK_HEAT_PUMP, "payback_heat_pump", "has_heating_cooling"),
 )
 
+#: One value of the investment card: a sensor attribute, or while it is unknown
+#: the reason the sensor reports (``@REASON@`` attribute first, then the sensor's
+#: reason text, then a fixed line). The card never computes or substitutes an amount.
+_INVEST_VALUE = (
+    "{% set v = state_attr('@E@', '@ATTR@') -%}"
+    "{% if v is none -%}"
+    "{{ state_attr('@E@', '@REASON@') "
+    "| default(state_attr('@E@', 'unavailable_reason_text'), true) "
+    "| default('@NO_REASON@', true) }}"
+    "{%- else -%}{{ v }}@UNIT@{%- endif %}"
+)
+
+#: Investment cards: sensor key, title key and the profile flag the component needs.
+_INVESTMENT_CARDS: tuple[tuple[str, str, str], ...] = (
+    (const.SENSOR_PAYBACK_PV, "card_investment_pv", "has_pv"),
+    (const.SENSOR_PAYBACK_BATTERY, "card_investment_battery", "has_battery"),
+    (const.SENSOR_PAYBACK_BOILER, "card_investment_boiler", "has_boiler"),
+)
+
+#: Realised rows: label key, attribute, unit (reason: ``annual_return_reason``).
+_INVEST_REALISED: tuple[tuple[str, str, str], ...] = (
+    ("invest_net_saving", "realised_net_saving_eur", " EUR"),
+    ("invest_recovered", "recovered_pct", " %"),
+    ("invest_annual_return", "annual_return_pct_realised", " %"),
+)
+
+#: Forecast rows. Reason attribute is ``forecast_reason``.
+_INVEST_FORECAST: tuple[tuple[str, str, str], ...] = (
+    ("invest_remaining", "forecast_remaining_payback_years", " @YEARS@"),
+    ("invest_annual_return", "forecast_annual_return_pct", " %"),
+)
+
+
+def _investment_card(entity: str, component: str, t: TitleLookup) -> dict[str, Any]:
+    """One component: investment, then labelled realised and forecast blocks."""
+
+    def row(label: str, attr: str, unit: str, reason: str) -> str:
+        value = _fill(
+            _INVEST_VALUE,
+            {
+                "E": entity,
+                "ATTR": attr,
+                "REASON": reason,
+                "NO_REASON": t("payback_no_reason"),
+                "UNIT": unit.replace("@YEARS@", t("payback_years")),
+            },
+        )
+        return f"- {t(label)}: {value}"
+
+    blocks = [
+        row("invest_total", "investment_eur", " EUR", "annual_return_reason"),
+        f"**{t('invest_realised')}**\n"
+        + "\n".join(
+            row(lbl, attr, unit, "annual_return_reason")
+            for lbl, attr, unit in _INVEST_REALISED
+        ),
+        f"**{t('invest_forecast')}**\n"
+        + "\n".join(
+            row(lbl, attr, unit, "forecast_reason")
+            for lbl, attr, unit in _INVEST_FORECAST
+        ),
+    ]
+    return {
+        "type": "markdown",
+        "title": t(component),
+        "content": "\n\n".join(blocks),
+    }
+
+
+#: Six-figure rows (flat attributes of ``net_return_after_wear``) in two fixed
+#: sections. Names match ``sensor_provider.SIX_FIGURE_NAMES``. The sections never
+#: share a total: realised is metered cash, theoretical compares with a
+#: counterfactual scenario.
+_SIX_REALISED_FIGURES: tuple[str, ...] = (
+    "bill_saving_eur",
+    "feed_in_revenue_eur",
+    "wear_cost_eur",
+    "net_return_eur",
+    "battery_loss_eur",
+)
+_SIX_THEORETICAL_FIGURES: tuple[str, ...] = (
+    "solar_benefit_eur",
+    "battery_benefit_eur",
+    "ems_extra_eur",
+)
+_SIX_FIGURE_NAMES: tuple[str, ...] = _SIX_REALISED_FIGURES + _SIX_THEORETICAL_FIGURES
+#: Column order and header title key of every period. ``today`` is not final.
+_SIX_FIGURE_SCOPES: tuple[tuple[str, str], ...] = (
+    ("today", "six_period_today"),
+    ("yesterday", "six_period_yesterday"),
+    ("month", "six_period_month"),
+    ("last_month", "six_period_last_month"),
+    ("year", "six_period_year"),
+    ("last_year", "six_period_last_year"),
+    ("lifetime", "six_period_lifetime"),
+)
+
+#: One cell: the attribute (a real 0 or 0.0 included), else its reason, else
+#: ``-``. Only None falls back, so no ``default(.., true)``. A today value is
+#: followed by a "not final" marker (``@NF@``); a reason text needs none.
+_SIX_FIGURE_VALUE = (
+    "{% set v = state_attr('@E@', '@SCOPE@_@FIGURE@') %}"
+    "{{ v if v is not none else "
+    "(state_attr('@E@', '@SCOPE@_@FIGURE@_reason') or '-') }}"
+)
+_SIX_FIGURE_TODAY_VALUE = (
+    "{% set v = state_attr('@E@', 'today_@FIGURE@') %}"
+    "{{ (v ~ ' @NF@') if v is not none else "
+    "(state_attr('@E@', 'today_@FIGURE@_reason') or '-') }}"
+)
+
 _RESERVE_STATUS_TEMPLATE = """\
 **@LABEL_LEVEL@:** {{ state_attr('@E@', 'level') | default('-', true) }}
 
@@ -168,7 +353,48 @@ _SOC = (
     ", @SOC@ {{ r['soc_pct'] | round(0) | int }} %"
     "{% endif %}"
 )
-_ROW = "- {{ as_timestamp(r['start']) | timestamp_custom('%H:%M') }} @TEXT@" + _SOC
+# Best rejected alternative and its benefit (#4529), read from the row keys the
+# plan series publishes (#4501): the alternative with its euro benefit, or "not
+# calculated" with the translated ``benefit_reason`` (an unknown code is shown
+# after the generic text, like the decision card). Display only.
+_REASON_TEXT = (
+    "{{ reason_texts[code] if code in reason_texts else "
+    "('@REASON_OTHER@' ~ (' (' ~ code ~ ')' if code else '')) }}"
+)
+_ALT_ROW = (
+    "{% if r['best_alternative_benefit_eur'] is number %}"
+    " | {{ r['best_alternative'] or '-' }}: "
+    "{{ '%.2f' | format(r['best_alternative_benefit_eur']) }} EUR"
+    "{% else %}{% set code = r['benefit_reason'] or '' %}"
+    " | @NOT_CALC@ (" + _REASON_TEXT + "){% endif %}"
+)
+# The same for a collapsed run: the summed benefit, or "not calculated" with the
+# reason of the first row without a benefit (never a partial sum).
+_ALT_RUN = (
+    "{% if ns.bnone %}{% set code = ns.breason or '' %}"
+    " | @NOT_CALC@ (" + _REASON_TEXT + ")"
+    "{% else %} | {{ ns.balt or '-' }}: {{ '%.2f' | format(ns.bsum) }} EUR"
+    "{% endif %}"
+)
+_RUN_START_ALT = (
+    "{% set ns.balt = r['best_alternative'] %}"
+    "{% set ns.bsum = r['best_alternative_benefit_eur'] "
+    "if r['best_alternative_benefit_eur'] is number else 0 %}"
+    "{% set ns.bnone = r['best_alternative_benefit_eur'] is not number %}"
+    "{% set ns.breason = r['benefit_reason'] %}"
+)
+_RUN_NEXT_ALT = (
+    "{% if r['best_alternative'] != ns.balt %}{% set ns.balt = '' %}{% endif %}"
+    "{% if r['best_alternative_benefit_eur'] is number %}"
+    "{% set ns.bsum = ns.bsum + r['best_alternative_benefit_eur'] %}"
+    "{% elif not ns.bnone %}{% set ns.bnone = true %}"
+    "{% set ns.breason = r['benefit_reason'] %}{% endif %}"
+)
+_ROW = (
+    "- {{ as_timestamp(r['start']) | timestamp_custom('%H:%M') }} @TEXT@"
+    + _SOC
+    + _ALT_ROW
+)
 # The kWh estimate of one quarter; the only place the formula is written.
 _KWH = "(r['battery_kw'] | abs) * h"
 _IN_FUTURE = "as_timestamp(r['start']) >= as_timestamp(now())"
@@ -180,6 +406,7 @@ _RUN_LINE = (
     "\u2013{{ ns.end | timestamp_custom('%H:%M') }} @SELF_CONSUME@, "
     "\u2248 {{ '%.2f' | format(ns.kwh) }} kWh"
     + _SOC.replace("r['soc_pct']", "ns.soc")
+    + _ALT_RUN
     + "\n{% set ns.run = false %}{% endif %}"
 )
 # The quarter that covers now (start <= now < start + step) as one line, so the
@@ -209,20 +436,22 @@ _NOW_LINE = (
 )
 _UPCOMING_TEMPLATE = (
     "{% set h = (state_attr('@E@', '@STEP@') | float(15)) / 60 %}\n"
-    "{% set ns = namespace(n=0, run=false, start=0, end=0, kwh=0, soc=none) %}\n"
+    "{% set ns = namespace(n=0, run=false, start=0, end=0, kwh=0, soc=none, "
+    "balt='', bsum=0, bnone=false, breason='') %}"
+    "{% set reason_texts = {@REASON_TEXTS@} %}\n"
     "{% for r in state_attr('@E@', '@QUARTERS@') | default([], true) %}\n"
     "{% set sc = " + _IN_FUTURE + " and r['action'] == 'self_consume' "
     "and r['battery_kw'] is number and r['battery_kw'] < 0 %}"
     "{% if sc and ns.run %}"
     "{% set ns.end = as_timestamp(r['start']) + h * 3600 %}"
     "{% set ns.kwh = ns.kwh + " + _KWH + " %}"
-    "{% set ns.soc = r['soc_pct'] %}\n"
+    "{% set ns.soc = r['soc_pct'] %}" + _RUN_NEXT_ALT + "\n"
     "{% elif sc and ns.n < @MAX@ %}"
     "{% set ns.run = true %}"
     "{% set ns.start = as_timestamp(r['start']) %}"
     "{% set ns.end = ns.start + h * 3600 %}"
     "{% set ns.kwh = " + _KWH + " %}"
-    "{% set ns.soc = r['soc_pct'] %}\n"
+    "{% set ns.soc = r['soc_pct'] %}" + _RUN_START_ALT + "\n"
     "{% else %}" + _RUN_LINE + "{% if ns.n < @MAX@ and " + _IN_FUTURE + " %}\n"
     "{% set kwh = " + _KWH + " %}\n"
     "{% if r['action'] == 'charge' and r['import_kw'] > 0 %}"
@@ -276,6 +505,253 @@ def _fill(template: str, values: dict[str, str]) -> str:
     return template
 
 
+def _six_section(
+    entity: str, t: TitleLookup, heading: str, explain: str, figures: tuple[str, ...]
+) -> str:
+    """One labelled section: heading, one-line explanation, one table."""
+    head = " | ".join(["", *(t(key) for _, key in _SIX_FIGURE_SCOPES)])
+    lines = [
+        f"**{t(heading)}**",
+        f"_{t(explain)}_",
+        f"|{head} |",
+        "|" + "---|" * (len(_SIX_FIGURE_SCOPES) + 1),
+    ]
+    for figure in figures:
+        cells = []
+        for scope, _key in _SIX_FIGURE_SCOPES:
+            template = _SIX_FIGURE_VALUE
+            if scope == "today":
+                template = _SIX_FIGURE_TODAY_VALUE
+            cells.append(
+                _fill(
+                    template,
+                    {
+                        "E": entity,
+                        "SCOPE": scope,
+                        "FIGURE": figure,
+                        "NF": t("six_not_final"),
+                    },
+                )
+            )
+        lines.append(f"| {t(f'six_{figure}')} | " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
+def _six_figures_card(entity: str, t: TitleLookup) -> dict[str, Any]:
+    """One markdown card: realised and theoretical tables, seven periods each."""
+    sections = [
+        _six_section(
+            entity,
+            t,
+            "six_section_realised",
+            "six_section_realised_explain",
+            _SIX_REALISED_FIGURES,
+        ),
+        _six_section(
+            entity,
+            t,
+            "six_section_theoretical",
+            "six_section_theoretical_explain",
+            _SIX_THEORETICAL_FIGURES,
+        ),
+    ]
+    return {
+        "type": "markdown",
+        "title": t("card_six_figures"),
+        "content": "\n\n".join(sections),
+    }
+
+
+#: Comparison rows: this period against the previous one, in the same realised /
+#: theoretical sections as the six-figure card (the wear cost is not compared).
+_CMP_REALISED_FIGURES: tuple[str, ...] = (
+    "net_return_eur",
+    "feed_in_revenue_eur",
+    "battery_loss_eur",
+)
+_CMP_THEORETICAL_FIGURES: tuple[str, ...] = _SIX_THEORETICAL_FIGURES
+#: Current scope, previous scope and the two header title keys.
+_CMP_PERIODS: tuple[tuple[str, str, str, str], ...] = (
+    ("month", "last_month", "six_period_month", "six_period_last_month"),
+    ("year", "last_year", "six_period_year", "six_period_last_year"),
+)
+_CMP_BAR_WIDTH = 10
+
+#: One comparison row, single line. Numbers only: a missing value shows its
+#: reason (or ``-``) and gets no bar or difference. Bars are scaled to the larger
+#: absolute value of the pair (a zero maximum gives empty bars, no division);
+#: a negative value uses a lighter block. No ``default(.., true)``: a real 0 shows.
+_CMP_ROW = (
+    "{% set c = state_attr('@E@', '@CUR@_@FIGURE@') %}"
+    "{% set p = state_attr('@E@', '@PREV@_@FIGURE@') %}"
+    "{% set cn = c is number and c is not boolean %}"
+    "{% set pn = p is number and p is not boolean %}"
+    "{% set m = [(c | abs) if cn else 0, (p | abs) if pn else 0] | max %}"
+    "{% set cb = (((c | abs) / m * @W@) | round(0, 'ceil') | int) "
+    "if (cn and m > 0) else 0 %}"
+    "{% set pb = (((p | abs) / m * @W@) | round(0, 'ceil') | int) "
+    "if (pn and m > 0) else 0 %}"
+    "| @LABEL@ | "
+    "{{ c if cn else (state_attr('@E@', '@CUR@_@FIGURE@_reason') or '-') }} | "
+    "{{ p if pn else (state_attr('@E@', '@PREV@_@FIGURE@_reason') or '-') }} | "
+    "{{ ('%+.2f' | format(c - p)) if (cn and pn) else '-' }} | "
+    "{{ (('█' if c >= 0 else '▒') * cb) if cn else '-' }} | "
+    "{{ (('█' if p >= 0 else '▒') * pb) if pn else '-' }} |"
+)
+
+
+def _comparison_table(
+    entity: str,
+    t: TitleLookup,
+    periods: tuple[str, str, str, str],
+    figures: tuple[str, ...],
+) -> str:
+    cur, prev, cur_key, prev_key = periods
+    head = " | ".join(
+        [
+            "",
+            t(cur_key),
+            t(prev_key),
+            t("cmp_difference"),
+            f"{t('cmp_bar')} {t(cur_key)}",
+            f"{t('cmp_bar')} {t(prev_key)}",
+        ]
+    )
+    lines = [f"|{head} |", "|" + "---|" * 6]
+    lines.extend(
+        _fill(
+            _CMP_ROW,
+            {
+                "E": entity,
+                "CUR": cur,
+                "PREV": prev,
+                "FIGURE": figure,
+                "LABEL": t(f"six_{figure}"),
+                "W": str(_CMP_BAR_WIDTH),
+            },
+        )
+        for figure in figures
+    )
+    return "\n".join(lines)
+
+
+def _comparison_card(entity: str, t: TitleLookup) -> dict[str, Any]:
+    """One markdown card: month and year against their previous period."""
+    blocks = []
+    for periods in _CMP_PERIODS:
+        blocks.append(f"**{t(periods[2])} / {t(periods[3])}**")
+        for heading, figures in (
+            ("six_section_realised", _CMP_REALISED_FIGURES),
+            ("six_section_theoretical", _CMP_THEORETICAL_FIGURES),
+        ):
+            blocks.append(f"_{t(heading)}_")
+            blocks.append(_comparison_table(entity, t, periods, figures))
+    return {
+        "type": "markdown",
+        "title": t("card_comparison"),
+        "content": "\n\n".join(blocks),
+    }
+
+
+def _expected_ev_cards(
+    e: Callable[[str], str | None], t: TitleLookup, ev_expected: bool
+) -> list[dict[str, Any]]:
+    """Reason card of the expected-EV day sensors (unknown on purpose, #4535)."""
+    rows = [
+        _fill(
+            _PAYBACK_ROW,
+            {
+                "LABEL": t(label),
+                "E": entity,
+                "NO_REASON": t("expected_ev_no_reason"),
+                "YEARS": "kWh",
+            },
+        )
+        for key, label in (
+            (const.SENSOR_EXPECTED_EV_TODAY, "expected_ev_today"),
+            (const.SENSOR_EXPECTED_EV_TOMORROW, "expected_ev_tomorrow"),
+        )
+        if ev_expected and (entity := e(key)) is not None
+    ]
+    if not rows:
+        return []
+    return [
+        {
+            "type": "markdown",
+            "title": t("card_expected_ev"),
+            "content": "\n\n".join(rows),
+        }
+    ]
+
+
+_ENERGY_QUANTITIES = ("pv", "house", "charge", "discharge", "import", "export")
+_ENERGY_PERIODS = ("rest_of_today", "tomorrow", "horizon")
+
+
+def _energy_cell(expr: str) -> str:
+    """One table cell: the number rounded to one decimal, else a dash."""
+    return (
+        "{% set v = " + expr + " %}"
+        "{% if v is number %}{{ v | round(1) }}{% else %}-{% endif %}"
+    )
+
+
+def _energy_expectation_card(totals: str, cost: str, t: TitleLookup) -> dict[str, Any]:
+    """Markdown table: quantity x period, plus the horizon bounds as footer.
+
+    Reads ``plan_totals`` (and the horizon fields) of ``totals`` and the
+    ``tomorrow_eur`` / ``horizon_eur`` attributes of ``cost``. An unavailable
+    sensor gives ``None`` from ``state_attr``, so every cell shows a dash.
+    """
+    head = "| | " + " | ".join(t(f"energy_col_{p}") for p in _ENERGY_PERIODS) + " |"
+    lines = [
+        "{% set pt = state_attr('" + totals + "', 'plan_totals') %}",
+        head,
+        "|---|---:|---:|---:|",
+    ]
+    for q in _ENERGY_QUANTITIES:
+        cells = [
+            _energy_cell(f"pt['{p}']['{q}'] if pt else none") for p in _ENERGY_PERIODS
+        ]
+        lines.append(f"| {t(f'energy_row_{q}')} | " + " | ".join(cells) + " |")
+    today = "states('" + cost + "') | float(none)"
+    cost_exprs = (
+        today,
+        "state_attr('" + cost + "', 'tomorrow_eur')",
+        "state_attr('" + cost + "', 'horizon_eur')",
+    )
+    lines.append(
+        f"| {t('energy_row_cost')} | "
+        + " | ".join(_energy_cell(x) for x in cost_exprs)
+        + " |"
+    )
+    footer = []
+    for label, attr in (
+        ("energy_horizon_start", "horizon_start"),
+        ("energy_horizon_end", "horizon_end"),
+        ("energy_prices_estimated_from", "prices_estimated_from"),
+    ):
+        footer.append(
+            f"**{t(label)}:** "
+            f"{{{{ state_attr('{totals}', '{attr}') | default('-', true) }}}}"
+        )
+    return {
+        "type": "markdown",
+        "title": t("card_energy_expectation"),
+        "content": "\n".join(lines) + "\n\n" + " \u00b7 ".join(footer),
+    }
+
+
+def _energy_cards(
+    e: Callable[[str], str | None], t: TitleLookup
+) -> list[dict[str, Any]]:
+    totals = e(const.SENSOR_EXPECTED_NET_IMPORT)
+    cost = e(const.SENSOR_EXPECTED_ENERGY_COST)
+    if totals is None or cost is None:
+        return []
+    return [_energy_expectation_card(totals, cost, t)]
+
+
 def _plan_cards(
     e: Callable[[str], str | None], t: TitleLookup, has_battery: bool
 ) -> list[dict[str, Any] | None]:
@@ -316,6 +792,17 @@ def _plan_cards(
                     "E": explanation,
                     "NOW": now_line,
                     "LABEL_ACTION": t("plan_label_action"),
+                    "FULL_ATTR": t("decision_full_attr"),
+                    "ACTION_TEXTS": ", ".join(
+                        f"'{a}': '{t('decision_action_' + a)}'"
+                        for a in DECISION_ACTIONS
+                    ),
+                    "REASON_TEXTS": ", ".join(
+                        f"'{c}': '{t('decision_reason_' + c)}'"
+                        for c in DECISION_REASON_CODES
+                    ),
+                    "REASON_OTHER": t("decision_reason_other"),
+                    "NOT_CALC": t("decision_not_calculated"),
                     "LABEL_ALT": t("plan_label_alternative"),
                     "LABEL_BENEFIT": t("plan_label_benefit"),
                     "LABEL_MODE": t("plan_label_recovery_mode"),
@@ -343,9 +830,33 @@ def _plan_cards(
                     "EXPORT": t("plan_action_export"),
                     "SELF_CONSUME": t("plan_action_self_consume"),
                     "NONE": t("plan_no_actions"),
+                    "REASON_TEXTS": ", ".join(
+                        f"'{c}': '{t('decision_reason_' + c)}'"
+                        for c in DECISION_REASON_CODES
+                    ),
+                    "REASON_OTHER": t("decision_reason_other"),
+                    "NOT_CALC": t("decision_not_calculated"),
                     "SOC": t("plan_label_soc_expected"),
                     "RESERVE": PLAN_RESERVE_ATTR,
                     "LABEL_RESERVE": t("plan_label_reserve_floor"),
+                },
+            ),
+        }
+    plan_vs_executed = None
+    if plan is not None:
+        plan_vs_executed = {
+            "type": "markdown",
+            "title": t("card_plan_vs_executed"),
+            "content": _fill(
+                _PLAN_VS_EXECUTED_TEMPLATE,
+                {
+                    "E": plan,
+                    "ATTR": PLAN_VS_EXECUTED_ATTR,
+                    "ROWS": str(PLAN_VS_EXECUTED_ROWS),
+                    "QUARTER": t("plan_vs_executed_quarter"),
+                    "PLANNED": t("plan_vs_executed_planned"),
+                    "EXECUTED": t("plan_vs_executed_executed"),
+                    "NONE": t("plan_vs_executed_none"),
                 },
             ),
         }
@@ -378,7 +889,14 @@ def _plan_cards(
         ],
         t("card_plan_prices"),
     )
-    return [decision, upcoming, blocked, _fallback_card(explanation, t), prices]
+    return [
+        decision,
+        upcoming,
+        plan_vs_executed,
+        blocked,
+        _fallback_card(explanation, t),
+        prices,
+    ]
 
 
 #: Maps a sensor key to the registry entity id, or ``None`` when absent.
@@ -711,7 +1229,11 @@ def build_dashboard(
             "expectations",
             t("view_expectations"),
             "mdi:calendar-today",
-            [_entities(keys(*expected), t("card_expected_today_tomorrow"))],
+            [
+                _entities(keys(*expected), t("card_expected_today_tomorrow")),
+                *_expected_ev_cards(e, t, ev_expected),
+                *_energy_cards(e, t),
+            ],
         )
     )
 
@@ -870,6 +1392,15 @@ def build_dashboard(
                 "content": "\n\n".join(payback_rows),
             }
         )
+    financial.extend(
+        _investment_card(entity, label, t)
+        for key, label, flag in _INVESTMENT_CARDS
+        if getattr(profile, flag) and (entity := e(key)) is not None
+    )
+    six_entity = e(const.SENSOR_NET_RETURN_AFTER_WEAR)
+    if six_entity is not None:
+        financial.append(_six_figures_card(six_entity, t))
+        financial.append(_comparison_card(six_entity, t))
     if profile.has_battery:
         financial.append(
             _entities(

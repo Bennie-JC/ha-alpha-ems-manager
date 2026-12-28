@@ -41,7 +41,11 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #3574: the EV view gained the expected EV charging cost card.
 #: Updated for #3985: the EV view gained the EV status card (the only dashboard
 #: change since the previous hash; the old hash still held on a6c5ad5^).
-FULL_HASH = "dfcb7eeb567958c9e2e695b9371f4bd4939a47d302bb727964e57a2a81a25596"
+#: Updated for #4528: the decision card reads the best-alternative attributes.
+#: Updated for #4490: the plan view gained the planned-versus-executed card.
+#: Updated for the six-figure finance card. Earlier: the main merge, the plan view
+#: also carries "Now (this quarter)" and the "Next planned actions" wording.
+FULL_HASH = "f65614a665c1671212187428e3ac4cee0b9851c0aaf91b9749e60573acdd65a0"
 
 
 class _Entry:
@@ -510,3 +514,234 @@ def test_learning_card_shows_the_reliability_reason_while_unknown():
     # Without any reason the row still never renders blank.
     bare = _render(cards[0]["content"], {entity: "unknown"}, {})
     assert "No value yet (no reason reported)" in bare
+
+
+def _six_card(config):
+    return _card(config, "Six figures separated")
+
+
+def test_six_figures_card_values_reasons_and_explanation():
+    card = _six_card(_build(FULL))
+    ent = "sensor.reg_net_return_after_wear"
+    attrs = {
+        "month_net_return_eur": "40",
+        "year_net_return_eur": "300",
+        "lifetime_net_return_eur": "900",
+        "month_bill_saving_eur": None,
+        "month_bill_saving_eur_reason": "no sealed day",
+        "today_net_return_eur": "2",
+    }
+    text = _render(card["content"], {ent: "1.5"}, {ent: attrs})
+    assert "| Net return | " in text
+    assert "2 (not final)" in text
+    assert "40" in text and "300" in text and "900" in text
+    assert "no sealed day" in text
+    assert "Net return = bill saving minus wear cost" in text
+    assert "Realised (metered, cash)" in text and "Theoretical (modelled)" in text
+    assert "None" not in text.replace("None of", "")
+
+
+def test_six_figures_card_absent_without_the_sensor_entity():
+    entries = [
+        e for e in _all_present() if e.unique_id != f"{ENTRY_ID}_net_return_after_wear"
+    ]
+    resolve = registry_resolver(entries, ENTRY_ID)
+    assert resolve("net_return_after_wear") is None
+    assert "Six figures separated" not in {
+        c.get("title") for c in _cards(build_dashboard(FULL, resolve))
+    }
+
+
+def test_six_figures_card_dutch():
+    card = _card(
+        build_dashboard(
+            FULL, registry_resolver(_all_present(), ENTRY_ID), language="nl"
+        ),
+        "Zes cijfers apart",
+    )
+    assert "min slijtagekosten" in card["content"]
+
+
+@pytest.mark.parametrize("zero", [0, 0.0])
+def test_six_figures_card_shows_a_zero_value_not_its_reason(zero):
+    card = _six_card(_build(FULL))
+    ent = "sensor.reg_net_return_after_wear"
+    attrs = {
+        "month_net_return_eur": zero,
+        "month_net_return_eur_reason": "stale reason",
+        "year_net_return_eur": None,
+        "year_net_return_eur_reason": "no sealed day",
+        # last_year_net_return_eur absent: no reason either, so a dash
+    }
+    text = _render(card["content"], {ent: "0"}, {ent: attrs})
+    row = next(ln for ln in text.splitlines() if ln.startswith("| Net return |"))
+    cells = [c.strip() for c in row.strip("|").split("|")]
+    assert cells[3] == str(zero)
+    assert cells[5] == "no sealed day"
+    assert cells[6] == "-"
+    assert "stale reason" not in text
+
+
+BATTERY_ONLY = InstallationProfile(has_battery=True)
+_INVEST_TITLES = {
+    "Investment: Solar panels",
+    "Investment: Battery",
+    "Investment: Boiler",
+}
+
+
+def _invest_titles(config):
+    return {c.get("title") for c in _cards(config)} & _INVEST_TITLES
+
+
+def test_investment_cards_per_profile():
+    assert _invest_titles(_build(BATTERY_ONLY)) == {"Investment: Battery"}
+    assert _invest_titles(_build(PV_ONLY)) == {"Investment: Solar panels"}
+    assert "Investment: Battery" in _invest_titles(_build(FULL))
+    assert "Investment: Solar panels" in _invest_titles(_build(FULL))
+
+
+def test_investment_card_labelled_realised_and_forecast_blocks():
+    card = _card(_build(FULL), "Investment: Battery")
+    entity = "sensor.reg_payback_battery"
+    attrs = {
+        "investment_eur": 9000,
+        "realised_net_saving_eur": 1234.5,
+        "recovered_pct": 13.7,
+        "annual_return_pct_realised": 6.1,
+        "forecast_remaining_payback_years": 7.25,
+        "forecast_annual_return_pct": 8.4,
+    }
+    text = _render(card["content"], {entity: "7.3"}, {entity: attrs})
+    realised, forecast = text.split("**Forecast**")
+    assert "**Realised**" in realised
+    assert "Total investment: 9000 EUR" in text
+    for expected in ("Net saving: 1234.5 EUR", "Paid back: 13.7 %"):
+        assert expected in realised
+    assert "Annual return: 6.1 %" in realised
+    assert "Remaining payback time: 7.25 years" in forecast
+    assert "Annual return: 8.4 %" in forecast
+    assert "6.1" not in forecast
+    assert "7.25" not in realised
+
+
+def test_investment_card_shows_sensor_reason_never_its_own_amount():
+    card = _card(_build(FULL), "Investment: Battery")
+    entity = "sensor.reg_payback_battery"
+    attrs = {
+        "investment_eur": None,
+        "realised_net_saving_eur": None,
+        "recovered_pct": None,
+        "annual_return_pct_realised": None,
+        "annual_return_reason": "no_investment_configured",
+        "forecast_remaining_payback_years": None,
+        "forecast_annual_return_pct": None,
+        "forecast_reason": "insufficient_history",
+    }
+    text = _render(card["content"], {entity: "unknown"}, {entity: attrs})
+    assert text.count("no_investment_configured") == 4
+    assert text.count("insufficient_history") == 2
+    assert "EUR" not in text
+    assert "11000" not in text
+    # No reason at all: a fixed line, never blank, never an amount.
+    bare = _render(card["content"], {entity: "unknown"}, {})
+    assert bare.count("Cannot be computed (no reason reported)") == 6
+    assert "EUR" not in bare
+
+
+def test_investment_card_zero_is_a_value_not_a_missing_one():
+    card = _card(_build(FULL), "Investment: Solar panels")
+    entity = "sensor.reg_payback_pv"
+    text = _render(
+        card["content"],
+        {entity: "5"},
+        {entity: {"recovered_pct": 0, "realised_net_saving_eur": 0.0}},
+    )
+    assert "Paid back: 0 %" in text
+    assert "Net saving: 0.0 EUR" in text
+
+
+def _cmp_card(config):
+    return _card(config, "Month and year comparison")
+
+
+def _cmp_rows(text, label):
+    return [ln for ln in text.splitlines() if ln.startswith(f"| {label} |")]
+
+
+def _cmp_cells(row):
+    return [c.strip() for c in row.strip("|").split("|")]
+
+
+def test_comparison_card_month_and_year_with_difference_and_bars():
+    card = _cmp_card(_build(FULL))
+    assert card["type"] == "markdown"
+    ent = "sensor.reg_net_return_after_wear"
+    attrs = {
+        "month_net_return_eur": 40,
+        "last_month_net_return_eur": 20.0,
+        "year_net_return_eur": 100,
+        "last_year_net_return_eur": 400,
+    }
+    text = _render(card["content"], {ent: "1"}, {ent: attrs})
+    month, year = _cmp_rows(text, "Net return")
+    cells = _cmp_cells(month)
+    assert cells[1:4] == ["40", "20.0", "+20.00"]
+    assert cells[4] == "█" * 10 and cells[5] == "█" * 5
+    cells = _cmp_cells(year)
+    assert cells[1:4] == ["100", "400", "-300.00"]
+    assert cells[4] == "█" * 3 and cells[5] == "█" * 10
+    assert "This month / Last month" in text and "This year / Last year" in text
+    assert "None" not in text
+
+
+def test_comparison_card_missing_negative_and_zero_values():
+    card = _cmp_card(_build(FULL))
+    ent = "sensor.reg_net_return_after_wear"
+    attrs = {
+        # missing current with a reason, previous present: no bar, no difference
+        "month_net_return_eur": None,
+        "month_net_return_eur_reason": "no sealed day",
+        "last_month_net_return_eur": 5,
+        # both missing and no reason: dashes
+        # zero maximum: no division, empty bars, difference 0
+        "month_solar_benefit_eur": 0,
+        "last_month_solar_benefit_eur": 0.0,
+        # mixed signs: negative uses the lighter block, scaled to the larger abs
+        "month_battery_benefit_eur": -10,
+        "last_month_battery_benefit_eur": 5,
+        "month_ems_extra_eur": -2.5,
+        "last_month_ems_extra_eur": -5,
+    }
+    text = _render(card["content"], {ent: "1"}, {ent: attrs})
+    cells = _cmp_cells(_cmp_rows(text, "Net return")[0])
+    assert cells[1:] == ["no sealed day", "5", "-", "-", "█" * 10]
+    cells = _cmp_cells(_cmp_rows(text, "Feed-in revenue")[0])
+    assert cells[1:] == ["-", "-", "-", "-", "-"]
+    cells = _cmp_cells(_cmp_rows(text, "Solar benefit")[0])
+    assert cells[1:] == ["0", "0.0", "+0.00", "", ""]
+    cells = _cmp_cells(_cmp_rows(text, "Battery benefit")[0])
+    assert cells[1:] == ["-10", "5", "-15.00", "▒" * 10, "█" * 5]
+    cells = _cmp_cells(_cmp_rows(text, "EMS extra")[0])
+    assert cells[1:] == ["-2.5", "-5", "+2.50", "▒" * 5, "▒" * 10]
+    # An entity without any attribute still renders every row.
+    bare = _render(card["content"], {ent: "unknown"}, {})
+    assert len(_cmp_rows(bare, "Net return")) == 2
+
+
+def test_comparison_card_absent_without_the_sensor_and_dutch():
+    entries = [
+        e for e in _all_present() if e.unique_id != f"{ENTRY_ID}_net_return_after_wear"
+    ]
+    titles = {
+        c.get("title")
+        for c in _cards(build_dashboard(FULL, registry_resolver(entries, ENTRY_ID)))
+    }
+    assert "Month and year comparison" not in titles
+    card = _card(
+        build_dashboard(
+            FULL, registry_resolver(_all_present(), ENTRY_ID), language="nl"
+        ),
+        "Vergelijking maand en jaar",
+    )
+    assert "Verschil" in card["content"] and "Deze maand" in card["content"]

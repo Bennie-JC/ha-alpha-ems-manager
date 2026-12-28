@@ -19,6 +19,7 @@ from custom_components.alpha_ems_manager.ems.optimizer.result import (
 )
 
 START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+ETA = 0.94
 
 
 def step(i=0, **kw) -> StepPlan:
@@ -125,14 +126,15 @@ def test_reset_and_soc_revaluation_fields_default_to_none_and_are_the_last() -> 
     )
 
     names = [f.name for f in fields(InsightSnapshot)]
-    assert names[-1] == "plan_terminal_breakeven_avoided_ac_eur_kwh"
-    assert names[-4:-1] == [
+    assert names[-2:] == ["plan_terminal_detail", "plan_objective_breakdown"]
+    assert names[-3] == "plan_terminal_breakeven_avoided_ac_eur_kwh"
+    assert names[-6:-3] == [
         "plan_horizon_steps",
         "plan_horizon_limit_reason",
         "plan_day2_pv_used",
     ]
-    assert names[-6:-4] == ["plan_terminal_slope_eur_kwh", "plan_terminal_basis"]
-    assert names[-8:-6] == ["net_today_reset", "net_month_reset"]
+    assert names[-8:-6] == ["plan_terminal_slope_eur_kwh", "plan_terminal_basis"]
+    assert names[-10:-8] == ["net_today_reset", "net_month_reset"]
     snap = build_snapshot(
         None,
         plan_start=None,
@@ -213,20 +215,79 @@ def test_build_snapshot_forwards_hold_conversion_to_the_label():
     held = plan(first=step(stored_energy_value_eur_kwh=0.2802))
     kw = {"import_price_now": 0.2920}
     assert build(held, **kw).next_action_reason.reason_key == "hold_no_spread"
-    converted = build(held, eta_discharge=0.94276, wear_eur_per_dc_kwh=0.01564, **kw)
+    converted = build(held, eta_discharge=ETA, wear_eur_per_dc_kwh=0.01564, **kw)
     assert converted.next_action_reason.reason_key == "hold_value_above_price"
 
 
 def test_breakeven_avoided_price_is_computed_from_slope_wear_and_eta():
+    slope, wear = 0.134, 0.0157
     s = build(
         plan(),
-        terminal_slope_eur_kwh=0.134,
-        wear_eur_per_dc_kwh=0.0157,
-        eta_discharge=0.9428,
+        terminal_slope_eur_kwh=slope,
+        wear_eur_per_dc_kwh=wear,
+        eta_discharge=ETA,
     )
     assert s.plan_terminal_breakeven_avoided_ac_eur_kwh == pytest.approx(
-        0.159, abs=0.001
+        (slope + wear) / ETA, abs=0.001
     )
     assert build(plan()).plan_terminal_breakeven_avoided_ac_eur_kwh is None
     zero_eta = build(plan(), terminal_slope_eur_kwh=0.134, eta_discharge=0.0)
     assert zero_eta.plan_terminal_breakeven_avoided_ac_eur_kwh is None
+
+
+def _terminal(slopes, edges, usable=10.0):
+    from custom_components.alpha_ems_manager.ems.optimizer.terminal import (
+        TerminalValue,
+    )
+
+    return TerminalValue(usable, tuple(edges), tuple(slopes))
+
+
+@pytest.mark.parametrize(
+    ("end", "lo", "binding"),
+    [(1.0, 0.5, 0), (4.0, 0.0, 1), (9.0, 0.0, 2), (5.0, 4.0, 0), (9.0, 4.0, 1)],
+)
+def test_terminal_detail_binding_segment_and_recompute(end, lo, binding):
+    tv = _terminal((0.30, 0.20, 0.05), (2.0, 6.0))
+    d = dict(snap_mod.terminal_detail(tv, end, lo, "horizon_tail"))
+    assert d["binding_segment"] == binding
+    assert d["x_kwh"] == end - lo
+    assert d["breakpoints_kwh"] == (2.0, 6.0)
+    assert d["terminal_basis"] == "horizon_tail"
+    value = min(
+        a + s * d["x_kwh"]
+        for a, s in zip(d["intercepts_eur"], d["slopes_eur_kwh"], strict=True)
+    )
+    assert value == pytest.approx(tv.value(d["x_kwh"]))
+
+
+def test_snapshot_reproduces_terminal_value_and_net_cost_from_blocks():
+    tv = _terminal((0.30, 0.20, 0.05), (2.0, 6.0))
+    r = plan()
+    x = 5.0 - 1.0
+    value = tv.value(x)
+    bd = dataclasses.replace(r.breakdown, terminal_eur=-value)
+    r = dataclasses.replace(r, breakdown=bd)
+    s = build(
+        r, terminal=tv, soc_lo_kwh=1.0, eta_discharge=0.9, wear_eur_per_dc_kwh=0.02
+    )
+    d = dict(s.plan_terminal_detail)
+    o = dict(s.plan_objective_breakdown)
+    recomputed = min(
+        a + sl * d["x_kwh"]
+        for a, sl in zip(d["intercepts_eur"], d["slopes_eur_kwh"], strict=True)
+    )
+    assert s.plan_terminal_value_eur == pytest.approx(recomputed)
+    assert s.plan_net_cost_eur == pytest.approx(
+        o["import_eur"] + o["export_eur"] + o["wear_eur"]
+    )
+    assert o["margin_eur"] == 0.9 and o["spill_eur"] == 0.3
+    assert o["eta_discharge"] == 0.9 and o["wear_eur_per_dc_kwh"] == 0.02
+    hash(s)
+
+
+def test_terminal_detail_none_without_terminal_or_plan():
+    assert build(plan()).plan_terminal_detail is None
+    assert build(plan()).plan_objective_breakdown is not None
+    s = build(None)
+    assert s.plan_terminal_detail is None and s.plan_objective_breakdown is None

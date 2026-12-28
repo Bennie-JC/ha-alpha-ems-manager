@@ -442,3 +442,27 @@ def test_sample_passes_none_when_floor_and_raise_state_are_unreadable():
     coord.ems_shadow.feed_net_return(coord, NOW, _view())
     assert seen["reserve_pct"] is None
     assert seen["hold_active"] is None
+
+
+def test_runner_passes_the_view_zone_so_daily_not_executed_uses_the_local_day():
+    """#4446: 00:07 local (UTC+1) is still the previous UTC date."""
+    now = NOW.replace(hour=0, minute=7)
+    coord = _coordinator(_real_step_solver(0.0, 0.0, 1.0))
+    _run(coord, _view(), now)
+    runner = coord.ems_shadow
+    slot = ems_runner._quarter_floor(now)
+    assert slot.date() != slot.astimezone(_view().tz).date()
+    meter = BatteryFlowMeter(slot.tzinfo)
+    for m in range(16):
+        moment = slot + timedelta(minutes=m)
+        meter.add_sample(moment, 0.0)
+        runner.plan_execution.sample(moment, 0.0, 0.0)
+    runner.plan_execution.close(slot + timedelta(minutes=15))
+    runner.plan_execution.resolve(
+        slot, *resolve_quarter_measurement(meter.closed_quarter(slot), 0.8)
+    )
+    block = runner.diagnostics()["plan_execution"]["daily_not_executed"]
+    assert block["day"] == slot.astimezone(_view().tz).date().isoformat()
+    assert block["discharge"]["planned_quarters"] == 1
+    assert block["discharge"]["not_executed_quarters"] == 1
+    assert block["discharge"]["gap_kwh"] == 1.0

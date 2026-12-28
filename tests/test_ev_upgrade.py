@@ -127,6 +127,9 @@ async def test_an_older_minor_adds_only_the_steering_key(
     assert options.pop(CONF_CONTROL_MODE) == CONTROL_MODE_OFF
     # The EV shadow gate stage is added as ``shadow`` (nothing is sent).
     assert options.pop("ev_control_stage") == "shadow"
+    # The 2.16 -> 2.17 step adds the inverter AC limit and display model.
+    assert options.pop("inverter_ac_max_kw") == 10.0
+    assert options.pop("inverter_model") == "SMILE-G3-T10"
     permits = {k: options.pop(k) for k in list(options) if k.startswith("permit_")}
     assert permits
     assert not any(permits.values())

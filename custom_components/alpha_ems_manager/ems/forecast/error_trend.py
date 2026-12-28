@@ -385,6 +385,8 @@ def collect_flex_evidence(regret: Any, day_bias: float | None) -> dict[str, Any]
     reason: str | None = None
     if not isinstance(regret, Mapping):
         reason = "no_regret_record"
+    elif regret.get("split") == "unavailable":
+        reason = "regret_unavailable"  # attribution itself failed
     elif regret.get("split") != "computed":
         reason = "split_not_computed"
     elif not forecast_day_eligible(regret):

@@ -543,7 +543,7 @@ technische instellingen, die nu onder **Geavanceerd** staan.
 | `supplier_terms` | Bevestig je leveranciersvoorwaarden | `confirm_profile`, `confirmed_conditions`, `confirm_*` en `override_*` per component |
 | `supplier_terms_next` | Bevestig je volgende leveranciersvoorwaarden | Dezelfde velden (`confirm_profile`, `confirmed_conditions`, `confirm_*`, `override_*`) voor het aankomende profiel, zodat het vóór de ingangsdatum bevestigd is; elke inkoopopslag- en vast-bedrag-override heeft een incl. btw-schakelaar (ook op de leveranciersvoorwaarden-stap) |
 | `supplier_advanced` | Wettelijke waarden - alleen overschrijven (menu-item: Leverancier: wettelijke waarden) | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update`, `clear_energy_tax_eur_kwh`, `clear_export_tax_refund_eur_kwh`, `clear_export_floor_eur_kwh`, `clear_feed_in_fee_eur_kwh` (aanvinken en opslaan wist de opgeslagen waarde; een leeg veld laat de waarde staan) |
-| `economics` | Handel en accu-economie (menu-item: Leverancier: handel en economie) | `max_export_kw`, `grid_connection_a_per_phase`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur`, `battery_residual_value_percent`, `battery_expected_life_cycles` (technische levensduur, slijtagedeler, standaard 10000; wint van de oude `battery_warranty_cycles`), `battery_warranty_cycles`, `calendar_life_years` (kalenderlevensduur, standaard 15), `marginal_wear_floor` (laagste marginale slijtagefactor, standaard 0.25), `battery_wear_basis` (slijtagebasis: current (standaard), marginal of throughput-bound), `clear_max_export_kw`, `clear_grid_connection_a_per_phase`, `clear_battery_investment_eur`, `clear_battery_subsidy_eur`, `clear_other_one_time_credit_eur`, `clear_battery_investment_date`, `clear_boiler_investment_eur`, `clear_pv_investment_eur`, `clear_heat_pump_investment_eur` (aanvinken en opslaan wist de opgeslagen waarde; een leeg veld laat de waarde staan) |
+| `economics` | Handel en accu-economie (menu-item: Leverancier: handel en economie) | `max_export_kw`, `grid_connection_a_per_phase`, `grid_phase_power_entity_l1`, `grid_phase_power_entity_l2`, `grid_phase_power_entity_l3`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur`, `battery_investment_require_configured` (toon een niet ingestelde batterij-investering als onbekend in de financiële cijfers in plaats van 11.000 / 1.250 euro, standaard uit; geen invloed op het plan), `battery_residual_value_percent`, `battery_expected_life_cycles` (technische levensduur, slijtagedeler, standaard 10000; wint van de oude `battery_warranty_cycles`), `battery_warranty_cycles`, `calendar_life_years` (kalenderlevensduur, standaard 15), `marginal_wear_floor` (laagste marginale slijtagefactor, standaard 0.25), `battery_wear_basis` (slijtagebasis: current (standaard), marginal of throughput-bound), `dwell_run_shift` (laat een ingekort laadblok een kwartier eerder starten, standaard uit), `clear_max_export_kw`, `clear_grid_connection_a_per_phase`, `clear_battery_investment_eur`, `clear_battery_subsidy_eur`, `clear_other_one_time_credit_eur`, `clear_battery_investment_date`, `clear_boiler_investment_eur`, `clear_pv_investment_eur`, `clear_heat_pump_investment_eur` (aanvinken en opslaan wist de opgeslagen waarde; een leeg veld laat de waarde staan), `clear_grid_phase_power_entity_l1`, `clear_grid_phase_power_entity_l2`, `clear_grid_phase_power_entity_l3` |
 | `advanced` | Geavanceerd: geleerde waarden (menu-item: Geavanceerd: geleerd en overrides) | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, `netting_ytd_balance_kwh`, plus de bron- en overschrijfvelden van de besturing en sensoren |
 
 **Jij bevestigt** je contractgegevens op `supplier` en `supplier_terms`. **Automatisch** zijn de
@@ -555,20 +555,23 @@ onder `advanced`.
 
 De pagina `economics` heeft zeven velden. **Drie beïnvloeden het plan** (`max_export_kw`,
 `allow_grid_charging`, `allow_battery_export`) en **vier alleen de rapportage**. `max_export_kw`
-is de exportlimiet van je aansluiting in kW. `grid_connection_a_per_phase` is de hoofdzekering per fase in A (drie fasen, 230 V aangenomen, dus 25 A is 5,75 kW per fase). Leeg betekent geen fasegrens. Het voedt alleen het EV-schaduw-gezamenlijke plan en de diagnostiek (`phase_limit_binding_quarters`); het uitgevoerde plan negeert het, en boiler en airco belasten volgens de aanname alle drie de fasen.
+is de exportlimiet van je aansluiting in kW. `grid_connection_a_per_phase` is de hoofdzekering per fase in A (drie fasen, 230 V aangenomen, dus 25 A is 5,75 kW per fase). Leeg betekent geen fasegrens. Het bepaalt de effectieve importlimiet (de kleinste van deze waarde en `ev_grid_import_limit_kw`). Die limiet begrenst de netimport van het uitgevoerde plan en stuurt de laadbewaking van de accu aan (zie `grid_import_guard` in de diagnostiek); het voedt ook het EV-schaduw-gezamenlijke plan (`phase_limit_binding_quarters`). Zolang de EV buiten het plan valt (stage uit of schaduw) en laadt met een recente vermogenswaarde, wordt het gemeten autovermogen van het plafond afgetrokken. Boiler en airco belasten volgens de aanname alle drie de fasen. Met de drie optionele fasesensoren (`grid_phase_power_entity_l1`, `_l2`, `_l3`, P1-vermogen per fase) houdt de bewaking ook elke fase onder de waarde per fase: import is positief, export en negatieve waarden tellen als nul en de accu-lading wordt gelijk over de drie fasen verdeeld verondersteld. De huisverbruiksensor moet de auto bevatten, omdat de bewaking de auto alleen via het huisverbruik meetelt.
 
 In de modus Actief plant het plan ook geen accu-export naar het net meer zolang een Live-export aantoonbaar om een blijvende reden wordt geweigerd (uitvoering uit, een ontbrekende entiteit, geen failsafe-automatisering of een conflicterende functie). Export van PV-overschot blijft gepland en `max_export_kw` verandert niet. Onbekende signalen sluiten deze poort nooit; Uit en Schaduw blijven ongewijzigd.
 
 | Instelling | Sleutel | Pagina | Beïnvloedt |
 |---|---|---|---|
 | Site export limit (kW) | `max_export_kw` | `economics` | **het plan** |
-| Aansluitwaarde per fase (A) | `grid_connection_a_per_phase` | `economics` | alleen het schaduw-gezamenlijke plan en de diagnostiek (het uitgevoerde plan verandert niet) |
+| Aansluitwaarde per fase (A) | `grid_connection_a_per_phase` | `economics` | het uitgevoerde plan en de laadbewaking (en het EV-schaduw-gezamenlijke plan) |
+| Netfase 1 vermogenssensor | `grid_phase_power_entity_l1` | `economics` | alleen de laadbewaking: import positief, export telt als nul, gelijke verdeling van de lading over de fasen |
+| Netfase 2 vermogenssensor | `grid_phase_power_entity_l2` | `economics` | alleen de laadbewaking: import positief, export telt als nul, gelijke verdeling van de lading over de fasen |
+| Netfase 3 vermogenssensor | `grid_phase_power_entity_l3` | `economics` | alleen de laadbewaking: import positief, export telt als nul, gelijke verdeling van de lading over de fasen |
 | Allow buying from the grid | `allow_grid_charging` | `economics` | **het plan** |
 | Allow selling from the battery | `allow_battery_export` | `economics` | **het plan** |
 | Minimum gain per trade | `minimum_trade_gain_eur` | `advanced` | **het plan** |
 | Extra margin per grid-charged kWh | `grid_charge_margin_eur_per_kwh` | `advanced` | **het plan** |
 | Battery wear cost floor (EUR per AC kWh, optional) | `battery_throughput_cost_eur_per_kwh` | `advanced` | **het plan** |
-| Battery investment (gross) | `battery_investment_eur` | `economics` | Battery Return en de slijtagekosten (leeg: 11.000 EUR) |
+| Battery investment (gross) | `battery_investment_eur` | `economics` | Battery Return en de slijtagekosten (leeg: 11.000 EUR; onbekend in de financiële cijfers als `battery_investment_require_configured` aan staat) |
 | Subsidy received | `battery_subsidy_eur` | `economics` | Battery Return en de slijtagekosten (leeg: 1.250 EUR) |
 | Other one-time credit | `other_one_time_credit_eur` | `economics` | Battery Return |
 | Purchase date | `battery_investment_date` | `economics` | alleen rapportage |
@@ -678,6 +681,17 @@ Met de optie aan krijgt ook de ontlaadlimiet van het plan dezelfde marge van 5 %
 
 De optie haalt alleen holds weg. De noodreservevloer, de eigen 10 %-afschakeling van de omvormer en de omvormerregisters worden nooit aangepast. De twee kosten staan in `write_feasibility.lp_constraint` van de diagnostiek.
 
+### Avondhold-meting (`evening_hold_probe`)
+
+**Standaard: uit.** Geavanceerde opties. Alleen schaduw: wat de meting berekent wordt nooit toegepast.
+
+| | |
+|---|---|
+| **UIT** | Er draait geen extra berekening; plan en diagnostiek zijn zoals voorheen. |
+| **AAN** | Na elke planner-run wordt hetzelfde probleem nog vier keer opgelost: met de laadplafond-envelop uit, met de holddrempel op 0, met de eindwaarde vervangen door een constante helling (de helling van het eerste segment van de echte) en met alle drie samen. Per variant legt de diagnostiek de plankosten, het kostenverschil met het gebruikte plan, de avondhold in kWh boven de reserve en de eind-SoC vast. Dit kost vier extra berekeningen per run. |
+
+De meting laat zien waarom de batterij 's avonds boven de reserve kan blijven staan; ze bewijst geen oplossing. De reserve, de eigen 10 %-afschakeling van de omvormer en de registers worden nooit aangeraakt. Het record is `write_feasibility.evening_hold_probe` in de diagnostiek.
+
 ### Battery investment (gross)
 
 **Wat vul ik in?** Wat je batterij heeft gekost, inclusief btw en installatie.
@@ -689,7 +703,7 @@ terugverdiend, en voor de afgeleide slijtagekosten van de batterij.
 
 **Leeg laten?** Dan geldt de standaard van 11.000 EUR bruto, samen met de standaardsubsidie
 van 1.250 EUR (netto 9.750 EUR, zonder boiler). Een bedrag dat je invult gaat altijd voor,
-en een expliciete subsidie van 0 blijft 0.
+en een expliciete subsidie van 0 blijft 0. Staat de optie `battery_investment_require_configured` aan (standaard uit), dan toont een leeg bedrag in de financiële cijfers onbekend (`battery_investment_not_configured`); slijtagekosten en plan gebruiken nog steeds de standaard.
 
 ### Subsidy received · Other one-time credit
 
