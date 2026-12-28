@@ -990,7 +990,7 @@
           "permit_airco": "Standaard uit. Staat opdrachten aan de airco-apparaten toe.",
           "permit_pv_curtail": "Standaard uit. Staat PV-begrenzingsopdrachten toe.",
           "execution_single_authority": "Standaard uit. Gereserveerd voor een latere plan-autoriteit-fix; het verandert nu niets.",
-          "execution_stop_on_live_hold": "Standaard uit. Een live hold stopt een lopende eigen laad- of exportrij; in dat kwartier wordt niets her-gestart.",
+          "execution_stop_on_live_hold": "Standaard uit. Indien aan stopt een live hold een lopende eigen laad- of exportrij.",
           "plan_quarter_start_soc_anchor": "Standaard uit. Gereserveerd voor een latere planstart-fix (SoC bij kwartierstart); verandert nu niets.",
           "plan_charge_keep_min_price_advantage": "EUR/kWh, 0,0 = uit (standaard). Behoudt een laadkwartier bij kleiner prijsvoordeel. Voorstel: 0,005.",
           "airco_devices": "De airco-apparaten (met een climate-entiteit) die een setpoint mogen krijgen. Optioneel; zonder wordt niets verstuurd."
@@ -1319,6 +1319,7 @@
         "active_predictor_missing": "De foutentrend van de verbruiksverwachting noemt geen actieve voorspeller, dus er is geen betrouwbaarheid af te leiden.",
         "no_investment_configured": "Er is geen investeringsbedrag ingesteld, dus er is geen rendement om te tonen.",
         "no_realised_benefit": "Er is nog geen voordeel gerealiseerd, dus er is geen terugverdientijd om te tonen.",
+        "no_realised_source": "Dit apparaat heeft nog geen geregistreerde bron voor gerealiseerd voordeel (de boiler draait in schaduwmodus, waar de afrekening geen besparing is), dus er is geen terugverdientijd om te tonen.",
         "insufficient_history": "Er zijn minder dan 30 volledige dagen gemeten rendement, dus er is nog geen terugverdientijd om te tonen."
       }
     },

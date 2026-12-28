@@ -476,13 +476,14 @@ De terugverdientijd-sensoren (per apparaat en het totaal) tonen twee aparte groe
 **prognose**groep (`forecast`, `forecast_remaining_payback_years`, `forecast_annual_return_pct`,
 `forecast_basis`, `forecast_reason`) is een duidelijk gemarkeerde schatting uit het meelopende
 gemiddelde van de laatste 30 volledige dagen. Redencodes: `insufficient_history`,
-`no_realised_benefit`, `no_investment_configured`. Beide groepen zijn alleen rapportage. Zie
+`no_realised_benefit`, `no_realised_source`, `no_investment_configured`. Beide groepen zijn alleen rapportage. Zie
 [Sensoren en entiteiten](entities.md) voor de volledige tabel.
 
 Een bedrag dat niet is ingesteld is onbekend, nooit nul, en er wordt geen prijs voor zonnepanelen
 aangenomen. Alleen het batterijbedrag voedt de slijtagekosten; de andere bedragen zijn alleen
-rapportage. PV- en boilersensoren houden `no_realised_benefit` totdat er een gerealiseerde bron
-voor bestaat.
+rapportage. De boiler- en warmtepompsensoren tonen `no_realised_source` totdat er een gerealiseerde bron
+is geregistreerd (de boiler draait in schaduwmodus); PV toont `no_realised_benefit` alleen
+totdat er gemeten dagen zijn.
 
 ## Twee grenzen die je niet moet verwarren
 

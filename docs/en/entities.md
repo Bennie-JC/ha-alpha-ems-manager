@@ -845,18 +845,19 @@ the forecast group below. It only reads sealed history and never the forecast:
 | `realised_net_saving_eur` | realised | Cumulative sealed net saving after wear | |
 | `recovered_pct` | realised | Share of the investment recovered | |
 | `annual_return_pct_realised` | realised | Realised saving per year as a percentage of the investment, from the counted complete days | |
-| `annual_return_reason` | realised | Why the annual return is `null` | `insufficient_history` (below 30 counted days), `no_realised_benefit`, `no_investment_configured` |
+| `annual_return_reason` | realised | Why the annual return is `null` | `insufficient_history` (below 30 counted days), `no_realised_benefit`, `no_realised_source`, `no_investment_configured` |
 | `forecast` | forecast | Always `true`; marks the forecast group | |
 | `forecast_remaining_payback_years` | forecast | Remaining payback from the trailing mean | |
 | `forecast_annual_return_pct` | forecast | Annual return from the trailing mean | |
 | `forecast_basis` | forecast | `trailing_mean` | |
-| `forecast_reason` | forecast | Why the forecast values are `null` | `insufficient_history`, `no_realised_benefit`, `no_investment_configured` |
+| `forecast_reason` | forecast | Why the forecast values are `null` | `insufficient_history`, `no_realised_benefit`, `no_realised_source`, `no_investment_configured` |
 
 An amount that is not set is unknown, never zero: the values stay `null` with
 `no_investment_configured`. No solar panel price is assumed. The battery amount
 (`battery_investment_eur`) also feeds the wear cost; the solar panel, heat pump and boiler
-amounts are reporting only and change no plan. The PV and boiler sensors keep
-`no_realised_benefit` until a realised source exists for them.
+amounts are reporting only and change no plan. The boiler and heat pump sensors show
+`no_realised_source` until a realised source is registered (the boiler is in shadow mode); PV
+shows `no_realised_benefit` only until metered days exist.
 
 Every payback sensor, the total included, also carries a separate, clearly marked forecast
 group of exactly five attributes: `forecast` (always `true`), `forecast_remaining_payback_years`,

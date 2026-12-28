@@ -59,6 +59,7 @@ from .data_provider.reasons import (
     REASON_NO_PV,
     REASON_NO_PV_FORECAST_ISSUED,
     REASON_NO_REALISED_BENEFIT,
+    REASON_NO_REALISED_SOURCE,
     REASON_NO_RESERVE_PROJECTION,
     REASON_NO_SELF_CONSUMPTION_BASELINE,
     REASON_NO_SOC_SOURCE,
@@ -409,6 +410,11 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     ),
     REASON_NO_REALISED_BENEFIT: (
         "No benefit has been realised yet, so there is no payback to show."
+    ),
+    REASON_NO_REALISED_SOURCE: (
+        "This device has no registered realised-benefit source yet (the boiler "
+        "is in shadow mode, where its settlement is not a saving), so there is "
+        "no payback to show."
     ),
     REASON_INSUFFICIENT_HISTORY: (
         "Fewer than 30 complete days of measured return are available, "
@@ -1266,8 +1272,9 @@ def payback_reading(coordinator: Any, key: str, today: date | None = None) -> Re
 
     A number only with a known investment, a purchase date and a positive
     running net-return rate over the sealed days; otherwise a catalogue reason,
-    never a guess. A device without a measured return in the ledger (boiler, PV,
-    heat pump) has an amount but nothing to recover it with: ``no_realised_benefit``.
+    never a guess. A device without a registered realised source (boiler, heat
+    pump) has an amount but nothing to recover it with: ``no_realised_source``.
+    A device with a source but no metered days keeps ``no_realised_benefit``.
     The total counts only devices with a known amount and a measured return.
     """
     today = today or dt_util.now().date()
@@ -1276,7 +1283,7 @@ def payback_reading(coordinator: Any, key: str, today: date | None = None) -> Re
     if device is not None and not _known_investment(investments.get(device)):
         return _years_none(REASON_NO_INVESTMENT)
     if device is not None and device not in measured_return_devices():
-        return _years_none(REASON_NO_REALISED_BENEFIT)
+        return _years_none(REASON_NO_REALISED_SOURCE)
     counted = [
         d for d in measured_return_devices() if _known_investment(investments[d])
     ]
@@ -1392,7 +1399,7 @@ def payback_attributes(
             investments.get(device) if one is not None else None,
             one.cumulative_net_eur if one is not None else None,
             _counted_complete_days(coordinator, device) if one is not None else 0,
-            REASON_NO_REALISED_BENEFIT
+            REASON_NO_REALISED_SOURCE
             if device not in measured_return_devices()
             and _known_investment(investments.get(device))
             else REASON_NO_INVESTMENT,
@@ -1404,7 +1411,7 @@ def payback_attributes(
             one.cumulative_net_eur if one is not None else None,
             one.trailing_mean_eur_per_day if one is not None else None,
             one.sample_days if one is not None else 0,
-            REASON_NO_REALISED_BENEFIT
+            REASON_NO_REALISED_SOURCE
             if device not in measured_return_devices()
             else REASON_INSUFFICIENT_HISTORY,
         )

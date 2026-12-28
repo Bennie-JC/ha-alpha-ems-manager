@@ -990,7 +990,7 @@
           "permit_airco": "Off by default. Allows commands to the airco devices.",
           "permit_pv_curtail": "Off by default. Allows PV curtailment commands.",
           "execution_single_authority": "Off by default. Reserved for a later plan-authority fix; it changes nothing yet.",
-          "execution_stop_on_live_hold": "Off by default. A live hold stops a running own charge or export row and nothing is re-armed in that quarter.",
+          "execution_stop_on_live_hold": "Off by default. When on, a live hold stops a running own charge or export row.",
           "plan_quarter_start_soc_anchor": "Off by default. Reserved for a later plan-start fix (quarter-start SoC); it changes nothing yet.",
           "plan_charge_keep_min_price_advantage": "EUR/kWh, 0.0 = off (default). Keeps a charging quarter for a smaller price gain. Suggested: 0.005.",
           "airco_devices": "The airco devices (with a climate entity) that may receive a setpoint. Optional; without any nothing is sent."
@@ -1319,6 +1319,7 @@
         "active_predictor_missing": "The load forecast error trend names no active predictor, so no reliability can be derived.",
         "no_investment_configured": "No investment amount is configured, so there is no return to show.",
         "no_realised_benefit": "No benefit has been realised yet, so there is no payback to show.",
+        "no_realised_source": "This device has no registered realised-benefit source yet (the boiler is in shadow mode, where its settlement is not a saving), so there is no payback to show.",
         "insufficient_history": "Fewer than 30 complete days of measured return are available, so there is no payback to show yet."
       }
     },
