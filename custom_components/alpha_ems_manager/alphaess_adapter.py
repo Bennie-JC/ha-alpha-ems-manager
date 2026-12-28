@@ -879,7 +879,8 @@ async def async_execute(
 ) -> int:
     """Send a planned command, and return how many steps were sent.
 
-    ``write_guard`` (option ``serialize_control_writes``, on by default; ``None`` = no guard)
+    ``write_guard`` (option ``serialize_control_writes``, on by default; ``None``
+    = no guard)
     skips and counts a step whose entity has a write still in flight, and queues
     (latest wins) and counts a step for a helper whose triggered automation is
     still running; the entity is released in a ``finally``, so a failing or
