@@ -67,15 +67,15 @@ def _cutoffs(sent):
 
 
 def _assert_cutoff_floor(coordinator, hass, sent, *, register_active):
-    """AC-3 as it can hold against production behaviour.
+    """AC-3 (amended by the manager on the issue): the cutoff floor.
 
-    While Dispatch Start is active every written cutoff must be at least
-    max(SoC, inverter cutoff) (the 28-12 discharge-at-maximum hazard); in
-    practice none may be written. Once the register reads 0 the resting cleanup
-    writes the read-back inverter cutoff itself (``_resting_cutoff``), which may
-    sit under SoC because nothing is dispatched then, so the floor is the
-    inverter cutoff. Reading used: "no cutoff write while Dispatch
-    Start is active, and every write at least the inverter cutoff".
+    (a) While Dispatch Start reads active no cutoff write happens at all (only
+    the dispatch stop), and every cutoff write in the sequence is at least the
+    inverter cutoff. While active the floor checked here is max(SoC, inverter
+    cutoff), which a write would have to meet; none is expected.
+    (b) After Dispatch Start reads 0 the full cleanup writes exactly the resting
+    cutoff ``_resting_cutoff(None)``; that may sit under SoC, which is the
+    intended self-consumption state once the dispatch is inactive.
     """
     inverter = coordinator._resting_cutoff(None)
     soc = float(hass.states.get(SOC_ENTITY).state)
@@ -90,7 +90,8 @@ async def test_late_stop_with_lagging_register_waits_then_cleans_up(
     frank,
     live_surface,  # noqa: F811
 ) -> None:
-    """AC-1, AC-2, AC-3: no power or cutoff write until the register reads 0."""
+    """AC-1, AC-2, AC-3 (a)+(b): no power or cutoff write until the register
+    reads 0, then one full cleanup with exactly the resting cutoff."""
     coordinator, sent = await _rig(hass, config_data, frank, live_surface, option=True)
 
     assert await _late_stop(coordinator, hass)
@@ -115,7 +116,7 @@ async def test_late_stop_with_lagging_register_waits_then_cleans_up(
     assert sent == [STOP, FULL_CLEANUP]
     assert coordinator._pending_cleanup is None
     assert coordinator.last_stop["cleanup_reason"] == "start_register_inactive"
-    # The cutoff is written once, and is exactly the read-back inverter cutoff.
+    # AC-3 (b): the cutoff is written once, exactly the resting cutoff.
     assert _cutoffs(sent) == [coordinator._resting_cutoff(None)]
     _assert_cutoff_floor(coordinator, hass, sent, register_active=False)
 
@@ -127,7 +128,7 @@ async def test_register_active_until_deadline_ends_in_reduced_cleanup(
     frank,
     live_surface,  # noqa: F811
 ) -> None:
-    """AC-5, AC-3: the bounded wait ends in the reduced cleanup, no cutoff."""
+    """AC-5, AC-3 (a): the bounded wait ends in the reduced cleanup, no cutoff."""
     coordinator, sent = await _rig(hass, config_data, frank, live_surface, option=True)
     await _late_stop(coordinator, hass)
 
