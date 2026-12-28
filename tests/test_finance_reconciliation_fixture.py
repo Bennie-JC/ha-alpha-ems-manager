@@ -123,13 +123,11 @@ def test_one_day_through_both_paths_lists_and_pins_the_differences() -> None:
     # CURRENT behaviour, not target: zero reference. Import side agrees.
     assert rows["import_leg_eur"][0] == pytest.approx(0.2)
     assert diffs["import_leg_eur"] == pytest.approx(0.0, abs=1e-9)
-    # CURRENT behaviour, not target: the sensor curtails the no-battery export
-    # at a negative sell price, the realised window does not (0.75 kWh * -0.02).
-    assert rows["sell_revenue_leg_eur"] == (
-        pytest.approx(-0.04),
-        pytest.approx(-0.025),
+    # Both paths curtail the no-battery export at a negative sell price.
+    assert rows["sell_revenue_leg_eur"][0] == pytest.approx(
+        rows["sell_revenue_leg_eur"][1]
     )
-    assert diffs["sell_revenue_leg_eur"] == pytest.approx(-0.015)
+    assert diffs["sell_revenue_leg_eur"] == pytest.approx(0.0, abs=1e-9)
     # CURRENT behaviour, not target: only the sensor charges wear (1.0 kWh DC).
     assert diffs["wear_eur"] == pytest.approx(-0.05)
     # CURRENT behaviour, not target: only the sensor values the stored energy

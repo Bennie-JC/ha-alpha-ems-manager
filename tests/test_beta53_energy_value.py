@@ -452,18 +452,15 @@ def test_the_two_baselines_agree_for_a_non_negative_sell_price(load, pv, sell) -
     assert window.counterfactual_intervals_missing_sell_price == 0
 
 
-def test_the_baselines_differ_at_a_negative_sell_price() -> None:
-    """Known, sealed difference: ``baseline_step`` curtails, ``realized`` does not.
-
-    ``realized_window`` books the spill at the negative price (negative revenue);
-    ``baseline_step`` exports nothing. Repairing it changes a sealed figure.
-    """
+def test_the_baselines_agree_at_a_negative_sell_price() -> None:
+    """Both paths curtail the spilled export at a negative sell price."""
     window, (imp, exp) = _both_baselines(0.5, 2.0, -0.05)
 
     assert exp == 0.0
     assert window.realized_no_battery_import_kwh == pytest.approx(imp)
-    assert window.realized_no_battery_export_kwh == pytest.approx(1.5)
-    assert window.realized_no_battery_export_revenue_eur == pytest.approx(-0.075)
+    assert window.realized_no_battery_export_kwh == pytest.approx(exp)
+    assert window.realized_no_battery_export_revenue_eur == pytest.approx(0.0)
+    assert window.counterfactual_intervals_missing_sell_price == 0
 
 
 def test_the_baselines_differ_when_the_sell_price_is_missing() -> None:
