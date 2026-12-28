@@ -160,6 +160,7 @@ def _review_fake(readback_s: float, minutes: float = 2.5):
     )
     fake._deadman_check = AlphaEmsCoordinator._deadman_check
     fake._deadman_not_applied = AlphaEmsCoordinator._deadman_not_applied
+    fake._deadman_review_guard_on = lambda: False
     snapshot = SimpleNamespace(dispatch_time_s=readback_s)
     AlphaEmsCoordinator._deadman_review(fake, snapshot, NOW + timedelta(minutes=2))
     return fake, AlphaEmsCoordinator.dispatch_diagnostics(fake)
