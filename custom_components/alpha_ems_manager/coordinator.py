@@ -283,6 +283,7 @@ from .const import (
     CONF_PV_POWER_ALT_ENTITY,
     CONF_PV_POWER_ENTITY,
     CONF_PV_SOURCE_OVERRIDE,
+    CONF_QUARTER_HANDOVER_CONTINUES,
     CONF_SCHEDULE_CHARGE_START,
     CONF_SCHEDULE_CHARGE_STOP,
     CONF_SCHEDULE_DISCHARGE_START,
@@ -369,6 +370,7 @@ from .const import (
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
     DEFAULT_PRICE_RETENTION_DAYS,
+    DEFAULT_QUARTER_HANDOVER_CONTINUES,
     DEFAULT_STEERING,
     DEFAULT_WRITE_BUDGET_CONSTRAINT,
     DISPATCH_LIMIT_GRID_IMPORT_LIMIT,
@@ -2388,6 +2390,8 @@ class SourceConfig:
     hold_value_worthy: bool = False
     #: Forbid the holds the write budget cannot carry out in the LP (default off).
     write_budget_constraint: bool = False
+    #: Continue over a quarter boundary into a same-direction row (default off).
+    quarter_handover_continues: bool = False
     #: Shadow probe of the evening hold (four extra solves per run, default off).
     evening_hold_probe: bool = False
     #: Days of price history to keep; 0 means unlimited.
@@ -2648,6 +2652,11 @@ class SourceConfig:
             ),
             write_budget_constraint=bool(
                 value(CONF_WRITE_BUDGET_CONSTRAINT, DEFAULT_WRITE_BUDGET_CONSTRAINT)
+            ),
+            quarter_handover_continues=bool(
+                value(
+                    CONF_QUARTER_HANDOVER_CONTINUES, DEFAULT_QUARTER_HANDOVER_CONTINUES
+                )
             ),
             evening_hold_probe=bool(
                 value(CONF_EVENING_HOLD_PROBE, DEFAULT_EVENING_HOLD_PROBE)
@@ -7038,11 +7047,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ended,
                 now,
                 snapshot,
-                stop=self._quarter is None,
+                stop=self._quarter is None
+                and not self._quarter_handover_continues_into(now, ended),
                 measured=pending,
                 clamps=pending_clamps,
             )
             if self._quarter is None:
+                if self._quarter_handover_continues_into(now, ended):
+                    await self._async_handover_rest(now, snapshot)
+                    return
                 self._note_tick(now, TICK_STOPPED_QUARTER_EXPIRED, wrote=True)
                 return
 
@@ -7184,6 +7197,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # dispatch with no row to aim it is ended here, at the scope a finished
             # row has, and an unverified stop keeps its evidence for the next tick.
             pending = self._unrecorded_end
+            if self._quarter_handover_continues_into(now, None):
+                # Option ``quarter_handover_continues``: the next row discharges
+                # too, so the run goes on without a stop or a restart write.
+                await self._async_handover_rest(now, snapshot)
+                return
             if self._quarter_expired_is_premature(now):
                 # A run that has just started is not stopped for an expired row
                 # while no row of its own plan has reached its window end (#3084).
@@ -10468,6 +10486,38 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._note_quarter_write()
         self._note_tick(now, tick_reason, wrote=True)
 
+    async def _async_handover_rest(self, now: datetime, snapshot: Any) -> None:
+        """Hand over to a successor row that asks for nothing executable.
+
+        Option ``quarter_handover_continues``. The successor discharges too but is
+        below the actuator's resolution (``not_executable``), so its setpoint is
+        zero: the previous row's power must not be carried into it. The dispatch
+        stays armed (no stop, no restart): at most one zero power write and the
+        dead-man renewal, exactly the rest of ``_async_hold_at_zero`` without the
+        quarter it needs.
+        """
+        self._hold_reason = HOLD_REASON_RATE_BELOW_RESOLUTION
+        if await self._async_stop_unconfirmed_deadman(now, snapshot):
+            return
+        rearm = self._own_run_rearm(now, snapshot)
+        if self._applied_setpoint_kw == 0.0:
+            await self._async_send_locked(
+                rearm, now=now, verify=EXECUTION_VERIFY_DISPATCH_FIELDS
+            )
+            self._note_tick(now, TICK_HELD_RATE_BELOW_RESOLUTION)
+            return
+        landed = await self._async_send_locked(
+            plan_dispatch_power(0.0) + rearm,
+            now=now,
+            verify=EXECUTION_VERIFY_DISPATCH_SETPOINT,
+        )
+        if not landed:
+            self._note_tick(now, TICK_HOLD_WRITE_FAILED)
+            return
+        self._applied_setpoint_kw = 0.0
+        self._note_quarter_write()
+        self._note_tick(now, TICK_HELD_RATE_BELOW_RESOLUTION, wrote=True)
+
     @callback
     def _own_run_rearm(self, now: datetime, snapshot: Any) -> tuple[Any, ...]:
         """Return the dead-man re-arm for our own running run, or nothing.
@@ -13346,6 +13396,38 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         guard above.
         """
         return self._quarter_expired_is_early(now) and now < row.quarter_end
+
+    @callback
+    def _quarter_handover_continues_into(
+        self, now: datetime, ended: CarriedQuarter | None
+    ) -> bool:
+        """Return whether a discharge row hands over to a same-direction row.
+
+        Option ``quarter_handover_continues`` (default off). True only when the
+        plan is a net export, the row covering ``now`` also discharges, and the row
+        before it (the ``ended`` one, or else the plan row ending where the covering
+        row starts) discharges and ends exactly where it starts. That row is not
+        executable here (otherwise a quarter would exist and nothing would stop), so
+        the run keeps its dispatch and no stop or restart is written. A non-discharge
+        successor or a gap is not a hand-over and still stops.
+        """
+        if not self.config.quarter_handover_continues:
+            return False
+        plan = self._plan
+        if plan is None or plan.intent != EXECUTION_INTENT_NET_EXPORT:
+            return False
+        nxt = plan.row_covering(now)
+        if nxt is None or nxt.objective_kwh(plan.intent) <= 0.0:
+            return False
+        if ended is not None:
+            return (
+                ended.intent == EXECUTION_INTENT_NET_EXPORT
+                and ended.quarter_end == nxt.start
+            )
+        return any(
+            row.end == nxt.start and row.objective_kwh(plan.intent) > 0.0
+            for row in plan.rows
+        )
 
     @callback
     def _note_early_quarter_stop(

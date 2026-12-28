@@ -668,6 +668,17 @@ niet voor nodig.
 | **UIT** | Alpha EMS mag een verkoopkans wél berekenen en tonen, maar voert hem niet uit. |
 | **AAN** | Verkopen mag onderdeel worden van het plan, en mag worden uitgevoerd zodra Control Mode op *Live* staat en het versturen van commando's aan staat. |
 
+### Kwartieroverdracht (`quarter_handover_continues`)
+
+**Standaard: uit.** Geavanceerde opties.
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: eindigt een ontlaadrij en dekt geen uitvoerbare rij het volgende moment, dan stopt de dispatch met `quarter_expired`. |
+| **AAN** | Volgt op de afgelopen ontlaadrij een rij die ook ontlaadt en precies op de grens begint, dan loopt de run door zonder stop of herstart-schrijfactie. Is die volgende rij kleiner dan de minimale levering van de actuator (niet uitvoerbaar), dan blijft de dispatch actief en vervangt één nul-vermogenschrijfactie het setpoint van de vorige rij. Een ontlaadrij gevolgd door een niet-ontlaadrij of een gat stopt nog steeds met `quarter_expired`. |
+
+De eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden nooit gewijzigd.
+
 ### Schrijfbudget in plan (`write_budget_constraint`)
 
 **Standaard: uit.** Geavanceerde opties. Zet de optie pas aan als er praktijkbewijs van de schrijfbudget-schaduw is.

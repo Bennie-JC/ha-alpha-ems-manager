@@ -203,6 +203,7 @@ from .const import (
     CONF_PV_POWER_ALT_ENTITY,
     CONF_PV_POWER_ENTITY,
     CONF_PV_SOURCE_OVERRIDE,
+    CONF_QUARTER_HANDOVER_CONTINUES,
     CONF_REGISTRY_REMOTE_UPDATE,
     CONF_REGRET_GAP_TOLERANT_ISSUED,
     CONF_REGRET_ISSUED_MIN_COVERAGE,
@@ -305,6 +306,7 @@ from .const import (
     DEFAULT_PROBE_HUB,
     DEFAULT_PROBE_UNIT,
     DEFAULT_PV_CURTAIL_SUPPORTED,
+    DEFAULT_QUARTER_HANDOVER_CONTINUES,
     DEFAULT_REGISTRY_REMOTE_UPDATE,
     DEFAULT_REGRET_GAP_TOLERANT_ISSUED,
     DEFAULT_ROOM_AWAY_C,
@@ -4651,6 +4653,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_QUARTER_HANDOVER_CONTINUES,
+                    default=bool(
+                        current(
+                            CONF_QUARTER_HANDOVER_CONTINUES,
+                            DEFAULT_QUARTER_HANDOVER_CONTINUES,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_EVENING_HOLD_PROBE,
                     default=bool(
                         current(CONF_EVENING_HOLD_PROBE, DEFAULT_EVENING_HOLD_PROBE)
@@ -4745,6 +4756,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_WRITE_BUDGET_CONSTRAINT in user_input:
                     merged[CONF_WRITE_BUDGET_CONSTRAINT] = bool(
                         user_input[CONF_WRITE_BUDGET_CONSTRAINT]
+                    )
+                if CONF_QUARTER_HANDOVER_CONTINUES in user_input:
+                    merged[CONF_QUARTER_HANDOVER_CONTINUES] = bool(
+                        user_input[CONF_QUARTER_HANDOVER_CONTINUES]
                     )
                 if CONF_EVENING_HOLD_PROBE in user_input:
                     merged[CONF_EVENING_HOLD_PROBE] = bool(

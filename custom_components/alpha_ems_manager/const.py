@@ -6602,6 +6602,11 @@ def clamp_regret_min_coverage(raw: object) -> float:
 
 CONF_WRITE_BUDGET_CONSTRAINT: Final = "write_budget_constraint"
 DEFAULT_WRITE_BUDGET_CONSTRAINT: Final = False
+#: Quarter hand-over: an ended discharge row whose successor row continues in the
+#: same direction does not stop the dispatch with ``quarter_expired``. Off by
+#: default; never switched on by a migration.
+CONF_QUARTER_HANDOVER_CONTINUES: Final = "quarter_handover_continues"
+DEFAULT_QUARTER_HANDOVER_CONTINUES: Final = False
 #: Shadow probe: re-solve the LP in four variants after each run (never applied).
 CONF_EVENING_HOLD_PROBE: Final = "evening_hold_probe"
 DEFAULT_EVENING_HOLD_PROBE: Final = False
