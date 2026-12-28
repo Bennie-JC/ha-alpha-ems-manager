@@ -55,6 +55,17 @@ last, ook als die lager is dan het niveaudoel; dat verlaagt de noodstroomreserve
 Nooit onder de fysieke ondergrens of de eigen ontlaadgrens van je omvormer; het EMS wijzigt die niet.
 Diagnostics tonen `emergency_reserve.load_below_target_allowed`.
 
+### Geschreven waarden en de daggrens
+
+Het EMS schrijft de back-upreserve van de omvormer (de instelling "UPS Reserve", schaal 1 %)
+alleen via de beheerde schrijver. Noodstroom- en herstelwrites gebruiken het bepaalde niveau
+(30, 40, 60, 80 of 100 %, verhoogd tot de ontlaadgrens van je omvormer als die hoger is).
+Financiële hold-writes gebruiken `floor(min(doel, SoC))`, dus waarden zoals 72, 92, 98 of 99 %
+zijn **bedoeld**: de reserve wordt naar beneden afgerond zodat die nooit boven de laadtoestand
+ligt en de omvormer nooit van het net laat laden. Er wordt nooit een waarde onder 10 %
+geschreven. De schrijver doet maximaal 6 writes per dag (de teller overleeft herstarts), minstens
+15 minuten uit elkaar; financiële planwrites en herbevestigingen blijven samen binnen die grens.
+
 ### Zonder back-up
 
 Zet je **Batterij heeft back-up (EPS)-uitgang** uit, dan kan de batterij het huis bij een
