@@ -329,7 +329,11 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
     block["live_hold_conflicts"] = list(
         getattr(coordinator, "live_hold_conflicts", None) or []
     )
-    block["post_stop_peak"] = list(getattr(coordinator, "post_stop_peak", None) or [])
+    # A record without ``kind`` predates the start records and is a stop record.
+    block["post_stop_peak"] = [
+        {"kind": "stop", **item}
+        for item in (getattr(coordinator, "post_stop_peak", None) or [])
+    ]
     block["stop_hold_gap"] = list(getattr(coordinator, "stop_hold_gap", None) or [])
     block["planner_flaps"] = list(getattr(coordinator, "planner_flaps", None) or [])
     block["published_age_s"] = _published_age_s(block.get("published_at"))

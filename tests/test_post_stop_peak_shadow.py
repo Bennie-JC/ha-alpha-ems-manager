@@ -224,3 +224,132 @@ def test_diagnostics_publishes_the_records() -> None:
     shell = SimpleNamespace(control_report=None, post_stop_peak=c.post_stop_peak)
     block = diagnostics_module._execution_block(shell)
     assert len(block["post_stop_peak"]) == 1
+
+
+# --- post-start records (#4747) ---------------------------------------------
+
+STOP_FIELDS = {
+    "stop_at",
+    "reason",
+    "scope",
+    "applied_kw_before",
+    "window_s",
+    "max_battery_discharge_w",
+    "max_grid_export_w",
+    "t_max_discharge_s",
+    "t_max_export_s",
+    "samples",
+    "discharge_wh_over_load",
+    "export_wh",
+    "sign_convention",
+}
+
+
+def start(c, at=T0, applied_kw=-0.5, load_kw=0.4):
+    c._open_post_start_peak(at, applied_kw, load_kw)
+
+
+def test_start_opens_a_record_with_kind_start() -> None:
+    """AC-1: kind start, start_at, same fields, sampled for the window."""
+    c = make()
+    start(c)
+    run_incident(c)
+    [rec] = c.post_stop_peak
+    assert rec["kind"] == "start" and rec["start_at"] == T0.isoformat()
+    assert "stop_at" not in rec
+    assert rec["window_s"] == POST_STOP_PEAK_WINDOW_S
+    assert rec["samples"] == 30
+    assert rec["max_battery_discharge_w"] == pytest.approx(11000, abs=1)
+    assert STOP_FIELDS - {"stop_at"} <= set(rec)
+    assert c._post_start_pending is None and c._post_stop_pending is None
+
+
+def test_stop_record_keeps_its_fields_plus_kind() -> None:
+    """AC-2."""
+    c = make()
+    stop(c)
+    run_incident(c)
+    [rec] = c.post_stop_peak
+    assert set(rec) == STOP_FIELDS | {"kind", "flag"}
+    assert rec["kind"] == "stop"
+
+
+def test_stop_then_start_yield_two_records_and_starts_close_only_starts() -> None:
+    """AC-3."""
+    c = make()
+    stop(c)
+    start(c, at=T0 + timedelta(seconds=10))
+    assert c._post_stop_pending is not None and c._post_start_pending is not None
+    assert c.post_stop_peak == []
+    for s in range(1, 45):
+        sample(c, s, 0.0, 0.0)
+    kinds = sorted(r["kind"] for r in c.post_stop_peak)
+    assert kinds == ["start", "stop"]
+    assert c._post_stop_pending is None and c._post_start_pending is None
+
+    c = make()
+    start(c)
+    sample(c, 1, 0.0, 0.0)
+    start(c, at=T0 + timedelta(seconds=5))
+    assert [r["kind"] for r in c.post_stop_peak] == ["start"]
+    assert c._post_start_pending["start_at"] == (T0 + timedelta(seconds=5)).isoformat()
+
+
+def test_record_without_kind_reads_as_stop() -> None:
+    """AC-4: coordinator property, diagnostics block and the flip link."""
+    c = make()
+    c._post_stop_peaks = [{"stop_at": "x", "samples": 1}]
+    assert c.post_stop_peak[0]["kind"] == "stop"
+    shell = SimpleNamespace(
+        control_report=None, post_stop_peak=[{"stop_at": "x", "samples": 1}]
+    )
+    assert diagnostics_module._execution_block(shell)["post_stop_peak"][0]["kind"] == (
+        "stop"
+    )
+    c._live_hold_conflicts = [
+        {
+            "kind": "live_hold_flip",
+            "quarter_start": datetime(2026, 12, 28, 3, 15, tzinfo=UTC).isoformat(),
+            "post_stop_peak_ref": None,
+        }
+    ]
+    start(c)  # a start never links
+    assert c._live_hold_conflicts[0]["post_stop_peak_ref"] is None
+    stop(c)
+    assert c._live_hold_conflicts[0]["post_stop_peak_ref"] == T0.isoformat()
+
+
+def test_start_flag_small_row_large_discharge_only() -> None:
+    """AC-5: 09:00Z-shaped series flags; a big own row does not."""
+    c = make()
+    start(c, applied_kw=-0.5)
+    for s in range(0, 32):
+        sample(c, s, 9000.0 if 2 < s < 8 else 0.0, -8000.0 if 2 < s < 8 else 0.0)
+    assert c.post_stop_peak[0]["flag"] == "post_start_discharge_spike"
+
+    c = make()
+    start(c, applied_kw=-5.0)
+    for s in range(0, 32):
+        sample(c, s, 9000.0, 0.0)
+    assert "flag" not in c.post_stop_peak[0]
+
+
+def test_start_option_off_opens_nothing() -> None:
+    """AC-6 (record side): option off -> no record, no timer."""
+    c = make(option=False)
+    start(c)
+    assert getattr(c, "_post_start_pending", None) is None
+    assert c._post_stop_unsub is None and c.post_stop_peak == []
+
+
+def test_docs_name_executed_versus_absorbed_export() -> None:
+    """AC-7."""
+    from pathlib import Path
+
+    root = Path(__file__).parent.parent / "docs"
+    assert "Executed versus absorbed export" in (
+        root / "en" / "diagnostics.md"
+    ).read_text(encoding="utf-8")
+    assert "Uitgevoerde versus geabsorbeerde export" in (
+        root / "nl" / "diagnostics.md"
+    ).read_text(encoding="utf-8")
