@@ -795,6 +795,36 @@ def test_heat_pump_with_an_amount_shows_no_realised_source():
     )
 
 
+@pytest.mark.parametrize(
+    ("key", "option", "amount"),
+    [
+        ("payback_boiler", "boiler_investment_eur", 800.0),
+        ("payback_heat_pump", "heat_pump_investment_eur", 5000.0),
+    ],
+)
+def test_entity_level_payback_without_a_source_never_leaks_no_realised_benefit(
+    key, option, amount
+):
+    # Investment set, no realised source, sealed battery days present: the
+    # sensor state, the unavailable_reason payload and every attribute must say
+    # no_realised_source, never the old no_realised_benefit.
+    config = {**BATTERY_CONFIG, option: amount}
+    coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=config)
+    description = {d.key: d for d in PAYBACK_DEVICE_SENSORS.values()}[key]
+    assert description.value_fn(coord) is None
+    payload = unavailable_reason(coord, key)
+    assert payload is not None
+    assert payload["code"] == REASON_NO_REALISED_SOURCE
+    attrs = description.attributes_fn(coord)
+    assert attrs["unavailable_reason"] == REASON_NO_REALISED_SOURCE
+    assert attrs["investment_eur"] == amount
+    assert attrs["annual_return_reason"] == REASON_NO_REALISED_SOURCE
+    assert attrs["forecast_reason"] == REASON_NO_REALISED_SOURCE
+    assert REASON_NO_REALISED_BENEFIT not in json.dumps(
+        [payload, attrs, payback_reading(coord, key, TODAY).reason], default=str
+    )
+
+
 def test_device_realised_days_seam_wraps_the_battery_ledger():
     days = [_day(i) for i in range(5)]
     coord = _coordinator(days, config=BATTERY_CONFIG)
