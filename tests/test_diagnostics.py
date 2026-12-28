@@ -4470,6 +4470,7 @@ def test_return_levels_and_recurring_faults_fields_are_documented(
             "end_inventory_gap_kwh",
             "end_inventory_unequal",
             "regret_equal_inventory_eur",
+            "cost_no_solar_no_battery_eur",
         )
     )
     names.update(FAULT_CAUSES)

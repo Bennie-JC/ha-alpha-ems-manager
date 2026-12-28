@@ -59,6 +59,7 @@ def _row(day, version="1", **kw):
         "plan_cost": 1.5,
         "wear": 0.2,
         "cycles": 0.8,
+        "no_solar_no_battery_cost": 5.0,
         **_extras(),
     }
     args.update(kw)
@@ -342,7 +343,11 @@ def test_row_carries_extras_and_the_check_marks_failure():
 
 
 def test_row_without_sealed_day_leaves_extras_none_with_reason():
-    row = _row(date(2026, 3, 1), **dict.fromkeys(_extras()))
+    row = _row(
+        date(2026, 3, 1),
+        no_solar_no_battery_cost=None,
+        **dict.fromkeys(_extras()),
+    )
     for name in EXTRA_FIELDS:
         assert getattr(row, name) is None
     assert row.reasons["sum_check"] == "no_input"
@@ -1695,3 +1700,45 @@ def test_period_regimes_and_sources_and_year_boundary():
     assert rec["months"]["2027-01"]["regimes"] == ["post_netting_2027"]
     assert rec["months"]["2027-01"]["sources"] == ["sealed"]
     assert rec["months"]["2027-01"]["days"] == 2
+
+
+def test_reference_cost_is_stored_and_round_trips():
+    row = _row(date(2026, 3, 1), no_solar_no_battery_cost=4.25)
+    assert row.cost_no_solar_no_battery_eur == 4.25
+    assert "cost_no_solar_no_battery_eur" not in row.reasons
+    decoded = decode_row(encode_row(row))
+    assert decoded is not None
+    assert decoded.cost_no_solar_no_battery_eur == 4.25
+
+
+def test_reference_cost_open_keeps_a_reason_on_that_field_only():
+    base = _row(date(2026, 3, 1), no_solar_no_battery_cost=4.25)
+    open_ = _row(
+        date(2026, 3, 1),
+        no_solar_no_battery_cost=None,
+        no_solar_no_battery_reason="incomplete_quarters",
+    )
+    assert open_.cost_no_solar_no_battery_eur is None
+    assert open_.reasons["cost_no_solar_no_battery_eur"] == "incomplete_quarters"
+    no_reason = _row(date(2026, 3, 1), no_solar_no_battery_cost=None)
+    assert no_reason.reasons["cost_no_solar_no_battery_eur"] == "missing"
+    a, b = encode_row(base), encode_row(open_)
+    for name in a:
+        if name not in ("cost_no_solar_no_battery_eur", "reasons"):
+            assert a[name] == b[name], name
+    assert dict(open_.reasons.items()) == {
+        **base.reasons,
+        "cost_no_solar_no_battery_eur": "incomplete_quarters",
+    }
+    assert open_.complete
+
+
+def test_row_sealed_before_the_reference_cost_decodes_none_and_complete():
+    old = encode_row(_row(date(2026, 3, 1), no_solar_no_battery_cost=4.25))
+    old.pop("cost_no_solar_no_battery_eur")
+    old["reasons"] = {}
+    decoded = decode_row(old)
+    assert decoded is not None
+    assert decoded.cost_no_solar_no_battery_eur is None
+    assert decoded.complete
+    assert "cost_no_solar_no_battery_eur" not in REQUIRED_FIELDS

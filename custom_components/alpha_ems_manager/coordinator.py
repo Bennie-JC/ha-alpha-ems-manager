@@ -717,7 +717,7 @@ from .ems.forecast.load import (
 from .ems.forecast.load_components import ComponentBias
 from .ems.forecast.price_plausibility import price_plausibility
 from .ems.forecast.state import LearnedState
-from .ems.insight.accounting import equivalent_cycles
+from .ems.insight.accounting import StepFlow, equivalent_cycles
 from .ems.insight.achievable_power import AchievablePowerState
 from .ems.insight.advice import AdviceState
 from .ems.insight.battery_flow_meter import (
@@ -755,6 +755,7 @@ from .ems.insight.reconcile_campaign import (
     check_campaign,
     trace_samples,
 )
+from .ems.insight.reference_scenarios import no_solar_no_battery_cost
 from .ems.insight.reserve_raise import ReserveRaiseState
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.surplus_export_missed import settle_surplus_export
@@ -19917,6 +19918,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             standby_kwh, standby_eur = _day_battery_standby(sections)
             fault_causes, fault_reason = fault_causes_from_sections(sections)
             boiler = _boiler_day_cost(self, record, day)
+            ref_cost, ref_reason = self._no_solar_no_battery_cost(record, day, limits)
             row = build_day_row(
                 day,
                 getattr(self, "integration_version", None),
@@ -19954,6 +19956,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 surplus_export_missed=_surplus_export_missed_day(self, record, day),
                 flows=flows,
                 cycle_fields=_cycle_fields_for_day(self, iso),
+                no_solar_no_battery_cost=ref_cost,
+                no_solar_no_battery_reason=ref_reason,
                 **discharge,
             )
             store.put_row(iso, encode_row(row))
@@ -20059,6 +20063,49 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if value is None:
             return None, "no_counterfactual"
         return value, ""
+
+    def _no_solar_no_battery_cost(
+        self, record: Any, day: date, limits: Any
+    ) -> tuple[float | None, str]:
+        """Cost of buying the day's AC load from the grid, with a reason.
+
+        Same AC-load series as ``_no_battery_cost``; gap quarters are excluded
+        as in ``_conversion_loss``. ``None`` (never 0) with a reason when a
+        price or load is missing. Reads no plan.
+        """
+        resolved = self._prices_for_day(day, record.interval_count)
+        if resolved is None:
+            return None, "no_prices"
+        buy, sell, _basis = resolved
+        exclude = frozenset(self._day_gap_indexes(record))
+        series = self._realized_series(record, (buy, sell), limits, ac_load=True)
+        flows: list[StepFlow] = []
+        prices: list[tuple[float, float] | None] = []
+        for i, load in enumerate(series["load_kwh"]):
+            if i in exclude:
+                continue
+            if load is None:
+                return None, "incomplete_quarters"
+            price = buy[i]
+            flows.append(
+                StepFlow(
+                    start=datetime.min,
+                    dt_h=24.0 / record.interval_count,
+                    load_kwh=load,
+                    pv_kwh=0.0,
+                    grid_import_kwh=0.0,
+                    grid_export_kwh=0.0,
+                    throughput_dc_kwh=0.0,
+                    soc_end_kwh=0.0,
+                )
+            )
+            prices.append(None if price is None else (price, 0.0))
+        if not flows:
+            return None, "incomplete_quarters"
+        result = no_solar_no_battery_cost(flows, prices)
+        if result.cost_eur is None:
+            return None, "incomplete_quarters"
+        return result.cost_eur, ""
 
     def _conversion_loss(
         self, record: Any, day: date, limits: Any

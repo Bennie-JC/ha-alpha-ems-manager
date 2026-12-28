@@ -129,6 +129,10 @@ BACKFILL_PREFIX = "backfill:"
 UNRESOLVED_EFFICIENCY_SOURCE = "unresolved"
 EXTRA_FIELDS = (
     "conversion_loss_eur",
+    # Cost of buying the whole AC load from the grid with no solar and no
+    # battery (``no_solar_no_battery_cost``). Information only, in no sum; not
+    # required, so an older row stays complete.
+    "cost_no_solar_no_battery_eur",
     "cash_saving_eur",
     "gross_cash_saving_eur",
     # Legacy mixed-basis gap ``cash_saving - (cost_without_battery -
@@ -266,6 +270,7 @@ _NO_REASON_EXTRAS = (
     "stored_value_rate_eur_kwh",
     "price_revaluation_eur",
     "load_basis_offset_eur",
+    "cost_no_solar_no_battery_eur",  # the reason is set from the builder keyword
     "meter_basis_diff_kwh",
     "meter_basis_diff_eur",
     "battery_standby_kwh",
@@ -348,6 +353,10 @@ class FinanceDay:
     battery_standby_eur: float | None = None
     #: Modelled inverter conversion loss at the import price; information only.
     conversion_loss_eur: float | None = None
+    #: Cost of the whole AC load bought from the grid with no solar and no
+    #: battery (EUR, positive = cost); ``None`` with a reason when a quarter is
+    #: unpriced. Information only.
+    cost_no_solar_no_battery_eur: float | None = None
     #: Sealed LP day: import saving plus export gain (a saving, not a cost).
     cash_saving_eur: float | None = None
     #: ``cash_saving_eur + conversion_loss_eur`` (None when either is unknown).
@@ -855,6 +864,8 @@ def build_day_row(
     battery_benefit_eur: float | None = None,
     ems_extra_eur: float | None = None,
     export_revenue_eur: float | None = None,
+    no_solar_no_battery_cost: float | None = None,
+    no_solar_no_battery_reason: str = "",
 ) -> FinanceDay:
     """The row of one day.
 
@@ -906,6 +917,7 @@ def build_day_row(
     extras: dict[str, Any] = {
         **inventory,
         "conversion_loss_eur": _finite(conversion_loss_eur),
+        "cost_no_solar_no_battery_eur": _finite(no_solar_no_battery_cost),
         "cash_saving_eur": _finite(cash_saving_eur),
         "stored_value_eur": _finite(stored_value_eur),
         "net_result_eur": _finite(net_result_eur),
@@ -963,6 +975,10 @@ def build_day_row(
     for name in (*extras,):
         if name not in _NO_REASON_EXTRAS and extras[name] is None:
             reasons[name] = REASON_NO_INPUT
+    if extras["cost_no_solar_no_battery_eur"] is None:
+        reasons["cost_no_solar_no_battery_eur"] = (
+            no_solar_no_battery_reason or REASON_MISSING
+        )
     if status == SUM_CHECK_FAILED:
         reasons["sum_check"] = REASON_SUM_CHECK_FAILED
     if flows is not None:

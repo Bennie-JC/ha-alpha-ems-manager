@@ -1603,3 +1603,52 @@ async def test_sealing_settles_planned_against_measured_boiler(sealable) -> None
     assert got["delta_eur"] == pytest.approx(sum(0.25 * p for p in buy))
     assert got["overlap_kwh"] == pytest.approx(0.25 * n)
     assert got["coverage"] == pytest.approx(1.0)
+
+
+async def test_sealed_row_stores_the_no_solar_no_battery_cost(sealable) -> None:
+    """The real seal path stores the AC-load reference cost, other fields intact."""
+    from custom_components.alpha_ems_manager.ems_runner import SealedDay
+
+    coordinator, plan, yesterday, today = sealable
+    iso = yesterday.isoformat()
+    record = coordinator.store.days[yesterday]
+    coordinator.ems_shadow.net_return._sealed_days = [
+        SealedDay(iso, 1.0, 0.5, -0.4, 0.1, 1.2, 96, 0.0, True, None, 10.0, 0)
+    ]
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    row = coordinator.finance_day_store.get_row(iso)
+    buy, sell, _ = coordinator._prices_for_day(yesterday, record.interval_count)
+    series = coordinator._realized_series(
+        record, (buy, sell), plan.state.limits, ac_load=True
+    )
+    expected = sum(
+        load * buy[i]
+        for i, load in enumerate(series["load_kwh"])
+        if i not in coordinator._day_gap_indexes(record)
+    )
+    assert expected > 0
+    assert row["cost_no_solar_no_battery_eur"] == pytest.approx(expected)
+    assert "cost_no_solar_no_battery_eur" not in row["reasons"]
+    assert row["cost_no_solar_no_battery_eur"] != pytest.approx(
+        row["cost_without_battery_eur"]
+    )
+
+
+def test_no_solar_no_battery_cost_none_with_reason_for_unpriced_quarter(
+    sealable,
+) -> None:
+    coordinator, plan, yesterday, _today = sealable
+    record = coordinator.store.days[yesterday]
+    buy, sell, basis = coordinator._prices_for_day(yesterday, record.interval_count)
+    buy = list(buy)
+    buy[7] = None
+    coordinator._prices_for_day = lambda *_a, **_k: (buy, sell, basis)
+    value, reason = coordinator._no_solar_no_battery_cost(
+        record, yesterday, plan.state.limits
+    )
+    assert value is None
+    assert reason == "incomplete_quarters"
+    coordinator._prices_for_day = lambda *_a, **_k: None
+    assert coordinator._no_solar_no_battery_cost(
+        record, yesterday, plan.state.limits
+    ) == (None, "no_prices")
