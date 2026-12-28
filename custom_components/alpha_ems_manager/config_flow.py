@@ -142,6 +142,7 @@ from .const import (
     CONF_EV_SHADOW_JOINT_ENABLED,
     CONF_EV_SOC_AGE_ENTITY,
     CONF_EV_SOC_MAX_AGE_MIN,
+    CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
     CONF_EXECUTION_POST_STOP_PEAK_SHADOW,
     CONF_EXECUTION_SINGLE_AUTHORITY,
     CONF_EXECUTION_STOP_ON_LIVE_HOLD,
@@ -269,6 +270,7 @@ from .const import (
     DEFAULT_EV_REQUIRE_EXIT_CHECKS,
     DEFAULT_EV_REQUIRED_ENERGY_KWH,
     DEFAULT_EV_SHADOW_JOINT_ENABLED,
+    DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
     DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW,
     DEFAULT_EXECUTION_SINGLE_AUTHORITY,
     DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD,
@@ -2959,6 +2961,16 @@ def _control_mode_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
             default=current(
                 CONF_EXECUTION_POST_STOP_PEAK_SHADOW,
                 DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW,
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
+            default=current(
+                CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
+                DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
             )
             is True,
         )

@@ -327,6 +327,7 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
         getattr(coordinator, "live_hold_conflicts", None) or []
     )
     block["post_stop_peak"] = list(getattr(coordinator, "post_stop_peak", None) or [])
+    block["stop_hold_gap"] = list(getattr(coordinator, "stop_hold_gap", None) or [])
     block["planner_flaps"] = list(getattr(coordinator, "planner_flaps", None) or [])
     block["published_age_s"] = _published_age_s(block.get("published_at"))
     return block

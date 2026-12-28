@@ -6759,6 +6759,35 @@ def test_execution_block_publishes_post_stop_peak() -> None:
     )
 
 
+def test_execution_block_publishes_stop_hold_gap() -> None:
+    """#4693: ``execution.stop_hold_gap`` is pinned with the record key set."""
+    from types import SimpleNamespace
+
+    entry = {
+        "stop_at": "2026-12-28T05:46:20+00:00",
+        "quarter_start": "2026-12-28T05:45:00+00:00",
+        "reason": "x",
+        "option_on": False,
+        "gap_s": 830.0,
+        "hold_written": True,
+        "discharge_wh_over_load": 95.0,
+        "export_wh": 0.0,
+        "grid_import_wh": 0.0,
+        "price_eur_per_kwh": None,
+        "cost_eur": None,
+    }
+    shell = SimpleNamespace(control_report=None, stop_hold_gap=[entry])
+    block = diagnostics_module._execution_block(shell)
+    assert block["stop_hold_gap"] == [entry]
+    assert set(block["stop_hold_gap"][0]) == set(entry)
+    assert (
+        diagnostics_module._execution_block(SimpleNamespace(control_report=None))[
+            "stop_hold_gap"
+        ]
+        == []
+    )
+
+
 def test_execution_block_publishes_planner_flaps() -> None:
     """#4668: ``execution.planner_flaps`` is pinned with the entry shape."""
     from types import SimpleNamespace

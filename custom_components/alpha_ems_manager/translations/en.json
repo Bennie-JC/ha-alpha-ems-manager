@@ -980,6 +980,7 @@
           "execution_stop_on_live_hold": "Execution: stop on a live hold",
           "execution_stop_wait_dispatch_inactive": "Execution: stop waits for dispatch end",
           "execution_post_stop_peak_shadow": "Execution: post-stop peak shadow",
+          "execution_hold_after_charge_stop": "Execution: hold after charge stop",
           "plan_quarter_start_soc_anchor": "Plan: anchor to quarter-start SoC",
           "plan_charge_keep_min_price_advantage": "Plan: keep a charging quarter",
           "airco_devices": "Airco devices"
@@ -995,6 +996,7 @@
           "execution_stop_on_live_hold": "Off by default. When on, a live hold stops a running own charge or export row.",
           "execution_stop_wait_dispatch_inactive": "Off by default. When on, an own stop defers its cleanup writes until Dispatch Start reads 0.",
           "execution_post_stop_peak_shadow": "Off by default. When on, records battery and grid peaks in the 30 s after an own stop in diagnostics. Records only.",
+          "execution_hold_after_charge_stop": "Off by default. Arms the hold right after a charge stop before a hold. Better self-consumption is the planner's call.",
           "plan_quarter_start_soc_anchor": "Off by default. Reserved for a later plan-start fix (quarter-start SoC); it changes nothing yet.",
           "plan_charge_keep_min_price_advantage": "EUR/kWh, 0.0 = off (default). Keeps a charging quarter for a smaller price gain. Suggested: 0.005.",
           "airco_devices": "The airco devices (with a climate entity) that may receive a setpoint. Optional; without any nothing is sent."
