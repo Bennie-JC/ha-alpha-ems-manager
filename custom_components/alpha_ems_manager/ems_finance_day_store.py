@@ -105,6 +105,15 @@ V3_FIELDS = (*BENEFIT_FIELDS, "regime", "data_source", "coverage")
 
 _LOGGER = logging.getLogger(__name__)
 
+# Reasons of a sealed row's ``planned_net_cost_eur`` the repair pass may redo, and
+# the ``reasons`` key that keeps the first one (no new column, no schema bump).
+REPAIRABLE_PLANNED_COST_REASONS = (
+    "no_input",
+    "no_issued_plan",
+    "issued_coverage_below_min",
+)
+PLANNED_COST_PREVIOUS_KEY = "planned_net_cost_eur_previous"
+
 
 class _FinanceBackend(Store[dict[str, Any]]):
     """Store whose migration hook refuses a newer version."""
@@ -406,14 +415,44 @@ class FinanceDayStore:
             self.schedule_save()
         return changed
 
+    def note_previous_planned_reason(self, day: str) -> bool:
+        """Keep the open repairable reason of a row under ``..._previous`` (once).
+
+        Only a row without a value whose reason is one of
+        ``REPAIRABLE_PLANNED_COST_REASONS`` is marked, and only while the key is
+        absent, so the first reason survives repeated repairs.
+        """
+        if self._read_only:
+            return False
+        row = self._days.get(day)
+        if row is None or row.get("planned_net_cost_eur") is not None:
+            return False
+        reasons = row.setdefault("reasons", {})
+        old = reasons.get("planned_net_cost_eur")
+        if old not in REPAIRABLE_PLANNED_COST_REASONS:
+            return False
+        if PLANNED_COST_PREVIOUS_KEY in reasons:
+            return False
+        reasons[PLANNED_COST_PREVIOUS_KEY] = str(old)
+        self._dirty = True
+        self.schedule_save()
+        return True
+
     def complete_planned_cost(
-        self, day: str, value: float | None, reason: str = ""
+        self,
+        day: str,
+        value: float | None,
+        reason: str = "",
+        *,
+        repair: bool = False,
     ) -> bool:
         """Complete ``planned_net_cost_eur`` of an existing row once the regret exists.
 
         A finite ``value`` is set only while the field is ``None`` (its reason is
         removed). Without a value the reason replaces ``regret_not_stored`` only;
         a figure already present and every other reason stay. Never writes 0.
+        With ``repair`` (the gap-tolerant repair pass) the reasons
+        ``no_issued_plan`` and ``issued_coverage_below_min`` are replaceable too.
         """
         if self._read_only:
             return False
@@ -430,6 +469,7 @@ class FinanceDayStore:
             None,
             "no_input",
             "regret_not_stored",
+            *(REPAIRABLE_PLANNED_COST_REASONS if repair else ()),
         ):
             if reasons.get("planned_net_cost_eur") == reason:
                 return False

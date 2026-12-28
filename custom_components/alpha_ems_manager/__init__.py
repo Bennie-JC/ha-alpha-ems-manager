@@ -44,6 +44,7 @@ from .const import (
     CONF_CONTROL_MODE,
     CONF_EV_ENERGY_CORRECTION,
     CONF_FRANK_ENTRY_ID,
+    CONF_REGRET_GAP_TOLERANT_ISSUED,
     CONF_STEERING,
     CONF_SUPPLIER_ID,
     CONFIG_ENTRY_MINOR_VERSION,
@@ -71,6 +72,7 @@ from .ems.planner.fallback import FallbackReason
 from .ems.planner.restart_marker import options_hash
 from .ems.tariffs.netting_period import resolve_period_start
 from .ems.tariffs.registry_source import async_setup_registry_update
+from .ems_bridge import entry_options
 from .ems_decision_day_store import DecisionDayStore
 from .ems_finance_day_store import FinanceDayStore
 from .ems_flow_store import NetReturnStore
@@ -102,7 +104,10 @@ from .ems_runtime.dashboard_sync import (
 from .ems_runtime.finance_backfill import async_backfill_finance_days
 from .ems_runtime.health_collect import run_health
 from .ems_runtime.health_notices import clear_health_issues
-from .ems_runtime.missed import complete_open_finance_rows
+from .ems_runtime.missed import (
+    async_repair_planned_cost,
+    complete_open_finance_rows,
+)
 from .ems_shadow_log_store import ShadowLogStore
 from .ems_store import (
     AircoWriteStore,
@@ -837,6 +842,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     coordinator.purchase_value_store = purchase_value_store
     coordinator.restore_cycle_state()
     complete_open_finance_rows(coordinator)
+    if entry_options(coordinator).get(CONF_REGRET_GAP_TOLERANT_ISSUED) is True:
+        # Report-only repair of recent planned costs; never awaited by setup.
+        hass.async_create_task(
+            async_repair_planned_cost(coordinator, dt_util.get_default_time_zone())
+        )
     try:
         from homeassistant.loader import async_get_integration
 
