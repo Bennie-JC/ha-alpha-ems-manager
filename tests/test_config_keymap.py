@@ -107,6 +107,10 @@ def test_room_override_minutes_is_an_unchanged_key() -> None:
     assert "room_override_minutes" in UNCHANGED_KEYS
 
 
+def test_quarter_handover_continues_is_an_unchanged_key() -> None:
+    assert "quarter_handover_continues" in UNCHANGED_KEYS
+
+
 def test_write_budget_constraint_is_an_unchanged_key() -> None:
     assert "write_budget_constraint" in UNCHANGED_KEYS
 

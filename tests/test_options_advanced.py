@@ -83,6 +83,7 @@ async def test_advanced_page_has_only_optional_fields(
         "inverter_guards_reserve",
         "hold_value_worthy",
         "write_budget_constraint",
+        "quarter_handover_continues",
     }
     assert all(type(marker).__name__ == "Optional" for marker in schema)
 
