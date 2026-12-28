@@ -863,13 +863,24 @@ def test_meter_basis_diff_round_trips_and_changes_nothing_else():
         cash_saving_eur=1.5,
         meter_basis_diff_kwh=0.96,
         meter_basis_diff_eur=0.24,
+        meter_basis_source="counters",
     )
+    assert base.meter_basis_source is None
+    assert decode_row(encode_row(row)).meter_basis_source == "counters"
+    none_row = build_day_row(*args, meter_basis_day_reason="counter_reset")
+    assert decode_row(encode_row(none_row)).meter_basis_day_reason == "counter_reset"
+    assert "meter_basis_source" not in none_row.reasons
     assert base.meter_basis_diff_kwh is None
     assert base.meter_basis_diff_eur is None
     assert "meter_basis_diff_kwh" not in row.reasons
     assert decode_row(encode_row(row)).meter_basis_diff_kwh == 0.96
     assert decode_row(encode_row(row)).meter_basis_diff_eur == 0.24
-    for name in ("meter_basis_diff_kwh", "meter_basis_diff_eur"):
+    for name in (
+        "meter_basis_diff_kwh",
+        "meter_basis_diff_eur",
+        "meter_basis_source",
+        "meter_basis_day_reason",
+    ):
         assert name in EXTRA_FIELDS
         assert name not in NUMERIC_FIELDS
         assert name not in REQUIRED_FIELDS

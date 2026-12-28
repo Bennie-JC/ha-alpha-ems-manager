@@ -45,7 +45,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #4490: the plan view gained the planned-versus-executed card.
 #: Updated for the six-figure finance card. Earlier: the main merge, the plan view
 #: also carries "Now (this quarter)" and the "Next planned actions" wording.
-FULL_HASH = "8dc1775bbfa275c67287254b12e7cd8915fee82ec40e7f22f02c4fac0743f2db"
+FULL_HASH = "bfbf6e5e3066887aaa78a3f1c2e5709d206e56d0b6b2beef4f7271e45738126e"
 
 
 class _Entry:
@@ -524,17 +524,20 @@ def test_six_figures_card_values_reasons_and_explanation():
     card = _six_card(_build(FULL))
     ent = "sensor.reg_net_return_after_wear"
     attrs = {
-        "day_net_return_eur": "1.5",
         "month_net_return_eur": "40",
         "year_net_return_eur": "300",
-        "day_bill_saving_eur": None,
-        "day_bill_saving_eur_reason": "no sealed day",
+        "lifetime_net_return_eur": "900",
+        "month_bill_saving_eur": None,
+        "month_bill_saving_eur_reason": "no sealed day",
+        "today_net_return_eur": "2",
     }
     text = _render(card["content"], {ent: "1.5"}, {ent: attrs})
-    assert "1.5 / 40 / 300" in text
+    assert "| Net return | " in text
+    assert "2 (not final)" in text
+    assert "40" in text and "300" in text and "900" in text
     assert "no sealed day" in text
     assert "Net return = bill saving minus wear cost" in text
-    assert text.count("**") == 12
+    assert "Realised (metered, cash)" in text and "Theoretical (modelled)" in text
     assert "None" not in text.replace("None of", "")
 
 
@@ -564,12 +567,16 @@ def test_six_figures_card_shows_a_zero_value_not_its_reason(zero):
     card = _six_card(_build(FULL))
     ent = "sensor.reg_net_return_after_wear"
     attrs = {
-        "day_net_return_eur": zero,
-        "day_net_return_eur_reason": "stale reason",
-        "month_net_return_eur": None,
-        "month_net_return_eur_reason": "no sealed day",
-        # year_net_return_eur absent: no reason either, so a dash
+        "month_net_return_eur": zero,
+        "month_net_return_eur_reason": "stale reason",
+        "year_net_return_eur": None,
+        "year_net_return_eur_reason": "no sealed day",
+        # last_year_net_return_eur absent: no reason either, so a dash
     }
     text = _render(card["content"], {ent: "0"}, {ent: attrs})
-    assert f"{zero} / no sealed day / -" in text
+    row = next(ln for ln in text.splitlines() if ln.startswith("| Net return |"))
+    cells = [c.strip() for c in row.strip("|").split("|")]
+    assert cells[3] == str(zero)
+    assert cells[5] == "no sealed day"
+    assert cells[6] == "-"
     assert "stale reason" not in text

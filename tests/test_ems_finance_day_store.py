@@ -66,17 +66,25 @@ async def test_meter_basis_diff_survives_restart_and_completes_once(
         **_row("2026-06-01", 1),
         "meter_basis_diff_kwh": 0.96,
         "meter_basis_diff_eur": 0.24,
+        "meter_basis_source": "counters",
+        "meter_basis_day_reason": None,
     }
     assert store.put_row("2026-06-01", row)
+    old = _row("2026-06-02", 1)  # an old row without the new fields
+    assert store.put_row("2026-06-02", old)
     await store.async_flush()
     again = await _restart(hass)
+    assert again.get_row("2026-06-02").get("meter_basis_source") is None
     got = again.get_row("2026-06-01")
+    assert got["meter_basis_source"] == "counters"
     assert got["meter_basis_diff_kwh"] == 0.96
     assert got["meter_basis_diff_eur"] == 0.24
     from custom_components.alpha_ems_manager.ems_finance_day_store import _LATE_FIELDS
 
     assert "meter_basis_diff_kwh" in _LATE_FIELDS
     assert "meter_basis_diff_eur" in _LATE_FIELDS
+    assert "meter_basis_source" in _LATE_FIELDS
+    assert "meter_basis_day_reason" in _LATE_FIELDS
 
 
 async def test_battery_standby_survives_restart_and_is_a_late_field(

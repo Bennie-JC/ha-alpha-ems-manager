@@ -4463,6 +4463,8 @@ def test_return_levels_and_recurring_faults_fields_are_documented(
             "fault_causes",
             "meter_basis_diff_kwh",
             "meter_basis_diff_eur",
+            "meter_basis_source",
+            "meter_basis_day_reason",
             "battery_standby_kwh",
             "battery_standby_eur",
             "discharge_value_eur",
@@ -5309,6 +5311,7 @@ def test_diagnostics_finance_days_shows_the_meter_basis_diff() -> None:
         **_FINANCE_ROWS[0],
         "meter_basis_diff_kwh": 0.96,
         "meter_basis_diff_eur": 0.24,
+        "meter_basis_source": "counters",
     }
     coord = SimpleNamespace(
         finance_day_store=_FakeFinanceStore([row, _FINANCE_ROWS[1]])
@@ -5316,6 +5319,7 @@ def test_diagnostics_finance_days_shows_the_meter_basis_diff() -> None:
     rows = _finance_days_block(coord)["rows"]
     assert rows[0]["meter_basis_diff_kwh"] == 0.96
     assert rows[0]["meter_basis_diff_eur"] == 0.24
+    assert rows[0]["meter_basis_source"] == "counters"
     assert rows[1].get("meter_basis_diff_kwh") is None
 
 

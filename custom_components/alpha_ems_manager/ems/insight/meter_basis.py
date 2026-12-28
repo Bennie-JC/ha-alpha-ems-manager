@@ -15,6 +15,9 @@ REASON_NO_ALT_SOURCE = "no_alt_source"
 REASON_LOW_COVERAGE = "low_coverage"
 REASON_NO_COUNTER = "no_counter"
 REASON_COUNTER_RESET = "counter_reset"
+#: Source of the sealed day row's ``meter_basis_diff_kwh``.
+METER_BASIS_SOURCE_QUARTERS = "quarters"
+METER_BASIS_SOURCE_COUNTERS = "counters"
 
 
 def _usable(result: Any) -> bool:
