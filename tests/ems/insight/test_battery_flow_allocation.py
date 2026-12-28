@@ -161,3 +161,19 @@ def test_label_and_regime_flip_at_netting_end():
     assert before["label"] == after["label"] == "estimated"
     assert before["regime"] == "netting"
     assert after["regime"] == "post_netting"
+
+
+def test_negative_prices_are_kept():
+    r = _rec(import_price=-0.05, export_price=-0.12)
+    assert r["import_price_eur_kwh"] == -0.05
+    assert r["export_price_eur_kwh"] == -0.12
+    assert r["reason"] is None
+
+
+@pytest.mark.parametrize("bad", [None, float("nan"), float("inf"), True])
+def test_unknown_prices_give_none_with_reason(bad):
+    r = _rec(import_price=bad, export_price=bad)
+    assert r["import_price_eur_kwh"] is None
+    assert r["export_price_eur_kwh"] is None
+    assert "unknown_import_price" in r["reason"]
+    assert "unknown_export_price" in r["reason"]

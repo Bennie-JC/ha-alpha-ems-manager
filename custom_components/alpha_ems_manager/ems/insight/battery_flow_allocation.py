@@ -37,6 +37,8 @@ REASON_NO_METER_COVERAGE = "no_meter_coverage"
 REASON_UNKNOWN_DISCHARGE = "unknown_discharge"
 REASON_UNKNOWN_EXPORT = "unknown_export"
 REASON_DRAW_SHORTFALL = "draw_shortfall"
+REASON_UNKNOWN_IMPORT_PRICE = "unknown_import_price"
+REASON_UNKNOWN_EXPORT_PRICE = "unknown_export_price"
 REASON_UNKNOWN_SHARE = "unknown_grid_share"
 
 _TZ = ZoneInfo("Europe/Amsterdam")
@@ -51,6 +53,11 @@ def _ok(x: object) -> bool:
         and math.isfinite(x)
         and x >= 0
     )
+
+
+def _num(x: object) -> bool:
+    """Finite number, not bool, any sign (prices may be negative)."""
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
 
 
 def _r(x: float) -> float:
@@ -114,6 +121,13 @@ def build_allocation_record(
     else:
         reasons.append(REASON_UNKNOWN_EXPORT)
 
+    import_p = float(import_price) if _num(import_price) else None
+    if import_p is None:
+        reasons.append(REASON_UNKNOWN_IMPORT_PRICE)
+    export_p = float(export_price) if _num(export_price) else None
+    if export_p is None:
+        reasons.append(REASON_UNKNOWN_EXPORT_PRICE)
+
     return {
         "schema": SCHEMA,
         "quarter_start": quarter_start.isoformat(),
@@ -129,14 +143,8 @@ def build_allocation_record(
         "battery_to_grid_kwh": to_grid,
         "battery_to_house_kwh": to_house,
         "export_kwh": export,
-        "import_price_eur_kwh": float(import_price) if _ok(import_price) else None,
-        "export_price_eur_kwh": (
-            float(export_price)
-            if isinstance(export_price, (int, float))
-            and not isinstance(export_price, bool)
-            and math.isfinite(export_price)
-            else None
-        ),
+        "import_price_eur_kwh": import_p,
+        "export_price_eur_kwh": export_p,
         "regime": _regime(quarter_start),
         "reason": ",".join(dict.fromkeys(reasons)) or None,
     }
