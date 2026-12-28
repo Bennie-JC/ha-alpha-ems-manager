@@ -5,6 +5,10 @@
 **In één zin:** de diagnostiek beantwoordt "waarom deed Alpha EMS dit?" — deze pagina
 vertelt waar je per vraag moet kijken.
 
+## Waarom begon een kwartier ca. 30 s te laat? (`quarter_start_same_tick`)
+
+Op 27-12 begon het eerste exportkwartier van 16:45 UTC pas om 16:45:30 met dispatchen. Oorzaak: vanaf een kwartierstart geeft de fysieke tick `skipped_awaiting_refresh` terug tot de grensvernieuwing klaar is (#4400); die duurt ca. 30 s, dus ook een rij die al in het bevroren schema staat wordt pas bij de volgende tick van 30 s uitgevoerd. Optie `quarter_start_same_tick` (standaard uit) laat de grenstick direct handelen als een vóór de grens toegelaten schema een uitvoerbare rij bevat die daar begint. Een rij die niet in het bevroren schema staat wordt nog steeds door de vernieuwing zelf toegelaten en kan pas starten als die geschreven heeft; dat verandert niet. De 10 %-grens en de registers van de omvormer blijven onaangeroerd.
+
 ## Waarom dit belangrijk is
 
 Bijna elke beslissing van Alpha EMS is te herleiden. De download bevat het hele plan, de

@@ -692,6 +692,17 @@ not needed for that.
 
 The inverter's own 10 % discharge cutoff and the inverter registers are never changed.
 
+### Quarter start in the boundary tick (`quarter_start_same_tick`)
+
+**Default: off.** Advanced options.
+
+| | |
+|---|---|
+| **OFF** | As before: from a quarter start until the boundary refresh completes (about 30 s, at most 120 s) the physical tick neither retunes nor starts anything. |
+| **ON** | When the frozen schedule, admitted before the boundary, already holds an executable row that starts exactly at the boundary, the boundary tick acts on it at once (no extra stop and start pair). Without such a row the tick still waits for the refresh. |
+
+The inverter's own 10 % discharge cutoff and the inverter registers are never changed. See the diagnostics page for the cause.
+
 ### Serialize control writes (`serialize_control_writes`)
 
 **Default: on.** Advanced options. A missing key counts as on; only an explicit off restores the old behaviour.

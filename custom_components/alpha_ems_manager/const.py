@@ -6607,6 +6607,11 @@ DEFAULT_WRITE_BUDGET_CONSTRAINT: Final = False
 #: default (D-0509): an absent key reads as on, an explicit False stays off.
 CONF_QUARTER_HANDOVER_CONTINUES: Final = "quarter_handover_continues"
 DEFAULT_QUARTER_HANDOVER_CONTINUES: Final = True
+#: Quarter start in the same tick (#4795): the physical tick of a quarter boundary
+#: does not wait for the boundary refresh when the frozen schedule already holds
+#: the row that starts there. Off by default; never switched on by a migration.
+CONF_QUARTER_START_SAME_TICK: Final = "quarter_start_same_tick"
+DEFAULT_QUARTER_START_SAME_TICK: Final = False
 #: Serialize control writes: a write to an entity whose earlier write is still in
 #: flight is skipped, and a write to a helper whose triggered automation still runs
 #: is queued (latest wins); both are counted. On by default (#4780): an absent key

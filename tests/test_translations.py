@@ -192,6 +192,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "hold_value_worthy",
         "write_budget_constraint",
         "quarter_handover_continues",
+        "quarter_start_same_tick",
         "serialize_control_writes",
         "evening_hold_probe",
         "regret_gap_tolerant_issued",

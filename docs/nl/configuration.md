@@ -679,6 +679,17 @@ niet voor nodig.
 
 De eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden nooit gewijzigd.
 
+### Kwartierstart in de grenstick (`quarter_start_same_tick`)
+
+**Standaard: uit.** Geavanceerde opties.
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: vanaf de start van een kwartier tot de grensvernieuwing klaar is (ca. 30 s, hoogstens 120 s) stelt de fysieke tick niets bij en start hij niets. |
+| **AAN** | Bevat het bevroren schema, vóór de grens toegelaten, al een uitvoerbare rij die precies op de grens begint, dan handelt de grenstick direct (geen extra stop- en startpaar). Zonder zo'n rij wacht de tick nog op de vernieuwing. |
+
+De eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden nooit gewijzigd. Zie de diagnostiekpagina voor de oorzaak.
+
 ### Stuurschrijfacties serialiseren (`serialize_control_writes`)
 
 **Standaard: aan.** Geavanceerde opties. Een ontbrekende sleutel telt als aan; alleen een expliciete uit herstelt het oude gedrag.
