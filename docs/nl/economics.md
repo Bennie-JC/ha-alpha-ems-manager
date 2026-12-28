@@ -453,6 +453,22 @@ Slijtage wordt maar één keer geteld, in het totaal.
 
 ---
 
+### Gerealiseerde en prognose-attributen
+
+De terugverdientijd-sensoren (per apparaat en het totaal) tonen twee aparte groepen. De
+**gerealiseerde** groep (`investment_eur`, `realised_net_saving_eur`, `recovered_pct`,
+`annual_return_pct_realised`, `annual_return_reason`) leest alleen verzegelde dagen. De
+**prognose**groep (`forecast`, `forecast_remaining_payback_years`, `forecast_annual_return_pct`,
+`forecast_basis`, `forecast_reason`) is een duidelijk gemarkeerde schatting uit het meelopende
+gemiddelde van de laatste 30 volledige dagen. Redencodes: `insufficient_history`,
+`no_realised_benefit`, `no_investment_configured`. Beide groepen zijn alleen rapportage. Zie
+[Sensoren en entiteiten](entities.md) voor de volledige tabel.
+
+Een bedrag dat niet is ingesteld is onbekend, nooit nul, en er wordt geen prijs voor zonnepanelen
+aangenomen. Alleen het batterijbedrag voedt de slijtagekosten; de andere bedragen zijn alleen
+rapportage. PV- en boilersensoren houden `no_realised_benefit` totdat er een gerealiseerde bron
+voor bestaat.
+
 ## Twee grenzen die je niet moet verwarren
 
 Bij een verkoop gaat er meer uit de batterij dan er bij de meter aankomt, omdat je huis
