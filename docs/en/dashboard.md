@@ -66,7 +66,7 @@ The "Reserve and outages" view also has a "Recovery and reserve" card with the r
 
 ## Net return, savings and payback
 
-The financial view shows, next to the net return cards, a card with the net return after wear and the savings versus no battery and versus self-consumption. The "Payback" card lists the payback in years in total and per device that has an investment amount. Only the battery has a measured return, so a payback that cannot be computed (for example `no_realised_benefit` or `no_investment_configured`) shows the reason text from the `unavailable_reason_text` attribute of the sensor, never a bare unknown.
+The financial view shows, next to the net return cards, a card with the net return after wear and the savings versus no battery and versus self-consumption. The "Payback" card lists the payback in years in total and per device that has an investment amount. Only the battery has a measured return, so a payback that cannot be computed (for example `no_realised_benefit` or `no_investment_configured`) shows the reason text from the `unavailable_reason_text` attribute of the sensor, never a bare unknown. Per component present (solar panels, battery, boiler) an "Investment" card shows the investment, a labelled "Realised" block (net saving, paid back, annual return) and a labelled "Forecast" block (remaining payback time, annual return). Each value is read from the payback sensor's attributes; while the sensor reports none, the card shows its reason (`annual_return_reason`, `forecast_reason` or `unavailable_reason_text`), never an amount of its own.
 
 ```yaml
 type: horizontal-stack

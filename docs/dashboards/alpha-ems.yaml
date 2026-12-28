@@ -713,6 +713,141 @@ views:
   - type: grid
     cards:
     - type: markdown
+      title: 'Investment: Solar panels'
+      content: '- Total investment: {% set v = state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''investment_eur'') -%}{% if v is none -%}{{ state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''annual_return_reason'') | default(state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''unavailable_reason_text''), true) | default(''Cannot be computed (no reason
+        reported)'', true) }}{%- else -%}{{ v }} EUR{%- endif %}
+
+
+        **Realised**
+
+        - Net saving: {% set v = state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''realised_net_saving_eur'') -%}{% if v is none -%}{{ state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''annual_return_reason'') | default(state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''unavailable_reason_text''), true) | default(''Cannot be computed (no reason
+        reported)'', true) }}{%- else -%}{{ v }} EUR{%- endif %}
+
+        - Paid back: {% set v = state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''recovered_pct'') -%}{% if v is none -%}{{ state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''annual_return_reason'') | default(state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''unavailable_reason_text''), true) | default(''Cannot be computed (no reason
+        reported)'', true) }}{%- else -%}{{ v }} %{%- endif %}
+
+        - Annual return: {% set v = state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''annual_return_pct_realised'') -%}{% if v is none -%}{{ state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''annual_return_reason'') | default(state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''unavailable_reason_text''), true) | default(''Cannot be computed (no reason
+        reported)'', true) }}{%- else -%}{{ v }} %{%- endif %}
+
+
+        **Forecast**
+
+        - Remaining payback time: {% set v = state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''forecast_remaining_payback_years'') -%}{% if v is none -%}{{ state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''forecast_reason'') | default(state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''unavailable_reason_text''), true) | default(''Cannot be computed (no reason
+        reported)'', true) }}{%- else -%}{{ v }} years{%- endif %}
+
+        - Annual return: {% set v = state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''forecast_annual_return_pct'') -%}{% if v is none -%}{{ state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''forecast_reason'') | default(state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''unavailable_reason_text''), true) | default(''Cannot be computed (no reason
+        reported)'', true) }}{%- else -%}{{ v }} %{%- endif %}'
+  - type: grid
+    cards:
+    - type: markdown
+      title: 'Investment: Battery'
+      content: '- Total investment: {% set v = state_attr(''sensor.alpha_ems_payback_battery'',
+        ''investment_eur'') -%}{% if v is none -%}{{ state_attr(''sensor.alpha_ems_payback_battery'',
+        ''annual_return_reason'') | default(state_attr(''sensor.alpha_ems_payback_battery'',
+        ''unavailable_reason_text''), true) | default(''Cannot be computed (no reason
+        reported)'', true) }}{%- else -%}{{ v }} EUR{%- endif %}
+
+
+        **Realised**
+
+        - Net saving: {% set v = state_attr(''sensor.alpha_ems_payback_battery'',
+        ''realised_net_saving_eur'') -%}{% if v is none -%}{{ state_attr(''sensor.alpha_ems_payback_battery'',
+        ''annual_return_reason'') | default(state_attr(''sensor.alpha_ems_payback_battery'',
+        ''unavailable_reason_text''), true) | default(''Cannot be computed (no reason
+        reported)'', true) }}{%- else -%}{{ v }} EUR{%- endif %}
+
+        - Paid back: {% set v = state_attr(''sensor.alpha_ems_payback_battery'', ''recovered_pct'')
+        -%}{% if v is none -%}{{ state_attr(''sensor.alpha_ems_payback_battery'',
+        ''annual_return_reason'') | default(state_attr(''sensor.alpha_ems_payback_battery'',
+        ''unavailable_reason_text''), true) | default(''Cannot be computed (no reason
+        reported)'', true) }}{%- else -%}{{ v }} %{%- endif %}
+
+        - Annual return: {% set v = state_attr(''sensor.alpha_ems_payback_battery'',
+        ''annual_return_pct_realised'') -%}{% if v is none -%}{{ state_attr(''sensor.alpha_ems_payback_battery'',
+        ''annual_return_reason'') | default(state_attr(''sensor.alpha_ems_payback_battery'',
+        ''unavailable_reason_text''), true) | default(''Cannot be computed (no reason
+        reported)'', true) }}{%- else -%}{{ v }} %{%- endif %}
+
+
+        **Forecast**
+
+        - Remaining payback time: {% set v = state_attr(''sensor.alpha_ems_payback_battery'',
+        ''forecast_remaining_payback_years'') -%}{% if v is none -%}{{ state_attr(''sensor.alpha_ems_payback_battery'',
+        ''forecast_reason'') | default(state_attr(''sensor.alpha_ems_payback_battery'',
+        ''unavailable_reason_text''), true) | default(''Cannot be computed (no reason
+        reported)'', true) }}{%- else -%}{{ v }} years{%- endif %}
+
+        - Annual return: {% set v = state_attr(''sensor.alpha_ems_payback_battery'',
+        ''forecast_annual_return_pct'') -%}{% if v is none -%}{{ state_attr(''sensor.alpha_ems_payback_battery'',
+        ''forecast_reason'') | default(state_attr(''sensor.alpha_ems_payback_battery'',
+        ''unavailable_reason_text''), true) | default(''Cannot be computed (no reason
+        reported)'', true) }}{%- else -%}{{ v }} %{%- endif %}'
+  - type: grid
+    cards:
+    - type: markdown
+      title: 'Investment: Boiler'
+      content: '- Total investment: {% set v = state_attr(''sensor.alpha_ems_payback_boiler'',
+        ''investment_eur'') -%}{% if v is none -%}{{ state_attr(''sensor.alpha_ems_payback_boiler'',
+        ''annual_return_reason'') | default(state_attr(''sensor.alpha_ems_payback_boiler'',
+        ''unavailable_reason_text''), true) | default(''Cannot be computed (no reason
+        reported)'', true) }}{%- else -%}{{ v }} EUR{%- endif %}
+
+
+        **Realised**
+
+        - Net saving: {% set v = state_attr(''sensor.alpha_ems_payback_boiler'', ''realised_net_saving_eur'')
+        -%}{% if v is none -%}{{ state_attr(''sensor.alpha_ems_payback_boiler'', ''annual_return_reason'')
+        | default(state_attr(''sensor.alpha_ems_payback_boiler'', ''unavailable_reason_text''),
+        true) | default(''Cannot be computed (no reason reported)'', true) }}{%- else
+        -%}{{ v }} EUR{%- endif %}
+
+        - Paid back: {% set v = state_attr(''sensor.alpha_ems_payback_boiler'', ''recovered_pct'')
+        -%}{% if v is none -%}{{ state_attr(''sensor.alpha_ems_payback_boiler'', ''annual_return_reason'')
+        | default(state_attr(''sensor.alpha_ems_payback_boiler'', ''unavailable_reason_text''),
+        true) | default(''Cannot be computed (no reason reported)'', true) }}{%- else
+        -%}{{ v }} %{%- endif %}
+
+        - Annual return: {% set v = state_attr(''sensor.alpha_ems_payback_boiler'',
+        ''annual_return_pct_realised'') -%}{% if v is none -%}{{ state_attr(''sensor.alpha_ems_payback_boiler'',
+        ''annual_return_reason'') | default(state_attr(''sensor.alpha_ems_payback_boiler'',
+        ''unavailable_reason_text''), true) | default(''Cannot be computed (no reason
+        reported)'', true) }}{%- else -%}{{ v }} %{%- endif %}
+
+
+        **Forecast**
+
+        - Remaining payback time: {% set v = state_attr(''sensor.alpha_ems_payback_boiler'',
+        ''forecast_remaining_payback_years'') -%}{% if v is none -%}{{ state_attr(''sensor.alpha_ems_payback_boiler'',
+        ''forecast_reason'') | default(state_attr(''sensor.alpha_ems_payback_boiler'',
+        ''unavailable_reason_text''), true) | default(''Cannot be computed (no reason
+        reported)'', true) }}{%- else -%}{{ v }} years{%- endif %}
+
+        - Annual return: {% set v = state_attr(''sensor.alpha_ems_payback_boiler'',
+        ''forecast_annual_return_pct'') -%}{% if v is none -%}{{ state_attr(''sensor.alpha_ems_payback_boiler'',
+        ''forecast_reason'') | default(state_attr(''sensor.alpha_ems_payback_boiler'',
+        ''unavailable_reason_text''), true) | default(''Cannot be computed (no reason
+        reported)'', true) }}{%- else -%}{{ v }} %{%- endif %}'
+  - type: grid
+    cards:
+    - type: markdown
       title: Six figures separated
       content: '**Realised (metered, cash)**
 
