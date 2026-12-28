@@ -1441,8 +1441,15 @@ def plan_dispatch_arm(
     cutoff_soc_percent: int,
     duration_minutes: int,
     pv_enabled: bool = True,
+    interim_power_kw: float | None = None,
 ) -> tuple[CommandStep, ...]:
     """Return stage two of a Dispatch arm: parameters settled, **enable last**.
+
+    ``interim_power_kw`` (option ``execution_safe_start_order``, default ``None``):
+    when given, the power is written once *before* the mode, so a mode switch over
+    an enabled dispatch never meets a stale power. Callers pass the new row's
+    value or 0, never a larger magnitude or the opposite sign. ``None`` keeps the
+    beta.113 order.
 
     Stage one is the ownership claim, which is :func:`plan_marker_claim` and is
     shared with the helper path -- the marker is not part of either surface.
@@ -1456,7 +1463,11 @@ def plan_dispatch_arm(
     and a previous run of ours may have left it off; re-asserting one boolean is
     cheaper than reasoning about who set it last.
     """
+    interim: list[CommandStep] = []
+    if interim_power_kw is not None:
+        interim = [CommandStep(*SERVICE_SET_VALUE, DISPATCH_POWER, interim_power_kw)]
     return (
+        *interim,
         dispatch_mode_step(mode, planning_mode_labels(mode_labels)),
         CommandStep(*SERVICE_SET_VALUE, DISPATCH_POWER, power_kw),
         CommandStep(*SERVICE_SET_VALUE, DISPATCH_CUTOFF_SOC, float(cutoff_soc_percent)),
