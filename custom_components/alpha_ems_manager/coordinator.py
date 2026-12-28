@@ -6102,7 +6102,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 }
             )
             del self._live_hold_conflicts[:-MAX_ABORTED_CAMPAIGNS_REMEMBERED]
-        except Exception:  # noqa: BLE001 - a shadow record must never break the tick
+        except Exception:  # a shadow record must never break the tick
             _LOGGER.debug("live hold shadow check failed", exc_info=True)
 
     @callback
@@ -6136,7 +6136,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     }
                 )
             del self._live_hold_conflicts[:-MAX_ABORTED_CAMPAIGNS_REMEMBERED]
-        except Exception:  # noqa: BLE001 - a shadow record must never break the step
+        except Exception:  # a shadow record must never break the step
             _LOGGER.debug("reserve hold shadow check failed", exc_info=True)
 
     @property
