@@ -8,7 +8,7 @@ starts at the boundary hands over without a stop write. Everything else stops.
 from __future__ import annotations
 
 import dataclasses
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -25,8 +25,14 @@ from custom_components.alpha_ems_manager.const import (
     TICK_STOPPED_QUARTER_EXPIRED,
 )
 from custom_components.alpha_ems_manager.coordinator import SourceConfig
+from custom_components.alpha_ems_manager.ems.execution.translate import (
+    plan_to_quarter_rows,
+)
+from custom_components.alpha_ems_manager.ems_bridge import solve_joint_gated
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
+from .ems.lp_scenario_helpers import STEPS_PER_DAY as N
+from .ems.lp_scenario_helpers import battery, make_problem
 from .forecast_helpers import NORMAL, local
 from .test_beta24_live_charge import LiveSurface, owned_live_charge
 from .test_beta27_quarter_execution import install, quarter_at
@@ -35,6 +41,18 @@ pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
 #: Night fixture: evening discharge 20:30-21:00, tick 60 s after the 20:45 boundary.
 _NIGHT_TICK = (20, 46)
+
+
+#: The send sequence of a boundary stop, as beta.113 wrote it. Option absent and
+#: option at its default must both reproduce it exactly.
+_BETA113_STOP_SEQUENCE = [
+    ("turn_off", "input_boolean.alphaess_helper_dispatch", None),
+    ("set_value", "input_number.alphaess_helper_dispatch_power", 0.0),
+    ("set_value", "input_number.alphaess_helper_dispatch_duration", 5.0),
+    ("set_value", "input_number.alphaess_helper_dispatch_cutoff_soc", 4.0),
+    ("turn_on", "input_boolean.alphaess_helper_dispatch_pv_switch", None),
+    ("turn_off", "input_boolean.alpha_ems_dispatch_owner", None),
+]
 
 
 @pytest.fixture
@@ -128,6 +146,9 @@ async def test_night_option_absent_and_default_give_the_same_stop_sequence(
         successor_kwh=0.01,
         successor_executable=False,
         carried=carried,
+    )
+    assert [(x.service, x.entity_id, x.value) for x in live_surface.sent] == (
+        _BETA113_STOP_SEQUENCE
     )
     assert reason == TICK_STOPPED_QUARTER_EXPIRED
     assert writes >= 1
@@ -344,3 +365,57 @@ async def test_replay_evening_export_stop_60s_after_boundary(
     else:
         assert coordinator._tick_outcome.reason == TICK_STOPPED_QUARTER_EXPIRED
         assert len(live_surface.sent) > writes
+
+
+def _night_problem():
+    """Evening discharge, cheap night charge, hold: one day starting at 18:00."""
+    price = []
+    for q in range(N):
+        hour = (18 + q // 4) % 24
+        price.append(0.40 if hour in (18, 19, 20) else 0.06 if 1 <= hour < 5 else 0.18)
+    export = [max(0.0, x - 0.03) for x in price]
+    return make_problem(
+        price,
+        export,
+        [0.15] * N,
+        [0.0] * N,
+        battery(capacity_kwh=8.0, wear=0.0),
+        6.0,
+    )
+
+
+def _plan_fingerprint(plan, problem):
+    rows = plan_to_quarter_rows(plan, datetime(2027, 1, 5, 18, 0, tzinfo=UTC))
+    return {
+        "rows": [
+            (r.start.isoformat(), r.action, round(r.battery_kwh, 6)) for r in rows
+        ],
+        "reserve_min_soc_frac": problem.battery.min_soc_frac,
+        "end_soc_kwh": round(plan.end_soc_kwh, 6),
+        "wear": problem.battery.wear_eur_per_dc_kwh,
+        "objective": round(plan.objective_eur, 6),
+    }
+
+
+@pytest.mark.parametrize("option", [None, False, True])
+def test_night_plan_is_identical_with_option_absent_default_and_on(option) -> None:
+    """AC-6: the real LP on a night fixture; rows and reserve do not move.
+
+    ``quarter_handover_continues`` lives in execution only: the planner never
+    reads it, so one real ``solve_joint_gated`` on the same Problem must give the
+    same charge, discharge and hold rows and the same reserve whatever the option
+    is. The fixture really has all three row kinds, so the comparison is not empty.
+    """
+    config = SourceConfig.__dataclass_fields__["quarter_handover_continues"]
+    assert config.default is False
+    problem = _night_problem()
+    plan = solve_joint_gated(problem, time_limit_s=10.0)
+    got = _plan_fingerprint(plan, problem)
+    baseline = _plan_fingerprint(
+        solve_joint_gated(_night_problem(), time_limit_s=10.0), _night_problem()
+    )
+    actions = {action for _, action, _ in got["rows"]}
+    assert {"charge", "export", "hold"} <= actions
+    assert got == baseline
+    # The night's reserve is the configured floor, unchanged by the option.
+    assert got["reserve_min_soc_frac"] == 0.0
