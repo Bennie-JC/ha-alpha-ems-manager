@@ -6066,9 +6066,9 @@ LEDGER_BASES: Final = (
 #: ``no_counterfactual_evidence`` means no load or production series reached the
 #: window at all, so there is nothing to compare against.
 #: ``export_price_missing_on_spilled_intervals`` means an interval spilled production
-#: with no sell price recorded: the counterfactual export volume accumulates there
-#: and its revenue does not, which understates the export component by exactly the
-#: amount it overstates the shifting one. ``interval_coverage_incomplete`` means
+#: with no sell price recorded: that interval is left out of the whole counterfactual
+#: and only counted, so the export component and the shifting one would not be
+#: like for like and are withheld. ``interval_coverage_incomplete`` means
 #: actual cash was accumulated over more intervals than the counterfactual reached,
 #: so the two sides are not like for like.
 DECOMPOSITION_UNAVAILABLE_NO_EVIDENCE: Final = "no_counterfactual_evidence"
