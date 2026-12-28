@@ -1267,7 +1267,7 @@ _PERIOD_EXTRA_FIELDS = tuple(
 #: Euro fields and measured flows a month or year record sums.
 PERIOD_SUM_FIELDS = (*NUMERIC_FIELDS, *_PERIOD_EXTRA_FIELDS, *FLOW_FIELDS)
 #: Euro fields that decide whether a day carries any financial data at all.
-_PERIOD_EURO_FIELDS = (*NUMERIC_FIELDS, *AGGREGATE_EXTRA_FIELDS)
+_PERIOD_EURO_FIELDS = (*NUMERIC_FIELDS, *_PERIOD_EXTRA_FIELDS)
 
 
 def _period_round(value: float | None) -> float | None:
