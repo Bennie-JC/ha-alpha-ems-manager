@@ -228,6 +228,28 @@ _PAYBACK_ROWS: tuple[tuple[str, str, str | None], ...] = (
     (const.SENSOR_PAYBACK_HEAT_PUMP, "payback_heat_pump", "has_heating_cooling"),
 )
 
+#: Six separated figures (flat attributes of ``net_return_after_wear``), in
+#: row order. Names match ``sensor_provider.SIX_FIGURE_NAMES``.
+_SIX_FIGURE_NAMES: tuple[str, ...] = (
+    "bill_saving_eur",
+    "wear_cost_eur",
+    "net_return_eur",
+    "solar_benefit_eur",
+    "battery_benefit_eur",
+    "ems_extra_eur",
+)
+_SIX_FIGURE_SCOPES: tuple[str, ...] = ("day", "month", "year")
+
+#: One value of a six-figure row: the attribute, else its reason, else ``-``.
+_SIX_FIGURE_VALUE = (
+    "{{ state_attr('@E@', '@SCOPE@_@FIGURE@') "
+    "| default(state_attr('@E@', '@SCOPE@_@FIGURE@_reason'), true) "
+    "| default('-', true) }}"
+)
+
+#: One row: label, the three values and the short explanation.
+_SIX_FIGURE_ROW = "**@LABEL@:** @VALUES@\n\n_@EXPLAIN@_"
+
 _RESERVE_STATUS_TEMPLATE = """\
 **@LABEL_LEVEL@:** {{ state_attr('@E@', 'level') | default('-', true) }}
 
@@ -392,6 +414,31 @@ def _fill(template: str, values: dict[str, str]) -> str:
     for name, value in values.items():
         template = template.replace(f"@{name}@", value)
     return template
+
+
+def _six_figures_card(entity: str, t: TitleLookup) -> dict[str, Any]:
+    """One markdown block: six rows, each with day / month / year values."""
+    rows = []
+    for figure in _SIX_FIGURE_NAMES:
+        values = " / ".join(
+            _fill(_SIX_FIGURE_VALUE, {"E": entity, "SCOPE": scope, "FIGURE": figure})
+            for scope in _SIX_FIGURE_SCOPES
+        )
+        rows.append(
+            _fill(
+                _SIX_FIGURE_ROW,
+                {
+                    "LABEL": t(f"six_{figure}"),
+                    "VALUES": values,
+                    "EXPLAIN": t(f"six_{figure}_explain"),
+                },
+            )
+        )
+    return {
+        "type": "markdown",
+        "title": t("card_six_figures"),
+        "content": f"{t('six_figures_header')}\n\n" + "\n\n".join(rows),
+    }
 
 
 def _expected_ev_cards(
@@ -1133,6 +1180,9 @@ def build_dashboard(
                 "content": "\n\n".join(payback_rows),
             }
         )
+    six_entity = e(const.SENSOR_NET_RETURN_AFTER_WEAR)
+    if six_entity is not None:
+        financial.append(_six_figures_card(six_entity, t))
     if profile.has_battery:
         financial.append(
             _entities(
