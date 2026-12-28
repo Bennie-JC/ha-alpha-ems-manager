@@ -218,10 +218,17 @@ def _coordinator(sent: list, intent: str, *, stop_lands: bool = True):
     coord = object.__new__(coord_mod.AlphaEmsCoordinator)
     coord._discharge_cutoff_readback = lambda: 4
     coord.config = SimpleNamespace(
-        battery_capacity_kwh=None, battery_max_discharge_kw=None
+        battery_capacity_kwh=None,
+        battery_max_discharge_kw=None,
+        # Default-off execution options the stop path reads (all off = beta.113).
+        execution_stop_wait_dispatch_inactive=False,
+        execution_hold_after_charge_stop=False,
     )
     # An unreadable SoC keeps the hold; the release margins have their own tests.
     coord._read_soc_percent = lambda: None
+    # The stop evidence (#2384) and the stop-hold gap (#4697) read live flows.
+    coord._live_kw = lambda: None
+    coord._quarter = None
     coord.store = SimpleNamespace(
         execution_record={"intent": intent, "action": None},
         floor_hold=None,
