@@ -1354,6 +1354,15 @@ POST_STOP_PEAK_SAMPLE_S: Final = 1
 #: Peak (W) above which a closed record is flagged ``post_stop_discharge_spike``.
 POST_STOP_PEAK_FLAG_W: Final = 2000
 MAX_POST_STOP_PEAKS_REMEMBERED: Final = 32
+#: Bound of the ``execution.stop_hold_gap`` records (shadow, recorded with
+#: ``execution_post_stop_peak_shadow``).
+MAX_STOP_HOLD_GAPS_REMEMBERED: Final = 20
+#: Option (default off, D-0480): after an own charge row stops and the next
+#: quarter is a hold, arm the volatile dispatch hold at once instead of leaving the
+#: inverter in self-consumption until the hold write. A financially better
+#: self-consumption phase is a planner decision, never a side effect of this option.
+CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP: Final = "execution_hold_after_charge_stop"
+DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP: Final = False
 
 #: Anchor the plan start to the SoC at the start of the running quarter (default
 #: off). Plumbing only: nothing reads it yet, so the plan does not depend on it.
