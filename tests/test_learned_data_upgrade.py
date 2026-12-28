@@ -656,9 +656,11 @@ async def test_finance_days_document_survives_upgrade(
     from custom_components.alpha_ems_manager.ems.insight.day_history import (
         CYCLE_FIELDS,
     )
+    from custom_components.alpha_ems_manager.ems_finance_day_store import V3_FIELDS
 
     if version == 1:
         days = {d: {**dict.fromkeys(CYCLE_FIELDS), **row} for d, row in days.items()}
+    days = {d: {**dict.fromkeys(V3_FIELDS), **row} for d, row in days.items()}
     store = FinanceDayStore(hass, "E")
     await store.async_load()
     assert {d: store.get_row(d) for d in store.days()} == days
@@ -666,3 +668,29 @@ async def test_finance_days_document_survives_upgrade(
     again = FinanceDayStore(hass, "E")
     await again.async_load()
     assert {d: again.get_row(d) for d in again.days()} == days
+
+
+async def test_finance_days_v2_survives_upgrade_restart(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    from custom_components.alpha_ems_manager.ems_finance_day_store import (
+        V3_FIELDS,
+        FinanceDayStore,
+    )
+
+    key = f"{DOMAIN}.E.finance_days"
+    old = {"date": "2026-08-01", "planned_net_cost_eur": 3.0, "tariff": "a:b"}
+    hass_storage[key] = {
+        "version": 2,
+        "minor_version": 1,
+        "key": key,
+        "data": {"days": {"2026-08-01": copy.deepcopy(old)}},
+    }
+    store = FinanceDayStore(hass, "E")
+    await store.async_load()
+    await store.async_flush()
+    again = FinanceDayStore(hass, "E")
+    await again.async_load()
+    row = again.get_row("2026-08-01") or {}
+    assert all(row[k] == v for k, v in old.items())
+    assert all(row[name] is None for name in V3_FIELDS)

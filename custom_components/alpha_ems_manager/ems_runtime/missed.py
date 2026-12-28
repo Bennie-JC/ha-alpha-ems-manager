@@ -29,6 +29,7 @@ from ..ems.insight.daily_evaluation import (
 )
 from ..ems.insight.daily_evaluation import read_record as read_evaluation_record
 from ..ems.insight.day_history import (
+    DATA_SOURCE_SEALED,
     EVALUATION_FIELDS,
     evaluation_fields,
     missed_split_fields,
@@ -316,6 +317,25 @@ def apply_planned_cost(coord: Any, day: date | str) -> bool:
         return bool(finance.complete_planned_cost(iso, value, reason))
     except Exception:
         _LOGGER.debug("Planned cost of %s not stored", day, exc_info=True)
+        return False
+
+
+def apply_regime(coord: Any, day: date | str) -> bool:
+    """Store ``regime`` and ``data_source = sealed`` in the row of ``day``.
+
+    Only an absent value is filled (an existing one is never overwritten); the
+    regime comes from the local date alone. Never raises.
+    """
+    try:
+        finance = getattr(coord, "finance_day_store", None)
+        if finance is None:
+            return False
+        local = day if isinstance(day, date) else date.fromisoformat(str(day))
+        iso = local.isoformat()
+        fields = {"regime": _regime_of(local), "data_source": DATA_SOURCE_SEALED}
+        return bool(finance.complete_extra_fields(iso, fields))
+    except Exception:
+        _LOGGER.debug("Regime of %s not stored", day, exc_info=True)
         return False
 
 

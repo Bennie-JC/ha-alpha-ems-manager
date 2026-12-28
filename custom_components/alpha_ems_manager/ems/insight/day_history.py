@@ -52,12 +52,25 @@ REQUIRED_FIELDS = (
     "cycles",
     "missed_eur",
 )
+#: Day benefit figures (EUR) of the overview: panel benefit (a), battery benefit
+#: (b), extra EMS benefit (c) and export revenue. ``None`` (never 0) until a
+#: caller supplies them.
+BENEFIT_FIELDS = (
+    "pv_benefit_eur",
+    "battery_benefit_eur",
+    "ems_extra_eur",
+    "export_revenue_eur",
+)
+#: Text fields of the v3 row: where the figures came from and how complete they are.
+DATA_SOURCE_SEALED = "sealed"
+DATA_SOURCE_RECONSTRUCTED = "reconstructed"
 #: Extra fields that ``aggregate()`` also sums (None when no day has a value).
 AGGREGATE_EXTRA_FIELDS = (
     "cash_saving_eur",
     "stored_value_eur",
     "net_result_eur",
     "conversion_loss_eur",
+    *BENEFIT_FIELDS,
 )
 #: Measured day flows (kWh); stored on the row, never summed or required.
 FLOW_FIELDS = (
@@ -201,6 +214,11 @@ EXTRA_FIELDS = (
     # cycle still open at the day end. ``None`` (never 0) on an old row or
     # when no detector ran; the net yield is ``None`` when any cycle's is.
     *CYCLE_FIELDS,
+    # Day benefit figures (version 3): ``None`` until a caller supplies them, then
+    # where the row came from (``sealed`` or ``reconstructed``) and its coverage.
+    *BENEFIT_FIELDS,
+    "data_source",
+    "coverage",
 )
 #: Extra fields that hold a small dict (decoded as stored, never summed).
 DICT_EXTRA_FIELDS = (
@@ -214,7 +232,14 @@ BOOL_EXTRA_FIELDS = ("end_inventory_unequal",)
 #: Extra fields that hold a list of small dicts.
 LIST_EXTRA_FIELDS = ("cycle_details",)
 #: Extra fields that hold text; the integer counts are ``COUNT_EXTRA_FIELDS``.
-TEXT_EXTRA_FIELDS = ("sum_check", "price_source", "tariff", "regime")
+TEXT_EXTRA_FIELDS = (
+    "sum_check",
+    "price_source",
+    "tariff",
+    "regime",
+    "data_source",
+    "coverage",
+)
 COUNT_EXTRA_FIELDS = (
     "priced_quarters",
     "expected_quarters",
@@ -253,6 +278,8 @@ _NO_REASON_EXTRAS = (
     *DISCHARGE_FIELDS,
     *FLOW_FIELDS,
     *CYCLE_FIELDS,
+    "data_source",
+    "coverage",
 )
 REASON_MISSING = "missing"
 
@@ -408,6 +435,15 @@ class FinanceDay:
     cycle_net_yield_eur: float | None = None
     cycle_details: list[dict[str, Any]] | None = None
     cycle_carry: dict[str, Any] | None = None
+    #: Day benefit in EUR (``BENEFIT_FIELDS``): panels (a), battery (b), extra
+    #: EMS benefit (c) and export revenue. ``None`` (never 0) when not supplied.
+    pv_benefit_eur: float | None = None
+    battery_benefit_eur: float | None = None
+    ems_extra_eur: float | None = None
+    export_revenue_eur: float | None = None
+    #: ``sealed`` or ``reconstructed``, and a free coverage label; ``None`` if unknown.
+    data_source: str | None = None
+    coverage: str | None = None
     #: Execution cost per fault cause (EUR); empty when none or unavailable.
     fault_causes: dict[str, float] = field(default_factory=dict)
     reasons: dict[str, str] = field(default_factory=dict)
@@ -815,6 +851,10 @@ def build_day_row(
     discharge_value_eur: float | None = None,
     discharge_wear_eur: float | None = None,
     discharge_saving_eur: float | None = None,
+    pv_benefit_eur: float | None = None,
+    battery_benefit_eur: float | None = None,
+    ems_extra_eur: float | None = None,
+    export_revenue_eur: float | None = None,
 ) -> FinanceDay:
     """The row of one day.
 
@@ -954,6 +994,15 @@ def build_day_row(
 
     for name in CYCLE_FIELDS:
         extras[name] = (cycle_fields or {}).get(name)
+    # Benefit figures: stored only when a caller passes them; else None + reason.
+    for name, raw in zip(
+        BENEFIT_FIELDS,
+        (pv_benefit_eur, battery_benefit_eur, ems_extra_eur, export_revenue_eur),
+        strict=True,
+    ):
+        extras[name] = _finite(raw)
+        if extras[name] is None:
+            reasons[name] = REASON_NO_INPUT
 
     causes = _clean_causes(fault_causes)
     if not causes and fault_causes_reason:

@@ -32,6 +32,7 @@ from .const import (
 )
 from .ems.insight.day_history import (
     BACKFILL_PREFIX,
+    BENEFIT_FIELDS,
     CYCLE_FIELDS,
     DICT_EXTRA_FIELDS,
     EVALUATION_FIELDS,
@@ -73,6 +74,7 @@ WEAR_COMPLETION_FIELDS = (
 _LATE_FIELDS = (
     "shadow_missed",
     "regime",
+    "data_source",
     "tax_year",
     "planned_net_cost_eur",
     *CYCLE_FIELDS,
@@ -94,6 +96,9 @@ _LATE_FIELDS = (
     *FLOW_FIELDS,
     *IDLE_RESIDUAL_FIELDS,
 )
+
+#: Keys the version 3 migration adds as ``None`` to every stored row.
+V3_FIELDS = (*BENEFIT_FIELDS, "regime", "data_source", "coverage")
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -117,6 +122,15 @@ class _FinanceBackend(Store[dict[str, Any]]):
                 for row in days.values():
                     if isinstance(row, dict):
                         for name in CYCLE_FIELDS:
+                            row.setdefault(name, None)
+        if old_major_version < 3:
+            # Version 3 adds the benefit, source and coverage fields: old rows
+            # carry ``None`` (unknown), never 0. ``regime`` already exists.
+            days = old_data.get("days") if isinstance(old_data, dict) else None
+            if isinstance(days, dict):
+                for row in days.values():
+                    if isinstance(row, dict):
+                        for name in V3_FIELDS:
                             row.setdefault(name, None)
         return old_data
 

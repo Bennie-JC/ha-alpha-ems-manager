@@ -1136,3 +1136,22 @@ def test_planned_cost_diagnosis_does_not_change_the_stored_row() -> None:
     before = repr(_split_row(coord))
     _planned_diag(coord)
     assert repr(_split_row(coord)) == before
+
+
+def test_apply_regime_fills_once() -> None:
+    coord = _finance_coord()
+    store = coord.finance_day_store
+    iso = DAY.isoformat()
+    assert missed_mod.apply_regime(coord, iso) is True
+    row = store.get_row(iso)
+    assert row["regime"] == missed_mod.regime_of(DAY)
+    assert row["data_source"] == "sealed"
+    # A second call and a different stored value are not overwritten.
+    assert missed_mod.apply_regime(coord, iso) is False
+    store._days[iso]["regime"] = "custom"
+    assert missed_mod.apply_regime(coord, iso) is False
+    assert store.get_row(iso)["regime"] == "custom"
+    assert missed_mod.regime_of(date(2026, 12, 31)) != missed_mod.regime_of(
+        date(2027, 1, 1)
+    )
+    assert missed_mod.apply_regime(coord, "2020-01-01") is False  # unknown day
