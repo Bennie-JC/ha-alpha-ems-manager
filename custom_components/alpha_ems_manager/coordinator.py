@@ -233,6 +233,7 @@ from .const import (
     CONF_EV_KWH_DAY_OVERRIDE,
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_POWER_ENTITY,
+    CONF_EVENING_HOLD_PROBE,
     CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
     CONF_EXECUTION_POST_STOP_PEAK_SHADOW,
     CONF_EXECUTION_SAFE_START_ORDER,
@@ -349,6 +350,7 @@ from .const import (
     DEFAULT_EMERGENCY_TARGET_WINTER,
     DEFAULT_EMERGENCY_WINTER_END_MONTH,
     DEFAULT_EMERGENCY_WINTER_START_MONTH,
+    DEFAULT_EVENING_HOLD_PROBE,
     DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
     DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW,
     DEFAULT_EXECUTION_SAFE_START_ORDER,
@@ -2386,6 +2388,8 @@ class SourceConfig:
     hold_value_worthy: bool = False
     #: Forbid the holds the write budget cannot carry out in the LP (default off).
     write_budget_constraint: bool = False
+    #: Shadow probe of the evening hold (four extra solves per run, default off).
+    evening_hold_probe: bool = False
     #: Days of price history to keep; 0 means unlimited.
     price_retention_days: int = DEFAULT_PRICE_RETENTION_DAYS
     #: Log and count the command list at the send site instead of writing.
@@ -2644,6 +2648,9 @@ class SourceConfig:
             ),
             write_budget_constraint=bool(
                 value(CONF_WRITE_BUDGET_CONSTRAINT, DEFAULT_WRITE_BUDGET_CONSTRAINT)
+            ),
+            evening_hold_probe=bool(
+                value(CONF_EVENING_HOLD_PROBE, DEFAULT_EVENING_HOLD_PROBE)
             ),
             price_retention_days=_retention_days(value(CONF_PRICE_RETENTION_DAYS)),
             dry_run=bool(value(CONF_DRY_RUN, DEFAULT_DRY_RUN)),

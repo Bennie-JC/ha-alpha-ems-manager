@@ -694,6 +694,17 @@ With the option on, the plan's discharge power limit also gets the same 5 % marg
 
 The option only removes holds. The emergency reserve floor, the inverter's own 10 % discharge cutoff and the inverter registers are never changed. The two costs are shown in `write_feasibility.lp_constraint` of the diagnostics.
 
+### Evening hold probe (`evening_hold_probe`)
+
+**Default: off.** Advanced options. Shadow only: nothing the probe computes is ever applied.
+
+| | |
+|---|---|
+| **OFF** | No extra solve happens; the plan and the diagnostics are as before. |
+| **ON** | After each planner run the same problem is solved four more times: with the charge-ceiling envelope off, with the hold threshold at 0, with the terminal value replaced by a constant slope (the first-segment slope of the real one), and with all three combined. Per variant the diagnostics record the plan cost, the cost difference against the plan in use, the evening hold in kWh above the reserve and the end SoC. This costs four extra solves per run. |
+
+The probe measures why the battery can stay above the reserve in the evening; it proves no fix. The reserve, the inverter's own 10 % discharge cutoff and the registers are never touched. The record is `write_feasibility.evening_hold_probe` in the diagnostics.
+
 ### Battery investment (gross)
 
 **What do I enter?** What your battery cost, including tax and installation.

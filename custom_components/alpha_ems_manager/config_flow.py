@@ -143,6 +143,7 @@ from .const import (
     CONF_EV_SHADOW_JOINT_ENABLED,
     CONF_EV_SOC_AGE_ENTITY,
     CONF_EV_SOC_MAX_AGE_MIN,
+    CONF_EVENING_HOLD_PROBE,
     CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
     CONF_EXECUTION_POST_STOP_PEAK_SHADOW,
     CONF_EXECUTION_SAFE_START_ORDER,
@@ -276,6 +277,7 @@ from .const import (
     DEFAULT_EV_REQUIRE_EXIT_CHECKS,
     DEFAULT_EV_REQUIRED_ENERGY_KWH,
     DEFAULT_EV_SHADOW_JOINT_ENABLED,
+    DEFAULT_EVENING_HOLD_PROBE,
     DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
     DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW,
     DEFAULT_EXECUTION_SAFE_START_ORDER,
@@ -4649,6 +4651,12 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_EVENING_HOLD_PROBE,
+                    default=bool(
+                        current(CONF_EVENING_HOLD_PROBE, DEFAULT_EVENING_HOLD_PROBE)
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_REGRET_GAP_TOLERANT_ISSUED,
                     default=bool(
                         current(
@@ -4737,6 +4745,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_WRITE_BUDGET_CONSTRAINT in user_input:
                     merged[CONF_WRITE_BUDGET_CONSTRAINT] = bool(
                         user_input[CONF_WRITE_BUDGET_CONSTRAINT]
+                    )
+                if CONF_EVENING_HOLD_PROBE in user_input:
+                    merged[CONF_EVENING_HOLD_PROBE] = bool(
+                        user_input[CONF_EVENING_HOLD_PROBE]
                     )
                 if CONF_REGRET_GAP_TOLERANT_ISSUED in user_input:
                     merged[CONF_REGRET_GAP_TOLERANT_ISSUED] = bool(

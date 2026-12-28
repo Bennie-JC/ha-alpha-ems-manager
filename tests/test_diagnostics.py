@@ -6271,6 +6271,7 @@ _WF_KEYS = {
     "lp_constraint",
     "hold_gate_benefit_shadow",
     "lp_shadow",
+    "evening_hold_probe",
 }
 _LP_KEYS = {"enabled", "solves", "cost_with", "cost_without"}
 
@@ -6870,3 +6871,38 @@ def test_planned_cost_diagnosis_entry_keys_and_missing_input() -> None:
     assert per_day[1]["previous_reason"] == "no_issued_plan"
     assert per_day[1]["missing_input"] == "unknown"
     assert counts == {"has_value": 1, "no_input": 1}
+
+
+async def test_evening_hold_probe_reaches_the_diagnostics_payload(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A populated probe record is exported (numbers only), None before a run."""
+    runner = setup_integration.runtime_data.ems_shadow
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["write_feasibility"]["evening_hold_probe"] is None
+    entry = {
+        "plan_cost_eur": 1.5,
+        "cost_difference_eur": -0.25,
+        "evening_hold_kwh": 0.0,
+        "end_soc_kwh": 4.0,
+    }
+    runner.evening_hold_probe = {
+        "solves": 4,
+        "envelope_already_off": True,
+        "terminal_slope_available": True,
+        "baseline": {
+            "plan_cost_eur": 1.75,
+            "evening_hold_kwh": 2.9,
+            "end_soc_kwh": 4.0,
+        },
+        "variants": {"envelope_off": entry, "combined": None},
+        "entity_id": "sensor.dropped",
+    }
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["write_feasibility"]["evening_hold_probe"]
+    assert block["solves"] == 4
+    assert block["envelope_already_off"] is True
+    assert block["baseline"]["evening_hold_kwh"] == 2.9
+    assert block["variants"]["envelope_off"] == entry
+    assert block["variants"]["combined"] is None
+    assert "entity_id" not in block
