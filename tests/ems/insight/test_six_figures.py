@@ -95,3 +95,45 @@ def test_two_regimes_reported_separately() -> None:
 def test_no_days() -> None:
     out = six_figures([], _regime)
     assert out["day"]["value"] is None and out["day"]["reason"]
+
+
+def test_new_scopes_in_january_use_previous_december_and_year() -> None:
+    days = [
+        _day("2025-12-31"),
+        _day("2025-12-30"),
+        _day("2025-06-01"),
+        _day("2026-01-02"),
+        _day("2026-01-01"),
+    ]
+    out = six_figures(days, _regime)
+    assert out["day"]["to"] == "2026-01-02"
+    assert out["yesterday"]["from"] == out["yesterday"]["to"] == "2026-01-01"
+    assert out["last_month"]["from"] == "2025-12-30"
+    assert out["last_month"]["to"] == "2025-12-31"
+    assert out["last_year"]["from"] == "2025-06-01"
+    assert out["last_year"]["to"] == "2025-12-31"
+    assert out["lifetime"]["from"] == "2025-06-01"
+    assert out["lifetime"]["to"] == "2026-01-02"
+    block = out["lifetime"]["by_regime"]["old"]
+    assert block["days"] == 5
+    assert block["bill_saving_eur"]["value"] == 10.0
+
+
+def test_empty_new_scopes_are_none_with_reason_never_zero() -> None:
+    out = six_figures([_day("2026-03-01")], _regime)
+    for scope in ("yesterday", "last_month", "last_year"):
+        assert out[scope]["value"] is None
+        assert out[scope]["reason"]
+        assert "by_regime" not in out[scope]
+    assert out["lifetime"]["by_regime"]["old"]["days"] == 1
+    empty = six_figures([], _regime)
+    for scope in ("yesterday", "last_month", "last_year", "lifetime"):
+        assert empty[scope]["value"] is None and empty[scope]["reason"]
+
+
+def test_yesterday_is_calendar_day_before_newest_not_previous_row() -> None:
+    out = six_figures([_day("2026-03-05"), _day("2026-03-03")], _regime)
+    assert out["yesterday"]["value"] is None
+    out = six_figures([_day("2026-03-01"), _day("2026-02-28")], _regime)
+    assert out["yesterday"]["from"] == "2026-02-28"
+    assert out["last_month"]["to"] == "2026-02-28"
