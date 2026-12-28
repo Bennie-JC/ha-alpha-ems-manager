@@ -29,6 +29,9 @@ KEYS = {
     "above_ceiling",
     "window_closed",
     "write_kind",
+    "previous_level",
+    "direction",
+    "first_above_ceiling_after_s",
     "peak_export_kw",
     "samples_above_ceiling",
     "seconds_above_ceiling",
@@ -367,3 +370,73 @@ async def test_ac6_default_config_plan_and_reserve_writes_unchanged(
     writes_b, dict_b = await run(False)
     assert writes_a == writes_b and writes_a
     assert dict_a == dict_b
+
+
+async def _write_pair(w, first, second, gap=2000.0):
+    """Two real writes ``gap`` s apart (levels follow ``reserve_pct``)."""
+    await _step(w, 1000.0, reserve=first, battery_power_kw=0.0, ceiling_kw=10.0)
+    await _step(w, 1000.0 + gap, reserve=second, battery_power_kw=0.0, ceiling_kw=10.0)
+
+
+async def test_direction_lowering_with_spike_timing(armed_constants) -> None:  # noqa: F811
+    hub = FakeHub()
+    w = _writer(hub)
+    await _write_pair(w, 100.0, 40.0)
+    assert [lvl for _, lvl in hub.writes] == [100, 40]
+    t0 = 3000.0
+    await _step(w, t0 + 2.3, reserve=40.0, battery_power_kw=10.5, ceiling_kw=10.0)
+    p = w.snapshot()["post_write_peak"]
+    assert p["previous_level"] == 100
+    assert p["direction"] == "lowering"
+    assert p["write_level"] == 40
+    assert p["first_above_ceiling_after_s"] == pytest.approx(2.3, abs=0.01)
+    # a later, higher sample does not move the first-above time
+    await _step(w, t0 + 9.0, reserve=40.0, battery_power_kw=12.0, ceiling_kw=10.0)
+    assert w.snapshot()["post_write_peak"]["first_above_ceiling_after_s"] == (
+        pytest.approx(2.3, abs=0.01)
+    )
+
+
+async def test_direction_raising_and_no_spike(armed_constants) -> None:  # noqa: F811
+    w = _writer(FakeHub())
+    await _write_pair(w, 40.0, 99.0)
+    await _step(w, 3005.0, reserve=99.0, battery_power_kw=3.0, ceiling_kw=10.0)
+    p = w.snapshot()["post_write_peak"]
+    assert (p["previous_level"], p["direction"]) == (40, "raising")
+    assert p["first_above_ceiling_after_s"] is None
+
+
+def test_direction_same_level() -> None:
+    w = BackupReserveWriter()
+    w._open_post_write_window(10.0, 40, "financial", 40)
+    p = w.snapshot()["post_write_peak"]
+    assert (p["previous_level"], p["direction"]) == (40, "same")
+
+
+async def test_first_write_has_no_previous_level(armed_constants) -> None:  # noqa: F811
+    w = _writer(FakeHub())
+    await _step(w, 100.0, battery_power_kw=0.0, ceiling_kw=10.0)
+    p = w.snapshot()["post_write_peak"]
+    assert p["write_level"] == 40
+    assert p["previous_level"] is None and p["direction"] is None
+    assert p["first_above_ceiling_after_s"] is None
+
+
+async def test_previous_level_is_read_before_the_ledger_updates(
+    armed_constants,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """Call order pin: the previous level is taken before ``record``."""
+    w = _writer(FakeHub())
+    await _write_pair(w, 100.0, 40.0)
+    seen = []
+    orig = w._open_post_write_window
+
+    def spy(now, level, kind, previous_level=None):
+        seen.append((level, previous_level, w._real.last_level))
+        return orig(now, level, kind, previous_level)
+
+    monkeypatch.setattr(w, "_open_post_write_window", spy)
+    await _step(w, 9000.0, reserve=100.0, battery_power_kw=0.0, ceiling_kw=10.0)
+    assert seen == [(100, 40, 100)]  # ledger already holds 100: capture came first
+    assert w.snapshot()["post_write_peak"]["direction"] == "raising"
