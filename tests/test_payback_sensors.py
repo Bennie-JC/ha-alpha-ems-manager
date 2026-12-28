@@ -541,9 +541,16 @@ async def test_per_device_sensors_are_created_only_for_configured_amounts(
     ids = unique_ids()
     assert f"{entry_id}_payback_battery" in ids
     assert f"{entry_id}_payback_boiler" in ids
-    assert f"{entry_id}_payback_total" in ids
+    # The boiler has no measured-return source: battery + boiler gives no total.
+    assert f"{entry_id}_payback_total" not in ids
     assert f"{entry_id}_payback_pv" not in ids
     assert f"{entry_id}_payback_heat_pump" not in ids
+
+    await _reload(hass, setup_integration, pv_investment_eur=8000.0)
+    ids = unique_ids()
+    assert f"{entry_id}_payback_pv" in ids
+    assert f"{entry_id}_payback_boiler" in ids
+    assert f"{entry_id}_payback_total" in ids
 
 
 @pytest.mark.parametrize("steering", ["alphaess_own", "ems_lp"])
@@ -609,10 +616,10 @@ async def test_total_appears_at_next_setup_after_a_late_second_investment(
     await _reload(hass, setup_integration, battery_investment_eur=5000.0)
     ids = _ids(hass, setup_integration)
     assert f"{entry_id}_payback_total" not in ids
-    await _reload(hass, setup_integration, boiler_investment_eur=700.0)
+    await _reload(hass, setup_integration, pv_investment_eur=8000.0)
     ids = _ids(hass, setup_integration)
     assert f"{entry_id}_payback_battery" in ids
-    assert f"{entry_id}_payback_boiler" in ids
+    assert f"{entry_id}_payback_pv" in ids
     assert f"{entry_id}_payback_total" in ids
 
 
@@ -1044,3 +1051,56 @@ def test_battery_payback_is_identical_with_and_without_the_pv_source():
         payback_reading(with_pv, "payback_battery", TODAY).value
         == payback_reading(without, "payback_battery", TODAY).value
     )
+
+
+async def test_total_is_removed_silently_with_battery_and_boiler(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from homeassistant.helpers import issue_registry as ir
+
+    registry = er.async_get(hass)
+    entry_id = setup_integration.entry_id
+    registry.async_get_or_create(
+        "sensor",
+        "alpha_ems_manager",
+        f"{entry_id}_payback_total",
+        config_entry=setup_integration,
+        suggested_object_id="alpha_ems_payback_total",
+    )
+    issues_before = set(ir.async_get(hass).issues)
+    await _reload(
+        hass,
+        setup_integration,
+        battery_investment_eur=5000.0,
+        boiler_investment_eur=700.0,
+    )
+    ids = _ids(hass, setup_integration)
+    assert f"{entry_id}_payback_battery" in ids
+    assert f"{entry_id}_payback_boiler" in ids
+    assert registry.async_get("sensor.alpha_ems_payback_total") is None
+    assert set(ir.async_get(hass).issues) == issues_before
+
+
+async def test_total_follows_the_measured_return_set_at_call_time(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, monkeypatch
+) -> None:
+    from custom_components.alpha_ems_manager import sensor_provider
+
+    entry_id = setup_integration.entry_id
+    await _reload(
+        hass,
+        setup_integration,
+        battery_investment_eur=5000.0,
+        boiler_investment_eur=700.0,
+    )
+    assert f"{entry_id}_payback_total" not in _ids(hass, setup_integration)
+    monkeypatch.setattr(
+        sensor_provider,
+        "measured_return_devices",
+        lambda: frozenset({"battery", "boiler"}),
+    )
+    await _reload(hass, setup_integration)
+    ids = _ids(hass, setup_integration)
+    assert f"{entry_id}_payback_total" in ids
+    assert f"{entry_id}_payback_battery" in ids
+    assert f"{entry_id}_payback_boiler" in ids
