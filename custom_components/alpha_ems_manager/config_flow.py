@@ -184,6 +184,7 @@ from .const import (
     CONF_PERMIT_BOILER,
     CONF_PERMIT_EV,
     CONF_PERMIT_PV_CURTAIL,
+    CONF_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
     CONF_PLAN_QUARTER_START_SOC_ANCHOR,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PROBE_HUB,
@@ -283,6 +284,7 @@ from .const import (
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
+    DEFAULT_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_PROBE_HUB,
@@ -336,6 +338,7 @@ from .const import (
     MAX_MARGINAL_WEAR_FLOOR,
     MAX_MIN_CHARGE_NET_BENEFIT_EUR,
     MAX_MINIMUM_TRADE_GAIN_EUR,
+    MAX_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
     MAX_PRICE_RETENTION_DAYS,
     MAX_ROOM_OVERRIDE_MINUTES,
     MIN_AIRCO_POWER_MAX_KW,
@@ -360,6 +363,7 @@ from .const import (
     MIN_MARGINAL_WEAR_FLOOR,
     MIN_MIN_CHARGE_NET_BENEFIT_EUR,
     MIN_MINIMUM_TRADE_GAIN_EUR,
+    MIN_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
     PRICE_SOURCES,
     PROBE_INTERVAL_MAX,
     PROBE_INTERVAL_MIN,
@@ -951,6 +955,13 @@ _TRADE_GAIN_SELECTOR = _number_selector(
 #: Per kilowatt-hour rather than per trade, and the unit says so. A step of one
 #: cent, because a tenth of a cent per kWh is below anything a price curve can
 #: justify caring about.
+_KEEP_ADVANTAGE_SELECTOR = _number_selector(
+    minimum=MIN_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
+    maximum=MAX_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
+    step=0.001,
+    unit="EUR/kWh",
+)
+
 _GRID_CHARGE_MARGIN_SELECTOR = _number_selector(
     minimum=MIN_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     maximum=MAX_GRID_CHARGE_MARGIN_EUR_PER_KWH,
@@ -2938,6 +2949,15 @@ def _control_mode_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
             is True,
         )
     ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
+            default=current(
+                CONF_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
+                DEFAULT_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
+            ),
+        )
+    ] = _KEEP_ADVANTAGE_SELECTOR
     devices = current(CONF_AIRCO_DEVICES, None)
     fields[
         vol.Optional(

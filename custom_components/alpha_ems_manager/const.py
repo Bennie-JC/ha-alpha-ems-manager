@@ -1340,6 +1340,17 @@ DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD: Final = False
 CONF_PLAN_QUARTER_START_SOC_ANCHOR: Final = "plan_quarter_start_soc_anchor"
 DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR: Final = False
 
+#: Planner hysteresis (EUR/kWh, default 0.0 = off). A grid-charge quarter that
+#: charged in the previous plan keeps its charge, instead of the energy moving to
+#: another quarter, when the price advantage of moving is below this value.
+#: Suggested value when on: 0.005.
+CONF_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE: Final = (
+    "plan_charge_keep_min_price_advantage"
+)
+DEFAULT_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE: Final = 0.0
+MIN_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE: Final = 0.0
+MAX_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE: Final = 0.1
+
 #: Who steers the battery (the planner), a different axis from the control mode
 #: above, which is only the permission to send. An entry without the key means
 #: the default steering.

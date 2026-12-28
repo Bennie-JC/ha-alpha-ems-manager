@@ -80,3 +80,25 @@ def test_merge_dedups_and_caps() -> None:
     assert (
         len(capped) == MAX_FLAPS and capped[-1]["quarter_from"] == f"a{MAX_FLAPS + 9}"
     )
+
+
+def test_apply_keep_charging_is_pure_and_off_at_zero() -> None:
+    """#4669: threshold 0 returns the very same steps; the input is not mutated."""
+    from custom_components.alpha_ems_manager.ems.optimizer.flap_watch import (
+        KeepLimits,
+        apply_keep_charging,
+    )
+    from tests.test_ems_live_steering import _charge_outcome
+
+    steps = _charge_outcome(0.0, 1.2).plan.steps
+    lim = KeepLimits(0.25, 1.25, 0.1, 9.5, lambda i: 1.0, lambda e: e * 0.97)
+    prices = {T0 + i * Q: p for i, p in enumerate([0.1311, 0.12988, 0.3, 0.3])}
+    prev = {T0: 1.2}
+    out, applied = apply_keep_charging(steps, T0, Q, prev, prices, 0.0, lim)
+    assert out == steps and applied == []
+    out, applied = apply_keep_charging(steps, T0, Q, prev, prices, 0.001, lim)
+    assert out == steps and applied == []  # advantage 0.0012 is above 0.001
+    out, applied = apply_keep_charging(steps, T0, Q, prev, prices, 0.005, lim)
+    assert len(applied) == 1
+    assert out[0].charge_ac_kwh == pytest.approx(1.2) and out[1].charge_ac_kwh == 0.0
+    assert steps[1].charge_ac_kwh == pytest.approx(1.2)

@@ -3347,3 +3347,50 @@ async def test_plan_quarter_start_soc_anchor_defaults_off_and_round_trips(
         assert setup_integration.options["plan_quarter_start_soc_anchor"] is value
         cfg = SourceConfig.from_entry(setup_integration)
         assert cfg.plan_quarter_start_soc_anchor is value
+
+
+async def test_plan_charge_keep_min_price_advantage_defaults_off_and_round_trips(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Default 0.0 for an upgraded entry; the serialised form saves a value (#4669)."""
+    from types import SimpleNamespace
+
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    from custom_components.alpha_ems_manager import ems_runner
+    from custom_components.alpha_ems_manager.ems_bridge import entry_options
+
+    key = "plan_charge_keep_min_price_advantage"
+    options = {k: v for k, v in setup_integration.options.items() if k != key}
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    runner = ems_runner.ShadowRunner.__new__(ems_runner.ShadowRunner)
+    runner.non_steerable_source = ems_runner.LiveSelector()
+    runner._share_keep_option(entry_options(SimpleNamespace(entry=setup_integration)))
+    assert runner.non_steerable_source.keep_min_price_advantage == 0.0
+
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    json_dumps(
+        voluptuous_serialize.convert(
+            page["data_schema"], custom_serializer=cv.custom_serializer
+        )
+    )
+    defaults = {
+        str(k): k.default()
+        for k in page["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert defaults[key] == 0.0
+    result = await hass.config_entries.options.async_configure(page["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[key] == 0.0
+
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        page["flow_id"], {key: 0.005}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[key] == 0.005
+    runner._share_keep_option(entry_options(SimpleNamespace(entry=setup_integration)))
+    assert runner.non_steerable_source.keep_min_price_advantage == 0.005
