@@ -1259,14 +1259,13 @@ def aggregate(rows: Iterable[FinanceDay], by: str) -> dict[str, dict[str, Any]]:
 
 #: Decimals kept in a stored period record (stable sums, idempotent rebuilds).
 PERIOD_DECIMALS = 6
-#: Euro fields and measured flows a month or year record sums.
 #: The price revaluation is summed by ``aggregate()`` only; the stored period
-#: records keep their field set.
-PERIOD_SUM_FIELDS = (
-    *NUMERIC_FIELDS,
-    *(n for n in AGGREGATE_EXTRA_FIELDS if n != "price_revaluation_eur"),
-    *FLOW_FIELDS,
+#: records keep their field set and their ``unknown_days`` rule.
+_PERIOD_EXTRA_FIELDS = tuple(
+    n for n in AGGREGATE_EXTRA_FIELDS if n != "price_revaluation_eur"
 )
+#: Euro fields and measured flows a month or year record sums.
+PERIOD_SUM_FIELDS = (*NUMERIC_FIELDS, *_PERIOD_EXTRA_FIELDS, *FLOW_FIELDS)
 #: Euro fields that decide whether a day carries any financial data at all.
 _PERIOD_EURO_FIELDS = (*NUMERIC_FIELDS, *AGGREGATE_EXTRA_FIELDS)
 

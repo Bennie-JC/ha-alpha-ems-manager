@@ -1717,6 +1717,22 @@ def test_year_record_unknown_is_not_zero():
     assert only_unknown["years"]["2026"]["actual_net_cost_eur"] is None
 
 
+def test_period_records_ignore_price_revaluation():
+    # A day whose only euro value is the revaluation stays unknown in the stored
+    # period record, and the record gets no revaluation key.
+    only_reval = FinanceDay(date="2026-05-01", price_revaluation_eur=0.4)
+    rec = day_history.build_period_records([only_reval])
+    month = rec["months"]["2026-05"]
+    assert month["unknown_days"] == 1
+    assert rec["years"]["2026"]["unknown_days"] == 1
+    assert "price_revaluation_eur" not in month
+    assert "price_revaluation_eur" not in rec["years"]["2026"]
+    # aggregate() still sums it
+    assert aggregate([only_reval], "month")["2026-05"][
+        "price_revaluation_eur"
+    ] == pytest.approx(0.4)
+
+
 def test_unknown_and_incomplete_days_counted():
     incomplete = FinanceDay(date="2026-05-02", actual_net_cost_eur=1.0)
     rows = [_prow("2026-05-01", 1.0), incomplete, FinanceDay(date="2026-05-03")]
