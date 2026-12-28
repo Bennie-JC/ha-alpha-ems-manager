@@ -355,6 +355,11 @@ minus actual net cost) are net of wear and include stored value, and the
 latter carries the same level `realised_incl_stored_value`. `cost_without_battery_eur` is a cash level on the AC
 load and is never subtracted from a return; `load_basis_offset_eur` is the bridge
 between the house-load and AC-load zero-lines. No new formula is introduced.
+`load_basis_offset_eur` is not a meter difference; see `meter_basis_diff_*` for the P1 meter
+minus inverter grid register. That difference has two sources, given by `meter_basis_source`:
+`quarters` (day sum of the quarter values), `counters` (the four cumulative grid counters, used
+when no quarter value exists) or none; then `meter_basis_day_reason` names why (`no_counter`,
+`counter_reset`, `no_alt_source`, `low_coverage`).
 
 ---
 
