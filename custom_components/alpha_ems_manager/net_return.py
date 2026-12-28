@@ -934,10 +934,11 @@ class NetReturnAccumulator:
         """Record one refresh and return ``(today_eur, month_eur)``.
 
         ``quarter_prices`` maps a quarter start to its ``(import, export)``
-        price; a quarter missing there uses the price seen for it earlier and
-        else ``price`` (the price at this refresh). Without any of the three
-        the interval counts as incomplete minutes instead of being dropped; the
-        stored energy is then valued at the last price seen (else zero).
+        price; a quarter missing there uses the price seen for it earlier.
+        Without one (never the price of another quarter; the refresh price
+        only when no map is passed at all) the interval counts as incomplete
+        minutes instead of being dropped; the stored energy is then valued at
+        the last price seen (else zero).
 
         ``measured_battery`` looks up the measured battery flow of a closed
         quarter by its UTC start. The closing segment of a quarter (the one
@@ -990,7 +991,13 @@ class NetReturnAccumulator:
                     )
             elif dt_h > 0:
                 for seg_start, seg_end in _quarter_parts(previous, now):
-                    seg_price = self._known_prices.get(_quarter_floor(seg_start), price)
+                    seg_price = self._known_prices.get(_quarter_floor(seg_start))
+                    if seg_price is None and quarter_prices is None:
+                        # Only a caller that feeds no price map at all (a
+                        # bare unit-test call) values at the refresh price;
+                        # the runner always passes a map, so a quarter
+                        # missing there stays unpriced (incomplete).
+                        seg_price = price
                     if seg_price is None:
                         key = seg_start.astimezone(tz).strftime("%Y-%m-%d")
                         self._ledger_incomplete_days.add(key)
