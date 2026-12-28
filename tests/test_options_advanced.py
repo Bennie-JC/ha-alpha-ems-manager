@@ -86,6 +86,7 @@ async def test_advanced_page_has_only_optional_fields(
         "hold_value_worthy",
         "write_budget_constraint",
         "quarter_handover_continues",
+        "planned_action_follows_model",
         "quarter_start_same_tick",
         "serialize_control_writes",
         "evening_hold_probe",
@@ -685,3 +686,20 @@ def test_baseline_errors_are_translated(lang: str) -> None:
         "netting_baseline_incomplete",
     ):
         assert data["options"]["error"][key].strip()
+
+
+async def test_planned_action_follows_model_defaults_off_and_is_stored(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """#4797: the field is offered off; on is stored and reaches the config."""
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    schema = {str(k): k for k in result["data_schema"].schema}
+    assert schema["planned_action_follows_model"].default() is False
+    assert setup_integration.runtime_data.config.planned_action_follows_model is False
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"planned_action_follows_model": True}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["planned_action_follows_model"] is True
+    assert setup_integration.runtime_data.config.planned_action_follows_model is True

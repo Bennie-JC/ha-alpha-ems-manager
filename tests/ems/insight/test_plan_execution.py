@@ -933,10 +933,11 @@ def _leak(
     kwh=-0.4,
     slot=T0,
     trace=None,
+    planned=0.0,
 ):
     """Run one hold quarter through plan, samples, close and resolve."""
     trace = trace or PlanExecutionTrace()
-    trace.plan(slot, 0.0, no_command=True, action=action, price=0.3)
+    trace.plan(slot, planned, no_command=True, action=action, price=0.3)
     if command:
         trace.command(slot, 1.0)
     trace.sample(
@@ -1443,3 +1444,42 @@ def test_summary_daily_not_executed_follows_the_latest_plan_day() -> None:
 def test_grid_samples_counts_the_instant_grid_samples() -> None:
     q = _powered(_Metered(), 3.0)
     assert q.grid_samples == 15
+
+
+# --- #4797: planned_action_follows_model --------------------------------------
+
+
+def _modelled_rows(monkeypatch, option, modelled_values):
+    from tests.test_planned_action_follows_model import _record
+
+    return [_record(monkeypatch, option=option, modelled=m) for m in modelled_values]
+
+
+_MODELLED_GRID = [None, 0.0, -0.003, -0.35, -0.40, 0.2, -1.2]
+
+
+def test_option_on_no_row_is_hold_with_a_planned_number(monkeypatch) -> None:
+    """Property over generated rows: label ``hold`` implies a planned number ~ 0."""
+    from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
+        RAW_COMMAND_EPSILON_KWH,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        ACTION_HOLD,
+    )
+
+    rows = _modelled_rows(monkeypatch, True, _MODELLED_GRID)
+    assert any(action == ACTION_HOLD for action, _ in rows)  # genuine hold stays
+    for action, kwh in rows:
+        assert not (action == ACTION_HOLD and abs(kwh) >= RAW_COMMAND_EPSILON_KWH)
+    # The same grid with the option off does carry the contradiction.
+    off = _modelled_rows(monkeypatch, False, _MODELLED_GRID)
+    assert any(a == ACTION_HOLD and abs(k) >= RAW_COMMAND_EPSILON_KWH for a, k in off)
+
+
+@pytest.mark.parametrize(("option", "leaks"), [(True, False), (False, True)])
+def test_modelled_hold_is_counted_as_a_hold_leak_only_with_the_option_off(
+    monkeypatch, option, leaks
+) -> None:
+    ((action, kwh),) = _modelled_rows(monkeypatch, option, [-0.40])
+    quarter = _leak(action=action, planned=kwh, kwh=-0.40).traces[-1]
+    assert (hold_leak_kwh(action, quarter) is not None) is leaks

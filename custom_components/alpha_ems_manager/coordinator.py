@@ -224,6 +224,7 @@ from .const import (
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
     CONF_CONTROL_MODE,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
+    CONF_DEADMAN_REVIEW_AFTER_STOP_GUARD,
     CONF_DRY_RUN,
     CONF_DWELL_RUN_SHIFT,
     CONF_EMERGENCY_RESERVE_ENABLED,
@@ -276,6 +277,7 @@ from .const import (
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_PERMIT_BATTERY,
     CONF_PLAN_QUARTER_START_SOC_ANCHOR,
+    CONF_PLANNED_ACTION_FOLLOWS_MODEL,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PROBE_HUB,
     CONF_PROBE_INTERVAL,
@@ -309,6 +311,7 @@ from .const import (
     CONTROL_HORIZON_MINUTES,
     CONTROL_LIVE_DISPATCH_INTENTS,
     CONTROL_MAX_SOURCE_AGE_SECONDS,
+    CONTROL_MIN_DURATION_MINUTES,
     CONTROL_MIN_POWER_KW,
     CONTROL_MODE_ACTIVE,
     CONTROL_MODE_OFF,
@@ -348,6 +351,7 @@ from .const import (
     DEFAULT_CALENDAR_LIFE_YEARS,
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
+    DEFAULT_DEADMAN_REVIEW_AFTER_STOP_GUARD,
     DEFAULT_DRY_RUN,
     DEFAULT_DWELL_RUN_SHIFT,
     DEFAULT_EMERGENCY_TARGET_NORMAL,
@@ -372,6 +376,7 @@ from .const import (
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
+    DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_QUARTER_HANDOVER_CONTINUES,
     DEFAULT_QUARTER_START_SAME_TICK,
@@ -2399,6 +2404,8 @@ class SourceConfig:
     write_budget_constraint: bool = False
     #: Continue over a quarter boundary into a same-direction row (default on).
     quarter_handover_continues: bool = True
+    #: Record a modelled hold as self_consume in quarter_history (#4797, default off).
+    planned_action_follows_model: bool = DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL
     #: Boundary tick does not wait for the boundary refresh when the frozen
     #: schedule already holds the row starting there (#4795, default off).
     quarter_start_same_tick: bool = False
@@ -2410,7 +2417,7 @@ class SourceConfig:
     price_retention_days: int = DEFAULT_PRICE_RETENTION_DAYS
     #: Log and count the command list at the send site instead of writing.
     dry_run: bool = DEFAULT_DRY_RUN
-    #: Plan-authority switch (default off). Plumbing only: nothing reads it yet.
+    #: Plan-authority switch (default on per D-0513): splice the affirming publication.
     execution_single_authority: bool = DEFAULT_EXECUTION_SINGLE_AUTHORITY
     #: Stop-on-live-hold switch (default off): a live hold stops an own run.
     execution_stop_on_live_hold: bool = DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD
@@ -2424,6 +2431,9 @@ class SourceConfig:
     #: Arm the volatile dispatch hold right after an own charge row stop when the
     #: next quarter is a hold (default off, D-0480).
     execution_hold_after_charge_stop: bool = DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP
+    #: Do not judge a short dead-man write once a stop/rest write followed it or the
+    #: dispatch is no longer active (default off).
+    deadman_review_after_stop_guard: bool = DEFAULT_DEADMAN_REVIEW_AFTER_STOP_GUARD
     #: Quarter-start SoC anchor switch (default off). Plumbing only: the bridge
     #: snapshot carries it, nothing reads it yet.
     plan_quarter_start_soc_anchor: bool = DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR
@@ -2670,6 +2680,13 @@ class SourceConfig:
                     CONF_QUARTER_HANDOVER_CONTINUES, DEFAULT_QUARTER_HANDOVER_CONTINUES
                 )
             ),
+            planned_action_follows_model=(
+                value(
+                    CONF_PLANNED_ACTION_FOLLOWS_MODEL,
+                    DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL,
+                )
+                is True
+            ),
             quarter_start_same_tick=bool(
                 value(CONF_QUARTER_START_SAME_TICK, DEFAULT_QUARTER_START_SAME_TICK)
             ),
@@ -2698,6 +2715,13 @@ class SourceConfig:
                 value(
                     CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
                     DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
+                )
+                is True
+            ),
+            deadman_review_after_stop_guard=(
+                value(
+                    CONF_DEADMAN_REVIEW_AFTER_STOP_GUARD,
+                    DEFAULT_DEADMAN_REVIEW_AFTER_STOP_GUARD,
                 )
                 is True
             ),
@@ -12205,6 +12229,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._deadman_review(snapshot, now)
         return getattr(self, "_deadman_fallback_since", None) is None
 
+    def _deadman_review_guard_on(self) -> bool:
+        """Return whether the review guard option is on (default off)."""
+        config = getattr(self, "config", None)
+        return getattr(config, "deadman_review_after_stop_guard", False) is True
+
     @callback
     def _deadman_review(self, snapshot: Any, now: datetime) -> bool:
         """Verify the last short dead-man write; fall back to 5/10 min on a mismatch.
@@ -12216,6 +12245,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         same call then writes the fallback, so nothing lapses). One warning per
         fallback episode; the short values are retried at most once per hour.
         Returns whether the fallback was entered by this call.
+
+        With ``deadman_review_after_stop_guard`` on, a pending write is discarded
+        without a verdict once a rest-value write followed it
+        (:meth:`_deadman_write_landed`) or the dispatch is no longer active; a short
+        timer ignored while the dispatch is still active still enters the fallback.
         """
         entered = False
         pending = getattr(self, "_deadman_pending", None)
@@ -12231,6 +12265,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if now - pending[1] > timedelta(minutes=10):
                 self._deadman_pending = None
                 self._deadman_unlanded = False
+        elif (
+            pending is not None
+            and snapshot is not None
+            and self._deadman_review_guard_on()
+            and getattr(snapshot, "dispatch_active", None) is False
+        ):
+            # Guard: the dispatch is no longer active (a stop ran), so a register
+            # at the rest value says nothing about the short write. No verdict.
+            self._deadman_pending = None
+            self._deadman_unlanded = False
         elif pending is not None and snapshot is not None:
             minutes, written_at = pending
             age = now - written_at
@@ -12273,6 +12317,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._deadman_write_times.append(now)
         pending = getattr(self, "_deadman_pending", None)
         if pending is None:
+            return
+        if self._deadman_review_guard_on() and any(
+            step.entity_id == DISPATCH_DURATION
+            and step.value is not None
+            and abs(float(step.value) - float(CONTROL_MIN_DURATION_MINUTES)) < 1e-9
+            for step in commands
+        ):
+            # Guard: a stop wrote the rest value after the short write; the
+            # read-back now shows the rest value, so the short write is not judged.
+            self._deadman_pending = None
+            self._deadman_unlanded = False
             return
         if any(
             step.entity_id == DISPATCH_DURATION

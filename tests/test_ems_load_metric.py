@@ -8,7 +8,7 @@ from datetime import date, timedelta
 import pytest
 
 from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
-    LOAD_CHAMPION_ID,
+    LOAD_CHAMPION_MATURE_ID,
     ErrorTrend,
 )
 from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
@@ -34,7 +34,7 @@ def _trend(rows: dict[int, tuple[int, float]]) -> ErrorTrend:
     for offset, (n, bias) in rows.items():
         trend.record(
             "load",
-            LOAD_CHAMPION_ID,
+            LOAD_CHAMPION_MATURE_ID,
             _day(offset),
             ForecastScore(1.0, bias, 0, 0, 0, 0, n),
         )
@@ -378,7 +378,7 @@ def _trend_actual(rows: dict[int, tuple[int, float, float]]) -> ErrorTrend:
     for offset, (n, bias, actual) in rows.items():
         trend.record(
             "load",
-            LOAD_CHAMPION_ID,
+            LOAD_CHAMPION_MATURE_ID,
             _day(offset),
             ForecastScore(1.0, bias, 0, 0, 0, 0, n, actual),
         )
@@ -409,3 +409,58 @@ def test_plan_basis_base_load_bias_matches_the_true_plan_error_not_plus_60() -> 
 def test_days_without_an_actual_sum_fall_back_to_the_weighted_mean() -> None:
     w = build_load_forecast_metric(_trend(A_ROWS), B_ROWS, TODAY)["windows"]["7"]
     assert w["base_load_bias_pct"] == 4.0
+
+
+def _mature_trend(mature_days, immature_days):
+    """Mature rows (offset -> (n, bias)) and immature rows (offset -> n)."""
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        LOAD_CHAMPION_IMMATURE_ID,
+    )
+
+    trend = ErrorTrend()
+    for offset, (n, bias) in mature_days.items():
+        trend.record(
+            "load",
+            LOAD_CHAMPION_MATURE_ID,
+            _day(offset),
+            ForecastScore(1.0, bias, 0, 0, 100.0, 0, n),
+        )
+    for offset, n in immature_days.items():
+        trend.record(
+            "load",
+            LOAD_CHAMPION_IMMATURE_ID,
+            _day(offset),
+            ForecastScore(1.0, 58.0, 0, 0, 100.0, 0, n),
+        )
+    return trend
+
+
+def test_only_immature_quarters_give_null_with_no_mature_quarters_reason() -> None:
+    trend = _mature_trend({}, dict.fromkeys(range(1, 8), 96))
+    block = build_load_forecast_metric(trend, {}, TODAY)
+    w = block["windows"]["7"]
+    assert w["base_load_bias_pct"] is None
+    assert w["reason"] == "no_mature_quarters"
+    assert w["skipped_immature_quarters"] == 7 * 96
+    assert block["skipped_immature_quarters"] == 7 * 96
+    assert block["windows"]["30"]["skipped_immature_quarters"] == 7 * 96
+
+
+def test_mixed_days_score_only_mature_quarters_and_count_the_skipped() -> None:
+    trend = _mature_trend(
+        {1: (60, 10.0), 2: (60, 10.0), 3: (60, 10.0)}, {1: 36, 2: 36, 3: 36, 9: 96}
+    )
+    block = build_load_forecast_metric(trend, {}, TODAY)
+    w = block["windows"]["7"]
+    assert w["base_load_bias_pct"] == 10.0
+    assert w["quarters"] == 180
+    assert w["skipped_immature_quarters"] == 108
+    assert block["windows"]["14"]["skipped_immature_quarters"] == 108 + 96
+    assert block["skipped_immature_quarters"] == 108 + 96
+
+
+def test_days_without_any_maturity_record_stay_insufficient() -> None:
+    block = build_load_forecast_metric(_trend({1: (96, 5.0)}), {}, TODAY)
+    w = block["windows"]["7"]
+    assert w["reason"] == "insufficient_days"
+    assert w["skipped_immature_quarters"] == 0

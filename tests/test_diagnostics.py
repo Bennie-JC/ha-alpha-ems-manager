@@ -1027,7 +1027,9 @@ async def test_bias_evidence_block_is_exposed_and_never_applied(
     block = payload["bias_evidence"]
     assert block["route"] == "flex"
     assert block["evidence_days"] == 1
-    assert block["required_days"] == 5
+    assert block["required_days"] is None
+    assert block["status"] == "not_applied_by_design"
+    assert block["applied"] is False
     assert block["applied"] is False
     assert "positive means over-forecast" in block["sign_convention"]
     assert block["days"][0]["day"] == "2027-01-05"
@@ -1070,7 +1072,7 @@ async def test_flex_bias_shadow_block_carries_gate_and_is_never_applied(
 async def test_bias_correction_load_reason_follows_flex_role_options(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    """A mapped boiler turns the load reason into flex_basis_not_supported."""
+    """A mapped boiler turns the load reason into not_applied_by_design."""
     from unittest.mock import patch
 
     from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
@@ -1089,10 +1091,10 @@ async def test_bias_correction_load_reason_follows_flex_role_options(
         return payload["bias_correction"]
 
     mapped = await _bias({"sensor.synthetic_boiler": "boiler"})
-    assert mapped["load"]["reason"] == "flex_basis_not_supported"
+    assert mapped["load"]["reason"] == "not_applied_by_design"
     assert mapped["load"]["applied_factor"] == 1.0
     assert mapped["load"]["evidence_block"] == "bias_evidence"
-    assert "not applied by design" in mapped["load"]["note"]
+    assert "Not applied by design" in mapped["load"]["note"]
     assert mapped["pv"]["reason"] == "below_minimum_evidence"
     assert "evidence_block" not in mapped["pv"]
     unmapped = await _bias({})

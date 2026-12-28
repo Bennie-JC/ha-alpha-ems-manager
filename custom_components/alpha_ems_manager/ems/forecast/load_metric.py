@@ -16,7 +16,11 @@ from typing import Any
 
 from ...ems_history import ISSUED_CAP
 from ...metrics import window_from_summaries
-from .error_trend import LOAD_CHAMPION_ID, ErrorTrend
+from .error_trend import (
+    LOAD_CHAMPION_IMMATURE_ID,
+    LOAD_CHAMPION_MATURE_ID,
+    ErrorTrend,
+)
 
 LOAD_METRIC_WINDOWS = (7, 14, 30)
 #: Fewest complete days a window needs before it reports a figure.
@@ -52,7 +56,9 @@ def min_quarters_for_day(full: int) -> int:
 LEADING_BASIS = "base_load"
 BASIS_DEFINITION = (
     "house load minus EV minus classified flex roles; this is the series the "
-    "LP and the bias correction use. House load and grid import are context "
+    "LP and the bias correction use. Only quarters whose load-learner bucket "
+    "was mature when scored count; immature quarters are skipped and reported "
+    "as skipped_immature_quarters. House load and grid import are context "
     "only and are not measured here"
 )
 WAPE_BASIS = "house_load_without_ev"
@@ -93,12 +99,18 @@ def _window(
     history: Mapping[date, Mapping[str, Any]],
     today: date,
     span: int,
+    immature: Mapping[date, int] | None = None,
 ) -> dict[str, Any]:
-    closed = [d for d in days_a if today - timedelta(days=span) <= d < today]
+    immature = immature or {}
+    in_window = [
+        d for d in {*days_a, *immature} if today - timedelta(days=span) <= d < today
+    ]
+    closed = [d for d in days_a if d in in_window]
     quarters = sum(days_a[d][0] for d in closed)
     out: dict[str, Any] = {
-        "days": len(closed),
+        "days": len(in_window),
         "quarters": quarters,
+        "skipped_immature_quarters": sum(immature.get(d, 0) for d in in_window),
         "bias_pct": None,
         "base_load_bias_pct": None,
         "wape_pct": None,
@@ -106,7 +118,13 @@ def _window(
         "status": "unknown",
         "reason": "insufficient_days",
     }
-    if len(closed) < LOAD_METRIC_MIN_DAYS or quarters <= 0:
+    if len(in_window) < LOAD_METRIC_MIN_DAYS:
+        return out
+    if quarters <= 0:
+        if out["skipped_immature_quarters"] > 0:
+            out["reason"] = "no_mature_quarters"
+        return out
+    if len(closed) < LOAD_METRIC_MIN_DAYS:
         return out
     usable = [d for d in closed if d in pooled]
     actual_sum = sum(pooled[d][1] for d in usable)
@@ -193,12 +211,18 @@ def build_load_forecast_metric(
     days_a: dict[date, tuple[int, float]] = {}
     if trend is not None:
         days_a = {
-            d: (n, bias) for d, n, bias in trend.day_biases("load", LOAD_CHAMPION_ID)
+            d: (n, bias)
+            for d, n, bias in trend.day_biases("load", LOAD_CHAMPION_MATURE_ID)
+        }
+    immature: dict[date, int] = {}
+    if trend is not None:
+        immature = {
+            d: n for d, n, *_ in trend.day_errors("load", LOAD_CHAMPION_IMMATURE_ID)
         }
     pooled: dict[date, tuple[float, float]] = {}
     if trend is not None:
         for day, n, _abs, bias, actual, actual_n in trend.day_errors(
-            "load", LOAD_CHAMPION_ID
+            "load", LOAD_CHAMPION_MATURE_ID
         ):
             if bias is not None and actual_n == n and actual > 0:
                 pooled[day] = (actual * (1.0 + bias / 100.0), actual)
@@ -208,8 +232,9 @@ def build_load_forecast_metric(
         "leading_basis": LEADING_BASIS,
         "basis_definition": BASIS_DEFINITION,
         "min_days": LOAD_METRIC_MIN_DAYS,
+        "skipped_immature_quarters": sum(n for d, n in immature.items() if d < today),
         "windows": {
-            str(span): _window(days_a, pooled, history_days, today, span)
+            str(span): _window(days_a, pooled, history_days, today, span, immature)
             for span in LOAD_METRIC_WINDOWS
         },
         "cross_check": _cross_check(days_a, history_days, today),

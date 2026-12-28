@@ -438,3 +438,46 @@ def test_nan_and_marker_round_trip_through_json_and_null():
     nulled = LoadScoreDay.from_dict(raw)
     assert math.isnan(nulled.challenger[0]) and nulled.split is True
     assert [s.n for s in nulled.scores_split()] == [2, 1]
+
+
+def test_legacy_dict_without_mature_key_loads_and_records_no_maturity_split():
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        LOAD_CHAMPION_ID,
+        ErrorTrend,
+    )
+
+    acc = make_day(0)
+    raw = acc.to_dict()
+    assert "mature" not in raw
+    loaded = LoadScoreDay.from_dict(raw)
+    assert loaded.mature == []
+    trend = ErrorTrend()
+    assert lc.record_champion_trend(trend, loaded)
+    assert trend.day_errors("load", LOAD_CHAMPION_ID)
+    assert trend.day_errors("load", "load_champion_mature") == []
+    assert trend.day_errors("load", "load_champion_immature") == []
+
+
+def test_mature_mask_round_trips_and_splits_the_champion_score():
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import ErrorTrend
+
+    acc = LoadScoreDay(D0)
+    for q in range(96):
+        acc.add(1.0, 1.5, 1.5, mature=q >= 40)
+    assert LoadScoreDay.from_dict(acc.to_dict()).mature == acc.mature
+    trend = ErrorTrend()
+    assert lc.record_champion_trend(trend, acc)
+    mature = trend.day_errors("load", "load_champion_mature")
+    immature = trend.day_errors("load", "load_champion_immature")
+    assert mature[0][1] == 56
+    assert immature[0][1] == 40
+
+
+def test_mask_of_the_wrong_length_records_no_split():
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import ErrorTrend
+
+    acc = make_day(0)
+    acc.mature = [True] * 5
+    trend = ErrorTrend()
+    lc.record_maturity_trend(trend, acc)
+    assert trend.day_errors("load", "load_champion_mature") == []

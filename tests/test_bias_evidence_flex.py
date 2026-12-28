@@ -148,7 +148,10 @@ def test_eligible_days_raise_evidence_days_toward_required():
     _run_days(coord, 4)
     block = learned_mod.bias_evidence_block(coord, flex=True)
     assert block["route"] == "flex"
-    assert block["required_days"] == BIAS_MIN_EVIDENCE_DAYS
+    assert block["required_days"] is None
+    assert block["status"] == "not_applied_by_design"
+    assert block["route_note"] == "not applied by design (flex route)"
+    assert block["applied"] is False
     assert block["evidence_days"] == 3
     # Closing day N reads day N-1 (its regret is written after N closes), so the
     # first row is the day before the first taught day (no record, no trend).
@@ -297,3 +300,45 @@ async def test_section_round_trips_through_the_real_runtime_store(
     restored = SimpleNamespace(runtime_store=reloaded)
     assert learned_mod.bias_evidence_days(restored) == rows
     assert coord.runtime_store is store
+
+
+def test_standard_route_block_keeps_required_days_and_has_no_status():
+    block = learned_mod.bias_evidence_block(_flex_coord(_all_regret(2)), flex=False)
+    assert block["required_days"] == BIAS_MIN_EVIDENCE_DAYS
+    assert "status" not in block and "route_note" not in block
+
+
+def test_night_plan_identical_with_and_without_flex_diagnostics():
+    """Night fixture: battery rows, end SoC and reserve ignore the diagnostics text."""
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        BiasCorrectionState,
+    )
+    from custom_components.alpha_ems_manager.ems.optimizer import Problem, solve_plan
+    from tests.ems.optimizer.test_natural_hold import INV, _battery
+
+    def night() -> Problem:
+        n = 32
+        return Problem(
+            steps=n,
+            step_h=0.25,
+            import_price=[0.10] * 16 + [0.40] * 16,
+            export_price=[0.0] * n,
+            load_kwh=[0.3] * n,
+            pv_kwh=[0.0] * n,
+            battery=_battery(),
+            inverter=INV,
+            soc0_kwh=2.0,
+        )
+
+    before = solve_plan(night())
+    coord = _flex_coord(_all_regret(8))
+    _run_days(coord, 4)
+    learned_mod.bias_evidence_block(coord, flex=True)
+    diag = BiasCorrectionState().diagnostics(date(2027, 1, 5), flex_load=True)
+    after = solve_plan(night())
+    assert diag["load"]["applied_factor"] == 1.0
+    assert (after.steps, after.end_soc_kwh, after.status) == (
+        before.steps,
+        before.end_soc_kwh,
+        before.status,
+    )
