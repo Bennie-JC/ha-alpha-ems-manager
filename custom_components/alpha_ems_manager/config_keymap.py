@@ -62,6 +62,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "heat_pump_investment_eur",
         "pv_investment_eur",
         "boiler_investment_eur",
+        "battery_investment_require_configured",
         "boiler_control_enabled",
         "boiler_device",
         "boiler_energy_entity",

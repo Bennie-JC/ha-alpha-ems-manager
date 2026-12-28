@@ -147,3 +147,19 @@ def test_battery_plan_equal_before_and_after_payback_attributes_run() -> None:
     assert np.array_equal(before.soc_kwh, after.soc_kwh)
     assert before.emergency_floor_kwh == after.emergency_floor_kwh
     assert before.physical_floor_kwh == after.physical_floor_kwh
+
+
+def test_battery_plan_equal_with_and_without_require_configured_option() -> None:
+    """The finance-only option never reaches the wear derivation or the plan."""
+    off = _wear({})
+    on = _wear({"battery_investment_require_configured": True})
+    assert on == off
+    assert off.eur_per_dc_kwh > 0.0
+    a = build_and_solve(_night_problem(off.eur_per_dc_kwh))
+    b = build_and_solve(_night_problem(on.eur_per_dc_kwh))
+    assert float(a.charge_ac_kwh.sum()) > 0.0
+    assert np.array_equal(a.charge_ac_kwh, b.charge_ac_kwh)
+    assert np.array_equal(a.discharge_ac_kwh, b.discharge_ac_kwh)
+    assert np.array_equal(a.soc_kwh, b.soc_kwh)
+    assert a.emergency_floor_kwh == b.emergency_floor_kwh
+    assert a.physical_floor_kwh == b.physical_floor_kwh

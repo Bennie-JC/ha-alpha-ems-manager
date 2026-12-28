@@ -29,6 +29,7 @@ from .const import (
 )
 from .data_provider.reasons import (
     REASON_ACTIVE_PREDICTOR_MISSING,
+    REASON_BATTERY_INVESTMENT_NOT_CONFIGURED,
     REASON_BOILER_INVALID_OPTIONS,
     REASON_BOILER_LEGIONELLA_UNREACHABLE,
     REASON_BOILER_NO_TEMPERATURE_SIGNAL,
@@ -410,6 +411,10 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     ),
     REASON_NO_REALISED_BENEFIT: (
         "No benefit has been realised yet, so there is no payback to show."
+    ),
+    REASON_BATTERY_INVESTMENT_NOT_CONFIGURED: (
+        "No battery investment is set and the option to require one is on, so "
+        "there is no return or payback to show."
     ),
     REASON_NO_REALISED_SOURCE: (
         "This device has no registered realised-benefit source yet (the boiler "
@@ -1142,6 +1147,21 @@ def _config_number(coordinator: Any, name: str) -> float | None:
     return float(value) if math.isfinite(value) else None
 
 
+def battery_investment_unknown_reason(coordinator: Any) -> str | None:
+    """Reason code when the battery amount must be read as unknown, else ``None``.
+
+    Only with the default-off option ``battery_investment_require_configured`` and
+    no owner amount. An owner value of 0 is a set value. The planner and the wear
+    derivation never read this; they keep ``resolve_battery_investment``.
+    """
+    config = getattr(coordinator, "config", None)
+    if getattr(config, "battery_investment_require_configured", False) is not True:
+        return None
+    if _config_number(coordinator, "battery_investment_eur") is not None:
+        return None
+    return REASON_BATTERY_INVESTMENT_NOT_CONFIGURED
+
+
 def device_investments(coordinator: Any) -> dict[str, float | None]:
     """Invested amount per device; the battery's is net of subsidy and credit.
 
@@ -1151,6 +1171,9 @@ def device_investments(coordinator: Any) -> dict[str, float | None]:
         device: _config_number(coordinator, name)
         for device, name in _INVESTMENT_FIELDS.items()
     }
+    if battery_investment_unknown_reason(coordinator) is not None:
+        amounts["battery"] = None
+        return amounts
     gross, subsidy = resolve_battery_investment(
         amounts["battery"], _config_number(coordinator, "battery_subsidy_eur")
     )
@@ -1304,7 +1327,10 @@ def payback_reading(coordinator: Any, key: str, today: date | None = None) -> Re
     today = today or dt_util.now().date()
     investments = device_investments(coordinator)
     device = next((d for d, k in PAYBACK_DEVICE_KEYS.items() if k == key), None)
+    battery_unknown = battery_investment_unknown_reason(coordinator)
     if device is not None and not _known_investment(investments.get(device)):
+        if device == "battery" and battery_unknown is not None:
+            return _years_none(battery_unknown)
         return _years_none(REASON_NO_INVESTMENT)
     if device is not None and device not in measured_return_devices():
         return _years_none(REASON_NO_REALISED_SOURCE)
@@ -1312,7 +1338,7 @@ def payback_reading(coordinator: Any, key: str, today: date | None = None) -> Re
         d for d in measured_return_devices() if _known_investment(investments[d])
     ]
     if device is None and not counted:
-        return _years_none(REASON_NO_INVESTMENT)
+        return _years_none(battery_unknown or REASON_NO_INVESTMENT)
     returns, sealed, empty_reason = _device_returns(coordinator, today)
     if empty_reason is not None:
         return _years_none(empty_reason)
@@ -1426,7 +1452,12 @@ def payback_attributes(
             REASON_NO_REALISED_SOURCE
             if device not in measured_return_devices()
             and _known_investment(investments.get(device))
-            else REASON_NO_INVESTMENT,
+            else (
+                battery_investment_unknown_reason(coordinator)
+                if device == "battery"
+                else None
+            )
+            or REASON_NO_INVESTMENT,
         )
     )
     attributes.update(

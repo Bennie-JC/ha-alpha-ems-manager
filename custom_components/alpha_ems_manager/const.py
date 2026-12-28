@@ -3110,6 +3110,13 @@ CONF_BATTERY_INVESTMENT_DATE: Final = "battery_investment_date"
 #: key means "unknown", never zero, and the same bound as the battery applies.
 CONF_BOILER_INVESTMENT_EUR: Final = "boiler_investment_eur"
 CONF_PV_INVESTMENT_EUR: Final = "pv_investment_eur"
+#: Default-off option: the two finance readers (device investments and the lifetime
+#: return) treat an unset battery investment as unknown instead of applying
+#: DEFAULT_BATTERY_INVESTMENT_EUR / DEFAULT_BATTERY_SUBSIDY_EUR. The planner and the
+#: wear derivation keep :func:`resolve_battery_investment` unchanged.
+CONF_BATTERY_INVESTMENT_REQUIRE_CONFIGURED: Final = (
+    "battery_investment_require_configured"
+)
 CONF_HEAT_PUMP_INVESTMENT_EUR: Final = "heat_pump_investment_eur"
 
 MAX_BATTERY_INVESTMENT_EUR: Final = 1_000_000.0
