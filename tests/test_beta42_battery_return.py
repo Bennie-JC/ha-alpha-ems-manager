@@ -349,6 +349,116 @@ async def test_the_trailing_windows_read_sealed_values_and_never_a_re_derivation
     assert payload["unsealed_past_days"] == 1
 
 
+NEW_YEAR = date(2027, 1, 1)
+
+
+def _solve_rows():
+    from custom_components.alpha_ems_manager import ems_bridge
+    from custom_components.alpha_ems_manager.ems_runner import solve_joint
+    from tests.test_ems_bridge import _snap
+
+    problem = ems_bridge.build_problem_inputs(_snap()).inputs.problem
+    plan = solve_joint(
+        ems_bridge.shadow_joint_problem(problem, None, (0,), None), time_limit_s=10.0
+    )
+    return [
+        (s.charge_ac_kwh, s.discharge_ac_kwh, getattr(s, "soc_kwh", None))
+        for s in plan.steps
+    ], plan.intents
+
+
+async def test_windows_after_the_regime_change_count_only_current_regime_days(
+    invested,
+) -> None:
+    """AC-1, AC-4, AC-5, AC-7: 2026 netting days never enter a 2027 window."""
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    today = date(2027, 1, 10)
+    _sealed(invested, days=70, benefit_eur=1.0, end=today)  # 2026-11-01 .. 2027-01-09
+    unsealed = date(2027, 1, 5)
+    invested.store.days[unsealed] = DayRecord(day=unsealed, tz_key="Europe/Amsterdam")
+
+    rows_before = _solve_rows()
+    payload = invested.battery_return(today)
+    rows_after = _solve_rows()
+
+    # 2027-01-01 .. 2027-01-09 is nine days, one of them unsealed (not a zero).
+    assert payload["trailing_30d_days"] == 8
+    assert payload["trailing_90d_days"] == 8
+    assert payload["trailing_90d_eur"] == pytest.approx(8.0)
+    assert payload["estimated_payback_date"] is None
+    assert (
+        payload["payback_unavailable_reason"]
+        == ROI_PAYBACK_UNAVAILABLE_INSUFFICIENT_HISTORY
+    )
+    # The lifetime figure keeps every sealed day, 2026 included.
+    assert payload["cumulative_realised_benefit_eur"] == pytest.approx(69.0)
+    assert invested._trailing_benefit(today, 90)["regime"] == "post_netting_2027"
+    assert rows_before == rows_after
+
+
+async def test_the_estimate_after_the_minimum_days_uses_only_the_new_regime(
+    invested,
+) -> None:
+    """AC-3: enough 2027 days publish an estimate from 2027 values alone."""
+    today = NEW_YEAR + timedelta(days=ROI_MIN_SAMPLE_DAYS)
+    _sealed(invested, days=ROI_MIN_SAMPLE_DAYS + 20, benefit_eur=1.0, end=NEW_YEAR)
+    for offset in range(ROI_MIN_SAMPLE_DAYS):
+        day = NEW_YEAR + timedelta(days=offset)
+        _sealed_one(invested, day, 2.0)
+
+    payload = invested.battery_return(today)
+
+    assert payload["trailing_90d_days"] == ROI_MIN_SAMPLE_DAYS
+    assert payload["trailing_90d_eur"] == pytest.approx(2.0 * ROI_MIN_SAMPLE_DAYS)
+    assert payload["payback_unavailable_reason"] is None
+    assert payload["estimated_payback_date"] is not None
+
+
+async def test_a_stored_regime_and_a_missing_one_classify_the_day(invested) -> None:
+    """AC-6: stored regime wins; ``None`` falls back to ``regime_of(day)``."""
+    today = date(2027, 1, 10)
+    day_none = date(2027, 1, 3)
+    day_stored_old = date(2027, 1, 4)
+    _sealed_one(invested, day_none, 1.0)
+    _sealed_one(invested, day_stored_old, 1.0)
+    rows = {
+        day_none.isoformat(): {"regime": None},
+        day_stored_old.isoformat(): {"regime": "netting_2026"},
+    }
+    invested.finance_day_store = type(
+        "_Finance", (), {"get_row": lambda self, day: rows.get(day)}
+    )()
+
+    result = invested._trailing_benefit(today, 30)
+
+    assert result["days"] == 1  # the None row is a 2027 day, the stored one is not
+    assert result["total_eur"] == pytest.approx(1.0)
+
+
+async def test_a_window_inside_one_regime_is_unchanged(invested) -> None:
+    """AC-2: today in 2026, every day in the same regime: same figures as before."""
+    _sealed(invested, days=40, benefit_eur=1.0)
+
+    result = invested._trailing_benefit(TODAY, 90)
+
+    assert result["days"] == 40
+    assert result["total_eur"] == pytest.approx(40.0)
+    assert result["regime"] == "netting_2026"
+
+
+def _sealed_one(coordinator: Any, day: date, benefit_eur: float) -> None:
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    record = DayRecord(day=day, tz_key="Europe/Amsterdam")
+    record.note_final_benefit(
+        finalized_at=f"{day.isoformat()}T00:20:00+00:00",
+        benefit_eur=benefit_eur,
+        basis_version=REALIZED_BENEFIT_BASIS_VERSION,
+    )
+    coordinator.store.days[day] = record
+
+
 # ===========================================================================
 # provenance -- never imply benefit was measured before it was
 # ===========================================================================

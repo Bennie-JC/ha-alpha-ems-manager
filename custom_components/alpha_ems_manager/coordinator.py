@@ -19225,12 +19225,40 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # are never confused, and clamping here keeps that count honest rather
             # than letting the total quietly cover a period the battery predates.
             first = since
+        # **Only days of today's tariff regime.** A window that spans the netting
+        # end would mix days valued under two regimes into one mean. The stored
+        # ``regime`` of the finance row wins; an old row without one is classified
+        # by its date. Fewer than ``ROI_MIN_SAMPLE_DAYS`` such days withholds the
+        # payback with the existing insufficient-history reason.
+        regime = insight_missed.regime_of(today)
+        finance = getattr(self, "finance_day_store", None)
+
+        def _day_regime(day: date) -> str:
+            row = None
+            if finance is not None:
+                try:
+                    row = finance.get_row(day.isoformat())
+                except Exception:  # a lookup must not break the ROI
+                    row = None
+            stored = row.get("regime") if isinstance(row, dict) else None
+            return (
+                stored
+                if isinstance(stored, str) and stored
+                else (insight_missed.regime_of(day))
+            )
+
         values = [
             record.benefit_eur_final
             for day, record in self.store.days.items()
-            if first <= day < today and record.benefit_eur_final is not None
+            if first <= day < today
+            and record.benefit_eur_final is not None
+            and _day_regime(day) == regime
         ]
-        return {"total_eur": round(sum(values), 4), "days": len(values)}
+        return {
+            "total_eur": round(sum(values), 4),
+            "days": len(values),
+            "regime": regime,
+        }
 
     @callback
     def _payback_from(

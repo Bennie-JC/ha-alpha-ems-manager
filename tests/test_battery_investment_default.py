@@ -55,3 +55,16 @@ def test_explicit_subsidy_zero_is_kept() -> None:
 def test_boiler_investment_is_not_in_the_battery_net() -> None:
     got = device_investments(_coordinator(boiler=5000.0))
     assert got["battery"] == 9750.0
+
+
+def test_unset_pv_and_boiler_are_none_not_a_default() -> None:
+    got = device_investments(_coordinator())
+    assert got["pv"] is None
+    assert got["boiler"] is None
+
+
+def test_const_has_no_numeric_default_for_the_pv_amount() -> None:
+    from custom_components.alpha_ems_manager import const
+
+    names = [n for n in dir(const) if "PV_INVESTMENT" in n and n.startswith("DEFAULT")]
+    assert names == []

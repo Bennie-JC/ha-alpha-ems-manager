@@ -117,14 +117,96 @@ async def test_finance_rows_survive_schema_upgrade(
     assert decoded is not None and decoded.planned_net_cost_eur == 1.0
 
 
-async def test_finance_retention_400_days(hass: HomeAssistant) -> None:
-    store = await _restart(hass)
+def _details_row(day: str, cost: float = 1.0) -> dict[str, Any]:
+    return {
+        **_row(day, cost),
+        "cycle_count": 2,
+        "cycle_charged_kwh": 5.0,
+        "cycle_net_yield_eur": 0.7,
+        "cycle_details": [{"n": 1}, {"n": 2}],
+    }
+
+
+def _days(n: int) -> list[str]:
     start = date(2025, 1, 1)
-    days = [(start + timedelta(days=i)).isoformat() for i in range(450)]
+    return [(start + timedelta(days=i)).isoformat() for i in range(n)]
+
+
+async def test_finance_rows_older_than_400_days_are_kept(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    days = _days(450)
     for day in days:
         assert store.put_row(day, _row(day))
-    assert store.days() == days[-400:]
-    assert not store.put_row(days[0], _row(days[0]))
+    assert store.days() == days
+    assert store.get_row(days[0]) == _row(days[0])
+    # An old date is accepted too, and its financial fields stay as given.
+    old = "2020-01-01"
+    assert store.put_row(old, _row(old, 3.0))
+    assert store.get_row(old)["planned_net_cost_eur"] == 3.0
+    await store.async_flush()
+    assert old in (await _restart(hass)).days()
+
+
+async def test_old_rows_are_compacted_at_load_and_put_row(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = await _restart(hass)
+    days = _days(401)  # newest 2026-02-06; cutoff = newest - 399 days
+    for day in days[:2]:
+        assert store.put_row(day, _details_row(day))
+    assert store.get_row(days[0])["cycle_details"] is not None
+    assert store.put_row(days[-1], _details_row(days[-1]))  # put_row compacts
+    old, edge, new = (store.get_row(d) for d in (days[0], days[1], days[-1]))
+    assert old["cycle_details"] is None
+    assert old["cycle_count"] == 2 and old["cycle_charged_kwh"] == 5.0
+    assert old["cycle_net_yield_eur"] == 0.7
+    assert old["planned_net_cost_eur"] == _row(days[0])["planned_net_cost_eur"]
+    assert edge["cycle_details"] is not None  # exactly on the cutoff: kept
+    assert new["cycle_details"] == [{"n": 1}, {"n": 2}]
+    # A document written before compaction existed is compacted at load.
+    hass_storage[KEY] = {
+        "version": 2,
+        "minor_version": 1,
+        "key": KEY,
+        "data": {"days": {d: _details_row(d) for d in (days[0], days[-1])}},
+    }
+    loaded = await _restart(hass)
+    assert loaded.get_row(days[0])["cycle_details"] is None
+    assert loaded.get_row(days[0])["cycle_count"] == 2
+    assert loaded.get_row(days[-1])["cycle_details"] is not None
+
+
+async def test_compaction_is_idempotent(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    days = _days(450)
+    hass_storage[KEY] = {
+        "version": 2,
+        "minor_version": 1,
+        "key": KEY,
+        "data": {"days": {d: _details_row(d) for d in days}},
+    }
+    store = await _restart(hass)
+    assert store._dirty  # compaction at load changed rows
+    before = {d: store.get_row(d) for d in store.days()}
+    await store.async_flush()
+    assert not store._dirty
+    store._prune()
+    assert not store._dirty
+    again = await _restart(hass)
+    assert not again._dirty
+    assert {d: again.get_row(d) for d in again.days()} == before
+
+
+async def test_800_days_survive_reload(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    days = _days(800)
+    for day in days:
+        assert store.put_row(day, _details_row(day))
+    await store.async_flush()
+    again = await _restart(hass)
+    assert again.days() == days
+    assert len(again.rows()) == 800
 
 
 async def test_sealed_row_not_replaced(hass: HomeAssistant) -> None:
