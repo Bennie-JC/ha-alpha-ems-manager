@@ -4962,9 +4962,13 @@ def _control_block(hass: HomeAssistant, coordinator: Any) -> Any:
         except Exception:
             age = None
         device["age_s"] = age
+    # Option ``serialize_control_writes``: writes skipped because an earlier write
+    # to the same entity was still in flight. Always 0 while the option is off.
+    guard = getattr(coordinator, "control_write_guard", None)
+    skipped = {"skipped_overlapping_writes": int(getattr(guard, "skipped", 0) or 0)}
     if execution is report.get("execution"):
-        return {**report, "device": device}
-    return {**report, "device": device, "execution": execution}
+        return {**report, "device": device, **skipped}
+    return {**report, "device": device, "execution": execution, **skipped}
 
 
 #: Largest serialised pre-rebuild dashboard config shown in diagnostics (bytes).

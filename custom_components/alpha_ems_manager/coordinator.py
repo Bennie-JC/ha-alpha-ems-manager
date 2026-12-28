@@ -50,6 +50,7 @@ from . import storage_reader as _storage_reader
 from .alphaess_adapter import (
     ControlActionNotPermitted,
     ControlExecutionUnavailable,
+    ControlWriteGuard,
     async_execute,
     discover,
     dispatch_mode_of,
@@ -290,6 +291,7 @@ from .const import (
     CONF_SCHEDULE_DISCHARGE_STOP,
     CONF_SCHEDULE_ENABLED,
     CONF_SELECTED_SOLCAST_SITE_IDS,
+    CONF_SERIALIZE_CONTROL_WRITES,
     CONF_SOLCAST_ENTRY_ID,
     CONF_STEERING,
     CONF_SUPPLIER_ID,
@@ -371,6 +373,7 @@ from .const import (
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_QUARTER_HANDOVER_CONTINUES,
+    DEFAULT_SERIALIZE_CONTROL_WRITES,
     DEFAULT_STEERING,
     DEFAULT_WRITE_BUDGET_CONSTRAINT,
     DISPATCH_LIMIT_GRID_IMPORT_LIMIT,
@@ -2392,6 +2395,8 @@ class SourceConfig:
     write_budget_constraint: bool = False
     #: Continue over a quarter boundary into a same-direction row (default off).
     quarter_handover_continues: bool = False
+    #: Skip and count overlapping control writes per entity (default off).
+    serialize_control_writes: bool = False
     #: Shadow probe of the evening hold (four extra solves per run, default off).
     evening_hold_probe: bool = False
     #: Days of price history to keep; 0 means unlimited.
@@ -2657,6 +2662,9 @@ class SourceConfig:
                 value(
                     CONF_QUARTER_HANDOVER_CONTINUES, DEFAULT_QUARTER_HANDOVER_CONTINUES
                 )
+            ),
+            serialize_control_writes=bool(
+                value(CONF_SERIALIZE_CONTROL_WRITES, DEFAULT_SERIALIZE_CONTROL_WRITES)
             ),
             evening_hold_probe=bool(
                 value(CONF_EVENING_HOLD_PROBE, DEFAULT_EVENING_HOLD_PROBE)
@@ -3605,6 +3613,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
         #: Context ids of the integration's own battery and charger writes.
         self.own_contexts = OwnContextRegistry()
+        self.control_write_guard = ControlWriteGuard()
         self.battery_owner = BatteryOwner()
         self._family_refresh_running = False
         self._family_refresh_pending = False
@@ -12739,6 +12748,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     extended_open=getattr(self, "_mode1_open", False),
                     pv_switch_open=getattr(self, "_pv_switch_open", False) is True,
                     outage_active=getattr(self, "_outage_active", False),
+                    write_guard=self._control_write_guard(),
                 )
             except (ControlExecutionUnavailable, ControlActionNotPermitted):
                 _LOGGER.warning("A Dispatch write was refused at the send site")
@@ -13398,6 +13408,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self._quarter_expired_is_early(now) and now < row.quarter_end
 
     @callback
+    def _control_write_guard(self) -> ControlWriteGuard | None:
+        """The in-flight registry while ``serialize_control_writes`` is on."""
+        if self.config.serialize_control_writes:
+            return self.control_write_guard
+        return None
+
     def _quarter_handover_continues_into(
         self, now: datetime, ended: CarriedQuarter | None
     ) -> bool:
@@ -23619,6 +23635,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         context_registry=self.own_contexts,
                         extended_open=getattr(self, "_mode1_open", False),
                         outage_active=getattr(self, "_outage_active", False),
+                        write_guard=self._control_write_guard(),
                     )
                     landed = verify is None or self._staged_write_landed(verify)
                 if landed and stage_two:
@@ -23633,6 +23650,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             context_registry=self.own_contexts,
                             extended_open=getattr(self, "_mode1_open", False),
                             outage_active=getattr(self, "_outage_active", False),
+                            write_guard=self._control_write_guard(),
                         )
                         sent = tuple(stage_two)
                         if stage_two_verify is None or self._staged_write_landed(

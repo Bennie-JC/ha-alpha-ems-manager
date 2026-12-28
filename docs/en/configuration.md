@@ -692,6 +692,17 @@ not needed for that.
 
 The inverter's own 10 % discharge cutoff and the inverter registers are never changed.
 
+### Serialize control writes (`serialize_control_writes`)
+
+**Default: off.** Advanced options.
+
+| | |
+|---|---|
+| **OFF** | As before: every control write is sent in order, even when an earlier write to the same entity is still running. |
+| **ON** | A write to an entity whose earlier write is still running is skipped, not queued, and counted as `skipped_overlapping_writes` in the `control` block of the diagnostics. Writes to other entities are not held up. The next tick plans again and writes the then-current setpoint. A failing or cancelled write frees its entity. |
+
+The inverter's own 10 % discharge cutoff and the inverter registers are never changed.
+
 ### Write budget in plan (`write_budget_constraint`)
 
 **Default: off.** Advanced options. It must not be switched on until practice evidence of the write-budget shadow exists.

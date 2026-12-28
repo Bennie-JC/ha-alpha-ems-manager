@@ -679,6 +679,17 @@ niet voor nodig.
 
 De eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden nooit gewijzigd.
 
+### Stuurschrijfacties serialiseren (`serialize_control_writes`)
+
+**Standaard: uit.** Geavanceerde opties.
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: elke stuurschrijfactie wordt in volgorde verstuurd, ook als een eerdere schrijfactie naar dezelfde entiteit nog loopt. |
+| **AAN** | Een schrijfactie naar een entiteit waarvan de vorige schrijfactie nog loopt, wordt overgeslagen (niet in de wachtrij gezet) en geteld als `skipped_overlapping_writes` in het blok `control` van de diagnostiek. Schrijfacties naar andere entiteiten wachten niet. De volgende tick plant opnieuw en schrijft het dan geldende setpoint. Een mislukte of geannuleerde schrijfactie geeft de entiteit vrij. |
+
+De eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden nooit gewijzigd.
+
 ### Schrijfbudget in plan (`write_budget_constraint`)
 
 **Standaard: uit.** Geavanceerde opties. Zet de optie pas aan als er praktijkbewijs van de schrijfbudget-schaduw is.
