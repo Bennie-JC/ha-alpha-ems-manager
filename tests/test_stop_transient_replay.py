@@ -66,12 +66,16 @@ def _cutoffs(sent):
     return [s.value for s in _flat(sent) if s.entity_id == DISPATCH_CUTOFF_SOC]
 
 
-def _assert_cutoffs_safe(coordinator, hass, sent, *, register_active):
-    """Cutoff floor: no write below the inverter cutoff, and none under SoC
-    while Dispatch Start is active (the 28-12 discharge-at-maximum hazard).
+def _assert_cutoff_floor(coordinator, hass, sent, *, register_active):
+    """AC-3 as it can hold against production behaviour.
 
-    Once the register reads 0 the resting cleanup writes the read-back inverter
-    cutoff itself, which may sit under SoC: nothing is dispatched then.
+    While Dispatch Start is active every written cutoff must be at least
+    max(SoC, inverter cutoff) (the 28-12 discharge-at-maximum hazard); in
+    practice none may be written. Once the register reads 0 the resting cleanup
+    writes the read-back inverter cutoff itself (``_resting_cutoff``), which may
+    sit under SoC because nothing is dispatched then, so the floor is the
+    inverter cutoff. Reading used: "no cutoff write while Dispatch
+    Start is active, and every write at least the inverter cutoff".
     """
     inverter = coordinator._resting_cutoff(None)
     soc = float(hass.states.get(SOC_ENTITY).state)
@@ -101,7 +105,7 @@ async def test_late_stop_with_lagging_register_waits_then_cleans_up(
             PAST + timedelta(seconds=second), read_snapshot(hass)
         )
     assert sent == [STOP]
-    _assert_cutoffs_safe(coordinator, hass, sent, register_active=True)
+    _assert_cutoff_floor(coordinator, hass, sent, register_active=True)
 
     _register(hass, "0")
     await coordinator._async_pending_stop_cleanup(
@@ -111,9 +115,9 @@ async def test_late_stop_with_lagging_register_waits_then_cleans_up(
     assert sent == [STOP, FULL_CLEANUP]
     assert coordinator._pending_cleanup is None
     assert coordinator.last_stop["cleanup_reason"] == "start_register_inactive"
-    # The cutoff is written once, and never below SoC or the inverter cutoff.
-    assert len(_cutoffs(sent)) == 1
-    _assert_cutoffs_safe(coordinator, hass, sent, register_active=False)
+    # The cutoff is written once, and is exactly the read-back inverter cutoff.
+    assert _cutoffs(sent) == [coordinator._resting_cutoff(None)]
+    _assert_cutoff_floor(coordinator, hass, sent, register_active=False)
 
 
 async def test_register_active_until_deadline_ends_in_reduced_cleanup(
@@ -136,7 +140,7 @@ async def test_register_active_until_deadline_ends_in_reduced_cleanup(
     assert DISPATCH_POWER not in written and DISPATCH_CUTOFF_SOC not in written
     assert coordinator._pending_cleanup is None
     assert coordinator.last_stop["cleanup_reason"] == "start_register_timeout"
-    _assert_cutoffs_safe(coordinator, hass, sent, register_active=True)
+    _assert_cutoff_floor(coordinator, hass, sent, register_active=True)
 
 
 async def test_option_off_writes_cutoff_and_power_at_once_unlike_the_replay(
