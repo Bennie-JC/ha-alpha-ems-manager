@@ -836,6 +836,7 @@ from .ems_runner import _tariff_options as _runner_tariff_options
 from .ems_runtime import (
     EmsHooks,
     feed_weekly_ledger,
+    finance_regime,
     fire_finalised_quarter,
     fire_refresh,
     learn_battery,
@@ -858,9 +859,6 @@ from .ems_runtime import (
     sync_tariff_rules_issue,
     teach_load,
     teach_pv,
-)
-from .ems_runtime import (
-    finance_regime,
 )
 from .ems_runtime import (
     missed as insight_missed,

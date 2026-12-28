@@ -50,7 +50,6 @@ from ..ems.insight.regret_ladder import (
     replay_issued,
     unavailable_record,
 )
-from .finance_regime import regime_of as finance_regime_of
 from ..ems_bridge import (
     _battery,
     entry_options,
@@ -67,6 +66,7 @@ from ..ems_insight_inputs import (
 from ..metrics import window_from_summaries
 from ..pv_forecast import pv_error_metrics
 from ..storage import interval_start_utc
+from .finance_regime import regime_of as finance_regime_of
 
 _LOGGER = logging.getLogger(__name__)
 
