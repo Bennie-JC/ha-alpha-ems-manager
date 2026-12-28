@@ -271,3 +271,8 @@ tools/timings-*.xml
 tests/ems/e2e_year_boundary/private/
 tests/ems/e2e_year_boundary/**/history*.csv
 tests/ems/e2e_year_boundary/**/*private*
+
+# Private installation data: calibration, private inputs (read from outside the repo)
+**/config/calibration*.json
+!**/calibration.example.json
+/inputs/
