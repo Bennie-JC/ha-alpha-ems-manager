@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Flex load-bias shadow: `flex_bias_shadow.promotion.indicative_eur` adds a price-weighted euro estimate per closed day (`saving_eur_price_based`, `mean_price_eur_per_kwh`, `total_saving_eur_price_based`) that does not need the regret split. Shadow only; `applied` stays false and no LP input changes.
+
 ## [1.0.0-beta.114]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.114.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.114.md). Publish as a full release (Latest) with `prerelease` set to false.

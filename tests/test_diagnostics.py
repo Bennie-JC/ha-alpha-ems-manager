@@ -6428,6 +6428,25 @@ async def test_flex_bias_shadow_indicative_eur_in_diagnostics(
     assert ind["days"][-1]["saving_eur"] == pytest.approx(0.24)
     assert ind["days"][0]["saving_eur"] is None
     assert ind["total_saving_eur"] == pytest.approx(0.24)
+    # Price-based figure (no priced day in this fixture): keys are pinned.
+    assert ind["price_based_label"] == "indicative, price-weighted"
+    assert "total_saving_eur_price_based" in ind
+    assert all(
+        {"mean_price_eur_per_kwh", "saving_eur_price_based"} <= set(d)
+        for d in ind["days"]
+    )
+    assert payload["flex_bias_shadow"]["applied"] is False
+    assert set(payload["flex_bias_shadow"]) == {
+        "route",
+        "days",
+        "applied",
+        "gate",
+        "promotion",
+        "promotion_fast",
+        "promotion_intraday",
+        "flagged_days",
+        "sign_convention",
+    }
 
     coordinator.evidence_store = None
     with patch.object(diagnostics_module, "entry_options", return_value=options):
