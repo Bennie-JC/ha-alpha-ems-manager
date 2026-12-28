@@ -2302,7 +2302,7 @@ class SourceConfig:
     dry_run: bool = DEFAULT_DRY_RUN
     #: Plan-authority switch (default off). Plumbing only: nothing reads it yet.
     execution_single_authority: bool = DEFAULT_EXECUTION_SINGLE_AUTHORITY
-    #: Stop-on-live-hold switch (default off). Declared only: nothing reads it yet.
+    #: Stop-on-live-hold switch (default off): a live hold stops an own run.
     execution_stop_on_live_hold: bool = DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD
     #: Quarter-start SoC anchor switch (default off). Plumbing only: the bridge
     #: snapshot carries it, nothing reads it yet.
@@ -6062,12 +6062,26 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         A decision latched later than the admission lookback after the quarter
         start (a restart, a late refresh) does not stop the quarter.
         """
+        if self._live_hold_stops(now):
+            return True
         found, decision = latched_decision(self._decision_latch, now)
         if not found or decision is None or decision.action != ACTION_HOLD:
             return False
         return (
             self._decision_latch[2] - containing_quarter_start(now)
         ).total_seconds() <= PLAN_ADMISSION_LOOKBACK_SECONDS
+
+    @callback
+    def _live_hold_stops(self, now: datetime) -> bool:
+        """Return whether the live decision is a hold and the option lets it stop.
+
+        Only with ``execution_stop_on_live_hold`` on. A hold is ``hold`` or the
+        production shape ``self_consume`` + ``hold_not_executable`` (P-2314). The
+        recovery exemption is applied by the callers, not here.
+        """
+        if not self.config.execution_stop_on_live_hold:
+            return False
+        return is_hold_decision(self.current_quarter_decision(now))
 
     @callback
     def _note_live_hold_conflict(self, now: datetime) -> None:
@@ -6427,6 +6441,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             if landed:
                 self._flush_unrecorded_end()
+            if self._live_hold_stops(now):
+                # Option on: the quarter is abandoned, so a flip back to charge
+                # inside it starts nothing (the refresh supersedes the schedule).
+                quarter_key = containing_quarter_start(now).isoformat()
+                if quarter_key not in self._abandoned_quarters:
+                    self._abandoned_quarters.append(quarter_key)
+                    del self._abandoned_quarters[:-MAX_ABORTED_CAMPAIGNS_REMEMBERED]
             self._note_tick(now, TICK_STOPPED_QUARTER_DECISION_HOLD, wrote=True)
             return
         if quarter is None and self._plan is not None and self._plan.rows:
@@ -15774,6 +15795,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # #4401: the decision latched for the quarter, not the latest solution.
         found, decision = latched_decision(getattr(self, "_decision_latch", None), now)
         if not found:
+            decision = self.current_quarter_decision(now)
+        elif self._live_hold_stops(now) and not (
+            quarter_running and self._recovery_hold_exempt(now, True)
+        ):
+            # Option on: a live hold replaces the latched decision, so the refresh
+            # neither starts nor re-arms a charge for this quarter.
             decision = self.current_quarter_decision(now)
         intent = stage_b_intent
         if intent is None and not stage_b_holds_the_run:
