@@ -104,3 +104,44 @@ def test_fixture_is_sensitive_to_the_wear_input() -> None:
     heavy = build_and_solve(_night_problem(5.0))
     assert float(base.charge_ac_kwh.sum()) > 0.0
     assert not np.array_equal(base.charge_ac_kwh, heavy.charge_ac_kwh)
+
+
+def test_battery_plan_equal_before_and_after_payback_attributes_run() -> None:
+    """Reporting the realised ROI never feeds back into the solved plan."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.net_return import SealedDay
+    from custom_components.alpha_ems_manager.sensor_provider import (
+        payback_attributes,
+    )
+
+    wear = _wear({}).eur_per_dc_kwh
+    before = build_and_solve(_night_problem(wear))
+    days = tuple(
+        SealedDay(f"2026-03-{i + 1:02d}", 2.0, 0.0, -0.5, 0.0, 1.5, 96, 0.0, True)
+        for i in range(30)
+    )
+    coord = SimpleNamespace(
+        ems_shadow=SimpleNamespace(
+            net_return=SimpleNamespace(
+                sealed_days=lambda: days,
+                no_soc_source=False,
+                snapshot_fields=lambda: {"net_today": None},
+            )
+        ),
+        config=SimpleNamespace(
+            battery_investment_eur=6000.0,
+            battery_subsidy_eur=0.0,
+            other_one_time_credit_eur=0.0,
+            battery_investment_date="2026-03-01",
+        ),
+    )
+    attrs = payback_attributes(coord, "payback_battery")
+    assert attrs["realised_net_saving_eur"] == pytest.approx(45.0)
+    after = build_and_solve(_night_problem(wear))
+    assert float(before.charge_ac_kwh.sum()) > 0.0
+    assert np.array_equal(before.charge_ac_kwh, after.charge_ac_kwh)
+    assert np.array_equal(before.discharge_ac_kwh, after.discharge_ac_kwh)
+    assert np.array_equal(before.soc_kwh, after.soc_kwh)
+    assert before.emergency_floor_kwh == after.emergency_floor_kwh
+    assert before.physical_floor_kwh == after.physical_floor_kwh

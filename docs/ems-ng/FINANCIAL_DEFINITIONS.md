@@ -356,6 +356,8 @@ Running rate = net return after wear of the period / days in the period.
 
 `recovered_pct` (attribute of each payback sensor, per device and total): cumulative net return divided by the net investment, times 100, rounded to one decimal. It is not clamped, so values above 100 occur once the investment is recovered. It is None when the investment is unknown or not above 0, when no cumulative net return is available, and for devices without a realised benefit (`no_realised_benefit`).
 
+`realised_net_saving_eur`, `annual_return_pct_realised` and `annual_return_reason` (attributes of each payback sensor; the total also carries `investment_eur`, the sum over `devices_included`): the realised net saving is the cumulative net return of the sealed days counted from the purchase date; the annual return is that saving divided by the investment, times 365 over the counted days, in percent (one decimal). It is None with `insufficient_history` below 30 counted complete days (the total counts its sealed days), `no_realised_benefit` when the saving is not positive, `no_investment_configured` without a known investment, and `no_realised_benefit` for devices without a measured return. Reporting only: the sensor state and the plan do not read it.
+
 ## Replay fixtures
 
 `tests/replay/test_replay_returns.py` replays seeded synthetic series from

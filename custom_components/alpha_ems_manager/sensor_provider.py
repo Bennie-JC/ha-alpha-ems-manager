@@ -95,6 +95,7 @@ from .ems.insight.returns import (
     DAYS_PER_YEAR,
     DeviceReturn,
     device_return,
+    device_roi,
     net_return_after_wear,
     payback_seasonal,
     savings_vs_baseline,
@@ -1187,6 +1188,9 @@ def payback_attributes(
     device = next((d for d, k in PAYBACK_DEVICE_KEYS.items() if k == key), None)
     if device is None:
         included = sorted(returns)
+        total_investment = (
+            math.fsum(investments[d] or 0.0 for d in returns) if returns else None
+        )
         return {
             "devices_included": included,
             "basis": "net_return_after_wear",
@@ -1199,6 +1203,16 @@ def payback_attributes(
                 if _known_investment(a) and d not in MEASURED_RETURN_DEVICES
             ),
             "residual_value_eur": _total_residual(returns, investments, sealed),
+            "investment_eur": total_investment,
+            **_realised_roi_attributes(
+                total_investment,
+                math.fsum(r.cumulative_net_eur or 0.0 for r in returns.values())
+                if returns
+                and all(r.cumulative_net_eur is not None for r in returns.values())
+                else None,
+                sealed,
+                REASON_NO_INVESTMENT,
+            ),
             "recovered_pct": _total_recovered_pct(returns, investments, sealed),
             **_provenance(returns.values()),
             "sealed_days": sealed,
@@ -1230,12 +1244,60 @@ def payback_attributes(
         "sealed_days": sealed,
         **_seasonal_attributes(one, investments.get(device)),
     }
+    attributes.update(
+        _realised_roi_attributes(
+            investments.get(device) if one is not None else None,
+            one.cumulative_net_eur if one is not None else None,
+            _counted_complete_days(coordinator, device) if one is not None else 0,
+            REASON_NO_REALISED_BENEFIT
+            if device not in MEASURED_RETURN_DEVICES
+            and _known_investment(investments.get(device))
+            else REASON_NO_INVESTMENT,
+        )
+    )
     if payback is not None and payback.reason == REASON_INSUFFICIENT_HISTORY:
         # The count the threshold compares (complete days in the trailing
         # window), not ``sealed_days``; progress towards the minimum.
         attributes["sample_days"] = one.sample_days
         attributes["needed_days"] = ROI_MIN_SAMPLE_DAYS
     return attributes
+
+
+def _counted_complete_days(coordinator: Any, device: str) -> int:
+    """Complete sealed days on or after the device's purchase date."""
+    invested_on = _investment_date(coordinator, device)
+    return sum(
+        1
+        for d in measured_sealed_days(coordinator) or ()
+        if d.complete and (invested_on is None or d.date >= invested_on.isoformat())
+    )
+
+
+def _realised_roi_attributes(
+    investment: float | None,
+    cumulative_net: float | None,
+    counted_days: int,
+    missing_reason: str,
+) -> dict[str, Any]:
+    """Realised net saving and annual return (shadow reporting, never read by the plan).
+
+    Delegates to ``device_roi``; its realised block never reads the forecast.
+    ``missing_reason`` is used when there is no measured return to report.
+    """
+    if investment is None or not _known_investment(investment):
+        return {
+            "realised_net_saving_eur": None,
+            "annual_return_pct_realised": None,
+            "annual_return_reason": missing_reason,
+        }
+    realised, _forecast = device_roi(investment, cumulative_net, counted_days, None, 0)
+    return {
+        "realised_net_saving_eur": realised.realised_net_saving_eur,
+        "annual_return_pct_realised": None
+        if realised.annual_return_pct is None
+        else round(realised.annual_return_pct, 1),
+        "annual_return_reason": realised.reason,
+    }
 
 
 def _seasonal_attributes(
