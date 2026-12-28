@@ -64,6 +64,8 @@ async def test_advanced_page_has_only_optional_fields(
         "daily_house_load_entity",
         "grid_import_energy_entity",
         "grid_export_energy_entity",
+        "inverter_grid_import_energy_entity",
+        "inverter_grid_export_energy_entity",
         "battery_charge_energy_entity",
         "battery_discharge_energy_entity",
         "minimum_trade_gain_eur",

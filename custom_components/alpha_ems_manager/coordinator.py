@@ -254,6 +254,8 @@ from .const import (
     CONF_HOLD_VALUE_WORTHY,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_INVERTER_AC_MAX_KW,
+    CONF_INVERTER_GRID_EXPORT_ENERGY_ENTITY,
+    CONF_INVERTER_GRID_IMPORT_ENERGY_ENTITY,
     CONF_INVERTER_GUARDS_RESERVE,
     CONF_INVERTER_MODEL,
     CONF_MANAGED_BACKUP_RESERVE,
@@ -2166,6 +2168,9 @@ class SourceConfig:
     #: Optional cumulative export counter, read only by the beta.48 audit.
     grid_export_energy_entity: str | None
     grid_import_energy_entity: str | None
+    #: Optional inverter grid counters, read-only audit; never planning/control.
+    inverter_grid_import_energy_entity: str | None
+    inverter_grid_export_energy_entity: str | None
     battery_charge_energy_entity: str | None
     battery_discharge_energy_entity: str | None
     grid_power_sign: str
@@ -2398,6 +2403,12 @@ class SourceConfig:
             grid_power_entity=value(CONF_GRID_POWER_ENTITY),
             grid_export_energy_entity=value(CONF_GRID_EXPORT_ENERGY_ENTITY),
             grid_import_energy_entity=value(CONF_GRID_IMPORT_ENERGY_ENTITY),
+            inverter_grid_import_energy_entity=value(
+                CONF_INVERTER_GRID_IMPORT_ENERGY_ENTITY
+            ),
+            inverter_grid_export_energy_entity=value(
+                CONF_INVERTER_GRID_EXPORT_ENERGY_ENTITY
+            ),
             battery_charge_energy_entity=value(CONF_BATTERY_CHARGE_ENERGY_ENTITY),
             battery_discharge_energy_entity=value(CONF_BATTERY_DISCHARGE_ENERGY_ENTITY),
             grid_power_sign=value(CONF_GRID_POWER_SIGN, DEFAULT_GRID_POWER_SIGN),
