@@ -39,6 +39,7 @@ _OPTION_FIELDS = (
     "execution_stop_wait_dispatch_inactive",
     "execution_post_stop_peak_shadow",
     "execution_hold_after_charge_stop",
+    "deadman_review_after_stop_guard",
     "execution_safe_start_order",
     "plan_quarter_start_soc_anchor",
     "plan_charge_keep_min_price_advantage",
