@@ -820,6 +820,16 @@ De basis noemt `factor_source` (`static_pv_yield_profile`), `label` (`estimate`)
 `days_covered` en `months_covered`. Het is een schatting voor weergave; de sensorwaarde zelf
 blijft ongewijzigd en geen sturingsbeslissing gebruikt hem.
 
+Elke terugverdientijd-sensor, ook het totaal, heeft daarnaast een aparte, duidelijk gemarkeerde
+prognosegroep van precies vijf attributen: `forecast` (altijd `true`), `forecast_remaining_payback_years`,
+`forecast_annual_return_pct`, `forecast_basis` (`trailing_mean`) en `forecast_reason`. Die wordt
+berekend uit het meelopende gemiddelde van de laatste 30 volledige dagen (het totaal uit de
+opgetelde investering, besparing en gemiddelden), anders dan de gerealiseerde attributen die alleen
+de verzegelde historie lezen. Onder 30 volledige dagen zijn beide waarden `null` met
+`insufficient_history`; een niet-positief gemiddelde geeft `no_realised_benefit`; een onbekend
+bedrag geeft `no_investment_configured`. Het verschilt van `payback_seasonal_*` (een seizoensgecorrigeerde
+terugverdientijd in dagen). Alleen rapportage (shadow): geen plan of sturingsbeslissing leest het.
+
 Deze sensor wordt alleen aangemaakt als minstens twee apparaten een investeringsbedrag
 hebben; anders wordt hij niet aangemaakt en een bestaande entiteit stil verwijderd.
 

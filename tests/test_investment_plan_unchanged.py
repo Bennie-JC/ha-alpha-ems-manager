@@ -138,6 +138,8 @@ def test_battery_plan_equal_before_and_after_payback_attributes_run() -> None:
     )
     attrs = payback_attributes(coord, "payback_battery")
     assert attrs["realised_net_saving_eur"] == pytest.approx(45.0)
+    assert attrs["forecast"] is True
+    assert attrs["forecast_reason"] is None
     after = build_and_solve(_night_problem(wear))
     assert float(before.charge_ac_kwh.sum()) > 0.0
     assert np.array_equal(before.charge_ac_kwh, after.charge_ac_kwh)

@@ -836,6 +836,16 @@ observed; otherwise it is `null` with `insufficient_history`. The basis names `f
 `months_covered`. It is a reporting estimate; the sensor value itself is unchanged and no
 dispatch decision uses it.
 
+Every payback sensor, the total included, also carries a separate, clearly marked forecast
+group of exactly five attributes: `forecast` (always `true`), `forecast_remaining_payback_years`,
+`forecast_annual_return_pct`, `forecast_basis` (`trailing_mean`) and `forecast_reason`. It is
+computed from the trailing mean of the last 30 complete days (the total from the summed
+investment, summed saving and summed means), unlike the realised attributes, which only
+read sealed history. Below 30 complete days both values are `null` with `insufficient_history`;
+a mean that is not positive gives `no_realised_benefit`; an unknown amount gives
+`no_investment_configured`. It differs from `payback_seasonal_*` (a seasonally scaled payback
+in days). Reporting only (shadow): no plan or dispatch decision reads it.
+
 This sensor is created only when at least two devices have an investment amount (otherwise
 it would equal the single device sensor). When it is not created, an existing entry is
 removed silently at setup; no repair notice is raised.
