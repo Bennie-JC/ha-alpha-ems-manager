@@ -251,3 +251,168 @@ async def test_trial_and_off_reach_no_service_for_an_owned_dispatch(
         hass, _arm(-2.3), EXECUTION_INTENT_GRID_CHARGE, mode=mode
     )
     assert result.status == "denied" and calls == []
+
+
+# -- option serialize_control_writes (#4780) ------------------------------------
+
+
+class _BlockingServices:
+    """Register every permitted service; each call blocks until released."""
+
+    def __init__(self, hass, *, fail: bool = False):
+        self.release = asyncio.Event()
+        self.started: list[str] = []
+        self.active: dict[str, int] = {}
+        self.max_active: dict[str, int] = {}
+        self.fail = fail
+        hass.states.async_set(
+            DISPATCH_MODE_SELECT,
+            STANDARD_OPTIONS[1],
+            {"options": list(STANDARD_OPTIONS)},
+        )
+        for domain, service in PERMITTED_SERVICES:
+            hass.services.async_register(domain, service, self._handle)
+
+    async def _handle(self, call) -> None:
+        entity = call.data["entity_id"]
+        self.started.append(entity)
+        self.active[entity] = self.active.get(entity, 0) + 1
+        self.max_active[entity] = max(
+            self.max_active.get(entity, 0), self.active[entity]
+        )
+        try:
+            if self.fail:
+                raise RuntimeError("boom")
+            await self.release.wait()
+        finally:
+            self.active[entity] -= 1
+
+
+async def _until(predicate) -> None:
+    for _ in range(200):
+        if predicate():
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("condition not reached")
+
+
+async def test_overlapping_write_to_the_same_entity_is_skipped_and_counted(
+    hass: HomeAssistant,
+):
+    from custom_components.alpha_ems_manager.alphaess_adapter import ControlWriteGuard
+
+    services = _BlockingServices(hass)
+    guard = ControlWriteGuard()
+    steps = _arm(-2.3)
+    first = asyncio.create_task(
+        async_execute(
+            hass, steps, intent=EXECUTION_INTENT_GRID_CHARGE, write_guard=guard
+        )
+    )
+    await _until(lambda: len(services.started) == 1)
+    second = asyncio.create_task(
+        async_execute(
+            hass, steps, intent=EXECUTION_INTENT_GRID_CHARGE, write_guard=guard
+        )
+    )
+    # AC-5: the second run is not blocked: its next (other) entity is issued.
+    await _until(lambda: len(services.started) == 2)
+    assert services.started[0] != services.started[1]
+    services.release.set()
+    sent_first = await first
+    sent_second = await second
+    assert max(services.max_active.values()) == 1
+    assert guard.skipped >= 1
+    assert sent_first + sent_second + guard.skipped == 2 * len(steps)
+    assert guard.in_flight == set()
+
+
+async def test_without_the_guard_the_same_overlap_doubles_the_write(
+    hass: HomeAssistant,
+):
+    """Mutation check: the option-off path is the unguarded loop."""
+    services = _BlockingServices(hass)
+    steps = _arm(-2.3)
+    tasks = [
+        asyncio.create_task(
+            async_execute(hass, steps, intent=EXECUTION_INTENT_GRID_CHARGE)
+        )
+        for _ in range(2)
+    ]
+    await _until(lambda: len(services.started) == 2)
+    assert max(services.max_active.values()) == 2
+    services.release.set()
+    await asyncio.gather(*tasks)
+
+
+async def test_a_failing_write_releases_the_entity(hass: HomeAssistant):
+    from custom_components.alpha_ems_manager.alphaess_adapter import ControlWriteGuard
+
+    _BlockingServices(hass, fail=True)
+    guard = ControlWriteGuard()
+    with pytest.raises(RuntimeError):
+        await async_execute(
+            hass, _arm(-2.3), intent=EXECUTION_INTENT_GRID_CHARGE, write_guard=guard
+        )
+    assert guard.in_flight == set()
+    assert guard.skipped == 0
+
+
+async def test_a_cancelled_write_releases_the_entity(hass: HomeAssistant):
+    from custom_components.alpha_ems_manager.alphaess_adapter import ControlWriteGuard
+
+    services = _BlockingServices(hass)
+    guard = ControlWriteGuard()
+    task = asyncio.create_task(
+        async_execute(
+            hass, _arm(-2.3), intent=EXECUTION_INTENT_GRID_CHARGE, write_guard=guard
+        )
+    )
+    await _until(lambda: len(services.started) == 1)
+    assert len(guard.in_flight) == 1
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert guard.in_flight == set()
+
+
+async def test_option_absent_default_and_sequential_guard_give_the_same_writes(
+    hass: HomeAssistant,
+):
+    from custom_components.alpha_ems_manager.alphaess_adapter import ControlWriteGuard
+
+    steps = _arm(-2.3)
+    calls = _record_services(hass)
+    await async_execute(hass, steps, intent=EXECUTION_INTENT_GRID_CHARGE)
+    absent = list(calls)
+    calls.clear()
+    await async_execute(
+        hass, steps, intent=EXECUTION_INTENT_GRID_CHARGE, write_guard=None
+    )
+    default = list(calls)
+    calls.clear()
+    guard = ControlWriteGuard()
+    await async_execute(
+        hass, steps, intent=EXECUTION_INTENT_GRID_CHARGE, write_guard=guard
+    )
+    assert absent == default == calls
+    assert guard.skipped == 0
+
+
+def test_the_coordinator_passes_a_guard_only_when_the_option_is_on():
+    from custom_components.alpha_ems_manager.alphaess_adapter import ControlWriteGuard
+    from custom_components.alpha_ems_manager.coordinator import (
+        AlphaEmsCoordinator,
+    )
+
+    coordinator = SimpleNamespace(
+        config=SimpleNamespace(serialize_control_writes=False),
+        control_write_guard=ControlWriteGuard(),
+    )
+    pick = AlphaEmsCoordinator._control_write_guard
+    assert (
+        SourceConfig.__dataclass_fields__["serialize_control_writes"].default is False
+    )
+    assert pick(coordinator) is None
+    coordinator.config = SimpleNamespace(serialize_control_writes=True)
+    assert pick(coordinator) is coordinator.control_write_guard
