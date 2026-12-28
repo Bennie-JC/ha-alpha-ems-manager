@@ -318,3 +318,27 @@ def test_candidate_days_stop_before_first_row() -> None:
 
     out = fb.candidate_days(_S(), date(2027, 3, 10), backfill_days=3)
     assert out == [date(2027, 3, 2), date(2027, 3, 3), date(2027, 3, 4)]
+
+
+async def test_setup_entry_schedules_finance_backfill(
+    hass, mock_config_entry, source_entities
+) -> None:  # AC-6, startup wiring through the real hook
+    seen: dict = {}
+
+    async def _fake(coord):
+        # The store must already be attached when the task body runs.
+        seen["coord"] = coord
+        seen["store"] = getattr(coord, "finance_day_store", None)
+        return 0
+
+    mock_config_entry.add_to_hass(hass)
+    with patch(
+        "custom_components.alpha_ems_manager.async_backfill_finance_days",
+        side_effect=_fake,
+    ) as backfill:
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+    backfill.assert_called_once()
+    coord = mock_config_entry.runtime_data
+    assert seen["coord"] is coord
+    assert seen["store"] is coord.finance_day_store is not None
