@@ -20,6 +20,7 @@ list naming anything outside what this release may write, whatever built it.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
@@ -765,18 +766,104 @@ def steps_outside_capability(steps: tuple[CommandStep, ...]) -> tuple[str, ...]:
     return tuple(step.entity_id for step in steps if step.entity_id not in permitted)
 
 
-class ControlWriteGuard:
-    """Per-entity in-flight registry for option ``serialize_control_writes``.
+# Helper entity -> the Home Assistant automation (mode ``single``) that its state
+# change starts. A second change while that automation still runs is refused by
+# Home Assistant with "Already running", so the guard keeps the helper held until
+# the automation is idle again (#4780).
+HELPER_TRIGGERED_AUTOMATIONS: dict[str, str] = {
+    DISPATCH_POWER: "automation.alphaess_update_dispatch_power",
+    DISPATCH_DURATION: "automation.alphaess_update_force_charging_duration_2",
+}
+# The automation starts within milliseconds of the state change (logbook: ~1.5 ms),
+# so no idle read is trusted before this grace. Measured runs lasted at least
+# 2.63 s, so the hold is bounded generously, and always released.
+WRITE_SETTLE_GRACE_S = 0.3
+WRITE_SETTLE_POLL_S = 0.25
+WRITE_SETTLE_TIMEOUT_S = 10.0
 
-    A step whose entity still has an earlier write awaiting is skipped (not
-    queued) and counted in ``skipped``: never two concurrent writes to one
-    entity. A skipped step is not retried by the adapter; the next tick re-plans
-    and writes the then-current setpoint, so no stale value is replayed.
+
+class ControlWriteGuard:
+    """Per-entity write registry for option ``serialize_control_writes``.
+
+    Two things are held, and both count in ``skipped``:
+
+    * ``in_flight``: an entity whose own service call is still awaited. A second
+      step for it is skipped (not queued); the next tick re-plans and writes the
+      then-current setpoint, so no stale value is replayed.
+    * ``held``: a helper entity (see ``HELPER_TRIGGERED_AUTOMATIONS``) whose
+      state change started a ``single``-mode automation that is still running.
+      The write returns when the state is set, but the automation runs on, so a
+      second write would be refused with "Already running". A step for a held
+      entity is *queued, latest wins* in ``pending`` and sent once the automation
+      is idle (bounded by ``WRITE_SETTLE_TIMEOUT_S``): the final setpoint is
+      never lost.
+
+    ``skipped`` counts every write that arrived while its entity was in flight or
+    held and was therefore not sent at that moment.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, sleep: Callable[[float], Any] = asyncio.sleep) -> None:
         self.in_flight: set[str] = set()
         self.skipped = 0
+        self.held: set[str] = set()
+        self.pending: dict[str, tuple[str, str, dict[str, Any], Any]] = {}
+        self.sleep = sleep
+        self.tasks: set[asyncio.Task[None]] = set()
+
+
+def _automation_running(hass: HomeAssistant, automation_id: str) -> bool:
+    state = hass.states.get(automation_id)
+    if state is None:
+        return False
+    try:
+        return int(state.attributes.get("current") or 0) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+async def _send_write(
+    hass: HomeAssistant,
+    domain: str,
+    service: str,
+    data: dict[str, Any],
+    context_registry: OwnContextRegistry | None,
+) -> None:
+    if context_registry is None:
+        await hass.services.async_call(domain, service, data, blocking=True)
+    else:
+        await hass.services.async_call(
+            domain,
+            service,
+            data,
+            blocking=True,
+            context=context_registry.new_context(),
+        )
+
+
+async def _hold_until_idle(
+    hass: HomeAssistant, guard: ControlWriteGuard, entity_id: str, automation_id: str
+) -> None:
+    """Hold ``entity_id`` until its automation is idle, then flush the latest write."""
+    try:
+        while True:
+            waited = WRITE_SETTLE_GRACE_S
+            await guard.sleep(WRITE_SETTLE_GRACE_S)
+            while waited < WRITE_SETTLE_TIMEOUT_S and _automation_running(
+                hass, automation_id
+            ):
+                await guard.sleep(WRITE_SETTLE_POLL_S)
+                waited += WRITE_SETTLE_POLL_S
+            pending = guard.pending.pop(entity_id, None)
+            if pending is None:
+                return
+            try:
+                await _send_write(hass, *pending)
+            except Exception:  # a failed flush must free the entity
+                _LOGGER.warning("Held control write to %s failed", entity_id)
+                return
+    finally:
+        guard.pending.pop(entity_id, None)
+        guard.held.discard(entity_id)
 
 
 async def async_execute(
@@ -792,9 +879,12 @@ async def async_execute(
 ) -> int:
     """Send a planned command, and return how many steps were sent.
 
-    ``write_guard`` (option ``serialize_control_writes``, default ``None`` = off)
-    skips and counts a step whose entity has a write still in flight; the
-    entity is released in a ``finally``, so a failing or cancelled write frees it.
+    ``write_guard`` (option ``serialize_control_writes``, on by default; ``None``
+    = no guard)
+    skips and counts a step whose entity has a write still in flight, and queues
+    (latest wins) and counts a step for a helper whose triggered automation is
+    still running; the entity is released in a ``finally``, so a failing or
+    cancelled write frees it.
 
     ``outage_active`` is the outage gate: while true every step set except the
     stop set and the cleanup set is refused before any service call. It does not
@@ -887,21 +977,35 @@ async def async_execute(
                 write_guard.skipped += 1
                 _LOGGER.debug("Control write to %s skipped: one in flight", entity_id)
                 continue
-            write_guard.in_flight.add(entity_id)
-        try:
-            if context_registry is None:
-                await hass.services.async_call(domain, service, data, blocking=True)
-            else:
-                await hass.services.async_call(
+            if entity_id in write_guard.held:
+                write_guard.skipped += 1
+                write_guard.pending[entity_id] = (
                     domain,
                     service,
                     data,
-                    blocking=True,
-                    context=context_registry.new_context(),
+                    context_registry,
                 )
+                _LOGGER.debug("Control write to %s queued: automation busy", entity_id)
+                continue
+            write_guard.in_flight.add(entity_id)
+        try:
+            await _send_write(hass, domain, service, data, context_registry)
         finally:
             if write_guard is not None:
                 write_guard.in_flight.discard(entity_id)
+        automation_id = HELPER_TRIGGERED_AUTOMATIONS.get(entity_id)
+        if (
+            write_guard is not None
+            and automation_id is not None
+            and hass.states.get(automation_id) is not None
+        ):
+            write_guard.held.add(entity_id)
+            task = hass.async_create_background_task(
+                _hold_until_idle(hass, write_guard, entity_id, automation_id),
+                f"alpha_ems_manager hold {entity_id}",
+            )
+            write_guard.tasks.add(task)
+            task.add_done_callback(write_guard.tasks.discard)
         sent += 1
     _LOGGER.debug("Control command sent as %d steps", sent)
     return sent

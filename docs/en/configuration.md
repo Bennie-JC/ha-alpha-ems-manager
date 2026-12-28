@@ -694,12 +694,14 @@ The inverter's own 10 % discharge cutoff and the inverter registers are never ch
 
 ### Serialize control writes (`serialize_control_writes`)
 
-**Default: off.** Advanced options.
+**Default: on.** Advanced options. A missing key counts as on; only an explicit off restores the old behaviour.
 
 | | |
 |---|---|
-| **OFF** | As before: every control write is sent in order, even when an earlier write to the same entity is still running. |
-| **ON** | A write to an entity whose earlier write is still running is skipped, not queued, and counted as `skipped_overlapping_writes` in the `control` block of the diagnostics. Writes to other entities are not held up. The next tick plans again and writes the then-current setpoint. A failing or cancelled write frees its entity. |
+| **OFF** | As before: every control write is sent in order, even when an earlier write to the same entity, or the Home Assistant automation it started, is still running. |
+| **ON** | A write to an entity whose earlier write is still being awaited is skipped, not queued. A write to the dispatch power or dispatch duration helper while the automation that the previous write started (`automation.alphaess_update_dispatch_power`, `automation.alphaess_update_force_charging_duration_2`, mode `single`) is still running is held back and sent once that automation is idle again (at most about 10 seconds); of several held writes only the latest is sent, so the final setpoint always arrives. Every write that is not sent at once is counted as `skipped_overlapping_writes` in the `control` block of the diagnostics. Writes to other entities are not held up. A failing or cancelled write frees its entity. Without those automations nothing is held. |
+
+Confirmed source: the Home Assistant system log of the installation showed `Already running` warnings for those two automations (10 and 1 times in 30 hours). The integration wrote the helper twice within 0.3 to 2.7 seconds (for example the force-charging duration 3.0, then 2.5), so the second state change hit the `single`-mode automation while it still ran.
 
 The inverter's own 10 % discharge cutoff and the inverter registers are never changed.
 
