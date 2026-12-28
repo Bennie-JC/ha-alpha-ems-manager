@@ -13,6 +13,7 @@ PKG = Path(__file__).resolve().parent.parent / "custom_components" / "alpha_ems_
 FINANCE_MODULES = (
     "ems_finance_day_store.py",
     "ems/insight/day_history.py",
+    "ems/insight/reference_scenarios.py",
     "ems_runtime/finance_backfill.py",
 )
 FORBIDDEN = ("ems.optimizer", "ems_runner", "ems_executor", "ems_bridge", "ems.plan")
