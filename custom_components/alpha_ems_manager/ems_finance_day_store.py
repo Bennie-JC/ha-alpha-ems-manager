@@ -155,6 +155,25 @@ class FinanceDayStore:
         self._cycle_doc: dict[str, Any] | None = None
         self._months: dict[str, dict[str, Any]] = {}
         self._years: dict[str, dict[str, Any]] = {}
+        self._backfill: dict[str, Any] | None = None
+
+    @property
+    def backfill(self) -> dict[str, Any] | None:
+        """The statistics backfill marker (``first``, ``last``), or None: never run."""
+        return None if self._backfill is None else dict(self._backfill)
+
+    def set_backfill(self, first: str, last: str) -> bool:
+        """Record the date range the backfill covered; False when refused."""
+        if self._read_only:
+            return False
+        date.fromisoformat(first)
+        date.fromisoformat(last)
+        new = {"first": first, "last": last}
+        if new != self._backfill:
+            self._backfill = new
+            self._dirty = True
+            self.schedule_save()
+        return True
 
     @property
     def cycle_doc(self) -> dict[str, Any] | None:
@@ -189,6 +208,7 @@ class FinanceDayStore:
         self._cycle_doc = None
         self._months = {}
         self._years = {}
+        self._backfill = None
         self._dirty = False
         self._read_only = False
         try:
@@ -227,6 +247,15 @@ class FinanceDayStore:
             self._cycle_doc = copy.deepcopy(cycles)
         # Additive ``periods`` key (same version-3 document); unusable shape is
         # ignored and the records are rebuilt from the day rows when a month closes.
+        marker = raw.get("backfill")
+        if isinstance(marker, dict):
+            try:
+                first, last = str(marker["first"]), str(marker["last"])
+                date.fromisoformat(first)
+                date.fromisoformat(last)
+                self._backfill = {"first": first, "last": last}
+            except (KeyError, ValueError):
+                self._backfill = None  # unusable marker: never run
         periods = raw.get("periods")
         if isinstance(periods, dict):
             months, years = periods.get("months"), periods.get("years")
@@ -685,6 +714,8 @@ class FinanceDayStore:
             data["cycles"] = self._cycle_doc
         if self._months or self._years:
             data["periods"] = {"months": self._months, "years": self._years}
+        if self._backfill is not None:
+            data["backfill"] = self._backfill
         return data
 
     async def async_flush(self) -> None:
@@ -698,5 +729,6 @@ class FinanceDayStore:
         self._days = {}
         self._months = {}
         self._years = {}
+        self._backfill = None
         self._dirty = False
         await self._store.async_remove()

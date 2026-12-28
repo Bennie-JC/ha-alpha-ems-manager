@@ -715,3 +715,26 @@ async def test_finance_days_v3_without_periods_loads_empty(
     await store.async_load()
     assert store.period_records() == {"months": {}, "years": {}}
     assert store.days() == ["2026-08-01"]
+
+
+async def test_finance_days_v3_without_backfill_loads_as_never_run(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    from custom_components.alpha_ems_manager.ems_finance_day_store import (
+        FinanceDayStore,
+    )
+
+    key = f"{DOMAIN}.E.finance_days"
+    hass_storage[key] = {
+        "version": 3,
+        "minor_version": 1,
+        "key": key,
+        "data": {"days": {"2026-08-01": {"date": "2026-08-01"}}},
+    }
+    store = FinanceDayStore(hass, "E")
+    await store.async_load()
+    assert store.backfill is None and not store.read_only
+    store.set_backfill("2026-07-01", "2026-07-31")
+    await store.async_flush()
+    assert hass_storage[key]["version"] == 3
+    assert hass_storage[key]["data"]["backfill"]["last"] == "2026-07-31"
