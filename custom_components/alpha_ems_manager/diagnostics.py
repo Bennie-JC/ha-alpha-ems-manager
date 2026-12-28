@@ -2046,6 +2046,7 @@ def _write_feasibility_block(coordinator: Any) -> dict[str, Any]:
         "infeasible_total": 0,
         "infeasible_by_reason": {},
         "infeasible": [],
+        "lost_value_eur_total": 0.0,
         "lp_constraint": {
             "enabled": False,
             "solves": 0,

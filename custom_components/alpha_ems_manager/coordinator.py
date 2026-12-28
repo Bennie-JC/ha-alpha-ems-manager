@@ -1854,6 +1854,14 @@ def write_budget_infeasible_steps(
     )
 
 
+def _shadow_discharge_efficiency(config: Any) -> float | None:
+    """One-way discharge efficiency from the round-trip percent, else None."""
+    rte = getattr(config, "battery_round_trip_efficiency_percent", None)
+    if isinstance(rte, bool) or not isinstance(rte, int | float) or rte <= 0:
+        return None
+    return math.sqrt(rte / 100.0)
+
+
 def _shadow_write_feasibility(
     self: Any, rows: list[dict[str, Any]], now: datetime
 ) -> None:
@@ -1875,6 +1883,7 @@ def _shadow_write_feasibility(
             plan_benefit if isinstance(plan_benefit, float) else None,
             held.get("benefit_eur") if isinstance(held, dict) else None,
             getattr(self.config, "battery_capacity_kwh", None),
+            discharge_efficiency=_shadow_discharge_efficiency(self.config),
         )
         used, reasserts, age = writer.write_counters(now.date().isoformat())
         result = assess(
