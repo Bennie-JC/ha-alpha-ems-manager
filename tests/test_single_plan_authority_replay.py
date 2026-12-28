@@ -11,15 +11,22 @@ executing quarter and the 60 s tick, against a simulated inverter on a fixed
 clock. Every figure is synthetic and generic: the stretch is 19:30-20:15 local
 (18:30-19:15Z), the shape of the observed case, not its data.
 
-Replay data NOT available (never invented here; see the PR):
+Replay data NOT available (never invented here; see the PR). Checked in the two
+read-only snapshots taken on 28-12 (19:15Z and 19:44Z), diagnostics keys
+``execution.admitted_plan.rows``, ``execution.admission``, ``execution.target``,
+``execution.recent_stops``, ``quarter_history.quarters``, ``decision_days.rows``,
+``regret_attribution``, ``dispatch_gap_records`` plus the 48 h logbook:
 
-* 28-12: the stored plan inputs of snapshot ha-snapshot-20261228-191505 are not
-  mounted in the sandbox (no inputs folder), so the real row values, prices and
-  SoC cannot be replayed; this file reproduces the *structure* only.
-* 27-12 (the EUR 0.66 loss, 7 deviating quarters): ``decision_days`` and
-  ``quarter_history`` of that day are likewise missing, so what blocked the sale
-  cannot be confirmed by replay. No 27-12 test exists on purpose: see the PR
-  ``Probleem:``.
+* 28-12: the frozen plan rows (the ``lp_other_intent`` stretch) are present, but
+  no key keeps the rows of the *newer* publication (no ``quarter_schedule`` in
+  diagnostics or states), so the export rows of the newer LP stay synthetic here.
+* 27-12 (the EUR 0.66 loss, 7 deviating quarters): ``decision_days`` holds only
+  daily aggregates, ``quarter_history`` starts at 27-12 19:15Z (about 19
+  quarters of that day), ``admitted_plan`` is the 28-12 plan and
+  ``regret_attribution`` says ``no_issued_plan`` for 27-12. Neither the frozen
+  plan nor the newer publication of 27-12 is stored, so what blocked the sale
+  cannot be replayed. No 27-12 test exists on purpose: a test built on assumed
+  rows would pass by construction.
 
 The snapshot itself and any derived household data must never be committed;
 ``test_no_snapshot_derived_file_is_tracked`` guards that.
