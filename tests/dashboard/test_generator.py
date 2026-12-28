@@ -45,7 +45,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #4490: the plan view gained the planned-versus-executed card.
 #: Updated for the six-figure finance card. Earlier: the main merge, the plan view
 #: also carries "Now (this quarter)" and the "Next planned actions" wording.
-FULL_HASH = "bfbf6e5e3066887aaa78a3f1c2e5709d206e56d0b6b2beef4f7271e45738126e"
+FULL_HASH = "1068e03bb0d36de35147363efeda89718a83f972aa09d3845bc91e71ca6fec31"
 
 
 class _Entry:
@@ -580,3 +580,82 @@ def test_six_figures_card_shows_a_zero_value_not_its_reason(zero):
     assert cells[5] == "no sealed day"
     assert cells[6] == "-"
     assert "stale reason" not in text
+
+
+BATTERY_ONLY = InstallationProfile(has_battery=True)
+_INVEST_TITLES = {
+    "Investment: Solar panels",
+    "Investment: Battery",
+    "Investment: Boiler",
+}
+
+
+def _invest_titles(config):
+    return {c.get("title") for c in _cards(config)} & _INVEST_TITLES
+
+
+def test_investment_cards_per_profile():
+    assert _invest_titles(_build(BATTERY_ONLY)) == {"Investment: Battery"}
+    assert _invest_titles(_build(PV_ONLY)) == {"Investment: Solar panels"}
+    assert "Investment: Battery" in _invest_titles(_build(FULL))
+    assert "Investment: Solar panels" in _invest_titles(_build(FULL))
+
+
+def test_investment_card_labelled_realised_and_forecast_blocks():
+    card = _card(_build(FULL), "Investment: Battery")
+    entity = "sensor.reg_payback_battery"
+    attrs = {
+        "investment_eur": 9000,
+        "realised_net_saving_eur": 1234.5,
+        "recovered_pct": 13.7,
+        "annual_return_pct_realised": 6.1,
+        "forecast_remaining_payback_years": 7.25,
+        "forecast_annual_return_pct": 8.4,
+    }
+    text = _render(card["content"], {entity: "7.3"}, {entity: attrs})
+    realised, forecast = text.split("**Forecast**")
+    assert "**Realised**" in realised
+    assert "Total investment: 9000 EUR" in text
+    for expected in ("Net saving: 1234.5 EUR", "Paid back: 13.7 %"):
+        assert expected in realised
+    assert "Annual return: 6.1 %" in realised
+    assert "Remaining payback time: 7.25 years" in forecast
+    assert "Annual return: 8.4 %" in forecast
+    assert "6.1" not in forecast
+    assert "7.25" not in realised
+
+
+def test_investment_card_shows_sensor_reason_never_its_own_amount():
+    card = _card(_build(FULL), "Investment: Battery")
+    entity = "sensor.reg_payback_battery"
+    attrs = {
+        "investment_eur": None,
+        "realised_net_saving_eur": None,
+        "recovered_pct": None,
+        "annual_return_pct_realised": None,
+        "annual_return_reason": "no_investment_configured",
+        "forecast_remaining_payback_years": None,
+        "forecast_annual_return_pct": None,
+        "forecast_reason": "insufficient_history",
+    }
+    text = _render(card["content"], {entity: "unknown"}, {entity: attrs})
+    assert text.count("no_investment_configured") == 4
+    assert text.count("insufficient_history") == 2
+    assert "EUR" not in text
+    assert "11000" not in text
+    # No reason at all: a fixed line, never blank, never an amount.
+    bare = _render(card["content"], {entity: "unknown"}, {})
+    assert bare.count("Cannot be computed (no reason reported)") == 6
+    assert "EUR" not in bare
+
+
+def test_investment_card_zero_is_a_value_not_a_missing_one():
+    card = _card(_build(FULL), "Investment: Solar panels")
+    entity = "sensor.reg_payback_pv"
+    text = _render(
+        card["content"],
+        {entity: "5"},
+        {entity: {"recovered_pct": 0, "realised_net_saving_eur": 0.0}},
+    )
+    assert "Paid back: 0 %" in text
+    assert "Net saving: 0.0 EUR" in text

@@ -228,6 +228,75 @@ _PAYBACK_ROWS: tuple[tuple[str, str, str | None], ...] = (
     (const.SENSOR_PAYBACK_HEAT_PUMP, "payback_heat_pump", "has_heating_cooling"),
 )
 
+#: One value of the investment card: a sensor attribute, or while it is unknown
+#: the reason the sensor reports (``@REASON@`` attribute first, then the sensor's
+#: reason text, then a fixed line). The card never computes or substitutes an amount.
+_INVEST_VALUE = (
+    "{% set v = state_attr('@E@', '@ATTR@') -%}"
+    "{% if v is none -%}"
+    "{{ state_attr('@E@', '@REASON@') "
+    "| default(state_attr('@E@', 'unavailable_reason_text'), true) "
+    "| default('@NO_REASON@', true) }}"
+    "{%- else -%}{{ v }}@UNIT@{%- endif %}"
+)
+
+#: Investment cards: sensor key, title key and the profile flag the component needs.
+_INVESTMENT_CARDS: tuple[tuple[str, str, str], ...] = (
+    (const.SENSOR_PAYBACK_PV, "card_investment_pv", "has_pv"),
+    (const.SENSOR_PAYBACK_BATTERY, "card_investment_battery", "has_battery"),
+    (const.SENSOR_PAYBACK_BOILER, "card_investment_boiler", "has_boiler"),
+)
+
+#: Realised rows: label key, attribute, unit (reason: ``annual_return_reason``).
+_INVEST_REALISED: tuple[tuple[str, str, str], ...] = (
+    ("invest_net_saving", "realised_net_saving_eur", " EUR"),
+    ("invest_recovered", "recovered_pct", " %"),
+    ("invest_annual_return", "annual_return_pct_realised", " %"),
+)
+
+#: Forecast rows. Reason attribute is ``forecast_reason``.
+_INVEST_FORECAST: tuple[tuple[str, str, str], ...] = (
+    ("invest_remaining", "forecast_remaining_payback_years", " @YEARS@"),
+    ("invest_annual_return", "forecast_annual_return_pct", " %"),
+)
+
+
+def _investment_card(entity: str, component: str, t: TitleLookup) -> dict[str, Any]:
+    """One component: investment, then labelled realised and forecast blocks."""
+
+    def row(label: str, attr: str, unit: str, reason: str) -> str:
+        value = _fill(
+            _INVEST_VALUE,
+            {
+                "E": entity,
+                "ATTR": attr,
+                "REASON": reason,
+                "NO_REASON": t("payback_no_reason"),
+                "UNIT": unit.replace("@YEARS@", t("payback_years")),
+            },
+        )
+        return f"- {t(label)}: {value}"
+
+    blocks = [
+        row("invest_total", "investment_eur", " EUR", "annual_return_reason"),
+        f"**{t('invest_realised')}**\n"
+        + "\n".join(
+            row(lbl, attr, unit, "annual_return_reason")
+            for lbl, attr, unit in _INVEST_REALISED
+        ),
+        f"**{t('invest_forecast')}**\n"
+        + "\n".join(
+            row(lbl, attr, unit, "forecast_reason")
+            for lbl, attr, unit in _INVEST_FORECAST
+        ),
+    ]
+    return {
+        "type": "markdown",
+        "title": t(component),
+        "content": "\n\n".join(blocks),
+    }
+
+
 #: Six-figure rows (flat attributes of ``net_return_after_wear``) in two fixed
 #: sections. Names match ``sensor_provider.SIX_FIGURE_NAMES``. The sections never
 #: share a total: realised is metered cash, theoretical compares with a
@@ -1232,6 +1301,11 @@ def build_dashboard(
                 "content": "\n\n".join(payback_rows),
             }
         )
+    financial.extend(
+        _investment_card(entity, label, t)
+        for key, label, flag in _INVESTMENT_CARDS
+        if getattr(profile, flag) and (entity := e(key)) is not None
+    )
     six_entity = e(const.SENSOR_NET_RETURN_AFTER_WEAR)
     if six_entity is not None:
         financial.append(_six_figures_card(six_entity, t))
