@@ -16,21 +16,19 @@ import pytest
 from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
-from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
-    PlanExecutionTrace,
-)
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .conftest import GRID_POWER, set_sensor
-from .forecast_helpers import NORMAL, local
-from .start_cooldown_helpers import _admitted, _coordinator, _refresh
+from .start_cooldown_helpers import _admitted, _coordinator
 from .test_beta24_live_charge import LiveSurface
 from .test_start_cooldown_window_continuation import LATE_START, _started
 
 pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
-#: One spike of 6 kW in an otherwise 0.1 kW quarter (W, 1-minute samples).
-SPIKE_SAMPLES_W = [100.0] * 13 + [6000.0, 100.0]
+#: ``(minute, watts)``: eight dense 0.1 kW samples, one 1-minute 6 kW spike, then a
+#: long quiet hold. Equal weight over the samples gives about 0.6 kW; the time
+#: weighted quarter is about 0.5 kW.
+SPIKE_SAMPLES = [(m, 100.0) for m in range(8)] + [(8, 6000.0), (9, 100.0), (14, 100.0)]
 
 
 @pytest.fixture
@@ -39,9 +37,9 @@ def live_surface(hass: HomeAssistant, control_surface: None) -> LiveSurface:
 
 
 def _feed_spike_quarter(hass, coordinator, start) -> None:
-    for i, watts in enumerate(SPIKE_SAMPLES_W):
+    for minute, watts in SPIKE_SAMPLES:
         set_sensor(hass, GRID_POWER, watts, "W", "power")
-        coordinator._sample(start + timedelta(minutes=i))
+        coordinator._sample(start + timedelta(minutes=minute))
     set_sensor(hass, GRID_POWER, 100.0, "W", "power")
     coordinator._sample(start + timedelta(minutes=15))
 
@@ -51,15 +49,24 @@ async def _night(hass, coordinator, surface, spike_start) -> tuple[list, dict]:
     _feed_spike_quarter(hass, coordinator, spike_start)
     await _started(hass, coordinator, surface, LATE_START)
     sends = [(c.data["entity_id"], c.data.get("value")) for c in surface.calls]
-    record = coordinator.store.execution_record
+    target = dict((coordinator.store.execution_record or {}).get("target") or {})
     plan = {
-        "record": None if record is None else repr(record),
-        "report": {
-            k: (coordinator.control_report or {}).get(k)
-            for k in ("state", "action", "power_kw")
-        },
+        key: target.get(key)
+        for key in ("plan_id", "intent", "battery_target_kwh", "quarter_schedule")
     }
     return sends, plan
+
+
+#: What the night campaign sends and plans, identical with and without the P1 net.
+GOLDEN_SENDS = [
+    ("input_boolean.alpha_ems_dispatch_owner", None),
+    ("input_select.alphaess_helper_dispatch_mode", None),
+    ("input_number.alphaess_helper_dispatch_power", -3.0),
+    ("input_number.alphaess_helper_dispatch_cutoff_soc", 100.0),
+    ("input_number.alphaess_helper_dispatch_duration", 3.0),
+    ("input_boolean.alphaess_helper_dispatch_pv_switch", None),
+    ("input_boolean.alphaess_helper_dispatch", None),
+]
 
 
 @pytest.mark.parametrize("record_p1", [True, False])
@@ -78,14 +85,23 @@ async def test_the_p1_net_does_not_change_plan_or_dispatch(
             AlphaEmsCoordinator, "_record_grid_p1_net", lambda *a, **k: None
         )
     coordinator = await _coordinator(hass, config_data, frank, monkeypatch)
-    spike_start = local(NORMAL, 10, 15)
+    # The accumulators run on the sample clock; take the first quarter after it.
+    cursor = coordinator._grid_import_accumulator._cursor
+    floor = cursor.replace(minute=cursor.minute // 15 * 15, second=0, microsecond=0)
+    spike_start = floor + timedelta(minutes=15)
     sends, plan = await _night(hass, coordinator, live_surface, spike_start)
     net = coordinator.grid_p1_net_for(spike_start)
+    # AC-5: the spike makes the time-weighted quarter differ from the plain mean.
+    mean_kwh = sum(w for _, w in SPIKE_SAMPLES) / len(SPIKE_SAMPLES) / 4000.0
     if record_p1:
-        # A non-default shadow value exists and differs from the sample mean.
-        mean_kwh = sum(SPIKE_SAMPLES_W) / len(SPIKE_SAMPLES_W) / 1000.0 * 0.25
-        assert net is not None and abs(net - mean_kwh) > 0.01
+        assert net == pytest.approx(0.12333, abs=1e-4)
+        assert mean_kwh == pytest.approx(0.15909, abs=1e-4)
     else:
         assert net is None
-    print("SENDS", sends)
-    print("PLAN", plan)
+    # AC-9: the sends and the executed plan are the same either way.
+    assert sends == GOLDEN_SENDS
+    assert plan["plan_id"] == "fbad35200fec105c"
+    assert plan["intent"] == "grid_charge"
+    assert plan["battery_target_kwh"] == 6.0
+    assert len(plan["quarter_schedule"]) >= 4
+    assert all(row["battery_kwh"] == 0.5 for row in plan["quarter_schedule"][:4])
