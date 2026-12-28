@@ -995,6 +995,7 @@ from .execution import (
     carry_plan_verbose,
     containing_quarter_start,
     control_intent_for,
+    cross_intent_takeover_plan_id,
     decide,
     forward_authorisation,
     graft_recovery_row,
@@ -18412,10 +18413,32 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # still start a row the newest plan dropped. Only rows from this
             # quarter on; an open recovery row is grafted back below.
             self._plan = supersede_dropped_rows(self._plan, self.execution_targets, now)
+        yield_to_plan_id = None
+        if (
+            self.config.execution_single_authority
+            and governs_quarter
+            and self._carried is not None
+            and self._plan is not None
+            and self._plan.run_id == self._carried.run_id
+            and getattr(self, "_lp_cycle_completed", False)
+        ):
+            # #4821: a newer publication of another intent takes over a carried run
+            # that has nothing open (frozen net_export, then a grid_charge night).
+            dispatch_state = self.hass.states.get(DISPATCH_ENABLE)
+            yield_to_plan_id = cross_intent_takeover_plan_id(
+                self._plan,
+                self._carried,
+                self.execution_targets,
+                now,
+                executable_intents=self._executable_dispatch_intents(),
+                dispatch_idle=dispatch_state is not None
+                and dispatch_state.state == "off",
+            )
         outcome = carry_forward(
             self._carried,
             self.execution_targets,
             now,
+            yield_to_plan_id=yield_to_plan_id,
             executable_intents=self._executable_dispatch_intents(),
             abandoned_admissions=frozenset(self._abandoned_admissions),
             final_campaigns=frozenset(self._final_campaigns),
