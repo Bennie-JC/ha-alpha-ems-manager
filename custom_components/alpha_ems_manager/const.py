@@ -6431,6 +6431,11 @@ DEFAULT_HOLD_VALUE_WORTHY: Final = False
 #: (at most 2 solves). Off by default; never switched on by a migration.
 CONF_WRITE_BUDGET_CONSTRAINT: Final = "write_budget_constraint"
 DEFAULT_WRITE_BUDGET_CONSTRAINT: Final = False
+#: Quarter hand-over: an ended discharge row whose successor row continues in the
+#: same direction does not stop the dispatch with ``quarter_expired``. Off by
+#: default; never switched on by a migration.
+CONF_QUARTER_HANDOVER_CONTINUES: Final = "quarter_handover_continues"
+DEFAULT_QUARTER_HANDOVER_CONTINUES: Final = False
 PRICE_SOURCE_NORDPOOL: Final = "nordpool"
 PRICE_SOURCE_ENERGYCHARTS: Final = "energycharts"
 PRICE_SOURCE_ENTSOE: Final = "entsoe"

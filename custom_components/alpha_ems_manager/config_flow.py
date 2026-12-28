@@ -186,6 +186,7 @@ from .const import (
     CONF_PV_POWER_ALT_ENTITY,
     CONF_PV_POWER_ENTITY,
     CONF_PV_SOURCE_OVERRIDE,
+    CONF_QUARTER_HANDOVER_CONTINUES,
     CONF_REGISTRY_REMOTE_UPDATE,
     CONF_ROOM_OVERRIDE_MINUTES,
     CONF_ROOMS,
@@ -272,6 +273,7 @@ from .const import (
     DEFAULT_PROBE_HUB,
     DEFAULT_PROBE_UNIT,
     DEFAULT_PV_CURTAIL_SUPPORTED,
+    DEFAULT_QUARTER_HANDOVER_CONTINUES,
     DEFAULT_REGISTRY_REMOTE_UPDATE,
     DEFAULT_ROOM_AWAY_C,
     DEFAULT_ROOM_COMFORT_C,
@@ -4421,6 +4423,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         )
                     ),
                 ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_QUARTER_HANDOVER_CONTINUES,
+                    default=bool(
+                        current(
+                            CONF_QUARTER_HANDOVER_CONTINUES,
+                            DEFAULT_QUARTER_HANDOVER_CONTINUES,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
             }
         )
         schema = vol.Schema({**schema.schema, **meters.schema, **probe.schema})
@@ -4481,6 +4492,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_WRITE_BUDGET_CONSTRAINT in user_input:
                     merged[CONF_WRITE_BUDGET_CONSTRAINT] = bool(
                         user_input[CONF_WRITE_BUDGET_CONSTRAINT]
+                    )
+                if CONF_QUARTER_HANDOVER_CONTINUES in user_input:
+                    merged[CONF_QUARTER_HANDOVER_CONTINUES] = bool(
+                        user_input[CONF_QUARTER_HANDOVER_CONTINUES]
                     )
                 if CONF_PRICE_RETENTION_DAYS in user_input:
                     merged[CONF_PRICE_RETENTION_DAYS] = int(

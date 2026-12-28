@@ -678,6 +678,17 @@ not needed for that.
 | **OFF** | Alpha EMS may calculate and show a selling opportunity, but will not act on it. |
 | **ON** | Selling may become part of the plan, and may be executed once Control Mode is *Live* and command sending is enabled. |
 
+### Quarter hand-over (`quarter_handover_continues`)
+
+**Default: off.** Advanced options.
+
+| | |
+|---|---|
+| **OFF** | As before: when a discharge row ends and no executable row covers the next instant, the dispatch stops with `quarter_expired`. |
+| **ON** | When the ended discharge row is followed by a row that also discharges and starts exactly at the boundary, the run continues without a stop or a restart write. A discharge row followed by a non-discharge row or a gap still stops with `quarter_expired`. |
+
+The inverter's own 10 % discharge cutoff and the inverter registers are never changed.
+
 ### Write budget in plan (`write_budget_constraint`)
 
 **Default: off.** Advanced options. It must not be switched on until practice evidence of the write-budget shadow exists.
