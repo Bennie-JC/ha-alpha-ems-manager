@@ -1351,6 +1351,9 @@ CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE: Final = (
     "execution_stop_wait_dispatch_inactive"
 )
 DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE: Final = False
+#: Safe start order switch (default off). Plumbing only: nothing reads it yet.
+CONF_EXECUTION_SAFE_START_ORDER: Final = "execution_safe_start_order"
+DEFAULT_EXECUTION_SAFE_START_ORDER: Final = False
 #: Bounded wait of the two-phase own stop: the cleanup waits for Dispatch Start to
 #: read 0 for this many polls of ``STOP_WAIT_POLL_SECONDS`` (about 10 s), then runs
 #: reduced (no power and no cutoff step).

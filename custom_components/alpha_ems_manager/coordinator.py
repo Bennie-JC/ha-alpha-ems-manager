@@ -234,6 +234,7 @@ from .const import (
     CONF_EV_POWER_ENTITY,
     CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
     CONF_EXECUTION_POST_STOP_PEAK_SHADOW,
+    CONF_EXECUTION_SAFE_START_ORDER,
     CONF_EXECUTION_SINGLE_AUTHORITY,
     CONF_EXECUTION_STOP_ON_LIVE_HOLD,
     CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
@@ -349,6 +350,7 @@ from .const import (
     DEFAULT_EMERGENCY_WINTER_START_MONTH,
     DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
     DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW,
+    DEFAULT_EXECUTION_SAFE_START_ORDER,
     DEFAULT_EXECUTION_SINGLE_AUTHORITY,
     DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD,
     DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
@@ -2395,6 +2397,8 @@ class SourceConfig:
         DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE
     )
     execution_post_stop_peak_shadow: bool = DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW
+    #: Safe start order switch (default off). Plumbing only: nothing reads it yet.
+    execution_safe_start_order: bool = DEFAULT_EXECUTION_SAFE_START_ORDER
     #: Arm the volatile dispatch hold right after an own charge row stop when the
     #: next quarter is a hold (default off, D-0480).
     execution_hold_after_charge_stop: bool = DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP
@@ -2679,6 +2683,13 @@ class SourceConfig:
                 value(
                     CONF_PLAN_QUARTER_START_SOC_ANCHOR,
                     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
+                )
+                is True
+            ),
+            execution_safe_start_order=(
+                value(
+                    CONF_EXECUTION_SAFE_START_ORDER,
+                    DEFAULT_EXECUTION_SAFE_START_ORDER,
                 )
                 is True
             ),

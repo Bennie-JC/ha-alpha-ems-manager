@@ -3422,6 +3422,89 @@ async def test_execution_stop_wait_dispatch_inactive_defaults_off_and_round_trip
         assert cfg.execution_stop_wait_dispatch_inactive is value
 
 
+async def test_execution_safe_start_order_defaults_off_and_round_trips(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Default False for a fresh and an upgraded entry; the form saves True/False."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    # Upgraded install: the key is absent from the stored options.
+    options = {
+        k: v
+        for k, v in setup_integration.options.items()
+        if k != "execution_safe_start_order"
+    }
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    assert (
+        SourceConfig.from_entry(setup_integration).execution_safe_start_order is False
+    )
+
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    json_dumps(
+        voluptuous_serialize.convert(
+            page["data_schema"], custom_serializer=cv.custom_serializer
+        )
+    )
+    defaults = {
+        str(k): k.default()
+        for k in page["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert defaults["execution_safe_start_order"] is False
+    result = await hass.config_entries.options.async_configure(page["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["execution_safe_start_order"] is False
+
+    for value in (True, False):
+        page = await _control_mode_page(hass, setup_integration.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            page["flow_id"], {"execution_safe_start_order": value}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert setup_integration.options["execution_safe_start_order"] is value
+        cfg = SourceConfig.from_entry(setup_integration)
+        assert cfg.execution_safe_start_order is value
+
+
+def test_execution_safe_start_order_is_read_only_by_from_entry() -> None:
+    """Plumbing only: the option changes no write; from_entry is its only reader."""
+    import pathlib
+    import re
+
+    root = pathlib.Path(__file__).parent.parent / "custom_components"
+    hits = []
+    for path in (root / "alpha_ems_manager").rglob("*.py"):
+        for no, line in enumerate(path.read_text().splitlines(), 1):
+            if re.search(r"\.execution_safe_start_order\b", line):
+                hits.append(f"{path.name}:{no}")
+    assert hits == []
+
+
+def test_execution_safe_start_order_source_config_wiring() -> None:
+    """Missing key gives False; the stored True is read; the default is off."""
+    from custom_components.alpha_ems_manager.const import (
+        CONF_EXECUTION_SAFE_START_ORDER,
+        DEFAULT_EXECUTION_SAFE_START_ORDER,
+    )
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    assert DEFAULT_EXECUTION_SAFE_START_ORDER is False
+    assert CONF_EXECUTION_SAFE_START_ORDER == "execution_safe_start_order"
+    for stored, expected in ((True, True), (False, False), (None, False)):
+        entry = MockConfigEntry(
+            domain="alpha_ems_manager",
+            data={},
+            options={CONF_EXECUTION_SAFE_START_ORDER: stored},
+        )
+        assert SourceConfig.from_entry(entry).execution_safe_start_order is expected
+    entry = MockConfigEntry(domain="alpha_ems_manager", data={}, options={})
+    assert SourceConfig.from_entry(entry).execution_safe_start_order is False
+
+
 async def test_execution_post_stop_peak_shadow_defaults_off_and_round_trips(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
