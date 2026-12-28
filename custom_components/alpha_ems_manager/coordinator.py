@@ -12217,6 +12217,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._deadman_review(snapshot, now)
         return getattr(self, "_deadman_fallback_since", None) is None
 
+    def _deadman_review_guard_on(self) -> bool:
+        """Return whether the review guard option is on (default off)."""
+        config = getattr(self, "config", None)
+        return getattr(config, "deadman_review_after_stop_guard", False) is True
+
     @callback
     def _deadman_review(self, snapshot: Any, now: datetime) -> bool:
         """Verify the last short dead-man write; fall back to 5/10 min on a mismatch.
@@ -12251,7 +12256,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         elif (
             pending is not None
             and snapshot is not None
-            and self.config.deadman_review_after_stop_guard is True
+            and self._deadman_review_guard_on()
             and getattr(snapshot, "dispatch_active", None) is False
         ):
             # Guard: the dispatch is no longer active (a stop ran), so a register
@@ -12301,7 +12306,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         pending = getattr(self, "_deadman_pending", None)
         if pending is None:
             return
-        if self.config.deadman_review_after_stop_guard is True and any(
+        if self._deadman_review_guard_on() and any(
             step.entity_id == DISPATCH_DURATION
             and step.value is not None
             and abs(float(step.value) - float(CONTROL_MIN_DURATION_MINUTES)) < 1e-9
