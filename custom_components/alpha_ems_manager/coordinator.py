@@ -285,6 +285,7 @@ from .const import (
     CONF_PV_POWER_ENTITY,
     CONF_PV_SOURCE_OVERRIDE,
     CONF_QUARTER_HANDOVER_CONTINUES,
+    CONF_QUARTER_START_SAME_TICK,
     CONF_SCHEDULE_CHARGE_START,
     CONF_SCHEDULE_CHARGE_STOP,
     CONF_SCHEDULE_DISCHARGE_START,
@@ -373,6 +374,7 @@ from .const import (
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_QUARTER_HANDOVER_CONTINUES,
+    DEFAULT_QUARTER_START_SAME_TICK,
     DEFAULT_SERIALIZE_CONTROL_WRITES,
     DEFAULT_STEERING,
     DEFAULT_WRITE_BUDGET_CONSTRAINT,
@@ -2395,6 +2397,9 @@ class SourceConfig:
     write_budget_constraint: bool = False
     #: Continue over a quarter boundary into a same-direction row (default on).
     quarter_handover_continues: bool = True
+    #: Boundary tick does not wait for the boundary refresh when the frozen
+    #: schedule already holds the row starting there (#4795, default off).
+    quarter_start_same_tick: bool = False
     #: Skip and count overlapping control writes per entity (default on).
     serialize_control_writes: bool = True
     #: Shadow probe of the evening hold (four extra solves per run, default off).
@@ -2662,6 +2667,9 @@ class SourceConfig:
                 value(
                     CONF_QUARTER_HANDOVER_CONTINUES, DEFAULT_QUARTER_HANDOVER_CONTINUES
                 )
+            ),
+            quarter_start_same_tick=bool(
+                value(CONF_QUARTER_START_SAME_TICK, DEFAULT_QUARTER_START_SAME_TICK)
             ),
             serialize_control_writes=bool(
                 value(CONF_SERIALIZE_CONTROL_WRITES, DEFAULT_SERIALIZE_CONTROL_WRITES)
@@ -6928,7 +6936,28 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if (now - start).total_seconds() > PLAN_ADMISSION_LOOKBACK_SECONDS:
             return False
         done = getattr(self, "_last_refresh_completed_at", None)
-        return done is None or done < start
+        if done is not None and done >= start:
+            return False
+        return not self._frozen_row_starts_at_boundary(now, start)
+
+    @callback
+    def _frozen_row_starts_at_boundary(self, now: datetime, start: datetime) -> bool:
+        """Return whether the tick may act on a row that starts at this boundary.
+
+        Option ``quarter_start_same_tick`` (#4795). The boundary refresh takes
+        about 30 s, and until it completes the tick neither retunes nor starts
+        anything, so a back-to-back row already in the frozen schedule started half
+        a quarter-minute late (27-12, 16:45:00 -> 16:45:30). With the option on, a
+        schedule admitted before the boundary whose executable row starts exactly
+        at it is acted on in the boundary tick. Anything else still waits.
+        """
+        if not self.config.quarter_start_same_tick:
+            return False
+        plan = self._plan
+        if plan is None or plan.admitted_at >= start:
+            return False
+        row = plan.executing_quarter(now)
+        return row is not None and row.quarter_start == start
 
     async def _async_physical_tick(self, now: datetime) -> None:
         """Correct the commanded power against live measurements. Never plans.

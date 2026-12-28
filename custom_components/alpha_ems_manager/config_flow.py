@@ -204,6 +204,7 @@ from .const import (
     CONF_PV_POWER_ENTITY,
     CONF_PV_SOURCE_OVERRIDE,
     CONF_QUARTER_HANDOVER_CONTINUES,
+    CONF_QUARTER_START_SAME_TICK,
     CONF_REGISTRY_REMOTE_UPDATE,
     CONF_REGRET_GAP_TOLERANT_ISSUED,
     CONF_REGRET_ISSUED_MIN_COVERAGE,
@@ -308,6 +309,7 @@ from .const import (
     DEFAULT_PROBE_UNIT,
     DEFAULT_PV_CURTAIL_SUPPORTED,
     DEFAULT_QUARTER_HANDOVER_CONTINUES,
+    DEFAULT_QUARTER_START_SAME_TICK,
     DEFAULT_REGISTRY_REMOTE_UPDATE,
     DEFAULT_REGRET_GAP_TOLERANT_ISSUED,
     DEFAULT_ROOM_AWAY_C,
@@ -4664,6 +4666,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_QUARTER_START_SAME_TICK,
+                    default=bool(
+                        current(
+                            CONF_QUARTER_START_SAME_TICK,
+                            DEFAULT_QUARTER_START_SAME_TICK,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_SERIALIZE_CONTROL_WRITES,
                     default=bool(
                         current(
@@ -4771,6 +4782,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_QUARTER_HANDOVER_CONTINUES in user_input:
                     merged[CONF_QUARTER_HANDOVER_CONTINUES] = bool(
                         user_input[CONF_QUARTER_HANDOVER_CONTINUES]
+                    )
+                if CONF_QUARTER_START_SAME_TICK in user_input:
+                    merged[CONF_QUARTER_START_SAME_TICK] = bool(
+                        user_input[CONF_QUARTER_START_SAME_TICK]
                     )
                 if CONF_SERIALIZE_CONTROL_WRITES in user_input:
                     merged[CONF_SERIALIZE_CONTROL_WRITES] = bool(
