@@ -171,6 +171,18 @@ is met opzet.
 
 Meest voorkomende oorzaak: de helper `input_boolean.alpha_ems_dispatch_owner` bestaat niet.
 
+### "Already running"-regels in het Home Assistant-log
+
+Rond het nachtladen kan het Home Assistant-log regels tonen zoals `<automatiseringsnaam>: Already running`.
+
+**Bron.** In het systeemlog van HA kwamen de records van `helpers/script.py:2549`. Ze noemen twee zelfgemaakte Home Assistant-automatiseringen die de AlphaESS-entiteiten Force Charging Duration en Dispatch Power schrijven, allebei in modus `single`: 10 records voor de Force Charging Duration-automatisering en 1 voor die van Dispatch Power. HA logt deze regel als een automatisering of script in modus `single` opnieuw wordt gestart terwijl de vorige run nog loopt; de nieuwe start wordt genegeerd. Dit is de uitkomst "modus van een hulpscript". De aantallen zijn door de orchestrator uit het systeemlog van HA gelezen; de loggernaam stond niet in dat verslag en wordt hier niet genoemd.
+
+**Wat het betekent.** Er is niets mis gegaan in Alpha EMS. Twee triggers kwamen kort na elkaar en HA liet de tweede run vallen. Voor deze notitie is niets op de installatie gewijzigd.
+
+**Wat te doen.** Alleen advies: zet in de Home Assistant-automatiseringseditor de `mode` van die twee automatiseringen op `queued` (elke trigger na elkaar uitvoeren) of `restart` (de nieuwste trigger wint) in plaats van `single`. Of zet de optie `serialize_control_writes` aan: die slaat een overlappende schrijfactie naar dezelfde entiteit over en telt die in `control.skipped_overlapping_writes` (zie [diagnostiek](diagnostics.md)). De optie staat standaard uit en deze notitie verandert dat niet. Of dit de standaard moet worden is een apart besluit.
+
+De bewaker is vastgelegd door `test_overlapping_write_to_the_same_entity_is_skipped_and_counted` (optie aan) en `test_without_the_guard_the_same_overlap_doubles_the_write` (optie uit) in `tests/test_alphaess_actuator.py`.
+
 ### De accuplanning is `unknown`
 
 Een hardwaregegeven ontbreekt. Meestal is de capaciteit of een vermogensgrens leeggemaakt

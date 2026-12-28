@@ -167,6 +167,18 @@ cannot prove it started the dispatch, so it keeps away. That is deliberate.
 
 Most common cause: the `input_boolean.alpha_ems_dispatch_owner` helper does not exist.
 
+### "Already running" lines in the Home Assistant log
+
+Around the night charge the Home Assistant log can show lines like `<automation name>: Already running`.
+
+**Source.** In HA's system log the records came from `helpers/script.py:2549`. They name two user-made Home Assistant automations that write the AlphaESS Force Charging Duration and Dispatch Power entities, both in mode `single`: 10 records for the Force Charging Duration automation and 1 for the Dispatch Power one. HA logs this line when a `single`-mode automation or script is triggered again while its previous run is still going; the new trigger is dropped. This is the helper-script-mode outcome. The record counts were read from HA's system log by the orchestrator; the logger name was not quoted in that report and is not stated here.
+
+**What it means.** Nothing in Alpha EMS failed. Two triggers arrived close together and HA dropped the second run. Alpha EMS did not change anything on the installation for this note.
+
+**What to do.** Advice only: in the Home Assistant automation editor, set the `mode` of those two automations to `queued` (run every trigger one after the other) or `restart` (the newest trigger wins) instead of `single`. Alternatively, switch on the option `serialize_control_writes`: it skips an overlapping write to the same entity and counts it in `control.skipped_overlapping_writes` (see [diagnostics](diagnostics.md)). The option is off by default and this note does not change that. Whether it should become the default is a separate decision.
+
+The guard is pinned by `test_overlapping_write_to_the_same_entity_is_skipped_and_counted` (option on) and `test_without_the_guard_the_same_overlap_doubles_the_write` (option off) in `tests/test_alphaess_actuator.py`.
+
 ### Battery planning reads `unknown`
 
 A hardware fact is missing. Usually the capacity or a power limit was cleared on the
