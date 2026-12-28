@@ -1338,6 +1338,13 @@ CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE: Final = (
     "execution_stop_wait_dispatch_inactive"
 )
 DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE: Final = False
+#: Bounded wait of the two-phase own stop: the cleanup waits for Dispatch Start to
+#: read 0 for this many polls of ``STOP_WAIT_POLL_SECONDS`` (about 10 s), then runs
+#: reduced (no power and no cutoff step).
+STOP_WAIT_DISPATCH_INACTIVE_POLLS: Final = 2
+STOP_WAIT_POLL_SECONDS: Final = 5
+STOP_CLEANUP_REASON_REGISTER_INACTIVE: Final = "start_register_inactive"
+STOP_CLEANUP_REASON_REGISTER_TIMEOUT: Final = "start_register_timeout"
 #: Shadow diagnostic (default off): after an own stop, sample battery and grid power
 #: for ``POST_STOP_PEAK_WINDOW_S`` seconds and publish ``execution.post_stop_peak``.
 CONF_EXECUTION_POST_STOP_PEAK_SHADOW: Final = "execution_post_stop_peak_shadow"
