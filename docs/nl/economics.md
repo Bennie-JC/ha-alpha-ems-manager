@@ -320,6 +320,10 @@ grondslag:
 Bouw je een dashboard, kijk dan hier: bedragen met verschillende grondslag bij elkaar
 optellen geeft een getal waar je niets aan hebt.
 
+## Twee maandcijfers die verschillen
+
+Het diagnostics-blok `finance_days.month_figures` toont het insight-maandcijfer (`net_month_eur`: gerealiseerde importbesparing plus exportopbrengst min slijtage, met gapcorrectie, zonder herwaardering van opgeslagen energie) naast de som van `net_result_eur` van de opgeslagen dagrijen (over de dagen met een waarde, inclusief herwaardering van opgeslagen energie). Het zijn verschillende definities over mogelijk verschillende dagenset, dus een verschil is op zich geen fout. Vergelijk ze alleen samen met hun dagaantallen. Er wordt niets anders berekend; welk cijfer blijft is een aparte beslissing.
+
 ## Vier besparingscijfers en wat elk bevat
 
 De sensoren en de diagnostiek tonen meerdere besparingscijfers die verschillen **door definitie en periode**, niet door rekenwerk. Elk cijfer heeft naast de waarde een `level`, het aantal getelde dagen en de periode die het beslaat.
