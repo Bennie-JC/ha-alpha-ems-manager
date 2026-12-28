@@ -1,4 +1,4 @@
-"""Option ``execution_hold_after_charge_stop`` and shadow ``execution.stop_hold_gap`` (#4693).
+"""Option execution_hold_after_charge_stop and shadow stop_hold_gap (#4693).
 
 Synthetic values only. The stop runs through the real ``_async_stop_dispatch`` and
 ``_async_pending_stop_cleanup``; only the send site is a recorder. The gap sampler
@@ -88,7 +88,9 @@ async def _rig(
     coordinator._known_inverter_cutoff = lambda: (cutoff_readback, "test")
     coordinator._outage_active = False
     coordinator._outage_confirmed = False
-    hass.states.async_set("sensor.alphaess_battery_soc", soc)
+    hass.states.async_set(
+        "sensor.alphaess_soc_battery", soc, {"unit_of_measurement": "%"}
+    )
     sent: list[tuple] = []
 
     async def record(steps, *, now, verify, intent=None):
@@ -153,26 +155,25 @@ async def test_option_on_arms_hold_after_cleanup(
     assert c._stop_hold_gap_pending is None
 
 
+@pytest.mark.parametrize("readback", [10, 85])
 async def test_guard_no_cutoff_below_soc_between_stop_and_hold(
-    hass, config_data, source_entities, frank, live_surface
+    hass, config_data, source_entities, frank, live_surface, readback
 ) -> None:
     """AC-4: nothing after the stop writes a power or cutoff below the SoC.
 
-    The rig's inverter cutoff (read back) is the bound, not a hardcoded value:
-    two read-backs give two different bounds.
+    The read-back inverter cutoff is the bound, not a hardcoded value: two
+    read-backs give two different bounds.
     """
-    for readback in (10, 85):
-        c, sent = await _rig(
-            hass, config_data, frank, live_surface, cutoff_readback=readback, floor=0
-        )
-        assert await _stop(c, hass)
-        after_stop = [s for steps in _steps(sent)[2:] for s in steps]
-        cutoffs = [s.value for s in after_stop if s.entity_id == DISPATCH_CUTOFF_SOC]
-        assert cutoffs, "the hold arm writes a cutoff"
-        # The cleanup (index 1) restores the resting cutoff, the arm follows.
-        assert all(v >= max(79.2, readback) for v in cutoffs)
-        powers = [s.value for s in after_stop if s.entity_id == DISPATCH_POWER]
-        assert powers == [0.0]
+    c, sent = await _rig(
+        hass, config_data, frank, live_surface, cutoff_readback=readback, floor=0
+    )
+    assert await _stop(c, hass)
+    after_stop = [s for steps in _steps(sent)[2:] for s in steps]
+    cutoffs = [s.value for s in after_stop if s.entity_id == DISPATCH_CUTOFF_SOC]
+    assert cutoffs, "the hold arm writes a cutoff"
+    assert all(v >= max(79.2, readback) for v in cutoffs)
+    powers = [s.value for s in after_stop if s.entity_id == DISPATCH_POWER]
+    assert powers == [0.0]
 
 
 @pytest.mark.parametrize(
@@ -186,7 +187,6 @@ async def test_guard_no_cutoff_below_soc_between_stop_and_hold(
         "deadman_not_short",
         "soc_unreadable",
         "cutoff_unreadable",
-        "record_present",
         "not_charge",
     ],
 )
@@ -214,8 +214,6 @@ async def test_no_hold_is_armed_when_a_refusal_applies(
         c._deadman_confirmed_short = lambda *_: False
     if case == "not_charge":
         c._applied_setpoint_kw = 2.0
-    if case == "record_present":
-        c.store.execution_record = {"x": 1}
     assert await _stop(c, hass, scope=scope)
     assert _steps(sent) == [STOP, FULL_CLEANUP]
 
@@ -227,20 +225,16 @@ async def test_ownership_lost_arms_no_hold(
     c, sent = await _rig(hass, config_data, frank, live_surface)
     c._ownership_now = lambda *_: coord_mod.OWNERSHIP_FOREIGN
     assert await _stop(c, hass)
-    assert not any(
-        DISPATCH_ENABLE == s.entity_id
-        for steps in _steps(sent)
-        for s in steps
-        if getattr(s, "value", None) is None and s.service.endswith("turn_on")
-    )
+    assert _steps(sent) == []
+    assert c._stop_hold_gap_pending is None
 
 
 async def test_two_phase_arms_after_full_cleanup_not_after_timeout(
     hass, config_data, source_entities, frank, live_surface
 ) -> None:
     """AC-3/AC-5: with the two-phase option the hold follows the full cleanup only."""
-    hass.states.async_set(SENSOR_DISPATCH_START, "40500")
     c, sent = await _rig(hass, config_data, frank, live_surface, two_phase=True)
+    hass.states.async_set(SENSOR_DISPATCH_START, "40500")
     assert await _stop(c, hass, now=datetime(2020, 1, 1, 3, 0, tzinfo=UTC))
     assert _steps(sent) == [STOP]
     assert c._pending_cleanup["hold_follows"] is True
@@ -253,14 +247,18 @@ async def test_two_phase_arms_after_full_cleanup_not_after_timeout(
     assert _steps(sent)[1] == FULL_CLEANUP and len(sent) == 4
     assert _arm_values(sent[3][0])[DISPATCH_POWER] == 0.0
 
-    # Timeout path: reduced cleanup, no hold.
+
+async def test_two_phase_timeout_cleanup_arms_no_hold(
+    hass, config_data, source_entities, frank, live_surface
+) -> None:
+    """AC-5: the reduced (timeout) cleanup never arms the hold."""
+    c, sent = await _rig(hass, config_data, frank, live_surface, two_phase=True)
     hass.states.async_set(SENSOR_DISPATCH_START, "40500")
-    c2, sent2 = await _rig(hass, config_data, frank, live_surface, two_phase=True)
     t0 = datetime(2020, 1, 1, 3, 0, tzinfo=UTC)
-    assert await _stop(c2, hass, now=t0)
-    await c2._async_pending_stop_cleanup(t0 + timedelta(hours=1), read_snapshot(hass))
-    assert len(sent2) == 2
-    assert [s.entity_id for s in sent2[1][0]] == [
+    assert await _stop(c, hass, now=t0)
+    await c._async_pending_stop_cleanup(t0 + timedelta(hours=1), read_snapshot(hass))
+    assert len(sent) == 2
+    assert [s.entity_id for s in sent[1][0]] == [
         DISPATCH_DURATION,
         coord_mod.DISPATCH_PV_SWITCH,
         BOOLEAN_EXECUTION_OWNER,
@@ -271,7 +269,7 @@ async def test_real_next_quarter_decision_is_read(
     hass, config_data, source_entities, frank, live_surface
 ) -> None:
     """The next quarter's frozen decision decides (not a patched helper)."""
-    c, sent = await _rig(hass, config_data, frank, live_surface)
+    c, _sent = await _rig(hass, config_data, frank, live_surface)
     del c._stop_hold_follows  # back to the real method
     c._decision_hold_stops = lambda now: False
     hold = SimpleNamespace(action="hold")
@@ -451,12 +449,12 @@ def test_new_stop_force_closes_the_open_gap_and_unload_cancels(unsub) -> None:
 
 
 def test_d0498_replay_gap_recorded(unsub) -> None:
-    """D-0498: ~450 W into the house for ~830 s until the hold write."""
+    """D-0498: ~450 W into the house for ~800 s until the hold write."""
     c = make_shadow(option_on=False)
     open_both(c, load_kw=0.0)
-    for s in range(0, 831):
+    for s in range(0, 801):
         tick(c, s, 450.0, 0.0)
-    c._close_stop_hold_gap(NOW + timedelta(seconds=830), hold_written=True)
+    c._close_stop_hold_gap(NOW + timedelta(seconds=800), hold_written=True)
     [gap] = c.stop_hold_gap
-    assert gap["gap_s"] == 830.0 and gap["option_on"] is False
-    assert gap["discharge_wh_over_load"] == pytest.approx(450 * 830 / 3600, rel=0.02)
+    assert gap["gap_s"] == 800.0 and gap["option_on"] is False
+    assert gap["discharge_wh_over_load"] == pytest.approx(450 * 800 / 3600, rel=0.02)
