@@ -298,7 +298,7 @@ async def test_a_resolved_window_is_stored_with_the_leak_at_once(
     _round(runner, coord, inputs, outcome, Action.HOLD, T0)
     _round(runner, coord, inputs, outcome, Action.DISCHARGE, T1)
     (hold,) = store.get_row(DAY)["holds"]
-    assert hold["basis"] == "price_comparison" and hold["schema"] == 2
+    assert hold["basis"] == "price_comparison" and hold["schema"] == 3
     assert hold["leak_kwh"] == pytest.approx(0.3)
     assert hold["leak_eur_indicative"] == pytest.approx(0.3 * 0.10)  # export of T0
     assert hold["leak_reason"] is None
