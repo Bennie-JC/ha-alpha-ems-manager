@@ -20666,6 +20666,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             fault_causes, fault_reason = fault_causes_from_sections(sections)
             boiler = _boiler_day_cost(self, record, day)
             ref_cost, ref_reason = self._no_solar_no_battery_cost(record, day, limits)
+            export_window = self._day_realized_window(record, day, limits, ac_load=True)
             row = build_day_row(
                 day,
                 getattr(self, "integration_version", None),
@@ -20705,6 +20706,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 cycle_fields=_cycle_fields_for_day(self, iso),
                 no_solar_no_battery_cost=ref_cost,
                 no_solar_no_battery_reason=ref_reason,
+                export_revenue_eur=(
+                    export_window.realized_export_revenue_eur
+                    if export_window is not None
+                    and export_window.intervals_priced == record.interval_count
+                    else None
+                ),
                 **discharge,
             )
             store.put_row(iso, encode_row(row))

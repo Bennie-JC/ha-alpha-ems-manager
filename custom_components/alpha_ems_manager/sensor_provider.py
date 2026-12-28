@@ -1064,6 +1064,8 @@ SIX_FIGURE_NAMES: tuple[str, ...] = (
     "solar_benefit_eur",
     "battery_benefit_eur",
     "ems_extra_eur",
+    "feed_in_revenue_eur",
+    "battery_loss_eur",
 )
 SIX_FIGURE_SCOPES: tuple[str, ...] = (
     "day",
@@ -1103,6 +1105,11 @@ def flat_six_figures(six: dict[str, Any]) -> dict[str, Any]:
                 attrs[f"{key}_reason"] = scope_reason
                 continue
             attrs[key] = figure.get("value")
+            if name == "battery_loss_eur":
+                attrs[f"{key}_partial"] = figure.get("partial")
+                attrs[f"{key}_basis"] = figure.get("basis")
+                for comp, info in (figure.get("components") or {}).items():
+                    attrs[f"{scope}_{comp}_{info.get('position')}"] = info.get("value")
             if figure.get("value") is None:
                 attrs[f"{key}_reason"] = figure.get("reason") or "no value"
     for name in SIX_FIGURE_NAMES:
