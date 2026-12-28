@@ -3,7 +3,8 @@
 Pure. Nothing here imports Home Assistant, and nothing here is read by the
 optimizer, the reserve, the policy, the safety gate or the control pipeline --
 which is the whole point and is asserted structurally rather than trusted. The one
-import beyond the standard library is ``const``, which is itself pure: a shared
+imports beyond the standard library are ``const`` and the pure accounting rule
+``ems.insight.accounting.curtail_spilled_export``, both pure: a shared
 vocabulary is not a dependency on a runtime.
 
 Realized is not expected
@@ -76,6 +77,7 @@ from .const import (
     LEDGER_BASIS_REVALUED,
     METERED_EXPORT_RULE,
 )
+from .ems.insight.accounting import curtail_spilled_export
 
 #: Rounding for published energies and euro figures, matching the rest of Phase 8.
 _KWH_DECIMALS = 3
@@ -1341,11 +1343,13 @@ def realized_window(
                 # Priced at the same interval's rates as everything else here, and
                 # counted only where the interval was priced at all, so the
                 # comparison is like for like.
-                # NOTE: unlike ``ems.insight.accounting.baseline_step`` this does
-                # not curtail at a negative sell price, and a missing sell price
-                # adds kWh without revenue. Sealed; pinned in
+                # NOTE: the spill is curtailed at a negative sell price by the
+                # same rule as ``ems.insight.accounting.baseline_step``
+                # (``curtail_spilled_export``). A missing sell price still adds
+                # kWh without revenue. Days sealed before this rule carry the
+                # old figures (write-once rows); pinned in
                 # tests/test_beta53_energy_value.py.
-                spilled = max(0.0, produced - load)
+                spilled = curtail_spilled_export(max(0.0, produced - load), sell)
                 no_battery_import += without_battery
                 no_battery_export += spilled
                 no_battery_cost += without_battery * buy

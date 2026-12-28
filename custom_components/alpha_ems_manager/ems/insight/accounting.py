@@ -74,15 +74,26 @@ class PeriodReturn:
     steps: int
 
 
+def curtail_spilled_export(export_kwh: float, sell_price: float | None) -> float:
+    """Return the no-battery export after the negative-sell-price curtailment.
+
+    One rule for the sensor baseline (``baseline_step``) and the realised
+    no-battery reference (``realized_window``): at a negative sell price the
+    spilled export is curtailed to 0; at zero, positive or unknown prices it is
+    returned unchanged.
+    """
+    if sell_price is not None and sell_price < 0:
+        return 0.0
+    return export_kwh
+
+
 def baseline_step(flow: StepFlow, price: StepPrice) -> tuple[float, float]:
     """Return (import_kwh, export_kwh) without a battery (negative export curtails)."""
     load = flow.load_kwh if flow.baseline_load_kwh is None else flow.baseline_load_kwh
     net = load - flow.pv_kwh
     imp = max(0.0, net)
     exp = max(0.0, -net)
-    if price[1] < 0:
-        exp = 0.0
-    return imp, exp
+    return imp, curtail_spilled_export(exp, price[1])
 
 
 def stored_value_eur_kwh(
