@@ -87,6 +87,7 @@ ALL_CODES = (
     "battery.dry_run",
     "battery.owner_not_automatic",
     "battery.action_not_executable",
+    "battery.start_refused",
     "ev.not_planned",
     "ev.recovering",
     "ev.mode_not_active",
@@ -135,6 +136,35 @@ def _executable_action(coordinator: Any) -> bool:
     from .sensor import _economic_action_value
 
     return _economic_action_value(coordinator) in _COMMAND_ACTIONS
+
+
+def _start_refusal(coordinator: Any) -> str | None:
+    """Return the refusal of the newest start in the open quarter, else ``None``.
+
+    Only while the current LP row asks for a command (``economic_action`` stays
+    ``idle`` during a refusal, so it cannot say that). Reads the control event
+    trail, newest first; only the newest ``branch == "start"`` event counts, and
+    its ``at`` must floor to the current quarter (#4807).
+    """
+    from .ems_plan_view import quarter_floor
+    from .sensor import _lp_current_row_action
+
+    try:
+        if _lp_current_row_action(coordinator) not in _COMMAND_ACTIONS:
+            return None
+    except Exception:  # a missing plan row never blanks the other facts
+        return None
+    for event in getattr(coordinator, "_control_events", None) or ():
+        if event.get("branch") != "start":
+            continue
+        refusal = event.get("refusal")
+        at = dt_util.parse_datetime(str(event.get("at")))
+        if not refusal or at is None:
+            return None
+        if quarter_floor(at) != quarter_floor(dt_util.utcnow()):
+            return None
+        return str(refusal)
+    return None
 
 
 def _flag(options: dict[str, Any], key: str, default: bool) -> bool:
@@ -224,6 +254,9 @@ def build_facts(coordinator: Any) -> SteeringFacts:
             battery_owner_automatic=owner == BATTERY_OWNER_AUTOMATIC,
             battery_action_executable=plan is not None
             and _executable_action(coordinator),
+            battery_start_refusal=_start_refusal(coordinator)
+            if plan is not None
+            else None,
             ev_control_enabled=ev_permit(options),
             # The EV has no ownership state of its own; only the mode and the
             # option gate it, so this fact is not a blocker.

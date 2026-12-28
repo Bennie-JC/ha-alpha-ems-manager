@@ -1469,6 +1469,15 @@
     "steering_status_step_battery_action_not_executable": {
       "message": "Nothing to do: commands are sent when the plan calls for a charge, discharge or export."
     },
+    "steering_status_blocker_battery_start_refused": {
+      "message": "The plan asks for a battery command, but the start was refused ({refusal}), so nothing was sent."
+    },
+    "steering_status_blocker_battery_start_refused_deadman": {
+      "message": "The plan asks for a battery command, but the start was refused because the short dead-man timer is not confirmed, so nothing was sent."
+    },
+    "steering_status_step_battery_start_refused": {
+      "message": "Wait for the next quarter, or look up the refusal in the dispatch gap report (start_refused) and the control events."
+    },
     "steering_status_blocker_ev_not_planned": {
       "message": "There is no optimizer plan yet, so there is nothing to send to the EV charger."
     },
@@ -2187,6 +2196,7 @@
           "battery_dry_run": "Battery: dry run",
           "battery_owner_not_automatic": "Battery: not under automatic control",
           "battery_action_not_executable": "Battery: nothing to send now",
+          "battery_start_refused": "Battery: start refused",
           "ev_not_planned": "EV: no plan",
           "ev_recovering": "EV: plan recovering",
           "ev_mode_not_active": "EV: Control Mode not Live",
