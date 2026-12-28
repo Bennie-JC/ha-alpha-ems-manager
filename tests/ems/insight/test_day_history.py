@@ -1629,3 +1629,69 @@ def test_aggregate_new_fields_unknown_is_none():
     assert both["export_revenue_eur"] is None
     only = day_history.aggregate([unknown], "month")["2026-06"]
     assert all(only[name] is None for name in day_history.BENEFIT_FIELDS)
+
+
+def _prow(day: str, net: float | None, **extra) -> FinanceDay:
+    return FinanceDay(
+        date=day,
+        actual_net_cost_eur=net,
+        cost_without_battery_eur=net,
+        plain_self_consumption_cost_eur=net,
+        planned_net_cost_eur=net,
+        wear_eur=net,
+        cycles=net,
+        missed_eur=net,
+        **extra,
+    )
+
+
+def test_month_record_is_idempotent():
+    rows = [_prow(f"2026-03-{d:02d}", float(d), import_kwh=1.5) for d in range(1, 32)]
+    first = day_history.build_period_records(rows)
+    again = day_history.build_period_records([*rows])
+    assert first == again
+    month = first["months"]["2026-03"]
+    assert month["actual_net_cost_eur"] == pytest.approx(sum(range(1, 32)))
+    assert month["import_kwh"] == pytest.approx(46.5)
+    assert month["days"] == 31 and month["complete_days"] == 31
+    assert first["years"]["2026"]["actual_net_cost_eur"] == pytest.approx(496.0)
+
+
+def test_year_record_unknown_is_not_zero():
+    rows = [
+        _prow("2026-01-10", 2.0),
+        _prow("2026-02-10", None),
+        _prow("2026-02-11", None),
+    ]
+    rec = day_history.build_period_records(rows)
+    assert rec["months"]["2026-02"]["actual_net_cost_eur"] is None
+    assert rec["months"]["2026-02"]["unknown_days"] == 2
+    year = rec["years"]["2026"]
+    assert year["actual_net_cost_eur"] == pytest.approx(2.0)
+    assert year["unknown_days"] == 2 and year["days"] == 3
+    only_unknown = day_history.build_period_records([_prow("2026-02-10", None)])
+    assert only_unknown["years"]["2026"]["actual_net_cost_eur"] is None
+
+
+def test_unknown_and_incomplete_days_counted():
+    incomplete = FinanceDay(date="2026-05-02", actual_net_cost_eur=1.0)
+    rows = [_prow("2026-05-01", 1.0), incomplete, FinanceDay(date="2026-05-03")]
+    month = day_history.build_period_records(rows)["months"]["2026-05"]
+    assert month["days"] == 3
+    assert month["complete_days"] == 1
+    assert month["unknown_days"] == 1
+    assert month["actual_net_cost_eur"] == pytest.approx(2.0)
+
+
+def test_period_regimes_and_sources_and_year_boundary():
+    rows = [
+        _prow("2026-12-31", 1.0, regime="netting_2026", data_source="sealed"),
+        _prow("2027-01-01", 1.0, regime="post_netting_2027", data_source="sealed"),
+        _prow("2027-01-02", 1.0),
+    ]
+    rec = day_history.build_period_records(rows)
+    assert set(rec["years"]) == {"2026", "2027"}
+    assert rec["months"]["2026-12"]["regimes"] == ["netting_2026"]
+    assert rec["months"]["2027-01"]["regimes"] == ["post_netting_2027"]
+    assert rec["months"]["2027-01"]["sources"] == ["sealed"]
+    assert rec["months"]["2027-01"]["days"] == 2
