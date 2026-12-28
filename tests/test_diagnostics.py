@@ -6832,3 +6832,33 @@ def test_execution_block_publishes_planner_flaps() -> None:
         ]
         == []
     )
+
+
+def test_planned_cost_diagnosis_entry_keys_and_missing_input() -> None:
+    rows = [
+        {"date": "2026-06-01", "planned_net_cost_eur": 1.0, "reasons": {}},
+        {
+            "date": "2026-06-02",
+            "planned_net_cost_eur": None,
+            "reasons": {
+                "planned_net_cost_eur": "no_input",
+                "planned_net_cost_eur_previous": "no_issued_plan",
+            },
+        },
+    ]
+    per_day, counts = diagnostics._planned_cost_diagnosis(SimpleNamespace(), rows)
+    base = {
+        "day",
+        "planned_net_cost_eur",
+        "planned_cost_reason",
+        "issued_plan",
+        "issued_filled_quarters",
+        "issued_coverage",
+        "missing_input",
+    }
+    assert set(per_day[0]) == base
+    assert per_day[0]["missing_input"] is None
+    assert set(per_day[1]) == base | {"previous_reason"}
+    assert per_day[1]["previous_reason"] == "no_issued_plan"
+    assert per_day[1]["missing_input"] == "unknown"
+    assert counts == {"has_value": 1, "no_input": 1}
