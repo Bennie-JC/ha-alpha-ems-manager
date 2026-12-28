@@ -648,3 +648,75 @@ async def test_an_arm_whose_fields_never_read_back_is_sent_twice_then_reported(
     assert len(writes) == 2 * len(commands)
     result = report["execution"]["result"]
     assert result["execution_error"] == CONTROL_REFUSE_FIELDS_NOT_VERIFIED
+
+
+# ===========================================================================
+# option serialize_control_writes (#4780): the guard reaches every send site
+# ===========================================================================
+
+
+def _spy_async_execute(monkeypatch) -> list:
+    """Replace the adapter call; record (steps, write_guard) per call."""
+    seen: list = []
+
+    async def spy(hass, steps, **kwargs):
+        seen.append((tuple(steps), kwargs["write_guard"]))
+        return len(steps)
+
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.coordinator.async_execute", spy
+    )
+    return seen
+
+
+@pytest.mark.parametrize("option", [True, False])
+async def test_the_write_guard_reaches_both_staged_dispatch_call_sites(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    frank,
+    writes: list,
+    monkeypatch,
+    option: bool,
+) -> None:
+    """Stage one and stage two of the refresh dispatch both get the guard (on)."""
+    from dataclasses import replace
+
+    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_ACTIVE)
+    await sweep(coordinator, CAMPAIGN[:2])
+    coordinator.config = replace(coordinator.config, serialize_control_writes=option)
+    seen = _spy_async_execute(monkeypatch)
+
+    await _dispatch_with_dry_run(coordinator, False)
+
+    commands = coordinator._pending_commands
+    assert [steps for steps, _ in seen] == [
+        tuple(commands[:1]),
+        tuple(commands[1:]),
+    ]
+    expected = coordinator.control_write_guard if option else None
+    assert [guard for _, guard in seen] == [expected, expected]
+
+
+@pytest.mark.parametrize("option", [True, False])
+async def test_the_write_guard_reaches_the_locked_send_call_site(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    frank,
+    writes: list,
+    monkeypatch,
+    option: bool,
+) -> None:
+    """``_async_send_locked`` hands the guard to the adapter only when on."""
+    from dataclasses import replace
+
+    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_ACTIVE)
+    await sweep(coordinator, CAMPAIGN[:2])
+    coordinator.config = replace(coordinator.config, serialize_control_writes=option)
+    seen = _spy_async_execute(monkeypatch)
+    steps = tuple(coordinator._pending_commands)
+
+    await coordinator._async_send_locked(steps, now=dt_util.now(), verify=None)
+
+    assert len(seen) == 1
+    expected = coordinator.control_write_guard if option else None
+    assert seen[0][1] is expected
