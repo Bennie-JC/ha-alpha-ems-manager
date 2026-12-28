@@ -238,3 +238,58 @@ def test_only_allowed_modules_import_hold_settlement():
         ):
             readers.add(path.stem)
     assert readers == set(ALLOWED_READERS)
+
+
+# --- physical discharge cap (#4783) ------------------------------------------
+
+Q0 = "2026-12-20T22:00:00+00:00"
+Q1 = "2026-12-20T22:15:00+00:00"
+Q2 = "2026-12-20T22:30:00+00:00"
+Q3 = "2026-12-20T22:45:00+00:00"
+
+
+def _cap(loads, power=5.0, limit=0.4, start=Q0, end=Q1):
+    return hs.dischargeable_cap_kwh(start, end, loads, power, limit)
+
+
+def test_cap_is_house_load_plus_export_limit_when_below_the_power_limit() -> None:
+    # load 0.075 kWh + export 0.4 kW * 0.25 h = 0.175 kWh; power 5 kW = 1.25 kWh
+    assert _cap({Q0: 0.075}) == (pytest.approx(0.175), None)
+
+
+def test_cap_is_the_power_limit_when_load_and_export_are_large() -> None:
+    assert _cap({Q0: 2.0}, power=2.0, limit=10.0) == (pytest.approx(0.5), None)
+
+
+def test_cap_at_the_boundary_is_that_value() -> None:
+    # load + export == power * 0.25
+    assert _cap({Q0: 0.25}, power=2.0, limit=1.0) == (pytest.approx(0.5), None)
+
+
+def test_cap_with_zero_load_is_the_export_limit_part() -> None:
+    assert _cap({Q0: 0.0}) == (pytest.approx(0.1), None)
+
+
+def test_cap_sums_the_quarters_of_the_window() -> None:
+    loads = {Q0: 0.0, Q1: 0.1, Q2: 0.2}
+    assert _cap(loads, start=Q0, end=Q3) == (pytest.approx(0.1 + 0.2 + 0.3), None)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "reason"),
+    [
+        ({"loads": {}}, "cap_no_load"),
+        ({"loads": {Q0: None}}, "cap_no_load"),
+        ({"loads": {Q0: float("nan")}}, "cap_no_load"),
+        ({"loads": {Q0: 0.1}, "power": None}, "cap_no_discharge_power"),
+        ({"loads": {Q0: 0.1}, "limit": None}, "cap_no_export_limit"),
+        ({"loads": {Q0: 0.1}, "start": Q1, "end": Q1}, "cap_no_window"),
+        ({"loads": {Q0: 0.1}, "start": "x"}, "cap_no_window"),
+    ],
+)
+def test_unknown_input_gives_no_cap_and_a_reason(kwargs, reason) -> None:
+    assert _cap(**kwargs) == (None, reason)
+
+
+def test_a_missing_quarter_in_the_window_gives_no_cap() -> None:
+    assert _cap({Q0: 0.1, Q2: 0.1}, start=Q0, end=Q3) == (None, "cap_no_load")

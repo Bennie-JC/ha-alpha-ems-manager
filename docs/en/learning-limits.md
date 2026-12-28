@@ -176,7 +176,7 @@ read from the stored finance day rows (no new storage; today is never included).
 `days_requested`, `days_with_data` (days kept), `excluded_days` and `kpis`, each KPI with
 `value`, `n_days`, `status` (`known`|`unknown`) and `reason`. Each window also carries
 `settled_holds`, same shape, from the stored decision rows: `value` is `{count, total_eur}`
-(sum of `settlement_eur` of the settled holds). Days without a settled hold are not read as
+(sum of `settlement_eur` of the settled holds; each is a valuation on `settled_kwh`, which may be below `hold_kwh`, and `cash` is `false`; rows of schema 1 and 2 are uncapped). Days without a settled hold are not read as
 0 EUR; with fewer than 3 such days the value is `None` with a reason. It is not one of the
 ten KPIs.
 

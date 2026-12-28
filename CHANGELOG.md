@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Hold settlement: the runner caps the settled volume at what was physically dischargeable in the hold window (house load, export limit, maximum discharge power) and the docs (en, nl) state the figure is a valuation, not cash (#4783). Shadow only; planner, LP, execution and reserve writer are unchanged.
+
 ## [1.0.0-beta.114]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.114.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.114.md). Publish as a full release (Latest) with `prerelease` set to false.
