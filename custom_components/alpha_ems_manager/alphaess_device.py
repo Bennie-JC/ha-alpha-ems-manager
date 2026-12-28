@@ -1558,6 +1558,8 @@ def plan_dispatch_stop() -> tuple[CommandStep, ...]:
 
 def plan_dispatch_cleanup(
     cutoff_percent: float | None = None,
+    *,
+    values: bool = True,
 ) -> tuple[CommandStep, ...]:
     """Return stage two of a Dispatch stop: resting values, then the marker.
 
@@ -1575,7 +1577,22 @@ def plan_dispatch_cleanup(
     ``cutoff_percent`` is that read-back value: the step writes it. With ``None``
     (not readable) the step is omitted, so the register is left as it is and no
     value of ours can undercut the inverter cutoff.
+
+    ``values=False`` is the *reduced* cleanup of a two-phase stop whose wait for
+    Dispatch Start to read 0 timed out: the duration step, the PV-on step and the
+    marker-off step only. It writes no power and no cutoff, so a dispatch that may
+    still be running is never handed a new power or floor value.
     """
+    if not values:
+        return (
+            CommandStep(
+                *SERVICE_SET_VALUE,
+                DISPATCH_DURATION,
+                float(CONTROL_MIN_DURATION_MINUTES),
+            ),
+            CommandStep(*SERVICE_TURN_ON, DISPATCH_PV_SWITCH),
+            CommandStep(*SERVICE_TURN_OFF, BOOLEAN_EXECUTION_OWNER),
+        )
     cutoff: tuple[CommandStep, ...] = ()
     if cutoff_percent is not None:
         cutoff = (
@@ -1595,6 +1612,8 @@ def plan_dispatch_cleanup(
 def is_stop_or_cleanup_steps(steps: tuple[CommandStep, ...]) -> bool:
     """Return whether ``steps`` is exactly the stop set or exactly a cleanup set.
 
+    A cleanup set is the full one or the reduced one of a timed-out two-phase stop.
+
     The outage gate lets exactly these through. Classified by the full shape and
     values, not by entity ids: the stop set equals :func:`plan_dispatch_stop`,
     and a cleanup set equals :func:`plan_dispatch_cleanup` for some cutoff (or
@@ -1608,6 +1627,8 @@ def is_stop_or_cleanup_steps(steps: tuple[CommandStep, ...]) -> bool:
     if steps == plan_dispatch_stop():
         return True
     if steps == plan_dispatch_cleanup(None):
+        return True
+    if steps == plan_dispatch_cleanup(values=False):
         return True
     cutoffs = [step for step in steps if step.entity_id == DISPATCH_CUTOFF_SOC]
     if len(cutoffs) != 1 or cutoffs[0].value is None:

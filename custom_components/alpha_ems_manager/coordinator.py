@@ -610,10 +610,14 @@ from .const import (
     START_REFUSAL_ZERO_SETPOINT,
     STEERING_ALPHAESS_OWN,
     STEERING_EMS_LP,
+    STOP_CLEANUP_REASON_REGISTER_INACTIVE,
+    STOP_CLEANUP_REASON_REGISTER_TIMEOUT,
     STOP_SCOPE_ABORT,
     STOP_SCOPE_CAMPAIGN,
     STOP_SCOPE_ROW,
     STOP_SCOPES,
+    STOP_WAIT_DISPATCH_INACTIVE_POLLS,
+    STOP_WAIT_POLL_SECONDS,
     TICK_APPLIED,
     TICK_ERROR,
     TICK_HELD_QUARTER_SATISFIED,
@@ -1004,6 +1008,7 @@ from .normalization import (
     normalize_energy_kwh,
     normalize_percentage,
     normalize_power_w,
+    parse_numeric,
     split_battery_power,
     split_grid_power,
 )
@@ -3894,6 +3899,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: The last verified owned stop and the ten before it, for diagnostics.
         self._last_stop: dict[str, Any] | None = None
         self._recent_stops: deque[dict[str, Any]] = deque(maxlen=10)
+        #: Two-phase own stop (option ``execution_stop_wait_dispatch_inactive``): the
+        #: cleanup still waiting for Dispatch Start to read 0. In memory only and not
+        #: evidence of a dispatch: after a restart the stale-marker path applies.
+        self._pending_cleanup: dict[str, Any] | None = None
         self._pending_starts_or_increases = False
         #: Commands the send site would have written while dry run is on.
         self._dry_run_commands = 0
@@ -6459,6 +6468,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Additive on purpose: nothing is reordered, so the derivation still happens
         # before the measurement and no physical action moves.
         snapshot = read_snapshot(self.hass, options=self._schedule_options)
+        await self._async_pending_stop_cleanup(now, snapshot)
         if self._awaiting_boundary_refresh(now):
             # #4400: the boundary refresh decides the schedule of this quarter.
             # Until it completes (at most PLAN_ADMISSION_LOOKBACK_SECONDS) the tick
@@ -13585,12 +13595,31 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if authority == DISPATCH_WRITE_FULL:
             # Resting values only: no hold is written through the dispatch. The
             # backup reserve (and the inverter's own cutoff) guards the floor.
-            await self._async_send_locked(
-                plan_dispatch_cleanup(self._resting_cutoff(snapshot)),
-                now=now,
-                verify=None,
-            )
-            self._note_lifecycle(LIFECYCLE_CLEANUP_COMPLETE, now)
+            self._pending_cleanup = None
+            if self.config.execution_stop_wait_dispatch_inactive is True and not (
+                self._start_register_zero_since(now)
+            ):
+                # Phase 2 waits: no power or cutoff write while the register may
+                # still show a running dispatch. The marker stays on.
+                self._pending_cleanup = {
+                    "stop_at": now,
+                    "reason": reason,
+                    "scope": scope,
+                    "deadline": now
+                    + timedelta(
+                        seconds=STOP_WAIT_DISPATCH_INACTIVE_POLLS
+                        * STOP_WAIT_POLL_SECONDS
+                    ),
+                }
+            else:
+                await self._async_send_locked(
+                    plan_dispatch_cleanup(self._resting_cutoff(snapshot)),
+                    now=now,
+                    verify=None,
+                )
+                self._note_lifecycle(LIFECYCLE_CLEANUP_COMPLETE, now)
+                if self.config.execution_stop_wait_dispatch_inactive is True:
+                    self._note_cleanup_reason(STOP_CLEANUP_REASON_REGISTER_INACTIVE)
 
         if scope == STOP_SCOPE_ABORT:
             # One teardown, and this is the whole of it.
@@ -13644,6 +13673,73 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if reason is not None:
             self._last_tick_reason = reason
         return True
+
+    def _start_register_zero_since(self, since: datetime) -> bool:
+        """Return whether Dispatch Start reads 0 in a reading newer than ``since``.
+
+        Reads the sensor state itself, so the check sees the reading made after the
+        enable-off write and not the snapshot taken before the stop.
+
+        A stale 0 from before the stop never passes: the sensor state must have
+        been updated or reported at or after ``since``. An unreadable register is
+        not 0.
+        """
+        state = self.hass.states.get(SENSOR_DISPATCH_START)
+        if state is None:
+            return False
+        raw = parse_numeric(state.state)
+        if raw is None or raw > 0:
+            return False
+        stamps = [
+            t
+            for t in (
+                getattr(state, "last_updated", None),
+                getattr(state, "last_reported", None),
+            )
+            if isinstance(t, datetime)
+        ]
+        return bool(stamps) and max(stamps) >= since
+
+    def _note_cleanup_reason(self, cleanup_reason: str) -> None:
+        """Record how the two-phase cleanup ended on the last own stop entry."""
+        if self._last_stop is not None:
+            self._last_stop["cleanup_reason"] = cleanup_reason
+        if self._recent_stops:
+            self._recent_stops[-1]["cleanup_reason"] = cleanup_reason
+
+    async def _async_pending_stop_cleanup(self, now: datetime, snapshot: Any) -> None:
+        """Finish a deferred two-phase cleanup, with the execution lock held.
+
+        Site B: the register reads 0 in a fresh reading, so the full cleanup runs.
+        Site C: the deadline passed first, so the reduced cleanup runs (duration,
+        PV on, marker off; no power, no cutoff). The pending record is not
+        evidence of a dispatch; it is dropped without a write when the option went
+        off, a new dispatch was armed, or authority is no longer full.
+        """
+        pending = self._pending_cleanup
+        if pending is None:
+            return
+        if self.config.execution_stop_wait_dispatch_inactive is not True or (
+            self.store.execution_record
+        ):
+            self._pending_cleanup = None
+            return
+        inactive = self._start_register_zero_since(pending["stop_at"])
+        if not inactive and now < pending["deadline"]:
+            return
+        self._pending_cleanup = None
+        authority = _dispatch_write_authority(self._ownership_now(snapshot, now))
+        if authority != DISPATCH_WRITE_FULL:
+            return
+        if inactive:
+            steps = plan_dispatch_cleanup(self._resting_cutoff(snapshot))
+            cleanup_reason = STOP_CLEANUP_REASON_REGISTER_INACTIVE
+        else:
+            steps = plan_dispatch_cleanup(values=False)
+            cleanup_reason = STOP_CLEANUP_REASON_REGISTER_TIMEOUT
+        await self._async_send_locked(steps, now=now, verify=None)
+        self._note_lifecycle(LIFECYCLE_CLEANUP_COMPLETE, now)
+        self._note_cleanup_reason(cleanup_reason)
 
     async def _async_emergency_self_stop(self, now: datetime, snapshot: Any) -> None:
         """Send the one write the emergency authority grants, and nothing else.
