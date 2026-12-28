@@ -1017,7 +1017,7 @@
           "permit_boiler": "Off by default. Allows commands to the boiler.",
           "permit_airco": "Off by default. Allows commands to the airco devices.",
           "permit_pv_curtail": "Off by default. Allows PV curtailment commands.",
-          "execution_single_authority": "Off by default. Reserved for a later plan-authority fix; it changes nothing yet.",
+          "execution_single_authority": "On by default; off restores the frozen-plan behaviour (the frozen plan is not updated).",
           "execution_stop_on_live_hold": "Off by default. When on, a live hold stops a running own charge or export row.",
           "execution_stop_wait_dispatch_inactive": "On by default. When on, an own stop defers its cleanup writes until Dispatch Start reads 0.",
           "execution_post_stop_peak_shadow": "On by default. When on, records battery and grid peaks in the 30 s after an own stop in diagnostics. Records only.",

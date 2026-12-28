@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Option `execution_single_authority` is now on by default (coordinator decision D-0513, replacing the default-off rule for this option only): an absent key resolves to on and a stored explicit `false` stays off. With it on, the newest publication that re-affirms the carried run replaces the frozen schedule from the next quarter boundary. No inverter write, cutoff or other default changes.
 - Hold settlement: the runner caps the settled volume at what was physically dischargeable in the hold window (house load, export limit, maximum discharge power) and the docs (en, nl) state the figure is a valuation, not cash (#4783). Shadow only; planner, LP, execution and reserve writer are unchanged.
 
 ## [1.0.0-beta.114]

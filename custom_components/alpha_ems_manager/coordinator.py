@@ -2412,7 +2412,7 @@ class SourceConfig:
     price_retention_days: int = DEFAULT_PRICE_RETENTION_DAYS
     #: Log and count the command list at the send site instead of writing.
     dry_run: bool = DEFAULT_DRY_RUN
-    #: Plan-authority switch (default off). Plumbing only: nothing reads it yet.
+    #: Plan-authority switch (default on per D-0513): splice the affirming publication.
     execution_single_authority: bool = DEFAULT_EXECUTION_SINGLE_AUTHORITY
     #: Stop-on-live-hold switch (default off): a live hold stops an own run.
     execution_stop_on_live_hold: bool = DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD
