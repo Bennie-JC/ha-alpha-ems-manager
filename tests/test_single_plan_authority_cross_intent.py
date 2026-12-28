@@ -235,6 +235,11 @@ def test_no_takeover_outside_the_lead_or_for_a_gated_intent():
 
 
 @pytest.mark.parametrize(
+    "export_campaign",
+    ["camp-A2", "camp-A"],
+    ids=["new_campaign", "same_campaign_as_the_taken_over_run"],
+)
+@pytest.mark.parametrize(
     "charge_window_end",
     [_night(5, 15), _night(16, 45)],
     ids=["charge_run_ended", "charge_run_still_carried"],
@@ -246,6 +251,7 @@ async def test_export_rows_of_the_newest_publication_after_a_grid_charge_takeove
     frank,
     live_surface: LiveSurface,
     charge_window_end,
+    export_campaign,
 ):
     """29-12 02:15Z: a grid_charge publication takes over the carried net_export run
     (D-0518). The newest publication then carries net_export rows 16:15/16:30Z.
@@ -271,7 +277,7 @@ async def test_export_rows_of_the_newest_publication_after_a_grid_charge_takeove
             export_rows,
             "net_export",
             "A-newest",
-            campaign_id="camp-A2",
+            campaign_id=export_campaign,
             revision=99,
             **meta(issued),
         )
