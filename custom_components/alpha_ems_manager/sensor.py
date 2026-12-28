@@ -2192,8 +2192,13 @@ def _lp_current_row_action(coordinator: AlphaEmsCoordinator) -> str:
         row.grid_export_caused_kwh >= max(row.battery_kwh, MIN_DELIVERY_KWH)
     ):
         # Export below the discharge: part of the battery energy served the house
-        # load, so the quarter is not a sale. Export at least the discharge stays
-        # ``export``; the row energies cannot tell PV surplus from battery energy.
+        # load, so the quarter is not a sale (``export``) but the battery is still
+        # discharging, so it reads ``discharge`` (like ``next_action``), not
+        # ``idle``. Export at least the discharge stays ``export``; the row
+        # energies cannot tell PV surplus from battery energy, so only a discharge
+        # above MIN_DELIVERY_KWH counts; otherwise (PV-only export) ``idle``.
+        if row.battery_kwh > MIN_DELIVERY_KWH:
+            return ECONOMIC_ACTION_DISCHARGE
         return ECONOMIC_ACTION_IDLE
     return _LP_ROW_ACTION_TO_ECONOMIC.get(row.action, ECONOMIC_ACTION_IDLE)
 
