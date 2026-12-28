@@ -209,6 +209,8 @@ def test_blocked_with_ok_plan_fills_expectation_and_measured_sensors(
     monkeypatch,
 ) -> None:
     monkeypatch.setattr(dt_util, "utcnow", lambda: NOW)
+    # expected_pv reads the LP series per period since #4547, which uses ``now()``.
+    monkeypatch.setattr(dt_util, "now", lambda time_zone=None: NOW)
     coord = _coordinator()
     for key in (*DISPLAY_KEYS, *MEASURED_KEYS):
         if key in ALL_SENSORS:
@@ -266,7 +268,8 @@ def test_display_plan_view_is_only_called_from_the_sensor_module() -> None:
         for p in root.rglob("*.py")
         if "display_plan_view" in p.read_text(encoding="utf-8")
     }
-    assert callers == {"sensor.py", "coordinator.py"}
+    # diagnostics.py: the read-only plan residual explanation (#4511).
+    assert callers == {"sensor.py", "coordinator.py", "diagnostics.py"}
     assert "def display_plan_view" in (root / "coordinator.py").read_text("utf-8")
     assert "display_plan_view(" not in (root / "coordinator.py").read_text(
         "utf-8"

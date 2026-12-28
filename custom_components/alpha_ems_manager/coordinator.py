@@ -14214,7 +14214,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         Option ``execution_hold_after_charge_stop`` (default off). Mode 2, power 0,
         cutoff ``max(floor hold, ceil(SoC), known inverter cutoff)``. The marker is
         claimed first, as every arm does. No backup reserve, no persistent
-        register, no 0x0712, 0x084F or inverter cutoff write. Refused (nothing
+        register and no inverter cutoff write. Refused (nothing
         written) during an outage, with a live execution record, without a
         confirmed short dead-man, with an unreadable SoC or cutoff. A financially
         better self-consumption phase is a planner decision, not this option's.
@@ -14237,8 +14237,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             CONTROL_CUTOFF_MAX_PERCENT,
             max(self._floor_hold_percent() or 0, math.ceil(soc)),
         )
-        cutoff = self._safe_dispatch_cutoff(wanted)
-        if cutoff is None:
+        safe_cutoff = self._safe_dispatch_cutoff(wanted)
+        if safe_cutoff is None:
             return False
         if not await self._async_send_locked(
             plan_marker_claim(), now=now, verify=EXECUTION_VERIFY_MARKER_ON
@@ -14260,7 +14260,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 mode=dispatch_mode_for_intent(None),
                 mode_labels=self._planning_mode_labels(),
                 power_kw=0.0,
-                cutoff_soc_percent=cutoff,
+                cutoff_soc_percent=safe_cutoff,
                 duration_minutes=self._deadman_minutes(snapshot, now, arm=True),
                 pv_enabled=True,
                 interim_power_kw=interim_power,

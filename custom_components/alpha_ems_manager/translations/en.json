@@ -109,6 +109,7 @@
   },
   "options": {
     "error": {
+      "out_of_range": "Out of range: enter a value within the allowed limits.",
       "auto_dashboard_off": "The Alpha EMS dashboard is switched off (Advanced: control), so it is not rebuilt.",
       "rebuild_failed": "The dashboard could not be rebuilt. Your dashboard was left as it was; see the log for details.",
       "netting_period_invalid_date": "Month and day do not form a real date. Use a valid date such as 1 July (29 February is not accepted).",

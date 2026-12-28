@@ -3471,18 +3471,31 @@ async def test_execution_safe_start_order_defaults_off_and_round_trips(
 
 
 def test_execution_safe_start_order_is_read_only_by_from_entry() -> None:
-    """Only from_entry and the single start-order reader of #4753 read the option."""
+    """from_entry plus one reader: the gated hold arm (default off).
+
+    The only attribute read is inside ``_async_arm_hold_after_stop`` (merged with
+    the safe start order, #4697), whose first statement returns unless the
+    default-off option ``execution_hold_after_charge_stop`` is on.
+    """
+    import ast
     import pathlib
-    import re
 
     root = pathlib.Path(__file__).parent.parent / "custom_components"
-    hits = []
+    readers = []
     for path in (root / "alpha_ems_manager").rglob("*.py"):
-        for no, line in enumerate(path.read_text().splitlines(), 1):
-            if re.search(r"\.execution_safe_start_order\b", line):
-                hits.append(f"{path.name}:{no}")
-    # #4753 added the one reader: the start write order in the coordinator.
-    assert len(hits) == 1 and hits[0].startswith("coordinator.py:")
+        tree = ast.parse(path.read_text())
+        for fn in ast.walk(tree):
+            if not isinstance(fn, ast.AsyncFunctionDef | ast.FunctionDef):
+                continue
+            if any(
+                isinstance(n, ast.Attribute) and n.attr == "execution_safe_start_order"
+                for n in ast.walk(fn)
+            ):
+                readers.append((path.name, fn.name, ast.unparse(fn.body[1])))
+    assert [r[:2] for r in readers] == [
+        ("coordinator.py", "_async_arm_hold_after_stop")
+    ]
+    assert "execution_hold_after_charge_stop is not True" in readers[0][2]
 
 
 def test_execution_safe_start_order_source_config_wiring() -> None:

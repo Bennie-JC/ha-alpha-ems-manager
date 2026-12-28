@@ -109,6 +109,7 @@
   },
   "options": {
     "error": {
+      "out_of_range": "Buiten bereik: voer een waarde binnen de toegestane limieten in.",
       "auto_dashboard_off": "Het Alpha EMS-dashboard staat uit (Geavanceerd: besturing), dus het wordt niet opnieuw opgebouwd.",
       "rebuild_failed": "Het dashboard kon niet opnieuw worden opgebouwd. Je dashboard is ongewijzigd gebleven; zie het log voor details.",
       "netting_period_invalid_date": "Maand en dag vormen geen echte datum. Gebruik een geldige datum zoals 1 juli (29 februari wordt niet geaccepteerd).",
