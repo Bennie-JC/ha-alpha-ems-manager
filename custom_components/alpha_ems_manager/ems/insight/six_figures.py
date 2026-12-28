@@ -140,18 +140,16 @@ def _scope(
 
 def six_figures(
     days: Sequence[FinanceDay],
-    regime_of: Callable[[date], str] | None = None,
+    regime_of: Callable[[date], str],
 ) -> dict[str, Any]:
     """Return ``{day, month, year}`` scopes, each with one block per regime.
 
     ``day`` is the newest dated day; ``month`` and ``year`` are the calendar
     month and year of that day (up to it). Without any dated day every scope
-    is ``None`` with a ``reason``.
+    is ``None`` with a ``reason``. ``regime_of`` is required: the caller passes
+    ``ems_runtime.missed.regime_of`` (insight modules import nothing outside
+    the insight package).
     """
-    if regime_of is None:
-        from ...ems_runtime.missed import regime_of as default_regime_of
-
-        regime_of = default_regime_of
     dated: list[tuple[date, FinanceDay]] = []
     for d in days:
         try:
