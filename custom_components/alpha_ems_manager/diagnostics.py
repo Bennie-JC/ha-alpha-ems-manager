@@ -350,7 +350,7 @@ def _hold_execution_block(coordinator: Any) -> dict[str, Any]:
         reader = getattr(coordinator, name, None)
         try:
             decision = reader() if callable(reader) else None
-        except TypeError:  # a reader that needs a clock argument
+        except (TypeError, AttributeError):  # needs a clock, or a bare shell
             decision = None
         if isinstance(decision, QuarterDecision):
             break
