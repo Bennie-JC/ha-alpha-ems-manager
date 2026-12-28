@@ -156,7 +156,7 @@ def test_decision_row_carries_the_fields_and_stays_small() -> None:
         for i in range(96)
     }
     row = dr.build_decision_row("2026-03-02", _sections(quarters))
-    assert row["schema"] == dr.SCHEMA == 3
+    assert row["schema"] == dr.SCHEMA == 4
     assert row["negative_import_quarters"] == 96
     assert row["negative_price_actions"]["charged_from_grid"]["quarters"] == 96
     assert row["reasons"]["negative_price_held"] == "no_qualifying_quarters"

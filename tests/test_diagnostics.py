@@ -6919,3 +6919,11 @@ async def test_evening_hold_probe_reaches_the_diagnostics_payload(
     assert block["variants"]["envelope_off"] == entry
     assert block["variants"]["combined"] is None
     assert "entity_id" not in block
+
+
+def test_decision_row_key_set_pins_the_charged_total() -> None:
+    from custom_components.alpha_ems_manager.ems.insight import decision_row as dr
+
+    assert dr.SCHEMA == 4
+    assert dr.FIELDS[-1] == "battery_charged_total_kwh"
+    assert len(dr.FIELDS) == len(set(dr.FIELDS)) == 31
