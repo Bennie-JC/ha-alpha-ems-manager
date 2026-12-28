@@ -7054,7 +7054,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             if self._quarter is None:
                 if self._quarter_handover_continues_into(now, ended):
-                    self._note_tick(now, TICK_SKIPPED_NO_QUARTER)
+                    await self._async_handover_rest(now, snapshot)
                     return
                 self._note_tick(now, TICK_STOPPED_QUARTER_EXPIRED, wrote=True)
                 return
@@ -7200,7 +7200,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if self._quarter_handover_continues_into(now, None):
                 # Option ``quarter_handover_continues``: the next row discharges
                 # too, so the run goes on without a stop or a restart write.
-                self._note_tick(now, TICK_SKIPPED_NO_QUARTER)
+                await self._async_handover_rest(now, snapshot)
                 return
             if self._quarter_expired_is_premature(now):
                 # A run that has just started is not stopped for an expired row
@@ -10485,6 +10485,38 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._quarter_hold_failures = 0
         self._note_quarter_write()
         self._note_tick(now, tick_reason, wrote=True)
+
+    async def _async_handover_rest(self, now: datetime, snapshot: Any) -> None:
+        """Hand over to a successor row that asks for nothing executable.
+
+        Option ``quarter_handover_continues``. The successor discharges too but is
+        below the actuator's resolution (``not_executable``), so its setpoint is
+        zero: the previous row's power must not be carried into it. The dispatch
+        stays armed (no stop, no restart): at most one zero power write and the
+        dead-man renewal, exactly the rest of ``_async_hold_at_zero`` without the
+        quarter it needs.
+        """
+        self._hold_reason = HOLD_REASON_RATE_BELOW_RESOLUTION
+        if await self._async_stop_unconfirmed_deadman(now, snapshot):
+            return
+        rearm = self._own_run_rearm(now, snapshot)
+        if self._applied_setpoint_kw == 0.0:
+            await self._async_send_locked(
+                rearm, now=now, verify=EXECUTION_VERIFY_DISPATCH_FIELDS
+            )
+            self._note_tick(now, TICK_HELD_RATE_BELOW_RESOLUTION)
+            return
+        landed = await self._async_send_locked(
+            plan_dispatch_power(0.0) + rearm,
+            now=now,
+            verify=EXECUTION_VERIFY_DISPATCH_SETPOINT,
+        )
+        if not landed:
+            self._note_tick(now, TICK_HOLD_WRITE_FAILED)
+            return
+        self._applied_setpoint_kw = 0.0
+        self._note_quarter_write()
+        self._note_tick(now, TICK_HELD_RATE_BELOW_RESOLUTION, wrote=True)
 
     @callback
     def _own_run_rearm(self, now: datetime, snapshot: Any) -> tuple[Any, ...]:
