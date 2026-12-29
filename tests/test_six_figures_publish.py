@@ -45,9 +45,13 @@ def test_attributes_equal_diagnostics_for_newest_regime() -> None:
             continue
         for name in SIX_FIGURE_NAMES:
             assert attrs[f"{scope}_{name}"] == cell[name]["value"]
-    assert len([k for k in attrs if k.endswith("_eur")]) == len(SIX_FIGURE_NAMES) * (
-        len(SIX_FIGURE_SCOPES) + 1
-    )
+    base = {
+        f"{s}_{n}"
+        for s in (*SIX_FIGURE_SCOPES, "today")
+        for n in SIX_FIGURE_NAMES
+        if f"{s}_{n}" in attrs
+    }
+    assert len(base) == len(SIX_FIGURE_NAMES) * (len(SIX_FIGURE_SCOPES) + 1)
 
 
 def test_none_figure_has_reason_and_no_nested_values() -> None:
@@ -56,7 +60,9 @@ def test_none_figure_has_reason_and_no_nested_values() -> None:
     assert attrs["day_solar_benefit_eur"] is None
     assert attrs["day_solar_benefit_eur_reason"]
     for key, value in attrs.items():
-        assert not isinstance(value, (dict, list, tuple)), key
+        assert not isinstance(value, (dict, list, tuple)) or key.endswith("_regimes"), (
+            key
+        )
         if key.endswith("_eur") and value is None:
             assert attrs[f"{key}_reason"]
 
@@ -92,9 +98,29 @@ def test_new_scopes_flat_attributes_exist_with_reasons() -> None:
     for name in SIX_FIGURE_NAMES:
         assert attrs[f"today_{name}"] is None
         assert "not sealed yet" in attrs[f"today_{name}_reason"]
-    # lifetime spans two regimes; the newest regime holds only the 2027 row
-    assert "missing input" in attrs["lifetime_net_return_eur_reason"]
-    assert "regime" in attrs["last_year_net_return_eur_reason"]
+    # after the first 2027 day, 2026 stays visible through the per-regime keys
+    for scope in ("last_year", "lifetime"):
+        assert "netting_2026" in attrs[f"{scope}_regimes"]
+        assert any(
+            attrs[f"{scope}_netting_2026_{n}"] is not None for n in SIX_FIGURE_NAMES
+        ), scope
+        for n in SIX_FIGURE_NAMES:
+            assert f"{scope}_netting_2026_{n}" in attrs
+            assert "current regime" not in str(
+                attrs.get(f"{scope}_netting_2026_{n}_reason", "")
+            )
+
+
+def test_period_spanning_regimes_keeps_them_apart() -> None:
+    attrs = six_figures_attributes(_coord(_FINANCE_ROWS))
+    regs = attrs["lifetime_regimes"]
+    assert regs == sorted(regs)
+    assert {"netting_2026", "post_netting_2027"} <= set(regs)
+    for reg in regs:
+        for n in SIX_FIGURE_NAMES:
+            assert f"lifetime_{reg}_{n}" in attrs
+    # no cross-regime total is published
+    assert not [k for k in attrs if k.startswith("lifetime_all_")]
 
 
 def test_existing_day_month_year_keys_unchanged() -> None:
