@@ -3886,6 +3886,22 @@ def _import_check_quarters(sections: Any) -> dict[str, Any]:
     }
 
 
+def _import_counter_delta(
+    pairs: Any, name: str, read_failed: bool
+) -> tuple[float | None, str | None]:
+    """``(delta_kwh, reason)`` of one counter of a ``day_counter_pairs`` result.
+
+    The reason is None only when the delta is a number; never a 0 stand-in.
+    """
+    if read_failed:
+        return None, "counter_read_failed"
+    pair = (pairs or {}).get(name)
+    if pair is None:
+        return None, ((pairs or {}).get("reasons") or {}).get(name, "no_counter")
+    delta = counter_delta(pair)
+    return (delta, None) if delta is not None else (None, "no_counter")
+
+
 async def _import_energy_check_block(
     coordinator: Any, finance_days: dict[str, Any]
 ) -> dict[str, Any]:
@@ -3894,8 +3910,11 @@ async def _import_energy_check_block(
     A measurement, not a diagnosis: it names no cause. Per sealed day (last
     ``IMPORT_CHECK_DAYS``) it lists the row import, the P1 counter delta (hourly
     statistics, read only), their difference, the quarter coverage counts and
-    the day's EV energy as a number. A missing value is None with a reason,
-    never 0. No entity ids or addresses. Never raises (except cancellation).
+    the day's EV energy as a number, and the export side (``p1_export_delta_kwh``,
+    ``row_export_kwh``, ``export_difference_kwh`` = row minus P1,
+    ``export_reason``) from the same single counter read. A missing value is
+    None with a reason, never 0. No entity ids or addresses. Never raises
+    (except cancellation).
     """
     block: dict[str, Any] = {"days": [], "reason": None}
     try:
@@ -3917,24 +3936,17 @@ async def _import_energy_check_block(
             "row_import_reason": None if row_import is not None else "no_row_value",
             "ev_kwh": _import_num(getattr(row, "ev_kwh", None)),
         }
-        delta: float | None = None
-        reason: str | None = "no_counter"
+        pairs: Any = None
+        read_failed = False
         try:
             pairs = await day_counter_pairs(
                 coordinator.hass, coordinator, date.fromisoformat(row.date)
             )
-            pair = (pairs or {}).get("p1_import")
-            if pair is None:
-                reason = ((pairs or {}).get("reasons") or {}).get(
-                    "p1_import", "no_counter"
-                )
-            else:
-                delta = counter_delta(pair)
-                reason = None if delta is not None else "no_counter"
         except asyncio.CancelledError:
             raise
         except Exception:
-            reason = "counter_read_failed"
+            read_failed = True
+        delta, reason = _import_counter_delta(pairs, "p1_import", read_failed)
         diff = None if delta is None or row_import is None else row_import - delta
         entry["p1_counter_delta_kwh"] = delta
         entry["p1_counter_reason"] = reason
@@ -3947,6 +3959,23 @@ async def _import_energy_check_block(
         except Exception:
             sections = None
         entry.update(_import_check_quarters(sections))
+        row_export = _import_num(getattr(row, "export_kwh", None))
+        export_delta, export_counter_reason = _import_counter_delta(
+            pairs, "p1_export", read_failed
+        )
+        export_diff = (
+            None
+            if export_delta is None or row_export is None
+            else row_export - export_delta
+        )
+        entry["p1_export_delta_kwh"] = export_delta
+        entry["row_export_kwh"] = row_export
+        entry["export_difference_kwh"] = export_diff
+        entry["export_reason"] = (
+            None
+            if export_diff is not None
+            else ("no_row_value" if row_export is None else export_counter_reason)
+        )
         block["days"].append(entry)
     return block
 
