@@ -5,7 +5,8 @@ import json
 
 import pytest
 
-from scripts.restart_cycle import run, scenarios, versions
+from scripts.dashboard_e2e import drive, seed
+from scripts.restart_cycle import checks, run, scenarios, versions
 from scripts.restart_cycle.result import RestartResult
 from scripts.restart_cycle.versions import Completed, RestartCycleError
 
@@ -503,7 +504,11 @@ def test_install_waits_for_the_saved_state_before_the_restart(tmp_path, monkeypa
     args = argparse.Namespace(workdir=tmp_path, python="p", timeout=1, ha_version="1")
     scenarios.SCENARIOS["install"].run(RestartResult("install", "1", "1"), args)
     assert [k for k, _ in log] == ["start", "saved", "restart", "stop"]
-    assert prepared == {"charge_ahead": True}
+    # No charge_ahead trough: the post-restart plan check gives up after
+    # PLAN_CYCLE_BOUND nudges, before the earliest trough could even open.
+    assert prepared == {}
+    window_s = checks.PLAN_CYCLE_BOUND * drive.NUDGE_INTERVAL_S
+    assert seed.WRITE_CHARGE_LEAD.total_seconds() > window_s
 
 
 @pytest.mark.parametrize("name", ["install", "core-update"])
