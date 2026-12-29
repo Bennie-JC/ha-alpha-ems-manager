@@ -409,6 +409,9 @@ async def day_counter_pairs(hass: Any, coord: Any, day: date) -> dict[str, Any]:
 
 REASON_COUNTER_READ_FAILED = "counter_read_failed"
 REASON_NO_COUNTER = "no_counter"
+#: Reason of a repaired row whose flow stays ``None`` and statistics name no cause.
+REASON_CAUSE_UNKNOWN = "cause_unknown"
+_GENERIC_REASONS = ("no_input", "missing")
 
 
 def p1_day_deltas(
@@ -451,6 +454,13 @@ def repair_candidate_days(
         row = store.get_row(iso) or {}
         reasons = row.get("reasons")
         if isinstance(reasons, dict) and REPAIR_MARKER in reasons:
+            # Repaired earlier: only a flow that is still None without a
+            # specific reason is picked up again, to name why (reason-only).
+            if any(
+                row.get(n) is None and reasons.get(n) in (None, *_GENERIC_REASONS)
+                for n in REPAIR_FLOW_FIELDS
+            ):
+                out.append(date.fromisoformat(iso))
             continue
         if any(row.get(n) is None for n in REPAIR_FLOW_FIELDS):
             out.append(date.fromisoformat(iso))
@@ -501,12 +511,23 @@ async def async_repair_finance_flows(coord: Any, now: datetime | None = None) ->
             )
         changed, months = 0, set()
         for day in days:
+            marked = REPAIR_MARKER in (store.get_row(day.isoformat()) or {}).get(
+                "reasons", {}
+            )
             built = build_reconstructed_row(day, series, resets, None)
-            if built is None:
-                continue  # nothing known for this day: no marker, retry later
-            fresh = decode_row(built)
-            if fresh is None:
+            fresh = decode_row(built) if built is not None else None
+            if marked:
+                # Already repaired: record why a flow is still None, never a value.
+                named = {
+                    n: (fresh.reasons.get(n) if fresh else None) or REASON_CAUSE_UNKNOWN
+                    for n in REPAIR_FLOW_FIELDS
+                }
+                if store.annotate_flow_reasons(day.isoformat(), named):
+                    changed += 1
+                    months.add(day.isoformat()[:7])
                 continue
+            if fresh is None:
+                continue  # nothing known for this day: no marker, retry later
             values = {n: getattr(fresh, n) for n in REPAIR_FLOW_FIELDS}
             if store.repair_flow_fields(day.isoformat(), values, fresh.reasons):
                 changed += 1

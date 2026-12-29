@@ -215,3 +215,44 @@ def test_stored_values_do_not_change_with_the_p1_columns() -> None:
     assert {k: v for k, v in plain.items() if k not in skip} == {
         k: v for k, v in with_p1.items() if k not in skip
     }
+
+
+async def test_repair_names_the_reason_on_an_already_repaired_row(hass) -> None:
+    """A row repaired before this change (marker set, reason generic) is reached."""
+    row = {
+        **day_history.encode_row(_row()),
+        "date": "2027-03-05",
+        "reasons": {"import_kwh": "no_input", fb.REPAIR_MARKER: "repaired"},
+    }
+    store = await _store(hass, {"2027-03-05": row})
+    assert date(2027, 3, 5) in fb.repair_candidate_days(store, date(2027, 3, 10))
+    gap = {IMP: [r for i, r in enumerate(_stats()[IMP]) if i not in range(96, 100)]}
+    for expected in (1, 0):  # the second run has nothing left to name
+        with patch(
+            "homeassistant.components.recorder.get_instance",
+            return_value=_Recorder(_stats(**gap)),
+        ):
+            assert (
+                await fb.async_repair_finance_flows(_coord(_Hass(), store), NOW)
+                == expected
+            )
+    after = store.get_row("2027-03-05")
+    assert after["import_kwh"] is None  # reason-only: no value is written
+    assert after["reasons"]["import_kwh"] == "statistics_gap"
+    assert after["reasons"][fb.REPAIR_MARKER] == "repaired"
+    assert date(2027, 3, 5) not in fb.repair_candidate_days(store, date(2027, 3, 10))
+
+
+async def test_repaired_row_without_statistics_says_cause_unknown(hass) -> None:
+    row = {
+        **day_history.encode_row(_row()),
+        "date": "2027-03-05",
+        "reasons": {"import_kwh": "no_input", fb.REPAIR_MARKER: "repaired"},
+    }
+    store = await _store(hass, {"2027-03-05": row})
+    with patch(
+        "homeassistant.components.recorder.get_instance",
+        return_value=_Recorder({}),
+    ):
+        await fb.async_repair_finance_flows(_coord(_Hass(), store), NOW)
+    assert store.get_row("2027-03-05")["reasons"]["import_kwh"] == "cause_unknown"
