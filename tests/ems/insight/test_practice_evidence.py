@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+import pytest
+
 from custom_components.alpha_ems_manager.ems.insight import practice_evidence as pe
 
 NOW = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
@@ -90,6 +92,59 @@ def test_planned_discharge_executed_and_skips():
     assert _kinds(pe.build_practice_evidence({}, NOW, [kw])) == [
         pe.KIND_DISCHARGE_EXECUTED
     ]
+
+
+@pytest.mark.parametrize(
+    ("planned", "measured", "kind", "ratio"),
+    [
+        (-2.5, -0.34, pe.KIND_DISCHARGE_PARTIAL, 0.136),
+        (-2.5, -2.4, pe.KIND_DISCHARGE_EXECUTED, 0.96),
+        (-0.5, -0.4, pe.KIND_DISCHARGE_EXECUTED, 0.8),
+        (-1.0, -0.5, pe.KIND_DISCHARGE_EXECUTED, 0.5),
+        (-1.0, -0.49, pe.KIND_DISCHARGE_PARTIAL, 0.49),
+        (None, -0.2, pe.KIND_DISCHARGE_EXECUTED, None),
+        (0.0, -0.2, pe.KIND_DISCHARGE_EXECUTED, None),
+        (0.4, -0.2, pe.KIND_DISCHARGE_EXECUTED, None),
+    ],
+)
+def test_discharge_ratio_rule(planned, measured, kind, ratio):
+    t = _trace(planned_battery_kwh=planned, measured_battery_kwh=measured)
+    block = pe.build_practice_evidence({}, NOW, [t])
+    assert _kinds(block) == [kind]
+    ev = block["events"][0]["evidence"]
+    assert ev["planned_kwh"] == planned and ev["measured_kwh"] == measured
+    assert ev["min_ratio"] == pe.PRACTICE_DISCHARGE_MIN_RATIO == 0.5
+    if ratio is None:
+        assert ev["ratio"] is None
+    else:
+        assert ev["ratio"] == pytest.approx(ratio, abs=0.001)
+    assert set(block["counts_today"]) == set(pe.KINDS)
+    assert block["counts_today"][kind] == 1
+    assert block["last_by_kind"][kind] == t["slot_start"]
+
+
+@pytest.mark.parametrize("planned", [-2.5, None, 0.0, 0.4])
+def test_discharge_below_gate_or_reason_books_nothing(planned):
+    for bad in (
+        _trace(planned_battery_kwh=planned, measured_battery_kwh=-0.05),
+        _trace(planned_battery_kwh=planned, measured_reason="pending"),
+        _trace(planned_battery_kwh=planned, planned_action="hold"),
+    ):
+        assert pe.build_practice_evidence({}, NOW, [bad])["events"] == []
+
+
+def test_replay_of_seven_partial_quarters():
+    traces = [
+        _trace(
+            slot_start=f"2026-01-10T0{i}:00:00+00:00",
+            planned_battery_kwh=-1.4 - 0.18 * i,
+            measured_battery_kwh=-0.32 - 0.01 * i,
+        )
+        for i in range(7)
+    ]
+    counts = pe.build_practice_evidence({}, NOW, traces)["counts_today"]
+    assert counts[pe.KIND_DISCHARGE_EXECUTED] == 0
+    assert counts[pe.KIND_DISCHARGE_PARTIAL] == 7
 
 
 def test_planned_export_quarter_counts_with_planned_action():
