@@ -227,7 +227,8 @@ TITLES: dict[str, dict[str, str]] = {
         "six_period_year": "Dit jaar",
         "six_period_last_year": "Vorig jaar",
         "six_period_lifetime": "Sinds start",
-        "six_not_final": "(nog niet definitief)",
+        "six_not_final": "(voorlopig)",
+        "number_locale": "nl",
         "six_section_realised": "Gerealiseerd (gemeten, geld)",
         "six_section_realised_explain": (
             "Gemeten geld: besparing op de rekening, terugleververgoeding en "
@@ -463,7 +464,8 @@ TITLES: dict[str, dict[str, str]] = {
         "six_period_year": "This year",
         "six_period_last_year": "Last year",
         "six_period_lifetime": "Since start",
-        "six_not_final": "(not final)",
+        "six_not_final": "(provisional)",
+        "number_locale": "en",
         "six_section_realised": "Realised (metered, cash)",
         "six_section_realised_explain": (
             "Metered money: bill saving, feed-in revenue and wear cost. Net "
