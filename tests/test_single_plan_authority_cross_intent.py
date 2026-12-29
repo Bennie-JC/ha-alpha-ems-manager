@@ -229,3 +229,105 @@ def test_no_takeover_when_the_admitted_plan_has_an_executable_row_in_that_quarte
 def test_no_takeover_outside_the_lead_or_for_a_gated_intent():
     assert _takeover(now=_night(1, 45, 5)) is None
     assert _takeover(intents=frozenset({"net_export"})) is None
+
+
+# -- reverse direction: grid_charge run first, net_export rows afterwards -------
+
+
+@pytest.mark.parametrize(
+    "export_campaign",
+    ["camp-A2", "camp-A"],
+    ids=["new_campaign", "same_campaign_as_the_taken_over_run"],
+)
+@pytest.mark.parametrize(
+    "charge_window_end",
+    [_night(5, 15), _night(16, 45)],
+    ids=["charge_run_ended", "charge_run_still_carried"],
+)
+async def test_export_rows_of_the_newest_publication_after_a_grid_charge_takeover(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    charge_window_end,
+    export_campaign,
+):
+    """29-12 02:15Z: a grid_charge publication takes over the carried net_export run
+    (D-0518). The newest publication then carries net_export rows 16:15/16:30Z.
+    With ``execution_single_authority`` ON they must be executable (not
+    ``lp_other_intent``) and an export command must be issued at 16:15, also when the
+    charge run is still carried (its window lasts until 16:45Z)."""
+    c, box = await setup(hass, config_data, frank, live_surface, None)
+    c.config = replace(c.config, execution_single_authority=True)
+    night = {_night(2, 30) + timedelta(minutes=15 * i): 1.9 for i in range(7)}
+    night[_night(5, 0)] = 1.66
+    export_rows = {_night(16, 15): 2.0, _night(16, 30): 2.0}
+
+    def meta(issued):
+        return {
+            "issued_at": issued.isoformat(),
+            "stale_after": (issued + timedelta(minutes=30)).isoformat(),
+        }
+
+    def export(issued, start):
+        return pub(
+            start,
+            _night(16, 45),
+            export_rows,
+            "net_export",
+            "A-newest",
+            campaign_id=export_campaign,
+            revision=99,
+            **meta(issued),
+        )
+
+    def charge(issued, start):
+        return pub(
+            start,
+            charge_window_end,
+            night,
+            "grid_charge",
+            "B",
+            campaign_id="camp-B",
+            **meta(issued),
+        )
+
+    # frozen export run A (admitted 17:45, export rows 18:00/18:15 only)
+    box["targets"] = (
+        pub(
+            t(18, 0),
+            _night(16, 45),
+            {t(18, 0): 2.0, t(18, 15): 2.0},
+            "net_export",
+            "A",
+            campaign_id="camp-A",
+            revision=2,
+            **meta(t(17, 40)),
+        ),
+    )
+    await refresh(hass, c, live_surface, t(17, 45, 5))
+    await refresh(hass, c, live_surface, t(18, 0, 5))
+    await tick(hass, c, live_surface, t(18, 1, 10))
+    box["completed"] = True
+    box["targets"] = (charge(t(18, 20), t(18, 30)),)
+    await refresh(hass, c, live_surface, t(18, 30, 5))
+    await refresh(hass, c, live_surface, _night(2, 15, 5))
+    assert await refresh(hass, c, live_surface, _night(2, 30, 5)) == "on"
+    assert c._plan.plan_id == "B" and c._carried.intent == "grid_charge"
+    assert float(hass.states.get(DISPATCH_POWER).state) < 0
+
+    # the day: the newest publication only carries the export rows of 16:15/16:30
+    for moment in (_night(15, 45, 5), _night(16, 0, 5)):
+        head = moment.replace(second=0) + timedelta(minutes=15)
+        box["targets"] = (export(moment - timedelta(minutes=4), head),)
+        await refresh(hass, c, live_surface, moment)
+        await tick(hass, c, live_surface, moment + timedelta(seconds=65))
+    assert await refresh(hass, c, live_surface, _night(16, 15, 5)) == "on"
+    await tick(hass, c, live_surface, _night(16, 16, 10))
+    for moment in (_night(16, 16), _night(16, 31)):
+        row = c._plan.row_covering(moment)
+        assert row is not None and row.executable, c._plan.rows
+        assert row.not_executable != "lp_other_intent"
+    assert c._plan.plan_id == "A-newest"
+    assert float(hass.states.get(DISPATCH_POWER).state) > 0  # export, not charge
