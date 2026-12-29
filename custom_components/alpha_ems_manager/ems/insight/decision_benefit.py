@@ -86,13 +86,17 @@ NO_HOLD_RUN_REASON = "no_hold_run_value"
 
 
 def holding_payload(
-    benefit: DecisionBenefit, hold_run_eur: float | None = None
+    benefit: DecisionBenefit,
+    hold_run_eur: float | None = None,
+    hold_run_cumulative_eur: float | None = None,
 ) -> dict[str, object]:
     """The ``what_if.holding`` sub-dict: scalar keys only, no series.
 
     ``benefit_eur`` is the value of the hold itself (``hold_run_eur``, the sum of
     the plain-hold quarter values; a screening value that ignores later discharge
-    capacity limits). ``plan_vs_self_consumption_eur`` is the whole plan against
+    capacity limits). ``benefit_cumulative_eur`` is the same run with one
+    deliverable-energy budget shared over the run (the corrected value, shown
+    next to the old one). ``plan_vs_self_consumption_eur`` is the whole plan against
     plain self-consumption, kept as its own figure. ``reasons`` appears when
     ``benefit_eur`` is ``None``.
     """
@@ -101,6 +105,11 @@ def holding_payload(
     hold = hold_run_eur if plan_vs is not None else None
     out: dict[str, object] = {
         "benefit_eur": None if hold is None else round(hold, 2),
+        "benefit_cumulative_eur": (
+            None
+            if hold is None or hold_run_cumulative_eur is None
+            else round(hold_run_cumulative_eur, 2)
+        ),
         "plan_vs_self_consumption_eur": None if plan_vs is None else round(plan_vs, 2),
         "basis": HOLD_RUN_BASIS,
     }

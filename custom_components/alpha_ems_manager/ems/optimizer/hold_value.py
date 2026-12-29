@@ -51,3 +51,43 @@ def hold_value_eur(problem: Problem, plan: PlanResult, k: int) -> float | None:
     cap_kwh = max(0.0, step.soc_kwh - floor_kwh) * eta_d
     d = min(step.import_kwh, cap_kwh)
     return max(0.0, d * (best_later - problem.import_price[k]))
+
+
+def hold_run_value_cumulative_eur(problem: Problem, plan: PlanResult) -> float | None:
+    """Value of the whole plain-hold run with one shared deliverable budget.
+
+    ``hold_value_eur`` caps the deliverable energy per quarter, so summing it
+    counts the same energy again in every flat hold quarter. Here the budget
+    ``(soc_kwh - floor_kwh) * eta_d`` is taken once, at the first hold quarter of
+    the run, and spent over the run. The quarters with the highest price spread
+    (``best_later - import_price[k]``) are served first (greedy, a screening
+    order and not an LP re-solve); each takes ``min(import_kwh, remaining)``.
+    A quarter earns ``d * spread`` clamped at 0.
+
+    ``None`` under the same conditions as ``hold_value_eur`` (no plain hold, or
+    no later step for any hold quarter).
+    """
+    quarters: list[tuple[float, float]] = []  # (spread, import_kwh)
+    budget: float | None = None
+    for k, step in enumerate(plan.steps):
+        if hold_value_eur(problem, plan, k) is None:
+            continue
+        later = [*problem.import_price[k + 1 :], *problem.export_price[k + 1 :]]
+        spread = max(later) - problem.import_price[k]
+        quarters.append((spread, step.import_kwh))
+        if budget is None:
+            b = problem.battery
+            frac = b.min_soc_frac
+            if problem.emergency_floor_frac is not None:
+                frac = max(frac, problem.emergency_floor_frac[k])
+            floor_kwh = b.capacity_kwh * frac
+            budget = max(0.0, step.soc_kwh - floor_kwh) * b.nominal_efficiencies()[1]
+    if budget is None:
+        return None
+    remaining = budget
+    total = 0.0
+    for spread, import_kwh in sorted(quarters, key=lambda q: q[0], reverse=True):
+        d = min(import_kwh, remaining)
+        total += max(0.0, d * spread)
+        remaining -= d
+    return total

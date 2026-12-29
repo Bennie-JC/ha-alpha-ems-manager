@@ -170,6 +170,7 @@ from .const import (
     CONF_GRID_SOURCE_OVERRIDE,
     CONF_HAS_PV,
     CONF_HEAT_PUMP_INVESTMENT_EUR,
+    CONF_HOLD_VALUE_CUMULATIVE,
     CONF_HOLD_VALUE_WORTHY,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_HOUSE_LOAD_ENTITY,
@@ -302,6 +303,7 @@ from .const import (
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DEFAULT_GRID_POWER_SIGN,
+    DEFAULT_HOLD_VALUE_CUMULATIVE,
     DEFAULT_HOLD_VALUE_WORTHY,
     DEFAULT_HORIZON_EXTENDED_ENABLED,
     DEFAULT_INSTANCE_NAME,
@@ -4700,6 +4702,14 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_HOLD_VALUE_CUMULATIVE,
+                    default=bool(
+                        current(
+                            CONF_HOLD_VALUE_CUMULATIVE, DEFAULT_HOLD_VALUE_CUMULATIVE
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_WRITE_BUDGET_CONSTRAINT,
                     default=bool(
                         current(
@@ -4842,6 +4852,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_HOLD_VALUE_WORTHY in user_input:
                     merged[CONF_HOLD_VALUE_WORTHY] = bool(
                         user_input[CONF_HOLD_VALUE_WORTHY]
+                    )
+                if CONF_HOLD_VALUE_CUMULATIVE in user_input:
+                    merged[CONF_HOLD_VALUE_CUMULATIVE] = bool(
+                        user_input[CONF_HOLD_VALUE_CUMULATIVE]
                     )
                 if CONF_WRITE_BUDGET_CONSTRAINT in user_input:
                     merged[CONF_WRITE_BUDGET_CONSTRAINT] = bool(
