@@ -739,6 +739,7 @@ from .ems.ev.sessions import (
     fold_sessions,
     merge_sessions,
     minutes_to_soc,
+    open_run_to_payload,
     power_profile,
 )
 from .ems.execution.decision import decision_at, is_hold_decision
@@ -5374,6 +5375,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         now = dt_util.now()
         self._ev_registered_kwh = (
             await self._ev_session_store.async_load_registered_kwh(now, now.date())
+        )
+        # The open session build-up: a restart mid-session keeps its first quarters.
+        (
+            self._ev_samples,
+            self._ev_power_points,
+            self._ev_folded_until,
+        ) = await self._ev_session_store.async_load_open_run(
+            EV_SAMPLE_LIMIT, EV_POINT_LIMIT
         )
         self._ev_saved_payload = self._ev_payload_key()
         self._start_register_probe()
@@ -15806,9 +15815,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._ev_folded_until is None
                     or result.start_utc >= self._ev_folded_until
                 ):
+                    # One sample per quarter: a quarter fed again (e.g. after a
+                    # restore) replaces its earlier value instead of adding to it.
+                    self._ev_samples = [
+                        x for x in self._ev_samples if x[0] != result.start_utc
+                    ]
                     self._ev_samples.append(
                         (result.start_utc, max(0.0, result.energy_kwh))
                     )
+                    self._ev_samples.sort(key=lambda x: x[0])
                     del self._ev_samples[:-EV_SAMPLE_LIMIT]
                 self._ev_registered_kwh[result.day] = self._ev_registered_kwh.get(
                     result.day, 0.0
@@ -15884,6 +15899,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             repr({k: v for k, v in self._ev_tracker.snapshot().items() if k != "last"}),
             repr(self._ev_plan_snapshots),
             tuple(sorted((d, round(v, 2)) for d, v in self._ev_registered_kwh.items())),
+            # Open run: a new quarter or a fold saves; power points ride along.
+            (len(self._ev_samples), self._ev_folded_until),
+            tuple(self._ev_samples[-1:]),
         )
 
     def ev_start_plan_snapshot(self) -> Mapping[str, Any] | None:
@@ -15984,6 +16002,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         self._ev_tracker.snapshot(),
                         dict(self._ev_plan_snapshots),
                         dict(self._ev_registered_kwh),
+                        open_run_to_payload(
+                            self._ev_samples,
+                            self._ev_power_points,
+                            self._ev_folded_until,
+                        ),
                     )
                 )
         except Exception:
