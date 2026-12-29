@@ -3599,6 +3599,10 @@ def latched_decision(latch: Any, now: datetime) -> tuple[bool, Any]:
     return True, latch[1]
 
 
+# Most distinct refusal codes kept per published export quarter (``reasons``).
+EXPORT_REFUSAL_REASONS_MAX = 5
+
+
 class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Learns household load and publishes derived forecasts."""
 
@@ -11270,22 +11274,29 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         realised_grid = (
             self._quarter_grid_export_kwh if export else self._quarter_grid_import_kwh
         )
-        # **A published net-export quarter that delivered nothing says why.** Filed
-        # here because this is the one place that runs for every finished row,
-        # including a late admission that is then cancelled. The first refusal of
-        # the quarter wins (``_note_export_refusal``), so an earlier code is kept.
+        # **A published net-export quarter that delivered less than planned says
+        # why (shadow).** Filed here because this is the one place that runs for
+        # every finished row, including a late admission that is then cancelled.
+        # ``reason`` stays the first code of the quarter; every later code is
+        # appended to ``reasons`` (``_note_export_refusal``). Partial delivery
+        # uses the same code as zero delivery, with the kWh in the record.
         if (
             export
             and quarter.grid_export_target_kwh > 0
-            and realised_grid <= METER_AUDIT_TOLERANCE_KWH
+            and realised_grid
+            < quarter.grid_export_target_kwh - METER_AUDIT_TOLERANCE_KWH
         ):
-            self._note_export_refusal(
-                quarter.quarter_start,
-                getattr(self, "_admission_refusal", None)
-                or QUARTER_END_EXPORT_UNDELIVERED,
-                "quarter_end",
-                dt_util.now(),
-            )
+            admission = getattr(self, "_admission_refusal", None)
+            for code in (admission, QUARTER_END_EXPORT_UNDELIVERED):
+                if code:
+                    self._note_export_refusal(
+                        quarter.quarter_start,
+                        code,
+                        "quarter_end",
+                        dt_util.now(),
+                        planned_kwh=quarter.grid_export_target_kwh,
+                        realised_kwh=realised_grid,
+                    )
         # Against the objective, never the ceiling: unspent grid authorisation on a
         # charge is not a shortfall, it is production having paid for the charge.
         planned = planned_grid if export else planned_battery
@@ -13762,24 +13773,51 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @callback
     def _note_export_refusal(
-        self, quarter_start: Any, code: Any, source: str, now: datetime
+        self,
+        quarter_start: Any,
+        code: Any,
+        source: str,
+        now: datetime,
+        *,
+        planned_kwh: float | None = None,
+        realised_kwh: float | None = None,
     ) -> None:
-        """Keep the FIRST export refusal of a published quarter. Never raises."""
+        """Keep the FIRST export refusal of a published quarter. Never raises.
+
+        ``reason`` is never changed once filed. Later codes are appended to
+        ``reasons`` (one flat comma-joined string, de-duplicated, bounded), because
+        the persisted record tail only keeps scalars. ``planned_kwh`` and
+        ``realised_kwh`` are set when given (the quarter-end figures win).
+        """
         try:
             key = (
                 quarter_start.isoformat()
                 if isinstance(quarter_start, datetime)
                 else None
             )
-            if key is None or key in self._export_refusals:
+            if key is None:
                 return
-            self._export_refusals[key] = {
-                "kind": "export_not_armed",
-                "quarter_start": key,
-                "reason": None if code is None else str(code),
-                "source": source,
-                "first_seen": now.isoformat(),
-            }
+            text = None if code is None else str(code)
+            record = self._export_refusals.get(key)
+            if record is None:
+                record = {
+                    "kind": "export_not_armed",
+                    "quarter_start": key,
+                    "reason": text,
+                    "reasons": text,
+                    "source": source,
+                    "first_seen": now.isoformat(),
+                }
+                self._export_refusals[key] = record
+            elif text:
+                codes = [c for c in str(record.get("reasons") or "").split(",") if c]
+                if text not in codes and len(codes) < EXPORT_REFUSAL_REASONS_MAX:
+                    codes.append(text)
+                    record["reasons"] = ",".join(codes)
+            if planned_kwh is not None:
+                record["planned_kwh"] = round(float(planned_kwh), 3)
+            if realised_kwh is not None:
+                record["realised_kwh"] = round(float(realised_kwh), 3)
             while len(self._export_refusals) > MAX_PERSISTED_DIAGNOSTIC_RECORDS:
                 del self._export_refusals[next(iter(self._export_refusals))]
         except Exception:  # evidence only, never blocks a refresh

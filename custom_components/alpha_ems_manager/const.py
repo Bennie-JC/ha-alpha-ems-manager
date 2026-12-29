@@ -4729,7 +4729,10 @@ QUARTER_END_SAFETY: Final = "quarter_safety_stop"
 #: attempt and no refusal (the row never opened); not an ending reason itself.
 QUARTER_END_NEVER_OPENED: Final = "never_opened"
 #: Filed in ``dispatch_gap_records`` (``export_not_armed``) when a published
-#: net-export quarter ended with nothing delivered and no admission refusal.
+#: net-export quarter ended with less than its target delivered (zero or partial,
+#: judged with ``METER_AUDIT_TOLERANCE_KWH``). It is also appended to ``reasons``
+#: when an earlier admission refusal already filed the record; the record carries
+#: ``planned_kwh`` and ``realised_kwh``.
 QUARTER_END_EXPORT_UNDELIVERED: Final = "export_undelivered"
 
 #: What bound the delivered energy short of the plan, when something did.
