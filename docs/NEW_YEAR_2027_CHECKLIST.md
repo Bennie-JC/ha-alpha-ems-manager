@@ -104,6 +104,23 @@ Source: `_tariff_gate_block`, build_tariff_gate in
 - Any quarter with a status other than `confirmed` or any entry in `reasons`:
   record it and compare with the formula above; the expected count is zero.
 
+## 8. Finance history across the year change
+
+Source: `tests/test_finance_year_boundary_night.py` (synthetic rows, fixed local clock).
+
+- After 23:00Z the sealed 31-12 row (`_seal_finance_row`) rebuilds the month
+  record 2026-12 and the year record 2026; both are `closed` once the local
+  date is 1-1. The row count stays the same and a second 31-12 put_row
+  returns False.
+- A restart at 23:30Z and at 00:10 local keeps every row and record.
+- ISO week 2026-W53 is split into `2026-W53:netting_2026` (28-12 to 31-12) and
+  `2026-W53:post_netting_2027` (1-1).
+- Six figures on 1-1: `yesterday_*` equals the 31-12 figure; `day_*`, `month_*`
+  and `year_*` are `null` with a `_reason` until the first 2027 day is sealed;
+  `last_year_*` shows 2026 (also per regime, `last_year_netting_2026_*`).
+- The plan is identical before and after the seal path
+  (test_year_boundary_plan_unchanged).
+
 ## Test coverage map
 
 This map ties every sub-point of the new-year work, every H scenario and the
@@ -171,3 +188,4 @@ Definitions:
 | H10 restarts close the year | `tests/ems/e2e_year_boundary/test_h10_restarts_close_the_year.py` | test_h10_two_restarts_in_one_run_close_the_year_without_gap, test_h10_net_return_is_continuous_over_both_restarts |
 | I regime replay | `tests/test_simulation_regime_replay.py` | test_regimes_come_from_the_gate_and_the_dates_are_shifted, test_force_regime_selects_the_replayed_regimes, test_default_force_regime_equals_both, test_single_regime_run_still_asserts_both_date_sets |
 | I regime replay | `tests/ems/e2e_year_boundary/test_h6_h8_reports.py` | test_h8_two_harness_runs_regime_difference_table |
+| Finance history 31-12 to 1-1 | `tests/test_finance_year_boundary_night.py` | test_seal_across_23z_builds_month_and_year_records, test_restart_keeps_all_records, test_one_january_six_figures_and_week_split, test_year_boundary_plan_unchanged |
