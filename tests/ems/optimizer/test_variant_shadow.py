@@ -292,7 +292,8 @@ def test_diagnostics_block_drops_unknown_keys() -> None:
     record = {"pricing_basis": "x", "variants": {}, "entity_id": "sensor.x"}
     coord = SimpleNamespace(ems_shadow=SimpleNamespace(planner_variant_shadow=record))
     block = _write_feasibility_block(coord)["planner_variant_shadow"]
-    assert set(block) == {"pricing_basis", "variants"}
+    assert set(block) == {"pricing_basis", "variants", "daily"}
+    assert block["daily"] == []
 
 
 # --- real call site: ShadowRunner.async_run -----------------------------------
@@ -495,3 +496,126 @@ def test_season_record_shows_binding_margin_and_noop_ac3() -> None:
     assert out2["season_margin_winter"]["applied_margin_eur_per_kwh"] == pytest.approx(
         0.2 + variant_shadow.SHADOW_SEASON_MARGIN_EUR_PER_KWH["winter"]
     )
+
+
+# --- daily roll-up (#4847) -----------------------------------------------------
+
+from datetime import date, datetime  # noqa: E402
+
+from custom_components.alpha_ems_manager.ems.insight.variant_shadow import (  # noqa: E402
+    MAX_DAILY_DAYS,
+    roll_up,
+)
+
+
+def _rec(status="ok", euro=0.5, q=2, s=1.0, basis="flat"):
+    return {
+        "pricing_basis": basis,
+        "variants": {
+            "v": {"status": status, "euro": euro, "quarters_differing": q, "solve_s": s}
+        },
+    }
+
+
+def test_roll_up_sums_per_variant_and_splits_days_ac1() -> None:
+    d1, d2 = date(2026, 12, 28), date(2026, 12, 29)
+    state = roll_up({}, _rec(euro=0.5, q=2, s=1.0), d1)
+    state = roll_up(state, _rec(euro=0.25, q=3, s=3.0), d1)
+    state = roll_up(state, _rec(status="error", euro=None, q=None, s=0.5), d1)
+    state = roll_up(state, _rec(status="skipped", euro=None, q=0, s=0.0), d1)
+    state = roll_up(state, _rec(euro=1.0, q=1, s=2.0), d2)
+    assert list(state) == ["2026-12-28", "2026-12-29"]
+    a = state["2026-12-28"]["variants"]["v"]
+    assert a == {
+        "runs": 4,
+        "euro_sum": 0.75,
+        "euro_missing_runs": 2,
+        "quarters_differing": 5,
+        "failures": 1,
+        "skipped": 1,
+        "solve_s_total": 4.5,
+        "solve_s_max": 3.0,
+    }
+    b = state["2026-12-29"]["variants"]["v"]
+    assert b["runs"] == 1 and b["euro_sum"] == 1.0 and b["solve_s_max"] == 2.0
+    assert state["2026-12-28"]["pricing_basis"] == "flat"
+
+
+def test_roll_up_is_pure() -> None:
+    state = roll_up({}, _rec(), date(2026, 12, 28))
+    snapshot = repr(state)
+    roll_up(state, _rec(), date(2026, 12, 28))
+    assert repr(state) == snapshot  # input untouched
+
+
+def test_roll_up_missing_euro_not_added_ac2() -> None:
+    horizon = _rec(euro=None, q=4)
+    horizon["variants"]["v"]["euro_basis"] = "not_comparable_different_horizon"
+    state = roll_up(roll_up({}, horizon, "d"), _rec(euro=0.2), "d")
+    acc = state["d"]["variants"]["v"]
+    assert acc["euro_sum"] == 0.2 and acc["euro_missing_runs"] == 1
+    # an error record carrying a stray euro is still not summed
+    stray = roll_up({}, _rec(status="error", euro=9.0), "d")["d"]["variants"]["v"]
+    assert stray["euro_sum"] == 0.0 and stray["euro_missing_runs"] == 1
+    assert stray["failures"] == 1
+
+
+def test_roll_up_bounded_to_14_days_ac3() -> None:
+    state: dict = {}
+    for i in range(20):
+        state = roll_up(state, _rec(), date(2026, 12, 1 + i))
+    assert len(state) == MAX_DAILY_DAYS == 14
+    assert next(iter(state)) == "2026-12-07" and list(state)[-1] == "2026-12-20"
+
+
+def test_roll_up_ignores_record_without_variants() -> None:
+    assert roll_up({}, None, "d") == {}
+    assert roll_up({}, {"variants": {}}, "d") == {}
+
+
+async def test_runner_rolls_up_only_with_option_on_ac3(monkeypatch) -> None:
+    runner, coord, _o, _c = await _run(
+        monkeypatch, _problem(), planner_variant_shadow=True
+    )
+    day = next(iter(runner.planner_variant_daily))
+    assert runner.planner_variant_daily[day]["variants"]["self_check"]["runs"] == 1
+    await runner._async_planner_variant_shadow(
+        coord, SimpleNamespace(problem=_problem(), fallback_problem=None), _o
+    )
+    assert runner.planner_variant_daily[day]["variants"]["self_check"]["runs"] == 2
+    coord.config.planner_variant_shadow = False
+    await runner._async_planner_variant_shadow(
+        coord, SimpleNamespace(problem=_problem(), fallback_problem=None), _o
+    )
+    assert runner.planner_variant_daily == {}
+    runner2, _coord2, _o2, _c2 = await _run(monkeypatch, _problem())
+    assert runner2.planner_variant_daily == {}
+
+
+async def test_runner_day_boundary_uses_local_day_ac1(monkeypatch) -> None:
+    runner, coord, outcome, _c = await _run(
+        monkeypatch, _problem(), planner_variant_shadow=True
+    )
+    runner.planner_variant_daily = {}
+    inputs = SimpleNamespace(problem=_problem(), fallback_problem=None)
+    tz = ems_runner.dt_util.DEFAULT_TIME_ZONE
+    for hour in (23, 0):
+        when = datetime(2026, 12, 28 + (hour == 0), hour, 30, tzinfo=tz)
+        await runner._async_planner_variant_shadow(coord, inputs, outcome, when)
+    assert list(runner.planner_variant_daily) == ["2026-12-28", "2026-12-29"]
+
+
+async def test_diagnostics_daily_ordered_and_json_ac4(monkeypatch) -> None:
+    import json
+
+    runner, coord, _o, _c = await _run(
+        monkeypatch, _problem(), planner_variant_shadow=True
+    )
+    runner.planner_variant_daily = roll_up(
+        roll_up({}, _rec(), "2026-12-29"), _rec(), "2026-12-28"
+    )
+    block = _write_feasibility_block(coord)["planner_variant_shadow"]
+    assert [d["day"] for d in block["daily"]] == ["2026-12-28", "2026-12-29"]
+    assert block["daily"][0]["pricing_basis"] == "flat"
+    assert block["daily"][0]["variants"]["v"]["euro_sum"] == 0.5
+    json.dumps(block)
