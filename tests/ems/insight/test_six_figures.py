@@ -216,3 +216,57 @@ def test_identity_gross_minus_loss_minus_wear_plus_stored_is_net() -> None:
         _regime,
     )["lifetime"]["by_regime"]["new"]
     assert without["net_return_eur"]["value"] == life["net_return_eur"]["value"]
+
+
+def test_year_boundary_follows_local_date_not_newest_sealed_day() -> None:
+    days = [_day("2026-12-30"), _day("2026-12-31"), _day("2026-06-01")]
+    out = six_figures(days, _regime, today=date(2027, 1, 1))
+    for scope in ("day", "month", "year"):
+        assert out[scope]["value"] is None and out[scope]["reason"]
+    assert out["yesterday"]["from"] == out["yesterday"]["to"] == "2026-12-31"
+    assert out["yesterday"]["by_regime"]["new"]["bill_saving_eur"]["value"] == 2.0
+    assert out["last_month"]["from"] == "2026-12-30"
+    assert out["last_month"]["to"] == "2026-12-31"
+    assert out["last_year"]["from"] == "2026-06-01"
+    assert out["last_year"]["to"] == "2026-12-31"
+    assert out["last_year"]["by_regime"]["new"]["days"] == 3
+
+
+def test_yesterday_empty_when_previous_day_not_sealed() -> None:
+    out = six_figures([_day("2026-12-30")], _regime, today=date(2027, 1, 1))
+    assert out["yesterday"]["value"] is None and out["yesterday"]["reason"]
+
+
+def test_mid_month_follows_local_date() -> None:
+    days = [_day("2026-03-01"), _day("2026-03-09"), _day("2026-02-27")]
+    out = six_figures(days, _regime, today=date(2026, 3, 10))
+    assert out["yesterday"]["from"] == out["yesterday"]["to"] == "2026-03-09"
+    assert out["month"]["from"] == "2026-03-01"
+    assert out["month"]["to"] == "2026-03-09"
+    assert out["last_month"]["from"] == out["last_month"]["to"] == "2026-02-27"
+    assert out["year"]["by_regime"]["old"]["days"] == 3
+    assert out["last_year"]["value"] is None
+
+
+@pytest.mark.parametrize(
+    ("today", "yesterday"),
+    [(date(2026, 3, 29), "2026-03-28"), (date(2026, 10, 25), "2026-10-24")],
+)
+def test_dst_change_dates_are_calendar_days(today: date, yesterday: str) -> None:
+    days = [_day(yesterday), _day("2026-03-27"), _day("2026-10-23")]
+    out = six_figures(days, _regime, today=today)
+    assert out["yesterday"]["from"] == out["yesterday"]["to"] == yesterday
+    assert out["day"]["value"] is None
+
+
+def test_local_date_late_evening_utc_is_next_local_day() -> None:
+    """23:30Z on 31-12 is already 1-1 in Europe/Amsterdam (not UTC's 31-12)."""
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+
+    local = datetime(2026, 12, 31, 23, 30, tzinfo=UTC).astimezone(
+        ZoneInfo("Europe/Amsterdam")
+    )
+    out = six_figures([_day("2026-12-31")], _regime, today=local.date())
+    assert out["year"]["value"] is None
+    assert out["yesterday"]["to"] == "2026-12-31"

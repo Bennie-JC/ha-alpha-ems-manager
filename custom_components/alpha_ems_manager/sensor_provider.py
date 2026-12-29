@@ -1185,11 +1185,15 @@ SIX_FIGURE_TODAY_REASON = (
 def flat_six_figures(six: dict[str, Any]) -> dict[str, Any]:
     """Flatten ``six_figures`` output to ``<scope>_<figure>`` attributes.
 
-    Takes the block of the regime of the newest sealed day. A figure without a
-    value gets a sibling ``<scope>_<figure>_reason``. Never a nested mapping.
+    Takes the block of the regime of the first scope that holds a sealed day.
+    A figure without a value gets a sibling ``<scope>_<figure>_reason``.
+    Never a nested mapping.
     """
-    day_scope = six.get("day") or {}
-    regimes = day_scope.get("by_regime") or {}
+    regimes: dict[str, Any] = {}
+    for first in ("day", "yesterday", "month", *SIX_FIGURE_SCOPES):
+        regimes = (six.get(first) or {}).get("by_regime") or {}
+        if regimes:
+            break
     regime = next(iter(regimes), None)
     attrs: dict[str, Any] = {"six_figures_regime": regime}
     for scope in SIX_FIGURE_SCOPES:
@@ -1232,7 +1236,7 @@ def six_figures_attributes(coordinator: Any) -> dict[str, Any]:
         except Exception:
             rows = []
     decoded = [d for d in map(decode_row, rows) if d is not None]
-    return flat_six_figures(six_figures(decoded, regime_of))
+    return flat_six_figures(six_figures(decoded, regime_of, today=dt_util.now().date()))
 
 
 def _config_number(coordinator: Any, name: str) -> float | None:
