@@ -76,6 +76,7 @@ def test_default_is_off_and_registry_holds_only_margin_variant() -> None:
         "margin_0_02",
         "season_margin_winter",
         "season_margin_summer",
+        "horizon_48h",
     ]
 
 
