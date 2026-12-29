@@ -2106,3 +2106,41 @@ def test_admission_stage_skips_only_a_zero_energy_row(kwh, export_kwh, admitted)
         executable_intents=frozenset({EXECUTION_INTENT_NET_EXPORT}),
     )
     assert (got is not None) is admitted
+
+
+async def _export_power_block(hass, c, box, surface, moment):
+    await refresh(hass, c, surface, moment)
+    return ((c.control_report or {}).get("execution") or {}).get("power")
+
+
+async def test_power_diagnostics_show_the_running_export_row(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+):
+    """#4989 AC-3: a 1.75 kWh export row reports 7.0 kW; no open row reports 0.0."""
+    c, box = await setup(
+        hass, config_data, frank, live_surface, lambda now: ("export", 7.0)
+    )
+    box["targets"] = (
+        pub(t(10, 0), t(14, 0), {t(10, 0): 1.75, t(12, 0): 2.0}, "net_export"),
+    )
+    await refresh(hass, c, live_surface, t(9, 45, 5))
+    inside = await _export_power_block(hass, c, box, live_surface, t(10, 0, 5))
+    assert inside is not None
+    assert inside["basis"] == "campaign_window_rolling"
+    assert inside["running_row_kw"] == 7.0
+    # 11:00 is inside the plan but its row carries no export energy.
+    later = await _export_power_block(hass, c, box, live_surface, t(11, 0, 5))
+    assert later is not None
+    assert later["running_row_kw"] == 0.0
+    # A plan whose open quarter has no row at all: 0.0, not null and not a stale 7.0.
+    assert c._plan is not None
+    c._plan = replace(c._plan, rows=c._plan.rows[-2:])
+    assert c._plan.row_covering(t(11, 0, 5)) is None
+    report = c._stage_b_report(
+        plan=None, snapshot=None, now=t(11, 0, 5), mode=c.control_mode
+    )
+    assert report["power"]["running_row_kw"] == 0.0
