@@ -59,7 +59,11 @@ def test_none_figure_has_reason_and_no_nested_values() -> None:
     # the fixture rows carry no no-solar reference cost
     assert attrs["day_solar_benefit_eur"] is None
     assert attrs["day_solar_benefit_eur_reason"]
+    for row in attrs["cells"]:
+        assert not any(isinstance(v, (dict, list, tuple)) for v in row.values()), row
     for key, value in attrs.items():
+        if key == "cells":
+            continue
         assert not isinstance(value, (dict, list, tuple)) or key.endswith("_regimes"), (
             key
         )
@@ -146,3 +150,41 @@ def test_attributes_follow_local_date_not_newest_sealed_day(
         attrs["yesterday_net_return_eur"] is not None
         or attrs["yesterday_net_return_eur_reason"] != "no sealed day yesterday"
     )
+
+
+def test_cells_attribute_published() -> None:
+    attrs = six_figures_attributes(_coord(_FINANCE_ROWS))
+    assert isinstance(attrs["cells"], list)
+    assert attrs["cells"]
+    assert {r["scope"] for r in attrs["cells"]} == {*SIX_FIGURE_SCOPES, "today"}
+
+
+def test_flat_attributes_unchanged_by_cells() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.day_history import (
+        decode_row,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.six_figures import (
+        six_figures,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime.missed import regime_of
+    from custom_components.alpha_ems_manager.sensor_provider import flat_six_figures
+
+    attrs = six_figures_attributes(_coord(_FINANCE_ROWS))
+    decoded = [d for d in map(decode_row, _FINANCE_ROWS) if d is not None]
+    six = six_figures(decoded, regime_of, today=datetime(2027, 1, 5).date())
+    flat = flat_six_figures(six)
+    assert {k: v for k, v in attrs.items() if k != "cells"} == {
+        k: v for k, v in flat.items() if k != "cells"
+    }
+    for row in attrs["cells"]:
+        if row["scope"] != "today" and row["value"] is not None:
+            assert row["value"] == attrs[f"{row['scope']}_{row['figure']}"]
+
+
+def test_cells_size_bounded() -> None:
+    import json
+
+    attrs = six_figures_attributes(_coord(_FINANCE_ROWS))
+    # one row per scope and figure, plus the running day (today)
+    assert len(attrs["cells"]) <= (len(SIX_FIGURE_SCOPES) + 1) * len(SIX_FIGURE_NAMES)
+    assert len(json.dumps(attrs["cells"])) <= 16000

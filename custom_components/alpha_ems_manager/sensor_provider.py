@@ -96,6 +96,7 @@ from .ems.energy.load_flow import DEFAULT_TOLERANCE_KWH, assert_sums, separate
 from .ems.ev.plan_view import REASON_INPUT_PROBLEM as _EV_REASON_INPUT_PROBLEM
 from .ems.ev.plan_view import REASON_NOT_CONNECTED as _EV_REASON_NOT_CONNECTED
 from .ems.insight.accounting import NetReturn
+from .ems.insight.finance_cells import build_cells
 from .ems.insight.return_levels import (
     BASELINE_NO_BATTERY,
     BASELINE_PLAIN_SELF_CONSUMPTION,
@@ -1189,7 +1190,8 @@ def flat_six_figures(six: dict[str, Any]) -> dict[str, Any]:
     holds a sealed day. Each scope also publishes every regime it covers under
     ``<scope>_<regime>_<figure>`` and lists them in ``<scope>_regimes``.
     A figure without a value gets a sibling ``<scope>_<figure>_reason``.
-    Never a nested mapping.
+    ``cells`` lists one flat row per scope and figure (value, source, kind and
+    reason code, see ``ems.insight.finance_cells``). Never a nested mapping.
     """
     regimes: dict[str, Any] = {}
     for first in ("day", "yesterday", "month", *SIX_FIGURE_SCOPES):
@@ -1236,6 +1238,7 @@ def flat_six_figures(six: dict[str, Any]) -> dict[str, Any]:
     for name in SIX_FIGURE_NAMES:
         attrs[f"today_{name}"] = None
         attrs[f"today_{name}_reason"] = SIX_FIGURE_TODAY_REASON
+    attrs["cells"] = build_cells(six, regime, SIX_FIGURE_SCOPES, SIX_FIGURE_NAMES)
     return attrs
 
 
