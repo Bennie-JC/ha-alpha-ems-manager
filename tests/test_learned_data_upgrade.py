@@ -14,7 +14,7 @@ import copy
 import logging
 import re
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -713,7 +713,17 @@ async def test_finance_days_v3_without_periods_loads_empty(
     }
     store = FinanceDayStore(hass, "E")
     await store.async_load()
-    assert store.period_records() == {"months": {}, "years": {}}
+    # Nothing is stored for the periods: the upgrade neither adds nor rewrites
+    # them. ``period_records`` computes the running month and year on read
+    # (``status: open``, #4871) and never persists them.
+    assert store._months == {} and store._years == {}
+    assert store.period_records(date(2026, 9, 1)) == {"months": {}, "years": {}}
+    open_records = store.period_records(date(2026, 8, 20))
+    assert open_records["months"]["2026-08"]["status"] == "open"
+    assert open_records["years"]["2026"]["status"] == "open"
+    assert store._months == {} and store._years == {}
+    await store.async_flush()
+    assert hass_storage[key]["data"] == {"days": days}
     assert store.days() == ["2026-08-01"]
 
 

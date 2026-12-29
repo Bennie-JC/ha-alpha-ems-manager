@@ -173,6 +173,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "execution_stop_wait_dispatch_inactive",
         "execution_post_stop_peak_shadow",
         "execution_hold_after_charge_stop",
+        "execution_open_row_refresh",
         "deadman_review_after_stop_guard",
         "execution_safe_start_order",
         "regret_gap_tolerant_issued",
