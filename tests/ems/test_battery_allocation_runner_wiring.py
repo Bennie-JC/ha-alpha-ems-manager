@@ -219,7 +219,7 @@ def test_sample_is_kept_per_quarter_and_late_samples_are_ignored() -> None:  # A
     assert runner._boundary_soc(SLOT) == 4.0
     nxt = SLOT + timedelta(minutes=15)
     runner._sample_allocation_soc(nxt + timedelta(minutes=5), 5.0)  # too late
-    assert runner._boundary_soc(nxt) is None
+    assert nxt not in runner._alloc_soc  # never a boundary sample
     runner._sample_allocation_soc(nxt + timedelta(minutes=30), None)
     assert runner._boundary_soc(nxt + timedelta(minutes=30)) is None
 
@@ -242,7 +242,9 @@ def test_catch_up_without_boundary_samples_records_none() -> None:  # AC-3
     _, quarters = _entries(ev)
     rec = next(iter(quarters.values()))
     assert rec["soc_start_kwh"] is None and rec["loss_dc_kwh"] is None
-    assert "unknown_soc" in rec["reason"]
+    assert rec["soc_source"] is None
+    assert "unknown_soc_start" in rec["reason"].split(",")
+    assert "unknown_soc" not in rec["reason"].split(",")  # legacy code not written
 
 
 def test_failing_verify_soc_does_not_drop_the_sample() -> None:  # AC-3
@@ -257,3 +259,81 @@ def test_failing_verify_soc_does_not_drop_the_sample() -> None:  # AC-3
     coord.evidence_store = FakeEvidence()
     runner.feed_net_return(coord, SLOT, _view())
     assert runner._boundary_soc(SLOT) is not None
+
+
+def _late_runner(first_call_minute: int):
+    """Quarter SLOT metered fully; refreshes only come in the given minutes."""
+    ev = FakeEvidence()
+    coord = _coordinator(_real_step_solver(0.1, 0.0, 0.0))
+    runner = _planned(coord)
+    meter = BatteryFlowMeter(SLOT.tzinfo)
+    coord.battery_flow_meter = meter
+    coord.read_soc_percent = lambda: 50.0
+    coord.read_flows = lambda: _flows()
+    coord.purchase_value_store = _purchase_store()
+    coord.evidence_store = ev
+    runner._pv_first_quarter = SLOT
+    for minute in range(17):
+        meter.add_sample(SLOT + timedelta(minutes=minute), -8000.0)
+    return coord, runner, ev
+
+
+def test_late_first_call_records_loss_with_nearest_source() -> None:  # AC-1
+    # Refreshes at +3 min (after the 2 minute window), +14 and +16: the old
+    # code kept no sample for SLOT and recorded unknown_soc / loss None.
+    coord, runner, ev = _late_runner(3)
+    for minute in (3, 14, 16):
+        runner.feed_net_return(coord, SLOT + timedelta(minutes=minute), _view())
+    assert runner._alloc_soc.get(SLOT) is None  # old boundary logic: no sample
+    _, quarters = _entries(ev)
+    rec = next(iter(quarters.values()))
+    assert rec["loss_dc_kwh"] is not None
+    assert rec["soc_source"] == "nearest"
+    assert rec["reason"] is None or "unknown_soc" not in rec["reason"]
+
+
+def test_nearest_bound_is_used_at_five_minutes_and_not_beyond() -> None:  # AC-4
+    assert timedelta(minutes=5) == ems_runner._ALLOC_SOC_NEAREST_BOUND
+    runner = _planned(_coordinator(_real_step_solver(0.1, 0.0, 0.0)))
+    runner._sample_allocation_soc(SLOT + timedelta(minutes=5), 4.0)
+    assert runner._boundary_soc_source(SLOT) == (4.0, "nearest")
+    far = SLOT + timedelta(minutes=60)
+    runner._sample_allocation_soc(far + timedelta(minutes=5, seconds=1), 4.0)
+    assert runner._boundary_soc_source(far) == (None, None)
+    # a sample before the boundary counts too, within the bound only
+    runner._sample_allocation_soc(far - timedelta(minutes=5), 6.0)
+    assert runner._boundary_soc_source(far) == (6.0, "nearest")
+    runner._sample_allocation_soc(far - timedelta(minutes=5, seconds=1), 7.0)
+    assert runner._boundary_soc_source(far - timedelta(minutes=0)) == (6.0, "nearest")
+
+
+def test_boundary_sample_wins_over_a_nearer_later_one() -> None:  # AC-1
+    runner = _planned(_coordinator(_real_step_solver(0.1, 0.0, 0.0)))
+    runner._sample_allocation_soc(SLOT + timedelta(minutes=2), 4.0)
+    runner._sample_allocation_soc(SLOT - timedelta(seconds=1), 9.0)
+    assert runner._boundary_soc_source(SLOT) == (4.0, "boundary")
+
+
+def test_quarter_history_gives_no_independent_sample() -> None:  # AC-2
+    """The quarter_history SoC is not a separate source, so it is dropped.
+
+    ``soc_start_pct``/``soc_end_pct`` of a quarter trace come from the
+    coordinator's SoC read inside the same event driven refresh flow that
+    feeds ``_sample_allocation_soc``: a refresh pattern that leaves the runner
+    without a sample leaves the trace without one too. The code therefore has
+    no ``quarter_history`` soc_source.
+    """
+    import inspect
+
+    from custom_components.alpha_ems_manager.ems.insight import (
+        battery_flow_allocation as alloc,
+    )
+
+    assert "quarter_history" not in inspect.getsource(alloc)
+    runner_src = inspect.getsource(ems_runner)
+    assert "quarter_history" not in inspect.getsource(
+        ems_runner.ShadowRunner._boundary_soc_source
+    )
+    # the trace SoC is read through the same coordinator reader as the sample
+    assert 'soc_start_pct=opened["soc"]' in runner_src
+    assert "read_soc() if callable(read_soc)" in runner_src

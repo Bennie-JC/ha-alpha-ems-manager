@@ -564,7 +564,9 @@ Reason codes of the battery allocation records (`reason` of a quarter, several c
 - `not_fed`: the purchase-value store refused the quarter (already booked).
 - `no_meter_coverage`: the meter saw nothing of the quarter, so the charge is unknown.
 - `unknown_grid_share`: the charge is known but its grid share is not.
-- `unknown_soc`: the SoC at a quarter boundary is unknown, so the loss is unknown.
+- `unknown_soc_start` / `unknown_soc_end`: no SoC is known at the start / end boundary of the quarter, so `loss_dc_kwh` is `null` (never 0). The boundary SoC is the first sample within 2 minutes after the boundary; without one, the nearest sample on either side within 5 minutes (`_ALLOC_SOC_NEAREST_BOUND`) is used; otherwise the code is written. The legacy `unknown_soc` is no longer written; older stored records keep it.
+
+Each record also carries `soc_source`: `boundary` (both SoC values are boundary samples), `nearest` (at least one is the nearest sample within 5 minutes, so the loss figure is noisier) or `null` (a SoC is unknown). A `quarter_history` SoC is not a source: it is read in the same refresh flow as the runner sample and gives no independent sample. Record only.
 
 A reason-only record (all four register fields `null`) never replaces a quarter that already has register figures; a real record replaces a reason-only one.
 

@@ -343,3 +343,32 @@ def test_unreadable_history_does_not_raise() -> None:  # AC-5
     block = _block({"2027-03-12": {"10:00": _entry()}}, history=history)
     assert block["reason"] is None
     assert block["energy_coverage_ratio"] is None
+
+
+def test_new_soc_reason_codes_and_source_are_counted_correctly() -> None:  # AC-6
+    base = _entry()
+    data = {
+        "2027-03-12": {
+            "10:00": {**base, "loss_dc_kwh": 0.2, "soc_source": "boundary"},
+            "10:15": {**base, "loss_dc_kwh": 0.1, "soc_source": "nearest"},
+            "10:30": {
+                **base,
+                "loss_dc_kwh": None,
+                "soc_source": None,
+                "reason": "unknown_soc_start,unknown_soc_end",
+            },
+            "10:45": {
+                **base,
+                "loss_dc_kwh": None,
+                "soc_source": None,
+                "reason": "unknown_soc_end",
+            },
+        }
+    }
+    block = _block(data)
+    assert block["quarters_recorded"] == 4
+    assert block["loss_quarters_recorded"] == 2
+    assert block["loss_dc_kwh"] == pytest.approx(0.3)
+    assert block["loss_unrecorded_reasons"]["unknown_soc_start"] == 1
+    assert block["loss_unrecorded_reasons"]["unknown_soc_end"] == 2
+    assert "soc_source" not in block
