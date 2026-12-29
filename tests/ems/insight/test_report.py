@@ -458,6 +458,19 @@ def test_report_shows_cash_stored_value_and_sum() -> None:
     assert out["net_incl_stored_value_today_eur"] == pytest.approx(0.169)
 
 
+@pytest.mark.parametrize("value", [0.0, -0.5, 1.25, None])
+def test_cash_result_equals_net_today(value) -> None:
+    snap = SimpleNamespace(net_today_eur=value, soc_revaluation_today_eur=0.0)
+    out = insight_report(snap, None, None)
+    assert out["cash_result_today_eur"] == out["net_today_eur"]
+    if value is None:
+        assert out["cash_result_today_eur"] is None
+        assert out["net_today_eur"] is None
+        assert out["net_incl_stored_value_today_eur"] is None
+    else:
+        assert out["cash_result_today_eur"] == value
+
+
 def test_report_sum_is_none_without_stored_value() -> None:
     out = insight_report(SimpleNamespace(net_today_eur=-0.5), None, None)
     assert out["net_incl_stored_value_today_eur"] is None

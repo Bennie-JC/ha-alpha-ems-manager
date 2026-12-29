@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import logging
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -265,6 +266,26 @@ def test_feed_net_return_charges_the_configured_wear():
     # throughput (default cost and cycles, 10 kWh), so it is what is charged:
     # 1 kWh DC discharge at 0.10 * (1 + 1) EUR per DC kWh
     assert runner.net_totals[0] == pytest.approx(-0.20 * 1.0)
+
+
+def test_feed_net_return_failure_resets_totals_to_unknown(caplog):
+    coord = MagicMock()
+    coord.config = SimpleNamespace(
+        battery_round_trip_efficiency_percent=100.0, battery_capacity_kwh=10.0
+    )
+    coord.entry = SimpleNamespace(data={}, options={})
+    coord.read_flows.side_effect = RuntimeError("meter offline")
+    runner = ems_runner.ShadowRunner.__new__(ems_runner.ShadowRunner)
+    runner.net_return = ems_runner.NetReturnAccumulator()
+    runner.plan_execution = MagicMock()
+    runner.net_totals = (1.5, 2.5)
+    runner.soc_source_warned = False
+    with caplog.at_level(logging.DEBUG, logger=ems_runner._LOGGER.name):
+        runner.feed_net_return(
+            coord, datetime(2027, 1, 5, 10, 0, tzinfo=TZ), SimpleNamespace(tz=TZ)
+        )
+    assert runner.net_totals == (None, None)
+    assert "Net-return accounting failed" in caplog.text
 
 
 def test_feed_net_return_passes_the_wear_inputs_of_the_same_resolution():
