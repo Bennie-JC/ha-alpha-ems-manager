@@ -93,11 +93,10 @@ def test_block_has_documented_top_level_fields() -> None:  # AC-1
 
 def test_every_output_key_is_documented_and_vice_versa() -> None:  # AC-2
     block = _plan_publications_block(_coord(_full_log()))
-    actual = {p for p in _paths(block, "plan_publications")} - {"plan_publications"}
-    # a truncated target carries the extra key only on over-budget logs
-    documented = _doc_paths() - {"plan_publications.publications.targets.truncated"}
-    documented = {p.replace("[]", "") for p in documented}
-    assert actual - {"plan_publications.publications.targets.truncated"} == documented
+    actual = _paths(block, "plan_publications") - {"plan_publications"}
+    # ``truncated`` only appears on over-budget logs; it is documented as such.
+    actual.add("plan_publications.publications.targets.truncated")
+    assert actual == _doc_paths()
 
 
 def test_full_log_is_json_and_within_budget() -> None:  # AC-3
