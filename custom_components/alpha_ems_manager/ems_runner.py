@@ -6654,7 +6654,6 @@ class ShadowRunner:
             current = (store.get_day(day) or {}).get(SECTION_QUARTER_HISTORY)
             if key in ((current or {}).get("quarters") or {}):
                 return
-            p1_net = getattr(coordinator, "grid_p1_net_for", None)
             row = no_plan_history_entry(
                 entry.slot_start,
                 entry.measured_battery_kw,
