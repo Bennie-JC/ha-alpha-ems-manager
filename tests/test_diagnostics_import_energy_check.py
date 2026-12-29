@@ -21,8 +21,12 @@ from custom_components.alpha_ems_manager.ems.insight.day_history import (
 DAY = "2030-01-10"
 
 
-def _row(import_kwh=43.27, ev_kwh=3.1):
-    return encode_row(FinanceDay(date=DAY, import_kwh=import_kwh, ev_kwh=ev_kwh))
+def _row(import_kwh=43.27, ev_kwh=3.1, export_kwh=None):
+    return encode_row(
+        FinanceDay(
+            date=DAY, import_kwh=import_kwh, ev_kwh=ev_kwh, export_kwh=export_kwh
+        )
+    )
 
 
 def _quarter(net, mean, source="p1_integral", samples=10):
@@ -163,3 +167,108 @@ async def test_report_carries_the_block_and_leaves_finance_days_unchanged(
         expected, default=str, sort_keys=True
     )
     assert finance["rows"] == rows
+
+
+async def test_export_difference_is_row_minus_p1(monkeypatch):  # AC-1, AC-3
+    _patch_pairs(
+        monkeypatch,
+        {"p1_import": (0.0, 40.0), "p1_export": (10.0, 13.5), "reasons": {}},
+    )
+    (day,) = (await _run([_row(export_kwh=4.14)], _coord()))["days"]
+    assert day["p1_export_delta_kwh"] == pytest.approx(3.5)
+    assert day["row_export_kwh"] == 4.14
+    assert day["export_difference_kwh"] == pytest.approx(0.64)
+    assert day["export_reason"] is None
+
+
+async def test_export_missing_values_are_none_with_reason(monkeypatch):  # AC-2
+    _patch_pairs(
+        monkeypatch,
+        {"p1_import": (0.0, 1.0), "p1_export": None, "reasons": {"p1_export": "gap"}},
+    )
+    (day,) = (await _run([_row(export_kwh=4.14)], _coord()))["days"]
+    assert day["p1_export_delta_kwh"] is None
+    assert day["export_difference_kwh"] is None
+    assert day["export_reason"] == "gap"
+    _patch_pairs(monkeypatch, {"p1_export": (1.0, 2.0), "reasons": {}})
+    (day,) = (await _run([_row(export_kwh=None)], _coord()))["days"]
+    assert day["row_export_kwh"] is None
+    assert day["export_difference_kwh"] is None
+    assert day["export_reason"] == "no_row_value"
+    _patch_pairs(monkeypatch, {"reasons": {}})
+    (day,) = (await _run([_row(export_kwh=1.0)], _coord()))["days"]
+    assert day["export_reason"] == "no_counter"
+
+
+async def test_export_read_failure_is_a_reason(monkeypatch):  # AC-2
+    async def boom(hass, coord, day):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(diag, "day_counter_pairs", boom)
+    (day,) = (await _run([_row(export_kwh=1.0)], _coord()))["days"]
+    assert day["p1_export_delta_kwh"] is None
+    assert day["export_reason"] == "counter_read_failed"
+
+
+async def test_import_fields_unchanged_by_export_fields(monkeypatch):  # AC-5
+    base = {"p1_import": (100.0, 148.29), "reasons": {}}
+    _patch_pairs(monkeypatch, base)
+    (a,) = (await _run([_row()], _coord()))["days"]
+    _patch_pairs(monkeypatch, {**base, "p1_export": (1.0, 2.0)})
+    (b,) = (await _run([_row(export_kwh=2.0)], _coord()))["days"]
+    export_keys = {
+        "p1_export_delta_kwh",
+        "row_export_kwh",
+        "export_difference_kwh",
+        "export_reason",
+    }
+    assert {k: v for k, v in b.items() if k not in export_keys} == {
+        k: v for k, v in a.items() if k not in export_keys
+    }
+    assert a["difference_kwh"] == pytest.approx(-5.02)
+
+
+async def test_export_read_runs_in_the_executor_not_the_loop(monkeypatch):  # AC-4
+    """The real day_counter_pairs reads statistics via the recorder executor."""
+    from custom_components.alpha_ems_manager.ems_runtime import finance_backfill as fb
+
+    calls = []
+
+    class _Rec:
+        async def async_add_executor_job(self, fn, *args):
+            calls.append(fn)
+            return {}
+
+    monkeypatch.setattr(
+        "homeassistant.components.recorder.get_instance", lambda hass: _Rec()
+    )
+    monkeypatch.setattr(fb, "_factor", lambda hass, entity: 1.0)
+    monkeypatch.setattr(
+        fb,
+        "_options",
+        lambda coord: {
+            fb.CONF_GRID_IMPORT_ENERGY_ENTITY: "x.a",
+            fb.CONF_GRID_EXPORT_ENERGY_ENTITY: "x.b",
+        },
+    )
+    hass = SimpleNamespace(config=SimpleNamespace(components={"recorder"}))
+    block = await diag._import_energy_check_block(
+        SimpleNamespace(hass=hass, evidence_store=None),
+        {"rows": [_row(export_kwh=1.0)]},
+    )
+    assert calls == [fb.read_hourly_statistics]
+    (day,) = block["days"]
+    assert day["p1_export_delta_kwh"] is None
+    assert day["export_reason"] == "statistics_gap"
+
+
+async def test_night_fixture_export_fields_leave_the_plan_untouched(monkeypatch):
+    """Shadow only: a night day's import check is equal with and without export."""
+    night = {f"q{i:02d}": _quarter(0.1 * i, 0.1 * i) for i in range(8)}
+    _patch_pairs(monkeypatch, {"p1_import": (0.0, 5.0), "reasons": {}})
+    without = await _run([_row()], _coord(night))
+    _patch_pairs(monkeypatch, {"p1_import": (0.0, 5.0), "p1_export": (0.0, 1.0)})
+    with_export = await _run([_row(export_kwh=1.5)], _coord(night))
+    for key in without["days"][0]:
+        if not key.startswith(("p1_export", "row_export", "export_")):
+            assert with_export["days"][0][key] == without["days"][0][key]
