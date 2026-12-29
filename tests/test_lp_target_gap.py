@@ -331,3 +331,22 @@ GOLDEN_CHARGE: dict = {
     "purchase_class": "financial",
     "reason": "financial",
 }
+
+
+def test_export_row_after_a_one_quarter_gap_is_not_published():
+    """Published stage (``_leading_run``): an executable export row after a stretch
+    with no row at all is left out of the publication; only the first block is."""
+    rows = [_row(0, "export"), _row(2, "export")]
+    t = ems_runner.lp_export_target(rows, NOW, 0.0)
+    assert t["window_end"] == (NOW + timedelta(minutes=15)).isoformat()
+    assert [r["start"] for r in t["quarter_schedule"]] == [NOW.isoformat()]
+
+
+def test_export_row_in_a_modelled_price_quarter_is_not_published():
+    """Published stage (``mark_modelled_rows``): an export row in a modelled-price
+    quarter is not executable, so nothing is published for it; a neighbour with an
+    actual price is."""
+    rows = _block("export", 0, 2)
+    assert ems_runner.lp_export_target(rows, NOW, 0.0, frozenset({NOW})) is not None
+    only = [_row(0, "export")]
+    assert ems_runner.lp_export_target(only, NOW, 0.0, frozenset({NOW})) is None
