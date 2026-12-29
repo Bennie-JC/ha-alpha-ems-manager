@@ -1339,6 +1339,7 @@
         "plan_not_available": "Er is geen actueel plan om deze waarde uit te halen.",
         "not_planned": "Voor deze periode is niets gepland.",
         "not_connected": "Er is geen auto verbonden, dus er is geen EV-plan.",
+        "charger_no_data": "De EV-lader levert geen bruikbare gegevens, dus er is geen EV-plan.",
         "ev_shadow_only": "EV-laden wordt alleen in schaduwmodus gepland, dus het live plan bevat geen EV-behoefte. Zie de sensor EV-laadplan.",
         "recognition_not_ok": "Het schaduw-gezamenlijke plan is overgeslagen omdat het EV-laadpatroon nog niet betrouwbaar wordt herkend, dus er is geen bestemming om toe te lichten.",
         "no_ev_spec": "Het schaduw-gezamenlijke plan is overgeslagen omdat er geen EV-laderspecificatie bekend is, dus er is geen bestemming om toe te lichten.",
@@ -2004,6 +2005,14 @@
           "at_target": "Al op doel",
           "capped": "Begrensd (lader of importlimiet)",
           "input_problem": "Ontbrekende of ongeldige invoer"
+        }
+      },
+      "ev_connection_status": {
+        "name": "Aansluiting auto",
+        "state": {
+          "connected": "Aangesloten",
+          "not_connected": "Niet aangesloten",
+          "no_data": "Lader levert geen gegevens"
         }
       },
       "ev_status": {

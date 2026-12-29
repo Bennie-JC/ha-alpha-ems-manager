@@ -227,13 +227,23 @@ def test_tomorrow_is_an_attribute_and_the_state_covers_the_plan_remainder() -> N
         (
             {CONF_EV_CHARGER_ENTITY: "sensor.charger", CONF_EV_PLANNING_ENABLED: True},
             False,
-            {"expected_ev_need", "expected_ev_today", "expected_ev_tomorrow"},
+            {
+                "expected_ev_need",
+                "expected_ev_today",
+                "expected_ev_tomorrow",
+                "ev_connection_status",
+            },
         ),
         ({}, True, set()),
         (
             {CONF_EV_PLANNING_ENABLED: True},
             True,
-            {"expected_ev_need", "expected_ev_today", "expected_ev_tomorrow"},
+            {
+                "expected_ev_need",
+                "expected_ev_today",
+                "expected_ev_tomorrow",
+                "ev_connection_status",
+            },
         ),
         ({CONF_EV_PLANNING_ENABLED: True}, False, set()),
         (
@@ -658,7 +668,11 @@ def test_expectation_descriptions_have_stable_english_ids() -> None:
     expected = (
         EXPECTATION_ENTITIES
         | EXPECTATION_OPTIONAL_ENTITIES
-        | {e for e in EV_PLAN_ENTITY_IDS if "expected_ev" in e}
+        | {
+            e
+            for e in EV_PLAN_ENTITY_IDS
+            if "expected_ev" in e or e.endswith("ev_connection_status")
+        }
     )
     assert {f"sensor.alpha_ems_{slugify(d.name)}" for d in found} == expected
     for description in found:

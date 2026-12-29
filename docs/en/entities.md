@@ -412,6 +412,8 @@ SoC or the battery size is not known.
 
 **Unknown reasons.** The four EV plan sensors (`ev_charge_plan`, `ev_expected_cost`, `ev_expected_soc_at_departure` and `expected_ev_need`) stay unknown, never 0, and name why in the attribute `unavailable_reason`: `not_connected` (no car is connected, so there is no EV plan), `not_planned` (a car is connected but nothing is planned for this period) or `ev_shadow_only` (EV runs in the shadow stage and a shadow total above 0 exists, so the live plan holds no EV need; the attribute `shadow_planned_kwh` carries it). `not_configured` means no EV charger is set up. While the reason is `not_connected`, these four sensors and `expected_ev_today` and `expected_ev_tomorrow` also carry `applicable: false` and `not_applicable_reason: ev_not_connected`; the state stays unknown and the attributes are absent while a car is connected.
 
+**Not connected.** While no car is connected, the six EV sensors above also carry `status: not_connected` and a translated `status_text` ("Not connected"; nl "Niet aangesloten"), and `ng_destination_explanation` shows that text as its state. When the charger delivers no usable data (EV plan view reason `input_problem`) the empty sensors carry the reason `charger_no_data` (a fault, not an expected empty), `status: no_data` and the text "Charger delivers no data". `sensor.alpha_ems_ev_connection_status` (enum: `connected`, `not_connected`, `no_data`) shows the same status in one place; it exists with EV planning and an EV charger, and the dashboard EV cards show `status_text` for an empty value.
+
 `sensor.alpha_ems_ev_decision_reason` — enum
 
 Why the charger is on or off now: `charging`, `waiting`, `after_departure`,

@@ -3571,6 +3571,8 @@ SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE: Final = "ev_expected_soc_at_departure"
 SENSOR_EV_DECISION_REASON: Final = "ev_decision_reason"
 #: One combined EV status (#3952): six states, plan attributes.
 SENSOR_EV_STATUS: Final = "ev_status"
+#: EV connection status: ``connected``, ``not_connected`` or ``no_data``.
+SENSOR_EV_CONNECTION_STATUS: Final = "ev_connection_status"
 
 #: Entity key. The per-quarter LP plan for charts (#530); its ``quarters``
 #: attribute is too large for the recorder and is excluded from it.

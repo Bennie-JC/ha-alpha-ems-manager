@@ -401,6 +401,8 @@ of de accugrootte niet bekend is.
 
 **Onbekend-redenen.** De vier EV-plansensoren (`ev_charge_plan`, `ev_expected_cost`, `ev_expected_soc_at_departure` en `expected_ev_need`) blijven onbekend, nooit 0, en noemen de reden in het attribuut `unavailable_reason`: `not_connected` (er is geen auto verbonden, dus geen EV-plan), `not_planned` (er is een auto verbonden maar voor deze periode is niets gepland) of `ev_shadow_only` (EV draait in de schaduwfase en er is een schaduwtotaal boven 0, dus het live plan bevat geen EV-behoefte; het attribuut `shadow_planned_kwh` bevat dat totaal). `not_configured` betekent dat er geen EV-lader is ingesteld. Zolang de reden `not_connected` is, dragen deze vier sensoren en `expected_ev_today` en `expected_ev_tomorrow` ook `applicable: false` en `not_applicable_reason: ev_not_connected`; de status blijft onbekend en de attributen ontbreken zolang er een auto verbonden is.
 
+**Niet aangesloten.** Zolang er geen auto is aangesloten, dragen de zes EV-sensoren hierboven ook `status: not_connected` en een vertaalde `status_text` ("Niet aangesloten"), en `ng_destination_explanation` toont die tekst als status. Levert de lader geen bruikbare gegevens (EV-planweergave met reden `input_problem`), dan dragen de lege sensoren de reden `charger_no_data` (een storing, geen verwachte leegte), `status: no_data` en de tekst "Lader levert geen gegevens". `sensor.alpha_ems_ev_connection_status` (enum: `connected`, `not_connected`, `no_data`) toont dezelfde status op één plek; de sensor bestaat met EV-planning en een EV-lader, en de EV-kaarten op het dashboard tonen `status_text` bij een lege waarde.
+
 `sensor.alpha_ems_ev_decision_reason` — enum
 
 Waarom de lader nu aan of uit staat: `charging`, `waiting`, `after_departure`,

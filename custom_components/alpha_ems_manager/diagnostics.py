@@ -6034,6 +6034,7 @@ def _sensor_states_block(coordinator: Any) -> dict[str, Any]:
             *sensor_module.EXPECTATION_TOTAL_SENSORS,
             *sensor_module.EXPECTATION_EV_DAY_SENSORS,
             sensor_module.EXPECTATION_EV_SENSOR,
+            sensor_module.EV_CONNECTION_STATUS_SENSOR,
             sensor_module.EXPECTATION_HEATING_COOLING_SENSOR,
             sensor_module.EXPECTATION_BOILER_SENSOR,
             *sensor_module.FORECAST_ERROR_TREND_SENSORS,

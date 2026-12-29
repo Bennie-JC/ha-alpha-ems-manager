@@ -1105,6 +1105,7 @@ Het `sensor_states`-blok somt elke sensor van deze integratie op waarvan de stat
 | Terugverdiensensoren | elke andere code | `fault` |
 | EV-plansensoren en de verwachte EV-sensoren | `not_connected`, `ev_shadow_only`, `pattern_unreliable` | `expected_empty` |
 | EV-plansensoren | `not_configured` | `expected_empty` |
+| EV-plansensoren en de verwachte EV-sensoren | `charger_no_data` | `fault` |
 | EV-plansensoren | `not_planned` | `expected_empty` zolang de EV niet is aangesloten of de EV-regelfase `shadow` is, anders `fault` |
 | `ng_destination_explanation` | `shadow_joint_pending`, `recognition_not_ok`, `no_ev_spec` | `expected_empty` |
 | `ng_destination_explanation` | `destination_explanation_missing`, `shadow_joint_failed` | `fault` |
