@@ -2172,16 +2172,32 @@ def _write_feasibility_block(coordinator: Any) -> dict[str, Any]:
     block["planner_variant_shadow"] = _planner_variant_shadow_block(
         getattr(
             getattr(coordinator, "ems_shadow", None), "planner_variant_shadow", None
-        )
+        ),
+        getattr(
+            getattr(coordinator, "ems_shadow", None), "planner_variant_daily", None
+        ),
     )
     return block
 
 
-def _planner_variant_shadow_block(record: Any) -> dict[str, Any] | None:
-    """Numbers-only copy of the shadow planner variants; ``None`` without a run."""
-    if not isinstance(record, dict):
+def _planner_variant_shadow_block(
+    record: Any, daily: Any = None
+) -> dict[str, Any] | None:
+    """Numbers-only copy of the shadow planner variants; ``None`` without a run.
+
+    ``daily`` is the per-local-day roll-up (list ordered by day, oldest first).
+    """
+    days = (
+        [{"day": day, **entry} for day, entry in sorted(daily.items())]
+        if isinstance(daily, dict)
+        else []
+    )
+    if not isinstance(record, dict) and not days:
         return None
-    return {key: record.get(key) for key in ("pricing_basis", "variants")}
+    record = record if isinstance(record, dict) else {}
+    block = {key: record.get(key) for key in ("pricing_basis", "variants")}
+    block["daily"] = days
+    return block
 
 
 def _evening_hold_probe_block(record: Any) -> dict[str, Any] | None:
@@ -3832,7 +3848,9 @@ def _import_check_quarters(sections: Any) -> dict[str, Any]:
     """
     history = sections.get("quarter_history") if isinstance(sections, dict) else None
     quarters = history.get("quarters") if isinstance(history, dict) else None
-    if not isinstance(quarters, dict) or not quarters:
+    if isinstance(quarters, dict):
+        quarters = list(quarters.values())
+    if not isinstance(quarters, list) or not quarters:
         return {
             "quarters_total": None,
             "quarters_sampled": None,
@@ -3844,7 +3862,7 @@ def _import_check_quarters(sections: Any) -> dict[str, Any]:
     sampled = below = 0
     best_index: int | None = None
     best_gap: float | None = None
-    for index, entry in enumerate(quarters.values()):
+    for index, entry in enumerate(quarters):
         entry = entry if isinstance(entry, dict) else {}
         samples = _import_num(entry.get("grid_net_samples"))
         if samples is not None and samples > 0:

@@ -354,8 +354,13 @@ def no_trace_history_entry(
     battery_held: bool | None = None,
     reason: str = NO_TRACE_REASON,
     measured_battery_kw: float | None = None,
+    grid_p1_net_kwh: float | None = None,
 ) -> dict[str, Any]:
     """A ``quarter_history`` row for a quarter that left no closed trace.
+
+    ``grid_p1_net_kwh`` (the accepted P1 quarter integral, when there is one)
+    fills ``grid_net_kwh`` with source ``p1_integral``; without it both stay
+    None (never 0, and no sample mean without a trace).
 
     ``reason`` is ``no_trace`` (no samples) or ``no_plan`` (samples, no plan;
     ``measured_battery_kw`` is then the meter value when it gave one).
@@ -363,6 +368,7 @@ def no_trace_history_entry(
     ``planned_action`` stays None (never ``hold``); ``steering`` and
     ``battery_held`` are what the runner noted for the quarter, else None.
     """
+    p1 = _is_number(grid_p1_net_kwh)
     return {
         "quarter_start": slot_start.astimezone(UTC).isoformat(),
         "planned_action": None,
@@ -371,8 +377,8 @@ def no_trace_history_entry(
         "price": None,
         "export_price_eur_kwh": None,
         "market_price_eur_kwh": None,
-        "grid_net_kwh": None,
-        "grid_net_source": None,
+        "grid_net_kwh": float(grid_p1_net_kwh) if p1 else None,
+        "grid_net_source": "p1_integral" if p1 else None,
         "grid_net_sample_mean_kwh": None,
         "grid_net_samples": None,
         "price_estimated": None,
@@ -447,6 +453,7 @@ def no_plan_history_entry(
     measured_battery_kw: float | None,
     steering: str | None = None,
     battery_held: bool | None = None,
+    grid_p1_net_kwh: float | None = None,
 ) -> dict[str, Any]:
     """A ``quarter_history`` row for a quarter with samples but no plan."""
     return no_trace_history_entry(
@@ -455,6 +462,7 @@ def no_plan_history_entry(
         battery_held,
         reason=NO_PLAN_REASON,
         measured_battery_kw=measured_battery_kw,
+        grid_p1_net_kwh=grid_p1_net_kwh,
     )
 
 
