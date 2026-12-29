@@ -8,7 +8,7 @@ tuning impossible, which is the opposite of useful.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -230,3 +230,105 @@ def test_reliability_sensor_labels_its_basis_and_keeps_its_value() -> None:
         100.0 - abs(attrs["bias_pct"]), 1
     )
     assert sensor._forecast_reliability(coord) == 49.5
+
+
+def _scored_trend(days: list[date], bias_pct: float):
+    """A real ErrorTrend with one full scored day (96 quarters) per given day."""
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        ErrorTrend,
+    )
+
+    trend = ErrorTrend()
+    trend.set_active("load", "f")
+    for day in days:
+        _record_day(trend, day, bias_pct)
+    return trend
+
+
+def _record_day(trend, day: date, bias_pct: float) -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
+
+    score = ForecastScore(
+        mae_kwh=0.1,
+        bias_pct=bias_pct,
+        pinball_p10=0.0,
+        pinball_p50=0.0,
+        pinball_p90=0.0,
+        coverage_p10_p90=0.8,
+        n=96,
+        actual_kwh=10.0,
+    )
+    assert trend.record("load", "f", day, score)
+
+
+def _at(monkeypatch, moment: datetime) -> None:
+    from custom_components.alpha_ems_manager import sensor
+
+    monkeypatch.setattr(sensor.dt_util, "now", lambda: moment)
+
+
+def test_reliability_changes_only_when_a_day_closes(monkeypatch) -> None:
+    """AC-1: stable through the day (intraday time passes), moves on day close."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import sensor
+
+    today = date(2026, 12, 20)
+    trend = _scored_trend([today - timedelta(days=1)], 40.0)
+    coord = SimpleNamespace(forecast_error_trend=trend)
+
+    seen = set()
+    for hour in (0, 6, 12, 23):
+        _at(monkeypatch, datetime(2026, 12, 20, hour, 15))
+        seen.add(sensor._forecast_reliability(coord))
+    assert seen == {60.0}
+
+    # The day closes: its score is recorded and the figure moves.
+    _record_day(trend, today, 10.0)
+    _at(monkeypatch, datetime(2026, 12, 20, 23, 45))
+    assert sensor._forecast_reliability(coord) == 75.0
+    assert sensor._forecast_reliability_attributes(coord)["samples_7d"] == 192
+
+
+def test_reliability_after_restart_equals_the_persisted_trend_value(
+    monkeypatch,
+) -> None:
+    """AC-2: the trend is persisted, so a restart restores the same value."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import sensor
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        ErrorTrend,
+    )
+
+    today = date(2026, 12, 20)
+    trend = _scored_trend([today - timedelta(days=1)], 40.0)
+    _at(monkeypatch, datetime(2026, 12, 20, 9, 0))
+    before = sensor._forecast_reliability(SimpleNamespace(forecast_error_trend=trend))
+
+    restored = ErrorTrend.from_dict(trend.to_dict())
+    after_coord = SimpleNamespace(forecast_error_trend=restored)
+
+    assert before == 60.0
+    assert sensor._forecast_reliability(after_coord) == before
+    assert sensor._forecast_reliability_attributes(after_coord)["window"] == "7d"
+
+
+def test_reliability_after_a_restart_with_no_stored_trend_is_unknown(
+    monkeypatch,
+) -> None:
+    """AC-2: an empty or corrupt stored trend gives unknown with the basis kept."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import sensor
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        ErrorTrend,
+    )
+
+    _at(monkeypatch, datetime(2026, 12, 20, 9, 0))
+    coord = SimpleNamespace(forecast_error_trend=ErrorTrend.from_dict(None))
+
+    assert sensor._forecast_reliability(coord) is None
+    assert sensor._forecast_reliability_attributes(coord)["basis"] == (
+        "100 - |load forecast bias %|"
+    )
