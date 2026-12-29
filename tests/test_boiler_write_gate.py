@@ -273,3 +273,146 @@ def test_ems_resumes_after_yield_window_expires() -> None:
     assert runner.boiler_ownership.yield_until is None
     (window,) = runner.boiler_write.yield_windows
     assert window["close"] == until.isoformat()
+
+
+# --- release once when the permit closes (#4907) ----------------------------
+
+
+def _release_runner(release_on=True):
+    from custom_components.alpha_ems_manager import ems_runner
+
+    from .test_boiler_write_site import _hass
+
+    runner, hass = ems_runner.ShadowRunner(), _hass()
+    opts = {**_release_opts(True), "boiler_release_on_gate_close": release_on}
+    _own_write_then_opts(hass, runner, opts)
+    assert runner.boiler_write.last_written_c == 60.0
+    return runner, hass
+
+
+def _release_opts(permit):
+    return {"permit_boiler": permit, "boiler_device": "water_heater.synthetic"}
+
+
+def _own_write_then_opts(hass, runner, opts):
+    from .test_boiler_write_site import NOW, _ro_cycle
+
+    _ro_cycle(runner, hass, NOW, options=opts)
+    assert hass.services.async_call.await_count == 1
+    hass.services.async_call.reset_mock()
+
+
+def _closed(release_on=True):
+    return {**_release_opts(False), "boiler_release_on_gate_close": release_on}
+
+
+def _temps(hass):
+    return [c.args[2]["temperature"] for c in hass.services.async_call.mock_calls]
+
+
+def test_gate_decision_keyword_skips_only_the_permit() -> None:
+    closed = {CONF_BOILER_DEVICE: "abc123"}
+
+    def d(options=closed, mode=CONTROL_MODE_ACTIVE, value=45.0, own=Decision.WRITE):
+        return boiler_write_decision(
+            value,
+            options,
+            control_mode=mode,
+            ownership=own,
+            gate_close_release=True,
+        )
+
+    assert d().status == "write"
+    assert d(mode="shadow").reason == "mode_not_active"
+    assert d(options={}).reason == "no_device"
+    assert d(value=20.0).reason == "bad_value"
+    assert d(own=Decision.YIELD).status == YIELD
+    assert decide(options=closed).reason == "gate_closed"  # default unchanged
+
+
+def test_gate_close_releases_once_to_base() -> None:
+    from datetime import timedelta
+
+    from .test_boiler_write_site import LATER, _ro_cycle
+
+    runner, hass = _release_runner()
+    _ro_cycle(runner, hass, LATER, options=_closed())
+    assert _temps(hass) == [45.0]
+    assert runner.boiler_write.last_written_c == 45.0
+    for minutes in (5, 60, 120):  # repeated gate-closed cycles
+        _ro_cycle(runner, hass, LATER + timedelta(minutes=minutes), options=_closed())
+    assert _temps(hass) == [45.0]
+
+
+def test_gate_close_release_again_after_reopen_and_close() -> None:
+    from datetime import timedelta
+
+    from .test_boiler_write_site import LATER, _ro_cycle
+
+    runner, hass = _release_runner()
+    _ro_cycle(runner, hass, LATER, options=_closed())
+    hass.services.async_call.reset_mock()
+    opened = {**_closed(), "permit_boiler": True}
+    _ro_cycle(runner, hass, LATER + timedelta(minutes=10), options=opened)
+    assert _temps(hass) == [60.0]  # the open gate writes the intent again
+    hass.services.async_call.reset_mock()
+    _ro_cycle(runner, hass, LATER + timedelta(minutes=20), options=_closed())
+    assert _temps(hass) == [45.0]
+
+
+def test_gate_close_with_option_off_writes_nothing() -> None:
+    from .test_boiler_write_site import LATER, _ro_cycle
+
+    runner, hass = _release_runner(release_on=False)
+    _ro_cycle(runner, hass, LATER, options=_closed(False))
+    hass.services.async_call.assert_not_called()
+    assert runner.boiler_write.last_written_c == 60.0
+
+
+def test_gate_close_without_option_key_writes_nothing() -> None:
+    """A stored options dict without the key (older entry) behaves as off."""
+    from .test_boiler_write_site import LATER, _ro_cycle
+
+    runner, hass = _release_runner()
+    _ro_cycle(runner, hass, LATER, options=_release_opts(False))
+    hass.services.async_call.assert_not_called()
+
+
+def test_gate_close_no_release_when_last_written_at_or_below_base() -> None:
+    from .test_boiler_write_site import LATER, _ro_cycle
+
+    for written in (45.0, 40.0, None):
+        runner, hass = _release_runner()
+        runner.boiler_write.last_written_c = written
+        _ro_cycle(runner, hass, LATER, options=_closed())
+        hass.services.async_call.assert_not_called()
+
+
+def test_gate_close_no_release_when_yield_window_open() -> None:
+    from datetime import timedelta
+
+    from .test_boiler_write_site import LATER, _attrs, _ro_cycle
+
+    runner, hass = _release_runner()
+    _attrs(hass)["temperature"] = 52.0  # an external writer
+    _ro_cycle(runner, hass, LATER, options={**_closed(), "permit_boiler": True})
+    assert runner.boiler_ownership.yield_until is not None
+    _ro_cycle(runner, hass, LATER + timedelta(minutes=5), options=_closed())
+    hass.services.async_call.assert_not_called()
+    assert _attrs(hass)["temperature"] == 52.0
+
+
+def test_gate_close_release_needs_active_mode_and_a_prior_open_cycle() -> None:
+    from .test_boiler_write_site import LATER, _ro_cycle
+
+    runner, hass = _release_runner()
+    _ro_cycle(runner, hass, LATER, options=_closed(), mode="shadow")
+    hass.services.async_call.assert_not_called()
+    # A fresh runner that first sees a closed gate has no edge: nothing sent.
+    from custom_components.alpha_ems_manager import ems_runner
+
+    fresh, hass2 = ems_runner.ShadowRunner(), _release_runner()[1]
+    fresh.boiler_write.last_written_c = 60.0
+    hass2.services.async_call.reset_mock()
+    _ro_cycle(fresh, hass2, LATER, options=_closed())
+    hass2.services.async_call.assert_not_called()
