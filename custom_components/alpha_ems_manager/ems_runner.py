@@ -77,6 +77,7 @@ from .const import (
     CONF_BOILER_DEVICE,
     CONF_BOILER_PLANNING_ENABLED,
     CONF_BOILER_POWER_MAX_KW,
+    CONF_BOILER_RELEASE_ON_GATE_CLOSE,
     CONF_BOILER_T_MAX_C,
     CONF_BOILER_T_MIN_C,
     CONF_BOILER_TEMPERATURE_ENTITY,
@@ -89,6 +90,7 @@ from .const import (
     CONF_EV_SOC_MAX_AGE_MIN,
     CONF_GRID_CONNECTION_A_PER_PHASE,
     CONF_HORIZON_EXTENDED_ENABLED,
+    CONF_PERMIT_BOILER,
     CONF_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_ROOM_OVERRIDE_MINUTES,
@@ -319,7 +321,13 @@ from .ems.forecast.weather_sigma import sigma_k
 from .ems.insight import shadow_joint as sj
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import floor_inputs, update_advice
-from .ems.insight.battery_flow_allocation import build_allocation_record
+from .ems.insight.battery_flow_allocation import (
+    REASON_CATCHUP_WINDOW,
+    REASON_NOT_FED,
+    REASON_SOC_UNVERIFIED,
+    REASON_UNKNOWN_FLOW,
+    build_allocation_record,
+)
 from .ems.insight.battery_flow_meter import (
     OVER_LIMIT_LOW_COVERAGE,
     OVER_LIMIT_NO_LIMITS,
@@ -361,6 +369,7 @@ from .ems.insight.evidence_sections import (
     SECTION_QUARTER_HISTORY,
     execution_entry,
     history_entry,
+    merge_allocation_quarter,
     merge_quarter,
     missing_history_rows,
     no_plan_history_entry,
@@ -4440,6 +4449,9 @@ class ShadowRunner:
     boiler_write: BoilerWriteState = field(default_factory=BoilerWriteState)
     boiler_ownership: OwnershipState = field(default_factory=OwnershipState)
     _boiler_intent: BoilerIntent | None = None
+    #: Last seen state of the permit_boiler gate (None before the first cycle);
+    #: only used for the ``boiler_release_on_gate_close`` edge.
+    _boiler_gate_open: bool | None = None
     #: Base setpoint (``t_min_c``) seen on the last boiler cycle; None until then.
     _boiler_base_c: float | None = None
     #: Summary of the boiler row of the last solve (memory only); see
@@ -5797,8 +5809,6 @@ class ShadowRunner:
             capacity = getattr(
                 getattr(coordinator, "config", None), "battery_capacity_kwh", None
             )
-            if not store.verify_soc(soc_kwh, capacity):
-                return
             step = timedelta(minutes=15)
             last = store.last_quarter
             newest = current - step
@@ -5807,7 +5817,16 @@ class ShadowRunner:
                 if last is None
                 else datetime.fromisoformat(last).astimezone(UTC) + step
             )
+            if not store.verify_soc(soc_kwh, capacity):
+                # Record only: the store is untouched, the quarters get a reason.
+                self._record_skipped(
+                    coordinator, start, newest, tz, REASON_SOC_UNVERIFIED
+                )
+                return
             quarter = max(start, newest - 4 * step)
+            self._record_skipped(
+                coordinator, start, quarter - step, tz, REASON_CATCHUP_WINDOW
+            )
             while quarter <= newest:
                 key = quarter.astimezone(UTC).isoformat()
                 measured = meter.closed_quarter(quarter.astimezone(UTC))
@@ -5845,9 +5864,52 @@ class ShadowRunner:
                             soc_start_kwh=self._boundary_soc(quarter),
                             soc_end_kwh=self._boundary_soc(quarter + step),
                         )
+                    else:
+                        self._record_battery_allocation(
+                            coordinator,
+                            quarter,
+                            tz,
+                            pre,
+                            None,
+                            None,
+                            None,
+                            reason=REASON_NOT_FED,
+                        )
                 quarter += step
         except Exception:
             _LOGGER.debug("Purchase value feed failed", exc_info=True)
+
+    def _record_skipped(
+        self,
+        coordinator: Any,
+        first: datetime,
+        last: datetime,
+        tz: Any,
+        reason: str,
+    ) -> None:
+        """Reason-only allocation records for closed quarters ``first..last``.
+
+        Record only. Quarters before this run started are left out, and at most
+        one day of quarters is written per call. Never raises.
+        """
+        try:
+            store = getattr(coordinator, "purchase_value_store", None)
+            step = timedelta(minutes=15)
+            quarter = max(first, last - 95 * step, self._pv_first_quarter or first)
+            while quarter <= last:
+                self._record_battery_allocation(
+                    coordinator,
+                    quarter,
+                    tz,
+                    getattr(store, "buckets", None),
+                    None,
+                    None,
+                    None,
+                    reason=reason,
+                )
+                quarter += step
+        except Exception:
+            _LOGGER.debug("Skipped quarter record failed", exc_info=True)
 
     def _sample_allocation_soc(self, now: datetime, soc_kwh: float | None) -> None:
         """Keep the SoC of the first call inside each quarter (record only)."""
@@ -5906,12 +5968,14 @@ class ShadowRunner:
         *,
         soc_start_kwh: float | None = None,
         soc_end_kwh: float | None = None,
+        reason: str = REASON_UNKNOWN_FLOW,
     ) -> None:
         """Store the per-quarter battery flow allocation (record only, never raises).
 
         ``pre`` is the bucket state from before the quarter was applied.
-        ``measured is None`` records an all-``None`` entry with reason
-        ``unknown_flow``. Nothing reads the entry back into planning or control.
+        ``measured is None`` records an all-``None`` entry with ``reason``
+        (default ``unknown_flow``). Nothing reads the entry back into planning
+        or control.
         """
         export = self._alloc_export.pop(quarter, None)
         try:
@@ -5935,12 +5999,14 @@ class ShadowRunner:
                 soc_end_kwh=soc_end_kwh if measured is not None else None,
             )
             if measured is None:
-                record["reason"] = "unknown_flow"
+                record["reason"] = reason
             local = start.astimezone(tz if tz is not None else UTC)
             day, key = local.date().isoformat(), local.strftime("%H:%M")
             current = (evidence.get_day(day) or {}).get(SECTION_BATTERY_ALLOCATION)
             evidence.merge_section(
-                day, SECTION_BATTERY_ALLOCATION, merge_quarter(current, key, record)
+                day,
+                SECTION_BATTERY_ALLOCATION,
+                merge_allocation_quarter(current, key, record),
             )
         except Exception:
             _LOGGER.debug("Battery allocation record failed", exc_info=True)
@@ -7480,6 +7546,7 @@ class ShadowRunner:
             self.boiler_write.snapshot().get("yield_windows"),
         )
         try:
+            await self._release_on_gate_close(coordinator, now)
             boiler = getattr(inputs, "boiler", None)
             if boiler is None:
                 return
@@ -7553,8 +7620,28 @@ class ShadowRunner:
         if before != after:
             await self._persist_boiler_write(coordinator)
 
+    async def _release_on_gate_close(self, coordinator: Any, now: datetime) -> None:
+        """Release to base once when permit_boiler goes from open to closed.
+
+        Only with option ``boiler_release_on_gate_close`` (default off). The
+        edge is remembered, so a repeated closed cycle sends nothing.
+        """
+        options = ev_options(coordinator)
+        gate_open = options.get(CONF_PERMIT_BOILER) is True
+        was_open = self._boiler_gate_open
+        self._boiler_gate_open = gate_open
+        if (
+            was_open is not True
+            or gate_open
+            or options.get(CONF_BOILER_RELEASE_ON_GATE_CLOSE) is not True
+        ):
+            return
+        await self.async_release_boiler_setpoint(
+            coordinator, now, gate_close_release=True
+        )
+
     async def async_release_boiler_setpoint(
-        self, coordinator: Any, now: datetime
+        self, coordinator: Any, now: datetime, *, gate_close_release: bool = False
     ) -> None:
         """Send the base setpoint once when the EMS left a higher one; never raises.
 
@@ -7563,7 +7650,10 @@ class ShadowRunner:
         """
         try:
             base_c = self._boiler_base_c
-            if base_c is None or self.boiler_write.last_written_c is None:
+            written_c = self.boiler_write.last_written_c
+            if base_c is None or written_c is None:
+                return
+            if gate_close_release and written_c <= base_c:
                 return
             decision = (
                 Decision.YIELD
@@ -7582,6 +7672,7 @@ class ShadowRunner:
                 base_c=base_c,
                 violations=(),
                 force=True,
+                gate_close_release=gate_close_release,
             )
         except Exception:
             _LOGGER.debug("Boiler setpoint release failed", exc_info=True)

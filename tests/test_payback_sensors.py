@@ -1253,3 +1253,41 @@ def test_fallback_day_totals_equal_the_row_net_result():
     assert day.total_eur == pytest.approx(1.75)
     assert day.realized_eur == pytest.approx(1.5)
     assert day.complete is True
+
+
+# --- payback_window diagnostics block (#4937) ---
+
+
+def test_payback_window_complete_days_equal_the_sensor_sample_days():
+    from custom_components.alpha_ems_manager.diagnostics import _payback_window_block
+
+    config = {**BATTERY_CONFIG, "battery_investment_date": "2026-03-04"}
+    days = [_day(i) for i in range(6)]
+    days += [_day(6 + i, complete=False) for i in range(3)]
+    coord = _coordinator(days, config=config)
+    before = (
+        payback_reading(coord, "payback_battery", TODAY),
+        payback_attributes(coord, "payback_battery", TODAY),
+    )
+    block = _payback_window_block(coord)
+    after = (
+        payback_reading(coord, "payback_battery", TODAY),
+        payback_attributes(coord, "payback_battery", TODAY),
+    )
+    assert before == after  # the block never changes the sensor output
+    assert block["complete_days"] == block["sample_days"]
+    assert block["complete_days"] == after[1]["sample_days"] == 3
+    assert block["needed_days"] == after[1]["needed_days"]
+    assert block["invested_on"] == "2026-03-04"
+    assert block["days"][0]["date"] == "2026-03-04"
+    assert len(block["days"]) == 6  # days before the purchase date left out
+
+
+def test_payback_window_caps_at_the_trailing_window():
+    from custom_components.alpha_ems_manager.const import ROI_TRAILING_LONG_DAYS
+    from custom_components.alpha_ems_manager.diagnostics import _payback_window_block
+
+    days = [_day(i) for i in range(ROI_TRAILING_LONG_DAYS + 5)]
+    block = _payback_window_block(_coordinator(days, config=BATTERY_CONFIG))
+    assert block["complete_days"] == ROI_TRAILING_LONG_DAYS
+    assert len(block["days"]) == ROI_TRAILING_LONG_DAYS

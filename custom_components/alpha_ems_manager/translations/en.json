@@ -1011,6 +1011,7 @@
           "execution_open_row_refresh": "Execution: refresh open quarter row",
           "deadman_review_after_stop_guard": "Execution: dead-man review stop guard",
           "execution_safe_start_order": "Execution: safe start order",
+          "boiler_release_on_gate_close": "Boiler: restore base on permit close",
           "plan_quarter_start_soc_anchor": "Plan: anchor to quarter-start SoC",
           "plan_charge_keep_min_price_advantage": "Plan: keep a charging quarter",
           "airco_devices": "Airco devices"
@@ -1030,6 +1031,7 @@
           "execution_open_row_refresh": "Off by default. Open quarter row follows the LP plan view while no power is written. Needs single authority.",
           "deadman_review_after_stop_guard": "On by default. A rest value after a stop, or an inactive dispatch, is not a failed short dead-man.",
           "execution_safe_start_order": "Off by default. Plumbing only for now: nothing reads it yet, so the writes are unchanged.",
+          "boiler_release_on_gate_close": "Off by default. Closing the boiler permit sends one restore to base if the EMS left a higher setpoint.",
           "plan_quarter_start_soc_anchor": "Off by default. Reserved for a later plan-start fix (quarter-start SoC); it changes nothing yet.",
           "plan_charge_keep_min_price_advantage": "EUR/kWh, 0.0 = off (default). Keeps a charging quarter for a smaller price gain. Suggested: 0.005.",
           "airco_devices": "The airco devices (with a climate entity) that may receive a setpoint. Optional; without any nothing is sent."
