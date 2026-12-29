@@ -3720,6 +3720,9 @@ def apply_strategy(
 
 #: One quarter; a closed quarter resolves at most MAX_SAMPLE_GAP_SECONDS after it.
 _QUARTER = timedelta(minutes=15)
+#: A quarter-boundary SoC sample counts only when taken this soon after the
+#: boundary (about one call cycle); a later one would misstate the boundary.
+_ALLOC_SOC_TOLERANCE = timedelta(minutes=2)
 #: Bound on closed quarters awaiting the flow meter (a few refreshes' worth).
 _PENDING_KEEP = 8
 #: Closed holds kept waiting for their last window quarter, and the age (after
@@ -4298,6 +4301,8 @@ class ShadowRunner:
     _pv_last_sample: datetime | None = field(default=None, init=False)
     _pv_first_quarter: datetime | None = field(default=None, init=False)
     _alloc_export: dict[datetime, float] = field(default_factory=dict, init=False)
+    # Record-only: SoC (kWh) sampled at the first call inside each quarter.
+    _alloc_soc: dict[datetime, float] = field(default_factory=dict, init=False)
     _alloc_last_sample: datetime | None = field(default=None, init=False)
     #: Emergency reserve sources and floors; inert while the feature is off.
     _emergency: EmergencyReserveRuntime = field(
@@ -5692,6 +5697,7 @@ class ShadowRunner:
             if self._pv_first_quarter is None:
                 self._pv_first_quarter = current
             soc_kwh = _measured_soc_kwh(coordinator)
+            self._sample_allocation_soc(now, soc_kwh)
             capacity = getattr(
                 getattr(coordinator, "config", None), "battery_capacity_kwh", None
             )
@@ -5733,11 +5739,39 @@ class ShadowRunner:
                     )
                     if fed:
                         self._record_battery_allocation(
-                            coordinator, quarter, tz, pre, measured, share, prices
+                            coordinator,
+                            quarter,
+                            tz,
+                            pre,
+                            measured,
+                            share,
+                            prices,
+                            soc_start_kwh=self._boundary_soc(quarter),
+                            soc_end_kwh=self._boundary_soc(quarter + step),
                         )
                 quarter += step
         except Exception:
             _LOGGER.debug("Purchase value feed failed", exc_info=True)
+
+    def _sample_allocation_soc(self, now: datetime, soc_kwh: float | None) -> None:
+        """Keep the SoC of the first call inside each quarter (record only)."""
+        try:
+            if soc_kwh is None or not _finite(soc_kwh):
+                return
+            quarter = _quarter_floor(now)
+            if quarter not in self._alloc_soc and (
+                now - quarter <= _ALLOC_SOC_TOLERANCE
+            ):
+                self._alloc_soc[quarter] = float(soc_kwh)
+            horizon = quarter - timedelta(hours=2)
+            for old in [q for q in self._alloc_soc if q < horizon]:
+                del self._alloc_soc[old]
+        except Exception:
+            _LOGGER.debug("Allocation SoC sampling failed", exc_info=True)
+
+    def _boundary_soc(self, boundary: datetime) -> float | None:
+        """The SoC sampled at a quarter boundary, ``None`` when none is fresh."""
+        return self._alloc_soc.get(_quarter_floor(boundary))
 
     def _accrue_allocation_export(self, now: datetime, flows: Any) -> None:
         """Integrate the grid export per quarter for the allocation record.
@@ -5773,6 +5807,9 @@ class ShadowRunner:
         measured: Any,
         share: float | None,
         prices: tuple[float, float] | None,
+        *,
+        soc_start_kwh: float | None = None,
+        soc_end_kwh: float | None = None,
     ) -> None:
         """Store the per-quarter battery flow allocation (record only, never raises).
 
@@ -5798,6 +5835,8 @@ class ShadowRunner:
                 export if measured is not None else None,
                 None if prices is None else prices[0],
                 None if prices is None else prices[1],
+                soc_start_kwh=soc_start_kwh if measured is not None else None,
+                soc_end_kwh=soc_end_kwh if measured is not None else None,
             )
             if measured is None:
                 record["reason"] = "unknown_flow"

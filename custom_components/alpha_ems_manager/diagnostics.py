@@ -4261,6 +4261,11 @@ def _battery_flow_register_block(
         "quarters_recorded": None,
         "quarters_expected": None,
         "coverage_ratio": None,
+        # Measured battery (DC) side round-trip loss, unclamped; own coverage.
+        "loss_dc_kwh": None,
+        "loss_quarters_recorded": None,
+        "loss_coverage_ratio": None,
+        "field_labels": {"loss_dc_kwh": "measured"},
         "reason": None,
         "field_reasons": {},
     }
@@ -4268,8 +4273,11 @@ def _battery_flow_register_block(
         store = getattr(coordinator, "evidence_store", None)
         if store is None:
             block["reason"] = "no_evidence_store"
+            block["field_reasons"]["loss_dc_kwh"] = "no_evidence_store"
             return block
         tz = local.tzinfo
+        loss_total: float | None = None
+        loss_recorded = 0
         totals: dict[str, float | None] = dict.fromkeys(BATTERY_FLOW_REGISTER_FIELDS)
         recorded = 0
         first: datetime | None = None
@@ -4301,12 +4309,20 @@ def _battery_flow_register_block(
                         totals[name] = (totals[name] or 0.0) + float(value)
                         known = True
                 recorded += known
+                loss = entry.get("loss_dc_kwh")
+                if (
+                    isinstance(loss, (int, float))
+                    and not isinstance(loss, bool)
+                    and math.isfinite(loss)
+                ):
+                    loss_total = (loss_total or 0.0) + float(loss)
+                    loss_recorded += 1
             day += timedelta(days=1)
         if first is None:
             block["reason"] = "no_quarters"
             block["quarters_expected"] = None
             block["field_reasons"] = dict.fromkeys(
-                BATTERY_FLOW_REGISTER_FIELDS, "no_quarters"
+                (*BATTERY_FLOW_REGISTER_FIELDS, "loss_dc_kwh"), "no_quarters"
             )
             return block
         year_start = datetime(local.year, 1, 1, tzinfo=tz)
@@ -4327,6 +4343,14 @@ def _battery_flow_register_block(
             block[name] = None if value is None else round(value, 4)
             if value is None:
                 block["field_reasons"][name] = "no_known_figures"
+        block["loss_quarters_recorded"] = loss_recorded
+        block["loss_coverage_ratio"] = (
+            round(loss_recorded / expected, 4) if expected else None
+        )
+        if loss_total is None:
+            block["field_reasons"]["loss_dc_kwh"] = "no_known_figures"
+        else:
+            block["loss_dc_kwh"] = round(loss_total, 4)
         if recorded == 0:
             block["reason"] = "no_known_figures"
         return block
