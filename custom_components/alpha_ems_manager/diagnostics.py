@@ -3036,9 +3036,10 @@ def _pv_evidence_report(history: Any, today: date) -> dict[str, Any]:
         "issued_total_kwh": None if snapshot is None else snapshot.total_kwh,
         "comparison": pv_error_metrics(snapshot, outcome),
         "adaptive_correction": (
-            "none. Phase 5 records what was forecast and what was measured and "
-            "computes no correction, no bias term and no dampening of its own, so "
-            "a bad day cannot change the next day's forecast"
+            "the Phase 5 recorder (snapshots and outcomes) computes no correction "
+            "of its own. the live PV series is corrected elsewhere: first by the "
+            "learned day-part factor, then by the bias factor. comparison scores "
+            "the RAW issued series, before those corrections"
         ),
     }
 
