@@ -83,6 +83,8 @@ cards:
     name: Net return this month
 ```
 
+The integration also has the sensors `sensor.<device>_net_return_this_week` (from Monday) and `sensor.<device>_net_return_this_year` (from 1 January). They use the same cash definition as the month sensor, are not on the generated dashboard, and can be added with the same `statistic` card. See `docs/ems-ng/FINANCIAL_DEFINITIONS.md` for the benefit per day, week, month and year.
+
 The "Expected today and tomorrow" view also has an "Expected EV charging" card. While no car is connected or the charging pattern is not reliable yet, the sensors stay unknown on purpose and the card prints the reason (`unavailable_reason_text`, with `unavailable_reason` as fallback) instead of a bare unknown.
 
 ## Entities that are not part of the integration

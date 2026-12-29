@@ -57,6 +57,15 @@ import), `row_balance_residual_kwh` (the finance row's own closure: PV + import
 - A euro column (`meter_basis_eur`) is printed only with `--price-eur-kwh`;
   there is no assumed price.
 
+## Export check in the diagnostics report
+
+`finance_days.import_energy_check` also measures the export side per day:
+`p1_export_delta_kwh` (the P1 export counter, hourly statistics),
+`row_export_kwh`, `export_difference_kwh` (row minus P1) and `export_reason`.
+A missing counter or row value is `null` with a reason, never 0. It reads the
+same counters as the import side in one executor-based statistics read, and it
+is record-only (shadow).
+
 ### Acceptance re-run on a real snapshot
 
 ```

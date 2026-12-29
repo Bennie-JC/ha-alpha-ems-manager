@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **53 sensoren, twee binaire sensoren, één keuze-entiteit, één tijd en twee schakelaars** aan — samen 59 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning) en de bestemmingstoelichting-sensor (alleen met de optie EV-schaduw gezamenlijk)).
+**In één zin:** Alpha EMS maakt **55 sensoren, twee binaire sensoren, één keuze-entiteit, één tijd en twee schakelaars** aan — samen 61 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning) en de bestemmingstoelichting-sensor (alleen met de optie EV-schaduw gezamenlijk)).
 
-<!-- entity-count: 59 -->
+<!-- entity-count: 61 -->
 
 ## Waarom dit belangrijk is
 
@@ -705,6 +705,8 @@ nooit `0`.
 | Fallback reason | `sensor.alpha_ems_fallback_reason` | — | `unknown` als er geen terugval is |
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | totaal, reset om lokale middernacht |
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | totaal, reset op de eerste van de maand om lokale middernacht; attributes `wear_basis` (`sealed_per_day+current_rate_open_days`: each sealed day keeps its stored wear, only open days use the current wear rate), `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated): the figure is the saving against a house without a battery, not a cash balance, and `soc_adjust_eur` / `soc_revaluation_eur` are a theoretical stored-energy value |
+| Net return this week | `sensor.alpha_ems_net_return_this_week` | EUR | totaal, reset op maandag om lokale middernacht; het gerealiseerde geld (zonder herwaardering van opgeslagen energie, zelfde definitie als de maandsensor) van de afgesloten dagen van de week plus vandaag; attributen `incomplete_minutes`, `soc_revaluation_eur`, `wear_basis` (`sealed_per_day+open_day_cash`), `baseline` (`house_without_battery`) en `basis` (`sealed_days+open_day`) |
+| Net return this year | `sensor.alpha_ems_net_return_this_year` | EUR | totaal, reset op 1 januari om lokale middernacht; het gerealiseerde geld van de afgesloten dagen van het jaar plus vandaag, dezelfde attributen als de weeksensor; afgesloten dagen ouder dan de bewaartermijn zijn niet beschikbaar, de waarde dekt dan minder dagen |
 | Start advice | `sensor.alpha_ems_start_advice` | tijdstip | het geadviseerde starttijdstip van een flexibele last; attributen `end`, `cost_eur`, `saving_eur`; niet beschikbaar zonder advies; alleen aangemaakt als een apparaat de rol uitstelbaar heeft |
 | Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | doorvoer gedeeld door tweemaal de geconfigureerde nominale capaciteit (het plan alleen als terugval); een benadering, geen maat voor batterijgezondheid |
 | Forecastfouttrend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-daagse MAE van de actieve voorspeller; attributen bevatten MAE en bias over 24 u / 7 d / 30 d, de weektrend (max 12 weken) en aantallen; onbekend bij te weinig data. De load- en COP-sensor blijven onbekend met `unavailable_reason` `no_challenger_forecast` tot er een challenger-voorspelling is uitgegeven (`comparison_disabled` als de vergelijking bewust uit staat); de PV-sensor blijft onbekend met `no_pv_forecast_issued` tot er een PV-voorspelling is uitgegeven |

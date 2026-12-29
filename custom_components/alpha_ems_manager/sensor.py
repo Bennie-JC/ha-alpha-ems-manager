@@ -203,6 +203,8 @@ from .const import (
     SENSOR_NG_FALLBACK_REASON,
     SENSOR_NG_NET_RETURN_MONTH,
     SENSOR_NG_NET_RETURN_TODAY,
+    SENSOR_NG_NET_RETURN_WEEK,
+    SENSOR_NG_NET_RETURN_YEAR,
     SENSOR_NG_NEXT_ACTION,
     SENSOR_NG_PLAN_HORIZON,
     SENSOR_NG_PLAN_NET_COST,
@@ -1163,16 +1165,21 @@ def _round3(value: float | None) -> float | None:
 
 
 NET_RETURN_MONTH_WEAR_BASIS = "sealed_per_day+current_rate_open_days"
+#: Week and year are sums of sealed days (stored wear each) plus the open day.
+NET_RETURN_PERIOD_BASIS = "sealed_days+open_day"
+NET_RETURN_PERIOD_WEAR_BASIS = "sealed_per_day+open_day_cash"
+_NET_RETURN_KEYS_BY_FIELD = {
+    "net_today": SENSOR_NG_NET_RETURN_TODAY,
+    "net_month": SENSOR_NG_NET_RETURN_MONTH,
+    "net_week": SENSOR_NG_NET_RETURN_WEEK,
+    "net_year": SENSOR_NG_NET_RETURN_YEAR,
+}
 
 
 def _ng_net_return_attributes(
     field: str,
 ) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
-    key = (
-        SENSOR_NG_NET_RETURN_MONTH
-        if field == "net_month"
-        else SENSOR_NG_NET_RETURN_TODAY
-    )
+    key = _NET_RETURN_KEYS_BY_FIELD[field]
     value_fn = _ng_field(f"{field}_eur")
 
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -1185,6 +1192,11 @@ def _ng_net_return_attributes(
         extra = last_campaign_trade_fields(coordinator) if field == "net_month" else {}
         if field == "net_month":
             extra = {**extra, "wear_basis": NET_RETURN_MONTH_WEAR_BASIS}
+        if field in ("net_week", "net_year"):
+            extra = {
+                "wear_basis": NET_RETURN_PERIOD_WEAR_BASIS,
+                "basis": NET_RETURN_PERIOD_BASIS,
+            }
         snapshot = _insight(coordinator)
         if snapshot is None:
             return extra
@@ -1324,13 +1336,20 @@ def _battery_throughput_attributes(coordinator: AlphaEmsCoordinator) -> dict[str
     )
 
 
-def _ng_last_reset(monthly: bool) -> Callable[[AlphaEmsCoordinator], datetime | None]:
-    """Local midnight of today or of the first of the month.
+def _ng_last_reset(
+    monthly: bool | str,
+) -> Callable[[AlphaEmsCoordinator], datetime | None]:
+    """Local midnight of today, Monday, the first of the month or of the year.
+
+    ``monthly`` is a bool (month or day) or ``"week"`` / ``"year"``.
 
     Read from the insight snapshot, where it is set in the same cycle as the
     value; never derived from the clock at read time.
     """
-    field = "net_month_reset" if monthly else "net_today_reset"
+    if isinstance(monthly, str):
+        field = f"net_{monthly}_reset"
+    else:
+        field = "net_month_reset" if monthly else "net_today_reset"
 
     def last_reset(coordinator: AlphaEmsCoordinator) -> datetime | None:
         snapshot = _insight(coordinator)
@@ -4486,6 +4505,28 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         value_fn=_ng_field("net_month_eur"),
         attributes_fn=_ng_net_return_attributes("net_month"),
         last_reset_fn=_ng_last_reset(True),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_NG_NET_RETURN_WEEK,
+        name="Net return this week",
+        icon="mdi:cash-plus",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement=CURRENCY_EURO,
+        state_class=SensorStateClass.TOTAL,
+        value_fn=_ng_field("net_week_eur"),
+        attributes_fn=_ng_net_return_attributes("net_week"),
+        last_reset_fn=_ng_last_reset("week"),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_NG_NET_RETURN_YEAR,
+        name="Net return this year",
+        icon="mdi:cash-plus",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement=CURRENCY_EURO,
+        state_class=SensorStateClass.TOTAL,
+        value_fn=_ng_field("net_year_eur"),
+        attributes_fn=_ng_net_return_attributes("net_year"),
+        last_reset_fn=_ng_last_reset("year"),
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_START_ADVICE_TIME,

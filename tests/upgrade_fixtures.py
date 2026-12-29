@@ -41,6 +41,8 @@ KNOWN_OPTIONAL_SENSOR_KEYS: frozenset[str] = frozenset(
         "ng_solve_time",
         "ng_net_return_today",
         "ng_net_return_month",
+        "ng_net_return_week",
+        "ng_net_return_year",
         "ng_start_advice_time",
         "ng_equivalent_cycles_today",
         "expected_net_import",

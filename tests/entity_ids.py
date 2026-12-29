@@ -75,6 +75,8 @@ ALL_ENTITY_IDS = (
     "sensor.alpha_ems_battery_efficiency",
     "sensor.alpha_ems_net_return_today",
     "sensor.alpha_ems_net_return_this_month",
+    "sensor.alpha_ems_net_return_this_week",
+    "sensor.alpha_ems_net_return_this_year",
     # Added later: throughput and equivalent cycles (#247). The start advice sensor
     # (#249) needs a deferrable device, so it is not in this default set (#2060).
     "sensor.alpha_ems_equivalent_cycles_today",

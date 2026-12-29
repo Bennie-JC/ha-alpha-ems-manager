@@ -422,8 +422,8 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # default battery payback sensor (#2818), 57 -> 60 with the EV target SoC
     # number, the departure time (#3880) and the central climate switch (#3932),
     # 60 -> 61 with the EV status sensor (#3952), 61 -> 60 without the EV target
-    # number (#4264).
-    assert len(created) == 60
+    # number (#4264), 60 -> 62 with the net return week and year sensors (#4876).
+    assert len(created) == 62
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
@@ -875,6 +875,18 @@ NG_CONTRACT: dict[str, dict[str, object]] = {
         "device_class": "monetary",
         "state_class": "total",
     },
+    "ng_net_return_week": {
+        "entity_id": "sensor.alpha_ems_net_return_this_week",
+        "unit": "EUR",
+        "device_class": "monetary",
+        "state_class": "total",
+    },
+    "ng_net_return_year": {
+        "entity_id": "sensor.alpha_ems_net_return_this_year",
+        "unit": "EUR",
+        "device_class": "monetary",
+        "state_class": "total",
+    },
     "ng_equivalent_cycles_today": {
         "entity_id": "sensor.alpha_ems_equivalent_cycles_today",
         "unit": "cycles",
@@ -886,7 +898,7 @@ NG_CONTRACT: dict[str, dict[str, object]] = {
 
 def test_ng_contract_covers_exactly_the_insight_sensors() -> None:
     """The table below pins all eleven ``ng_*`` sensors and no other."""
-    assert len(NG_CONTRACT) == 13
+    assert len(NG_CONTRACT) == 15
     assert {row["entity_id"] for row in NG_CONTRACT.values()} == INSIGHT_ENTITIES
 
 

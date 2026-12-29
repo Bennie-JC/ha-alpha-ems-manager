@@ -432,13 +432,18 @@ PRICE_KEYS = frozenset({"import_price", "export_price"})
 
 #: Net-return sensor keys, and the battery throughput and cycles keys, that
 #: ``unavailable_reason`` explains from the insight snapshot.
-NET_RETURN_KEYS = frozenset({"ng_net_return_today", "ng_net_return_month"})
+NET_RETURN_KEYS = frozenset(
+    {
+        "ng_net_return_today",
+        "ng_net_return_month",
+        "ng_net_return_week",
+        "ng_net_return_year",
+    }
+)
 #: Financial sensors that stay unknown while the supplier terms are unconfirmed.
 #: The allow-list: the only keys that may carry ``tariffs_unconfirmed``.
 EXPECTED_ENERGY_COST_KEY = "expected_energy_cost"
-TARIFF_DEPENDENT_KEYS = frozenset(
-    {EXPECTED_ENERGY_COST_KEY, "ng_net_return_today", "ng_net_return_month"}
-)
+TARIFF_DEPENDENT_KEYS = frozenset({EXPECTED_ENERGY_COST_KEY, *NET_RETURN_KEYS})
 THROUGHPUT_KEY = "battery_throughput"
 CYCLES_KEY = "ng_equivalent_cycles_today"
 
