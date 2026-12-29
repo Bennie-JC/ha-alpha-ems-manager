@@ -6686,9 +6686,20 @@ def _executed_quarter_block(monkeypatch, action, kwh=-1.78, reason=None):
 def test_practice_evidence_counts_executed_export_quarter(monkeypatch):
     block = _executed_quarter_block(monkeypatch, "export")
     assert block["counts_today"]["planned_discharge_executed"] == 1
+    assert block["counts_today"]["planned_discharge_partial"] == 0
     event = block["events"][0]
     assert event["kind"] == "planned_discharge_executed"
     assert event["evidence"]["planned_action"] == "export"
+
+
+def test_practice_evidence_books_partial_export_quarter(monkeypatch):
+    block = _executed_quarter_block(monkeypatch, "export", kwh=-0.34)
+    assert block["counts_today"]["planned_discharge_executed"] == 0
+    assert block["counts_today"]["planned_discharge_partial"] == 1
+    event = block["events"][0]
+    assert event["kind"] == "planned_discharge_partial"
+    assert event["evidence"]["ratio"] == 0.17
+    assert event["evidence"]["min_ratio"] == 0.5
 
 
 def test_practice_evidence_still_counts_discharge_and_skips_others(monkeypatch):
