@@ -153,3 +153,41 @@ def test_legacy_day_record_loads_without_comfort_fields() -> None:
     assert (again.comfort_covered_s, again.comfort_below_s) == (100.0, 40.0)
     junk = DayRecord.from_dict(date(2026, 6, 1), {**legacy, "cc": "x", "cb": -1}, "UTC")
     assert junk is not None and junk.comfort_covered_s is None
+
+
+def test_comfort_counter_silent_sensor_adds_no_coverage(
+    setup_integration: MockConfigEntry,
+) -> None:
+    """Unchanged state and stamp over many ticks credit nothing after the last
+    new accepted sample, even when another caller fed that sample first."""
+    coordinator = setup_integration.runtime_data
+    object.__setattr__(coordinator.config, "boiler_temperature_entity", SENSOR)
+    start = datetime(2026, 6, 1, 10, 0, tzinfo=UTC)
+    for minute, value in enumerate((50.0, 50.5, 51.0)):
+        coordinator.hass.states.async_set(SENSOR, str(value))
+        # The quarter-close and runner paths read the sensor too.
+        coordinator.filtered_boiler_temp_c(SENSOR)
+        coordinator._note_boiler_comfort(start + timedelta(minutes=minute))
+    record = coordinator.store.days[dt_util.as_local(start).date()]
+    assert record.comfort_covered_s == 120.0
+    for minute in range(3, 33):
+        coordinator._note_boiler_comfort(start + timedelta(minutes=minute))
+    assert record.comfort_covered_s == 120.0
+    assert record.comfort_below_s == 0.0
+
+
+def test_comfort_counter_held_back_distinct_sample_is_not_credited(
+    setup_integration: MockConfigEntry,
+) -> None:
+    coordinator = setup_integration.runtime_data
+    object.__setattr__(coordinator.config, "boiler_temperature_entity", SENSOR)
+    start = datetime(2026, 6, 1, 10, 0, tzinfo=UTC)
+    for minute, value in enumerate((50.0, 50.5, 51.0, 20.0)):
+        coordinator.hass.states.async_set(SENSOR, str(value))
+        coordinator._note_boiler_comfort(start + timedelta(minutes=minute))
+    record = coordinator.store.days[dt_util.as_local(start).date()]
+    assert record.comfort_covered_s == 120.0
+    for minute in range(4, 10):  # the held-back 20 C state stays, unchanged
+        coordinator._note_boiler_comfort(start + timedelta(minutes=minute))
+    assert record.comfort_covered_s == 120.0
+    assert record.comfort_below_s == 0.0

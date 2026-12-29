@@ -3782,6 +3782,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: The one filter of the boiler temperature (sampling and planner).
         self.boiler_temp_filter = BoilerTempFilter()
         self._comfort_last_credit: datetime | None = None
+        self._comfort_seen_accepted = 0
         self._role_accumulators: dict[str, QuarterAccumulator] = {}
         #: Measured battery power, integrated so Stage B can read delivered energy
         #: *within* a quarter rather than waiting for one to close.
@@ -15945,21 +15946,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _note_boiler_comfort(self, moment: datetime) -> None:
         """Count shadow comfort seconds from the filtered boiler temperature.
 
-        Only a sample the shared filter accepted credits time (a held-back
-        outlier never does): the seconds since the previous credit, capped at
-        ``BOILER_COMFORT_MAX_GAP_S``, go to the day's covered seconds and, under
-        ``boiler_t_min_c``, to its below seconds. Counting only; never raises.
+        Only a new sample the shared filter accepted credits time (a held-back
+        outlier or an unchanged, repeated one never does): the seconds since
+        the previous credit, capped at ``BOILER_COMFORT_MAX_GAP_S``, go to the
+        day's covered seconds and, under ``boiler_t_min_c``, to its below
+        seconds. Counting only; never raises.
         """
         try:
             last = self._comfort_last_credit
-            if (
-                self.filtered_boiler_temp_c(
-                    getattr(self.config, "boiler_temperature_entity", None)
-                )
-                is None
-                or not self.boiler_temp_filter.last_accepted
-            ):
-                return
+            self.filtered_boiler_temp_c(
+                getattr(self.config, "boiler_temperature_entity", None)
+            )
+            count = self.boiler_temp_filter.accepted_count
+            if count == self._comfort_seen_accepted:
+                return  # no new accepted sample: a silent sensor adds nothing
+            self._comfort_seen_accepted = count
             self._comfort_last_credit = moment
             if last is None or moment <= last:
                 return

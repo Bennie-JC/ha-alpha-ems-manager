@@ -36,16 +36,18 @@ class BoilerTempFilter:
         self._accepted: list[float] = []
         self._pending: list[float] = []
         self._last_stamp: Any = None
-        self._last_accepted = False
+        self._accepted_count = 0
 
     @property
-    def last_accepted(self) -> bool:
-        """Whether the newest distinct valid sample was accepted, not held back.
+    def accepted_count(self) -> int:
+        """How many samples were accepted so far (never held-back or repeated).
 
-        A repeated ``stamp`` keeps that sample's verdict and an invalid sample
-        leaves it as it was. Read-only: the filtered values do not depend on it.
+        A repeated ``stamp`` does not add to it, so a reader that compares it
+        with its last seen value credits each accepted sample exactly once,
+        whichever caller fed it. Read-only: the filtered values do not depend
+        on it.
         """
-        return self._last_accepted
+        return self._accepted_count
 
     @property
     def value(self) -> float | None:
@@ -65,14 +67,13 @@ class BoilerTempFilter:
             self._last_stamp = stamp
         if len(self._accepted) < self._window:
             self._accepted.append(value)
-            self._last_accepted = True
+            self._accepted_count += 1
             return value
         if abs(value - median(self._accepted)) <= self._jump_k:
             self._accepted = [*self._accepted[1:], value]
             self._pending = []
-            self._last_accepted = True
+            self._accepted_count += 1
             return value
-        self._last_accepted = False
         self._pending = [*self._pending, value][-self._window :]
         if (
             len(self._pending) >= self._window
@@ -80,6 +81,6 @@ class BoilerTempFilter:
         ):
             self._accepted = list(self._pending)
             self._pending = []
-            self._last_accepted = True
+            self._accepted_count += 1
             return value
         return self.value
