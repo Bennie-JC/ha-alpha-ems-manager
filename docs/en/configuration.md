@@ -751,6 +751,17 @@ The option only removes holds. The emergency reserve floor, the inverter's own 1
 
 The probe measures why the battery can stay above the reserve in the evening; it proves no fix. The reserve, the inverter's own 10 % discharge cutoff and the registers are never touched. The record is `write_feasibility.evening_hold_probe` in the diagnostics.
 
+### Planner variants (`planner_variant_shadow`)
+
+**Default: off.** Advanced options. Mode: shadow: nothing a variant computes is ever applied.
+
+| | |
+|---|---|
+| **OFF** | No extra solve happens; the plan and the diagnostics are as before. |
+| **ON** | After each successful planner run the same problem is solved once per registered variant, in the executor with a time limit of 10 seconds. Per variant the diagnostics record the status, the solve time, an estimated euro difference and the number of quarters whose net battery energy differs from the plan in use. Without a registered variant nothing is solved. |
+
+The euro figure is a flat-price estimate, not a bound. The reserve, the inverter's own 10 % discharge cutoff and the registers are never touched. The record is `write_feasibility.planner_variant_shadow` in the diagnostics and lives in memory only.
+
 ### Battery investment (gross)
 
 **What do I enter?** What your battery cost, including tax and installation.

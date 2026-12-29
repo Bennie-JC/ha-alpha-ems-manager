@@ -6661,6 +6661,10 @@ DEFAULT_SERIALIZE_CONTROL_WRITES: Final = True
 #: Shadow probe: re-solve the LP in four variants after each run (never applied).
 CONF_EVENING_HOLD_PROBE: Final = "evening_hold_probe"
 DEFAULT_EVENING_HOLD_PROBE: Final = False
+#: Shadow planner variants: re-solve the live problem once per registered variant
+#: after each plan and record numbers only (never applied).
+CONF_PLANNER_VARIANT_SHADOW: Final = "planner_variant_shadow"
+DEFAULT_PLANNER_VARIANT_SHADOW: Final = False
 PRICE_SOURCE_NORDPOOL: Final = "nordpool"
 PRICE_SOURCE_ENERGYCHARTS: Final = "energycharts"
 PRICE_SOURCE_ENTSOE: Final = "entsoe"
