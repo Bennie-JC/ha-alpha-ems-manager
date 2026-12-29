@@ -1374,6 +1374,8 @@ POST_STOP_PEAK_FLAG_W: Final = 2000
 MAX_POST_STOP_PEAKS_REMEMBERED: Final = 32
 #: Quiet time (s) below the plan ceiling that closes a shadow ``mid`` peak record.
 MID_PEAK_QUIET_S: Final = 10
+#: Largest SoC-reserve margin (pp) that counts as a hold (shadow hold peaks).
+HOLD_MARGIN_MAX_PP: Final = 5.0
 #: Bound of the ``execution.stop_hold_gap`` records (shadow, recorded with
 #: ``execution_post_stop_peak_shadow``).
 MAX_STOP_HOLD_GAPS_REMEMBERED: Final = 20
