@@ -4261,8 +4261,13 @@ def as_dict(
     mode: str,
     executed: bool,
     objective: tuple[float, str] | None = None,
+    running_row_kw: float | None = None,
 ) -> dict[str, Any]:
     """Return the diagnostics view of one decision.
+
+    ``running_row_kw`` is the export power of the running quarter's open plan
+    row (diagnostics only; the caller owns the plan), published beside
+    ``rolling_required_kw`` so a reader sees which figure is the basis.
 
     Bounded scalars only, and every Stage-A expectation sits beside what actually
     happened -- a deviation should be readable rather than something a reader has
@@ -4393,6 +4398,17 @@ def as_dict(
                 "stage_a_mean_kw": None if target is None else target.average_power_kw,
                 "stage_a_first_kw": None if target is None else target.first_power_kw,
                 "rolling_required_kw": round(demand.rolling_kw, 3),
+                # Which figure ``rolling_required_kw`` is, and what the running
+                # quarter's open plan row asked, so the two can be compared.
+                "basis": (
+                    "campaign_window_rolling"
+                    if target is not None
+                    and target.intent == EXECUTION_INTENT_NET_EXPORT
+                    else None
+                ),
+                "running_row_kw": (
+                    0.0 if running_row_kw is None else round(running_row_kw, 3)
+                ),
                 "headroom_ceiling_kw": (
                     None if demand.ceiling_kw is None else round(demand.ceiling_kw, 3)
                 ),

@@ -8428,6 +8428,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return True
         return bool(self._quarter_power_samples > 0 or self._quarter_battery_kwh != 0.0)
 
+    def _running_row_export_kw(self, now: datetime) -> float | None:
+        """Return the export power of the running quarter's open row, or None.
+
+        Diagnostics only: ``grid_export_target_kwh * 4`` of the row covering
+        ``now`` in a net-export plan. Read-only.
+        """
+        plan = self._plan
+        if plan is None or plan.intent != EXECUTION_INTENT_NET_EXPORT:
+            return None
+        row = plan.row_covering(now)
+        if row is None:
+            return None
+        return row.grid_export_target_kwh * 4
+
     @callback
     def _refresh_open_quarter_row(
         self, now: datetime, *, export_only: bool = False
@@ -19131,6 +19145,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             mode=mode,
             executed=False,
             objective=self._objective_progress(plan),
+            running_row_kw=self._running_row_export_kw(now),
         )
         report["actual_balance"] = self._execution_actuals(plan)
         report["safety"] = {
