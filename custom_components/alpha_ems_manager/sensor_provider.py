@@ -21,10 +21,14 @@ from homeassistant.util import dt as dt_util
 
 from . import storage_reader as _storage_reader
 from .const import (
+    CONF_EV_CONTROL_STAGE,
     CONF_USER_TERMS,
+    DEFAULT_EV_CONTROL_STAGE,
+    EV_CONTROL_STAGE_SHADOW,
     ROI_MIN_SAMPLE_DAYS,
     ROI_TRAILING_LONG_DAYS,
     ROI_UNAVAILABLE_NO_HISTORY,
+    SENSOR_NG_DESTINATION_EXPLANATION,
     resolve_battery_investment,
 )
 from .data_provider.reasons import (
@@ -713,6 +717,69 @@ def ev_not_connected(coordinator: Any) -> bool:
         return view is not None and view.reason == _EV_REASON_NOT_CONNECTED
     except Exception:
         return False
+
+
+#: Classes of an empty (unknown or unavailable) sensor in the diagnostics.
+CLASS_EXPECTED_EMPTY = "expected_empty"
+CLASS_FAULT = "fault"
+
+#: Reason codes that make an empty sensor expected, per key group. Any code
+#: that is not listed is a fault. ``not_planned`` on an EV plan key is
+#: conditional and handled in ``classify_empty``.
+EXPECTED_EMPTY_REASONS: dict[str, frozenset[str]] = {
+    "payback": frozenset({REASON_INSUFFICIENT_HISTORY}),
+    "ev_plan": frozenset(
+        {
+            REASON_NOT_CONNECTED,
+            REASON_EV_SHADOW_ONLY,
+            REASON_PATTERN_UNRELIABLE,
+            REASON_NOT_CONFIGURED,
+        }
+    ),
+    "ev_expected": frozenset(
+        {REASON_NOT_CONNECTED, REASON_EV_SHADOW_ONLY, REASON_PATTERN_UNRELIABLE}
+    ),
+    "destination": frozenset(
+        {
+            REASON_SHADOW_JOINT_PENDING,
+            REASON_RECOGNITION_NOT_OK,
+            REASON_NO_EV_SPEC,
+        }
+    ),
+}
+
+
+def _empty_group(key: str) -> str | None:
+    if key in PAYBACK_KEYS:
+        return "payback"
+    if key in EV_PLAN_KEYS:
+        return "ev_plan"
+    if key in EV_EXPECTED_KEYS:
+        return "ev_expected"
+    if key == SENSOR_NG_DESTINATION_EXPLANATION:
+        return "destination"
+    return None
+
+
+def classify_empty(coordinator: Any, key: str, reason_code: str | None) -> str:
+    """Return ``expected_empty`` or ``fault`` for an empty sensor; never raises."""
+    try:
+        group = _empty_group(key)
+        if group is None or not reason_code:
+            return CLASS_FAULT
+        if reason_code in EXPECTED_EMPTY_REASONS[group]:
+            return CLASS_EXPECTED_EMPTY
+        if group == "ev_plan" and reason_code == REASON_NOT_PLANNED:
+            from .ems_runner import ev_options
+
+            stage = ev_options(coordinator).get(
+                CONF_EV_CONTROL_STAGE, DEFAULT_EV_CONTROL_STAGE
+            )
+            if ev_not_connected(coordinator) or stage == EV_CONTROL_STAGE_SHADOW:
+                return CLASS_EXPECTED_EMPTY
+    except Exception:
+        return CLASS_FAULT
+    return CLASS_FAULT
 
 
 def _plan_sensor_reason(coordinator: Any, key: str) -> str:
@@ -1432,7 +1499,7 @@ def payback_attributes(
         total_investment = (
             math.fsum(investments[d] or 0.0 for d in returns) if returns else None
         )
-        return {
+        total_attributes = {
             "devices_included": included,
             "basis": "net_return_after_wear",
             "devices_without_investment": sorted(
@@ -1489,6 +1556,12 @@ def payback_attributes(
                 else None,
             ),
         }
+        _add_history_status(
+            total_attributes,
+            payback_reading(coordinator, key, today),
+            min((r.sample_days for r in returns.values()), default=0),
+        )
+        return total_attributes
     one = returns.get(device)
     residual = one.residual_value if one is not None else None
     payback = one.payback_days if one is not None else None
@@ -1536,7 +1609,31 @@ def payback_attributes(
         # window), not ``sealed_days``; progress towards the minimum.
         attributes["sample_days"] = one.sample_days
         attributes["needed_days"] = ROI_MIN_SAMPLE_DAYS
+    _add_history_status(
+        attributes,
+        payback,
+        one.sample_days if one is not None else 0,
+    )
     return attributes
+
+
+def _add_history_status(
+    attributes: dict[str, Any], payback: Reading | None, days_collected: int
+) -> None:
+    """Say ``insufficient_history`` with the day counts while the state is None.
+
+    The state stays ``None`` (a numeric sensor with a unit cannot hold text).
+    Also set when only the seasonal payback lacks history. Display only.
+    """
+    if payback is not None and payback.value is not None:
+        return
+    if (
+        getattr(payback, "reason", None) == REASON_INSUFFICIENT_HISTORY
+        or attributes.get("payback_seasonal_reason") == REASON_INSUFFICIENT_HISTORY
+    ):
+        attributes["history_status"] = REASON_INSUFFICIENT_HISTORY
+        attributes["history_days_collected"] = days_collected
+        attributes["history_days_needed"] = ROI_MIN_SAMPLE_DAYS
 
 
 def _counted_complete_days(coordinator: Any, device: str) -> int:

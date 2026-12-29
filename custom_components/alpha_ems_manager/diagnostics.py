@@ -5843,6 +5843,78 @@ def _boiler_shadow_exit_checks(
     )
 
 
+def _sensor_states_block(coordinator: Any) -> dict[str, Any]:
+    """Map every empty sensor key to its reason code and class (read only).
+
+    Only sensor keys, reason codes and classes: no entity ids, no values.
+    Never raises; a sensor that cannot be read is skipped.
+    """
+    from . import sensor as sensor_module
+    from .sensor_provider import (
+        CLASS_EXPECTED_EMPTY,
+        CLASS_FAULT,
+        classify_empty,
+        unavailable_reason,
+    )
+
+    entries: dict[str, dict[str, Any]] = {}
+    try:
+        descriptions = (
+            *sensor_module.SENSORS,
+            *sensor_module.EV_PLAN_SENSORS,
+            *sensor_module.EMERGENCY_RESERVE_SENSORS,
+            *sensor_module.STEERING_SENSORS,
+            *sensor_module.OUTAGE_SENSORS,
+            *sensor_module.EXPECTATION_SENSORS,
+            *sensor_module.EXPECTATION_TOTAL_SENSORS,
+            *sensor_module.EXPECTATION_EV_DAY_SENSORS,
+            sensor_module.EXPECTATION_EV_SENSOR,
+            sensor_module.EXPECTATION_HEATING_COOLING_SENSOR,
+            sensor_module.EXPECTATION_BOILER_SENSOR,
+            *sensor_module.FORECAST_ERROR_TREND_SENSORS,
+        )
+    except Exception:
+        descriptions = ()
+    for description in descriptions:
+        try:
+            available = description.available_fn is None or bool(
+                description.available_fn(coordinator)
+            )
+            if available:
+                try:
+                    value = description.value_fn(coordinator)
+                except Exception:
+                    value = None
+                if value is not None:
+                    continue
+            code = None
+            if available:
+                attrs = (
+                    {}
+                    if description.attributes_fn is None
+                    else dict(description.attributes_fn(coordinator))
+                )
+                code = attrs.get("unavailable_reason")
+                if code is None:
+                    reason = unavailable_reason(coordinator, description.key)
+                    code = None if reason is None else reason["code"]
+            if available:
+                klass = classify_empty(coordinator, description.key, code)
+            else:
+                klass = CLASS_FAULT  # state unavailable
+            entries[description.key] = {"reason": code, "classification": klass}
+        except Exception:
+            continue
+    classes = [e["classification"] for e in entries.values()]
+    return {
+        "sensors": entries,
+        "counts": {
+            CLASS_EXPECTED_EMPTY: classes.count(CLASS_EXPECTED_EMPTY),
+            CLASS_FAULT: classes.count(CLASS_FAULT),
+        },
+    }
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: AlphaEmsConfigEntry
 ) -> dict[str, Any]:
@@ -5926,6 +5998,7 @@ async def async_get_config_entry_diagnostics(
     report: dict[str, Any] = {
         "price_source": _price_source_report(coordinator),
         "health": summarize(getattr(coordinator, "health_results", None)),
+        "sensor_states": _sensor_states_block(coordinator),
         "entry": _entry_block(entry),
         "options": _options_block(entry),
         "integration": {

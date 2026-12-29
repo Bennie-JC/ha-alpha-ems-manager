@@ -142,6 +142,8 @@ async def test_diagnostics_report_every_documented_section(
         "steering",
         # Installation health checks: status, counts and failing check ids.
         "health",
+        # Empty sensors with reason code and class (expected_empty or fault).
+        "sensor_states",
         # Where wear, minimum trade gain and grid margin came from (#1712).
         "parameter_provenance",
         # The one wear value (EUR per DC kWh) and its basis.

@@ -1101,3 +1101,23 @@ The top-level `plan_publications` block lists the newest published plan targets 
 The `payback_window` block lists every counted sealed battery day in the payback window (diagnostics only; the payback figure, the sealing and the plan do not change). It follows the same battery device, the same purchase-date filter and the same trailing window as `sensor.alpha_ems_manager_payback_battery`. Block keys: `days`, `sample_days`, `complete_days` (equal to `sample_days`, the complete days the sensor counts), `needed_days` and `invested_on` (the purchase date used, or `null`). Each entry of `days` has `date`, `complete`, `incomplete_minutes` and `reasons`. `reasons` is minutes per cause and is `{}` for a complete day: `measurement_gap` (flows lost or older than the maximum flow gap, restarts included), `unpriced_quarter` (a quarter without a known price) and `unattributed` (minutes without a recorded cause, for example a day sealed before this field existed, or the remainder when the recorded causes are lower than `incomplete_minutes`). If the block cannot be built it shows an `error` entry instead.
 
 The top-level `export_row_trace` key is a shadow record (it never changes a published target or a decision). When the plan step of the running quarter exports, it says what became of that quarter's row: `row_class` is `absent` (no row for the quarter), `modelled_price` (row marked not executable because the price is modelled), `leading_run` (executable export row cut because it is not part of the first gap-free block), `not_executable` (another reason, see `hold_reason`) or `none` (published as an executable export row). The other fields are `not_executable`, `hold_reason`, `quarter_decision` (the reason of the frozen quarter decision), `commanded_battery_kw` and `quarter_start`. The key is `null` when the plan does not export in the running quarter or no live plan runs.
+
+## Is an empty sensor expected or a fault? (`sensor_states` block)
+
+The `sensor_states` block lists every sensor of this integration whose state is unknown (`None`) or unavailable. It is read-only: it changes no sensor and no behaviour. `sensors` maps the sensor key to `reason` (the same code as the flat `unavailable_reason` attribute of the sensor, or `null` without one) and `classification`. `counts` holds the number of entries per class (`expected_empty` and `fault`). The block holds only sensor keys, reason codes and classes: no entity ids and no values.
+
+| Sensors | Reason code | Class |
+|---|---|---|
+| Payback sensors (battery, boiler, PV, heat pump, total) | `insufficient_history` | `expected_empty` |
+| Payback sensors | any other code | `fault` |
+| EV plan sensors and the expected EV sensors | `not_connected`, `ev_shadow_only`, `pattern_unreliable` | `expected_empty` |
+| EV plan sensors | `not_configured` | `expected_empty` |
+| EV plan sensors | `not_planned` | `expected_empty` while the EV is not connected or the EV control stage is `shadow`, otherwise `fault` |
+| `ng_destination_explanation` | `shadow_joint_pending`, `recognition_not_ok`, `no_ev_spec` | `expected_empty` |
+| `ng_destination_explanation` | `destination_explanation_missing`, `shadow_joint_failed` | `fault` |
+| Boiler plan and every other sensor | any code, or no code | `fault` |
+| Any sensor | state `unavailable` | `fault` |
+
+Any code that is not listed is a `fault`. The three `input_button.alphaess_helper_*` buttons are not sensors of this integration and are not listed.
+
+While a payback sensor has no value because of too little history, its state stays unknown (a numeric sensor with a unit cannot show text) and it carries `history_status: insufficient_history`, `history_days_collected` (the complete days counted, equal to `sample_days`) and `history_days_needed` (the minimum, equal to `needed_days`). The same attributes appear when only `payback_seasonal_reason` is `insufficient_history`. A payback sensor with a number has none of them.

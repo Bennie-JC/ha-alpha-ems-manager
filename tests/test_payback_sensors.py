@@ -283,6 +283,50 @@ def test_enough_history_has_a_value_and_no_progress_attributes():
     assert "sample_days" not in attrs and "needed_days" not in attrs
 
 
+@pytest.mark.parametrize("key", ["payback_battery", PAYBACK_TOTAL_KEY])
+@pytest.mark.parametrize("complete", [1, MIN_DAYS - 1])
+def test_insufficient_history_carries_an_explicit_status(key, complete):
+    days = [_day(i) for i in range(complete)]
+    coord = _coordinator(days, config=BATTERY_CONFIG)
+    attrs = payback_attributes(coord, key, TODAY)
+    assert attrs["history_status"] == "insufficient_history"
+    assert attrs["history_days_collected"] == complete
+    assert attrs["history_days_needed"] == MIN_DAYS
+    assert not [k for k in attrs if "month" in k and k.startswith("history")]
+    assert payback_reading(coord, key, TODAY).value is None
+
+
+def test_seasonal_reason_alone_carries_the_history_days():
+    from custom_components.alpha_ems_manager.sensor_provider import (
+        _add_history_status,
+    )
+
+    empty = SimpleNamespace(value=None, reason=REASON_NO_REALISED_BENEFIT)
+    attrs = {"payback_seasonal_reason": "insufficient_history"}
+    _add_history_status(attrs, empty, 7)
+    assert attrs["history_status"] == "insufficient_history"
+    assert (attrs["history_days_collected"], attrs["history_days_needed"]) == (
+        7,
+        MIN_DAYS,
+    )
+    other = {"payback_seasonal_reason": "no_positive_rate"}
+    _add_history_status(other, empty, 7)
+    assert "history_status" not in other
+
+
+def test_a_payback_number_has_no_history_status():
+    coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=BATTERY_CONFIG)
+    for key in ("payback_battery", PAYBACK_TOTAL_KEY):
+        assert payback_reading(coord, key, TODAY).value is not None
+        attrs = payback_attributes(coord, key, TODAY)
+        assert not [k for k in attrs if k.startswith("history_")]
+
+
+def test_the_payback_descriptions_keep_unit_and_device_class():
+    description = PAYBACK_DEVICE_SENSORS["battery"]
+    assert description.native_unit_of_measurement == "y"
+
+
 def test_days_before_the_investment_date_are_left_out():
     config = {**BATTERY_CONFIG, "battery_investment_date": "2026-03-11"}
     days = [_day(i) for i in range(MIN_DAYS + 9)]  # 2026-03-01 .. 2026-04-08
