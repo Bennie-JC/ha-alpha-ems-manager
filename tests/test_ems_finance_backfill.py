@@ -432,3 +432,175 @@ async def test_entry_point_runs_repair(hass) -> None:  # AC-5
     store = await _store(hass, {"2027-03-05": _stored("2027-03-05")})
     await _in_loop(_coord(_Hass(), store), _Recorder(_stats()))
     assert store.get_row("2027-03-05")["reasons"][fb.REPAIR_MARKER] == "repaired"
+
+
+# --- EV energy repair from the EV power statistics (#5035) ---
+
+EVP = "sensor.ev_power"
+EV_OPTIONS = {**OPTIONS, "ev_power_entity": EVP}
+EV_DAY = "2027-03-05"
+EV_DAY_START = datetime(2027, 3, 5, 0, 0, tzinfo=UTC)
+
+
+def _power(day_start, kws, hours=24, skip=(), scale=1.0):
+    """Hourly mean power rows: ``kws`` maps hour index to kW, others 0."""
+    return [
+        {"start": day_start + timedelta(hours=i), "mean": kws.get(i, 0.0) * scale}
+        for i in range(hours)
+        if i not in skip
+    ]
+
+
+def _ev_coord(store, unit="kW", options=None, recorder=True):
+    return SimpleNamespace(
+        hass=_Hass(recorder=recorder, unit=unit),
+        entry=SimpleNamespace(
+            data={}, options=EV_OPTIONS if options is None else options
+        ),
+        finance_day_store=store,
+    )
+
+
+async def _ev_run(coord, rows, now=NOW):
+    rec = _Recorder({EVP: rows})
+    with patch("homeassistant.components.recorder.get_instance", return_value=rec):
+        return await fb.async_repair_finance_ev(coord, now)
+
+
+CHARGE = {8: 3.0, 9: 9.0, 10: 10.5, 11: 10.0}
+
+
+async def test_ev_repair_complete_day(hass) -> None:  # AC-1
+    store = await _store(hass, {EV_DAY: _stored(EV_DAY, ev_kwh=None)})
+    before = store.get_row(EV_DAY)
+    assert await _ev_run(_ev_coord(store), _power(EV_DAY_START, CHARGE)) == 1
+    after = store.get_row(EV_DAY)
+    assert after["ev_kwh"] == pytest.approx(32.5)
+    assert after["reasons"]["ev_statistics_backfill"] == "repaired"
+    for name, value in before.items():
+        if name not in ("ev_kwh", "reasons"):
+            assert after.get(name) == value
+
+
+async def test_ev_repair_keeps_existing_value(hass) -> None:  # AC-2
+    store = await _store(hass, {EV_DAY: _stored(EV_DAY, ev_kwh=7.0)})
+    assert await _ev_run(_ev_coord(store), _power(EV_DAY_START, CHARGE)) == 0
+    assert store.get_row(EV_DAY)["ev_kwh"] == 7.0
+    assert "ev_statistics_backfill" not in store.get_row(EV_DAY)["reasons"]
+
+
+async def test_ev_repair_gap_keeps_none_with_reason(hass) -> None:  # AC-3
+    store = await _store(hass, {EV_DAY: _stored(EV_DAY, ev_kwh=None)})
+    coord = _ev_coord(store)
+    assert await _ev_run(coord, _power(EV_DAY_START, CHARGE, skip={5})) == 1
+    row = store.get_row(EV_DAY)
+    assert row["ev_kwh"] is None
+    assert row["reasons"]["ev_kwh"] == "statistics_gap"
+    assert "ev_statistics_backfill" not in row["reasons"]
+    # same gap again: nothing changes; a later complete day fills it
+    assert await _ev_run(coord, _power(EV_DAY_START, CHARGE, skip={5})) == 0
+    assert await _ev_run(coord, _power(EV_DAY_START, CHARGE)) == 1
+    row = store.get_row(EV_DAY)
+    assert row["ev_kwh"] == pytest.approx(32.5)
+    assert "ev_kwh" not in row["reasons"]
+
+
+@pytest.mark.parametrize(
+    ("day", "hours"), [("2027-03-28", 23), ("2027-10-31", 25), ("2027-03-27", 24)]
+)
+async def test_ev_repair_dst_day_length(hass, day, hours) -> None:  # AC-4
+    from homeassistant.util import dt as dt_util
+
+    dt_util.set_default_time_zone(dt_util.get_time_zone("Europe/Amsterdam"))
+    iso = date.fromisoformat(day)
+    start = dt_util.as_utc(dt_util.start_of_local_day(iso))
+    assert len(fb._day_hours(iso)) == hours
+    store = await _store(hass, {day: _stored(day, ev_kwh=None)})
+    now = datetime(2027, 12, 1, 12, 0, tzinfo=UTC)
+    full = _power(start, {}, hours=hours, scale=1.0)
+    for row in full:
+        row["mean"] = 1.0
+    coord = _ev_coord(store)
+    # one hour short of the local day length is a gap
+    assert await _ev_run(coord, full[:-1], now) == 1
+    assert store.get_row(day)["ev_kwh"] is None
+    assert await _ev_run(coord, full, now) == 1
+    assert store.get_row(day)["ev_kwh"] == pytest.approx(float(hours))
+
+
+async def test_ev_repair_idempotent_no_money_change(hass) -> None:  # AC-5
+    store = await _store(
+        hass, {EV_DAY: _stored(EV_DAY, ev_kwh=None, actual_net_cost_eur=4.2)}
+    )
+    coord = _ev_coord(store)
+    rows = _power(EV_DAY_START, CHARGE)
+    assert await _ev_run(coord, rows) == 1
+    first = store.get_row(EV_DAY)
+    assert await _ev_run(coord, rows) == 0
+    assert store.get_row(EV_DAY) == first
+    assert first["actual_net_cost_eur"] == 4.2
+    assert first["planned_net_cost_eur"] == 1.5
+
+
+async def test_ev_repair_entity_unset_or_no_recorder(hass) -> None:  # AC-6
+    store = await _store(hass, {EV_DAY: _stored(EV_DAY, ev_kwh=None)})
+    before = store.get_row(EV_DAY)
+    rows = _power(EV_DAY_START, CHARGE)
+    assert await _ev_run(_ev_coord(store, options=OPTIONS), rows) == 0
+    assert await _ev_run(_ev_coord(store, recorder=False), rows) == 0
+    assert store.get_row(EV_DAY) == before
+
+
+async def test_ev_repair_sealed_by_flow_repair(hass) -> None:  # AC-7
+    row = _stored(EV_DAY, ev_kwh=None, reasons={"statistics_backfill": "repaired"})
+    store = await _store(hass, {EV_DAY: row})
+    assert await _ev_run(_ev_coord(store), _power(EV_DAY_START, CHARGE)) == 1
+    after = store.get_row(EV_DAY)
+    assert after["ev_kwh"] == pytest.approx(32.5)
+    assert after["reasons"]["ev_statistics_backfill"] == "repaired"
+    assert after["reasons"]["statistics_backfill"] == "repaired"
+
+
+async def test_ev_repair_units(hass) -> None:  # AC-8
+    rows_w = _power(EV_DAY_START, CHARGE, scale=1000.0)
+    store = await _store(hass, {EV_DAY: _stored(EV_DAY, ev_kwh=None)})
+    assert await _ev_run(_ev_coord(store, unit="W"), rows_w) == 1
+    assert store.get_row(EV_DAY)["ev_kwh"] == pytest.approx(32.5)
+    for unit in ("kWh", None, ""):
+        store = await _store(hass, {EV_DAY: _stored(EV_DAY, ev_kwh=None)})
+        before = store.get_row(EV_DAY)
+        coord = _ev_coord(store, unit=unit)
+        assert await _ev_run(coord, _power(EV_DAY_START, CHARGE)) == 0
+        assert store.get_row(EV_DAY) == before
+
+
+async def test_ev_repair_session_over_midnight(hass) -> None:  # AC-9
+    day1, day2 = "2027-03-05", "2027-03-06"
+    # 10 kW from 22:00 day 1 to 02:00 day 2: four hours of 10 kW.
+    stats = _power(EV_DAY_START, {22: 10.0, 23: 10.0}, hours=24) + _power(
+        EV_DAY_START + timedelta(days=1), {0: 10.0, 1: 10.0}
+    )
+    session = {"kwh": 40.0, "start": "2027-03-05T22:00", "end": "2027-03-06T02:00"}
+    sessions = [dict(session)]
+    store = await _store(
+        hass,
+        {
+            day1: _stored(day1, ev_kwh=None),
+            day2: _stored(day2, date=day2, ev_kwh=None),
+        },
+    )
+    assert await _ev_run(_ev_coord(store), stats) == 2
+    assert store.get_row(day1)["ev_kwh"] == pytest.approx(20.0)
+    assert store.get_row(day2)["ev_kwh"] == pytest.approx(20.0)
+    assert sessions == [session]  # the session record is not read or written
+    # day 2 already filled: only day 1 is repaired
+    store = await _store(
+        hass,
+        {
+            day1: _stored(day1, ev_kwh=None),
+            day2: _stored(day2, date=day2, ev_kwh=20.0),
+        },
+    )
+    assert await _ev_run(_ev_coord(store), stats) == 1
+    assert store.get_row(day1)["ev_kwh"] == pytest.approx(20.0)
+    assert store.get_row(day2)["ev_kwh"] == 20.0

@@ -29,6 +29,7 @@ from homeassistant.util import dt as dt_util
 from ..const import (
     CONF_BATTERY_CHARGE_ENERGY_ENTITY,
     CONF_BATTERY_DISCHARGE_ENERGY_ENTITY,
+    CONF_EV_POWER_ENTITY,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_INVERTER_GRID_EXPORT_ENERGY_ENTITY,
@@ -41,7 +42,7 @@ from ..ems.insight.day_history import (
     encode_row,
 )
 from ..ems.insight.meter_basis import _counter_delta
-from ..ems_finance_day_store import REPAIR_FLOW_FIELDS, REPAIR_MARKER
+from ..ems_finance_day_store import EV_REPAIR_MARKER, REPAIR_FLOW_FIELDS, REPAIR_MARKER
 from ..year_stats import _points, read_hourly_statistics
 from .finance_regime import regime_of
 
@@ -63,6 +64,7 @@ REASON_RESIDUAL = "residual_inconsistent"
 
 _HOUR = timedelta(hours=1)
 _UNIT_FACTORS = {"kwh": 1.0, "wh": 0.001}
+_POWER_FACTORS = {"kw": 1.0, "w": 0.001}
 #: Fields that statistics can never give; they stay None with a reason.
 _NEVER = (
     "planned_net_cost_eur",
@@ -240,6 +242,81 @@ def candidate_days(
     return out
 
 
+def _power_factor(hass: Any, entity: str) -> float | None:
+    state = hass.states.get(entity)
+    unit = (getattr(state, "attributes", None) or {}).get("unit_of_measurement")
+    return _POWER_FACTORS.get(str(unit).strip().lower()) if unit else None
+
+
+async def async_repair_finance_ev(coord: Any, now: datetime | None = None) -> int:
+    """Fill a ``None`` ``ev_kwh`` of stored rows from the EV power statistics.
+
+    The day total is the sum of the hourly mean kW (times 1 h) over every hour
+    of the local day, so a session over midnight counts only its own hours in
+    each day. Needs ``ev_power_entity`` with unit kW or W; a day with a missing
+    hour stays ``None`` with reason ``statistics_gap``. Never overwrites a
+    value, touches no other field and not the EV session store; a repaired row
+    carries ``EV_REPAIR_MARKER``. Never raises (except cancellation). Returns
+    the number of rows changed.
+    """
+    try:
+        store = getattr(coord, "finance_day_store", None)
+        hass = getattr(coord, "hass", None)
+        if store is None or hass is None or store.read_only:
+            return 0
+        if "recorder" not in hass.config.components:
+            return 0
+        entity = _options(coord).get(CONF_EV_POWER_ENTITY)
+        if not entity:
+            return 0
+        factor = _power_factor(hass, entity)
+        if factor is None:
+            return 0
+        today = dt_util.as_local(now or datetime.now(UTC)).date()
+        oldest = (today - timedelta(days=BACKFILL_DAYS)).isoformat()
+        days = []
+        for iso in store.days():
+            if iso < oldest or iso >= today.isoformat():
+                continue
+            row = store.get_row(iso) or {}
+            reasons = row.get("reasons")
+            if row.get("ev_kwh") is None and not (
+                isinstance(reasons, dict) and EV_REPAIR_MARKER in reasons
+            ):
+                days.append(date.fromisoformat(iso))
+        if not days:
+            return 0
+        from homeassistant.components.recorder import get_instance
+
+        start = dt_util.as_utc(dt_util.start_of_local_day(days[0]))
+        stop = dt_util.as_utc(dt_util.start_of_local_day(days[-1] + timedelta(days=1)))
+        rows = await get_instance(hass).async_add_executor_job(
+            read_hourly_statistics, hass, {entity}, start, stop, {"mean"}
+        )
+        means = _hour_means((rows or {}).get(entity))
+        changed, months = 0, set()
+        for day in days:
+            hours = _day_hours(day)
+            if all(h in means for h in hours):
+                value, reason = sum(means[h] for h in hours) * factor, None
+                value = max(value, 0.0)
+            else:
+                value, reason = None, REASON_STATISTICS_GAP
+            if store.repair_ev_kwh(day.isoformat(), value, reason):
+                changed += 1
+                months.add(day.isoformat()[:7])
+        for month in sorted(months):
+            store.rebuild_periods(month)
+        return changed
+    except asyncio.CancelledError:
+        raise
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS finance EV repair skipped (%s: %s)", type(err).__name__, err
+        )
+        return 0
+
+
 async def async_backfill_finance_days(coord: Any, now: datetime | None = None) -> int:
     """Write reconstructed rows once, then repair stored rows' missing kWh.
 
@@ -247,6 +324,7 @@ async def async_backfill_finance_days(coord: Any, now: datetime | None = None) -
     """
     written = await _backfill_missing_rows(coord, now)
     await async_repair_finance_flows(coord, now)
+    await async_repair_finance_ev(coord, now)
     return written
 
 
@@ -471,7 +549,8 @@ async def async_repair_finance_flows(coord: Any, now: datetime | None = None) ->
     """Fill ``None`` kWh flows of stored rows from hourly statistics.
 
     Never overwrites a value, never touches money fields, ``ev_kwh`` or
-    ``boiler_kwh``; a day with an incomplete hour stays ``None`` with its reason.
+    ``boiler_kwh`` (``ev_kwh`` has its own repair, ``async_repair_finance_ev``);
+    a day with an incomplete hour stays ``None`` with its reason.
     Each repaired row is marked, so a second run changes nothing. Never raises
     (except cancellation). Returns the number of rows changed.
     """
