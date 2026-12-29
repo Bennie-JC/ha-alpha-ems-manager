@@ -571,8 +571,11 @@ class NetReturnAccumulator:
     def restore(self, data: Any, now: datetime, tz: tzinfo) -> bool:
         """Load a saved document of the current local month; never raises.
 
-        A missing, corrupt, newer-version or other-month document leaves the
-        accumulator empty and returns ``False``.
+        A missing, corrupt or newer-version document leaves the accumulator
+        empty and returns ``False``. A document of an earlier month restores
+        its sealed days and its streams (so the unsealed last day is sealed by
+        the next ``add``, before the old month is dropped), reports reason
+        ``other_month`` and returns ``False``.
         """
         self.restored = True
         info: dict[str, Any] = {
@@ -611,10 +614,15 @@ class NetReturnAccumulator:
             )
         self._sealed_days = self._merge_sealed([], sealed)
         info["sealed_days_restored"] = len(self._sealed_days)
+        current_month = now.astimezone(tz).strftime("%Y-%m")
+        doc_month = data.get("month")
+        other_month = doc_month != current_month
+        if other_month and not (
+            isinstance(doc_month, str) and doc_month < current_month
+        ):
+            info["reason"] = "other_month"
+            return False
         try:
-            if data.get("month") != now.astimezone(tz).strftime("%Y-%m"):
-                info["reason"] = "other_month"
-                return False
             ledger = self._ledger_from_dict(data.get("trade_ledger"))
             flows = [step_flow_from_dict(f) for f in data["flows"]]
             if any(f.discharge_dc_kwh is None for f in flows):
@@ -655,12 +663,15 @@ class NetReturnAccumulator:
                         raise ValueError("incomplete reasons are not valid")
                     reasons[day_key] = clean
         except Exception:
+            if other_month:
+                info["reason"] = "other_month"
+                return False
             _LOGGER.warning("Net-return document unusable; starting empty")
             info["reason"] = "flows_invalid"
             return False
         self._flows, self._prices = flows, prices
         self._last_soc_kwh, self._gap_tally = self._gap_from_dict(data)
-        if ledger is not None:
+        if ledger is not None and not other_month:
             self._ledger, self._ledger_since, self._ledger_incomplete_days = ledger
         self._soc_start = None if soc_start is None else float(soc_start)
         self._last_at = last_at
@@ -669,6 +680,17 @@ class NetReturnAccumulator:
         self._day = day
         info["day"] = day
         self._last_reset_day, self._last_reset_month = reset_day, reset_month
+        if other_month:
+            # Earlier-month document: keep the streams so the first ``add``
+            # seals the unsealed last day (``_seal_finished_days``) before
+            # ``_drop_old_months`` discards them. Never dropped silently.
+            info["reason"] = "other_month"
+            sealed_keys = {d.date for d in self._sealed_days}
+            info["unsealed_days_pending"] = sorted(
+                {f.start.astimezone(tz).strftime("%Y-%m-%d") for f in flows}
+                - sealed_keys
+            )
+            return False
         self._drop_old_months(now, tz)
         return True
 
