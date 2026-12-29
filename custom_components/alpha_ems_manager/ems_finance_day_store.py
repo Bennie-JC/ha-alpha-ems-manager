@@ -86,6 +86,8 @@ REPAIR_FLOW_FIELDS = (
 #: ``reasons`` key and value that record a finished statistics repair of a row.
 REPAIR_MARKER = "statistics_backfill"
 REPAIR_MARKER_VALUE = "repaired"
+#: Reasons a repair may replace by the specific statistics reason.
+_GENERIC_FLOW_REASONS = ("no_input", "missing")
 _LATE_FIELDS = (
     "shadow_missed",
     "regime",
@@ -590,7 +592,12 @@ class FinanceDayStore:
             ):
                 row[name] = float(value)
                 row_reasons.pop(name, None)
-            elif name not in row_reasons and (reasons or {}).get(name):
+            elif (reasons or {}).get(name) and row_reasons.get(name) in (
+                None,
+                *_GENERIC_FLOW_REASONS,
+            ):
+                # The statistics reason is more specific than the sealed row's
+                # generic one; it names why the one-shot repair stayed empty.
                 row_reasons[name] = str((reasons or {})[name])
         row_reasons[REPAIR_MARKER] = REPAIR_MARKER_VALUE
         self._dirty = True

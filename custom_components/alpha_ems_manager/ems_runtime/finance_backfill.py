@@ -40,6 +40,7 @@ from ..ems.insight.day_history import (
     decode_row,
     encode_row,
 )
+from ..ems.insight.meter_basis import _counter_delta
 from ..ems_finance_day_store import REPAIR_FLOW_FIELDS, REPAIR_MARKER
 from ..year_stats import _points, read_hourly_statistics
 from .finance_regime import regime_of
@@ -404,6 +405,38 @@ async def day_counter_pairs(hass: Any, coord: Any, day: date) -> dict[str, Any]:
             reasons[name] = reason
     result["reasons"] = reasons
     return result
+
+
+REASON_COUNTER_READ_FAILED = "counter_read_failed"
+REASON_NO_COUNTER = "no_counter"
+
+
+def p1_day_deltas(
+    pairs: dict[str, Any] | None,
+) -> tuple[dict[str, float | None], dict[str, str]]:
+    """``(values, reasons)`` of the P1 import/export deltas of a ``day_counter_pairs``.
+
+    Keys are the row columns ``p1_import_delta_kwh`` and ``p1_export_delta_kwh``.
+    A counter without a usable pair gives None and a reason (the pair's own
+    reason, ``no_counter`` or, when the whole read failed (``pairs`` None),
+    ``counter_read_failed``), never 0. Pure; never raises.
+    """
+    values: dict[str, float | None] = {}
+    reasons: dict[str, str] = {}
+    for counter, column in (
+        ("p1_import", "p1_import_delta_kwh"),
+        ("p1_export", "p1_export_delta_kwh"),
+    ):
+        if not isinstance(pairs, dict):
+            values[column], reasons[column] = None, REASON_COUNTER_READ_FAILED
+            continue
+        delta = _counter_delta(pairs.get(counter))
+        values[column] = delta
+        if delta is None:
+            reasons[column] = str(
+                (pairs.get("reasons") or {}).get(counter) or REASON_NO_COUNTER
+            )
+    return values, reasons
 
 
 def repair_candidate_days(
