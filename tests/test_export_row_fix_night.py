@@ -30,7 +30,16 @@ from .test_beta24_live_charge import (  # noqa: F401
     live_coordinator,
     live_surface,
 )
-from .test_execution_single_plan_authority import pub, refresh, t
+from .test_execution_single_plan_authority import (
+    _evening_a,
+    _evening_b,
+    pub,
+    refresh,
+    setup,
+    state,
+    t,
+    tick,
+)
 from .test_investment_plan_unchanged import _night_problem
 from .test_single_plan_authority_open_row import (
     _export_view,
@@ -230,3 +239,73 @@ async def test_sub_minimum_remainder_inside_tolerance_is_not_filed(
         _stub(c, 0.008, option=False)._export_remainder_is_noise(reason, t(5, 29))
         is False
     )
+
+
+# --- point 1 through the real export gate site (the refresh's control report) ----
+
+
+async def _export_quarter_nearly_spent(
+    hass, config_data, frank, surface, *, option, grid_left
+):
+    """The #4938 replay up to an open 16:30 export quarter, then almost spent.
+
+    The battery allowance is left with 0.0005 kWh, so the quarter's rate falls below
+    the device minimum and the export gate refuses ``power_below_device_minimum``;
+    ``grid_left`` is the meter export still owed. Synthetic figures only.
+    """
+    c, box = await setup(hass, config_data, frank, surface, None)
+    c.config = replace(c.config, export_running_quarter_row=option)
+    box["targets"] = (_evening_a(),)
+    await refresh(hass, c, surface, t(16, 0, 5))
+    await tick(hass, c, surface, t(16, 1, 10))
+    await tick(hass, c, surface, t(16, 14, 10))
+    box["targets"] = (_evening_b(),)
+    box["completed"] = True
+    await refresh(hass, c, surface, t(16, 15, 5))
+    await tick(hass, c, surface, t(16, 16, 10))
+    await refresh(hass, c, surface, t(16, 30))
+    await refresh(hass, c, surface, t(16, 30, 5))
+    await tick(hass, c, surface, t(16, 31, 10))
+    quarter = c._quarter
+    assert quarter is not None and quarter.intent == "net_export"
+    assert not c._export_refusals
+    c._quarter_battery_kwh = quarter.battery_allowance_kwh() - 0.0005
+    c._quarter_grid_export_kwh = quarter.grid_export_target_kwh - grid_left
+    assert state(hass, c) == "on"
+    await refresh(hass, c, surface, t(16, 40, 5))
+    return c, quarter
+
+
+@pytest.mark.parametrize(
+    ("option", "grid_left", "filed"),
+    [(True, 0.005, False), (False, 0.005, True), (True, 0.5, True)],
+    ids=["on_spent", "off_spent", "on_owed"],
+)
+async def test_export_gate_site_files_a_sub_minimum_refusal_only_while_energy_is_owed(
+    option,
+    grid_left,
+    filed,
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface,
+):
+    """Point 1 at the real gate site: a spent quarter (within 0.01 kWh) is no gap.
+
+    Option on with 0.005 kWh left files nothing; option off (beta.117) files it;
+    option on with 0.5 kWh still owed still files it. In every case the quarter is
+    not stopped: the dispatch stays on and the quarter stays open.
+    """
+    c, quarter = await _export_quarter_nearly_spent(
+        hass, config_data, frank, live_surface, option=option, grid_left=grid_left
+    )
+    record = c._export_refusals.get(quarter.quarter_start.isoformat())
+    if filed:
+        assert record is not None
+        assert record["reason"] == "power_below_device_minimum"
+        assert record["source"] == "export_gate"
+    else:
+        assert record is None
+    assert state(hass, c) == "on"
+    assert c._quarter is not None and c._quarter.quarter_start == quarter.quarter_start
