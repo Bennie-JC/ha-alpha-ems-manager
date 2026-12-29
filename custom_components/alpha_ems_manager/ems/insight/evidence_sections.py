@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
+from .battery_flow_allocation import is_reason_only
 from .meter_basis import meter_basis_eur
 from .plan_execution import (
     ACTION_HOLD,
@@ -341,6 +342,20 @@ def merge_quarter(
     quarters = dict((existing or {}).get("quarters") or {})
     quarters[key] = entry
     return {"quarters": dict(sorted(quarters.items()))}
+
+
+def merge_allocation_quarter(
+    existing: dict[str, Any] | None, key: str, entry: dict[str, Any]
+) -> dict[str, Any]:
+    """Like :func:`merge_quarter` for the battery allocation section.
+
+    A reason-only record (all four register fields None) never replaces an
+    entry that has register figures; a real record replaces a reason-only one.
+    """
+    old = ((existing or {}).get("quarters") or {}).get(key)
+    if old is not None and is_reason_only(entry) and not is_reason_only(old):
+        return merge_quarter(existing, key, old)
+    return merge_quarter(existing, key, entry)
 
 
 NO_TRACE_REASON = "no_trace"

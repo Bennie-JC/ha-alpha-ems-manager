@@ -218,3 +218,21 @@ def test_missing_input_gives_none_loss_with_reason(kw, reason):  # AC-2
 def test_soc_arguments_are_optional():  # AC-2
     r = _rec(soc_start_kwh=None, soc_end_kwh=None)
     assert r["soc_start_kwh"] is None and r["loss_dc_kwh"] is None
+
+
+def test_is_reason_only_needs_all_four_register_fields_none() -> None:
+    from custom_components.alpha_ems_manager.ems.insight import (
+        battery_flow_allocation as alloc,
+    )
+
+    is_reason_only = alloc.is_reason_only
+    base = {
+        "grid_charge_kwh": None,
+        "pv_charge_kwh": None,
+        "battery_to_grid_kwh": None,
+        "battery_to_house_kwh": None,
+    }
+    assert is_reason_only(base)
+    for name in base:
+        assert not is_reason_only({**base, name: 0.0})
+    assert not is_reason_only(None)
