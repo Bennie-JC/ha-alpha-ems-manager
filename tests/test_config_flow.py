@@ -3622,7 +3622,9 @@ async def test_execution_open_row_refresh_defaults_off_and_round_trips(
         if k != "execution_open_row_refresh"
     }
     hass.config_entries.async_update_entry(setup_integration, options=options)
-    assert SourceConfig.from_entry(setup_integration).execution_open_row_refresh is False
+    assert (
+        SourceConfig.from_entry(setup_integration).execution_open_row_refresh is False
+    )
 
     page = await _control_mode_page(hass, setup_integration.entry_id)
     defaults = {
