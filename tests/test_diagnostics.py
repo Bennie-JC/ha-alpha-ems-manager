@@ -6593,6 +6593,7 @@ async def test_flex_bias_shadow_indicative_eur_in_diagnostics(
         "promotion",
         "promotion_fast",
         "promotion_intraday",
+        "promotion_robust",
         "flagged_days",
         "live_vs_shadow",
         "attribution",

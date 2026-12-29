@@ -172,6 +172,67 @@ def _day_ratio(row: Mapping[str, Any]) -> float | None:
     return actual / lp
 
 
+ROBUST_BAND_LOW = 0.67
+ROBUST_BAND_HIGH = 1.5
+ROBUST_MIN_DAYS = 3
+
+
+def robust_shadow_factor(
+    prior_rows: Iterable[Mapping[str, Any]],
+    day: date,
+    window_days: int = SHADOW_RATIO_WINDOW_DAYS,
+) -> tuple[float, list[str], bool]:
+    """Outlier-robust pooled ratio: ``(factor, excluded_days, fallback)``.
+
+    Takes the window rows of ``ratio_shadow_factor`` and leaves out every day
+    whose own ratio lies outside ``ROBUST_BAND_LOW`` to ``ROBUST_BAND_HIGH``
+    times the median day ratio of the window. That drops high-load outliers
+    (candidate EV/boiler days) and low-load days. ``absence_flag`` only
+    detects low-load runs against an older baseline; this band is symmetric
+    and independent of it, so an absence day may be left out by both. The
+    remaining days are pooled and clamped exactly like ``ratio_shadow_factor``
+    (floor ``SHADOW_RATIO_MIN_FACTOR``, cap 1.0). With fewer than
+    ``ROBUST_MIN_DAYS`` days left the plain ratio factor is returned and
+    ``fallback`` is True. Never raises; shadow only.
+    """
+    plain = ratio_shadow_factor(prior_rows, day, window_days)
+    try:
+        first = day - timedelta(days=window_days)
+        entries: list[tuple[date, float, float, float]] = []
+        for row in prior_rows:
+            if not isinstance(row, Mapping):
+                continue
+            d = _parse_day(row.get("day"))
+            ratio = _day_ratio(row)
+            if d is None or ratio is None or not first <= d < day:
+                continue
+            entries.append(
+                (d, ratio, float(row["lp_base_kwh"]), float(row["actual_base_kwh"]))
+            )
+        if not entries:
+            return plain, [], True
+        ratios = sorted(e[1] for e in entries)
+        mid = len(ratios) // 2
+        median = ratios[mid] if len(ratios) % 2 else (ratios[mid - 1] + ratios[mid]) / 2
+        kept = [
+            e
+            for e in entries
+            if ROBUST_BAND_LOW * median <= e[1] <= ROBUST_BAND_HIGH * median
+        ]
+        excluded = sorted(
+            e[0].isoformat()
+            for e in entries
+            if not ROBUST_BAND_LOW * median <= e[1] <= ROBUST_BAND_HIGH * median
+        )
+        lp_sum = sum(e[2] for e in kept)
+        if len(kept) < ROBUST_MIN_DAYS or lp_sum <= 0:
+            return plain, excluded, True
+        ratio = sum(e[3] for e in kept) / lp_sum
+        return min(max(ratio, SHADOW_RATIO_MIN_FACTOR), 1.0), excluded, False
+    except Exception:
+        return plain, [], True
+
+
 def absence_flag(
     prior_rows: Iterable[Mapping[str, Any]], day: date
 ) -> tuple[bool, int, float | None]:
@@ -431,6 +492,9 @@ def shadow_day_row(
         ratio2_factor = ratio_shadow_factor(
             prior_rows, day, window_days=SHADOW_FAST_WINDOW_DAYS
         )
+        robust_factor, robust_excluded, robust_fallback = robust_shadow_factor(
+            prior_rows, day
+        )
         absent, absent_days, absent_ratio = absence_flag(prior_rows, day)
         row = {
             "day": day.isoformat(),
@@ -446,6 +510,10 @@ def shadow_day_row(
             "ratio_shadow_kwh": round(ratio_factor * lp_base + addback, 4),
             "ratio2_factor": round(ratio2_factor, 4),
             "ratio2_shadow_kwh": round(ratio2_factor * lp_base + addback, 4),
+            "robust_factor": round(robust_factor, 4),
+            "robust_shadow_kwh": round(robust_factor * lp_base + addback, 4),
+            "robust_excluded_days": robust_excluded,
+            "robust_fallback": robust_fallback,
             "day_type": "weekend" if day.weekday() >= 5 else "workday",
             "absence_flag": absent,
             "absence_days": absent_days,
@@ -471,6 +539,10 @@ def shadow_day_row(
             row["ratio2_bias_corrected_pct"] = fast["bias_pct"]
             row["ratio2_wape_corrected_pct"] = fast["wape_pct"]
             row["ratio2_under_corrected_pct"] = fast["under_pct"]
+            robust = quarter_metrics(pairs, robust_factor)
+            row["robust_bias_corrected_pct"] = robust["bias_pct"]
+            row["robust_wape_corrected_pct"] = robust["wape_pct"]
+            row["robust_under_corrected_pct"] = robust["under_pct"]
         intraday = _intraday_metrics(pairs)
         if intraday is not None:
             row["intraday_bias_corrected_pct"] = intraday["bias_pct"]
