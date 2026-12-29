@@ -2172,16 +2172,32 @@ def _write_feasibility_block(coordinator: Any) -> dict[str, Any]:
     block["planner_variant_shadow"] = _planner_variant_shadow_block(
         getattr(
             getattr(coordinator, "ems_shadow", None), "planner_variant_shadow", None
-        )
+        ),
+        getattr(
+            getattr(coordinator, "ems_shadow", None), "planner_variant_daily", None
+        ),
     )
     return block
 
 
-def _planner_variant_shadow_block(record: Any) -> dict[str, Any] | None:
-    """Numbers-only copy of the shadow planner variants; ``None`` without a run."""
-    if not isinstance(record, dict):
+def _planner_variant_shadow_block(
+    record: Any, daily: Any = None
+) -> dict[str, Any] | None:
+    """Numbers-only copy of the shadow planner variants; ``None`` without a run.
+
+    ``daily`` is the per-local-day roll-up (list ordered by day, oldest first).
+    """
+    days = (
+        [{"day": day, **entry} for day, entry in sorted(daily.items())]
+        if isinstance(daily, dict)
+        else []
+    )
+    if not isinstance(record, dict) and not days:
         return None
-    return {key: record.get(key) for key in ("pricing_basis", "variants")}
+    record = record if isinstance(record, dict) else {}
+    block = {key: record.get(key) for key in ("pricing_basis", "variants")}
+    block["daily"] = days
+    return block
 
 
 def _evening_hold_probe_block(record: Any) -> dict[str, Any] | None:
