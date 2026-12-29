@@ -1,0 +1,326 @@
+{
+  "manifest_version": "fixed-2026-v1",
+  "comparability_rule": "Results are only comparable when every input sha256 and the tariff set (regime plus per-version registry hashes) match this manifest. A change to any of them needs a NEW manifest version; this file is never edited to follow it.",
+  "period": {
+    "start": "2026-01-01T00:00",
+    "end": "2026-12-27T23:45",
+    "timezone": "Europe/Amsterdam",
+    "days": 361.0,
+    "quarters": 34656,
+    "timeline": "one continuous timeline"
+  },
+  "regime": "2026 quarters priced with the 2027 profile",
+  "inputs": [
+    {
+      "role": "raw_bundle",
+      "file_name": "bundle_15min.raw.csv",
+      "sha256": "fa3057e03d6112fd59474594b079bc8d6b882e2d2840e695fe4d9d39cd0bfe4e"
+    },
+    {
+      "role": "trimmed_bundle",
+      "file_name": "bundle_15min.trim.csv",
+      "sha256": "b182bc1fe3540deeecf92429de3465cc2f1561a5516366280c7ca2c7db5cf1d1"
+    },
+    {
+      "role": "modelled_bundle",
+      "file_name": "bundle_model_15min.csv",
+      "sha256": "abdcd4bbb5e53ebaa84be0e1f650ef5bfafa08f19c880adb102c7e6102dbc3e1"
+    },
+    {
+      "role": "joint_bundle",
+      "file_name": "joint_bundle_model_15min.csv",
+      "sha256": "dab6ddc173b06093abf25c7778cd141c18d5589f02a4ac2dd5b1af034bd06105"
+    },
+    {
+      "role": "mapping",
+      "file_name": "mapping.json",
+      "sha256": "9a865bac355cbe2434d645e6076823601e6c0d5e1d6716d0a71010ccf528b782"
+    },
+    {
+      "role": "weather_knmi_de_bilt_260",
+      "file_name": "knmi_260.csv",
+      "sha256": "5c803e0c4eb78b9dbffaa974995d296de69f5ef452c2886d78f87ce7cdb56fa5"
+    },
+    {
+      "role": "calibration",
+      "file_name": "calibration.2026.new.json",
+      "sha256": "8c4bfd5ce848093312ab8d160f1b4b833f97b59cf962027e0419815c057e37cd"
+    }
+  ],
+  "tariff_set": {
+    "label": "regime 2026 quarters under 2027 profile",
+    "source": "harness_profile",
+    "note": "The harness loads tariffs_2027.py and registry.json from its own checkout, never from the planner worktrees, so the registry hashes per version are recorded facts, not inputs of the run.",
+    "harness_profile_file": {
+      "path": "benchmarks/2026-under-2027/scripts/tariffs_2027.py",
+      "sha256": "ceae7e6bd1fe958599e208aa81f1b19fa7a56d1ffeb68a85ff13cee78aefa46a",
+      "harness_commit": "9b60943cdfbe113eb46f870e18553412b2d67177"
+    },
+    "registry_path": "custom_components/alpha_ems_manager/ems/tariffs/data/registry.json",
+    "registry_index_path": "custom_components/alpha_ems_manager/ems/tariffs/data/registry_index.json",
+    "versions": {
+      "beta.113": {
+        "planner_commit": "79cf2ef2c0fb174cd135291f45f1716f094a6711",
+        "registry_sha256": "44c7beaabea48d2042adcc61f897571e22cefe002d1cce7aa6ba7f05ac2048db",
+        "registry_index_sha256": "5471786acb6e0be6d5576deaad62afb36c6970ef7429e8b5c4fa3b865fa8f03c"
+      },
+      "beta.117": {
+        "planner_commit": "da4ee1e3d7495c376f209ef6b5417e5caedf91ef",
+        "registry_sha256": "96f9ef08cd2098e850695caa6552bb635c329e506deedd1b9ce608722232193e",
+        "registry_index_sha256": "5a90695060ce8a677c24665333712c2164810636925b7173dad41516f8941ef3"
+      }
+    }
+  },
+  "parameters": {
+    "planner_horizon_hours": 48,
+    "replan_every_hours": 1,
+    "forecast": "profile",
+    "s5_forecast_noise_sigma": 0.25,
+    "s5_seed": 20261227,
+    "end_soc_frac": 0.5,
+    "round_trip_efficiency": 0.8882,
+    "wear_formula": "(11000-1250)/(10000 cycles x capacity)"
+  },
+  "harness": {
+    "archive_tag": "archive/benchmark-2026-final-20261229",
+    "commit": "9b60943cdfbe113eb46f870e18553412b2d67177",
+    "pin_patch_sha256": "17e970a9f56ba99d259c983aa61cc5d0f88e3151bdc069c2cf7f5b8bf3e5a45a",
+    "pin_patch_description": "sha256 of the raw stdout of git diff in the harness checkout after the calibration pin edit (results/MANIFEST.md line 30 and scripts/calibration_source.py line 31: old calibration hash replaced by the new one)"
+  },
+  "tool_versions": {
+    "python": "3.13.5",
+    "numpy": "2.5.5",
+    "highspy": "1.16.1"
+  },
+  "baselines": {
+    "unit": {
+      "net": "EUR per year, 2027 tariffs, including wear",
+      "cycles": "equivalent cycles per year",
+      "wear": "EUR per year"
+    },
+    "beta.113": [
+      {
+        "id": "s0",
+        "label": "S0 no battery",
+        "net_eur_per_year": 1215.14,
+        "cycles": 0.0,
+        "wear_eur": 0.0,
+        "source": "research report"
+      },
+      {
+        "id": "s1",
+        "label": "S1 default self-consumption",
+        "net_eur_per_year": 928.39,
+        "cycles": 85.6,
+        "wear_eur": 83.45,
+        "source": "research report"
+      },
+      {
+        "id": "s2",
+        "label": "S2 maximum self-consumption",
+        "net_eur_per_year": 928.39,
+        "cycles": 85.6,
+        "wear_eur": 83.45,
+        "source": "research report"
+      },
+      {
+        "id": "planner",
+        "label": "S3 (113) / S4 (117) planner, causal, profile forecast",
+        "net_eur_per_year": 837.2302,
+        "cycles": 158.2,
+        "wear_eur": 154.27,
+        "source": "reproduced"
+      },
+      {
+        "id": "s5_profile",
+        "label": "S5-profile (planner settings)",
+        "net_eur_per_year": 837.23,
+        "cycles": 158.2,
+        "wear_eur": 154.27,
+        "source": "research report"
+      },
+      {
+        "id": "s5_h24",
+        "label": "S5-h24 (24 h horizon, noisy forecast)",
+        "net_eur_per_year": 779.08,
+        "cycles": 167.1,
+        "wear_eur": 162.9,
+        "source": "research report"
+      },
+      {
+        "id": "s5_m002",
+        "label": "S5-m002 (margin 0.02)",
+        "net_eur_per_year": 776.98,
+        "cycles": 152.2,
+        "wear_eur": 148.38,
+        "source": "research report"
+      },
+      {
+        "id": "s5_m005",
+        "label": "S5-m005 (margin 0.05)",
+        "net_eur_per_year": 788.24,
+        "cycles": 140.1,
+        "wear_eur": 136.63,
+        "source": "research report"
+      },
+      {
+        "id": "s5_zero",
+        "label": "S5-zero (margin 0)",
+        "net_eur_per_year": 777.58,
+        "cycles": 166.7,
+        "wear_eur": 162.49,
+        "source": "research report"
+      },
+      {
+        "id": "s5_sigma0",
+        "label": "S5-sigma0 (theoretical)",
+        "net_eur_per_year": 688.35,
+        "cycles": 163.1,
+        "wear_eur": 159.05,
+        "source": "research report"
+      },
+      {
+        "id": "j_causal",
+        "label": "J causal battery plus boiler",
+        "net_eur_per_year": 830.87,
+        "cycles": 157.1,
+        "wear_eur": 153.17,
+        "source": "research report"
+      },
+      {
+        "id": "j_perfect",
+        "label": "J perfect foresight (theoretical)",
+        "net_eur_per_year": 673.39,
+        "cycles": 161.6,
+        "wear_eur": 157.59,
+        "source": "research report"
+      },
+      {
+        "id": "r_perfect",
+        "label": "R perfect foresight (theoretical)",
+        "net_eur_per_year": 681.33,
+        "cycles": 162.7,
+        "wear_eur": 158.62,
+        "source": "research report"
+      }
+    ],
+    "beta.117": [
+      {
+        "id": "s0",
+        "label": "S0 no battery",
+        "net_eur_per_year": 1215.14,
+        "cycles": 0.0,
+        "wear_eur": 0.0,
+        "source": "research report"
+      },
+      {
+        "id": "s1",
+        "label": "S1 default self-consumption",
+        "net_eur_per_year": 928.39,
+        "cycles": 85.6,
+        "wear_eur": 83.45,
+        "source": "research report"
+      },
+      {
+        "id": "s2",
+        "label": "S2 maximum self-consumption",
+        "net_eur_per_year": 928.39,
+        "cycles": 85.6,
+        "wear_eur": 83.45,
+        "source": "research report"
+      },
+      {
+        "id": "planner",
+        "label": "S3 (113) / S4 (117) planner, causal, profile forecast",
+        "net_eur_per_year": 837.2302,
+        "cycles": 158.2,
+        "wear_eur": 154.27,
+        "source": "reproduced"
+      },
+      {
+        "id": "s5_profile",
+        "label": "S5-profile (planner settings)",
+        "net_eur_per_year": 837.23,
+        "cycles": 158.2,
+        "wear_eur": 154.27,
+        "source": "research report"
+      },
+      {
+        "id": "s5_h24",
+        "label": "S5-h24 (24 h horizon, noisy forecast)",
+        "net_eur_per_year": 779.08,
+        "cycles": 167.1,
+        "wear_eur": 162.9,
+        "source": "research report"
+      },
+      {
+        "id": "s5_m002",
+        "label": "S5-m002 (margin 0.02)",
+        "net_eur_per_year": 776.98,
+        "cycles": 152.2,
+        "wear_eur": 148.38,
+        "source": "research report"
+      },
+      {
+        "id": "s5_m005",
+        "label": "S5-m005 (margin 0.05)",
+        "net_eur_per_year": 788.24,
+        "cycles": 140.1,
+        "wear_eur": 136.63,
+        "source": "research report"
+      },
+      {
+        "id": "s5_zero",
+        "label": "S5-zero (margin 0)",
+        "net_eur_per_year": 777.58,
+        "cycles": 166.7,
+        "wear_eur": 162.49,
+        "source": "research report"
+      },
+      {
+        "id": "s5_sigma0",
+        "label": "S5-sigma0 (theoretical)",
+        "net_eur_per_year": 688.35,
+        "cycles": 163.1,
+        "wear_eur": 159.05,
+        "source": "research report"
+      },
+      {
+        "id": "j_causal",
+        "label": "J causal battery plus boiler",
+        "net_eur_per_year": 830.87,
+        "cycles": 157.1,
+        "wear_eur": 153.17,
+        "source": "research report"
+      },
+      {
+        "id": "j_perfect",
+        "label": "J perfect foresight (theoretical)",
+        "net_eur_per_year": 673.39,
+        "cycles": 161.6,
+        "wear_eur": 157.59,
+        "source": "research report"
+      },
+      {
+        "id": "r_perfect",
+        "label": "R perfect foresight (theoretical)",
+        "net_eur_per_year": 681.33,
+        "cycles": 162.7,
+        "wear_eur": 158.62,
+        "source": "research report"
+      }
+    ],
+    "difference_117_minus_113": {
+      "planner_net_eur_per_year": 0.0
+    }
+  },
+  "rerun": {
+    "report": "independent re-run of the planner rows only",
+    "planner_net_eur_per_year_113": 837.2302,
+    "planner_net_eur_per_year_117": 837.2302,
+    "replans": 8664,
+    "reconstructed_mapping_raw_bundle_sha256": "760e4f27e58eb43d77e5eb530b7efb47d28962d846ba6bea7ba65b781f6e360d",
+    "reconstructed_mapping_modelled_bundle_sha256": "a2a5e1808e1058c11345ea0093ab1bd1fab941a6cdba06898d80383fde3e68db"
+  },
+  "notes": "The independent re-run used a self-reconstructed mapping.json, so its raw bundle (760e4f27...) and modelled bundle (a2a5e180...) hashes differ from the canonical ones (raw fa3057e0..., modelled abdcd4bb...); the canonical hashes are those of the research report. 9a865bac... is the hash of the canonical mapping.json, not of a bundle; the re-run's own mapping hash was not reported. Only the planner rows were reproduced; all other baseline rows are from the research report. Strategies without a planner (S0, S1, S2, R, J) are identical for both versions."
+}
