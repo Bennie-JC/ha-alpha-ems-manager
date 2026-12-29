@@ -183,3 +183,38 @@ def test_night_plan_equal_with_allocation_fields_present() -> None:  # AC-8
         "physical_floor_kwh",
     ):
         assert np.array_equal(getattr(before, name), getattr(after, name)), name
+
+
+def _lq(loss):
+    return {**_q(1.0, 0.0, 0.0, 0.5), "loss_dc_kwh": loss}
+
+
+def test_day_loss_sums_known_quarters_including_negative() -> None:  # AC-4
+    section = {"quarters": {"10:00": _lq(0.3), "10:15": _lq(-0.1), "10:30": _lq(None)}}
+    out = sum_allocation_day(section)
+    assert out["loss_dc_kwh_measured"] == pytest.approx(0.2)
+    assert out["loss_quarters_recorded"] == 2
+    row = _row("2026-06-01", allocation=out)
+    assert row.loss_dc_kwh_measured == pytest.approx(0.2)
+    assert row.loss_quarters_recorded == 2
+    back = decode_row(encode_row(row))
+    assert back is not None and back.loss_quarters_recorded == 2
+
+
+def test_day_without_known_loss_is_none_never_zero() -> None:  # AC-4
+    out = sum_allocation_day({"quarters": {"10:00": _lq(None)}})
+    assert out["loss_dc_kwh_measured"] is None
+    assert out["loss_quarters_recorded"] is None
+    assert sum_allocation_day(None)["loss_dc_kwh_measured"] is None
+
+
+def test_old_row_without_loss_keys_loads_and_reencodes() -> None:  # AC-4
+    stored = encode_row(_row("2026-06-01"))
+    stored.pop("loss_dc_kwh_measured")
+    stored.pop("loss_quarters_recorded")
+    decoded = decode_row(stored)
+    assert decoded is not None
+    assert decoded.loss_dc_kwh_measured is None
+    assert decoded.loss_quarters_recorded is None
+    assert encode_row(decoded)["loss_dc_kwh_measured"] is None
+    assert "loss_dc_kwh_measured" not in decoded.reasons

@@ -197,3 +197,32 @@ def test_import_guard_catches_an_offending_sample() -> None:  # AC-4
 
 def test_fixtures_are_synthetic() -> None:  # AC-6
     assert SimpleNamespace  # night problem and flows are built in code, no files
+
+
+_LOSS_ALLOWED = {
+    "ems/insight/battery_flow_allocation.py",
+    "ems_runner.py",
+    "ems/insight/day_history.py",
+    "ems_finance_day_store.py",
+    "diagnostics.py",
+}
+
+
+def _loss_files(root: Path) -> set[str]:
+    return {
+        str(p.relative_to(root))
+        for p in root.rglob("*.py")
+        if "loss_dc_kwh" in p.read_text()
+    }
+
+
+def test_loss_fields_appear_only_in_allow_listed_sources() -> None:  # AC-9
+    root = Path(ems_runner.__file__).parent
+    found = _loss_files(root)
+    assert found
+    assert found <= _LOSS_ALLOWED, found - _LOSS_ALLOWED
+
+
+def test_loss_guard_catches_an_offending_sample(tmp_path) -> None:  # AC-9
+    (tmp_path / "planner.py").write_text("x = entry['loss_dc_kwh']\n")
+    assert _loss_files(tmp_path) == {"planner.py"}

@@ -35,6 +35,9 @@ FIELDS = [
     "export_kwh",
     "import_price_eur_kwh",
     "export_price_eur_kwh",
+    "soc_start_kwh",
+    "soc_end_kwh",
+    "loss_dc_kwh",
     "regime",
     "reason",
 ]
@@ -54,6 +57,8 @@ def _rec(**kw):
         "export_kwh": 0.4,
         "import_price": 0.3,
         "export_price": 0.05,
+        "soc_start_kwh": 2.0,
+        "soc_end_kwh": 3.0,
     }
     args.update(kw)
     return build_allocation_record(**args)
@@ -177,3 +182,39 @@ def test_unknown_prices_give_none_with_reason(bad):
     assert r["export_price_eur_kwh"] is None
     assert "unknown_import_price" in r["reason"]
     assert "unknown_export_price" in r["reason"]
+
+
+def test_loss_is_charge_minus_discharge_minus_soc_change():  # AC-1
+    r = _rec(
+        charge_dc_kwh=1.0, discharge_dc_kwh=0.6, soc_start_kwh=2.0, soc_end_kwh=2.3
+    )
+    assert r["soc_start_kwh"] == 2.0 and r["soc_end_kwh"] == 2.3
+    assert r["loss_dc_kwh"] == pytest.approx(0.1)
+    assert r["reason"] is None
+
+
+def test_negative_loss_is_kept_unclamped():  # AC-2
+    r = _rec(
+        charge_dc_kwh=1.0, discharge_dc_kwh=0.6, soc_start_kwh=2.0, soc_end_kwh=2.5
+    )
+    assert r["loss_dc_kwh"] == pytest.approx(-0.1)
+
+
+@pytest.mark.parametrize(
+    ("kw", "reason"),
+    [
+        ({"charge_dc_kwh": None}, "no_meter_coverage"),
+        ({"discharge_dc_kwh": None}, "unknown_discharge"),
+        ({"soc_start_kwh": None}, "unknown_soc"),
+        ({"soc_end_kwh": None}, "unknown_soc"),
+    ],
+)
+def test_missing_input_gives_none_loss_with_reason(kw, reason):  # AC-2
+    r = _rec(**kw)
+    assert r["loss_dc_kwh"] is None
+    assert reason in r["reason"].split(",")
+
+
+def test_soc_arguments_are_optional():  # AC-2
+    r = _rec(soc_start_kwh=None, soc_end_kwh=None)
+    assert r["soc_start_kwh"] is None and r["loss_dc_kwh"] is None

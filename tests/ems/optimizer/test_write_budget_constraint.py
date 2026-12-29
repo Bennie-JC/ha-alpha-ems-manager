@@ -114,6 +114,28 @@ def _run(problem, used, enabled):
     return baseline, result, rig
 
 
+#: Two hold windows (no grid charge ahead: three plan slots, see below).
+TWO_HOLD_FIXTURES = {
+    "two_holds": _problem({7, 15}),
+    "two_holds_other_day": _problem({8, 14}),
+}
+#: Plan slots of a financial raise when no charge lies ahead (4/day, one kept
+#: for the restore); one remaining slot means two are used.
+PLAN_SLOTS = br._financial_plan_slots(False, False)
+ONE_SLOT_LEFT = PLAN_SLOTS - 1
+#: A full day ahead of the runner's own horizon (it stops at local midnight).
+RUNNER_NOW = NOW + timedelta(hours=8)
+
+
+def _hold_windows(plan, now=NOW):
+    count, prev = 0, False
+    for row in _rows(plan, now):
+        is_hold = row["action"] == "hold"
+        count += is_hold and not prev
+        prev = is_hold
+    return count
+
+
 BUDGETS = {"full": 0, "partly_used": 2, "empty": CAP}
 
 
@@ -288,7 +310,7 @@ def _coordinator(enabled, used):
     )
 
 
-async def _runner_pass(monkeypatch, enabled, used, name="four_peaks"):
+async def _runner_pass(monkeypatch, enabled, used, name="four_peaks", now=NOW):
     from types import SimpleNamespace
 
     from custom_components.alpha_ems_manager import ems_runner
@@ -301,14 +323,14 @@ async def _runner_pass(monkeypatch, enabled, used, name="four_peaks"):
         return solve_joint_gated(problem, time_limit_s=time_limit_s)
 
     monkeypatch.setattr(ems_runner, "solve_joint_gated", counting)
-    problem = FIXTURES[name]
+    problem = {**FIXTURES, **TWO_HOLD_FIXTURES}[name]
     baseline = solve_joint_gated(problem, time_limit_s=10.0)
     outcome = PlannerOutcome(baseline, "ok", 1.0, "price")
     inputs = SimpleNamespace(problem=problem, fallback_problem=None)
     runner = ems_runner.ShadowRunner()
     coordinator = _coordinator(enabled, used)
     coordinator.ems_shadow = runner
-    out = await runner._async_write_budget(coordinator, NOW, inputs, outcome)
+    out = await runner._async_write_budget(coordinator, now, inputs, outcome)
     return runner, coordinator, outcome, out, calls
 
 
@@ -528,3 +550,84 @@ async def test_shadow_record_is_cleared_by_the_next_run(monkeypatch) -> None:
     with pytest.raises(_Stop):
         await runner.async_run(SimpleNamespace(), _dt(2027, 1, 5, tzinfo=UTC), None)
     assert runner.write_budget_shadow is None
+
+
+# --- two holds, one remaining financial write slot (#4852, R-0016 of 29-12) ---
+
+
+@pytest.mark.parametrize("name", sorted(TWO_HOLD_FIXTURES))
+def test_two_holds_one_slot_left_option_on_keeps_one_hold(name) -> None:
+    """The last slot refuses the second hold; the LP re-plans with one hold."""
+    problem = TWO_HOLD_FIXTURES[name]
+    baseline, result, rig = _run(problem, ONE_SLOT_LEFT, enabled=True)
+    assert _hold_windows(baseline) == 2
+    # The write-feasibility check refuses the later hold (last slot, not worthy).
+    assert _infeasible(baseline, ONE_SLOT_LEFT)
+    assert result.solves == rig.solves == 2
+    assert result.plan is not baseline
+    assert _hold_windows(result.plan) == 1
+    assert not _infeasible(result.plan, ONE_SLOT_LEFT)
+    # Solve 1 is the baseline, so the extra solve carried the forbidden holds.
+    assert result.forbidden_hold_quarters and result.forbidden_hold_quarters > 0
+    assert result.enabled is True
+    assert result.cost_with is not None and result.cost_without is not None
+
+
+@pytest.mark.parametrize("name", sorted(TWO_HOLD_FIXTURES))
+def test_two_holds_one_slot_left_option_off_is_the_baseline(name) -> None:
+    problem = TWO_HOLD_FIXTURES[name]
+    baseline, result, rig = _run(problem, ONE_SLOT_LEFT, enabled=False)
+    assert _hold_windows(baseline) == 2
+    assert result.plan is baseline
+    assert result.solves == 1 and rig.solves == 1
+    assert result.enabled is False and result.cost_with is None
+    assert baseline.steps == solve_joint_gated(problem, time_limit_s=10.0).steps
+    assert _rows(result.plan) == _rows(baseline)
+
+
+@pytest.mark.parametrize("name", sorted(TWO_HOLD_FIXTURES))
+async def test_two_holds_one_slot_left_through_the_runner(monkeypatch, name) -> None:
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _write_feasibility_block,
+    )
+
+    # The runner looks ahead to the next local midnight: start the day there so
+    # both holds lie inside its horizon (the plan itself is the same).
+    now = RUNNER_NOW
+    # Option on: one extra solve, exactly one hold left, record filled in.
+    runner, coordinator, outcome, out, calls = await _runner_pass(
+        monkeypatch, True, ONE_SLOT_LEFT, name, now
+    )
+    assert len(calls) == 1
+    assert _hold_windows(outcome.plan, now) == 2
+    assert _hold_windows(out.plan, now) == 1
+    block = _write_feasibility_block(coordinator)["lp_constraint"]
+    assert block["enabled"] is True and block["solves"] == 2
+    assert block["cost_with"] is not None
+    assert runner.write_budget == block
+
+    # Default (option off): the plan stays, only the shadow measurement solves.
+    runner, coordinator, outcome, out, calls = await _runner_pass(
+        monkeypatch, DEFAULT_WRITE_BUDGET_CONSTRAINT, ONE_SLOT_LEFT, name, now
+    )
+    assert out is outcome and _hold_windows(out.plan, now) == 2
+    block = _write_feasibility_block(coordinator)["lp_constraint"]
+    assert block["enabled"] is False
+    assert block["solves"] == 1 and block["cost_with"] is None
+
+
+def test_night_charge_default_off_plan_is_unchanged() -> None:
+    """Charge slot reserved (a charge lies ahead, 4/day budget): option off."""
+    problem = _problem({7, 11, 15, 19})
+    baseline = solve_joint_gated(problem, time_limit_s=10.0)
+    rows = _rows(baseline)
+    assert any(r["action"] == "charge" for r in rows)  # the night charge
+    assert any(r["action"] == "hold" for r in rows)
+    # A charge ahead keeps one more slot back from an intraday hold raise.
+    assert br._financial_plan_slots(True, False) == PLAN_SLOTS - 1
+    for used in range(br.FINANCIAL_MAX_WRITES_PER_DAY + 1):
+        base, result, rig = _run(problem, used, enabled=DEFAULT_WRITE_BUDGET_CONSTRAINT)
+        assert result.plan is base and result.solves == rig.solves == 1
+        assert result.enabled is False and result.cost_with is None
+        assert base.steps == baseline.steps
+        assert _rows(result.plan) == rows

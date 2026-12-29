@@ -203,3 +203,49 @@ def test_night_plan_equal_with_the_block_called() -> None:  # AC-9
         "physical_floor_kwh",
     ):
         assert np.array_equal(getattr(before, name), getattr(after, name)), name
+
+
+def _lentry(loss, **kw):
+    return {**_entry(**kw), "loss_dc_kwh": loss}
+
+
+def test_loss_is_summed_signed_with_its_own_coverage() -> None:  # AC-5
+    data = {
+        "2027-03-12": {
+            "10:00": _lentry(0.30),
+            "10:15": _lentry(-0.10),
+            "10:30": _lentry(None),  # known charge, unknown loss: a loss gap
+        }
+    }
+    block = _block(data)
+    assert block["loss_dc_kwh"] == pytest.approx(0.2)
+    assert block["loss_quarters_recorded"] == 2
+    assert block["quarters_recorded"] == 3
+    assert block["loss_coverage_ratio"] == round(2 / block["quarters_expected"], 4)
+    assert block["coverage_ratio"] == round(3 / block["quarters_expected"], 4)
+    assert block["grid_charge_kwh"] == pytest.approx(3.0)
+
+
+def test_loss_none_without_known_loss_names_a_reason() -> None:  # AC-5
+    block = _block({"2027-03-12": {"10:00": _lentry(None)}})
+    assert block["loss_dc_kwh"] is None
+    assert block["loss_quarters_recorded"] == 0
+    assert block["field_reasons"]["loss_dc_kwh"] == "no_known_figures"
+    assert block["quarters_recorded"] == 1
+
+
+def test_loss_is_labelled_measured_block_label_stays_estimated() -> None:  # AC-6
+    for block in (
+        _block({"2027-03-12": {"10:00": _lentry(0.1)}}),
+        _block({}),
+        _battery_flow_register_block(SimpleNamespace(), NOW),
+    ):
+        assert block["field_labels"] == {"loss_dc_kwh": "measured"}
+        assert block["label"] == "estimated"
+        assert (
+            "loss_dc_kwh" in block["field_reasons"] or block["loss_dc_kwh"] is not None
+        )
+
+
+def test_loss_is_not_a_non_negative_register_field() -> None:  # AC-5
+    assert "loss_dc_kwh" not in BATTERY_FLOW_REGISTER_FIELDS
