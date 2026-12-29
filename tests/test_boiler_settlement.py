@@ -156,3 +156,79 @@ def test_day_settlement_error_logs_class_only_once_per_day(caplog: Any) -> None:
     assert len(warnings) == 1
     assert "ValueError" in warnings[0].getMessage()
     assert "sensor.secret_boiler" not in warnings[0].getMessage()
+
+
+_COMPONENTS = {
+    "draw": 1.0,
+    "losses": 0.5,
+    "heat_up": 0.25,
+    "legionella_extra": 0.0,
+    "element": 0.25,
+    "heat_pump": 1.5,
+}
+
+
+def test_day_settlement_carries_components_and_keeps_totals() -> None:
+    """#4900 AC-1/AC-3: the day's components ride along, every total is equal."""
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.coordinator import _boiler_day_settlement
+
+    day = date(2026, 12, 1)
+    coord, record = _day_inputs()
+    base = _boiler_day_settlement(coord, record, day)
+    assert base["components"] is None  # a legacy day
+    coord, record = _day_inputs(boiler_components=dict(_COMPONENTS))
+    withc = _boiler_day_settlement(coord, record, day)
+    assert withc["components"] == _COMPONENTS
+    assert {k: v for k, v in withc.items() if k != "components"} == {
+        k: v for k, v in base.items() if k != "components"
+    }
+    assert withc["planned_kwh"] == pytest.approx(48 * 1.0 * 0.5)
+
+
+def test_components_persist_and_survive_a_store_round_trip() -> None:
+    """#4900 AC-1: stored with the plan, loaded again, totals untouched."""
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    record = DayRecord(interval_count=96)
+    long_style = {
+        "draw_kwh_el": 1.0,
+        "losses_kwh_el": 0.5,
+        "heat_up_kwh_el": 0.25,
+        "legionella_extra_kwh_el": 0.0,
+        "element_kwh_el": 0.25,
+        "heat_pump_kwh_el": 1.5,
+        "planned_kwh": 2.25,
+    }
+    assert record.note_boiler_plan({10: 0.5}, 0, "t", long_style)
+    assert record.boiler_components == _COMPONENTS
+    again = DayRecord.from_dict(record.to_dict())
+    assert again.boiler_components == _COMPONENTS
+    assert again.boiler_planned_kwh == record.boiler_planned_kwh
+    # The first components of a day are kept; a later solve does not overwrite.
+    record.note_boiler_plan({11: 0.5}, 0, "t2", {**long_style, "draw_kwh_el": 9.0})
+    assert record.boiler_components["draw"] == 1.0
+    assert date(2026, 12, 1)  # no clock involved
+
+
+@pytest.mark.parametrize(
+    "bad", [None, {}, {"draw": 1.0}, {**_COMPONENTS, "losses": float("nan")}]
+)
+def test_incomplete_or_non_finite_components_are_not_stored(bad: Any) -> None:
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    record = DayRecord(interval_count=96)
+    record.note_boiler_plan({10: 0.5}, 0, "t", bad)
+    assert record.boiler_components is None
+    assert "bc" not in record.to_dict()
+
+
+def test_legacy_record_loads_with_components_none() -> None:
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    raw = DayRecord(interval_count=96).to_dict()
+    assert "bc" not in raw
+    assert DayRecord.from_dict(raw).boiler_components is None
