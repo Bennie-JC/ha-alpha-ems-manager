@@ -2312,3 +2312,31 @@ async def test_period_record_plan_unchanged(hass: HomeAssistant) -> None:
     assert store.rebuild_periods("2026-12")
     store.period_records(date(2026, 12, 29))
     assert solve_plan(_problem()) == before
+
+
+async def test_export_revenue_reason_survives_put_row(hass: HomeAssistant) -> None:
+    """A sealed row keeps the reason of its empty export revenue (AC-4)."""
+    store = await _restart(hass)
+    row = day_history.encode_row(
+        day_history.build_day_row(
+            "2026-06-01",
+            "1.0.0",
+            None,
+            None,
+            "",
+            1.0,
+            0.1,
+            0.5,
+            None,
+            export_revenue_reason="no_prices",
+        )
+    )
+    assert store.put_row("2026-06-01", row)
+    # A later put of the same day (late fields only) must not drop the reason.
+    store.put_row("2026-06-01", copy.deepcopy(row))
+    await store.async_flush()
+    again = await _restart(hass)
+    got = again.get_row("2026-06-01")
+    assert got is not None
+    assert got["export_revenue_eur"] is None
+    assert got["reasons"]["export_revenue_eur"] == "no_prices"

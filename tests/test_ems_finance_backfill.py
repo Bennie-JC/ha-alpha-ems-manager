@@ -204,6 +204,14 @@ async def test_gap_and_reset_give_none(hass) -> None:  # AC-3
     assert price["load_kwh"] == 36.0
     assert price["cost_no_solar_no_battery_eur"] is None
     assert price["reasons"]["cost_no_solar_no_battery_eur"] == "price_gap"
+    # AC-5: only existing backfill codes; export revenue stays the generic no_input.
+    allowed = {"no_sensor", "price_gap", "statistics_gap"}
+    for day in ("2027-03-02", "2027-03-03", "2027-03-04"):
+        got = store.get_row(day) or {}
+        if got["cost_no_solar_no_battery_eur"] is None:
+            assert got["reasons"]["cost_no_solar_no_battery_eur"] in allowed
+        assert got.get("export_revenue_eur") is None
+        assert got["reasons"]["export_revenue_eur"] == "no_input"
 
 
 async def test_missing_sensor_gives_none_not_zero(hass) -> None:  # AC-3
