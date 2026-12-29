@@ -342,3 +342,68 @@ def run_variants(
                 "differing_quarters": [],
             }
     return {"pricing_basis": PRICING_BASIS, "variants": out}
+
+
+#: Local days kept in the in-memory daily roll-up (the oldest are dropped).
+MAX_DAILY_DAYS = 14
+
+
+def _euro_value(value: Any) -> float | None:
+    return value if _finite(value) is not None else None
+
+
+def roll_up(
+    day_state: dict[str, Any] | None, record: dict[str, Any] | None, local_day: Any
+) -> dict[str, Any]:
+    """Add one run record to the per-local-day roll-up; pure, returns a new dict.
+
+    ``day_state`` maps an ISO local day to ``{"pricing_basis", "variants"}``;
+    per variant: ``runs``, ``euro_sum`` (only runs with a euro figure),
+    ``euro_missing_runs`` (errors, skips, different horizon), ``quarters_differing``,
+    ``failures``, ``skipped``, ``solve_s_total`` and ``solve_s_max``. At most
+    :data:`MAX_DAILY_DAYS` days are kept. Numbers only; lost at restart.
+    """
+    out: dict[str, Any] = {
+        day: {**entry, "variants": {k: dict(v) for k, v in entry["variants"].items()}}
+        for day, entry in (day_state or {}).items()
+    }
+    variants = (record or {}).get("variants")
+    if isinstance(variants, dict) and variants:
+        key = (
+            local_day.isoformat() if hasattr(local_day, "isoformat") else str(local_day)
+        )
+        day = out.setdefault(key, {"pricing_basis": None, "variants": {}})
+        day["pricing_basis"] = (record or {}).get("pricing_basis")
+        for name, rec in variants.items():
+            rec = rec if isinstance(rec, dict) else {}
+            acc = day["variants"].setdefault(
+                name,
+                {
+                    "runs": 0,
+                    "euro_sum": 0.0,
+                    "euro_missing_runs": 0,
+                    "quarters_differing": 0,
+                    "failures": 0,
+                    "skipped": 0,
+                    "solve_s_total": 0.0,
+                    "solve_s_max": 0.0,
+                },
+            )
+            status = rec.get("status")
+            acc["runs"] += 1
+            euro = _euro_value(rec.get("euro")) if status == "ok" else None
+            if euro is None:
+                acc["euro_missing_runs"] += 1
+            else:
+                acc["euro_sum"] = round(acc["euro_sum"] + euro, 6)
+            acc["failures"] += status == "error"
+            acc["skipped"] += status == "skipped"
+            quarters = rec.get("quarters_differing")
+            if isinstance(quarters, int) and not isinstance(quarters, bool):
+                acc["quarters_differing"] += quarters
+            solve_s = _finite(rec.get("solve_s")) or 0.0
+            acc["solve_s_total"] = round(acc["solve_s_total"] + solve_s, 4)
+            acc["solve_s_max"] = max(acc["solve_s_max"], round(solve_s, 4))
+    for old in sorted(out)[: max(0, len(out) - MAX_DAILY_DAYS)]:
+        del out[old]
+    return dict(sorted(out.items()))
