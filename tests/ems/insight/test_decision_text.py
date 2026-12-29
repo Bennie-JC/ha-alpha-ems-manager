@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 from custom_components.alpha_ems_manager.ems.insight.decision_text import (
     MAX_STATE_CHARS,
     explain_decision,
@@ -157,6 +159,7 @@ from datetime import date  # noqa: E402
 
 from custom_components.alpha_ems_manager.ems.insight.decision_text import (  # noqa: E402
     multiday_tradeoff_line,
+    multiday_tradeoff_net_eur,
     with_multiday_tradeoff,
 )
 
@@ -430,8 +433,6 @@ def test_state_text_skips_a_best_alternative_that_rounds_to_zero() -> None:
 import ast  # noqa: E402
 from dataclasses import replace as _replace  # noqa: E402
 
-import pytest  # noqa: E402
-
 from custom_components.alpha_ems_manager.ems.insight import (  # noqa: E402
     decision_text as _dt,
 )
@@ -660,3 +661,47 @@ def test_with_hold_display_names_no_amount_with_unconfirmed_tariffs() -> None:
 
     base = _hold_explanation(confirmed=False)
     assert with_hold_display(base, 1.0, for_tomorrow=True, chosen_cost_eur=0) == base
+
+
+# --- display cap at the deliverable energy (#5020) ----------------------------
+
+
+def test_deliverable_cap_below_equal_above_and_none() -> None:
+    # discharge tomorrow 2 kWh; per kWh: 0.40 * 0.9 - 0.20 - 0.02 = 0.14
+    steps, prices, dates = _plan()
+    kw = {"wear_eur_per_ac_kwh": 0.02, "efficiency": 0.9}
+
+    def net(cap):
+        return multiday_tradeoff_net_eur(
+            steps, prices, dates, deliverable_ac_kwh=cap, **kw
+        )
+
+    assert net(None) == pytest.approx(0.28)
+    assert net(5.0) == pytest.approx(0.28)  # above: unchanged
+    assert net(2.0) == pytest.approx(0.28)  # equal: unchanged
+    assert net(1.0) == pytest.approx(0.14)  # below: capped
+    assert net(0.0) is None and net(-1.0) is None  # nothing to hold: hidden
+    assert net(float("nan")) is None
+
+
+def test_tradeoff_line_names_the_capped_kwh() -> None:
+    assert "1.00 kWh moved, net about €0.14" in _line("en", deliverable_ac_kwh=1.0)
+    assert _line("en", deliverable_ac_kwh=0.0) is None
+
+
+def test_today_price_is_the_first_discharge_step_when_capped() -> None:
+    steps, prices, dates = _plan()
+    steps[1] = _step(step=1, discharge_ac_kwh=0.5)
+    prices = [0.30, 0.10, 0.40, 0.35]  # max today 0.30, given up now 0.10
+    kw = {"wear_eur_per_ac_kwh": 0.02, "efficiency": 0.9}
+    # uncapped call keeps the maximum remaining price: 2 * (0.36 - 0.30 - 0.02)
+    assert multiday_tradeoff_net_eur(steps, prices, dates, **kw) == pytest.approx(0.08)
+    # capped: 1 kWh * (0.36 - 0.10 - 0.02)
+    assert multiday_tradeoff_net_eur(
+        steps, prices, dates, deliverable_ac_kwh=1.0, **kw
+    ) == pytest.approx(0.24)
+    # no discharge today: today's side keeps the maximum price
+    steps, prices, dates = _plan()
+    assert multiday_tradeoff_net_eur(
+        steps, [0.3, 0.1, 0.4, 0.35], dates, deliverable_ac_kwh=1.0, **kw
+    ) == pytest.approx(0.04)
