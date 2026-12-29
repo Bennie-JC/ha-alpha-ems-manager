@@ -357,22 +357,32 @@ def test_no_commit_message_credits_an_assistant_instead_of_the_author() -> None:
     only make the guard something a maintainer has to argue with, and the pressure
     would be to loosen the markers rather than to keep the published history
     clean.
+
+    Only release tags (``v*``) are walked, not every tag. ``archive/*`` tags hold
+    retired experiment histories that are not part of the published line (the
+    cleanup after beta.115 archived 15 branches that way, and more will follow);
+    their old trailers must not fail every PR.
     """
     log = subprocess.run(
-        [
-            "git",
-            "log",
-            "--first-parent",
-            "HEAD",
-            "--tags",
-            "--format=%H%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%B%x1e",
-        ],
+        _attribution_log_command(),
         capture_output=True,
         text=True,
         check=True,
     ).stdout
 
     assert _commit_log_offenders(log, LEGACY_ATTRIBUTION_SHAS) == []
+
+
+def _attribution_log_command() -> list[str]:
+    """The ``git log`` command the attribution guard runs."""
+    return [
+        "git",
+        "log",
+        "--first-parent",
+        "HEAD",
+        "--tags=v*",
+        "--format=%H%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%B%x1e",
+    ]
 
 
 def _commit_log_offenders(log: str, allowlist: frozenset[str]) -> list[str]:
@@ -485,3 +495,57 @@ def test_each_battery_optimizer_execution_changelog_line_has_one_tag() -> None:
     ]
 
     assert not offenders, offenders
+
+
+def test_archive_tags_are_ignored_but_release_tags_and_head_are_scanned(
+    tmp_path: Path,
+) -> None:
+    def git(*args: str) -> str:
+        return subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "tag.gpgsign=false",
+                *args,
+            ],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    trailer = "\n\nCo-Authored-By: Claude <c@example.com>"
+    git("init", "-q", "-b", "main")
+    git("commit", "-q", "--allow-empty", "-m", "chore: clean main")
+    git("tag", "v1.0.0")
+
+    # Trailer commit reachable only from an archive/* tag: not reported.
+    git("checkout", "-q", "-b", "side")
+    git("commit", "-q", "--allow-empty", "-m", "feat: archived" + trailer)
+    git("tag", "archive/x-20261229")
+    git("checkout", "-q", "main")
+    git("branch", "-q", "-D", "side")
+
+    command = _attribution_log_command()
+    assert "--tags=v*" in command
+    assert _commit_log_offenders(git(*command[1:]), frozenset()) == []
+
+    # Trailer commit reachable from a v* tag: still reported.
+    git("checkout", "-q", "-b", "rel")
+    git("commit", "-q", "--allow-empty", "-m", "feat: released" + trailer)
+    git("tag", "v1.0.1")
+    git("checkout", "-q", "main")
+    git("branch", "-q", "-D", "rel")
+    assert _commit_log_offenders(git(*command[1:]), frozenset())
+
+    # Trailer commit on HEAD: still reported.
+    git("tag", "-d", "v1.0.1")
+    assert _commit_log_offenders(git(*command[1:]), frozenset()) == []
+    git("commit", "-q", "--allow-empty", "-m", "feat: head" + trailer)
+    assert _commit_log_offenders(git(*command[1:]), frozenset())
