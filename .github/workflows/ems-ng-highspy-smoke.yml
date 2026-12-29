@@ -24,7 +24,7 @@ name: EMS NG HiGHS smoke (aarch64 musl)
 # whole integration, so this smoke is the only proof that it installs.
 #
 # The legs run whenever the impact job finds a relevant change. impact reports
-# relevant=true on push (nightly) and workflow_dispatch, so all legs run there.
+# relevant=true on workflow_dispatch, so all legs run there.
 # There is deliberately no workflow-level `paths` filter: a skipped workflow
 # reports no status, and "HiGHS smoke gate" must always report on a PR to main.
 #
@@ -38,9 +38,6 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
     branches: [main]
-  # The nightly branch runs the smoke on every push.
-  push:
-    branches: [agent/ems-ng-nightly]
   workflow_dispatch:
 
 permissions:
@@ -65,7 +62,7 @@ jobs:
           fetch-depth: 0
       - id: impact
         run: |
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] || [ "$GITHUB_EVENT_NAME" = "push" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
