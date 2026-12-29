@@ -108,3 +108,99 @@ def test_today_cells_not_sealed_yet() -> None:
             "provisional",
             "not_sealed_yet",
         )
+
+
+_TODAY = date(2026, 12, 5)
+
+
+def _insight(**over):
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.ems.insight.accounting import NetReturn
+
+    base = {
+        "net_today": NetReturn(1.0, 2.0, -0.5, 0.3, 2.5),
+        "net_today_reset": datetime(
+            2026, 12, 5, 12, 0, tzinfo=dt_util.get_default_time_zone()
+        ),
+        "incomplete_minutes_today": 0,
+    }
+    return SimpleNamespace(**{**base, **over})
+
+
+def _yesterday():
+    from datetime import datetime
+
+    from homeassistant.util import dt as dt_util
+
+    return datetime(2026, 12, 4, 12, 0, tzinfo=dt_util.get_default_time_zone())
+
+
+def _today_rows(provisional, regime="netting_2026"):
+    rows = fc.build_cells(
+        _six(), regime, SIX_FIGURE_SCOPES, SIX_FIGURE_NAMES, provisional
+    )
+    return {r["figure"]: r for r in rows if r["scope"] == "today"}
+
+
+def test_today_provisional_when_reliable() -> None:
+    prov = fc.provisional_today(_insight(), False, _TODAY, regime_of(_TODAY))
+    rows = _today_rows(prov)
+    assert rows["bill_saving_eur"]["value"] == pytest.approx(3.0)
+    assert rows["wear_cost_eur"]["value"] == pytest.approx(0.5)
+    assert rows["net_return_eur"]["value"] == pytest.approx(2.5)
+    for name in ("bill_saving_eur", "wear_cost_eur", "net_return_eur"):
+        row = rows[name]
+        assert (row["source"], row["kind"], row["reason_code"]) == (
+            "sensor",
+            "provisional",
+            None,
+        )
+    # figures without a NetReturn equivalent stay empty
+    assert rows["solar_benefit_eur"]["value"] is None
+    assert rows["solar_benefit_eur"]["reason_code"] == "not_sealed_yet"
+
+
+@pytest.mark.parametrize(
+    ("insight", "no_soc"),
+    [
+        ({"net_today": None}, False),
+        ({"net_today_reset": _yesterday()}, False),
+        ({}, True),
+        ({"incomplete_minutes_today": 31}, False),
+    ],
+)
+def test_today_not_reliable_cases(insight, no_soc) -> None:
+    prov = fc.provisional_today(_insight(**insight), no_soc, _TODAY, regime_of(_TODAY))
+    assert prov is None
+    for row in _today_rows(prov).values():
+        assert row["value"] is None
+        assert row["reason_code"] == "not_sealed_yet"
+
+
+def test_today_reset_uses_local_date() -> None:
+    from datetime import UTC, datetime
+
+    from homeassistant.util import dt as dt_util
+
+    local = datetime(2026, 12, 5, 23, 0, tzinfo=dt_util.get_default_time_zone())
+    # In a zone behind UTC this instant is already the next UTC day.
+    reset = local.astimezone(UTC)
+    assert fc.provisional_today(
+        _insight(net_today_reset=reset), False, _TODAY, "netting_2026"
+    )
+
+
+def test_today_incomplete_minutes_published() -> None:
+    prov = fc.provisional_today(
+        _insight(incomplete_minutes_today=30), False, _TODAY, regime_of(_TODAY)
+    )
+    assert prov["incomplete_minutes"] == 30
+    assert all(r["incomplete_minutes"] == 30 for r in _today_rows(prov).values())
+    rows = fc.build_cells(
+        _six(), "netting_2026", SIX_FIGURE_SCOPES, SIX_FIGURE_NAMES, prov
+    )
+    assert all("incomplete_minutes" not in r for r in rows if r["scope"] != "today")
