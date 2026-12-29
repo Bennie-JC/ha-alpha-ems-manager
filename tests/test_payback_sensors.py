@@ -8,9 +8,10 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -33,7 +34,10 @@ from custom_components.alpha_ems_manager.ems.insight.returns import (
     DAYS_PER_YEAR,
     payback_seasonal,
 )
-from custom_components.alpha_ems_manager.net_return import SealedDay
+from custom_components.alpha_ems_manager.net_return import (
+    NetReturnAccumulator,
+    SealedDay,
+)
 from custom_components.alpha_ems_manager.sensor import (
     PAYBACK_DEVICE_SENSORS,
     PAYBACK_TOTAL_SENSOR,
@@ -1134,3 +1138,118 @@ async def test_total_follows_the_measured_return_set_at_call_time(
     assert f"{entry_id}_payback_total" in ids
     assert f"{entry_id}_payback_battery" in ids
     assert f"{entry_id}_payback_boiler" in ids
+
+
+# --- Restart round trip and the finance-row fallback (#4889, #4890) ----------
+
+TZ = ZoneInfo("Europe/Amsterdam")
+MARCH = datetime(2026, 3, 20, 12, 0, tzinfo=TZ)
+APRIL = datetime(2026, 4, 2, 12, 0, tzinfo=TZ)
+
+
+def _ledger(days):
+    accumulator = NetReturnAccumulator()
+    accumulator._sealed_days = list(days)
+    return accumulator
+
+
+def _restored_coordinator(document, now, rows=None):
+    accumulator = NetReturnAccumulator()
+    accumulator.restore(document, now, TZ)
+    coord = SimpleNamespace(
+        ems_shadow=SimpleNamespace(net_return=accumulator),
+        config=SimpleNamespace(**BATTERY_CONFIG),
+    )
+    if rows is not None:
+        coord.finance_day_store = SimpleNamespace(rows=lambda: list(rows))
+    return coord, accumulator
+
+
+def _closed_row(index, *, cash=2.0, wear=0.5, stored=0.0):
+    day = (date(2026, 3, 1) + timedelta(days=index)).isoformat()
+    return {
+        "date": day,
+        "actual_net_cost_eur": -(cash - wear),
+        "cost_without_battery_eur": 5.0,
+        "plain_self_consumption_cost_eur": 4.0,
+        "planned_net_cost_eur": -1.0,
+        "wear_eur": wear,
+        "cycles": 1.0,
+        "missed_eur": 0.0,
+        "cash_saving_eur": cash,
+        "stored_value_eur": stored,
+        "net_result_eur": cash - wear + stored,
+    }
+
+
+def test_payback_after_a_same_month_restart_equals_the_value_before():
+    days = [_day(i) for i in range(MIN_DAYS)]
+    before = payback_reading(
+        _coordinator(days, config=BATTERY_CONFIG), "payback_battery", TODAY
+    )
+    document = _ledger(days).to_dict(MARCH, TZ)
+    coord, accumulator = _restored_coordinator(document, MARCH)
+    assert accumulator.restore_info["sealed_days_restored"] == MIN_DAYS
+    after = payback_reading(coord, "payback_battery", TODAY)
+    assert after.value is not None
+    assert after.value == pytest.approx(before.value)
+
+
+def test_sealed_days_survive_a_restore_in_the_next_month():
+    days = [_day(i) for i in range(MIN_DAYS)]
+    document = _ledger(days).to_dict(MARCH, TZ)
+    coord, accumulator = _restored_coordinator(document, APRIL)
+    assert accumulator.restore_info["reason"] == "other_month"
+    assert payback_reading(coord, "payback_battery", TODAY).value is not None
+
+
+def test_payback_without_a_document_falls_back_to_the_finance_rows():
+    rows = [_closed_row(i) for i in range(MIN_DAYS)]
+    coord, accumulator = _restored_coordinator(None, MARCH, rows)
+    assert accumulator.restore_info["reason"] == "no_document"
+    assert measured_sealed_days(coord) == ()
+    result = payback_reading(coord, "payback_battery", TODAY)
+    assert result.value is not None
+    # 2.0 cash - 0.5 wear = 1.5 EUR per day, as the ledger case above.
+    assert result.value == pytest.approx(
+        payback_reading(
+            _coordinator([_day(i) for i in range(MIN_DAYS)], config=BATTERY_CONFIG),
+            "payback_battery",
+            TODAY,
+        ).value
+    )
+
+
+def test_unknown_version_document_also_falls_back():
+    rows = [_closed_row(i) for i in range(MIN_DAYS)]
+    coord, accumulator = _restored_coordinator({"version": 99}, MARCH, rows)
+    assert accumulator.restore_info["reason"] == "unknown_version"
+    assert payback_reading(coord, "payback_battery", TODAY).value is not None
+
+
+def test_the_fallback_is_not_used_when_the_ledger_has_days():
+    days = [_day(i) for i in range(MIN_DAYS)]
+    coord = _coordinator(days, config=BATTERY_CONFIG)
+    coord.finance_day_store = SimpleNamespace(
+        rows=lambda: [_closed_row(i, cash=9.0) for i in range(MIN_DAYS)]
+    )
+    assert device_realised_days(coord, "battery") == tuple(days)
+
+
+def test_fallback_skips_open_or_partial_rows_and_stays_unknown():
+    partial = _closed_row(0)
+    del partial["net_result_eur"]
+    no_cycles = _closed_row(1)
+    del no_cycles["cycles"]
+    coord, _ = _restored_coordinator(None, MARCH, [partial, no_cycles])
+    assert device_realised_days(coord, "battery") == ()
+    assert payback_reading(coord, "payback_battery", TODAY).value is None
+
+
+def test_fallback_day_totals_equal_the_row_net_result():
+    rows = [_closed_row(0, cash=2.0, wear=0.5, stored=0.25)]
+    coord, _ = _restored_coordinator(None, MARCH, rows)
+    (day,) = device_realised_days(coord, "battery")
+    assert day.total_eur == pytest.approx(1.75)
+    assert day.realized_eur == pytest.approx(1.5)
+    assert day.complete is True
