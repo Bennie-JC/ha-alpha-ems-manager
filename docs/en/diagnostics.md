@@ -865,6 +865,14 @@ The `reserve_pct`
 attribute of the LP plan series sensor shows the floor the plan and the writer use
 (`write_floor_percent`), not the policy target.
 
+`quarter_plan_mismatch` sits next to `quarter_decision` and flags a disagreement for the
+running quarter: `mismatch` is `true` when the published plan row with the same `start` has
+action `export` or `discharge` while the frozen decision is `self_consume` or `hold`.
+It carries `plan_action`, `decision_action` and a `reason`: `decision_refusal` (the decision
+has a refusal), `decision_hold` (it has a `hold_reason`), `unknown` (any other mismatch) or
+`no_plan_row` (no plan row matches the decision start, or the publication log is absent).
+It is read-only; nothing is executed or written differently.
+
 `battery_plan.forecast.today` carries three different "today" house-load totals, each
 under its own name, so they cannot be mistaken for tomorrow's or for each other:
 

@@ -4913,6 +4913,13 @@ async def test_diagnostics_carry_no_battery_advice_beside_a_hold_plan(
         "plan_id",
     }
     assert payload["quarter_decision"]["effective_hold"] is None
+    assert set(payload["quarter_plan_mismatch"]) == {
+        "mismatch",
+        "plan_action",
+        "decision_action",
+        "reason",
+    }
+    assert payload["quarter_plan_mismatch"]["mismatch"] is False
     # Nothing in the report names a discharge as an action value.
     assert "discharge" not in {v for v in _walk_values(payload) if isinstance(v, str)}
 

@@ -866,6 +866,14 @@ ligt, anders `null`. Het is alleen een label voor wat de reserve al doet; `actio
 ongewijzigd en er wordt niets geschreven. Het attribuut `reserve_pct` van de LP-plansensor toont de ondergrens die plan en schrijver gebruiken
 (`write_floor_percent`), niet het beleidsdoel.
 
+`quarter_plan_mismatch` staat naast `quarter_decision` en markeert een verschil voor het
+lopende kwartier: `mismatch` is `true` als de gepubliceerde planrij met dezelfde `start`
+actie `export` of `discharge` heeft terwijl de bevroren beslissing `self_consume` of `hold`
+is. Het blok bevat `plan_action`, `decision_action` en een `reason`: `decision_refusal` (de
+beslissing heeft een weigering), `decision_hold` (er is een `hold_reason`), `unknown` (elk
+ander verschil) of `no_plan_row` (geen planrij past bij de start van de beslissing, of het
+publicatielogboek ontbreekt). Het is alleen-lezen; er wordt niets anders uitgevoerd of geschreven.
+
 ## Is de ondergrensvasthouding actief? (guardblok `backup_reserve`)
 
 Er is één guardblok, `backup_reserve`. Het noemt de actieve guard (`reserve_guard`: `inverter` of `ems_fallback`), de reden (`reserve_guard_reason`) en de teruglezing (`readback_pct`, `mismatch`). De aparte blokken `emergency_reserve.floor_hold` en `emergency_reserve.enforcement` bestaan niet meer. Is de guard `ems_fallback`, dan is de eigen 0 kW-vasthouding de guard, en drie sleutels in hetzelfde blok tonen die, zodat een ontbrekende of geblokkeerde vasthouding te onderscheiden is van een gezonde:
