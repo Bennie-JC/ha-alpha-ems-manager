@@ -174,7 +174,11 @@ def test_failed_verify_soc_writes_no_entry() -> None:  # AC-3
     store = _purchase_store()
     store.verify_soc = lambda soc, cap: False
     _run(ev, store=store)
-    assert ev.calls == []
+    # since the skipped-quarter recording: reason-only records, never booked ones
+    _, quarters = _entries(ev)
+    assert quarters
+    assert all(r["discharge_dc_kwh"] is None for r in quarters.values())
+    assert all("soc_unverified" in r["reason"] for r in quarters.values())
 
 
 def test_quarter_already_fed_writes_no_second_entry() -> None:  # AC-3
@@ -184,7 +188,9 @@ def test_quarter_already_fed_writes_no_second_entry() -> None:  # AC-3
     store.feed_quarter = lambda *args: calls.append(args) or False  # already fed
     _run(ev, store=store)
     assert calls, "feed_quarter must be reached"
-    assert ev.calls == []
+    _, quarters = _entries(ev)
+    assert quarters and all(r["reason"] == "not_fed" for r in quarters.values())
+    assert all(r["discharge_dc_kwh"] is None for r in quarters.values())
 
 
 def test_missing_evidence_store_is_skipped() -> None:  # AC-4
