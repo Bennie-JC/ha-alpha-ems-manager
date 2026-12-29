@@ -17,7 +17,7 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.116.md`](docs/ems-ng/
 
 ### Added
 
-- Measured battery DC round-trip loss per quarter, per day and in the diagnostics register (#4860), shadow planner variants (#4849) and a bounded plan publication log module (#4840), all record only or default off. Tests: #4841, #4851, #4861. Hold explanation wording (#4855).
+- Measured battery DC round-trip loss per quarter, per day and in the diagnostics register (#4860), shadow planner variants (#4849) and a bounded plan publication log module (#4840), all record only or switched off by default. Tests: #4841, #4851, #4861. Hold explanation wording (#4855).
 
 ## [1.0.0-beta.115]
 
