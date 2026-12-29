@@ -47,6 +47,7 @@ async def test_diagnostics_report_every_documented_section(
         "ev_shadow_exit_checks",
         "ev_switch_over",
         "boiler_shadow_exit_checks",
+        "boiler_other_writer",
         "climate_rooms",
         "shadow_log",
         "ev_write",

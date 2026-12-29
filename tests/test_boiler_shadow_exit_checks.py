@@ -248,3 +248,13 @@ def test_writer_never_ran_says_no_write_was_attempted() -> None:
         {"last_written_c": 55.0, "last_status": "written"}
     )
     assert "detail" not in written["evidence"]
+
+
+def test_other_writer_from_recorded_windows_0_1_and_repeated() -> None:
+    """#4905: the status follows the recorded 7-day history."""
+    own = {"yield_until": None}
+    assert m.other_writer_check(own, NOW, 0)["status"] == "ok"
+    one = m.other_writer_check(own, NOW, 1)
+    assert (one["status"], one["evidence"]["yield_windows_7d"]) == ("missing", 1)
+    many = m.other_writer_check(own, NOW, 5)
+    assert (many["status"], many["evidence"]["yield_windows_7d"]) == ("missing", 5)

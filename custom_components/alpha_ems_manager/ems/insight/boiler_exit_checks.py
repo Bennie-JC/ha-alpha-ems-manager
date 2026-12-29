@@ -154,9 +154,9 @@ def other_writer_check(
     """Whether another writer holds or took the set-point.
 
     ``yield_windows_7d`` is the count of yield windows in the last 7 days. The
-    runner keeps only the current ``OwnershipState``, no history, so the
-    diagnostics wrapper passes ``None`` today: the check then shows an open
-    window (``missing``) but cannot prove the 7 days clean (``unknown``).
+    runner records the windows (``BoilerWriteState.yield_windows``); with
+    ``None`` the check shows an open window (``missing``) but cannot prove the
+    7 days clean (``unknown``).
     """
     name = CHECK_OTHER_WRITER
     if not isinstance(ownership, Mapping) or "yield_until" not in ownership:

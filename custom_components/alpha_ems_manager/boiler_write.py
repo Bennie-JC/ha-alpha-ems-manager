@@ -32,8 +32,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.helpers import entity_registry as er
@@ -54,6 +54,10 @@ from .ems.execution.permission import (
     decide_permission,
 )
 from .ems.status.steering_blockers import BLOCKER_CAPABILITY_NOT_AVAILABLE
+
+#: Yield-window history: at most this many entries, none older than 7 days.
+YIELD_WINDOW_CAP = 50
+YIELD_WINDOW_KEEP = timedelta(days=7)
 
 SKIPPED = "skipped"
 INVALID = "invalid"
@@ -121,23 +125,71 @@ class BoilerWriteState:
     last_written_c: float | None = None
     last_written_at: datetime | None = None
     last_result: WriteResult | None = None
+    #: Yield windows (``{"open": iso, "close": iso | None}``), oldest first,
+    #: bounded by ``YIELD_WINDOW_CAP`` and ``YIELD_WINDOW_KEEP``.
+    yield_windows: list[dict[str, str | None]] = field(default_factory=list)
+
+    def note_yield_open(self, now: datetime) -> None:
+        """Record that another writer opened a yield window at ``now``."""
+        self.yield_windows.append({"open": now.isoformat(), "close": None})
+        self._prune(now)
+
+    def note_yield_close(self, at: datetime) -> None:
+        """Close the open window (the expiry moment); no-op when none is open."""
+        if self.yield_windows and self.yield_windows[-1].get("close") is None:
+            self.yield_windows[-1]["close"] = at.isoformat()
+
+    def _prune(self, now: datetime) -> None:
+        cutoff = now - YIELD_WINDOW_KEEP
+        kept = [w for w in self.yield_windows if _window_open_at(w) >= cutoff]
+        self.yield_windows = kept[-YIELD_WINDOW_CAP:]
+
+    def yield_windows_7d(self, now: datetime) -> int:
+        """Number of yield windows opened in the last 7 days."""
+        cutoff = now - YIELD_WINDOW_KEEP
+        return sum(1 for w in self.yield_windows if _window_open_at(w) >= cutoff)
 
     def snapshot(self) -> dict[str, Any]:
-        """The persisted form: the last written setpoint and when it was written."""
-        if self.last_written_c is None or self.last_written_at is None:
-            return {}
-        return {
-            "last_written_c": self.last_written_c,
-            "last_written_at": self.last_written_at.isoformat(),
-        }
+        """The persisted form: the last written setpoint, its time, yield windows."""
+        out: dict[str, Any] = {}
+        if self.last_written_c is not None and self.last_written_at is not None:
+            out["last_written_c"] = self.last_written_c
+            out["last_written_at"] = self.last_written_at.isoformat()
+        if self.yield_windows:
+            out["yield_windows"] = [dict(w) for w in self.yield_windows]
+        return out
+
+    def _restore_windows(self, data: Any, now: datetime) -> None:
+        """Load the yield windows; a legacy or malformed payload gives none."""
+        self.yield_windows = []
+        raw = data.get("yield_windows") if isinstance(data, dict) else None
+        if not isinstance(raw, list):
+            return
+        for item in raw:
+            try:
+                opened = _parse_utc(item["open"], now)
+                closed = item.get("close")
+                closed_dt = None if closed is None else _parse_utc(closed, now)
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue
+            if opened > now:
+                continue
+            self.yield_windows.append(
+                {
+                    "open": opened.isoformat(),
+                    "close": None if closed_dt is None else closed_dt.isoformat(),
+                }
+            )
+        self._prune(now)
 
     def restore(self, data: Any, now: datetime) -> bool:
         """Restore a persisted write; never writes.
 
         The entry is kept even when stale, so the fallback can still clear it.
         Returns whether an entry is now held; anything malformed leaves the
-        state empty.
+        state empty. The yield windows are restored on their own.
         """
+        self._restore_windows(data, now)
         try:
             value = float(data["last_written_c"])
             written_at = datetime.fromisoformat(data["last_written_at"])
@@ -150,6 +202,17 @@ class BoilerWriteState:
         self.last_written_c = value
         self.last_written_at = written_at
         return True
+
+
+def _parse_utc(value: Any, now: datetime) -> datetime:
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=now.tzinfo)
+    return parsed
+
+
+def _window_open_at(window: dict[str, str | None]) -> datetime:
+    return datetime.fromisoformat(str(window["open"]))
 
 
 def resolve_boiler_entity(hass: Any, device: str) -> str | None:
