@@ -559,8 +559,8 @@ The `battery_flow_register` block is the year-to-date register of how the batter
 Reason codes of the battery allocation records (`reason` of a quarter, several codes are comma separated; a field with a reason is `null`, never 0):
 
 - `unknown_flow`: the closed quarter was never metered while this run was active.
-- `catchup_window_exceeded`: the refresh loop stalled for more than four quarters; the quarter lies beyond the catch-up window and was not booked.
-- `soc_unverified`: the measured SoC was not yet valid after a restart, so the quarter was not booked.
+- `catchup_window_exceeded`: the refresh loop stalled for more than four quarters; the quarter lies beyond the catch-up window and was not booked in the purchase-value inventory. When the meter still holds the quarter, the register keeps its metered charge and grid share (`grid_charge_kwh`, `pv_charge_kwh`); discharge, export and SoC stay `null`.
+- `soc_unverified`: the measured SoC was not yet valid after a restart, so the quarter was not booked in the inventory. The register keeps the metered charge of the quarter while the meter holds it (discharge stays `null`); a booked record is never replaced by this recovery, so a second run changes nothing.
 - `not_fed`: the purchase-value store refused the quarter (already booked).
 - `no_meter_coverage`: the meter saw nothing of the quarter, so the charge is unknown.
 - `unknown_grid_share`: the charge is known but its grid share is not.

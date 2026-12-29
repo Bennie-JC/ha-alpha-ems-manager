@@ -327,6 +327,7 @@ from .ems.insight.battery_flow_allocation import (
     REASON_SOC_UNVERIFIED,
     REASON_UNKNOWN_FLOW,
     build_allocation_record,
+    is_reason_only,
 )
 from .ems.insight.battery_flow_meter import (
     OVER_LIMIT_LOW_COVERAGE,
@@ -5820,12 +5821,18 @@ class ShadowRunner:
             if not store.verify_soc(soc_kwh, capacity):
                 # Record only: the store is untouched, the quarters get a reason.
                 self._record_skipped(
-                    coordinator, start, newest, tz, REASON_SOC_UNVERIFIED
+                    coordinator, start, newest, tz, REASON_SOC_UNVERIFIED, meter
                 )
                 return
             quarter = max(start, newest - 4 * step)
             self._record_skipped(
-                coordinator, start, quarter - step, tz, REASON_CATCHUP_WINDOW
+                coordinator,
+                start,
+                quarter - step,
+                tz,
+                REASON_CATCHUP_WINDOW,
+                meter,
+                consume_share=True,
             )
             while quarter <= newest:
                 key = quarter.astimezone(UTC).isoformat()
@@ -5886,26 +5893,50 @@ class ShadowRunner:
         last: datetime,
         tz: Any,
         reason: str,
+        meter: Any = None,
+        *,
+        consume_share: bool = False,
     ) -> None:
-        """Reason-only allocation records for closed quarters ``first..last``.
+        """Allocation records for closed quarters ``first..last`` the store skipped.
 
-        Record only. Quarters before this run started are left out, and at most
-        one day of quarters is written per call. Never raises.
+        Record only. A quarter the meter still holds gets its metered charge
+        and grid share (discharge stays unknown, with ``reason`` added), so the
+        register keeps the grid-charged energy; any other quarter gets a
+        reason-only record. The store is never fed. ``consume_share`` drops the
+        grid-share estimate of a quarter that will never be booked. Quarters
+        before this run started are left out, and at most one day of quarters
+        is written per call. Never raises.
         """
         try:
             store = getattr(coordinator, "purchase_value_store", None)
             step = timedelta(minutes=15)
             quarter = max(first, last - 95 * step, self._pv_first_quarter or first)
             while quarter <= last:
+                measured = None
+                if isinstance(meter, BatteryFlowMeter):
+                    measured = meter.closed_quarter(quarter.astimezone(UTC))
+                share = None
+                if measured is not None:
+                    acc = (
+                        self._pv_acc.pop(quarter, None)
+                        if consume_share
+                        else self._pv_acc.get(quarter)
+                    )
+                    share = (
+                        1.0
+                        if acc is None or acc[0] <= 0
+                        else min(1.0, max(0.0, acc[1] / acc[0]))
+                    )
                 self._record_battery_allocation(
                     coordinator,
                     quarter,
                     tz,
                     getattr(store, "buckets", None),
-                    None,
-                    None,
+                    measured,
+                    share,
                     None,
                     reason=reason,
+                    charge_only=measured is not None,
                 )
                 quarter += step
         except Exception:
@@ -5969,15 +6000,22 @@ class ShadowRunner:
         soc_start_kwh: float | None = None,
         soc_end_kwh: float | None = None,
         reason: str = REASON_UNKNOWN_FLOW,
+        charge_only: bool = False,
     ) -> None:
         """Store the per-quarter battery flow allocation (record only, never raises).
 
         ``pre`` is the bucket state from before the quarter was applied.
         ``measured is None`` records an all-``None`` entry with ``reason``
         (default ``unknown_flow``). Nothing reads the entry back into planning
-        or control.
+        or control. ``charge_only`` records the metered charge of a quarter the
+        store skipped: discharge, export and SoC stay unknown and ``reason`` is
+        prepended to the record's own reasons.
         """
-        export = self._alloc_export.pop(quarter, None)
+        export = (
+            self._alloc_export.get(quarter)
+            if charge_only
+            else self._alloc_export.pop(quarter, None)
+        )
         try:
             evidence = getattr(coordinator, "evidence_store", None)
             if evidence is None:
@@ -5990,9 +6028,9 @@ class ShadowRunner:
                 start,
                 charge,
                 share,
-                None if measured is None else measured.discharge_kwh,
+                None if measured is None or charge_only else measured.discharge_kwh,
                 pre,
-                export if measured is not None else None,
+                export if measured is not None and not charge_only else None,
                 None if prices is None else prices[0],
                 None if prices is None else prices[1],
                 soc_start_kwh=soc_start_kwh if measured is not None else None,
@@ -6000,9 +6038,17 @@ class ShadowRunner:
             )
             if measured is None:
                 record["reason"] = reason
+            elif charge_only:
+                record["reason"] = ",".join(
+                    dict.fromkeys([reason, *(record["reason"] or "").split(",")])
+                ).strip(",")
             local = start.astimezone(tz if tz is not None else UTC)
             day, key = local.date().isoformat(), local.strftime("%H:%M")
             current = (evidence.get_day(day) or {}).get(SECTION_BATTERY_ALLOCATION)
+            if charge_only:
+                old = ((current or {}).get("quarters") or {}).get(key)
+                if old is not None and not is_reason_only(old):
+                    return  # a booked record is never replaced by a recovery
             evidence.merge_section(
                 day,
                 SECTION_BATTERY_ALLOCATION,

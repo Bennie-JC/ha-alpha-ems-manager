@@ -280,8 +280,9 @@ def test_skipped_quarter_records_do_not_touch_the_purchase_value_store(
         off = _skip_run(m, False)
     on = _skip_run(monkeypatch, True)
     assert off["entries"] == {}
-    reasons = {e["reason"] for e in on["entries"].values() if e["reason"]}
-    assert {"catchup_window_exceeded", "soc_unverified"} <= reasons
+    reasons = ",".join(e["reason"] for e in on["entries"].values() if e["reason"])
+    assert "catchup_window_exceeded" in reasons
+    assert "soc_unverified" in reasons
     for entry in on["entries"].values():
         if entry["reason"] in ("catchup_window_exceeded", "soc_unverified"):
             assert entry["grid_charge_kwh"] is None
