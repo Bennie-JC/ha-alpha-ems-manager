@@ -1,7 +1,8 @@
 """Replay of the planner under the two real tariff regimes next to beta.113.
 
 ``python -m tools.simulation.scenarios.regime_replay --dump PATH --out DIR
---days 2026-12-26,2026-12-27 --capacity-kwh N --i-confirm-copy``
+--days 2026-12-26,2026-12-27 --capacity-kwh N --i-confirm-copy
+[--force-regime {netting_2026,post_netting_2027,both}]``
 
 The planner of this line is replayed with the hourly loop of
 ``tools/simulation/replan.py`` under ``netting_2026`` and ``post_netting_2027``
@@ -15,7 +16,8 @@ Regimes are the production names of ``ems.tariffs.gate`` (not the harness
 ``flat/dynamic`` price shapes). They are forced without patching production:
 the market prices are priced by ``AllInPriceService`` once on the real dates
 (netting) and once on the weekday-preserving dates +7 days (2027 rules), and the
-gate's own ``_regime`` rule is asserted for both sets.
+gate's public ``regime_of`` rule is asserted for both sets. ``--force-regime``
+restricts only the LP replay and its outputs to one regime (default ``both``).
 """
 
 from __future__ import annotations
@@ -141,12 +143,11 @@ def profile_options(registry: Any, supplier: str, contract: str) -> Any:
 def assert_regimes(starts_real: list[datetime], starts_shifted: list[datetime]) -> None:
     """Assert, with the gate's own rule, which regime each date set is in."""
     gate = _integration("ems.tariffs.gate")
-    rules = _integration("ems.tariffs.rules").DUTCH_RULES
     for starts, want in (
         (starts_real, REGIME_NETTING),
         (starts_shifted, REGIME_POST_NETTING),
     ):
-        got = {gate._regime(s.astimezone(TZ).date(), rules) for s in starts}
+        got = {gate.regime_of(s.astimezone(TZ).date()) for s in starts}
         if got != {want}:
             raise ScenarioError(f"date set is not {want}")
     if (gate.REGIME_NETTING, gate.REGIME_POST_NETTING) != REGIMES:
@@ -385,8 +386,11 @@ def run_regime_replay(
     supplier: str = "frank-energie",
     contract: str = "dynamic",
     time_limit_s: float = DEFAULT_TIME_LIMIT_S,
+    regimes: tuple[str, ...] = REGIMES,
 ) -> dict[str, Any]:
     a = assumptions
+    if not regimes or not set(regimes) <= set(REGIMES):
+        raise ScenarioError("regimes must be a non-empty subset of the gate regimes")
     hours = build_hours(dump, days)
     registry = _integration("ems.tariffs.registry").load_bundled()
     options = profile_options(registry, supplier, contract)
@@ -408,7 +412,8 @@ def run_regime_replay(
         a.capacity_kwh * a.max_soc,
     )
     replays: dict[str, list[float]] = {}
-    for regime, (imp, exp) in prices.items():
+    for regime in regimes:
+        imp, exp = prices[regime]
         rows = tuple(
             Row(
                 timestamp=h.start,
@@ -438,7 +443,7 @@ def run_regime_replay(
     rec_own = trace(a, hours, recorded, *prices[REGIME_NETTING], soc0)
     traces = {
         regime: trace(a, hours, replays[regime], *prices[regime], soc0)
-        for regime in REGIMES
+        for regime in regimes
     }
     rec_at = {
         regime: trace(a, hours, recorded, *prices[regime], soc0) for regime in REGIMES
@@ -446,7 +451,7 @@ def run_regime_replay(
     table = []
     for i, h in enumerate(hours):
         row: dict[str, Any] = {"day": h.day.isoformat(), "hour": h.hour}
-        for regime in REGIMES:
+        for regime in regimes:
             t = traces[regime][i]
             row[regime] = {
                 k: t[k] if k in ("action", "kwh") else _round(t[k])
@@ -464,20 +469,28 @@ def run_regime_replay(
         table.append(row)
     explanation = [
         e
-        for regime in REGIMES
+        for regime in regimes
         for e in explain(regime, traces[regime], rec_own, rec_at[regime])
     ]
     return {"hourly_rows": table, "explanation": explanation}
 
 
+def selected_regimes(force_regime: str) -> tuple[str, ...]:
+    return REGIMES if force_regime == "both" else (force_regime,)
+
+
 def build_assumptions(
-    a: Assumptions, days: list[date], supplier: str, contract: str
+    a: Assumptions,
+    days: list[date],
+    supplier: str,
+    contract: str,
+    regimes: tuple[str, ...] = REGIMES,
 ) -> dict[str, Any]:
     record = a.to_dict()
     record.update(
         {
             "kind": "regime_replay",
-            "tariff_regime": list(REGIMES),
+            "tariff_regime": list(regimes),
             "date_shift_days": DATE_SHIFT_DAYS,
             "period": {"start": days[0].isoformat(), "end": days[-1].isoformat()},
             "resolution": "hourly_mean_of_four_quarter_prices",
@@ -499,6 +512,12 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--days", default="2026-12-26,2026-12-27")
     p.add_argument("--supplier", default="frank-energie")
     p.add_argument("--contract", default="dynamic")
+    p.add_argument(
+        "--force-regime",
+        choices=[*REGIMES, "both"],
+        default="both",
+        help="regime(s) that get an LP replay (default: both)",
+    )
     p.add_argument("--time-limit-s", type=float, default=DEFAULT_TIME_LIMIT_S)
     asm.add_arguments(p)
     p.set_defaults(forecast_source="perfect")
@@ -511,8 +530,9 @@ def main(argv: list[str] | None = None) -> int:
         check_out_path(ns.out)  # before any read or write
         dump = check_dump_path(ns.dump, ns.i_confirm_copy)
         days = parse_days(ns.days)
+        regimes = selected_regimes(ns.force_regime)
         a = asm.from_args(ns)
-        assumptions = build_assumptions(a, days, ns.supplier, ns.contract)
+        assumptions = build_assumptions(a, days, ns.supplier, ns.contract, regimes)
         check_sim_output(assumptions)
         results = run_regime_replay(
             dump,
@@ -521,6 +541,7 @@ def main(argv: list[str] | None = None) -> int:
             supplier=ns.supplier,
             contract=ns.contract,
             time_limit_s=ns.time_limit_s,
+            regimes=regimes,
         )
         text = json.dumps(assumptions, indent=2, sort_keys=True) + "\n"
         payload = {

@@ -144,7 +144,7 @@ per variant and the re-plan assumptions.
 ## Scenario: regime replay (netting_2026 vs post_netting_2027 vs beta.113)
 
 ```
-python -m tools.simulation.scenarios.regime_replay --dump PATH --i-confirm-copy --out DIR --days 2026-12-26,2026-12-27 --capacity-kwh KWH [--supplier frank-energie --contract dynamic] [--seed N]
+python -m tools.simulation.scenarios.regime_replay --dump PATH --i-confirm-copy --out DIR --days 2026-12-26,2026-12-27 --capacity-kwh KWH [--force-regime {netting_2026,post_netting_2027,both}] [--supplier frank-energie --contract dynamic] [--seed N]
 ```
 
 Replays the planner of this line with the hourly loop of `replan.py` under the
@@ -160,8 +160,19 @@ Home Assistant nor a network library.
   `AllInPriceService` with the registry profile once on the real dates and once
   on the dates +7 days (26-12 -> 2-1-2027, 27-12 -> 3-1-2027, same weekday), so
   energy tax, VAT, supplier profile and feed-in rules are the real 2027 ones.
-  The scenario asserts the gate's `_regime` rule for both sets. The shift keeps
+  The scenario asserts the gate's public `regime_of` rule for both sets. The shift keeps
   the weekday but not the calendar day type (2-3 January are not holidays).
+- **`--force-regime`** (`netting_2026`, `post_netting_2027` or `both`, default
+  `both` = unchanged output) selects which regime(s) get an LP replay; the
+  hourly rows, the explanation and `tariff_regime` in `assumptions.json` hold
+  only the selection. Prices of both regimes are always computed, because the
+  recorded beta.113 baseline is valued under both. `assert_regimes` keeps
+  checking both date sets (real dates `netting_2026`, shifted dates
+  `post_netting_2027`) whatever the selection. The +7-day shift approximates
+  2027 prices; it is not a forecast.
+- **Private data**: the dump is a private read-only copy kept outside the
+  repository, and `--out` must be outside any git tree. No dump and no output
+  of a real run is ever committed; tests use a synthetic fixture.
 - **Market price**: the dump keeps the all-in import price of beta.113 (2026
   rules). It is inverted to the market price with the same price service (the
   price is affine in the market price), then priced under both regimes.
