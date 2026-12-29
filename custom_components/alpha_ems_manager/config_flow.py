@@ -88,6 +88,7 @@ from .const import (
     CONF_BOILER_PLANNING_ENABLED,
     CONF_BOILER_POWER_ENTITY,
     CONF_BOILER_POWER_MAX_KW,
+    CONF_BOILER_RELEASE_ON_GATE_CLOSE,
     CONF_BOILER_T_MAX_C,
     CONF_BOILER_T_MIN_C,
     CONF_BOILER_TEMPERATURE_ENTITY,
@@ -254,6 +255,7 @@ from .const import (
     DEFAULT_BATTERY_POWER_SIGN,
     DEFAULT_BOILER_PLANNING_ENABLED,
     DEFAULT_BOILER_POWER_MAX_KW,
+    DEFAULT_BOILER_RELEASE_ON_GATE_CLOSE,
     DEFAULT_BOILER_T_MAX_C,
     DEFAULT_BOILER_T_MIN_C,
     DEFAULT_BOILER_VOLUME_L,
@@ -3035,6 +3037,16 @@ def _control_mode_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
             default=current(
                 CONF_EXECUTION_SAFE_START_ORDER,
                 DEFAULT_EXECUTION_SAFE_START_ORDER,
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_BOILER_RELEASE_ON_GATE_CLOSE,
+            default=current(
+                CONF_BOILER_RELEASE_ON_GATE_CLOSE,
+                DEFAULT_BOILER_RELEASE_ON_GATE_CLOSE,
             )
             is True,
         )

@@ -77,6 +77,7 @@ from .const import (
     CONF_BOILER_DEVICE,
     CONF_BOILER_PLANNING_ENABLED,
     CONF_BOILER_POWER_MAX_KW,
+    CONF_BOILER_RELEASE_ON_GATE_CLOSE,
     CONF_BOILER_T_MAX_C,
     CONF_BOILER_T_MIN_C,
     CONF_BOILER_TEMPERATURE_ENTITY,
@@ -89,6 +90,7 @@ from .const import (
     CONF_EV_SOC_MAX_AGE_MIN,
     CONF_GRID_CONNECTION_A_PER_PHASE,
     CONF_HORIZON_EXTENDED_ENABLED,
+    CONF_PERMIT_BOILER,
     CONF_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_ROOM_OVERRIDE_MINUTES,
@@ -4447,6 +4449,9 @@ class ShadowRunner:
     boiler_write: BoilerWriteState = field(default_factory=BoilerWriteState)
     boiler_ownership: OwnershipState = field(default_factory=OwnershipState)
     _boiler_intent: BoilerIntent | None = None
+    #: Last seen state of the permit_boiler gate (None before the first cycle);
+    #: only used for the ``boiler_release_on_gate_close`` edge.
+    _boiler_gate_open: bool | None = None
     #: Base setpoint (``t_min_c``) seen on the last boiler cycle; None until then.
     _boiler_base_c: float | None = None
     #: Summary of the boiler row of the last solve (memory only); see
@@ -7541,6 +7546,7 @@ class ShadowRunner:
             self.boiler_write.snapshot().get("yield_windows"),
         )
         try:
+            await self._release_on_gate_close(coordinator, now)
             boiler = getattr(inputs, "boiler", None)
             if boiler is None:
                 return
@@ -7614,8 +7620,28 @@ class ShadowRunner:
         if before != after:
             await self._persist_boiler_write(coordinator)
 
+    async def _release_on_gate_close(self, coordinator: Any, now: datetime) -> None:
+        """Release to base once when permit_boiler goes from open to closed.
+
+        Only with option ``boiler_release_on_gate_close`` (default off). The
+        edge is remembered, so a repeated closed cycle sends nothing.
+        """
+        options = ev_options(coordinator)
+        gate_open = options.get(CONF_PERMIT_BOILER) is True
+        was_open = self._boiler_gate_open
+        self._boiler_gate_open = gate_open
+        if (
+            was_open is not True
+            or gate_open
+            or options.get(CONF_BOILER_RELEASE_ON_GATE_CLOSE) is not True
+        ):
+            return
+        await self.async_release_boiler_setpoint(
+            coordinator, now, gate_close_release=True
+        )
+
     async def async_release_boiler_setpoint(
-        self, coordinator: Any, now: datetime
+        self, coordinator: Any, now: datetime, *, gate_close_release: bool = False
     ) -> None:
         """Send the base setpoint once when the EMS left a higher one; never raises.
 
@@ -7624,7 +7650,10 @@ class ShadowRunner:
         """
         try:
             base_c = self._boiler_base_c
-            if base_c is None or self.boiler_write.last_written_c is None:
+            written_c = self.boiler_write.last_written_c
+            if base_c is None or written_c is None:
+                return
+            if gate_close_release and written_c <= base_c:
                 return
             decision = (
                 Decision.YIELD
@@ -7643,6 +7672,7 @@ class ShadowRunner:
                 base_c=base_c,
                 violations=(),
                 force=True,
+                gate_close_release=gate_close_release,
             )
         except Exception:
             _LOGGER.debug("Boiler setpoint release failed", exc_info=True)

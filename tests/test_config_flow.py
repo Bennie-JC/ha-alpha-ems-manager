@@ -3765,3 +3765,31 @@ async def test_deadman_review_after_stop_guard_defaults_on_and_round_trips(
         assert setup_integration.options["deadman_review_after_stop_guard"] is value
         cfg = SourceConfig.from_entry(setup_integration)
         assert cfg.deadman_review_after_stop_guard is value
+
+
+async def test_control_mode_page_serialises_boiler_release_option(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The gate-close release option (#4907): default off, stored None survives."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "boiler_release_on_gate_close": None},
+    )
+    await hass.async_block_till_done()
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    fields = voluptuous_serialize.convert(
+        page["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(f for f in fields if f["name"] == "boiler_release_on_gate_close")
+    assert field["default"] is False
+    result = await hass.config_entries.options.async_configure(
+        page["flow_id"], {f["name"]: f["default"] for f in fields if "default" in f}
+    )
+    assert not result.get("errors")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["boiler_release_on_gate_close"] is False

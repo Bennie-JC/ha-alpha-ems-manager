@@ -128,6 +128,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "execution_open_row_refresh",
         "deadman_review_after_stop_guard",
         "execution_safe_start_order",
+        "boiler_release_on_gate_close",
         "plan_quarter_start_soc_anchor",
         "plan_charge_keep_min_price_advantage",
         "airco_devices",
