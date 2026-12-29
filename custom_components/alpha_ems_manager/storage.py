@@ -291,6 +291,12 @@ class DayRecord:
     boiler_planned_kwh: list[float | None] | None = None
     #: ISO timestamp of the last plan that wrote :attr:`boiler_planned_kwh`.
     boiler_planned_at: str | None = None
+    #: The plan's energy split for this day, kWh_el: ``draw``, ``losses``,
+    #: ``heat_up``, ``legionella_extra``, ``element`` and ``heat_pump``. Written
+    #: once, by the first plan that carries it (see :meth:`note_boiler_plan`),
+    #: so a settled day can be explained after the plan left memory. Diagnostics
+    #: only; additive and optional (``None`` on a day stored before it existed).
+    boiler_components: dict[str, float] | None = None
     #: What the energy this civil day opened with was worth, **on the value curve
     #: that existed then**. Written once per day and never revised. beta.39.
     #:
@@ -383,7 +389,11 @@ class DayRecord:
             self.boiler_planned_kwh = planned[:count]
 
     def note_boiler_plan(
-        self, planned: Mapping[int, float], first_open_index: int, planned_at: str
+        self,
+        planned: Mapping[int, float],
+        first_open_index: int,
+        planned_at: str,
+        components: Mapping[str, Any] | None = None,
     ) -> bool:
         """Store planned boiler kWh per quarter index; return True when changed.
 
@@ -391,6 +401,8 @@ class DayRecord:
         has not started) are written; an earlier quarter keeps its frozen value.
         Indices outside the day are ignored. Nothing is stored for an empty
         mapping, so a day without a boiler plan keeps ``None``.
+        ``components`` (the plan's energy split) is kept only while the day has
+        none yet, and only when every value is a finite number.
         """
         count = max(1, self.interval_count)
         usable = {
@@ -408,11 +420,16 @@ class DayRecord:
             if series[index] != kwh:
                 series[index] = kwh
                 changed = True
+        fresh = self.boiler_components is None and (
+            clean := _boiler_components(components)
+        )
+        if fresh:
+            self.boiler_components = clean
         if changed or self.boiler_planned_kwh is None:
             self.boiler_planned_kwh = series[:count]
             self.boiler_planned_at = planned_at
             return True
-        return False
+        return bool(fresh)
 
     # -- derived values --------------------------------------------------
 
@@ -764,6 +781,8 @@ class DayRecord:
             payload["bp"] = self.boiler_planned_kwh
             if self.boiler_planned_at is not None:
                 payload["bpa"] = self.boiler_planned_at
+        if self.boiler_components is not None:
+            payload["bc"] = dict(self.boiler_components)
         if self.source_tag is not None:
             # Omitted while absent: an untagged record serialises as before.
             payload["st"] = dict(self.source_tag)
@@ -846,6 +865,7 @@ class DayRecord:
             record.boiler_planned_at = (
                 planned_at if isinstance(planned_at, str) else None
             )
+        record.boiler_components = _boiler_components(raw.get("bc")) or None
         # Absent on every document written before the per-role series existed.
         for role, key in ROLE_KEYS.items():
             if key in raw:
@@ -935,6 +955,37 @@ def _final_benefit(raw: Any) -> dict[str, Any] | None:
     ):
         sealed["gq"] = gap_quarters
     return sealed
+
+
+#: Fixed key set of :attr:`DayRecord.boiler_components` (kWh_el, numbers only),
+#: with the ``boiler_energy_decomposition`` key each one is taken from.
+BOILER_COMPONENT_KEYS: dict[str, str] = {
+    "draw": "draw_kwh_el",
+    "losses": "losses_kwh_el",
+    "heat_up": "heat_up_kwh_el",
+    "legionella_extra": "legionella_extra_kwh_el",
+    "element": "element_kwh_el",
+    "heat_pump": "heat_pump_kwh_el",
+}
+
+
+def _boiler_components(raw: Any) -> dict[str, float]:
+    """The fixed component map from a decomposition or a stored one, else ``{}``.
+
+    Accepts either key style; one non-finite or missing value rejects the whole
+    map, so a stored map always has the full key set.
+    """
+    if not isinstance(raw, Mapping):
+        return {}
+    out: dict[str, float] = {}
+    for key, long_key in BOILER_COMPONENT_KEYS.items():
+        value = raw.get(key, raw.get(long_key))
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return {}
+        if not math.isfinite(value):
+            return {}
+        out[key] = round(float(value), 4)
+    return out
 
 
 def _numeric_list(raw: Any, count: int) -> list[float | None]:
@@ -1600,12 +1651,15 @@ class LearningStore:
         planned: Mapping[int, float],
         first_open_index: int,
         planned_at: str,
+        components: Mapping[str, Any] | None = None,
     ) -> bool:
         """Record planned boiler kWh for ``day`` and queue a debounced save."""
         if not planned:
             return False
         record = self.get_or_create(day, tz, source_tag=None)
-        if not record.note_boiler_plan(planned, first_open_index, planned_at):
+        if not record.note_boiler_plan(
+            planned, first_open_index, planned_at, components
+        ):
             return False
         if not self.corrupt:
             self._store.async_delay_save(self.to_dict, STORE_SAVE_DELAY)
