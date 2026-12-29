@@ -74,7 +74,9 @@ from .test_beta24_live_charge import (
 from .test_floor_enforcement_own_mode import NOW
 from .test_floor_hold_gap import FLOOR, _lp
 
-pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
+pytestmark = pytest.mark.usefixtures(
+    "control_surface", "confirmed_tariffs", "no_real_clock_quarter_tick"
+)
 
 TICK = timedelta(minutes=1)
 #: The ticks run half a minute after the quarter refresh, as two timers would.
