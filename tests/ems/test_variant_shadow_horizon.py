@@ -1,4 +1,4 @@
-"""Shadow variant ``horizon_48h``: the bridge's 192-step fallback against a longer live plan.
+"""Shadow variant ``horizon_48h``: bridge fallback against a longer live plan.
 
 Mode: shadow. Synthetic data only; the fallback comes from the real bridge.
 """
