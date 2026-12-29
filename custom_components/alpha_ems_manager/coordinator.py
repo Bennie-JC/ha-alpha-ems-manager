@@ -927,7 +927,7 @@ from .ems_runtime import (
     quality as insight_quality,
 )
 from .ems_runtime.device_functions import DeviceFunction
-from .ems_runtime.finance_backfill import day_counter_pairs
+from .ems_runtime.finance_backfill import day_counter_pairs, p1_day_deltas
 from .ems_runtime.health_collect import run_health
 from .ems_runtime.learned import (
     SourceResolution,
@@ -21388,16 +21388,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("Cycle state could not be restored: %s", err)
 
     async def _seal_counter_pairs(self, day: date) -> dict[str, Any] | None:
-        """The day's grid counter pairs, only when the quarters have no basis.
+        """The day's grid counter pairs (recorder executor read).
 
-        Read only and information only; None when the quarter sum exists or the
-        read fails. Never raises (except cancellation).
+        Read only and information only: they feed the P1 delta columns and, when
+        the quarters have no basis, the meter basis. None when the read fails.
+        Never raises (except cancellation).
         """
         try:
-            evidence = getattr(self, "evidence_store", None)
-            sections = evidence.get_day(day.isoformat()) if evidence else None
-            if _day_meter_basis_diff(sections)[0] is not None:
-                return None
             return await day_counter_pairs(self.hass, self, day)
         except asyncio.CancelledError:
             raise
@@ -21464,6 +21461,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             meter_kwh, meter_eur, meter_source, meter_reason = _day_meter_basis(
                 sections, counter_pairs
             )
+            p1_values, p1_reasons = p1_day_deltas(counter_pairs)
             standby_kwh, standby_eur = _day_battery_standby(sections)
             fault_causes, fault_reason = fault_causes_from_sections(sections)
             boiler = _boiler_day_cost(self, record, day)
@@ -21496,6 +21494,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 meter_basis_diff_eur=meter_eur,
                 meter_basis_source=meter_source,
                 meter_basis_day_reason=meter_reason,
+                p1_import_delta_kwh=p1_values["p1_import_delta_kwh"],
+                p1_export_delta_kwh=p1_values["p1_export_delta_kwh"],
+                p1_delta_reasons=p1_reasons,
                 battery_standby_kwh=standby_kwh,
                 battery_standby_eur=standby_eur,
                 fault_causes=fault_causes,

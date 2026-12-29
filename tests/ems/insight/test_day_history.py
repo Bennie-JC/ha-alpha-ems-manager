@@ -567,7 +567,7 @@ def test_split_fields_round_trip_and_old_rows_decode_to_none() -> None:
 def test_hindsight_round_trip():
     row = _row(date(2026, 3, 1))
     data = encode_row(row)
-    assert data["hindsight_cost_eur"] == 1.5 and data["schema"] == 2
+    assert data["hindsight_cost_eur"] == 1.5 and data["schema"] == 3
     assert decode_row(data) == row
 
 

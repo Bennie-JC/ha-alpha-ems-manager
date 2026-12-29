@@ -66,6 +66,18 @@ A missing counter or row value is `null` with a reason, never 0. It reads the
 same counters as the import side in one executor-based statistics read, and it
 is record-only (shadow).
 
+## Stored P1 deltas and EV handling
+
+Since row schema 3 the closed day row keeps `p1_import_delta_kwh` and
+`p1_export_delta_kwh`, read once at sealing (recorder executor, record-only),
+so the EMS-versus-P1 difference no longer depends on the statistics still being
+readable later. A missing counter is `null` with a reason, never 0.
+
+The EMS day import includes EV charging: it is the measured grid import, and
+`ev_kwh` is an informational subset that is not subtracted. An EMS-versus-P1
+difference on an EV day is therefore not an EV-exclusion effect. Test:
+`test_ev_energy_is_inside_the_ems_day_import`.
+
 ### Acceptance re-run on a real snapshot
 
 ```
