@@ -17,7 +17,10 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.116.md`](docs/ems-ng/
 
 ### Added
 
-- Measured battery DC round-trip loss per quarter, per day and in the diagnostics register (#4860), shadow planner variants (#4849) and a bounded plan publication log module (#4840), all record only or switched off by default. Tests: #4841, #4851, #4861. Hold explanation wording (#4855).
+- Measured battery DC round-trip loss per quarter, per day and in the diagnostics register, record only (#4860). [shadow]
+- Shadow planner variants behind a default-off option (#4849, #4854). [shadow]
+- Bounded plan publication log module for the insight diagnostics, record only (#4840). [shadow]
+- Tests: net-return failure and export rows after a grid-charge takeover (#4841, #4851), write budget regression tests (#4861). Hold explanation wording (#4855).
 
 ## [1.0.0-beta.115]
 
