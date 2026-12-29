@@ -238,3 +238,13 @@ def test_diagnostics_passes_report_attribution_to_the_check(monkeypatch) -> None
         monkeypatch.setattr(d, "boiler_legionella_report", lambda *a, r=report: r)
         rows = d._boiler_shadow_exit_checks(None, None, {})
         assert _by_name(rows)["legionella_under_ems"]["status"] == status
+
+
+def test_writer_never_ran_says_no_write_was_attempted() -> None:
+    never = m.setpoint_readback_check({"last_written_c": None, "last_status": None})
+    assert never["evidence"]["reason"] == "writer_never_ran"
+    assert never["evidence"]["detail"] == "no write was attempted yet"
+    written = m.setpoint_readback_check(
+        {"last_written_c": 55.0, "last_status": "written"}
+    )
+    assert "detail" not in written["evidence"]

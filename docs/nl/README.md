@@ -24,6 +24,7 @@ Terug naar de [projectpagina](../../README.md).
 | [Zonnepanelen](solar.md) | Solcast, voorspelling en headroom |
 | [Diagnostiek](diagnostics.md) | Waarom deed Alpha EMS dit? |
 | [Problemen oplossen](troubleshooting.md) | Veelvoorkomende problemen |
+| [Boiler: hardwarebevestiging](boiler-hardware-confirmation.md) | Eenmalige controle van het schrijven van de boilerstreefwaarde |
 
 ## Waar begin ik?
 

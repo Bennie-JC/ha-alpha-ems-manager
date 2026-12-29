@@ -361,3 +361,63 @@ def test_settlement_7d_days_export_components_and_legacy_day_is_null() -> None:
     assert d1["components"]["draw"] is None  # non-numeric becomes None
     assert d2["components"] is None and d3["components"] is None
     assert block["planned_kwh_avg"] == pytest.approx(2.0)  # totals unchanged
+
+
+def _readback_coord(*, service: bool, attrs, last_result=None):
+    coord = _coord(SIGNAL)
+    coord.entry.options = {**SIGNAL, "boiler_device": "water_heater.boiler"}
+    coord.hass.services = SimpleNamespace(has_service=lambda d, s: service)
+    coord.hass.states = SimpleNamespace(
+        get=lambda eid: (
+            None
+            if attrs is None or eid != "water_heater.boiler"
+            else SimpleNamespace(state="heat", attributes=attrs)
+        )
+    )
+    coord.ems_shadow.boiler_write.last_result = last_result
+    return coord
+
+
+def test_readback_capability_is_shown_before_any_write() -> None:
+    coord = _readback_coord(service=True, attrs={"temperature": 45.0})
+    assert coord.ems_shadow.boiler_write.last_written_c is None
+    block = _boiler_plan_report(coord)["readback_capability"]
+    assert block == {
+        "service_available": True,
+        "temperature_attribute_readable": True,
+        "last_read_c": 45.0,
+        "last_verify_status": None,
+    }
+    json.dumps(block)
+
+
+def test_readback_capability_reports_missing_service_or_attribute() -> None:
+    block = _boiler_plan_report(_readback_coord(service=False, attrs={}))[
+        "readback_capability"
+    ]
+    assert block["service_available"] is False
+    assert block["temperature_attribute_readable"] is False
+    assert block["last_read_c"] is None
+    gone = _boiler_plan_report(_readback_coord(service=True, attrs=None))
+    assert gone["readback_capability"]["temperature_attribute_readable"] is False
+
+
+def test_readback_capability_shows_the_last_verify_status() -> None:
+    last = SimpleNamespace(status="verify_failed")
+    coord = _readback_coord(service=True, attrs={"temperature": 40}, last_result=last)
+    assert _boiler_plan_report(coord)["readback_capability"]["last_verify_status"] == (
+        "verify_failed"
+    )
+
+
+def test_readback_capability_never_raises_on_a_bare_coordinator() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _boiler_readback_capability,
+    )
+
+    assert _boiler_readback_capability(SimpleNamespace()) == {
+        "service_available": None,
+        "temperature_attribute_readable": None,
+        "last_read_c": None,
+        "last_verify_status": None,
+    }
