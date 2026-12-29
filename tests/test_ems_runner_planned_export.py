@@ -147,3 +147,73 @@ def test_two_consecutive_solves_keep_the_headroom_estimate_stable():
     e1, _ = planned_grid_flows(view, "ok", view.anchor + Q, steps)
     e2, _ = planned_grid_flows(view, "ok", view.anchor + 2 * Q, steps)
     assert e1[1 : steps - 1] == e2[: steps - 2]
+
+
+# --- export_row_trace: one case per row_class value (#4939) -----------------
+
+
+def _xrow(i: int, action: str = "export", **kw):
+    from custom_components.alpha_ems_manager.ems.execution.translate import RowSpec
+
+    start = D_NOW.replace(minute=0, second=0, microsecond=0) + Q * i
+    return RowSpec(start, start + Q, action, 1.0, 1.0, 1.0, 0.0, 0.0, **kw)
+
+
+def test_row_class_values_are_exactly_the_documented_set():
+    assert set(ems_runner.EXPORT_ROW_CLASSES) == {
+        "absent",
+        "modelled_price",
+        "leading_run",
+        "not_executable",
+        "none",
+    }
+
+
+def test_row_class_absent_when_no_row_covers_the_quarter():
+    now = _xrow(0).start
+    rec = ems_runner.export_row_trace([_xrow(3)], now, commanded_battery_kw=0.0)
+    assert rec["row_class"] == "absent"
+    assert "present" not in rec
+    assert rec["commanded_battery_kw"] == 0.0
+    assert rec["quarter_start"] == now.isoformat()
+
+
+def test_row_class_modelled_price():
+    row = _xrow(0)
+    rec = ems_runner.export_row_trace([row], row.start, frozenset({row.start}))
+    assert rec["row_class"] == "modelled_price"
+    assert rec["not_executable"] == "modelled_price"
+
+
+def test_row_class_leading_run_when_cut_by_a_gap():
+    rows = [_xrow(0), _xrow(2)]  # quarter 1 missing: the second row is cut
+    rec = ems_runner.export_row_trace(rows, rows[1].start)
+    assert rec["row_class"] == "leading_run"
+    assert ems_runner.export_row_trace(rows, rows[0].start)["row_class"] == "none"
+
+
+def test_row_class_not_executable_keeps_the_hold_reason():
+    row = _xrow(
+        0, "self_consume", not_executable="hold_not_executable", hold_reason="dwell"
+    )
+    rec = ems_runner.export_row_trace([row], row.start)
+    assert rec["row_class"] == "not_executable"
+    assert rec["not_executable"] == "hold_not_executable"
+    assert rec["hold_reason"] == "dwell"
+
+
+def test_row_class_none_for_a_published_export_row():
+    row = _xrow(0)
+    rec = ems_runner.export_row_trace([row], row.start)
+    assert rec["row_class"] == "none"
+    assert rec["not_executable"] is None
+
+
+def test_export_row_trace_never_changes_the_published_target():
+    rows = [_xrow(0), _xrow(1), _xrow(3)]
+    modelled = frozenset({rows[1].start})
+    before = ems_runner.lp_export_target(rows, rows[0].start, 1.0, modelled)
+    snapshot = list(rows)
+    ems_runner.export_row_trace(rows, rows[0].start, modelled, 1.0)
+    assert rows == snapshot
+    assert ems_runner.lp_export_target(rows, rows[0].start, 1.0, modelled) == before

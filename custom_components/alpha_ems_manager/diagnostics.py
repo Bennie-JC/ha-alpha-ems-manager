@@ -5323,6 +5323,16 @@ _TRACE_FIELDS: Final = (
 )
 
 
+def _export_row_trace(coordinator: Any) -> dict[str, Any] | None:
+    """Last ``export_row_trace`` record of the live selector; never raises."""
+    try:
+        source = coordinator.ems_shadow.non_steerable_source
+        record = getattr(source, "export_row_trace", None)
+        return dict(record) if isinstance(record, dict) else None
+    except Exception:
+        return None
+
+
 def _restart_window(coordinator: Any) -> tuple[bool, datetime | None]:
     """(marker_honoured, armed_at) of the live selector; never raises."""
     try:
@@ -6111,6 +6121,9 @@ async def async_get_config_entry_diagnostics(
         # Why a tick left a running dispatch alone and why a booking skipped
         # energy (#2232). Bounded, newest first; diagnostics only.
         "dispatch_gap_records": coordinator.dispatch_gap_report,
+        # Shadow only (#4939): why a planned export of the running quarter was or
+        # was not published (row class, hold reason, decision); null otherwise.
+        "export_row_trace": _export_row_trace(coordinator),
         # Every reserve write, financial decision, refusal and not-started charge,
         # oldest first (#3257); see docs/ems-ng/RESERVE_DECISION_LOG.md.
         "reserve_decision_log": coordinator.reserve_decision_log,
