@@ -121,3 +121,73 @@ def test_night_plan_equal_with_pv_site_shadow(monkeypatch) -> None:
     assert np.array_equal(before.soc_kwh, after.soc_kwh)
     assert before.emergency_floor_kwh == after.emergency_floor_kwh
     assert before.physical_floor_kwh == after.physical_floor_kwh
+
+
+async def test_block_reaches_the_real_diagnostics_export(
+    hass, setup_integration, monkeypatch
+) -> None:
+    """Through ``async_get_config_entry_diagnostics``: key, facts and live series."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import ems_runner
+    from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
+
+    coordinator = setup_integration.runtime_data
+    coordinator.pv_facts = _facts(90.0, 270.0)
+    seen: list[str] = []
+
+    async def fake(hass_, *, start, end, site_id=None):
+        seen.append(site_id)
+        return SolcastQuery(
+            site_id=site_id, rows=_rows(0.1 if site_id == "s0" else 0.3)
+        )
+
+    legacy = ForecastSeries(
+        datetime(2026, 6, 1, tzinfo=TZ),
+        datetime(2026, 6, 1, tzinfo=TZ),
+        15,
+        (1.0, 2.0),
+        (1.0, 2.0),
+        (1.0, 2.0),
+    )
+    view = SimpleNamespace(today=DAY, tz=TZ)
+    now = datetime(2026, 6, 1, 12, tzinfo=TZ)
+    forecasts_before = dict(coordinator.pv_forecasts)
+    series_before = ems_runner._pv_series_unscaled(coordinator, now, view, legacy)
+
+    # Without the block: the call site is neutralised.
+    async def off(*args, **kwargs):
+        return {"status": "off"}
+
+    monkeypatch.setattr(diag, "_pv_site_shadow", off)
+    without = await diag.async_get_config_entry_diagnostics(hass, setup_integration)
+    forecasts_without = dict(coordinator.pv_forecasts)
+    series_without = ems_runner._pv_series_unscaled(coordinator, now, view, legacy)
+    monkeypatch.undo()
+
+    # With the block.
+    monkeypatch.setattr(diag, "read_forecast", fake)
+    payload = await diag.async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["pv"]["pv_site_shadow"]
+    assert block["status"] == "ok"
+    assert block["site_split_per_roof"] == "yes"
+    assert [s["site_id"] for s in block["sites"]] == ["s0", "s1"]
+    assert seen == ["s0", "s1"]
+
+    assert dict(coordinator.pv_forecasts) == forecasts_before == forecasts_without
+    assert (
+        ems_runner._pv_series_unscaled(coordinator, now, view, legacy)
+        == (series_before)
+        == series_without
+    )
+    other = {k: v for k, v in payload["pv"].items() if k != "pv_site_shadow"}
+    other_without = {k: v for k, v in without["pv"].items() if k != "pv_site_shadow"}
+    assert set(other) == set(other_without)
+
+    # A failing read still exports, with status unavailable.
+    async def boom(*args, **kwargs):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(diag, "read_forecast", boom)
+    failed = await diag.async_get_config_entry_diagnostics(hass, setup_integration)
+    assert failed["pv"]["pv_site_shadow"]["status"] == "unavailable"
