@@ -352,3 +352,31 @@ def test_minimum_soc_forecast_reason_follows_the_plan() -> None:
     assert description.value_fn(reached) is not None
     assert description.attributes_fn(reached)["reason"] is None
     assert _reason("minimum_soc_forecast", reached) == "no_plan_yet"
+
+
+@pytest.mark.parametrize("description", DESCRIPTIONS, ids=lambda d: d.key)
+def test_every_unknown_description_gets_a_class(description) -> None:
+    from custom_components.alpha_ems_manager.sensor_provider import classify_empty
+
+    coordinator = _Empty(None)
+    try:
+        value = description.value_fn(coordinator)
+    except Exception:
+        value = None
+    if value is not None:
+        return
+    reason = unavailable_reason(coordinator, description.key)
+    code = None if reason is None else reason["code"]
+    assert classify_empty(coordinator, description.key, code) in (
+        "expected_empty",
+        "fault",
+    )
+
+
+def test_every_expected_empty_code_is_in_the_catalogue() -> None:
+    from custom_components.alpha_ems_manager.sensor_provider import (
+        EXPECTED_EMPTY_REASONS,
+    )
+
+    for codes in EXPECTED_EMPTY_REASONS.values():
+        assert codes <= set(UNAVAILABLE_REASONS)
