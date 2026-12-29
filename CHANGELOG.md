@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `flex_bias_shadow.live_vs_shadow`: read-only 7-day summary of live versus shadow load forecast (bias, WAPE, MAE-style bias) with a collecting state (#4960).
+- `flex_bias_shadow.attribution`: daily and pooled split of the base load forecast error over immature-bucket and mature quarters, also per day type (#4961).
 
 ## [1.0.0-beta.117]
 

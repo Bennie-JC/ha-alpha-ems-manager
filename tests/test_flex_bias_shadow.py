@@ -578,6 +578,7 @@ def test_block_key_set_is_pinned() -> None:
         "promotion_intraday",
         "flagged_days",
         "live_vs_shadow",
+        "attribution",
         "sign_convention",
     }
     assert set(block["promotion"]["indicative_eur"]) == {
@@ -760,3 +761,88 @@ def test_block_carries_live_vs_shadow(monkeypatch) -> None:
     assert std["applied"] is False
     assert std["live_vs_shadow"]["status"] == "collecting"
     assert std["live_vs_shadow"]["days_found"] == 0
+
+
+def _att_row(day, day_type, imm, mat):
+    return {
+        "day": day,
+        "day_type": day_type,
+        "attribution": {
+            "immature": dict(
+                zip(("lp_base_kwh", "actual_base_kwh", "n_quarters"), imm, strict=True)
+            ),
+            "mature": dict(
+                zip(("lp_base_kwh", "actual_base_kwh", "n_quarters"), mat, strict=True)
+            ),
+        },
+    }
+
+
+def test_attribution_summary_pooled_bias_and_shares_per_day_type() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.flex_shadow import (
+        attribution_summary,
+    )
+
+    rows = [
+        _att_row("2027-01-04", "workday", (15.0, 10.0, 4), (22.0, 20.0, 6)),
+        _att_row("2027-01-05", "workday", (5.0, 5.0, 2), (10.0, 10.0, 8)),
+        _att_row("2027-01-09", "weekend", (3.0, 2.0, 1), (9.0, 12.0, 9)),
+        {"day": "2027-01-01", "day_type": "workday"},  # older row, skipped
+    ]
+    out = attribution_summary(rows)
+    assert out["days_used"] == 3
+    assert out["immature"]["bias_pct"] == round(100 * (23 - 17) / 17, 2)
+    assert out["mature"]["bias_pct"] == round(100 * (41 - 42) / 42, 2)
+    assert out["immature"]["n_quarters"] == 7
+    assert out["immature"]["error_share_pct"] + out["mature"]["error_share_pct"] == (
+        pytest.approx(100, abs=0.01)
+    )
+    wd = out["workday"]
+    assert wd["days_used"] == 2
+    assert wd["immature"]["bias_pct"] == round(100 * 5 / 15, 2)
+    assert wd["mature"]["bias_pct"] == round(100 * 2 / 30, 2)
+    assert wd["immature"]["error_share_pct"] == round(100 * 5 / 7, 2)
+    assert out["weekend"]["days_used"] == 1
+    assert out["weekend"]["mature"]["bias_pct"] == -25.0
+
+
+def test_attribution_summary_null_when_nothing_to_split() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.flex_shadow import (
+        attribution_summary,
+    )
+
+    out = attribution_summary([])
+    assert out["days_used"] == 0
+    assert out["immature"]["bias_pct"] is None
+    assert out["immature"]["error_share_pct"] is None
+    zero = attribution_summary(
+        [_att_row("2027-01-04", "workday", (1.0, 1.0, 1), (2.0, 2.0, 1))]
+    )
+    assert zero["mature"]["bias_pct"] == 0.0
+    assert zero["mature"]["error_share_pct"] is None
+    assert zero["weekend"]["days_used"] == 0
+
+
+def test_shadow_day_row_copies_attribution_and_block_exposes_it(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.flex_shadow import (
+        shadow_day_row,
+    )
+
+    att = _att_row("x", "workday", (1.0, 1.0, 1), (2.0, 1.0, 3))["attribution"]
+    alignment = {
+        "day": "2027-01-04",
+        "lp_load_kwh": 5.0,
+        "addback_kwh": 2.0,
+        "actual_base_kwh": 2.0,
+        "attribution": att,
+    }
+    row = shadow_day_row(alignment, [])
+    assert row["attribution"] == att
+    assert "attribution" not in shadow_day_row({**alignment, "attribution": None}, [])
+    coord = SimpleNamespace(runtime_store=None)
+    rows = [row, {"day": "2027-01-03", "day_type": "workday"}]
+    monkeypatch.setattr(learned_mod, "flex_shadow_days", lambda c: rows)
+    block = learned_mod.flex_shadow_block(coord, flex=True)
+    assert block["applied"] is False
+    assert block["attribution"]["days_used"] == 1
+    assert block["attribution"]["mature"]["n_quarters"] == 3

@@ -451,6 +451,13 @@ def shadow_day_row(
             "absence_days": absent_days,
             "absence_ratio": absent_ratio,
         }
+        attribution = alignment_row.get("attribution")
+        if isinstance(attribution, Mapping):
+            row["attribution"] = {
+                name: dict(attribution[name])
+                for name in ATTRIBUTION_PARTS
+                if isinstance(attribution.get(name), Mapping)
+            }
         pairs = alignment_row.get("base_quarters")
         if isinstance(pairs, list) and pairs:
             raw = quarter_metrics(pairs, 1.0)
@@ -472,6 +479,70 @@ def shadow_day_row(
         return row
     except Exception:
         return None
+
+
+ATTRIBUTION_PARTS = ("immature", "mature")
+
+
+def _attribution_part(
+    row: Mapping[str, Any], name: str
+) -> tuple[float, float, int] | None:
+    part = (row.get("attribution") or {}).get(name)
+    if not isinstance(part, Mapping):
+        return None
+    lp = _number(part.get("lp_base_kwh"))
+    actual = _number(part.get("actual_base_kwh"))
+    n = part.get("n_quarters")
+    if lp is None or actual is None or not isinstance(n, int):
+        return None
+    return lp, actual, n
+
+
+def _attribution_group(rows: list[Mapping[str, Any]]) -> dict[str, Any]:
+    """Pooled bias and error share per part over ``rows`` (all with attribution)."""
+    sums = {name: [0.0, 0.0, 0] for name in ATTRIBUTION_PARTS}
+    for row in rows:
+        for name in ATTRIBUTION_PARTS:
+            part = _attribution_part(row, name)
+            if part is not None:
+                for i in range(3):
+                    sums[name][i] += part[i]
+    errors = {n: abs(s[0] - s[1]) for n, s in sums.items()}
+    total = sum(errors.values())
+    out: dict[str, Any] = {"days_used": len(rows)}
+    for name, (lp, actual, n) in sums.items():
+        out[name] = {
+            "lp_base_kwh": round(lp, 4),
+            "actual_base_kwh": round(actual, 4),
+            "n_quarters": n,
+            "bias_pct": round(100 * (lp - actual) / actual, 2) if actual > 0 else None,
+            "error_share_pct": (
+                round(100 * errors[name] / total, 2) if total > 0 else None
+            ),
+        }
+    return out
+
+
+def attribution_summary(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """Pooled base-forecast bias per cause, overall and per ``day_type``.
+
+    Causes: ``immature`` (quarters whose add-back was skipped) and ``mature``
+    (the others). ``bias_pct = (sum lp_base - sum actual) / sum actual``;
+    ``error_share_pct`` is the part's share of the summed absolute pooled
+    errors of both parts (they add to 100, null when that total is 0). Rows
+    without ``attribution`` (older days) are skipped. Diagnostics only.
+    """
+    usable = [
+        r
+        for r in rows
+        if isinstance(r, Mapping) and isinstance(r.get("attribution"), Mapping)
+    ]
+    out = _attribution_group(usable)
+    for day_type in ("workday", "weekend"):
+        out[day_type] = _attribution_group(
+            [r for r in usable if r.get("day_type") == day_type]
+        )
+    return out
 
 
 def shadow_gate(
