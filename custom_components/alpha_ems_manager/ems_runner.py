@@ -4136,6 +4136,29 @@ def _ev_import_deduction_kw(options: Any, state: Any) -> float:
         return 0.0
 
 
+def _deliverable_ac_kwh(problem: Any, eta: float) -> float | None:
+    """AC energy the battery can deliver above the active reserve (display cap).
+
+    ``max(0, soc0 - floor) * eta`` on the planner's own state (the floor is the
+    applied emergency floor of the first step, else the physical floor): the same
+    quantity as ``battery_plan.state.deliverable_energy_ac_kwh``. It ignores
+    inverter power limits, so it is an upper bound and the displayed figure can
+    still be slightly generous. ``None`` when the inputs are missing.
+    """
+    try:
+        battery = problem.battery
+        capacity = float(battery.capacity_kwh)
+        floor = capacity * float(battery.min_soc_frac)
+        frac = getattr(problem, "emergency_floor_frac", None)
+        if frac:
+            want = min(max(float(frac[0]), 0.0), float(battery.max_soc_frac))
+            floor = max(floor, want * capacity)
+        cap = max(0.0, float(problem.soc0_kwh) - floor) * float(eta)
+    except (AttributeError, IndexError, TypeError, ValueError):
+        return None
+    return cap if math.isfinite(cap) else None
+
+
 def _hold_display(
     coordinator: Any,
     explanation: Any,
@@ -4147,7 +4170,8 @@ def _hold_display(
     """One amount and one alternative for a hold (display fields only).
 
     Source: the multiday net figure when that trade-off is shown, else the
-    positive ``holding_benefit`` value. Gate inputs are not touched.
+    positive ``holding_benefit`` value. Gate inputs are not touched; the energy
+    in the net figure is capped at the deliverable energy, for display only.
     """
     base = dt_util.utcnow() if now is None else now
     dates = [
@@ -4160,6 +4184,7 @@ def _hold_display(
         dates,
         wear_eur_per_ac_kwh=_wear_eur_per_ac_kwh(problem),
         efficiency=eta,
+        deliverable_ac_kwh=_deliverable_ac_kwh(problem, eta),
     )
     for_tomorrow = net is not None
     amount = net

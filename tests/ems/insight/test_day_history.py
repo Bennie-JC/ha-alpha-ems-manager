@@ -1832,3 +1832,37 @@ def test_aggregate_year_counts_days_with_data_and_empty_rows():
 
 
 _NEW_DAY_KEYS = ("days_with_data", "days_empty")
+
+
+def test_no_solar_cost_reason_recorded():
+    """A row without the reference cost names the caller's reason (AC-1)."""
+    for reason in ("no_prices", "incomplete_quarters"):
+        row = _row(
+            date(2026, 3, 1),
+            no_solar_no_battery_cost=None,
+            no_solar_no_battery_reason=reason,
+        )
+        assert row.cost_no_solar_no_battery_eur is None
+        assert row.reasons["cost_no_solar_no_battery_eur"] == reason
+    bare = _row(date(2026, 3, 1), no_solar_no_battery_cost=None)
+    assert bare.reasons["cost_no_solar_no_battery_eur"] == day_history.REASON_MISSING
+
+
+def test_export_revenue_reason_recorded():
+    """The export revenue reason is the caller's, else no_input (AC-2)."""
+    day = date(2026, 3, 1)
+    row = _row(
+        day, export_revenue_eur=None, export_revenue_reason="incomplete_quarters"
+    )
+    assert row.reasons["export_revenue_eur"] == "incomplete_quarters"
+    other = _row(day, export_revenue_eur=None, export_revenue_reason="no_prices")
+    assert other.reasons["export_revenue_eur"] == "no_prices"
+    # Other benefit fields keep the generic reason.
+    assert row.reasons["pv_benefit_eur"] == day_history.REASON_NO_INPUT
+    valued = _row(
+        day, export_revenue_eur=1.5, export_revenue_reason="incomplete_quarters"
+    )
+    assert valued.export_revenue_eur == 1.5
+    assert "export_revenue_eur" not in valued.reasons
+    plain = _row(day, export_revenue_eur=None)
+    assert plain.reasons["export_revenue_eur"] == day_history.REASON_NO_INPUT
