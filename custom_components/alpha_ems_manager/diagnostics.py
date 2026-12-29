@@ -3835,7 +3835,35 @@ def _month_figures_block(coordinator: Any, aggregates: Any) -> dict[str, Any]:
         out["difference_eur"] = round(
             out["aggregate_net_result_eur"] - out["insight_net_month_eur"], 6
         )
+        out["difference_reason"] = _month_difference_reason(
+            out["difference_eur"],
+            out["insight_days_covered"],
+            out["aggregate_days_with_value"],
+        )
     return out
+
+
+def _month_difference_reason(
+    difference_eur: float, insight_days: Any, aggregate_days: Any
+) -> str | None:
+    """Name what the block itself can show about a month figure gap (read-only).
+
+    Only facts derivable from the block are stated; the revaluation part is
+    not quantified, so no split is claimed.
+    """
+    if difference_eur == 0:
+        return None
+    if insight_days is None or aggregate_days is None:
+        return (
+            "day sets not comparable (a day count is unknown); the insight "
+            "figure excludes stored-value revaluation, the aggregate includes it"
+        )
+    if insight_days != aggregate_days:
+        return (
+            f"day-count mismatch: insight covers {insight_days} days, "
+            f"aggregate has {aggregate_days} days with a value"
+        )
+    return "stored-value revaluation and gap correction (not split further)"
 
 
 def _import_check_quarters(sections: Any) -> dict[str, Any]:
