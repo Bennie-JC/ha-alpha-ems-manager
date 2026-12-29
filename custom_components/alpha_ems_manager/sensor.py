@@ -239,7 +239,13 @@ from .data_provider.reasons import (
 from .ems.assets.boiler_legionella import next_cycle_due
 from .ems.emergency_reserve.runtime import next_change_status
 from .ems.energy.plan_totals import period_costs, period_totals
-from .ems.ev.expectation import REASON_PATTERN_UNRELIABLE, expected_ev_kwh
+from .ems.ev.expectation import (
+    REASON_PATTERN_UNRELIABLE,
+    SOURCE_NEED,
+    SOURCE_PATTERN,
+    SOURCE_PLAN,
+    expected_ev_kwh,
+)
 from .ems.ev.plan_compare import compare_session, session_actual_cost
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
 from .ems.ev.plan_view import REASON_DISABLED
@@ -5578,14 +5584,19 @@ EXPECTATION_EV_SENSOR = _expectation_sensor(
 )
 
 
-def _ev_expectation(coordinator: AlphaEmsCoordinator, day_offset: int) -> Any:
+def _ev_expectation(
+    coordinator: AlphaEmsCoordinator, day_offset: int, ignore_plan: bool = False
+) -> Any:
     """EV expectation of today (0) or tomorrow (1) from the P-702 function.
 
     Read only: the plan series of the runner and the EV history of the store.
+    ``ignore_plan`` drops a (stale) plan so only need and history can answer.
     """
     now = dt_util.now()
     today = now.date()
     plan = getattr(getattr(coordinator, "ems_shadow", None), "_ev_plan", None)
+    if ignore_plan:
+        plan = None
     days = getattr(getattr(coordinator, "store", None), "days", None)
     history: dict[Any, float] = {}
     try:
@@ -5607,14 +5618,28 @@ def _ev_expected_value(
     day_offset: int,
 ) -> Callable[[AlphaEmsCoordinator], float | None]:
     def value(coordinator: AlphaEmsCoordinator) -> float | None:
-        if ev_not_connected(coordinator):
-            return None
-        result = _ev_expectation(coordinator, day_offset)
+        result = _ev_expectation(
+            coordinator, day_offset, ignore_plan=ev_not_connected(coordinator)
+        )
         if result.reason == REASON_PATTERN_UNRELIABLE:
             return None
         return _round(result.kwh) or 0.0
 
     return value
+
+
+def _ev_source_kind(coordinator: AlphaEmsCoordinator, source: str) -> str | None:
+    """Display kind of an expectation source: plan, user_set or history."""
+    if source == SOURCE_PATTERN:
+        return "history"
+    if source in (SOURCE_PLAN, SOURCE_NEED):
+        view = _ev_view(coordinator)
+        if source == SOURCE_PLAN and getattr(view, "plan_target_source", None) == (
+            "override"
+        ):
+            return "user_set"
+        return "plan"
+    return None
 
 
 def _ev_expected_attributes(
@@ -5624,14 +5649,18 @@ def _ev_expected_attributes(
     value_fn = _ev_expected_value(day_offset)
 
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-        if ev_not_connected(coordinator):
+        not_connected = ev_not_connected(coordinator)
+        if not_connected and value_fn(coordinator) is None:
             return _with_value_reason(coordinator, key, {}, value_fn)
-        result = _ev_expectation(coordinator, day_offset)
+        result = _ev_expectation(coordinator, day_offset, ignore_plan=not_connected)
         attrs = {
             "source": result.source,
             "reliability_percent": result.reliability_percent,
             "reason": result.reason,
         }
+        kind = _ev_source_kind(coordinator, result.source)
+        if kind is not None:
+            attrs["source_kind"] = kind
         return _with_value_reason(coordinator, key, attrs, value_fn)
 
     return attributes

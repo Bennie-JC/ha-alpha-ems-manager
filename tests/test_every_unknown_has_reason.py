@@ -146,7 +146,9 @@ def test_unreliable_ev_pattern_is_unknown_and_a_computed_zero_stays_zero(
     monkeypatch.setattr(
         sensor_module,
         "_ev_expectation",
-        lambda c, offset: EvExpectation(0.0, "pattern", REASON_PATTERN, 90),
+        lambda c, offset, ignore_plan=False: EvExpectation(
+            0.0, "pattern", REASON_PATTERN, 90
+        ),
     )
     assert description.value_fn(coordinator) == 0.0
     assert description.attributes_fn(coordinator).get("unavailable_reason") is None
@@ -381,3 +383,31 @@ def test_every_expected_empty_code_is_in_the_catalogue() -> None:
 
     for codes in EXPECTED_EMPTY_REASONS.values():
         assert codes <= set(UNAVAILABLE_REASONS)
+
+
+@pytest.mark.parametrize("key", ["expected_ev_today", "expected_ev_tomorrow"])
+def test_expected_ev_without_a_car_has_a_value_or_a_reason(key, monkeypatch) -> None:
+    """Pattern value; empty + not_connected; empty + charger_no_data (#4999)."""
+    from datetime import timedelta
+
+    from .test_ev_expected_source_kind import NOW, _coordinator
+
+    monkeypatch.setattr(sensor_module.dt_util, "now", lambda *a, **k: NOW)
+    description = next(d for d in DESCRIPTIONS if d.key == key)
+    offset = 0 if key == "expected_ev_today" else 1
+    day = NOW.date() + timedelta(days=offset)
+    days = {
+        day - timedelta(days=7 * k): SimpleNamespace(ev_total_kwh=10.0)
+        for k in range(1, 8)
+    }
+    c = _coordinator(reason="not_connected", days=days)
+    assert description.value_fn(c) == 10.0
+    attrs = description.attributes_fn(c)
+    assert attrs["source_kind"] == "history"
+    assert attrs.get("unavailable_reason") is None
+    c = _coordinator(reason="not_connected")
+    assert description.value_fn(c) is None
+    assert description.attributes_fn(c)["unavailable_reason"] == "not_connected"
+    c = _coordinator(reason="input_problem")
+    assert description.value_fn(c) is None
+    assert description.attributes_fn(c)["unavailable_reason"] == "charger_no_data"

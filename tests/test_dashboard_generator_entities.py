@@ -372,3 +372,38 @@ def test_expected_ev_card_prefers_the_status_text_over_the_reason():
     )
     assert "Not connected" in empty
     assert "No car is connected" not in empty
+
+
+@pytest.mark.parametrize(
+    ("kind", "label"),
+    [
+        ("plan", "expected_ev_source_plan"),
+        ("user_set", "expected_ev_source_user_set"),
+        ("history", "expected_ev_source_history"),
+    ],
+)
+def test_expected_ev_card_shows_the_translated_source_kind(kind, label):
+    cards = generator_module._expected_ev_cards(
+        lambda key: f"sensor.x_{key}", lambda key: f"T:{key}", True
+    )
+    content = cards[0]["content"].split("\n\n")[0]
+    shown = _render(
+        content,
+        {"sensor.x_expected_ev_today": "4.0"},
+        {"sensor.x_expected_ev_today": {"source_kind": kind}},
+    )
+    assert f"(T:{label})" in shown
+    bare = _render(
+        content,
+        {"sensor.x_expected_ev_today": "4.0"},
+        {"sensor.x_expected_ev_today": {}},
+    )
+    assert "(T:" not in bare
+
+
+def test_expected_ev_source_labels_exist_in_both_languages():
+    from custom_components.alpha_ems_manager.dashboard import titles
+
+    for lang in ("en", "nl"):
+        for kind in ("plan", "user_set", "history"):
+            assert titles.title_lookup(lang)(f"expected_ev_source_{kind}")
