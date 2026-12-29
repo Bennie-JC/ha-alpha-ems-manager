@@ -1,0 +1,148 @@
+"""Diagnostics block ``plan_publications`` (#4838). Mode: shadow, synthetic data."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+from custom_components.alpha_ems_manager.diagnostics import _plan_publications_block
+from custom_components.alpha_ems_manager.ems.insight.plan_publication_log import (
+    MAX_SERIALISED_CHARS,
+    PLAN_ROWS_LIMIT,
+    PUBLICATION_LIMIT,
+    PlanPublicationLog,
+)
+
+DOC = Path(__file__).resolve().parent.parent / "docs/ems-ng/PLAN_PUBLICATIONS_FIELDS.md"
+
+
+def _target(i: int, quarters: int = 96) -> dict:
+    return {
+        "campaign_id": f"c{i}",
+        "intent": "charge",
+        "window_start": f"2026-01-01T0{i % 10}:00:00",
+        "battery_target_kwh": 1.0 + i,
+        "grid_target_kwh": 2.0,
+        "quarter_schedule": [
+            {
+                "start": f"q{i}-{q}",
+                "battery_kwh": 0.1 * q,
+                "grid_authorised_kwh": 0.2,
+                "grid_export_target_kwh": 0.0,
+                "executable": True,
+                "not_executable": "x" * 200,
+            }
+            for q in range(quarters)
+        ],
+    }
+
+
+def _rows(n: int = 96, salt: int = 0) -> list[dict]:
+    return [
+        {
+            "start": f"s{i}",
+            "action": "hold",
+            "battery_kw": float(i + salt),
+            "import_price": 0.2,
+            "export_price": 0.1,
+        }
+        for i in range(n)
+    ]
+
+
+def _full_log() -> PlanPublicationLog:
+    log = PlanPublicationLog()
+    for i in range(PUBLICATION_LIMIT + 2):
+        assert log.record(
+            f"2026-01-01T00:0{i}:00", [_target(i), _target(i + 20)], _rows(salt=i)
+        )
+    return log
+
+
+def _coord(log) -> SimpleNamespace:
+    return SimpleNamespace(plan_publication_log=log)
+
+
+def _doc_paths() -> set[str]:
+    text = DOC.read_text()
+    return {
+        m.group(1).replace("[]", "")
+        for m in re.finditer(r"^\| `([^`]+)` \|", text, re.M)
+    }
+
+
+def _paths(value, prefix: str) -> set[str]:
+    out = {prefix}
+    if isinstance(value, dict):
+        for k, v in value.items():
+            out |= _paths(v, f"{prefix}.{k}")
+    elif isinstance(value, list):
+        for item in value:
+            out |= _paths(item, prefix)
+    return out
+
+
+def test_block_has_documented_top_level_fields() -> None:  # AC-1
+    block = _plan_publications_block(_coord(_full_log()))
+    assert set(block) == {"schema", "limit", "rows_limit", "plan_rows", "publications"}
+    assert len(block["publications"]) == PUBLICATION_LIMIT
+    assert len(block["plan_rows"]) == PLAN_ROWS_LIMIT
+
+
+def test_every_output_key_is_documented_and_vice_versa() -> None:  # AC-2
+    block = _plan_publications_block(_coord(_full_log()))
+    actual = _paths(block, "plan_publications") - {"plan_publications"}
+    # ``truncated`` only appears on over-budget logs; it is documented as such.
+    actual.add("plan_publications.publications.targets.truncated")
+    assert actual == _doc_paths()
+
+
+def test_full_log_is_json_and_within_budget() -> None:  # AC-3
+    block = _plan_publications_block(_coord(_full_log()))
+    assert len(json.dumps(block)) <= MAX_SERIALISED_CHARS
+
+
+def test_truncated_key_is_documented() -> None:
+    assert "plan_publications.publications[].targets[].truncated" in {
+        m.group(1) for m in re.finditer(r"^\| `([^`]+)` \|", DOC.read_text(), re.M)
+    }
+
+
+def test_absent_or_failing_log_is_unavailable() -> None:  # AC-4
+    absent = _plan_publications_block(SimpleNamespace())
+    assert absent == {"available": False, "reason": "no_plan_publication_log"}
+
+    class Boom:
+        def as_dict(self):
+            raise RuntimeError("x")
+
+    failing = _plan_publications_block(_coord(Boom()))
+    assert failing["available"] is False and failing["reason"]
+
+
+def test_failing_log_property_does_not_raise() -> None:  # AC-4
+    class Coord:
+        @property
+        def plan_publication_log(self):
+            raise RuntimeError("x")
+
+    assert _plan_publications_block(Coord())["available"] is False
+
+
+def test_replay_consumer_from_block_alone() -> None:  # AC-5
+    log = PlanPublicationLog()
+    log.record("t1", [_target(1, 4)], _rows(4))
+    log.record("t2", [_target(2, 4)], _rows(4, salt=5))
+    payload = json.loads(json.dumps(_plan_publications_block(_coord(log))))
+
+    def replay(block: dict) -> list[tuple[str, str, int]]:
+        return [
+            (p["at"], t["campaign_id"], len(t["quarters"]))
+            for p in block["publications"]
+            for t in p["targets"]
+        ]
+
+    assert replay(payload) == [("t1", "c1", 4), ("t2", "c2", 4)]
+    assert [r["battery_kw"] for r in payload["plan_rows"]] == [5.0, 6.0, 7.0, 8.0]
