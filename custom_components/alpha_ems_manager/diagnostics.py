@@ -352,6 +352,12 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
     block["mid_peak_day"] = dict(getattr(coordinator, "mid_peak_day", None) or {})
     block["stop_hold_gap"] = list(getattr(coordinator, "stop_hold_gap", None) or [])
     block["planner_flaps"] = list(getattr(coordinator, "planner_flaps", None) or [])
+    block["readback_mismatches"] = list(
+        getattr(coordinator, "readback_mismatches", None) or []
+    )
+    block["readback_mismatch_counts"] = dict(
+        getattr(coordinator, "readback_mismatch_counts", None) or {}
+    )
     block["published_age_s"] = _published_age_s(block.get("published_at"))
     block["hold_execution"] = _hold_execution_block(coordinator)
     return block

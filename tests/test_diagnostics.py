@@ -6862,6 +6862,32 @@ def test_execution_block_publishes_planner_flaps() -> None:
     )
 
 
+def test_execution_block_publishes_readback_mismatches() -> None:
+    """#4859: both read-back keys are pinned, empty by default, with the entry keys."""
+    from types import SimpleNamespace
+
+    entry = {
+        "at": "2026-12-29T03:02:30+00:00",
+        "attempt": 2,
+        "fields": ["cutoff"],
+        "expected": {"cutoff": 40.0},
+        "got": {"cutoff": 45.0},
+        "kind": "mismatch",
+    }
+    shell = SimpleNamespace(
+        control_report=None,
+        readback_mismatches=[entry],
+        readback_mismatch_counts={"cutoff": 3},
+    )
+    block = diagnostics_module._execution_block(shell)
+    assert block["readback_mismatches"] == [entry]
+    assert set(block["readback_mismatches"][0]) == set(entry)
+    assert block["readback_mismatch_counts"] == {"cutoff": 3}
+    empty = diagnostics_module._execution_block(SimpleNamespace(control_report=None))
+    assert empty["readback_mismatches"] == []
+    assert empty["readback_mismatch_counts"] == {}
+
+
 def test_planned_cost_diagnosis_entry_keys_and_missing_input() -> None:
     rows = [
         {"date": "2026-06-01", "planned_net_cost_eur": 1.0, "reasons": {}},

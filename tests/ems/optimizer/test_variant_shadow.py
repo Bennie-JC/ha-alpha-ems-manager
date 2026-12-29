@@ -72,7 +72,11 @@ def _solve(p):
 def test_default_is_off_and_registry_holds_only_margin_variant() -> None:
     assert DEFAULT_PLANNER_VARIANT_SHADOW is False
     assert CONF_PLANNER_VARIANT_SHADOW == "planner_variant_shadow"
-    assert list(VARIANTS) == ["margin_0_02"]
+    assert list(VARIANTS) == [
+        "margin_0_02",
+        "season_margin_winter",
+        "season_margin_summer",
+    ]
 
 
 def test_self_check_variant_records_numbers_and_no_difference() -> None:
@@ -426,3 +430,67 @@ def test_margin_variant_equals_live_when_gain_already_002() -> None:
     entry = run_variants(live, _solve(live), ctx, _solve)["variants"]["margin_0_02"]
     assert entry["quarters_differing"] == 0
     assert entry["charge_quarters_gained"] == entry["charge_quarters_lost"] == 0
+
+
+# --- variants season_margin_winter / season_margin_summer ------------------------
+
+_SEASONS = ("winter", "summer")
+
+
+@pytest.mark.parametrize("live", _SEASONS)
+def test_season_variants_both_run_and_state_live_season_ac1(live) -> None:
+    problem = _margin_problem()
+    ctx = VariantContext(0.0, 0.0, live, 1.0)
+    out = run_variants(problem, _solve(problem), ctx, _solve)["variants"]
+    for season in _SEASONS:
+        entry = out[f"season_margin_{season}"]
+        assert entry["status"] == "ok"
+        assert entry["season"] == live
+        assert entry["is_live_season"] is (season == live)
+
+
+def test_live_season_comes_from_context_not_clock_ac1() -> None:
+    problem = _margin_problem()
+    extras = variant_shadow.VARIANT_EXTRAS["season_margin_summer"]
+    base = _solve(problem)
+    on = extras(problem, VariantContext(season="summer"), base, base)
+    off = extras(problem, VariantContext(season="winter"), base, base)
+    assert on["is_live_season"] is True and off["is_live_season"] is False
+    assert extras(problem, VariantContext(), base, base)["is_live_season"] is False
+
+
+@pytest.mark.parametrize("season", _SEASONS)
+def test_season_hurdle_has_scaled_live_margin_plus_table_ac2(season) -> None:
+    problem = _margin_problem(wear=0.01)
+    usable = problem.battery.usable_kwh
+    ctx = VariantContext(1.5, 0.05, "summer", 0.5)
+    built = VARIANTS[f"season_margin_{season}"](problem, ctx)
+    table = variant_shadow.SHADOW_SEASON_MARGIN_EUR_PER_KWH[season]
+    from custom_components.alpha_ems_manager.ems.optimizer import margins
+
+    expected = margins.effective_hurdle(1.5, usable, 0.05 * 0.5 + table, 0.01, 0.95)
+    assert built.hurdle_eur_kwh == pytest.approx(expected)
+    assert built is not problem and problem.hurdle_eur_kwh == 0.0
+
+
+def test_live_season_factors_untouched_ac2() -> None:
+    from custom_components.alpha_ems_manager.ems.optimizer import params
+
+    assert params.SEASON_MARGIN_FACTOR == {"winter": 1.0, "summer": 1.0}
+    assert set(variant_shadow.SHADOW_SEASON_MARGIN_EUR_PER_KWH) == set(_SEASONS)
+
+
+def test_season_record_shows_binding_margin_and_noop_ac3() -> None:
+    problem = _margin_problem()
+    base = _solve(replace(problem, hurdle_eur_kwh=0.0))
+    # No live margin and trade gain 1.5: the small additive margin does not bind.
+    ctx = VariantContext(1.5, 0.0, "winter", 1.0)
+    out = run_variants(problem, base, ctx, _solve)["variants"]
+    assert out["season_margin_summer"]["binding_margin"] == "trade_gain"
+    # A larger live margin binds.
+    ctx2 = VariantContext(0.0, 0.2, "winter", 1.0)
+    out2 = run_variants(problem, base, ctx2, _solve)["variants"]
+    assert out2["season_margin_winter"]["binding_margin"] == "grid_charge_margin"
+    assert out2["season_margin_winter"]["applied_margin_eur_per_kwh"] == pytest.approx(
+        0.2 + variant_shadow.SHADOW_SEASON_MARGIN_EUR_PER_KWH["winter"]
+    )
