@@ -143,3 +143,35 @@ async def test_report_carries_block_and_changes_nothing_else(
     assert json.dumps(rest, default=str, sort_keys=True) == json.dumps(
         expected, default=str, sort_keys=True
     )
+
+
+def test_reason_day_count_mismatch(monkeypatch):
+    _fix_clock(monkeypatch)
+    block = diag._month_figures_block(_coord(), _aggs(_rows()))
+    reason = block["difference_reason"]
+    assert "day-count mismatch" in reason
+    assert "3" in reason and "2" in reason
+
+
+def test_reason_equal_day_sets_mentions_revaluation(monkeypatch):
+    _fix_clock(monkeypatch)
+    block = diag._month_figures_block(_coord(days=(1, 4)), _aggs(_rows()))
+    assert block["insight_days_covered"] == block["aggregate_days_with_value"] == 2
+    assert block["difference_eur"] == 1.5
+    assert "stored-value revaluation" in block["difference_reason"]
+
+
+def test_reason_none_on_zero_difference(monkeypatch):
+    _fix_clock(monkeypatch)
+    block = diag._month_figures_block(
+        _coord(net_month=5.5, days=(1, 4)), _aggs(_rows())
+    )
+    assert block["difference_eur"] == 0
+    assert block["difference_reason"] is None
+
+
+def test_missing_reason_unchanged(monkeypatch):
+    _fix_clock(monkeypatch)
+    block = diag._month_figures_block(_coord(net_month=None), _aggs(_rows()))
+    assert block["difference_reason"] == "one of the two figures is missing"
+    assert block["difference_eur"] is None
