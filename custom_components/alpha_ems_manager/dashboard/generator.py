@@ -239,6 +239,15 @@ _EV_ROW = (
     "{%- else -%}{{ states('@E@') }} @YEARS@{%- endif %}"
 )
 
+#: Source kind suffix of an expected-EV row (``source_kind`` attribute).
+_EV_SOURCE_SUFFIX = (
+    "{% set k = state_attr('@E@', 'source_kind') -%}"
+    "{% if k == 'plan' %} ({{ '@PLAN@' }})"
+    "{%- elif k == 'user_set' %} ({{ '@USER_SET@' }})"
+    "{%- elif k == 'history' %} ({{ '@HISTORY@' }})"
+    "{%- endif %}"
+)
+
 #: One value of the investment card: a sensor attribute, or while it is unknown
 #: the reason the sensor reports (``@REASON@`` attribute first, then the sensor's
 #: reason text, then a fixed line). The card never computes or substitutes an amount.
@@ -675,7 +684,16 @@ def _expected_ev_cards(
                 "LABEL": t(label),
                 "E": entity,
                 "NO_REASON": t("expected_ev_no_reason"),
-                "YEARS": "kWh",
+                "YEARS": "kWh"
+                + _fill(
+                    _EV_SOURCE_SUFFIX,
+                    {
+                        "E": entity,
+                        "PLAN": t("expected_ev_source_plan"),
+                        "USER_SET": t("expected_ev_source_user_set"),
+                        "HISTORY": t("expected_ev_source_history"),
+                    },
+                ),
             },
         )
         for key, label in (
