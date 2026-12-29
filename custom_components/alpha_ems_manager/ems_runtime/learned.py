@@ -54,6 +54,7 @@ from ..ems.forecast.error_trend import (
     forecast_day_eligible,
 )
 from ..ems.forecast.flex_shadow import (
+    attribution_summary,
     flagged_days_summary,
     indicative_eur_block,
     live_vs_shadow,
@@ -715,6 +716,7 @@ def flex_shadow_block(
         "promotion_intraday": promotion_status(rows, prefix="intraday_"),
         "flagged_days": flagged_days_summary(rows),
         "live_vs_shadow": live_vs_shadow(rows),
+        "attribution": attribution_summary(rows),
         "sign_convention": (
             "improvement_kwh = |lp - target| - |shadow - target|: positive "
             "means the shadow total was closer to actual base plus add-back"
@@ -1166,6 +1168,27 @@ def _alignment_row(
             [round(mine[k][0] - mine[k][1], 3), round(float(quarters[k]), 3)]
             for k in sorted(mine)
         ]
+        # Split of the base error over quarters whose add-back was skipped
+        # (immature bucket) and the others; the skipped map is read-only here.
+        skipped = state.get(ADDBACK_SKIPPED_KEY)
+        skipped = skipped if isinstance(skipped, dict) else {}
+        parts = {
+            name: {"lp_base_kwh": 0.0, "actual_base_kwh": 0.0, "n_quarters": 0}
+            for name in ("immature", "mature")
+        }
+        for k, v in mine.items():
+            part = parts["immature" if k in skipped else "mature"]
+            part["lp_base_kwh"] += v[0] - v[1]
+            part["actual_base_kwh"] += float(quarters[k])
+            part["n_quarters"] += 1
+        row["attribution"] = {
+            name: {
+                "lp_base_kwh": round(p["lp_base_kwh"], 4),
+                "actual_base_kwh": round(p["actual_base_kwh"], 4),
+                "n_quarters": p["n_quarters"],
+            }
+            for name, p in parts.items()
+        }
     return row
 
 
