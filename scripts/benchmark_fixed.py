@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Fixed benchmark: input hash check, manifest hash and result-row append.
+"""Fixed benchmark: input hash check, manifest hash, result-row append and run.
 
-Verification and bookkeeping half only; the run orchestration lives elsewhere.
+``run`` benchmarks a release tag or commit through the archived harness and
+appends one history row. It is tooling only and never runs in CI.
 Prints names and hashes only, never file contents or calibration values.
 """
 
@@ -10,8 +11,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import subprocess
 import sys
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 DEFAULT_MANIFEST = Path("benchmarks/fixed-2026/manifest.json")
 DEFAULT_HISTORY = Path("benchmarks/fixed-2026/history.jsonl")
@@ -27,6 +32,15 @@ ROW_FIELDS = (
     "harness_commit",
 )
 _CHUNK = 1024 * 1024
+PINNED_FILES = frozenset(
+    {
+        "benchmarks/2026-under-2027/results/MANIFEST.md",
+        "benchmarks/2026-under-2027/scripts/calibration_source.py",
+    }
+)
+RUNNERS_DIR = "benchmarks/2026-under-2027/runners"
+END_SOC_FRAC = "0.5"
+PLANNER_NAME = "S3"
 
 
 def _load(manifest_path: Path) -> dict:
@@ -114,6 +128,274 @@ def append_row(row: dict, history_path: Path, manifest_path: Path) -> None:
         handle.write(line)
 
 
+class BenchmarkError(Exception):
+    """A refusal or failure of the run; the message is safe to print."""
+
+
+def default_run_command(argv, cwd=None, env=None):
+    """Default command runner: subprocess behind an injectable function."""
+    done = subprocess.run(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, check=False)
+    return SimpleNamespace(returncode=done.returncode, stdout=done.stdout)
+
+
+def _git(run_command, repo, *args) -> bytes:
+    res = run_command(["git", "-C", str(repo), *args], None, None)
+    if res.returncode != 0:
+        raise BenchmarkError(f"git {args[0]} failed in {repo}")
+    return res.stdout
+
+
+def check_harness(manifest: dict, harness_dir: Path, run_command) -> None:
+    harness = manifest["harness"]
+    if not Path(harness_dir).is_dir():
+        raise BenchmarkError(
+            f"harness dir missing: {harness_dir}. Fetch the archive tag "
+            f"{harness.get('archive_tag')} in a fresh `git init` repository "
+            "(git init; git fetch --depth 1 <repo-url> refs/tags/<tag>; "
+            "git checkout FETCH_HEAD), then apply the calibration pin patch."
+        )
+    head = _git(run_command, harness_dir, "rev-parse", "HEAD").decode().strip()
+    if head != harness["commit"]:
+        raise BenchmarkError(
+            f"harness HEAD {head} differs from the expected commit {harness['commit']}"
+        )
+    status = _git(run_command, harness_dir, "status", "--porcelain").decode()
+    modified = set()
+    for line in status.splitlines():
+        if line[:2].strip() != "M":
+            modified.add(f"{line[:2]}!{line[3:]}")
+        else:
+            modified.add(line[3:])
+    if modified != PINNED_FILES:
+        extra = sorted(modified ^ PINNED_FILES)
+        raise BenchmarkError(
+            "harness modified files differ from the two pinned files: "
+            + ", ".join(extra)
+        )
+    patch = _git(run_command, harness_dir, "diff")
+    actual = hashlib.sha256(patch).hexdigest()
+    if actual != harness["pin_patch_sha256"]:
+        raise BenchmarkError(
+            f"git diff hash {actual} differs from pin_patch_sha256 "
+            f"{harness['pin_patch_sha256']}"
+        )
+
+
+def _input_name(manifest: dict, role: str) -> str:
+    for item in manifest["inputs"]:
+        if item.get("role") == role:
+            return item["file_name"]
+    raise BenchmarkError(f"manifest has no input with role {role}")
+
+
+def _input_hash(manifest: dict, role: str) -> str:
+    for item in manifest["inputs"]:
+        if item.get("role") == role:
+            return item["sha256"]
+    raise BenchmarkError(f"manifest has no input with role {role}")
+
+
+def runner_commands(manifest, inputs_dir, planner_commit, planner_repo, work_dir):
+    """The four harness command lines, in run order, as (name, argv)."""
+    py = sys.executable
+    runners = RUNNERS_DIR
+    bundle = str(Path(inputs_dir) / _input_name(manifest, "modelled_bundle"))
+    joint = str(Path(inputs_dir) / _input_name(manifest, "joint_bundle"))
+    work = Path(work_dir)
+    # run_variants.py is run without --repo, as in the research; the archived
+    # harness could not be inspected for a --repo/--worktree-parent option.
+    planner = [
+        py,
+        f"{runners}/run_continuous_planner.py",
+        *("--bundle", bundle),
+        *("--out", str(work / "planner")),
+        *("--name", PLANNER_NAME),
+        *("--planner-ref", planner_commit),
+        *("--repo", str(planner_repo)),
+        *("--end-soc-frac", END_SOC_FRAC),
+        *("--worktree-parent", str(work / "wt" / "planner")),
+    ]
+    return [
+        (
+            "ref",
+            [
+                py,
+                f"{runners}/run_continuous.py",
+                "--bundle",
+                bundle,
+                "--out",
+                str(work / "ref"),
+            ],
+        ),
+        ("planner", planner),
+        (
+            "variants",
+            [
+                py,
+                f"{runners}/run_variants.py",
+                "--bundle",
+                bundle,
+                "--out",
+                str(work / "variants"),
+                "--planner-ref",
+                planner_commit,
+            ],
+        ),
+        (
+            "joint",
+            [
+                py,
+                f"{runners}/run_joint.py",
+                "--bundle",
+                joint,
+                "--out",
+                str(work / "joint"),
+            ],
+        ),
+    ]
+
+
+def read_results(path: Path, calibration_sha: str) -> dict:
+    """Return {name: (eur, cycles, wear)} from one results.json."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise BenchmarkError(f"cannot read {path}: {type(exc).__name__}") from exc
+    if data.get("calibration_sha256") != calibration_sha:
+        raise BenchmarkError(f"calibration_sha256 in {path} differs from the manifest")
+    totals = (data.get("annual") or {}).get("totals")
+    if not isinstance(totals, dict) or not totals:
+        raise BenchmarkError(f"missing annual.totals in {path}")
+    out = {}
+    for name, entry in totals.items():
+        try:
+            out[name] = (
+                entry["total_cost_eur"],
+                entry["cycles"],
+                entry["wear_eur"],
+            )
+        except (KeyError, TypeError) as exc:
+            raise BenchmarkError(f"incomplete totals for {name} in {path}") from exc
+    return out
+
+
+def baseline_difference(manifest: dict, eur_per_year: dict) -> str:
+    base = next(
+        (b for b in manifest["baselines"]["beta.117"] if b.get("id") == "planner"),
+        None,
+    )
+    if base is None or PLANNER_NAME not in eur_per_year:
+        return "planner baseline difference unavailable"
+    value = eur_per_year[PLANNER_NAME]
+    diff = value - base["net_eur_per_year"]
+    return (
+        f"{PLANNER_NAME}: {value:.4f} EUR/yr, baseline beta.117 "
+        f"{base['net_eur_per_year']:.4f}, difference {diff:+.4f}"
+    )
+
+
+def registry_hashes(manifest: dict, planner_repo: Path) -> list[str]:
+    tariff = manifest.get("tariff_set", {})
+    lines = [f"tariff_set.source: {tariff.get('source')} (information)"]
+    for key in ("registry_path", "registry_index_path"):
+        path = Path(planner_repo) / tariff.get(key, "")
+        got = file_sha256(path) if path.is_file() else "unavailable"
+        lines.append(f"planner {key}: sha256 {got}")
+    for ver, rec in tariff.get("versions", {}).items():
+        lines.append(
+            f"manifest {ver}: registry {rec['registry_sha256']} "
+            f"index {rec['registry_index_sha256']}"
+        )
+    return lines
+
+
+def run_benchmark(
+    *,
+    manifest_path,
+    inputs_dir,
+    harness_dir,
+    planner_ref,
+    planner_repo,
+    work_dir,
+    history_path=DEFAULT_HISTORY,
+    run_command=default_run_command,
+    clock=time.monotonic,
+    out=print,
+) -> dict:
+    problems = verify_inputs(manifest_path, inputs_dir)
+    if problems:
+        raise BenchmarkError("verify failed: " + "; ".join(problems))
+    return _run_after_verify(
+        manifest_path=manifest_path,
+        inputs_dir=inputs_dir,
+        harness_dir=harness_dir,
+        planner_ref=planner_ref,
+        planner_repo=planner_repo,
+        work_dir=work_dir,
+        history_path=history_path,
+        run_command=run_command,
+        clock=clock,
+        out=out,
+    )
+
+
+def _run_after_verify(
+    *,
+    manifest_path,
+    inputs_dir,
+    harness_dir,
+    planner_ref,
+    planner_repo,
+    work_dir,
+    history_path,
+    run_command,
+    clock,
+    out,
+) -> dict:
+    manifest = _load(manifest_path)
+    check_harness(manifest, harness_dir, run_command)
+    commit = (
+        _git(run_command, planner_repo, "rev-parse", f"{planner_ref}^{{commit}}")
+        .decode()
+        .strip()
+    )
+    calibration_sha = _input_hash(manifest, "calibration")
+    env = dict(os.environ)
+    env["BENCH_CALIBRATION"] = str(
+        Path(inputs_dir) / _input_name(manifest, "calibration")
+    )
+    work = Path(work_dir).resolve()
+    started = clock()
+    results: dict = {}
+    commands = runner_commands(manifest, inputs_dir, commit, planner_repo, work)
+    for name, argv in commands:
+        res = run_command(argv, str(harness_dir), env)
+        if res.returncode != 0:
+            raise BenchmarkError(f"runner {name} failed with exit {res.returncode}")
+        for strategy, values in read_results(
+            work / name / "results.json", calibration_sha
+        ).items():
+            if strategy in results:
+                raise BenchmarkError(f"strategy {strategy} occurs in two result files")
+            results[strategy] = values
+    runtime = clock() - started
+    row = build_row(
+        version=planner_ref,
+        commit=commit,
+        manifest_path=manifest_path,
+        eur_per_year={k: v[0] for k, v in results.items()},
+        cycles={k: v[1] for k, v in results.items()},
+        wear_eur={k: v[2] for k, v in results.items()},
+        runtime_s=runtime,
+    )
+    append_row(row, history_path, manifest_path)
+    out(f"row appended for {planner_ref} ({commit})")
+    out(baseline_difference(manifest, row["eur_per_year"]))
+    for line in registry_hashes(manifest, planner_repo):
+        out(line)
+    return row
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Fixed benchmark bookkeeping")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -122,6 +404,14 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--inputs-dir", type=Path, required=True)
     mhash = sub.add_parser("manifest-hash", help="print the canonical manifest hash")
     mhash.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
+    run = sub.add_parser("run", help="benchmark a tag or commit and append a row")
+    run.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
+    run.add_argument("--inputs-dir", type=Path, required=True)
+    run.add_argument("--harness-dir", type=Path, required=True)
+    run.add_argument("--planner-ref", required=True)
+    run.add_argument("--planner-repo", type=Path, required=True)
+    run.add_argument("--work-dir", type=Path, required=True)
+    run.add_argument("--history", type=Path, default=DEFAULT_HISTORY)
     return parser
 
 
@@ -129,6 +419,21 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "manifest-hash":
         print(manifest_hash(args.manifest))
+        return 0
+    if args.command == "run":
+        try:
+            run_benchmark(
+                manifest_path=args.manifest,
+                inputs_dir=args.inputs_dir,
+                harness_dir=args.harness_dir,
+                planner_ref=args.planner_ref,
+                planner_repo=args.planner_repo,
+                work_dir=args.work_dir,
+                history_path=args.history,
+            )
+        except BenchmarkError as exc:
+            print(f"error: {exc}")
+            return 1
         return 0
     problems = verify_inputs(args.manifest, args.inputs_dir)
     for problem in problems:
