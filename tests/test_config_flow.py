@@ -3706,7 +3706,7 @@ async def test_plan_charge_keep_min_price_advantage_defaults_off_and_round_trips
     assert runner.non_steerable_source.keep_min_price_advantage == 0.005
 
 
-async def test_deadman_review_after_stop_guard_defaults_off_and_round_trips(
+async def test_deadman_review_after_stop_guard_defaults_on_and_round_trips(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     page = await _control_mode_page(hass, setup_integration.entry_id)
@@ -3717,7 +3717,7 @@ async def test_deadman_review_after_stop_guard_defaults_off_and_round_trips(
     }
     from custom_components.alpha_ems_manager.coordinator import SourceConfig
 
-    assert defaults["deadman_review_after_stop_guard"] is False
+    assert defaults["deadman_review_after_stop_guard"] is True
     for value in (True, False):
         page = await _control_mode_page(hass, setup_integration.entry_id)
         result = await hass.config_entries.options.async_configure(
