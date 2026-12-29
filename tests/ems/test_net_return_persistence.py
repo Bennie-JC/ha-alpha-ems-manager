@@ -503,3 +503,25 @@ def test_month_cleanup_removes_reasons_of_earlier_months() -> None:
     acc._drop_old_months(datetime(2027, 4, 2, 9, 0, tzinfo=TZ), TZ)
     assert acc._incomplete_reasons == {}
     assert acc._incomplete_minutes == {}
+
+
+def test_ledger_only_day_seals_complete_with_empty_reasons() -> None:
+    """A day only in ``_ledger_incomplete_days`` has no tallied minutes (AC-5)."""
+    from custom_components.alpha_ems_manager.diagnostics import _payback_window_block
+
+    acc = NetReturnAccumulator()
+    acc._ledger_incomplete_days.add("2027-03-10")
+    last = _drive(acc, datetime(2027, 3, 10, 22, 0, tzinfo=TZ), 12)
+    acc.add(last + timedelta(minutes=10), BUSY, 5.0, PRICE, TZ, WEAR)
+    acc.add(last + timedelta(minutes=20), BUSY, 5.0, PRICE, TZ, WEAR)
+    assert "2027-03-10" not in acc._incomplete_minutes
+    assert "2027-03-10" not in acc._incomplete_reasons
+    (sealed,) = acc.sealed_days()
+    assert sealed.complete is True and sealed.incomplete_minutes == 0.0
+    coord = SimpleNamespace(
+        ems_shadow=SimpleNamespace(net_return=acc),
+        config=SimpleNamespace(battery_investment_date=None),
+    )
+    (entry,) = _payback_window_block(coord)["days"]
+    assert entry["date"] == "2027-03-10"
+    assert entry["complete"] is True and entry["reasons"] == {}
