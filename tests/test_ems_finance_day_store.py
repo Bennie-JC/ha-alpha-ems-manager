@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from datetime import date, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -2200,3 +2201,39 @@ async def test_reconstructed_row_stays_none_after_repair(  # AC-4
     assert got is not None
     for name in day_history.ALLOCATION_FIELDS:
         assert got.get(name) is None, name
+
+
+async def test_open_month_and_year_are_computed_on_read(
+    hass: HomeAssistant,
+) -> None:
+    """AC-1/AC-2: open records on read, stored ones closed, nothing persisted."""
+    store = await _restart(hass)
+    _month_rows(store, 2026, 5, 31)
+    assert store.rebuild_periods("2026-05")
+    _month_rows(store, 2026, 6, 3)
+    store.schedule_save = lambda: pytest.fail("period_records must not save")
+    store._dirty = False
+    stored_before = copy.deepcopy(store._months), copy.deepcopy(store._years)
+    records = store.period_records(date(2026, 6, 20))
+    assert records["months"]["2026-05"]["status"] == "closed"
+    assert records["months"]["2026-05"]["days"] == 31
+    june = records["months"]["2026-06"]
+    assert june["status"] == "open" and june["days"] == 3
+    assert june["planned_net_cost_eur"] == pytest.approx(6.0)
+    year = records["years"]["2026"]
+    assert year["status"] == "open" and year["days"] == 34
+    assert (store._months, store._years) == stored_before
+    assert store._dirty is False
+
+
+async def test_closed_current_month_keeps_stored_values(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    _month_rows(store, 2026, 6, 30)
+    assert store.rebuild_periods("2026-06")
+    stored = copy.deepcopy(store._months["2026-06"])
+    records = store.period_records(date(2026, 6, 30))
+    assert records["months"]["2026-06"] == {**stored, "status": "closed"}
+    assert "status" not in store._months["2026-06"]
+    assert records["years"]["2026"]["status"] == "open"
+    later = store.period_records(date(2027, 1, 2))["years"]
+    assert later["2026"]["status"] == "closed" and "2027" not in later
