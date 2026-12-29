@@ -567,8 +567,8 @@ Het blok `battery_flow_register` is het jaar-tot-nu-register van hoe de batterij
 Redencodes van de batterij-allocatierecords (`reason` van een kwartier, meerdere codes komma-gescheiden; een veld met reden is `null`, nooit 0):
 
 - `unknown_flow`: het gesloten kwartier is niet gemeten terwijl deze run actief was.
-- `catchup_window_exceeded`: de verversingslus stond meer dan vier kwartieren stil; het kwartier valt buiten het inhaalvenster en is niet geboekt.
-- `soc_unverified`: de gemeten SoC was na een herstart nog niet geldig, dus het kwartier is niet geboekt.
+- `catchup_window_exceeded`: de verversingslus stond meer dan vier kwartieren stil; het kwartier valt buiten het inhaalvenster en is niet in de aankoopwaarde-voorraad geboekt. Heeft de meter het kwartier nog, dan houdt het register de gemeten lading en het netaandeel (`grid_charge_kwh`, `pv_charge_kwh`); ontlading, export en SoC blijven `null`.
+- `soc_unverified`: de gemeten SoC was na een herstart nog niet geldig, dus het kwartier is niet in de voorraad geboekt. Het register houdt de gemeten lading van het kwartier zolang de meter het heeft (ontlading blijft `null`); een geboekt record wordt nooit door dit herstel vervangen, dus een tweede run verandert niets.
 - `not_fed`: de aankoopwaarde-opslag weigerde het kwartier (al geboekt).
 - `no_meter_coverage`: de meter zag niets van het kwartier, dus de lading is onbekend.
 - `unknown_grid_share`: de lading is bekend maar het netaandeel niet.
