@@ -38,6 +38,7 @@ from .backup_reserve import (
 from .boiler_write import read_setpoint_c, resolve_boiler_entity
 from .const import (
     BATTERY_MAX_SOC_PERCENT,
+    BOILER_EXPORT_MAX_DAYS,
     BOILER_HEATUP_BANDS_KEY,
     BOILER_THERMAL_KEY,
     CALENDAR_AGEING_SHARE,
@@ -186,7 +187,7 @@ from .ems.insight.return_levels import (
     SCOPES as RETURN_LEVEL_SCOPES,
 )
 from .ems.insight.shadow_joint_report import shadow_joint_block
-from .ems.insight.shadow_log import COMPONENT_CLIMATE, summarise
+from .ems.insight.shadow_log import COMPONENT_CLIMATE, boiler_days, summarise
 from .ems.insight.six_figures import six_figures
 from .ems.insight.utilisation import rolling_utilisation
 from .ems.insight.value_labels import LABEL_DERIVED, not_computed
@@ -1851,8 +1852,12 @@ def _shadow_log_block(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Summary of the per-quarter shadow log; empty while no store exists."""
     store = getattr(coordinator, "shadow_log_store", None)
     if store is None:
-        return summarise([], float(SHADOW_LOG_RETENTION_DAYS))
-    return store.summary()
+        block = summarise([], float(SHADOW_LOG_RETENTION_DAYS))
+        block["boiler_days"] = boiler_days([])
+        return block
+    block = store.summary()
+    block["boiler_days"] = boiler_days(store.rows, max_days=BOILER_EXPORT_MAX_DAYS)
+    return block
 
 
 def _climate_rooms_report(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
