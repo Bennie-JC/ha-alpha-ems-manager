@@ -12,7 +12,7 @@ never an exception.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -97,7 +97,13 @@ from .ems.energy.load_flow import DEFAULT_TOLERANCE_KWH, assert_sums, separate
 from .ems.ev.plan_view import REASON_INPUT_PROBLEM as _EV_REASON_INPUT_PROBLEM
 from .ems.ev.plan_view import REASON_NOT_CONNECTED as _EV_REASON_NOT_CONNECTED
 from .ems.insight.accounting import NetReturn
-from .ems.insight.finance_cells import build_cells
+from .ems.insight.finance_cells import (
+    REASON_NOT_SEALED_YET,
+    build_cells,
+    provisional_today,
+    reason_code,
+    usable_today,
+)
 from .ems.insight.return_levels import (
     BASELINE_NO_BATTERY,
     BASELINE_PLAIN_SELF_CONSUMPTION,
@@ -1192,15 +1198,21 @@ SIX_FIGURE_TODAY_REASON = (
 )
 
 
-def flat_six_figures(six: dict[str, Any]) -> dict[str, Any]:
+def flat_six_figures(
+    six: dict[str, Any], provisional: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
     """Flatten ``six_figures`` output to ``<scope>_<figure>`` attributes.
 
     The unprefixed keys take the block of the regime of the first scope that
     holds a sealed day. Each scope also publishes every regime it covers under
     ``<scope>_<regime>_<figure>`` and lists them in ``<scope>_regimes``.
-    A figure without a value gets a sibling ``<scope>_<figure>_reason``.
+    A figure without a value gets a sibling ``<scope>_<figure>_reason`` and a
+    closed ``..._reason_code`` next to it (same condition).
     ``cells`` lists one flat row per scope and figure (value, source, kind and
     reason code, see ``ems.insight.finance_cells``). Never a nested mapping.
+    ``provisional`` (running-day values, see ``provisional_today``) fills
+    ``today_<figure>`` with kind ``provisional`` only when it is in the
+    published regime; otherwise ``today_*`` stays empty with a reason.
     """
     regimes: dict[str, Any] = {}
     for first in ("day", "yesterday", "month", *SIX_FIGURE_SCOPES):
@@ -1220,6 +1232,9 @@ def flat_six_figures(six: dict[str, Any]) -> dict[str, Any]:
             if not isinstance(figure, dict):
                 attrs[key] = None
                 attrs[f"{key}_reason"] = scope_reason
+                attrs[f"{key}_reason_code"] = reason_code(
+                    scope_reason, name, SIX_FIGURE_NAMES, scope_level=True
+                )
                 continue
             attrs[key] = figure.get("value")
             if name == "battery_loss_eur":
@@ -1228,7 +1243,11 @@ def flat_six_figures(six: dict[str, Any]) -> dict[str, Any]:
                 for comp, info in (figure.get("components") or {}).items():
                     attrs[f"{scope}_{comp}_{info.get('position')}"] = info.get("value")
             if figure.get("value") is None:
-                attrs[f"{key}_reason"] = figure.get("reason") or "no value"
+                fig_reason = figure.get("reason") or "no value"
+                attrs[f"{key}_reason"] = fig_reason
+                attrs[f"{key}_reason_code"] = reason_code(
+                    fig_reason, name, SIX_FIGURE_NAMES, scope_level=False
+                )
     for scope in SIX_FIGURE_SCOPES:
         # Per-regime values of the period: realised and theoretical regimes are
         # kept apart and never summed into one cross-regime total.
@@ -1241,13 +1260,27 @@ def flat_six_figures(six: dict[str, Any]) -> dict[str, Any]:
                 value = figure.get("value") if isinstance(figure, dict) else None
                 attrs[key] = value
                 if value is None:
-                    attrs[f"{key}_reason"] = (
+                    reg_reason = (
                         figure.get("reason") if isinstance(figure, dict) else None
                     ) or "no value"
+                    attrs[f"{key}_reason"] = reg_reason
+                    attrs[f"{key}_reason_code"] = reason_code(
+                        reg_reason, name, SIX_FIGURE_NAMES, scope_level=False
+                    )
+    usable = usable_today(provisional, regime)
+    today_values = (usable or {}).get("values") or {}
     for name in SIX_FIGURE_NAMES:
-        attrs[f"today_{name}"] = None
-        attrs[f"today_{name}_reason"] = SIX_FIGURE_TODAY_REASON
-    attrs["cells"] = build_cells(six, regime, SIX_FIGURE_SCOPES, SIX_FIGURE_NAMES)
+        value = today_values.get(name)
+        attrs[f"today_{name}"] = value
+        if value is None:
+            attrs[f"today_{name}_reason"] = SIX_FIGURE_TODAY_REASON
+            attrs[f"today_{name}_reason_code"] = REASON_NOT_SEALED_YET
+    if usable is not None:
+        attrs["today_kind"] = "provisional"
+        attrs["today_incomplete_minutes"] = usable.get("incomplete_minutes")
+    attrs["cells"] = build_cells(
+        six, regime, SIX_FIGURE_SCOPES, SIX_FIGURE_NAMES, provisional
+    )
     return attrs
 
 
@@ -1265,7 +1298,17 @@ def six_figures_attributes(coordinator: Any) -> dict[str, Any]:
         except Exception:
             rows = []
     decoded = [d for d in map(decode_row, rows) if d is not None]
-    return flat_six_figures(six_figures(decoded, regime_of, today=dt_util.now().date()))
+    today = dt_util.now().date()
+    try:
+        provisional = provisional_today(
+            getattr(coordinator, "insight", None),
+            getattr(coordinator.ems_shadow.net_return, "no_soc_source", False),
+            today,
+            regime_of(today),
+        )
+    except Exception:
+        provisional = None
+    return flat_six_figures(six_figures(decoded, regime_of, today=today), provisional)
 
 
 def _config_number(coordinator: Any, name: str) -> float | None:

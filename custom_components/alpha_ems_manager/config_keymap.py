@@ -193,6 +193,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "managed_backup_reserve",
         "inverter_guards_reserve",
         "hold_value_worthy",
+        "hold_value_cumulative",
         "write_budget_constraint",
         "quarter_handover_continues",
         "planned_action_follows_model",
@@ -224,5 +225,6 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "weather_entity",
         "weather_fallback_entity",
         "weather_load_enabled",
+        "weather_load_add_back_flex",
     }
 )

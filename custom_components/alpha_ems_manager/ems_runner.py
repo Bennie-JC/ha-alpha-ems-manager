@@ -97,6 +97,7 @@ from .const import (
     CONF_ROOMS,
     CONF_STEERING,
     CONF_WEATHER_ENTITY,
+    CONF_WEATHER_LOAD_ADD_BACK_FLEX,
     CONF_WEATHER_LOAD_ENABLED,
     DEFAULT_AIRCO_COOL_ABOVE_C,
     DEFAULT_AIRCO_HEAT_BELOW_C,
@@ -111,6 +112,7 @@ from .const import (
     DEFAULT_EV_MAX_CURRENT_A,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
+    DEFAULT_WEATHER_LOAD_ADD_BACK_FLEX,
     DEFAULT_WEATHER_LOAD_ENABLED,
     ECONOMIC_REASON_RESERVE_RECOVERY,
     EMS_MAX_PRICE_AGE_MINUTES,
@@ -2716,6 +2718,9 @@ def _weather_load(
         return None
     if len(series.p50) != steps:
         return None
+    series, components = _weather_add_back(
+        coordinator, options, series, components, flex, view
+    )
     _remember_challenger(coordinator, series, start)
     if not _promotion_met(coordinator, now, view):
         _set_fallback(coordinator, FALLBACK_NOT_PROMOTED)
@@ -2723,6 +2728,46 @@ def _weather_load(
     _set_fallback(coordinator, reason)
     _remember_components(coordinator, series, components)
     return series
+
+
+#: Roles the weather path may add back; the boiler has its own weather part.
+_WEATHER_ADD_BACK_ROLES = frozenset({"airco", "deferrable"})
+
+
+def _weather_add_back(
+    coordinator: Any,
+    options: Mapping[str, Any],
+    series: ForecastSeries,
+    components: Sequence[tuple[float, float, float]],
+    flex: frozenset[str],
+    view: RefreshView,
+) -> tuple[ForecastSeries, Sequence[tuple[float, float, float]]]:
+    """Add back the unmodelled airco/deferrable energy the base profile dropped.
+
+    The add-back is always computed in shadow and its per-day kWh kept for
+    diagnostics. The series is replaced only when the owner switched
+    ``weather_load_add_back_flex`` on (default off: output identical to before).
+    """
+    try:
+        added = _add_back(coordinator, series, flex & _WEATHER_ADD_BACK_ROLES, view.tz)
+        extra = [a - b for a, b in zip(added.p50, series.p50, strict=True)]
+        per_day: dict[str, float] = {}
+        for i, value in enumerate(extra):
+            day = (series.start + i * _STEP).astimezone(view.tz).date().isoformat()
+            per_day[day] = round(per_day.get(day, 0.0) + value, 4)
+        coordinator._ems_weather_addback_shadow = per_day
+    except Exception as err:
+        _LOGGER.debug("Weather add-back shadow not computed (%s)", err)
+        return series, components
+    if not options.get(
+        CONF_WEATHER_LOAD_ADD_BACK_FLEX, DEFAULT_WEATHER_LOAD_ADD_BACK_FLEX
+    ):
+        return series, components
+    shifted = [
+        (base + e, heating, boiler)
+        for (base, heating, boiler), e in zip(components, extra, strict=True)
+    ]
+    return added, shifted
 
 
 def _promotion_met(coordinator: Any, now: datetime, view: RefreshView) -> bool:

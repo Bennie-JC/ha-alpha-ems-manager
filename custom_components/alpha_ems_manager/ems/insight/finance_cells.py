@@ -9,8 +9,11 @@ from the figure.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from datetime import date
 from typing import Any
+
+from homeassistant.util import dt as dt_util
 
 #: scope -> (source, kind) for a realised regime.
 SCOPE_SOURCE_KIND: dict[str, tuple[str, str]] = {
@@ -38,6 +41,18 @@ FINANCE_CELL_REASON_CODES: frozenset[str] = frozenset(
 )
 #: Parameterised form ``missing_input:<field>``; ``<field>`` is a figure name.
 MISSING_INPUT_PREFIX = "missing_input:"
+
+#: Most incomplete minutes of the running day for which a provisional value is
+#: still published (the minutes are published next to it).
+PROVISIONAL_MAX_INCOMPLETE_MINUTES = 30
+#: Figure -> ``NetReturn`` fields summed with a sign. Figures without an entry
+#: have no running-day equivalent and stay empty.
+TODAY_FIELD_MAP: dict[str, tuple[tuple[str, float], ...]] = {
+    "bill_saving_eur": (("import_saving_eur", 1.0), ("export_gain_eur", 1.0)),
+    # ``NetReturn.wear_eur`` is stored negative; the figure is a positive cost.
+    "wear_cost_eur": (("wear_eur", -1.0),),
+    "net_return_eur": (("realized_eur", 1.0),),
+}
 
 _SOURCE_NO_INPUT = "no_input"
 _SOURCE_MISSING_PREFIX = "missing input"
@@ -68,6 +83,52 @@ def reason_code(
     return REASON_UNMAPPED
 
 
+def provisional_today(
+    insight: Any,
+    no_soc_source: Any,
+    today: date,
+    today_regime: str | None,
+) -> dict[str, Any] | None:
+    """Provisional running-day values, or ``None`` when the input is unreliable.
+
+    Reliable means: a ``net_today`` exists, its reset falls on the local
+    ``today``, there is a SoC source and at most
+    ``PROVISIONAL_MAX_INCOMPLETE_MINUTES`` minutes are incomplete. The snapshot
+    carries no timestamp, so freshness is the same-local-day rule plus that cap.
+    Read-only: nothing is stored or called.
+    """
+    net = getattr(insight, "net_today", None)
+    reset = getattr(insight, "net_today_reset", None)
+    if net is None or not hasattr(reset, "tzinfo") or no_soc_source is True:
+        return None
+    try:
+        if dt_util.as_local(reset).date() != today:
+            return None
+        minutes = getattr(insight, "incomplete_minutes_today", None)
+        if isinstance(minutes, bool) or not isinstance(minutes, (int, float)):
+            return None
+        if minutes > PROVISIONAL_MAX_INCOMPLETE_MINUTES:
+            return None
+        values: dict[str, float] = {}
+        for name, parts in TODAY_FIELD_MAP.items():
+            total = 0.0
+            for field, sign in parts:
+                total += sign * float(getattr(net, field))
+            values[name] = total
+    except (TypeError, ValueError, AttributeError):
+        return None
+    return {"regime": today_regime, "values": values, "incomplete_minutes": minutes}
+
+
+def usable_today(
+    provisional: Mapping[str, Any] | None, regime: str | None
+) -> Mapping[str, Any] | None:
+    """The provisional mapping only when it is in the published regime."""
+    if not provisional or regime is None or provisional.get("regime") != regime:
+        return None
+    return provisional
+
+
 def source_kind(scope: str, regime: str | None) -> tuple[str, str]:
     """Source and kind of a scope; a theoretical regime is never ``realised``."""
     source, kind = SCOPE_SOURCE_KIND[scope]
@@ -94,6 +155,7 @@ def build_cells(
     regime: str | None,
     scopes: Iterable[str],
     names: Iterable[str],
+    provisional: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """One flat row per scope and figure, plus the running ``today`` rows.
 
@@ -125,6 +187,14 @@ def build_cells(
             )
             rows.append(_row(scope, name, value, source, kind, code))
     source, kind = source_kind("today", regime)
+    usable = usable_today(provisional, regime)
+    values = (usable or {}).get("values") or {}
+    minutes = (usable or {}).get("incomplete_minutes")
     for name in names:
-        rows.append(_row("today", name, None, source, kind, REASON_NOT_SEALED_YET))
+        value = values.get(name)
+        code = None if value is not None else REASON_NOT_SEALED_YET
+        row = _row("today", name, value, source, kind, code)
+        if usable is not None:
+            row["incomplete_minutes"] = minutes
+        rows.append(row)
     return rows

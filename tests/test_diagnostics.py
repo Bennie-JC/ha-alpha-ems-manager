@@ -800,6 +800,7 @@ async def test_the_forecast_history_block_survives_an_unreadable_index(
 LOAD_COMPONENT_KEYS = {
     "fallback_reason",
     "load_source",
+    "weather_addback_shadow_kwh_per_day",
     "addback_skipped_immature",
     "mean_forecast_kw_next_24h",
     "base_profile",
@@ -873,6 +874,18 @@ async def test_load_source_is_null_before_any_refresh(
     assert block["load_source"]["source"] is None
     assert block["load_source"]["fallback_reason"] == block["fallback_reason"]
     assert block["load_source"]["promotion_gate_switched"] is False
+
+
+async def test_weather_addback_shadow_is_published_per_day(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator._ems_weather_addback_shadow = {"2026-12-29": 4.8}
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["forecast_history"]["provenance"]["load_components"]
+
+    assert block["weather_addback_shadow_kwh_per_day"] == {"2026-12-29": 4.8}
 
 
 @pytest.mark.parametrize("source", ["weather", "learned", "legacy"])
@@ -1778,6 +1791,9 @@ async def test_emergency_reserve_section_reports_the_live_decision(
         "would_be_worthy",
         "reason",
         "hold_value_eur",
+        "hold_value_eur_old",
+        "hold_value_eur_corrected",
+        "option_on",
         "steers_nothing",
     }
     assert not [k for k in guard if k.startswith("fallback_hold_")]

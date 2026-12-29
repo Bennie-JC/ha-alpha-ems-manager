@@ -1498,6 +1498,10 @@ DEFAULT_AIRCO_PLANNING_ENABLED: Final = False
 CONF_WEATHER_LOAD_ENABLED: Final = "weather_load_enabled"
 # True means "allowed once proven"; the runner uses the model only after promotion.
 DEFAULT_WEATHER_LOAD_ENABLED: Final = True
+# Adds the measured but unmodelled airco/deferrable energy back onto the weather
+# load. Off by default: with it on the live battery plan can change.
+CONF_WEATHER_LOAD_ADD_BACK_FLEX: Final = "weather_load_add_back_flex"
+DEFAULT_WEATHER_LOAD_ADD_BACK_FLEX: Final = False
 DEFAULT_AIRCO_POWER_MAX_KW: Final = 2.0
 DEFAULT_AIRCO_HEAT_BELOW_C: Final = 14.0
 DEFAULT_AIRCO_COOL_ABOVE_C: Final = 18.0
@@ -6655,6 +6659,12 @@ DEFAULT_INVERTER_GUARDS_RESERVE: Final = True
 #: the last raise slot. Off by default; the caps and spacing stay as they are.
 CONF_HOLD_VALUE_WORTHY: Final = "hold_value_worthy"
 DEFAULT_HOLD_VALUE_WORTHY: Final = False
+#: Cap the deliverable energy of a hold run once over the whole run (instead of
+#: per quarter) for the write gate and the worthy test, and record the "no
+#: benefit" display reason only when the hold is really not written. Off by
+#: default; the old and the corrected value are always shown side by side.
+CONF_HOLD_VALUE_CUMULATIVE: Final = "hold_value_cumulative"
+DEFAULT_HOLD_VALUE_CUMULATIVE: Final = False
 #: Plan with the write budget: after the first solve the hold quarters the
 #: writer could not carry out are forbidden and the LP is solved once more
 #: (at most 2 solves). Off by default; never switched on by a migration.

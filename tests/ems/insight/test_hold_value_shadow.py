@@ -61,3 +61,13 @@ def test_the_module_imports_nothing_from_the_steering_modules() -> None:
             names.extend(a.name for a in node.names)
     for bad in ("backup_reserve", "ems_runner", "coordinator"):
         assert not any(bad in n for n in names), names
+
+
+def test_old_and_corrected_values_are_always_reported() -> None:
+    out = worthy_shadow(False, 0.15, 3600.0, 0.10, 4, False, 1.35, 0.15, True)
+    assert out["hold_value_eur_old"] == 1.35
+    assert out["hold_value_eur_corrected"] == 0.15
+    assert out["option_on"] is True
+    bare = worthy_shadow(False, 0.15, 3600.0, 0.10, 4)
+    assert bare["hold_value_eur_old"] is None
+    assert bare["option_on"] is False
