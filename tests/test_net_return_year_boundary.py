@@ -195,3 +195,100 @@ def test_runner_style_refresh_never_values_with_the_refresh_price() -> None:
     _add(acc, t0 + timedelta(minutes=5), 4.9, PRICE_B, {})
     assert acc._flows == []
     assert acc._incomplete_minutes["2026-12-31"] == 5.0
+
+
+# --- restore across a month boundary seals the unsealed last day (#5003) ----
+
+
+def _unsealed_31_dec():
+    """Document written at 23:45Z on 31-12: the day is open, not sealed."""
+    acc = NetReturnAccumulator()
+    t0 = datetime(2026, 12, 31, 22, 45, tzinfo=TZ)
+    known = _quarters(t0, 4, PRICE_A)
+    soc = 5.0
+    _add(acc, t0, soc, PRICE_A, known)
+    for i in range(1, 4):
+        soc -= 0.25
+        _add(acc, t0 + timedelta(minutes=15 * i), soc, PRICE_A, known)
+    assert not acc.sealed_days()
+    at = t0 + timedelta(minutes=45)
+    return acc.to_dict(at, TZ), at
+
+
+def _restart_at(doc, restart):
+    fresh = NetReturnAccumulator()
+    fresh.restore(doc, restart, TZ)
+    return fresh
+
+
+def test_restart_at_2330z_then_1_jan_seals_31_dec_in_week_and_year() -> None:
+    doc, _ = _unsealed_31_dec()
+    restart = datetime(2026, 12, 31, 23, 30, tzinfo=TZ)
+    fresh = _restart_at(doc, restart)
+    assert fresh.restore_info["reason"] is None  # same month
+    _add(fresh, datetime(2027, 1, 1, 0, 10, tzinfo=TZ), 4.0, PRICE_B)
+    day = _sealed(fresh)["2026-12-31"]
+    jan = datetime(2027, 1, 1, 0, 10, tzinfo=TZ)
+    totals = fresh.period_totals(jan, TZ, None)
+    assert totals["net_week_eur"] == day.realized_eur
+    assert sum(d.realized_eur for d in fresh.sealed_days() if d.date < "2027") == (
+        day.realized_eur
+    )
+
+
+def test_restart_at_0010_local_on_1_jan_seals_31_dec_in_week_and_year() -> None:
+    doc, _ = _unsealed_31_dec()
+    jan = datetime(2027, 1, 1, 0, 10, tzinfo=TZ)
+    fresh = _restart_at(doc, jan)
+    assert fresh.restore_info["reason"] == "other_month"
+    assert fresh.restore_info["unsealed_days_pending"] == ["2026-12-31"]
+    _add(fresh, jan, 4.0, PRICE_B)
+    day = _sealed(fresh)["2026-12-31"]
+    # 23:45 -> 00:10 was not measured: the day is flagged, never silent.
+    assert day.complete is False
+    assert day.incomplete_minutes > 0
+    assert fresh.period_totals(jan, TZ, None)["net_week_eur"] == day.realized_eur
+
+
+def test_other_month_restore_matches_an_uninterrupted_seal() -> None:
+    doc, _ = _unsealed_31_dec()
+    jan = datetime(2027, 1, 1, 0, 0, tzinfo=TZ)
+    fresh = _restart_at(doc, jan)
+    _add(fresh, jan, 4.0, PRICE_B)
+    ref = _seal_one_day(PRICE_A, PRICE_B)
+    assert _sealed(fresh)["2026-12-31"].realized_eur == (
+        _sealed(ref)["2026-12-31"].realized_eur
+    )
+
+
+def test_net_return_restore_plan_unchanged() -> None:
+    """The restore + seal runs between two solves: same rows and reserve."""
+    from custom_components.alpha_ems_manager import ems_bridge
+    from custom_components.alpha_ems_manager.ems_runner import solve_joint
+    from tests.test_ems_bridge import _snap
+
+    def solve():
+        problem = ems_bridge.build_problem_inputs(_snap()).inputs.problem
+        plan = solve_joint(problem, time_limit_s=10.0)
+        return [
+            (s.charge_ac_kwh, s.discharge_ac_kwh, getattr(s, "soc_kwh", None))
+            for s in plan.steps
+        ], plan.intents
+
+    before = solve()
+    doc, _ = _unsealed_31_dec()
+    jan = datetime(2027, 1, 1, 0, 10, tzinfo=TZ)
+    fresh = _restart_at(doc, jan)
+    _add(fresh, jan, 4.0, PRICE_B)
+    assert "2026-12-31" in _sealed(fresh)
+    assert solve() == before
+
+
+def test_finance_day_row_seal_does_not_depend_on_the_accumulator() -> None:
+    import inspect
+
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    source = inspect.getsource(AlphaEmsCoordinator._seal_finance_row)
+    assert "net_return" not in source
+    assert "NetReturnAccumulator" not in source
