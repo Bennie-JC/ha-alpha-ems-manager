@@ -355,7 +355,8 @@ def live_vs_shadow(
     forecast), ``wape_pct`` the mean daily WAPE, ``mae_bias_pct`` the mean of
     the absolute daily bias and ``days_used`` the days that had the variant's
     fields. A day lacking a field is skipped for that field only. Fewer than
-    ``n`` usable days (a day with any stored metric) gives ``collecting``.
+    ``n`` usable days (a day with any stored metric) gives ``collecting`` with
+    ``days_found`` and null variant values (``days_used`` 0).
     """
     usable = [
         r
@@ -367,8 +368,17 @@ def live_vs_shadow(
             for f in fields
         )
     ][-n:]
+    ready = len(usable) >= n
     variants: dict[str, dict[str, Any]] = {}
     for name, (bias_key, wape_key) in _LIVE_VS_SHADOW_FIELDS.items():
+        if not ready:
+            variants[name] = {
+                "bias_pct": None,
+                "wape_pct": None,
+                "mae_bias_pct": None,
+                "days_used": 0,
+            }
+            continue
         biases = [v for r in usable if (v := _number(r.get(bias_key))) is not None]
         wapes = [v for r in usable if (v := _number(r.get(wape_key))) is not None]
         variants[name] = {
@@ -378,7 +388,7 @@ def live_vs_shadow(
             "days_used": len(biases),
         }
     return {
-        "status": "ready" if len(usable) >= n else "collecting",
+        "status": "ready" if ready else "collecting",
         "days_found": len(usable),
         "window_days": n,
         **variants,

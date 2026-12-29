@@ -683,6 +683,14 @@ def test_live_vs_shadow_collecting_below_seven_days() -> None:
     out = live_vs_shadow(_lvs_rows(6))
     assert out["status"] == "collecting"
     assert out["days_found"] == 6
+    for name in _LVS_FIELDS:
+        assert out[name] == {
+            "bias_pct": None,
+            "wape_pct": None,
+            "mae_bias_pct": None,
+            "days_used": 0,
+        }
+    assert live_vs_shadow(_lvs_rows(7))["raw"]["bias_pct"] is not None
     out = live_vs_shadow([])
     assert out["status"] == "collecting" and out["days_found"] == 0
     for name in _LVS_FIELDS:
