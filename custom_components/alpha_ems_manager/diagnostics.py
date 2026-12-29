@@ -5429,6 +5429,31 @@ def _ev_switch_over(coordinator: Any, checks: list[dict[str, Any]]) -> dict[str,
     return build_switch_over(stage, checks, EV_WRITE_TIME_TO_LIVE_MINUTES, gate)
 
 
+def _boiler_comfort_days(coordinator: Any, days: Any) -> list[dict[str, Any]] | None:
+    """Comfort counters of the settled boiler days; ``None`` without a sensor."""
+    try:
+        if not getattr(coordinator.config, "boiler_temperature_entity", None):
+            return None
+        records = coordinator.store.days
+        out: list[dict[str, Any]] = []
+        for item in days if isinstance(days, list) else []:
+            if not isinstance(item, dict) or item.get("coverage") is None:
+                continue
+            record = records.get(date.fromisoformat(str(item.get("day"))))
+            if record is None:
+                continue
+            out.append(
+                {
+                    "elapsed_s": record.interval_count * 900,
+                    "covered_s": record.comfort_covered_s,
+                    "below_s": record.comfort_below_s,
+                }
+            )
+        return out
+    except Exception:  # diagnostics never fail on the checklist
+        return None
+
+
 def _boiler_shadow_exit_checks(
     coordinator: Any, ems_shadow: Any, settlement: dict[str, Any]
 ) -> list[dict[str, Any]]:
@@ -5455,6 +5480,7 @@ def _boiler_shadow_exit_checks(
     except Exception:
         pass
     return build_boiler_shadow_exit_checks(
+        comfort_days=_boiler_comfort_days(coordinator, settlement.get("days")),
         settlement_days=settlement.get("days"),
         write_state=write_state,
         ownership=ownership,

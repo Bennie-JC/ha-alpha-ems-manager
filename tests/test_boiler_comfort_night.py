@@ -1,0 +1,44 @@
+"""The boiler comfort counter (#4903) never changes the executed plan.
+
+Mode: shadow. The same synthetic night problem gives the same battery charge,
+discharge and hold rows, the same reserve and the same boiler write state with
+the comfort counter fed beside it (``comfort_below_s`` / ``comfort_covered_s``).
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import numpy as np
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
+
+from .test_investment_plan_unchanged import _night_problem, _wear
+
+SENSOR = "sensor.boiler_water_temp"
+
+
+def test_night_plan_identical_with_the_comfort_counter_fed(
+    setup_integration: MockConfigEntry,
+) -> None:
+    coordinator = setup_integration.runtime_data
+    wear = _wear({}).eur_per_dc_kwh
+    before = build_and_solve(_night_problem(wear))
+    writer = coordinator.ems_shadow.boiler_write
+    writes_before = (writer.last_written_c, writer.last_result)
+    object.__setattr__(coordinator.config, "boiler_temperature_entity", SENSOR)
+    t0 = datetime(2026, 12, 28, 1, 0, tzinfo=UTC)
+    for minute in range(30):
+        coordinator.hass.states.async_set(SENSOR, str(40 + minute % 3))
+        coordinator._note_boiler_comfort(t0 + timedelta(minutes=minute))
+    record = coordinator.store.days[t0.date()]
+    assert record.comfort_covered_s and record.comfort_below_s
+    after = build_and_solve(_night_problem(wear))
+    assert float(before.charge_ac_kwh.sum()) > 0.0
+    assert np.array_equal(before.charge_ac_kwh, after.charge_ac_kwh)
+    assert np.array_equal(before.discharge_ac_kwh, after.discharge_ac_kwh)
+    assert np.array_equal(before.soc_kwh, after.soc_kwh)
+    assert before.emergency_floor_kwh == after.emergency_floor_kwh
+    assert before.physical_floor_kwh == after.physical_floor_kwh
+    assert (writer.last_written_c, writer.last_result) == writes_before

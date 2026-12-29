@@ -115,6 +115,35 @@ def test_comfort_minutes_unknown_no_source() -> None:
     assert check["evidence"] == {"reason": "no_source"}
 
 
+def _comfort_day(covered: float, below: float = 0.0, elapsed: float = 86400.0):
+    return {"covered_s": covered, "below_s": below, "elapsed_s": elapsed}
+
+
+def test_comfort_ok_missing_unknown() -> None:
+    ok = m.comfort_check([_comfort_day(86400)] * 7)
+    assert ok["status"] == "ok"
+    assert ok["evidence"]["minutes_below_t_min"] == 0.0
+    low = m.comfort_check([_comfort_day(86400, 600)] * 7)
+    assert low["status"] == "missing"
+    assert low["evidence"]["minutes_below_t_min"] == 70.0
+
+
+def test_comfort_coverage_boundary_080() -> None:
+    at = m.comfort_check([_comfort_day(80, 0, 100)])
+    assert at["status"] == "ok"
+    under = m.comfort_check([_comfort_day(79, 0, 100)])
+    assert under["status"] == "unknown"
+    assert under["evidence"]["reason"] == "insufficient_coverage"
+    assert under["evidence"]["coverage"] == 0.79
+
+
+def test_comfort_legacy_and_empty_days_are_insufficient() -> None:
+    legacy = m.comfort_check([_comfort_day(None, None)])  # type: ignore[arg-type]
+    assert legacy["evidence"]["reason"] == "insufficient_coverage"
+    assert m.comfort_check([])["evidence"]["reason"] == "insufficient_coverage"
+    assert m.comfort_check(None)["evidence"] == {"reason": "no_source"}
+
+
 def test_build_fixed_order_and_json() -> None:
     checks = m.build_boiler_shadow_exit_checks(
         settlement_days=None,
