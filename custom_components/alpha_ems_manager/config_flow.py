@@ -234,6 +234,7 @@ from .const import (
     CONF_USER_TERMS,
     CONF_WEATHER_ENTITY,
     CONF_WEATHER_FALLBACK_ENTITY,
+    CONF_WEATHER_LOAD_ADD_BACK_FLEX,
     CONF_WEATHER_LOAD_ENABLED,
     CONF_WRITE_BUDGET_CONSTRAINT,
     CONFIG_ENTRY_MINOR_VERSION,
@@ -336,6 +337,7 @@ from .const import (
     DEFAULT_SUPPLIER_ID,
     DEFAULT_TAX_REDUCTION_EUR_YEAR,
     DEFAULT_TAX_REDUCTION_FROM,
+    DEFAULT_WEATHER_LOAD_ADD_BACK_FLEX,
     DEFAULT_WEATHER_LOAD_ENABLED,
     DEFAULT_WRITE_BUDGET_CONSTRAINT,
     DEVICE_ROLES,
@@ -835,6 +837,15 @@ def _control_schema(
                 CONF_WEATHER_LOAD_ENABLED,
                 default=bool(
                     current(CONF_WEATHER_LOAD_ENABLED, DEFAULT_WEATHER_LOAD_ENABLED)
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_WEATHER_LOAD_ADD_BACK_FLEX,
+                default=bool(
+                    current(
+                        CONF_WEATHER_LOAD_ADD_BACK_FLEX,
+                        DEFAULT_WEATHER_LOAD_ADD_BACK_FLEX,
+                    )
                 ),
             ): selector.BooleanSelector(),
             vol.Required(
@@ -3122,6 +3133,7 @@ _HEATING_KEYS: tuple[str, ...] = (
     CONF_AIRCO_CONTROL_ENABLED,
     CONF_AIRCO_DEVICE,
     CONF_WEATHER_LOAD_ENABLED,
+    CONF_WEATHER_LOAD_ADD_BACK_FLEX,
     CONF_WEATHER_ENTITY,
     CONF_WEATHER_FALLBACK_ENTITY,
     CONF_BOILER_PLANNING_ENABLED,
@@ -3155,6 +3167,7 @@ _AIRCO_PAGE_KEYS: tuple[str, ...] = (
     CONF_AIRCO_HEAT_BELOW_C,
     CONF_AIRCO_COOL_ABOVE_C,
     CONF_WEATHER_LOAD_ENABLED,
+    CONF_WEATHER_LOAD_ADD_BACK_FLEX,
     CONF_WEATHER_ENTITY,
     CONF_WEATHER_FALLBACK_ENTITY,
 )

@@ -15,6 +15,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.alpha_ems_manager.const import (
     CONF_WEATHER_ENTITY,
     CONF_WEATHER_FALLBACK_ENTITY,
+    CONF_WEATHER_LOAD_ADD_BACK_FLEX,
     CONF_WEATHER_LOAD_ENABLED,
     DEFAULT_WEATHER_MAX_AGE_DAILY_H,
     DEFAULT_WEATHER_MAX_AGE_HOURLY_H,
@@ -134,6 +135,37 @@ async def test_explicit_weather_load_value_is_kept(
     result = await _control(hass, setup_integration.entry_id)
     field = next(f for f in _fields(result) if f["name"] == CONF_WEATHER_LOAD_ENABLED)
     assert field["default"] is False
+
+
+async def test_add_back_flex_defaults_off_after_frontend_serialisation(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await _control(hass, setup_integration.entry_id)
+    fields = _fields(result)
+    field = next(f for f in fields if f["name"] == CONF_WEATHER_LOAD_ADD_BACK_FLEX)
+    assert field["default"] is False
+    payload = {
+        f["name"]: f["default"] for f in fields if f.get("default") not in (None, "")
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], payload
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[CONF_WEATHER_LOAD_ADD_BACK_FLEX] is False
+
+
+async def test_explicit_add_back_flex_value_is_kept(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, CONF_WEATHER_LOAD_ADD_BACK_FLEX: True},
+    )
+    result = await _control(hass, setup_integration.entry_id)
+    field = next(
+        f for f in _fields(result) if f["name"] == CONF_WEATHER_LOAD_ADD_BACK_FLEX
+    )
+    assert field["default"] is True
 
 
 pytestmark = pytest.mark.usefixtures("full_profile")

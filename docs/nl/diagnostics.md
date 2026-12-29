@@ -1017,6 +1017,8 @@ een herstart en een wissel van de lastbasis en bewaart de laatste 7 dagen.
 
 De `source` en `plan_source` van de plannersensoren noemen de planner (`lp`), niet de lastbron: gebruik dit veld daarvoor.
 
+Daarnaast koppelt `load_components.weather_addback_shadow_kwh_per_day` elke lokale dag (ISO-datum) aan de kWh die het weerverbruik zou terugtellen voor de gemeten maar niet gemodelleerde airco- en uitstelbare rollen. Dit wordt altijd in de schaduw berekend, ook als de optie `weather_load_add_back_flex` (standaard uit) uit staat. Vóór de eerste weerverbruiksrun is het een leeg object.
+
 ## Wat er níet in de diagnostiek staat
 
 Geen inloggegevens (geredigeerd in het `entry`-blok), geen volledige leergeschiedenis, en geen prijsreeksen. Het `price`-blok

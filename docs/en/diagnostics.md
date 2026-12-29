@@ -1040,6 +1040,8 @@ Always present, also when there are no sessions or the coordinator has none (the
 
 The planner sensors' `source` and `plan_source` name the planner (`lp`), not the load source: use this field for that.
 
+Next to it, `load_components.weather_addback_shadow_kwh_per_day` maps each local day (ISO date) to the kWh the weather load would add back for the measured but unmodelled airco and deferrable roles. It is always computed in shadow, whether or not the `weather_load_add_back_flex` option (off by default) is on. It is an empty object before the first weather-load run.
+
 ## What is not in diagnostics
 
 No credentials (redacted in the `entry` block), no full learning history, and no price series. The `price` block carries

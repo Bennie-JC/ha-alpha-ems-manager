@@ -457,6 +457,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "airco_heat_below_c",
         "airco_cool_above_c",
         "weather_load_enabled",
+        "weather_load_add_back_flex",
         "weather_entity",
         "weather_fallback_entity",
         "clear_airco_outdoor_temperature_entity",
