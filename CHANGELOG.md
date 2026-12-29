@@ -7,10 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.118]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.118.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.118.md). Publish as a full release (Latest) with `prerelease` set to false.
+
+### Fixed
+
+- A planned export row for the running quarter is published and executed, or skipped with an explicit reason, behind a default-off option (#4966).
+- Battery flow register: the confirmed cause of missing grid-charge quarters is repaired, so grid charging matches the inverter counter or each gap has a reason (#4954); quarter-boundary SoC sampling is more reliable (#4958); a reason is recorded for every skipped quarter (#4953).
+- `practice_evidence` books `planned_discharge_executed` only when the measured discharge is at least 50 % of the planned kWh, otherwise a partial event with the ratio (#4964).
+- Export valuation never values a post-netting quarter without a known feed-in price at the import price (#4932).
+- Correct the misleading `adaptive_correction: none` text in the PV evidence diagnostics, text only (#4984).
+- Boiler legionella: stale const comment fixed and pinned that the EMS never blocks the device's own cycle (#4919).
+- Expected-empty sensors: payback shows an explicit insufficient-history status and diagnostics separates expected-empty from real faults (#4967).
+
 ### Added
 
-- `flex_bias_shadow.live_vs_shadow`: read-only 7-day summary of live versus shadow load forecast (bias, WAPE, MAE-style bias) with a collecting state (#4960).
-- `flex_bias_shadow.attribution`: daily and pooled split of the base load forecast error over immature-bucket and mature quarters, also per day type (#4961).
+- Hold peak tracker wired into the coordinator and diagnostics (#4898).
+- Boiler: option to restore the base setpoint once when `permit_boiler` closes, default off (#4951); legionella cycle attribution `legionella_under_ems` (#4922); planned-vs-measured breakdown per settled day (#4921); read-back capability exposed in diagnostics with the one-shot hardware confirmation documented (#4933).
+- Diagnostics: month figure gap explained from day sets (#4918); per sealed payback day the complete flag, incomplete minutes and reason (#4943); closed day `cash_saving_eur` rebuilt from quarter history, EV kWh separate (#4945); per-reason counts and energy-weighted coverage in `battery_flow_register` (#4956); published export row logged next to `commanded_battery_kw` (#4957); `plan_rows` / `quarter_decision` mismatch flag for the running quarter (#4973); net_export campaign power basis and running plan row next to the rolling figure (#4994).
+- Record partial and zero delivery of every published net-export quarter (#4920) and a reason for every planned export quarter that never opened (#4941). [shadow]
+- Shadow: boiler rows with `ev_charging`, `battery_grid_charging`, `grid_peak_kw` and `over_connection_limit` (#4944); boiler comfort minutes below `t_min` (#4929); boiler export per-day on-moments, windows, kWh and price (#4952); boiler second-writer yield windows (#4935).
+- Shadow forecasting: live-vs-shadow load forecast summary (#4965); attribution of the daily load forecast error (#4968); robust ratio factor that leaves out outlier days (#4969); euro valuation per quarter weighted by the quarter price (#4974); PV forecast per Solcast site with a day-part view (#4992); cloudiness factor for the PV forecast, comparison only (#4995); read-only offline PV forecast error report per day and quarter (#4985).
+- Fixed benchmark: versioned manifest (#4986), `scripts/benchmark_fixed.py` hash check and result rows (#4987), `run` subcommand (#4990), documentation (#4993).
+- Regime replay: explicit `--force-regime post_netting_2027` switch for runs outside CI (#4931).
+
+### Tests and docs
+
+- One tariff regime source in the LP input and the day settlement, plus a scan for stray year comparisons (#4930).
+- Year boundary: one continuous scenario with restarts at 23:55 and 00:05 (#4934); `NEW_YEAR_2027_CHECKLIST` mapped to test names (#4936).
+- Regression tests: sensor forecast reliability vs diagnostics confidence (#4917); running-quarter export rows (#4946, #4975, #4991).
+- Docs: one authoritative savings figure per period (#4942).
 
 ## [1.0.0-beta.117]
 
