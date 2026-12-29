@@ -226,9 +226,10 @@ async def test_each_failing_field_is_recorded(
 ) -> None:
     coord, real = await _landed_rig(hass, monkeypatch, _steps())
     _patch_snapshot(monkeypatch, real, **change)
-    assert coord._staged_write_landed(
-        const.EXECUTION_VERIFY_DISPATCH_FIELDS, _steps()
-    ) is False
+    assert (
+        coord._staged_write_landed(const.EXECUTION_VERIFY_DISPATCH_FIELDS, _steps())
+        is False
+    )
     (entry,) = coord.readback_mismatches
     assert set(entry) == {"at", "attempt", "fields", "expected", "got", "kind"}
     assert entry["fields"] == [field]
@@ -243,9 +244,12 @@ async def test_each_failing_field_is_recorded(
 async def test_a_pv_mismatch_is_recorded(hass, monkeypatch) -> None:
     coord, real = await _landed_rig(hass, monkeypatch, _mode1_steps())
     _patch_snapshot(monkeypatch, real, dispatch_pv_enabled=False)
-    assert coord._staged_write_landed(
-        const.EXECUTION_VERIFY_DISPATCH_FIELDS, _mode1_steps()
-    ) is False
+    assert (
+        coord._staged_write_landed(
+            const.EXECUTION_VERIFY_DISPATCH_FIELDS, _mode1_steps()
+        )
+        is False
+    )
     (entry,) = coord.readback_mismatches
     assert entry["fields"] == ["pv"]
     assert entry["expected"] == {"pv": True}
@@ -279,9 +283,7 @@ async def test_a_mode_one_power_not_negative_records_power(
     assert entry["kind"] == ("unavailable" if power is None else "mismatch")
 
 
-async def test_the_mode_one_sign_check_alone_records_power(
-    hass, monkeypatch
-) -> None:
+async def test_the_mode_one_sign_check_alone_records_power(hass, monkeypatch) -> None:
     """Power matches what was sent (0.0) but is not below zero: only the sign fails."""
     coord, _state = _rig(hass, monkeypatch, drop=None, drops=0)
     assert (
@@ -298,9 +300,7 @@ async def test_the_mode_one_sign_check_alone_records_power(
         assert entry["kind"] == "mismatch"
 
 
-@pytest.mark.parametrize(
-    ("minutes", "records"), [(20.04, 0), (20.06, 1)]
-)
+@pytest.mark.parametrize(("minutes", "records"), [(20.04, 0), (20.06, 1)])
 async def test_the_duration_tolerance_is_unchanged(
     hass, monkeypatch, minutes, records
 ) -> None:
@@ -322,9 +322,7 @@ async def test_cutoff_and_power_tolerances_are_unchanged(hass, monkeypatch) -> N
         dispatch_cutoff_percent=40.4,
         dispatch_setpoint_kw=-3.0 + step * 0.9,
     )
-    assert coord._staged_write_landed(
-        const.EXECUTION_VERIFY_DISPATCH_FIELDS, _steps()
-    )
+    assert coord._staged_write_landed(const.EXECUTION_VERIFY_DISPATCH_FIELDS, _steps())
     _patch_snapshot(monkeypatch, real, dispatch_cutoff_percent=40.5)
     assert not coord._staged_write_landed(
         const.EXECUTION_VERIFY_DISPATCH_FIELDS, _steps()
@@ -368,15 +366,14 @@ async def test_the_list_is_bounded_but_the_counts_are_not(hass, monkeypatch) -> 
     assert coord.readback_mismatch_counts == {"cutoff": 25}
 
 
-async def test_a_recording_failure_never_breaks_the_readback(
-    hass, monkeypatch
-) -> None:
+async def test_a_recording_failure_never_breaks_the_readback(hass, monkeypatch) -> None:
     coord, real = await _landed_rig(hass, monkeypatch, _steps())
     _patch_snapshot(monkeypatch, real, dispatch_cutoff_percent=90.0)
     coord._readback_mismatch_counts = None
     monkeypatch.setattr(
         coord_mod.dt_util, "now", lambda: (_ for _ in ()).throw(ValueError("x"))
     )
-    assert coord._staged_write_landed(
-        const.EXECUTION_VERIFY_DISPATCH_FIELDS, _steps()
-    ) is False
+    assert (
+        coord._staged_write_landed(const.EXECUTION_VERIFY_DISPATCH_FIELDS, _steps())
+        is False
+    )

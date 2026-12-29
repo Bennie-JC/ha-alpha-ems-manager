@@ -23702,7 +23702,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             for name in fields:
                 counts[name] = counts.get(name, 0) + 1
-        except Exception:  # noqa: BLE001 - a record must never break the write flow
+        except Exception:  # a record must never break the write flow
             _LOGGER.debug("Could not record a read-back mismatch", exc_info=True)
 
     @property

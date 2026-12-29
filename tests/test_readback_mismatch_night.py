@@ -42,9 +42,7 @@ def _fire(coord) -> bool:
     orig = coord_mod.read_snapshot
     coord_mod.read_snapshot = lambda *a, **k: snap
     try:
-        return coord._staged_write_landed(
-            const.EXECUTION_VERIFY_DISPATCH_FIELDS, steps
-        )
+        return coord._staged_write_landed(const.EXECUTION_VERIFY_DISPATCH_FIELDS, steps)
     finally:
         coord_mod.read_snapshot = orig
 
