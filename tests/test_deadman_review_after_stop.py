@@ -1,6 +1,6 @@
 """Option ``deadman_review_after_stop_guard`` (#4805): the 17:29-18:15 replay.
 
-Mode: off by default (option deadman_review_after_stop_guard). Synthetic values.
+Mode: on by default (option deadman_review_after_stop_guard), P0 fix. Synthetic values.
 
 * replay: short write, stop writes the rest value, register shows 90 s.
 * a short timer really ignored while the dispatch is active still falls back.
@@ -130,7 +130,14 @@ def live_surface(hass, control_surface) -> LiveSurface:
 
 
 async def _start_after_a_stop(
-    hass, config_data, frank, live_surface, monkeypatch, *, guard: bool, rest_landed
+    hass,
+    config_data,
+    frank,
+    live_surface,
+    monkeypatch,
+    *,
+    guard: bool | None,
+    rest_landed,
 ):
     """The 28-12 line: short write 3.0 min, stop wrote the rest value, register 90 s.
 
@@ -138,9 +145,10 @@ async def _start_after_a_stop(
     review age), with the dispatch inactive after the stop. Synthetic times.
     """
     coordinator = await live_coordinator(hass, config_data)
-    coordinator.config = dataclasses.replace(
-        coordinator.config, deadman_review_after_stop_guard=guard
-    )
+    if guard is not None:  # None keeps the shipped default
+        coordinator.config = dataclasses.replace(
+            coordinator.config, deadman_review_after_stop_guard=guard
+        )
     seed(coordinator, history_before(NORMAL_DAY))
     frank.publish(
         today=synthetic_day(NORMAL_DAY, price_at=charge_now_price), tomorrow=None

@@ -1384,11 +1384,11 @@ MAX_STOP_HOLD_GAPS_REMEMBERED: Final = 20
 CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP: Final = "execution_hold_after_charge_stop"
 DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP: Final = False
 
-#: Dead-man review guard (default off, D-0480). When on, a rest value written by a
+#: Dead-man review guard (default on, P0 fix). When on, a rest value written by a
 #: stop (or an inactive dispatch) is not judged as a failed short dead-man write.
-#: An absent key resolves to off; never switched on by a migration.
+#: An absent key resolves to on; an explicit False keeps the old behaviour.
 CONF_DEADMAN_REVIEW_AFTER_STOP_GUARD: Final = "deadman_review_after_stop_guard"
-DEFAULT_DEADMAN_REVIEW_AFTER_STOP_GUARD: Final = False
+DEFAULT_DEADMAN_REVIEW_AFTER_STOP_GUARD: Final = True
 
 #: Anchor the plan start to the SoC at the start of the running quarter (default
 #: off). Plumbing only: nothing reads it yet, so the plan does not depend on it.

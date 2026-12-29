@@ -12268,9 +12268,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return getattr(self, "_deadman_fallback_since", None) is None
 
     def _deadman_review_guard_on(self) -> bool:
-        """Return whether the review guard option is on (default off)."""
+        """Return whether the review guard option is on (default on)."""
         config = getattr(self, "config", None)
-        return getattr(config, "deadman_review_after_stop_guard", False) is True
+        return (
+            getattr(
+                config,
+                "deadman_review_after_stop_guard",
+                DEFAULT_DEADMAN_REVIEW_AFTER_STOP_GUARD,
+            )
+            is True
+        )
 
     @callback
     def _deadman_review(self, snapshot: Any, now: datetime) -> bool:

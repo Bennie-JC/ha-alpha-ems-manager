@@ -1,9 +1,9 @@
 """Night fixture for ``deadman_review_after_stop_guard`` (#4803, #4805).
 
-Mode: off by default (option deadman_review_after_stop_guard). The option and
+Mode: on by default (option deadman_review_after_stop_guard), P0 fix. The option and
 its dead-man review never touch the plan: the same synthetic night problem gives
 the same battery rows and reserve with the option absent, off and on; an absent
-key resolves to off.
+key resolves to on.
 """
 
 from __future__ import annotations
@@ -36,10 +36,10 @@ def test_night_plan_identical_with_the_option_absent_off_and_on(value) -> None:
     assert default.physical_floor_kwh == other.physical_floor_kwh
 
 
-def test_default_is_off_and_key_name_is_pinned() -> None:
-    assert const.DEFAULT_DEADMAN_REVIEW_AFTER_STOP_GUARD is False
+def test_default_is_on_and_key_name_is_pinned() -> None:
+    assert const.DEFAULT_DEADMAN_REVIEW_AFTER_STOP_GUARD is True
     assert (
         const.CONF_DEADMAN_REVIEW_AFTER_STOP_GUARD == "deadman_review_after_stop_guard"
     )
     fields = {f.name: f for f in dataclasses.fields(SourceConfig)}
-    assert fields["deadman_review_after_stop_guard"].default is False
+    assert fields["deadman_review_after_stop_guard"].default is True

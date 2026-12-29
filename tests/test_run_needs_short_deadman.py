@@ -401,7 +401,9 @@ async def test_a_landed_run_arm_makes_the_write_reviewable(
 
 
 def test_a_resting_duration_write_does_not_make_the_short_write_reviewable() -> None:
+    """Guard explicitly off (pre-4862): the rest write only leaves it unlanded."""
     coordinator = _bare()
+    coordinator.config = SimpleNamespace(deadman_review_after_stop_guard=False)
     coordinator._deadman_unlanded = False
     coordinator._deadman_minutes(None, NOW, arm=True)
     coordinator._deadman_write_landed(
@@ -412,3 +414,39 @@ def test_a_resting_duration_write_does_not_make_the_short_write_reviewable() -> 
     later = NOW + timedelta(seconds=120)
     assert coordinator._deadman_confirmed_short(stale, later) is True
     assert coordinator._deadman_fallback_since is None
+
+
+def test_a_resting_duration_write_discards_the_short_write_at_the_default() -> None:
+    """Default (guard on, #4862): the rest write discards the pending short write."""
+    coordinator = _bare()
+    coordinator._deadman_unlanded = False
+    coordinator._deadman_minutes(None, NOW, arm=True)
+    assert coordinator._deadman_pending is not None
+    coordinator._deadman_write_landed(
+        (SimpleNamespace(entity_id=DISPATCH_DURATION, value=5.0),), NOW
+    )
+    assert coordinator._deadman_pending is None
+    stale = SimpleNamespace(dispatch_time_s=300.0, dispatch_timer_finishes_at=None)
+    later = NOW + timedelta(seconds=120)
+    assert coordinator._deadman_confirmed_short(stale, later) is True
+    assert coordinator._deadman_fallback_since is None
+
+
+def test_guard_on_a_fresh_short_arm_after_the_rest_write_is_still_reviewed() -> None:
+    """No missed real review: a new short write after the stop is judged again."""
+    coordinator = _bare()
+    coordinator._deadman_unlanded = False
+    coordinator._deadman_minutes(None, NOW, arm=True)
+    coordinator._deadman_write_landed(
+        (SimpleNamespace(entity_id=DISPATCH_DURATION, value=5.0),), NOW
+    )
+    assert coordinator._deadman_pending is None
+    again = NOW + timedelta(seconds=300)
+    coordinator._deadman_minutes(None, again, arm=True)
+    assert coordinator._deadman_pending is not None
+    coordinator._deadman_write_landed(
+        (SimpleNamespace(entity_id=DISPATCH_DURATION, value=3.0),), again
+    )
+    later = again + timedelta(seconds=120)
+    assert coordinator._deadman_confirmed_short(_mismatch(again), later) is False
+    assert coordinator._deadman_fallback_since == later
