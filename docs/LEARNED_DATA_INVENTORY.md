@@ -29,3 +29,5 @@ in `config_flow.py` is a display value derived from `coordinator.learned_battery
 The issue registry only clears `ems_fallback_*` issues and holds no learned data.
 
 Boiler power report: `effective_kw` and `source` (`learned_peak` or `option`) in the diagnostics block `boiler_power_levels` are derived in diagnostics from the learned `element_peak_kw` and `heat_pump_kw` (`ems_runner.effective_boiler_power`); nothing is stored and the option is never rewritten.
+
+Plan publication log: `coordinator.plan_publication_log` (`ems/insight/plan_publication_log.py:PlanPublicationLog`) is in-memory only, bounded (8 publications, 96 plan rows) and record-only. It is not a store, persists nothing, is lost on restart and has no optimizer-path reader; it is exported in the diagnostics block `plan_publications`.

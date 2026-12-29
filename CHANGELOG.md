@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.116]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.116.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.116.md). Publish as a full release (Latest) with `prerelease` set to false.
+
+### Fixed
+
+- Option `deadman_review_after_stop_guard` is now on by default (#4862): a correct campaign stop is no longer read as a failed short dead-man, so the 5/10 minute fallback no longer refuses every battery start for an hour. An absent key resolves to on, an explicit stored `false` keeps the old behaviour. [P0 fix]
+
+### Added
+
+- Measured battery DC round-trip loss per quarter, per day and in the diagnostics register, record only (#4860). [shadow]
+- Shadow planner variants behind a default-off option (#4849, #4854). [shadow]
+- Bounded plan publication log module for the insight diagnostics, record only (#4840). [shadow]
+- Tests: net-return failure and export rows after a grid-charge takeover (#4841, #4851), write budget regression tests (#4861). Hold explanation wording (#4855).
+
 ## [1.0.0-beta.115]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.115.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.115.md). Publish as a full release (Latest) with `prerelease` set to false. 1.0.0-beta.114 was never published: its content (next section) is first published in this release.
