@@ -87,3 +87,5 @@ async def test_night_rows_and_reserve_identical(monkeypatch, cfg) -> None:
         assert (
             runner.planner_variant_shadow["variants"]["margin_0_02"]["status"] == "ok"
         )
+        for name in ("season_margin_winter", "season_margin_summer"):
+            assert runner.planner_variant_shadow["variants"][name]["status"] == "ok"
