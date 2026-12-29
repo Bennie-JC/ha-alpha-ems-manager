@@ -241,6 +241,7 @@ def test_settlement_7d_days_lists_every_window_day_with_reason() -> None:
         "delta_eur": 0.2,
         "coverage": 1.0,
         "reason": None,
+        "components": None,
     }
     for day, reason in ((d2, "no_coverage"), (d3, "not_settled")):
         assert day["reason"] == reason
@@ -342,7 +343,7 @@ def test_settlement_7d_days_export_components_and_legacy_day_is_null() -> None:
     """#4900 AC-2/AC-4: fixed numeric key set per day; a legacy day gives None."""
     from custom_components.alpha_ems_manager.storage import BOILER_COMPONENT_KEYS
 
-    comps = {k: 0.5 for k in BOILER_COMPONENT_KEYS}
+    comps = dict.fromkeys(BOILER_COMPONENT_KEYS, 0.5)
     rows = {
         "2026-12-01": {
             "boiler_settlement": {

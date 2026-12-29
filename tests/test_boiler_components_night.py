@@ -7,10 +7,12 @@ discharge and hold rows, the same reserve and the same boiler rows with a
 
 from __future__ import annotations
 
+from datetime import date
+
 import numpy as np
 
 from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
-from custom_components.alpha_ems_manager.storage import DayRecord
+from custom_components.alpha_ems_manager.storage import BOILER_COMPONENT_KEYS, DayRecord
 
 from .test_investment_plan_unchanged import _night_problem, _wear
 
@@ -18,18 +20,8 @@ from .test_investment_plan_unchanged import _night_problem, _wear
 def test_night_plan_identical_with_boiler_components_fed() -> None:
     wear = _wear({}).eur_per_dc_kwh
     before = build_and_solve(_night_problem(wear))
-    record = DayRecord(interval_count=96)
-    comps = {
-        k: 0.5
-        for k in (
-            "draw",
-            "losses",
-            "heat_up",
-            "legionella_extra",
-            "element",
-            "heat_pump",
-        )
-    }
+    record = DayRecord(date(2026, 12, 1), "Europe/Amsterdam", 96)
+    comps = dict.fromkeys(BOILER_COMPONENT_KEYS, 0.5)
     assert record.note_boiler_plan({40: 0.3}, 0, "t", comps)
     assert record.boiler_components == comps
     after = build_and_solve(_night_problem(wear))

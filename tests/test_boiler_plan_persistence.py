@@ -215,3 +215,23 @@ async def test_usable_day_survives_restart_migration_and_pruning(
     await again.async_load(TZ_KEY)
     assert old_day not in again.days
     _assert_usable(again.days[day], original)
+
+
+async def test_a_solve_stores_the_plan_components_on_the_day(
+    hass: HomeAssistant,
+) -> None:
+    """#4900 AC-1 through the real runner: the day record holds the split."""
+    from custom_components.alpha_ems_manager.storage import BOILER_COMPONENT_KEYS
+
+    coord = _coord(SIGNAL, solver=lambda p, s: _plan_for(p, 1.0))
+    store = await _solve(coord, hass)
+    comps = store.days[TODAY].boiler_components
+    assert comps is not None and set(comps) == set(BOILER_COMPONENT_KEYS)
+    assert comps["element"] + comps["heat_pump"] == pytest.approx(
+        comps["draw"] + comps["losses"] + comps["heat_up"] + comps["legionella_extra"],
+        abs=0.01,
+    )
+    await store.async_save_now()
+    reloaded = LearningStore(hass, "entry-bp")
+    await reloaded.async_load(TZ_KEY)
+    assert reloaded.days[TODAY].boiler_components == comps
