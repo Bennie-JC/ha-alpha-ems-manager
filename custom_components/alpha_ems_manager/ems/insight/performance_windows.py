@@ -52,11 +52,9 @@ from .recurring_faults import recurring_faults
 
 PERFORMANCE_WINDOWS = (7, 14, 30)
 PERFORMANCE_MIN_DAYS = 3
-ASSUMPTION_FIELDS = (
-    "wear_rate_eur_per_dc_kwh",
-    "stored_value_rate_eur_kwh",
-    "efficiency_source",
-)
+ASSUMPTION_FIELDS = ("efficiency_source", "wear_cpy_known")
+# Informational only: counted as missing, never compared between days.
+INFO_FIELDS = ("wear_rate_eur_per_dc_kwh", "stored_value_rate_eur_kwh")
 
 FINANCE_KPIS = (
     "regret_eur_per_day",
@@ -392,7 +390,7 @@ def _exclusion_diagnostics(
     """Diagnostics only: why in-window days do not reach the reference tuple."""
     missing = {
         f: sum(1 for r in in_window.values() if getattr(r, f, None) is None)
-        for f in ASSUMPTION_FIELDS
+        for f in INFO_FIELDS + ASSUMPTION_FIELDS
     }
     kept = 0
     backfilled = 0
@@ -400,22 +398,26 @@ def _exclusion_diagnostics(
         kept += 1
         backfilled += _is_backfilled(r)
     mismatch = 0
+    differs = dict.fromkeys(ASSUMPTION_FIELDS, 0)
     if reference is not None:
         for r in in_window.values():
             tup = _assumptions(r)
             if tup is not None and tup != reference:
                 mismatch += 1
+                for f, a, b in zip(ASSUMPTION_FIELDS, tup, reference, strict=True):
+                    differs[f] += a != b
     detail: str | None = None
     if kept < PERFORMANCE_MIN_DAYS:
         if reference is not None:
-            detail = "assumption_tuple_mismatch"
+            top = max(ASSUMPTION_FIELDS, key=lambda f: differs[f])
+            detail = f"assumption_tuple_mismatch:{top}"
         else:
             top = max(ASSUMPTION_FIELDS, key=lambda f: missing[f])
             if missing[top] > 0:
                 detail = f"missing_assumption:{top}"
     return {
         "exclusion_causes": {
-            **{f"missing_{f}": missing[f] for f in ASSUMPTION_FIELDS},
+            **{f"missing_{f}": missing[f] for f in INFO_FIELDS + ASSUMPTION_FIELDS},
             "tuple_mismatch_days": mismatch,
             "backfilled_days": backfilled,
             "days_short_of_min": max(0, PERFORMANCE_MIN_DAYS - kept),

@@ -1937,7 +1937,7 @@ def _planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
 
 
 def _usable_energy_value(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Return the AC energy available above the reserve, in kWh.
+    """Return the AC energy available above the rounded write floor, in kWh.
 
     Needs no forecast, so this survives a young installation where the forecast
     is still withheld -- which is why it is published and a projected state of
@@ -1964,6 +1964,8 @@ def _usable_energy_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
             None if state is None else _round(state.energy_kwh, BATTERY_KWH_PRECISION)
         ),
         "resolved_floor_percent": plan.reserve.write_floor_percent,
+        # The level the state is measured above (ceil + 1 of the write floor).
+        "rounded_write_floor_percent": plan.reserve.rounded_write_floor_percent,
         "effective_min_soc_percent": plan.reserve.effective_min_soc_percent,
         "reserve_source": plan.reserve.source,
         # AC energy above the resolved floor before the ceil + 1 rounding step.
