@@ -1394,6 +1394,17 @@ CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP: Final = "execution_hold_after_charge_stop
 DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP: Final = False
 CONF_EXECUTION_OPEN_ROW_REFRESH: Final = "execution_open_row_refresh"
 DEFAULT_EXECUTION_OPEN_ROW_REFRESH: Final = False
+#: Running-quarter export row (#4940, director decision D-0541): a replan reaches the
+#: frozen schedule one quarter late (the newest publication opens one interval from
+#: now), so its export row for the quarter that is running by then stayed frozen as
+#: a hold and nothing exported. With this option the open quarter's row follows the
+#: LP plan view when that row exports and no power was written in the quarter (the
+#: ``execution_open_row_refresh`` rule, limited to export rows), and a sub-minimum
+#: export remainder inside the meter tolerance is not filed as an export refusal.
+#: **On by default, as the emergency off-switch only:** an absent key reads as on, an
+#: explicit False restores the beta.117 behaviour. Needs ``execution_single_authority``.
+CONF_EXPORT_RUNNING_QUARTER_ROW: Final = "export_running_quarter_row"
+DEFAULT_EXPORT_RUNNING_QUARTER_ROW: Final = True
 
 #: Dead-man review guard (default on, P0 fix). When on, a rest value written by a
 #: stop (or an inactive dispatch) is not judged as a failed short dead-man write.
