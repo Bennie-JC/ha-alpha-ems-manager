@@ -3844,6 +3844,10 @@ async def test_postcode_redacted_in_data_nested_and_unloaded(
         },
         data={**setup_integration.data, "emergency_postcode": marker},
     )
+    # The update listener reloads the entry in a background task. Let that
+    # reload finish first: an explicit unload while it is still unloading
+    # raises OperationNotAllowed (UNLOAD_IN_PROGRESS).
+    await hass.async_block_till_done()
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert payload["entry"]["data"]["emergency_postcode"] == _REDACTED
     assert payload["entry"]["options"]["group"]["home_postcode"] == _REDACTED
