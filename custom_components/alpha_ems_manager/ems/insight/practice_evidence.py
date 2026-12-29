@@ -29,11 +29,13 @@ MAX_EVENTS: Final = 50
 KIND_HOLD_KEPT = "hold_kept_after_restart"
 KIND_READBACK_MATCHES = "reserve_readback_matches_write"
 KIND_DISCHARGE_EXECUTED = "planned_discharge_executed"
+KIND_DISCHARGE_PARTIAL = "planned_discharge_partial"
 KIND_CHARGE_CONFIRMED = "charge_confirmed_by_soc"
 KINDS: Final = (
     KIND_HOLD_KEPT,
     KIND_READBACK_MATCHES,
     KIND_DISCHARGE_EXECUTED,
+    KIND_DISCHARGE_PARTIAL,
     KIND_CHARGE_CONFIRMED,
 )
 
@@ -47,6 +49,10 @@ PRACTICE_READBACK_TOLERANCE_PCT: Final = 0.5
 #: Measured battery energy per quarter (kWh) that counts as an executed
 #: discharge; same size as ``plan_execution.HOLD_BATTERY_THRESHOLD_KWH``.
 PRACTICE_DISCHARGE_MIN_KWH: Final = 0.1
+#: Measured over planned discharge of a quarter (ratio) from which the quarter
+#: counts as executed; below it the quarter is booked as a partial discharge.
+#: Only applies when the plan holds a planned discharge (negative kWh).
+PRACTICE_DISCHARGE_MIN_RATIO: Final = 0.5
 #: SoC rise per quarter (percentage points) that confirms a charge.
 PRACTICE_CHARGE_SOC_RISE_MIN_PCT: Final = 0.5
 #: A plan-execution hold counts as "kept after a restart" only in this many
@@ -189,14 +195,23 @@ def _trace_events(
         ):
             discharged = _discharge_kwh(trace)
             if discharged is not None and discharged >= PRACTICE_DISCHARGE_MIN_KWH:
+                planned_kwh = _num(trace.get("planned_battery_kwh"))
+                ratio = None
+                kind = KIND_DISCHARGE_EXECUTED
+                if planned_kwh is not None and planned_kwh < 0:
+                    ratio = discharged / -planned_kwh
+                    if ratio < PRACTICE_DISCHARGE_MIN_RATIO:
+                        kind = KIND_DISCHARGE_PARTIAL
                 events.append(
                     {
-                        "kind": KIND_DISCHARGE_EXECUTED,
+                        "kind": kind,
                         "at": at,
                         "evidence": {
                             "planned_action": action,
-                            "planned_kwh": _num(trace.get("planned_battery_kwh")),
+                            "planned_kwh": planned_kwh,
                             "measured_kwh": round(-discharged, 4),
+                            "ratio": None if ratio is None else round(ratio, 4),
+                            "min_ratio": PRACTICE_DISCHARGE_MIN_RATIO,
                             "soc_start_pct": soc_start,
                             "soc_end_pct": soc_end,
                             "min_kwh": PRACTICE_DISCHARGE_MIN_KWH,
