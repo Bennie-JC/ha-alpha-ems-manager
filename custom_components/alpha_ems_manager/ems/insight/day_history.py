@@ -1483,8 +1483,14 @@ def build_month_records(rows: Iterable[FinanceDay]) -> dict[str, dict[str, Any]]
 
 def build_year_records(
     months: Mapping[str, Mapping[str, Any]],
+    today: date_type | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Year records ``{YYYY: record}`` summed from month records, never from rows.
+
+    ``days_with_value`` is the sum of ``days - unknown_days`` over the months.
+    ``days_total`` is the calendar days of the year up to and including
+    yesterday of ``today`` (the full year for past years, 0 for a future year);
+    ``None`` when ``today`` is not given.
 
     A month whose field is ``None`` contributes nothing to that field (the year
     field stays ``None`` when no month has it); the days of such a month are
@@ -1505,10 +1511,20 @@ def build_year_records(
                 group[name] = (group[name] or 0.0) + value
         regimes.setdefault(key, set()).update(month.get("regimes") or ())
         sources.setdefault(key, set()).update(month.get("sources") or ())
-    return {
-        key: _finish_period(rec, regimes[key], sources[key])
-        for key, rec in sorted(groups.items())
-    }
+    out: dict[str, dict[str, Any]] = {}
+    for key, rec in sorted(groups.items()):
+        rec["days_with_value"] = max(0, rec["days"] - rec["unknown_days"])
+        rec["days_total"] = year_days_total(key, today)
+        out[key] = _finish_period(rec, regimes[key], sources[key])
+    return out
+
+
+def year_days_total(year: str, today: date_type | None) -> int | None:
+    """Calendar days of ``year`` up to and including yesterday of ``today``."""
+    if today is None:
+        return None
+    end = min(date_type(int(year), 12, 31), today - timedelta(days=1))
+    return max(0, (end - date_type(int(year), 1, 1)).days + 1)
 
 
 def build_period_records(rows: Iterable[FinanceDay]) -> dict[str, dict[str, Any]]:
