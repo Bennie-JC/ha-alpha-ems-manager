@@ -6873,12 +6873,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             key = hgc.day_key(now, dt_util.get_default_time_zone())
             record = store.days.get(key) or hgc.new_day(key)
-            store.days[key] = hgc.fold_decision(record, decision)
+            record = hgc.fold_decision(record, decision)
+            store.days[key] = hgc.apply_settlements(record, self._runner_holds(key))
             self._hold_gate_open = (key, until) if actual_write else None
-            store.days.update(hgc.prune_days(store.days))
+            store.days = hgc.prune_days(store.days)
             store.schedule_save()
         except Exception:  # a diagnostics record must never break the gate
             _LOGGER.debug("hold gate comparison record failed", exc_info=True)
+
+    def _runner_holds(self, day: str) -> list[Any]:
+        """The runner's stored hold settlements of the local ``day`` (read only)."""
+        day_store = getattr(self, "decision_day_store", None)
+        row = day_store.get_row(day) if day_store is not None else None
+        holds = row.get("holds") if isinstance(row, dict) else None
+        return list(holds) if isinstance(holds, list | tuple) else []
 
     def _step_hold_gate_comparison(
         self, now: datetime, discharge_w: Any, soc: Any, reserve: Any
@@ -6896,9 +6904,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return
             opened = getattr(self, "_hold_gate_open", None)
             holding = bool(opened and opened[0] == key and now < opened[1])
-            store.days[key] = hgc.fold_sample(
-                record, now, discharge_w, soc, reserve, holding
-            )
+            record = hgc.fold_sample(record, now, discharge_w, soc, reserve, holding)
+            minute = now.replace(second=0, microsecond=0)
+            if getattr(self, "_hold_gate_settled_at", None) != minute:
+                # Settled holds change when a hold closes: refresh once a minute.
+                self._hold_gate_settled_at = minute
+                record = hgc.apply_settlements(record, self._runner_holds(key))
+            store.days[key] = record
         except Exception:  # a diagnostics record must never break the tick
             _LOGGER.debug("hold gate comparison sample failed", exc_info=True)
 

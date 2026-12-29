@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from datetime import datetime, tzinfo
 from typing import Any, Final
 
+from .hold_settlement import HoldDecision, decode_settlement, settle_hold
 from .plan_execution import HOLD_LEAK_KWH_THRESHOLD
 
 SCHEMA_VERSION: Final = 1
@@ -26,7 +27,6 @@ WORSE_MARGIN_EUR: Final = 0.10
 #: SoC at or below this is the owner's protection level (never lowered).
 SOC_PROTECTION_PCT: Final = 10.0
 MAX_DECISIONS_PER_DAY: Final = 96
-MAX_HOLDS_PER_DAY: Final = 96
 MAX_DAYS: Final = 60
 
 DRIVER_OLD: Final = "old"
@@ -117,9 +117,10 @@ def new_day(day: str) -> dict[str, Any]:
         "day": day,
         "decisions": 0,
         "differing": 0,
-        "holds": {},
-        "settled_old_eur": 0.0,
-        "settled_new_eur": 0.0,
+        "settled_old_eur": None,
+        "settled_new_eur": None,
+        "settled_holds": 0,
+        "unsettled_holds": 0,
         "discharge_kwh_hold": 0.0,
         "min_soc_pct": None,
         "below_reserve_minutes": 0,
@@ -129,35 +130,86 @@ def new_day(day: str) -> dict[str, Any]:
     }
 
 
-def _resettle(record: dict[str, Any]) -> None:
-    """Settled EUR per rule: each hold window counts once, where the rule writes."""
-    holds = record["holds"]
-    for name in ("old", "new"):
-        total = sum(
-            h[f"{name}_eur"]
-            for h in holds.values()
-            if h.get(f"{name}_write") and _num(h.get(f"{name}_eur")) is not None
-        )
-        record[f"settled_{name}_eur"] = round(total, 6)
+def settle_rules(entry: Any) -> tuple[float, float] | None:
+    """Settlement in EUR of one stored hold under the old and the new rule.
+
+    ``entry`` is a stored hold settlement of the runner. The old rule values the
+    whole hold quantity (per-quarter cap summed, uncapped); the new rule values
+    the quantity left by the cumulative energy budget (``settled_kwh``). Both
+    go through ``settle_hold`` with the same prices, wear and efficiency: the
+    per-kWh legs of the stored settlement are fed back as unit prices, so no
+    assumption is added or changed. ``None`` when the entry is not settled.
+    """
+    settlement = decode_settlement(entry)
+    if settlement is None:
+        return None
+    decision = settlement.decision
+    hold = _num(decision.hold_kwh)
+    capped = _num(settlement.settled_kwh)
+    if capped is None:
+        capped = hold  # an older schema had no cap
+    realised = _num(settlement.realised_eur)
+    counter = _num(settlement.counterfactual_eur)
+    if (
+        hold is None
+        or capped is None
+        or capped <= 0
+        or realised is None
+        or counter is None
+        or settlement.reason is not None
+    ):
+        return None
+    leg_end, leg_start = realised / capped, counter / capped
+    wear = max(0.0, -min(leg_end, leg_start))
+    prices = {
+        decision.start_quarter: leg_start + wear,
+        decision.end_quarter: leg_end + wear,
+    }
+    base = HoldDecision(
+        decision.start_quarter,
+        decision.end_quarter,
+        decision.soc_start_pct,
+        decision.soc_end_pct,
+        hold,
+    )
+    old = settle_hold(base, prices, wear, 100.0)
+    new = settle_hold(base, prices, wear, 100.0, max_dischargeable_kwh=capped)
+    if old.settlement_eur is None or new.settlement_eur is None:
+        return None
+    return old.settlement_eur, new.settlement_eur
+
+
+def apply_settlements(record: dict[str, Any], entries: Any) -> dict[str, Any]:
+    """The day ``record`` with the settled EUR under both rules from ``entries``.
+
+    ``entries`` are the runner's stored hold settlements of the same local day.
+    ``None`` figures stay ``None`` while no hold of the day is settled.
+    """
+    out = dict(record)
+    old_total = new_total = 0.0
+    settled = unsettled = 0
+    for entry in entries if isinstance(entries, list | tuple) else ():
+        pair = settle_rules(entry)
+        if pair is None:
+            unsettled += 1
+            continue
+        settled += 1
+        old_total += pair[0]
+        new_total += pair[1]
+    out["settled_holds"] = settled
+    out["unsettled_holds"] = unsettled
+    out["settled_old_eur"] = round(old_total, 6) if settled else None
+    out["settled_new_eur"] = round(new_total, 6) if settled else None
+    return out
 
 
 def fold_decision(record: dict[str, Any], decision: dict[str, Any]) -> dict[str, Any]:
     """Fold ``decision`` into the day ``record`` (a new dict is returned)."""
-    out = {**record, "holds": dict(record["holds"]), "recent": list(record["recent"])}
+    out = {**record, "recent": list(record["recent"])}
     out["decisions"] = int(out["decisions"]) + 1
     out["differing"] = int(out["differing"]) + (1 if decision["differs"] else 0)
-    out["holds"][decision["window"]] = {
-        "old_eur": decision["old_value_eur"],
-        "new_eur": decision["new_value_eur"],
-        "old_write": bool(decision["old"]["write"]),
-        "new_write": bool(decision["new"]["write"]),
-    }
-    if len(out["holds"]) > MAX_HOLDS_PER_DAY:
-        for key in sorted(out["holds"])[: len(out["holds"]) - MAX_HOLDS_PER_DAY]:
-            del out["holds"][key]
     out["recent"].append(decision)
     del out["recent"][:-MAX_DECISIONS_PER_DAY]
-    _resettle(out)
     return out
 
 
@@ -257,15 +309,20 @@ def decode_day(raw: Any, day: str | None = None) -> dict[str, Any] | None:
     for name in out:
         if name in raw and name not in ("schema", "day"):
             out[name] = raw[name]
-    holds = out["holds"] if isinstance(out["holds"], dict) else {}
-    out["holds"] = {str(k): v for k, v in holds.items() if isinstance(v, Mapping)}
     out["recent"] = [d for d in out["recent"] if isinstance(d, dict)][
         -MAX_DECISIONS_PER_DAY:
     ]
-    for name in ("decisions", "differing", "below_reserve_minutes"):
+    for name in (
+        "decisions",
+        "differing",
+        "below_reserve_minutes",
+        "settled_holds",
+        "unsettled_holds",
+    ):
         out[name] = int(_num(out[name]) or 0)
-    for name in ("settled_old_eur", "settled_new_eur", "discharge_kwh_hold"):
-        out[name] = _num(out[name]) or 0.0
+    out["discharge_kwh_hold"] = _num(out["discharge_kwh_hold"]) or 0.0
+    for name in ("settled_old_eur", "settled_new_eur"):
+        out[name] = _num(out[name])
     return out
 
 

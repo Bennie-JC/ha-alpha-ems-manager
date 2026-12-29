@@ -9,6 +9,11 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from custom_components.alpha_ems_manager.ems.insight import hold_gate_comparison as m
+from custom_components.alpha_ems_manager.ems.insight.hold_settlement import (
+    HoldDecision,
+    encode_settlement,
+    settle_hold,
+)
 from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
     HOLD_LEAK_KWH_THRESHOLD,
 )
@@ -52,14 +57,67 @@ def test_unknown_benefit_is_none_not_zero() -> None:
     assert d["old_value_eur"] is None
 
 
-def test_fold_counts_and_settles_each_window_once() -> None:
+def _entry(hold_kwh=4.0, settled_kwh=1.0, start_price=0.10, end_price=0.30, wear=0.02):
+    """A stored hold settlement made by the real ``settle_hold`` (capped)."""
+    q0, q1 = "2026-03-01T10:00:00+00:00", "2026-03-01T12:00:00+00:00"
+    decision = HoldDecision(q0, q1, 50.0, 49.0, hold_kwh)
+    s = settle_hold(
+        decision,
+        {q0: start_price, q1: end_price},
+        wear,
+        90.0,
+        max_dischargeable_kwh=settled_kwh,
+    )
+    return encode_settlement(s), decision, (q0, q1, start_price, end_price, wear)
+
+
+def test_settle_rules_match_settle_hold_for_both_quantities() -> None:
+    entry, decision, (q0, q1, p0, p1, wear) = _entry()
+    old, new = m.settle_rules(entry)
+    want_old = settle_hold(decision, {q0: p0, q1: p1}, wear, 90.0)
+    want_new = settle_hold(
+        decision, {q0: p0, q1: p1}, wear, 90.0, max_dischargeable_kwh=1.0
+    )
+    # Unit legs are fed back, so the figures match the direct settlement.
+    assert old == pytest.approx(want_old.settlement_eur, abs=1e-5)
+    assert new == pytest.approx(want_new.settlement_eur, abs=1e-5)
+    assert old > new > 0
+
+
+def test_settle_rules_handle_negative_legs_and_unsettled_entries() -> None:
+    entry, decision, (q0, q1, p0, p1, wear) = _entry(
+        start_price=0.0, end_price=0.0, wear=0.05
+    )
+    old, _new = m.settle_rules(entry)
+    want = settle_hold(decision, {q0: p0, q1: p1}, wear, 90.0)
+    assert old == pytest.approx(want.settlement_eur, abs=1e-5)
+    assert m.settle_rules({"schema": 3, "reason": "no_wear"}) is None
+    assert m.settle_rules("junk") is None
+    zero, _, _ = _entry(settled_kwh=0.0)
+    assert m.settle_rules(zero) is None
+
+
+def test_apply_settlements_sums_the_day_and_counts_unsettled() -> None:
+    rec = m.new_day("2026-03-01")
+    assert rec["settled_old_eur"] is None
+    entry, _, _ = _entry()
+    out = m.apply_settlements(rec, [entry, entry, {"schema": 3, "reason": "x"}])
+    one = m.settle_rules(entry)
+    assert out["settled_old_eur"] == pytest.approx(2 * one[0], abs=1e-5)
+    assert out["settled_new_eur"] == pytest.approx(2 * one[1], abs=1e-5)
+    assert (out["settled_holds"], out["unsettled_holds"]) == (2, 1)
+    assert m.evaluate_flags(rec)["new_rule_worse"] is None
+    assert m.evaluate_flags(out)["new_rule_worse"] is True  # new far below old
+    swapped = {**out, "settled_old_eur": 1.0, "settled_new_eur": 0.5}
+    assert m.evaluate_flags(swapped)["new_rule_worse"] is True
+
+
+def test_fold_counts_decisions() -> None:
     rec = m.new_day("2026-03-01")
     for _ in range(3):
         rec = m.fold_decision(rec, _decision())
     rec = m.fold_decision(rec, _decision(old=0.5, new=0.5, window="w2"))
     assert rec["decisions"] == 4 and rec["differing"] == 3
-    assert rec["settled_old_eur"] == 1.5
-    assert rec["settled_new_eur"] == 0.5
 
 
 def test_fold_is_bounded() -> None:
@@ -68,7 +126,6 @@ def test_fold_is_bounded() -> None:
         rec = m.fold_decision(rec, _decision(window=f"w{i:04d}"))
     assert rec["decisions"] == m.MAX_DECISIONS_PER_DAY + 20
     assert len(rec["recent"]) == m.MAX_DECISIONS_PER_DAY
-    assert len(rec["holds"]) <= m.MAX_HOLDS_PER_DAY
 
 
 def _sampled(rec, soc=50.0, reserve=40.0, w=1000.0, holding=True, n=1, start=T0):
@@ -142,7 +199,7 @@ def test_encode_decode_round_trip_and_older_schema() -> None:
     raw = json.loads(json.dumps(m.encode_day(rec)))
     back = m.decode_day(raw)
     assert back is not None
-    assert back["decisions"] == 1 and back["settled_old_eur"] == 1.0
+    assert back["decisions"] == 1 and back["settled_old_eur"] is None
     old = m.decode_day({"day": "2025-01-01", "decisions": 3})
     assert old is not None and old["differing"] == 0 and old["recent"] == []
     assert m.decode_day("junk") is None
