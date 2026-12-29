@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -224,27 +224,37 @@ def test_no_backup_reserve_writer(monkeypatch):
 
 
 def test_not_executed_record_shape_adds_no_display_attributes(monkeypatch):
-    """The 29-12 shape with a record: reason is the not-executed one."""
-    monkeypatch.setattr(
-        sensor_module, "_plan_limits_and_executed_floor", lambda _c: (None, None)
-    )
+    """29-12 shape through the real ``display_quarter_decision`` with a record."""
     from custom_components.alpha_ems_manager.const import (
         HOLD_NOT_EXECUTED_NO_BENEFIT,
     )
-
-    coord = _frozen_hold_not_executable(45.0, 45.2)
-    frozen = coord.current_quarter_decision()
-    shown = QuarterDecision(
-        frozen.start,
-        "self_consume",
-        0.0,
-        HOLD_NOT_EXECUTED_NO_BENEFIT,
-        None,
-        0.0,
-        None,
-        hold_reason=HOLD_NOT_EXECUTABLE,
+    from custom_components.alpha_ems_manager.coordinator import (
+        AlphaEmsCoordinator,
     )
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        HoldExecutionRecord,
+        iso_utc,
+    )
+
+    monkeypatch.setattr(
+        sensor_module, "_plan_limits_and_executed_floor", lambda _c: (None, 41.0)
+    )
+    coord = _frozen_hold_not_executable(45.0, 45.2)  # fresh holding read-back
+    frozen = coord.current_quarter_decision()
+    coord.hold_not_executed_record = HoldExecutionRecord(
+        quarter_start=iso_utc(frozen.start),
+        decision="model_self_consume",
+        reason=HOLD_NOT_EXECUTED_NO_BENEFIT,
+        window_end=iso_utc(frozen.start + timedelta(hours=1)),
+    )
+    shown = AlphaEmsCoordinator.display_quarter_decision(coord)
+    assert shown.action == "self_consume"
+    assert shown.reason == HOLD_NOT_EXECUTED_NO_BENEFIT
+    assert coord.current_quarter_decision() == frozen  # frozen decision untouched
+    # The read-back alone would hold; the record keeps the view free of display_*.
+    assert sensor_module._effective_hold(coord, frozen) == "hold_by_reserve"
     view = sensor_module._decision_display(coord, shown)
+    assert view["action"] == "self_consume"
     assert view["reason"] == HOLD_NOT_EXECUTED_NO_BENEFIT
     assert "display_action" not in view
     assert "display_reason" not in view
