@@ -3935,6 +3935,99 @@ async def _import_energy_check_block(
     return block
 
 
+def _quarter_export_figures(quarters: Any) -> dict[str, Any]:
+    """Export kWh summed from the ``grid_net_kwh`` of the quarter rows.
+
+    Per quarter the export is the negative part of the net figure (import
+    minus export). A quarter holding both import and export nets out, so with
+    P1 integrals this sum is at or below the day row export.
+    ``quarters_covered`` counts quarters with a numeric ``grid_net_kwh``;
+    ``basis`` names their source (``p1_integral``, ``sample_mean`` or both).
+    """
+    if isinstance(quarters, dict):
+        quarters = list(quarters.values())
+    if not isinstance(quarters, list) or not quarters:
+        return {
+            "quarters_covered": None,
+            "quarter_export_kwh": None,
+            "basis": None,
+            "quarters_reason": "no_quarter_history",
+        }
+    covered = 0
+    export = 0.0
+    sources: set[str] = set()
+    for entry in quarters:
+        entry = entry if isinstance(entry, dict) else {}
+        net = _import_num(entry.get("grid_net_kwh"))
+        if net is None:
+            continue
+        covered += 1
+        export += max(-net, 0.0)
+        sources.add(
+            "p1_integral"
+            if entry.get("grid_net_source") == "p1_integral"
+            else "sample_mean"
+        )
+    if not covered:
+        return {
+            "quarters_covered": 0,
+            "quarter_export_kwh": None,
+            "basis": None,
+            "quarters_reason": "no_grid_net",
+        }
+    return {
+        "quarters_covered": covered,
+        "quarter_export_kwh": round(export, 4),
+        "basis": "+".join(sorted(sources)),
+        "quarters_reason": None,
+    }
+
+
+def _quarter_history_vs_day_row_block(
+    coordinator: Any, finance_days: dict[str, Any]
+) -> dict[str, Any]:
+    """Per sealed day: the quarter-history export next to the day row export.
+
+    Record-only and never raises. The day row ``export_kwh`` is the authoritative
+    day figure (it is what the day is sealed with); ``quarter_export_kwh`` is a
+    per-quarter reading that nets simultaneous import and export and covers only
+    the quarters that have a grid figure. A missing value is None with a reason.
+    """
+    block: dict[str, Any] = {"days": [], "reason": None}
+    try:
+        decoded = [
+            d for d in map(decode_finance_row, finance_days.get("rows") or []) if d
+        ][-IMPORT_CHECK_DAYS:]
+    except Exception:
+        block["reason"] = "finance_rows_unreadable"
+        return block
+    if not decoded:
+        block["reason"] = "no_finance_rows"
+        return block
+    store = getattr(coordinator, "evidence_store", None)
+    for row in decoded:
+        row_export = _import_num(getattr(row, "export_kwh", None))
+        try:
+            sections = None if store is None else store.get_day(row.date)
+            history = (
+                sections.get("quarter_history") if isinstance(sections, dict) else None
+            )
+            quarters = history.get("quarters") if isinstance(history, dict) else None
+            figures = _quarter_export_figures(quarters)
+        except Exception:
+            figures = _quarter_export_figures(None)
+        qe = figures["quarter_export_kwh"]
+        figures["row_export_kwh"] = row_export
+        figures["row_export_reason"] = (
+            None if row_export is not None else "no_row_value"
+        )
+        figures["difference_kwh"] = (
+            None if qe is None or row_export is None else round(row_export - qe, 4)
+        )
+        block["days"].append({"date": row.date, **figures})
+    return block
+
+
 def _savings_reconciliation_block(
     coordinator: Any, finance_days: dict[str, Any]
 ) -> dict[str, Any]:
@@ -5904,6 +5997,9 @@ async def async_get_config_entry_diagnostics(
     report["finance_days"] = _finance_days_block(coordinator)
     report["finance_days"]["import_energy_check"] = await _import_energy_check_block(
         coordinator, report["finance_days"]
+    )
+    report["finance_days"]["quarter_history_vs_day_row"] = (
+        _quarter_history_vs_day_row_block(coordinator, report["finance_days"])
     )
     report["finance_days"]["month_figures"] = _month_figures_block(
         coordinator, report["finance_days"].get("aggregates")
