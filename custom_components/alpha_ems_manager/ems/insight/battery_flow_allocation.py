@@ -41,6 +41,26 @@ REASON_UNKNOWN_IMPORT_PRICE = "unknown_import_price"
 REASON_UNKNOWN_EXPORT_PRICE = "unknown_export_price"
 REASON_UNKNOWN_SHARE = "unknown_grid_share"
 REASON_UNKNOWN_SOC = "unknown_soc"
+#: Reason-only records of a closed quarter that was skipped (all register fields None).
+REASON_UNKNOWN_FLOW = "unknown_flow"
+REASON_CATCHUP_WINDOW = "catchup_window_exceeded"
+REASON_SOC_UNVERIFIED = "soc_unverified"
+REASON_NOT_FED = "not_fed"
+
+_REGISTER_FIELDS = (
+    "grid_charge_kwh",
+    "pv_charge_kwh",
+    "battery_to_grid_kwh",
+    "battery_to_house_kwh",
+)
+
+
+def is_reason_only(entry: object) -> bool:
+    """True when a record carries no register figure (all four fields None)."""
+    return isinstance(entry, dict) and all(
+        entry.get(name) is None for name in _REGISTER_FIELDS
+    )
+
 
 _TZ = ZoneInfo("Europe/Amsterdam")
 _EPS = 1e-6

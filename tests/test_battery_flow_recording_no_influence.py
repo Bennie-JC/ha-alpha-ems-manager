@@ -226,3 +226,65 @@ def test_loss_fields_appear_only_in_allow_listed_sources() -> None:  # AC-9
 def test_loss_guard_catches_an_offending_sample(tmp_path) -> None:  # AC-9
     (tmp_path / "planner.py").write_text("x = entry['loss_dc_kwh']\n")
     assert _loss_files(tmp_path) == {"planner.py"}
+
+
+def _skip_run(monkeypatch, record: bool) -> dict:
+    """A stalled refresh loop (catch-up window) and an unverified SoC."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
+
+    t0 = datetime(2030, 1, 1, 10, 0, tzinfo=UTC)
+    if not record:
+        monkeypatch.setattr(ShadowRunner, "_record_skipped", lambda *a, **k: None)
+        monkeypatch.setattr(
+            ShadowRunner, "_record_battery_allocation", lambda *a, **k: None
+        )
+    runner = ShadowRunner()
+    runner._pv_first_quarter = t0
+    meter = BatteryFlowMeter(UTC)
+    for index in range(12):
+        for minute in range(15):
+            meter.add_sample(t0 + timedelta(minutes=15 * index + minute), 4000.0)
+    meter.add_sample(t0 + timedelta(hours=3), 0.0)
+    store = PurchaseValueStore(MagicMock(), "e")
+    store._mark_dirty = lambda: None
+    evidence = EmsEvidenceStore(MagicMock(), "e", now=lambda: t0)
+    evidence.schedule_save = lambda: None
+    coord = SimpleNamespace(
+        purchase_value_store=store,
+        evidence_store=evidence,
+        config=SimpleNamespace(battery_capacity_kwh=10.0),
+        read_soc_percent=lambda: 50.0,
+    )
+    steps = [(2, 10.0), (10, 10.0), (11, 0.0)]
+    for index, capacity in steps:
+        coord.config.battery_capacity_kwh = capacity
+        store._verified = capacity > 0
+        runner._feed_purchase_value(
+            coord, t0 + timedelta(minutes=15 * index + 1), None, {}, meter, UTC
+        )
+    day = evidence.get_day("2030-01-01") or {}
+    return {
+        "buckets": store.buckets,
+        "last_quarter": store.last_quarter,
+        "view": store.view(90.0, 0.0),
+        "entries": (day.get("battery_allocation") or {}).get("quarters", {}),
+    }
+
+
+def test_skipped_quarter_records_do_not_touch_the_purchase_value_store(
+    monkeypatch,
+) -> None:
+    with monkeypatch.context() as m:
+        off = _skip_run(m, False)
+    on = _skip_run(monkeypatch, True)
+    assert off["entries"] == {}
+    reasons = {e["reason"] for e in on["entries"].values() if e["reason"]}
+    assert {"catchup_window_exceeded", "soc_unverified"} <= reasons
+    for entry in on["entries"].values():
+        if entry["reason"] in ("catchup_window_exceeded", "soc_unverified"):
+            assert entry["grid_charge_kwh"] is None
+    assert on["buckets"] == off["buckets"]
+    assert on["last_quarter"] == off["last_quarter"]
+    assert on["view"] == off["view"]
