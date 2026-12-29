@@ -467,8 +467,10 @@ _DISPLAY_PRECISION: dict[str, int] = {
     ),
     "battery_soc": 1,
     "economic_value": 4,
-    "import_price": 6,
-    "export_price": 6,
+    # Display precision is deliberately separate from the state rounding
+    # (PRICE_SENSOR_PRECISION).
+    "import_price": 3,
+    "export_price": 3,
 }
 
 
