@@ -221,7 +221,8 @@ async def test_delivered_or_unpublished_export_is_not_filed(
     coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
     delivered = _export_quarter(0.5)
     install(coordinator, delivered)
-    coordinator._quarter_grid_export_kwh = 0.4
+    # Within METER_AUDIT_TOLERANCE_KWH of the 0.5 target: delivered (#4915).
+    coordinator._quarter_grid_export_kwh = 0.495
     coordinator._record_completed_quarter(delivered, QUARTER_END_EXPIRED)
     zero_target = _export_quarter(0.0)
     install(coordinator, zero_target)

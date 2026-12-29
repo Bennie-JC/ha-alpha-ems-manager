@@ -30,8 +30,12 @@ def test_night_plan_identical_with_export_delivery_records_filed() -> None:
         start = START + timedelta(minutes=15 * index)
         coordinator._note_export_refusal(start, "admission_abandoned", "admission", NOW)
         coordinator._note_export_refusal(
-            start, "export_undelivered", "quarter_end", NOW,
-            planned_kwh=1.2, realised_kwh=0.3,
+            start,
+            "export_undelivered",
+            "quarter_end",
+            NOW,
+            planned_kwh=1.2,
+            realised_kwh=0.3,
         )
     after = _plan()
     assert len(coordinator._export_refusals) == 3

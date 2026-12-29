@@ -68,6 +68,7 @@ def test_admission_refusal_of_a_net_export_is_recorded_once() -> None:
         "kind": "export_not_armed",
         "quarter_start": START.isoformat(),
         "reason": ADMISSION_REFUSED_INTENT_NOT_EXECUTABLE,
+        "reasons": ADMISSION_REFUSED_INTENT_NOT_EXECUTABLE,
         "source": "admission",
         "first_seen": NOW.isoformat(),
     }
@@ -331,7 +332,11 @@ async def _finish_export(
 ):
     coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
     quarter = quarter_at(
-        10, 45, intent=EXECUTION_INTENT_NET_EXPORT, battery=0.0, authorised=0.0,
+        10,
+        45,
+        intent=EXECUTION_INTENT_NET_EXPORT,
+        battery=0.0,
+        authorised=0.0,
         export=target,
     )
     install(coordinator, quarter)
@@ -341,6 +346,7 @@ async def _finish_export(
     return coordinator, quarter
 
 
+@pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 async def test_partial_delivery_is_recorded_with_both_kwh_figures(
     hass, config_data, source_entities, frank, live_surface
 ) -> None:
@@ -356,6 +362,7 @@ async def test_partial_delivery_is_recorded_with_both_kwh_figures(
 
 
 @pytest.mark.parametrize("realised", [1.2, 1.195, 1.19])
+@pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 async def test_a_delivered_quarter_gets_no_record(
     hass, config_data, source_entities, frank, live_surface, realised
 ) -> None:
@@ -366,6 +373,7 @@ async def test_a_delivered_quarter_gets_no_record(
     assert coordinator._export_refusals == {}
 
 
+@pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 async def test_zero_delivery_keeps_the_code_and_adds_the_kwh(
     hass, config_data, source_entities, frank, live_surface
 ) -> None:
@@ -380,13 +388,18 @@ async def test_zero_delivery_keeps_the_code_and_adds_the_kwh(
     assert record["realised_kwh"] == 0.0
 
 
+@pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 async def test_an_earlier_refusal_stays_the_reason_and_reasons_has_both(
     hass, config_data, source_entities, frank, live_surface
 ) -> None:
     """AC-4: first code stays ``reason``; both in ``reasons``, no duplicates."""
     coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
     quarter = quarter_at(
-        10, 45, intent=EXECUTION_INTENT_NET_EXPORT, battery=0.0, authorised=0.0,
+        10,
+        45,
+        intent=EXECUTION_INTENT_NET_EXPORT,
+        battery=0.0,
+        authorised=0.0,
         export=1.2,
     )
     install(coordinator, quarter)
@@ -409,7 +422,10 @@ def test_reasons_are_bounded() -> None:
         coordinator._note_export_refusal(START, f"r{index}", "export_gate", NOW)
     record = coordinator._export_refusals[START.isoformat()]
     assert record["reason"] == "r0"
-    assert len(record["reasons"].split(",")) == coordinator_module.EXPORT_REFUSAL_REASONS_MAX
+    assert (
+        len(record["reasons"].split(","))
+        == coordinator_module.EXPORT_REFUSAL_REASONS_MAX
+    )
 
 
 def test_new_fields_survive_the_real_save_and_restore() -> None:
@@ -418,8 +434,12 @@ def test_new_fields_survive_the_real_save_and_restore() -> None:
     first = _counters_coordinator(store)
     first._note_export_refusal(START, "admission_abandoned", "admission", NOW)
     first._note_export_refusal(
-        START, "export_undelivered", "quarter_end", NOW,
-        planned_kwh=1.2, realised_kwh=0.3,
+        START,
+        "export_undelivered",
+        "quarter_end",
+        NOW,
+        planned_kwh=1.2,
+        realised_kwh=0.3,
     )
     block = sanitise_diagnostics_counters(first._diagnostics_counters_block())
     store.diagnostics_counters = block
