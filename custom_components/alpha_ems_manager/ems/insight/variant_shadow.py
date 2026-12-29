@@ -40,6 +40,8 @@ class VariantContext:
     grid_charge_margin_eur_per_kwh: float = 0.0
     season: str | None = None
     season_factor: float = 1.0
+    # The 192-step problem the bridge builds next to a longer live one (or None).
+    fallback_problem: Problem | None = None
 
 
 @dataclass(frozen=True)
@@ -165,11 +167,60 @@ def _season_extras(season: str) -> Extras:
     return extras
 
 
+#: Quarters of 48 h; equals ``ems_bridge.MAX_STEPS`` (the bridge fallback length).
+HORIZON_48H_STEPS = 192
+#: Euro basis of a comparison between plans of different length.
+EURO_BASIS_DIFFERENT_HORIZON = "not_comparable_different_horizon"
+#: Optional per-step ``Problem`` fields the runner may set after the bridge.
+_OPTIONAL_STEP_FIELDS = (
+    "block_arbitrage_steps",
+    "pv_only_charge",
+    "phase_limit_kw",
+    "phase_base_kw",
+    "discharge_house_only_steps",
+    "no_hold_steps",
+    "all_in_import_price",
+    "exclusive_relax_steps",
+    "emergency_floor_frac",
+    "recovery_floor_frac",
+)
+
+
+def _horizon_48h(problem: Problem, ctx: VariantContext) -> Problem | VariantSkip:
+    """The bridge's 192-step fallback problem, unchanged (no truncation here)."""
+    fallback = ctx.fallback_problem
+    if fallback is None or problem.steps <= HORIZON_48H_STEPS:
+        return VariantSkip("live_horizon_not_longer")
+    return fallback
+
+
+def _horizon_48h_extras(
+    problem: Problem, ctx: VariantContext, baseline: PlanResult, plan: PlanResult
+) -> dict[str, Any]:
+    fallback = ctx.fallback_problem
+    cut = min(HORIZON_48H_STEPS, len(baseline.steps)) - 1
+    return {
+        "steps_live": problem.steps,
+        "steps_variant": len(plan.steps),
+        "end_soc_live_kwh": float(baseline.steps[cut].soc_kwh) if cut >= 0 else None,
+        "end_soc_variant_kwh": float(plan.end_soc_kwh),
+        # Optional fields set on the live problem but not on the fallback.
+        "fallback_differs": [
+            name
+            for name in _OPTIONAL_STEP_FIELDS
+            if fallback is not None
+            and getattr(problem, name) is not None
+            and getattr(fallback, name) is None
+        ],
+    }
+
+
 #: Variant name -> builder.
 VARIANTS: dict[str, Builder] = {
     "margin_0_02": _margin_0_02,
     "season_margin_winter": _season_builder("winter"),
     "season_margin_summer": _season_builder("summer"),
+    "horizon_48h": _horizon_48h,
 }
 
 #: Variant name -> extra numbers for its record (never affects the plan).
@@ -177,6 +228,7 @@ VARIANT_EXTRAS: dict[str, Extras] = {
     "margin_0_02": _margin_0_02_extras,
     "season_margin_winter": _season_extras("winter"),
     "season_margin_summer": _season_extras("summer"),
+    "horizon_48h": _horizon_48h_extras,
 }
 
 #: Registered only by tests.
@@ -194,10 +246,16 @@ def _net_kwh(plan: PlanResult) -> list[float]:
 
 
 def differing_quarters(
-    live: PlanResult, variant: PlanResult
+    live: PlanResult, variant: PlanResult, limit: int | None = None
 ) -> tuple[int, list[list[float]]]:
-    """Count and list (step, live_net_kwh, variant_net_kwh) beyond the tolerance."""
+    """Count and list (step, live_net_kwh, variant_net_kwh) beyond the tolerance.
+
+    With ``limit`` only the first ``limit`` quarters of both plans are compared
+    and a length difference beyond them does not count.
+    """
     a, b = _net_kwh(live), _net_kwh(variant)
+    if limit is not None:
+        a, b = a[:limit], b[:limit]
     count = 0
     listed: list[list[float]] = []
     for step, (x, y) in enumerate(zip(a, b, strict=False)):
@@ -205,7 +263,8 @@ def differing_quarters(
             count += 1
             if len(listed) < MAX_LISTED_QUARTERS:
                 listed.append([step, round(x, 4), round(y, 4)])
-    count += abs(len(a) - len(b))
+    if limit is None:
+        count += abs(len(a) - len(b))
     return count, listed
 
 
@@ -216,18 +275,27 @@ def _record(
     solve_s: float,
     extras: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    euro = shadow_value_estimate(
-        shadow_objective_eur=plan.objective_eur,
-        live_objective_eur=baseline.objective_eur,
-        shadow_end_soc_kwh=plan.end_soc_kwh,
-        live_end_soc_kwh=baseline.end_soc_kwh,
-        export_prices=problem.export_price,
+    same_length = len(baseline.steps) == len(plan.steps)
+    # Plans of different length have different objectives and end SoC times:
+    # no euro figure, only the quarters they share.
+    euro = (
+        shadow_value_estimate(
+            shadow_objective_eur=plan.objective_eur,
+            live_objective_eur=baseline.objective_eur,
+            shadow_end_soc_kwh=plan.end_soc_kwh,
+            live_end_soc_kwh=baseline.end_soc_kwh,
+            export_prices=problem.export_price,
+        )
+        if same_length
+        else None
     )
-    count, listed = differing_quarters(baseline, plan)
+    shared = None if same_length else min(len(baseline.steps), len(plan.steps))
+    count, listed = differing_quarters(baseline, plan, shared)
     return {
         "status": "ok",
         "solve_s": round(solve_s, 4),
         "euro": euro,
+        **({} if same_length else {"euro_basis": EURO_BASIS_DIFFERENT_HORIZON}),
         "quarters_differing": count,
         "differing_quarters": listed,
         **(extras or {}),
@@ -274,3 +342,68 @@ def run_variants(
                 "differing_quarters": [],
             }
     return {"pricing_basis": PRICING_BASIS, "variants": out}
+
+
+#: Local days kept in the in-memory daily roll-up (the oldest are dropped).
+MAX_DAILY_DAYS = 14
+
+
+def _euro_value(value: Any) -> float | None:
+    return value if _finite(value) is not None else None
+
+
+def roll_up(
+    day_state: dict[str, Any] | None, record: dict[str, Any] | None, local_day: Any
+) -> dict[str, Any]:
+    """Add one run record to the per-local-day roll-up; pure, returns a new dict.
+
+    ``day_state`` maps an ISO local day to ``{"pricing_basis", "variants"}``;
+    per variant: ``runs``, ``euro_sum`` (only runs with a euro figure),
+    ``euro_missing_runs`` (errors, skips, different horizon), ``quarters_differing``,
+    ``failures``, ``skipped``, ``solve_s_total`` and ``solve_s_max``. At most
+    :data:`MAX_DAILY_DAYS` days are kept. Numbers only; lost at restart.
+    """
+    out: dict[str, Any] = {
+        day: {**entry, "variants": {k: dict(v) for k, v in entry["variants"].items()}}
+        for day, entry in (day_state or {}).items()
+    }
+    variants = (record or {}).get("variants")
+    if isinstance(variants, dict) and variants:
+        key = (
+            local_day.isoformat() if hasattr(local_day, "isoformat") else str(local_day)
+        )
+        day = out.setdefault(key, {"pricing_basis": None, "variants": {}})
+        day["pricing_basis"] = (record or {}).get("pricing_basis")
+        for name, rec in variants.items():
+            rec = rec if isinstance(rec, dict) else {}
+            acc = day["variants"].setdefault(
+                name,
+                {
+                    "runs": 0,
+                    "euro_sum": 0.0,
+                    "euro_missing_runs": 0,
+                    "quarters_differing": 0,
+                    "failures": 0,
+                    "skipped": 0,
+                    "solve_s_total": 0.0,
+                    "solve_s_max": 0.0,
+                },
+            )
+            status = rec.get("status")
+            acc["runs"] += 1
+            euro = _euro_value(rec.get("euro")) if status == "ok" else None
+            if euro is None:
+                acc["euro_missing_runs"] += 1
+            else:
+                acc["euro_sum"] = round(acc["euro_sum"] + euro, 6)
+            acc["failures"] += status == "error"
+            acc["skipped"] += status == "skipped"
+            quarters = rec.get("quarters_differing")
+            if isinstance(quarters, int) and not isinstance(quarters, bool):
+                acc["quarters_differing"] += quarters
+            solve_s = _finite(rec.get("solve_s")) or 0.0
+            acc["solve_s_total"] = round(acc["solve_s_total"] + solve_s, 4)
+            acc["solve_s_max"] = max(acc["solve_s_max"], round(solve_s, 4))
+    for old in sorted(out)[: max(0, len(out) - MAX_DAILY_DAYS)]:
+        del out[old]
+    return dict(sorted(out.items()))
