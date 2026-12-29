@@ -1778,6 +1778,9 @@ async def test_emergency_reserve_section_reports_the_live_decision(
         "would_be_worthy",
         "reason",
         "hold_value_eur",
+        "hold_value_eur_old",
+        "hold_value_eur_corrected",
+        "option_on",
         "steers_nothing",
     }
     assert not [k for k in guard if k.startswith("fallback_hold_")]
