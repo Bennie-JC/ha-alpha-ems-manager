@@ -86,6 +86,8 @@ cards:
     name: Nettoresultaat deze maand
 ```
 
+De integratie heeft ook de sensoren `sensor.<device>_net_return_this_week` (vanaf maandag) en `sensor.<device>_net_return_this_year` (vanaf 1 januari). Ze gebruiken dezelfde definitie van gerealiseerd geld als de maandsensor, staan niet op het gegenereerde dashboard en zijn toe te voegen met dezelfde `statistic`-kaart. Zie `docs/ems-ng/FINANCIAL_DEFINITIONS.md` voor de opbrengst per dag, week, maand en jaar.
+
 De weergave "Verwacht vandaag en morgen" heeft ook een kaart "Verwacht laden van de auto". Zolang er geen auto is aangesloten of het laadpatroon nog niet betrouwbaar is, blijven de sensoren bewust onbekend en toont de kaart de reden (`unavailable_reason_text`, met `unavailable_reason` als terugval) in plaats van een kale onbekend.
 
 ## Entiteiten die geen deel van de integratie zijn

@@ -103,6 +103,35 @@ baseline, wear and stored-value columns agree. The bridge between the two zero-l
 (house load against AC load) is `load_basis_offset_eur`, described under "Net return,
 wear and losses"; it is information only. No measured values are quoted here.
 
+## Benefit per day, week, month and year (net return sensors)
+
+All four sensors (`ng_net_return_today`, `_week`, `_month`, `_year`) show the
+realised cash against a house without a battery: import saving plus export
+gain minus wear, without the revaluation of the stored energy. Local time
+decides the periods.
+
+| Period | Starts | Source |
+|---|---|---|
+| day | local midnight | the open day's flows (the value behind `net_today`) |
+| week | local Monday 00:00 | sealed days of the week plus the open day |
+| month | local first of the month 00:00 | flows of the month, sealed days keep their stored wear |
+| year | local 1 January 00:00 | sealed days of the year plus the open day |
+
+Week and year always are the sum of `realized_eur` of the sealed days (each with
+its stored wear, no re-rating) plus the open day, counted once; the attribute
+`basis` is `sealed_days+open_day`. The month flows are dropped at a month start,
+so week and year cannot come from them. On 1 January the year equals the open
+day. Sealed days older than their retention limit are missing from the sum; the
+figure then covers fewer days and `incomplete_minutes` only counts minutes of
+the days that are present.
+
+**Month sensor versus finance aggregate.** The month sensor can read 12.14 EUR
+(15 days, cash without revaluation, open day included) while the finance
+aggregate of the same month reads 14.17 EUR (13 days, including the SoC
+revaluation, only days with a value). The difference is the revaluation and the
+days covered, not an error; `MONTH_FIGURE_DEFINITIONS` in diagnostics names the
+pair.
+
 ## Net return, wear and losses
 
 Import saving and export gain are measured against the no-battery baseline of

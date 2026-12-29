@@ -458,6 +458,8 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_minimum_soc_forecast",  # #529
         "sensor.alpha_ems_net_return_after_wear",  # #1814
         "sensor.alpha_ems_net_return_this_month",
+        "sensor.alpha_ems_net_return_this_week",
+        "sensor.alpha_ems_net_return_this_year",
         "sensor.alpha_ems_net_return_today",
         "sensor.alpha_ems_next_action",
         "sensor.alpha_ems_next_planned_action",
