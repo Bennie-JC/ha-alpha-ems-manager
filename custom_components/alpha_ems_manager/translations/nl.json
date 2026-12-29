@@ -2377,6 +2377,12 @@
       "ng_net_return_month": {
         "name": "Netto opbrengst deze maand"
       },
+      "ng_net_return_week": {
+        "name": "Netto opbrengst deze week"
+      },
+      "ng_net_return_year": {
+        "name": "Netto opbrengst dit jaar"
+      },
       "ng_start_advice_time": {
         "name": "Startadvies"
       },

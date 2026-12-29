@@ -53,6 +53,16 @@ class InsightSnapshot:
     #: same cycle as the values (``None`` until the first totals).
     net_today_reset: datetime | None = None
     net_month_reset: datetime | None = None
+    #: Realised cash of this local week (Monday start) and year: sealed days plus
+    #: the open day, no SoC revaluation. ``None`` without any day in the period.
+    net_week_eur: float | None = None
+    net_year_eur: float | None = None
+    net_week_reset: datetime | None = None
+    net_year_reset: datetime | None = None
+    incomplete_minutes_week: float = 0.0
+    incomplete_minutes_year: float = 0.0
+    soc_revaluation_week_eur: float | None = None
+    soc_revaluation_year_eur: float | None = None
     #: First (highest) terminal slope in EUR per kWh and where it came from
     #: (``None`` without a plan or, for the slope, without a terminal value).
     plan_terminal_slope_eur_kwh: float | None = None
@@ -156,6 +166,14 @@ def build_snapshot(
     soc_revaluation_month_eur: float | None = None,
     net_today_reset: datetime | None = None,
     net_month_reset: datetime | None = None,
+    net_week_eur: float | None = None,
+    net_year_eur: float | None = None,
+    net_week_reset: datetime | None = None,
+    net_year_reset: datetime | None = None,
+    incomplete_minutes_week: float = 0.0,
+    incomplete_minutes_year: float = 0.0,
+    soc_revaluation_week_eur: float | None = None,
+    soc_revaluation_year_eur: float | None = None,
     terminal_slope_eur_kwh: float | None = None,
     terminal_basis: str | None = None,
     horizon_limit_reason: str | None = None,
@@ -192,6 +210,14 @@ def build_snapshot(
         "soc_revaluation_month_eur": soc_revaluation_month_eur,
         "net_today_reset": net_today_reset,
         "net_month_reset": net_month_reset,
+        "net_week_eur": net_week_eur,
+        "net_year_eur": net_year_eur,
+        "net_week_reset": net_week_reset,
+        "net_year_reset": net_year_reset,
+        "incomplete_minutes_week": incomplete_minutes_week,
+        "incomplete_minutes_year": incomplete_minutes_year,
+        "soc_revaluation_week_eur": soc_revaluation_week_eur,
+        "soc_revaluation_year_eur": soc_revaluation_year_eur,
     }
     advice_at = (
         None

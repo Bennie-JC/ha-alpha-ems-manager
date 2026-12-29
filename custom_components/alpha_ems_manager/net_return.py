@@ -451,6 +451,9 @@ class NetReturnAccumulator:
         self._soc_revaluation: tuple[float | None, float | None] = (None, None)
         #: Full day / month ``NetReturn`` of the last ``_totals`` call.
         self._net: tuple[NetReturn | None, NetReturn | None] = (None, None)
+        #: Week / year realised cash, resets and incomplete minutes of the last
+        #: ``_totals`` call (sealed days plus the open day).
+        self._periods: dict[str, Any] = {}
         self.restored = False
 
     def to_dict(self, now: datetime, tz: tzinfo) -> dict[str, Any]:
@@ -487,11 +490,59 @@ class NetReturnAccumulator:
             "net_month_reset": self._last_reset_month,
             "net_today": self._net[0],
             "net_month": self._net[1],
+            **self._periods,
         }
 
     def sealed_days(self) -> tuple[SealedDay, ...]:
         """The sealed LP days, oldest first."""
         return tuple(self._sealed_days)
+
+    def period_totals(
+        self,
+        now: datetime,
+        tz: tzinfo,
+        open_day_eur: float | None,
+        open_day_incomplete: float = 0.0,
+        open_day_soc_eur: float | None = None,
+    ) -> dict[str, Any]:
+        """Realised cash of the local week (from Monday) and year to date.
+
+        The sum of ``realized_eur`` of the sealed days inside the period (each
+        with its stored wear, no re-rating) plus the open day's realised cash
+        ``open_day_eur`` (the value behind ``net_today``, counted once). The
+        open day is never in ``sealed_days``. ``None`` when the period has no
+        sealed day and the open day has no value. No SoC revaluation. Sealed
+        days beyond retention are missing; their minutes are not guessed.
+        """
+        local = now.astimezone(tz)
+        midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+        today = local.strftime("%Y-%m-%d")
+        starts = {
+            "week": midnight - timedelta(days=local.weekday()),
+            "year": midnight.replace(month=1, day=1),
+        }
+        out: dict[str, Any] = {}
+        for name, start in starts.items():
+            first = start.strftime("%Y-%m-%d")
+            days = [d for d in self._sealed_days if first <= d.date < today]
+            total: float | None = None
+            if days or open_day_eur is not None:
+                total = sum(d.realized_eur for d in days) + (open_day_eur or 0.0)
+            out[f"net_{name}_eur"] = total
+            socs = [d.soc_adjust_eur for d in days]
+            known = None not in socs and (
+                open_day_eur is None or open_day_soc_eur is not None
+            )
+            out[f"soc_revaluation_{name}_eur"] = (
+                sum(socs) + (open_day_soc_eur or 0.0)
+                if known and total is not None
+                else None
+            )
+            out[f"net_{name}_reset"] = start
+            out[f"incomplete_minutes_{name}"] = float(
+                sum(d.incomplete_minutes for d in days) + open_day_incomplete
+            )
+        return out
 
     def restore(self, data: Any, now: datetime, tz: tzinfo) -> bool:
         """Load a saved document of the current local month; never raises.
@@ -1239,6 +1290,7 @@ class NetReturnAccumulator:
         self._last_reset_month = midnight.replace(day=1)
         self._soc_revaluation = (None, None)
         self._net = (None, None)
+        self._periods = {}
         if self._soc_start is None:
             return None, None
         # Stored energy: export price x one-way efficiency, capped at the
@@ -1266,6 +1318,13 @@ class NetReturnAccumulator:
             None if month is None else month.net.soc_adjust_eur,
         )
         self._net = (day_net, month_net)
+        self._periods = self.period_totals(
+            now,
+            tz,
+            None if day_net is None else day_net.realized_eur,
+            self._incomplete_minutes.get(day_key, 0.0),
+            self._soc_revaluation[0],
+        )
         return (
             None if day_net is None else day_net.realized_eur,
             None if month_net is None else month_net.realized_eur,
