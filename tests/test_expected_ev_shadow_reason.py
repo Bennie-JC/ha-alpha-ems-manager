@@ -377,3 +377,45 @@ def test_destination_explanation_shows_not_connected_as_state():
     assert DESTINATION_SENSOR.value_fn(nl) == "Niet aangesloten"
     attrs = DESTINATION_SENSOR.attributes_fn(nl)
     assert attrs["status"] == "not_connected"
+
+
+_CONNECTED = SimpleNamespace(
+    reason="planned",
+    total_kwh=10.0,
+    next_start=datetime(2026, 12, 25, 22, 0, tzinfo=UTC),
+    next_kwh=4.0,
+    running_since=None,
+    expected_cost_eur=1.5,
+    expected_soc_percent=80.0,
+)
+
+
+@pytest.mark.parametrize("key", _KEYS)
+def test_connected_car_attributes_have_exactly_the_pre_change_keys(key):
+    """AC-4: with a car connected no new attribute key appears on any EV sensor."""
+    coordinator = _plan_coordinator(_CONNECTED)
+    description = _description(key)
+    attrs = description.attributes_fn(coordinator)
+    pre_change = {
+        "ev_charge_plan": {
+            "last_session",
+            "next_start",
+            "next_kwh",
+            "planned_total_kwh",
+            "running_since",
+            "unavailable_reason",
+            "unavailable_reason_text",
+        },
+        "ev_expected_cost": {"unavailable_reason", "unavailable_reason_text"},
+        "ev_expected_soc_at_departure": {
+            "unavailable_reason",
+            "unavailable_reason_text",
+        },
+    }.get(key)
+    if pre_change is not None:
+        assert set(attrs) == pre_change
+    assert not {"status", "status_text", "applicable"} & set(attrs)
+    if key in ("ev_charge_plan", "ev_expected_cost", "ev_expected_soc_at_departure"):
+        assert attrs.get("unavailable_reason") is None
+    else:  # an empty value here is not about the connection
+        assert attrs.get("unavailable_reason") != "not_connected"
