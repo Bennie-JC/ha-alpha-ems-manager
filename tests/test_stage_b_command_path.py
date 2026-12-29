@@ -648,6 +648,9 @@ async def test_an_arm_whose_fields_never_read_back_is_sent_twice_then_reported(
     assert len(writes) == 2 * len(commands)
     result = report["execution"]["result"]
     assert result["execution_error"] == CONTROL_REFUSE_FIELDS_NOT_VERIFIED
+    # #4859: the stage-two loop passes the attempt explicitly (AC-5).
+    assert [e["attempt"] for e in coordinator.readback_mismatches] == [1, 2]
+    assert all(e["fields"] for e in coordinator.readback_mismatches)
 
 
 # ===========================================================================

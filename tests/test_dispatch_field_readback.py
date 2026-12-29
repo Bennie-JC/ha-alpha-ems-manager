@@ -187,3 +187,196 @@ async def test_a_pv_field_reading_off_is_not_a_mode_one_success(
     assert landed is False
     assert state["sends"] == 2
     assert coord._send_failure == coord_mod.BLOCK_READBACK_MISMATCH
+
+
+# ---------------------------------------------------------------------------
+# #4859: the failing field is recorded (passive record, no behaviour change)
+# ---------------------------------------------------------------------------
+
+
+async def _landed_rig(hass, monkeypatch, steps):
+    """Write once so the registers hold the sent values; return (coord, real)."""
+    coord, _state = _rig(hass, monkeypatch, drop=None, drops=0)
+    assert await coord._async_send_locked(
+        steps, now=NOW, verify=const.EXECUTION_VERIFY_DISPATCH_FIELDS
+    )
+    assert coord.readback_mismatches == []
+    return coord, coord_mod.read_snapshot
+
+
+def _patch_snapshot(monkeypatch, real, **changes):
+    monkeypatch.setattr(
+        coord_mod,
+        "read_snapshot",
+        lambda hass_, **kw: replace(real(hass_, **kw), **changes),
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "change", "want"),
+    [
+        ("mode", {"dispatch_selected_mode": 99}, DISPATCH_MODE_SOC_CONTROL),
+        ("power", {"dispatch_setpoint_kw": -1.0}, -3.0),
+        ("cutoff", {"dispatch_cutoff_percent": 45.0}, 40.0),
+        ("duration", {"dispatch_duration_minutes": 25.0}, 20.0),
+    ],
+)
+async def test_each_failing_field_is_recorded(
+    hass, monkeypatch, field, change, want
+) -> None:
+    coord, real = await _landed_rig(hass, monkeypatch, _steps())
+    _patch_snapshot(monkeypatch, real, **change)
+    assert coord._staged_write_landed(
+        const.EXECUTION_VERIFY_DISPATCH_FIELDS, _steps()
+    ) is False
+    (entry,) = coord.readback_mismatches
+    assert set(entry) == {"at", "attempt", "fields", "expected", "got", "kind"}
+    assert entry["fields"] == [field]
+    assert entry["expected"] == {field: want}
+    assert entry["got"][field] == next(iter(change.values()))
+    assert entry["attempt"] == 1
+    assert entry["kind"] == "mismatch"
+    assert coord.readback_mismatch_counts == {field: 1}
+    assert coord._send_failure == coord_mod.BLOCK_READBACK_MISMATCH
+
+
+async def test_a_pv_mismatch_is_recorded(hass, monkeypatch) -> None:
+    coord, real = await _landed_rig(hass, monkeypatch, _mode1_steps())
+    _patch_snapshot(monkeypatch, real, dispatch_pv_enabled=False)
+    assert coord._staged_write_landed(
+        const.EXECUTION_VERIFY_DISPATCH_FIELDS, _mode1_steps()
+    ) is False
+    (entry,) = coord.readback_mismatches
+    assert entry["fields"] == ["pv"]
+    assert entry["expected"] == {"pv": True}
+    assert entry["got"] == {"pv": False}
+
+
+async def test_a_missing_reading_is_kind_unavailable(hass, monkeypatch) -> None:
+    coord, real = await _landed_rig(hass, monkeypatch, _steps())
+    _patch_snapshot(monkeypatch, real, dispatch_cutoff_percent=None)
+    coord._staged_write_landed(const.EXECUTION_VERIFY_DISPATCH_FIELDS, _steps())
+    (entry,) = coord.readback_mismatches
+    assert entry["fields"] == ["cutoff"]
+    assert entry["got"] == {"cutoff": None}
+    assert entry["kind"] == "unavailable"
+    assert coord._send_failure == coord_mod.BLOCK_ENTITY_UNAVAILABLE
+
+
+@pytest.mark.parametrize("power", [None, 0.0, 1.5])
+async def test_a_mode_one_power_not_negative_records_power(
+    hass, monkeypatch, power
+) -> None:
+    coord, real = await _landed_rig(hass, monkeypatch, _mode1_steps(power_kw=-3.0))
+    _patch_snapshot(monkeypatch, real, dispatch_setpoint_kw=power)
+    # A zero or positive reading with a -3.0 expectation also fails the tolerance
+    # check; the sign check on its own is covered by the sent 0.0 below.
+    coord._staged_write_landed(
+        const.EXECUTION_VERIFY_DISPATCH_FIELDS, _mode1_steps(power_kw=-3.0)
+    )
+    (entry,) = coord.readback_mismatches
+    assert entry["fields"] == ["power"]
+    assert entry["kind"] == ("unavailable" if power is None else "mismatch")
+
+
+async def test_the_mode_one_sign_check_alone_records_power(
+    hass, monkeypatch
+) -> None:
+    """Power matches what was sent (0.0) but is not below zero: only the sign fails."""
+    coord, _state = _rig(hass, monkeypatch, drop=None, drops=0)
+    assert (
+        await coord._async_send_locked(
+            _mode1_steps(power_kw=0.0),
+            now=NOW,
+            verify=const.EXECUTION_VERIFY_DISPATCH_FIELDS,
+        )
+        is False
+    )
+    assert [e["attempt"] for e in coord.readback_mismatches] == [1, 2]
+    for entry in coord.readback_mismatches:
+        assert entry["fields"] == ["power"]
+        assert entry["kind"] == "mismatch"
+
+
+@pytest.mark.parametrize(
+    ("minutes", "records"), [(20.04, 0), (20.06, 1)]
+)
+async def test_the_duration_tolerance_is_unchanged(
+    hass, monkeypatch, minutes, records
+) -> None:
+    coord, real = await _landed_rig(hass, monkeypatch, _steps())
+    _patch_snapshot(monkeypatch, real, dispatch_duration_minutes=minutes)
+    landed = coord._staged_write_landed(
+        const.EXECUTION_VERIFY_DISPATCH_FIELDS, _steps()
+    )
+    assert landed is (records == 0)
+    assert len(coord.readback_mismatches) == records
+
+
+async def test_cutoff_and_power_tolerances_are_unchanged(hass, monkeypatch) -> None:
+    coord, real = await _landed_rig(hass, monkeypatch, _steps())
+    step = coord_mod.DISPATCH_POWER_STEP_KW
+    _patch_snapshot(
+        monkeypatch,
+        real,
+        dispatch_cutoff_percent=40.4,
+        dispatch_setpoint_kw=-3.0 + step * 0.9,
+    )
+    assert coord._staged_write_landed(
+        const.EXECUTION_VERIFY_DISPATCH_FIELDS, _steps()
+    )
+    _patch_snapshot(monkeypatch, real, dispatch_cutoff_percent=40.5)
+    assert not coord._staged_write_landed(
+        const.EXECUTION_VERIFY_DISPATCH_FIELDS, _steps()
+    )
+    assert coord.readback_mismatches[-1]["fields"] == ["cutoff"]
+
+
+@pytest.mark.parametrize("field", [DISPATCH_MODE_SELECT, DISPATCH_DURATION])
+async def test_send_helper_records_attempt_one_then_two(
+    hass, monkeypatch, field
+) -> None:
+    """AC-6: the send helper passes the attempt number explicitly."""
+    coord, state = _rig(hass, monkeypatch, drop=field, drops=5)
+    landed = await coord._async_send_locked(
+        _steps(), now=NOW, verify=const.EXECUTION_VERIFY_DISPATCH_FIELDS
+    )
+    assert landed is False
+    # AC-9: sends and failure value are the same as without the record.
+    assert state["sends"] == 2
+    assert coord._send_failure is not None
+    assert [e["attempt"] for e in coord.readback_mismatches] == [1, 2]
+
+
+async def test_a_retry_that_lands_records_only_the_first_attempt(
+    hass, monkeypatch
+) -> None:
+    coord, state = _rig(hass, monkeypatch, drop=DISPATCH_DURATION, drops=1)
+    assert await coord._async_send_locked(
+        _steps(), now=NOW, verify=const.EXECUTION_VERIFY_DISPATCH_FIELDS
+    )
+    assert state["sends"] == 2
+    assert [e["attempt"] for e in coord.readback_mismatches] == [1]
+
+
+async def test_the_list_is_bounded_but_the_counts_are_not(hass, monkeypatch) -> None:
+    coord, real = await _landed_rig(hass, monkeypatch, _steps())
+    _patch_snapshot(monkeypatch, real, dispatch_cutoff_percent=90.0)
+    for _ in range(25):
+        coord._staged_write_landed(const.EXECUTION_VERIFY_DISPATCH_FIELDS, _steps())
+    assert len(coord.readback_mismatches) == 20
+    assert coord.readback_mismatch_counts == {"cutoff": 25}
+
+
+async def test_a_recording_failure_never_breaks_the_readback(
+    hass, monkeypatch
+) -> None:
+    coord, real = await _landed_rig(hass, monkeypatch, _steps())
+    _patch_snapshot(monkeypatch, real, dispatch_cutoff_percent=90.0)
+    coord._readback_mismatch_counts = None
+    monkeypatch.setattr(
+        coord_mod.dt_util, "now", lambda: (_ for _ in ()).throw(ValueError("x"))
+    )
+    assert coord._staged_write_landed(
+        const.EXECUTION_VERIFY_DISPATCH_FIELDS, _steps()
+    ) is False
