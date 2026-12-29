@@ -247,6 +247,7 @@ from .const import (
     CONF_EXECUTION_STOP_ON_LIVE_HOLD,
     CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
     CONF_EXPORT_FLOOR_EUR_KWH,
+    CONF_EXPORT_RUNNING_QUARTER_ROW,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     CONF_FEED_IN_FEE_EUR_KWH,
@@ -372,6 +373,7 @@ from .const import (
     DEFAULT_EXECUTION_SINGLE_AUTHORITY,
     DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD,
     DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
+    DEFAULT_EXPORT_RUNNING_QUARTER_ROW,
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_POWER_SIGN,
@@ -443,6 +445,7 @@ from .const import (
     EXECUTION_WITHDRAWAL_STOP_REASONS,
     EXPORT_NOT_ARMED_INTENT_CHANGED,
     EXPORT_NOT_ARMED_NOT_OPENED,
+    EXPORT_REFUSE_BELOW_DEVICE_MINIMUM,
     FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN,
     FLOOR_ENFORCE_OUTAGE,
     FLOOR_HOLD_REARM_MARGIN_PERCENT,
@@ -996,6 +999,8 @@ from .ev_energy_entity import usable_ev_energy_entity
 from .execution import (
     ADMISSION_REANCHORED_NEXT_QUARTER,
     ADMISSION_REFUSED_ABANDONED,
+    OPEN_ROW_NOT_BETTER,
+    OPEN_ROW_NOT_EXPORT,
     OWNERSHIP_CLAIM_WINDOW_SECONDS,
     TARGET_TOLERANCE_KWH,
     AdmittedPlan,
@@ -2459,6 +2464,8 @@ class SourceConfig:
     #: next quarter is a hold (default off, D-0480).
     execution_hold_after_charge_stop: bool = DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP
     execution_open_row_refresh: bool = DEFAULT_EXECUTION_OPEN_ROW_REFRESH
+    #: The running quarter's export row follows the LP plan view (default on, #4940).
+    export_running_quarter_row: bool = DEFAULT_EXPORT_RUNNING_QUARTER_ROW
     #: Do not judge a short dead-man write once a stop/rest write followed it or the
     #: dispatch is no longer active (default off).
     deadman_review_after_stop_guard: bool = DEFAULT_DEADMAN_REVIEW_AFTER_STOP_GUARD
@@ -2755,6 +2762,13 @@ class SourceConfig:
                     DEFAULT_EXECUTION_OPEN_ROW_REFRESH,
                 )
                 is True
+            ),
+            export_running_quarter_row=(
+                value(
+                    CONF_EXPORT_RUNNING_QUARTER_ROW,
+                    DEFAULT_EXPORT_RUNNING_QUARTER_ROW,
+                )
+                is not False
             ),
             deadman_review_after_stop_guard=(
                 value(
@@ -8353,6 +8367,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._plan = spliced
             if self.config.execution_open_row_refresh is True:
                 state["open_row_refresh"] = self._refresh_open_quarter_row(now)
+            elif self.config.export_running_quarter_row:
+                # Option ``export_running_quarter_row`` (#4940): the same refresh,
+                # limited to an export row of a net-export schedule.
+                record = self._refresh_open_quarter_row(now, export_only=True)
+                if record["refused_reason"] != OPEN_ROW_NOT_EXPORT:
+                    # Only an export row is this option's business; any other
+                    # quarter leaves the splice record as it was in beta.117.
+                    state["open_row_refresh"] = record
         elif self.config.execution_open_row_refresh is True:
             state["open_row_refresh"] = self._open_row_refresh_record(
                 now, None, None, None, "no_affirmed_run"
@@ -8407,13 +8429,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return bool(self._quarter_power_samples > 0 or self._quarter_battery_kwh != 0.0)
 
     @callback
-    def _refresh_open_quarter_row(self, now: datetime) -> dict[str, Any]:
+    def _refresh_open_quarter_row(
+        self, now: datetime, *, export_only: bool = False
+    ) -> dict[str, Any]:
         """Let the open quarter's row follow the LP plan view; return the record.
 
-        Option ``execution_open_row_refresh`` (default off), reached only from
+        Option ``execution_open_row_refresh`` (default off), or with ``export_only``
+        option ``export_running_quarter_row`` (default on, #4940), reached only from
         ``_splice_affirmed_schedule`` behind ``execution_single_authority`` and an
-        affirmed carried run. The LP row is built as ``_note_planned_charge_
-        without_row`` does: ``lp_plan_view()`` then ``plan_to_quarter_rows``.
+        affirmed carried run. ``export_only`` leaves every row that is not an LP
+        export row of a net-export schedule frozen, and files a refusal for an
+        export row that stays frozen, so a planned export never ends as silence.
+        The LP row is built as ``_note_planned_charge_without_row`` does:
+        ``lp_plan_view()`` then ``plan_to_quarter_rows``.
         Never raises and writes nothing to the inverter.
         """
         plan = self._plan
@@ -8444,6 +8472,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             ACTION_EXPORT: EXECUTION_INTENT_NET_EXPORT,
                         }.get(spec.action)
                         break
+            if export_only and (
+                lp_intent != EXECUTION_INTENT_NET_EXPORT
+                or plan.intent != EXECUTION_INTENT_NET_EXPORT
+            ):
+                return self._open_row_refresh_record(
+                    now, quarter_start, from_kwh, None, OPEN_ROW_NOT_EXPORT
+                )
             decision = self.current_quarter_decision(now)
             new_plan, reason = refresh_open_row(
                 plan,
@@ -8453,6 +8488,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 lp_intent=lp_intent,
                 decision_hold=is_hold_decision(decision),
             )
+            if (
+                export_only
+                and reason is not None
+                and reason != OPEN_ROW_NOT_BETTER
+                and quarter_start is not None
+            ):
+                # The LP exports in the running quarter and the frozen row stays: say
+                # why instead of letting the quarter end as a plain self-consume.
+                self._note_export_refusal(
+                    quarter_start, reason, "open_row_refresh", now
+                )
         except Exception:  # the refresh must never stop the boundary refresh
             _LOGGER.debug("Open-row refresh failed", exc_info=True)
             return self._open_row_refresh_record(
@@ -8614,6 +8660,27 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             quarter is not None
             and quarter.intent == EXECUTION_INTENT_NET_EXPORT
             and quarter.open_at(now)
+        )
+
+    @callback
+    def _export_remainder_is_noise(self, reason: Any, now: datetime) -> bool:
+        """Return whether a sub-minimum export refusal is only a spent quarter.
+
+        Option ``export_running_quarter_row`` (#4940). Near the end of a quarter whose
+        meter export is delivered, the remaining rate falls below the device
+        minimum and the export gate says ``power_below_device_minimum``. That is not
+        a failure to arm: the quarter delivered what it planned, within the meter
+        tolerance, and filing it made a delivered quarter look like a gap. A
+        refusal while more than the tolerance is still owed is still recorded. The
+        hold itself is unchanged.
+        """
+        if not self.config.export_running_quarter_row:
+            return False
+        if reason != EXPORT_REFUSE_BELOW_DEVICE_MINIMUM:
+            return False
+        progress = self._quarter_progress(now)
+        return progress is not None and (
+            progress.grid_remaining_kwh <= METER_AUDIT_TOLERANCE_KWH
         )
 
     @callback
@@ -24993,7 +25060,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and self._quarter.intent == EXECUTION_INTENT_NET_EXPORT
         ):
             verdict = self._export_verdict(intent, context, now)
-            if not verdict.safe:
+            if not verdict.safe and not self._export_remainder_is_noise(
+                verdict.inhibit_reason, now
+            ):
                 self._note_export_refusal(
                     self._quarter.quarter_start,
                     verdict.inhibit_reason,

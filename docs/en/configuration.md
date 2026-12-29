@@ -692,6 +692,17 @@ not needed for that.
 
 The inverter's own 10 % discharge cutoff and the inverter registers are never changed.
 
+### Running quarter export row (`export_running_quarter_row`)
+
+**Default: on (emergency off-switch).** Advanced options. A stored configuration without the key counts as on; an explicit off restores the beta.117 behaviour. Needs `execution_single_authority`.
+
+| | |
+|---|---|
+| **OFF** | As before (beta.117): a replan reaches the frozen schedule one quarter late, so its export row for the quarter that is running by then stays a frozen hold and nothing is exported in it. |
+| **ON** | When the plan view exports in the quarter that is running and no power has been written in it, that quarter's row follows the plan view and is executed. When the row stays frozen (for example a live hold decision), the reason is recorded in `export_not_armed` (source `open_row_refresh`). A sub-minimum power remainder of an export quarter that already delivered its energy (within the 0.01 kWh meter tolerance) is no longer filed as `power_below_device_minimum`. |
+
+Reserve floor, the inverter's own 10 % discharge cutoff and the inverter registers are never changed.
+
 ### Planned action follows the model (`planned_action_follows_model`)
 
 **Default: off.** Advanced options. Never switched on by a migration.

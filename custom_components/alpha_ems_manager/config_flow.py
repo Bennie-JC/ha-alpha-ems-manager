@@ -154,6 +154,7 @@ from .const import (
     CONF_EXECUTION_STOP_ON_LIVE_HOLD,
     CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
     CONF_EXPORT_FLOOR_EUR_KWH,
+    CONF_EXPORT_RUNNING_QUARTER_ROW,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     CONF_FEED_IN_FEE_EUR_KWH,
@@ -296,6 +297,7 @@ from .const import (
     DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD,
     DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
     DEFAULT_EXPORT_FLOOR_EUR_KWH,
+    DEFAULT_EXPORT_RUNNING_QUARTER_ROW,
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
@@ -3019,6 +3021,16 @@ def _control_mode_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
                 DEFAULT_EXECUTION_OPEN_ROW_REFRESH,
             )
             is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_EXPORT_RUNNING_QUARTER_ROW,
+            default=current(
+                CONF_EXPORT_RUNNING_QUARTER_ROW,
+                DEFAULT_EXPORT_RUNNING_QUARTER_ROW,
+            )
+            is not False,
         )
     ] = selector.BooleanSelector()
     fields[

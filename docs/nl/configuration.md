@@ -668,6 +668,17 @@ niet voor nodig.
 | **UIT** | Alpha EMS mag een verkoopkans wél berekenen en tonen, maar voert hem niet uit. |
 | **AAN** | Verkopen mag onderdeel worden van het plan, en mag worden uitgevoerd zodra Control Mode op *Live* staat en het versturen van commando's aan staat. |
 
+### Exportrij lopend kwartier (`export_running_quarter_row`)
+
+**Standaard: aan (noodschakelaar).** Geavanceerde opties. Een opgeslagen configuratie zonder de sleutel telt als aan; een expliciete uit herstelt het gedrag van beta.117. Vereist `execution_single_authority`.
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen (beta.117): een herplanning bereikt het bevroren schema een kwartier te laat, dus de exportrij voor het kwartier dat dan al loopt blijft een bevroren hold en er wordt niets geëxporteerd. |
+| **AAN** | Exporteert het planbeeld in het lopende kwartier en is er nog geen vermogen in geschreven, dan volgt de rij van dat kwartier het planbeeld en wordt uitgevoerd. Blijft de rij bevroren (bijvoorbeeld door een live hold-besluit), dan staat de reden in `export_not_armed` (bron `open_row_refresh`). Een vermogensrest onder het apparaatminimum bij een exportkwartier dat zijn energie al leverde (binnen de meettolerantie van 0,01 kWh) wordt niet meer als `power_below_device_minimum` vastgelegd. |
+
+Reservevloer, de eigen 10 %-afsluiting van de omvormer en de omvormerregisters worden nooit gewijzigd.
+
 ### Kwartieroverdracht (`quarter_handover_continues`)
 
 **Standaard: aan.** Geavanceerde opties. Een opgeslagen configuratie zonder de sleutel telt als aan; expliciet uit herstelt het gedrag van beta.113.

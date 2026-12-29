@@ -40,6 +40,7 @@ _OPTION_FIELDS = (
     "execution_post_stop_peak_shadow",
     "execution_hold_after_charge_stop",
     "execution_open_row_refresh",
+    "export_running_quarter_row",
     "deadman_review_after_stop_guard",
     "execution_safe_start_order",
     "boiler_release_on_gate_close",

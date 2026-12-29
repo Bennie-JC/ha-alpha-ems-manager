@@ -3610,6 +3610,38 @@ async def test_execution_hold_after_charge_stop_defaults_off_and_round_trips(
         assert cfg.execution_hold_after_charge_stop is value
 
 
+async def test_export_running_quarter_row_defaults_on_and_round_trips(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """#4940: absent reads on for an upgraded entry; the form saves both values."""
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    options = {
+        k: v
+        for k, v in setup_integration.options.items()
+        if k != "export_running_quarter_row"
+    }
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    assert SourceConfig.from_entry(setup_integration).export_running_quarter_row is True
+
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    defaults = {
+        str(k): k.default()
+        for k in page["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert defaults["export_running_quarter_row"] is True
+    for value in (False, True):
+        page = await _control_mode_page(hass, setup_integration.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            page["flow_id"], {"export_running_quarter_row": value}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert setup_integration.options["export_running_quarter_row"] is value
+        cfg = SourceConfig.from_entry(setup_integration)
+        assert cfg.export_running_quarter_row is value
+
+
 async def test_execution_open_row_refresh_defaults_off_and_round_trips(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
