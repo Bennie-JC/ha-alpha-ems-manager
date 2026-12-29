@@ -87,6 +87,8 @@ REPAIR_FLOW_FIELDS = (
 #: ``reasons`` key and value that record a finished statistics repair of a row.
 REPAIR_MARKER = "statistics_backfill"
 REPAIR_MARKER_VALUE = "repaired"
+#: Reasons a repair may replace by the specific statistics reason.
+_GENERIC_FLOW_REASONS = ("no_input", "missing")
 _LATE_FIELDS = (
     "shadow_missed",
     "regime",
@@ -620,12 +622,47 @@ class FinanceDayStore:
             ):
                 row[name] = float(value)
                 row_reasons.pop(name, None)
-            elif name not in row_reasons and (reasons or {}).get(name):
+            elif (reasons or {}).get(name) and row_reasons.get(name) in (
+                None,
+                *_GENERIC_FLOW_REASONS,
+            ):
+                # The statistics reason is more specific than the sealed row's
+                # generic one; it names why the one-shot repair stayed empty.
                 row_reasons[name] = str((reasons or {})[name])
         row_reasons[REPAIR_MARKER] = REPAIR_MARKER_VALUE
         self._dirty = True
         self.schedule_save()
         return True
+
+    def annotate_flow_reasons(self, day: str, reasons: Mapping[str, str]) -> bool:
+        """Name why a flow of an already repaired row is still ``None``.
+
+        Reason-only and only for a row that carries ``REPAIR_MARKER``: a flow
+        that is ``None`` and has no reason or a generic one (``no_input``,
+        ``missing``) gets the given reason. No value, no marker and no other
+        field changes. Returns whether anything changed.
+        """
+        if self._read_only:
+            return False
+        row = self._days.get(day)
+        row_reasons = row.get("reasons") if row is not None else None
+        if not isinstance(row_reasons, dict) or REPAIR_MARKER not in row_reasons:
+            return False
+        changed = False
+        for name in REPAIR_FLOW_FIELDS:
+            reason = (reasons or {}).get(name)
+            if (
+                row.get(name) is None
+                and reason
+                and row_reasons.get(name) in (None, *_GENERIC_FLOW_REASONS)
+                and row_reasons.get(name) != reason
+            ):
+                row_reasons[name] = str(reason)
+                changed = True
+        if changed:
+            self._dirty = True
+            self.schedule_save()
+        return changed
 
     def complete_efficiency_source(
         self, day: str, label: str | None, reason: str | None = None

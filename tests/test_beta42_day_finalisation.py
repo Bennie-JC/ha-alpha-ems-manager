@@ -1271,13 +1271,20 @@ async def test_sealed_row_counter_read_failure_holds_none(
 
 
 async def test_quarter_sum_wins_over_counters(sealable, monkeypatch) -> None:
-    """AC-3: quarter values keep the quarter sum; counters are not even read."""
+    """AC-3: quarter values keep the quarter sum; the counters never feed it.
+
+    Since #4874 the counters are read once at sealing for the record-only P1
+    delta columns (the old contract was "not even read"). The read never
+    reaches the meter basis: the quarter sum, its source and the 0.96 kWh stay.
+    """
     calls = _patch_pairs(monkeypatch, _PAIRS)
     row = await _seal_with_diffs(sealable, [(0.01, 0.0025)] * 96)
     assert row["meter_basis_diff_kwh"] == pytest.approx(0.96)
     assert row["meter_basis_source"] == "quarters"
     assert row["meter_basis_day_reason"] is None
-    assert calls == []
+    assert len(calls) == 1  # one read, for the P1 delta columns only
+    assert row["p1_import_delta_kwh"] == pytest.approx(4.0)
+    assert row["p1_export_delta_kwh"] == pytest.approx(1.0)
 
 
 @pytest.mark.parametrize("pairs", [{"reasons": {}}, _PAIRS])

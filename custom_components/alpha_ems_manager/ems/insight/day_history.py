@@ -23,7 +23,7 @@ from datetime import date as date_type
 from datetime import timedelta
 from typing import Any
 
-SCHEMA = 2
+SCHEMA = 3
 BY_WEEK = "week"
 BY_MONTH = "month"
 BY_YEAR = "year"
@@ -195,6 +195,12 @@ EXTRA_FIELDS = (
     # it is None, why. Text, information only.
     "meter_basis_source",
     "meter_basis_day_reason",
+    # P1 cumulative import/export counter deltas of the day (kWh), read once at
+    # sealing. Record-only: in no sum, no cost and no plan. None plus a reason
+    # under ``reasons`` when the counter was unreadable, never 0; None on a row
+    # sealed before schema 3.
+    "p1_import_delta_kwh",
+    "p1_export_delta_kwh",
     # Day sum of the raw battery energy of the quarters without an EMS command:
     # signed net kWh (charge minus discharge) and its EUR at each quarter's own
     # price (positive = cost, like ``conversion_loss_eur``). Information only:
@@ -315,6 +321,8 @@ _NO_REASON_EXTRAS = (
     # it is None, why. Text, information only.
     "meter_basis_source",
     "meter_basis_day_reason",
+    "p1_import_delta_kwh",  # the reason is set from ``p1_delta_reasons``
+    "p1_export_delta_kwh",
     "battery_standby_kwh",
     "battery_standby_eur",
     "boiler_kwh",
@@ -392,6 +400,10 @@ class FinanceDay:
     #: they are None, the reason; ``None`` on an old row. Information only.
     meter_basis_source: str | None = None
     meter_basis_day_reason: str | None = None
+    #: P1 import/export counter deltas of the day (kWh) read at sealing; None
+    #: (with a reason) when unreadable and on a row sealed before schema 3.
+    p1_import_delta_kwh: float | None = None
+    p1_export_delta_kwh: float | None = None
     #: Standby battery energy of the quarters without an EMS command: net kWh
     #: (charge minus discharge) and EUR (positive = cost). Information only, in
     #: no sum; ``None`` without raw values or the row is old.
@@ -946,6 +958,9 @@ def build_day_row(
     meter_basis_diff_eur: float | None = None,
     meter_basis_source: str | None = None,
     meter_basis_day_reason: str | None = None,
+    p1_import_delta_kwh: float | None = None,
+    p1_export_delta_kwh: float | None = None,
+    p1_delta_reasons: Mapping[str, str] | None = None,
     battery_standby_kwh: float | None = None,
     battery_standby_eur: float | None = None,
     conversion_loss_eur: float | None = None,
@@ -1048,6 +1063,8 @@ def build_day_row(
         "meter_basis_diff_eur": _finite(meter_basis_diff_eur),
         "meter_basis_source": meter_basis_source or None,
         "meter_basis_day_reason": meter_basis_day_reason or None,
+        "p1_import_delta_kwh": _finite(p1_import_delta_kwh),
+        "p1_export_delta_kwh": _finite(p1_export_delta_kwh),
         "battery_standby_kwh": _finite(battery_standby_kwh),
         "battery_standby_eur": _finite(battery_standby_eur),
         "boiler_kwh": _finite(boiler_kwh),
@@ -1090,6 +1107,11 @@ def build_day_row(
     for name in (*extras,):
         if name not in _NO_REASON_EXTRAS and extras[name] is None:
             reasons[name] = REASON_NO_INPUT
+    # A missing P1 delta carries its reason (``no_counter`` when the caller gave
+    # reasons but none for it). A row built without a read names no reason.
+    for name in ("p1_import_delta_kwh", "p1_export_delta_kwh"):
+        if extras[name] is None and p1_delta_reasons is not None:
+            reasons[name] = str(p1_delta_reasons.get(name) or "no_counter")
     if extras["cost_no_solar_no_battery_eur"] is None:
         reasons["cost_no_solar_no_battery_eur"] = (
             no_solar_no_battery_reason or REASON_MISSING
