@@ -76,3 +76,28 @@ def test_source_config_differs_only_in_the_option_field() -> None:
     assert on.pop("execution_post_stop_peak_shadow") is True
     assert base_off == on
     assert base == on
+
+
+def test_margin_fields_do_not_change_plan_or_reserve_and_write_nothing(
+    timer,  # noqa: F811
+) -> None:
+    """#4884: the night plan is equal option off/on; margin fields add no write."""
+    off = _plan({CONF_EXECUTION_POST_STOP_PEAK_SHADOW: False})
+    on = _plan({CONF_EXECUTION_POST_STOP_PEAK_SHADOW: True})
+    assert np.array_equal(off.charge_ac_kwh, on.charge_ac_kwh)
+    assert np.array_equal(off.discharge_ac_kwh, on.discharge_ac_kwh)
+    reserves = []
+    for option in (False, True):
+        c = make(option=option)
+        c.hass.services.async_call.reset_mock()
+        drive(c)
+        assert c.hass.services.async_call.call_count == 0
+        assert c._applied_setpoint_kw is None
+        reserves.append(c._bind_backup_reserve_writer().fresh_readback_pct())
+        if option:
+            assert c.post_stop_peak[0]["margin_pct"] == 0.4
+            assert "margin_bins" in c.mid_peak_day
+        else:
+            assert c.post_stop_peak == []
+            assert c.mid_peak_day["margin_bins"]["lt1"] == {"seconds": 0.0, "peaks": 0}
+    assert reserves[0] == reserves[1] == 99.0

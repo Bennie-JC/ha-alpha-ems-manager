@@ -745,7 +745,7 @@ from .ems.execution.financial_reserve_target import (
     next_hold_window,
     next_value_discharge,
 )
-from .ems.execution.mid_peak_shadow import MidPeakTracker
+from .ems.execution.mid_peak_shadow import MarginTally, MidPeakTracker, margin_pct
 from .ems.execution.room_block import RoomBlockState
 from .ems.execution.translate import (
     ACTION_CHARGE,
@@ -4429,6 +4429,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             window_s=POST_STOP_PEAK_WINDOW_S, quiet_s=MID_PEAK_QUIET_S
         )
         self._mid_peak_day_acc: dict[str, Any] = {}
+        self._mid_margin_tally = MarginTally()
         #: Shadow gap record (``execution.stop_hold_gap``): the open one and the
         #: closed ones. Fed by the same 1 s sampler as the post-stop peak.
         self._stop_hold_gap_pending: dict[str, Any] | None = None
@@ -6423,14 +6424,61 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return today's shadow ``mid`` peak count, export kWh and euro figure."""
         acc = getattr(self, "_mid_peak_day_acc", None) or {}
         today = dt_util.now().date().isoformat()
+        tally = getattr(self, "_mid_margin_tally", None) or MarginTally()
+        bins = tally.snapshot(today)
         if acc.get("day") != today:
-            return {"day": today, "count": 0, "export_kwh": 0.0, "eur": 0.0}
+            return {
+                "day": today,
+                "count": 0,
+                "export_kwh": 0.0,
+                "eur": 0.0,
+                "min_margin_pct": None,
+                "margin_bins": bins,
+            }
         return {
             "day": today,
             "count": acc["count"],
             "export_kwh": round(acc["export_kwh"], 4),
             "eur": round(acc["eur"], 4),
+            "min_margin_pct": acc.get("min_margin_pct"),
+            "margin_bins": bins,
         }
+
+    def _peak_margin_fields(self) -> dict[str, float | None]:
+        """Return ``margin_pct`` and ``reserve_pct`` now; ``None`` when unknown.
+
+        Margin is SoC minus the written reserve readback, in percentage points.
+        Never raises.
+        """
+        try:
+            return self._margin_fields_from(*self._soc_and_reserve())
+        except Exception:  # a shadow record must never break the tick
+            _LOGGER.debug("peak margin read failed", exc_info=True)
+            return {"margin_pct": None, "reserve_pct": None}
+
+    @staticmethod
+    def _margin_fields_from(soc: Any, reserve: Any) -> dict[str, float | None]:
+        reserve_v = (
+            float(reserve)
+            if isinstance(reserve, int | float) and not isinstance(reserve, bool)
+            else None
+        )
+        return {"margin_pct": margin_pct(soc, reserve_v), "reserve_pct": reserve_v}
+
+    def _soc_and_reserve(self) -> tuple[Any, Any]:
+        """Read SoC and the fresh written-reserve readback (shadow, read only)."""
+        try:
+            soc = self._read_soc_percent()
+        except Exception:
+            soc = None
+        try:
+            readback = getattr(
+                self._bind_backup_reserve_writer(), "fresh_readback_pct", None
+            )
+            reserve = readback() if callable(readback) else None
+        except Exception:
+            reserve = None
+        return soc, reserve
 
     @callback
     def _open_post_stop_peak(
@@ -6456,6 +6504,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 applied_kw,
                 house_load_kw,
             )
+            self._post_stop_pending.update(self._peak_margin_fields())
             key = containing_quarter_start(now).isoformat()
             for e in self._live_hold_conflicts:
                 if (
@@ -6493,6 +6542,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "start", "start_at", now, "start", "row", None, house_load_kw
             )
             rec["applied_kw"] = applied_kw
+            rec.update(self._peak_margin_fields())
             self._post_start_pending = rec
             if self._post_stop_unsub is None:
                 self._post_stop_unsub = async_track_time_interval(
@@ -6632,19 +6682,26 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if not self.config.execution_post_stop_peak_shadow:
                 self._mid_peak.reset()
                 return
+            tally = getattr(self, "_mid_margin_tally", None)
+            if tally is None:
+                tally = self._mid_margin_tally = MarginTally()
             if self._applied_setpoint_kw not in (None, 0.0):
+                tally.pause()
                 return
             discharge_w, export_w, import_w = sample()
-            writer = self._bind_backup_reserve_writer()
-            readback = getattr(writer, "fresh_readback_pct", None)
-            reserve = readback() if callable(readback) else None
+            soc, reserve = self._soc_and_reserve()
+            day = dt_util.as_local(now).date().isoformat()
+            try:
+                tally.tick(now, day, margin_pct(soc, reserve))
+            except Exception:  # the tally must never drop the sample
+                _LOGGER.debug("mid peak margin tally failed", exc_info=True)
             ceiling_kw = self.config.battery_max_discharge_kw
             events = self._mid_peak.step(
                 now,
                 discharge_w,
                 export_w,
                 import_w,
-                self._read_soc_percent(),
+                soc,
                 reserve,
                 None if ceiling_kw is None else ceiling_kw * 1000.0,
                 self._last_own_write(),
@@ -6655,6 +6712,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             for name, rec in events:
                 if name == "open":
+                    try:
+                        tally.peak(day, rec.get("margin_pct"))
+                    except Exception:
+                        _LOGGER.debug("mid peak margin count failed", exc_info=True)
                     try:
                         rec["_price"] = self.current_prices(now)[1]
                     except Exception:
@@ -6673,9 +6734,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         acc = self._mid_peak_day_acc
         if acc.get("day") != day:
             acc.clear()
-            acc.update({"day": day, "count": 0, "export_kwh": 0.0, "eur": 0.0})
+            acc.update(
+                {
+                    "day": day,
+                    "count": 0,
+                    "export_kwh": 0.0,
+                    "eur": 0.0,
+                    "min_margin_pct": None,
+                }
+            )
         kwh = float(rec["export_wh"]) / 1000.0
         acc["count"] += 1
+        m = rec.get("margin_pct")
+        if isinstance(m, int | float):
+            cur = acc.get("min_margin_pct")
+            acc["min_margin_pct"] = m if cur is None else min(cur, m)
         acc["export_kwh"] += kwh
         if isinstance(price, int | float):
             acc["eur"] += kwh * float(price)
