@@ -2616,3 +2616,18 @@ def test_keep_swap_recovery_matrix_never_goes_below_the_applicable_floor(
         assert selector.kept_charge_quarters == 0
     floor = ems_runner._natural_floor_kwh(problem, 0)
     assert all(r[4] >= min(floor, 5.0) - 1e-9 for r in rows)
+
+
+def test_select_records_export_row_trace_only_when_the_plan_exports():
+    """Call site: the selector stores the shadow record next to commanded kW."""
+    exporting = _outcome([_export_step(0, 1.0, 0.8), _export_step(1, 1.0, 0.8)])
+    selector, _ = _select(STEERING_EMS_LP, exporting)
+    trace = selector.export_row_trace
+    assert trace is not None
+    assert trace["row_class"] in ems_runner.EXPORT_ROW_CLASSES
+    assert trace["commanded_battery_kw"] == selector.commanded_battery_kw
+    assert trace["quarter_start"] == "2027-01-05T09:00:00+00:00"
+    selector2, _ = _select(STEERING_EMS_LP, CHARGING)
+    assert selector2.export_row_trace is None
+    selector.discard_plan()
+    assert selector.export_row_trace is None

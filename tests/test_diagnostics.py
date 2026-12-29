@@ -84,6 +84,8 @@ async def test_diagnostics_report_every_documented_section(
         "dashboard",
         "control",
         "dispatch_gap_records",
+        # Shadow record of the running quarter's export row (#4939).
+        "export_row_trace",
         "reserve_decision_log",
         "campaign_booking",
         # Stage B, new in beta.19. What the physical controller measured, what it
@@ -7116,3 +7118,31 @@ def test_execution_block_publishes_margin_fields_and_bins() -> None:
     assert block["post_stop_peak"][0]["reserve_pct"] == 99.0
     assert block["mid_peak_day"]["margin_bins"] == bins
     assert block["mid_peak_day"]["min_margin_pct"] == 0.4
+
+
+def test_export_row_trace_block_has_exactly_the_documented_fields() -> None:
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _export_row_trace
+    from custom_components.alpha_ems_manager.ems_runner import export_row_trace
+
+    now = datetime(2030, 1, 10, 4, 20, tzinfo=UTC)
+    record = export_row_trace([], now, commanded_battery_kw=-2.0)
+    coordinator = SimpleNamespace(
+        ems_shadow=SimpleNamespace(
+            non_steerable_source=SimpleNamespace(export_row_trace=record)
+        )
+    )
+    got = _export_row_trace(coordinator)
+    assert set(got) == {
+        "row_class",
+        "not_executable",
+        "hold_reason",
+        "quarter_decision",
+        "commanded_battery_kw",
+        "quarter_start",
+    }
+    assert "present" not in got
+    assert got["row_class"] == "absent"
+    assert _export_row_trace(SimpleNamespace()) is None
