@@ -159,6 +159,7 @@ from .const import (
     BATTERY_OWNER_MANUAL,
     BATTERY_OWNER_RETURNING,
     BATTERY_POWER_NOISE_FLOOR_W,
+    BOILER_COMFORT_MAX_GAP_S,
     BOOKING_SKIP_NO_OPEN_QUARTER,
     BOOKING_SKIP_NO_OWNERSHIP,
     BOOKING_SKIP_NOT_MEASURABLE,
@@ -218,6 +219,7 @@ from .const import (
     CONF_BOILER_KWH_DAY_OVERRIDE,
     CONF_BOILER_PLANNING_ENABLED,
     CONF_BOILER_POWER_MAX_KW,
+    CONF_BOILER_T_MIN_C,
     CONF_BOILER_TEMPERATURE_ENTITY,
     CONF_CALENDAR_LIFE_YEARS,
     CONF_CONTRACT_ID,
@@ -351,6 +353,7 @@ from .const import (
     DEFAULT_BATTERY_WARRANTY_CYCLES,
     DEFAULT_BATTERY_WEAR_BASIS,
     DEFAULT_BOILER_POWER_MAX_KW,
+    DEFAULT_BOILER_T_MIN_C,
     DEFAULT_CALENDAR_LIFE_YEARS,
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
@@ -3778,6 +3781,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.legionella_tracker = LegionellaTracker()
         #: The one filter of the boiler temperature (sampling and planner).
         self.boiler_temp_filter = BoilerTempFilter()
+        self._comfort_last_credit: datetime | None = None
         self._role_accumulators: dict[str, QuarterAccumulator] = {}
         #: Measured battery power, integrated so Stage B can read delivered energy
         #: *within* a quarter rather than waiting for one to close.
@@ -6206,6 +6210,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         moment = dt_util.as_local(now)
         self._sample(moment)
+        self._note_boiler_comfort(moment)
         self._arm_mid_sampler()
         self._step_battery_owner(reading=True)
         # **So an ungraceful restart has something to resume. beta.54.** Kept in
@@ -15936,6 +15941,42 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 state.state, state.attributes.get("unit_of_measurement")
             )
         )
+
+    def _note_boiler_comfort(self, moment: datetime) -> None:
+        """Count shadow comfort seconds from the filtered boiler temperature.
+
+        Only a sample the shared filter accepted credits time (a held-back
+        outlier never does): the seconds since the previous credit, capped at
+        ``BOILER_COMFORT_MAX_GAP_S``, go to the day's covered seconds and, under
+        ``boiler_t_min_c``, to its below seconds. Counting only; never raises.
+        """
+        try:
+            last = self._comfort_last_credit
+            if (
+                self.filtered_boiler_temp_c(
+                    getattr(self.config, "boiler_temperature_entity", None)
+                )
+                is None
+                or not self.boiler_temp_filter.last_accepted
+            ):
+                return
+            self._comfort_last_credit = moment
+            if last is None or moment <= last:
+                return
+            gap = min((moment - last).total_seconds(), BOILER_COMFORT_MAX_GAP_S)
+            t_min = float(
+                entry_options(self).get(CONF_BOILER_T_MIN_C, DEFAULT_BOILER_T_MIN_C)
+            )
+            value = self.boiler_temp_filter.value
+            below = gap if value is not None and value < t_min else 0.0
+            tz = dt_util.get_default_time_zone()
+            record = self.store.get_or_create(
+                moment.date(), tz, source_tag=self._source_tag
+            )
+            record.note_comfort(gap, below)
+            self.store.schedule_save()
+        except Exception:  # counting must never disturb sampling
+            _LOGGER.debug("boiler comfort counter skipped", exc_info=True)
 
     def _read_boiler_temp_c(self) -> float | None:
         """Return the configured boiler water temperature in Celsius, or ``None``.

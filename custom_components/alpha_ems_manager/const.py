@@ -1571,6 +1571,12 @@ BOILER_TEMP_RANGE_C: Final = (0.0, 100.0)
 BOILER_TEMP_JUMP_K: Final = 8.0
 BOILER_TEMP_FILTER_SAMPLES: Final = 3
 BOILER_TEMP_AGREE_K: Final = 2.0
+#: Shadow comfort counter: an accepted boiler temperature sample credits the
+#: time since the previous accepted one, capped at two safety-sample ticks, so a
+#: silent sensor adds no coverage. Below this share of a settled day covered the
+#: minutes under ``boiler_t_min_c`` are reported unknown, never ok or missing
+#: (``COMFORT_MIN_COVERAGE`` in ``ems/insight/boiler_exit_checks.py``).
+BOILER_COMFORT_MAX_GAP_S: Final = 2 * SAFETY_SAMPLE_SECONDS
 STEERING_OPTIONS: Final = (
     STEERING_EMS_LP,
     STEERING_ALPHAESS_OWN,

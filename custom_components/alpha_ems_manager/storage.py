@@ -355,6 +355,14 @@ class DayRecord:
     #: "single_device": bool | None}``. Set once when the record is created and
     #: never rewritten; ``None`` on a day stored before the tag existed.
     source_tag: dict[str, Any] | None = None
+    #: Shadow comfort counters for the boiler, in seconds: ``comfort_covered_s``
+    #: is the time covered by accepted (filter-passed) water temperature
+    #: samples, ``comfort_below_s`` the part of it spent under ``t_min``.
+    #: Counting only; nothing steers on them. Additive and optional: ``None`` on
+    #: a day stored before they existed or without a sensor, omitted from the
+    #: document then, and kept with the day record (same retention).
+    comfort_below_s: float | None = None
+    comfort_covered_s: float | None = None
 
     def __post_init__(self) -> None:
         """Size the parallel lists to the day's real interval count."""
@@ -387,6 +395,15 @@ class DayRecord:
             if len(planned) < count:
                 planned.extend([None] * (count - len(planned)))
             self.boiler_planned_kwh = planned[:count]
+
+    def note_comfort(self, covered_s: float, below_s: float) -> None:
+        """Add covered seconds and the seconds of them spent below ``t_min``."""
+        if not (math.isfinite(covered_s) and math.isfinite(below_s)):
+            return
+        covered_s = max(0.0, covered_s)
+        below_s = min(max(0.0, below_s), covered_s)
+        self.comfort_covered_s = (self.comfort_covered_s or 0.0) + covered_s
+        self.comfort_below_s = (self.comfort_below_s or 0.0) + below_s
 
     def note_boiler_plan(
         self,
@@ -783,6 +800,10 @@ class DayRecord:
                 payload["bpa"] = self.boiler_planned_at
         if self.boiler_components is not None:
             payload["bc"] = dict(self.boiler_components)
+        if self.comfort_covered_s is not None:
+            # Omitted while absent: older documents stay identical.
+            payload["cc"] = round(self.comfort_covered_s, 1)
+            payload["cb"] = round(self.comfort_below_s or 0.0, 1)
         if self.source_tag is not None:
             # Omitted while absent: an untagged record serialises as before.
             payload["st"] = dict(self.source_tag)
@@ -866,6 +887,12 @@ class DayRecord:
                 planned_at if isinstance(planned_at, str) else None
             )
         record.boiler_components = _boiler_components(raw.get("bc")) or None
+        # Absent before the comfort counters existed; None, never 0.
+        covered = _non_negative_seconds(raw.get("cc"))
+        if covered is not None:
+            record.comfort_covered_s = covered
+            below = _non_negative_seconds(raw.get("cb")) or 0.0
+            record.comfort_below_s = min(below, covered)
         # Absent on every document written before the per-role series existed.
         for role, key in ROLE_KEYS.items():
             if key in raw:
@@ -892,6 +919,14 @@ class DayRecord:
         else:
             record.ev_expected = [False] * count
         return record
+
+
+def _non_negative_seconds(raw: Any) -> float | None:
+    """A finite non-negative number of seconds, else ``None``."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    value = float(raw)
+    return value if math.isfinite(value) and value >= 0 else None
 
 
 def _opening_valuation(raw: Any) -> dict[str, Any] | None:
