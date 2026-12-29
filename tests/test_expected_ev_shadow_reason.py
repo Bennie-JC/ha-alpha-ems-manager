@@ -419,3 +419,16 @@ def test_connected_car_attributes_have_exactly_the_pre_change_keys(key):
         assert attrs.get("unavailable_reason") is None
     else:  # an empty value here is not about the connection
         assert attrs.get("unavailable_reason") != "not_connected"
+
+
+@pytest.mark.parametrize("key", _KEYS)
+def test_connected_car_values_and_attributes_equal_before_and_after(key, monkeypatch):
+    """AC-4: the pre-change path (status marking off) equals the current one."""
+    description = _description(key)
+    after_value = description.value_fn(_plan_coordinator(_CONNECTED))
+    after_attrs = description.attributes_fn(_plan_coordinator(_CONNECTED))
+    monkeypatch.setattr(sensor_module, "_mark_ev_status", lambda *a, **k: None)
+    before_value = description.value_fn(_plan_coordinator(_CONNECTED))
+    before_attrs = description.attributes_fn(_plan_coordinator(_CONNECTED))
+    assert after_value == before_value
+    assert after_attrs == before_attrs
