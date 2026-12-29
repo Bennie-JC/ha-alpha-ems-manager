@@ -1530,8 +1530,14 @@ MIN_BOILER_VOLUME_L: Final = 50
 MAX_BOILER_VOLUME_L: Final = 1000
 MIN_BOILER_TEMP_C: Final = 30
 MAX_BOILER_TEMP_C: Final = 85
-#: Constants of the boiler input (not options). The bridge plans no legionella
-#: deadline, so ``legionella_by_step`` stays ``None``.
+#: Constants of the boiler input (not options). The bridge does plan a legionella
+#: deadline: ``legionella_by_step`` (boiler_legionella.py) is the later of the
+#: step the last cycle plus 7 days falls on and the earliest step the element
+#: can reach this temperature. It is computed in ems_runner.py and handed to
+#: the LP through ``BoilerInputs`` (ems_bridge.py); it is ``None`` only when the
+#: target is unreachable or the due step lies beyond the horizon. The written
+#: setpoint stays within 35-60 C and t_max, so the device's own cycle is not
+#: overridden by the EMS.
 BOILER_LEGIONELLA_MIN_C: Final = 60.0
 #: Estimated extra thermal energy of the device's own legionella run, planned
 #: on its due day so the LP pre-heats in the cheapest or sunniest steps.
