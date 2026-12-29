@@ -130,7 +130,13 @@ def setpoint_readback_check(write_state: Any) -> dict[str, Any]:
             name, STATUS_OK, SRC_WRITER, last_status=status, last_written_c=written
         )
     if status is None and written is None:
-        return _check(name, STATUS_MISSING, SRC_WRITER, reason="writer_never_ran")
+        return _check(
+            name,
+            STATUS_MISSING,
+            SRC_WRITER,
+            reason="writer_never_ran",
+            detail="no write was attempted yet",
+        )
     if status in _FAILED:
         return _check(name, STATUS_MISSING, SRC_WRITER, last_status=status)
     return _check(

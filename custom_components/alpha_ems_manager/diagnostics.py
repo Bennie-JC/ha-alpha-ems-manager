@@ -35,6 +35,7 @@ from .backup_reserve import (
     FINANCIAL_HOLD_MIN_BENEFIT_EUR,
     FINANCIAL_RESTORE_RESERVED_WRITES,
 )
+from .boiler_write import read_setpoint_c, resolve_boiler_entity
 from .const import (
     BATTERY_MAX_SOC_PERCENT,
     BOILER_HEATUP_BANDS_KEY,
@@ -42,6 +43,7 @@ from .const import (
     CALENDAR_AGEING_SHARE,
     CONF_AIRCO_PLANNING_ENABLED,
     CONF_BATTERY_CAPACITY_KWH,
+    CONF_BOILER_DEVICE,
     CONF_BOILER_POWER_MAX_KW,
     CONF_EMERGENCY_KNMI_API_KEY,
     CONF_EMERGENCY_LATITUDE,
@@ -1240,6 +1242,43 @@ def _boiler_energy_decomposition(
     return out
 
 
+def _boiler_readback_capability(coordinator: Any) -> dict[str, Any]:
+    """Read-back capability of the boiler set-point, apart from any write.
+
+    Read only: no service call, nothing written. Every field is None when it
+    cannot be read. ``service_available`` is whether ``water_heater.
+    set_temperature`` is registered; the service itself is still unconfirmed on
+    hardware (docs/en/boiler-hardware-confirmation.md).
+    """
+    out: dict[str, Any] = {
+        "service_available": None,
+        "temperature_attribute_readable": None,
+        "last_read_c": None,
+        "last_verify_status": None,
+    }
+    with contextlib.suppress(Exception):
+        out["service_available"] = bool(
+            coordinator.hass.services.has_service("water_heater", "set_temperature")
+        )
+    try:
+        entity = resolve_boiler_entity(
+            coordinator.hass,
+            str(ev_options(coordinator).get(CONF_BOILER_DEVICE) or ""),
+        )
+        if entity is not None:
+            value = read_setpoint_c(coordinator.hass, entity)
+            out["last_read_c"] = value
+            out["temperature_attribute_readable"] = value is not None
+    except Exception:
+        pass
+    try:
+        result = coordinator.ems_shadow.boiler_write.last_result
+        out["last_verify_status"] = None if result is None else result.status
+    except Exception:
+        pass
+    return out
+
+
 def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
     """Why the plan does or does not hold a boiler row. Read only, no entity ids.
 
@@ -1295,6 +1334,7 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
             else None
         ),
         "settlement_7d": _boiler_settlement_7d(coordinator),
+        "readback_capability": _boiler_readback_capability(coordinator),
         "draw_profile": boiler_draw_profile_summary(),
         "energy_decomposition": _boiler_energy_decomposition(
             coordinator, runner, summary, planned
