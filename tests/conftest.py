@@ -828,8 +828,7 @@ def strict_service_domains(hass: HomeAssistant, monkeypatch):
     assert not violations, f"calls to unregistered services: {violations}"
 
 
-@pytest.fixture
-def no_real_clock_quarter_tick(monkeypatch: pytest.MonkeyPatch) -> None:
+def _drop_real_clock_timers(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the real-clock quarter tick out of a test that pins its own clock.
 
     Setup registers ``_handle_quarter_boundary`` on the *real* clock (minute 0, 15,
@@ -879,3 +878,23 @@ def no_real_clock_quarter_tick(monkeypatch: pytest.MonkeyPatch) -> None:
         "async_track_time_interval",
         drop_handler(interval, "_handle_safety_sample", 0),
     )
+
+
+@pytest.fixture
+def no_real_clock_quarter_tick(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Explicit form of the drop that ``_no_real_clock_timers`` applies by default."""
+    _drop_real_clock_timers(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_clock_timers(request: pytest.FixtureRequest, monkeypatch) -> None:
+    """Drop the three real-clock registrations in every real-clock test.
+
+    Exempt: a test that requests ``freezer`` (it advances the pinned clock through
+    the live registrations) or carries the ``real_clock_timers`` marker.
+    """
+    if "freezer" in request.fixturenames:
+        return
+    if request.node.get_closest_marker("real_clock_timers"):
+        return
+    _drop_real_clock_timers(monkeypatch)
