@@ -18,7 +18,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Final
 
 import numpy as np
 from homeassistant.helpers.event import async_call_later
@@ -9963,6 +9963,68 @@ def lp_export_target(
     }
 
 
+#: ``row_class`` values of ``export_row_trace`` (one set for code, diagnostics, tests).
+ROW_CLASS_ABSENT = "absent"
+ROW_CLASS_MODELLED_PRICE = "modelled_price"
+ROW_CLASS_LEADING_RUN = "leading_run"
+ROW_CLASS_NOT_EXECUTABLE = "not_executable"
+ROW_CLASS_NONE = "none"
+EXPORT_ROW_CLASSES: Final = (
+    ROW_CLASS_ABSENT,
+    ROW_CLASS_MODELLED_PRICE,
+    ROW_CLASS_LEADING_RUN,
+    ROW_CLASS_NOT_EXECUTABLE,
+    ROW_CLASS_NONE,
+)
+
+
+def export_row_trace(
+    rows: Iterable[RowSpec],
+    now: datetime,
+    modelled_starts: frozenset[datetime] = frozenset(),
+    commanded_battery_kw: float | None = None,
+) -> dict[str, Any]:
+    """Classify the running quarter's row as ``lp_export_target`` sees it.
+
+    Shadow only: reads, never mutates, feeds nothing but diagnostics. The caller
+    uses it when the plan step of the running quarter exports. ``row_class``:
+    ``absent`` (no row), ``modelled_price`` (marked), ``leading_run`` (executable
+    export row cut by ``_leading_run``), ``not_executable`` (another reason, see
+    ``hold_reason``) or ``none`` (published as an executable export row).
+    """
+    rows = tuple(rows)
+    rows, _ = mark_modelled_rows(rows, modelled_starts, (ACTION_EXPORT,))
+    row = next((r for r in rows if r.start <= now < r.end), None)
+    record: dict[str, Any] = {
+        "row_class": ROW_CLASS_ABSENT,
+        "not_executable": None,
+        "hold_reason": None,
+        "quarter_decision": None,
+        "commanded_battery_kw": commanded_battery_kw,
+        "quarter_start": _quarter_floor(now).isoformat(),
+    }
+    if row is None:
+        return record
+    decision = row.decision
+    record["not_executable"] = row.not_executable
+    record["hold_reason"] = row.hold_reason or (
+        decision.hold_reason if decision is not None else None
+    )
+    record["quarter_decision"] = decision.reason if decision is not None else None
+    record["quarter_start"] = row.start.isoformat()
+    if row.not_executable == "modelled_price":
+        record["row_class"] = ROW_CLASS_MODELLED_PRICE
+    elif row.not_executable or row.action != ACTION_EXPORT:
+        record["row_class"] = ROW_CLASS_NOT_EXECUTABLE
+    else:
+        executable = [
+            r for r in rows if r.action == ACTION_EXPORT and not r.not_executable
+        ]
+        in_run = row in _leading_run(executable, rows)
+        record["row_class"] = ROW_CLASS_NONE if in_run else ROW_CLASS_LEADING_RUN
+    return record
+
+
 #: Healthy cycles of LP steering before a fallback repair issue is deleted.
 NOTICE_CLEAR_CYCLES = 3
 #: Consecutive ``lp_recovering`` or ``lp_missing`` cycles (one shared count)
@@ -10070,6 +10132,15 @@ def _reserve_held_now(coordinator: Any) -> bool | None:
         if not math.isfinite(soc):
             soc = None
     return reserve_holds_soc(getattr(coordinator, "backup_reserve", None), soc)
+
+
+def _plan_exports(plan: Any, anchor: datetime, now: datetime) -> bool:
+    """Does the plan step covering ``now`` export to the grid? Never raises."""
+    try:
+        index = int((now - anchor) / timedelta(minutes=15))
+        return float(plan.steps[index].export_kwh) > 1e-9
+    except Exception:
+        return False
 
 
 def _commanded_kw(plan: Any, anchor: datetime, now: datetime) -> float | None:
@@ -10289,6 +10360,9 @@ class LiveSelector:
         #: Battery power (kW, charge positive) of the LP step of the last
         #: ``select``; ``None`` unless the LP was chosen. Diagnostics only.
         self.commanded_battery_kw: float | None = None
+        #: Shadow record of the running quarter's export row (``export_row_trace``),
+        #: set when the plan step exports; ``None`` otherwise. Diagnostics only.
+        self.export_row_trace: dict[str, Any] | None = None
         #: Battery power (kW, unsigned) the frozen decision of the quarter
         #: covering ``now`` executes: ``0.0`` when that quarter executes nothing
         #: (a hold, or a step below the minimum delivery); ``None`` when no
@@ -10515,6 +10589,7 @@ class LiveSelector:
         self._prev_charge_starts = frozenset()
         self._prev_charge_kwh = {}
         self.commanded_battery_kw = None
+        self.export_row_trace = None
         self.executed_step_kw = None
         self.current_row_action = None
         self.current_row_start = None
@@ -11184,6 +11259,7 @@ class LiveSelector:
         self.precautionary_blocked_count = 0
         self.purchase_class_counts = _empty_purchase_counts()
         self.commanded_battery_kw = None
+        self.export_row_trace = None
         self.executed_step_kw = None
         self.current_row_action = None
         self.current_row_start = None
@@ -11372,6 +11448,16 @@ class LiveSelector:
             # publishes nothing and nothing else may charge against it.
             self.source = SOURCE_LP
             self.commanded_battery_kw = _commanded_kw(outcome.plan, anchor, now)
+            self.export_row_trace = (
+                export_row_trace(
+                    rows,
+                    now,
+                    guard.modelled_starts if guard is not None else frozenset(),
+                    self.commanded_battery_kw,
+                )
+                if _plan_exports(outcome.plan, anchor, now)
+                else None
+            )
             self.executed_step_kw = _executed_kw(rows, now)
             self.current_row_action, self.current_row_start = _row_at(rows, now)
             self.current_row_reason = _row_reason_at(rows, now)
