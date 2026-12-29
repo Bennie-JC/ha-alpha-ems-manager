@@ -309,6 +309,20 @@ from .storage import (
 from .weather_select import learned_sigma_table
 
 
+def _plan_publications_block(coordinator: Any) -> dict[str, Any]:
+    """Return the in-memory plan publication log (record-only, read-only).
+
+    ``{"available": False, "reason": ...}`` when the log is absent or raises.
+    """
+    try:
+        log = getattr(coordinator, "plan_publication_log", None)
+        if log is None:
+            return {"available": False, "reason": "no_plan_publication_log"}
+        return log.as_dict()
+    except Exception:
+        return {"available": False, "reason": "plan_publication_log_error"}
+
+
 def _execution_block(coordinator: Any) -> dict[str, Any]:
     """Return the ``execution`` block plus the last stops, without a republish.
 
@@ -5643,6 +5657,9 @@ async def async_get_config_entry_diagnostics(
         # release. A dict rather than another list entry, so the section ceiling is
         # untouched.
         "execution": _execution_block(coordinator),
+        # Bounded in-memory log of published plan targets (record-only); empty
+        # after a restart. Field names: docs/ems-ng/PLAN_PUBLICATIONS_FIELDS.md.
+        "plan_publications": _plan_publications_block(coordinator),
         # Executed explicit hold quarters: written command against the read-back
         # (#2718). In memory, at most 96, oldest first.
         "quarter_history": _quarter_history_block(coordinator),
