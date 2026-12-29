@@ -304,6 +304,8 @@ SHADOW_LOG_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.shadow_log"
 SHADOW_LOG_STORAGE_VERSION: Final = 1
 SHADOW_LOG_SAVE_DELAY: Final = 30
 SHADOW_LOG_RETENTION_DAYS: Final = 14
+#: Days of the diagnostics boiler export: every day the shadow log keeps.
+BOILER_EXPORT_MAX_DAYS: Final = SHADOW_LOG_RETENTION_DAYS
 #: Hard cap of the serialised document (14 days x 96 x 3 rows is about 280 KB).
 SHADOW_LOG_MAX_BYTES: Final = 384 * 1024
 DECISION_DAY_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.decision_days"
