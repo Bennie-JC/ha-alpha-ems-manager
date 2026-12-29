@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import timedelta
 from unittest import mock
 
 import pytest
@@ -218,3 +219,80 @@ async def test_positive_control_without_a_quarter_the_direction_gate_zeroes_the_
     assert decision.required_kw == pytest.approx(2.371)
     assert decision.calculated_kw == 0.0 and decision.applied_kw == 0.0
     assert _trace_reason(c) == (DISPATCH_LIMIT_DIRECTION_GATE, 0.0)
+
+
+#: The 23 h campaign shape: planned export of -7 kW then -5.17 kW per quarter.
+LONG_PLAN = {(19, 15): 1.75, (19, 30): 1.2925}
+#: A later planned row (19:45) so the campaign still has about 3.9 kWh to deliver.
+LATER_ROW = {(19, 45): 0.9}
+
+
+async def _evening_long_window(hass, config_data, frank, surface):
+    """The evening shape with a campaign window of about 23 h (option left at default)."""
+    c, box = await setup(hass, config_data, frank, surface, None)
+    c.config = replace(c.config, execution_single_authority=True)
+    window_end = t(18, 15) + timedelta(days=1)
+    first_running = t(19, 15)
+    assert window_end - first_running == timedelta(hours=23)
+    box["targets"] = (
+        pub(
+            t(18, 0),
+            window_end,
+            {t(*key): kwh for key, kwh in (LONG_PLAN | LATER_ROW).items()},
+            "net_export",
+            "A",
+            campaign_id="camp-A",
+        ),
+    )
+    box["completed"] = True
+    view = _export_view(
+        t(18, 0), kwh=(1.0,) * 5 + (*LONG_PLAN.values(), *LATER_ROW.values(), 1.0)
+    )
+    c.lp_plan_view = lambda: view
+    await refresh(hass, c, surface, t(17, 45, 5))
+    await refresh(hass, c, surface, t(18, 0, 5))
+    return c
+
+
+#: Observed per running quarter: (planned kW, rolling kW, required kW of the row path).
+LONG_OBSERVED = {(19, 15): (7.0, 0.17, 7.59), (19, 30): (5.17, 0.17, 5.61)}
+
+
+@pytest.mark.parametrize("quarter", list(LONG_PLAN), ids=["19:15", "19:30"])
+async def test_long_window_command_follows_the_plan_row_not_the_rolling_figure(
+    quarter, hass: HomeAssistant, config_data, source_entities, frank, live_surface
+):
+    """23 h campaign window (18:00 to 18:15 next day), option at its default (ON).
+
+    Outcome pinned: the command FOLLOWS THE PLAN ROW (-7 kW, then -5.17 kW), not the
+    rolling campaign figure. The executed quarter path decides with the row's
+    required power (7.59 / 5.61 kW) and the commanded 5.0 kW is the inverter
+    discharge limit, far above ``rolling_required_kw`` (0.17 kW here, from
+    ``remaining_kwh / remaining_window_hours``, about 3.9 kWh over about 23 h).
+    """
+    set_absorbing_snapshot(hass)
+    c = await _evening_long_window(hass, config_data, frank, live_surface)
+    assert c.config.export_running_quarter_row is True  # the default, not overridden
+    with spies() as (fallback, gate, intent):
+        for key in [(18, 15), (18, 30), (18, 45), (19, 0), (19, 15), (19, 30)]:
+            _idle(c)
+            await refresh(hass, c, live_surface, t(*key, 5))
+            if key == quarter:
+                break
+        await tick(hass, c, live_surface, t(*quarter, 70))
+    plan_kw, rolling_kw, required_kw = LONG_OBSERVED[quarter]
+    power = c.control_report["execution"]["power"]
+    target = c.control_report["execution"]
+    assert c._quarter is not None and c._quarter.intent == "net_export"
+    assert c._quarter.initial_desired_grid_kw == pytest.approx(-plan_kw)
+    _nothing_entered_the_fallback(fallback, gate)
+    decision = intent[-1][1]
+    assert decision.required_kw == pytest.approx(required_kw, abs=0.05)
+    assert power["rolling_required_kw"] == pytest.approx(rolling_kw, abs=0.005)
+    assert round(power["rolling_required_kw"], 2) == 0.17
+    assert decision.applied_kw == pytest.approx(5.0)  # inverter limit, not 0.17
+    assert c._applied_setpoint_kw == pytest.approx(5.0)
+    assert decision.applied_kw > 10 * power["rolling_required_kw"]
+    assert target["window_start"] == t(18, 0).isoformat()
+    window_end = t(18, 15) + timedelta(days=1)
+    assert target["window_end"] == window_end.isoformat()
