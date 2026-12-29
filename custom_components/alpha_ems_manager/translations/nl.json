@@ -2006,6 +2006,14 @@
           "input_problem": "Ontbrekende of ongeldige invoer"
         }
       },
+      "ev_connection_status": {
+        "name": "Aansluiting auto",
+        "state": {
+          "connected": "Aangesloten",
+          "not_connected": "Niet aangesloten",
+          "no_data": "Lader levert geen gegevens"
+        }
+      },
       "ev_status": {
         "name": "Status auto laden",
         "state": {

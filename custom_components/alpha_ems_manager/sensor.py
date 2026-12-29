@@ -166,6 +166,7 @@ from .const import (
     SENSOR_EMERGENCY_SOURCES,
     SENSOR_EMERGENCY_WEATHER_WARNINGS,
     SENSOR_EV_CHARGE_PLAN,
+    SENSOR_EV_CONNECTION_STATUS,
     SENSOR_EV_DECISION_REASON,
     SENSOR_EV_EXPECTED_COST,
     SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE,
@@ -227,6 +228,7 @@ from .const import (
 from .coordinator import AlphaEmsCoordinator
 from .data_provider.measured import measured_load_today
 from .data_provider.reasons import (
+    REASON_CHARGER_NO_DATA,
     REASON_DESTINATION_EXPLANATION_MISSING,
     REASON_EV_SHADOW_ONLY,
     REASON_NOT_CONNECTED,
@@ -341,6 +343,7 @@ from .sensor_provider import (
     _applied_wear_rate_now,
     battery_efficiency,
     device_investments,
+    ev_no_data,
     ev_not_connected,
     household_load_today,
     measured_sealed_days,
@@ -1090,11 +1093,23 @@ def _destination_reason(coordinator: AlphaEmsCoordinator) -> dict[str, str]:
 
 
 def _destination_value(coordinator: AlphaEmsCoordinator) -> str | None:
+    if ev_not_connected(coordinator):
+        return _ev_status_text(coordinator, "not_connected")
     found = _destination_explanation(coordinator)
     return None if found is None else found.chosen
 
 
 def _destination_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    attrs = _destination_detail_attributes(coordinator)
+    if ev_not_connected(coordinator):
+        attrs["status"] = "not_connected"
+        attrs["status_text"] = _ev_status_text(coordinator, "not_connected")
+    return attrs
+
+
+def _destination_detail_attributes(
+    coordinator: AlphaEmsCoordinator,
+) -> dict[str, Any]:
     found = _destination_explanation(coordinator)
     result = _shadow_joint_ok(coordinator)
     if found is None or result is None:
@@ -3171,6 +3186,7 @@ def _with_value_reason(
         reason = unavailable_reason(coordinator, key)
     _write_reason(attrs, reason)
     _mark_ev_not_applicable(key, attrs, reason)
+    _mark_ev_status(coordinator, key, attrs, reason)
     return attrs
 
 
@@ -3192,6 +3208,66 @@ def _mark_ev_not_applicable(
     ):
         attrs["applicable"] = False
         attrs["not_applicable_reason"] = EV_NOT_APPLICABLE_REASON
+
+
+#: Connection states of the EV (``ev_connection_status`` state values).
+EV_CONNECTION_STATES: tuple[str, ...] = ("connected", "not_connected", "no_data")
+_EV_STATUS_TEXT: dict[str, tuple[str, str]] = {
+    "not_connected": ("Not connected", "Niet aangesloten"),
+    "no_data": ("Charger delivers no data", "Lader levert geen gegevens"),
+}
+
+
+def _ev_status_text(coordinator: AlphaEmsCoordinator, status: str) -> str:
+    """The status text in the Home Assistant language (nl, else en)."""
+    en, nl = _EV_STATUS_TEXT[status]
+    try:
+        return nl if _decision_language(coordinator) == "nl" else en
+    except AttributeError:
+        return en
+
+
+def _ev_connection_state(coordinator: AlphaEmsCoordinator) -> str | None:
+    """``not_connected``, ``no_data`` or ``connected``; ``None`` without a view."""
+    if ev_not_connected(coordinator):
+        return "not_connected"
+    if ev_no_data(coordinator):
+        return "no_data"
+    return "connected" if _ev_view(coordinator) is not None else None
+
+
+def _mark_ev_status(
+    coordinator: AlphaEmsCoordinator,
+    key: str,
+    attrs: dict[str, Any],
+    reason: dict[str, str] | None,
+) -> None:
+    """Say ``status`` and ``status_text`` on an empty EV sensor."""
+    if reason is None or key not in EV_EXPECTED_KEYS | EV_PLAN_KEYS:
+        return
+    status = {
+        REASON_NOT_CONNECTED: "not_connected",
+        REASON_CHARGER_NO_DATA: "no_data",
+    }.get(reason["code"])
+    if status is not None:
+        attrs["status"] = status
+        attrs["status_text"] = _ev_status_text(coordinator, status)
+
+
+def _ev_connection_status_value(coordinator: AlphaEmsCoordinator) -> str | None:
+    return _ev_connection_state(coordinator)
+
+
+def _ev_connection_status_attributes(
+    coordinator: AlphaEmsCoordinator,
+) -> dict[str, Any]:
+    attrs: dict[str, Any] = {}
+    state = _ev_connection_state(coordinator)
+    if state in _EV_STATUS_TEXT:
+        attrs["status_text"] = _ev_status_text(coordinator, state)
+    return _with_value_reason(
+        coordinator, SENSOR_EV_CONNECTION_STATUS, attrs, _ev_connection_status_value
+    )
 
 
 def _with_reason(
@@ -5486,6 +5562,17 @@ EXPECTATION_BOILER_SENSOR = _expectation_sensor(
     "components_kwh",
     "boiler",
 )
+EV_CONNECTION_STATUS_SENSOR = AlphaEmsSensorDescription(
+    key=SENSOR_EV_CONNECTION_STATUS,
+    name="EV connection status",
+    icon="mdi:ev-plug-type2",
+    device_class=SensorDeviceClass.ENUM,
+    options=list(EV_CONNECTION_STATES),
+    translation_key=SENSOR_EV_CONNECTION_STATUS,
+    value_fn=_ev_connection_status_value,
+    attributes_fn=_ev_connection_status_attributes,
+    unrecorded=True,
+)
 EXPECTATION_EV_SENSOR = _expectation_sensor(
     SENSOR_EXPECTED_EV, "Expected EV need", "mdi:ev-station", "components_kwh", "ev"
 )
@@ -5627,7 +5714,11 @@ def _expectation_descriptions(
         getattr(coordinator, "ev_configured", False)
         or options.get(CONF_EV_CHARGER_ENTITY)
     ):
-        found += (EXPECTATION_EV_SENSOR, *EXPECTATION_EV_DAY_SENSORS)
+        found += (
+            EXPECTATION_EV_SENSOR,
+            *EXPECTATION_EV_DAY_SENSORS,
+            EV_CONNECTION_STATUS_SENSOR,
+        )
     return found
 
 
@@ -5891,6 +5982,7 @@ def _option_gated_sensor_keys() -> frozenset[str]:
             BOILER_LEGIONELLA_NEXT_SENSOR,
             EXPECTATION_EV_SENSOR,
             *EXPECTATION_EV_DAY_SENSORS,
+            EV_CONNECTION_STATUS_SENSOR,
             *(d for d in FORECAST_ERROR_TREND_SENSORS if d.key.endswith("_cop")),
         )
     ) | {SENSOR_NG_START_ADVICE_TIME}

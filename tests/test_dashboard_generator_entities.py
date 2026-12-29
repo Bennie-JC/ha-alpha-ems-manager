@@ -303,3 +303,72 @@ def test_ev_view_skips_ev_plan_sensors_that_were_not_created():
     assert generator_module._source_notes(None, lambda key: key) == []
     with_keys = _cards_text(build_dashboard(FULL, lambda key: f"sensor.x_{key}"))
     assert "ev_charge_plan" in with_keys
+
+
+def _render(template: str, states: dict, attrs: dict) -> str:
+    import jinja2
+
+    env = jinja2.Environment()
+    return env.from_string(template).render(
+        states=lambda entity: states[entity],
+        state_attr=lambda entity, name: attrs.get(entity, {}).get(name),
+    )
+
+
+def test_ev_cards_show_the_status_text_for_an_empty_value():
+    """#4997: the EV plan and expected-EV rows show status_text, not unknown."""
+    config = build_dashboard(FULL, lambda key: f"sensor.x_{key}")
+    ev_view = next(v for v in config["views"] if v["path"] == "ev")
+    text = _cards_text(config)
+    assert "sensor.x_ev_connection_status" in text
+    markdown = [
+        c["content"]
+        for section in ev_view["sections"]
+        for c in section["cards"]
+        if c["type"] == "markdown" and "ev_charge_plan" in c.get("content", "")
+    ]
+    assert markdown, "the EV plan status card is missing"
+    for entity in (
+        "sensor.x_ev_charge_plan",
+        "sensor.x_ev_expected_cost",
+        "sensor.x_ev_expected_soc_at_departure",
+        "sensor.x_expected_ev_need",
+    ):
+        assert entity in markdown[0]
+    empty = {"sensor.x_ev_expected_cost": "unknown"}
+    out = _render(
+        "".join(
+            line
+            for line in markdown[0].split("\n\n")
+            if "sensor.x_ev_expected_cost" in line
+        ),
+        {**dict.fromkeys(("sensor.x_ev_expected_cost",), "5"), **empty},
+        {"sensor.x_ev_expected_cost": {"status_text": "Niet aangesloten"}},
+    )
+    assert "Niet aangesloten" in out
+    filled = _render(
+        next(line for line in markdown[0].split("\n\n") if "expected_cost" in line),
+        {"sensor.x_ev_expected_cost": "1.5"},
+        {"sensor.x_ev_expected_cost": {"status_text": "Niet aangesloten"}},
+    )
+    assert "1.5" in filled
+    assert "Niet aangesloten" not in filled
+
+
+def test_expected_ev_card_prefers_the_status_text_over_the_reason():
+    cards = generator_module._expected_ev_cards(
+        lambda key: f"sensor.x_{key}", lambda key: key, True
+    )
+    content = cards[0]["content"].split("\n\n")[0]
+    empty = _render(
+        content,
+        {"sensor.x_expected_ev_today": "unknown"},
+        {
+            "sensor.x_expected_ev_today": {
+                "status_text": "Not connected",
+                "unavailable_reason_text": "No car is connected.",
+            }
+        },
+    )
+    assert "Not connected" in empty
+    assert "No car is connected" not in empty

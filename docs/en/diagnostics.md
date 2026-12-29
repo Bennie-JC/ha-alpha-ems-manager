@@ -1130,6 +1130,7 @@ The `sensor_states` block lists every sensor of this integration whose state is 
 | Payback sensors | any other code | `fault` |
 | EV plan sensors and the expected EV sensors | `not_connected`, `ev_shadow_only`, `pattern_unreliable` | `expected_empty` |
 | EV plan sensors | `not_configured` | `expected_empty` |
+| EV plan sensors and the expected EV sensors | `charger_no_data` | `fault` |
 | EV plan sensors | `not_planned` | `expected_empty` while the EV is not connected or the EV control stage is `shadow`, otherwise `fault` |
 | `ng_destination_explanation` | `shadow_joint_pending`, `recognition_not_ok`, `no_ev_spec` | `expected_empty` |
 | `ng_destination_explanation` | `destination_explanation_missing`, `shadow_joint_failed` | `fault` |

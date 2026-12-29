@@ -2006,6 +2006,14 @@
           "input_problem": "Missing or invalid input"
         }
       },
+      "ev_connection_status": {
+        "name": "EV connection status",
+        "state": {
+          "connected": "Connected",
+          "not_connected": "Not connected",
+          "no_data": "Charger delivers no data"
+        }
+      },
       "ev_status": {
         "name": "EV Status",
         "state": {

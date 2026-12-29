@@ -121,6 +121,7 @@ EV_PLAN_ENTITY_IDS = (
     "sensor.alpha_ems_expected_ev_need",
     "sensor.alpha_ems_expected_ev_charging_today",
     "sensor.alpha_ems_expected_ev_charging_tomorrow",
+    "sensor.alpha_ems_ev_connection_status",
 )
 
 #: Entity ids of the sample devices in the exported dashboard's devices view.

@@ -228,6 +228,17 @@ _PAYBACK_ROWS: tuple[tuple[str, str, str | None], ...] = (
     (const.SENSOR_PAYBACK_HEAT_PUMP, "payback_heat_pump", "has_heating_cooling"),
 )
 
+#: One row of the expected-EV card: the value, else the EV status text (not
+#: connected / charger delivers no data), else the reason text.
+_EV_ROW = (
+    "**@LABEL@:** {% if states('@E@') in ['unknown', 'unavailable', 'none', ''] -%}"
+    "{{ state_attr('@E@', 'status_text') "
+    "| default(state_attr('@E@', 'unavailable_reason_text'), true) "
+    "| default(state_attr('@E@', 'unavailable_reason'), true) "
+    "| default('@NO_REASON@', true) }}"
+    "{%- else -%}{{ states('@E@') }} @YEARS@{%- endif %}"
+)
+
 #: One value of the investment card: a sensor attribute, or while it is unknown
 #: the reason the sensor reports (``@REASON@`` attribute first, then the sensor's
 #: reason text, then a fixed line). The card never computes or substitutes an amount.
@@ -659,7 +670,7 @@ def _expected_ev_cards(
     """Reason card of the expected-EV day sensors (unknown on purpose, #4535)."""
     rows = [
         _fill(
-            _PAYBACK_ROW,
+            _EV_ROW,
             {
                 "LABEL": t(label),
                 "E": entity,
@@ -682,6 +693,37 @@ def _expected_ev_cards(
             "content": "\n\n".join(rows),
         }
     ]
+
+
+def _ev_plan_status_card(
+    e: Callable[[str], str | None], t: TitleLookup
+) -> dict[str, Any] | None:
+    """Rows of the EV plan sensors: the value, else why there is none."""
+    rows = [
+        _fill(
+            _EV_ROW,
+            {
+                "LABEL": t(label),
+                "E": entity,
+                "NO_REASON": t("expected_ev_no_reason"),
+                "YEARS": unit,
+            },
+        )
+        for key, label, unit in (
+            (const.SENSOR_EV_CHARGE_PLAN, "ev_row_charge_plan", ""),
+            (const.SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE, "ev_row_soc", "%"),
+            (const.SENSOR_EV_EXPECTED_COST, "ev_row_cost", "EUR"),
+            (const.SENSOR_EXPECTED_EV, "ev_row_need", "kWh"),
+        )
+        if (entity := e(key)) is not None
+    ]
+    if not rows:
+        return None
+    return {
+        "type": "markdown",
+        "title": t("card_ev_plan_status"),
+        "content": "\n\n".join(rows),
+    }
 
 
 _ENERGY_QUANTITIES = ("pv", "house", "charge", "discharge", "import", "export")
@@ -1292,7 +1334,7 @@ def build_dashboard(
                 "mdi:ev-station",
                 [
                     _entities(
-                        keys(const.SENSOR_EV_STATUS),
+                        keys(const.SENSOR_EV_STATUS, const.SENSOR_EV_CONNECTION_STATUS),
                         t("card_ev_status"),
                     ),
                     _entities(
@@ -1308,6 +1350,7 @@ def build_dashboard(
                         keys(const.SENSOR_EV_EXPECTED_COST),
                         t("card_ev_expected_cost"),
                     ),
+                    _ev_plan_status_card(e, t),
                     *_source_notes(e(const.SENSOR_EV_CHARGE_PLAN), t),
                 ],
             )

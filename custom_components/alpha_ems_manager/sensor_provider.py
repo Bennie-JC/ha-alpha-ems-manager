@@ -37,6 +37,7 @@ from .data_provider.reasons import (
     REASON_BOILER_INVALID_OPTIONS,
     REASON_BOILER_LEGIONELLA_UNREACHABLE,
     REASON_BOILER_NO_TEMPERATURE_SIGNAL,
+    REASON_CHARGER_NO_DATA,
     REASON_COMPARISON_DISABLED,
     REASON_DESTINATION_EXPLANATION_MISSING,
     REASON_EV_SHADOW_ONLY,
@@ -92,6 +93,7 @@ from .data_provider.reasons import (
 )
 from .data_provider.types import Kind, Reading, reading
 from .ems.energy.load_flow import DEFAULT_TOLERANCE_KWH, assert_sums, separate
+from .ems.ev.plan_view import REASON_INPUT_PROBLEM as _EV_REASON_INPUT_PROBLEM
 from .ems.ev.plan_view import REASON_NOT_CONNECTED as _EV_REASON_NOT_CONNECTED
 from .ems.insight.accounting import NetReturn
 from .ems.insight.return_levels import (
@@ -363,6 +365,9 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     REASON_PLAN_NOT_AVAILABLE: "There is no current plan to take this value from.",
     REASON_NOT_PLANNED: "Nothing is planned for this period.",
     REASON_NOT_CONNECTED: "No car is connected, so there is no EV plan.",
+    REASON_CHARGER_NO_DATA: (
+        "The EV charger delivers no usable data, so there is no EV plan."
+    ),
     REASON_EV_SHADOW_ONLY: (
         "EV charging is only planned in shadow mode, so the live plan holds no "
         "EV need. See the EV charge plan sensor."
@@ -678,6 +683,7 @@ EV_PLAN_KEYS = frozenset(
         "ev_expected_soc_at_departure",
         "ev_expected_cost",
         "expected_ev_need",
+        "ev_connection_status",
     }
 )
 BOILER_PLAN_KEY = "expected_boiler"
@@ -715,6 +721,19 @@ def ev_not_connected(coordinator: Any) -> bool:
     try:
         view = getattr(getattr(coordinator, "ems_shadow", None), "ev_view", None)
         return view is not None and view.reason == _EV_REASON_NOT_CONNECTED
+    except Exception:
+        return False
+
+
+def ev_no_data(coordinator: Any) -> bool:
+    """True while the EV plan view says the charger gives no usable data.
+
+    The plan view's ``input_problem`` bucket (an unmapped or missing charger
+    reason code); never raises.
+    """
+    try:
+        view = getattr(getattr(coordinator, "ems_shadow", None), "ev_view", None)
+        return view is not None and view.reason == _EV_REASON_INPUT_PROBLEM
     except Exception:
         return False
 
@@ -801,6 +820,8 @@ def _plan_sensor_reason(coordinator: Any, key: str) -> str:
         return REASON_NOT_CONFIGURED
     if key != BOILER_PLAN_KEY and ev_not_connected(coordinator):
         return REASON_NOT_CONNECTED
+    if key != BOILER_PLAN_KEY and ev_no_data(coordinator):
+        return REASON_CHARGER_NO_DATA
     return REASON_NOT_PLANNED
 
 
@@ -1018,6 +1039,8 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
     if key in EV_EXPECTED_KEYS:
         if ev_not_connected(coordinator):
             return reason_payload(REASON_NOT_CONNECTED)
+        if ev_no_data(coordinator):
+            return reason_payload(REASON_CHARGER_NO_DATA)
         return reason_payload(REASON_PATTERN_UNRELIABLE)
     if key == START_ADVICE_KEY:
         return reason_payload(_start_advice_reason(coordinator))
