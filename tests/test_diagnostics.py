@@ -6985,3 +6985,22 @@ def test_start_refused_gap_record_key_set_and_ring_size_are_pinned() -> None:
             "zero_setpoint",
         )
     assert len(coordinator.dispatch_gap_report) == MAX_CONTROL_EVENTS_REPORTED
+
+
+def test_execution_block_publishes_margin_fields_and_bins() -> None:
+    """#4884: margin fields and ``margin_bins`` pass through unchanged."""
+    bins = {
+        "lt1": {"seconds": 12.0, "peaks": 1},
+        "1to5": {"seconds": 0.0, "peaks": 0},
+        "ge5": {"seconds": 3.0, "peaks": 0},
+    }
+    entry = {"kind": "mid", "margin_pct": 0.4, "reserve_pct": 99.0}
+    day = {"day": "2026-12-29", "count": 1, "min_margin_pct": 0.4, "margin_bins": bins}
+    shell = SimpleNamespace(
+        control_report=None, post_stop_peak=[entry], mid_peak_day=day
+    )
+    block = diagnostics_module._execution_block(shell)
+    assert block["post_stop_peak"][0]["margin_pct"] == 0.4
+    assert block["post_stop_peak"][0]["reserve_pct"] == 99.0
+    assert block["mid_peak_day"]["margin_bins"] == bins
+    assert block["mid_peak_day"]["min_margin_pct"] == 0.4

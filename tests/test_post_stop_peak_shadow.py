@@ -242,6 +242,8 @@ STOP_FIELDS = {
     "discharge_wh_over_load",
     "export_wh",
     "sign_convention",
+    "margin_pct",
+    "reserve_pct",
 }
 
 
@@ -353,3 +355,39 @@ def test_docs_name_executed_versus_absorbed_export() -> None:
     assert "Uitgevoerde versus geabsorbeerde export" in (
         root / "nl" / "diagnostics.md"
     ).read_text(encoding="utf-8")
+
+
+def test_stop_and_start_records_carry_the_margin_fields() -> None:
+    """#4884 AC-2: margin and reserve taken at the start of the record."""
+    c = make()
+    c._read_soc_percent = lambda: 52.5
+    c._bind_backup_reserve_writer = lambda: SimpleNamespace(
+        fresh_readback_pct=lambda: 50.0
+    )
+    stop(c)
+    start(c)
+    c._read_soc_percent = lambda: 10.0  # later changes do not leak in
+    run_incident(c)
+    recs = {r["kind"]: r for r in c.post_stop_peak}
+    for kind in ("stop", "start"):
+        assert recs[kind]["margin_pct"] == 2.5
+        assert recs[kind]["reserve_pct"] == 50.0
+
+
+def test_stop_record_margin_is_none_when_inputs_are_unknown_or_broken() -> None:
+    """#4884 AC-7: unknown or failing inputs keep the record, margin None."""
+    c = make()  # no SoC reader or writer at all: reads raise
+    stop(c)
+    c._read_soc_percent = lambda: "n/a"
+    c._bind_backup_reserve_writer = lambda: SimpleNamespace(
+        fresh_readback_pct=lambda: 50.0
+    )
+    start(c)
+    run_incident(c)
+    assert len(c.post_stop_peak) == 2
+    for rec in c.post_stop_peak:
+        assert rec["margin_pct"] is None
+    assert {r["kind"]: r["reserve_pct"] for r in c.post_stop_peak} == {
+        "stop": None,
+        "start": 50.0,
+    }

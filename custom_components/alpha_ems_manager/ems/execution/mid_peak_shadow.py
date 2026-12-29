@@ -45,6 +45,81 @@ def _num(value: Any) -> float | None:
     return float(value) if value == value and abs(value) != float("inf") else None
 
 
+MARGIN_BINS = ("lt1", "1to5", "ge5")
+#: Largest gap (s) between two sampler ticks that still counts as time.
+MARGIN_MAX_GAP_S = 5.0
+
+
+def margin_pct(soc: Any, reserve: Any) -> float | None:
+    """Return SoC minus reserve in percentage points, or ``None`` if unknown."""
+    soc_v, reserve_v = _num(soc), _num(reserve)
+    if soc_v is None or reserve_v is None:
+        return None
+    return round(soc_v - reserve_v, 2)
+
+
+def margin_bin(margin: Any) -> str | None:
+    """Return the bin key for a margin in pp (``lt1``, ``1to5``, ``ge5``)."""
+    value = _num(margin)
+    if value is None:
+        return None
+    if value < 1:
+        return "lt1"
+    return "1to5" if value < 5 else "ge5"
+
+
+class MarginTally:
+    """Fixed-size per-local-day tally of sampler seconds and peaks per bin."""
+
+    def __init__(self) -> None:
+        self.day: str | None = None
+        self._last: datetime | None = None
+        self._bins: dict[str, dict[str, float | int]] = {}
+        self._clear()
+
+    def _clear(self) -> None:
+        self._bins = {k: {"seconds": 0.0, "peaks": 0} for k in MARGIN_BINS}
+
+    def _roll(self, day: str) -> None:
+        if self.day != day:
+            self.day = day
+            self._clear()
+            self._last = None
+
+    def tick(self, now: datetime, day: str, margin: Any) -> None:
+        """Add the time since the previous tick to the bin of ``margin``."""
+        self._roll(day)
+        last, self._last = self._last, now
+        key = margin_bin(margin)
+        if last is None or key is None:
+            return
+        gap = (now - last).total_seconds()
+        if 0 < gap <= MARGIN_MAX_GAP_S:
+            self._bins[key]["seconds"] += gap
+
+    def pause(self) -> None:
+        """Forget the previous tick (own dispatch active, sampler off)."""
+        self._last = None
+
+    def peak(self, day: str, margin: Any) -> None:
+        """Count one opened peak record in the bin of ``margin``."""
+        self._roll(day)
+        key = margin_bin(margin)
+        if key is not None:
+            self._bins[key]["peaks"] += 1
+
+    def snapshot(self, day: str) -> dict[str, dict[str, float | int]]:
+        """Return the bins for ``day`` (all zero for another day)."""
+        src = self._bins if self.day == day else None
+        return {
+            k: {
+                "seconds": round(float(src[k]["seconds"]), 1) if src else 0.0,
+                "peaks": int(src[k]["peaks"]) if src else 0,
+            }
+            for k in MARGIN_BINS
+        }
+
+
 class MidPeakTracker:
     """Track at most one open ``mid`` record; pure, no I/O."""
 
@@ -112,6 +187,8 @@ class MidPeakTracker:
                 "soc_after": soc_v,
                 "soc_crossed_reserve": False,
                 "reserve_readback_pct": _num(reserve_pct),
+                "margin_pct": margin_pct(soc_v, reserve_pct),
+                "reserve_pct": _num(reserve_pct),
                 "ceiling_w": ceiling,
                 "sign_convention": {
                     "battery": "negative_is_charge",

@@ -21,7 +21,10 @@ from custom_components.alpha_ems_manager.const import (
 )
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.ems.execution.mid_peak_shadow import (
+    MarginTally,
     MidPeakTracker,
+    margin_bin,
+    margin_pct,
 )
 
 T0 = datetime(2026, 12, 28, 9, 41, 4, tzinfo=UTC)
@@ -238,7 +241,9 @@ def test_helper_exception_never_breaks_the_tick(timer) -> None:
     c = make()
     c._read_soc_percent = MagicMock(side_effect=RuntimeError("boom"))
     drive(c)  # no raise
-    assert c._post_stop_peaks == []
+    # #4884 AC-7: a failing SoC read keeps the record, with an unknown margin
+    [rec] = c._post_stop_peaks
+    assert rec["margin_pct"] is None and rec["soc_before"] is None
 
 
 def test_sampler_arm_and_cancel_lifecycle(timer) -> None:
@@ -284,3 +289,92 @@ def test_last_own_write_classification() -> None:
     assert c._last_own_write()[1] == "dispatch_start"
     c._applied_setpoint_kw = None
     assert c._last_own_write()[1] == "dispatch_stop"
+
+
+# --- margin fields and bins (#4884) ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("margin", "key"),
+    [(0.4, "lt1"), (0.99, "lt1"), (1.0, "1to5"), (3, "1to5"), (5, "ge5"), (50, "ge5")],
+)
+def test_margin_bin_edges(margin, key) -> None:
+    assert margin_bin(margin) == key
+
+
+def test_margin_helpers_handle_unknown_values() -> None:
+    assert margin_bin(None) is None and margin_bin("x") is None
+    assert margin_pct(None, 5.0) is None and margin_pct(50.0, None) is None
+    assert margin_pct("n/a", 5.0) is None and margin_pct(float("nan"), 5.0) is None
+    assert margin_pct(99.4, 99.0) == 0.4
+
+
+def test_mid_record_carries_margin_and_reserve() -> None:
+    rec = closed(run(MidPeakTracker(), SPIKE + QUIET, soc=99.456, reserve=99.0))[0]
+    assert rec["margin_pct"] == 0.46 and rec["reserve_pct"] == 99.0
+    assert rec["reserve_readback_pct"] == 99.0  # existing key unchanged
+
+
+@pytest.mark.parametrize(("soc", "reserve"), [(None, 99.0), (99.4, None), ("x", 99.0)])
+def test_mid_record_margin_none_when_an_input_is_unknown(soc, reserve) -> None:
+    [rec] = closed(run(MidPeakTracker(), SPIKE + QUIET, soc=soc, reserve=reserve))
+    assert rec["margin_pct"] is None
+
+
+def test_margin_tally_bins_seconds_and_peaks_and_resets_on_a_new_day() -> None:
+    t = MarginTally()
+    for s, m in enumerate([0.4, 0.4, 3.0, 50.0, 50.0, None]):
+        t.tick(T0 + timedelta(seconds=s), "d1", m)
+    t.peak("d1", 0.4)
+    t.peak("d1", None)
+    snap = t.snapshot("d1")
+    assert set(snap) == {"lt1", "1to5", "ge5"}
+    assert snap["lt1"] == {"seconds": 1.0, "peaks": 1}
+    assert snap["1to5"] == {"seconds": 1.0, "peaks": 0}
+    assert snap["ge5"] == {"seconds": 2.0, "peaks": 0}
+    assert t.snapshot("d2")["lt1"] == {"seconds": 0.0, "peaks": 0}
+    t.tick(T0 + timedelta(seconds=9), "d2", 0.1)
+    t.tick(T0 + timedelta(seconds=10), "d2", 0.1)
+    assert t.snapshot("d2")["lt1"]["seconds"] == 1.0
+    assert t.snapshot("d1")["lt1"]["seconds"] == 0.0  # old day is gone
+
+
+def test_margin_tally_ignores_long_gaps_and_pauses() -> None:
+    t = MarginTally()
+    t.tick(T0, "d", 0.4)
+    t.tick(T0 + timedelta(seconds=60), "d", 0.4)
+    t.pause()
+    t.tick(T0 + timedelta(seconds=61), "d", 0.4)
+    assert t.snapshot("d")["lt1"]["seconds"] == 0.0
+
+
+def test_coordinator_publishes_margin_bins_and_skips_own_dispatch(
+    timer, monkeypatch
+) -> None:
+    c = make()
+    monkeypatch.setattr(coordinator_module.dt_util, "now", lambda: T0)
+    drive(c)  # soc 99.4, reserve 99.0: margin 0.4 -> bin lt1
+    day = c.mid_peak_day
+    assert day["min_margin_pct"] == 0.4
+    bins = day["margin_bins"]
+    assert bins["lt1"]["peaks"] == 1 and bins["lt1"]["seconds"] >= 30
+    assert bins["1to5"] == {"seconds": 0.0, "peaks": 0}
+    before = bins["lt1"]["seconds"]
+    c._applied_setpoint_kw = -1.0  # own dispatch active: no sample counts
+    for s in range(40, 50):
+        tick(c, s, 0.0, 0.0)
+    assert c.mid_peak_day["margin_bins"]["lt1"]["seconds"] == before
+
+
+def test_coordinator_survives_a_broken_soc_reader(timer, monkeypatch) -> None:
+    c = make()
+    monkeypatch.setattr(coordinator_module.dt_util, "now", lambda: T0)
+
+    def boom():
+        raise RuntimeError("no soc")
+
+    c._read_soc_percent = boom
+    drive(c)
+    [rec] = c.post_stop_peak
+    assert rec["margin_pct"] is None and rec["reserve_pct"] == 99.0
+    assert c.mid_peak_day["margin_bins"]["lt1"]["seconds"] == 0.0
