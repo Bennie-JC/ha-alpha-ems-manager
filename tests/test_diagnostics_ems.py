@@ -929,6 +929,8 @@ async def test_device_demand_block_defaults_and_override(
         "window_count": 0,
         "by_step": None,
         "extra_kwh": {"learned": None, "default": 1.6, "used": 1.6},
+        "cycles": [],
+        "planned_by_ems": None,
     }
     assert block["role_sources_unmapped"] == []
     setup_integration.runtime_data._role_unmapped = ("sensor.x_kwh",)
