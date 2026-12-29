@@ -248,12 +248,14 @@ def _expectations_keys(profile: InstallationProfile) -> list[str]:
 
 def test_expected_card_lists_house_ev_total_per_day_with_ev():
     keys = _expectations_keys(FULL)
-    assert keys[:6] == [
+    assert keys[:8] == [
         const.SENSOR_EXPECTED_BASE_TODAY,
         const.SENSOR_EXPECTED_EV_TODAY,
         const.SENSOR_EXPECTED_LOAD_TODAY,
+        const.SENSOR_EXPECTED_AIRCO_TODAY,
         const.SENSOR_EXPECTED_BASE_TOMORROW,
         const.SENSOR_EXPECTED_EV_TOMORROW,
+        const.SENSOR_EXPECTED_AIRCO_TOMORROW,
         const.SENSOR_EXPECTED_LOAD_TOMORROW,
     ]
 
@@ -262,10 +264,12 @@ def test_expected_card_has_no_ev_entries_without_ev():
     keys = _expectations_keys(BARE)
     assert const.SENSOR_EXPECTED_EV_TODAY not in keys
     assert const.SENSOR_EXPECTED_EV_TOMORROW not in keys
-    assert keys[:4] == [
+    assert keys[:6] == [
         const.SENSOR_EXPECTED_BASE_TODAY,
         const.SENSOR_EXPECTED_LOAD_TODAY,
+        const.SENSOR_EXPECTED_AIRCO_TODAY,
         const.SENSOR_EXPECTED_BASE_TOMORROW,
+        const.SENSOR_EXPECTED_AIRCO_TOMORROW,
         const.SENSOR_EXPECTED_LOAD_TOMORROW,
     ]
 

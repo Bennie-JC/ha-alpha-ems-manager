@@ -6037,6 +6037,7 @@ def _sensor_states_block(coordinator: Any) -> dict[str, Any]:
             sensor_module.EV_CONNECTION_STATUS_SENSOR,
             sensor_module.EXPECTATION_HEATING_COOLING_SENSOR,
             sensor_module.EXPECTATION_BOILER_SENSOR,
+            *sensor_module.EXPECTATION_AIRCO_SENSORS,
             *sensor_module.FORECAST_ERROR_TREND_SENSORS,
         )
     except Exception:
