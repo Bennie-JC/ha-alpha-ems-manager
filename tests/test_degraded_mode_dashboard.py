@@ -48,7 +48,13 @@ EXPECTATION = (
     "expected_net_export",
 )
 ALLOW_LIST = frozenset(
-    {"expected_energy_cost", "ng_net_return_today", "ng_net_return_month"}
+    {
+        "expected_energy_cost",
+        "ng_net_return_today",
+        "ng_net_return_month",
+        "ng_net_return_week",
+        "ng_net_return_year",
+    }
 )
 
 KEYS, _UNMAPPED = verify.dashboard_entities(verify.build_profile("full"))
