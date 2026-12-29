@@ -2098,6 +2098,7 @@ def _write_feasibility_block(coordinator: Any) -> dict[str, Any]:
         },
         "lp_shadow": None,
         "evening_hold_probe": None,
+        "planner_variant_shadow": None,
     }
     shadow = getattr(coordinator, "write_feasibility_shadow", None)
     if isinstance(shadow, dict):
@@ -2107,6 +2108,7 @@ def _write_feasibility_block(coordinator: Any) -> dict[str, Any]:
                 "hold_gate_benefit_shadow",
                 "lp_shadow",
                 "evening_hold_probe",
+                "planner_variant_shadow",
             ):
                 block[key] = shadow[key]
     record = getattr(getattr(coordinator, "ems_shadow", None), "write_budget", None)
@@ -2147,7 +2149,19 @@ def _write_feasibility_block(coordinator: Any) -> dict[str, Any]:
     block["evening_hold_probe"] = _evening_hold_probe_block(
         getattr(getattr(coordinator, "ems_shadow", None), "evening_hold_probe", None)
     )
+    block["planner_variant_shadow"] = _planner_variant_shadow_block(
+        getattr(
+            getattr(coordinator, "ems_shadow", None), "planner_variant_shadow", None
+        )
+    )
     return block
+
+
+def _planner_variant_shadow_block(record: Any) -> dict[str, Any] | None:
+    """Numbers-only copy of the shadow planner variants; ``None`` without a run."""
+    if not isinstance(record, dict):
+        return None
+    return {key: record.get(key) for key in ("pricing_basis", "variants")}
 
 
 def _evening_hold_probe_block(record: Any) -> dict[str, Any] | None:

@@ -1,0 +1,346 @@
+"""Shadow planner variants (option ``planner_variant_shadow``, default off).
+
+Synthetic data only. Mode: shadow: the variants never change the plan.
+"""
+
+from __future__ import annotations
+
+import ast
+import threading
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from custom_components.alpha_ems_manager import ems_runner
+from custom_components.alpha_ems_manager.const import (
+    CONF_PLANNER_VARIANT_SHADOW,
+    DEFAULT_PLANNER_VARIANT_SHADOW,
+)
+from custom_components.alpha_ems_manager.diagnostics import _write_feasibility_block
+from custom_components.alpha_ems_manager.ems.assets.battery import (
+    BatterySpec,
+    EfficiencyBand,
+)
+from custom_components.alpha_ems_manager.ems.insight import variant_shadow
+from custom_components.alpha_ems_manager.ems.insight.variant_shadow import (
+    MAX_LISTED_QUARTERS,
+    VARIANTS,
+    VariantContext,
+    VariantSkip,
+    run_variants,
+)
+from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
+from custom_components.alpha_ems_manager.ems_bridge import solve_joint_gated
+
+from ..lp_scenario_helpers import make_problem
+
+N = 48
+CTX = VariantContext(0.01, 0.02, "winter", 1.0)
+
+
+def _problem():
+    bat = BatterySpec(
+        capacity_kwh=10.0,
+        min_soc_frac=0.2,
+        max_soc_frac=1.0,
+        max_charge_kw=4.0,
+        max_discharge_kw=4.0,
+        bands=(EfficiencyBand(4.0, 0.95, 0.95),),
+    )
+    price = [0.10] * 16 + [0.35] * 16 + [0.20] * 16
+    return make_problem(price, [0.04] * N, [0.3] * N, [0.0] * N, bat, 5.0)
+
+
+def _same(problem, ctx):
+    return problem
+
+
+def _shifted(problem, ctx):
+    return replace(problem, import_price=[p * 3 for p in problem.import_price])
+
+
+def _boom(problem, ctx):
+    raise RuntimeError("builder failed")
+
+
+def _solve(p):
+    return solve_joint_gated(p, time_limit_s=10.0)
+
+
+def test_default_is_off_and_registry_has_no_live_variant() -> None:
+    assert DEFAULT_PLANNER_VARIANT_SHADOW is False
+    assert CONF_PLANNER_VARIANT_SHADOW == "planner_variant_shadow"
+    assert VARIANTS == {}
+
+
+def test_self_check_variant_records_numbers_and_no_difference() -> None:
+    problem = _problem()
+    base = _solve(problem)
+    record = run_variants(problem, base, CTX, _solve, {"self_check": _same})
+    entry = record["variants"]["self_check"]
+    assert entry["status"] == "ok"
+    assert entry["quarters_differing"] == 0
+    assert entry["differing_quarters"] == []
+    assert isinstance(entry["solve_s"], float)
+    assert abs(entry["euro"]["delta_eur"]) < 1e-6
+    assert record["pricing_basis"] == "mean(export_prices)"
+
+
+def test_changed_variant_lists_differing_quarters_up_to_the_cap() -> None:
+    problem = _problem()
+    base = _solve(problem)
+    entry = run_variants(problem, base, CTX, _solve, {"v": _shifted})["variants"]["v"]
+    assert entry["status"] == "ok"
+    assert entry["quarters_differing"] >= 0
+    assert len(entry["differing_quarters"]) <= MAX_LISTED_QUARTERS
+    for row in entry["differing_quarters"]:
+        assert len(row) == 3
+
+
+def test_raising_solve_or_builder_is_an_error_record_and_others_stay() -> None:
+    problem = _problem()
+    base = _solve(problem)
+    calls = []
+
+    def solve(p):
+        calls.append(p)
+        if len(calls) == 1:
+            raise TimeoutError("limit")
+        return _solve(p)
+
+    record = run_variants(
+        problem, base, CTX, solve, {"a": _same, "b": _same, "c": _boom}
+    )["variants"]
+    assert record["a"]["status"] == "error" and record["a"]["euro"] is None
+    assert record["b"]["status"] == "ok"
+    assert record["c"]["status"] == "error"
+    assert len(calls) == 2  # the failing builder never reached the solver
+
+
+def test_skip_is_recorded_without_a_solve() -> None:
+    problem = _problem()
+    calls = []
+    record = run_variants(
+        problem,
+        _solve(problem),
+        CTX,
+        lambda p: calls.append(p),
+        {"s": lambda p, c: VariantSkip("not applicable")},
+    )["variants"]["s"]
+    assert record["status"] == "skipped" and record["reason"] == "not applicable"
+    assert calls == []
+
+
+def test_one_solve_per_variant() -> None:
+    problem = _problem()
+    base = _solve(problem)
+    calls = []
+
+    def solve(p):
+        calls.append(p)
+        return base
+
+    run_variants(problem, base, CTX, solve, {"a": _same, "b": _shifted})
+    assert len(calls) == 2
+
+
+def test_record_is_numbers_only() -> None:
+    problem = _problem()
+    record = run_variants(problem, _solve(problem), CTX, _solve, {"a": _same})
+
+    def walk(v):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                assert isinstance(k, str)
+                walk(x)
+        elif isinstance(v, list | tuple):
+            for x in v:
+                walk(x)
+        else:
+            assert v is None or isinstance(v, bool | int | float | str)
+
+    walk(record)
+
+
+# --- import guard (AC-6) -------------------------------------------------------
+
+FORBIDDEN = (
+    "backup_reserve",
+    "coordinator",
+    "execution",
+    "dispatch",
+    "writer",
+    "register",
+    "ems_runner",
+    "ems_bridge",
+)
+
+
+def test_module_imports_nothing_from_writers_reserve_or_execution() -> None:
+    source = Path(variant_shadow.__file__).read_text()
+    tree = ast.parse(source)
+    names: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names += [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            base = "." * node.level + (node.module or "")
+            names.append(base)
+            names += [f"{base}.{a.name}" for a in node.names]
+    for name in names:
+        assert not any(bad in name for bad in FORBIDDEN), name
+    for token in ("0x0712", "0x084F", "0x0850", "cutoff"):
+        assert token not in source
+
+
+# --- real call site: ShadowRunner ----------------------------------------------
+
+
+def _coordinator(**cfg):
+    jobs = []
+
+    async def _job(fn, *args):
+        jobs.append(threading.current_thread())
+        return fn(*args)
+
+    return SimpleNamespace(
+        config=SimpleNamespace(**cfg),
+        hass=SimpleNamespace(async_add_executor_job=_job),
+        jobs=jobs,
+    )
+
+
+async def _run(monkeypatch, problem, *, status="ok", solver=None, **cfg):
+    calls = []
+
+    def counting(p, time_limit_s=None):
+        calls.append((p, time_limit_s))
+        return (solver or solve_joint_gated)(p, time_limit_s=time_limit_s)
+
+    monkeypatch.setattr(ems_runner, "solve_joint_gated", counting)
+    monkeypatch.setitem(VARIANTS, "self_check", _same)
+    baseline = solve_joint_gated(problem, time_limit_s=10.0)
+    outcome = PlannerOutcome(baseline if status == "ok" else None, status, 1.0, "price")
+    inputs = SimpleNamespace(problem=problem, fallback_problem=None)
+    runner = ems_runner.ShadowRunner()
+    coord = _coordinator(**cfg)
+    coord.ems_shadow = runner
+    await runner._async_planner_variant_shadow(coord, inputs, outcome)
+    return runner, coord, outcome, calls
+
+
+@pytest.mark.parametrize("cfg", [{}, {"planner_variant_shadow": False}])
+async def test_option_off_runs_no_solve_and_diagnostics_is_none(
+    monkeypatch, cfg
+) -> None:
+    runner, coord, _o, calls = await _run(monkeypatch, _problem(), **cfg)
+    assert calls == []
+    assert runner.planner_variant_shadow is None
+    assert _write_feasibility_block(coord)["planner_variant_shadow"] is None
+
+
+async def test_option_on_records_one_solve_with_limit_in_executor(
+    monkeypatch,
+) -> None:
+    runner, coord, outcome, calls = await _run(
+        monkeypatch, _problem(), planner_variant_shadow=True
+    )
+    assert len(calls) == 1 and calls[0][1] == 10.0
+    assert coord.jobs  # went through async_add_executor_job
+    entry = runner.planner_variant_shadow["variants"]["self_check"]
+    assert entry["status"] == "ok" and entry["quarters_differing"] == 0
+    block = _write_feasibility_block(coord)["planner_variant_shadow"]
+    assert block["variants"]["self_check"]["status"] == "ok"
+    assert outcome.plan is not None
+
+
+async def test_failing_solver_gives_error_and_keeps_the_plan(monkeypatch) -> None:
+    problem = _problem()
+    baseline = solve_joint_gated(problem, time_limit_s=10.0)
+    monkeypatch.setitem(VARIANTS, "self_check", _same)
+
+    def broken(p, time_limit_s=None):
+        raise RuntimeError("solver down")
+
+    monkeypatch.setattr(ems_runner, "solve_joint_gated", broken)
+    outcome = PlannerOutcome(baseline, "ok", 1.0, "price")
+    runner = ems_runner.ShadowRunner()
+    await runner._async_planner_variant_shadow(
+        _coordinator(planner_variant_shadow=True),
+        SimpleNamespace(problem=problem, fallback_problem=None),
+        outcome,
+    )
+    assert outcome.plan is baseline
+    assert runner.planner_variant_shadow["variants"]["self_check"]["status"] == "error"
+
+
+async def test_no_plan_runs_nothing(monkeypatch) -> None:
+    runner, _c, _o, calls = await _run(
+        monkeypatch, _problem(), status="error", planner_variant_shadow=True
+    )
+    assert calls == [] and runner.planner_variant_shadow is None
+
+
+def test_diagnostics_block_drops_unknown_keys() -> None:
+    record = {"pricing_basis": "x", "variants": {}, "entity_id": "sensor.x"}
+    coord = SimpleNamespace(ems_shadow=SimpleNamespace(planner_variant_shadow=record))
+    block = _write_feasibility_block(coord)["planner_variant_shadow"]
+    assert set(block) == {"pricing_basis", "variants"}
+
+
+# --- real call site: ShadowRunner.async_run -----------------------------------
+
+
+def _real(monkeypatch, **cfg):
+    from ...test_ems_shadow_runner import _coordinator as real_coordinator
+
+    calls = []
+
+    def counting(p, time_limit_s=None):
+        calls.append(p)
+        return solve_joint_gated(p, time_limit_s=time_limit_s)
+
+    monkeypatch.setattr(ems_runner, "solve_joint_gated", counting)
+    monkeypatch.setitem(VARIANTS, "self_check", _same)
+    coord = real_coordinator(lambda p, s: solve_joint_gated(p, time_limit_s=s))
+    for key, value in cfg.items():
+        setattr(coord.config, key, value)
+    return coord, calls
+
+
+async def _async_run(coord):
+    from ...test_ems_shadow_runner import NOW, _view
+
+    return await coord.ems_shadow.async_run(coord, NOW, _view())
+
+
+async def test_async_run_fills_record_and_builds_context(monkeypatch) -> None:
+    coord, calls = _real(monkeypatch, planner_variant_shadow=True)
+    outcome = await _async_run(coord)
+    assert outcome is not None and outcome.status == "ok"
+    record = coord.ems_shadow.planner_variant_shadow
+    assert record["variants"]["self_check"]["status"] == "ok"
+    assert len(calls) == 1
+    ctx = coord.ems_shadow.variant_context
+    assert isinstance(ctx, VariantContext) and ctx.season_factor == 1.0
+    assert outcome.plan is coord.ems_shadow.last_outcome.plan
+
+
+async def test_async_run_option_off_and_stale_record_cleared(monkeypatch) -> None:
+    coord, calls = _real(monkeypatch)
+    coord.ems_shadow.planner_variant_shadow = {"variants": {}}
+    await _async_run(coord)
+    assert coord.ems_shadow.planner_variant_shadow is None
+    assert calls == []
+
+
+def test_option_reaches_the_source_config() -> None:
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    def config(options):
+        return SourceConfig.from_entry(SimpleNamespace(data={}, options=options))
+
+    assert config({}).planner_variant_shadow is False
+    assert config({CONF_PLANNER_VARIANT_SHADOW: True}).planner_variant_shadow is True

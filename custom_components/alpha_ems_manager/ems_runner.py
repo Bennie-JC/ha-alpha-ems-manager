@@ -403,6 +403,7 @@ from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.insight.surplus_routing import route_surplus
 from .ems.insight.trading_gain import trading_gain_vs_self_consumption_eur
+from .ems.insight.variant_shadow import VariantContext, run_variants
 from .ems.optimizer.flap_watch import (
     CHARGE_TOL_KWH,
     KeepLimits,
@@ -418,6 +419,7 @@ from .ems.optimizer.model import (
     recovery_shortfall_kwh,
 )
 from .ems.optimizer.natural import natural_quarter
+from .ems.optimizer.params import season_margin_factor
 from .ems.optimizer.result import (
     ObjectiveBreakdown,
     PlanResult,
@@ -4172,6 +4174,11 @@ class ShadowRunner:
     #: Shadow probe of the evening hold (option ``evening_hold_probe``): numbers
     #: per variant, never applied; ``None`` while the option is off; cleared every run.
     evening_hold_probe: dict[str, Any] | None = None
+    #: Shadow planner variants (option ``planner_variant_shadow``): numbers per
+    #: variant, never applied; ``None`` while the option is off; cleared every run.
+    planner_variant_shadow: dict[str, Any] | None = None
+    #: Option values of this run for the shadow variants; ``None`` outside a run.
+    variant_context: VariantContext | None = None
     #: Latest round that produced no plan (since start; survives success and the
     #: suspend reset): ``at``, ``status``, ``reason``, ``input_reason`` (closed enums).
     last_failure: dict[str, Any] | None = None
@@ -4831,12 +4838,44 @@ class ShadowRunner:
             _LOGGER.debug("Evening hold probe failed", exc_info=True)
             self.evening_hold_probe = None
 
+    async def _async_planner_variant_shadow(
+        self, coordinator: Any, inputs: Any, outcome: PlannerOutcome
+    ) -> None:
+        """Shadow variants (option ``planner_variant_shadow``, default off).
+
+        Re-solves the live problem once per registered variant in the executor
+        and sets only ``planner_variant_shadow``; the plan is not touched.
+        """
+        if not bool(getattr(coordinator.config, "planner_variant_shadow", False)):
+            return
+        if outcome.status != STATUS_OK or outcome.plan is None:
+            return
+        problem = (
+            inputs.fallback_problem
+            if outcome.horizon_fallback and inputs.fallback_problem is not None
+            else inputs.problem
+        )
+        ctx = self.variant_context or VariantContext()
+
+        def _solve(p: Any) -> Any:
+            return solve_joint_gated(p, time_limit_s=10.0)
+
+        try:
+            self.planner_variant_shadow = await coordinator.hass.async_add_executor_job(
+                lambda: run_variants(problem, outcome.plan, ctx, _solve)
+            )
+        except Exception:  # a shadow measurement never fails the plan
+            _LOGGER.debug("Planner variant shadow failed", exc_info=True)
+            self.planner_variant_shadow = None
+
     async def async_run(
         self, coordinator: Any, now: datetime, view: RefreshView
     ) -> PlannerOutcome | None:
         """Plan once in shadow; returns the outcome, ``None`` without inputs."""
         self.write_budget_shadow = None
         self.evening_hold_probe = None
+        self.planner_variant_shadow = None
+        self.variant_context = None
         self.sync_suspension(coordinator)
         suspended = self.suspended
         steering = _live_steering(coordinator)
@@ -4966,6 +5005,19 @@ class ShadowRunner:
         )
         outcome = await self._async_write_budget(coordinator, now, inputs, outcome)
         await self._async_evening_hold_probe(coordinator, inputs, outcome)
+        self.variant_context = VariantContext(
+            minimum_trade_gain_eur=float(
+                getattr(snapshot, "minimum_trade_gain_eur", 0.0) or 0.0
+            ),
+            grid_charge_margin_eur_per_kwh=float(
+                getattr(snapshot, "grid_charge_margin_eur_per_kwh", 0.0) or 0.0
+            ),
+            season=getattr(snapshot, "strategy_season", None),
+            season_factor=season_margin_factor(
+                getattr(snapshot, "strategy_season", None)
+            ),
+        )
+        await self._async_planner_variant_shadow(coordinator, inputs, outcome)
         if outcome.trigger == SEASON and outcome.status == STATUS_OK:
             self._season_replan_at = now
         if outcome.retry_after_s is not None:

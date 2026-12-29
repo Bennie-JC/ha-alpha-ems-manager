@@ -17,7 +17,6 @@ WORKFLOW = (
 BASE = "agent/ems-next-generation"
 PROGRAMME_GLOB = "agent/ems-*"
 
-NIGHTLY = "agent/ems-ng-nightly"
 BASE_CHECK = "agent/ems-ng-base-check"
 PR_NUMBER = (
     "github.event.pull_request.number || "
@@ -30,7 +29,7 @@ def _load() -> dict:
     return yaml.safe_load(WORKFLOW.read_text())
 
 
-def test_trigger_pull_request_for_programme_branches_and_nightly_push():
+def test_trigger_pull_request_for_programme_branches_and_base_check_push():
     wf = _load()
     on = wf.get("on", wf.get(True))
     assert set(on) == {"pull_request", "push"}
@@ -40,7 +39,7 @@ def test_trigger_pull_request_for_programme_branches_and_nightly_push():
     assert "main" not in pr["branches"]
     assert "paths" not in pr
     assert "paths-ignore" not in pr
-    assert on["push"] == {"branches": [NIGHTLY, BASE_CHECK]}
+    assert on["push"] == {"branches": [BASE_CHECK]}
     assert "workflow_dispatch" not in on
 
 
@@ -148,12 +147,11 @@ def _ci_test_job() -> dict:
     return yaml.safe_load(CI.read_text())["jobs"]["test"]
 
 
-def test_heavy_condition_is_the_nightly_pushes_only():
+def test_heavy_condition_is_the_base_check_pushes_only():
     cond = " ".join(_heavy()["if"].split())
     assert cond == (
         "github.event_name == 'push' && "
-        "(github.ref == 'refs/heads/agent/ems-ng-nightly' || "
-        "github.ref == 'refs/heads/agent/ems-ng-base-check')"
+        "github.ref == 'refs/heads/agent/ems-ng-base-check'"
     )
 
 
@@ -279,8 +277,8 @@ def _smoke_wf() -> dict:
 def test_smoke_triggers_and_permissions():
     wf = _smoke_wf()
     on = wf.get("on", wf.get(True))
-    assert set(on) == {"pull_request", "push", "workflow_dispatch"}
-    assert on["push"] == {"branches": [NIGHTLY]}
+    assert set(on) == {"pull_request", "workflow_dispatch"}
+    assert "push" not in on
     pr = on["pull_request"]
     assert pr["types"] == ["opened", "synchronize", "reopened"]
     assert pr["branches"] == ["main"]
@@ -360,10 +358,12 @@ def test_smoke_legs_depend_on_impact_only():
         assert "label" not in cond
 
 
-def test_smoke_impact_is_relevant_on_push():
+def test_smoke_impact_is_relevant_on_dispatch_only():
     steps = _smoke_wf()["jobs"]["impact"]["steps"]
     run = next(s["run"] for s in steps if s.get("id") == "impact")
-    assert '"$GITHUB_EVENT_NAME" = "push"' in run.split("exit 0")[0]
+    head = run.split("exit 0")[0]
+    assert '"$GITHUB_EVENT_NAME" = "workflow_dispatch"' in head
+    assert "push" not in head
 
 
 MIRROR = "public.ecr.aws/docker/library/"
@@ -428,7 +428,7 @@ def _gate_passes(impact: str, relevant: str, legs: list[str], event: str) -> boo
         # impact itself did not succeed.
         ("pull_request", "failure", "false", ["skipped"] * 2, False),
         ("pull_request", "cancelled", "", ["skipped"] * 2, False),
-        # push (nightly) and dispatch: impact reports relevant=true.
+        # dispatch: impact reports relevant=true.
         ("push", "success", "true", ["success"] * 2, True),
         ("workflow_dispatch", "success", "true", ["success"] * 2, True),
         ("push", "success", "true", ["skipped", "success"], False),

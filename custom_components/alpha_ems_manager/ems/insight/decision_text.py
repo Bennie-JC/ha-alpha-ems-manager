@@ -679,11 +679,10 @@ def with_hold_display(
             else ("schatting" if nl else "estimate")
         )
         texts[lang] = (
-            f"Nu: {now}. Alternatief: {alt}. "
-            f"Geschat voordeel: {_euro(amount, lang)} ({basis})."
+            f"Nu: {now}, {_euro(amount, lang)} voordeel ten opzichte van "
+            f"{alt} ({basis})."
             if nl
-            else f"Now: {now}. Alternative: {alt}. "
-            f"Estimated benefit: {_euro(amount, lang)} ({basis})."
+            else f"Now: {now}, {_euro(amount, lang)} better than {alt} ({basis})."
         )
     alt_cost = round(chosen_cost_eur + amount, 4)
     return replace(

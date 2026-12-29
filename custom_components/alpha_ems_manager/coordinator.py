@@ -278,6 +278,7 @@ from .const import (
     CONF_PERMIT_BATTERY,
     CONF_PLAN_QUARTER_START_SOC_ANCHOR,
     CONF_PLANNED_ACTION_FOLLOWS_MODEL,
+    CONF_PLANNER_VARIANT_SHADOW,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PROBE_HUB,
     CONF_PROBE_INTERVAL,
@@ -377,6 +378,7 @@ from .const import (
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
     DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL,
+    DEFAULT_PLANNER_VARIANT_SHADOW,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_QUARTER_HANDOVER_CONTINUES,
     DEFAULT_QUARTER_START_SAME_TICK,
@@ -2416,6 +2418,7 @@ class SourceConfig:
     serialize_control_writes: bool = True
     #: Shadow probe of the evening hold (four extra solves per run, default off).
     evening_hold_probe: bool = False
+    planner_variant_shadow: bool = False
     #: Days of price history to keep; 0 means unlimited.
     price_retention_days: int = DEFAULT_PRICE_RETENTION_DAYS
     #: Log and count the command list at the send site instead of writing.
@@ -2698,6 +2701,9 @@ class SourceConfig:
             ),
             evening_hold_probe=bool(
                 value(CONF_EVENING_HOLD_PROBE, DEFAULT_EVENING_HOLD_PROBE)
+            ),
+            planner_variant_shadow=bool(
+                value(CONF_PLANNER_VARIANT_SHADOW, DEFAULT_PLANNER_VARIANT_SHADOW)
             ),
             price_retention_days=_retention_days(value(CONF_PRICE_RETENTION_DAYS)),
             dry_run=bool(value(CONF_DRY_RUN, DEFAULT_DRY_RUN)),
