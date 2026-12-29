@@ -3756,6 +3756,9 @@ _QUARTER = timedelta(minutes=15)
 #: A quarter-boundary SoC sample counts only when taken this soon after the
 #: boundary (about one call cycle); a later one would misstate the boundary.
 _ALLOC_SOC_TOLERANCE = timedelta(minutes=2)
+#: Fallback for a quarter boundary without a sample inside the tolerance: the
+#: nearest sample on either side within this bound (record only, ``soc_source``).
+_ALLOC_SOC_NEAREST_BOUND = timedelta(minutes=5)
 #: Bound on closed quarters awaiting the flow meter (a few refreshes' worth).
 _PENDING_KEEP = 8
 #: Closed holds kept waiting for their last window quarter, and the age (after
@@ -4344,6 +4347,11 @@ class ShadowRunner:
     _alloc_export: dict[datetime, float] = field(default_factory=dict, init=False)
     # Record-only: SoC (kWh) sampled at the first call inside each quarter.
     _alloc_soc: dict[datetime, float] = field(default_factory=dict, init=False)
+    #: Every valid (time, SoC kWh) sample of the last two hours, for the
+    #: nearest-sample fallback of a boundary without a first-call sample.
+    _alloc_soc_samples: deque = field(
+        default_factory=lambda: deque(maxlen=720), init=False
+    )
     _alloc_last_sample: datetime | None = field(default=None, init=False)
     #: Emergency reserve sources and floors; inert while the feature is off.
     _emergency: EmergencyReserveRuntime = field(
@@ -5860,6 +5868,8 @@ class ShadowRunner:
                         soc_kwh,
                     )
                     if fed:
+                        start_soc = self._boundary_soc_source(quarter)
+                        end_soc = self._boundary_soc_source(quarter + step)
                         self._record_battery_allocation(
                             coordinator,
                             quarter,
@@ -5868,8 +5878,10 @@ class ShadowRunner:
                             measured,
                             share,
                             prices,
-                            soc_start_kwh=self._boundary_soc(quarter),
-                            soc_end_kwh=self._boundary_soc(quarter + step),
+                            soc_start_kwh=start_soc[0],
+                            soc_end_kwh=end_soc[0],
+                            soc_start_source=start_soc[1],
+                            soc_end_source=end_soc[1],
                         )
                     else:
                         self._record_battery_allocation(
@@ -5948,6 +5960,7 @@ class ShadowRunner:
             if soc_kwh is None or not _finite(soc_kwh):
                 return
             quarter = _quarter_floor(now)
+            self._alloc_soc_samples.append((now, float(soc_kwh)))
             if quarter not in self._alloc_soc and (
                 now - quarter <= _ALLOC_SOC_TOLERANCE
             ):
@@ -5955,12 +5968,34 @@ class ShadowRunner:
             horizon = quarter - timedelta(hours=2)
             for old in [q for q in self._alloc_soc if q < horizon]:
                 del self._alloc_soc[old]
+            while self._alloc_soc_samples and self._alloc_soc_samples[0][0] < horizon:
+                self._alloc_soc_samples.popleft()
         except Exception:
             _LOGGER.debug("Allocation SoC sampling failed", exc_info=True)
 
     def _boundary_soc(self, boundary: datetime) -> float | None:
         """The SoC sampled at a quarter boundary, ``None`` when none is fresh."""
-        return self._alloc_soc.get(_quarter_floor(boundary))
+        return self._boundary_soc_source(boundary)[0]
+
+    def _boundary_soc_source(
+        self, boundary: datetime
+    ) -> tuple[float | None, str | None]:
+        """The boundary SoC and its source (``boundary`` or ``nearest``).
+
+        The first call inside the tolerance after the boundary wins. Without
+        one, the nearest sample on either side within
+        ``_ALLOC_SOC_NEAREST_BOUND`` is used; otherwise ``(None, None)``.
+        """
+        boundary = _quarter_floor(boundary)
+        value = self._alloc_soc.get(boundary)
+        if value is not None:
+            return value, "boundary"
+        best: tuple[timedelta, float] | None = None
+        for at, soc in self._alloc_soc_samples:
+            gap = abs(at - boundary)
+            if gap <= _ALLOC_SOC_NEAREST_BOUND and (best is None or gap < best[0]):
+                best = (gap, soc)
+        return (None, None) if best is None else (best[1], "nearest")
 
     def _accrue_allocation_export(self, now: datetime, flows: Any) -> None:
         """Integrate the grid export per quarter for the allocation record.
@@ -5999,6 +6034,8 @@ class ShadowRunner:
         *,
         soc_start_kwh: float | None = None,
         soc_end_kwh: float | None = None,
+        soc_start_source: str | None = None,
+        soc_end_source: str | None = None,
         reason: str = REASON_UNKNOWN_FLOW,
         charge_only: bool = False,
     ) -> None:
@@ -6035,6 +6072,8 @@ class ShadowRunner:
                 None if prices is None else prices[1],
                 soc_start_kwh=soc_start_kwh if measured is not None else None,
                 soc_end_kwh=soc_end_kwh if measured is not None else None,
+                soc_start_source=soc_start_source,
+                soc_end_source=soc_end_source,
             )
             if measured is None:
                 record["reason"] = reason
