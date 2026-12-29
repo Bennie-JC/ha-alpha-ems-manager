@@ -801,6 +801,7 @@ from .ems.insight.meter_basis import (
     meter_basis_diff,
     meter_basis_eur,
 )
+from .ems.insight.plan_publication_log import PlanPublicationLog
 from .ems.insight.reconcile_campaign import (
     campaign_measured_kwh,
     check_campaign,
@@ -3783,6 +3784,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: property of the refresh that produced it, not of whoever happened to
         #: download a report.
         self.execution_targets: tuple[dict[str, Any], ...] = ()
+        self._plan_publication_log = PlanPublicationLog()
         #: Shadow LP runner (plans, never sends); see ``ems_runner``.
         self.ems_shadow = ShadowRunner()
         self._quarter_watchdog_unsub: Any = None
@@ -9403,6 +9405,33 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for quarter in stored.prices
         )
 
+    @property
+    def plan_publication_log(self) -> PlanPublicationLog:
+        """The record-only log of published plan rows (read-only)."""
+        return self._plan_publication_log
+
+    def _record_plan_publication(self, now: datetime) -> None:
+        """Record the plan rows and targets of this refresh; never raises.
+
+        Reads state only: nothing here feeds planning, execution or dispatch.
+        """
+        try:
+            rows: list[dict[str, Any]] | None = None
+            view = self.lp_plan_view()
+            limits = getattr(getattr(self.battery_plan, "state", None), "limits", None)
+            if view is not None and limits is not None:
+                rows = lp_series_rows(
+                    view,
+                    limits,
+                    bool(getattr(self.config, "allow_grid_charging", True)),
+                    dwell_run_shift=bool(
+                        getattr(self.config, "dwell_run_shift", False)
+                    ),
+                )
+            self._plan_publication_log.record(now, self.execution_targets, rows)
+        except Exception:  # recording never breaks a refresh
+            _LOGGER.debug("plan publication recording failed", exc_info=True)
+
     @callback
     def lp_plan_view(self) -> LpPlanView | None:
         """Return the LP plan view only while the LP is the active source."""
@@ -12878,7 +12907,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # A field read-back that fails sends the same step set once more, and
         # only once: a persistent fault must not double the writes every tick.
         attempts = 2 if verify == EXECUTION_VERIFY_DISPATCH_FIELDS else 1
-        for _ in range(attempts):
+        for attempt in range(1, attempts + 1):
             try:
                 await async_execute(
                     self.hass,
@@ -12906,7 +12935,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if verify is None:
                 return True
             if verify == EXECUTION_VERIFY_DISPATCH_FIELDS:
-                if self._staged_write_landed(verify, steps):
+                if self._staged_write_landed(verify, steps, attempt=attempt):
                     return True
             else:
                 return self._staged_write_landed(verify)
@@ -16834,6 +16863,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._lp_cycle_completed
         )
         self._apply_lp_campaign_classifications()
+        self._record_plan_publication(now)
         # Remembered across a restart, so a reboot does not tell Stage B that
         # every target it has been tracking for hours is brand new.
         self._remember_execution_revisions()
@@ -23571,7 +23601,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             expected.pop("pv", None)
         return expected
 
-    def _staged_write_landed(self, verify: str, steps: tuple[Any, ...] = ()) -> bool:
+    def _staged_write_landed(
+        self, verify: str, steps: tuple[Any, ...] = (), *, attempt: int = 1
+    ) -> bool:
         """Return whether stage one's write can be *read back*.
 
         **Positive tests only.** Anything that is not an observed success is a
@@ -23644,19 +23676,28 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "duration": 0.05,
             }
             landed = bool(expected)
+            failed: list[str] = []
             for name, want in expected.items():
                 got = readings[name]
                 if got is None or want is None:
                     landed = False
+                    failed.append(name)
                 elif name in ("mode", "pv"):
                     landed = landed and got == want
+                    if got != want:
+                        failed.append(name)
                 else:
                     landed = landed and abs(got - want) < tolerance[name]
+                    if not abs(got - want) < tolerance[name]:
+                        failed.append(name)
             if landed and expected.get("mode") == 1:
                 # Mode 1 charges: the power read back must be negative (the sign
                 # the dispatch surface uses for charging), not merely close.
                 landed = readings["power"] is not None and readings["power"] < 0.0
+                if not landed:
+                    failed.append("power")
             if not landed:
+                self._record_readback_mismatch(attempt, failed, expected, readings)
                 self._send_failure = (
                     BLOCK_ENTITY_UNAVAILABLE
                     if any(readings[name] is None for name in expected)
@@ -23664,6 +23705,60 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             return landed
         return False  # pragma: no cover - an unknown check fails closed
+
+    def _record_readback_mismatch(
+        self,
+        attempt: int,
+        fields: list[str],
+        expected: Mapping[str, Any],
+        readings: Mapping[str, Any],
+    ) -> None:
+        """Record which dispatch fields failed the read-back. Passive, never raises."""
+        try:
+            if not fields:
+                return
+            records = getattr(self, "_readback_mismatches", None)
+            if records is None:
+                records = self._readback_mismatches = deque(maxlen=20)
+            counts = getattr(self, "_readback_mismatch_counts", None)
+            if counts is None:
+                counts = self._readback_mismatch_counts = {}
+            unavailable = any(
+                readings.get(name) is None or expected.get(name) is None
+                for name in fields
+            )
+            records.append(
+                {
+                    "at": dt_util.now().isoformat(),
+                    "attempt": attempt,
+                    "fields": list(fields),
+                    "expected": {name: expected.get(name) for name in fields},
+                    "got": {name: readings.get(name) for name in fields},
+                    "kind": "unavailable" if unavailable else "mismatch",
+                }
+            )
+            for name in fields:
+                counts[name] = counts.get(name, 0) + 1
+        except Exception:  # a record must never break the write flow
+            _LOGGER.debug("Could not record a read-back mismatch", exc_info=True)
+
+    @property
+    def readback_mismatches(self) -> list[dict[str, Any]]:
+        """Return the newest read-back mismatch records, oldest first, read-only."""
+        return [
+            {
+                **item,
+                "fields": list(item["fields"]),
+                "expected": dict(item["expected"]),
+                "got": dict(item["got"]),
+            }
+            for item in (getattr(self, "_readback_mismatches", None) or ())
+        ]
+
+    @property
+    def readback_mismatch_counts(self) -> dict[str, int]:
+        """Return how often each dispatch field failed the read-back."""
+        return dict(getattr(self, "_readback_mismatch_counts", None) or {})
 
     async def _async_dispatch(
         self, report: dict[str, Any] | None, now: datetime
@@ -23837,7 +23932,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     # A stage-two read-back sends the same step set once more on
                     # a mismatch, never a third time.
                     stage_two_verify = getattr(self, "_pending_verify_stage_two", None)
-                    for _ in range(2 if stage_two_verify else 1):
+                    for attempt in range(1, (2 if stage_two_verify else 1) + 1):
                         await async_execute(
                             self.hass,
                             stage_two,
@@ -23849,7 +23944,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         )
                         sent = tuple(stage_two)
                         if stage_two_verify is None or self._staged_write_landed(
-                            stage_two_verify, stage_two
+                            stage_two_verify, stage_two, attempt=attempt
                         ):
                             fields_unverified = False
                             break
