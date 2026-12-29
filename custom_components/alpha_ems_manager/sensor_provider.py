@@ -1162,8 +1162,9 @@ SIX_FIGURE_TODAY_REASON = (
 def flat_six_figures(six: dict[str, Any]) -> dict[str, Any]:
     """Flatten ``six_figures`` output to ``<scope>_<figure>`` attributes.
 
-    Takes the block of the regime of the first scope that holds a sealed day. A figure without a
-    value gets a sibling ``<scope>_<figure>_reason``. Never a nested mapping.
+    Takes the block of the regime of the first scope that holds a sealed day.
+    A figure without a value gets a sibling ``<scope>_<figure>_reason``.
+    Never a nested mapping.
     """
     regimes: dict[str, Any] = {}
     for first in ("day", "yesterday", "month", *SIX_FIGURE_SCOPES):
