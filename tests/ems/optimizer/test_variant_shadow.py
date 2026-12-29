@@ -69,10 +69,10 @@ def _solve(p):
     return solve_joint_gated(p, time_limit_s=10.0)
 
 
-def test_default_is_off_and_registry_has_no_live_variant() -> None:
+def test_default_is_off_and_registry_holds_only_margin_variant() -> None:
     assert DEFAULT_PLANNER_VARIANT_SHADOW is False
     assert CONF_PLANNER_VARIANT_SHADOW == "planner_variant_shadow"
-    assert VARIANTS == {}
+    assert list(VARIANTS) == ["margin_0_02"]
 
 
 def test_self_check_variant_records_numbers_and_no_difference() -> None:
@@ -220,7 +220,7 @@ async def _run(monkeypatch, problem, *, status="ok", solver=None, **cfg):
         return (solver or solve_joint_gated)(p, time_limit_s=time_limit_s)
 
     monkeypatch.setattr(ems_runner, "solve_joint_gated", counting)
-    monkeypatch.setitem(VARIANTS, "self_check", _same)
+    monkeypatch.setattr(variant_shadow, "VARIANTS", {"self_check": _same})
     baseline = solve_joint_gated(problem, time_limit_s=10.0)
     outcome = PlannerOutcome(baseline if status == "ok" else None, status, 1.0, "price")
     inputs = SimpleNamespace(problem=problem, fallback_problem=None)
@@ -259,7 +259,7 @@ async def test_option_on_records_one_solve_with_limit_in_executor(
 async def test_failing_solver_gives_error_and_keeps_the_plan(monkeypatch) -> None:
     problem = _problem()
     baseline = solve_joint_gated(problem, time_limit_s=10.0)
-    monkeypatch.setitem(VARIANTS, "self_check", _same)
+    monkeypatch.setattr(variant_shadow, "VARIANTS", {"self_check": _same})
 
     def broken(p, time_limit_s=None):
         raise RuntimeError("solver down")
@@ -303,7 +303,7 @@ def _real(monkeypatch, **cfg):
         return solve_joint_gated(p, time_limit_s=time_limit_s)
 
     monkeypatch.setattr(ems_runner, "solve_joint_gated", counting)
-    monkeypatch.setitem(VARIANTS, "self_check", _same)
+    monkeypatch.setattr(variant_shadow, "VARIANTS", {"self_check": _same})
     coord = real_coordinator(lambda p, s: solve_joint_gated(p, time_limit_s=s))
     for key, value in cfg.items():
         setattr(coord.config, key, value)
@@ -344,3 +344,85 @@ def test_option_reaches_the_source_config() -> None:
 
     assert config({}).planner_variant_shadow is False
     assert config({CONF_PLANNER_VARIANT_SHADOW: True}).planner_variant_shadow is True
+
+
+# --- variant margin_0_02 (AC-1..AC-3) -------------------------------------------
+
+
+def _margin_problem(wear=0.0):
+    bat = BatterySpec(
+        capacity_kwh=10.0,
+        min_soc_frac=0.2,
+        max_soc_frac=1.0,
+        max_charge_kw=4.0,
+        max_discharge_kw=4.0,
+        bands=(EfficiencyBand(4.0, 0.95, 0.95),),
+        wear_eur_per_dc_kwh=wear,
+    )
+    price = [0.10] * 16 + [0.16] * 16 + [0.12] * 16
+    return make_problem(price, [0.04] * N, [0.3] * N, [0.0] * N, bat, 2.0)
+
+
+def test_margin_variant_registered_with_extras_ac1() -> None:
+    problem = _margin_problem()
+    usable = problem.battery.usable_kwh
+    ctx = VariantContext(1.5, 0.0, "winter", 1.0)
+    record = run_variants(problem, _solve(problem), ctx, _solve)["variants"]
+    entry = record["margin_0_02"]
+    assert entry["status"] == "ok"
+    assert entry["min_trade_gain_per_kwh"] == 0.02
+    assert entry["min_trade_gain_per_run_eur"] == pytest.approx(0.02 * usable)
+    assert entry["live_min_trade_gain_per_run_eur"] == 1.5
+
+
+def test_margin_variant_hurdle_and_no_mutation_ac2() -> None:
+    from custom_components.alpha_ems_manager.ems.optimizer import margins
+
+    problem = _margin_problem(wear=0.01)
+    before = replace(problem)
+    usable = problem.battery.usable_kwh
+    ctx = VariantContext(1.5, 0.03, "winter", 1.0)
+    built = VARIANTS["margin_0_02"](problem, ctx)
+    expected = margins.effective_hurdle(0.02 * usable, usable, 0.03, 0.01, 0.95)
+    assert built.hurdle_eur_kwh == pytest.approx(expected)
+    assert built is not problem
+    assert problem == before and problem.hurdle_eur_kwh == 0.0
+
+
+def test_margin_variant_carries_season_scaled_live_margin() -> None:
+    from custom_components.alpha_ems_manager.ems.optimizer import margins
+
+    problem = _margin_problem()
+    usable = problem.battery.usable_kwh
+    ctx = VariantContext(1.5, 0.05, "summer", 0.5)
+    built = VARIANTS["margin_0_02"](problem, ctx)
+    # live scaled margin 0.025 binds over 0.02 per kWh
+    assert built.hurdle_eur_kwh == pytest.approx(0.025)
+    assert built.hurdle_eur_kwh == pytest.approx(
+        margins.effective_hurdle(0.02 * usable, usable, 0.025, 0.0, 0.95)
+    )
+
+
+def test_margin_variant_binding_margin_and_quarters_ac3() -> None:
+    problem = _margin_problem()
+    base = _solve(replace(problem, hurdle_eur_kwh=0.0))
+    # Live plan without hurdle; variant hurdle 0.05 blocks the thin 0.10 -> 0.16 trade.
+    ctx = VariantContext(0.0, 0.05, "winter", 1.0)
+    entry = run_variants(problem, base, ctx, _solve)["variants"]["margin_0_02"]
+    assert entry["binding_margin"] == "grid_charge_margin"
+    assert entry["charge_quarters_lost"] + entry["charge_quarters_gained"] >= 1
+    assert entry["charge_quarters_lost"] >= entry["charge_quarters_gained"]
+    assert entry["euro"] is not None and "delta_eur" in entry["euro"]
+    ctx2 = VariantContext(0.0, 0.0, "winter", 1.0)
+    entry2 = run_variants(problem, base, ctx2, _solve)["variants"]["margin_0_02"]
+    assert entry2["binding_margin"] == "trade_gain"
+
+
+def test_margin_variant_equals_live_when_gain_already_002() -> None:
+    problem = _margin_problem()
+    usable = problem.battery.usable_kwh
+    live = replace(problem, hurdle_eur_kwh=0.02)
+    ctx = VariantContext(0.02 * usable, 0.0, "winter", 1.0)
+    entry = run_variants(live, _solve(live), ctx, _solve)["variants"]["margin_0_02"]
+    assert entry["quarters_differing"] == 0
+    assert entry["charge_quarters_gained"] == entry["charge_quarters_lost"] == 0

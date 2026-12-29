@@ -45,6 +45,8 @@ def _rows(plan):
 
 async def _plan(monkeypatch, cfg):
     problem = _night()
+    # the registered margin_0_02 stays in VARIANTS next to the self check
+    assert "margin_0_02" in VARIANTS
     monkeypatch.setitem(VARIANTS, "self_check", lambda p, c: p)
     plan = solve_joint_gated(problem, time_limit_s=10.0)
     outcome = PlannerOutcome(plan, "ok", 1.0, "price")
@@ -80,3 +82,8 @@ async def test_night_rows_and_reserve_identical(monkeypatch, cfg) -> None:
     assert (runner.planner_variant_shadow is not None) == bool(
         cfg.get("planner_variant_shadow")
     )
+    if cfg.get("planner_variant_shadow"):
+        # the registered variant really ran (AC-4) and still changed nothing live
+        assert (
+            runner.planner_variant_shadow["variants"]["margin_0_02"]["status"] == "ok"
+        )

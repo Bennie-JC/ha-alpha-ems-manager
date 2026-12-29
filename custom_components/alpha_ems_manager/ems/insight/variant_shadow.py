@@ -14,10 +14,11 @@ import logging
 import math
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from ...shadow_value import PRICING_BASIS, shadow_value_estimate
+from ..optimizer import margins
 from ..optimizer.model import Problem
 from ..optimizer.result import PlanResult
 
@@ -49,6 +50,7 @@ class VariantSkip:
 
 
 Builder = Callable[[Problem, VariantContext], "Problem | VariantSkip"]
+Extras = Callable[[Problem, VariantContext, PlanResult, PlanResult], dict[str, Any]]
 
 
 def _self_check(problem: Problem, ctx: VariantContext) -> Problem:
@@ -56,8 +58,65 @@ def _self_check(problem: Problem, ctx: VariantContext) -> Problem:
     return problem
 
 
-#: Variant name -> builder. Empty in production until a variant is registered.
-VARIANTS: dict[str, Builder] = {}
+#: Minimum trade gain of variant ``margin_0_02`` (EUR per kWh of usable capacity).
+MARGIN_VARIANT_GAIN_EUR_PER_KWH = 0.02
+#: A charge quarter counts above this AC kWh.
+CHARGE_TOLERANCE_KWH = 1e-3
+
+
+def _live_scaled_margin(ctx: VariantContext) -> float:
+    # Same expression the live bridge uses (raw margin times the season factor).
+    return ctx.grid_charge_margin_eur_per_kwh * ctx.season_factor
+
+
+def _margin_0_02(problem: Problem, ctx: VariantContext) -> Problem:
+    """Hurdle from a minimum trade gain of 0.02 EUR/kWh, not the live per-run gain."""
+    battery = problem.battery
+    usable = battery.usable_kwh
+    hurdle = margins.effective_hurdle(
+        MARGIN_VARIANT_GAIN_EUR_PER_KWH * usable,
+        usable,
+        _live_scaled_margin(ctx),
+        battery.wear_eur_per_dc_kwh,
+        battery.bands[0].eta_charge,
+    )
+    return replace(problem, hurdle_eur_kwh=hurdle)
+
+
+def _margin_0_02_extras(
+    problem: Problem, ctx: VariantContext, baseline: PlanResult, plan: PlanResult
+) -> dict[str, Any]:
+    battery = problem.battery
+    usable = battery.usable_kwh
+    gained = lost = 0
+    for live, var in zip(baseline.steps, plan.steps, strict=False):
+        was = float(live.charge_ac_kwh) > CHARGE_TOLERANCE_KWH
+        now = float(var.charge_ac_kwh) > CHARGE_TOLERANCE_KWH
+        gained += now and not was
+        lost += was and not now
+    return {
+        "min_trade_gain_per_kwh": MARGIN_VARIANT_GAIN_EUR_PER_KWH,
+        "min_trade_gain_per_run_eur": MARGIN_VARIANT_GAIN_EUR_PER_KWH * usable,
+        "live_min_trade_gain_per_run_eur": ctx.minimum_trade_gain_eur,
+        "binding_margin": margins.explain(
+            MARGIN_VARIANT_GAIN_EUR_PER_KWH * usable,
+            usable,
+            _live_scaled_margin(ctx),
+            battery.wear_eur_per_dc_kwh,
+            battery.bands[0].eta_charge,
+            0.0,
+            0.0,
+        ),
+        "charge_quarters_gained": gained,
+        "charge_quarters_lost": lost,
+    }
+
+
+#: Variant name -> builder.
+VARIANTS: dict[str, Builder] = {"margin_0_02": _margin_0_02}
+
+#: Variant name -> extra numbers for its record (never affects the plan).
+VARIANT_EXTRAS: dict[str, Extras] = {"margin_0_02": _margin_0_02_extras}
 
 #: Registered only by tests.
 SELF_CHECK_VARIANT = ("self_check", _self_check)
@@ -90,7 +149,11 @@ def differing_quarters(
 
 
 def _record(
-    problem: Problem, baseline: PlanResult, plan: PlanResult, solve_s: float
+    problem: Problem,
+    baseline: PlanResult,
+    plan: PlanResult,
+    solve_s: float,
+    extras: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     euro = shadow_value_estimate(
         shadow_objective_eur=plan.objective_eur,
@@ -106,6 +169,7 @@ def _record(
         "euro": euro,
         "quarters_differing": count,
         "differing_quarters": listed,
+        **(extras or {}),
     }
 
 
@@ -134,8 +198,10 @@ def run_variants(
                 }
                 continue
             plan = solve(built)
+            extras_fn = VARIANT_EXTRAS.get(name)
+            extras = extras_fn(problem, ctx, baseline_plan, plan) if extras_fn else None
             out[name] = _record(
-                problem, baseline_plan, plan, time.monotonic() - started
+                problem, baseline_plan, plan, time.monotonic() - started, extras
             )
         except Exception:  # one failing variant never touches the others
             _LOGGER.debug("Planner variant %s failed", name, exc_info=True)
