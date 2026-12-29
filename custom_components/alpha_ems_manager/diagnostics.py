@@ -4153,6 +4153,126 @@ def _quarter_history_vs_day_row_block(
     return block
 
 
+CASH_SAVING_QUARTERS_EXPECTED = 96
+CASH_SAVING_MIN_QUARTERS = 92  # shortest (DST) day
+
+
+def _quarter_cash_cost(quarters: Any) -> tuple[float | None, int, str | None]:
+    """Realised cash cost from the quarter rows: ``(cost, used, reason)``.
+
+    Per quarter: ``price * max(net, 0) - export_price * max(-net, 0)``. A quarter
+    without ``grid_net_kwh``, or without the price its direction needs, makes the
+    whole cost unknown (None with a reason), never a partial sum.
+    """
+    if isinstance(quarters, dict):
+        quarters = list(quarters.values())
+    if not isinstance(quarters, list) or not quarters:
+        return None, 0, "no_quarter_history"
+    cost = 0.0
+    used = 0
+    for entry in quarters:
+        entry = entry if isinstance(entry, dict) else {}
+        net = _import_num(entry.get("grid_net_kwh"))
+        if net is None:
+            return None, used, "quarter_without_grid_net_kwh"
+        if net > 0:
+            price = _import_num(entry.get("price"))
+            if price is None:
+                return None, used, "quarter_without_price"
+            cost += price * net
+        elif net < 0:
+            export_price = _import_num(entry.get("export_price_eur_kwh"))
+            if export_price is None:
+                return None, used, "quarter_without_export_price"
+            cost -= export_price * -net
+        used += 1
+    if used < CASH_SAVING_MIN_QUARTERS:
+        return None, used, "too_few_quarters"
+    return cost, used, None
+
+
+def _cash_saving_reproduction_block(
+    coordinator: Any, finance_days: dict[str, Any]
+) -> dict[str, Any]:
+    """Per sealed day: ``cash_saving_eur`` rebuilt from quarters and the bridge.
+
+    Record-only and never raises. Bridge (FINANCIAL_DEFINITIONS.md):
+    ``cash_saving_eur = cost_without_battery_eur - realised cash cost +
+    load_basis_offset_eur``, with the cash cost summed from the quarter rows.
+    The quarter net figure nets simultaneous import and export and may be a
+    sample mean, so a non-zero ``difference_eur`` (stored minus reproduced) is
+    reported, not explained. ``ev_kwh`` is shown for information only and takes
+    no part in any figure. A missing input gives None with a ``reason``.
+    """
+    block: dict[str, Any] = {
+        "days": [],
+        "reason": None,
+        "note": (
+            "difference_eur = stored minus reproduced; quarter nets net "
+            "simultaneous import and export and may be sample means, so a "
+            "difference is reported, not explained; ev_kwh is informational"
+        ),
+    }
+    try:
+        decoded = [
+            d for d in map(decode_finance_row, finance_days.get("rows") or []) if d
+        ][-IMPORT_CHECK_DAYS:]
+    except Exception:
+        block["reason"] = "finance_rows_unreadable"
+        return block
+    if not decoded:
+        block["reason"] = "no_finance_rows"
+        return block
+    store = getattr(coordinator, "evidence_store", None)
+    for row in decoded:
+        cost_wo = _import_num(getattr(row, "cost_without_battery_eur", None))
+        offset = _import_num(getattr(row, "load_basis_offset_eur", None))
+        stored = _import_num(getattr(row, "cash_saving_eur", None))
+        try:
+            sections = None if store is None else store.get_day(row.date)
+            history = (
+                sections.get("quarter_history") if isinstance(sections, dict) else None
+            )
+            quarters = history.get("quarters") if isinstance(history, dict) else None
+            cost, used, reason = _quarter_cash_cost(quarters)
+        except Exception:
+            cost, used, reason = None, 0, "quarter_history_unreadable"
+        if reason is None:
+            for name, value in (
+                ("cost_without_battery_eur", cost_wo),
+                ("load_basis_offset_eur", offset),
+                ("cash_saving_eur", stored),
+            ):
+                if value is None:
+                    reason = f"stored_{name}_missing"
+                    break
+        reproduced = (
+            None
+            if reason is not None or cost is None
+            else round(cost_wo - cost + offset, 4)
+        )
+        block["days"].append(
+            {
+                "date": row.date,
+                "reproduced_cash_saving_eur": reproduced,
+                "stored_cash_saving_eur": stored,
+                "difference_eur": (
+                    None
+                    if reproduced is None or stored is None
+                    else round(stored - reproduced, 4)
+                ),
+                "quarter_cash_cost_eur": None if cost is None else round(cost, 4),
+                "cost_without_battery_eur": cost_wo,
+                "load_basis_offset_eur": offset,
+                "ev_kwh": _import_num(getattr(row, "ev_kwh", None)),
+                "quarters_used": used,
+                "quarters_expected": CASH_SAVING_QUARTERS_EXPECTED,
+                "reason": reason,
+            }
+        )
+    return block
+
+
 def _savings_reconciliation_block(
     coordinator: Any, finance_days: dict[str, Any]
 ) -> dict[str, Any]:
@@ -6190,6 +6310,9 @@ async def async_get_config_entry_diagnostics(
     )
     report["finance_days"]["quarter_history_vs_day_row"] = (
         _quarter_history_vs_day_row_block(coordinator, report["finance_days"])
+    )
+    report["finance_days"]["cash_saving_reproduction"] = (
+        _cash_saving_reproduction_block(coordinator, report["finance_days"])
     )
     report["finance_days"]["month_figures"] = _month_figures_block(
         coordinator, report["finance_days"].get("aggregates")
