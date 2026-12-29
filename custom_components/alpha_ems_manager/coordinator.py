@@ -1253,7 +1253,10 @@ def _boiler_day_settlement(coordinator: Any, record: Any, day: date) -> dict[str
         )
         if result.coverage is None:
             return _no_boiler_settlement("no_coverage")
-        return result.summary()
+        summary = result.summary()
+        # Diagnostics only: the plan's energy split of that day, never in a sum.
+        summary["components"] = getattr(record, "boiler_components", None)
+        return summary
     except Exception as err:
         iso = day.isoformat()
         if iso not in _BOILER_SETTLEMENT_WARNED:

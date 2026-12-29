@@ -241,6 +241,7 @@ def test_settlement_7d_days_lists_every_window_day_with_reason() -> None:
         "delta_eur": 0.2,
         "coverage": 1.0,
         "reason": None,
+        "components": None,
     }
     for day, reason in ((d2, "no_coverage"), (d3, "not_settled")):
         assert day["reason"] == reason
@@ -336,3 +337,27 @@ def test_input_build_failed_is_a_serialisable_copy_of_the_summary_list() -> None
     block["input_build_failed"].append("x")
     assert _boiler_plan_report(coord)["input_build_failed"] == ["boiler", "ev"]
     json.dumps(block["input_build_failed"])
+
+
+def test_settlement_7d_days_export_components_and_legacy_day_is_null() -> None:
+    """#4900 AC-2/AC-4: fixed numeric key set per day; a legacy day gives None."""
+    from custom_components.alpha_ems_manager.storage import BOILER_COMPONENT_KEYS
+
+    comps = dict.fromkeys(BOILER_COMPONENT_KEYS, 0.5)
+    rows = {
+        "2026-12-01": {
+            "boiler_settlement": {
+                **_settlement(2.0, 3.0),
+                "components": {**comps, "extra": 7.0, "draw": "x"},
+            }
+        },
+        "2026-12-02": {"boiler_settlement": _settlement(2.0, 3.0)},
+        "2026-12-03": {"boiler_settlement": {"coverage": None, "reason": "no_plan"}},
+    }
+    block = _boiler_plan_report(_with_store(_coord(SIGNAL), rows))["settlement_7d"]
+    d1, d2, d3 = block["days"]
+    assert set(d1["components"]) == set(BOILER_COMPONENT_KEYS)
+    assert d1["components"]["heat_pump"] == 0.5
+    assert d1["components"]["draw"] is None  # non-numeric becomes None
+    assert d2["components"] is None and d3["components"] is None
+    assert block["planned_kwh_avg"] == pytest.approx(2.0)  # totals unchanged

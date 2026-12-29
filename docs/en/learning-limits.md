@@ -249,6 +249,10 @@ from then on its value is frozen. Days of 92 and 100 quarters keep a list of
 that length. A day without a boiler plan stores nothing, and a record written
 before this field existed loads with the field empty. It is information only,
 kept for a later planned versus measured comparison: nothing reads it back.
+The same record also keeps `boiler_components`, the plan's energy split (`draw`,
+`losses`, `heat_up`, `legionella_extra`, `element`, `heat_pump`, in kWh of
+electricity) of the first solve of that day; an older record loads with it empty.
+It is only exported in the boiler diagnostics and never enters a total.
 
 ## Boiler draw profile (planning)
 

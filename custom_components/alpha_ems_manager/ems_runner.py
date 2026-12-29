@@ -1168,7 +1168,7 @@ def boiler_energy_decomposition(
         n = min(steps, len(kw), len(inputs.draw_kwh_th), len(inputs.t_amb_c))
         cap = inputs.volume_l * WATER_KWH_PER_L_K
         temp = inputs.start_temp_c
-        draw_el = loss_el = extra = planned = 0.0
+        draw_el = loss_el = extra = planned = element = 0.0
         for k in range(n):
             power = max(0.0, float(kw[k]))
             cold = step_temperature(inputs, k, temp, 0.0, step_h)
@@ -1182,6 +1182,8 @@ def boiler_energy_decomposition(
                 if k in inputs.element_steps:
                     extra += (nxt - temp) * cap / eff
             planned += power * step_h
+            if k in inputs.element_steps:
+                element += power * step_h
             temp = nxt
         heat_up = planned - draw_el - loss_el - extra  # residual keeps the sum
         return {
@@ -1191,6 +1193,8 @@ def boiler_energy_decomposition(
             "losses_kwh_el": round(loss_el, 3),
             "heat_up_kwh_el": round(heat_up, 3),
             "legionella_extra_kwh_el": round(extra, 3),
+            "element_kwh_el": round(element, 3),
+            "heat_pump_kwh_el": round(planned - element, 3),
             "legionella_efficiency": BOILER_ELEMENT_EFFICIENCY,
         }
     except Exception:
@@ -4571,7 +4575,12 @@ class ShadowRunner:
                     index_for_start_utc(day, anchor + timedelta(minutes=15), tz),
                 )
                 coordinator.store.note_boiler_plan(
-                    day, tz, planned, first_open, planned_at
+                    day,
+                    tz,
+                    planned,
+                    first_open,
+                    planned_at,
+                    self._boiler_decomposition_by_day.get(day.isoformat()),
                 )
         except Exception:
             _LOGGER.debug("Boiler plan persistence failed", exc_info=True)

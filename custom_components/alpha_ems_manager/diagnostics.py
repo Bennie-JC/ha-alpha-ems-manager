@@ -302,6 +302,7 @@ from .solcast_source import SolcastFacts
 from .solcast_source import discover as discover_solcast
 from .steering_status import STEERING_TEXTS_KEY, status_report
 from .storage import (
+    BOILER_COMPONENT_KEYS,
     DayRecord,
     elapsed_quarters_for,
     expected_quarters_for,
@@ -1090,13 +1091,19 @@ def _bound_gap_per_quarter(gap: dict[str, Any]) -> dict[str, Any]:
 def _boiler_settlement_day(iso: Any, item: Any) -> dict[str, Any]:
     """One window day of the boiler shadow comparison; unknown values are None."""
 
-    def num(key: str) -> float | None:
-        value = item.get(key) if isinstance(item, dict) else None
+    def num_of(value: Any) -> float | None:
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return None
         return round(value, 4) if math.isfinite(value) else None
 
+    def num(key: str) -> float | None:
+        return num_of(item.get(key) if isinstance(item, dict) else None)
+
     reason = item.get("reason") if isinstance(item, dict) else "not_settled"
+    raw = item.get("components") if isinstance(item, dict) else None
+    components = None
+    if isinstance(raw, dict):
+        components = {k: num_of(raw.get(k)) for k in BOILER_COMPONENT_KEYS}
     return {
         "day": str(iso),
         "planned_kwh": num("planned_kwh"),
@@ -1106,6 +1113,7 @@ def _boiler_settlement_day(iso: Any, item: Any) -> dict[str, Any]:
         "delta_eur": num("delta_eur"),
         "coverage": num("coverage"),
         "reason": reason if isinstance(reason, str) else None,
+        "components": components,
     }
 
 
