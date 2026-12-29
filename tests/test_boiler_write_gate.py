@@ -164,3 +164,48 @@ def test_precedence() -> None:
 
 def test_module_has_no_service_call() -> None:
     assert not hasattr(boiler_write, "hass")
+
+
+def test_no_write_with_gate_closed_or_yield_window_on_due_day() -> None:
+    """On a legionella due day the gate and a yield window still block writes.
+
+    The value is the t_max boost the LP plans before the deadline; a closed
+    gate or an open yield window never lets it through, so the device's own
+    cycle is left alone. Device behaviour needs the one-shot hardware check
+    (P-2431).
+    """
+    import asyncio
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock, MagicMock
+
+    from custom_components.alpha_ems_manager.boiler_write import (
+        BoilerWriteState,
+        async_write_boiler_setpoint,
+    )
+
+    def write(options, own, mode=CONTROL_MODE_ACTIVE):
+        hass = MagicMock()
+        hass.services.async_call = AsyncMock()
+        state = BoilerWriteState()
+        res = asyncio.run(
+            async_write_boiler_setpoint(
+                hass,
+                60.0,
+                options,
+                control_mode=mode,
+                ownership=own,
+                state=state,
+                now=datetime(2027, 1, 6, 12, tzinfo=UTC),
+                base_c=45.0,
+            )
+        )
+        hass.services.async_call.assert_not_called()
+        assert state.last_written_c is None
+        return res
+
+    closed = {CONF_BOILER_DEVICE: "abc123"}
+    assert write(closed, Decision.WRITE).detail == "gate_closed"
+    assert write({**OPEN, CONF_PERMIT_BOILER: False}, Decision.WRITE).status == SKIPPED
+    assert write(OPEN, Decision.YIELD).status == YIELD
+    assert write(closed, Decision.YIELD).status == SKIPPED
+    assert write(OPEN, Decision.WRITE, mode="shadow").status == SKIPPED

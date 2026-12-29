@@ -562,7 +562,7 @@ horizon) and in wear, so compare them through `horizon_eur` and `wear_eur`.
 and 30d windows). **Attributes:** `samples`, `window`, `bias_pct` (while known), `basis` (`100 - |load forecast bias %|`; not the diagnostics `confidence.percent`, which is learning maturity x quality), `samples_7d`,
 `samples_30d` and `reason` (`too_few_samples`, `trend_bias_missing` or
 `active_predictor_missing` while unknown). This is not the WAPE-based accuracy in the
-diagnostics quality report, so the two figures differ. Until a challenger forecast is issued it stays unknown with `unavailable_reason` `no_challenger_forecast` (`comparison_disabled` when the comparison is off by design).
+diagnostics quality report, so the two figures differ. It is also not the diagnostics forecast confidence (`confidence.percent`): it follows the learned-day window, so it changes only when a day closes (not during the day) and, because the trend is persisted, it keeps its value over a restart. Until a challenger forecast is issued it stays unknown with `unavailable_reason` `no_challenger_forecast` (`comparison_disabled` when the comparison is off by design).
 
 ### Plan sensors and plan_source
 

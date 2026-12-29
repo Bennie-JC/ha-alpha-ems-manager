@@ -302,6 +302,7 @@ from .solcast_source import SolcastFacts
 from .solcast_source import discover as discover_solcast
 from .steering_status import STEERING_TEXTS_KEY, status_report
 from .storage import (
+    BOILER_COMPONENT_KEYS,
     DayRecord,
     elapsed_quarters_for,
     expected_quarters_for,
@@ -350,6 +351,10 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
         for item in (getattr(coordinator, "post_stop_peak", None) or [])
     ]
     block["mid_peak_day"] = dict(getattr(coordinator, "mid_peak_day", None) or {})
+    block["hold_peak"] = list(getattr(coordinator, "hold_peak", None) or [])
+    block["hold_peak_summary"] = dict(
+        getattr(coordinator, "hold_peak_summary", None) or {"hours": {}, "days": {}}
+    )
     block["stop_hold_gap"] = list(getattr(coordinator, "stop_hold_gap", None) or [])
     block["planner_flaps"] = list(getattr(coordinator, "planner_flaps", None) or [])
     block["readback_mismatches"] = list(
@@ -1086,13 +1091,19 @@ def _bound_gap_per_quarter(gap: dict[str, Any]) -> dict[str, Any]:
 def _boiler_settlement_day(iso: Any, item: Any) -> dict[str, Any]:
     """One window day of the boiler shadow comparison; unknown values are None."""
 
-    def num(key: str) -> float | None:
-        value = item.get(key) if isinstance(item, dict) else None
+    def num_of(value: Any) -> float | None:
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return None
         return round(value, 4) if math.isfinite(value) else None
 
+    def num(key: str) -> float | None:
+        return num_of(item.get(key) if isinstance(item, dict) else None)
+
     reason = item.get("reason") if isinstance(item, dict) else "not_settled"
+    raw = item.get("components") if isinstance(item, dict) else None
+    components = None
+    if isinstance(raw, dict):
+        components = {k: num_of(raw.get(k)) for k in BOILER_COMPONENT_KEYS}
     return {
         "day": str(iso),
         "planned_kwh": num("planned_kwh"),
@@ -1102,6 +1113,7 @@ def _boiler_settlement_day(iso: Any, item: Any) -> dict[str, Any]:
         "delta_eur": num("delta_eur"),
         "coverage": num("coverage"),
         "reason": reason if isinstance(reason, str) else None,
+        "components": components,
     }
 
 
@@ -3835,7 +3847,35 @@ def _month_figures_block(coordinator: Any, aggregates: Any) -> dict[str, Any]:
         out["difference_eur"] = round(
             out["aggregate_net_result_eur"] - out["insight_net_month_eur"], 6
         )
+        out["difference_reason"] = _month_difference_reason(
+            out["difference_eur"],
+            out["insight_days_covered"],
+            out["aggregate_days_with_value"],
+        )
     return out
+
+
+def _month_difference_reason(
+    difference_eur: float, insight_days: Any, aggregate_days: Any
+) -> str | None:
+    """Name what the block itself can show about a month figure gap (read-only).
+
+    Only facts derivable from the block are stated; the revaluation part is
+    not quantified, so no split is claimed.
+    """
+    if difference_eur == 0:
+        return None
+    if insight_days is None or aggregate_days is None:
+        return (
+            "day sets not comparable (a day count is unknown); the insight "
+            "figure excludes stored-value revaluation, the aggregate includes it"
+        )
+    if insight_days != aggregate_days:
+        return (
+            f"day-count mismatch: insight covers {insight_days} days, "
+            f"aggregate has {aggregate_days} days with a value"
+        )
+    return "stored-value revaluation and gap correction (not split further)"
 
 
 def _import_check_quarters(sections: Any) -> dict[str, Any]:

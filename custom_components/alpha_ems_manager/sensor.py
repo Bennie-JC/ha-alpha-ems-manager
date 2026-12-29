@@ -5304,7 +5304,8 @@ def _reliability_window(
 
 
 #: What the reliability sensor measures; diagnostics ``confidence`` is a
-#: different figure (learning maturity x quality), see ``confidence.py``.
+#: different figure (learning maturity x quality), see ``confidence.py``. The
+#: value follows whole learned days, so it moves only when a day closes.
 FORECAST_RELIABILITY_BASIS = "100 - |load forecast bias %|"
 
 

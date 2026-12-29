@@ -1374,6 +1374,8 @@ POST_STOP_PEAK_FLAG_W: Final = 2000
 MAX_POST_STOP_PEAKS_REMEMBERED: Final = 32
 #: Quiet time (s) below the plan ceiling that closes a shadow ``mid`` peak record.
 MID_PEAK_QUIET_S: Final = 10
+#: Largest SoC-reserve margin (pp) that counts as a hold (shadow hold peaks).
+HOLD_MARGIN_MAX_PP: Final = 5.0
 #: Bound of the ``execution.stop_hold_gap`` records (shadow, recorded with
 #: ``execution_post_stop_peak_shadow``).
 MAX_STOP_HOLD_GAPS_REMEMBERED: Final = 20
@@ -1528,8 +1530,14 @@ MIN_BOILER_VOLUME_L: Final = 50
 MAX_BOILER_VOLUME_L: Final = 1000
 MIN_BOILER_TEMP_C: Final = 30
 MAX_BOILER_TEMP_C: Final = 85
-#: Constants of the boiler input (not options). The bridge plans no legionella
-#: deadline, so ``legionella_by_step`` stays ``None``.
+#: Constants of the boiler input (not options). The bridge does plan a legionella
+#: deadline: ``legionella_by_step`` (boiler_legionella.py) is the later of the
+#: step the last cycle plus 7 days falls on and the earliest step the element
+#: can reach this temperature. It is computed in ems_runner.py and handed to
+#: the LP through ``BoilerInputs`` (ems_bridge.py); it is ``None`` only when the
+#: target is unreachable or the due step lies beyond the horizon. The written
+#: setpoint stays within 35-60 C and t_max, so the device's own cycle is not
+#: overridden by the EMS.
 BOILER_LEGIONELLA_MIN_C: Final = 60.0
 #: Estimated extra thermal energy of the device's own legionella run, planned
 #: on its due day so the LP pre-heats in the cheapest or sunniest steps.

@@ -12,6 +12,7 @@ registry, so this integration adds no API traffic of its own.
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import logging
 import math
@@ -445,6 +446,7 @@ from .const import (
     GAP_REASON_RESTORED_RUN_NOT_STARTED,
     GRID_PHASE_POWER_ENTITIES,
     GRID_PHASE_VOLTAGE_V,
+    HOLD_MARGIN_MAX_PP,
     HOLD_NOT_EXECUTED_NO_BENEFIT,
     HOLD_REASON_LOAD_ABOVE_FORECAST,
     HOLD_REASON_QUARTER_SATISFIED,
@@ -745,6 +747,7 @@ from .ems.execution.financial_reserve_target import (
     next_hold_window,
     next_value_discharge,
 )
+from .ems.execution.hold_peak_shadow import HoldPeakAggregator, HoldPeakTracker
 from .ems.execution.mid_peak_shadow import MarginTally, MidPeakTracker, margin_pct
 from .ems.execution.room_block import RoomBlockState
 from .ems.execution.translate import (
@@ -1250,7 +1253,10 @@ def _boiler_day_settlement(coordinator: Any, record: Any, day: date) -> dict[str
         )
         if result.coverage is None:
             return _no_boiler_settlement("no_coverage")
-        return result.summary()
+        summary = result.summary()
+        # Diagnostics only: the plan's energy split of that day, never in a sum.
+        summary["components"] = getattr(record, "boiler_components", None)
+        return summary
     except Exception as err:
         iso = day.isoformat()
         if iso not in _BOILER_SETTLEMENT_WARNED:
@@ -4434,6 +4440,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._mid_peak_day_acc: dict[str, Any] = {}
         self._mid_margin_tally = MarginTally()
+        #: Shadow hold-peak tracker (2 kW, margin <= 5 pp) and its hour/day
+        #: aggregates (diagnostics only).
+        self._hold_peak = HoldPeakTracker()
+        self._hold_peak_agg = HoldPeakAggregator()
+        self._hold_peaks: list[dict[str, Any]] = []
         #: Shadow gap record (``execution.stop_hold_gap``): the open one and the
         #: closed ones. Fed by the same 1 s sampler as the post-stop peak.
         self._stop_hold_gap_pending: dict[str, Any] | None = None
@@ -6623,7 +6634,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             if not self.config.execution_post_stop_peak_shadow:
                 return False
-            if self._mid_peak.is_open:
+            hold = getattr(self, "_hold_peak", None)
+            if self._mid_peak.is_open or (hold is not None and hold.is_open):
                 return True
             return self._applied_setpoint_kw in (None, 0.0)
         except Exception:
@@ -6685,14 +6697,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             if not self.config.execution_post_stop_peak_shadow:
                 self._mid_peak.reset()
+                self._reset_hold_peak()
                 return
             tally = getattr(self, "_mid_margin_tally", None)
             if tally is None:
                 tally = self._mid_margin_tally = MarginTally()
             if self._applied_setpoint_kw not in (None, 0.0):
                 tally.pause()
+                self._reset_hold_peak()
                 return
             discharge_w, export_w, import_w = sample()
+            self._step_hold_peak(now, discharge_w, export_w)
             soc, reserve = self._soc_and_reserve()
             day = dt_util.as_local(now).date().isoformat()
             try:
@@ -6728,6 +6743,51 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._close_mid_peak(now, rec)
         except Exception:  # a shadow record must never break the tick
             _LOGGER.debug("mid peak sample failed", exc_info=True)
+
+    def _reset_hold_peak(self) -> None:
+        """Drop an open hold-peak record and the aggregator's previous step."""
+        try:
+            self._hold_peak.reset()
+            self._hold_peak_agg.reset()
+        except Exception:
+            _LOGGER.debug("hold peak reset failed", exc_info=True)
+
+    def _hold_margin_pp(self) -> float | None:
+        """Return SoC minus the reserve readback in pp (2 decimals), or ``None``."""
+        soc, reserve = self._soc_and_reserve()
+        return margin_pct(soc, reserve)
+
+    def _step_hold_peak(self, now: datetime, discharge_w: Any, export_w: Any) -> None:
+        """Feed the shadow hold-peak tracker one sample. Never raises."""
+        try:
+            # The timer hands in UTC; hours and days are documented as local.
+            now = dt_util.as_local(now)
+            margin = self._hold_margin_pp()
+            hold = margin is not None and margin <= HOLD_MARGIN_MAX_PP
+            pv_w = self._read_pv_power_w()
+            self._hold_peak_agg.step(now, hold, pv_w, margin)
+            for name, rec in self._hold_peak.step(
+                now, discharge_w, export_w, pv_w, margin, hold
+            ):
+                if name == "close":
+                    self._hold_peaks.append(rec)
+                    del self._hold_peaks[:-MAX_POST_STOP_PEAKS_REMEMBERED]
+                    self._hold_peak_agg.add_peak(rec)
+        except Exception:  # a shadow record must never break the tick
+            _LOGGER.debug("hold peak sample failed", exc_info=True)
+
+    @property
+    def hold_peak(self) -> list[dict[str, Any]]:
+        """Return the closed shadow hold-peak records (capped, oldest first)."""
+        return [dict(r) for r in getattr(self, "_hold_peaks", None) or []]
+
+    @property
+    def hold_peak_summary(self) -> dict[str, Any]:
+        """Return the hour and day aggregates of the shadow hold peaks."""
+        agg = getattr(self, "_hold_peak_agg", None)
+        if agg is None:
+            return {"hours": {}, "days": {}}
+        return {"hours": copy.deepcopy(agg.hours), "days": copy.deepcopy(agg.days)}
 
     def _close_mid_peak(self, now: datetime, rec: dict[str, Any]) -> None:
         """Append a closed ``mid`` record and fold it into the day summary."""
