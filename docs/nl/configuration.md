@@ -738,6 +738,17 @@ De optie haalt alleen holds weg. De noodreservevloer, de eigen 10 %-afschakeling
 
 De meting laat zien waarom de batterij 's avonds boven de reserve kan blijven staan; ze bewijst geen oplossing. De reserve, de eigen 10 %-afschakeling van de omvormer en de registers worden nooit aangeraakt. Het record is `write_feasibility.evening_hold_probe` in de diagnostiek.
 
+### Planner-varianten (`planner_variant_shadow`)
+
+**Standaard: uit.** Geavanceerde opties. Modus: schaduw: niets wat een variant berekent wordt toegepast.
+
+| | |
+|---|---|
+| **UIT** | Er gebeurt geen extra berekening; het plan en de diagnostiek zijn als voorheen. |
+| **AAN** | Na elke geslaagde planner-run wordt hetzelfde probleem één keer per geregistreerde variant opgelost, in de executor met een tijdslimiet van 10 seconden. Per variant legt de diagnostiek de status, de rekentijd, een geschat euroverschil en het aantal kwartieren vast waarvan de netto batterij-energie afwijkt van het gebruikte plan. Zonder geregistreerde variant wordt niets opgelost. |
+
+Het eurobedrag is een schatting op vlakke prijs, geen grens. De reserve, de eigen ontlaadgrens van 10 % van de omvormer en de registers worden nooit aangeraakt. Het record is `write_feasibility.planner_variant_shadow` in de diagnostiek en staat alleen in het geheugen.
+
 ### Battery investment (gross)
 
 **Wat vul ik in?** Wat je batterij heeft gekost, inclusief btw en installatie.
