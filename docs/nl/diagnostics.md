@@ -1080,3 +1080,23 @@ Het topniveau-blok `plan_publications` toont de nieuwste gepubliceerde plandoele
 Het blok `payback_window` somt elke meegetelde verzegelde batterijdag in het terugverdienvenster op (alleen diagnostiek; het terugverdiencijfer, het verzegelen en het plan veranderen niet). Het volgt hetzelfde batterijapparaat, hetzelfde aankoopdatumfilter en hetzelfde meelopende venster als `sensor.alpha_ems_manager_payback_battery`. Blokvelden: `days`, `sample_days`, `complete_days` (gelijk aan `sample_days`, de volledige dagen die de sensor telt), `needed_days` en `invested_on` (de gebruikte aankoopdatum, of `null`). Elk item van `days` heeft `date`, `complete`, `incomplete_minutes` en `reasons`. `reasons` zijn minuten per oorzaak en is `{}` voor een volledige dag: `measurement_gap` (verloren stromen of ouder dan de maximale stroomkloof, herstarts inbegrepen), `unpriced_quarter` (een kwartier zonder bekende prijs) en `unattributed` (minuten zonder vastgelegde oorzaak, bijvoorbeeld een dag die vóór dit veld is verzegeld, of het restant als de vastgelegde oorzaken lager zijn dan `incomplete_minutes`). Kan het blok niet gebouwd worden, dan staat er een `error`-item.
 
 De top-level sleutel `export_row_trace` is een schaduwrecord (het wijzigt nooit een gepubliceerd doel of een beslissing). Exporteert de plan-stap van het lopende kwartier, dan staat erin wat er met de rij van dat kwartier gebeurde: `row_class` is `absent` (geen rij voor het kwartier), `modelled_price` (rij niet uitvoerbaar gemarkeerd omdat de prijs gemodelleerd is), `leading_run` (uitvoerbare exportrij afgekapt omdat ze niet in het eerste aaneengesloten blok zit), `not_executable` (andere reden, zie `hold_reason`) of `none` (als uitvoerbare exportrij gepubliceerd). De overige velden zijn `not_executable`, `hold_reason`, `quarter_decision` (de reden van de bevroren kwartierbeslissing), `commanded_battery_kw` en `quarter_start`. De sleutel is `null` als het plan in het lopende kwartier niet exporteert of er geen live plan draait.
+
+## Is een lege sensor verwacht of een storing? (`sensor_states`-blok)
+
+Het `sensor_states`-blok somt elke sensor van deze integratie op waarvan de status onbekend (`None`) of niet beschikbaar is. Het is alleen-lezen: het verandert geen sensor en geen gedrag. `sensors` koppelt de sensorsleutel aan `reason` (dezelfde code als het platte attribuut `unavailable_reason` van de sensor, of `null` zonder code) en `classification`. `counts` bevat het aantal vermeldingen per klasse (`expected_empty` en `fault`). Het blok bevat alleen sensorsleutels, redencodes en klassen: geen entiteits-id's en geen waarden.
+
+| Sensoren | Redencode | Klasse |
+|---|---|---|
+| Terugverdiensensoren (batterij, boiler, PV, warmtepomp, totaal) | `insufficient_history` | `expected_empty` |
+| Terugverdiensensoren | elke andere code | `fault` |
+| EV-plansensoren en de verwachte EV-sensoren | `not_connected`, `ev_shadow_only`, `pattern_unreliable` | `expected_empty` |
+| EV-plansensoren | `not_configured` | `expected_empty` |
+| EV-plansensoren | `not_planned` | `expected_empty` zolang de EV niet is aangesloten of de EV-regelfase `shadow` is, anders `fault` |
+| `ng_destination_explanation` | `shadow_joint_pending`, `recognition_not_ok`, `no_ev_spec` | `expected_empty` |
+| `ng_destination_explanation` | `destination_explanation_missing`, `shadow_joint_failed` | `fault` |
+| Boilerplan en elke andere sensor | elke code, of geen code | `fault` |
+| Elke sensor | status `unavailable` | `fault` |
+
+Een code die niet in de lijst staat is een `fault`. De drie `input_button.alphaess_helper_*`-knoppen zijn geen sensoren van deze integratie en staan er niet in.
+
+Heeft een terugverdiensensor geen waarde door te weinig historie, dan blijft de status onbekend (een numerieke sensor met eenheid kan geen tekst tonen) en heeft hij `history_status: insufficient_history`, `history_days_collected` (de getelde volledige dagen, gelijk aan `sample_days`) en `history_days_needed` (het minimum, gelijk aan `needed_days`). Dezelfde attributen staan er als alleen `payback_seasonal_reason` gelijk is aan `insufficient_history`. Een terugverdiensensor met een getal heeft ze niet.

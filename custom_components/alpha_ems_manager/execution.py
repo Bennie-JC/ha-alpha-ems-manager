@@ -2024,6 +2024,8 @@ OPEN_ROW_NOT_EXECUTABLE = "not_executable"
 OPEN_ROW_INTENT_MISMATCH = "intent_mismatch"
 OPEN_ROW_NOT_BETTER = "not_better"
 OPEN_ROW_DECISION_HOLD = "quarter_decision_hold"
+#: Option ``export_running_quarter_row`` only refreshes an open row with an export row.
+OPEN_ROW_NOT_EXPORT = "not_export_row"
 
 
 def refresh_open_row(
