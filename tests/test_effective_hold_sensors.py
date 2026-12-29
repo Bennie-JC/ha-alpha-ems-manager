@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -159,3 +159,102 @@ def test_held_at_reserve_is_one_decision_for_both_sensors(
     assert (
         sensor_module._reason_held_at_reserve(coord, "discharge_high_price") is expected
     )
+
+
+def _display(coord):
+    decision = coord.current_quarter_decision()
+    return sensor_module._decision_display(coord, decision)
+
+
+def _frozen_hold_not_executable(readback, soc):
+    coord = _coordinator(readback, soc)
+    decision = QuarterDecision(
+        T0,
+        "self_consume",
+        0.0,
+        HOLD_NOT_EXECUTABLE,
+        None,
+        0.0,
+        None,
+        hold_reason=HOLD_NOT_EXECUTABLE,
+    )
+    coord.current_quarter_decision = lambda: decision
+    return coord
+
+
+def test_display_action_shown_for_a_held_reserve(monkeypatch):
+    monkeypatch.setattr(
+        sensor_module, "_plan_limits_and_executed_floor", lambda _c: (None, 41.0)
+    )
+    view = _display(_frozen_hold_not_executable(45.0, 45.2))
+    assert view["display_action"] == "hold"
+    assert view["display_reason"] == "hold_by_reserve"
+    assert view["action"] == "self_consume"
+    assert view["reason"] == HOLD_NOT_EXECUTABLE
+    assert view["effective_hold"] == "hold_by_reserve"
+
+
+@pytest.mark.parametrize(
+    ("readback", "soc"), [(None, 45.2), (44.0, 45.2), (40.0, 50.0)]
+)
+def test_no_display_attributes_without_a_holding_readback(monkeypatch, readback, soc):
+    monkeypatch.setattr(
+        sensor_module, "_plan_limits_and_executed_floor", lambda _c: (None, None)
+    )
+    view = _display(_frozen_hold_not_executable(readback, soc))
+    assert "display_action" not in view
+    assert "display_reason" not in view
+
+
+def test_no_display_attributes_for_another_reason(monkeypatch):
+    monkeypatch.setattr(
+        sensor_module, "_plan_limits_and_executed_floor", lambda _c: (None, None)
+    )
+    view = _display(_coordinator(50.0, 50.0, hold_reason="plan_hold"))
+    assert "display_action" not in view
+
+
+def test_no_backup_reserve_writer(monkeypatch):
+    monkeypatch.setattr(
+        sensor_module, "_plan_limits_and_executed_floor", lambda _c: (None, None)
+    )
+    coord = _frozen_hold_not_executable(50.0, 50.0)
+    coord.backup_reserve = None
+    assert "display_action" not in _display(coord)
+
+
+def test_not_executed_record_shape_adds_no_display_attributes(monkeypatch):
+    """29-12 shape through the real ``display_quarter_decision`` with a record."""
+    from custom_components.alpha_ems_manager.const import (
+        HOLD_NOT_EXECUTED_NO_BENEFIT,
+    )
+    from custom_components.alpha_ems_manager.coordinator import (
+        AlphaEmsCoordinator,
+    )
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        HoldExecutionRecord,
+        iso_utc,
+    )
+
+    monkeypatch.setattr(
+        sensor_module, "_plan_limits_and_executed_floor", lambda _c: (None, 41.0)
+    )
+    coord = _frozen_hold_not_executable(45.0, 45.2)  # fresh holding read-back
+    frozen = coord.current_quarter_decision()
+    coord.hold_not_executed_record = HoldExecutionRecord(
+        quarter_start=iso_utc(frozen.start),
+        decision="model_self_consume",
+        reason=HOLD_NOT_EXECUTED_NO_BENEFIT,
+        window_end=iso_utc(frozen.start + timedelta(hours=1)),
+    )
+    shown = AlphaEmsCoordinator.display_quarter_decision(coord)
+    assert shown.action == "self_consume"
+    assert shown.reason == HOLD_NOT_EXECUTED_NO_BENEFIT
+    assert coord.current_quarter_decision() == frozen  # frozen decision untouched
+    # The read-back alone would hold; the record keeps the view free of display_*.
+    assert sensor_module._effective_hold(coord, frozen) == "hold_by_reserve"
+    view = sensor_module._decision_display(coord, shown)
+    assert view["action"] == "self_consume"
+    assert view["reason"] == HOLD_NOT_EXECUTED_NO_BENEFIT
+    assert "display_action" not in view
+    assert "display_reason" not in view

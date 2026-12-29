@@ -867,6 +867,9 @@ and decision explanation sensors) also carries `effective_hold`: `hold_by_reserv
 `hold_reason` is `hold_not_executable` and the fresh register read-back of the backup
 reserve (percent) is at or above the battery SoC (percent), else `null`. It only labels
 what the reserve already does; `action` is unchanged and nothing is written.
+In that case the view also carries `display_action` (`hold`) and `display_reason`
+(`hold_by_reserve`), display only; they are absent otherwise, and `action` and `reason`
+stay the frozen decision's values.
 The `reserve_pct`
 attribute of the LP plan series sensor shows the floor the plan and the writer use
 (`write_floor_percent`), not the policy target.

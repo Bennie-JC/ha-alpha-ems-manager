@@ -134,6 +134,7 @@ from .const import (
     EXPORT_BASIS_MARGINAL_NETTING_BLEND,
     EXPORT_BASIS_NETTING_IMPORT_PRICE,
     EXPORT_BASIS_SUPPLIER_FEED_IN,
+    HOLD_NOT_EXECUTABLE,
     HOLD_NOT_EXECUTED_NO_BENEFIT,
     LEDGER_BASIS_UNCLASSIFIED,
     LP_NO_LOAD_SHIFTING_REASON,
@@ -1872,7 +1873,15 @@ def _decision_display(
     never ``effective_min_soc_percent``, so ``below_reserve`` at a SoC above
     the policy reserve is explained. Reason, action and power stay unchanged.
     """
-    view = decision_view(decision, _effective_hold(coordinator, decision))
+    effective_hold = _effective_hold(coordinator, decision)
+    view = decision_view(decision, effective_hold)
+    if (
+        effective_hold == "hold_by_reserve"
+        and getattr(decision, "reason", None) == HOLD_NOT_EXECUTABLE
+    ):
+        # Display only: ``action`` and ``reason`` keep the frozen decision's values.
+        view["display_action"] = "hold"
+        view["display_reason"] = "hold_by_reserve"
     _limits, floor_pct = _plan_limits_and_executed_floor(coordinator)
     if floor_pct is not None:
         view["floor_pct"] = floor_pct
