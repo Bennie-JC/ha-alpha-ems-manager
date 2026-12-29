@@ -1203,9 +1203,64 @@ def _investment_date(coordinator: Any, device: str) -> date | None:
 #: or None when nothing is available. The battery and the panels have one; the
 #: boiler source plugs in here (shadow: reporting only, no plan effect).
 _REALISED_DAY_SOURCES: dict[str, Callable[[Any], tuple[Any, ...] | None]] = {
-    "battery": lambda coordinator: measured_sealed_days(coordinator),
+    "battery": lambda coordinator: battery_sealed_days(coordinator),
     "pv": lambda coordinator: pv_sealed_days(coordinator),
 }
+
+
+def finance_row_sealed_days(coordinator: Any) -> tuple[Any, ...] | None:
+    """Battery days rebuilt from the closed finance day rows; ``None`` without any.
+
+    Only rows with every required money field and the net result, cash saving,
+    wear and stored value count. The row's cash saving sits in the import leg,
+    its wear is stored negative and its stored value is the SoC term, so the
+    day total is the row's ``net_result_eur``. Reporting only.
+    """
+    from .ems.insight.day_history import decode_row
+
+    store = getattr(coordinator, "finance_day_store", None)
+    if store is None:
+        return None
+    try:
+        rows = list(store.rows())
+    except Exception:
+        return None
+    by_date: dict[str, SealedDay] = {}
+    for raw in rows:
+        row = decode_row(raw)
+        if (
+            row is None
+            or not row.complete
+            or row.net_result_eur is None
+            or row.cash_saving_eur is None
+            or row.wear_eur is None
+            or row.stored_value_eur is None
+        ):
+            continue
+        by_date[row.date] = SealedDay(
+            row.date,
+            row.cash_saving_eur,
+            0.0,
+            -abs(row.wear_eur),
+            row.stored_value_eur,
+            row.net_result_eur,
+            0,
+            0.0,
+            True,
+        )
+    return tuple(by_date[k] for k in sorted(by_date)) or None
+
+
+def battery_sealed_days(coordinator: Any) -> tuple[Any, ...] | None:
+    """Battery days for the payback: the net-return ledger, else the finance rows.
+
+    The fallback applies only when the ledger returns no days (for example after
+    a restart without a net-return document). Display only, never read by a plan.
+    """
+    days = measured_sealed_days(coordinator)
+    if days:
+        return days
+    return finance_row_sealed_days(coordinator) or days
 
 
 def pv_sealed_days(coordinator: Any) -> tuple[Any, ...] | None:
