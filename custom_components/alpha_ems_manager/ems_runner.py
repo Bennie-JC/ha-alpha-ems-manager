@@ -7433,7 +7433,11 @@ class ShadowRunner:
         ``fallback_only`` (LP suspended): no intent is computed or written; only
         the TTL fallback to the base setpoint can send, through the same gates.
         """
-        before = (self.boiler_write.last_written_c, self.boiler_write.last_written_at)
+        before = (
+            self.boiler_write.last_written_c,
+            self.boiler_write.last_written_at,
+            self.boiler_write.snapshot().get("yield_windows"),
+        )
         try:
             boiler = getattr(inputs, "boiler", None)
             if boiler is None:
@@ -7473,8 +7477,9 @@ class ShadowRunner:
                         str(ev_options(coordinator).get(CONF_BOILER_DEVICE) or ""),
                     ),
                 )
+            previous = self.boiler_ownership
             decision, self.boiler_ownership = decide(
-                self.boiler_ownership,
+                previous,
                 self.boiler_write.last_written_c,
                 read_c,
                 now,
@@ -7482,6 +7487,10 @@ class ShadowRunner:
             )
             if decision is Decision.YIELD:
                 self.boiler_write.last_written_c = None
+                if previous.yield_until is None:
+                    self.boiler_write.note_yield_open(now)
+            elif previous.yield_until is not None:
+                self.boiler_write.note_yield_close(previous.yield_until)
             await async_write_boiler_setpoint(
                 coordinator.hass,
                 None if intent is None else intent.setpoint_c,
@@ -7495,7 +7504,11 @@ class ShadowRunner:
             )
         except Exception:
             _LOGGER.debug("Boiler write failed", exc_info=True)
-        after = (self.boiler_write.last_written_c, self.boiler_write.last_written_at)
+        after = (
+            self.boiler_write.last_written_c,
+            self.boiler_write.last_written_at,
+            self.boiler_write.snapshot().get("yield_windows"),
+        )
         if before != after:
             await self._persist_boiler_write(coordinator)
 

@@ -209,3 +209,67 @@ def test_no_write_with_gate_closed_or_yield_window_on_due_day() -> None:
     assert write(OPEN, Decision.YIELD).status == YIELD
     assert write(closed, Decision.YIELD).status == SKIPPED
     assert write(OPEN, Decision.WRITE, mode="shadow").status == SKIPPED
+
+
+# --- external automation changes the setpoint (#4905) -----------------------
+
+
+def test_external_setpoint_change_opens_yield_and_ems_writes_nothing() -> None:
+    """An external automation moves the setpoint: a yield window opens, no EMS write.
+
+    Assumption (hardware-specific, not verifiable here): the owner's number
+    entity changes the ``water_heater`` ``temperature`` attribute that the
+    runner reads back. The fake device models exactly that.
+    """
+    from datetime import timedelta
+
+    from custom_components.alpha_ems_manager import ems_runner
+
+    from .test_boiler_write_site import (
+        LATER,
+        _attrs,
+        _hass,
+        _own_write_then,
+        _ro_cycle,
+    )
+
+    runner, hass = ems_runner.ShadowRunner(), _hass()
+    _own_write_then(hass, runner)
+    _attrs(hass)["temperature"] = 52.0  # the external writer
+    _ro_cycle(runner, hass, LATER)
+    until = runner.boiler_ownership.yield_until
+    assert until is not None
+    assert runner.boiler_write.yield_windows_7d(LATER) == 1
+    # Further cycles inside the window, also after the intent changed: no write.
+    for minutes in (5, 60, 200):
+        _ro_cycle(runner, hass, LATER + timedelta(minutes=minutes))
+    assert LATER + timedelta(minutes=200) < until
+    hass.services.async_call.assert_not_called()
+    assert _attrs(hass)["temperature"] == 52.0
+    assert runner.boiler_write.yield_windows_7d(LATER) == 1  # still one window
+
+
+def test_ems_resumes_after_yield_window_expires() -> None:
+    from datetime import timedelta
+
+    from custom_components.alpha_ems_manager import ems_runner
+
+    from .test_boiler_write_site import (
+        LATER,
+        _attrs,
+        _hass,
+        _own_write_then,
+        _ro_cycle,
+    )
+
+    runner, hass = ems_runner.ShadowRunner(), _hass()
+    _own_write_then(hass, runner)
+    _attrs(hass)["temperature"] = 52.0
+    _ro_cycle(runner, hass, LATER)
+    until = runner.boiler_ownership.yield_until
+    _ro_cycle(runner, hass, until + timedelta(seconds=1))
+    hass.services.async_call.assert_awaited_once()
+    assert hass.services.async_call.await_args.args[2]["temperature"] == 60.0
+    assert runner.boiler_ownership.yield_until is None
+    (window,) = runner.boiler_write.yield_windows
+    assert window["close"] == until.isoformat()

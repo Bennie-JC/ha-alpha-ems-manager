@@ -421,3 +421,39 @@ def test_readback_capability_never_raises_on_a_bare_coordinator() -> None:
         "last_read_c": None,
         "last_verify_status": None,
     }
+
+
+def test_other_writer_seen_and_yield_windows_exported_to_the_check() -> None:
+    """#4905 AC-4: the check gets a real count; the block shows other_writer_seen."""
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _boiler_other_writer,
+        _boiler_shadow_exit_checks,
+    )
+    from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
+
+    shadow = ShadowRunner()
+    block = _boiler_other_writer(shadow)
+    assert block == {"yield_windows_7d": 0, "other_writer_seen": False}
+    check = {
+        c["name"]: c for c in _boiler_shadow_exit_checks(_coord(SIGNAL), shadow, {})
+    }["other_writer"]
+    assert check["status"] == "ok" and check["evidence"]["yield_windows_7d"] == 0
+
+    now = dt_util.utcnow()
+    shadow.boiler_write.note_yield_open(now - timedelta(days=1))
+    shadow.boiler_write.note_yield_close(now - timedelta(hours=20))
+    block = _boiler_other_writer(shadow)
+    assert block == {"yield_windows_7d": 1, "other_writer_seen": True}
+    check = {
+        c["name"]: c for c in _boiler_shadow_exit_checks(_coord(SIGNAL), shadow, {})
+    }["other_writer"]
+    assert check["status"] == "missing" and check["evidence"]["yield_windows_7d"] == 1
+    json.dumps(block)
+    assert _boiler_other_writer(None) == {
+        "yield_windows_7d": None,
+        "other_writer_seen": None,
+    }

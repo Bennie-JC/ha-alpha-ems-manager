@@ -5494,6 +5494,22 @@ def _boiler_comfort_days(coordinator: Any, days: Any) -> list[dict[str, Any]] | 
         return None
 
 
+def _boiler_other_writer(ems_shadow: Any) -> dict[str, Any]:
+    """Yield windows of the last 7 days and whether another writer was seen."""
+    try:
+        now = dt_util.utcnow()
+        writer = ems_shadow.boiler_write
+        count = writer.yield_windows_7d(now)
+        until = ems_shadow.boiler_ownership.yield_until
+        open_now = until is not None and now < until
+        return {
+            "yield_windows_7d": count,
+            "other_writer_seen": count > 0 or open_now,
+        }
+    except Exception:  # diagnostics never fail on the checklist
+        return {"yield_windows_7d": None, "other_writer_seen": None}
+
+
 def _boiler_shadow_exit_checks(
     coordinator: Any, ems_shadow: Any, settlement: dict[str, Any]
 ) -> list[dict[str, Any]]:
@@ -5501,6 +5517,9 @@ def _boiler_shadow_exit_checks(
     now = dt_util.utcnow()
     write_state: Any = None
     ownership: Any = None
+    windows_7d: int | None = None
+    with contextlib.suppress(Exception):
+        windows_7d = ems_shadow.boiler_write.yield_windows_7d(now)
     try:
         writer = ems_shadow.boiler_write
         result = writer.last_result
@@ -5526,6 +5545,7 @@ def _boiler_shadow_exit_checks(
         ownership=ownership,
         legionella_report=report,
         now=now,
+        yield_windows_7d=windows_7d,
         legionella_due_in_horizon=due,
         legionella_planned_by_ems=(
             report.get("planned_by_ems") if isinstance(report, dict) else None
@@ -6368,6 +6388,7 @@ async def async_get_config_entry_diagnostics(
     report["boiler_shadow_exit_checks"] = _boiler_shadow_exit_checks(
         coordinator, ems_shadow, _boiler_settlement_7d(coordinator)
     )
+    report["boiler_other_writer"] = _boiler_other_writer(ems_shadow)
     executed_import = getattr(ems_shadow, "executed_import", None)
     if isinstance(executed_import, dict):
         report["ev_executed_import"] = dict(executed_import)
