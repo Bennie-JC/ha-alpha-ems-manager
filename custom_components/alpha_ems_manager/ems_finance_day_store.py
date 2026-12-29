@@ -300,19 +300,29 @@ class FinanceDayStore:
     ) -> dict[str, dict[str, dict[str, Any]]]:
         """Copy of the month and year records (``months``, ``years``).
 
-        Stored records carry ``status: closed``. The current month (when it has
-        rows but no stored record) and the current year are computed here from
-        the stored rows with ``status: open``. Computed on read, never stored:
+        A month is ``closed`` only before the local current month, a year only
+        before the local current year; the running ones are ``open`` even when
+        a (backfilled) record is stored. The current month without a stored
+        record and the current year are computed here from the stored rows.
+        Computed on read, never stored:
         no dirty flag, no save. ``today`` defaults to the local date.
         """
         months = copy.deepcopy(self._months)
         years = copy.deepcopy(self._years)
-        for rec in (*months.values(), *years.values()):
-            rec["status"] = "closed"
         if today is None:
             today = dt_util.now().date()
         month = today.isoformat()[:7]
         year = month[:4]
+        for key, rec in months.items():
+            rec["status"] = "closed" if key < month else "open"
+        for key, rec in years.items():
+            rec["status"] = "closed" if key < year else "open"
+            # Derived on read from the month records, never stored.
+            year_months = {k: v for k, v in months.items() if k[:4] == key}
+            derived = build_year_records(year_months, today).get(key)
+            if derived is not None:
+                rec["days_with_value"] = derived["days_with_value"]
+                rec["days_total"] = derived["days_total"]
         if month not in months:
             decoded = []
             for day in sorted(self._days):
@@ -325,7 +335,7 @@ class FinanceDayStore:
                 record["status"] = "open"
                 months[month] = record
         year_months = {k: v for k, v in months.items() if k[:4] == year}
-        year_record = build_year_records(year_months).get(year)
+        year_record = build_year_records(year_months, today).get(year)
         if year_record is not None:
             year_record["status"] = "open"
             years[year] = year_record
@@ -356,7 +366,8 @@ class FinanceDayStore:
             self._months[month] = record
         year = month[:4]
         year_record = build_year_records(
-            {k: v for k, v in self._months.items() if k[:4] == year}
+            {k: v for k, v in self._months.items() if k[:4] == year},
+            dt_util.now().date(),
         ).get(year)
         if year_record is not None and self._years.get(year) != year_record:
             self._years[year] = year_record
