@@ -135,6 +135,7 @@ from .ems.forecast.load_metric import (
     double_count_verdict,
 )
 from .ems.forecast.load_promotion import promotion_status
+from .ems.forecast.pv_cloud_shadow import cloud_shadow_block
 from .ems.forecast.pv_site_shadow import (
     day_part_kwh as site_day_part_kwh,
 )
@@ -2912,6 +2913,44 @@ def _store_records(coordinator: AlphaEmsCoordinator) -> list[Any]:
     """Return the stored day records, empty when the store is unavailable."""
     days = getattr(getattr(coordinator, "store", None), "days", None)
     return list(days.values()) if isinstance(days, dict) else []
+
+
+def _pv_cloud_shadow(history: Any, today: date) -> dict[str, Any]:
+    """Shadow block: clear/cloudy ratio per day part beside the live series.
+
+    Rebuilt on demand from the stored PV snapshots and outcomes; nothing is
+    stored and nothing is read by planning. Any failure gives
+    ``status: unavailable`` and never raises.
+    """
+    note = (
+        "shadow only: the ratio is learned per day class and day part from closed "
+        "days and never feeds planning. live_kwh is the stored issued series "
+        "(before the live corrections), the series the ratio would scale"
+    )
+    try:
+        days: list[dict[str, Any]] = []
+        last_day: date | None = None
+        for day in sorted(d for d in history.days if d < today):
+            snapshot = history.latest_pv_snapshot(day)
+            outcome = history.pv_outcome(day)
+            if snapshot is None or outcome is None or not snapshot.available:
+                continue
+            last_day = day
+            days.append(
+                {
+                    "predicted": snapshot.predicted,
+                    "actual": outcome.actual,
+                    "status": outcome.status,
+                    "daylight": snapshot.daylight,
+                }
+            )
+        block = cloud_shadow_block(days)
+        block["target_day"] = (today - timedelta(days=1)).isoformat()
+        if last_day != today - timedelta(days=1):
+            block["yesterday"] = None  # the last closed day is older
+        return {**block, "status": "ok", "note": note}
+    except Exception as err:  # a diagnostics block never raises
+        return {"status": "unavailable", "reason": str(err), "note": note}
 
 
 async def _pv_site_shadow(
@@ -6479,6 +6518,8 @@ async def async_get_config_entry_diagnostics(
             "pv_site_shadow": await _pv_site_shadow(
                 hass, coordinator.pv_facts, today_date, tz
             ),
+            # Shadow only: clear/cloudy ratio per day part, never fed to planning.
+            "pv_cloud_shadow": _pv_cloud_shadow(coordinator.history, today_date),
             "quota": {
                 "note": (
                     "the two actions Alpha EMS calls read the source's own cache "
