@@ -8,7 +8,7 @@ LP load series plus the LP assets. Code references:
 * EV: ``ems_runner.ShadowRunner._with_ev_stage`` (live adds the EV asset, shadow
   is LP-neutral, D-0435); the EV is subtracted from the base load
 * airco / deferrable: ``ems_runner._add_back`` (learned path) and
-  ``ems_runner._weather_load`` (weather path, add-back only with weather_load_add_back_flex)
+  ``ems_runner._weather_load`` (weather path; add-back needs the option)
 * boiler: ``ems_runner._boiler_quarters`` and ``tests/test_boiler_counted_once.py``
 """
 

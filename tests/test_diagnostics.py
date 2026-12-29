@@ -876,6 +876,18 @@ async def test_load_source_is_null_before_any_refresh(
     assert block["load_source"]["promotion_gate_switched"] is False
 
 
+async def test_weather_addback_shadow_is_published_per_day(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator._ems_weather_addback_shadow = {"2026-12-29": 4.8}
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["forecast_history"]["provenance"]["load_components"]
+
+    assert block["weather_addback_shadow_kwh_per_day"] == {"2026-12-29": 4.8}
+
+
 @pytest.mark.parametrize("source", ["weather", "learned", "legacy"])
 async def test_load_source_reports_the_runner_value(
     hass: HomeAssistant, setup_integration: MockConfigEntry, source: str
