@@ -1760,8 +1760,14 @@ async def test_sealed_row_stores_the_no_solar_no_battery_cost(sealable) -> None:
 async def test_sealed_row_export_revenue_reason_no_prices(sealable) -> None:
     """No prices for the day: the empty export revenue says no_prices (AC-3)."""
     coordinator, plan, yesterday, today = sealable
-    # ``_day_realized_window`` is None only when the day has no prices.
-    coordinator._day_realized_window = lambda *_a, **_k: None
+    # ``_day_realized_window`` is None only when the day has no prices. Only the
+    # AC-load window of the row is emptied; the benefit seal keeps its window.
+    real = coordinator._day_realized_window
+
+    def window(record, day, limits, ac_load=False):
+        return None if ac_load else real(record, day, limits, ac_load=ac_load)
+
+    coordinator._day_realized_window = window
     assert await coordinator.async_seal_finalizable_days(plan, today) == 1
     row = coordinator.finance_day_store.get_row(yesterday.isoformat())
     assert row["export_revenue_eur"] is None
