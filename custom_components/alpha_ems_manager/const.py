@@ -4740,6 +4740,11 @@ QUARTER_END_NEVER_OPENED: Final = "never_opened"
 #: when an earlier admission refusal already filed the record; the record carries
 #: ``planned_kwh`` and ``realised_kwh``.
 QUARTER_END_EXPORT_UNDELIVERED: Final = "export_undelivered"
+#: Filed in ``export_not_armed`` (shadow) for a quarter whose LP plan exports to
+#: the grid while the frozen schedule has no row for it (``not_opened``), or has a
+#: row of another intent (``intent_changed``; the record names it in ``intent``).
+EXPORT_NOT_ARMED_NOT_OPENED: Final = "not_opened"
+EXPORT_NOT_ARMED_INTENT_CHANGED: Final = "intent_changed"
 
 #: What bound the delivered energy short of the plan, when something did.
 SHORTFALL_INVERTER_LIMIT: Final = "inverter_limit"
