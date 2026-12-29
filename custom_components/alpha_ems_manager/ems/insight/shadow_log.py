@@ -50,6 +50,10 @@ RECENT_ROWS = 8
 
 _MINUTES_PER_DAY = 1440
 
+#: Optional boolean fields of a boiler row; a row stored before they existed
+#: lacks them and reads as ``None``.
+_FLAGS = ("ev", "bgc", "ocl")
+
 
 def _number(value: Any) -> float | None:
     """A finite float, or None for anything else (bool included)."""
@@ -57,6 +61,11 @@ def _number(value: Any) -> float | None:
         return None
     number = float(value)
     return round(number, 6) if math.isfinite(number) else None
+
+
+def _flag(value: Any) -> bool | None:
+    """A real bool, or None for anything else."""
+    return value if isinstance(value, bool) else None
 
 
 def quarter_minutes(slot_start: datetime) -> int:
@@ -73,8 +82,14 @@ def build_row(
     *,
     reasons: Mapping[str, str] | None = None,
     room: str | None = None,
+    simultaneity: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build one compact row; an unknown field is ``None`` and sets ``r``.
+
+    ``simultaneity`` (boiler rows) carries ``ev_charging``, ``battery_grid_charging``
+    (bool or ``None``), ``grid_peak_kw`` and ``connection_limit_kw`` (number or
+    ``None``); it stores ``ev``, ``bgc``, ``gp`` and ``ocl`` (over the connection
+    limit; ``None`` when the limit or the peak is unknown). Unknown stays ``None``.
 
     ``reasons`` maps an unknown field (``wk``, ``ak``, ``p``) to its reason code;
     an unknown field without one gets the boiler default of that field.
@@ -101,6 +116,13 @@ def build_row(
     }
     if room is not None:
         row["rm"] = room
+    if simultaneity is not None:
+        peak = _number(simultaneity.get("grid_peak_kw"))
+        limit = _number(simultaneity.get("connection_limit_kw"))
+        row["ev"] = _flag(simultaneity.get("ev_charging"))
+        row["bgc"] = _flag(simultaneity.get("battery_grid_charging"))
+        row["gp"] = peak
+        row["ocl"] = None if peak is None or limit is None else peak > limit
     return row
 
 
@@ -120,6 +142,8 @@ def valid_row(row: Any) -> bool:
             row.get(k) is None or _number(row.get(k)) is not None
             for k in ("wk", "ak", "p")
         )
+        and all(row.get(k) is None or isinstance(row.get(k), bool) for k in _FLAGS)
+        and (row.get("gp") is None or _number(row.get("gp")) is not None)
         and (row.get("r") is None or isinstance(row.get("r"), str))
         and (row.get("rm") is None or isinstance(row.get("rm"), str))
     )
@@ -149,6 +173,11 @@ def expand(row: Mapping[str, Any]) -> dict[str, Any]:
     }
     if row.get("rm") is not None:
         out["room"] = row["rm"]
+    if row.get("c") == COMPONENT_BOILER:
+        out["ev_charging"] = row.get("ev")
+        out["battery_grid_charging"] = row.get("bgc")
+        out["grid_peak_kw"] = row.get("gp")
+        out["over_connection_limit"] = row.get("ocl")
     return out
 
 

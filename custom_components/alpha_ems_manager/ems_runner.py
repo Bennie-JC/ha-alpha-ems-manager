@@ -6492,6 +6492,7 @@ class ShadowRunner:
             day = trace.slot_start.astimezone(tz).date()
             record = getattr(getattr(coordinator, "store", None), "days", {}).get(day)
             planned = measured = price = None
+            ev_kwh = import_kwh = None
             if record is not None:
                 index = index_for_start_utc(day, trace.slot_start, tz)
 
@@ -6503,13 +6504,53 @@ class ShadowRunner:
                 measured = _at((record.role_kwh or {}).get("boiler"))
                 prices = coordinator._prices_for_day(day, record.interval_count)
                 price = _at(prices[0]) if prices else None
+                ev_kwh = _at(record.ev)
+                import_kwh = _at(record.grid_import)
             log.put(
                 build_shadow_row(
-                    trace.slot_start, COMPONENT_BOILER, planned, measured, price
+                    trace.slot_start,
+                    COMPONENT_BOILER,
+                    planned,
+                    measured,
+                    price,
+                    simultaneity=ShadowRunner._shadow_simultaneity(
+                        coordinator, trace, ev_kwh, import_kwh
+                    ),
                 )
             )
         except Exception:
             _LOGGER.debug("Shadow boiler row failed", exc_info=True)
+
+    @staticmethod
+    def _shadow_simultaneity(
+        coordinator: Any, trace: Any, ev_kwh: Any, import_kwh: Any
+    ) -> dict[str, Any]:
+        """EV, battery grid-charge and connection-peak facts of a boiler row.
+
+        Read-only evidence: derived from the day record and the closed quarter's
+        trace. The connection limit comes from ``grid_connection_a_per_phase``
+        (``None`` when unset), the same helper as the shadow joint solve.
+        """
+        has_ev = isinstance(ev_kwh, (int, float)) and not isinstance(ev_kwh, bool)
+        has_import = isinstance(import_kwh, (int, float)) and not isinstance(
+            import_kwh, bool
+        )
+        battery = getattr(trace, "measured_battery_kwh", None)
+        has_battery = isinstance(battery, (int, float)) and not isinstance(
+            battery, bool
+        )
+        grid_charge = None
+        if has_battery and has_import:
+            grid_charge = battery > 0 and import_kwh > 0
+        phase = phase_limit_from_amps(
+            ev_options(coordinator).get(CONF_GRID_CONNECTION_A_PER_PHASE)
+        )
+        return {
+            "ev_charging": ev_kwh > 0 if has_ev else None,
+            "battery_grid_charging": grid_charge,
+            "grid_peak_kw": import_kwh * 4.0 if has_import else None,
+            "connection_limit_kw": None if phase is None else sum(phase),
+        }
 
     def _record_shadow_climate_rows(
         self, coordinator: Any, trace: Any, tz: Any
@@ -7433,7 +7474,11 @@ class ShadowRunner:
         ``fallback_only`` (LP suspended): no intent is computed or written; only
         the TTL fallback to the base setpoint can send, through the same gates.
         """
-        before = (self.boiler_write.last_written_c, self.boiler_write.last_written_at)
+        before = (
+            self.boiler_write.last_written_c,
+            self.boiler_write.last_written_at,
+            self.boiler_write.snapshot().get("yield_windows"),
+        )
         try:
             boiler = getattr(inputs, "boiler", None)
             if boiler is None:
@@ -7473,8 +7518,9 @@ class ShadowRunner:
                         str(ev_options(coordinator).get(CONF_BOILER_DEVICE) or ""),
                     ),
                 )
+            previous = self.boiler_ownership
             decision, self.boiler_ownership = decide(
-                self.boiler_ownership,
+                previous,
                 self.boiler_write.last_written_c,
                 read_c,
                 now,
@@ -7482,6 +7528,10 @@ class ShadowRunner:
             )
             if decision is Decision.YIELD:
                 self.boiler_write.last_written_c = None
+                if previous.yield_until is None:
+                    self.boiler_write.note_yield_open(now)
+            elif previous.yield_until is not None:
+                self.boiler_write.note_yield_close(previous.yield_until)
             await async_write_boiler_setpoint(
                 coordinator.hass,
                 None if intent is None else intent.setpoint_c,
@@ -7495,7 +7545,11 @@ class ShadowRunner:
             )
         except Exception:
             _LOGGER.debug("Boiler write failed", exc_info=True)
-        after = (self.boiler_write.last_written_c, self.boiler_write.last_written_at)
+        after = (
+            self.boiler_write.last_written_c,
+            self.boiler_write.last_written_at,
+            self.boiler_write.snapshot().get("yield_windows"),
+        )
         if before != after:
             await self._persist_boiler_write(coordinator)
 

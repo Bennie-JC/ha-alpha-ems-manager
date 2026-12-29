@@ -816,6 +816,8 @@ stored baseline total are left out and counted in `legacy_baseline_days_excluded
 Import saving plus export gain minus wear. Over the sealed days kept, so it can fall when
 the oldest day ages out. The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance. The `baseline` of this sensor is a different attribute from the baseline ids `no_battery` and `plain_self_consumption` of the two savings sensors above. Attribute `level` is `after_wear`, next to `sealed_days` and `period`. See "Four savings figures" in [Economics](economics.md).
 
+Headline savings figure per period: day `ng_net_return_today`, month `ng_net_return_month`, total `net_return_after_wear`. All other savings figures are a different level or day set. The diagnostics block `savings_definitions` lists the same mapping as `headline_per_period`; the table is in `docs/ems-ng/FINANCIAL_DEFINITIONS.md`.
+
 `sensor.alpha_ems_payback_total` — **days**
 
 The investment minus the cumulative sealed net return, divided by the mean daily net

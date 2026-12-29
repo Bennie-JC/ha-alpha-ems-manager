@@ -4153,6 +4153,126 @@ def _quarter_history_vs_day_row_block(
     return block
 
 
+CASH_SAVING_QUARTERS_EXPECTED = 96
+CASH_SAVING_MIN_QUARTERS = 92  # shortest (DST) day
+
+
+def _quarter_cash_cost(quarters: Any) -> tuple[float | None, int, str | None]:
+    """Realised cash cost from the quarter rows: ``(cost, used, reason)``.
+
+    Per quarter: ``price * max(net, 0) - export_price * max(-net, 0)``. A quarter
+    without ``grid_net_kwh``, or without the price its direction needs, makes the
+    whole cost unknown (None with a reason), never a partial sum.
+    """
+    if isinstance(quarters, dict):
+        quarters = list(quarters.values())
+    if not isinstance(quarters, list) or not quarters:
+        return None, 0, "no_quarter_history"
+    cost = 0.0
+    used = 0
+    for entry in quarters:
+        entry = entry if isinstance(entry, dict) else {}
+        net = _import_num(entry.get("grid_net_kwh"))
+        if net is None:
+            return None, used, "quarter_without_grid_net_kwh"
+        if net > 0:
+            price = _import_num(entry.get("price"))
+            if price is None:
+                return None, used, "quarter_without_price"
+            cost += price * net
+        elif net < 0:
+            export_price = _import_num(entry.get("export_price_eur_kwh"))
+            if export_price is None:
+                return None, used, "quarter_without_export_price"
+            cost -= export_price * -net
+        used += 1
+    if used < CASH_SAVING_MIN_QUARTERS:
+        return None, used, "too_few_quarters"
+    return cost, used, None
+
+
+def _cash_saving_reproduction_block(
+    coordinator: Any, finance_days: dict[str, Any]
+) -> dict[str, Any]:
+    """Per sealed day: ``cash_saving_eur`` rebuilt from quarters and the bridge.
+
+    Record-only and never raises. Bridge (FINANCIAL_DEFINITIONS.md):
+    ``cash_saving_eur = cost_without_battery_eur - realised cash cost +
+    load_basis_offset_eur``, with the cash cost summed from the quarter rows.
+    The quarter net figure nets simultaneous import and export and may be a
+    sample mean, so a non-zero ``difference_eur`` (stored minus reproduced) is
+    reported, not explained. ``ev_kwh`` is shown for information only and takes
+    no part in any figure. A missing input gives None with a ``reason``.
+    """
+    block: dict[str, Any] = {
+        "days": [],
+        "reason": None,
+        "note": (
+            "difference_eur = stored minus reproduced; quarter nets net "
+            "simultaneous import and export and may be sample means, so a "
+            "difference is reported, not explained; ev_kwh is informational"
+        ),
+    }
+    try:
+        decoded = [
+            d for d in map(decode_finance_row, finance_days.get("rows") or []) if d
+        ][-IMPORT_CHECK_DAYS:]
+    except Exception:
+        block["reason"] = "finance_rows_unreadable"
+        return block
+    if not decoded:
+        block["reason"] = "no_finance_rows"
+        return block
+    store = getattr(coordinator, "evidence_store", None)
+    for row in decoded:
+        cost_wo = _import_num(getattr(row, "cost_without_battery_eur", None))
+        offset = _import_num(getattr(row, "load_basis_offset_eur", None))
+        stored = _import_num(getattr(row, "cash_saving_eur", None))
+        try:
+            sections = None if store is None else store.get_day(row.date)
+            history = (
+                sections.get("quarter_history") if isinstance(sections, dict) else None
+            )
+            quarters = history.get("quarters") if isinstance(history, dict) else None
+            cost, used, reason = _quarter_cash_cost(quarters)
+        except Exception:
+            cost, used, reason = None, 0, "quarter_history_unreadable"
+        if reason is None:
+            for name, value in (
+                ("cost_without_battery_eur", cost_wo),
+                ("load_basis_offset_eur", offset),
+                ("cash_saving_eur", stored),
+            ):
+                if value is None:
+                    reason = f"stored_{name}_missing"
+                    break
+        reproduced = (
+            None
+            if reason is not None or cost is None
+            else round(cost_wo - cost + offset, 4)
+        )
+        block["days"].append(
+            {
+                "date": row.date,
+                "reproduced_cash_saving_eur": reproduced,
+                "stored_cash_saving_eur": stored,
+                "difference_eur": (
+                    None
+                    if reproduced is None or stored is None
+                    else round(stored - reproduced, 4)
+                ),
+                "quarter_cash_cost_eur": None if cost is None else round(cost, 4),
+                "cost_without_battery_eur": cost_wo,
+                "load_basis_offset_eur": offset,
+                "ev_kwh": _import_num(getattr(row, "ev_kwh", None)),
+                "quarters_used": used,
+                "quarters_expected": CASH_SAVING_QUARTERS_EXPECTED,
+                "reason": reason,
+            }
+        )
+    return block
+
+
 def _savings_reconciliation_block(
     coordinator: Any, finance_days: dict[str, Any]
 ) -> dict[str, Any]:
@@ -4200,6 +4320,16 @@ def _savings_reconciliation_block(
         return {"rows": [], "reason": f"could not be built: {type(err).__name__}"}
 
 
+# Text only: which figure is the headline per period (realised cash after wear,
+# no stored-value revaluation). Every other figure is a different level or day
+# set. Mirrors docs/ems-ng/FINANCIAL_DEFINITIONS.md "Headline per period".
+SAVINGS_HEADLINE_PER_PERIOD = {
+    "day": "ng_net_return_today",
+    "month": "ng_net_return_month",
+    "total": "net_return_after_wear",
+}
+
+
 def _savings_definitions_block(
     coordinator: Any, finance_days: dict[str, Any]
 ) -> dict[str, Any]:
@@ -4208,6 +4338,8 @@ def _savings_definitions_block(
     Reads the existing readers and the finance days block; computes nothing new.
     ``figures`` is keyed by figure name; each entry has ``level``, ``days`` and
     ``window`` (``days`` 0 and ``window`` None while nothing is counted).
+    ``headline_per_period`` names the one headline figure for ``day``, ``month``
+    and ``total`` (text only).
 
     The reconciliation block's "stored-term sum" is the ledger ``soc_adjust_eur``
     plus the finance ``load_basis_offset_eur`` of a day; the rest of the ledger
@@ -4296,7 +4428,11 @@ def _savings_definitions_block(
             newest,
             group.get("net_result_eur"),
         )
-    return {"levels": list(SAVINGS_LEVELS), "figures": figures}
+    return {
+        "levels": list(SAVINGS_LEVELS),
+        "figures": figures,
+        "headline_per_period": dict(SAVINGS_HEADLINE_PER_PERIOD),
+    }
 
 
 CYCLE_SETTLEMENTS_RECENT = 20
@@ -5547,6 +5683,22 @@ def _boiler_comfort_days(coordinator: Any, days: Any) -> list[dict[str, Any]] | 
         return None
 
 
+def _boiler_other_writer(ems_shadow: Any) -> dict[str, Any]:
+    """Yield windows of the last 7 days and whether another writer was seen."""
+    try:
+        now = dt_util.utcnow()
+        writer = ems_shadow.boiler_write
+        count = writer.yield_windows_7d(now)
+        until = ems_shadow.boiler_ownership.yield_until
+        open_now = until is not None and now < until
+        return {
+            "yield_windows_7d": count,
+            "other_writer_seen": count > 0 or open_now,
+        }
+    except Exception:  # diagnostics never fail on the checklist
+        return {"yield_windows_7d": None, "other_writer_seen": None}
+
+
 def _boiler_shadow_exit_checks(
     coordinator: Any, ems_shadow: Any, settlement: dict[str, Any]
 ) -> list[dict[str, Any]]:
@@ -5554,6 +5706,9 @@ def _boiler_shadow_exit_checks(
     now = dt_util.utcnow()
     write_state: Any = None
     ownership: Any = None
+    windows_7d: int | None = None
+    with contextlib.suppress(Exception):
+        windows_7d = ems_shadow.boiler_write.yield_windows_7d(now)
     try:
         writer = ems_shadow.boiler_write
         result = writer.last_result
@@ -5579,6 +5734,7 @@ def _boiler_shadow_exit_checks(
         ownership=ownership,
         legionella_report=report,
         now=now,
+        yield_windows_7d=windows_7d,
         legionella_due_in_horizon=due,
         legionella_planned_by_ems=(
             report.get("planned_by_ems") if isinstance(report, dict) else None
@@ -6209,6 +6365,9 @@ async def async_get_config_entry_diagnostics(
     report["finance_days"]["quarter_history_vs_day_row"] = (
         _quarter_history_vs_day_row_block(coordinator, report["finance_days"])
     )
+    report["finance_days"]["cash_saving_reproduction"] = (
+        _cash_saving_reproduction_block(coordinator, report["finance_days"])
+    )
     report["finance_days"]["month_figures"] = _month_figures_block(
         coordinator, report["finance_days"].get("aggregates")
     )
@@ -6422,6 +6581,7 @@ async def async_get_config_entry_diagnostics(
     report["boiler_shadow_exit_checks"] = _boiler_shadow_exit_checks(
         coordinator, ems_shadow, _boiler_settlement_7d(coordinator)
     )
+    report["boiler_other_writer"] = _boiler_other_writer(ems_shadow)
     executed_import = getattr(ems_shadow, "executed_import", None)
     if isinstance(executed_import, dict):
         report["ev_executed_import"] = dict(executed_import)

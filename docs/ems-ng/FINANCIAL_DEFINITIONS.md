@@ -67,6 +67,29 @@ subtracted again. `return_levels_*_realised_saving` carries the same level as
 different baseline and different wear and stored-value terms than `savings_vs_no_battery`
 (`realised_cash`): read the table as well as the label.
 
+### Headline per period
+
+One figure is the headline for each period: realised cash after wear, because revaluation
+of stored energy is not cash. Every other figure is a different level or day set and is a
+supporting figure, not a competing total. The diagnostics block `savings_definitions`
+repeats the mapping as text under `headline_per_period`.
+
+| Figure | Level | Day set | Wear included | Stored value included | Headline for |
+|---|---|---|---|---|---|
+| `ng_net_return_today` (net return today sensor) | `after_wear` | today | yes | no | day |
+| `ng_net_return_month` (net return month sensor) | `after_wear` | days of the calendar month | yes | no | month |
+| `net_return_after_wear` (diagnostics `sensor_net_return_after_wear`) | `after_wear` | all sealed days kept | yes | no | total |
+| `sensor_savings_vs_no_battery` | `realised_cash` | sealed days over `period` | no (gross) | no | none |
+| `sensor_savings_vs_self_consumption` | `realised_incl_stored_value` | sealed days with a baseline total | yes | yes | none |
+| `return_levels_day_realised_saving` | `realised_incl_stored_value` | newest day | yes | yes | none |
+| `return_levels_last_7_days_realised_saving` | `realised_incl_stored_value` | last 7 days (newest day's regime only) | yes | yes | none |
+| `return_levels_month_realised_saving` | `realised_incl_stored_value` | days of the month with a value | yes | yes | none |
+| `finance_days_month_net_result` | `realised_incl_stored_value` | days of the month with a finance row value | yes | yes | none |
+
+The month figures differ because `ng_net_return_month` is cash after wear without
+stored-value revaluation, while `finance_days_month_net_result` includes the revaluation
+and covers only days with a value.
+
 ### Why `savings_vs_self_consumption` and `last_7_days` can differ
 
 `savings_vs_self_consumption` and `return_levels.last_7_days.realised_saving_eur` use

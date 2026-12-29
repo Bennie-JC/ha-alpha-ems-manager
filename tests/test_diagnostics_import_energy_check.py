@@ -166,6 +166,7 @@ async def test_report_carries_the_block_and_leaves_finance_days_unchanged(
             "import_energy_check",
             "quarter_history_vs_day_row",
             "month_figures",
+            "cash_saving_reproduction",
         )
     }
     assert json.dumps(rest, default=str, sort_keys=True) == json.dumps(
