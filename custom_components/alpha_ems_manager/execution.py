@@ -2016,6 +2016,57 @@ def splice_plan(
     return replace(carried, rows=frozen + tuple(spliced))
 
 
+#: Refusal reasons of :func:`refresh_open_row` (option ``execution_open_row_refresh``).
+OPEN_ROW_POWER_WRITTEN = "power_written"
+OPEN_ROW_NONE = "no_open_row"
+OPEN_ROW_NO_LP_ROW = "no_lp_row"
+OPEN_ROW_NOT_EXECUTABLE = "not_executable"
+OPEN_ROW_INTENT_MISMATCH = "intent_mismatch"
+OPEN_ROW_NOT_BETTER = "not_better"
+OPEN_ROW_DECISION_HOLD = "quarter_decision_hold"
+
+
+def refresh_open_row(
+    plan: AdmittedPlan,
+    lp_row: QuarterRow | None,
+    now: datetime,
+    *,
+    power_written: bool,
+    lp_intent: str | None = None,
+    decision_hold: bool = False,
+) -> tuple[AdmittedPlan, str | None]:
+    """Return ``plan`` with its open quarter's row replaced by the LP view's row.
+
+    Pure; used only behind the options ``execution_open_row_refresh`` and
+    ``execution_single_authority``. Only the row covering ``now`` changes:
+    ``run_id``, ``plan_id``, ``admitted_at`` (so the admission key) and every other
+    row stay. Returns ``(plan, None)`` on a takeover, else ``(plan, reason)`` with
+    the first refusal that applies: ``power_written`` (a dispatch wrote power in
+    this quarter, so it is never touched), ``no_open_row``, ``no_lp_row``,
+    ``not_executable`` (the LP row cannot be armed), ``intent_mismatch`` (the LP
+    row's intent is not the plan's), ``quarter_decision_hold`` (the live decision
+    is a hold) and ``not_better`` (the LP row's energy is not larger than the
+    frozen row's, which also makes a second call a no-op).
+    """
+    if power_written:
+        return plan, OPEN_ROW_POWER_WRITTEN
+    open_row = plan.row_covering(now)
+    if open_row is None:
+        return plan, OPEN_ROW_NONE
+    if lp_row is None or not lp_row.covers(now):
+        return plan, OPEN_ROW_NO_LP_ROW
+    if not lp_row.executable:
+        return plan, OPEN_ROW_NOT_EXECUTABLE
+    if lp_intent != plan.intent:
+        return plan, OPEN_ROW_INTENT_MISMATCH
+    if decision_hold:
+        return plan, OPEN_ROW_DECISION_HOLD
+    if lp_row.battery_kwh <= open_row.battery_kwh:
+        return plan, OPEN_ROW_NOT_BETTER
+    rows = tuple(lp_row if r is open_row else r for r in plan.rows)
+    return replace(plan, rows=rows), None
+
+
 def cross_intent_takeover_plan_id(
     plan: AdmittedPlan,
     run: CarriedRun,
