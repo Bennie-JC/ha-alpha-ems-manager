@@ -5268,7 +5268,12 @@ def test_diagnostics_savings_definitions_block_key_set() -> None:
 
     coord = SimpleNamespace(finance_day_store=_FakeFinanceStore(_FINANCE_ROWS))
     block = _savings_definitions_block(coord, _finance_days_block(coord))
-    assert set(block) == {"levels", "figures"}
+    assert set(block) == {"levels", "figures", "headline_per_period"}
+    assert block["headline_per_period"] == {
+        "day": "ng_net_return_today",
+        "month": "ng_net_return_month",
+        "total": "net_return_after_wear",
+    }
     assert block["levels"] == [
         "realised_cash",
         "realised_incl_stored_value",

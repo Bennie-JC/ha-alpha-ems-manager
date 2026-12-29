@@ -798,6 +798,8 @@ Opgeslagen dagen zonder basistotaal worden weggelaten en geteld in
 Importbesparing plus exportopbrengst min slijtage. Over de bewaarde afgesloten dagen, dus
 de waarde kan dalen wanneer de oudste dag eruit schuift. The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance. De `baseline` van deze sensor is een ander attribuut dan de basis-id's `no_battery` en `plain_self_consumption` van de twee besparingssensoren hierboven. Attribuut `level` is `after_wear`, naast `sealed_days` en `period`. Zie "Vier besparingscijfers" in [Economie](economics.md).
 
+Kerncijfer voor besparing per periode: dag `ng_net_return_today`, maand `ng_net_return_month`, totaal `net_return_after_wear`. Alle andere besparingscijfers zijn een ander niveau of een andere dagenset. Het diagnostiekblok `savings_definitions` toont dezelfde indeling als `headline_per_period`; de tabel staat in `docs/ems-ng/FINANCIAL_DEFINITIONS.md`.
+
 `sensor.alpha_ems_payback_total` — **dagen**
 
 De investering min het cumulatieve afgesloten nettorendement, gedeeld door het gemiddelde

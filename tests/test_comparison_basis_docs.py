@@ -80,3 +80,27 @@ def test_load_basis_offset_is_not_a_meter_difference():
     for rel in ("docs/nl/economics.md", "docs/nl/diagnostics.md"):
         text = (ROOT / rel).read_text()
         assert "`load_basis_offset_eur` is geen meterverschil" in text, rel
+
+
+def test_headline_per_period_table_has_exactly_three_headlines():
+    m = re.search(r"### Headline per period\n(.*?)\n##", DOC, re.S)
+    assert m, "subsection missing"
+    heads = {}
+    for ln in m.group(1).splitlines():
+        cells = [c.strip() for c in ln.strip().strip("|").split("|")]
+        if ln.startswith("| `") and cells[-1] != "none":
+            heads[cells[-1]] = cells[0].split("`")[1]
+    assert heads == {
+        "day": "ng_net_return_today",
+        "month": "ng_net_return_month",
+        "total": "net_return_after_wear",
+    }
+    from custom_components.alpha_ems_manager.diagnostics import (
+        SAVINGS_HEADLINE_PER_PERIOD,
+    )
+
+    assert heads == SAVINGS_HEADLINE_PER_PERIOD
+    for page in ("en", "nl"):
+        text = (ROOT / f"docs/{page}/entities.md").read_text()
+        for name in heads.values():
+            assert f"`{name}`" in text, (page, name)
