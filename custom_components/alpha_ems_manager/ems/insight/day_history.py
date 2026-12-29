@@ -1376,8 +1376,9 @@ def aggregate(rows: Iterable[FinanceDay], by: str) -> dict[str, dict[str, Any]]:
     """Sums per ``week`` (ISO), ``month``, ``year`` or ``version``, keyed by period.
 
     Each group has the summed numeric and aggregate extra fields (None when
-    no day has it), ``days`` and ``complete_days``. ``field_days`` counts per
-    summed field the days that contributed a value: a field with fewer
+    no day has it), ``days`` (every row), ``days_with_data`` and ``days_empty``
+    (no euro value at all, reason ``no_input``) and ``complete_days``.
+    ``field_days`` counts per
     contributing days than ``days`` is a partial total (never read as complete).
     """
     if by not in AGGREGATE_BY:
@@ -1390,6 +1391,8 @@ def aggregate(rows: Iterable[FinanceDay], by: str) -> dict[str, dict[str, Any]]:
                 **dict.fromkeys(NUMERIC_FIELDS),
                 **dict.fromkeys(AGGREGATE_EXTRA_FIELDS),
                 "days": 0,
+                "days_with_data": 0,
+                "days_empty": 0,
                 "complete_days": 0,
                 "field_days": dict.fromkeys(
                     (*NUMERIC_FIELDS, *AGGREGATE_EXTRA_FIELDS), 0
@@ -1397,6 +1400,10 @@ def aggregate(rows: Iterable[FinanceDay], by: str) -> dict[str, dict[str, Any]]:
             },
         )
         group["days"] += 1
+        if all(getattr(row, n) is None for n in _PERIOD_EURO_FIELDS):
+            group["days_empty"] += 1
+        else:
+            group["days_with_data"] += 1
         group["complete_days"] += int(row.complete)
         for name in (*NUMERIC_FIELDS, *AGGREGATE_EXTRA_FIELDS):
             value = getattr(row, name)

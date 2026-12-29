@@ -1808,3 +1808,27 @@ def test_row_sealed_before_the_reference_cost_decodes_none_and_complete():
     assert decoded.cost_no_solar_no_battery_eur is None
     assert decoded.complete
     assert "cost_no_solar_no_battery_eur" not in REQUIRED_FIELDS
+
+
+def test_aggregate_year_counts_days_with_data_and_empty_rows():
+    """AC-3/AC-4: 28 rows, 14 empty ``no_input`` rows, 14 with data."""
+    empty = [day_history.FinanceDay(date=f"2026-08-{d:02d}") for d in range(1, 15)]
+    full = [
+        day_history.FinanceDay(date=f"2026-10-{d:02d}", actual_net_cost_eur=1.5)
+        for d in range(1, 15)
+    ]
+    year = aggregate([*empty, *full], "year")["2026"]
+    assert year["days"] == 28
+    assert year["days_with_data"] == 14
+    assert year["days_empty"] == 14
+    assert year["actual_net_cost_eur"] == pytest.approx(21.0)
+    assert year["field_days"]["actual_net_cost_eur"] == 14
+    only_data = aggregate(full, "year")["2026"]
+    assert {k: v for k, v in year.items() if k not in _NEW_DAY_KEYS} == {
+        k: v
+        for k, v in {**only_data, "days": 28, "complete_days": 0}.items()
+        if k not in _NEW_DAY_KEYS
+    }
+
+
+_NEW_DAY_KEYS = ("days_with_data", "days_empty")

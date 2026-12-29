@@ -403,7 +403,7 @@ from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.insight.surplus_routing import route_surplus
 from .ems.insight.trading_gain import trading_gain_vs_self_consumption_eur
-from .ems.insight.variant_shadow import VariantContext, run_variants
+from .ems.insight.variant_shadow import VariantContext, roll_up, run_variants
 from .ems.optimizer.flap_watch import (
     CHARGE_TOL_KWH,
     KeepLimits,
@@ -4177,6 +4177,9 @@ class ShadowRunner:
     #: Shadow planner variants (option ``planner_variant_shadow``): numbers per
     #: variant, never applied; ``None`` while the option is off; cleared every run.
     planner_variant_shadow: dict[str, Any] | None = None
+    #: Per-local-day roll-up of the shadow variant records (last 14 days of this
+    #: process, memory only, reset at restart); empty while the option is off.
+    planner_variant_daily: dict[str, Any] = field(default_factory=dict)
     #: Option values of this run for the shadow variants; ``None`` outside a run.
     variant_context: VariantContext | None = None
     #: Latest round that produced no plan (since start; survives success and the
@@ -4839,7 +4842,11 @@ class ShadowRunner:
             self.evening_hold_probe = None
 
     async def _async_planner_variant_shadow(
-        self, coordinator: Any, inputs: Any, outcome: PlannerOutcome
+        self,
+        coordinator: Any,
+        inputs: Any,
+        outcome: PlannerOutcome,
+        now: datetime | None = None,
     ) -> None:
         """Shadow variants (option ``planner_variant_shadow``, default off).
 
@@ -4847,6 +4854,7 @@ class ShadowRunner:
         and sets only ``planner_variant_shadow``; the plan is not touched.
         """
         if not bool(getattr(coordinator.config, "planner_variant_shadow", False)):
+            self.planner_variant_daily = {}
             return
         if outcome.status != STATUS_OK or outcome.plan is None:
             return
@@ -4855,7 +4863,10 @@ class ShadowRunner:
             if outcome.horizon_fallback and inputs.fallback_problem is not None
             else inputs.problem
         )
-        ctx = self.variant_context or VariantContext()
+        ctx = replace(
+            self.variant_context or VariantContext(),
+            fallback_problem=inputs.fallback_problem,
+        )
 
         def _solve(p: Any) -> Any:
             return solve_joint_gated(p, time_limit_s=10.0)
@@ -4867,6 +4878,13 @@ class ShadowRunner:
         except Exception:  # a shadow measurement never fails the plan
             _LOGGER.debug("Planner variant shadow failed", exc_info=True)
             self.planner_variant_shadow = None
+        if self.planner_variant_shadow is not None:
+            with contextlib.suppress(Exception):  # the roll-up never fails the plan
+                self.planner_variant_daily = roll_up(
+                    self.planner_variant_daily,
+                    self.planner_variant_shadow,
+                    dt_util.as_local(now or dt_util.utcnow()).date(),
+                )
 
     async def async_run(
         self, coordinator: Any, now: datetime, view: RefreshView
@@ -5017,7 +5035,7 @@ class ShadowRunner:
                 getattr(snapshot, "strategy_season", None)
             ),
         )
-        await self._async_planner_variant_shadow(coordinator, inputs, outcome)
+        await self._async_planner_variant_shadow(coordinator, inputs, outcome, now)
         if outcome.trigger == SEASON and outcome.status == STATUS_OK:
             self._season_replan_at = now
         if outcome.retry_after_s is not None:
@@ -6371,8 +6389,7 @@ class ShadowRunner:
                 execution["outage"] = True
             basis = getattr(coordinator, "meter_basis_for", None)
             meter_basis = basis(trace.slot_start) if callable(basis) else (None, None)
-            p1_net = getattr(coordinator, "grid_p1_net_for", None)
-            grid_p1_net = p1_net(trace.slot_start) if callable(p1_net) else None
+            grid_p1_net = _grid_p1_net_of(coordinator, trace.slot_start)
             raw_flow = self._raw_flow(coordinator, trace.slot_start)
             entries = (
                 (SECTION_PLANS, plan_entry(trace, self.committed_samples)),
@@ -6643,7 +6660,7 @@ class ShadowRunner:
                 entry.measured_battery_kw,
                 entry.steering,
                 entry.battery_held,
-                p1_net(entry.slot_start) if callable(p1_net) else None,
+                _grid_p1_net_of(coordinator, entry.slot_start),
             )
             if store.merge_section(
                 day, SECTION_QUARTER_HISTORY, merge_quarter(current, key, row)
@@ -9976,6 +9993,19 @@ def _write_floor_pct_of(coordinator: Any) -> float | None:
         plan = (getattr(coordinator, "data", None) or {}).get("battery_plan")
         floor = float(plan.reserve.write_floor_percent)
         return floor if math.isfinite(floor) else None
+    except Exception:
+        return None
+
+
+def _grid_p1_net_of(coordinator: Any, slot_start: datetime) -> float | None:
+    """The accepted P1 net kWh of a closed quarter; None when unknown.
+
+    Never raises: a coordinator without the lookup (or whose lookup fails)
+    gives None, so the history row is still written (never 0).
+    """
+    try:
+        lookup = getattr(coordinator, "grid_p1_net_for", None)
+        return lookup(slot_start) if callable(lookup) else None
     except Exception:
         return None
 

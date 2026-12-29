@@ -23,6 +23,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from .const import (
     FINANCE_DAY_RETENTION_DAYS,
@@ -294,12 +295,41 @@ class FinanceDayStore:
                 self._months = copy.deepcopy(months)
                 self._years = copy.deepcopy(years)
 
-    def period_records(self) -> dict[str, dict[str, dict[str, Any]]]:
-        """Copy of the stored month and year records (``months``, ``years``)."""
-        return {
-            "months": copy.deepcopy(self._months),
-            "years": copy.deepcopy(self._years),
-        }
+    def period_records(
+        self, today: date | None = None
+    ) -> dict[str, dict[str, dict[str, Any]]]:
+        """Copy of the month and year records (``months``, ``years``).
+
+        Stored records carry ``status: closed``. The current month (when it has
+        rows but no stored record) and the current year are computed here from
+        the stored rows with ``status: open``. Computed on read, never stored:
+        no dirty flag, no save. ``today`` defaults to the local date.
+        """
+        months = copy.deepcopy(self._months)
+        years = copy.deepcopy(self._years)
+        for rec in (*months.values(), *years.values()):
+            rec["status"] = "closed"
+        if today is None:
+            today = dt_util.now().date()
+        month = today.isoformat()[:7]
+        year = month[:4]
+        if month not in months:
+            decoded = []
+            for day in sorted(self._days):
+                if day[:7] == month:
+                    row = decode_row(self._days[day])
+                    if row is not None:
+                        decoded.append(row)
+            record = build_month_records(decoded).get(month)
+            if record is not None:
+                record["status"] = "open"
+                months[month] = record
+        year_months = {k: v for k, v in months.items() if k[:4] == year}
+        year_record = build_year_records(year_months).get(year)
+        if year_record is not None:
+            year_record["status"] = "open"
+            years[year] = year_record
+        return {"months": months, "years": years}
 
     def rebuild_periods(self, month: str | None) -> bool:
         """Replace the record of ``YYYY-MM`` and its year from the stored rows.

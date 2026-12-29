@@ -146,6 +146,7 @@ from .const import (
     CONF_EV_SOC_MAX_AGE_MIN,
     CONF_EVENING_HOLD_PROBE,
     CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
+    CONF_EXECUTION_OPEN_ROW_REFRESH,
     CONF_EXECUTION_POST_STOP_PEAK_SHADOW,
     CONF_EXECUTION_SAFE_START_ORDER,
     CONF_EXECUTION_SINGLE_AUTHORITY,
@@ -286,6 +287,7 @@ from .const import (
     DEFAULT_EV_SHADOW_JOINT_ENABLED,
     DEFAULT_EVENING_HOLD_PROBE,
     DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
+    DEFAULT_EXECUTION_OPEN_ROW_REFRESH,
     DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW,
     DEFAULT_EXECUTION_SAFE_START_ORDER,
     DEFAULT_EXECUTION_SINGLE_AUTHORITY,
@@ -3003,6 +3005,16 @@ def _control_mode_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
             default=current(
                 CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
                 DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_EXECUTION_OPEN_ROW_REFRESH,
+            default=current(
+                CONF_EXECUTION_OPEN_ROW_REFRESH,
+                DEFAULT_EXECUTION_OPEN_ROW_REFRESH,
             )
             is True,
         )

@@ -115,3 +115,42 @@ async def test_night_battery_rows_are_identical_with_p1_recording(hass: Any) -> 
     )
     after = solve_plan(_problem(imp, soc0=5.0, load=[0.5] * 8)).steps
     assert after == before
+
+
+def _boom(slot: Any) -> float | None:
+    raise AttributeError("no _grid_p1_net")
+
+
+@pytest.mark.parametrize("kind", ["missing", "raises", "bare_coordinator"])
+async def test_no_plan_row_is_kept_without_a_usable_p1_lookup(
+    hass: Any, kind: str
+) -> None:
+    """A coordinator without (or with a failing) grid_p1_net_for keeps the row."""
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    store = await _store(hass)
+    if kind == "missing":
+        coordinator: Any = SimpleNamespace(evidence_store=store)
+    elif kind == "raises":
+        coordinator = SimpleNamespace(evidence_store=store, grid_p1_net_for=_boom)
+    else:
+        coordinator = object.__new__(AlphaEmsCoordinator)
+        coordinator.evidence_store = store
+    entry = UnplannedQuarter(T0, 1.0, 5, None, "lp", None)
+    ShadowRunner()._record_unplanned_history(coordinator, entry, UTC)
+    row = store.get_day(DAY)["quarter_history"]["quarters"]["10:00"]
+    assert row["measured_reason"] == "no_plan"
+    assert row["measured_battery_kw"] == pytest.approx(1.0)
+    assert row["grid_net_kwh"] is None
+    assert row["grid_net_source"] is None
+
+
+async def test_traced_row_is_kept_when_the_p1_lookup_raises(hass: Any) -> None:
+    store = await _store(hass)
+    coordinator = SimpleNamespace(evidence_store=store, grid_p1_net_for=_boom)
+    ShadowRunner()._record_closed_quarter(
+        coordinator, _trace(measured_grid_kw=0.1), UTC
+    )
+    row = store.get_day(DAY)["quarter_history"]["quarters"]["10:00"]
+    assert row["grid_net_source"] == "sample_mean"
+    assert row["grid_net_kwh"] == pytest.approx(0.025)
