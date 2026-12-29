@@ -184,3 +184,49 @@ def test_teach_load_models_runs_the_legionella_learner(monkeypatch, current) -> 
     assert coord.ems_learned.extra[BOILER_LEGIONELLA_LEARNED_KEY]["kwh"] == (
         pytest.approx(2.4)
     )
+
+
+def _due_day_setpoints(t_max: float) -> tuple[float, list[float]]:
+    """Intent setpoints over the planned row of a legionella due day."""
+    from custom_components.alpha_ems_manager.const import CONF_BOILER_T_MAX_C
+    from custom_components.alpha_ems_manager.ems.execution.boiler import (
+        boiler_intent,
+    )
+    from tests.test_ems_bridge_boiler import _boiler_kw
+
+    coord = _legionella_coord(_DUE_TOMORROW)
+    inp = r.boiler_from_options(coord, {**SIGNAL, CONF_BOILER_T_MAX_C: t_max}, now=T0)
+    assert inp.legionella_by_step is not None
+    intent, out = None, []
+    for i, kw in enumerate(_boiler_kw(inp)):
+        intent = boiler_intent(
+            float(kw),
+            intent,
+            now=T0 + timedelta(minutes=15 * i),
+            low_c=inp.t_min_c,
+            high_c=inp.t_max_c,
+        )
+        out.append(intent.setpoint_c)
+    return inp.t_max_c, out
+
+
+@pytest.mark.parametrize("t_max", [60.0, 65.0])
+def test_legionella_due_day_setpoint_never_exceeds_clamp(t_max) -> None:
+    """On a due day the written setpoint stays <= configured t_max and <= 60.
+
+    Pins what the EMS writes; whether the device's own weekly cycle is
+    affected needs the one-shot hardware check (P-2431).
+    """
+    limit, setpoints = _due_day_setpoints(t_max)
+    assert limit <= min(t_max, 60.0)
+    assert max(setpoints) > min(setpoints)  # the plan does heat on the way
+    assert all(sp <= limit and sp <= 60.0 for sp in setpoints)
+
+
+def test_legionella_plan_needs_t_max_of_60_so_no_setpoint_below_it() -> None:
+    """A t_max below 60 C gives no boiler plan at all, hence no setpoint."""
+    from custom_components.alpha_ems_manager.const import CONF_BOILER_T_MAX_C
+
+    coord = _legionella_coord(_DUE_TOMORROW)
+    options = {**SIGNAL, CONF_BOILER_T_MAX_C: 55.0}
+    assert r.boiler_from_options(coord, options, now=T0) is None
