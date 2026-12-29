@@ -996,6 +996,7 @@ from .execution import (
     ForwardAuthorisation,
     OwnershipEvidence,
     ReserveBreach,
+    _quarter_rows,
     action_for_intent,
     actionable_target,
     adopt_newest_publication,
@@ -8225,7 +8226,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return {
             "ran": refused_reason is None,
             "at": now.isoformat(),
-            "quarter_start": None if quarter_start is None else quarter_start.isoformat(),
+            "quarter_start": None
+            if quarter_start is None
+            else quarter_start.isoformat(),
             "from_kwh": None if from_kwh is None else round(from_kwh, 3),
             "to_kwh": None if to_kwh is None else round(to_kwh, 3),
             "refused_reason": refused_reason,
@@ -8239,7 +8242,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         setpoint write inside the quarter, an own stop inside the quarter, or
         realised power samples / battery energy in the quarter.
         """
-        floor = now.replace(minute=now.minute - now.minute % 15, second=0, microsecond=0)
+        floor = now.replace(
+            minute=now.minute - now.minute % 15, second=0, microsecond=0
+        )
         end = floor + timedelta(minutes=15)
         if self._applied_setpoint_kw is not None:
             return True
