@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `flex_bias_shadow.live_vs_shadow`: read-only 7-day summary of live versus shadow load forecast (bias, WAPE, MAE-style bias) with a collecting state (#4960).
+
 ## [1.0.0-beta.117]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.117.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.117.md). Publish as a full release (Latest) with `prerelease` set to false. 1.0.0-beta.116 was never published: its content (next section) is first published in this release.

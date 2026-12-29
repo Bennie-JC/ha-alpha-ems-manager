@@ -577,6 +577,7 @@ def test_block_key_set_is_pinned() -> None:
         "promotion_fast",
         "promotion_intraday",
         "flagged_days",
+        "live_vs_shadow",
         "sign_convention",
     }
     assert set(block["promotion"]["indicative_eur"]) == {
@@ -644,3 +645,118 @@ def test_flex_shadow_keeps_load_series_and_battery_plan(monkeypatch) -> None:
         return series, plan.steps, plan.end_soc_kwh, plan.status
 
     assert snapshot([]) == snapshot(rows)
+
+
+def _lvs_rows(n: int = 7) -> list[dict]:
+    rows = []
+    for i in range(n):
+        sign = 1 if i % 2 == 0 else -1
+        rows.append(
+            {
+                "day": f"2027-01-{i + 1:02d}",
+                "bias_raw_pct": sign * (10.0 + i),
+                "wape_raw_pct": 40.0 + i,
+                "bias_corrected_pct": sign * (5.0 + i),
+                "wape_corrected_pct": 30.0 + i,
+                "ratio2_bias_corrected_pct": sign * (4.0 + i),
+                "ratio2_wape_corrected_pct": 20.0 + i,
+                "intraday_bias_corrected_pct": sign * (3.0 + i),
+                "intraday_wape_corrected_pct": 10.0 + i,
+            }
+        )
+    return rows
+
+
+_LVS_FIELDS = {
+    "raw": ("bias_raw_pct", "wape_raw_pct"),
+    "ratio": ("bias_corrected_pct", "wape_corrected_pct"),
+    "ratio2": ("ratio2_bias_corrected_pct", "ratio2_wape_corrected_pct"),
+    "intraday": ("intraday_bias_corrected_pct", "intraday_wape_corrected_pct"),
+}
+
+
+def test_live_vs_shadow_collecting_below_seven_days() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.flex_shadow import (
+        live_vs_shadow,
+    )
+
+    out = live_vs_shadow(_lvs_rows(6))
+    assert out["status"] == "collecting"
+    assert out["days_found"] == 6
+    for name in _LVS_FIELDS:
+        assert out[name] == {
+            "bias_pct": None,
+            "wape_pct": None,
+            "mae_bias_pct": None,
+            "days_used": 0,
+        }
+    assert live_vs_shadow(_lvs_rows(7))["raw"]["bias_pct"] is not None
+    out = live_vs_shadow([])
+    assert out["status"] == "collecting" and out["days_found"] == 0
+    for name in _LVS_FIELDS:
+        assert out[name]["bias_pct"] is None
+        assert out[name]["wape_pct"] is None
+        assert out[name]["mae_bias_pct"] is None
+        assert out[name]["days_used"] == 0
+
+
+@pytest.mark.parametrize("name", list(_LVS_FIELDS))
+def test_live_vs_shadow_means_by_variant(name) -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.flex_shadow import (
+        live_vs_shadow,
+    )
+
+    rows = _lvs_rows(7)
+    bias_k, wape_k = _LVS_FIELDS[name]
+    biases = [r[bias_k] for r in rows]
+    out = live_vs_shadow(rows)
+    assert out["status"] == "ready" and out["days_found"] == 7
+    v = out[name]
+    assert v["bias_pct"] == round(sum(biases) / 7, 2)
+    assert v["wape_pct"] == round(sum(r[wape_k] for r in rows) / 7, 2)
+    assert v["mae_bias_pct"] == round(sum(abs(b) for b in biases) / 7, 2)
+    assert v["mae_bias_pct"] != v["bias_pct"]
+    assert v["days_used"] == 7
+
+
+def test_live_vs_shadow_missing_fields_skip_that_variant_only() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.flex_shadow import (
+        live_vs_shadow,
+    )
+
+    rows = _lvs_rows(7)
+    for k in _LVS_FIELDS["intraday"]:
+        del rows[2][k]
+    out = live_vs_shadow(rows)
+    assert out["status"] == "ready"
+    assert out["intraday"]["days_used"] == 6
+    assert out["raw"]["days_used"] == 7
+    kept = [r["intraday_bias_corrected_pct"] for r in rows if r is not rows[2]]
+    assert out["intraday"]["bias_pct"] == round(sum(kept) / 6, 2)
+
+
+def test_live_vs_shadow_uses_last_seven_days() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.flex_shadow import (
+        live_vs_shadow,
+    )
+
+    rows = _lvs_rows(9)
+    out = live_vs_shadow(rows)
+    last = rows[-7:]
+    assert out["raw"]["wape_pct"] == round(sum(r["wape_raw_pct"] for r in last) / 7, 2)
+
+
+def test_block_carries_live_vs_shadow(monkeypatch) -> None:
+    coord = SimpleNamespace(runtime_store=None)
+    rows = _lvs_rows(7)
+    monkeypatch.setattr(learned_mod, "flex_shadow_days", lambda c: rows)
+    before = [dict(r) for r in rows]
+    block = learned_mod.flex_shadow_block(coord, flex=True)
+    assert block["applied"] is False
+    assert block["live_vs_shadow"]["status"] == "ready"
+    assert block["live_vs_shadow"]["raw"]["days_used"] == 7
+    assert rows == before
+    std = learned_mod.flex_shadow_block(coord, flex=False)
+    assert std["applied"] is False
+    assert std["live_vs_shadow"]["status"] == "collecting"
+    assert std["live_vs_shadow"]["days_found"] == 0
