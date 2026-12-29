@@ -187,11 +187,13 @@ reserve, rounded up one step: the level where the inverter really stops
 discharging). The value can therefore be a little lower than the diagnostics
 show, and 0.0 while the state of charge is at or below the rounded floor.
 `usable_above_resolved_floor_kwh` is the AC energy above the resolved floor itself,
-before that rounding step; it matches `deliverable_energy_ac_kwh` in the
+before that rounding step. `rounded_write_floor_percent` is that rounded floor,
+the level the state is measured above; it matches `deliverable_energy_ac_kwh` in the
 diagnostics.
 
 **Attributes:** `battery_soc_percent`, `capacity_kwh`, `stored_energy_kwh`,
-`resolved_floor_percent` (the floor the plan and the writer use), `effective_min_soc_percent`, `reserve_source`,
+`resolved_floor_percent` (the floor the plan and the writer use),
+`rounded_write_floor_percent` (the rounded floor the state uses), `effective_min_soc_percent`, `reserve_source`,
 `usable_above_resolved_floor_kwh`, `coverage_hours`, `basis`.
 
 ⚠️ **This is an upper bound.** It applies a single efficiency figure and does not model
