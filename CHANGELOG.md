@@ -19,7 +19,7 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.118.md`](docs/ems-ng/
 - Six-figure periods follow the local date, not the newest sealed day (#5002).
 - Month record status follows the calendar; year record shows days with value and total days (#5004).
 - Correct the misleading 'adaptive_correction: none' text in the PV evidence diagnostics (text only) (#4976).
-- Fix: a planned export row for the running quarter must be published and executed, or skipped with an explicit reason (default-off option) (#4940).
+- Fix: a planned export row for the running quarter must be published and executed, or skipped with an explicit reason (default-off option) (#4940). [off by default]
 - Expected-empty sensors: payback shows an explicit 'insufficient history' status and diagnostics separates expected-empty from real faults (#4959).
 - practice_evidence: book planned_discharge_executed only when measured discharge is at least 50 % of the planned kWh, else a partial event with the ratio (#4955).
 - Battery flow register: repair the confirmed cause so grid charging matches the inverter counter within 3 % or each gap has a reason (#4948). [shadow]
@@ -54,12 +54,12 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.118.md`](docs/ems-ng/
 - Shadow euro valuation per quarter: weight the forecast error by the quarter price instead of the daily mean price (#4963).
 - Diagnostics: flag a plan_rows / quarter_decision mismatch for the running quarter (export planned, self_consume decided) (#4971).
 - Shadow variant: robust ratio factor that leaves out outlier days (candidate EV/boiler days) (#4962).
-- Battery flow register: sample the quarter-boundary SoC more reliably so loss is recorded or a per-quarter reason is given (#4950).
-- Diagnostics: log the published export row (not_executable, hold_reason) next to commanded_battery_kw for the running quarter (#4939).
-- Diagnostics: per-reason counts for unrecorded quarters and an energy-weighted coverage figure in battery_flow_register (#4949).
+- Battery flow register: sample the quarter-boundary SoC more reliably so loss is recorded or a per-quarter reason is given (#4950). [shadow]
+- Diagnostics: log the published export row (not_executable, hold_reason) next to commanded_battery_kw for the running quarter (#4939). [shadow]
+- Diagnostics: per-reason counts for unrecorded quarters and an energy-weighted coverage figure in battery_flow_register (#4949). [shadow]
 - Boiler shadow export: per-day on-moments, merged windows, kWh and price in diagnostics (#4908).
-- Battery flow register: find why grid-charge quarters go missing (failing test first) and record a reason for every skipped quarter (#4947).
-- Boiler rollback: option to restore the base setpoint once when permit_boiler closes (default off) (#4907).
+- Battery flow register: find why grid-charge quarters go missing (failing test first) and record a reason for every skipped quarter (#4947). [shadow]
+- Boiler rollback: option to restore the base setpoint once when permit_boiler closes (default off) (#4907). [off by default]
 - Diagnostics: per sealed day in the payback window, export the complete flag, incomplete minutes and the reason (#4937).
 - Diagnostics: rebuild a closed day's cash_saving_eur from quarter history via the stored zero-line bridge, EV kWh shown separately (#4912).
 - Boiler shadow rows: add ev_charging, battery_grid_charging, grid_peak_kw and over_connection_limit (#4906). [shadow]
