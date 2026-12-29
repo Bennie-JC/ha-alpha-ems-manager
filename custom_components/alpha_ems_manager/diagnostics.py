@@ -4660,6 +4660,15 @@ def _battery_flow_register_block(
         "loss_dc_kwh": None,
         "loss_quarters_recorded": None,
         "loss_coverage_ratio": None,
+        # Unrecorded quarters per reason code (a quarter counts once per code).
+        "quarters_unrecorded": None,
+        "unrecorded_reasons": {},
+        "loss_unrecorded_reasons": {},
+        # Energy-weighted coverage against the raw battery (DC) charge.
+        "energy_reference_kwh": None,
+        "energy_gap_kwh": None,
+        "energy_coverage_ratio": None,
+        "energy_reference_quarters_unknown": None,
         "field_labels": {"loss_dc_kwh": "measured"},
         "reason": None,
         "field_reasons": {},
@@ -4676,10 +4685,35 @@ def _battery_flow_register_block(
         totals: dict[str, float | None] = dict.fromkeys(BATTERY_FLOW_REGISTER_FIELDS)
         recorded = 0
         first: datetime | None = None
+        # Per quarter start (UTC): (flows known, loss known, reason codes).
+        seen: dict[datetime, tuple[bool, bool, list[str]]] = {}
+        # Raw battery charge reference per quarter start (UTC), same day pass.
+        reference: dict[datetime, float] = {}
         day = date(local.year, 1, 1)
         while day <= local.date():
-            section = (store.get_day(day.isoformat()) or {}).get("battery_allocation")
+            day_data = store.get_day(day.isoformat()) or {}
+            section = day_data.get("battery_allocation")
             quarters = section.get("quarters") if isinstance(section, dict) else None
+            history = day_data.get("quarter_history")
+            history_q = history.get("quarters") if isinstance(history, dict) else None
+            for key, row in (history_q if isinstance(history_q, dict) else {}).items():
+                value = (
+                    row.get("raw_battery_charge_kwh") if isinstance(row, dict) else None
+                )
+                if (
+                    isinstance(value, (int, float))
+                    and not isinstance(value, bool)
+                    and math.isfinite(value)
+                    and value >= 0
+                ):
+                    try:
+                        hour, minute = (int(part) for part in key.split(":"))
+                        at = datetime(
+                            day.year, day.month, day.day, hour, minute, tzinfo=tz
+                        )
+                    except (AttributeError, TypeError, ValueError):
+                        continue
+                    reference[at.astimezone(UTC)] = float(value)
             for key, entry in sorted((quarters or {}).items()):
                 if not isinstance(entry, dict):
                     continue
@@ -4705,19 +4739,37 @@ def _battery_flow_register_block(
                         known = True
                 recorded += known
                 loss = entry.get("loss_dc_kwh")
-                if (
+                loss_known = (
                     isinstance(loss, (int, float))
                     and not isinstance(loss, bool)
                     and math.isfinite(loss)
-                ):
+                )
+                if loss_known:
                     loss_total = (loss_total or 0.0) + float(loss)
                     loss_recorded += 1
+                raw_reason = entry.get("reason")
+                codes = (
+                    [c.strip() for c in raw_reason.split(",") if c.strip()]
+                    if isinstance(raw_reason, str)
+                    else []
+                )
+                seen[start.astimezone(UTC)] = (
+                    known,
+                    bool(loss_known),
+                    codes or ["unspecified"],
+                )
             day += timedelta(days=1)
         if first is None:
             block["reason"] = "no_quarters"
             block["quarters_expected"] = None
             block["field_reasons"] = dict.fromkeys(
-                (*BATTERY_FLOW_REGISTER_FIELDS, "loss_dc_kwh"), "no_quarters"
+                (
+                    *BATTERY_FLOW_REGISTER_FIELDS,
+                    "loss_dc_kwh",
+                    "energy_gap_kwh",
+                    "energy_coverage_ratio",
+                ),
+                "no_quarters",
             )
             return block
         year_start = datetime(local.year, 1, 1, tzinfo=tz)
@@ -4730,6 +4782,40 @@ def _battery_flow_register_block(
             - _QUARTER
         )
         expected = max(0, int((last_closed - start_utc) / _QUARTER) + 1)
+        unrecorded: dict[str, int] = {}
+        loss_unrecorded: dict[str, int] = {}
+        unrecorded_quarters = 0
+        ref_total = 0.0
+        ref_known = 0
+        for index in range(expected):
+            at = start_utc + index * _QUARTER
+            known, loss_known, codes = seen.get(at, (False, False, ["no_record"]))
+            if not known:
+                unrecorded_quarters += 1
+                for code in dict.fromkeys(codes):
+                    unrecorded[code] = unrecorded.get(code, 0) + 1
+            if not loss_known:
+                for code in dict.fromkeys(codes):
+                    loss_unrecorded[code] = loss_unrecorded.get(code, 0) + 1
+            if at in reference:
+                ref_total += reference[at]
+                ref_known += 1
+        block["quarters_unrecorded"] = unrecorded_quarters
+        block["unrecorded_reasons"] = unrecorded
+        block["loss_unrecorded_reasons"] = loss_unrecorded
+        block["energy_reference_quarters_unknown"] = expected - ref_known
+        if ref_known and ref_total > 0:
+            registered = (totals["grid_charge_kwh"] or 0.0) + (
+                totals["pv_charge_kwh"] or 0.0
+            )
+            block["energy_reference_kwh"] = round(ref_total, 4)
+            block["energy_gap_kwh"] = round(ref_total - registered, 4)
+            block["energy_coverage_ratio"] = round(registered / ref_total, 4)
+        else:
+            for name in ("energy_gap_kwh", "energy_coverage_ratio"):
+                block["field_reasons"][name] = (
+                    "no_reference" if not ref_known else "reference_zero"
+                )
         block["quarters_recorded"] = recorded
         block["quarters_expected"] = expected
         block["coverage_ratio"] = round(recorded / expected, 4) if expected else None
