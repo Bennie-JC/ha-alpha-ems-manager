@@ -350,6 +350,10 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
         for item in (getattr(coordinator, "post_stop_peak", None) or [])
     ]
     block["mid_peak_day"] = dict(getattr(coordinator, "mid_peak_day", None) or {})
+    block["hold_peak"] = list(getattr(coordinator, "hold_peak", None) or [])
+    block["hold_peak_summary"] = dict(
+        getattr(coordinator, "hold_peak_summary", None) or {"hours": {}, "days": {}}
+    )
     block["stop_hold_gap"] = list(getattr(coordinator, "stop_hold_gap", None) or [])
     block["planner_flaps"] = list(getattr(coordinator, "planner_flaps", None) or [])
     block["readback_mismatches"] = list(
