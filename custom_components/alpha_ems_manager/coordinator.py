@@ -6753,6 +6753,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _step_hold_peak(self, now: datetime, discharge_w: Any, export_w: Any) -> None:
         """Feed the shadow hold-peak tracker one sample. Never raises."""
         try:
+            # The timer hands in UTC; hours and days are documented as local.
+            now = dt_util.as_local(now)
             margin = self._hold_margin_pp()
             hold = margin is not None and margin <= HOLD_MARGIN_MAX_PP
             pv_w = self._read_pv_power_w()

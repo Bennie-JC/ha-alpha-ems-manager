@@ -8,6 +8,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
+from homeassistant.util import dt as dt_util
 
 from custom_components.alpha_ems_manager import coordinator as coordinator_module
 from custom_components.alpha_ems_manager import diagnostics as diagnostics_module
@@ -124,3 +125,18 @@ def test_mid_record_and_day_unchanged_by_the_hold_tracker(timer, monkeypatch) ->
     [mid] = c.post_stop_peak
     assert mid["kind"] == "mid" and mid["flag"] == "mid_discharge_spike"
     assert c.mid_peak_day["count"] == 1
+
+
+def test_hour_and_day_keys_are_local_not_utc(timer) -> None:  # noqa: F811
+    tz = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(dt_util.get_time_zone("Pacific/Honolulu"))
+    try:
+        c = rig()
+        drive_peak(c)  # 2026-12-28 09:41 UTC is 2026-12-27 23:41 local
+        summ = c.hold_peak_summary
+        assert list(summ["days"]) == ["2026-12-27"]
+        assert list(summ["hours"]) == ["2026-12-27T23"]
+        assert summ["days"]["2026-12-27"]["peak_count"] == 1
+        assert summ["days"]["2026-12-27"]["hold_seconds_pv_gt_50w"] > 0
+    finally:
+        dt_util.set_default_time_zone(tz)
