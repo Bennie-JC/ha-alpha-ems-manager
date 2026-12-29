@@ -223,6 +223,8 @@ async def test_positive_control_without_a_quarter_the_direction_gate_zeroes_the_
 
 #: The 23 h campaign shape: planned export of -7 kW then -5.17 kW per quarter.
 LONG_PLAN = {(19, 15): 1.75, (19, 30): 1.2925}
+#: A later planned row (19:45) so the campaign still has about 3.9 kWh to deliver.
+LATER_ROW = {(19, 45): 0.9}
 
 
 async def _evening_long_window(hass, config_data, frank, surface):
@@ -236,14 +238,16 @@ async def _evening_long_window(hass, config_data, frank, surface):
         pub(
             t(18, 0),
             window_end,
-            {t(*key): kwh for key, kwh in LONG_PLAN.items()},
+            {t(*key): kwh for key, kwh in (LONG_PLAN | LATER_ROW).items()},
             "net_export",
             "A",
             campaign_id="camp-A",
         ),
     )
     box["completed"] = True
-    view = _export_view(t(18, 0), kwh=(1.0,) * 5 + (*LONG_PLAN.values(), 1.0))
+    view = _export_view(
+        t(18, 0), kwh=(1.0,) * 5 + (*LONG_PLAN.values(), *LATER_ROW.values(), 1.0)
+    )
     c.lp_plan_view = lambda: view
     await refresh(hass, c, surface, t(17, 45, 5))
     await refresh(hass, c, surface, t(18, 0, 5))
@@ -251,7 +255,7 @@ async def _evening_long_window(hass, config_data, frank, surface):
 
 
 #: Observed per running quarter: (planned kW, rolling kW, required kW of the row path).
-LONG_OBSERVED = {(19, 15): (7.0, 0.13, 7.59), (19, 30): (5.17, 0.13, 5.61)}
+LONG_OBSERVED = {(19, 15): (7.0, 0.17, 7.59), (19, 30): (5.17, 0.17, 5.61)}
 
 
 @pytest.mark.parametrize("quarter", list(LONG_PLAN), ids=["19:15", "19:30"])
@@ -263,9 +267,8 @@ async def test_long_window_command_follows_the_plan_row_not_the_rolling_figure(
     Outcome pinned: the command FOLLOWS THE PLAN ROW (-7 kW, then -5.17 kW), not the
     rolling campaign figure. The executed quarter path decides with the row's
     required power (7.59 / 5.61 kW) and the commanded 5.0 kW is the inverter
-    discharge limit, far above ``rolling_required_kw`` (about 0.13 kW here, from
-    ``remaining_kwh / remaining_window_hours``). The issue text expected 0.17 kW;
-    with this synthetic two-row plan the figure is 0.13 kW (finding for the manager).
+    discharge limit, far above ``rolling_required_kw`` (0.17 kW here, from
+    ``remaining_kwh / remaining_window_hours``, about 3.9 kWh over about 23 h).
     """
     set_absorbing_snapshot(hass)
     c = await _evening_long_window(hass, config_data, frank, live_surface)
@@ -286,8 +289,8 @@ async def test_long_window_command_follows_the_plan_row_not_the_rolling_figure(
     decision = intent[-1][1]
     assert decision.required_kw == pytest.approx(required_kw, abs=0.05)
     assert power["rolling_required_kw"] == pytest.approx(rolling_kw, abs=0.005)
-    assert round(power["rolling_required_kw"], 1) == 0.1
-    assert decision.applied_kw == pytest.approx(5.0)  # inverter limit, not 0.13
+    assert round(power["rolling_required_kw"], 2) == 0.17
+    assert decision.applied_kw == pytest.approx(5.0)  # inverter limit, not 0.17
     assert c._applied_setpoint_kw == pytest.approx(5.0)
     assert decision.applied_kw > 10 * power["rolling_required_kw"]
     assert target["window_start"] == t(18, 0).isoformat()
