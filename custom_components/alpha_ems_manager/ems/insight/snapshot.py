@@ -49,10 +49,6 @@ class InsightSnapshot:
     #: Revaluation of the stored energy, kept apart from the realized totals.
     soc_revaluation_today_eur: float | None = None
     soc_revaluation_month_eur: float | None = None
-    #: Local start of the day / month the totals belong to; they change in the
-    #: same cycle as the values (``None`` until the first totals).
-    net_today_reset: datetime | None = None
-    net_month_reset: datetime | None = None
     #: Realised cash of this local week (Monday start) and year: sealed days plus
     #: the open day, no SoC revaluation. ``None`` without any day in the period.
     net_week_eur: float | None = None
@@ -63,6 +59,10 @@ class InsightSnapshot:
     incomplete_minutes_year: float = 0.0
     soc_revaluation_week_eur: float | None = None
     soc_revaluation_year_eur: float | None = None
+    #: Local start of the day / month the totals belong to; they change in the
+    #: same cycle as the values (``None`` until the first totals).
+    net_today_reset: datetime | None = None
+    net_month_reset: datetime | None = None
     #: First (highest) terminal slope in EUR per kWh and where it came from
     #: (``None`` without a plan or, for the slope, without a terminal value).
     plan_terminal_slope_eur_kwh: float | None = None
