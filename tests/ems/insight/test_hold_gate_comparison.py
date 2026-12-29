@@ -1,0 +1,168 @@
+"""Pure hold-gate comparison: decision, day folding, flags, encode/decode (#5026)."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from custom_components.alpha_ems_manager.ems.insight import hold_gate_comparison as m
+from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+    HOLD_LEAK_KWH_THRESHOLD,
+)
+
+T0 = datetime(2026, 3, 1, 12, 0, 0, tzinfo=UTC)
+
+
+def _decision(old=1.0, new=0.01, actual=True, window="w1", plan=None, now=T0):
+    return m.make_decision(
+        now,
+        plan_benefit=plan,
+        value_old=old,
+        value_new=new,
+        threshold=0.02,
+        worthy_threshold=0.10,
+        window_ok=True,
+        protects=False,
+        actual_write=actual,
+        window_key=window,
+    )
+
+
+def test_decision_fields_and_driver() -> None:
+    d = _decision()
+    assert d["old_value_eur"] == 1.0 and d["new_value_eur"] == 0.01
+    assert d["threshold_eur"] == 0.02
+    assert d["old"] == {"write": True, "worthy": True}
+    assert d["new"] == {"write": False, "worthy": False}
+    assert d["differs"] is True
+    assert d["driver"] == m.DRIVER_OLD
+    assert d["reserve_readback_pct"] is None and d["discharge_w_max"] is None
+    assert _decision(actual=False)["driver"] == m.DRIVER_NONE
+    assert _decision(old=0.0, new=0.5)["driver"] == m.DRIVER_NEW
+    equal = _decision(old=0.5, new=0.5)
+    assert equal["differs"] is False
+
+
+def test_unknown_benefit_is_none_not_zero() -> None:
+    d = _decision(old=None, new=None, actual=False)
+    assert d["old"]["write"] is None and d["new"]["write"] is None
+    assert d["old_value_eur"] is None
+
+
+def test_fold_counts_and_settles_each_window_once() -> None:
+    rec = m.new_day("2026-03-01")
+    for _ in range(3):
+        rec = m.fold_decision(rec, _decision())
+    rec = m.fold_decision(rec, _decision(old=0.5, new=0.5, window="w2"))
+    assert rec["decisions"] == 4 and rec["differing"] == 3
+    assert rec["settled_old_eur"] == 1.5
+    assert rec["settled_new_eur"] == 0.5
+
+
+def test_fold_is_bounded() -> None:
+    rec = m.new_day("2026-03-01")
+    for i in range(m.MAX_DECISIONS_PER_DAY + 20):
+        rec = m.fold_decision(rec, _decision(window=f"w{i:04d}"))
+    assert rec["decisions"] == m.MAX_DECISIONS_PER_DAY + 20
+    assert len(rec["recent"]) == m.MAX_DECISIONS_PER_DAY
+    assert len(rec["holds"]) <= m.MAX_HOLDS_PER_DAY
+
+
+def _sampled(rec, soc=50.0, reserve=40.0, w=1000.0, holding=True, n=1, start=T0):
+    for i in range(n):
+        rec = m.fold_sample(rec, start + timedelta(seconds=i), w, soc, reserve, holding)
+    return rec
+
+
+def test_samples_fill_the_latest_decision_and_integrate_energy() -> None:
+    rec = m.fold_decision(m.new_day("d"), _decision())
+    rec = _sampled(rec, n=3601, w=1000.0)
+    assert rec["discharge_kwh_hold"] == pytest.approx(1.0, rel=1e-3)
+    last = rec["recent"][-1]
+    assert last["reserve_readback_pct"] == 40.0
+    assert last["discharge_w_max"] == 1000.0 and last["soc_pct_min"] == 50.0
+
+
+def test_unknown_samples_stay_none() -> None:
+    rec = m.fold_decision(m.new_day("d"), _decision())
+    rec = m.fold_sample(rec, T0, None, None, None, True)
+    last = rec["recent"][-1]
+    assert last["reserve_readback_pct"] is None
+    assert last["discharge_w_max"] is None
+    assert last["soc_pct_min"] is None
+    assert m.evaluate_flags(rec)["below_reserve"] is None
+
+
+def test_charge_and_not_holding_add_no_discharge() -> None:
+    rec = _sampled(m.new_day("d"), w=-3000.0, n=5)
+    assert rec["discharge_kwh_hold"] == 0.0
+    rec = _sampled(m.new_day("d"), w=3000.0, n=5, holding=False)
+    assert rec["discharge_kwh_hold"] == 0.0
+
+
+def test_flag_below_reserve_boundary() -> None:
+    at = _sampled(m.new_day("d"), soc=40.0, reserve=40.0)
+    assert m.evaluate_flags(at)["below_reserve"] is False
+    below = _sampled(m.new_day("d"), soc=39.9, reserve=40.0)
+    assert m.evaluate_flags(below)["below_reserve"] is True
+    # Samples of one minute count once.
+    assert _sampled(m.new_day("d"), soc=39.0, n=30)["below_reserve_minutes"] == 1
+
+
+def test_flag_soc_protection_boundary() -> None:
+    above = _sampled(m.new_day("d"), soc=10.1, reserve=5.0)
+    assert m.evaluate_flags(above)["soc_at_or_below_protection"] is False
+    at = _sampled(m.new_day("d"), soc=10.0, reserve=5.0)
+    assert m.evaluate_flags(at)["soc_at_or_below_protection"] is True
+
+
+def test_flag_hold_discharge_boundary() -> None:
+    rec = m.new_day("d")
+    rec["last_sample_ts"] = T0.isoformat()
+    rec["min_soc_pct"] = 50.0
+    rec["discharge_kwh_hold"] = HOLD_LEAK_KWH_THRESHOLD
+    assert m.evaluate_flags(rec)["hold_discharge_above_leak"] is False
+    rec["discharge_kwh_hold"] = HOLD_LEAK_KWH_THRESHOLD + 0.001
+    assert m.evaluate_flags(rec)["hold_discharge_above_leak"] is True
+
+
+def test_flag_new_rule_worse_boundary() -> None:
+    rec = m.new_day("d")
+    rec.update(settled_old_eur=1.10, settled_new_eur=1.00)
+    assert m.evaluate_flags(rec)["new_rule_worse"] is False
+    rec.update(settled_old_eur=1.11, settled_new_eur=1.00)
+    assert m.evaluate_flags(rec)["new_rule_worse"] is True
+
+
+def test_encode_decode_round_trip_and_older_schema() -> None:
+    rec = m.fold_decision(m.new_day("2026-03-01"), _decision())
+    raw = json.loads(json.dumps(m.encode_day(rec)))
+    back = m.decode_day(raw)
+    assert back is not None
+    assert back["decisions"] == 1 and back["settled_old_eur"] == 1.0
+    old = m.decode_day({"day": "2025-01-01", "decisions": 3})
+    assert old is not None and old["differing"] == 0 and old["recent"] == []
+    assert m.decode_day("junk") is None
+    assert m.decode_day({"day": "d", "holds": "x", "decisions": "y"}) is not None
+
+
+def test_day_key_uses_the_local_day_across_midnight_and_dst() -> None:
+    ams = ZoneInfo("Europe/Amsterdam")
+    # 23:30 UTC in winter is already 00:30 next day in Amsterdam.
+    assert m.day_key(datetime(2026, 1, 10, 23, 30, tzinfo=UTC), ams) == "2026-01-11"
+    assert m.day_key(datetime(2026, 1, 10, 22, 59, tzinfo=UTC), ams) == "2026-01-10"
+    # Summer time: the offset is two hours; spring-forward day 2026-03-29.
+    assert m.day_key(datetime(2026, 3, 28, 22, 30, tzinfo=UTC), ams) == "2026-03-28"
+    assert m.day_key(datetime(2026, 3, 28, 23, 0, tzinfo=UTC), ams) == "2026-03-29"
+    assert m.day_key(datetime(2026, 3, 29, 21, 59, tzinfo=UTC), ams) == "2026-03-29"
+    assert m.day_key(datetime(2026, 3, 29, 22, 0, tzinfo=UTC), ams) == "2026-03-30"
+
+
+def test_prune_days_keeps_the_newest() -> None:
+    start = datetime(2026, 1, 1)
+    days = {(start + timedelta(days=i)).date().isoformat(): {} for i in range(70)}
+    kept = m.prune_days(days)
+    assert len(kept) == m.MAX_DAYS and max(days) in kept and min(days) not in kept

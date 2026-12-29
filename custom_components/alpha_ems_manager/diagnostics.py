@@ -142,6 +142,7 @@ from .ems.forecast.pv_site_shadow import (
 from .ems.forecast.pv_site_shadow import site_rows_block, site_split_verdict
 from .ems.forecast.state import LearnedState
 from .ems.forecast.weather_obs import ObsBuffer, obs_summary
+from .ems.insight import hold_gate_comparison as hgc
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import AdviceState
 from .ems.insight.attribution_summary import day_summary, recurring_categories
@@ -2341,6 +2342,36 @@ _LP_SHADOW_KEYS = (
     "energy_without",
     "energy_with",
 )
+
+
+def _hold_gate_comparison_block(coordinator: Any) -> dict[str, Any]:
+    """Old against new hold-gate rule: latest decisions, today and recent days."""
+    block: dict[str, Any] = {"available": False}
+    with contextlib.suppress(Exception):  # diagnostics never raise
+        store = getattr(coordinator, "hold_gate_comparison_store", None)
+        config = getattr(coordinator, "config", None)
+        if store is None or getattr(config, "hold_value_cumulative", False) is not True:
+            return block
+        days = dict(store.days)
+        keys = sorted(days)
+        today = hgc.day_key(dt_util.utcnow(), dt_util.get_default_time_zone())
+
+        def _summary(record: dict[str, Any]) -> dict[str, Any]:
+            return {
+                k: v
+                for k, v in hgc.encode_day(record).items()
+                if k not in ("recent", "holds", "last_sample_ts", "last_below_minute")
+            }
+
+        block = {
+            "available": True,
+            "latest_decisions": [
+                d for key in keys[-2:] for d in days[key].get("recent", [])
+            ][-10:],
+            "today": _summary(days[today]) if today in days else None,
+            "recent_days": [_summary(days[k]) for k in keys[-7:]],
+        }
+    return block
 
 
 def _lp_shadow_block(record: Any) -> dict[str, Any] | None:
@@ -6844,6 +6875,7 @@ async def async_get_config_entry_diagnostics(
     report["dwell_smoothing"] = _dwell_smoothing_block(coordinator)
     report["planned_vs_feasible"] = _planned_vs_feasible_block(coordinator)
     report["write_feasibility"] = _write_feasibility_block(coordinator)
+    report["hold_gate_comparison"] = _hold_gate_comparison_block(coordinator)
     wear_state = getattr(coordinator, "wear_exposure", None)
     report["wear_exposure"] = (
         None
