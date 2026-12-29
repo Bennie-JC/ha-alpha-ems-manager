@@ -90,9 +90,15 @@ def boiler_write_decision(
     *,
     control_mode: str,
     ownership: Decision,
+    gate_close_release: bool = False,
 ) -> BoilerWriteDecision:
-    """Return SKIPPED, INVALID, YIELD or WRITE; the first matching rule wins."""
-    if options.get(CONF_PERMIT_BOILER) is not True:
+    """Return SKIPPED, INVALID, YIELD or WRITE; the first matching rule wins.
+
+    ``gate_close_release`` skips only the permit check. Mode, device and range
+    validity and the yield window still apply. Only the edge-triggered release
+    of ``boiler_release_on_gate_close`` passes it.
+    """
+    if not gate_close_release and options.get(CONF_PERMIT_BOILER) is not True:
         return BoilerWriteDecision(SKIPPED, "gate_closed")
     if control_mode != CONTROL_MODE_ACTIVE:
         return BoilerWriteDecision(SKIPPED, "mode_not_active")
@@ -380,6 +386,7 @@ async def async_write_boiler_setpoint(
     base_c: Any,
     violations: Any = (),
     force: bool = False,
+    gate_close_release: bool = False,
 ) -> WriteResult:
     """Send the boiler setpoint when every gate allows; never raises.
 
@@ -388,12 +395,18 @@ async def async_write_boiler_setpoint(
     ``violations`` is the (truthy when blocking) result of ``check_boiler``.
     ``force`` (only with ``value_c=None``) skips the TTL due check, so a stored
     write above base is restored at once; every other gate is unchanged.
+    ``gate_close_release`` (the one-shot release when the permit closes) skips
+    only the permit check of ``boiler_write_decision``; no other caller sets it.
     """
     fallback = value_c is None
     due = fallback and _fallback_due(state, now, base_c, force)
     target = base_c if fallback else value_c
     decision = boiler_write_decision(
-        target, options, control_mode=control_mode, ownership=ownership
+        target,
+        options,
+        control_mode=control_mode,
+        ownership=ownership,
+        gate_close_release=gate_close_release,
     )
     if decision.status != WRITE:
         return _result(state, WriteResult(decision.status, decision.reason))

@@ -176,6 +176,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "execution_open_row_refresh",
         "deadman_review_after_stop_guard",
         "execution_safe_start_order",
+        "boiler_release_on_gate_close",
         "regret_gap_tolerant_issued",
         "regret_issued_min_coverage",
         "plan_charge_keep_min_price_advantage",

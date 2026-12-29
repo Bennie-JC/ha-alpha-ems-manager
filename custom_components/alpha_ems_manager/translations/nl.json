@@ -1011,6 +1011,7 @@
           "execution_open_row_refresh": "Uitvoering: open kwartierrij vernieuwen",
           "deadman_review_after_stop_guard": "Uitvoering: dead-man-controle na stop",
           "execution_safe_start_order": "Uitvoering: veilige startvolgorde",
+          "boiler_release_on_gate_close": "Boiler: basis bij intrekken toestemming",
           "plan_quarter_start_soc_anchor": "Plan: anker op SoC bij kwartierstart",
           "plan_charge_keep_min_price_advantage": "Plan: laadkwartier behouden",
           "airco_devices": "Airco-apparaten"
@@ -1030,6 +1031,7 @@
           "execution_open_row_refresh": "Standaard uit. Lopende kwartierrij volgt het LP-planbeeld zolang geen vermogen is geschreven. Vereist enkele autoriteit.",
           "deadman_review_after_stop_guard": "Standaard aan. Een rustwaarde na een stop, of een niet-actieve dispatch, telt niet als mislukte korte dead-man.",
           "execution_safe_start_order": "Standaard uit. Voorlopig alleen bedrading: niets leest de optie nog, dus de schrijfacties blijven gelijk.",
+          "boiler_release_on_gate_close": "Standaard uit. Intrekken van de boilertoestemming stuurt eenmalig het basissetpoint als de EMS hoger liet.",
           "plan_quarter_start_soc_anchor": "Standaard uit. Gereserveerd voor een latere planstart-fix (SoC bij kwartierstart); verandert nu niets.",
           "plan_charge_keep_min_price_advantage": "EUR/kWh, 0,0 = uit (standaard). Behoudt een laadkwartier bij kleiner prijsvoordeel. Voorstel: 0,005.",
           "airco_devices": "De airco-apparaten (met een climate-entiteit) die een setpoint mogen krijgen. Optioneel; zonder wordt niets verstuurd."
