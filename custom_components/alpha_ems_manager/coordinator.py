@@ -801,6 +801,7 @@ from .ems.insight.meter_basis import (
     meter_basis_diff,
     meter_basis_eur,
 )
+from .ems.insight.plan_publication_log import PlanPublicationLog
 from .ems.insight.reconcile_campaign import (
     campaign_measured_kwh,
     check_campaign,
@@ -3783,6 +3784,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: property of the refresh that produced it, not of whoever happened to
         #: download a report.
         self.execution_targets: tuple[dict[str, Any], ...] = ()
+        self._plan_publication_log = PlanPublicationLog()
         #: Shadow LP runner (plans, never sends); see ``ems_runner``.
         self.ems_shadow = ShadowRunner()
         self._quarter_watchdog_unsub: Any = None
@@ -9402,6 +9404,33 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if (stored := store.get_day(day)) is not None
             for quarter in stored.prices
         )
+
+    @property
+    def plan_publication_log(self) -> PlanPublicationLog:
+        """The record-only log of published plan rows (read-only)."""
+        return self._plan_publication_log
+
+    def _record_plan_publication(self, now: datetime) -> None:
+        """Record the plan rows and targets of this refresh; never raises.
+
+        Reads state only: nothing here feeds planning, execution or dispatch.
+        """
+        try:
+            rows: list[dict[str, Any]] | None = None
+            view = self.lp_plan_view()
+            limits = getattr(getattr(self.battery_plan, "state", None), "limits", None)
+            if view is not None and limits is not None:
+                rows = lp_series_rows(
+                    view,
+                    limits,
+                    bool(getattr(self.config, "allow_grid_charging", True)),
+                    dwell_run_shift=bool(
+                        getattr(self.config, "dwell_run_shift", False)
+                    ),
+                )
+            self._plan_publication_log.record(now, self.execution_targets, rows)
+        except Exception:  # recording never breaks a refresh
+            _LOGGER.debug("plan publication recording failed", exc_info=True)
 
     @callback
     def lp_plan_view(self) -> LpPlanView | None:
@@ -16827,6 +16856,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._lp_cycle_completed
         )
         self._apply_lp_campaign_classifications()
+        self._record_plan_publication(now)
         # Remembered across a restart, so a reboot does not tell Stage B that
         # every target it has been tracking for hours is brand new.
         self._remember_execution_revisions()

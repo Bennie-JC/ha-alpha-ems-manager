@@ -112,11 +112,72 @@ def _margin_0_02_extras(
     }
 
 
+#: Experiment values of the seasonal shadow variants: an additive grid-charge
+#: margin (EUR per kWh) per season. Not installation data; never read from or
+#: written to the live parameters (the live ``SEASON_MARGIN_FACTOR`` is only read).
+SHADOW_SEASON_MARGIN_EUR_PER_KWH: dict[str, float] = {"winter": 0.04, "summer": 0.01}
+
+
+def _season_total_margin(ctx: VariantContext, season: str) -> float:
+    """Live scaled margin plus the additive table value of ``season``."""
+    return _live_scaled_margin(ctx) + SHADOW_SEASON_MARGIN_EUR_PER_KWH[season]
+
+
+def _season_builder(season: str) -> Builder:
+    def build(problem: Problem, ctx: VariantContext) -> Problem:
+        battery = problem.battery
+        usable = battery.usable_kwh
+        hurdle = margins.effective_hurdle(
+            ctx.minimum_trade_gain_eur,
+            usable,
+            _season_total_margin(ctx, season),
+            battery.wear_eur_per_dc_kwh,
+            battery.bands[0].eta_charge,
+        )
+        return replace(problem, hurdle_eur_kwh=hurdle)
+
+    return build
+
+
+def _season_extras(season: str) -> Extras:
+    def extras(
+        problem: Problem, ctx: VariantContext, baseline: PlanResult, plan: PlanResult
+    ) -> dict[str, Any]:
+        battery = problem.battery
+        usable = battery.usable_kwh
+        return {
+            "season": ctx.season,
+            "variant_season": season,
+            "is_live_season": ctx.season == season,
+            "additive_margin_eur_per_kwh": SHADOW_SEASON_MARGIN_EUR_PER_KWH[season],
+            "applied_margin_eur_per_kwh": _season_total_margin(ctx, season),
+            "binding_margin": margins.explain(
+                ctx.minimum_trade_gain_eur,
+                usable,
+                _season_total_margin(ctx, season),
+                battery.wear_eur_per_dc_kwh,
+                battery.bands[0].eta_charge,
+                0.0,
+                0.0,
+            ),
+        }
+
+    return extras
+
+
 #: Variant name -> builder.
-VARIANTS: dict[str, Builder] = {"margin_0_02": _margin_0_02}
+VARIANTS: dict[str, Builder] = {
+    "margin_0_02": _margin_0_02,
+    "season_margin_winter": _season_builder("winter"),
+    "season_margin_summer": _season_builder("summer"),
+}
 
 #: Variant name -> extra numbers for its record (never affects the plan).
-VARIANT_EXTRAS: dict[str, Extras] = {"margin_0_02": _margin_0_02_extras}
+VARIANT_EXTRAS: dict[str, Extras] = {
+    "margin_0_02": _margin_0_02_extras,
+    "season_margin_winter": _season_extras("winter"),
+    "season_margin_summer": _season_extras("summer"),
+}
 
 #: Registered only by tests.
 SELF_CHECK_VARIANT = ("self_check", _self_check)
