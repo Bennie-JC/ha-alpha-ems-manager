@@ -262,6 +262,7 @@ from .const import (
     CONF_GRID_SOURCE_OVERRIDE,
     CONF_HAS_PV,
     CONF_HEAT_PUMP_INVESTMENT_EUR,
+    CONF_HOLD_VALUE_CUMULATIVE,
     CONF_HOLD_VALUE_WORTHY,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_INVERTER_AC_MAX_KW,
@@ -377,6 +378,7 @@ from .const import (
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_POWER_SIGN,
+    DEFAULT_HOLD_VALUE_CUMULATIVE,
     DEFAULT_HOLD_VALUE_WORTHY,
     DEFAULT_INVERTER_AC_MAX_KW,
     DEFAULT_INVERTER_GUARDS_RESERVE,
@@ -1940,7 +1942,6 @@ def write_budget_infeasible_steps(
     if writer is None or not rows:
         return frozenset()
     horizon = _charge_protect_horizon_s(now)
-    held = getattr(coordinator, "holding_benefit", None)
     plan_benefit = getattr(
         getattr(coordinator, "decision_explanation", None), "benefit_eur", None
     )
@@ -1950,7 +1951,7 @@ def write_budget_infeasible_steps(
         now,
         now + timedelta(seconds=horizon),
         plan_benefit if isinstance(plan_benefit, float) else None,
-        held.get("benefit_eur") if isinstance(held, dict) else None,
+        _holding_value(coordinator),
         used,
         AssessConfig(
             hold_value_worthy=bool(coordinator.config.hold_value_worthy),
@@ -1982,7 +1983,6 @@ def _shadow_write_feasibility(
             self.write_feasibility_shadow = None
             return
         horizon = _charge_protect_horizon_s(now)
-        held = getattr(self, "holding_benefit", None)
         plan_benefit = getattr(
             getattr(self, "decision_explanation", None), "benefit_eur", None
         )
@@ -1991,7 +1991,7 @@ def _shadow_write_feasibility(
             now,
             now + timedelta(seconds=horizon),
             plan_benefit if isinstance(plan_benefit, float) else None,
-            held.get("benefit_eur") if isinstance(held, dict) else None,
+            _holding_value(self),
             getattr(self.config, "battery_capacity_kwh", None),
             discharge_efficiency=_shadow_discharge_efficiency(self.config),
         )
@@ -2431,6 +2431,8 @@ class SourceConfig:
     inverter_guards_reserve: bool = True
     #: Let the hold value count in the worthy-hold rule (default off).
     hold_value_worthy: bool = False
+    #: Cumulative hold run value drives the gate and worthy test (default off).
+    hold_value_cumulative: bool = False
     #: Forbid the holds the write budget cannot carry out in the LP (default off).
     write_budget_constraint: bool = False
     #: Continue over a quarter boundary into a same-direction row (default on).
@@ -2706,6 +2708,9 @@ class SourceConfig:
             ),
             hold_value_worthy=bool(
                 value(CONF_HOLD_VALUE_WORTHY, DEFAULT_HOLD_VALUE_WORTHY)
+            ),
+            hold_value_cumulative=bool(
+                value(CONF_HOLD_VALUE_CUMULATIVE, DEFAULT_HOLD_VALUE_CUMULATIVE)
             ),
             write_budget_constraint=bool(
                 value(CONF_WRITE_BUDGET_CONSTRAINT, DEFAULT_WRITE_BUDGET_CONSTRAINT)
@@ -3553,6 +3558,37 @@ def _quarter_bookkeeping(coord: Any, now: datetime) -> None:
         step("run_health", lambda: run_health(coord))  # hourly
 
 
+def _finite_number(value: Any) -> bool:
+    return (
+        isinstance(value, float | int)
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def _holding_values(coordinator: Any) -> tuple[Any, Any]:
+    """The old (per-quarter cap summed) and corrected (one budget) hold values."""
+    held = getattr(coordinator, "holding_benefit", None)
+    if not isinstance(held, dict):
+        return None, None
+    return held.get("benefit_eur"), held.get("benefit_cumulative_eur")
+
+
+def _holding_value(coordinator: Any) -> Any:
+    """The hold value that drives the gate and the worthy test.
+
+    The corrected cumulative value when ``hold_value_cumulative`` is on and it
+    is finite, else the old ``benefit_eur`` (the 1.0.0-beta.113 value).
+    """
+    old, corrected = _holding_values(coordinator)
+    config = getattr(coordinator, "config", None)
+    if getattr(config, "hold_value_cumulative", False) is True and _finite_number(
+        corrected
+    ):
+        return corrected
+    return old
+
+
 def _hold_gate_benefit(
     coordinator: Any, hold_value_worthy: bool = False
 ) -> float | None:
@@ -3564,8 +3600,7 @@ def _hold_gate_benefit(
     benefit = getattr(
         getattr(coordinator, "decision_explanation", None), "benefit_eur", None
     )
-    held = getattr(coordinator, "holding_benefit", None)
-    value = held.get("benefit_eur") if isinstance(held, dict) else None
+    value = _holding_value(coordinator)
     if hold_value_worthy:
         candidate = hold_gate_benefit_choices(benefit, value)["candidate_eur"]
         if candidate is not None and candidate == value and benefit == 0.0:
@@ -4986,22 +5021,30 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and plan_benefit >= FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR
             and hold_window_seconds(rows, now) >= FINANCIAL_LAST_SLOT_MIN_QUARTERS * 900
         )
-        _held = getattr(self, "holding_benefit", None)
+        _held_old, _held_corrected = _holding_values(self)
+        _option_on = bool(getattr(self.config, "hold_value_cumulative", False))
+        _held_value = _holding_value(self)
         self.hold_value_shadow = worthy_shadow(
             protects,
-            _held.get("benefit_eur") if isinstance(_held, dict) else None,
+            _held_value,
             hold_window_seconds(rows, now),
             FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
             FINANCIAL_LAST_SLOT_MIN_QUARTERS,
             worthy,
+            _held_old,
+            _held_corrected,
+            _option_on,
         )
         # Observation: reuses the hold value already computed; runs in both
         # option states and always reports the live rule as ``worthy``.
         observation = would_be_worthy(
             protects,
             plan_benefit,
-            _held.get("benefit_eur") if isinstance(_held, dict) else None,
+            _held_value,
             hold_window_seconds(rows, now),
+            _held_old,
+            _held_corrected,
+            _option_on,
         )
         if self.config.hold_value_worthy and observation["would_be_worthy"]:
             # Option on: a hold with a real hold value may take the last slot.
@@ -5021,7 +5064,26 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         needs_write = gate_refused or bool(
             not restoration and callable(_needs_fn) and _needs_fn(target, soc)
         )
-        if needs_write and not protects and (gate_refused or not worthy):
+        if getattr(self.config, "hold_value_cumulative", False):
+            # Option on: "no benefit" is recorded only when the hold is really
+            # not written: the gate refused it, or the write gate below would
+            # skip it. A hold the write gate lets through is not "not executed".
+            _gate = _hold_gate_benefit(self, bool(self.config.hold_value_worthy))
+            _gate_skips = (
+                _gate is None
+                or _gate < FINANCIAL_HOLD_MIN_BENEFIT_EUR
+                or hold_window_seconds(rows, now) < FINANCIAL_HOLD_MIN_QUARTERS * 900
+            )
+            _not_executed = (
+                needs_write
+                and not protects
+                and (gate_refused or (not worthy and _gate_skips))
+            )
+        else:
+            _not_executed = (
+                needs_write and not protects and (gate_refused or not worthy)
+            )
+        if _not_executed:
             # Display only: the hold is not written, so the plan shows the
             # battery covering the house over the window.
             self._hold_not_executed_record = HoldExecutionRecord(
