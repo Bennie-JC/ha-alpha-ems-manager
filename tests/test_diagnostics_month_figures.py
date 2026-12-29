@@ -138,7 +138,12 @@ async def test_report_carries_block_and_changes_nothing_else(
         k: v
         for k, v in finance.items()
         if k
-        not in ("import_energy_check", "quarter_history_vs_day_row", "month_figures")
+        not in (
+            "import_energy_check",
+            "quarter_history_vs_day_row",
+            "month_figures",
+            "cash_saving_reproduction",
+        )
     }
     assert json.dumps(rest, default=str, sort_keys=True) == json.dumps(
         expected, default=str, sort_keys=True
