@@ -3610,6 +3610,44 @@ async def test_execution_hold_after_charge_stop_defaults_off_and_round_trips(
         assert cfg.execution_hold_after_charge_stop is value
 
 
+async def test_execution_open_row_refresh_defaults_off_and_round_trips(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """#4870: default False for a fresh and an upgraded entry; the form saves it."""
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    options = {
+        k: v
+        for k, v in setup_integration.options.items()
+        if k != "execution_open_row_refresh"
+    }
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    assert (
+        SourceConfig.from_entry(setup_integration).execution_open_row_refresh is False
+    )
+
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    defaults = {
+        str(k): k.default()
+        for k in page["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert defaults["execution_open_row_refresh"] is False
+    result = await hass.config_entries.options.async_configure(page["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["execution_open_row_refresh"] is False
+
+    for value in (True, False):
+        page = await _control_mode_page(hass, setup_integration.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            page["flow_id"], {"execution_open_row_refresh": value}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert setup_integration.options["execution_open_row_refresh"] is value
+        cfg = SourceConfig.from_entry(setup_integration)
+        assert cfg.execution_open_row_refresh is value
+
+
 async def test_plan_quarter_start_soc_anchor_defaults_off_and_round_trips(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
