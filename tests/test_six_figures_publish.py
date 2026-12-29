@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from types import SimpleNamespace
+
+import pytest
+from homeassistant.util import dt as dt_util
 
 from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
 from custom_components.alpha_ems_manager.sensor_provider import (
@@ -11,6 +15,14 @@ from custom_components.alpha_ems_manager.sensor_provider import (
     six_figures_attributes,
 )
 from tests.test_diagnostics import _FINANCE_ROWS, _FakeFinanceStore
+
+
+@pytest.fixture(autouse=True)
+def _fixed_local_date(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the local date to the newest fixture row (fixed clock)."""
+    monkeypatch.setattr(
+        dt_util, "now", lambda tzinfo=None: datetime(2027, 1, 5, 12, 0, tzinfo=tzinfo)
+    )
 
 
 def _coord(rows):
@@ -90,3 +102,21 @@ def test_existing_day_month_year_keys_unchanged() -> None:
     for scope in ("day", "month", "year"):
         for name in SIX_FIGURE_NAMES:
             assert f"{scope}_{name}" in attrs
+
+
+def test_attributes_follow_local_date_not_newest_sealed_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On local 2027-01-06 the newest sealed day is 2027-01-05: yesterday."""
+    monkeypatch.setattr(
+        dt_util, "now", lambda tzinfo=None: datetime(2027, 1, 6, 0, 30, tzinfo=tzinfo)
+    )
+    attrs = six_figures_attributes(_coord(_FINANCE_ROWS))
+    assert attrs["six_figures_regime"] is not None
+    for name in SIX_FIGURE_NAMES:
+        assert attrs[f"day_{name}"] is None
+        assert attrs[f"day_{name}_reason"]
+    assert (
+        attrs["yesterday_net_return_eur"] is not None
+        or attrs["yesterday_net_return_eur_reason"] != "no sealed day yesterday"
+    )

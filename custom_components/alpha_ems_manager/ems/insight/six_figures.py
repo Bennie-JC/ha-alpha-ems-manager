@@ -228,14 +228,17 @@ def _prev_month(d: date) -> tuple[int, int]:
 def six_figures(
     days: Sequence[FinanceDay],
     regime_of: Callable[[date], str],
+    today: date | None = None,
 ) -> dict[str, Any]:
     """Return the scopes, each with one block per regime.
 
-    ``day`` is the newest dated day; ``month`` and ``year`` are the calendar
-    month and year of that day (up to it). ``yesterday`` is the day before the
-    newest day, ``last_month`` and ``last_year`` the previous calendar month and
-    year of the newest day, ``lifetime`` every dated day. A scope without any
-    day is ``None`` with a ``reason`` (never 0). ``regime_of`` is required: the
+    Every period follows ``today`` (the caller's local date): ``day``, ``month``
+    and ``year`` are today's day, calendar month and year; ``yesterday`` is the
+    real previous calendar day, ``last_month`` and ``last_year`` the real
+    previous calendar month and year; ``lifetime`` is every dated day. A scope
+    without any sealed day is ``None`` with a ``reason`` (never 0). Without
+    ``today`` (legacy callers) the newest sealed day stands in for it.
+    ``regime_of`` is required: the
     caller passes ``ems_runtime.missed.regime_of`` (insight modules import
     nothing outside the insight package).
     """
@@ -257,11 +260,11 @@ def six_figures(
     if not dated:
         empty = _empty("no dated sealed day")
         return {**dict.fromkeys(names, empty), "unit": UNIT}
-    newest = max(p for p, _ in dated)
+    newest = today if today is not None else max(p for p, _ in dated)
     previous = date.fromordinal(newest.toordinal() - 1)
     last_month = _prev_month(newest)
     periods: dict[str, tuple[Callable[[date], bool], str]] = {
-        "day": (lambda p: p == newest, "no sealed day"),
+        "day": (lambda p: p == newest, "no sealed day yet"),
         "month": (
             lambda p: (p.year, p.month) == (newest.year, newest.month),
             "no sealed day this month",

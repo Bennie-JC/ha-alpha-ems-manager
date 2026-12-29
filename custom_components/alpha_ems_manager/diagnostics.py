@@ -3967,7 +3967,7 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
         by: aggregate_finance_days(decoded, by) for by in AGGREGATE_BY
     }
     block["return_levels"] = return_levels(decoded, regime_of=regime_of)
-    block["six_figures"] = six_figures(decoded, regime_of)
+    block["six_figures"] = six_figures(decoded, regime_of, today=dt_util.now().date())
     block["utilisation"] = _utilisation_block(rows)
     block["recurring_faults"] = recurring_faults(decoded)
     return block
