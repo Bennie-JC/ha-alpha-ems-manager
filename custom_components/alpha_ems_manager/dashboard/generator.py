@@ -1272,9 +1272,13 @@ def build_dashboard(
     if ev_expected:
         expected.append(const.SENSOR_EXPECTED_EV_TODAY)
     expected.append(const.SENSOR_EXPECTED_LOAD_TODAY)
+    # The airco sensors exist with an airco role; without one the resolver
+    # finds no entity and ``keys`` leaves them out.
+    expected.append(const.SENSOR_EXPECTED_AIRCO_TODAY)
     expected.append(const.SENSOR_EXPECTED_BASE_TOMORROW)
     if ev_expected:
         expected.append(const.SENSOR_EXPECTED_EV_TOMORROW)
+    expected.append(const.SENSOR_EXPECTED_AIRCO_TOMORROW)
     expected += [
         const.SENSOR_EXPECTED_LOAD_TOMORROW,
         const.SENSOR_EXPECTED_BASE,

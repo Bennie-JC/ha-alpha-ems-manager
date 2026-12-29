@@ -88,6 +88,8 @@ REASON_NO_SELF_CONSUMPTION_BASELINE = "no_self_consumption_baseline"
 REASON_LEGACY_BASELINE_PENDING = "legacy_baseline_pending"
 # Same value as ems.ev.expectation.REASON_PATTERN_UNRELIABLE (pure module, no import).
 REASON_PATTERN_UNRELIABLE = "pattern_unreliable"
+# No finalised day holds airco energy, so there is no airco expectation.
+REASON_NO_AIRCO_HISTORY = "no_airco_history"
 
 REASON_CODES = frozenset(
     {
@@ -136,6 +138,7 @@ REASON_CODES = frozenset(
         REASON_BOILER_LEGIONELLA_UNREACHABLE,
         REASON_LEARNED_REJECTED,
         REASON_PATTERN_UNRELIABLE,
+        REASON_NO_AIRCO_HISTORY,
         REASON_FIRST_DAY_IN_PROGRESS,
         REASON_SEALING_PENDING,
         REASON_NO_CHALLENGER_FORECAST,

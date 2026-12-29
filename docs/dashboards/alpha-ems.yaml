@@ -397,8 +397,10 @@ views:
       - sensor.alpha_ems_expected_base_load_today_without_ev
       - sensor.alpha_ems_expected_ev_charging_today
       - sensor.alpha_ems_expected_house_load_today
+      - sensor.alpha_ems_expected_airco_consumption_today
       - sensor.alpha_ems_expected_base_load_tomorrow_without_ev
       - sensor.alpha_ems_expected_ev_charging_tomorrow
+      - sensor.alpha_ems_expected_airco_consumption_tomorrow
       - sensor.alpha_ems_expected_house_load_tomorrow
       - sensor.alpha_ems_expected_base_load
       - sensor.alpha_ems_expected_net_import
@@ -411,18 +413,26 @@ views:
       title: Expected EV charging
       content: '**EV charging today:** {% if states(''sensor.alpha_ems_expected_ev_charging_today'')
         in [''unknown'', ''unavailable'', ''none'', ''''] -%}{{ state_attr(''sensor.alpha_ems_expected_ev_charging_today'',
-        ''unavailable_reason_text'') | default(state_attr(''sensor.alpha_ems_expected_ev_charging_today'',
+        ''status_text'') | default(state_attr(''sensor.alpha_ems_expected_ev_charging_today'',
+        ''unavailable_reason_text''), true) | default(state_attr(''sensor.alpha_ems_expected_ev_charging_today'',
         ''unavailable_reason''), true) | default(''Not calculated (no reason reported)'',
         true) }}{%- else -%}{{ states(''sensor.alpha_ems_expected_ev_charging_today'')
-        }} kWh{%- endif %}
+        }} kWh{% set k = state_attr(''sensor.alpha_ems_expected_ev_charging_today'',
+        ''source_kind'') -%}{% if k == ''plan'' %} ({{ ''EMS plan'' }}){%- elif k
+        == ''user_set'' %} ({{ ''set by user'' }}){%- elif k == ''history'' %} ({{
+        ''forecast from historic behaviour'' }}){%- endif %}{%- endif %}
 
 
         **EV charging tomorrow:** {% if states(''sensor.alpha_ems_expected_ev_charging_tomorrow'')
         in [''unknown'', ''unavailable'', ''none'', ''''] -%}{{ state_attr(''sensor.alpha_ems_expected_ev_charging_tomorrow'',
-        ''unavailable_reason_text'') | default(state_attr(''sensor.alpha_ems_expected_ev_charging_tomorrow'',
+        ''status_text'') | default(state_attr(''sensor.alpha_ems_expected_ev_charging_tomorrow'',
+        ''unavailable_reason_text''), true) | default(state_attr(''sensor.alpha_ems_expected_ev_charging_tomorrow'',
         ''unavailable_reason''), true) | default(''Not calculated (no reason reported)'',
         true) }}{%- else -%}{{ states(''sensor.alpha_ems_expected_ev_charging_tomorrow'')
-        }} kWh{%- endif %}'
+        }} kWh{% set k = state_attr(''sensor.alpha_ems_expected_ev_charging_tomorrow'',
+        ''source_kind'') -%}{% if k == ''plan'' %} ({{ ''EMS plan'' }}){%- elif k
+        == ''user_set'' %} ({{ ''set by user'' }}){%- elif k == ''history'' %} ({{
+        ''forecast from historic behaviour'' }}){%- endif %}{%- endif %}'
   - type: grid
     cards:
     - type: markdown
@@ -604,6 +614,35 @@ views:
       title: 'Expected: EV charging cost'
       entities:
       - sensor.alpha_ems_ev_expected_cost
+  - type: grid
+    cards:
+    - type: markdown
+      title: 'Status: EV plan'
+      content: '**Charge plan:** {% if states(''sensor.alpha_ems_ev_charge_plan'')
+        in [''unknown'', ''unavailable'', ''none'', ''''] -%}{{ state_attr(''sensor.alpha_ems_ev_charge_plan'',
+        ''status_text'') | default(state_attr(''sensor.alpha_ems_ev_charge_plan'',
+        ''unavailable_reason_text''), true) | default(state_attr(''sensor.alpha_ems_ev_charge_plan'',
+        ''unavailable_reason''), true) | default(''Not calculated (no reason reported)'',
+        true) }}{%- else -%}{{ states(''sensor.alpha_ems_ev_charge_plan'') }} {%-
+        endif %}
+
+
+        **Expected SoC at departure:** {% if states(''sensor.alpha_ems_ev_expected_soc_at_departure'')
+        in [''unknown'', ''unavailable'', ''none'', ''''] -%}{{ state_attr(''sensor.alpha_ems_ev_expected_soc_at_departure'',
+        ''status_text'') | default(state_attr(''sensor.alpha_ems_ev_expected_soc_at_departure'',
+        ''unavailable_reason_text''), true) | default(state_attr(''sensor.alpha_ems_ev_expected_soc_at_departure'',
+        ''unavailable_reason''), true) | default(''Not calculated (no reason reported)'',
+        true) }}{%- else -%}{{ states(''sensor.alpha_ems_ev_expected_soc_at_departure'')
+        }} %{%- endif %}
+
+
+        **Expected cost:** {% if states(''sensor.alpha_ems_ev_expected_cost'') in
+        [''unknown'', ''unavailable'', ''none'', ''''] -%}{{ state_attr(''sensor.alpha_ems_ev_expected_cost'',
+        ''status_text'') | default(state_attr(''sensor.alpha_ems_ev_expected_cost'',
+        ''unavailable_reason_text''), true) | default(state_attr(''sensor.alpha_ems_ev_expected_cost'',
+        ''unavailable_reason''), true) | default(''Not calculated (no reason reported)'',
+        true) }}{%- else -%}{{ states(''sensor.alpha_ems_ev_expected_cost'') }} EUR{%-
+        endif %}'
   - type: grid
     cards:
     - type: conditional
