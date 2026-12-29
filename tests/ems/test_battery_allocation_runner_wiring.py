@@ -198,3 +198,62 @@ def test_record_failure_leaves_purchase_value_state_unchanged() -> None:  # AC-5
     a, b = ok_coord.purchase_value_store, bad_coord.purchase_value_store
     assert a.last_quarter == b.last_quarter is not None
     assert a.buckets == b.buckets
+
+
+def test_boundary_soc_samples_give_the_quarter_loss() -> None:  # AC-3
+    ev = FakeEvidence()
+    _run(ev)
+    _, quarters = _entries(ev)
+    rec = next(iter(quarters.values()))
+    assert rec["soc_start_kwh"] is not None
+    assert rec["soc_end_kwh"] == pytest.approx(rec["soc_start_kwh"])
+    # constant SoC: loss = charge - discharge
+    expected = (rec["charge_dc_kwh"] or 0.0) - rec["discharge_dc_kwh"]
+    assert rec["loss_dc_kwh"] == pytest.approx(expected)
+
+
+def test_sample_is_kept_per_quarter_and_late_samples_are_ignored() -> None:  # AC-3
+    runner = _planned(_coordinator(_real_step_solver(0.1, 0.0, 0.0)))
+    runner._sample_allocation_soc(SLOT + timedelta(seconds=30), 4.0)
+    runner._sample_allocation_soc(SLOT + timedelta(minutes=1), 9.0)  # not the first
+    assert runner._boundary_soc(SLOT) == 4.0
+    nxt = SLOT + timedelta(minutes=15)
+    runner._sample_allocation_soc(nxt + timedelta(minutes=5), 5.0)  # too late
+    assert runner._boundary_soc(nxt) is None
+    runner._sample_allocation_soc(nxt + timedelta(minutes=30), None)
+    assert runner._boundary_soc(nxt + timedelta(minutes=30)) is None
+
+
+def test_catch_up_without_boundary_samples_records_none() -> None:  # AC-3
+    ev = FakeEvidence()
+    coord = _coordinator(_real_step_solver(0.1, 0.0, 0.0))
+    runner = _planned(coord)
+    meter = BatteryFlowMeter(SLOT.tzinfo)
+    coord.battery_flow_meter = meter
+    coord.read_soc_percent = lambda: 50.0
+    coord.read_flows = lambda: _flows()
+    coord.purchase_value_store = _purchase_store()
+    coord.evidence_store = ev
+    runner._pv_first_quarter = SLOT
+    for minute in range(16):
+        meter.add_sample(SLOT + timedelta(minutes=minute), -8000.0)
+    # first call only after the quarter closed: no boundary sample for SLOT
+    runner.feed_net_return(coord, SLOT + timedelta(minutes=15), _view())
+    _, quarters = _entries(ev)
+    rec = next(iter(quarters.values()))
+    assert rec["soc_start_kwh"] is None and rec["loss_dc_kwh"] is None
+    assert "unknown_soc" in rec["reason"]
+
+
+def test_failing_verify_soc_does_not_drop_the_sample() -> None:  # AC-3
+    coord = _coordinator(_real_step_solver(0.1, 0.0, 0.0))
+    runner = _planned(coord)
+    coord.battery_flow_meter = BatteryFlowMeter(SLOT.tzinfo)
+    coord.read_soc_percent = lambda: 50.0
+    coord.read_flows = lambda: _flows()
+    store = _purchase_store()
+    store.verify_soc = lambda *a, **k: False
+    coord.purchase_value_store = store
+    coord.evidence_store = FakeEvidence()
+    runner.feed_net_return(coord, SLOT, _view())
+    assert runner._boundary_soc(SLOT) is not None

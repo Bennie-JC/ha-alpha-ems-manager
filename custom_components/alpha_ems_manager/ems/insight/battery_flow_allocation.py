@@ -40,6 +40,7 @@ REASON_DRAW_SHORTFALL = "draw_shortfall"
 REASON_UNKNOWN_IMPORT_PRICE = "unknown_import_price"
 REASON_UNKNOWN_EXPORT_PRICE = "unknown_export_price"
 REASON_UNKNOWN_SHARE = "unknown_grid_share"
+REASON_UNKNOWN_SOC = "unknown_soc"
 
 _TZ = ZoneInfo("Europe/Amsterdam")
 _EPS = 1e-6
@@ -81,8 +82,17 @@ def build_allocation_record(
     export_kwh: float | None,
     import_price: float | None,
     export_price: float | None,
+    *,
+    soc_start_kwh: float | None = None,
+    soc_end_kwh: float | None = None,
 ) -> dict:
-    """Return the allocation record of one closed quarter (no side effects)."""
+    """Return the allocation record of one closed quarter (no side effects).
+
+    ``loss_dc_kwh`` is the measured battery (DC) side loss
+    ``charge - discharge - (soc_end - soc_start)``; ``None`` with a reason when
+    any input is unknown, never 0. It may be slightly negative (metering noise)
+    and is stored unclamped. Inverter loss is not included.
+    """
     reasons: list[str] = []
 
     charge_dc = grid_charge = pv_charge = None
@@ -128,6 +138,23 @@ def build_allocation_record(
     if export_p is None:
         reasons.append(REASON_UNKNOWN_EXPORT_PRICE)
 
+    soc_start = _r(soc_start_kwh) if _ok(soc_start_kwh) else None
+    soc_end = _r(soc_end_kwh) if _ok(soc_end_kwh) else None
+    if soc_start is None or soc_end is None:
+        reasons.append(REASON_UNKNOWN_SOC)
+    loss = None
+    if (
+        charge_dc is not None
+        and discharge is not None
+        and soc_start is not None
+        and soc_end is not None
+    ):
+        loss = _r(
+            float(charge_dc_kwh)
+            - float(discharge_dc_kwh)
+            - (float(soc_end_kwh) - float(soc_start_kwh))
+        )
+
     return {
         "schema": SCHEMA,
         "quarter_start": quarter_start.isoformat(),
@@ -145,6 +172,9 @@ def build_allocation_record(
         "export_kwh": export,
         "import_price_eur_kwh": import_p,
         "export_price_eur_kwh": export_p,
+        "soc_start_kwh": soc_start,
+        "soc_end_kwh": soc_end,
+        "loss_dc_kwh": loss,
         "regime": _regime(quarter_start),
         "reason": ",".join(dict.fromkeys(reasons)) or None,
     }

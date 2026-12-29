@@ -97,6 +97,12 @@ ALLOCATION_FIELDS = (
 #: Number of quarter records the allocation totals were summed from.
 ALLOCATION_COUNT_FIELD = "allocation_quarters_recorded"
 REASON_NO_ALLOCATION = "no_allocation"
+#: Measured battery (DC) side loss of the day (kWh): the sum of the known quarter
+#: ``loss_dc_kwh`` (signed, unclamped) and the number of quarters it came from.
+#: Record only, ``None`` when no quarter is known; the ``conversion_loss_*``
+#: figures stay a model estimate.
+LOSS_MEASURED_FIELD = "loss_dc_kwh_measured"
+LOSS_COUNT_FIELD = "loss_quarters_recorded"
 #: Information-only discharge figures; stored on the row, never summed or
 #: required. Like the flows they name a reason only on a row sealed with flows.
 DISCHARGE_FIELDS = (
@@ -233,6 +239,8 @@ EXTRA_FIELDS = (
     # ``estimated``); ``None`` on an old or reconstructed row.
     *ALLOCATION_FIELDS,
     ALLOCATION_COUNT_FIELD,
+    LOSS_MEASURED_FIELD,
+    LOSS_COUNT_FIELD,
     # Idle-day measurement (see ``idle_residual``); information only.
     *IDLE_RESIDUAL_FIELDS,
     # Settled charge cycles that ended on the day (see ``cycle_detection``):
@@ -274,6 +282,7 @@ COUNT_EXTRA_FIELDS = (
     "cycle_count",
     "tax_year",
     ALLOCATION_COUNT_FIELD,
+    LOSS_COUNT_FIELD,
 )
 #: Tolerance of the sum check, in EUR.
 SUM_CHECK_TOLERANCE_EUR = 0.01
@@ -288,6 +297,8 @@ REASON_ISSUED_STEP_MISSING = "issued_step_missing"
 _NO_REASON_EXTRAS = (
     *ALLOCATION_FIELDS,  # the reasons are set from the ``allocation`` keyword
     ALLOCATION_COUNT_FIELD,
+    LOSS_MEASURED_FIELD,
+    LOSS_COUNT_FIELD,
     *END_INVENTORY_FIELDS,  # the reasons are set by ``end_inventory``
     "baseline_gap_eur",
     "day_path_gap_eur",
@@ -474,6 +485,9 @@ class FinanceDay:
     battery_to_grid_kwh: float | None = None
     battery_to_house_kwh: float | None = None
     allocation_quarters_recorded: int | None = None
+    #: Measured DC-side loss of the day and its quarter count (additive).
+    loss_dc_kwh_measured: float | None = None
+    loss_quarters_recorded: int | None = None
     #: Idle-day residual (``idle_residual``): EUR and kWh, ``None`` with a reason.
     idle_residual_eur: float | None = None
     idle_residual_kwh: float | None = None
@@ -885,6 +899,11 @@ def sum_allocation_day(section: Mapping[str, Any] | None) -> dict[str, Any]:
         ALLOCATION_COUNT_FIELD: len(entries),
         "reasons": {},
     }
+    losses = [
+        v for v in (_finite(q.get("loss_dc_kwh")) for q in entries) if v is not None
+    ]
+    out[LOSS_MEASURED_FIELD] = round(sum(losses), 6) if losses else None
+    out[LOSS_COUNT_FIELD] = len(losses) if losses else None
     for name in ALLOCATION_FIELDS:
         known = [
             v
@@ -1044,6 +1063,8 @@ def build_day_row(
         **{name: _finite((flows or {}).get(name)) for name in FLOW_FIELDS},
         **{name: _finite((allocation or {}).get(name)) for name in ALLOCATION_FIELDS},
         ALLOCATION_COUNT_FIELD: _count((allocation or {}).get(ALLOCATION_COUNT_FIELD)),
+        LOSS_MEASURED_FIELD: _finite((allocation or {}).get(LOSS_MEASURED_FIELD)),
+        LOSS_COUNT_FIELD: _count((allocation or {}).get(LOSS_COUNT_FIELD)),
     }
     if (
         extras["cash_saving_eur"] is not None
