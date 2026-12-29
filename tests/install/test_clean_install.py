@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
@@ -35,6 +36,9 @@ from custom_components.alpha_ems_manager.supplier_catalogue import (
 )
 from tests.ems.discovery.scenarios import ALL_SCENARIOS
 
+#: A fixed moment halfway a quarter, far from the quarter tick.
+MID_QUARTER = datetime(2030, 1, 7, 10, 7, 30, tzinfo=UTC)
+
 READER = "custom_components.alpha_ems_manager.ems.discovery.reader.read_snapshot"
 FIXTURES = ("alphaess_standard", "alphaess_extended")
 
@@ -55,7 +59,12 @@ async def test_entry_loads_without_errors(
     source_entities,
     mock_config_entry: MockConfigEntry,
     caplog,
+    freezer,
 ) -> None:
+    # A fixed clock in the middle of a quarter: on the wall clock a quarter tick
+    # (second 5 of minute 0/15/30/45) could fire during setup and add a third
+    # no_prices skip, which is logged at ERROR by design.
+    freezer.move_to(MID_QUARTER)
     mock_config_entry.add_to_hass(hass)
     with caplog.at_level(logging.DEBUG):
         assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
