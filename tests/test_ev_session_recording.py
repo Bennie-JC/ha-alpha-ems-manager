@@ -21,6 +21,7 @@ from custom_components.alpha_ems_manager.ems.ev.sessions import (
     MAX_SESSIONS,
     ChargeSession,
     merge_sessions,
+    open_run_to_payload,
     sessions_to_payload,
 )
 from custom_components.alpha_ems_manager.quarter import (
@@ -567,3 +568,149 @@ async def test_start_plan_is_frozen_for_the_session_and_capped(
     snapshot = coordinator.ev_start_plan_snapshot()
     assert snapshot["start_plan"] == first and len(snapshot["start_plan"]) == 96
     assert snapshot["kwh"] == PLAN["kwh"]
+
+
+# --- #5036: the open run (samples, power points, folded_until) survives a restart
+
+
+def _feed_quarters(coordinator, first, kwh_list, connected=True):
+    """Feed one closed EV quarter per entry, then fold (one cycle per quarter)."""
+    from custom_components.alpha_ems_manager.quarter import QuarterResult
+
+    for i, kwh in enumerate(kwh_list):
+        start = first + timedelta(minutes=15 * i)
+        result = QuarterResult(start, start.astimezone().date(), 0, kwh, 1.0)
+        coordinator._reconcile_ev_counter(start + timedelta(minutes=15), [result])
+        coordinator.record_ev_connection(
+            start + timedelta(minutes=15), connected, 10.4 if kwh else None
+        )
+
+
+async def _restart(coordinator):
+    """Save the payload the coordinator would write and reload it (a restart)."""
+
+    saves = coordinator._ev_session_store.async_save_sessions
+    args = saves.await_args.args
+    payload = sessions_to_payload(
+        args[0], args[1], args[2], None, None, open_run=args[4]
+    )
+    store = coordinator._ev_session_store
+    store.async_load = AsyncMock(return_value=payload)
+    coordinator._ev_samples = []
+    coordinator._ev_power_points = []
+    coordinator._ev_folded_until = None
+    coordinator.ev_sessions = []
+    await coordinator.async_prepare()
+    return payload
+
+
+async def _flush(hass, coordinator):
+    await hass.async_block_till_done()
+    return coordinator._ev_session_store.async_save_sessions
+
+
+async def test_restart_mid_session(hass, setup_integration, monkeypatch) -> None:
+    """AC-1: a restart after quarter 14 of 15 still gives one 39.0 kWh session."""
+    coordinator, _ = await _setup(hass, setup_integration, monkeypatch)
+    tz = dt_util.get_default_time_zone()
+    first = datetime(2026, 6, 3, 3, 0, tzinfo=tz)
+    _feed_quarters(coordinator, first, [2.6] * 14)
+    await _flush(hass, coordinator)
+    assert coordinator.ev_sessions == []
+    await _restart(coordinator)
+    assert len(coordinator._ev_samples) == 14
+    _feed_quarters(coordinator, first + timedelta(minutes=15 * 14), [2.6, 0.0])
+    sessions = coordinator.ev_sessions
+    assert len(sessions) == 1
+    assert sessions[0].kwh == pytest.approx(39.0)
+    assert sessions[0].start == first
+
+
+async def test_restart_no_double_count(hass, setup_integration, monkeypatch) -> None:
+    """AC-3: a quarter fed again after the restore is not counted twice."""
+    coordinator, _ = await _setup(hass, setup_integration, monkeypatch)
+    tz = dt_util.get_default_time_zone()
+    first = datetime(2026, 6, 3, 3, 0, tzinfo=tz)
+    _feed_quarters(coordinator, first, [2.6] * 14)
+    await _flush(hass, coordinator)
+    await _restart(coordinator)
+    _feed_quarters(coordinator, first + timedelta(minutes=15 * 13), [2.6])  # again
+    assert sum(k for _, k in coordinator._ev_samples) == pytest.approx(14 * 2.6)
+    _feed_quarters(coordinator, first + timedelta(minutes=15 * 14), [2.6, 0.0])
+    assert coordinator.ev_sessions[0].kwh == pytest.approx(39.0)
+    assert len(coordinator.ev_sessions) == 1
+
+
+async def test_restore_drops_samples_before_folded_until(
+    hass, setup_integration, monkeypatch
+) -> None:
+    """AC-3: samples and points older than ``folded_until`` are not restored."""
+    coordinator, _ = await _setup(hass, setup_integration, monkeypatch)
+    tz = dt_util.get_default_time_zone()
+    first = datetime(2026, 6, 3, 3, 0, tzinfo=tz)
+    folded = first + timedelta(minutes=30)
+    run = open_run_to_payload(
+        [(first + timedelta(minutes=15 * i), 2.6) for i in range(4)],
+        [(first + timedelta(minutes=15 * i), 10.4) for i in range(4)],
+        folded,
+    )
+    coordinator._ev_session_store.async_load = AsyncMock(
+        return_value=sessions_to_payload([], open_run=run)
+    )
+    await coordinator.async_prepare()
+    assert [m for m, _ in coordinator._ev_samples] == [
+        first + timedelta(minutes=30),
+        first + timedelta(minutes=45),
+    ]
+    assert [m for m, _ in coordinator._ev_power_points] == [
+        first + timedelta(minutes=30),
+        first + timedelta(minutes=45),
+    ]
+    assert coordinator._ev_folded_until == folded
+
+
+async def test_session_over_midnight_with_restart(
+    hass, setup_integration, monkeypatch
+) -> None:
+    """AC-6: 23:00-01:00 local, restart after the 23:45 quarter: one session."""
+    coordinator, _ = await _setup(hass, setup_integration, monkeypatch)
+    tz = dt_util.get_default_time_zone()
+    first = datetime(2026, 6, 2, 23, 0, tzinfo=tz)
+    _feed_quarters(coordinator, first, [2.6] * 4)
+    await _flush(hass, coordinator)
+    await _restart(coordinator)
+    _feed_quarters(coordinator, first + timedelta(minutes=60), [2.6] * 4 + [0.0])
+    assert len(coordinator.ev_sessions) == 1
+    assert coordinator.ev_sessions[0].kwh == pytest.approx(20.8)
+    assert coordinator.ev_sessions[0].start == first
+
+
+async def test_session_over_midnight_without_restart(
+    hass, setup_integration, monkeypatch
+) -> None:
+    """AC-7: the same 8 quarters without a restart give the same session."""
+    coordinator, _ = await _setup(hass, setup_integration, monkeypatch)
+    tz = dt_util.get_default_time_zone()
+    first = datetime(2026, 6, 2, 23, 0, tzinfo=tz)
+    _feed_quarters(coordinator, first, [2.6] * 8 + [0.0])
+    assert len(coordinator.ev_sessions) == 1
+    assert coordinator.ev_sessions[0].kwh == pytest.approx(20.8)
+    assert coordinator.ev_sessions[0].start == first
+
+
+async def test_open_run_saved_when_a_quarter_arrives(
+    hass, setup_integration, monkeypatch
+) -> None:
+    """The open run triggers a save per new quarter, and not on an idle cycle."""
+    coordinator, _ = await _setup(hass, setup_integration, monkeypatch)
+    tz = dt_util.get_default_time_zone()
+    first = datetime(2026, 6, 3, 3, 0, tzinfo=tz)
+    saves = coordinator._ev_session_store.async_save_sessions
+    _feed_quarters(coordinator, first, [2.6])
+    await hass.async_block_till_done()
+    assert saves.await_count >= 1
+    assert saves.await_args.args[4]["samples"]
+    count = saves.await_count
+    coordinator.record_ev_connection(first + timedelta(minutes=16), True)
+    await hass.async_block_till_done()
+    assert saves.await_count == count
