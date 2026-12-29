@@ -271,3 +271,68 @@ def test_provisional_today_reads_only() -> None:
     coord.hass = SimpleNamespace(services=_Boom())
     attrs = six_figures_attributes(coord)
     assert attrs["today_kind"] == "provisional"
+
+
+def _code_ok(code: str) -> bool:
+    from custom_components.alpha_ems_manager.ems.insight.finance_cells import (
+        FINANCE_CELL_REASON_CODES,
+    )
+
+    return code in FINANCE_CELL_REASON_CODES or code.startswith("missing_input:")
+
+
+def test_today_reason_code_is_not_sealed_yet() -> None:
+    attrs = six_figures_attributes(_coord(_FINANCE_ROWS))
+    assert attrs["today_bill_saving_eur_reason_code"] == "not_sealed_yet"
+    assert "not sealed yet" in attrs["today_bill_saving_eur_reason"]
+
+
+def test_scope_without_sealed_day_code_is_no_sealed_day() -> None:
+    from custom_components.alpha_ems_manager.sensor_provider import flat_six_figures
+
+    six = {
+        "month": {"by_regime": {"post_netting_2027": {}}},
+        "last_year": {"by_regime": {}, "reason": "no sealed day last year"},
+    }
+    flat = flat_six_figures(six)
+    for name in SIX_FIGURE_NAMES:
+        assert flat[f"last_year_{name}_reason_code"] == "no_sealed_day"
+        assert flat[f"last_year_{name}_reason"] == "no sealed day last year"
+
+
+def test_missing_input_code_figure_level_and_per_regime() -> None:
+    from custom_components.alpha_ems_manager.sensor_provider import flat_six_figures
+
+    reason = "missing input: feed_in_revenue_eur"
+    block = {"feed_in_revenue_eur": {"value": None, "reason": reason}}
+    six = {"month": {"by_regime": {"post_netting_2027": block}}}
+    flat = flat_six_figures(six)
+    assert flat["month_feed_in_revenue_eur_reason"] == reason
+    assert (
+        flat["month_feed_in_revenue_eur_reason_code"]
+        == "missing_input:feed_in_revenue_eur"
+    )
+    # per-regime path, pinned separately
+    assert (
+        flat["month_post_netting_2027_feed_in_revenue_eur_reason_code"]
+        == "missing_input:feed_in_revenue_eur"
+    )
+
+
+def test_all_reason_codes_closed_and_only_where_reason_exists() -> None:
+    for attrs in (
+        six_figures_attributes(_coord(_FINANCE_ROWS)),
+        six_figures_attributes(_live_coord(_FINANCE_ROWS)),
+        six_figures_attributes(SimpleNamespace()),
+    ):
+        codes = [k for k in attrs if k.endswith("_reason_code")]
+        assert codes
+        for key in codes:
+            assert _code_ok(attrs[key]), key
+            assert f"{key[: -len('_code')]}" in attrs, key
+        for key in [k for k in attrs if k.endswith("_reason")]:
+            assert f"{key}_code" in attrs, key
+        # a figure with a value has neither reason nor code
+        for key, value in attrs.items():
+            if key.endswith("_eur") and value is not None:
+                assert f"{key}_reason_code" not in attrs, key
