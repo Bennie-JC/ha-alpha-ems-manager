@@ -203,7 +203,7 @@ def test_tariffs_unconfirmed_is_an_explained_reason():
     )
 
     assert UNAVAILABLE_REASONS["tariffs_unconfirmed"]
-    assert len(TARIFF_DEPENDENT_KEYS) == 3
+    assert len(TARIFF_DEPENDENT_KEYS) == 5
 
 
 # --- forecast trend / reliability reasons (#2284) and sealing text (#2287) ---

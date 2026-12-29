@@ -2379,6 +2379,12 @@
       "ng_net_return_month": {
         "name": "Net return this month"
       },
+      "ng_net_return_week": {
+        "name": "Net return this week"
+      },
+      "ng_net_return_year": {
+        "name": "Net return this year"
+      },
       "ng_start_advice_time": {
         "name": "Start advice"
       },

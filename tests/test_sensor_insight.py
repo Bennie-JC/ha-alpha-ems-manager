@@ -89,7 +89,7 @@ def test_plan_horizon_attribute_follows_the_extended_option(extended, maximum) -
 
 
 def test_twelve_unique_sensors() -> None:
-    assert len(NG) == 13
+    assert len(NG) == 15
     ids = {_sensor(k, None).unique_id for k in NG}
     assert ids == {f"e1_{k}" for k in NG}
 

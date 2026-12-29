@@ -300,6 +300,8 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         "sensor.alpha_ems_steering_status": f"{entry_id}_steering_status",  # #1119
         "sensor.alpha_ems_net_return_today": f"{entry_id}_ng_net_return_today",
         "sensor.alpha_ems_net_return_this_month": f"{entry_id}_ng_net_return_month",
+        "sensor.alpha_ems_net_return_this_week": f"{entry_id}_ng_net_return_week",
+        "sensor.alpha_ems_net_return_this_year": f"{entry_id}_ng_net_return_year",
         "sensor.alpha_ems_equivalent_cycles_today": (
             f"{entry_id}_ng_equivalent_cycles_today"
         ),
