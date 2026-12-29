@@ -37,7 +37,7 @@ def test_night_plan_identical_with_and_without_display_attributes(
     assert "display_action" not in without
     assert with_attrs["action"] == without["action"] == "self_consume"
     assert with_attrs["reason"] == without["reason"] == HOLD_NOT_EXECUTABLE
-    assert T0 == held.current_quarter_decision().start
+    assert held.current_quarter_decision().start == T0
 
     after = build_and_solve(_night_problem(wear))
     assert float(before.charge_ac_kwh.sum()) > 0.0

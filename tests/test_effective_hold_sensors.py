@@ -197,9 +197,7 @@ def test_display_action_shown_for_a_held_reserve(monkeypatch):
 @pytest.mark.parametrize(
     ("readback", "soc"), [(None, 45.2), (44.0, 45.2), (40.0, 50.0)]
 )
-def test_no_display_attributes_without_a_holding_readback(
-    monkeypatch, readback, soc
-):
+def test_no_display_attributes_without_a_holding_readback(monkeypatch, readback, soc):
     monkeypatch.setattr(
         sensor_module, "_plan_limits_and_executed_floor", lambda _c: (None, None)
     )
