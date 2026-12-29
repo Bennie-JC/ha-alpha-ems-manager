@@ -237,6 +237,7 @@ from .const import (
     CONF_EV_POWER_ENTITY,
     CONF_EVENING_HOLD_PROBE,
     CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
+    CONF_EXECUTION_OPEN_ROW_REFRESH,
     CONF_EXECUTION_POST_STOP_PEAK_SHADOW,
     CONF_EXECUTION_SAFE_START_ORDER,
     CONF_EXECUTION_SINGLE_AUTHORITY,
@@ -361,6 +362,7 @@ from .const import (
     DEFAULT_EMERGENCY_WINTER_START_MONTH,
     DEFAULT_EVENING_HOLD_PROBE,
     DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
+    DEFAULT_EXECUTION_OPEN_ROW_REFRESH,
     DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW,
     DEFAULT_EXECUTION_SAFE_START_ORDER,
     DEFAULT_EXECUTION_SINGLE_AUTHORITY,
@@ -745,7 +747,12 @@ from .ems.execution.financial_reserve_target import (
 )
 from .ems.execution.mid_peak_shadow import MidPeakTracker
 from .ems.execution.room_block import RoomBlockState
-from .ems.execution.translate import ACTION_CHARGE, ACTION_HOLD, plan_to_quarter_rows
+from .ems.execution.translate import (
+    ACTION_CHARGE,
+    ACTION_EXPORT,
+    ACTION_HOLD,
+    plan_to_quarter_rows,
+)
 from .ems.execution.write_feasibility import (
     ActiveRaise,
     AssessConfig,
@@ -1009,6 +1016,7 @@ from .execution import (
     parse_target,
     quarter_intent_for,
     recovery_row_open,
+    refresh_open_row,
     remaining_authorised_kwh,
     splice_affirmed_plan,
     stale_marker,
@@ -2438,6 +2446,7 @@ class SourceConfig:
     #: Arm the volatile dispatch hold right after an own charge row stop when the
     #: next quarter is a hold (default off, D-0480).
     execution_hold_after_charge_stop: bool = DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP
+    execution_open_row_refresh: bool = DEFAULT_EXECUTION_OPEN_ROW_REFRESH
     #: Do not judge a short dead-man write once a stop/rest write followed it or the
     #: dispatch is no longer active (default off).
     deadman_review_after_stop_guard: bool = DEFAULT_DEADMAN_REVIEW_AFTER_STOP_GUARD
@@ -2725,6 +2734,13 @@ class SourceConfig:
                 value(
                     CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
                     DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
+                )
+                is True
+            ),
+            execution_open_row_refresh=(
+                value(
+                    CONF_EXECUTION_OPEN_ROW_REFRESH,
+                    DEFAULT_EXECUTION_OPEN_ROW_REFRESH,
                 )
                 is True
             ),
@@ -8189,7 +8205,118 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
                 if changed:
                     self._plan = spliced
+            if self.config.execution_open_row_refresh is True:
+                state["open_row_refresh"] = self._refresh_open_quarter_row(now)
+        elif self.config.execution_open_row_refresh is True:
+            state["open_row_refresh"] = self._open_row_refresh_record(
+                now, None, None, None, "no_affirmed_run"
+            )
         self._splice_state = state
+
+    @staticmethod
+    def _open_row_refresh_record(
+        now: datetime,
+        quarter_start: datetime | None,
+        from_kwh: float | None,
+        to_kwh: float | None,
+        refused_reason: str | None,
+    ) -> dict[str, Any]:
+        """Return the ``execution_splice.open_row_refresh`` record."""
+        return {
+            "ran": refused_reason is None,
+            "at": now.isoformat(),
+            "quarter_start": None if quarter_start is None else quarter_start.isoformat(),
+            "from_kwh": None if from_kwh is None else round(from_kwh, 3),
+            "to_kwh": None if to_kwh is None else round(to_kwh, 3),
+            "refused_reason": refused_reason,
+        }
+
+    @callback
+    def _open_quarter_power_written(self, now: datetime) -> bool:
+        """Return whether any power was written for the quarter containing ``now``.
+
+        Any single signal keeps the open row frozen: an applied setpoint, a
+        setpoint write inside the quarter, an own stop inside the quarter, or
+        realised power samples / battery energy in the quarter.
+        """
+        floor = now.replace(minute=now.minute - now.minute % 15, second=0, microsecond=0)
+        end = floor + timedelta(minutes=15)
+        if self._applied_setpoint_kw is not None:
+            return True
+        if self._last_setpoint_write is not None and self._last_setpoint_write >= floor:
+            return True
+        stops: list[datetime] = []
+        if self._last_own_stop is not None:
+            stops.append(self._last_own_stop[1])
+        for entry in self._recent_stops:
+            moment = instant_of(entry.get("at"))
+            if moment is not None:
+                stops.append(moment)
+        if any(floor <= moment < end for moment in stops):
+            return True
+        return bool(self._quarter_power_samples > 0 or self._quarter_battery_kwh != 0.0)
+
+    @callback
+    def _refresh_open_quarter_row(self, now: datetime) -> dict[str, Any]:
+        """Let the open quarter's row follow the LP plan view; return the record.
+
+        Option ``execution_open_row_refresh`` (default off), reached only from
+        ``_splice_affirmed_schedule`` behind ``execution_single_authority`` and an
+        affirmed carried run. The LP row is built as ``_note_planned_charge_
+        without_row`` does: ``lp_plan_view()`` then ``plan_to_quarter_rows``.
+        Never raises and writes nothing to the inverter.
+        """
+        plan = self._plan
+        if plan is None:
+            return self._open_row_refresh_record(now, None, None, None, "no_open_row")
+        open_row = plan.row_covering(now)
+        quarter_start = None if open_row is None else open_row.start
+        from_kwh = None if open_row is None else open_row.battery_kwh
+        try:
+            lp_row = None
+            lp_intent = None
+            view = self.lp_plan_view()
+            if view is not None and view.plan.steps:
+                specs = plan_to_quarter_rows(
+                    view.plan,
+                    view.anchor,
+                    bool(getattr(self.config, "allow_grid_charging", True)),
+                    dwell_run_shift=bool(
+                        getattr(self.config, "dwell_run_shift", False)
+                    ),
+                )
+                for spec in specs:
+                    if spec.start <= now < spec.end:
+                        parsed = _quarter_rows([spec.as_dict()])
+                        lp_row = parsed[0] if parsed else None
+                        lp_intent = {
+                            ACTION_CHARGE: EXECUTION_INTENT_GRID_CHARGE,
+                            ACTION_EXPORT: EXECUTION_INTENT_NET_EXPORT,
+                        }.get(spec.action)
+                        break
+            decision = self.current_quarter_decision(now)
+            new_plan, reason = refresh_open_row(
+                plan,
+                lp_row,
+                now,
+                power_written=self._open_quarter_power_written(now),
+                lp_intent=lp_intent,
+                decision_hold=is_hold_decision(decision),
+            )
+        except Exception:  # the refresh must never stop the boundary refresh
+            _LOGGER.debug("Open-row refresh failed", exc_info=True)
+            return self._open_row_refresh_record(
+                now, quarter_start, from_kwh, None, "no_lp_row"
+            )
+        if reason is None:
+            self._plan = new_plan
+        return self._open_row_refresh_record(
+            now,
+            quarter_start,
+            from_kwh,
+            None if lp_row is None else lp_row.battery_kwh,
+            reason,
+        )
 
     @callback
     def _affirming_target(self, carried: Any) -> Any:

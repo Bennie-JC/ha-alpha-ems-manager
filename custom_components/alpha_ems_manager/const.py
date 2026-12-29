@@ -1383,6 +1383,8 @@ MAX_STOP_HOLD_GAPS_REMEMBERED: Final = 20
 #: self-consumption phase is a planner decision, never a side effect of this option.
 CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP: Final = "execution_hold_after_charge_stop"
 DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP: Final = False
+CONF_EXECUTION_OPEN_ROW_REFRESH: Final = "execution_open_row_refresh"
+DEFAULT_EXECUTION_OPEN_ROW_REFRESH: Final = False
 
 #: Dead-man review guard (default off, D-0480). When on, a rest value written by a
 #: stop (or an inactive dispatch) is not judged as a failed short dead-man write.
