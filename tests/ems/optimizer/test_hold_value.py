@@ -20,7 +20,10 @@ from custom_components.alpha_ems_manager.ems.optimizer import (
     Problem,
     StepPlan,
 )
-from custom_components.alpha_ems_manager.ems.optimizer.hold_value import hold_value_eur
+from custom_components.alpha_ems_manager.ems.optimizer.hold_value import (
+    hold_run_value_cumulative_eur,
+    hold_value_eur,
+)
 
 from ..integration.conftest import requires_solver
 from ..test_hold_quarter_end_to_end import _live_coord
@@ -242,3 +245,86 @@ def test_ac6_select_publishes_none_without_a_problem() -> None:
     asyncio.run(coord._async_live_targets(now, MagicMock()))
     assert selector.current_row_action == "hold"
     assert selector.current_row_hold_value_eur is None
+
+
+def _old_sum(problem, plan) -> float:
+    values = [hold_value_eur(problem, plan, k) for k in range(len(plan.steps))]
+    return sum(v for v in values if v is not None)
+
+
+def test_cumulative_cap_is_one_budget_over_the_run() -> None:
+    # Budget (5 - 1) * 0.9 = 3.6 kWh; 6 flat hold quarters import 1 kWh each.
+    imp = [0.20] * 6 + [0.40]
+    problem = _problem(imp)
+    plan = _plan([_step(i) for i in range(6)] + [_step(6, imp=0.0, dis=1.0)])
+    single = 3.6 * 0.20
+    cumulative = hold_run_value_cumulative_eur(problem, plan)
+    assert cumulative == pytest.approx(single)
+    assert cumulative <= single + 1e-9
+    assert _old_sum(problem, plan) == pytest.approx(6 * 1.0 * 0.20)  # larger
+
+
+def test_cumulative_equals_old_sum_when_the_budget_is_not_binding() -> None:
+    problem = _problem([0.20, 0.20, 0.35])
+    plan = _plan([_step(0, imp=0.5), _step(1, imp=0.5), _step(2, imp=0.0, dis=1.0)])
+    assert hold_run_value_cumulative_eur(problem, plan) == pytest.approx(
+        _old_sum(problem, plan)
+    )
+
+
+def test_cumulative_spends_the_budget_on_the_highest_spread_first() -> None:
+    # Budget 0.9 kWh (soc 2.0, floor 1.0, eta 0.9). Spreads: 0.10, 0.30.
+    problem = _problem([0.30, 0.10, 0.40])
+    plan = _plan(
+        [
+            _step(0, imp=0.9, soc=2.0),
+            _step(1, imp=0.9, soc=2.0),
+            _step(2, imp=0.0, soc=2.0, dis=1.0),
+        ]
+    )
+    assert hold_run_value_cumulative_eur(problem, plan) == pytest.approx(0.9 * 0.30)
+
+
+def test_cumulative_none_and_zero_cases() -> None:
+    problem = _problem([0.20, 0.35, 0.30])
+    discharge = _plan([_step(i, imp=0.0, dis=1.0) for i in range(3)])
+    assert hold_run_value_cumulative_eur(problem, discharge) is None
+    last_only = _plan([_step(0, imp=0.0, dis=1.0), _step(1, imp=0.0, dis=1.0)])
+    assert hold_run_value_cumulative_eur(_problem([0.2, 0.3]), last_only) is None
+    flat = _problem([0.30, 0.30, 0.30])
+    assert hold_run_value_cumulative_eur(flat, _hold_plan()) == 0.0
+    at_floor = _plan([_step(i, soc=1.0) for i in range(3)])
+    assert hold_run_value_cumulative_eur(problem, at_floor) == 0.0
+
+
+def test_cumulative_floor_uses_the_emergency_fraction() -> None:
+    # Emergency floor 0.3 > min_soc 0.1: budget (5 - 3.0) * 0.9 = 1.8 kWh.
+    problem = _problem([0.20, 0.20, 0.30, 0.40], floor=[0.3] * 4)
+    plan = _plan([_step(i) for i in range(3)] + [_step(3, imp=0.0, dis=1.0)])
+    # Quarters spread 0.20, 0.20, 0.10 (best later 0.40): 1.8 kWh over 1 kWh each.
+    assert hold_run_value_cumulative_eur(problem, plan) == pytest.approx(
+        1.0 * 0.20 + 0.8 * 0.20
+    )
+
+
+def test_ac2_shape_of_the_29_12_run_with_generic_numbers() -> None:
+    # SoC 45.2 %, reserve 40 %, 67 flat hold quarters, now 0.194, peak 0.324,
+    # eta 0.8888; generic 12 kWh battery (not any installation's data).
+    battery = BatterySpec(
+        capacity_kwh=12.0,
+        min_soc_frac=0.4,
+        max_soc_frac=0.95,
+        bands=(EfficiencyBand(5.0, 0.8888, 0.8888),),
+    )
+    n = 68
+    imp = [0.194] * 67 + [0.324]
+    problem = replace(_problem(imp), battery=battery, soc0_kwh=12.0 * 0.452)
+    soc = 12.0 * 0.452
+    plan = _plan(
+        [_step(i, imp=0.3, soc=soc) for i in range(67)]
+        + [_step(67, imp=0.0, soc=soc, dis=1.0)]
+    )
+    assert len(plan.steps) == n
+    corrected = hold_run_value_cumulative_eur(problem, plan)
+    assert corrected <= 0.20
+    assert _old_sum(problem, plan) > 1.0

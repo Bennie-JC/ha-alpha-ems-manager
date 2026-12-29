@@ -1838,8 +1838,8 @@ def holding_benefit_report(
     LP would defer discharge to the same expensive hours and show about 0.
     ``benefit_eur`` is the value of the hold itself (``hold_run_value_eur``) and
     ``benefit_cumulative_eur`` the same run with one shared energy budget
-    (``hold_run_value_cumulative_eur``); the whole-plan difference against this reference is published separately as
-    ``plan_vs_self_consumption_eur``.
+    (``hold_run_value_cumulative_eur``); the whole-plan difference against this
+    reference is published separately as ``plan_vs_self_consumption_eur``.
     ``solve`` and ``time_limit_s`` are accepted for existing callers and unused.
     Both plans are valued by the same accountant on the same ``problem`` prices.
     """
