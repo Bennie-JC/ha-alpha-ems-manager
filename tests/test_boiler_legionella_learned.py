@@ -230,3 +230,138 @@ def test_legionella_plan_needs_t_max_of_60_so_no_setpoint_below_it() -> None:
     coord = _legionella_coord(_DUE_TOMORROW)
     options = {**SIGNAL, CONF_BOILER_T_MAX_C: 55.0}
     assert r.boiler_from_options(coord, options, now=T0) is None
+
+
+# --- planned_by_ems attribution (#4902) ---
+
+
+def _run_cycle(tracker, t0, planned):
+    """One recognised cycle: 45 min at 62 C with power, then 15 min at 50 C."""
+    from datetime import timedelta as td
+
+    for minute in range(0, 46, 5):
+        tracker.observe(t0 + td(minutes=minute), 62.0, 2000.0, planned)
+    closed = False
+    for minute in range(50, 66, 5):
+        closed = tracker.observe(t0 + td(minutes=minute), 50.0, 0.0, None)
+    return closed
+
+
+@pytest.mark.parametrize("planned", [True, False, None])
+def test_tracker_records_attribution_of_cycle_start(planned) -> None:
+    from custom_components.alpha_ems_manager.ems.assets.boiler_legionella import (
+        LegionellaTracker,
+        window_planned_by_ems,
+    )
+
+    tracker = LegionellaTracker()
+    assert _run_cycle(tracker, datetime(2026, 12, 1, 3, tzinfo=UTC), planned)
+    assert window_planned_by_ems(tracker.windows[-1]) is planned
+    restored = LegionellaTracker.from_dict(tracker.to_dict())
+    assert window_planned_by_ems(restored.windows[-1]) is planned
+
+
+def test_attribution_is_taken_at_run_start_only() -> None:
+    from custom_components.alpha_ems_manager.ems.assets.boiler_legionella import (
+        LegionellaTracker,
+        window_planned_by_ems,
+    )
+
+    tracker = LegionellaTracker()
+    t0 = datetime(2026, 12, 1, 3, tzinfo=UTC)
+    tracker.observe(t0, 62.0, 2000.0, True)
+    for minute in range(5, 46, 5):
+        tracker.observe(t0 + timedelta(minutes=minute), 62.0, 2000.0, False)
+    for minute in range(50, 66, 5):
+        tracker.observe(t0 + timedelta(minutes=minute), 50.0, 0.0)
+    assert window_planned_by_ems(tracker.windows[-1]) is True
+
+
+def test_legacy_windows_load_with_null_attribution() -> None:
+    from custom_components.alpha_ems_manager.ems.assets.boiler_legionella import (
+        LegionellaTracker,
+        window_planned_by_ems,
+    )
+
+    legacy = {
+        "last_cycle": "2026-12-01T03:00:00+00:00",
+        "peak_c": 62.0,
+        "windows": [
+            {
+                "start": "2026-12-01T03:00:00+00:00",
+                "end": "2026-12-01T03:45:00+00:00",
+                "peak_c": 62.0,
+            },
+            {
+                "start": "2026-12-02T03:00:00+00:00",
+                "end": "2026-12-02T03:45:00+00:00",
+                "peak_c": 62.0,
+                "planned_by_ems": "yes",
+            },
+        ],
+    }
+    tracker = LegionellaTracker.from_dict(legacy)
+    assert [window_planned_by_ems(w) for w in tracker.windows] == [None, None]
+    assert "planned_by_ems" not in tracker.windows[0]
+    assert (
+        "planned_by_ems"
+        not in LegionellaTracker.from_dict(tracker.to_dict()).windows[0]
+    )
+
+
+def test_report_carries_attribution_per_cycle(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager.ems.assets.boiler_legionella import (
+        LegionellaTracker,
+    )
+
+    tracker = LegionellaTracker()
+    _run_cycle(tracker, datetime(2026, 12, 1, 3, tzinfo=UTC), False)
+    _run_cycle(tracker, datetime(2026, 12, 8, 3, tzinfo=UTC), True)
+    _run_cycle(tracker, datetime(2026, 12, 15, 3, tzinfo=UTC), None)
+    monkeypatch.setattr(r, "_boiler_build", lambda *a, **k: ("off", None))
+    coord = SimpleNamespace(legionella_tracker=tracker)
+    report = r.boiler_legionella_report(coord, {}, datetime(2026, 12, 16, tzinfo=UTC))
+    assert [c["planned_by_ems"] for c in report["cycles"]] == [False, True, None]
+    assert report["planned_by_ems"] is None
+    _run_cycle(tracker, datetime(2026, 12, 22, 3, tzinfo=UTC), True)
+    report = r.boiler_legionella_report(coord, {}, datetime(2026, 12, 23, tzinfo=UTC))
+    assert report["planned_by_ems"] is True
+
+
+def test_feed_attributes_from_plan_at_run_start(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager.ems.assets.boiler_legionella import (
+        LegionellaTracker,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime import legionella as lg
+
+    tracker = LegionellaTracker()
+    coord = SimpleNamespace(legionella_tracker=tracker, runtime_store=None)
+    temps = iter([62.0] * 10 + [50.0] * 4)
+    monkeypatch.setattr(lg, "_temperature", lambda *a, **k: next(temps))
+    monkeypatch.setattr(lg, "ev_options", lambda c: {})
+    monkeypatch.setattr(lg, "read_role_w", lambda *a: 2000.0)
+    coord._role_entities = {"boiler": ["x"]}
+    coord.hass = None
+    monkeypatch.setattr(lg, "plan_holds_legionella", lambda c, n: True)
+    t0 = datetime(2026, 12, 1, 3, tzinfo=UTC)
+    for i in range(14):
+        lg.feed_legionella(coord, t0 + timedelta(minutes=5 * i))
+    assert tracker.windows[-1]["planned_by_ems"] is True
+
+
+def test_plan_holds_legionella_none_without_plan(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager.ems.assets.boiler_legionella import (
+        LegionellaTracker,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime import legionella as lg
+
+    coord = SimpleNamespace(legionella_tracker=LegionellaTracker())
+    monkeypatch.setattr(lg, "ev_options", lambda c: {})
+    now = datetime(2026, 12, 1, 3, tzinfo=UTC)
+    monkeypatch.setattr(lg, "_boiler_build", lambda *a, **k: ("off", None))
+    assert lg.plan_holds_legionella(coord, now) is None
+    monkeypatch.setattr(lg, "_boiler_build", lambda *a, **k: ("active", object()))
+    monkeypatch.setattr(lg, "_legionella_due_steps", lambda *a: range(0))
+    assert lg.plan_holds_legionella(coord, now) is False
+    monkeypatch.setattr(lg, "_legionella_due_steps", lambda *a: range(4, 8))
+    assert lg.plan_holds_legionella(coord, now) is True

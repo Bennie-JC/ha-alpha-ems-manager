@@ -195,3 +195,17 @@ async def test_payload_legionella_unknown_without_attribution(
     check = _by_name(payload["boiler_shadow_exit_checks"])["legionella_under_ems"]
     assert check["status"] == "unknown"
     assert check["evidence"]["reason"] == "attribution_not_recorded"
+
+
+def test_diagnostics_passes_report_attribution_to_the_check(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager import diagnostics as d
+
+    last = (NOW - timedelta(days=1)).isoformat()
+    monkeypatch.setattr(d, "boiler_legionella_due_in_horizon", lambda *a: False)
+    monkeypatch.setattr(d, "entry_options", lambda c: {})
+    monkeypatch.setattr(d.dt_util, "utcnow", lambda: NOW)
+    for planned, status in ((True, "ok"), (False, "missing"), (None, "unknown")):
+        report = {"last_cycle": last, "planned_by_ems": planned}
+        monkeypatch.setattr(d, "boiler_legionella_report", lambda *a, r=report: r)
+        rows = d._boiler_shadow_exit_checks(None, None, {})
+        assert _by_name(rows)["legionella_under_ems"]["status"] == status

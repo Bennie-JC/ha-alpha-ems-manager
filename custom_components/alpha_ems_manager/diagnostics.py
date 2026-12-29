@@ -5461,6 +5461,9 @@ def _boiler_shadow_exit_checks(
         legionella_report=report,
         now=now,
         legionella_due_in_horizon=due,
+        legionella_planned_by_ems=(
+            report.get("planned_by_ems") if isinstance(report, dict) else None
+        ),
     )
 
 
