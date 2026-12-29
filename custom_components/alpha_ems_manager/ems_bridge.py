@@ -852,6 +852,7 @@ def _netting_exports(
         partial_year=totals.partial_year,
         export_consumption_kwh=_planned_slice(snap.planned_export_kwh, off, n),
         headroom_kwh=start_headroom,
+        fallback_export_prices=exports[:n],
     )
     if report is not None:
         basis: list[str | None] = [
@@ -879,6 +880,9 @@ def _netting_exports(
             # Padded quarter without feed-in: keep the extension's own export
             # price (market + markup); never copy the import price.
             out.append(exports[k])
+        elif not flags[k] and feed[k] is None:
+            # Non-netting quarter without feed-in: never at the import price.
+            out.append(p if p < i else 0.0)
         else:
             out.append(p - NETTING_EXPORT_HAIRCUT_EUR_KWH if p >= i else p)
     return out

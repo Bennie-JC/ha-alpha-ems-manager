@@ -1969,3 +1969,28 @@ def test_problem_is_unchanged_by_the_quarter_start_fields_with_option_off():
     c = b.build_problem_inputs(without)
     assert a.inputs is not None and c.inputs is not None
     assert a.inputs.problem == c.inputs.problem
+
+
+# --- non-netting quarter without feed-in is never valued at import (#4923) ---
+
+
+def _post_netting_prices(feed, exports):
+    n = len(exports)
+    snap = _snap(
+        year_totals=YearTotals(5.0, 0.0, "statistics", False),
+        feed_in_prices=tuple(feed),
+        netting_quarters=(False,) * n,
+    )
+    return b._netting_exports(snap, [0.35] * n, list(exports), 0, 12.0)
+
+
+def test_non_netting_quarter_without_feed_in_uses_its_own_export_price():
+    nan = float("nan")
+    out = _post_netting_prices([nan, 0.10, nan, nan], [0.06, 0.30, 0.0, 0.06])
+    assert out == pytest.approx([0.06, 0.10, 0.0, 0.06])
+    assert all(p < 0.35 for p in out)
+
+
+def test_non_netting_quarter_without_any_value_is_zero():
+    nan = float("nan")
+    assert _post_netting_prices([nan, nan], [nan, 0.40]) == pytest.approx([0.0, 0.0])

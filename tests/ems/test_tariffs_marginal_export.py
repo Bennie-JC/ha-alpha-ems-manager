@@ -296,3 +296,33 @@ def test_without_headroom_kwh_the_year_totals_still_decide():
     assert res.prices[:2] == (IMP, FEED)
     assert _run(headroom=4.0, partial_year=True).prices == (FEED,) * 6
     assert _run(headroom=4.0, partial_year=True).partial_year is True
+
+
+def test_non_netting_without_feed_in_never_uses_the_import_price():
+    flags = [False] * 3
+    p = _run(n=3, flags=flags, feed=[None, None, None]).prices
+    assert p == (0.0, 0.0, 0.0)
+
+
+def test_non_netting_without_feed_in_uses_the_fallback_price():
+    p = _run(
+        n=3,
+        flags=[False] * 3,
+        feed=[None, FEED, None],
+        fallback_export_prices=[0.07, 0.99, None],
+    ).prices
+    # Known feed-in wins, unknown fallback is 0.0, fallback is capped at import.
+    assert p == (0.07, FEED, 0.0)
+    capped = _run(
+        n=1, flags=[False], feed=[None], fallback_export_prices=[IMP + 1.0]
+    ).prices
+    assert capped == (IMP,)
+    nan = _run(
+        n=1, flags=[False], feed=[None], fallback_export_prices=[float("nan")]
+    ).prices
+    assert nan == (0.0,)
+
+
+def test_netting_quarter_ignores_the_fallback_price():
+    kw = {"n": 3, "headroom": 0.0, "feed": [None, FEED, None]}
+    assert _run(**kw, fallback_export_prices=[0.01] * 3) == _run(**kw)
