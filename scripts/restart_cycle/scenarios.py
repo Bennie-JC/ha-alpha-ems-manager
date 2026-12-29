@@ -195,13 +195,13 @@ def _boot(result: RestartResult, session, timeout: int, name: str) -> None:
 
 
 def install(result: RestartResult, args: argparse.Namespace) -> None:
+    # The default seed, as warm, core-update and the upgrades use: its charge is
+    # due from the current quarter. A ``charge_ahead`` trough opens 4 to 19
+    # minutes after the seed (``seed.WRITE_CHARGE_LEAD`` plus the quarter phase),
+    # well past the plan check's window of ``checks.PLAN_CYCLE_BOUND`` nudges
+    # after the restart, so no charge write could ever be seen in time.
     session = harness.prepare(
-        args.workdir,
-        args.ha_version,
-        args.python,
-        SEED_SCENARIO,
-        _reserve(args),
-        charge_ahead=True,
+        args.workdir, args.ha_version, args.python, SEED_SCENARIO, _reserve(args)
     )
     try:
         _boot(result, session, args.timeout, "boot_settled")
