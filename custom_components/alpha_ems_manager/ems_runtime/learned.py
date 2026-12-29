@@ -714,6 +714,7 @@ def flex_shadow_block(
         "promotion": promotion,
         "promotion_fast": promotion_status(rows, prefix="ratio2_"),
         "promotion_intraday": promotion_status(rows, prefix="intraday_"),
+        "promotion_robust": promotion_status(rows, prefix="robust_"),
         "flagged_days": flagged_days_summary(rows),
         "live_vs_shadow": live_vs_shadow(rows),
         "attribution": attribution_summary(rows),
