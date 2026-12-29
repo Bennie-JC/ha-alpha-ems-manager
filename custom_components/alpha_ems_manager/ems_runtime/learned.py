@@ -684,6 +684,26 @@ def mean_import_price_by_day(coord: Any, days: Iterable[str]) -> dict[str, float
     return out
 
 
+def buy_prices_by_day(coord: Any, days: Iterable[str]) -> dict[str, list[Any]]:
+    """The 96 buy prices per ISO day (non-finite entries as None); never raises."""
+    out: dict[str, list[Any]] = {}
+    for iso in days:
+        try:
+            resolved = coord._prices_for_day(date.fromisoformat(iso), 96)
+            buy = resolved[0] if resolved is not None else ()
+            out[iso] = [
+                float(v)
+                if isinstance(v, (int, float))
+                and not isinstance(v, bool)
+                and math.isfinite(v)
+                else None
+                for v in buy
+            ]
+        except Exception:
+            continue
+    return out
+
+
 def flex_shadow_block(
     coord: Any,
     *,
@@ -698,6 +718,12 @@ def flex_shadow_block(
         promotion["window_days"],
         forecast_load_eur,
         mean_import_price_by_day(coord, promotion["window_days"]),
+        buy_prices_by_day(coord, promotion["window_days"]) if flex else {},
+        {
+            r["day"]: r
+            for r in (load_alignment_rows(coord) if flex else [])
+            if isinstance(r.get("day"), str)
+        },
     )
     ind = promotion["indicative_eur"]
     promotion["price_based_saving_eur"] = ind["total_saving_eur_price_based"]
@@ -1043,6 +1069,12 @@ def _local_day(key: str, tz: tzinfo) -> date:
     return datetime.fromisoformat(key).astimezone(tz).date()
 
 
+def _local_quarter_index(key: str, day: date, tz: tzinfo) -> int:
+    """Quarter index of a UTC key within local day ``day`` (0 = local midnight)."""
+    start = datetime.combine(day, datetime.min.time(), tzinfo=tz).astimezone(UTC)
+    return int((datetime.fromisoformat(key).astimezone(UTC) - start) / _QUARTER)
+
+
 def _full_day_quarters(day: date, tz: tzinfo) -> int:
     midnight = datetime.min.time()
     start = datetime.combine(day, midnight, tzinfo=tz).astimezone(UTC)
@@ -1168,6 +1200,10 @@ def _alignment_row(
         row["base_quarters"] = [
             [round(mine[k][0] - mine[k][1], 3), round(float(quarters[k]), 3)]
             for k in sorted(mine)
+        ]
+        # Local-day quarter index per pair (a gap leaves a gap), for pricing.
+        row["base_quarter_idx"] = [
+            _local_quarter_index(k, day, tz) for k in sorted(mine)
         ]
         # Split of the base error over quarters whose add-back was skipped
         # (immature bucket) and the others; the skipped map is read-only here.

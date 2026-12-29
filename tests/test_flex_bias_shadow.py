@@ -588,6 +588,9 @@ def test_block_key_set_is_pinned() -> None:
         "total_saving_eur",
         "price_based_label",
         "total_saving_eur_price_based",
+        "per_quarter_label",
+        "total_saving_eur_per_quarter",
+        "annualised_eur_per_quarter",
     }
 
 
@@ -975,3 +978,122 @@ def test_flex_shadow_block_has_promotion_robust() -> None:
         block = learned_mod.flex_shadow_block(coord, flex=flex)
         assert block["promotion_robust"]["reason"] == "collecting_days"
         assert block["applied"] is False
+
+
+def _q_row(n: int = 96, factor: float = 0.5, idx=None, n_expected: int = 96) -> dict:
+    pairs = [[1.0 + 0.01 * i, 0.5] for i in range(n)]
+    return {
+        "day": "2026-06-01",
+        "ratio_factor": factor,
+        "n_expected": n_expected,
+        "base_quarters": pairs,
+        "base_quarter_idx": list(range(n)) if idx is None else idx,
+    }
+
+
+def _hand_sum(row: dict, prices: list) -> float:
+    total = 0.0
+    for (lp, act), i in zip(row["base_quarters"], row["base_quarter_idx"], strict=True):
+        total += (abs(lp - act) - abs(row["ratio_factor"] * lp - act)) * prices[i]
+    return round(total, 4)
+
+
+def test_per_quarter_saving_matches_hand_computation() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast import flex_shadow as fs
+
+    row = _q_row()
+    prices = [0.1 + 0.002 * i for i in range(96)]
+    assert fs.indicative_eur_per_quarter(row, prices) == _hand_sum(row, prices)
+
+
+def test_per_quarter_saving_gap_uses_index_not_position() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast import flex_shadow as fs
+
+    idx = [i for i in range(96) if i not in (0, 1, 2, 3, 4)]
+    row = _q_row(n=91, idx=idx)
+    prices = [0.1 + 0.002 * i for i in range(96)]
+    assert fs.indicative_eur_per_quarter(row, prices) == _hand_sum(row, prices)
+
+
+@pytest.mark.parametrize("n", [92, 100])
+def test_per_quarter_saving_none_on_dst_day(n: int) -> None:
+    from custom_components.alpha_ems_manager.ems.forecast import flex_shadow as fs
+
+    assert fs.indicative_eur_per_quarter(_q_row(n=n, n_expected=n), [0.2] * 96) is None
+
+
+def test_per_quarter_saving_skips_unpriced_and_requires_90_percent() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast import flex_shadow as fs
+
+    row = _q_row()
+    prices = [0.2] * 96
+    for i in range(9):  # 87 priced of 96 = 90.6 %
+        prices[i] = None
+    expected = _hand_sum(
+        {
+            **row,
+            "base_quarters": row["base_quarters"][9:],
+            "base_quarter_idx": list(range(9, 96)),
+        },
+        prices,
+    )
+    assert fs.indicative_eur_per_quarter(row, prices) == expected
+    prices[9] = float("nan")  # 86 priced = 89.6 %
+    assert fs.indicative_eur_per_quarter(row, prices) is None
+    assert (
+        fs.indicative_eur_per_quarter({**row, "base_quarter_idx": None}, [0.2] * 96)
+        is None
+    )
+
+
+def test_block_per_quarter_totals_annualised_and_existing_fields_kept() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast import flex_shadow as fs
+
+    def shadow(day: str) -> dict:
+        return {
+            "day": day,
+            "lp_base_kwh": 100.0,
+            "ratio_shadow_kwh": 80.0,
+            "addback_kwh": 0.0,
+            "actual_base_kwh": 70.0,
+            "ratio_factor": 0.5,
+        }
+
+    rows = [shadow("2026-06-01"), shadow("2026-06-02"), shadow("2026-03-29")]
+    days = ["2026-06-01", "2026-06-02", "2026-03-29"]
+    align = {
+        "2026-06-01": _q_row(),
+        "2026-03-29": _q_row(n=92, n_expected=92),
+    }
+    prices = {"2026-06-01": [0.2] * 96, "2026-03-29": [0.2] * 96}
+    base = fs.indicative_eur_block(rows, days, None, dict.fromkeys(days, 0.25))
+    out = fs.indicative_eur_block(
+        rows, days, None, dict.fromkeys(days, 0.25), prices, align
+    )
+    by = {d["day"]: d for d in out["days"]}
+    one = fs.indicative_eur_per_quarter(align["2026-06-01"], prices["2026-06-01"])
+    assert by["2026-06-01"]["saving_eur_per_quarter"] == one
+    assert by["2026-06-01"]["quarters_priced"] == 96
+    assert by["2026-06-02"]["saving_eur_per_quarter"] is None
+    assert by["2026-03-29"]["saving_eur_per_quarter"] is None
+    assert out["per_quarter_label"] == "indicative"
+    assert out["total_saving_eur_per_quarter"] == one
+    assert out["annualised_eur_per_quarter"] == round(one * 365, 2)
+    assert out["total_saving_eur_price_based"] == base["total_saving_eur_price_based"]
+    for a, b in zip(base["days"], out["days"], strict=True):
+        for k in ("saving_eur", "saving_eur_price_based"):
+            assert a[k] == b[k]
+    none = fs.indicative_eur_block(rows, days, None, {}, {}, {})
+    assert none["total_saving_eur_per_quarter"] is None
+    assert none["annualised_eur_per_quarter"] is None
+
+
+def test_flex_shadow_block_reports_per_quarter_and_stays_unapplied() -> None:
+    coord = _flex_coord(_all_regret(3))
+    _run_days(coord, 3)
+    block = learned_mod.flex_shadow_block(coord, flex=True)
+    ind = block["promotion"]["indicative_eur"]
+    assert block["applied"] is False
+    assert ind["per_quarter_label"] == "indicative"
+    assert "total_saving_eur_per_quarter" in ind
+    assert "annualised_eur_per_quarter" in ind

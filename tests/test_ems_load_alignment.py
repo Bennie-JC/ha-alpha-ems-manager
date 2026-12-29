@@ -593,3 +593,40 @@ def test_attribution_without_skipped_quarters_is_all_mature() -> None:
     assert row["attribution"]["immature"]["n_quarters"] == 0
     assert row["attribution"]["immature"]["lp_base_kwh"] == 0
     assert row["attribution"]["mature"]["n_quarters"] == 96
+
+
+def _idx_row(day: date, skip: set[int] = frozenset()) -> dict:
+    coord = _coord(None)
+    state = learned_mod._alignment_for_basis(coord, "native")
+    start = datetime.combine(day, datetime.min.time(), tzinfo=TZ).astimezone(UTC)
+    full = learned_mod._full_day_quarters(day, TZ)
+    quarters = {}
+    for i in range(full):
+        if i in skip:
+            continue
+        key = (start + timedelta(minutes=15 * i)).isoformat()
+        state["buffer"][key] = [0.2, 0.05]
+        quarters[key] = 0.1
+    acc = {"day": day.isoformat(), "n": len(quarters), "quarters": quarters}
+    row = learned_mod._alignment_row(coord, state, acc, TZ)
+    assert row is not None
+    return row
+
+
+@pytest.mark.parametrize(
+    ("day", "full"),
+    [(date(2026, 3, 29), 92), (date(2026, 10, 25), 100), (date(2026, 6, 1), 96)],
+)
+def test_base_quarter_idx_is_local_day_index(day: date, full: int) -> None:
+    row = _idx_row(day)
+    assert row["n_expected"] == full
+    assert row["base_quarter_idx"] == list(range(full))
+    assert len(row["base_quarter_idx"]) == len(row["base_quarters"])
+
+
+def test_base_quarter_idx_keeps_gaps() -> None:
+    row = _idx_row(date(2026, 6, 1), skip={0, 10, 11})
+    idx = row["base_quarter_idx"]
+    assert 0 not in idx and 10 not in idx and 11 not in idx
+    assert idx == [i for i in range(96) if i not in {0, 10, 11}]
+    assert len(idx) == len(row["base_quarters"])

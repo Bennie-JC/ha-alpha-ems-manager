@@ -854,17 +854,93 @@ def indicative_eur_price_based(
     return round((errors[0] - errors[1]) * price, 4)
 
 
+QUARTER_PRICED_MIN = 0.9
+QUARTERS_PER_DAY = 96
+
+
+def _per_quarter_saving(
+    row: Mapping[str, Any], buy_prices: Any
+) -> tuple[float | None, int]:
+    """(saving, quarters priced) of one day; saving None when not priceable."""
+    try:
+        pairs = row.get("base_quarters")
+        idx = row.get("base_quarter_idx")
+        factor = _number(row.get("ratio_factor"))
+        if (
+            row.get("n_expected") != QUARTERS_PER_DAY
+            or not isinstance(pairs, list)
+            or not isinstance(idx, list)
+            or len(idx) != len(pairs)
+            or not pairs
+            or factor is None
+            or not isinstance(buy_prices, (list, tuple))
+            or len(buy_prices) != QUARTERS_PER_DAY
+        ):
+            return None, 0
+        total = 0.0
+        priced = 0
+        for pair, i in zip(pairs, idx, strict=True):
+            if isinstance(i, bool) or not isinstance(i, int):
+                continue
+            if not 0 <= i < QUARTERS_PER_DAY:
+                continue
+            price = _number(buy_prices[i])
+            lp_base = _number(pair[0]) if len(pair) == 2 else None
+            actual = _number(pair[1]) if len(pair) == 2 else None
+            if price is None or lp_base is None or actual is None:
+                continue
+            total += (abs(lp_base - actual) - abs(factor * lp_base - actual)) * price
+            priced += 1
+        if priced < QUARTER_PRICED_MIN * QUARTERS_PER_DAY:
+            return None, priced
+        return round(total, 4), priced
+    except Exception:
+        return None, 0
+
+
+def indicative_eur_per_quarter(
+    row: Mapping[str, Any], buy_prices: Sequence[Any]
+) -> float | None:
+    """Per-quarter-priced euro saving of the ratio shadow for one 96-quarter day.
+
+    ``row`` carries ``base_quarters`` ([lp_base, actual] pairs),
+    ``base_quarter_idx`` (local-day quarter index per pair), ``ratio_factor``
+    and ``n_expected``. Saving = sum of ``(|lp - actual| - |factor * lp -
+    actual|) * price[idx]``; quarters without a finite price are skipped and
+    below 90 % priced (or on a DST day, or without indices) the day is None.
+    """
+    return _per_quarter_saving(row, buy_prices)[0]
+
+
+def _alignment_fields(
+    alignment_by_day: Mapping[str, Mapping[str, Any]] | None, day: str
+) -> dict[str, Any]:
+    src = (alignment_by_day or {}).get(day)
+    if not isinstance(src, Mapping):
+        return {}
+    return {
+        k: src[k]
+        for k in ("base_quarters", "base_quarter_idx", "n_expected")
+        if k in src
+    }
+
+
 def indicative_eur_block(
     rows: Iterable[Mapping[str, Any]],
     window_days: Sequence[str],
     forecast_load_eur: Mapping[str, Any] | None,
     mean_price_by_day: Mapping[str, Any] | None = None,
+    buy_prices_by_day: Mapping[str, Any] | None = None,
+    alignment_by_day: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Per-window-day indicative euro effect; read-only, never raises.
 
     With ``mean_price_by_day`` every day also carries the price-based figure
     (``mean_price_eur_per_kwh``, ``saving_eur_price_based``) and the block its
-    total; without it the output is unchanged.
+    total; without it the output is unchanged. With ``buy_prices_by_day`` and
+    ``alignment_by_day`` (the closed-day alignment rows) every day also carries
+    ``saving_eur_per_quarter`` and ``quarters_priced``, and the block the
+    window total and an annualised figure (total / priced days * 365).
     """
     by_day: dict[str, Mapping[str, Any]] = {}
     try:
@@ -892,6 +968,19 @@ def indicative_eur_block(
                 if day in by_day
                 else None
             )
+        if buy_prices_by_day is not None:
+            merged = (
+                {**by_day[day], **_alignment_fields(alignment_by_day, day)}
+                if day in by_day
+                else None
+            )
+            saving_q, n_priced = (
+                _per_quarter_saving(merged, buy_prices_by_day.get(day))
+                if merged is not None
+                else (None, 0)
+            )
+            entry["saving_eur_per_quarter"] = saving_q
+            entry["quarters_priced"] = n_priced
         days.append(entry)
     savings = [d["saving_eur"] for d in days if d["saving_eur"] is not None]
     out: dict[str, Any] = {
@@ -907,4 +996,16 @@ def indicative_eur_block(
         ]
         out["price_based_label"] = "indicative, price-weighted"
         out["total_saving_eur_price_based"] = round(sum(priced), 4) if priced else None
+    if buy_prices_by_day is not None:
+        per_q = [
+            d["saving_eur_per_quarter"]
+            for d in days
+            if d["saving_eur_per_quarter"] is not None
+        ]
+        total_q = round(sum(per_q), 4) if per_q else None
+        out["per_quarter_label"] = "indicative"
+        out["total_saving_eur_per_quarter"] = total_q
+        out["annualised_eur_per_quarter"] = (
+            round(total_q / len(per_q) * 365, 2) if per_q else None
+        )
     return out
