@@ -217,7 +217,20 @@ def test_tomorrow_is_an_attribute_and_the_state_covers_the_plan_remainder() -> N
     ("options", "ev", "expected"),
     [
         ({}, False, set()),
-        ({CONF_AIRCO_PLANNING_ENABLED: True}, False, {"expected_heating_cooling"}),
+        (
+            {CONF_AIRCO_PLANNING_ENABLED: True},
+            False,
+            {
+                "expected_heating_cooling",
+                "expected_airco_today",
+                "expected_airco_tomorrow",
+            },
+        ),
+        (
+            {"device_roles": {"sensor.synthetic_ac_energy": "airco"}},
+            False,
+            {"expected_airco_today", "expected_airco_tomorrow"},
+        ),
         ({CONF_BOILER_PLANNING_ENABLED: True}, False, {"expected_boiler"}),
         (
             {CONF_EV_CHARGER_ENTITY: "sensor.charger"},

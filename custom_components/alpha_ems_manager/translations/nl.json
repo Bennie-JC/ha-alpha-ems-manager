@@ -1351,6 +1351,7 @@
         "legionella_unreachable": "De boiler kan de legionellatemperatuur niet binnen de planningshorizon bereiken, dus de boiler wordt niet gepland.",
         "no_health_check_yet": "De gezondheidscontroles zijn nog niet gedraaid.",
         "no_period_applied": "Er is nog geen leveranciersperiode toegepast, dus er is geen updatetijd om te tonen.",
+        "no_airco_history": "Er is nog geen gemeten airco-energie beschikbaar, dus er is geen airco-verwachting.",
         "pattern_unreliable": "De laadhistorie is te kort of te onregelmatig om een waarde te verwachten.",
         "first_day_in_progress": "De eerste dag loopt nog, dus er is nog geen volledige waarde.",
         "sealing_pending": "Er zijn afgesloten dagen, maar het netto rendement heeft er nog geen verzegeld; de volgende dag wordt verzegeld na de eerstvolgende dagwisseling.",
@@ -2430,6 +2431,12 @@
       },
       "expected_ev_tomorrow": {
         "name": "Verwacht EV-laden morgen"
+      },
+      "expected_airco_today": {
+        "name": "Verwacht airco-verbruik vandaag"
+      },
+      "expected_airco_tomorrow": {
+        "name": "Verwacht airco-verbruik morgen"
       },
       "expected_pv": {
         "name": "Verwachte zonne-opbrengst"

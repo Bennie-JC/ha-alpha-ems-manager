@@ -46,6 +46,7 @@ from .data_provider.reasons import (
     REASON_LEARNED_REJECTED,
     REASON_LEARNING_IN_PROGRESS,
     REASON_LEGACY_BASELINE_PENDING,
+    REASON_NO_AIRCO_HISTORY,
     REASON_NO_CHALLENGER_FORECAST,
     REASON_NO_CHANGE_PLANNED,
     REASON_NO_DAY_DATA,
@@ -406,6 +407,9 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     REASON_NO_PERIOD_APPLIED: (
         "No supplier period has been applied yet, so there is no update time to show."
     ),
+    REASON_NO_AIRCO_HISTORY: (
+        "No measured airco energy is available yet, so there is no airco expectation."
+    ),
     REASON_PATTERN_UNRELIABLE: (
         "The charging history is too short or too irregular to expect a value."
     ),
@@ -511,6 +515,7 @@ _INVESTMENT_FIELDS: dict[str, str] = {
 #: Start-advice sensor key and the two expected-EV keys.
 START_ADVICE_KEY = "ng_start_advice_time"
 EV_EXPECTED_KEYS = frozenset({"expected_ev_today", "expected_ev_tomorrow"})
+AIRCO_EXPECTED_KEYS = frozenset({"expected_airco_today", "expected_airco_tomorrow"})
 
 #: Sensor key of the learned-versus-configured battery efficiency.
 EFFICIENCY_KEY = "battery_efficiency"
@@ -756,6 +761,7 @@ EXPECTED_EMPTY_REASONS: dict[str, frozenset[str]] = {
             REASON_NOT_CONFIGURED,
         }
     ),
+    "airco_expected": frozenset({REASON_NO_AIRCO_HISTORY}),
     "ev_expected": frozenset(
         {REASON_NOT_CONNECTED, REASON_EV_SHADOW_ONLY, REASON_PATTERN_UNRELIABLE}
     ),
@@ -776,6 +782,8 @@ def _empty_group(key: str) -> str | None:
         return "ev_plan"
     if key in EV_EXPECTED_KEYS:
         return "ev_expected"
+    if key in AIRCO_EXPECTED_KEYS:
+        return "airco_expected"
     if key == SENSOR_NG_DESTINATION_EXPLANATION:
         return "destination"
     return None
@@ -962,6 +970,7 @@ DEFAULT_REASONS: dict[str, str] = {
         "house_load_power",
         "solar_power",
     ),
+    **_keys(REASON_NO_AIRCO_HISTORY, "expected_airco_today", "expected_airco_tomorrow"),
     **_keys(REASON_NO_SOC_SOURCE, "battery_soc"),
     **_keys(REASON_NO_USABLE_CAPACITY, "battery_usable_energy"),
     **_keys(REASON_NOT_CONFIGURED, "battery_owner"),
