@@ -765,6 +765,7 @@ from .ems.execution.translate import (
     ACTION_CHARGE,
     ACTION_EXPORT,
     ACTION_HOLD,
+    ACTION_SELF_CONSUME,
     plan_to_quarter_rows,
 )
 from .ems.execution.write_feasibility import (
@@ -1216,6 +1217,15 @@ _LP_CLASSIFICATION_BY_INTENT: dict[str, str] = {
 DISPATCH_WRITE_FULL = "full"
 DISPATCH_WRITE_STOP_ONLY = "stop_only"
 DISPATCH_WRITE_NONE = "none"
+
+
+def _post_stop_kind(reason: str | None) -> str:
+    """Classify a stop reason for the shadow post-stop record (pure)."""
+    if reason == EXECUTION_STOP_TIMER_NOT_REFRESHED:
+        return "deadman_expiry"
+    if isinstance(reason, str) and reason.startswith("quarter_decision"):
+        return "quarter_decision"
+    return "own_enable_off"
 
 
 def _boiler_day_cost(coordinator: Any, record: Any, day: date) -> BoilerDayCost:
@@ -6615,6 +6625,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 house_load_kw,
             )
             self._post_stop_pending.update(self._peak_margin_fields())
+            self._post_stop_pending.update(self._stop_record_fields(now, reason))
             key = containing_quarter_start(now).isoformat()
             for e in self._live_hold_conflicts:
                 if (
@@ -6631,6 +6642,90 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
         except Exception:  # a shadow record must never break a stop
             _LOGGER.debug("post stop peak open failed", exc_info=True)
+
+    def _stop_record_fields(self, now: datetime, reason: str | None) -> dict[str, Any]:
+        """Return the stop-only fields of a post-stop record (read only).
+
+        Powers are signed in the record's convention (battery negative is
+        charge, grid positive is import). Each read is isolated: a failure gives
+        ``None`` and never raises.
+        """
+        battery_w: float | None = None
+        grid_w: float | None = None
+        try:
+            canonical = self._canonical_battery_power_w()
+            if canonical is not None:
+                battery_w = round(-float(canonical), 1)
+        except Exception:
+            battery_w = None
+        try:
+            import_w, export_w = split_grid_power(
+                self._read_power(self.resolved_entity("grid")),
+                self.config.grid_power_sign,
+            )
+            if import_w is not None and export_w is not None:
+                grid_w = round(import_w - export_w, 1)
+        except Exception:
+            grid_w = None
+        try:
+            covers = self._stop_battery_covers_load(now)
+        except Exception:
+            covers = None
+        return {
+            "stop_kind": _post_stop_kind(reason),
+            "battery_w_at_stop": battery_w,
+            "grid_w_at_stop": grid_w,
+            "seconds_stop_to_peak": None,
+            "seconds_stop_to_cleanup": None,
+            "cleanup_kind": None,
+            "battery_covers_load": covers,
+        }
+
+    def _stop_battery_covers_load(self, now: datetime) -> bool | None:
+        """Return whether the plan meant the battery to carry the house load.
+
+        Reads the decision of the quarter containing ``now``: ``True`` for
+        self-consumption or a hold, ``False`` for charge, discharge or export,
+        ``None`` when the plan is not the LP or no decision covers ``now``.
+        """
+        live = self.ems_live
+        decisions = getattr(live, "quarter_decisions", None)
+        if getattr(live, "source", None) != SOURCE_LP or not isinstance(
+            decisions, tuple
+        ):
+            return None
+        decision = decision_at(decisions, now)
+        if decision is None:
+            return None
+        return decision.action == ACTION_SELF_CONSUME or is_hold_decision(decision)
+
+    def _stamp_post_stop_cleanup(
+        self, stop_at: datetime, now: datetime, kind: str
+    ) -> None:
+        """Shadow: stamp the cleanup time on the stop record of ``stop_at``.
+
+        Matches on ``stop_at``: the pending record first, then the remembered
+        records newest first (open or already closed). First stamp wins. Writes
+        nothing and never raises.
+        """
+        try:
+            key = stop_at.isoformat()
+            pending = getattr(self, "_post_stop_pending", None)
+            candidates = [pending] if pending is not None else []
+            candidates.extend(reversed(getattr(self, "_post_stop_peaks", [])))
+            for rec in candidates:
+                if rec.get("kind") != "stop":
+                    continue
+                if rec.get("stop_at") != key:
+                    continue
+                if rec.get("seconds_stop_to_cleanup") is None:
+                    rec["seconds_stop_to_cleanup"] = round(
+                        (now - stop_at).total_seconds(), 1
+                    )
+                    rec["cleanup_kind"] = kind
+                return
+        except Exception:  # a shadow stamp must never break a cleanup
+            _LOGGER.debug("post stop cleanup stamp failed", exc_info=True)
 
     @callback
     def _open_post_start_peak(
@@ -7169,6 +7264,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for key in ("discharge_wh_over_load", "export_wh"):
                 if out[key] is not None:
                     out[key] = round(out[key], 2)
+            if kind == "stop":
+                out["seconds_stop_to_peak"] = out["t_max_discharge_s"]
             before = out["applied_kw_before"]
             if kind == "start":
                 own_w = abs(out.get("applied_kw") or 0.0) * 1000.0
@@ -14965,6 +15062,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     verify=None,
                 )
                 self._note_lifecycle(LIFECYCLE_CLEANUP_COMPLETE, now)
+                self._stamp_post_stop_cleanup(now, now, "full")
                 if self.config.execution_stop_wait_dispatch_inactive is True:
                     self._note_cleanup_reason(STOP_CLEANUP_REASON_REGISTER_INACTIVE)
 
@@ -15162,6 +15260,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             cleanup_reason = STOP_CLEANUP_REASON_REGISTER_TIMEOUT
         await self._async_send_locked(steps, now=now, verify=None)
         self._note_lifecycle(LIFECYCLE_CLEANUP_COMPLETE, now)
+        self._stamp_post_stop_cleanup(
+            pending["stop_at"], now, "full" if inactive else "reduced"
+        )
         self._note_cleanup_reason(cleanup_reason)
         if inactive and pending.get("hold_follows") is True:
             # Only the full cleanup arms; the timeout (reduced) cleanup never does.
@@ -24731,6 +24832,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # different cadence found the ending.
                 self._note_lifecycle(LIFECYCLE_STOPPED, now)
                 self._note_lifecycle(LIFECYCLE_CLEANUP_COMPLETE, now)
+                self._stamp_post_stop_cleanup(now, now, "full")
             self._deadman_write_landed(commands, now)
             if any(step.entity_id == DISPATCH_DURATION for step in commands):
                 # **Recorded on the re-arm, not on the activation.**
