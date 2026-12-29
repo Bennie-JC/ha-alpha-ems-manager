@@ -165,6 +165,7 @@ from .ems.assets.boiler_legionella import (
     legionella_by_step,
     next_cycle_due,
     window_dates,
+    window_planned_by_ems,
 )
 from .ems.assets.ev import EvCharger
 from .ems.emergency_reserve.recovery_status import recovery_status
@@ -1207,6 +1208,17 @@ def boiler_planning_state(coordinator: Any, options: Mapping[str, Any]) -> str:
     return _boiler_build(coordinator, options, 1, note=False)[0]
 
 
+def _last_cycle_planned_by_ems(tracker: LegionellaTracker) -> bool | None:
+    """Attribution of the window that starts at ``last_cycle``; None if unknown."""
+    last = tracker.last_cycle
+    if last is None:
+        return None
+    for window in reversed(tracker.windows):
+        if window.get("start") == last.isoformat():
+            return window_planned_by_ems(window)
+    return None
+
+
 def boiler_legionella_report(
     coordinator: Any, options: Mapping[str, Any], now: datetime | None = None
 ) -> dict[str, Any]:
@@ -1220,6 +1232,11 @@ def boiler_legionella_report(
         "next_due": due.isoformat() if due else None,
         "peak_c": _tracker(coordinator).peak_c,
         "window_count": len(_tracker(coordinator).windows),
+        "planned_by_ems": _last_cycle_planned_by_ems(_tracker(coordinator)),
+        "cycles": [
+            {**w, "planned_by_ems": window_planned_by_ems(w)}
+            for w in _tracker(coordinator).windows
+        ],
         "by_step": inputs.legionella_by_step if inputs else None,
         "extra_kwh": {
             "learned": learned_legionella_kwh(coordinator),

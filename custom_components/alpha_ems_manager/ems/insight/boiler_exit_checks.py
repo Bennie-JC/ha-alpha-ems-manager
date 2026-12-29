@@ -190,9 +190,11 @@ def legionella_check(
 ) -> dict[str, Any]:
     """Whether the last legionella cycle ran under EMS control.
 
-    The tracker recognises a cycle from tank readings but records no planner
-    attribution, so ``planned_by_ems`` is ``None`` today and a recent cycle
-    reports ``unknown`` (``attribution_not_recorded``).
+    The tracker records per cycle whether the plan held a legionella heat-up at
+    its start (attribution by plan content, not proof of causation): ``True``
+    is ``ok``, ``False`` is ``missing``. ``None`` (plan state unavailable, or a
+    cycle stored before attribution existed) reports ``unknown``
+    (``attribution_not_recorded``).
     """
     name = CHECK_LEGIONELLA
     if not isinstance(report, Mapping) or now is None:
