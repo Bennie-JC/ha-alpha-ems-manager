@@ -4200,6 +4200,16 @@ def _savings_reconciliation_block(
         return {"rows": [], "reason": f"could not be built: {type(err).__name__}"}
 
 
+# Text only: which figure is the headline per period (realised cash after wear,
+# no stored-value revaluation). Every other figure is a different level or day
+# set. Mirrors docs/ems-ng/FINANCIAL_DEFINITIONS.md "Headline per period".
+SAVINGS_HEADLINE_PER_PERIOD = {
+    "day": "ng_net_return_today",
+    "month": "ng_net_return_month",
+    "total": "net_return_after_wear",
+}
+
+
 def _savings_definitions_block(
     coordinator: Any, finance_days: dict[str, Any]
 ) -> dict[str, Any]:
@@ -4208,6 +4218,8 @@ def _savings_definitions_block(
     Reads the existing readers and the finance days block; computes nothing new.
     ``figures`` is keyed by figure name; each entry has ``level``, ``days`` and
     ``window`` (``days`` 0 and ``window`` None while nothing is counted).
+    ``headline_per_period`` names the one headline figure for ``day``, ``month``
+    and ``total`` (text only).
 
     The reconciliation block's "stored-term sum" is the ledger ``soc_adjust_eur``
     plus the finance ``load_basis_offset_eur`` of a day; the rest of the ledger
@@ -4296,7 +4308,11 @@ def _savings_definitions_block(
             newest,
             group.get("net_result_eur"),
         )
-    return {"levels": list(SAVINGS_LEVELS), "figures": figures}
+    return {
+        "levels": list(SAVINGS_LEVELS),
+        "figures": figures,
+        "headline_per_period": dict(SAVINGS_HEADLINE_PER_PERIOD),
+    }
 
 
 CYCLE_SETTLEMENTS_RECENT = 20
