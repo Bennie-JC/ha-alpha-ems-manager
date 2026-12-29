@@ -196,6 +196,7 @@ from .const import (
     CONF_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
     CONF_PLAN_QUARTER_START_SOC_ANCHOR,
     CONF_PLANNED_ACTION_FOLLOWS_MODEL,
+    CONF_PLANNER_VARIANT_SHADOW,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PROBE_HUB,
     CONF_PROBE_INTERVAL,
@@ -308,6 +309,7 @@ from .const import (
     DEFAULT_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
     DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL,
+    DEFAULT_PLANNER_VARIANT_SHADOW,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_PROBE_HUB,
     DEFAULT_PROBE_UNIT,
@@ -4712,6 +4714,14 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_PLANNER_VARIANT_SHADOW,
+                    default=bool(
+                        current(
+                            CONF_PLANNER_VARIANT_SHADOW, DEFAULT_PLANNER_VARIANT_SHADOW
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_REGRET_GAP_TOLERANT_ISSUED,
                     default=bool(
                         current(
@@ -4820,6 +4830,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_EVENING_HOLD_PROBE in user_input:
                     merged[CONF_EVENING_HOLD_PROBE] = bool(
                         user_input[CONF_EVENING_HOLD_PROBE]
+                    )
+                if CONF_PLANNER_VARIANT_SHADOW in user_input:
+                    merged[CONF_PLANNER_VARIANT_SHADOW] = bool(
+                        user_input[CONF_PLANNER_VARIANT_SHADOW]
                     )
                 if CONF_REGRET_GAP_TOLERANT_ISSUED in user_input:
                     merged[CONF_REGRET_GAP_TOLERANT_ISSUED] = bool(
