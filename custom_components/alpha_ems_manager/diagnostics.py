@@ -3848,7 +3848,9 @@ def _import_check_quarters(sections: Any) -> dict[str, Any]:
     """
     history = sections.get("quarter_history") if isinstance(sections, dict) else None
     quarters = history.get("quarters") if isinstance(history, dict) else None
-    if not isinstance(quarters, dict) or not quarters:
+    if isinstance(quarters, dict):
+        quarters = list(quarters.values())
+    if not isinstance(quarters, list) or not quarters:
         return {
             "quarters_total": None,
             "quarters_sampled": None,
@@ -3860,7 +3862,7 @@ def _import_check_quarters(sections: Any) -> dict[str, Any]:
     sampled = below = 0
     best_index: int | None = None
     best_gap: float | None = None
-    for index, entry in enumerate(quarters.values()):
+    for index, entry in enumerate(quarters):
         entry = entry if isinstance(entry, dict) else {}
         samples = _import_num(entry.get("grid_net_samples"))
         if samples is not None and samples > 0:

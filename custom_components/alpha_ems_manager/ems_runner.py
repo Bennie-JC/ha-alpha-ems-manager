@@ -6389,8 +6389,7 @@ class ShadowRunner:
                 execution["outage"] = True
             basis = getattr(coordinator, "meter_basis_for", None)
             meter_basis = basis(trace.slot_start) if callable(basis) else (None, None)
-            p1_net = getattr(coordinator, "grid_p1_net_for", None)
-            grid_p1_net = p1_net(trace.slot_start) if callable(p1_net) else None
+            grid_p1_net = _grid_p1_net_of(coordinator, trace.slot_start)
             raw_flow = self._raw_flow(coordinator, trace.slot_start)
             entries = (
                 (SECTION_PLANS, plan_entry(trace, self.committed_samples)),
@@ -6660,6 +6659,7 @@ class ShadowRunner:
                 entry.measured_battery_kw,
                 entry.steering,
                 entry.battery_held,
+                _grid_p1_net_of(coordinator, entry.slot_start),
             )
             if store.merge_section(
                 day, SECTION_QUARTER_HISTORY, merge_quarter(current, key, row)
@@ -9992,6 +9992,19 @@ def _write_floor_pct_of(coordinator: Any) -> float | None:
         plan = (getattr(coordinator, "data", None) or {}).get("battery_plan")
         floor = float(plan.reserve.write_floor_percent)
         return floor if math.isfinite(floor) else None
+    except Exception:
+        return None
+
+
+def _grid_p1_net_of(coordinator: Any, slot_start: datetime) -> float | None:
+    """The accepted P1 net kWh of a closed quarter; None when unknown.
+
+    Never raises: a coordinator without the lookup (or whose lookup fails)
+    gives None, so the history row is still written (never 0).
+    """
+    try:
+        lookup = getattr(coordinator, "grid_p1_net_for", None)
+        return lookup(slot_start) if callable(lookup) else None
     except Exception:
         return None
 
