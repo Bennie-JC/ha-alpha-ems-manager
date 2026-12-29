@@ -1185,7 +1185,9 @@ SIX_FIGURE_TODAY_REASON = (
 def flat_six_figures(six: dict[str, Any]) -> dict[str, Any]:
     """Flatten ``six_figures`` output to ``<scope>_<figure>`` attributes.
 
-    Takes the block of the regime of the first scope that holds a sealed day.
+    The unprefixed keys take the block of the regime of the first scope that
+    holds a sealed day. Each scope also publishes every regime it covers under
+    ``<scope>_<regime>_<figure>`` and lists them in ``<scope>_regimes``.
     A figure without a value gets a sibling ``<scope>_<figure>_reason``.
     Never a nested mapping.
     """
@@ -1216,6 +1218,21 @@ def flat_six_figures(six: dict[str, Any]) -> dict[str, Any]:
                     attrs[f"{scope}_{comp}_{info.get('position')}"] = info.get("value")
             if figure.get("value") is None:
                 attrs[f"{key}_reason"] = figure.get("reason") or "no value"
+    for scope in SIX_FIGURE_SCOPES:
+        # Per-regime values of the period: realised and theoretical regimes are
+        # kept apart and never summed into one cross-regime total.
+        scope_regimes = (six.get(scope) or {}).get("by_regime") or {}
+        attrs[f"{scope}_regimes"] = sorted(scope_regimes)
+        for reg, reg_block in sorted(scope_regimes.items()):
+            for name in SIX_FIGURE_NAMES:
+                figure = (reg_block or {}).get(name)
+                key = f"{scope}_{reg}_{name}"
+                value = figure.get("value") if isinstance(figure, dict) else None
+                attrs[key] = value
+                if value is None:
+                    attrs[f"{key}_reason"] = (
+                        figure.get("reason") if isinstance(figure, dict) else None
+                    ) or "no value"
     for name in SIX_FIGURE_NAMES:
         attrs[f"today_{name}"] = None
         attrs[f"today_{name}_reason"] = SIX_FIGURE_TODAY_REASON
