@@ -441,6 +441,8 @@ from .const import (
     EXECUTION_VERIFY_NO_FAMILY_ACTIVE,
     EXECUTION_VERIFY_PV_SWITCH_ON,
     EXECUTION_WITHDRAWAL_STOP_REASONS,
+    EXPORT_NOT_ARMED_INTENT_CHANGED,
+    EXPORT_NOT_ARMED_NOT_OPENED,
     FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN,
     FLOOR_ENFORCE_OUTAGE,
     FLOOR_HOLD_REARM_MARGIN_PERCENT,
@@ -9006,6 +9008,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._quarter = None if plan is None else plan.executing_quarter(now)
         if self._quarter is None:
             self._note_planned_charge_without_row(now)
+        self._note_planned_export_without_row(now)
         if previous is None:
             return None
         if (
@@ -13787,6 +13790,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         *,
         planned_kwh: float | None = None,
         realised_kwh: float | None = None,
+        intent: str | None = None,
     ) -> None:
         """Keep the FIRST export refusal of a published quarter. Never raises.
 
@@ -13820,6 +13824,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if text not in codes and len(codes) < EXPORT_REFUSAL_REASONS_MAX:
                     codes.append(text)
                     record["reasons"] = ",".join(codes)
+            if intent is not None:
+                record.setdefault("intent", str(intent))
             if planned_kwh is not None:
                 record["planned_kwh"] = round(float(planned_kwh), 3)
             if realised_kwh is not None:
@@ -14106,6 +14112,56 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     return
         except Exception:  # diagnostics must never stop the refresh
             _LOGGER.debug("No-schedule-row record failed", exc_info=True)
+
+    def _note_planned_export_without_row(self, now: datetime) -> None:
+        """Record a planned export quarter that never opened as net_export (shadow).
+
+        The LP plan view says what is planned for ``now``; an exporting row with
+        no schedule row behind it is ``not_opened``, one whose schedule row has
+        another intent is ``intent_changed`` (the record names the intent). Filed
+        through ``_note_export_refusal``, so an earlier code stays ``reason``.
+        Cheap once a quarter is filed; diagnostics only, never raises.
+        """
+        try:
+            plan = self._plan
+            quarter = self._quarter
+            if quarter is not None and quarter.intent == EXECUTION_INTENT_NET_EXPORT:
+                return
+            row = None if plan is None else plan.row_covering(now)
+            if row is not None and plan.intent != EXECUTION_INTENT_NET_EXPORT:
+                code = EXPORT_NOT_ARMED_INTENT_CHANGED
+                intent: str | None = plan.intent
+            else:
+                code = EXPORT_NOT_ARMED_NOT_OPENED
+                intent = None
+            view = self.lp_plan_view()
+            if view is None or not view.plan.steps:
+                return
+            rows = plan_to_quarter_rows(
+                view.plan,
+                view.anchor,
+                bool(getattr(self.config, "allow_grid_charging", True)),
+                dwell_run_shift=bool(getattr(self.config, "dwell_run_shift", False)),
+            )
+            for spec in rows:
+                if spec.start <= now < spec.end:
+                    if (
+                        spec.action == ACTION_EXPORT
+                        and spec.not_executable is None
+                        and spec.grid_export_target_kwh > 0
+                    ):
+                        self._note_export_refusal(
+                            spec.start,
+                            code,
+                            "no_row" if intent is None else "intent_changed",
+                            now,
+                            planned_kwh=spec.grid_export_target_kwh,
+                            realised_kwh=0.0 if intent is None else None,
+                            intent=intent,
+                        )
+                    return
+        except Exception:  # diagnostics must never stop the refresh
+            _LOGGER.debug("No-row export record failed", exc_info=True)
 
     def _note_charge_not_started(
         self, reason: str, quarter_start: datetime, soc_pct: float | None
