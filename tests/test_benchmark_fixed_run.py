@@ -327,3 +327,29 @@ def test_row_contents_one_row_and_printed_difference(env):
     assert "S3: 101.5000 EUR/yr" in text and "difference +1.5000" in text
     assert "tariff_set.source: harness_profile" in text
     assert CAL.decode() not in text + lines[0]
+
+
+def test_relative_inputs_dir_and_planner_repo_are_resolved(env, monkeypatch):
+    repo = env.tmp / "repo"
+    repo.mkdir()
+    monkeypatch.chdir(env.tmp)
+    fake = Fake(env.tmp / "work")
+    bf.run_benchmark(
+        manifest_path=env.mpath,
+        inputs_dir=Path("inputs"),
+        harness_dir=env.harness,
+        planner_ref="beta.999",
+        planner_repo=Path("repo"),
+        work_dir=env.tmp / "work",
+        history_path=env.history,
+        run_command=fake,
+        out=lambda _m: None,
+    )
+    runs = fake.runner_calls()
+    inputs = (env.tmp / "inputs").resolve()
+    assert runs[0][0][runs[0][0].index("--bundle") + 1] == str(inputs / "model.csv")
+    planner = runs[1][0]
+    assert planner[planner.index("--repo") + 1] == str(repo.resolve())
+    assert runs[3][0][runs[3][0].index("--bundle") + 1] == str(inputs / "joint.csv")
+    for _argv, _cwd, e in runs:
+        assert e["BENCH_CALIBRATION"] == str(inputs / "cal.json")

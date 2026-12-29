@@ -353,6 +353,10 @@ def _run_after_verify(
     out,
 ) -> dict:
     manifest = _load(manifest_path)
+    # The runners start with the harness as cwd, so every path they receive
+    # must be absolute.
+    inputs_dir = Path(inputs_dir).resolve()
+    planner_repo = Path(planner_repo).resolve()
     check_harness(manifest, harness_dir, run_command)
     commit = (
         _git(run_command, planner_repo, "rev-parse", f"{planner_ref}^{{commit}}")
