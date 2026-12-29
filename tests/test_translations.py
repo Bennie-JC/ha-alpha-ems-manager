@@ -125,6 +125,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "execution_stop_wait_dispatch_inactive",
         "execution_post_stop_peak_shadow",
         "execution_hold_after_charge_stop",
+        "execution_open_row_refresh",
         "deadman_review_after_stop_guard",
         "execution_safe_start_order",
         "plan_quarter_start_soc_anchor",

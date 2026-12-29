@@ -4855,7 +4855,10 @@ class ShadowRunner:
             if outcome.horizon_fallback and inputs.fallback_problem is not None
             else inputs.problem
         )
-        ctx = self.variant_context or VariantContext()
+        ctx = replace(
+            self.variant_context or VariantContext(),
+            fallback_problem=inputs.fallback_problem,
+        )
 
         def _solve(p: Any) -> Any:
             return solve_joint_gated(p, time_limit_s=10.0)
