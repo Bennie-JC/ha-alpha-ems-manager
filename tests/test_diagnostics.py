@@ -143,6 +143,8 @@ async def test_diagnostics_report_every_documented_section(
         "parameter_provenance",
         # The one wear value (EUR per DC kWh) and its basis.
         "wear_cost",
+        # Complete flag and incomplete-minute reasons per payback day (#4937).
+        "payback_window",
         # Shadow hold value and the last-slot worthy rule with it (display only).
         "hold_value_shadow",
         # When the current LP plan was computed (#2823).
@@ -4584,6 +4586,110 @@ def test_every_netting_key_is_documented(lang: str) -> None:
         encoding="utf-8"
     )
     assert [k for k in NETTING_KEYS if f"`{k}`" not in text] == []
+
+
+# --- payback_window (#4937) ---
+
+PAYBACK_WINDOW_KEYS = (
+    "days",
+    "sample_days",
+    "complete_days",
+    "needed_days",
+    "invested_on",
+)
+PAYBACK_WINDOW_DAY_KEYS = ("date", "complete", "incomplete_minutes", "reasons")
+
+
+def _payback_day(day: str, minutes: float, reasons: dict | None):
+    from custom_components.alpha_ems_manager.net_return import SealedDay
+
+    return SealedDay(
+        day, 1.0, 0.0, -0.1, 0.0, 0.9, 96, minutes, minutes <= 0, None,
+        incomplete_reasons=reasons,
+    )  # fmt: skip
+
+
+def _payback_coordinator(days, invested_on=None):
+    from types import SimpleNamespace
+
+    accumulator = SimpleNamespace(sealed_days=lambda: tuple(days))
+    return SimpleNamespace(
+        ems_shadow=SimpleNamespace(net_return=accumulator),
+        config=SimpleNamespace(battery_investment_date=invested_on),
+    )
+
+
+def test_payback_window_block_has_exactly_the_documented_keys() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import _payback_window_block
+
+    days = [
+        _payback_day("2027-01-01", 0.0, {}),
+        _payback_day("2027-01-02", 40.0, {"measurement_gap": 40.0}),
+    ]
+    block = _payback_window_block(_payback_coordinator(days))
+    assert tuple(block) == PAYBACK_WINDOW_KEYS
+    assert all(tuple(d) == PAYBACK_WINDOW_DAY_KEYS for d in block["days"])
+    assert block["days"][1]["reasons"] == {"measurement_gap": 40.0}
+    assert block["days"][0]["reasons"] == {}
+    json.dumps(block)
+
+
+def test_payback_window_reasons_remainder_and_older_days() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import _payback_window_block
+
+    days = [
+        _payback_day("2027-01-01", 50.0, {"unpriced_quarter": 15.0}),
+        _payback_day("2027-01-02", 30.0, None),  # sealed before the field
+        _payback_day("2027-01-03", 0.0, None),
+    ]
+    block = _payback_window_block(_payback_coordinator(days))
+    by_date = {d["date"]: d for d in block["days"]}
+    assert by_date["2027-01-01"]["reasons"] == {
+        "unpriced_quarter": 15.0,
+        "unattributed": 35.0,
+    }
+    assert by_date["2027-01-02"]["reasons"] == {"unattributed": 30.0}
+    assert by_date["2027-01-03"]["reasons"] == {}
+    assert block["complete_days"] == 1
+
+
+def test_payback_window_applies_the_invested_on_filter() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import _payback_window_block
+
+    days = [_payback_day("2027-01-01", 0.0, {}), _payback_day("2027-01-05", 0.0, {})]
+    block = _payback_window_block(_payback_coordinator(days, "2027-01-03"))
+    assert [d["date"] for d in block["days"]] == ["2027-01-05"]
+    assert block["invested_on"] == "2027-01-03"
+
+
+def test_payback_window_failure_returns_an_error_entry(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager import sensor_provider
+    from custom_components.alpha_ems_manager.diagnostics import _payback_window_block
+
+    def boom(_coordinator):
+        raise RuntimeError("no ledger")
+
+    monkeypatch.setattr(sensor_provider, "battery_sealed_days", boom)
+    block = _payback_window_block(object())
+    assert tuple(block) == ("error",)
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_every_payback_window_key_is_documented(lang: str) -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    keys = (
+        "payback_window",
+        *PAYBACK_WINDOW_KEYS,
+        *PAYBACK_WINDOW_DAY_KEYS,
+        "measurement_gap",
+        "unpriced_quarter",
+        "unattributed",
+    )
+    assert [k for k in keys if f"`{k}`" not in text] == []
 
 
 # --- strategy_season (#2200) ---

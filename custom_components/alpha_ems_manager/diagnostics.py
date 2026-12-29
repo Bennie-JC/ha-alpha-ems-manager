@@ -4894,6 +4894,59 @@ def _plan_residual_explain_block(coordinator: Any) -> dict[str, Any]:
     )
 
 
+def _payback_window_reasons(day: Any) -> dict[str, float]:
+    """Minutes per cause of an incomplete day; ``{}`` for a complete day."""
+    if day.complete:
+        return {}
+    total = float(day.incomplete_minutes)
+    recorded = dict(getattr(day, "incomplete_reasons", None) or {})
+    rest = total - math.fsum(recorded.values())
+    if rest > 1e-6 or not recorded:
+        recorded["unattributed"] = max(rest, 0.0) if recorded else total
+    return recorded
+
+
+def _payback_window_block(coordinator: Any) -> dict[str, Any]:
+    """Per sealed battery day in the payback window: complete flag and reasons.
+
+    Follows the battery device the payback sensor uses, with the same purchase
+    date filter and the same trailing window. Diagnostics only.
+    """
+    try:
+        from .const import ROI_MIN_SAMPLE_DAYS, ROI_TRAILING_LONG_DAYS
+        from .sensor_provider import _investment_date, battery_sealed_days
+
+        invested_on = _investment_date(coordinator, "battery")
+        counted = tuple(
+            d
+            for d in (battery_sealed_days(coordinator) or ())
+            if invested_on is None or d.date >= invested_on.isoformat()
+        )
+        complete = [d for d in counted if d.complete]
+        window = complete[-ROI_TRAILING_LONG_DAYS:]
+        # Within the cap every counted day is listed (incomplete ones included);
+        # beyond it the listing starts at the oldest day of the window.
+        first = window[0].date if len(complete) > len(window) else ""
+        listed = [d for d in counted if d.date >= first]
+        return {
+            "days": [
+                {
+                    "date": d.date,
+                    "complete": bool(d.complete),
+                    "incomplete_minutes": float(d.incomplete_minutes),
+                    "reasons": _payback_window_reasons(d),
+                }
+                for d in listed
+            ],
+            "sample_days": len(window),
+            "complete_days": len(window),
+            "needed_days": ROI_MIN_SAMPLE_DAYS,
+            "invested_on": None if invested_on is None else invested_on.isoformat(),
+        }
+    except Exception as err:  # diagnostics must never break the report
+        return {"error": f"{type(err).__name__}: {err}"}
+
+
 def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
     """The one wear value the plan and the counters use, and where it came from."""
     wear = resolved_wear_dc(coordinator, apply_raise=WEAR_APPLY_RAISE)
@@ -6145,6 +6198,7 @@ async def async_get_config_entry_diagnostics(
         resolved_wear_dc(coordinator, apply_raise=False),
     )
     report["wear_cost"] = _wear_cost_block(coordinator)
+    report["payback_window"] = _payback_window_block(coordinator)
     report["hold_value_shadow"] = _hold_value_shadow_block(coordinator)
     report["plan_meta"] = _plan_meta_block(coordinator)
     report["plan_residual_explain"] = _plan_residual_explain_block(coordinator)
