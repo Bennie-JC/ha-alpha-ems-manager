@@ -56,6 +56,7 @@ from ..ems.forecast.error_trend import (
 from ..ems.forecast.flex_shadow import (
     flagged_days_summary,
     indicative_eur_block,
+    live_vs_shadow,
     promotion_status,
     shadow_day_row,
     shadow_gate,
@@ -713,6 +714,7 @@ def flex_shadow_block(
         "promotion_fast": promotion_status(rows, prefix="ratio2_"),
         "promotion_intraday": promotion_status(rows, prefix="intraday_"),
         "flagged_days": flagged_days_summary(rows),
+        "live_vs_shadow": live_vs_shadow(rows),
         "sign_convention": (
             "improvement_kwh = |lp - target| - |shadow - target|: positive "
             "means the shadow total was closer to actual base plus add-back"

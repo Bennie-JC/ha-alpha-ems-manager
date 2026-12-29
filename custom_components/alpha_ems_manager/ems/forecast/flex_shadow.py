@@ -333,6 +333,68 @@ def _intraday_metrics(pairs: Any) -> dict[str, float | None] | None:
     return quarter_metrics(scaled, 1.0)
 
 
+LIVE_VS_SHADOW_DAYS = 7
+_LIVE_VS_SHADOW_FIELDS = {
+    "raw": ("bias_raw_pct", "wape_raw_pct"),
+    "ratio": ("bias_corrected_pct", "wape_corrected_pct"),
+    "ratio2": ("ratio2_bias_corrected_pct", "ratio2_wape_corrected_pct"),
+    "intraday": ("intraday_bias_corrected_pct", "intraday_wape_corrected_pct"),
+}
+
+
+def _mean2(values: list[float]) -> float | None:
+    return round(sum(values) / len(values), 2) if values else None
+
+
+def live_vs_shadow(
+    rows: Iterable[Mapping[str, Any]], n: int = LIVE_VS_SHADOW_DAYS
+) -> dict[str, Any]:
+    """Read-only summary of live (raw) versus shadow load forecast, last ``n`` days.
+
+    Per variant: ``bias_pct`` is the mean signed daily bias (positive = over-
+    forecast), ``wape_pct`` the mean daily WAPE, ``mae_bias_pct`` the mean of
+    the absolute daily bias and ``days_used`` the days that had the variant's
+    fields. A day lacking a field is skipped for that field only. Fewer than
+    ``n`` usable days (a day with any stored metric) gives ``collecting`` with
+    ``days_found`` and null variant values (``days_used`` 0).
+    """
+    usable = [
+        r
+        for r in rows
+        if isinstance(r, Mapping)
+        and any(
+            _number(r.get(f)) is not None
+            for fields in _LIVE_VS_SHADOW_FIELDS.values()
+            for f in fields
+        )
+    ][-n:]
+    ready = len(usable) >= n
+    variants: dict[str, dict[str, Any]] = {}
+    for name, (bias_key, wape_key) in _LIVE_VS_SHADOW_FIELDS.items():
+        if not ready:
+            variants[name] = {
+                "bias_pct": None,
+                "wape_pct": None,
+                "mae_bias_pct": None,
+                "days_used": 0,
+            }
+            continue
+        biases = [v for r in usable if (v := _number(r.get(bias_key))) is not None]
+        wapes = [v for r in usable if (v := _number(r.get(wape_key))) is not None]
+        variants[name] = {
+            "bias_pct": _mean2(biases),
+            "wape_pct": _mean2(wapes),
+            "mae_bias_pct": _mean2([abs(v) for v in biases]),
+            "days_used": len(biases),
+        }
+    return {
+        "status": "ready" if ready else "collecting",
+        "days_found": len(usable),
+        "window_days": n,
+        **variants,
+    }
+
+
 def shadow_day_row(
     alignment_row: Mapping[str, Any],
     evidence_rows: Iterable[Mapping[str, Any]],
