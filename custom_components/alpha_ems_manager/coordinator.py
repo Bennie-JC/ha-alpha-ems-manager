@@ -3897,6 +3897,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Latest composed load parts per quarter start (UTC): base, heating,
         # boiler kWh, and the last composition fallback reason. In memory only.
         self._ems_issued_components: dict[datetime, tuple[float, float, float]] = {}
+        # Shadow weather add-back kWh per local day (diagnostics only).
+        self._ems_weather_addback_shadow: dict[str, float] = {}
         self._ems_load_fallback: str = "none"
         # Per-component bias of the composed load; neutral after a restart.
         self._ems_component_bias = ComponentBias()

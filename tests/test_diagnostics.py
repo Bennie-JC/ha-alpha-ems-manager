@@ -800,6 +800,7 @@ async def test_the_forecast_history_block_survives_an_unreadable_index(
 LOAD_COMPONENT_KEYS = {
     "fallback_reason",
     "load_source",
+    "weather_addback_shadow_kwh_per_day",
     "addback_skipped_immature",
     "mean_forecast_kw_next_24h",
     "base_profile",

@@ -1402,6 +1402,14 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
     }
 
 
+def _addback_shadow_report(coordinator: Any) -> dict[str, float]:
+    """Per-day shadow add-back of the weather load; empty before the first run."""
+    value = getattr(coordinator, "_ems_weather_addback_shadow", None)
+    if not isinstance(value, dict):
+        return {}
+    return {str(k): float(v) for k, v in value.items()}
+
+
 def _load_source_report(coordinator: Any, fallback: Any) -> dict[str, Any]:
     """The load source the last plan used; read-only, never raises."""
     source = getattr(getattr(coordinator, "ems_shadow", None), "load_source", None)
@@ -1490,6 +1498,10 @@ def _load_components_report(coordinator: Any) -> dict[str, Any]:
     return {
         "fallback_reason": fallback,
         "load_source": _load_source_report(coordinator, fallback),
+        # Shadow: kWh per local day the weather path would add back for the
+        # unmodelled airco/deferrable roles (computed whether or not the
+        # ``weather_load_add_back_flex`` option is on).
+        "weather_addback_shadow_kwh_per_day": _addback_shadow_report(coordinator),
         # Flex add-back skipped on immature learner buckets: this plan, then a
         # persistent per-day counter (distinct quarters, kWh not added).
         "addback_skipped_immature": {
