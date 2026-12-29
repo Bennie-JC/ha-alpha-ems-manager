@@ -615,10 +615,22 @@ def test_with_hold_display_sets_display_fields_only() -> None:
     base = _hold_explanation()
     found = with_hold_display(base, 1.183, for_tomorrow=True, chosen_cost_eur=0.5)
     assert found.text_nl == (
-        "Nu: de batterij vasthouden voor morgen. Alternatief: nu ontladen. "
-        "Geschat voordeel: €1,18 (na rendement en slijtage)."
+        "Nu: de batterij vasthouden voor morgen, €1,18 voordeel ten opzichte van "
+        "nu ontladen (na rendement en slijtage)."
     )
-    assert found.text_en.count("€") == 1 and "€1.18" in found.text_en
+    assert found.text_en == (
+        "Now: holding the battery for tomorrow, €1.18 better than "
+        "discharging now (after efficiency and wear)."
+    )
+    today = with_hold_display(base, 1.06, for_tomorrow=False, chosen_cost_eur=0.5)
+    assert today.text_nl == (
+        "Nu: de batterij vasthouden, €1,06 voordeel ten opzichte van "
+        "nu ontladen (schatting)."
+    )
+    assert today.text_en == (
+        "Now: holding the battery, €1.06 better than discharging now (estimate)."
+    )
+    assert today.text_en.count("€") == 1 and today.text_nl.count("€") == 1
     assert found.display_benefit_eur == 1.18
     assert found.display_alternative_cost_eur == 1.68
     assert found.display_reasons == ()

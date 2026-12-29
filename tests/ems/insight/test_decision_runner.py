@@ -96,8 +96,8 @@ def test_hold_gets_one_amount_and_one_alternative(monkeypatch) -> None:
         assert _AMOUNT.findall(text) == [amount]
         assert "0.37" not in text and "0,37" not in text
     assert found.text_full_en == (
-        "Now: holding the battery for tomorrow. Alternative: discharging now. "
-        "Estimated benefit: €0.56 (after efficiency and wear)."
+        "Now: holding the battery for tomorrow, €0.56 better than "
+        "discharging now (after efficiency and wear)."
     )
     assert "nu ontladen" in found.text_full_nl
     assert "Geen eurovoordeel" not in found.text_full_nl
@@ -123,7 +123,7 @@ def test_hold_uses_the_holding_benefit_without_better_tomorrow(monkeypatch) -> N
     assert "for tomorrow" not in found.text_full_en
     assert _AMOUNT.findall(found.text_full_en) == ["€0.37"]
     assert found.display_benefit_eur == 0.37
-    assert "Alternatief: nu ontladen" in found.text_full_nl
+    assert "ten opzichte van nu ontladen" in found.text_full_nl
     assert _AMOUNT.findall(found.text_full_nl) == ["€0,37"]
 
 
@@ -254,7 +254,7 @@ def test_holding_benefit_follows_the_same_plan(monkeypatch) -> None:
         assert seen[-1] is outcome.plan
         runner._set_decision_explanation(coord, inputs, outcome, None, now)
         en = coord.decision_explanation.text_full_en
-        assert f"Estimated benefit: {benefit} (estimate)" in en
+        assert f"{benefit} better than discharging now (estimate)" in en
 
 
 # --- #4586 AC-7: display notes never touch the executed plan ------------------
