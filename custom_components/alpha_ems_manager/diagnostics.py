@@ -135,6 +135,10 @@ from .ems.forecast.load_metric import (
     double_count_verdict,
 )
 from .ems.forecast.load_promotion import promotion_status
+from .ems.forecast.pv_site_shadow import (
+    day_part_kwh as site_day_part_kwh,
+)
+from .ems.forecast.pv_site_shadow import site_rows_block, site_split_verdict
 from .ems.forecast.state import LearnedState
 from .ems.forecast.weather_obs import ObsBuffer, obs_summary
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
@@ -290,6 +294,7 @@ from .plan import plan_as_dict
 from .policy import DEFAULT_POLICY, SHIPPED_POLICIES
 from .price_forecast import PriceForecast
 from .pv_forecast import PvForecast, pv_error_metrics
+from .pv_forecast import build_forecast as build_site_forecast
 from .register_probe import (
     PROBE_INTERVAL_SECONDS,
     PROBE_REGISTERS,
@@ -301,7 +306,7 @@ from .sensor import (
     _ng_next_action_value,
     last_campaign_trade_fields,
 )
-from .solcast_source import SolcastFacts
+from .solcast_source import SolcastFacts, read_forecast
 from .solcast_source import discover as discover_solcast
 from .steering_status import STEERING_TEXTS_KEY, status_report
 from .storage import (
@@ -309,6 +314,8 @@ from .storage import (
     DayRecord,
     elapsed_quarters_for,
     expected_quarters_for,
+    index_for_start_utc,
+    utc_midnight,
 )
 from .weather_select import learned_sigma_table
 
@@ -2905,6 +2912,73 @@ def _store_records(coordinator: AlphaEmsCoordinator) -> list[Any]:
     """Return the stored day records, empty when the store is unavailable."""
     days = getattr(getattr(coordinator, "store", None), "days", None)
     return list(days.values()) if isinstance(days, dict) else []
+
+
+async def _pv_site_shadow(
+    hass: Any, facts: SolcastFacts | None, today: date, tz: Any
+) -> dict[str, Any]:
+    """Shadow block: forecast kWh per Solcast site and day part (today only).
+
+    Reads through ``read_forecast`` (one attempt per site) and never touches the
+    live series. Any failure gives ``status: unavailable`` and never raises.
+    """
+    note = (
+        "shadow only: per-site forecast kWh by day part and each site's share; "
+        "no per-site correction is learned because only the all-site actual exists"
+    )
+    try:
+        if facts is None or not facts.sites:
+            return {
+                "site_split_per_roof": "unknown",
+                "sites": [],
+                "status": "unavailable",
+                "reason": "no sites known",
+                "note": note,
+            }
+        sites = list(facts.sites)[:MAX_PV_SITES_REPORTED]
+        start = utc_midnight(today, tz)
+        end = utc_midnight(today + timedelta(days=1), tz)
+        count = expected_quarters_for(today, tz)
+        starts = [
+            (start + timedelta(minutes=15 * i)).astimezone(tz) for i in range(count)
+        ]
+        collected: list[dict[str, Any]] = []
+        for site in sites:
+            query = await read_forecast(
+                hass, start=start, end=end, site_id=site.resource_id
+            )
+            if query.failed:
+                raise RuntimeError(f"read failed for site {site.resource_id}")
+            forecast = build_site_forecast(
+                [(site.resource_id, list(query.rows))],
+                target_day=today,
+                tz_key=str(tz),
+                interval_count=count,
+                index_of=lambda ts: index_for_start_utc(today, ts, tz),
+            )
+            collected.append(
+                {
+                    "site_id": site.resource_id,
+                    "azimuth": site.azimuth,
+                    "tilt": site.tilt,
+                    "capacity_kw": site.capacity_kw,
+                    "kwh": site_day_part_kwh(forecast.intervals, starts),
+                }
+            )
+        return {
+            "site_split_per_roof": site_split_verdict([s.azimuth for s in sites]),
+            "sites": site_rows_block(collected),
+            "status": "ok",
+            "note": note,
+        }
+    except Exception as err:
+        return {
+            "site_split_per_roof": "unknown",
+            "sites": [],
+            "status": "unavailable",
+            "reason": f"{type(err).__name__}: {err}"[:200],
+            "note": note,
+        }
 
 
 def _pv_site_report(
@@ -6401,6 +6475,10 @@ async def async_get_config_entry_diagnostics(
                 elapsed_quarters_for(today_date, tz, now),
             ),
             "evidence": _pv_evidence_report(coordinator.history, today_date),
+            # Shadow only: per-site day parts beside the live series.
+            "pv_site_shadow": await _pv_site_shadow(
+                hass, coordinator.pv_facts, today_date, tz
+            ),
             "quota": {
                 "note": (
                     "the two actions Alpha EMS calls read the source's own cache "
