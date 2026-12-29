@@ -103,3 +103,71 @@ Source: `_tariff_gate_block`, build_tariff_gate in
 - The yearly tax reduction is not in any per-kWh figure of the report.
 - Any quarter with a status other than `confirmed` or any entry in `reasons`:
   record it and compare with the formula above; the expected count is zero.
+
+## Test coverage map
+
+This map ties every sub-point of the new-year work, every H scenario and the
+regime replay I to existing tests. It is the authoritative mapping; there is no
+separate A-F definition. The evidence is synthetic: the tests run on fixed
+synthetic inputs and shifted public prices, on a simulated clock. It is not live
+proof and says nothing about the live system; the live values stay `to confirm`
+in the sections above. Test names are written as plain text, the file in code
+font; every name exists in its file.
+
+Definitions:
+
+- H = the harness scenarios in `tests/ems/e2e_year_boundary/` (one proof per
+  H number, source file per row below). H3 has no test in that directory (the
+  numbering skips it): it is a gap, with no mapping invented. H10 closes the year
+  with both restarts in one run.
+- I = the regime replay in `tools/simulation/scenarios/regime_replay.py`, tested
+  in `tests/test_simulation_regime_replay.py` and by the H8 regime table test.
+
+### Sub-points
+
+| Sub-point | File | Tests |
+| --- | --- | --- |
+| Export valuation | `tests/test_export_price_basis.py` | test_last_netting_quarter_is_still_netting, test_first_2027_quarter_is_feed_in, test_plan_export_basis_follows_export_basis_regime_at_year_boundary |
+| Export valuation | `tests/ems/test_tariffs_marginal_export.py` | test_non_netting_without_feed_in_never_uses_the_import_price, test_non_netting_without_feed_in_uses_the_fallback_price, test_netting_quarter_ignores_the_fallback_price |
+| Export valuation | `tests/ems/financial_validation/test_netting_horizon_crossing.py` | test_final_path_prices_exhausted_volume_export_at_feed_in, test_post_netting_export_is_below_import_and_never_all_in, test_netting_quarters_export_equals_import |
+| Export valuation | `tests/test_export_fallback_night_unchanged.py` | test_night_netting_exports_and_battery_rows_unchanged |
+| All-in 2027 | `tests/test_all_in_price_contract.py` | test_sensors_lp_and_steering_equal_the_service_within_1e9, test_no_production_module_prices_quarters_outside_the_service |
+| All-in 2027 | `tests/ems/financial_validation/test_year_change_clock_sweep.py` | test_year_change_clock_sweep, test_literal_taxes_match_the_bundled_rules |
+| All-in 2027 | `tests/ems/optimizer/test_2027_financial_optimum.py` | test_a_exports_in_peak_and_alternative_is_worse, test_c_negative_export_price_gives_zero_export |
+| No fixed priority (optimizer) | `tests/ems/optimizer/test_no_fixed_priority_audit.py` | test_no_pinned_choice_construct_in_optimizer_or_execution, test_plan_flips_between_hold_and_export_when_only_the_economics_flip |
+| LP decision D-0479 (one regime source) | `tests/ems/insight/test_day_settlement_2027.py` | test_lp_flag_and_booking_regime_equal_the_public_gate |
+| LP decision D-0479 (one regime source) | `tests/ems/test_regime_single_source_scan.py` | test_no_unlisted_regime_reader, test_no_stale_allowed_reader |
+| LP decision D-0479 (horizon) | `tests/ems/financial_validation/test_netting_horizon_crossing.py` | test_window_crosses_the_end_date_at_the_local_midnight, test_admission_depends_on_the_post_netting_quarters_only |
+| Booking | `tests/ems/insight/test_day_settlement_2027.py` | test_2027_day_is_settled_without_netting_and_sum_check_is_ok, test_carried_stored_value_is_valued_once_over_midnight, test_close_never_changes_an_existing_regime |
+| 23:00Z quarters | `tests/ems/insight/test_day_settlement_2027.py` | test_quarter_at_2300_utc_belongs_to_the_next_local_day, test_quarters_across_midnight_are_split_by_regime_without_double_count |
+| 23:00Z quarters | `tests/test_export_price_basis.py` | test_first_2027_quarter_is_feed_in |
+| 23:00Z quarters | `tests/test_netting_ytd_counters.py` | test_netting_context_switch_last_netted_quarter_is_2245z, test_netting_context_switch_two_quarters_before_local_midnight |
+| Day row 31-12 | `tests/test_net_return_year_boundary.py` | test_year_boundary_day_uses_its_own_last_price, test_two_days_sealed_in_one_round_each_carry_their_own_rate |
+| Day row 31-12 | `tests/ems/insight/test_day_settlement_2027.py` | test_year_change_days_settle_under_their_own_regime_with_sum_check |
+| Regime switch | `tests/ems/e2e_year_boundary/test_h1_h2_regime.py` | test_h1_regime_switches_at_the_quarter_starting_midnight_nl |
+| Regime switch | `tests/ems/test_regime_single_source_scan.py` | test_scan_flags_each_pattern |
+| Restarts 23:55 and 00:05 | `tests/ems/e2e_year_boundary/test_h4_h5_h7_resilience.py` | test_h4_restart_at_2355_keeps_plan_intent_and_reserve, test_h4_restart_at_0005_restores_state_and_plans_on_2027_prices |
+| Restarts 23:55 and 00:05 | `tests/ems/e2e_year_boundary/test_h10_restarts_close_the_year.py` | test_h10_two_restarts_in_one_run_close_the_year_without_gap |
+| Late prices | `tests/ems/e2e_year_boundary/test_h4_h5_h7_resilience.py` | test_h5_late_1_1_prices_hold_a_safe_plan_then_replan |
+| Late prices | `tests/test_net_return_year_boundary.py` | test_unpriced_quarter_after_restart_is_incomplete_not_borrowed, test_day_without_known_price_among_several_has_none_figures |
+| Reserve | `tests/ems/e2e_year_boundary/test_h4_h5_h7_resilience.py` | test_h7_register_writes_and_soc_floors_over_192_rounds, test_guard_model_stops_house_drain_but_not_a_discharge_dispatch |
+| Reserve | `tests/ems/financial_validation/test_netting_horizon_crossing.py` | test_final_path_charges_to_the_reserve_in_a_netting_quarter |
+| Counters | `tests/test_netting_ytd_counters.py` | test_counters_reset_on_the_first_slot_of_a_new_local_year, test_nothing_is_netted_or_counted_from_local_2027, test_counters_survive_save_and_reload_and_flag_is_kept |
+| Counters | `tests/ems/financial_validation/test_year_change_clock_sweep.py` | test_headroom_is_zero_for_2027_quarters |
+
+### H1-H10 and I
+
+| Scenario | Source file | Tests |
+| --- | --- | --- |
+| H1 regime switch | `tests/ems/e2e_year_boundary/test_h1_h2_regime.py` | test_h1_regime_switches_at_the_quarter_starting_midnight_nl, test_h1_plan_at_2330_prices_each_side_with_its_own_year_rules |
+| H2 all-in value table | `tests/ems/e2e_year_boundary/test_h1_h2_regime.py` | test_h2_all_in_import_and_export_value_table, test_h2_table_fails_when_the_boundary_moves_one_quarter |
+| H3 | none | Gap: no test in the directory carries H3; no mapping is claimed |
+| H4 restarts | `tests/ems/e2e_year_boundary/test_h4_h5_h7_resilience.py` | test_h4_restart_at_2355_keeps_plan_intent_and_reserve, test_h4_restart_at_0005_restores_state_and_plans_on_2027_prices |
+| H5 late prices | `tests/ems/e2e_year_boundary/test_h4_h5_h7_resilience.py` | test_h5_late_1_1_prices_hold_a_safe_plan_then_replan |
+| H6 day reports and saving | `tests/ems/e2e_year_boundary/test_h6_h8_reports.py` | test_h6_day_reports_exist_once_and_aggregate_once, test_h6_saving_is_continuous_across_midnight |
+| H7 register writes and floors | `tests/ems/e2e_year_boundary/test_h4_h5_h7_resilience.py` | test_h7_register_writes_and_soc_floors_over_192_rounds, test_h7_scan_fails_on_a_forbidden_write |
+| H8 regime difference table | `tests/ems/e2e_year_boundary/test_h6_h8_reports.py` | test_h8_two_harness_runs_regime_difference_table |
+| H9 closed period | `tests/ems/e2e_year_boundary/test_h9_closed_period_regime.py` | test_h9_closed_day_keeps_row_regime_and_aggregates, test_h9_missing_day_stays_none_in_every_aggregate |
+| H10 restarts close the year | `tests/ems/e2e_year_boundary/test_h10_restarts_close_the_year.py` | test_h10_two_restarts_in_one_run_close_the_year_without_gap, test_h10_net_return_is_continuous_over_both_restarts |
+| I regime replay | `tests/test_simulation_regime_replay.py` | test_regimes_come_from_the_gate_and_the_dates_are_shifted, test_force_regime_selects_the_replayed_regimes, test_default_force_regime_equals_both, test_single_regime_run_still_asserts_both_date_sets |
+| I regime replay | `tests/ems/e2e_year_boundary/test_h6_h8_reports.py` | test_h8_two_harness_runs_regime_difference_table |
