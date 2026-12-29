@@ -6659,6 +6659,12 @@ DEFAULT_INVERTER_GUARDS_RESERVE: Final = True
 #: the last raise slot. Off by default; the caps and spacing stay as they are.
 CONF_HOLD_VALUE_WORTHY: Final = "hold_value_worthy"
 DEFAULT_HOLD_VALUE_WORTHY: Final = False
+#: Cap the deliverable energy of a hold run once over the whole run (instead of
+#: per quarter) for the write gate and the worthy test, and record the "no
+#: benefit" display reason only when the hold is really not written. Off by
+#: default; the old and the corrected value are always shown side by side.
+CONF_HOLD_VALUE_CUMULATIVE: Final = "hold_value_cumulative"
+DEFAULT_HOLD_VALUE_CUMULATIVE: Final = False
 #: Plan with the write budget: after the first solve the hold quarters the
 #: writer could not carry out are forbidden and the LP is solved once more
 #: (at most 2 solves). Off by default; never switched on by a migration.

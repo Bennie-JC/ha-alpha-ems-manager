@@ -19,8 +19,15 @@ def worthy_shadow(
     min_benefit_eur: float,
     min_quarters: int,
     real_worthy: bool | None = None,
+    value_old_eur: Any = None,
+    value_corrected_eur: Any = None,
+    option_on: bool = False,
 ) -> dict[str, Any]:
-    """Return the shadow hold value, the shadow decision and the real one."""
+    """Return the shadow hold value, the shadow decision and the real one.
+
+    ``hold_value_eur_old`` (per-quarter cap summed) and ``hold_value_eur_corrected``
+    (one shared budget) are always reported, in both option states.
+    """
     value: float | None = None
     reason: str | None = "no_hold_benefit"
     if isinstance(hold_benefit_eur, (int, float)) and not isinstance(
@@ -35,6 +42,9 @@ def worthy_shadow(
     return {
         "hold_value_eur_shadow": value,
         "hold_value_reason": reason,
+        "hold_value_eur_old": value_old_eur,
+        "hold_value_eur_corrected": value_corrected_eur,
+        "option_on": bool(option_on),
         "worthy_with_hold_value_shadow": shadow,
         "worthy_real": real_worthy,
         "protects": bool(protects),

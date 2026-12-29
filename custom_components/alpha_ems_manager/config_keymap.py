@@ -193,6 +193,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "managed_backup_reserve",
         "inverter_guards_reserve",
         "hold_value_worthy",
+        "hold_value_cumulative",
         "write_budget_constraint",
         "quarter_handover_continues",
         "planned_action_follows_model",

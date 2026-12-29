@@ -1791,6 +1791,9 @@ async def test_emergency_reserve_section_reports_the_live_decision(
         "would_be_worthy",
         "reason",
         "hold_value_eur",
+        "hold_value_eur_old",
+        "hold_value_eur_corrected",
+        "option_on",
         "steers_nothing",
     }
     assert not [k for k in guard if k.startswith("fallback_hold_")]
@@ -5984,6 +5987,7 @@ async def test_diagnostics_report_carries_the_performance_windows(
             "missing_wear_rate_eur_per_dc_kwh",
             "missing_stored_value_rate_eur_kwh",
             "missing_efficiency_source",
+            "missing_wear_cpy_known",
             "tuple_mismatch_days",
             "backfilled_days",
             "days_short_of_min",

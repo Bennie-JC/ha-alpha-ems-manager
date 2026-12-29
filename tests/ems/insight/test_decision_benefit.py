@@ -152,7 +152,13 @@ def test_holding_plan_publishes_benefit_without_a_second_solve(monkeypatch) -> N
     monkeypatch.setattr(bridge, "solve_joint", _no_solve)
     report = bridge.holding_benefit_report(problem, plan, OK, solve=_no_solve)
     assert report is not None
-    assert set(report) == {"benefit_eur", "plan_vs_self_consumption_eur", "basis"}
+    assert set(report) == {
+        "benefit_eur",
+        "benefit_cumulative_eur",
+        "plan_vs_self_consumption_eur",
+        "basis",
+    }
+    assert report["benefit_cumulative_eur"] <= report["benefit_eur"]
     assert report["basis"] == "hold_run"
     assert isinstance(report["benefit_eur"], float)
     assert isinstance(report["plan_vs_self_consumption_eur"], float)
@@ -220,7 +226,8 @@ def test_unconfirmed_tariffs_give_null_benefit_with_reasons() -> None:
     assert report["benefit_eur"] is None
     assert report["plan_vs_self_consumption_eur"] is None
     assert report["reasons"] == "price_unconfirmed"
-    assert len(report) <= 4
+    assert report["benefit_cumulative_eur"] is None
+    assert len(report) <= 5
 
 
 def test_runner_sets_and_clears_the_holding_benefit_on_the_coordinator() -> None:
@@ -332,6 +339,7 @@ def test_benefit_is_the_hold_value_not_the_whole_plan(monkeypatch) -> None:
     report = bridge.holding_benefit_report(problem, plan, OK)
     assert report == {
         "benefit_eur": 0.15,
+        "benefit_cumulative_eur": 0.15,
         "plan_vs_self_consumption_eur": 0.44,
         "basis": "hold_run",
     }
@@ -356,3 +364,18 @@ def test_plan_without_hold_quarters_gives_no_hold_value_with_reasons(
     assert report["benefit_eur"] is None
     assert report["plan_vs_self_consumption_eur"] == 0.0
     assert report["reasons"] == "no_hold_run_value"
+
+
+def test_holding_payload_carries_old_and_cumulative_side_by_side() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.decision_benefit import (
+        DecisionBenefit,
+        holding_payload,
+    )
+
+    benefit = DecisionBenefit(0.44, "self_consumption")
+    out = holding_payload(benefit, 1.351, 0.149)
+    assert out["benefit_eur"] == 1.35  # old key unchanged
+    assert out["benefit_cumulative_eur"] == 0.15
+    legacy = holding_payload(benefit, 1.351)
+    assert legacy["benefit_eur"] == 1.35
+    assert legacy["benefit_cumulative_eur"] is None

@@ -2290,3 +2290,24 @@ async def test_forecast_archive_block_without_store_has_reason() -> None:
     block = forecast_archive_diagnostics(SimpleNamespace(evidence_store=None))
     assert set(block) == {"reason"}
     assert set(forecast_archive_diagnostics(SimpleNamespace())) == {"reason"}
+
+
+def test_hold_value_shadow_block_shows_old_and_corrected_side_by_side() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _hold_value_shadow_block,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.hold_value_shadow import (
+        worthy_shadow,
+    )
+
+    empty = _hold_value_shadow_block(SimpleNamespace(hold_value_shadow=None))
+    assert empty["hold_value_eur_old"] is None
+    assert empty["hold_value_eur_corrected"] is None
+    assert empty["option_on"] is None
+    shadow = worthy_shadow(False, 0.15, 3600.0, 0.10, 4, False, 1.35, 0.15, False)
+    block = _hold_value_shadow_block(SimpleNamespace(hold_value_shadow=shadow))
+    assert block["hold_value_eur_old"] == 1.35
+    assert block["hold_value_eur_corrected"] == 0.15
+    assert block["option_on"] is False

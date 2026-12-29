@@ -5254,6 +5254,9 @@ def _hold_value_shadow_block(coordinator: Any) -> dict[str, Any]:
         return {
             "hold_value_eur_shadow": None,
             "hold_value_reason": "not_evaluated",
+            "hold_value_eur_old": None,
+            "hold_value_eur_corrected": None,
+            "option_on": None,
             "worthy_with_hold_value_shadow": None,
             "worthy_real": None,
             "steers_nothing": True,
