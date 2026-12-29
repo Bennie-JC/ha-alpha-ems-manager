@@ -82,6 +82,8 @@ async def test_night_rows_and_reserve_identical(monkeypatch, cfg) -> None:
     assert (runner.planner_variant_shadow is not None) == bool(
         cfg.get("planner_variant_shadow")
     )
+    # the daily roll-up exists only with the option on (AC-3/AC-5)
+    assert bool(runner.planner_variant_daily) == bool(cfg.get("planner_variant_shadow"))
     if cfg.get("planner_variant_shadow"):
         # the registered variant really ran (AC-4) and still changed nothing live
         assert (
