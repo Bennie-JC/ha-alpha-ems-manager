@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.117]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.117.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.117.md). Publish as a full release (Latest) with `prerelease` set to false. 1.0.0-beta.116 was never published: its content (next section) is first published in this release.
+
+### Fixed
+
+- Option `deadman_review_after_stop_guard` is on by default (#4862), carried over from the unpublished beta.116. [P0 fix]
+- Payback battery falls back to closed finance day rows when the net-return ledger has no sealed days (#4891). [shadow]
+- Test race: the diagnostics test awaits the options reload before the explicit unload (#4894).
+
+### Added
+
+- Insight records, record only: P1 import/export deltas on closed day rows (#4883), SoC-to-reserve margin on peak records, pure 2 kW hold peak tracker with per-peak fields and hour/day aggregation (#4887), P1 integral on no_plan history rows (#4879), open month/year and days with data in finance (#4878), net return sensors for this week and this year (#4882). [shadow]
+- Diagnostics: plan_publications export with stable fields (#4868), staged dispatch readback mismatches (#4867), plan rows and publications recorded in the coordinator refresh (#4863), shadow variant daily summary and reliability evidence (#4869), P1 export delta and EMS-vs-P1 export difference in the import energy check (#4881), quarter-history export compared with the day row export (#4880).
+- Shadow variants: 48-hour planning horizon cap (#4866), seasonal grid-charge margin (#4865). [shadow]
+- Execution: the open quarter's schedule row follows the current LP view while no power is written, behind a default-off option (#4877). [off by default]
+
+### Changed
+
+- Tests: the real-clock quarter tick, watchdog and safety sample are dropped by default in real-clock tests (#4892).
+
 ## [1.0.0-beta.116]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.116.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.116.md). Publish as a full release (Latest) with `prerelease` set to false.
