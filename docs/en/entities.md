@@ -187,11 +187,13 @@ reserve, rounded up one step: the level where the inverter really stops
 discharging). The value can therefore be a little lower than the diagnostics
 show, and 0.0 while the state of charge is at or below the rounded floor.
 `usable_above_resolved_floor_kwh` is the AC energy above the resolved floor itself,
-before that rounding step; it matches `deliverable_energy_ac_kwh` in the
+before that rounding step. `rounded_write_floor_percent` is that rounded floor,
+the level the state is measured above; it matches `deliverable_energy_ac_kwh` in the
 diagnostics.
 
 **Attributes:** `battery_soc_percent`, `capacity_kwh`, `stored_energy_kwh`,
-`resolved_floor_percent` (the floor the plan and the writer use), `effective_min_soc_percent`, `reserve_source`,
+`resolved_floor_percent` (the floor the plan and the writer use),
+`rounded_write_floor_percent` (the rounded floor the state uses), `effective_min_soc_percent`, `reserve_source`,
 `usable_above_resolved_floor_kwh`, `coverage_hours`, `basis`.
 
 ⚠️ **This is an upper bound.** It applies a single efficiency figure and does not model
@@ -413,6 +415,8 @@ SoC or the battery size is not known.
 **Unknown reasons.** The four EV plan sensors (`ev_charge_plan`, `ev_expected_cost`, `ev_expected_soc_at_departure` and `expected_ev_need`) stay unknown, never 0, and name why in the attribute `unavailable_reason`: `not_connected` (no car is connected, so there is no EV plan), `not_planned` (a car is connected but nothing is planned for this period) or `ev_shadow_only` (EV runs in the shadow stage and a shadow total above 0 exists, so the live plan holds no EV need; the attribute `shadow_planned_kwh` carries it). `not_configured` means no EV charger is set up. While the reason is `not_connected`, these four sensors, and `expected_ev_today` and `expected_ev_tomorrow` when they are empty, also carry `applicable: false` and `not_applicable_reason: ev_not_connected`; the state stays unknown and the attributes are absent while a car is connected.
 
 **Expected EV charging today and tomorrow.** `expected_ev_today` and `expected_ev_tomorrow` (display only; nothing feeds the live plan) carry the attribute `source_kind` next to `source`, `reason` and `reliability_percent`: `plan` (planned by the EMS), `user_set` (the plan was made with a user override of the charge target) or `history` (a forecast from the learned charging pattern of the same weekday). With a car connected the value comes from the plan. Without a car a stale plan is ignored: a reliable pattern still publishes its kWh with `source: pattern`, `source_kind: history` and `reason: reliable_pattern` (no `applicable: false`); only an unreliable pattern leaves the sensor unknown with the reason `not_connected` (or `charger_no_data`) and no `source_kind`. The dashboard card shows the source kind as text after the value.
+
+**Expected airco consumption today and tomorrow.** `expected_airco_today` and `expected_airco_tomorrow` (kWh, display only; nothing feeds the live plan) exist when the `airco` role is set in the device roles option or airco planning is on, and work with airco steering and airco planning switched off. Today covers the quarters from the next quarter boundary to midnight, tomorrow the whole local day (92, 96 or 100 quarters). With the airco in the plan the value is that plan component (`source: plan`, never plan plus history). Otherwise it comes from the measured airco history of the last 14 finalised days: `source: history` with the flat quarter mean, or `source: history_temperature` when a heating slope, a temperature forecast and learned day temperatures scale it. The attribute `reason` is `insufficient_history` (fewer than 14 days, with `sample_days`), `no_temperature_forecast` (flat mean, no temperature scaling) or `no_airco_history` (no measured airco energy: the state is unknown and `unavailable_reason` is `no_airco_history`). A failing weather layer leaves the flat history value.
 
 **Not connected.** While no car is connected, the six EV sensors above also carry `status: not_connected` and a translated `status_text` ("Not connected"; nl "Niet aangesloten"), and `ng_destination_explanation` shows that text as its state. When the charger delivers no usable data (EV plan view reason `input_problem`) the empty sensors carry the reason `charger_no_data` (a fault, not an expected empty), `status: no_data` and the text "Charger delivers no data". `sensor.alpha_ems_ev_connection_status` (enum: `connected`, `not_connected`, `no_data`) shows the same status in one place; it exists with EV planning and an EV charger, and the dashboard EV cards show `status_text` for an empty value.
 

@@ -43,9 +43,10 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: change since the previous hash; the old hash still held on a6c5ad5^).
 #: Updated for #4528: the decision card reads the best-alternative attributes.
 #: Updated for #4490: the plan view gained the planned-versus-executed card.
-#: Updated for the six-figure finance card. Earlier: the main merge, the plan view
-#: also carries "Now (this quarter)" and the "Next planned actions" wording.
-FULL_HASH = "f65614a665c1671212187428e3ac4cee0b9851c0aaf91b9749e60573acdd65a0"
+#: Updated for the expected airco sensors (#5001). Earlier: the six-figure finance
+#: card. Earlier: the main merge, the plan view also carries "Now (this quarter)"
+#: and the "Next planned actions" wording.
+FULL_HASH = "becf06172d1e15faf208fde445f4fa25daf3efe9c6ca727fdc38b0faba951fe9"
 
 
 class _Entry:

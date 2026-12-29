@@ -74,6 +74,7 @@ USABLE_ENERGY_ATTRIBUTES = {
     "capacity_kwh",
     "stored_energy_kwh",
     "resolved_floor_percent",
+    "rounded_write_floor_percent",
     "effective_min_soc_percent",
     "reserve_source",
     "usable_above_resolved_floor_kwh",
@@ -811,6 +812,10 @@ async def test_usable_state_uses_the_write_floor_attribute_the_resolved_floor(
     attrs = attributes_of(hass, USABLE_ENERGY)
     assert attrs["resolved_floor_percent"] == floor
     assert attrs["resolved_floor_percent"] == plan.reserve.write_floor_percent
+    assert (
+        attrs["rounded_write_floor_percent"] == plan.reserve.rounded_write_floor_percent
+    )
+    assert attrs["rounded_write_floor_percent"] == floor + 1
     assert float(hass.states.get(USABLE_ENERGY).state) == pytest.approx(
         state_kwh, abs=0.006
     )
@@ -823,6 +828,46 @@ async def test_usable_state_uses_the_write_floor_attribute_the_resolved_floor(
     assert "write floor" in attrs["basis"]
     assert "usable_above_resolved_floor_kwh" in attrs["basis"]
     assert "emergency reserve" in attrs["basis"]
+
+
+def test_rounded_write_floor_attribute_reads_the_rounded_floor() -> None:
+    """Three distinct floors: policy 15, write 30, rounded 31; state 3.61 kWh."""
+    from custom_components.alpha_ems_manager.sensor import (
+        _usable_energy_attributes,
+        _usable_energy_value,
+    )
+
+    reserve = SimpleNamespace(
+        write_floor_percent=30.0,
+        effective_min_soc_percent=15.0,
+        rounded_write_floor_percent=31.0,
+        source="emergency_reserve",
+    )
+    battery = SimpleNamespace(
+        soc_percent=50.0,
+        energy_kwh=10.0,
+        deliverable_energy_kwh=3.8,
+    )
+    plan = SimpleNamespace(
+        reserve=reserve,
+        state=battery,
+        inputs=SimpleNamespace(capacity_kwh=20.0),
+        usable_energy_kwh=(10.0 - 20.0 * 0.31) * 0.95,
+        coverage_hours=None,
+    )
+    coordinator = SimpleNamespace(data={"battery_plan": plan})
+
+    attrs = _usable_energy_attributes(coordinator)
+    assert attrs["rounded_write_floor_percent"] == 31.0
+    assert attrs["resolved_floor_percent"] == 30.0
+    assert attrs["effective_min_soc_percent"] == 15.0
+    assert attrs["usable_above_resolved_floor_kwh"] == 3.8
+    assert _usable_energy_value(coordinator) == 3.61
+    # Reading the sensor leaves the reserve untouched.
+    assert (reserve.write_floor_percent, reserve.rounded_write_floor_percent) == (
+        30.0,
+        31.0,
+    )
 
 
 async def test_usable_above_resolved_floor_is_none_without_a_plan_state(

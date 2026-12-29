@@ -21933,6 +21933,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     and export_window.intervals_priced == record.interval_count
                     else None
                 ),
+                export_revenue_reason=(
+                    ""
+                    if export_window is not None
+                    and export_window.intervals_priced == record.interval_count
+                    else "no_prices"
+                    if export_window is None
+                    else "incomplete_quarters"
+                ),
                 **discharge,
             )
             store.put_row(iso, encode_row(row))

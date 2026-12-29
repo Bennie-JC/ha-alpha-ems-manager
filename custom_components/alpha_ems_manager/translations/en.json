@@ -1353,6 +1353,7 @@
         "legionella_unreachable": "The boiler cannot reach the legionella temperature within the planning horizon, so the boiler is not planned.",
         "no_health_check_yet": "The health checks have not run yet.",
         "no_period_applied": "No supplier period has been applied yet, so there is no update time to show.",
+        "no_airco_history": "No measured airco energy is available yet, so there is no airco expectation.",
         "pattern_unreliable": "The charging history is too short or too irregular to expect a value.",
         "first_day_in_progress": "The first day is still in progress, so there is no complete value yet.",
         "sealing_pending": "Finalised days exist, but the net return has not sealed one yet; the next day is sealed after the next day change.",
@@ -2432,6 +2433,12 @@
       },
       "expected_ev_tomorrow": {
         "name": "Expected EV charging tomorrow"
+      },
+      "expected_airco_today": {
+        "name": "Expected airco consumption today"
+      },
+      "expected_airco_tomorrow": {
+        "name": "Expected airco consumption tomorrow"
       },
       "expected_pv": {
         "name": "Expected PV"
