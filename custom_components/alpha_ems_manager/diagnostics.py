@@ -327,6 +327,57 @@ def _plan_publications_block(coordinator: Any) -> dict[str, Any]:
         return {"available": False, "reason": "plan_publication_log_error"}
 
 
+def _quarter_plan_mismatch(coordinator: Any, decision: Any) -> dict[str, Any]:
+    """Flag a published export/discharge plan row for the running quarter that
+    the frozen quarter decision does not follow (self_consume or hold).
+
+    Read-only: only the plan publication log and the decision are read. Never
+    raises; any failure reads as no mismatch with reason ``no_plan_row``.
+    """
+    decision_action = getattr(decision, "action", None)
+    result: dict[str, Any] = {
+        "mismatch": False,
+        "plan_action": None,
+        "decision_action": decision_action,
+        "reason": "no_plan_row",
+    }
+    try:
+        log = getattr(coordinator, "plan_publication_log", None)
+        rows = log.as_dict().get("plan_rows") if log is not None else None
+        start = getattr(decision, "start", None)
+        if not isinstance(rows, (list, tuple)) or not isinstance(start, datetime):
+            return result
+        want = dt_util.as_utc(start)
+        for row in rows:
+            raw = row.get("start") if isinstance(row, dict) else None
+            parsed = dt_util.parse_datetime(raw) if isinstance(raw, str) else None
+            if parsed is None or dt_util.as_utc(parsed) != want:
+                continue
+            plan_action = row.get("action")
+            result["plan_action"] = plan_action
+            result["reason"] = None
+            if plan_action in ("export", "discharge") and decision_action in (
+                "self_consume",
+                "hold",
+            ):
+                result["mismatch"] = True
+                if getattr(decision, "refusal", None):
+                    result["reason"] = "decision_refusal"
+                elif getattr(decision, "hold_reason", None):
+                    result["reason"] = "decision_hold"
+                else:
+                    result["reason"] = "unknown"
+            return result
+    except Exception:
+        return {
+            "mismatch": False,
+            "plan_action": None,
+            "decision_action": decision_action,
+            "reason": "no_plan_row",
+        }
+    return result
+
+
 def _execution_block(coordinator: Any) -> dict[str, Any]:
     """Return the ``execution`` block plus the last stops, without a republish.
 
@@ -6619,6 +6670,9 @@ async def async_get_config_entry_diagnostics(
                 readback_now() if callable(readback_now) else None,
                 soc_now() if callable(soc_now) else None,
             ),
+        )
+        report["quarter_plan_mismatch"] = _quarter_plan_mismatch(
+            coordinator, decision_now
         )
     weather_status = getattr(getattr(coordinator, "weather", None), "status", None)
     if weather_status is not None:
