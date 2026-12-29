@@ -28,6 +28,8 @@ Gates before the default steering may change: [`RELEASE_READINESS.md`](RELEASE_R
 
 Financial checks every release completes: [`FINANCIAL_RELEASE_VALIDATION.md`](FINANCIAL_RELEASE_VALIDATION.md).
 
+Fixed benchmark, run once per release candidate: [`BENCHMARK.md`](BENCHMARK.md).
+
 Who controls the battery (owner states, `take_over` / `release`, campaign event fields): [`BATTERY_OWNER.md`](BATTERY_OWNER.md).
 
 Backup and rollback: [`BACKUP_AND_ROLLBACK.md`](BACKUP_AND_ROLLBACK.md).
