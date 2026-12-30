@@ -46,3 +46,14 @@ def test_the_sensors_really_report_a_value_in_the_compared_run(monkeypatch) -> N
     c = _coordinator(_records(20))
     assert TODAY.value_fn(c) is not None
     assert TOMORROW.value_fn(c) is not None
+
+
+def test_value_unchanged_by_the_temperature_status(monkeypatch) -> None:
+    """The status fields are read only: the value equals the flat mean."""
+    c = _coordinator(_records(20), options={"device_roles": SYNTHETIC_ROLES})
+    c.ems_learned = type(
+        "L", (), {"thermal": {"heating": {"status": "too_few_days"}}}
+    )()
+    assert TODAY.value_fn(c) == pytest.approx(47 * 0.1)
+    assert TOMORROW.value_fn(c) == pytest.approx(96 * 0.1)
+    assert TODAY.attributes_fn(c)["temperature_correction"] == "off"
