@@ -7348,7 +7348,7 @@ def test_decision_row_key_set_pins_the_charged_total() -> None:
         "gap_counts",
         "error_register",
     )
-    assert len(dr.FIELDS) == len(set(dr.FIELDS)) == 37
+    assert len(dr.FIELDS) == len(set(dr.FIELDS)) == 40
 
 
 def test_start_refused_gap_record_key_set_and_ring_size_are_pinned() -> None:
