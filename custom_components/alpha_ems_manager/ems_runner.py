@@ -387,6 +387,7 @@ from .ems.insight.hold_settlement import (
     encode_settlement,
     settle_hold,
     with_leak,
+    with_missed_hold,
 )
 from .ems.insight.plan_execution import (
     ACTION_NATIVE,
@@ -5621,7 +5622,11 @@ class ShadowRunner:
         )
         export = self._hold_export_prices(coordinator, prices)
         settlement = self._hold_with_leak(
-            settlement, decision.start_quarter, decision.end_quarter, export
+            settlement,
+            decision.start_quarter,
+            decision.end_quarter,
+            export,
+            getattr(config, "battery_round_trip_efficiency_percent", None),
         )
         self._hold_write(coordinator, opened["day"], encode_settlement(settlement))
         if (
@@ -5652,11 +5657,40 @@ class ShadowRunner:
         start: str,
         end: str,
         export: dict[str, Any],
+        round_trip_percent: Any = None,
     ) -> HoldSettlement:
         window = self.plan_execution.window_leak(start, end)
         if not window.complete:
-            return with_leak(settlement, None, export, window.reason)
-        return with_leak(settlement, window.quarters, export)
+            settlement = with_leak(settlement, None, export, window.reason)
+        else:
+            settlement = with_leak(settlement, window.quarters, export)
+        return self._hold_with_missed(
+            settlement, start, end, export, round_trip_percent
+        )
+
+    def _hold_with_missed(
+        self,
+        settlement: HoldSettlement,
+        start: str,
+        end: str,
+        export: dict[str, Any],
+        round_trip_percent: Any,
+    ) -> HoldSettlement:
+        """Fill the missed-hold fields from the commanded-discharge record."""
+        window = self.plan_execution.window_commanded(start, end)
+        if not window.complete:
+            return with_missed_hold(settlement, None, round_trip_percent, window.reason)
+        try:
+            end_key = datetime.fromisoformat(end).astimezone(UTC).isoformat()
+        except (TypeError, ValueError):
+            end_key = end
+        recharge = export.get(end_key) if isinstance(export, dict) else None
+        return with_missed_hold(
+            settlement,
+            window.quarters,
+            round_trip_percent,
+            recharge_price_eur_kwh=recharge,
+        )
 
     def _hold_resolve_pending(self, coordinator: Any, now: datetime) -> None:
         """Fill the leak of closed holds whose window has resolved since."""
@@ -5682,6 +5716,14 @@ class ShadowRunner:
                     ),
                 }
                 filled = with_leak(settlement, window.quarters, export)
+                config = getattr(coordinator, "config", None)
+                filled = self._hold_with_missed(
+                    filled,
+                    d.start_quarter,
+                    d.end_quarter,
+                    export,
+                    getattr(config, "battery_round_trip_efficiency_percent", None),
+                )
                 self._hold_write(
                     coordinator, record["day"], encode_settlement(filled), True
                 )
