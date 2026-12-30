@@ -28,9 +28,20 @@ ROW_FIELDS = (
     "eur_per_year",
     "cycles",
     "wear_eur",
+    "net_before_wear_eur_per_year",
+    "dc_kwh_charged",
+    "dc_kwh_discharged",
+    "net_eur_by_month",
+    "regime",
+    "input_hashes",
     "runtime_s",
     "harness_commit",
 )
+# Optional keys of one annual.totals entry of the harness results.json.
+DC_CHARGED_KEY = "dc_kwh_charged"
+DC_DISCHARGED_KEY = "dc_kwh_discharged"
+MONTHLY_KEY = "net_eur_by_month"
+OPTIONAL_KEYS = (DC_CHARGED_KEY, DC_DISCHARGED_KEY, MONTHLY_KEY)
 _CHUNK = 1024 * 1024
 PINNED_FILES = frozenset(
     {
@@ -92,6 +103,30 @@ def verify_inputs(manifest_path: Path, inputs_dir: Path) -> list[str]:
     return problems
 
 
+def _per_strategy(values: dict | None, strategies) -> dict | None:
+    """Null rule: None as a whole when no strategy has a value, else one entry
+    per strategy with None for the missing ones. Never 0, never invented."""
+    if not values or all(values.get(k) is None for k in strategies):
+        return None
+    return {k: values.get(k) for k in strategies}
+
+
+def _net_before_wear(eur_per_year, wear_eur) -> dict | None:
+    if not isinstance(eur_per_year, dict) or not isinstance(wear_eur, dict):
+        return None
+    return _per_strategy(
+        {
+            k: (
+                eur_per_year[k] - wear_eur[k]
+                if eur_per_year.get(k) is not None and wear_eur.get(k) is not None
+                else None
+            )
+            for k in eur_per_year
+        },
+        eur_per_year,
+    )
+
+
 def build_row(
     *,
     version: str,
@@ -102,7 +137,26 @@ def build_row(
     wear_eur: float,
     runtime_s: float,
     harness_commit: str | None = None,
+    dc_kwh_charged: dict | None = None,
+    dc_kwh_discharged: dict | None = None,
+    net_eur_by_month: dict | None = None,
 ) -> dict:
+    """Build one history row (aggregates and hashes only).
+
+    `eur_per_year[s]` is the net energy cost including wear, in EUR per year
+    (lower is better; never a return or savings figure). `cycles`, `wear_eur`
+    and the optional fields below are dicts keyed by strategy like it:
+
+    - `net_before_wear_eur_per_year[s] = eur_per_year[s] - wear_eur[s]`: the
+      net energy cost before wear. The harness total_cost_eur includes wear
+      exactly once, so the wear is subtracted.
+    - `dc_kwh_charged[s]`, `dc_kwh_discharged[s]`: battery DC kWh per year.
+    - `net_eur_by_month[s]`: {"YYYY-MM": EUR}, net cost including wear.
+    - `regime`: copied from the manifest; `input_hashes`: {role: sha256}.
+
+    An optional field no strategy has is None as a whole; one only some
+    strategies have is None for the others. Old rows lack these fields.
+    """
     manifest = _load(manifest_path)
     if harness_commit is None:
         harness_commit = manifest.get("harness", {}).get("commit")
@@ -114,6 +168,16 @@ def build_row(
         "eur_per_year": eur_per_year,
         "cycles": cycles,
         "wear_eur": wear_eur,
+        "net_before_wear_eur_per_year": _net_before_wear(eur_per_year, wear_eur),
+        "dc_kwh_charged": _per_strategy(dc_kwh_charged, eur_per_year),
+        "dc_kwh_discharged": _per_strategy(dc_kwh_discharged, eur_per_year),
+        "net_eur_by_month": _per_strategy(net_eur_by_month, eur_per_year),
+        "regime": manifest.get("regime"),
+        "input_hashes": {
+            item["role"]: item["sha256"]
+            for item in manifest.get("inputs", [])
+            if "role" in item
+        },
         "runtime_s": runtime_s,
         "harness_commit": harness_commit,
     }
@@ -256,7 +320,11 @@ def runner_commands(manifest, inputs_dir, planner_commit, planner_repo, work_dir
 
 
 def read_results(path: Path, calibration_sha: str) -> dict:
-    """Return {name: (eur, cycles, wear)} from one results.json."""
+    """Return {name: (eur, cycles, wear)} from one results.json.
+
+    `eur` is total_cost_eur: the net energy cost including wear (lower is
+    better; the no-battery strategy has 0.0 cycles and 0.0 wear).
+    """
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -276,6 +344,22 @@ def read_results(path: Path, calibration_sha: str) -> dict:
             )
         except (KeyError, TypeError) as exc:
             raise BenchmarkError(f"incomplete totals for {name} in {path}") from exc
+    return out
+
+
+def read_optional(path: Path, calibration_sha: str) -> dict:
+    """Return {name: {key: value|None}} for the optional totals keys."""
+    read_results(path, calibration_sha)  # same validation and errors
+    totals = json.loads(Path(path).read_text(encoding="utf-8"))["annual"]["totals"]
+    out = {}
+    for name, entry in totals.items():
+        found = {k: entry.get(k) for k in OPTIONAL_KEYS}
+        if not isinstance(found[MONTHLY_KEY], dict):
+            found[MONTHLY_KEY] = None
+        for key in (DC_CHARGED_KEY, DC_DISCHARGED_KEY):
+            if isinstance(found[key], bool) or not isinstance(found[key], (int, float)):
+                found[key] = None
+        out[name] = found
     return out
 
 
@@ -371,6 +455,7 @@ def _run_after_verify(
     work = Path(work_dir).resolve()
     started = clock()
     results: dict = {}
+    optional: dict = {}
     commands = runner_commands(manifest, inputs_dir, commit, planner_repo, work)
     for name, argv in commands:
         res = run_command(argv, str(harness_dir), env)
@@ -382,6 +467,7 @@ def _run_after_verify(
             if strategy in results:
                 raise BenchmarkError(f"strategy {strategy} occurs in two result files")
             results[strategy] = values
+        optional.update(read_optional(work / name / "results.json", calibration_sha))
     runtime = clock() - started
     row = build_row(
         version=planner_ref,
@@ -391,6 +477,10 @@ def _run_after_verify(
         cycles={k: v[1] for k, v in results.items()},
         wear_eur={k: v[2] for k, v in results.items()},
         runtime_s=runtime,
+        **{
+            key: {k: optional.get(k, {}).get(key) for k in results}
+            for key in OPTIONAL_KEYS
+        },
     )
     append_row(row, history_path, manifest_path)
     out(f"row appended for {planner_ref} ({commit})")
