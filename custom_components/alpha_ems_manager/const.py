@@ -309,6 +309,9 @@ BOILER_EXPORT_MAX_DAYS: Final = SHADOW_LOG_RETENTION_DAYS
 #: Hard cap of the serialised document (14 days x 96 x 3 rows is about 280 KB).
 SHADOW_LOG_MAX_BYTES: Final = 384 * 1024
 DECISION_DAY_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.decision_days"
+HOLD_GATE_COMPARISON_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.hold_gate_comparison"
+HOLD_GATE_COMPARISON_STORAGE_VERSION: Final = 1
+HOLD_GATE_COMPARISON_SAVE_DELAY: Final = 60
 DECISION_DAY_STORAGE_VERSION: Final = 1
 DECISION_DAY_SAVE_DELAY: Final = 30
 

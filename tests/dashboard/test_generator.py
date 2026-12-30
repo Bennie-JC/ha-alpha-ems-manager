@@ -46,7 +46,8 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for the expected airco sensors (#5001). Earlier: the six-figure finance
 #: card. Earlier: the main merge, the plan view also carries "Now (this quarter)"
 #: and the "Next planned actions" wording.
-FULL_HASH = "becf06172d1e15faf208fde445f4fa25daf3efe9c6ca727fdc38b0faba951fe9"
+#: Updated for #5042: euro amounts in the six-figure cells (money format).
+FULL_HASH = "94cdc77e280037edc1dec2dd4d34de0cc26da63b4c4de1b2084ab76f3046e2e8"
 
 
 class _Entry:
@@ -534,7 +535,7 @@ def test_six_figures_card_values_reasons_and_explanation():
     }
     text = _render(card["content"], {ent: "1.5"}, {ent: attrs})
     assert "| Net return | " in text
-    assert "2 (not final)" in text
+    assert "2 (provisional)" in text
     assert "40" in text and "300" in text and "900" in text
     assert "no sealed day" in text
     assert "Net return = bill saving minus wear cost" in text
@@ -577,7 +578,7 @@ def test_six_figures_card_shows_a_zero_value_not_its_reason(zero):
     text = _render(card["content"], {ent: "0"}, {ent: attrs})
     row = next(ln for ln in text.splitlines() if ln.startswith("| Net return |"))
     cells = [c.strip() for c in row.strip("|").split("|")]
-    assert cells[3] == str(zero)
+    assert cells[3] == "€ 0.00"
     assert cells[5] == "no sealed day"
     assert cells[6] == "-"
     assert "stale reason" not in text

@@ -345,19 +345,47 @@ _SIX_FIGURE_SCOPES: tuple[tuple[str, str], ...] = (
     ("lifetime", "six_period_lifetime"),
 )
 
-#: One cell: the attribute (a real 0 or 0.0 included), else its reason, else
-#: ``-``. Only None falls back, so no ``default(.., true)``. A today value is
-#: followed by a "not final" marker (``@NF@``); a reason text needs none.
-_SIX_FIGURE_VALUE = (
-    "{% set v = state_attr('@E@', '@SCOPE@_@FIGURE@') %}"
-    "{{ v if v is not none else "
-    "(state_attr('@E@', '@SCOPE@_@FIGURE@_reason') or '-') }}"
-)
-_SIX_FIGURE_TODAY_VALUE = (
-    "{% set v = state_attr('@E@', 'today_@FIGURE@') %}"
-    "{{ (v ~ ' @NF@') if v is not none else "
-    "(state_attr('@E@', 'today_@FIGURE@_reason') or '-') }}"
-)
+
+def _money_expr(expr: str, lang: str) -> str:
+    """Jinja expression (no statements) that formats ``expr`` as euros.
+
+    A number (not a boolean) becomes ``€ 14,80`` in Dutch (decimal comma, dot as
+    thousands separator) and ``€ 14.80`` in English; a negative amount has the
+    sign in front of the euro sign (``-€ 3,46``) and a value that rounds to zero
+    shows ``€ 0,00``. Anything else (reason text, ``-``, None, a boolean) passes
+    through unchanged. Display only. Jinja has no thousands filter, so
+    ``str.format`` builds ``1,234.50`` and Dutch swaps the separators through a
+    ``_`` placeholder (no amount string contains ``_``).
+    """
+    amount = f"'{{:,.2f}}'.format({expr}|abs)"
+    if lang == "nl":
+        amount += ".replace(',', '_').replace('.', ',').replace('_', '.')"
+    sign = f"('-' if {expr}|round(2) < 0 else '')"
+    money = f"({sign} ~ '€ ' ~ {amount})"
+    return f"({money} if ({expr} is number and {expr} is not boolean) else {expr})"
+
+
+def _six_cell_templates(lang: str) -> tuple[str, str]:
+    """The (period, today) cell templates for one language.
+
+    One cell: the attribute (a real 0 or 0.0 included), else its reason, else
+    ``-``. Only None falls back, so no ``default(.., true)``. A number is shown
+    as euros (``_money_expr``). A today value is followed by a short marker
+    (``@NF@``); a reason text needs none.
+    """
+    money = _money_expr("v", lang)
+    value = (
+        "{% set v = state_attr('@E@', '@SCOPE@_@FIGURE@') %}"
+        f"{{{{ {money} if v is not none else "
+        "(state_attr('@E@', '@SCOPE@_@FIGURE@_reason') or '-') }}"
+    )
+    today = (
+        "{% set v = state_attr('@E@', 'today_@FIGURE@') %}"
+        f"{{{{ ({money} ~ ' @NF@') if v is not none else "
+        "(state_attr('@E@', 'today_@FIGURE@_reason') or '-') }}"
+    )
+    return value, today
+
 
 _RESERVE_STATUS_TEMPLATE = """\
 **@LABEL_LEVEL@:** {{ state_attr('@E@', 'level') | default('-', true) }}
@@ -536,12 +564,11 @@ def _six_section(
         f"|{head} |",
         "|" + "---|" * (len(_SIX_FIGURE_SCOPES) + 1),
     ]
+    cell_templates = _six_cell_templates(t("number_locale"))
     for figure in figures:
         cells = []
         for scope, _key in _SIX_FIGURE_SCOPES:
-            template = _SIX_FIGURE_VALUE
-            if scope == "today":
-                template = _SIX_FIGURE_TODAY_VALUE
+            template = cell_templates[1 if scope == "today" else 0]
             cells.append(
                 _fill(
                     template,

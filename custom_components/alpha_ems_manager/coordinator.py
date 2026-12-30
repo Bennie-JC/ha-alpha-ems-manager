@@ -785,6 +785,7 @@ from .ems.forecast.load import (
 from .ems.forecast.load_components import ComponentBias
 from .ems.forecast.price_plausibility import price_plausibility
 from .ems.forecast.state import LearnedState
+from .ems.insight import hold_gate_comparison as hgc
 from .ems.insight.accounting import StepFlow, equivalent_cycles
 from .ems.insight.achievable_power import AchievablePowerState
 from .ems.insight.advice import AdviceState
@@ -3678,6 +3679,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     #: Day stores attached by ``async_setup_entry``; ``None`` where a coordinator
     #: is built without it. Declared so readers (runner, diagnostics) see them.
     decision_day_store: Any = None
+    hold_gate_comparison_store: Any = None
     purchase_value_store: Any = None
 
     #: The discovery installation profile, set once by ``async_setup_entry``.
@@ -5139,6 +5141,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             elif benefit is None:
                 # Fail closed: an unknown benefit never writes the reserve.
                 skip = "hold_benefit_unknown"
+            self._record_hold_gate_decision(
+                now,
+                until,
+                plan_benefit,
+                hold_window_seconds(rows, now) >= FINANCIAL_HOLD_MIN_QUARTERS * 900,
+                bool(protects),
+                skip is None,
+            )
             if skip is not None:
                 loss_eur = (
                     benefit
@@ -6899,6 +6909,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             discharge_w, export_w, import_w = sample()
             self._step_hold_peak(now, discharge_w, export_w)
             soc, reserve = self._soc_and_reserve()
+            self._step_hold_gate_comparison(now, discharge_w, soc, reserve)
             day = dt_util.as_local(now).date().isoformat()
             try:
                 tally.tick(now, day, margin_pct(soc, reserve))
@@ -6933,6 +6944,81 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._close_mid_peak(now, rec)
         except Exception:  # a shadow record must never break the tick
             _LOGGER.debug("mid peak sample failed", exc_info=True)
+
+    def _record_hold_gate_decision(
+        self,
+        now: datetime,
+        until: datetime,
+        plan_benefit: Any,
+        window_ok: bool,
+        protects: bool,
+        actual_write: bool,
+    ) -> None:
+        """Record this gate decision under the old and the new value rule.
+
+        Diagnostics only, never raises, records nothing with the option off.
+        """
+        try:
+            store = getattr(self, "hold_gate_comparison_store", None)
+            if store is None or not getattr(
+                self.config, "hold_value_cumulative", False
+            ):
+                return
+            old, new = _holding_values(self)
+            decision = hgc.make_decision(
+                now,
+                plan_benefit=plan_benefit,
+                value_old=old,
+                value_new=new,
+                threshold=FINANCIAL_HOLD_MIN_BENEFIT_EUR,
+                worthy_threshold=FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
+                window_ok=window_ok,
+                protects=protects,
+                actual_write=actual_write,
+                window_key=until.isoformat(),
+            )
+            key = hgc.day_key(now, dt_util.get_default_time_zone())
+            record = store.days.get(key) or hgc.new_day(key)
+            record = hgc.fold_decision(record, decision)
+            store.days[key] = hgc.apply_settlements(record, self._runner_holds(key))
+            self._hold_gate_open = (key, until) if actual_write else None
+            store.days = hgc.prune_days(store.days)
+            store.schedule_save()
+        except Exception:  # a diagnostics record must never break the gate
+            _LOGGER.debug("hold gate comparison record failed", exc_info=True)
+
+    def _runner_holds(self, day: str) -> list[Any]:
+        """The runner's stored hold settlements of the local ``day`` (read only)."""
+        day_store = getattr(self, "decision_day_store", None)
+        row = day_store.get_row(day) if day_store is not None else None
+        holds = row.get("holds") if isinstance(row, dict) else None
+        return list(holds) if isinstance(holds, list | tuple) else []
+
+    def _step_hold_gate_comparison(
+        self, now: datetime, discharge_w: Any, soc: Any, reserve: Any
+    ) -> None:
+        """Fold one physical sample into the comparison day. Never raises."""
+        try:
+            store = getattr(self, "hold_gate_comparison_store", None)
+            if store is None or not getattr(
+                self.config, "hold_value_cumulative", False
+            ):
+                return
+            key = hgc.day_key(now, dt_util.get_default_time_zone())
+            record = store.days.get(key)
+            if record is None:
+                return
+            opened = getattr(self, "_hold_gate_open", None)
+            holding = bool(opened and opened[0] == key and now < opened[1])
+            record = hgc.fold_sample(record, now, discharge_w, soc, reserve, holding)
+            minute = now.replace(second=0, microsecond=0)
+            if getattr(self, "_hold_gate_settled_at", None) != minute:
+                # Settled holds change when a hold closes: refresh once a minute.
+                self._hold_gate_settled_at = minute
+                record = hgc.apply_settlements(record, self._runner_holds(key))
+            store.days[key] = record
+        except Exception:  # a diagnostics record must never break the tick
+            _LOGGER.debug("hold gate comparison sample failed", exc_info=True)
 
     def _reset_hold_peak(self) -> None:
         """Drop an open hold-peak record and the aggregator's previous step."""

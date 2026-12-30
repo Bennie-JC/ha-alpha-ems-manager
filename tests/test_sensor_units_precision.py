@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -75,8 +76,9 @@ def test_outage_savings_is_a_power_in_watts() -> None:
         ("battery_usable_energy", BATTERY_KWH_PRECISION),
         ("battery_soc", BATTERY_SOC_PRECISION),
         ("economic_value", ECONOMIC_EUR_PRECISION),
-        ("import_price", PRICE_SENSOR_PRECISION),
-        ("export_price", PRICE_SENSOR_PRECISION),
+        # Display precision is separate from the state rounding (6 digits).
+        ("import_price", 3),
+        ("export_price", 3),
         ("expected_pv", 2),
         ("emergency_reserve_percent", 0),
     ],
@@ -87,3 +89,15 @@ def test_display_precision_matches_the_rounding(key: str, digits: int) -> None:
 
 def test_suggested_object_id_is_the_english_name() -> None:
     assert _sensor("battery_soc", "EUR").suggested_object_id == "Battery SoC"
+
+
+def test_price_state_is_still_rounded_to_six_digits() -> None:
+    assert PRICE_SENSOR_PRECISION == 6
+    assert sensor_module._round_price(0.1455149) == 0.145515
+    assert sensor_module._round_price(0.1455149) != round(0.1455149, 3)
+
+
+def test_display_precision_has_one_price_key_each() -> None:
+    src = Path(sensor_module.__file__).read_text()
+    assert src.count('    "import_price": ') == 1
+    assert src.count('    "export_price": ') == 1

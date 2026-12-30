@@ -119,6 +119,8 @@ async def test_diagnostics_report_every_documented_section(
         "planned_vs_feasible",
         # Write-budget feasibility of the planned holds (shadow, #4150).
         "write_feasibility",
+        # Old against new hold-gate rule per decision and day (#5026).
+        "hold_gate_comparison",
         # Wear exposure counter: cycles, C-rate, SoC dwell hours, temperature.
         "wear_exposure",
         # Capacity trend: band, expectation, status and the wear raise factor.
