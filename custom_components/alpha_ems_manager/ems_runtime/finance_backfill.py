@@ -330,6 +330,26 @@ async def async_backfill_finance_days(coord: Any, now: datetime | None = None) -
     return written
 
 
+def _ledger_row(coord: Any, sealed: Any, iso: str) -> FinanceDay:
+    """Build the ``ledger_backfill`` row of one ledger day (ledger values only)."""
+    wear = getattr(sealed, "wear_eur", None)
+    return FinanceDay(
+        date=iso,
+        version=getattr(coord, "integration_version", None),
+        wear_eur=None if wear is None else -wear,
+        wear_rate_eur_per_dc_kwh=getattr(sealed, "wear_rate_eur_per_dc_kwh", None),
+        cash_saving_eur=sealed.import_saving_eur + sealed.export_gain_eur,
+        stored_value_eur=sealed.soc_adjust_eur,
+        net_result_eur=sealed.total_eur,
+        soc_start_kwh=getattr(sealed, "soc_start_kwh", None),
+        soc_end_kwh=getattr(sealed, "soc_end_kwh", None),
+        stored_value_rate_eur_kwh=getattr(sealed, "stored_value_rate_eur_kwh", None),
+        regime=regime_of(date.fromisoformat(iso)),
+        data_source=DATA_SOURCE_LEDGER_BACKFILL,
+        reasons={"row": "ledger_backfill"},
+    )
+
+
 def backfill_ledger_rows(coord: Any, ledger_days: Any = None) -> int:
     """Write a row for each finished ledger day that has no sealed row.
 
@@ -348,32 +368,22 @@ def backfill_ledger_rows(coord: Any, ledger_days: Any = None) -> int:
         written, months = 0, set()
         for sealed in ledger_days:
             iso = getattr(sealed, "date", None)
-            if not isinstance(iso, str) or store.get_row(iso) is not None:
+            if not isinstance(iso, str):
                 continue
-            day = date.fromisoformat(iso)
-            wear = getattr(sealed, "wear_eur", None)
-            row = FinanceDay(
-                date=iso,
-                version=getattr(coord, "integration_version", None),
-                wear_eur=None if wear is None else -wear,
-                wear_rate_eur_per_dc_kwh=getattr(
-                    sealed, "wear_rate_eur_per_dc_kwh", None
-                ),
-                cash_saving_eur=sealed.import_saving_eur + sealed.export_gain_eur,
-                stored_value_eur=sealed.soc_adjust_eur,
-                net_result_eur=sealed.total_eur,
-                soc_start_kwh=getattr(sealed, "soc_start_kwh", None),
-                soc_end_kwh=getattr(sealed, "soc_end_kwh", None),
-                stored_value_rate_eur_kwh=getattr(
-                    sealed, "stored_value_rate_eur_kwh", None
-                ),
-                regime=regime_of(day),
-                data_source=DATA_SOURCE_LEDGER_BACKFILL,
-                reasons={"row": "ledger_backfill"},
-            )
-            if store.put_row(iso, encode_row(row)):
-                written += 1
-                months.add(iso[:7])
+            try:
+                if store.get_row(iso) is not None:
+                    continue
+                if store.put_row(iso, encode_row(_ledger_row(coord, sealed, iso))):
+                    written += 1
+                    months.add(iso[:7])
+            except Exception as err:
+                # One malformed ledger day must not stop the days after it.
+                _LOGGER.warning(
+                    "EMS ledger backfill skipped %s (%s: %s)",
+                    iso,
+                    type(err).__name__,
+                    err,
+                )
         for month in sorted(months):
             store.rebuild_periods(month)
         return written

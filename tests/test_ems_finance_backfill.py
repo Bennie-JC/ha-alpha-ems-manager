@@ -803,3 +803,29 @@ async def test_startup_backfill_path_writes_ledger_rows(hass) -> None:
     written = await _in_loop(coord, _Recorder({}))
     assert written == 1
     assert decode_row(store.get_row("2026-12-16")).data_source == "ledger_backfill"
+
+
+async def test_ledger_backfill_malformed_day_does_not_stop_later_days(hass) -> None:
+    """Guard (#5269): one bad ledger day used to abort the whole backfill."""
+    store = await _store(hass)
+    coord, days = _ledger_coord(store, skip=("2026-12-16", "2026-12-18"))
+    bad = SimpleNamespace(date="2026-12-15", total_eur=1.0)  # no cash fields
+    assert store.get_row("2026-12-15") is not None
+    broken = SimpleNamespace(date="2026-12-14", total_eur=1.0)
+    coord.ems_shadow = SimpleNamespace(
+        net_return=SimpleNamespace(sealed_days=lambda: [broken, bad, *days])
+    )
+    assert fb.backfill_ledger_rows(coord) == 2
+    for iso in ("2026-12-16", "2026-12-18"):
+        assert decode_row(store.get_row(iso)).data_source == "ledger_backfill"
+    assert store.get_row("2026-12-14") is None
+
+
+async def test_ledger_backfill_never_overwrites_sealed_row(hass) -> None:  # AC-4
+    store = await _store(hass)
+    coord, days = _ledger_coord(store)
+    before = store.get_row("2026-12-15")
+    days[0].total_eur = 99.0
+    fb.backfill_ledger_rows(coord)
+    assert store.get_row("2026-12-15") == before
+    assert decode_row(before).data_source == "sealed"
