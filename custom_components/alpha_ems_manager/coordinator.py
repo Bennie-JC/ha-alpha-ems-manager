@@ -5185,12 +5185,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if gate_refused:
             # Only the last slot is withheld when the generic cap is not spent;
             # otherwise the budget is spent and the hold is lost.
+            _refusal = (
+                "hold_last_slot_reserved"
+                if writer.financial_hold_available
+                else "hold_budget_spent"
+            )
+            self._record_hold_gate_decision(
+                now,
+                until,
+                plan_benefit,
+                hold_window_seconds(rows, now) >= FINANCIAL_HOLD_MIN_QUARTERS * 900,
+                bool(protects),
+                False,
+                hgc.OUTCOME_REFUSED,
+                _refusal,
+            )
             writer.note_hold_skip(
-                (
-                    "hold_last_slot_reserved"
-                    if writer.financial_hold_available
-                    else "hold_budget_spent"
-                ),
+                _refusal,
                 until.isoformat(),
                 now.date().isoformat(),
                 benefit_eur=(
@@ -5223,6 +5234,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 hold_window_seconds(rows, now) >= FINANCIAL_HOLD_MIN_QUARTERS * 900,
                 bool(protects),
                 skip is None,
+                hgc.OUTCOME_WRITTEN if skip is None else hgc.OUTCOME_SKIPPED,
+                skip,
             )
             if skip is not None:
                 loss_eur = (
@@ -5251,6 +5264,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._financial_anchor = None
                 self._financial_last = None
                 return {}
+        elif not restoration and needs_write is not None:
+            # A hold already in place needs no new write: record it only.
+            self._record_hold_gate_decision(
+                now,
+                until,
+                plan_benefit,
+                hold_window_seconds(rows, now) >= FINANCIAL_HOLD_MIN_QUARTERS * 900,
+                bool(protects),
+                False,
+                hgc.OUTCOME_NO_WRITE_NEEDED,
+                None,
+            )
         # The 12 h cap counts from the start of the continuous raise, not from
         # every round, and a spent cap holds until the plan stops holding.
         anchor = getattr(self, "_financial_anchor", None)
@@ -7065,10 +7090,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         window_ok: bool,
         protects: bool,
         actual_write: bool,
+        outcome: str | None = None,
+        reason: str | None = None,
     ) -> None:
         """Record this gate decision under the old and the new value rule.
 
         Diagnostics only, never raises, records nothing with the option off.
+        A refused or no-write row repeating the newest row of the day (same
+        window, outcome and reason) is not added again and leaves
+        ``_hold_gate_open`` alone.
         """
         try:
             store = getattr(self, "hold_gate_comparison_store", None)
@@ -7088,12 +7118,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 protects=protects,
                 actual_write=actual_write,
                 window_key=until.isoformat(),
+                outcome=outcome,
+                reason=reason,
             )
             key = hgc.day_key(now, dt_util.get_default_time_zone())
             record = store.days.get(key) or hgc.new_day(key)
+            passive = outcome in (
+                hgc.OUTCOME_REFUSED,
+                hgc.OUTCOME_NO_WRITE_NEEDED,
+            )
+            if passive and hgc.is_repeat(record, decision):
+                return
             record = hgc.fold_decision(record, decision)
             store.days[key] = hgc.apply_settlements(record, self._runner_holds(key))
-            self._hold_gate_open = (key, until) if actual_write else None
+            if not passive:
+                self._hold_gate_open = (key, until) if actual_write else None
             store.days = hgc.prune_days(store.days)
             store.schedule_save()
         except Exception:  # a diagnostics record must never break the gate

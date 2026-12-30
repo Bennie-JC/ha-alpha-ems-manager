@@ -223,3 +223,61 @@ def test_prune_days_keeps_the_newest() -> None:
     days = {(start + timedelta(days=i)).date().isoformat(): {} for i in range(70)}
     kept = m.prune_days(days)
     assert len(kept) == m.MAX_DAYS and max(days) in kept and min(days) not in kept
+
+
+def test_decision_outcome_and_reason_defaults_and_explicit() -> None:
+    assert _decision(actual=True)["outcome"] == "written"
+    assert _decision(actual=False)["outcome"] == "skipped"
+    assert _decision(actual=False)["reason"] is None
+    d = _refused_decision()
+    assert (d["outcome"], d["reason"], d["driver"]) == (
+        "refused",
+        "hold_budget_spent",
+        "none",
+    )
+
+
+def _refused_decision(window="w1"):
+    return m.make_decision(
+        T0,
+        plan_benefit=None,
+        value_old=1.0,
+        value_new=0.5,
+        threshold=0.02,
+        worthy_threshold=0.10,
+        window_ok=True,
+        protects=False,
+        actual_write=False,
+        window_key=window,
+        outcome=m.OUTCOME_REFUSED,
+        reason="hold_budget_spent",
+    )
+
+
+def test_is_repeat_matches_window_outcome_reason_only() -> None:
+    d = _refused_decision()
+    rec = m.fold_decision(m.new_day("2026-03-01"), d)
+    assert m.is_repeat(rec, _refused_decision())
+    assert not m.is_repeat(rec, _refused_decision("w2"))
+    assert not m.is_repeat(m.new_day("2026-03-01"), d)
+    other = {**d, "reason": "hold_last_slot_reserved"}
+    assert not m.is_repeat(rec, other)
+
+
+def test_old_day_without_new_keys_decodes_and_folds() -> None:
+    old = _decision()
+    del old["outcome"], old["reason"]
+    raw = {"day": "2026-03-01", "recent": [old], "decisions": 1}
+    rec = m.decode_day(raw)
+    assert rec is not None and rec["recent"][0].get("outcome") is None
+    assert not m.is_repeat(rec, _refused_decision())
+    out = m.fold_sample(rec, T0, 500.0, 50.0, 40.0, True)
+    assert out["recent"][0]["samples"] == 1
+
+
+def test_samples_skip_refused_and_no_write_rows() -> None:
+    rec = m.fold_decision(m.new_day("2026-03-01"), _decision())
+    rec = m.fold_decision(rec, _refused_decision())
+    out = m.fold_sample(rec, T0, 500.0, 50.0, 40.0, True)
+    assert out["recent"][0]["samples"] == 1
+    assert out["recent"][1]["samples"] == 0
