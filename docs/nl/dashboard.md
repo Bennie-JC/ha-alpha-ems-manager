@@ -63,7 +63,7 @@ De weergave "Apparaten per ruimte" toont de apparaten van je energiedashboard, m
 
 ## Herstelmodus, niveau en bron
 
-De weergave "Reserve en storingen" heeft ook een kaart "Herstel en reserve" met de herstelmodus, het reserveniveau en de bron van het niveau uit de beslissingsuitleg, en één regel over de stand van de noodreserve: uit (er wordt geen reserve aangehouden), aan maar niet verhoogd (klaar, niveau `normal` of `winter`) of verhoogd (het getoonde niveau is de hogere reservegrens en de bron noemt de reserve).
+De weergave "Reserve en storingen" heeft ook een kaart "Herstel en reserve" met de herstelmodus, het reserveniveau en de bron van het niveau uit de beslissingsuitleg, en één regel over de stand van de noodreserve: uit (er wordt geen reserve aangehouden), aan maar niet verhoogd (klaar, niveau Normaal of Winter) of verhoogd (het getoonde niveau is de hogere reservegrens en de bron noemt de reserve). Bekende codes (bijvoorbeeld `elevated_risk`, `storm`, `fresh`, `last_good`) worden op deze kaart, de reservegrenskaart en de beslissingskaart als Nederlandse woorden getoond; een onbekende waarde blijft ongewijzigd en een ontbrekende waarde wordt `-`.
 
 ## Nettorendement, besparing en terugverdientijd
 
