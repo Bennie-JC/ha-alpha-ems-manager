@@ -433,10 +433,93 @@ async def test_missed_hold_is_stored_from_the_commanded_record(
     _round(runner, coord, inputs, outcome, Action.HOLD, T0)
     _round(runner, coord, inputs, outcome, Action.DISCHARGE, T1)
     (hold,) = store.get_row(DAY)["holds"]
-    assert hold["leak_kwh"] == 0.0
+    # A commanded quarter that discharged is settled with its kWh, never as 0.
+    assert hold["leak_kwh"] == pytest.approx(0.3)
+    assert hold["leak_eur_indicative"] == pytest.approx(0.3 * 0.10, abs=1e-5)
     assert hold["missed_hold_kwh"] == pytest.approx(0.3)
     # recharge price = export of the end quarter (0.30), round trip 81 %.
     assert hold["missed_hold_eur_indicative"] == pytest.approx(
         0.3 * (0.30 - 0.20 * 0.81), abs=1e-5
     )
     assert hold["missed_hold_reason"] is None
+
+
+# --- #5165: a commanded hold that discharged is never settled as 0 ------------
+
+_KWHS = (-0.392, -0.521, -0.466, -0.331, -0.269, -0.264)
+_SOCS = (59.6, 57.6, 55.6, 53.6, 51.6, 50.6, 49.6)
+
+
+def _commanded_window(runner, kwhs=_KWHS, *, skip=None):
+    """Six planned-hold quarters closed on time with a written 0.0 kW command."""
+    from custom_components.alpha_ems_manager.ems.insight import plan_execution as pe
+
+    trace = pe.PlanExecutionTrace()
+    runner.plan_execution = trace
+    for i, kwh in enumerate(kwhs):
+        slot = T0 + i * pe.QUARTER
+        trace.plan(slot, 0.0, no_command=False, action="hold", price=0.2)
+        trace.command(slot + timedelta(seconds=118), 0.0)
+        for at, pct in ((slot, _SOCS[i]), (slot + pe.QUARTER, _SOCS[i + 1])):
+            trace.sample(
+                at, 0.0, 1000.0, soc_pct=pct, reserve_pct=40.0, hold_active=False
+            )
+        trace.close(slot + pe.QUARTER, _SOCS[i + 1])
+        if i != skip:
+            trace.resolve(slot, -1.6, kwh, "integrated", None, 1.0, 1.6)
+    return T0, T0 + len(kwhs) * pe.QUARTER
+
+
+def _settle_window(runner, start, end):
+    from custom_components.alpha_ems_manager.ems.insight.hold_settlement import (
+        HoldDecision,
+        HoldSettlement,
+    )
+
+    decision = HoldDecision(start.isoformat(), end.isoformat(), 59.6, 49.6, 4.0)
+    export = {(start + timedelta(minutes=15 * i)).isoformat(): 0.1 for i in range(7)}
+    return runner._hold_with_leak(
+        HoldSettlement(decision, None, None, None),
+        start.isoformat(),
+        end.isoformat(),
+        export,
+        81.0,
+    )
+
+
+async def test_commanded_hold_window_is_settled_with_its_leak_kwh(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    store = DecisionDayStore(hass, "c5165a")
+    await store.async_load()
+    runner, *_ = _rig(monkeypatch, store)
+    start, end = _commanded_window(runner)
+    got = _settle_window(runner, start, end)
+    assert got.missed_hold_kwh == pytest.approx(2.243, abs=0.001)
+    assert got.leak_kwh == pytest.approx(2.243, abs=0.001)
+    assert got.leak_eur_indicative == pytest.approx(2.243 * 0.1, abs=0.001)
+    assert got.leak_reason is None
+    assert not runner.plan_execution._hold_leaks  # no double count
+
+
+async def test_commanded_window_with_an_unmeasured_quarter_is_never_zero(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    store = DecisionDayStore(hass, "c5165b")
+    await store.async_load()
+    runner, *_ = _rig(monkeypatch, store)
+    start, end = _commanded_window(runner, skip=2)
+    got = _settle_window(runner, start, end)
+    assert got.leak_kwh is None and got.leak_reason is not None
+    assert got.missed_hold_kwh is None
+
+
+async def test_commanded_quarters_below_the_threshold_count_nothing(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    store = DecisionDayStore(hass, "c5165c")
+    await store.async_load()
+    runner, *_ = _rig(monkeypatch, store)
+    start, end = _commanded_window(runner, kwhs=(-0.05,) * 6)
+    got = _settle_window(runner, start, end)
+    assert got.leak_kwh == 0.0 and got.missed_hold_kwh == 0.0
