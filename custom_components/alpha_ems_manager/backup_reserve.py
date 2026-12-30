@@ -1602,16 +1602,25 @@ class BackupReserveWriter:
         if key in self._counted_skips:
             return
         self._counted_skips.add(key)
+        loss: float | None = None
+        loss_reason: str | None = "benefit_unknown"
+        if (
+            isinstance(benefit_eur, (int, float))
+            and not isinstance(benefit_eur, bool)
+            and math.isfinite(benefit_eur)
+        ):
+            if benefit_eur > 0:
+                # Four decimals: a small loss must not round to a false 0.
+                loss = round(float(benefit_eur), 4)
+                loss_reason = None
+            else:
+                loss_reason = "benefit_not_positive"
         self._unprotected_holds.append(
             {
                 "reason": reason,
                 "window_until": window,
-                "estimated_loss_eur": (
-                    round(float(benefit_eur), 2)
-                    if isinstance(benefit_eur, (int, float))
-                    and not isinstance(benefit_eur, bool)
-                    else None
-                ),
+                "estimated_loss_eur": loss,
+                "estimated_loss_reason": loss_reason,
             }
         )
         del self._unprotected_holds[:-UNPROTECTED_HOLDS_MAX]

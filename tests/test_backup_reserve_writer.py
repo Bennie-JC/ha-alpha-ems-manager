@@ -1412,6 +1412,7 @@ def test_unprotected_holds_are_capped_deduped_and_reset_with_the_day() -> None:
         "reason": "hold_too_short",
         "window_until": "w11",
         "estimated_loss_eur": None,
+        "estimated_loss_reason": "benefit_unknown",
     }
     assert writer._real.hold_skips_today["hold_budget_spent"] == 12
     writer._real.roll("d1")
@@ -2517,3 +2518,18 @@ def test_financial_hold_level_floors_to_whole_soc_percent(
     """
     assert effective_reserve(None, 100.0, soc) == expected
     assert effective_reserve(30, 100.0, soc) == expected
+
+
+def test_hold_skip_loss_is_never_a_false_zero() -> None:
+    writer = BackupReserveWriter()
+    writer.note_hold_skip("hold_too_short", "a", "d0", 0.0107)
+    writer.note_hold_skip("hold_too_short", "b", "d0", 0.0)
+    writer.note_hold_skip("hold_too_short", "c", "d0", -0.2)
+    writer.note_hold_skip("hold_too_short", "d", "d0", float("nan"))
+    entries = writer.snapshot()["financial_write_summary"]["unprotected_holds"]
+    assert [(e["estimated_loss_eur"], e["estimated_loss_reason"]) for e in entries] == [
+        (0.0107, None),
+        (None, "benefit_not_positive"),
+        (None, "benefit_not_positive"),
+        (None, "benefit_unknown"),
+    ]
