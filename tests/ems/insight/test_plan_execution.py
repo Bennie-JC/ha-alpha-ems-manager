@@ -292,6 +292,7 @@ def test_signed_bias_and_summary_keys() -> None:
         "executed_basis",
         "hold_divergence",
         "hold_leak",
+        "hold_discharge_commanded",
         "daily_not_executed",
     }
     assert summary["mean_signed_bias_kwh"] == pytest.approx(-0.5, abs=0.02)
@@ -1483,3 +1484,70 @@ def test_modelled_hold_is_counted_as_a_hold_leak_only_with_the_option_off(
     ((action, kwh),) = _modelled_rows(monkeypatch, option, [-0.40])
     quarter = _leak(action=action, planned=kwh, kwh=-0.40).traces[-1]
     assert (hold_leak_kwh(action, quarter) is not None) is leaks
+
+
+# --- hold_discharge_commanded (commanded hold quarters that discharged) -------
+
+
+def _commanded(
+    command=True, action="hold", active=False, kwh=-0.4, reserve=10.0, soc=(69.0, 67.0)
+):
+    trace = pe.PlanExecutionTrace()
+    slot = T0
+    trace.plan(slot, 0.0, no_command=not command, action=action, price=0.3)
+    if command:
+        trace.command(slot, 1.0)
+    for at, pct in ((slot, soc[0]), (slot + pe.QUARTER, soc[1])):
+        trace.sample(
+            at, 0.0, 1000.0, soc_pct=pct, reserve_pct=reserve, hold_active=active
+        )
+    trace.resolve(slot, -1.6, kwh, "integrated", None, 1.0, 1.6)
+    return trace
+
+
+def _commanded_count(trace):
+    day = trace.hold_discharge_commanded()["days"].get(T0.date().isoformat())
+    return 0 if day is None else day["count"]
+
+
+def test_commanded_hold_discharge_is_recorded_and_hold_leak_stays_empty() -> None:
+    trace = _commanded()
+    block = trace.summary()["hold_discharge_commanded"]
+    day = block["days"][T0.date().isoformat()]
+    assert day["count"] == 1 and day["kwh_lost_total"] == pytest.approx(0.4)
+    assert day["quarters"][0]["price_eur_kwh"] == 0.3
+    assert block["kwh_threshold"] == HOLD_LEAK_KWH_THRESHOLD
+    assert _flagged(trace) == 0
+
+
+def test_no_command_hold_leak_is_not_in_the_commanded_record() -> None:
+    trace = _commanded(command=False)
+    assert _flagged(trace) == 1 and _commanded_count(trace) == 0
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"action": "self_consume"},
+        {"active": True},
+        {"kwh": 0.4},
+        {"kwh": -0.05},
+        {"reserve": None},
+        {"soc": (11.0, 10.5)},
+    ],
+)
+def test_commanded_hold_discharge_gates(kwargs) -> None:
+    assert _commanded_count(_commanded(**kwargs)) == 0
+
+
+def test_window_commanded_counts_complete_windows_only() -> None:
+    slots = [T0, T0 + pe.QUARTER]
+    trace = _wl_trace_obj(slots)
+    q = _wl_leak(slots[1], 0.3)
+    trace._hold_commanded[T0.date()] = [q]
+    got = trace.window_commanded(T0.isoformat(), (T0 + 2 * pe.QUARTER).isoformat())
+    assert got.complete and got.quarters == ((slots[1].isoformat(), 0.3, None),)
+    empty = trace.window_commanded(T0.isoformat(), slots[1].isoformat())
+    assert empty.complete and empty.quarters == ()
+    late = trace.window_commanded(T0.isoformat(), (T0 + 3 * pe.QUARTER).isoformat())
+    assert not late.complete and late.reason == pe.REASON_WINDOW_UNRESOLVED
