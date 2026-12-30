@@ -9,8 +9,10 @@ import pytest
 
 from custom_components.alpha_ems_manager.const import HOLD_NOT_EXECUTABLE
 from custom_components.alpha_ems_manager.ems.execution.decision import (
+    CHARGE_TAIL_MIN_KW,
     QuarterDecision,
     as_view,
+    charge_tail_label,
     effective_hold_label,
 )
 
@@ -63,3 +65,42 @@ def test_view_defaults_to_none_and_leaves_action_alone():
         assert labelled[key] == view[key]
     assert labelled["action"] == "hold"
     assert replace(_decision(), hold_reason=None).hold_reason is None
+
+
+@pytest.mark.parametrize(
+    ("readback", "soc"), [(50.0, 50.0), (40.0, 50.0), (None, None)]
+)
+def test_charge_tail_beats_reserve_label(readback, soc):
+    label = effective_hold_label(
+        HOLD_NOT_EXECUTABLE, readback, soc, battery_charge_kw=2.27
+    )
+    assert label == "charge_tail_running"
+    assert as_view(_decision(), label)["effective_hold"] == "charge_tail_running"
+
+
+@pytest.mark.parametrize(
+    ("charge_kw", "expected"),
+    [
+        (None, "hold_by_reserve"),
+        (0.0, "hold_by_reserve"),
+        (CHARGE_TAIL_MIN_KW - 0.01, "hold_by_reserve"),
+        (CHARGE_TAIL_MIN_KW, "charge_tail_running"),
+    ],
+)
+def test_charge_tail_threshold(charge_kw, expected):
+    assert (
+        effective_hold_label(
+            HOLD_NOT_EXECUTABLE, 50.0, 50.0, battery_charge_kw=charge_kw
+        )
+        == expected
+    )
+    assert (
+        effective_hold_label(HOLD_NOT_EXECUTABLE, 40.0, 50.0, battery_charge_kw=None)
+        is None
+    )
+
+
+@pytest.mark.parametrize("hold_reason", [None, "other_hold"])
+def test_charge_tail_needs_hold_not_executable(hold_reason):
+    assert effective_hold_label(hold_reason, 50.0, 50.0, battery_charge_kw=2.27) is None
+    assert charge_tail_label(hold_reason, 2.27) is None

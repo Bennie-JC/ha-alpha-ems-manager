@@ -6238,6 +6238,7 @@ async def test_diagnostics_quarter_decision_shows_effective_hold(
     )
     coordinator.current_quarter_decision = lambda: held
     coordinator.read_soc_percent = lambda: 50.0
+    coordinator.read_battery_charge_kw = lambda: None
     real = coordinator.backup_reserve
     coordinator.backup_reserve = SimpleNamespace(
         fresh_readback_pct=lambda: readback,
@@ -7213,3 +7214,48 @@ async def test_diagnostics_show_remembered_and_held_floor_side_by_side(
     assert block["option"] is True
     assert block["current"]["remembered_floor"] == 45
     assert block["current"]["held_floor"] == 59
+
+
+@pytest.mark.parametrize(
+    ("charge_kw", "expected"),
+    [
+        (2.27, "charge_tail_running"),
+        (0.05, "hold_by_reserve"),
+        (None, "hold_by_reserve"),
+    ],
+)
+async def test_diagnostics_quarter_decision_shows_charge_tail(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, charge_kw, expected
+) -> None:
+    """A charge tail beats the reserve label at the diagnostics site."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.const import HOLD_NOT_EXECUTABLE
+    from custom_components.alpha_ems_manager.ems.execution.decision import (
+        QuarterDecision,
+    )
+
+    coordinator = setup_integration.runtime_data
+    held = QuarterDecision(
+        datetime(2027, 1, 6, 12, 0, tzinfo=UTC),
+        "hold",
+        0.0,
+        "plan_hold",
+        None,
+        0.0,
+        None,
+        hold_reason=HOLD_NOT_EXECUTABLE,
+    )
+    coordinator.current_quarter_decision = lambda: held
+    coordinator.read_soc_percent = lambda: 50.0
+    coordinator.read_battery_charge_kw = lambda: charge_kw
+    real = coordinator.backup_reserve
+    coordinator.backup_reserve = SimpleNamespace(fresh_readback_pct=lambda: 50.0)
+    try:
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    finally:
+        coordinator.backup_reserve = real
+    view = payload["quarter_decision"]
+    assert view["effective_hold"] == expected
+    assert view["action"] == "hold"

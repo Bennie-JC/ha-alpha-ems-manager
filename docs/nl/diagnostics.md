@@ -871,7 +871,7 @@ van de sensoren voor gepland vermogen en beslissingsuitleg) bevat ook `effective
 `hold_by_reserve` als `hold_reason` gelijk is aan `hold_not_executable` en de verse
 terugleeswaarde van de back-upreserve (procent) op of boven de SoC van de batterij (procent)
 ligt, anders `null`. Het is alleen een label voor wat de reserve al doet; `action` blijft
-ongewijzigd en er wordt niets geschreven. In dat geval bevat de weergave ook `display_action` (`hold`) en `display_reason` (`hold_by_reserve`), alleen ter weergave; ze ontbreken anders, en `action` en `reason` blijven de waarden van de bevroren beslissing. Het attribuut `reserve_pct` van de LP-plansensor toont de ondergrens die plan en schrijver gebruiken
+ongewijzigd en er wordt niets geschreven. `effective_hold` is in plaats daarvan `charge_tail_running` ("laden loopt uit") als `hold_reason` gelijk is aan `hold_not_executable` en de batterij nog laadt (minstens 0,1 kW): de vorige laadopdracht is nog niet verlopen (dodemanstimer). Dit gaat voor `hold_by_reserve`, is alleen ter weergave en wijzigt geen actie, aansturing of stop. In het `hold_by_reserve`-geval bevat de weergave ook `display_action` (`hold`) en `display_reason` (`hold_by_reserve`), alleen ter weergave; ze ontbreken anders, en `action` en `reason` blijven de waarden van de bevroren beslissing. Het attribuut `reserve_pct` van de LP-plansensor toont de ondergrens die plan en schrijver gebruiken
 (`write_floor_percent`), niet het beleidsdoel.
 
 `quarter_plan_mismatch` staat naast `quarter_decision` en markeert een verschil voor het
