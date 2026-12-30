@@ -1656,3 +1656,69 @@ def test_quarter_without_record_has_no_first_action_or_count() -> None:
     if trace.traces:
         assert trace.traces[-1].first_planned_action is None
         assert trace.traces[-1].plan_solve_count is None
+
+
+# --- issue #5148: dispatch path recording (diagnostics only)
+def _close_with(note, *, export_kwh=1.0, planned=True):
+    trace = PlanExecutionTrace()
+    if planned:
+        trace.plan(T0, -1.0, grid_export_target_kwh=export_kwh)
+    trace.sample(T0, 1000.0, 0.0)
+    note(trace)
+    return trace.sample(T0 + timedelta(minutes=15), 1000.0, 0.0)
+
+
+def test_note_dispatch_records_path_without_a_clamp() -> None:
+    closed = _close_with(
+        lambda t: t.note_dispatch(
+            T0, "none", 0.0, path="fallback", fallback_reason="no_quarter"
+        )
+    )
+    assert closed.dispatch_path == "fallback"
+    assert closed.dispatch_fallback_reason == "no_quarter"
+    assert closed.dispatch_limit_reason is None
+    assert closed.direction_gate_on_planned_export is False
+    closed = _close_with(lambda t: t.note_dispatch(T0, None, None, path="quarter"))
+    assert closed.dispatch_path == "quarter"
+    assert closed.dispatch_fallback_reason is None
+
+
+def test_positional_call_and_old_rows_read_as_none() -> None:
+    closed = _close_with(lambda t: t.note_dispatch(T0, "grid_limit", -3.0))
+    assert closed.dispatch_limit_reason == "grid_limit"
+    assert closed.dispatch_path is None
+    assert closed.dispatch_fallback_reason is None
+    assert closed.direction_gate_on_planned_export is None
+
+
+def test_direction_gate_on_planned_export_flag() -> None:
+    def gate(t):
+        t.note_dispatch(
+            T0, "direction_gate", 0.0, path="fallback", fallback_reason="no_quarter"
+        )
+
+    assert _close_with(gate).direction_gate_on_planned_export is True
+    assert _close_with(gate, export_kwh=0.0).direction_gate_on_planned_export is False
+    assert _close_with(gate, export_kwh=None).direction_gate_on_planned_export is False
+
+    def other(t):
+        t.note_dispatch(
+            T0, "grid_limit", -3.0, path="fallback", fallback_reason="no_quarter"
+        )
+
+    assert _close_with(other).direction_gate_on_planned_export is False
+
+    def sticky(t):
+        gate(t)
+        t.note_dispatch(T0, "none", 0.0, path="quarter")
+
+    closed = _close_with(sticky)
+    assert closed.direction_gate_on_planned_export is True
+    assert closed.dispatch_path == "quarter"
+
+
+def test_direction_gate_literal_matches_the_dispatch_constant() -> None:
+    from custom_components.alpha_ems_manager.const import DISPATCH_LIMIT_DIRECTION_GATE
+    from custom_components.alpha_ems_manager.ems.insight import plan_execution
+
+    assert plan_execution._DIRECTION_GATE == DISPATCH_LIMIT_DIRECTION_GATE

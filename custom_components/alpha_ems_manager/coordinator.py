@@ -13300,10 +13300,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         executes exactly the beta.26 arithmetic that was proven on the hardware.
         """
         quarter = self._quarter
+        fallback_reason = "no_quarter"
         if quarter is not None:
             progress = self._quarter_progress(now)
             live = self._live_kw()
+            fallback_reason = "no_progress" if progress is None else "no_live_kw"
             if progress is not None and live is not None:
+                fallback_reason = "no_decision"
                 house_kw, pv_kw, _grid_kw = live
                 decision = decide_for_intent(
                     intent=quarter.intent,
@@ -13319,21 +13322,36 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if decision is not None:
                     self._note_quarter_clamp(decision.limited_by)
                     self._note_grid_import_guard(decision)
-                    self._note_dispatch_diagnostics(decision, now)
+                    self._note_dispatch_diagnostics(decision, now, path="quarter")
                     return decision
         decision = self._setpoint_for(
             None if self._carried is None else self._carried.target, now
         )
-        self._note_dispatch_diagnostics(decision, now)
+        self._note_dispatch_diagnostics(
+            decision, now, path="fallback", fallback_reason=fallback_reason
+        )
         return decision
 
-    def _note_dispatch_diagnostics(self, decision: Any, now: datetime) -> None:
-        """Hand the clamp of this tick to the quarter history (diagnostics only)."""
+    def _note_dispatch_diagnostics(
+        self,
+        decision: Any,
+        now: datetime,
+        *,
+        path: str,
+        fallback_reason: str | None = None,
+    ) -> None:
+        """Hand the clamp and path of this tick to the quarter history.
+
+        Diagnostics only: the path and the reason the run-level fallback ran are
+        tick-level facts, so they are passed in rather than read off ``decision``.
+        """
         try:
             self.ems_shadow.plan_execution.note_dispatch(
                 now,
                 getattr(decision, "limited_by", None),
                 getattr(decision, "calculated_kw", None),
+                path=path,
+                fallback_reason=fallback_reason,
             )
         except Exception:
             _LOGGER.debug("dispatch clamp note failed", exc_info=True)

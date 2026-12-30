@@ -273,6 +273,9 @@ HISTORY_FIELDS = {
     "battery_kwh",
     "dispatch_limit_reason",
     "dispatch_pre_clamp_kw",
+    "dispatch_path",
+    "dispatch_fallback_reason",
+    "direction_gate_on_planned_export",
 }
 
 
@@ -991,6 +994,9 @@ async def test_old_format_row_without_the_keys_still_loads(
         "battery_kwh",
         "dispatch_limit_reason",
         "dispatch_pre_clamp_kw",
+        "dispatch_path",
+        "dispatch_fallback_reason",
+        "direction_gate_on_planned_export",
     ):
         del old[key]
     new = history_entry(
