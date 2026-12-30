@@ -845,6 +845,11 @@ def test_fallback_card_is_gated_on_unconfirmed_tariffs_and_names_the_fields():
     assert card["title"] == TITLES["en"]["card_fallback_active"]
 
 
+def test_fallback_card_titles_are_neutral():
+    assert TITLES["nl"]["card_fallback_active"] == "Veilige terugvalstand"
+    assert TITLES["en"]["card_fallback_active"] == "Safe fallback"
+
+
 def test_fallback_card_texts_exist_in_en_and_nl():
     for key in (
         "card_fallback_active",
@@ -852,6 +857,7 @@ def test_fallback_card_texts_exist_in_en_and_nl():
         "fallback_label_status",
         "fallback_label_reasons",
         "fallback_label_behaviour",
+        "fallback_inactive_text",
     ):
         assert TITLES["en"][key] and TITLES["nl"][key]
         assert TITLES["nl"][key] != TITLES["en"][key]
@@ -879,7 +885,23 @@ def test_fallback_card_renders_only_while_tariffs_are_unconfirmed():
     assert TITLES["en"]["fallback_active_text"] in shown
     assert "unconfirmed_supplier_profile, x" in shown
     assert "missing" in shown and "block_arbitrage" in shown
-    assert _render_fallback({"tariffs_confirmed": True}) == ""
+    # AC-1: confirmed tariffs render the status line, never an empty body.
+    confirmed = _render_fallback({"tariffs_confirmed": True})
+    assert confirmed == TITLES["en"]["fallback_inactive_text"]
+    assert confirmed == "Not active: the tariffs are confirmed."
+
+
+def test_fallback_card_nl_status_line_when_tariffs_confirmed():
+    from custom_components.alpha_ems_manager.dashboard.generator import _fallback_card
+
+    card = _fallback_card("sensor.x", lambda k: TITLES["nl"][k])
+    out = (
+        Environment()
+        .from_string(card["content"])
+        .render(state_attr=lambda _e, n: {"tariffs_confirmed": True}.get(n))
+    )
+    assert out.strip() == "Niet actief: de tarieven zijn bevestigd."
+    assert card["title"] == "Veilige terugvalstand"
 
 
 def test_decision_attributes_carry_the_gate_fields_json_serialisable():

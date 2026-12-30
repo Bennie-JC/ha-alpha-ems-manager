@@ -1161,7 +1161,7 @@ def registry_resolver(registry_entries: Iterable[Any], entry_id: str) -> Resolve
 
 
 def _fallback_card(explanation: str | None, t: TitleLookup) -> dict[str, Any] | None:
-    """The safe-fallback indicator, rendered only while tariffs are unconfirmed."""
+    """The safe-fallback card: details if tariffs are unconfirmed, else a status."""
     if explanation is None:
         return None
     content = _fill(
@@ -1169,9 +1169,10 @@ def _fallback_card(explanation: str | None, t: TitleLookup) -> dict[str, Any] | 
         "@TEXT@\n\n**@L_STATUS@:** {{ state_attr('@E@', 'tariff_status') }}\n\n"
         "**@L_REASONS@:** {{ state_attr('@E@', 'gate_reasons') | join(', ') }}\n\n"
         "**@L_BEHAVIOUR@:** {{ state_attr('@E@', 'safe_behaviour') }}"
-        "{% endif %}",
+        "{% else %}@INACTIVE@{% endif %}",
         {
             "E": explanation,
+            "INACTIVE": t("fallback_inactive_text"),
             "TEXT": t("fallback_active_text"),
             "L_STATUS": t("fallback_label_status"),
             "L_REASONS": t("fallback_label_reasons"),

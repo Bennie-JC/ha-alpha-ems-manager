@@ -54,7 +54,8 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5042: euro amounts in the six-figure cells (money format).
 #: Updated for #5060: the decision card headlines the executed action.
 #: Updated for #5046: payback reason texts in the investment and payback cards.
-FULL_HASH = "2cc6747a44bd632b5712a634d7d2256cb6998dcc76af1ed57a562b5544377c42"
+#: Updated for #5047: fallback card status line and neutral title.
+FULL_HASH = "93160f04990d3adb4f2ddf14873e41853de2e8d2fcf1e6819ad3408193464152"
 
 
 class _Entry:
