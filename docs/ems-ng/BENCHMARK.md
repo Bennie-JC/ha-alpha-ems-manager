@@ -101,6 +101,26 @@ python scripts/benchmark_fixed.py manifest-hash --manifest benchmarks/fixed-2026
 5. Read the history file: the new row has the version, the commit, the manifest
    hash, the results per strategy and `runtime_s`.
 
+## History row fields
+
+`eur_per_year` is the net energy cost including wear, in EUR per year (lower is
+better). Every per-strategy field is a dict keyed by strategy (`S0`, `S1`, `S3`
+for the planner, and so on):
+
+- `eur_per_year`, `cycles`, `wear_eur`: as reported by the harness
+  (`total_cost_eur` includes wear).
+- `net_before_wear_eur_per_year`: the net energy cost before wear, defined as
+  `eur_per_year[s] - wear_eur[s]` (the wear is inside `eur_per_year`).
+- `dc_kwh_charged`, `dc_kwh_discharged`: battery DC kWh per year.
+- `net_eur_by_month`: `{"YYYY-MM": EUR}`, net energy cost including wear.
+- `regime`: copied from the manifest. `input_hashes`: `{role: sha256}` of the
+  manifest inputs (hashes only).
+
+An optional field (the DC and monthly ones) that the harness emits for no
+strategy is `null` as a whole; when it is emitted for some strategies the
+others are `null`, never 0. Rows written before these fields existed stay
+valid; readers treat the new fields as optional.
+
 ## Manifest versioning and tariffs
 
 The tariff hashes in a manifest are recorded per baseline version (beta.113 and
