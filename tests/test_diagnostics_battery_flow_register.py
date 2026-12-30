@@ -200,6 +200,11 @@ def test_fields_are_documented() -> None:  # AC-8
             "quarters_unrecorded",
             "unrecorded_reasons",
             "loss_unrecorded_reasons",
+            "unrecorded_quarter_list",
+            "unrecorded_quarter_list_total",
+            "unrecorded_quarter_list_truncated",
+            "quarter_start",
+            "raw_charge_kwh",
             "no_record",
             "unspecified",
             "energy_reference_kwh",
@@ -525,3 +530,58 @@ def test_year_fields_unchanged_by_days() -> None:  # AC-7
     assert block["grid_charge_kwh"] == 1.0
     assert block["quarters_recorded"] == 1
     assert block["quarters_expected"] == 8
+
+
+def test_unrecorded_quarter_list_names_gaps_with_reasons_and_raw_charge() -> None:
+    empty = _entry(None, None, None, None)
+    data = {
+        "2027-03-12": {
+            "10:00": _lentry(0.1),  # complete: not listed
+            "10:15": {**empty, "reason": "unknown_flow"},
+            "10:30": _lentry(None),  # flows known, loss unknown
+            # 10:45 .. 11:45 have no record
+        }
+    }
+    history = {"2027-03-12": {"10:15": _hist(0.4), "10:30": _hist(1.5)}}
+    block = _block(data, history=history)
+    rows = block["unrecorded_quarter_list"]
+    assert [r["quarter_start"] for r in rows][:2] == [
+        "2027-03-12T09:15:00+00:00",
+        "2027-03-12T09:30:00+00:00",
+    ]
+    assert rows[0] == {
+        "quarter_start": "2027-03-12T09:15:00+00:00",
+        "flows_recorded": False,
+        "loss_recorded": False,
+        "reasons": ["unknown_flow"],
+        "raw_charge_kwh": 0.4,
+    }
+    assert rows[1]["flows_recorded"] is True
+    assert rows[1]["loss_recorded"] is False
+    assert rows[1]["reasons"] == ["unspecified"]
+    assert rows[1]["raw_charge_kwh"] == 1.5
+    assert rows[2]["reasons"] == ["no_record"]
+    assert rows[2]["flows_recorded"] is False
+    assert rows[2]["raw_charge_kwh"] is None
+    assert block["unrecorded_quarter_list_total"] == 7
+    assert block["unrecorded_quarter_list_truncated"] is False
+    assert sum(not r["flows_recorded"] for r in rows) == block["quarters_unrecorded"]
+
+
+def test_unrecorded_quarter_list_keeps_the_newest_48() -> None:
+    now = datetime(2027, 3, 13, 0, 0, tzinfo=TZ)  # last closed 23:45
+    block = _block({"2027-03-12": {"00:00": _entry()}}, now)
+    rows = block["unrecorded_quarter_list"]
+    assert block["quarters_expected"] == 96
+    assert block["unrecorded_quarter_list_total"] == 96  # all lack a loss
+    assert block["unrecorded_quarter_list_truncated"] is True
+    assert len(rows) == 48
+    assert rows[-1]["quarter_start"] == "2027-03-12T22:45:00+00:00"  # 23:45 local
+    assert rows[0]["quarter_start"] == "2027-03-12T11:00:00+00:00"
+    assert block["quarters_unrecorded"] == 95
+
+
+def test_unrecorded_quarter_list_default_without_quarters() -> None:
+    for block in (_block({}), _battery_flow_register_block(SimpleNamespace(), NOW)):
+        assert block["unrecorded_quarter_list"] == []
+        assert block["unrecorded_quarter_list_truncated"] is False
