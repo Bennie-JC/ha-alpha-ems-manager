@@ -42,6 +42,7 @@ _OPTION_FIELDS = (
     "execution_hold_after_charge_stop",
     "execution_open_row_refresh",
     "open_row_for_published_grid_charge",
+    "start_cooldown_after_stage_a_hold_exempt",
     "export_running_quarter_row",
     "deadman_review_after_stop_guard",
     "execution_safe_start_order",

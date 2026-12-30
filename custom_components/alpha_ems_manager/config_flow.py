@@ -229,6 +229,7 @@ from .const import (
     CONF_SELECTED_SOLCAST_SITE_IDS,
     CONF_SERIALIZE_CONTROL_WRITES,
     CONF_SOLCAST_ENTRY_ID,
+    CONF_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
     CONF_STEERING,
     CONF_SUPPLIER_ID,
     CONF_TARIFF_RULES_FROM,
@@ -341,6 +342,7 @@ from .const import (
     DEFAULT_ROOM_OVERRIDE_MINUTES,
     DEFAULT_ROOM_STAGE,
     DEFAULT_SERIALIZE_CONTROL_WRITES,
+    DEFAULT_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
     DEFAULT_STEERING,
     DEFAULT_SUPPLIER_ID,
     DEFAULT_TAX_REDUCTION_EUR_YEAR,
@@ -3074,6 +3076,16 @@ def _control_mode_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
             default=current(
                 CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
                 DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
+            default=current(
+                CONF_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
+                DEFAULT_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
             )
             is True,
         )

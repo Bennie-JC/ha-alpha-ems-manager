@@ -679,6 +679,17 @@ niet voor nodig.
 
 Reservevloer, de eigen 10 % ontlaadgrens van de omvormer en de omvormerregisters worden nooit gewijzigd.
 
+### Herstart na plan-hold zonder afkoeltijd (`start_cooldown_after_stage_a_hold_exempt`)
+
+**Standaard: uit.** Geavanceerde opties. Mode: off by default (option start_cooldown_after_stage_a_hold_exempt).
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: een start na een eigen stop wordt tot 900 s geweigerd met `cooldown`, behalve na een `window_ended`-stop in het volgende venster. |
+| **AAN** | Een start in dezelfde richting binnen hetzelfde kwartier na een stop met reden `stage_a_hold` wordt niet door de afkoeltijd geweigerd. Een richtingswissel, een vermogensverhoging en elke andere stopreden blijven onder de afkoeltijd. |
+
+De eigen 10 % ontlaadgrens van de omvormer en de omvormerregisters worden nooit gewijzigd.
+
 ### Exportrij lopend kwartier (`export_running_quarter_row`)
 
 **Standaard: aan (noodschakelaar).** Geavanceerde opties. Een opgeslagen configuratie zonder de sleutel telt als aan; een expliciete uit herstelt het gedrag van beta.117. Vereist `execution_single_authority`.

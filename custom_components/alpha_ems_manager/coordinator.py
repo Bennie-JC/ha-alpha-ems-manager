@@ -307,6 +307,7 @@ from .const import (
     CONF_SELECTED_SOLCAST_SITE_IDS,
     CONF_SERIALIZE_CONTROL_WRITES,
     CONF_SOLCAST_ENTRY_ID,
+    CONF_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
     CONF_STEERING,
     CONF_SUPPLIER_ID,
     CONF_TARIFF_RULES_FROM,
@@ -401,6 +402,7 @@ from .const import (
     DEFAULT_QUARTER_HANDOVER_CONTINUES,
     DEFAULT_QUARTER_START_SAME_TICK,
     DEFAULT_SERIALIZE_CONTROL_WRITES,
+    DEFAULT_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
     DEFAULT_STEERING,
     DEFAULT_WRITE_BUDGET_CONSTRAINT,
     DISPATCH_LIMIT_GRID_IMPORT_LIMIT,
@@ -2512,6 +2514,11 @@ class SourceConfig:
     open_row_for_published_grid_charge: bool = (
         DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE
     )
+    #: A same-direction restart in the same window after a stage_a_hold stop skips
+    #: the start cooldown (P-2529, default off).
+    start_cooldown_after_stage_a_hold_exempt: bool = (
+        DEFAULT_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT
+    )
     #: The running quarter's export row follows the LP plan view (default on, #4940).
     export_running_quarter_row: bool = DEFAULT_EXPORT_RUNNING_QUARTER_ROW
     #: Do not judge a short dead-man write once a stop/rest write followed it or the
@@ -2823,6 +2830,13 @@ class SourceConfig:
                 value(
                     CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
                     DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
+                )
+                is True
+            ),
+            start_cooldown_after_stage_a_hold_exempt=(
+                value(
+                    CONF_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
+                    DEFAULT_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
                 )
                 is True
             ),
@@ -26673,6 +26687,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ``window_ended`` (#2113): a planned run carried over a window boundary is
         not flapping, and refusing it loses up to most of the new window. The
         start still re-arms the cooldown once it lands.
+
+        With the option ``start_cooldown_after_stage_a_hold_exempt`` a same-direction
+        start in the same window after a ``stage_a_hold`` stop is exempt as well
+        (P-2529).
         """
         last_start = getattr(self, "_last_cooldown_start", None)
         if last_start is None:
@@ -26687,6 +26705,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             last_stop_reason=None if last_stop is None else last_stop[0],
             last_stop_at=None if last_stop is None else last_stop[1],
             last_campaign_end_at=getattr(self, "_last_campaign_end_at", None),
+            allow_after_stage_a_hold=(
+                getattr(self.config, "start_cooldown_after_stage_a_hold_exempt", False)
+                is True
+            ),
         ):
             return None
         return (now - last_start).total_seconds()

@@ -1406,6 +1406,12 @@ DEFAULT_EXECUTION_OPEN_ROW_REFRESH: Final = False
 #: (P-2528, default off).
 CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE: Final = "open_row_for_published_grid_charge"
 DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE: Final = False
+#: A same-direction restart in the same window after a stage_a_hold stop is not
+#: refused by the start cooldown (P-2529, default off).
+CONF_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT: Final = (
+    "start_cooldown_after_stage_a_hold_exempt"
+)
+DEFAULT_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT: Final = False
 #: Running-quarter export row (#4940, director decision D-0541): a replan reaches the
 #: frozen schedule one quarter late (the newest publication opens one interval from
 #: now), so its export row for the quarter that is running by then stayed frozen as
