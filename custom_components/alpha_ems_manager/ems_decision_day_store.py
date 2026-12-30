@@ -40,6 +40,11 @@ from .ems.insight.decision_row import normalise_holds
 
 _LOGGER = logging.getLogger(__name__)
 
+#: Distinct reasons kept per gap kind (and distinct kinds per day).
+MAX_GAP_REASONS_PER_KIND = 16
+MAX_GAP_KEY_CHARS = 48
+GAP_OVERFLOW = "other"
+
 
 def _size(obj: Any) -> int:
     """Return the compact serialised size in bytes."""
@@ -173,6 +178,41 @@ class DecisionDayStore:
         merged["holds"] = capped
         if merged == existing:
             return True
+        return self._commit(day, merged)
+
+    def add_gap_count(self, day: str, kind: str, reason: str) -> bool:
+        """Count one dispatch gap record of ``kind``/``reason`` on ISO ``day``.
+
+        The count is the true number per local day (the coordinator's record list
+        is capped). A day without a row gets a stub with ``date``, ``schema`` and
+        ``gap_counts``; the close-of-day row only fills ``None`` fields, so the
+        counts are never overwritten. At most ``MAX_GAP_REASONS_PER_KIND``
+        distinct reasons (and kinds) are kept, the overflow counts under ``other``.
+        """
+        date.fromisoformat(day)
+        if self._read_only:
+            return False
+        existing = self._days.get(day)
+        if existing is None:
+            if day < self._cutoff(day):
+                return False
+            merged: dict[str, Any] = {"date": day, "schema": ROW_SCHEMA}
+        else:
+            merged = dict(existing)
+        counts = {
+            k: dict(v)
+            for k, v in (merged.get("gap_counts") or {}).items()
+            if isinstance(v, dict)
+        }
+        kind = str(kind)[:MAX_GAP_KEY_CHARS]
+        reason = str(reason)[:MAX_GAP_KEY_CHARS]
+        if kind not in counts and len(counts) >= MAX_GAP_REASONS_PER_KIND:
+            kind = GAP_OVERFLOW
+        reasons = counts.setdefault(kind, {})
+        if reason not in reasons and len(reasons) >= MAX_GAP_REASONS_PER_KIND:
+            reason = GAP_OVERFLOW
+        reasons[reason] = int(reasons.get(reason, 0)) + 1
+        merged["gap_counts"] = counts
         return self._commit(day, merged)
 
     def _commit(self, day: str, merged: dict[str, Any]) -> bool:

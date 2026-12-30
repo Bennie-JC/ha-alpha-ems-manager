@@ -421,9 +421,11 @@ def write_decision_row(coord: Any, day: date | str) -> bool:
         sections = (evidence.get_day(iso) if evidence is not None else None) or {}
         finance = getattr(coord, "finance_day_store", None)
         finance_row = finance.get_row(iso) if finance is not None else None
-        row = build_decision_row(
-            iso, sections, finance_row, _decision_external(coord, local)
-        )
+        external = _decision_external(coord, local)
+        stored = store.get_row(iso) or {}
+        if isinstance(stored.get("gap_counts"), dict):
+            external["gap_counts"] = stored["gap_counts"]  # stored count only
+        row = build_decision_row(iso, sections, finance_row, external)
         return bool(store.put_row(iso, row))
     except Exception:
         _LOGGER.warning("Decision row of %s not written", day, exc_info=True)

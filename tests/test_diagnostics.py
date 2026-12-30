@@ -7251,9 +7251,13 @@ async def test_evening_hold_probe_reaches_the_diagnostics_payload(
 def test_decision_row_key_set_pins_the_charged_total() -> None:
     from custom_components.alpha_ems_manager.ems.insight import decision_row as dr
 
-    assert dr.SCHEMA == 4
-    assert dr.FIELDS[-1] == "battery_charged_total_kwh"
-    assert len(dr.FIELDS) == len(set(dr.FIELDS)) == 31
+    assert dr.SCHEMA == 5
+    assert dr.FIELDS[-3:] == (
+        "battery_charged_total_kwh",
+        "gap_counts",
+        "error_register",
+    )
+    assert len(dr.FIELDS) == len(set(dr.FIELDS)) == 33
 
 
 def test_start_refused_gap_record_key_set_and_ring_size_are_pinned() -> None:
