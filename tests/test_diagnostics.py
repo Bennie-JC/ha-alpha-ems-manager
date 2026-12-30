@@ -6238,6 +6238,7 @@ async def test_diagnostics_quarter_decision_shows_effective_hold(
     )
     coordinator.current_quarter_decision = lambda: held
     coordinator.read_soc_percent = lambda: 50.0
+    coordinator.read_battery_charge_kw = lambda: None
     real = coordinator.backup_reserve
     coordinator.backup_reserve = SimpleNamespace(
         fresh_readback_pct=lambda: readback,
