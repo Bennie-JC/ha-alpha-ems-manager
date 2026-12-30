@@ -345,3 +345,60 @@ async def test_timer_still_frozen_after_the_settle_time_stops(
         hass, coordinator, live_surface, hour=11, minute=1, second=50
     )
     assert _stop_reason(report) == EXECUTION_STOP_TIMER_NOT_REFRESHED
+
+
+# AC-7: the 15:45Z sequence through the real control report --------------------
+
+
+async def test_replay_15_45_fresh_run_reads_back_the_other_step_twice(
+    hass, config_data, source_entities, frank, live_surface
+) -> None:
+    """A fresh run writes 3.0 min and reads back 2.5 min on both attempts.
+
+    The 15:45Z ``safety`` stop followed exactly this read-back. With the #5193
+    pair acceptance the other step of the pair is a landed write, also when the
+    run has no previous step, so nothing may stop: no ``safety``, no
+    ``readback_mismatch``, no error state, and the campaign carries on into the
+    next quarter. The live charge harness stands in for the export campaign
+    (the step is the same dead-man write on both).
+    """
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        DISPATCH_DURATION,
+    )
+
+    from .test_beta24_live_charge import owned_live_charge, step_once
+
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    run_id = coordinator._owned_run_id()
+    # The 15:45 renewal left the 2.5 min step; the run has no previous step yet.
+    helper = hass.states.get(DISPATCH_DURATION)
+    hass.states.async_set(DISPATCH_DURATION, "2.5", dict(helper.attributes))
+    coordinator._deadman_run_steps = None
+    apply = live_surface._apply
+
+    def lagging_readback(call, value: str) -> None:
+        apply(call, value)
+        if call.data["entity_id"] == DISPATCH_DURATION and float(value) == 3.0:
+            # The timer re-armed, but every read-back shows the other step.
+            state = hass.states.get(DISPATCH_DURATION)
+            hass.states.async_set(DISPATCH_DURATION, "2.5", dict(state.attributes))
+
+    live_surface._apply = lagging_readback
+    stops_before = len(coordinator._recent_stops)
+    reports = [
+        await step_once(hass, coordinator, live_surface, hour=11, minute=m)
+        for m in (1, 2, 15)
+    ]
+    written = [float(c.data["value"]) for c in live_surface.steps_of(DISPATCH_DURATION)]
+    assert 3.0 in written, written
+    assert hass.states.get(DISPATCH_DURATION).state == "2.5"
+    for report in reports:
+        assert report.get("state") != "error", report.get("execution")
+        assert _stop_reason(report) is None, report.get("execution")
+    accepted = list(getattr(coordinator, "_readback_alternation_accepted", []))
+    assert any(
+        r["expected_duration"] == 3.0 and r["got_duration"] == 2.5 for r in accepted
+    ), accepted
+    assert not coordinator._readback_failed_last_send
+    assert list(coordinator._recent_stops)[stops_before:] == []
+    assert coordinator._owned_run_id() == run_id
