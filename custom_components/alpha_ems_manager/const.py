@@ -3752,6 +3752,7 @@ NG_ACTION_OPTIONS: Final = (
     "curtail",
     "self_consume",
     "native",
+    "export",
 )
 NG_STRATEGY_OPTIONS: Final = ("lp", "dp", "native", "off")
 NG_FALLBACK_REASON_OPTIONS: Final = (

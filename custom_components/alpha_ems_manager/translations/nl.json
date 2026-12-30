@@ -2089,7 +2089,8 @@
           "hold": "Vasthouden",
           "curtail": "Begrenzen",
           "self_consume": "Eigen verbruik",
-          "native": "Eigen modus omvormer"
+          "native": "Eigen modus omvormer",
+          "export": "Exporteren"
         },
         "state_attributes": {
           "held_at_reserve": {

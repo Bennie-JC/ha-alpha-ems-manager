@@ -2089,7 +2089,8 @@
           "hold": "Hold",
           "curtail": "Curtail",
           "self_consume": "Self-consume",
-          "native": "Inverter own mode"
+          "native": "Inverter own mode",
+          "export": "Export"
         },
         "state_attributes": {
           "held_at_reserve": {
