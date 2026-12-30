@@ -4651,7 +4651,14 @@ PAYBACK_WINDOW_KEYS = (
     "needed_days",
     "invested_on",
 )
-PAYBACK_WINDOW_DAY_KEYS = ("date", "complete", "incomplete_minutes", "reasons")
+PAYBACK_WINDOW_DAY_KEYS = (
+    "date",
+    "complete",
+    "incomplete_minutes",
+    "covered_share",
+    "counts_for_payback",
+    "reasons",
+)
 
 
 def _payback_day(day: str, minutes: float, reasons: dict | None):
@@ -4685,7 +4692,24 @@ def test_payback_window_block_has_exactly_the_documented_keys() -> None:
     assert all(tuple(d) == PAYBACK_WINDOW_DAY_KEYS for d in block["days"])
     assert block["days"][1]["reasons"] == {"measurement_gap": 40.0}
     assert block["days"][0]["reasons"] == {}
+    assert block["days"][0]["covered_share"] == 1.0
+    assert block["days"][1]["covered_share"] == round(1 - 40 / 1440, 4)
+    assert block["days"][1]["counts_for_payback"] is True
+    assert block["complete_days"] == block["sample_days"] == 2
     json.dumps(block)
+
+
+def test_payback_window_block_95_percent_rule() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import _payback_window_block
+
+    days = [
+        _payback_day("2027-01-01", 72.0, {"measurement_gap": 72.0}),
+        _payback_day("2027-01-02", 86.0, {"measurement_gap": 86.0}),
+        _payback_day("2027-01-03", 5.0, {"unpriced_quarter": 5.0}),
+    ]
+    block = _payback_window_block(_payback_coordinator(days))
+    assert [d["counts_for_payback"] for d in block["days"]] == [True, False, False]
+    assert block["complete_days"] == block["sample_days"] == 1
 
 
 def test_payback_window_reasons_remainder_and_older_days() -> None:
@@ -4693,7 +4717,7 @@ def test_payback_window_reasons_remainder_and_older_days() -> None:
 
     days = [
         _payback_day("2027-01-01", 50.0, {"unpriced_quarter": 15.0}),
-        _payback_day("2027-01-02", 30.0, None),  # sealed before the field
+        _payback_day("2027-01-02", 100.0, None),  # sealed before the field
         _payback_day("2027-01-03", 0.0, None),
     ]
     block = _payback_window_block(_payback_coordinator(days))
@@ -4702,7 +4726,7 @@ def test_payback_window_reasons_remainder_and_older_days() -> None:
         "unpriced_quarter": 15.0,
         "unattributed": 35.0,
     }
-    assert by_date["2027-01-02"]["reasons"] == {"unattributed": 30.0}
+    assert by_date["2027-01-02"]["reasons"] == {"unattributed": 100.0}
     assert by_date["2027-01-03"]["reasons"] == {}
     assert block["complete_days"] == 1
 

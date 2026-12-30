@@ -839,7 +839,7 @@ The per-device payback sensors (for example `payback_battery`) stay `unknown` wi
 days in the trailing window, the count compared with the minimum) and `needed_days` (30)
 in their attributes, so you can see the progress. `complete_days` repeats `sample_days`;
 `incomplete_day_details` lists at most the last 31 sealed days with missing minutes (`date`,
-`incomplete_minutes`, `reason`, `counts_for_payback`). No early estimate is shown.
+`incomplete_minutes`, `reason`, `covered_share`, `counts_for_payback`; a day with at least 95% coverage and no unpriced minute counts). No early estimate is shown.
 
 The payback sensors also carry `payback_seasonal_days`, `payback_seasonal_reason` and
 `payback_seasonal_basis`: the same payback with the trailing mean multiplied by a seasonal

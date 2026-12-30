@@ -5418,7 +5418,12 @@ def _payback_window_block(coordinator: Any) -> dict[str, Any]:
     """
     try:
         from .const import ROI_MIN_SAMPLE_DAYS, ROI_TRAILING_LONG_DAYS
-        from .sensor_provider import _investment_date, battery_sealed_days
+        from .sensor_provider import (
+            _investment_date,
+            battery_sealed_days,
+            day_counts_for_payback,
+            payback_day_coverage,
+        )
 
         invested_on = _investment_date(coordinator, "battery")
         counted = tuple(
@@ -5426,7 +5431,7 @@ def _payback_window_block(coordinator: Any) -> dict[str, Any]:
             for d in (battery_sealed_days(coordinator) or ())
             if invested_on is None or d.date >= invested_on.isoformat()
         )
-        complete = [d for d in counted if d.complete]
+        complete = [d for d in counted if day_counts_for_payback(d)]
         window = complete[-ROI_TRAILING_LONG_DAYS:]
         # Within the cap every counted day is listed (incomplete ones included);
         # beyond it the listing starts at the oldest day of the window.
@@ -5438,6 +5443,8 @@ def _payback_window_block(coordinator: Any) -> dict[str, Any]:
                     "date": d.date,
                     "complete": bool(d.complete),
                     "incomplete_minutes": float(d.incomplete_minutes),
+                    "covered_share": round(payback_day_coverage(d), 4),
+                    "counts_for_payback": day_counts_for_payback(d),
                     "reasons": _payback_window_reasons(d),
                 }
                 for d in listed

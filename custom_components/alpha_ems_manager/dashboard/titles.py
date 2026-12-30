@@ -299,7 +299,7 @@ TITLES: dict[str, dict[str, str]] = {
         "payback_reason_battery_investment_not_configured": "Er is geen batterij-investering ingesteld en de optie om die te eisen staat aan, dus er is geen rendement of terugverdientijd om te tonen.",  # noqa: E501
         "payback_reason_no_realised_source": "Dit apparaat heeft nog geen geregistreerde bron voor gerealiseerd voordeel (bijvoorbeeld een apparaat in schaduwmodus, waar de afrekening geen besparing is), dus er is geen terugverdientijd om te tonen.",  # noqa: E501
         "payback_reason_insufficient_history": "Er zijn minder dan 30 volledige dagen gemeten rendement, dus er is nog geen terugverdientijd om te tonen.",  # noqa: E501
-        "payback_complete_days": "@CD@ van @ND@ volledige dagen",
+        "payback_complete_days": "@CD@ van @ND@ dagen met minstens 95% dekking",
         "payback_incomplete_measurement_gap": "meetgat (bijv. herstart)",
         "payback_incomplete_unpriced_quarter": "kwartier zonder prijs",
         "payback_incomplete_unattributed": "oorzaak onbekend",
@@ -576,7 +576,7 @@ TITLES: dict[str, dict[str, str]] = {
         "payback_reason_battery_investment_not_configured": "No battery investment is set and the option to require one is on, so there is no return or payback to show.",  # noqa: E501
         "payback_reason_no_realised_source": "This device has no registered realised-benefit source yet (for example a device in shadow mode, where its settlement is not a saving), so there is no payback to show.",  # noqa: E501
         "payback_reason_insufficient_history": "Fewer than 30 complete days of measured return are available, so there is no payback to show yet.",  # noqa: E501
-        "payback_complete_days": "@CD@ of @ND@ complete days",
+        "payback_complete_days": "@CD@ of @ND@ days with at least 95% coverage",
         "payback_incomplete_measurement_gap": "measurement gap (e.g. restart)",
         "payback_incomplete_unpriced_quarter": "quarter without a price",
         "payback_incomplete_unattributed": "cause unknown",

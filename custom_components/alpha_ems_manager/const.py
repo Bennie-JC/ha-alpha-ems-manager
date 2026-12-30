@@ -3400,6 +3400,13 @@ WEAR_SOURCE_FLOOR: Final = "floor"
 ROI_MIN_SAMPLE_DAYS: Final = 30
 ROI_TRAILING_SHORT_DAYS: Final = 30
 ROI_TRAILING_LONG_DAYS: Final = 90
+#: A sealed day counts for the payback window when its measurement coverage
+#: (``1 - incomplete_minutes / PAYBACK_DAY_MINUTES``) is at least this share and
+#: it has no ``unpriced_quarter`` minute (reporting only, not a user option).
+PAYBACK_MIN_DAY_COVERAGE: Final = 0.95
+#: Minutes of a day for the coverage share; a DST day (1380 or 1500 minutes) is
+#: approximated with 1440.
+PAYBACK_DAY_MINUTES: Final = 1440.0
 
 #: How many past days one sealing pass may ask the forecast history to make
 #: reachable, oldest first. beta.50.
