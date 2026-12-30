@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- While an execution target is active (`prepared` or `running`, `grid_charge` or `net_export`), planned battery power, next action and decision explanation show that target instead of the LP quarter row; `display_source`, `target_intent` and `target_power_kw` are added then (display only) (#5186).
 - Skipped-hold entries report `estimated_loss_eur` in four decimals and `null` with `estimated_loss_reason` instead of a false 0 (display/diagnostics only) (#5172).
 - Docs name where `quarter_history`, `quarter_decision`, `economic_action` and the skip report intentionally differ (#5172).
 - `hold_gate_comparison.latest_decisions` also records refused and no-write holds with `outcome` and `reason` (record only) (#5169).

@@ -284,6 +284,7 @@ from .ems.insight.accounting import equivalent_cycles
 from .ems.insight.decision_benefit import NO_ALTERNATIVE_REASON
 from .ems.insight.decision_text import (
     HELD_OVERRIDE_ACTIONS,
+    HOLD_ALTERNATIVE,
     SELF_CONSUME_ALTERNATIVE,
     DecisionExplanation,
     explain_native_mode,
@@ -722,6 +723,10 @@ def _last_known_intent(coordinator: AlphaEmsCoordinator) -> str:
 
 
 def _ng_next_action_normal(coordinator: AlphaEmsCoordinator) -> str | None:
+    target = _active_target(coordinator)
+    if target is not None:
+        # Display only: the executing target outranks the LP quarter row.
+        return _LP_INTENT_ACTION[target["intent"]]
     if _lp_not_steering(coordinator):
         return "hold" if _reserve_held(coordinator) is True else "native"
     lp_view = getattr(coordinator, "lp_plan_view", None)
@@ -902,7 +907,52 @@ _HOLD_NOT_EXECUTED_TEXT_NL = (
 )
 
 
+def _target_explanation(
+    coordinator: AlphaEmsCoordinator, target: dict[str, Any]
+) -> DecisionExplanation:
+    """Explain the executing target (display only), keeping the stored facts."""
+    found = getattr(coordinator, "decision_explanation", None)
+    found = found if isinstance(found, DecisionExplanation) else None
+    export = target["intent"] == EXECUTION_INTENT_NET_EXPORT
+    power = target.get("power_kw")
+    shown = "" if power is None else f" ({abs(power):.1f} kW)"
+    how_en = "exporting to the grid" if export else "charging from the grid"
+    how_nl = "exporteert naar het net" if export else "laadt van het net"
+    en = (
+        f"Now: the battery is {how_en}{shown}. "
+        "The active execution target takes precedence over the LP quarter row."
+    )
+    nl = (
+        f"Nu: de batterij {how_nl}{shown.replace('.', ',')}. "
+        "Het actieve uitvoeringsdoel gaat voor op de LP-kwartierrij."
+    )
+    action = _LP_INTENT_ACTION[target["intent"]]
+    if found is not None:
+        return replace(
+            found,
+            action=action,
+            text_en=en,
+            text_nl=nl,
+            text_full_en=en,
+            text_full_nl=nl,
+        )
+    return DecisionExplanation(
+        action=action,
+        text_en=en,
+        text_nl=nl,
+        text_full_en=en,
+        text_full_nl=nl,
+        benefit_eur=None,
+        alternative=HOLD_ALTERNATIVE,
+        tariffs_confirmed=False,
+        reasons=(),
+    )
+
+
 def _decision_explanation(coordinator: AlphaEmsCoordinator) -> Any:
+    target = _active_target(coordinator)
+    if target is not None:
+        return _target_explanation(coordinator, target)
     if _lp_not_steering(coordinator):
         return explain_native_mode(_reserve_held(coordinator))
     found = getattr(coordinator, "decision_explanation", None)
@@ -1875,8 +1925,12 @@ def _planned_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
 
     Positive for charging, negative for discharging: the sign convention is the
     plan's own and is unrelated to the configured ``battery_power_sign``. ``None``
-    (``unknown``) when there is no decision.
+    (``unknown``) when there is no decision. While an execution target is active
+    and has a power, that signed target power instead (display only).
     """
+    target = _active_target(coordinator)
+    if target is not None and target["power_kw"] is not None:
+        return target["power_kw"]
     decision = _quarter_decision(coordinator)
     if decision is None:
         return None
@@ -1991,6 +2045,19 @@ def _planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
             "sign_convention": _SIGN_CONVENTION,
             "plan_source": PLAN_SOURCE_LP,
         }
+    attrs = _planned_power_lp_attributes(coordinator, decision)
+    target = _active_target(coordinator)
+    if target is not None:
+        # Added only while a target is active; the LP row keys stay as they are.
+        attrs["display_source"] = "execution_target"
+        attrs["target_intent"] = target["intent"]
+        attrs["target_power_kw"] = target["power_kw"]
+    return attrs
+
+
+def _planned_power_lp_attributes(
+    coordinator: AlphaEmsCoordinator, decision: QuarterDecision
+) -> dict[str, Any]:
     return {
         "planned_power_kw": _round(signed_power_kw(decision), BATTERY_KW_PRECISION),
         "admitted_power_kw": _admitted_power_kw(coordinator, decision.start),
@@ -2046,6 +2113,47 @@ def _usable_energy_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
         "coverage_hours": _round(plan.coverage_hours, 2),
         "basis": _USABLE_ENERGY_BASIS,
     }
+
+
+def _active_target(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
+    """Return the active execution target ``{intent, power_kw}``, else ``None``.
+
+    Active: execution state ``prepared`` or ``running`` and a ``grid_charge`` or
+    ``net_export`` quarter intent. ``power_kw`` is signed in the plan's convention
+    (charge positive, export negative): the admitted row of the quarter first,
+    else the magnitude of ``power.applied_kw`` (the dispatch surface signs it the
+    other way round, so only its magnitude is used) with the intent's sign, else
+    ``None`` (the LP value stays). Display only.
+    """
+    report = ((getattr(coordinator, "data", None) or {}).get("control") or {}).get(
+        "execution"
+    )
+    if not isinstance(report, dict):
+        return None
+    if report.get("state") not in (EXECUTION_STATE_PREPARED, EXECUTION_STATE_RUNNING):
+        return None
+    quarter = report.get("quarter") or {}
+    intent = quarter.get("intent")
+    if intent not in _LP_INTENT_ACTION:
+        return None
+    power: float | None = None
+    start = dt_util.parse_datetime(str(quarter.get("quarter_start")))
+    if start is None:
+        decision = _quarter_decision(coordinator)
+        start = None if decision is None else decision.start
+    if start is not None:
+        power = _admitted_power_kw(coordinator, start)
+    if power is None:
+        applied = (report.get("power") or {}).get("applied_kw")
+        if (
+            isinstance(applied, int | float)
+            and not isinstance(applied, bool)
+            and applied == applied
+            and applied != 0.0
+        ):
+            sign = 1.0 if intent == EXECUTION_INTENT_GRID_CHARGE else -1.0
+            power = _round(sign * abs(float(applied)), BATTERY_KW_PRECISION)
+    return {"intent": intent, "power_kw": power}
 
 
 def _executing_view(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:

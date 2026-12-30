@@ -192,6 +192,15 @@ de optie uit staat. Staat de optie aan, dan neemt een nieuwere publicatie van ee
 
 ---
 
+## Het geplande batterijvermogen toont export terwijl de LP-rij zelfverbruik zegt
+
+Zolang de uitvoeringsstatus `prepared` of `running` is met een kwartierintentie
+`grid_charge` of `net_export`, tonen `battery_planned_power`, `next_action` en
+`decision_explanation` het uitvoeringsdoel en niet de LP-kwartierrij. Kijk naar de
+attributen `display_source` (`execution_target`), `target_intent` en `target_power_kw` op
+`battery_planned_power`; de LP-rij blijft in `planned_power_kw` en `decision` staan.
+Zonder die attributen is er geen actief doel en wordt de LP-rij getoond. Alleen weergave.
+
 ## Batterijpiek zonder eigen schrijfactie
 
 Deze sectie verbindt de piekrecords van `execution.post_stop_peak`, de dagsamenvatting `execution.mid_peak_day` en het veld `post_write_peak` van het blok `backup_reserve`. De optie `execution_post_stop_peak_shadow` (pagina *Regelmodus en toestemmingen*) stuurt dit alles aan. Ze staat standaard aan (Mode: on by default, als meting) en niets hier verandert gedrag: geen schrijfactie, geen planwijziging, geen poort.

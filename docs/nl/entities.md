@@ -236,6 +236,18 @@ Toelichting:
   plan halverwege een kwartier hervat, dan bevat die rij alleen de energie voor de
   resterende tijd; het getal is dan lager dan het vermogen voor de rest van het kwartier.
   Zonder LP-beslissing voor het kwartier ontbreekt het attribuut.
+- **Actief uitvoeringsdoel gaat voor op de weergave.** Zolang `execution.state` `prepared`
+  of `running` is en de kwartierintentie `grid_charge` of `net_export`, tonen de waarde van
+  `battery_planned_power`, `next_action` en `decision_explanation` dat doel (richting en
+  batterijvermogen met teken, laden positief en export negatief) in plaats van de
+  LP-kwartierrij. Het vermogen komt uit de toegelaten rij van het kwartier, anders uit de
+  grootte van `power.applied_kw` met het teken van de intentie, anders blijft de LP-waarde
+  staan. Op `battery_planned_power` komen de attributen `display_source`
+  (`execution_target`), `target_intent` en `target_power_kw` er alleen bij zolang een doel
+  actief is; `planned_power_kw`, `decision` en `plan_source` blijven de LP-rij beschrijven,
+  dus dan kunnen de waarde en `planned_power_kw` verschillen. Elke andere uitvoeringsstatus
+  (idle, armed, stopping, inhibited, unproven) houdt de LP-weergave. Alleen weergave; er
+  wordt niets geschreven.
 - **Teken van `battery_kw`.** In de `quarters` van `lp_plan_series` is `battery_kw`
   positief als de batterij laadt en negatief als ze ontlaadt. Het is de AC-energie van de
   stap (laden min ontladen, kWh) gedeeld door de staplengte in uren. Dezelfde afspraak

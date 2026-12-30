@@ -250,6 +250,17 @@ Notes:
   quarter boundary. When a plan is resumed partway through a quarter, that row holds only
   the energy for the time left, so the figure is lower than the power for the rest of the
   quarter. The attribute is absent without an LP decision for the quarter.
+- **Active execution target wins on the display.** While `execution.state` is `prepared`
+  or `running` and the quarter intent is `grid_charge` or `net_export`, the state of
+  `battery_planned_power`, `next_action` and `decision_explanation` show that target
+  (direction and signed battery power, charge positive and export negative) instead of the
+  LP quarter row. The power comes from the admitted row of the quarter, else from the
+  magnitude of `power.applied_kw` with the intent's sign, else the LP value stays. On
+  `battery_planned_power` the attributes `display_source` (`execution_target`),
+  `target_intent` and `target_power_kw` are added only while a target is active;
+  `planned_power_kw`, `decision` and `plan_source` keep describing the LP row, so then the
+  state and `planned_power_kw` can differ. Every other execution state (idle, armed,
+  stopping, inhibited, unproven) keeps the LP display. Display only; nothing is written.
 - **`battery_kw` sign.** In the `quarters` of `lp_plan_series`, `battery_kw` is positive
   when the battery charges and negative when it discharges. It is the AC energy of the
   step (charge minus discharge, kWh) divided by the step length in hours. The same
