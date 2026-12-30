@@ -53,6 +53,7 @@ CLOSED = {
     "current",
     "learned",
     "default",
+    "per_quarter",
 }
 
 
@@ -195,6 +196,7 @@ def test_plan_execution_block_has_eight_keys_and_hold_divergence() -> None:
     block = _ran_runner(1).diagnostics()["plan_execution"]
     assert set(block) == {
         "quarters",
+        "mean_basis",
         "mean_abs_deviation_kwh",
         "mean_signed_bias_kwh",
         "unmeasured_quarters",
@@ -219,6 +221,7 @@ def test_plan_execution_block_has_eight_keys_and_hold_divergence() -> None:
         "kwh_threshold": 0.1,
         "reserve_margin_pct": 1.0,
     }
+    assert block.pop("mean_basis") == "per_quarter"
     hold = block.pop("hold_divergence")
     assert all(v is None or isinstance(v, (int, float)) for v in block.values())
     assert set(hold) == {

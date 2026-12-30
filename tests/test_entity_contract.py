@@ -772,7 +772,7 @@ def test_no_entity_exposes_a_large_array(hass: HomeAssistant) -> None:
                 # per-direction blocks, never a per-quarter profile.
                 assert len(value) <= 8
                 assert all(
-                    not isinstance(v, (list, tuple)) and len(v) <= 4
+                    not isinstance(v, (list, tuple)) and len(v) <= 5
                     for v in value.values()
                     if isinstance(v, dict)
                 )
