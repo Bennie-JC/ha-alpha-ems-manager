@@ -38,6 +38,7 @@ further still. :meth:`ForecastRecorder._async_restate` states each bound.
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -132,6 +133,7 @@ class ForecastRecorder:
         confidence_percent: float | None,
         confidence: dict[str, Any] | None,
         ev_power_entity: str | None,
+        subtract_roles: Collection[str] = (),
     ) -> RecorderResult:
         """Record one refresh and return the published figures."""
         if self.store.corrupt:
@@ -162,15 +164,22 @@ class ForecastRecorder:
             confidence_percent=confidence_percent,
             confidence=confidence,
             ev_power_entity=ev_power_entity,
+            subtract_roles=subtract_roles,
         )
 
         suspended = self.learning.corrupt
         finalized: tuple[date, ...] = ()
         restated: tuple[date, ...] = ()
         if not suspended:
-            finalized = await self._async_finalize(now=now, today=today, tz=tz)
+            finalized = await self._async_finalize(
+                now=now, today=today, tz=tz, subtract_roles=subtract_roles
+            )
             restated = await self._async_restate(
-                now=now, today=today, tz=tz, budget=len(finalized)
+                now=now,
+                today=today,
+                tz=tz,
+                budget=len(finalized),
+                subtract_roles=subtract_roles,
             )
 
         self.store.schedule_save()
@@ -198,6 +207,7 @@ class ForecastRecorder:
         confidence_percent: float | None,
         confidence: dict[str, Any] | None,
         ev_power_entity: str | None,
+        subtract_roles: Collection[str] = (),
     ) -> tuple[ForecastSnapshot, ...]:
         """Persist any forecast whose content differs from the last one kept."""
         candidates = [
@@ -210,6 +220,7 @@ class ForecastRecorder:
                 confidence_percent=confidence_percent,
                 confidence=confidence,
                 ev_power_entity=ev_power_entity,
+                subtract_roles=subtract_roles,
             )
             for forecast in forecasts
             # A forecast for a day already in the past is not a forecast. Only
@@ -237,7 +248,12 @@ class ForecastRecorder:
     # -- finalisation ----------------------------------------------------
 
     async def _async_finalize(
-        self, *, now: datetime, today: date, tz: Any
+        self,
+        *,
+        now: datetime,
+        today: date,
+        tz: Any,
+        subtract_roles: Collection[str] = (),
     ) -> tuple[date, ...]:
         """Match finished target days against what the house actually did."""
         pending = self.store.unfinalized_days(before=today)
@@ -256,12 +272,18 @@ class ForecastRecorder:
         await self.store.async_ensure_days(batch)
         resolved: list[date] = []
         for day in batch:
-            if self._finalize_day(day, now=now, tz=tz):
+            if self._finalize_day(day, now=now, tz=tz, subtract_roles=subtract_roles):
                 resolved.append(day)
         return tuple(resolved)
 
     async def _async_restate(
-        self, *, now: datetime, today: date, tz: Any, budget: int
+        self,
+        *,
+        now: datetime,
+        today: date,
+        tz: Any,
+        budget: int,
+        subtract_roles: Collection[str] = (),
     ) -> tuple[date, ...]:
         """Re-derive matches written under a superseded set of matching rules.
 
@@ -313,7 +335,7 @@ class ForecastRecorder:
             # keep the match it has rather than be re-derived against nothing.
             if not self.store.snapshots(day):
                 continue
-            if self._finalize_day(day, now=now, tz=tz):
+            if self._finalize_day(day, now=now, tz=tz, subtract_roles=subtract_roles):
                 restated.append(day)
         return tuple(restated)
 
@@ -334,7 +356,14 @@ class ForecastRecorder:
             and day in self.learning.days
         )
 
-    def _finalize_day(self, day: date, *, now: datetime, tz: Any) -> bool:
+    def _finalize_day(
+        self,
+        day: date,
+        *,
+        now: datetime,
+        tz: Any,
+        subtract_roles: Collection[str] = (),
+    ) -> bool:
         """Build and persist one day's outcome. Returns whether it was written."""
         if not self.store.writable(day):
             return False
@@ -348,6 +377,7 @@ class ForecastRecorder:
             finalized_at=now.astimezone(UTC),
             fallback_tz_key=str(tz),
             fallback_interval_count=expected_quarters_for(day, tz),
+            subtract_roles=subtract_roles,
         )
         scored = self._score(snapshots, outcome)
         summary = summary_row(

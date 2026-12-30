@@ -1402,6 +1402,35 @@ CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP: Final = "execution_hold_after_charge_stop
 DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP: Final = False
 CONF_EXECUTION_OPEN_ROW_REFRESH: Final = "execution_open_row_refresh"
 DEFAULT_EXECUTION_OPEN_ROW_REFRESH: Final = False
+#: Open a schedule row for a published executable grid_charge target covering now
+#: (P-2528, default off).
+CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE: Final = "open_row_for_published_grid_charge"
+DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE: Final = False
+#: A same-direction target revision smaller than one SoC step keeps a charge run
+#: instead of ending it with stage_a_hold (P-2530, default off).
+CONF_EXECUTION_CARRY_WITHIN_SOC_STEP: Final = "execution_carry_within_soc_step"
+DEFAULT_EXECUTION_CARRY_WITHIN_SOC_STEP: Final = False
+#: Suppress a small grid_charge row that a nearly full battery cannot take, with
+#: hysteresis (P-2531, default off). Headroom = (100 - SoC) / 100 x capacity.
+CONF_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL: Final = "plan_rows_suppress_charge_near_full"
+DEFAULT_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL: Final = False
+#: A grid_charge row of at most this grid energy (kWh) can be suppressed.
+NEAR_FULL_CHARGE_ROW_MAX_KWH: Final = 0.5
+#: Suppression starts when the headroom (kWh) is at or below this.
+NEAR_FULL_SUPPRESS_HEADROOM_KWH: Final = 1.0
+#: Once suppressing, it continues until the headroom (kWh) reaches this.
+NEAR_FULL_RELEASE_HEADROOM_KWH: Final = 1.25
+#: Row reason of a grid_charge row suppressed by the rule above.
+GRID_CHARGE_BELOW_HEADROOM: Final = "grid_charge_below_headroom"
+#: One step of the battery SoC sensor, in percent (its resolution).
+SOC_STEP_PERCENT: Final = 0.4
+
+#: A same-direction restart in the same window after a stage_a_hold stop is not
+#: refused by the start cooldown (P-2529, default off).
+CONF_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT: Final = (
+    "start_cooldown_after_stage_a_hold_exempt"
+)
+DEFAULT_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT: Final = False
 #: Running-quarter export row (#4940, director decision D-0541): a replan reaches the
 #: frozen schedule one quarter late (the newest publication opens one interval from
 #: now), so its export row for the quarter that is running by then stayed frozen as
@@ -1846,6 +1875,11 @@ BOOKING_SKIP_NO_OWNERSHIP: Final = "booking_no_ownership"
 CHARGE_NOT_STARTED_NO_SOC_HEADROOM: Final = "no_soc_headroom"
 CHARGE_NOT_STARTED_NO_OWNERSHIP: Final = "no_ownership"
 CHARGE_NOT_STARTED_NO_SCHEDULE_ROW: Final = "no_schedule_row"
+#: Named refusal (#5100): a published executable grid_charge target covers now,
+#: but no quarter is open. Filed in addition to the bare advisory token.
+REFUSAL_QUARTER_NOT_OPENED: Final = "quarter_not_opened"
+#: Control-event ``branch`` value of the quarter-refresh path (persisted, unchanged).
+CONTROL_BRANCH_REFRESH: Final = "refresh"
 CHARGE_NOT_STARTED_NOTHING_TO_COMMAND: Final = "nothing_to_command"
 #: One plain-language sentence per ``charge_not_started`` reason.
 CHARGE_NOT_STARTED_EXPLANATION: Final[dict[str, str]] = {
@@ -3368,6 +3402,13 @@ WEAR_SOURCE_FLOOR: Final = "floor"
 ROI_MIN_SAMPLE_DAYS: Final = 30
 ROI_TRAILING_SHORT_DAYS: Final = 30
 ROI_TRAILING_LONG_DAYS: Final = 90
+#: A sealed day counts for the payback window when its measurement coverage
+#: (``1 - incomplete_minutes / PAYBACK_DAY_MINUTES``) is at least this share and
+#: it has no ``unpriced_quarter`` minute (reporting only, not a user option).
+PAYBACK_MIN_DAY_COVERAGE: Final = 0.95
+#: Minutes of a day for the coverage share; a DST day (1380 or 1500 minutes) is
+#: approximated with 1440.
+PAYBACK_DAY_MINUTES: Final = 1440.0
 
 #: How many past days one sealing pass may ask the forecast history to make
 #: reachable, oldest first. beta.50.
@@ -3567,6 +3608,12 @@ DEFAULT_DWELL_RUN_SHIFT: Final = False
 #: unchanged either way.
 CONF_FINANCIAL_HOLD_BETWEEN_CHARGES: Final = "financial_hold_between_charges"
 DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES: Final = True
+#: Named refusal when no quarter opens (#5100). Default ON, a diagnostic only:
+#: a published executable grid_charge target that covers ``now`` while no quarter
+#: is open is recorded as ``quarter_not_opened`` next to the bare advisory token.
+#: Nothing here changes a write.
+CONF_NAMED_REFUSAL_NO_OPEN_QUARTER: Final = "named_refusal_no_open_quarter"
+DEFAULT_NAMED_REFUSAL_NO_OPEN_QUARTER: Final = True
 
 #: Entity key. One, and only one: the counterfactual plans, the per-run detail,
 #: the solver figures and the provenance are all diagnostics.
@@ -6694,6 +6741,11 @@ CONF_REGRET_ISSUED_MIN_COVERAGE: Final = "regret_issued_min_coverage"
 DEFAULT_REGRET_ISSUED_MIN_COVERAGE: Final = 0.8
 REGRET_ISSUED_MIN_COVERAGE_MIN: Final = 0.5
 REGRET_ISSUED_MIN_COVERAGE_MAX: Final = 1.0
+#: Legacy learned-base consumers (``DayRecord.baseline_at``: forecast buckets,
+#: learner buckets, measured baseline) also subtract the ``airco`` role energy
+#: per quarter, like the EV. Off by default; with it off nothing changes.
+CONF_LEARNED_BASE_SUBTRACT_AIRCO: Final = "learned_base_subtract_airco"
+DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO: Final = False
 
 
 def clamp_regret_min_coverage(raw: object) -> float:

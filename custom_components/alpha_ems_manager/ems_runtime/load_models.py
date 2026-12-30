@@ -6,7 +6,7 @@ import dataclasses
 import logging
 import math
 from collections.abc import Sequence
-from datetime import datetime, timedelta, tzinfo
+from datetime import date, datetime, timedelta, tzinfo
 from typing import Any
 
 from ..const import (
@@ -22,7 +22,7 @@ from ..const import (
     BOILER_THERMAL_KEY,
 )
 from ..ems.assets.boiler_legionella import in_window, learn_legionella_kwh
-from ..ems.energy.load_flow import LoadFlow, separate
+from ..ems.energy.load_flow import LoadFlow, quarter_base_kwh, separate
 from ..ems.forecast.boiler_power_levels import (
     count_quarters,
     element_peak_kw,
@@ -65,6 +65,78 @@ def _day_sums(
             sample = roles["airco"]
             airco = None if sample is None else airco + sample
     return base, airco
+
+
+def base_airco_day_sums(
+    record: DayRecord,
+) -> tuple[float, float, float] | None:
+    """EV-only base, base without airco and airco kWh of one day (shadow figure).
+
+    Both bases come from ``quarter_base_kwh`` (the single derivation); the day is
+    ``None`` unless every quarter is valid in both calls and has an airco sample.
+    """
+    ev_only = without = airco = 0.0
+    for i in range(record.interval_count):
+        sample = _sample(record, "airco", i)
+        only = quarter_base_kwh(
+            record.measured[i], record.ev[i], record.ev_expected[i], None, ()
+        )
+        cut = quarter_base_kwh(
+            record.measured[i],
+            record.ev[i],
+            record.ev_expected[i],
+            {"airco": sample},
+            ("airco",),
+        )
+        if only is None or cut is None or sample is None:
+            return None
+        ev_only += only
+        without += cut
+        airco += sample
+    return ev_only, without, airco
+
+
+def learned_base_airco_shadow(
+    records: Sequence[DayRecord], today: date
+) -> dict[str, Any]:
+    """Learned base per day, EV-only versus without airco (read-only diagnostics).
+
+    Days from ``today`` on are ignored. ``reason`` is ``no_airco_role`` when no
+    record carries an airco series, ``no_valid_days`` when no day is complete.
+    Never mutates a record and nothing the planner reads depends on it.
+    """
+    days = [r for r in records if r.day < today]
+    per_day: list[dict[str, Any]] = []
+    for record in days:
+        sums = base_airco_day_sums(record)
+        if sums is not None:
+            per_day.append(
+                {
+                    "day": record.day.isoformat(),
+                    "ev_only": round(sums[0], 4),
+                    "without_airco": round(sums[1], 4),
+                    "airco": round(sums[2], 4),
+                }
+            )
+    n = len(per_day)
+
+    def mean(key: str) -> float | None:
+        return round(sum(d[key] for d in per_day) / n, 4) if n else None
+
+    reason = None
+    if not any("airco" in r.role_kwh for r in days):
+        reason = "no_airco_role"
+    elif not n:
+        reason = "no_valid_days"
+    return {
+        "days_valid": n,
+        "days_requested": len(days),
+        "mean_kwh_per_day_ev_only": mean("ev_only"),
+        "mean_kwh_per_day_without_airco": mean("without_airco"),
+        "airco_kwh_per_day_mean": mean("airco"),
+        "per_day": per_day,
+        "reason": reason,
+    }
 
 
 def _sample(record: DayRecord, role: str, index: int) -> float | None:

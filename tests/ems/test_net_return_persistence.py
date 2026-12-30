@@ -21,6 +21,22 @@ from custom_components.alpha_ems_manager.ems_runner import (
 
 TZ = ZoneInfo("Europe/Amsterdam")
 NOW = datetime(2027, 3, 10, 9, 0, tzinfo=TZ)
+
+
+@pytest.fixture(autouse=True)
+def _installs_running_since_midnight(monkeypatch):
+    """These tests start mid-day on purpose; the unseen start of the first day
+    (``before_first_refresh``, #5114) is covered in test_net_return_first_day."""
+    original = NetReturnAccumulator.add
+
+    def add(self, *args, **kwargs):
+        result = original(self, *args, **kwargs)
+        self._before_first.clear()
+        return result
+
+    monkeypatch.setattr(NetReturnAccumulator, "add", add)
+
+
 OK = SimpleNamespace(
     house_load_w=1000.0,
     pv_w=0.0,

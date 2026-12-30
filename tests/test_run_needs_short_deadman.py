@@ -81,6 +81,9 @@ def _bare() -> COORD:
     coordinator._deadman_pending = None
     coordinator._deadman_warned = False
     coordinator._deadman_write_times = deque(maxlen=240)
+    # _deadman_minutes -> _authority_run_id reads these; __init__ sets both to None.
+    coordinator._carried = None
+    coordinator._plan = None
     return coordinator
 
 
@@ -450,3 +453,16 @@ def test_guard_on_a_fresh_short_arm_after_the_rest_write_is_still_reviewed() -> 
     later = again + timedelta(seconds=120)
     assert coordinator._deadman_confirmed_short(_mismatch(again), later) is False
     assert coordinator._deadman_fallback_since == later
+
+
+def test_object_without_carried_run_reads_as_no_run() -> None:
+    """A coordinator that skipped ``__init__`` must not raise on the dead-man path."""
+    coordinator = object.__new__(COORD)
+    coordinator._deadman_fallback_since = None
+    coordinator._deadman_pending = None
+    coordinator._deadman_warned = False
+    coordinator._deadman_write_times = deque(maxlen=240)
+    assert not hasattr(coordinator, "_carried")
+    assert coordinator._authority_run_id() is None
+    assert coordinator._deadman_minutes(None, NOW, arm=True) == 3.0
+    assert coordinator._deadman_run_steps is None

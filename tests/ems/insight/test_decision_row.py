@@ -91,7 +91,7 @@ def _full():
 def test_field_set_and_schema() -> None:
     row = _full()
     assert tuple(row) == dr.FIELDS
-    assert row["schema"] == dr.SCHEMA == 4
+    assert row["schema"] == dr.SCHEMA == 5
     assert row["date"] == "2026-03-02"
     assert row["missed_eur"] == 0.7 and row["tariff"] == "dynamic"
     assert row["regime"] == "post_netting" and row["minutes_below_reserve"] == 15
@@ -142,7 +142,14 @@ def test_day_without_findings() -> None:
 def test_empty_sources_give_none_with_reason_never_zero() -> None:
     row = dr.build_decision_row("d", None, None, None)
     for name in dr.FIELDS:
-        if name in ("date", "schema", "reasons", "holds"):
+        if name in (
+            "date",
+            "schema",
+            "reasons",
+            "holds",
+            "gap_counts",
+            "error_register",
+        ):
             continue
         assert row[name] is None, name
         expected = (
@@ -312,4 +319,58 @@ def test_schema_3_row_decodes_with_the_charged_total_null() -> None:
     old = {k: v for k, v in _full().items() if k != "battery_charged_total_kwh"}
     old["schema"] = 3
     got = dr.decode_row(old)
-    assert got["schema"] == 4 and got["battery_charged_total_kwh"] is None
+    assert got["schema"] == 5 and got["battery_charged_total_kwh"] is None
+
+
+def test_gap_counts_and_error_register_a_to_f() -> None:
+    gaps = {"early_stop": {"r": 3}, "booking_skip": {"x": 2, "y": 1}}
+    row = dr.build_decision_row(
+        "2026-03-02", _sections(), FINANCE, {**EXTERNAL, "gap_counts": gaps}
+    )
+    assert row["gap_counts"] == gaps
+    reg = row["error_register"]
+    assert tuple(reg) == dr.ERROR_CATEGORIES
+    assert reg["a"] == {"count": 3, "eur": None, "source": "gap_counts"}
+    assert reg["b"] == {"count": 3, "eur": None, "source": "gap_counts"}
+    assert reg["d"]["source"] == "no_source" and reg["f"]["source"] == "no_source"
+    for entry in reg.values():
+        assert set(entry) == {"count", "eur", "source"}
+
+
+def test_error_register_without_sources_is_no_source_never_zero() -> None:
+    row = _full()
+    assert row["gap_counts"] is None
+    reg = row["error_register"]
+    assert reg["a"] == {"count": None, "eur": None, "source": "no_source"}
+    assert reg["b"]["source"] == "no_source"
+
+
+def test_error_register_regret_categories_c_and_e() -> None:
+    row = {
+        "regret_categories": {
+            "non_executable": 0.5,
+            "model": 0.25,
+            "forecast_load": 1.0,
+            "forecast_pv": None,
+        },
+        "signals": {"dominant_model": 2, "dominant_forecast_load": 1},
+    }
+    dr._error_register(row)
+    assert row["error_register"]["c"] == {
+        "count": 2,
+        "eur": 0.75,
+        "source": "regret_attribution",
+    }
+    assert row["error_register"]["e"]["eur"] == 1.0
+    assert row["error_register"]["e"]["count"] == 1
+
+
+def test_schema_4_row_decodes_with_the_new_fields_none_and_reasons_untouched() -> None:
+    old = {
+        k: v for k, v in _full().items() if k not in ("gap_counts", "error_register")
+    }
+    old["schema"] = 4
+    got = dr.decode_row(old)
+    assert got["schema"] == 5
+    assert got["gap_counts"] is None and got["error_register"] is None
+    assert got["reasons"] == old["reasons"]

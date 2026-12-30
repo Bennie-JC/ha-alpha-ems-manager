@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.119]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.119.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.119.md). Publish as a full release (Latest) with `prerelease` set to false. Entries cite the issue number; where the merging PR differs and is named, it is written as PR.
+
+### Added
+
+- `emergency_reserve.backup_reserve_readback_percent` (diagnostics only, shadow) carries the same read-back as `inverter_cutoff_percent`, which stays for compatibility: with the managed backup reserve it is the EMS's own written reserve, not the owner's physical discharge cutoff. Docs (en, nl) corrected. No register write, no behaviour change (#5086, PR #5088).
+- `finance_days.recurring_faults` reports an `unclassified` remainder (execution regret minus the stored fault causes, per day, when positive), flagged and annualised like the other causes. Diagnostics only (shadow): no plan, dispatch or stored-row change (#5085, PR #5087). [shadow]
+- `practice_evidence.discharge_blocks`: one summary per block of consecutive planned discharge/export quarters with planned, executed and shortfall kWh, `ratio`, `passed`, `partial_quarters` and an indicative euro shortfall at the export price (#5090, PR #5092). [shadow]
+- Dispatch read-back mismatch records carry `delta`, `tolerance` and `retry_landed`, diagnostics add `readback_mismatch_max_abs_delta`, and the warning names each failed field with expected and read value; with `dispatch_readback_settle` on, only a landed attempt 2 marks `retry_landed` (#5093, #5094, PR #5095). [shadow]
+- Option `learned_base_subtract_airco` (advanced page, default off): the legacy learned base (`DayRecord.baseline_at`: forecast, learner buckets, measured baseline) also subtracts the `airco` role energy per quarter, like the EV; `baseline_definition` gets `+airco` when on. New default: `DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO = False`; because the advanced form freezes defaults on submit, the coordinator must give the key `learned_base_subtract_airco` explicitly when switching it on. Off: behaviour and executed plan unchanged (#5136, PR #5155).
+- Option `plan_rows_suppress_charge_near_full` (default off): no grid-charge quarters below the effective SoC headroom near a full battery, with hysteresis (#5104, PR #5110). [off by default]
+- Option `open_row_for_published_grid_charge` (default off): a published executable grid-charge target opens a schedule row after the boundary refresh (#5101, PR #5107).
+- Option `execution_carry_within_soc_step` (default off): a mid-quarter target revision within SoC quantisation no longer stops a charge run with `stage_a_hold` (#5103, PR #5109). [off by default]
+- Option (default off): a restart after `stage_a_hold` in the same quarter is not refused by the start cooldown (#5102, PR #5108).
+- Dispatch read-back accepts the other step of the active dead-man alternation as landed and counts those cases separately (#5097, PR #5098).
+- Payback sensor publishes `complete_days` and a short reason per incomplete day (display only) (#5111, PR #5115); a day with at least 95 % measurement coverage counts, with coverage shown per day (#5113, PR #5117).
+- Decision-day row carries `error_register` (categories a-f) and per-day `gap_counts{kind,reason}`, record only (#5119, PR #5137). [shadow]
+- Diagnostics: shadow value `learned_base_airco_shadow` and the `airco_in_base` verdict of `load_double_count_check` (#5135, PR #5146). [shadow]
+- Record why a quarter runs on the fallback dispatch path (`direction_gate` attribution), and the dispatch path per quarter, record only (#5148, PR #5159). [shadow]
+
+### Changed
+
+- `practice_evidence`: `planned_discharge_partial` evidence gains `shortfall_kwh` (planned minus measured discharge, kWh), and a planned discharge measured as zero or as a charge is booked as `planned_discharge_partial` with `ratio` 0 and the full planned kWh as shortfall (#5089, PR #5091). Decision D-0558 unifies this with the released #4955 kind: the separate unreleased shortfall kind and its `share`/`min_share` fields are dropped; released outcomes and `ratio`/`min_ratio` are unchanged. Diagnostics only.
+
+### Fixed
+
+- Execution names the refusal when a published executable grid-charge target has no open quarter, instead of a bare `no_commands` (#5100, PR #5106). [shadow]
+- Restart-cycle skips airco sensors the seed does not create (#4996, PR #5142).
+- Decision card no longer claims "reserve below the current charge" when the reserve read-back is not fresh; neutral reason when it is unconfirmed (#5133, PR #5158).
+- Regime replay refuses to price a registry profile whose purchase markup is unconfirmed, with a labelled opt-in (#5151, PR #5157).
+
+### Tests
+
+- Regression test: quarter sequence 06:00-06:45 with grid-charge targets near full SoC opens no quarter (#5099, PR #5105).
+- Payback counts stay stable across the local day change and 31-12 to 1-1 with a restart (#5112, PR #5116); a partial first ledger day is never sealed complete (#5114, PR #5118).
+- 2027 coverage, synthetic: the tariff regime label follows the law for every reader (#5138, PR #5144); the 2027 price path has no ODE/SDE or other surcharge, with an exact price (#5139, PR #5147); hold value with export below import (#5140, PR #5143); the storage double energy tax correction lives only in the contract comparison (#5141, PR #5145); a guard that every test name in the new-year tables exists (#5152, PR #5156).
+
 ## [1.0.0-beta.118]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.118.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.118.md). Publish as a full release (Latest) with `prerelease` set to false. Entries cite the issue number; where the merging PR differs and is named, it is written as PR.

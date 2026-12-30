@@ -14,6 +14,7 @@ import pytest
 from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager.const import (
+    DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
     DEFAULT_QUARTER_START_SAME_TICK,
     TICK_SKIPPED_AWAITING_REFRESH,
 )
@@ -100,6 +101,44 @@ async def test_night_option_absent_equals_default(
         coordinator, hass, live_surface, set_option=set_option, offset_s=offset_s
     )
     assert coordinator.config.quarter_start_same_tick is False
+    assert out["reason"] == TICK_SKIPPED_AWAITING_REFRESH
+    assert out["writes"] == []
+    assert out["setpoint"] == 2.0
+    assert [r[2] for r in out["rows"]] == [2.0, 3.0]
+    assert out["reserve"] is None
+
+
+@pytest.mark.parametrize("set_option", [False, True])
+@pytest.mark.parametrize("offset_s", [0, 30, 60])
+async def test_night_open_row_for_published_grid_charge_absent_equals_default(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface,
+    offset_s: int,
+    set_option: bool,
+) -> None:
+    """P-2528: option absent and its default (off) give the pre-change night.
+
+    Same rows, reserve and write sequence as the pre-change expectations of
+    ``test_night_option_absent_equals_default``: nothing is written, the rows and
+    setpoint are untouched.
+    """
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    if set_option:
+        coordinator.config = dataclasses.replace(
+            coordinator.config,
+            open_row_for_published_grid_charge=(
+                DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE
+            ),
+        )
+    else:
+        assert "open_row_for_published_grid_charge" not in coordinator.entry.options
+    out = await _night(
+        coordinator, hass, live_surface, set_option=False, offset_s=offset_s
+    )
+    assert coordinator.config.open_row_for_published_grid_charge is False
     assert out["reason"] == TICK_SKIPPED_AWAITING_REFRESH
     assert out["writes"] == []
     assert out["setpoint"] == 2.0

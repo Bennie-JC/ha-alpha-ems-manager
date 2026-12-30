@@ -464,3 +464,46 @@ def test_days_without_any_maturity_record_stay_insufficient() -> None:
     w = block["windows"]["7"]
     assert w["reason"] == "insufficient_days"
     assert w["skipped_immature_quarters"] == 0
+
+
+def _airco_block(days: int, share: float | None, reason: str | None = None) -> dict:
+    return {
+        "days_valid": days,
+        "mean_kwh_per_day_ev_only": 10.0,
+        "airco_kwh_per_day_mean": None if share is None else 10.0 * share,
+        "reason": reason,
+    }
+
+
+@pytest.mark.parametrize(
+    ("block", "verdict", "reason"),
+    [
+        (_airco_block(3, 0.05), "in_base", "airco_in_base"),
+        (_airco_block(5, 0.3), "in_base", "airco_in_base"),
+        (_airco_block(3, 0.04), "not_in_base", "airco_not_in_base"),
+        (_airco_block(2, 0.5), "unknown", "insufficient_days"),
+        (_airco_block(0, None, "no_valid_days"), "unknown", "insufficient_days"),
+        (_airco_block(0, None, "no_airco_role"), "unknown", "no_airco_role"),
+        (None, "unknown", "no_airco_data"),
+    ],
+)
+def test_airco_in_base_rule(block, verdict, reason) -> None:
+    got = double_count_verdict([], airco_block=block)["airco_in_base"]
+    assert (got["verdict"], got["reason"]) == (verdict, reason)
+    assert got["days_needed"] == 3 and got["min_share"] == 0.05
+
+
+def test_airco_in_base_reports_share_and_days() -> None:
+    got = double_count_verdict([], airco_block=_airco_block(4, 0.2))["airco_in_base"]
+    assert got["share"] == 0.2 and got["days_valid"] == 4
+
+
+def test_without_airco_block_existing_keys_are_unchanged() -> None:
+    rows = [{"lp_over_actual_plus_addback": 1.01} for _ in range(3)]
+    plain = double_count_verdict(rows)
+    with_block = double_count_verdict(rows, airco_block=_airco_block(3, 0.3))
+    assert plain["airco_in_base"]["reason"] == "no_airco_data"
+    for key in plain:
+        if key != "airco_in_base":
+            assert plain[key] == with_block[key]
+    assert plain["verdict"] == "consistent" and plain["days_valid"] == 3

@@ -26,6 +26,13 @@ bridge key list was not supplied, so these names stand until it is:
 * regime, tariff -> ``regime``, ``tariff``
 * signals per rule id -> ``signals`` (count of listed findings per ``reason``)
 * regret categories -> ``regret_categories`` (stored ``attribution`` totals)
+* dispatch gap records per local day -> ``gap_counts`` (``{kind: {reason: n}}``, the
+  true count; accumulated by the decision-day store, never derived here)
+* error register -> ``error_register`` (categories a-f, each ``{count, eur, source}``;
+  record only, nothing reads it): a = ``early_stop`` gaps, b = every other gap kind
+  (both from ``gap_counts``), c = regret of ``non_executable`` + ``model``, d =
+  ``unnecessary_eur``, e = regret of ``forecast_load`` + ``forecast_pv``, f = recurrence
+  (no source yet). A category without a source has ``source`` ``no_source``.
 
 Sign convention of the ``execution`` section: battery kWh charge positive,
 discharge negative. A quarter without a measurement is never executed 0 kWh: it
@@ -46,7 +53,7 @@ from .negative_prices import day_negative_prices
 from .regret_attribution import CATEGORIES, SECTION_ATTRIBUTION, SPLIT_COMPUTED
 from .utilisation import day_utilisation
 
-SCHEMA: Final = 4
+SCHEMA: Final = 5
 MAX_REASON_CHARS: Final = 48
 #: Settled holds kept per day; the oldest is dropped first.
 MAX_HOLDS_PER_DAY: Final = 24
@@ -88,6 +95,8 @@ FIELDS: Final = (
     "negative_export_quarters",
     "negative_price_actions",
     "battery_charged_total_kwh",
+    "gap_counts",
+    "error_register",
 )
 #: Fields copied from the sealed finance row (row name -> finance row name).
 _FINANCE_FIELDS: Final = {
@@ -113,6 +122,10 @@ _NEGATIVE_FIELDS: Final = (
     "negative_price_actions",
 )
 REASON_COUNTER_MISSING: Final = "counter_missing"
+ERROR_CATEGORIES: Final = ("a", "b", "c", "d", "e", "f")
+_GAP_EARLY_STOP: Final = "early_stop"
+_REGRET_C: Final = ("non_executable", "model")
+_REGRET_E: Final = ("forecast_load", "forecast_pv")
 
 
 def _num(value: Any) -> float | None:
@@ -302,6 +315,60 @@ def _charged_total(row: dict[str, Any], external: Any) -> None:
         row["battery_charged_total_kwh"] = round(value, _DECIMALS)
 
 
+def _entry(count: int | None, eur: float | None, source: str | None) -> dict[str, Any]:
+    return {"count": count, "eur": eur, "source": source or REASON_NO_SOURCE}
+
+
+def _gap_totals(gaps: Any) -> tuple[int, int] | None:
+    """``(early_stop gaps, other gaps)`` of a ``gap_counts`` mapping, else None."""
+    if not isinstance(gaps, Mapping):
+        return None
+    early = other = 0
+    for kind, reasons in gaps.items():
+        if not isinstance(reasons, Mapping):
+            continue
+        total = sum(
+            v
+            for v in reasons.values()
+            if isinstance(v, int) and not isinstance(v, bool)
+        )
+        if kind == _GAP_EARLY_STOP:
+            early += total
+        else:
+            other += total
+    return early, other
+
+
+def _regret_entry(row: Mapping[str, Any], names: tuple[str, ...]) -> dict[str, Any]:
+    cats = row.get("regret_categories")
+    values = [_num(cats.get(n)) for n in names] if isinstance(cats, Mapping) else []
+    known = [v for v in values if v is not None]
+    if not known:
+        return _entry(None, None, None)
+    signals = row.get("signals")
+    count = (
+        sum(signals.get(f"dominant_{n}", 0) for n in names)
+        if isinstance(signals, Mapping)
+        else None
+    )
+    return _entry(count, round(math.fsum(known), _DECIMALS), "regret_attribution")
+
+
+def _error_register(row: dict[str, Any]) -> None:
+    """The error register a-f from the row's own sources (record only)."""
+    totals = _gap_totals(row.get("gap_counts"))
+    reg: dict[str, Any] = {name: _entry(None, None, None) for name in ERROR_CATEGORIES}
+    if totals is not None:
+        reg["a"] = _entry(totals[0], None, "gap_counts")
+        reg["b"] = _entry(totals[1], None, "gap_counts")
+    reg["c"] = _regret_entry(row, _REGRET_C)
+    unnecessary = _num(row.get("unnecessary_eur"))
+    if unnecessary is not None:
+        reg["d"] = _entry(None, unnecessary, "unnecessary_eur")
+    reg["e"] = _regret_entry(row, _REGRET_E)
+    row["error_register"] = reg
+
+
 def build_decision_row(
     day: str,
     sections: Mapping[str, Any] | None,
@@ -327,6 +394,14 @@ def build_decision_row(
         _negative_prices(row, secs)
         _charged_total(row, external)
         ext = external if isinstance(external, Mapping) else {}
+        gaps = ext.get("gap_counts")
+        if isinstance(gaps, Mapping) and gaps:
+            row["gap_counts"] = {
+                str(k): {str(r): n for r, n in v.items()}
+                for k, v in gaps.items()
+                if isinstance(v, Mapping)
+            }
+        _error_register(row)
         for name in _EXTERNAL_FIELDS:
             value = ext.get(name)
             value = (

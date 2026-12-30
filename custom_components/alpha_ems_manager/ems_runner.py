@@ -280,6 +280,7 @@ from .ems.execution.translate import (
     rows_for_intent,
     simultaneous_battery_reason,
     step_has_no_battery_command,
+    suppress_charge_rows_near_full,
 )
 from .ems.forecast.backtest import base_error_spread, build_days
 from .ems.forecast.boiler_draw_profile import BoilerDrawProfile, build_draw_profile
@@ -10498,6 +10499,8 @@ class LiveSelector:
         #: value (EUR/kWh) and the PV surplus (kW) the LP curtails there. Empty
         #: whenever the plan is not the LP's. Read by the PV-switch step only.
         self.curtail_rows: dict[datetime, tuple[float, float]] = {}
+        #: Hysteresis state of the near-full charge-row suppression (P-2531).
+        self.near_full_suppressed: bool = False
         #: Shadow of an export limit (evidence only, nothing is written): the
         #: current verdict and the counters of the current day.
         self.export_limit_shadow = ExportLimitShadowTally()
@@ -11341,6 +11344,7 @@ class LiveSelector:
         reserve_ready: bool = True,
         hold_executable: bool = False,
         dwell_run_shift: bool = False,
+        suppress_charge_near_full: bool = False,
     ) -> tuple[dict[str, Any], ...]:
         """Run ``_select`` and log one INFO line when the chosen source changed."""
         try:
@@ -11358,6 +11362,7 @@ class LiveSelector:
                 reserve_ready,
                 hold_executable,
                 dwell_run_shift,
+                suppress_charge_near_full,
             )
         finally:
             self._log_source_change()
@@ -11378,6 +11383,24 @@ class LiveSelector:
         except Exception:  # pragma: no cover - logging must not affect steering
             pass
 
+    def _suppress_near_full(
+        self, rows: tuple[RowSpec, ...], measured_soc_kwh: float | None
+    ) -> tuple[RowSpec, ...]:
+        """Apply the near-full suppression and keep its hysteresis state."""
+        capacity = self._capacity_kwh()
+        soc_pct = None
+        if (
+            capacity is not None
+            and capacity > 0.0
+            and measured_soc_kwh is not None
+            and math.isfinite(measured_soc_kwh)
+        ):
+            soc_pct = measured_soc_kwh / capacity * 100.0
+        rows, self.near_full_suppressed = suppress_charge_rows_near_full(
+            rows, soc_pct, capacity, self.near_full_suppressed
+        )
+        return rows
+
     def _select(
         self,
         steering: object,
@@ -11393,6 +11416,7 @@ class LiveSelector:
         reserve_ready: bool = True,
         hold_executable: bool = False,
         dwell_run_shift: bool = False,
+        suppress_charge_near_full: bool = False,
     ) -> tuple[dict[str, Any], ...]:
         """Return the targets to publish; none, in own mode, on any doubt.
 
@@ -11492,6 +11516,10 @@ class LiveSelector:
             quarter_rows = plan_to_quarter_rows(
                 rounded, anchor, allow_grid_charging, dwell_run_shift=dwell_run_shift
             )
+            if suppress_charge_near_full:
+                quarter_rows = self._suppress_near_full(quarter_rows, measured_soc_kwh)
+            else:
+                self.near_full_suppressed = False
             if held:
                 quarter_rows = tuple(
                     _held_row(r, held[st.step], st.discharge_ac_kwh > _NATURAL_TOL_KWH)

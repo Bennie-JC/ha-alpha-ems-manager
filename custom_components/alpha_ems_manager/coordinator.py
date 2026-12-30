@@ -240,6 +240,7 @@ from .const import (
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_POWER_ENTITY,
     CONF_EVENING_HOLD_PROBE,
+    CONF_EXECUTION_CARRY_WITHIN_SOC_STEP,
     CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
     CONF_EXECUTION_OPEN_ROW_REFRESH,
     CONF_EXECUTION_POST_STOP_PEAK_SHADOW,
@@ -276,15 +277,18 @@ from .const import (
     CONF_MARGINAL_WEAR_FLOOR,
     CONF_MAX_EXPORT_KW,
     CONF_MIN_CHARGE_NET_BENEFIT_EUR,
+    CONF_NAMED_REFUSAL_NO_OPEN_QUARTER,
     CONF_NETTING_BASELINE_DATE,
     CONF_NETTING_BASELINE_KWH,
     CONF_NETTING_PERIOD_START_DAY,
     CONF_NETTING_PERIOD_START_MONTH,
     CONF_NETTING_YTD_BALANCE_KWH,
+    CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_PERMIT_BATTERY,
     CONF_PLAN_QUARTER_START_SOC_ANCHOR,
+    CONF_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
     CONF_PLANNED_ACTION_FOLLOWS_MODEL,
     CONF_PLANNER_VARIANT_SHADOW,
     CONF_PRICE_RETENTION_DAYS,
@@ -305,6 +309,7 @@ from .const import (
     CONF_SELECTED_SOLCAST_SITE_IDS,
     CONF_SERIALIZE_CONTROL_WRITES,
     CONF_SOLCAST_ENTRY_ID,
+    CONF_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
     CONF_STEERING,
     CONF_SUPPLIER_ID,
     CONF_TARIFF_RULES_FROM,
@@ -313,6 +318,7 @@ from .const import (
     CONF_USE_PV_FORECAST,
     CONF_USER_TERMS,
     CONF_WRITE_BUDGET_CONSTRAINT,
+    CONTROL_BRANCH_REFRESH,
     CONTROL_CUTOFF_MAX_PERCENT,
     CONTROL_CUTOFF_MIN_PERCENT,
     CONTROL_EXECUTION_AVAILABLE,
@@ -370,6 +376,7 @@ from .const import (
     DEFAULT_EMERGENCY_WINTER_END_MONTH,
     DEFAULT_EMERGENCY_WINTER_START_MONTH,
     DEFAULT_EVENING_HOLD_PROBE,
+    DEFAULT_EXECUTION_CARRY_WITHIN_SOC_STEP,
     DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
     DEFAULT_EXECUTION_OPEN_ROW_REFRESH,
     DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW,
@@ -389,14 +396,18 @@ from .const import (
     DEFAULT_INVERTER_MODEL,
     DEFAULT_MARGINAL_WEAR_FLOOR,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
+    DEFAULT_NAMED_REFUSAL_NO_OPEN_QUARTER,
+    DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
+    DEFAULT_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
     DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL,
     DEFAULT_PLANNER_VARIANT_SHADOW,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_QUARTER_HANDOVER_CONTINUES,
     DEFAULT_QUARTER_START_SAME_TICK,
     DEFAULT_SERIALIZE_CONTROL_WRITES,
+    DEFAULT_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
     DEFAULT_STEERING,
     DEFAULT_WRITE_BUDGET_CONSTRAINT,
     DISPATCH_LIMIT_GRID_IMPORT_LIMIT,
@@ -621,6 +632,7 @@ from .const import (
     REASON_VOCABULARY_CAMPAIGN_END,
     REASON_VOCABULARY_QUARTER_COMPLETION,
     REASON_VOCABULARY_RUN_STOP,
+    REFUSAL_QUARTER_NOT_OPENED,
     REFUSE_MODE_NOT_ACTIVE,
     RESERVE_DECISION_LOG_MAX,
     RETENTION_GATE_NO_PV,
@@ -646,6 +658,7 @@ from .const import (
     SHORTFALL_SENSOR_INCOHERENCE,
     SHORTFALL_TARGET_REACHED,
     SKIP_LEGACY_CHARGE_ARM_NOT_EXECUTABLE,
+    SOC_STEP_PERCENT,
     SOURCE_OVERRIDE_AUTO,
     SOURCE_OVERRIDES,
     START_REFUSAL_CUTOFF_BELOW_INVERTER,
@@ -781,6 +794,7 @@ from .ems.execution.write_feasibility import (
 )
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.boiler_temp_filter import BoilerTempFilter
+from .ems.forecast.device_roles import learned_base_subtract_roles
 from .ems.forecast.error_trend import ErrorTrend
 from .ems.forecast.inverter_profiles import InverterProfile
 from .ems.forecast.load import (
@@ -1021,6 +1035,7 @@ from .execution import (
     _quarter_rows,
     action_for_intent,
     actionable_target,
+    admit_published_open_row,
     adopt_newest_publication,
     affirms,
     carried_from_record,
@@ -2373,6 +2388,8 @@ class SourceConfig:
     dwell_run_shift: bool
     #: #5058: hold between two charges writes the held SoC (default on).
     financial_hold_between_charges: bool
+    #: #5100: name the refusal when a published grid_charge target opens no quarter.
+    named_refusal_no_open_quarter: bool
     allow_battery_export: bool
     #: What the battery cost, what came back, and when it was bought. beta.42.
     #:
@@ -2501,6 +2518,21 @@ class SourceConfig:
     #: next quarter is a hold (default off, D-0480).
     execution_hold_after_charge_stop: bool = DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP
     execution_open_row_refresh: bool = DEFAULT_EXECUTION_OPEN_ROW_REFRESH
+    open_row_for_published_grid_charge: bool = (
+        DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE
+    )
+    #: A same-direction revision below one SoC step keeps the run (P-2530, off).
+    execution_carry_within_soc_step: bool = DEFAULT_EXECUTION_CARRY_WITHIN_SOC_STEP
+    #: Rows: no small grid_charge row near a full battery, with hysteresis
+    #: (P-2531, default off).
+    plan_rows_suppress_charge_near_full: bool = (
+        DEFAULT_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL
+    )
+    #: A same-direction restart in the same window after a stage_a_hold stop skips
+    #: the start cooldown (P-2529, default off).
+    start_cooldown_after_stage_a_hold_exempt: bool = (
+        DEFAULT_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT
+    )
     #: The running quarter's export row follows the LP plan view (default on, #4940).
     export_running_quarter_row: bool = DEFAULT_EXPORT_RUNNING_QUARTER_ROW
     #: Do not judge a short dead-man write once a stop/rest write followed it or the
@@ -2676,6 +2708,12 @@ class SourceConfig:
                     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
                 )
             ),
+            named_refusal_no_open_quarter=bool(
+                value(
+                    CONF_NAMED_REFUSAL_NO_OPEN_QUARTER,
+                    DEFAULT_NAMED_REFUSAL_NO_OPEN_QUARTER,
+                )
+            ),
             allow_battery_export=bool(
                 value(CONF_ALLOW_BATTERY_EXPORT, DEFAULT_ALLOW_BATTERY_EXPORT)
             ),
@@ -2799,6 +2837,34 @@ class SourceConfig:
                 value(
                     CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
                     DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
+                )
+                is True
+            ),
+            open_row_for_published_grid_charge=(
+                value(
+                    CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
+                    DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
+                )
+                is True
+            ),
+            plan_rows_suppress_charge_near_full=(
+                value(
+                    CONF_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
+                    DEFAULT_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
+                )
+                is True
+            ),
+            execution_carry_within_soc_step=(
+                value(
+                    CONF_EXECUTION_CARRY_WITHIN_SOC_STEP,
+                    DEFAULT_EXECUTION_CARRY_WITHIN_SOC_STEP,
+                )
+                is True
+            ),
+            start_cooldown_after_stage_a_hold_exempt=(
+                value(
+                    CONF_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
+                    DEFAULT_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
                 )
                 is True
             ),
@@ -4741,6 +4807,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: 5/10 minute fallback episode (``None`` = short values in use) and whether
         #: its single warning was logged.
         self._deadman_pending: tuple[float, datetime] | None = None
+        #: ``(run_id, current_minutes, previous_minutes)`` of the dead-man
+        #: alternation of the run in progress (memory only); read-back only.
+        self._deadman_run_steps: tuple[str, float, float | None] | None = None
+        #: Read-back diagnostics: dead-man alternation steps accepted as landed.
+        self._readback_alternation_accepted_count = 0
+        self._readback_alternation_accepted: deque[dict[str, Any]] = deque(maxlen=20)
         #: Whether ``_deadman_pending`` was chosen but its write has not landed.
         self._deadman_unlanded = False
         #: Diagnostics only: the last judged write (written/read-back minutes,
@@ -12884,6 +12956,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         minutes = deadman_minutes(previous, fallback=fallback)
         if now is not None:
             self._deadman_pending = None if fallback else (minutes, now)
+            run_id = self._authority_run_id()
+            old_steps = getattr(self, "_deadman_run_steps", None)
+            if fallback or run_id is None:
+                self._deadman_run_steps = None
+            elif old_steps is not None and old_steps[0] == run_id:
+                self._deadman_run_steps = (run_id, minutes, old_steps[1])
+            else:
+                self._deadman_run_steps = (run_id, minutes, None)
             if not fallback:
                 self._deadman_written_at = now
                 # Chosen is not written: the review waits for the write to land
@@ -13221,10 +13301,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         executes exactly the beta.26 arithmetic that was proven on the hardware.
         """
         quarter = self._quarter
+        fallback_reason = "no_quarter"
         if quarter is not None:
             progress = self._quarter_progress(now)
             live = self._live_kw()
+            fallback_reason = "no_progress" if progress is None else "no_live_kw"
             if progress is not None and live is not None:
+                fallback_reason = "no_decision"
                 house_kw, pv_kw, _grid_kw = live
                 decision = decide_for_intent(
                     intent=quarter.intent,
@@ -13240,21 +13323,36 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if decision is not None:
                     self._note_quarter_clamp(decision.limited_by)
                     self._note_grid_import_guard(decision)
-                    self._note_dispatch_diagnostics(decision, now)
+                    self._note_dispatch_diagnostics(decision, now, path="quarter")
                     return decision
         decision = self._setpoint_for(
             None if self._carried is None else self._carried.target, now
         )
-        self._note_dispatch_diagnostics(decision, now)
+        self._note_dispatch_diagnostics(
+            decision, now, path="fallback", fallback_reason=fallback_reason
+        )
         return decision
 
-    def _note_dispatch_diagnostics(self, decision: Any, now: datetime) -> None:
-        """Hand the clamp of this tick to the quarter history (diagnostics only)."""
+    def _note_dispatch_diagnostics(
+        self,
+        decision: Any,
+        now: datetime,
+        *,
+        path: str,
+        fallback_reason: str | None = None,
+    ) -> None:
+        """Hand the clamp and path of this tick to the quarter history.
+
+        Diagnostics only: the path and the reason the run-level fallback ran are
+        tick-level facts, so they are passed in rather than read off ``decision``.
+        """
         try:
             self.ems_shadow.plan_execution.note_dispatch(
                 now,
                 getattr(decision, "limited_by", None),
                 getattr(decision, "calculated_kw", None),
+                path=path,
+                fallback_reason=fallback_reason,
             )
         except Exception:
             _LOGGER.debug("dispatch clamp note failed", exc_info=True)
@@ -14265,8 +14363,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @callback
     def _note_dispatch_gap(self, record: dict[str, Any]) -> None:
         """Add one record to the bounded dispatch-gap trail, newest first."""
+        self._count_dispatch_gap(record)
         self._dispatch_gap_records.insert(0, record)
         del self._dispatch_gap_records[MAX_CONTROL_EVENTS_REPORTED:]
+
+    def _count_dispatch_gap(self, record: dict[str, Any]) -> None:
+        """Count the record on its local day in the decision-day store (record only)."""
+        try:
+            store = getattr(self, "decision_day_store", None)
+            if store is None:
+                return
+            at = dt_util.as_local(datetime.fromisoformat(str(record.get("at"))))
+            store.add_gap_count(
+                at.date().isoformat(),
+                str(record.get("kind") or "unknown"),
+                str(record.get("reason") or "unknown"),
+            )
+        except Exception:
+            _LOGGER.debug("Dispatch gap not counted", exc_info=True)
 
     @callback
     def _run_age_seconds(self, now: datetime) -> float | None:
@@ -14462,6 +14576,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "seconds_since_campaign_end": round(elapsed, 1),
             }
         )
+
+    def _carry_soc_step_kwh(self) -> float:
+        """Return one SoC step in kWh for ``carry_forward``, 0.0 when not applicable.
+
+        Zero with the option ``execution_carry_within_soc_step`` off and with an
+        unknown, non-numeric or non-positive configured capacity (no tolerance).
+        """
+        if getattr(self.config, "execution_carry_within_soc_step", False) is not True:
+            return 0.0
+        capacity = getattr(self.config, "battery_capacity_kwh", None)
+        if isinstance(capacity, bool) or not isinstance(capacity, (int, float)):
+            return 0.0
+        if not capacity > 0.0:
+            return 0.0
+        return SOC_STEP_PERCENT / 100.0 * float(capacity)
 
     @callback
     def _note_restored_run_not_started(self, outcome: Any, now: datetime) -> None:
@@ -14912,6 +15041,67 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             },
         )
         del self._control_events[MAX_CONTROL_EVENTS_REPORTED:]
+
+    @callback
+    def _note_quarter_not_opened(self, now: datetime) -> None:
+        """Name a published executable grid_charge target that opened no quarter.
+
+        #5100, diagnostics only: files ``quarter_not_opened`` (plan id, window,
+        SoC) in the control events and the dispatch gap record, in addition to
+        the bare ``no_commands`` / advisory token (once per quarter and plan).
+        Nothing here changes a write; never raises.
+        """
+        try:
+            if not getattr(self.config, "named_refusal_no_open_quarter", True):
+                return
+            if self._quarter is not None:
+                return
+            for target in self.execution_targets or ():
+                for row in target.get("quarter_schedule") or ():
+                    start = dt_util.parse_datetime(str(row.get("start")))
+                    end = dt_util.parse_datetime(str(row.get("end")))
+                    if start is None or end is None or not start <= now < end:
+                        continue
+                    if float(row.get("grid_authorised_kwh") or 0.0) <= 0.0:
+                        continue
+                    if any(
+                        g.get("kind") == "quarter_not_opened"
+                        and g.get("quarter_start") == start.isoformat()
+                        and g.get("plan_id") == target.get("plan_id")
+                        for g in self._dispatch_gap_records
+                    ):
+                        return
+                    soc = self._read_soc_percent()
+                    self._control_events.insert(
+                        0,
+                        {
+                            "at": now.isoformat(),
+                            "state": REFUSAL_QUARTER_NOT_OPENED,
+                            "inhibit_reason": None,
+                            "refusal": REFUSAL_QUARTER_NOT_OPENED,
+                            "branch": CONTROL_BRANCH_REFRESH,
+                            "plan_id": target.get("plan_id"),
+                            "window_start": target.get("window_start"),
+                            "window_end": target.get("window_end"),
+                            "soc_percent": soc,
+                        },
+                    )
+                    del self._control_events[MAX_CONTROL_EVENTS_REPORTED:]
+                    self._note_dispatch_gap(
+                        {
+                            "kind": "quarter_not_opened",
+                            "at": now.isoformat(),
+                            "reason": REFUSAL_QUARTER_NOT_OPENED,
+                            "quarter_start": start.isoformat(),
+                            "plan_id": target.get("plan_id"),
+                            "window_start": target.get("window_start"),
+                            "window_end": target.get("window_end"),
+                            "soc_percent": soc,
+                        }
+                    )
+                    return
+        except Exception:  # diagnostics must never stop the refresh
+            _LOGGER.debug("Quarter-not-opened record failed", exc_info=True)
 
     def _start_refusal_reason(
         self, live_intent: Any, setpoint: Any, command: Any
@@ -17541,17 +17731,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # and the reference day, so building it per target repeated the most
         # expensive part of the refresh -- around 90 ms at a year of history --
         # for no difference in result.
-        inputs = collect_forecast_inputs(records, today)
+        subtract_roles = learned_base_subtract_roles(entry_options(self))
+        inputs = collect_forecast_inputs(records, today, subtract_roles)
         baseline_today = build_forecast(records, today, today, tz, inputs)
         forecast_tomorrow = build_forecast(records, today, tomorrow, tz, inputs)
 
         today_record = self.store.days.get(today)
         if today_record is not None:
             measured_baseline = [
-                today_record.baseline_at(index)
+                today_record.baseline_at(index, subtract_roles)
                 for index in range(today_record.interval_count)
             ]
-            baseline_so_far = today_record.baseline_total_kwh
+            baseline_so_far = today_record.baseline_total_for(subtract_roles)
             measured_so_far = today_record.measured_total_kwh
             ev_so_far = today_record.ev_total_kwh
         else:
@@ -18471,9 +18662,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         of preference as ``_claim_authority``, and deliberately the same order: the
         carried run when there is one, the admitted plan otherwise.
         """
-        if self._carried is not None:
-            return self._carried.run_id
-        plan = self._plan
+        # getattr: an object that skipped ``__init__`` must read as "no run".
+        carried = getattr(self, "_carried", None)
+        if carried is not None:
+            return carried.run_id
+        plan = getattr(self, "_plan", None)
         return None if plan is None else plan.run_id
 
     @callback
@@ -19320,6 +19513,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # can see the schedule; see :meth:`_opened_row_owns`.
             row_open=self._opened_row_owns(now, self._carried),
             reserve_breach=reserve_breach,
+            soc_step_kwh=self._carry_soc_step_kwh(),
             restored=self._adopted_this_refresh,
             keep_open_row=self._adopted_this_refresh
             and isinstance(self.store.execution_record, dict)
@@ -19363,6 +19557,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 or self._carried.intent == self._plan.intent
             ),
         )
+        if getattr(self.config, "open_row_for_published_grid_charge", False):
+            opened = admit_published_open_row(
+                self._plan,
+                self.execution_targets,
+                now,
+                executable_intents=self._executable_dispatch_intents(),
+                frozen_remaining_kwh=self._frozen_battery_remaining_kwh(),
+            )
+            if opened is not None:
+                self._plan = opened
+                refusal = None
         self._splice_affirmed_schedule(outcome, now)
         quarter_start = containing_quarter_start(now)
         if (
@@ -24538,21 +24743,125 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     landed = landed and abs(got - want) < tolerance[name]
                     if not abs(got - want) < tolerance[name]:
                         failed.append(name)
+            alternation = False
+            if failed == ["duration"] and self._is_run_alternation_step(
+                expected.get("duration"), readings["duration"]
+            ):
+                # Same-run dead-man alternation: the other step of the pair this
+                # run wrote one step earlier. Nothing else is exempt.
+                failed = []
+                landed = True
+                alternation = True
             if landed and expected.get("mode") == 1:
                 # Mode 1 charges: the power read back must be negative (the sign
                 # the dispatch surface uses for charging), not merely close.
                 landed = readings["power"] is not None and readings["power"] < 0.0
                 if not landed:
                     failed.append("power")
+                    alternation = False
+            if landed and alternation and record:
+                self._record_alternation_accepted(
+                    attempt,
+                    expected.get("duration"),
+                    readings["duration"],
+                    self._authority_run_id(),
+                )
             if not landed and record:
-                self._record_readback_mismatch(attempt, failed, expected, readings)
+                self._record_readback_mismatch(
+                    attempt, failed, expected, readings, tolerance
+                )
                 self._send_failure = (
                     BLOCK_ENTITY_UNAVAILABLE
                     if any(readings[name] is None for name in expected)
                     else BLOCK_READBACK_MISMATCH
                 )
+            elif landed and attempt == 2:
+                # ``landed``: a passive (``record=False``) failed check must not
+                # flag the attempt-1 record as retried.
+                self._mark_readback_retry_landed()
             return landed
         return False  # pragma: no cover - an unknown check fails closed
+
+    def _is_run_alternation_step(self, want: Any, got: Any) -> bool:
+        """Return whether ``got`` is the other step this same run wrote before."""
+        try:
+            steps = getattr(self, "_deadman_run_steps", None)
+            run_id = self._authority_run_id()
+            if steps is None or run_id is None or steps[0] != run_id:
+                return False
+            _, current, previous = steps
+            if previous is None or want is None or got is None:
+                return False
+            tol = 0.05
+            pair = DISPATCH_DEADMAN_MINUTES
+            if abs(want - current) >= tol or abs(got - previous) >= tol:
+                return False
+            want_idx = [i for i, v in enumerate(pair) if abs(want - v) < tol]
+            got_idx = [i for i, v in enumerate(pair) if abs(got - v) < tol]
+            return bool(want_idx) and bool(got_idx) and want_idx[0] != got_idx[0]
+        except Exception:  # a judgement must never break the write flow
+            return False
+
+    def _record_alternation_accepted(
+        self, attempt: int, want: Any, got: Any, run_id: str | None
+    ) -> None:
+        """Count one accepted alternation step. Passive, never raises."""
+        try:
+            records = getattr(self, "_readback_alternation_accepted", None)
+            if records is None:
+                records = self._readback_alternation_accepted = deque(maxlen=20)
+            records.append(
+                {
+                    "at": dt_util.now().isoformat(),
+                    "attempt": attempt,
+                    "expected_duration": want,
+                    "got_duration": got,
+                    "run_id": run_id,
+                }
+            )
+            self._readback_alternation_accepted_count = (
+                getattr(self, "_readback_alternation_accepted_count", 0) + 1
+            )
+        except Exception:  # a record must never break the write flow
+            _LOGGER.debug("Could not record an alternation step", exc_info=True)
+
+    @property
+    def readback_alternation_accepted_count(self) -> int:
+        """Return how many same-run dead-man alternation read-backs were accepted."""
+        return int(getattr(self, "_readback_alternation_accepted_count", 0) or 0)
+
+    @property
+    def readback_alternation_accepted(self) -> list[dict[str, Any]]:
+        """Return the newest accepted alternation records, oldest first."""
+        return [
+            dict(i)
+            for i in (getattr(self, "_readback_alternation_accepted", None) or ())
+        ]
+
+    def _mark_readback_retry_landed(self) -> None:
+        """Flag the attempt-1 record when attempt 2 passed. Passive, never raises."""
+        try:
+            records = getattr(self, "_readback_mismatches", None)
+            if records and records[-1].get("attempt") == 1:
+                records[-1]["retry_landed"] = True
+        except Exception:  # a record must never break the write flow
+            _LOGGER.debug("Could not mark a read-back retry", exc_info=True)
+
+    @staticmethod
+    def _readback_mismatch_summary(
+        records: Any,
+    ) -> str | None:
+        """Return ``field expected->got`` pairs of the newest attempt-2 record."""
+        try:
+            if not records or records[-1].get("attempt") != 2:
+                return None
+            record = records[-1]
+            return ", ".join(
+                f"{name} {record['expected'].get(name)}->{record['got'].get(name)}"
+                for name in record["fields"]
+            )
+        except Exception:  # a log detail must never break the write flow
+            return None
 
     async def _verify_with_settle(
         self, verify: str, steps: tuple[Any, ...], attempt: int
@@ -24580,6 +24889,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         fields: list[str],
         expected: Mapping[str, Any],
         readings: Mapping[str, Any],
+        tolerance: Mapping[str, float] | None = None,
     ) -> None:
         """Record which dispatch fields failed the read-back. Passive, never raises."""
         try:
@@ -24595,6 +24905,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 readings.get(name) is None or expected.get(name) is None
                 for name in fields
             )
+            deltas: dict[str, float | None] = {}
+            for name in fields:
+                got, want = readings.get(name), expected.get(name)
+                numeric = all(
+                    isinstance(v, (int, float)) and not isinstance(v, bool)
+                    for v in (got, want)
+                )
+                deltas[name] = round(got - want, 4) if numeric else None
+            max_abs = getattr(self, "_readback_mismatch_max_abs_delta", None)
+            if max_abs is None:
+                max_abs = self._readback_mismatch_max_abs_delta = {}
             records.append(
                 {
                     "at": dt_util.now().isoformat(),
@@ -24603,10 +24924,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "expected": {name: expected.get(name) for name in fields},
                     "got": {name: readings.get(name) for name in fields},
                     "kind": "unavailable" if unavailable else "mismatch",
+                    "delta": deltas,
+                    "tolerance": {name: (tolerance or {}).get(name) for name in fields},
+                    "retry_landed": False,
                 }
             )
             for name in fields:
                 counts[name] = counts.get(name, 0) + 1
+                if deltas[name] is not None:
+                    max_abs[name] = max(max_abs.get(name, 0.0), abs(deltas[name]))
         except Exception:  # a record must never break the write flow
             _LOGGER.debug("Could not record a read-back mismatch", exc_info=True)
 
@@ -24619,6 +24945,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "fields": list(item["fields"]),
                 "expected": dict(item["expected"]),
                 "got": dict(item["got"]),
+                "delta": dict(item.get("delta") or {}),
+                "tolerance": dict(item.get("tolerance") or {}),
             }
             for item in (getattr(self, "_readback_mismatches", None) or ())
         ]
@@ -24627,6 +24955,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def readback_mismatch_counts(self) -> dict[str, int]:
         """Return how often each dispatch field failed the read-back."""
         return dict(getattr(self, "_readback_mismatch_counts", None) or {})
+
+    @property
+    def readback_mismatch_max_abs_delta(self) -> dict[str, float]:
+        """Return the largest absolute read-back deviation seen per numeric field."""
+        return dict(getattr(self, "_readback_mismatch_max_abs_delta", None) or {})
 
     async def _async_dispatch(
         self, report: dict[str, Any] | None, now: datetime
@@ -24857,10 +25190,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # The write was sent twice and the dispatch fields still did not
                 # read back as sent: reported as not verified, never as success.
                 _mark_execution_error(report, CONTROL_REFUSE_FIELDS_NOT_VERIFIED)
-                _LOGGER.warning(
-                    "A dispatch write did not read back in mode, power, cutoff and "
-                    "duration after one retry"
+                detail = self._readback_mismatch_summary(
+                    getattr(self, "_readback_mismatches", None)
                 )
+                if detail:
+                    _LOGGER.warning(
+                        "A dispatch write did not read back in mode, power, cutoff "
+                        "and duration after one retry (expected->read: %s)",
+                        detail,
+                    )
+                else:
+                    _LOGGER.warning(
+                        "A dispatch write did not read back in mode, power, cutoff "
+                        "and duration after one retry"
+                    )
                 await self._async_stop_failed_mode1(now)
                 return
             if not landed:
@@ -25847,6 +26190,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Diagnostics are rarely captured at the moment production moved, so a
         # download taken later has to be able to reconstruct the quarter rather
         # than only describe the instant it was taken.
+        # **Nothing is sent and no quarter is open**: say so by name when a published
+        # executable grid_charge target covers now (#5100, diagnostics only).
+        if not commands:
+            self._note_quarter_not_opened(now)
         stage_b["controller"] = self._controller_block(setpoint, now)
         self._record_dispatch_start_sample(
             snapshot, now, cadence=CADENCE_QUARTER_REFRESH
@@ -26421,6 +26768,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ``window_ended`` (#2113): a planned run carried over a window boundary is
         not flapping, and refusing it loses up to most of the new window. The
         start still re-arms the cooldown once it lands.
+
+        With the option ``start_cooldown_after_stage_a_hold_exempt`` a same-direction
+        start in the same window after a ``stage_a_hold`` stop is exempt as well
+        (P-2529).
         """
         last_start = getattr(self, "_last_cooldown_start", None)
         if last_start is None:
@@ -26435,6 +26786,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             last_stop_reason=None if last_stop is None else last_stop[0],
             last_stop_at=None if last_stop is None else last_stop[1],
             last_campaign_end_at=getattr(self, "_last_campaign_end_at", None),
+            allow_after_stage_a_hold=(
+                getattr(self.config, "start_cooldown_after_stage_a_hold_exempt", False)
+                is True
+            ),
         ):
             return None
         return (now - last_start).total_seconds()
@@ -26625,6 +26980,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 confidence_percent=breakdown.percent,
                 confidence=breakdown.as_dict(),
                 ev_power_entity=self.config.ev_power_entity,
+                subtract_roles=learned_base_subtract_roles(entry_options(self)),
             )
         except Exception:
             self._log.warning(

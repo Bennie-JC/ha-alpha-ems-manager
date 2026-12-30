@@ -361,6 +361,30 @@ _INVEST_VALUE = (
     "{%- else -%}{{ @FORMAT@ }}{%- endif %}"
 )
 
+#: Reason keys of ``incomplete_day_details``, in display order.
+_INCOMPLETE_REASON_CODES: tuple[str, ...] = (
+    "measurement_gap",
+    "before_first_refresh",
+    "unpriced_quarter",
+    "unattributed",
+)
+
+#: Progress line while the payback lacks history: complete days of the needed
+#: number and the incomplete days per cause. Empty without ``complete_days``.
+_COMPLETE_DAYS_LINE = (
+    "{% set cd = state_attr('@E@', 'complete_days') -%}"
+    "{% if cd is not none -%}"
+    "{% set det = state_attr('@E@', 'incomplete_day_details') or [] -%}"
+    "{% set lab = {@LABELS@} -%}"
+    "{% set ns = namespace(parts=[]) -%}"
+    "{% for r in lab -%}"
+    "{% set n = det | selectattr('reason', 'equalto', r) | list | length -%}"
+    "{% if n %}{% set ns.parts = ns.parts + [n ~ ' x ' ~ lab[r]] %}{% endif -%}"
+    "{% endfor -%}"
+    "- @LINE@{% if ns.parts %} ({{ ns.parts | join(', ') }}){% endif %}"
+    "{%- endif %}"
+)
+
 #: Investment cards: sensor key, title key and the profile flag the component needs.
 _INVESTMENT_CARDS: tuple[tuple[str, str, str], ...] = (
     (const.SENSOR_PAYBACK_PV, "card_investment_pv", "has_pv"),
@@ -424,13 +448,26 @@ def _investment_card(entity: str, component: str, t: TitleLookup) -> dict[str, A
         )
         return f"- {t(label)}: {value}"
 
+    labels = ", ".join(
+        f"'{c}': '{t('payback_incomplete_' + c)}'" for c in _INCOMPLETE_REASON_CODES
+    )
+    line = (
+        t("payback_complete_days")
+        .replace("@CD@", "{{ cd }}")
+        .replace("@ND@", "{{ state_attr('@E@', 'needed_days') }}")
+    )
+    days_line = _fill(
+        _COMPLETE_DAYS_LINE, {"LINE": line, "LABELS": labels, "E": entity}
+    )
     blocks = [
         row("invest_total", "investment_eur", "eur", "annual_return_reason"),
         f"**{t('invest_realised')}**\n"
         + "\n".join(
             row(lbl, attr, kind, "annual_return_reason")
             for lbl, attr, kind in _INVEST_REALISED
-        ),
+        )
+        + "\n"
+        + days_line,
         f"**{t('invest_forecast')}**\n"
         + "\n".join(
             row(lbl, attr, kind, "forecast_reason")

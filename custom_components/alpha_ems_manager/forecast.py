@@ -35,6 +35,7 @@ the skipped spring-forward hour is never forecast at all.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
@@ -206,9 +207,15 @@ class ForecastInputs:
 
 
 def collect_forecast_inputs(
-    records: list[DayRecord], reference: date
+    records: list[DayRecord],
+    reference: date,
+    subtract_roles: Collection[str] = (),
 ) -> ForecastInputs:
-    """Prepare the shared history behind every forecast issued at ``reference``."""
+    """Prepare the shared history behind every forecast issued at ``reference``.
+
+    ``subtract_roles`` (default none, the legacy EV-only base) is passed in by
+    the caller; ``usable`` stays gated on the EV-only valid count.
+    """
     horizon = max(FORECAST_WINDOWS)
     usable = [
         record
@@ -222,12 +229,15 @@ def collect_forecast_inputs(
         and record.baseline_valid_count > 0
     ]
     return ForecastInputs(
-        usable=usable, buckets=_collect_observations(usable, reference)
+        usable=usable,
+        buckets=_collect_observations(usable, reference, subtract_roles),
     )
 
 
 def _collect_observations(
-    records: list[DayRecord], reference: date
+    records: list[DayRecord],
+    reference: date,
+    subtract_roles: Collection[str] = (),
 ) -> dict[int, list[_Observation]]:
     """Bucket every valid baseline interval by its behavioural wall-clock slot.
 
@@ -252,7 +262,7 @@ def _collect_observations(
         tz = record.tz
         midnight = utc_midnight(record.day, tz)
         for index in range(record.interval_count):
-            value = record.baseline_at(index)
+            value = record.baseline_at(index, subtract_roles)
             if value is None:
                 continue
             local = (midnight + index * quarter).astimezone(tz)

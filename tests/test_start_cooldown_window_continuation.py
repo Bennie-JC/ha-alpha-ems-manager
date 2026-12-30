@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import dataclasses
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -37,6 +38,7 @@ from custom_components.alpha_ems_manager.const import (
     EXECUTION_STOP_CAMPAIGN_COMPLETE,
     EXECUTION_STOP_QUARTER_EXPIRED,
     EXECUTION_STOP_SAFETY,
+    EXECUTION_STOP_STAGE_A_HOLD,
     EXECUTION_STOP_WINDOW_ENDED,
     OWNERSHIP_FOREIGN,
     REFUSE_COOLDOWN,
@@ -557,3 +559,179 @@ async def test_a_refused_start_within_a_tick_of_a_campaign_end_is_recorded(
         r for r in coordinator.dispatch_gap_report if r["kind"] == "campaign_end"
     ]
     assert records and records[0]["reason"] == GAP_REASON_CAMPAIGN_ENDED_NO_START
+
+
+# -- P-2529: option start_cooldown_after_stage_a_hold_exempt ------------------
+
+_HOLD_STOP_AT = datetime(2026, 1, 5, 9, 42, tzinfo=UTC)
+_HOLD_NOW = datetime(2026, 1, 5, 9, 43, tzinfo=UTC)
+
+
+def test_the_predicate_after_stage_a_hold_is_off_by_default() -> None:
+    """AC-1: without the keyword a ``stage_a_hold`` stop is never a continuation."""
+    assert not _continues(
+        now=_HOLD_NOW,
+        last_stop_reason=EXECUTION_STOP_STAGE_A_HOLD,
+        last_stop_at=_HOLD_STOP_AT,
+    )
+    assert not _continues(
+        now=_HOLD_NOW,
+        last_stop_reason=EXECUTION_STOP_STAGE_A_HOLD,
+        last_stop_at=_HOLD_STOP_AT,
+        allow_after_stage_a_hold=False,
+    )
+
+
+def test_the_predicate_accepts_a_same_window_restart_after_stage_a_hold() -> None:
+    """AC-3: same direction, same window, ``stage_a_hold`` after the last start."""
+    hold = {
+        "last_stop_reason": EXECUTION_STOP_STAGE_A_HOLD,
+        "last_stop_at": _HOLD_STOP_AT,
+        "allow_after_stage_a_hold": True,
+    }
+    assert _continues(now=_HOLD_NOW, **hold)
+    assert _continues(
+        now=_HOLD_NOW,
+        action=ACTION_DISCHARGE,
+        last_start_action=ACTION_DISCHARGE,
+        **hold,
+    )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"action": ACTION_DISCHARGE},
+        {"action": None},
+        {"last_stop_reason": EXECUTION_STOP_QUARTER_EXPIRED},
+        {"last_stop_reason": EXECUTION_STOP_SAFETY},
+        {"last_stop_reason": None},
+        {"last_stop_at": _T0 - timedelta(seconds=1)},
+        {"last_stop_at": None},
+        {"last_start_at": None},
+        {"last_start_window_end": None},
+        {"now": datetime(2026, 1, 5, 9, 46, tzinfo=UTC)},
+        {"now": datetime(2026, 1, 5, 9, 20, tzinfo=UTC)},
+    ],
+    ids=[
+        "reversal",
+        "no-direction",
+        "quarter-expired",
+        "safety",
+        "no-reason",
+        "stop-before-start",
+        "no-stop",
+        "no-start",
+        "no-window",
+        "next-window",
+        "earlier-window",
+    ],
+)
+def test_the_predicate_after_stage_a_hold_keeps_the_rest_under_the_cooldown(
+    overrides: dict,
+) -> None:
+    """AC-4: the option is narrow, everything else stays refused."""
+    arguments = {
+        "now": _HOLD_NOW,
+        "last_stop_reason": EXECUTION_STOP_STAGE_A_HOLD,
+        "last_stop_at": _HOLD_STOP_AT,
+        "allow_after_stage_a_hold": True,
+    }
+    arguments.update(overrides)
+    assert not _continues(**arguments)
+
+
+def _hold_option(coordinator, enabled: bool) -> None:
+    coordinator.config = dataclasses.replace(
+        coordinator.config, start_cooldown_after_stage_a_hold_exempt=enabled
+    )
+
+
+async def _after_stage_a_hold(hass, coordinator, live_surface, reason=None):
+    await _admitted(hass, coordinator, live_surface)
+    await _started(hass, coordinator, live_surface, LATE_START)
+    await _stop(
+        hass,
+        coordinator,
+        live_surface,
+        local(NORMAL, 10, 42),
+        reason or EXECUTION_STOP_STAGE_A_HOLD,
+        STOP_SCOPE_ROW,
+    )
+
+
+def _cooldown(coordinator, action=ACTION_CHARGE):
+    return coordinator._start_cooldown_seconds(
+        local(NORMAL, 10, 43), SimpleNamespace(action=action)
+    )
+
+
+async def test_cooldown_seconds_after_stage_a_hold_option_off_keeps_the_count(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """AC-2: option off, the same-quarter restart is still counted, and refused."""
+    coordinator = await _coordinator(hass, config_data, frank, monkeypatch)
+    assert coordinator.config.start_cooldown_after_stage_a_hold_exempt is False
+    await _after_stage_a_hold(hass, coordinator, live_surface)
+    assert (
+        _cooldown(coordinator)
+        == (local(NORMAL, 10, 43) - coordinator._last_cooldown_start).total_seconds()
+    )
+    since = len(live_surface.calls)
+    report = await _refresh(hass, coordinator, live_surface, local(NORMAL, 10, 43))
+    assert _refusal(report) == REFUSE_COOLDOWN
+    assert not _charge_writes(live_surface, since)
+
+
+async def test_cooldown_seconds_after_stage_a_hold_option_on_is_exempt(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """AC-3: option on, no cooldown count for the same-direction restart."""
+    coordinator = await _coordinator(hass, config_data, frank, monkeypatch)
+    _hold_option(coordinator, True)
+    await _after_stage_a_hold(hass, coordinator, live_surface)
+    assert _cooldown(coordinator) is None
+
+
+async def test_cooldown_seconds_after_stage_a_hold_option_on_keeps_a_reversal(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """AC-4: option on, the opposite direction is still counted."""
+    coordinator = await _coordinator(hass, config_data, frank, monkeypatch)
+    _hold_option(coordinator, True)
+    await _after_stage_a_hold(hass, coordinator, live_surface)
+    assert _cooldown(coordinator, ACTION_DISCHARGE) is not None
+
+
+@pytest.mark.parametrize(
+    "reason", [EXECUTION_STOP_QUARTER_EXPIRED, EXECUTION_STOP_SAFETY]
+)
+async def test_cooldown_seconds_option_on_keeps_other_stop_reasons(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+    reason: str,
+) -> None:
+    """AC-4: option on, only ``stage_a_hold`` is exempt."""
+    coordinator = await _coordinator(hass, config_data, frank, monkeypatch)
+    _hold_option(coordinator, True)
+    await _after_stage_a_hold(hass, coordinator, live_surface, reason)
+    assert _cooldown(coordinator) is not None
