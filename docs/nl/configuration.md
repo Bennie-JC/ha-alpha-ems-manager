@@ -690,6 +690,17 @@ Reservevloer, de eigen 10 % ontlaadgrens van de omvormer en de omvormerregisters
 
 De eigen 10 % ontlaadgrens van de omvormer en de omvormerregisters worden nooit gewijzigd.
 
+### Geen kleine netlading bij een bijna volle accu (`plan_rows_suppress_charge_near_full`)
+
+**Standaard: uit.** Geavanceerde opties. Mode: off by default (option plan_rows_suppress_charge_near_full).
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: de planrijen zijn precies wat de planner afleidde. |
+| **AAN** | Een grid_charge-rij van hoogstens 0,5 kWh netenergie wordt een gewone houdrij (reden `grid_charge_below_headroom`) zolang de ruimte in de accu, (100 - SoC) / 100 x capaciteit, 1,0 kWh of minder is. Eenmaal onderdrukt blijft dat zo tot de ruimte 1,25 kWh bereikt, zodat SoC-stappen van 0,4 % de rij niet laten wisselen. Een onbekende accucapaciteit of SoC onderdrukt niets. |
+
+De optimizer wordt niet gewijzigd; alleen de rijen die uit het afgeronde plan volgen. De eigen 10 % ontlaadgrens van de omvormer en de omvormerregisters worden nooit gewijzigd.
+
 ### Herstart na plan-hold zonder afkoeltijd (`start_cooldown_after_stage_a_hold_exempt`)
 
 **Standaard: uit.** Geavanceerde opties. Mode: off by default (option start_cooldown_after_stage_a_hold_exempt).

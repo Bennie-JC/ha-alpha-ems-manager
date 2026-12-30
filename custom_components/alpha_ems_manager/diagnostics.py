@@ -2175,7 +2175,27 @@ def _dwell_smoothing_block(coordinator: Any) -> dict[str, Any]:
         )
         if limits is not None:
             socs = [limits.soc_for_energy(s.soc_kwh) for s in view.plan.steps]
-            series = lp_series_rows(view, limits, allow_grid, dwell_run_shift=dwell)
+            series = lp_series_rows(
+                view,
+                limits,
+                allow_grid,
+                dwell_run_shift=dwell,
+                suppress_charge_near_full=bool(
+                    getattr(
+                        coordinator.config, "plan_rows_suppress_charge_near_full", False
+                    )
+                ),
+                battery_capacity_kwh=getattr(
+                    coordinator.config, "battery_capacity_kwh", None
+                ),
+                near_full_previous=bool(
+                    getattr(
+                        getattr(coordinator, "ems_live", None),
+                        "near_full_suppressed",
+                        False,
+                    )
+                ),
+            )
             block["lp_soc_peak_percent"] = round(max(socs), 3) if socs else None
             block["published_soc_peak_percent"] = (
                 max(r["soc_pct"] for r in series) if series else None
