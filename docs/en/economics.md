@@ -226,7 +226,7 @@ rest.
 
 The daily figures of the last closed day can differ in sign and size on purpose:
 `daily_delta_eur` is the realised amount without the SoC revaluation, the
-`savings_vs_self_consumption` sensor sums the same stored finance-day rows as the day rows (all retained days, see its `dates`), and `saving_vs_baseline_eur` is
+`savings_vs_self_consumption` sensor sums the sealed ledger days that carry a baseline (`total_eur` minus `self_consumption_total_eur`, the same function as `saving_vs_plain_self_consumption_eur`; its `days_used`, `date_from`, `date_to` and `excluded_count` name the days), and `saving_vs_baseline_eur` is
 baseline cost minus realised cost. They differ in the SoC revaluation, the baseline
 definition and the day boundary, so do not compare them one to one.
 
@@ -322,7 +322,7 @@ The sensors and diagnostics show several savings figures that differ **by defini
 | Figure | `level` | Stored value | Wear | Window |
 |---|---|---|---|---|
 | Sensor `savings_versus_no_battery` | `realised_cash` | no | not subtracted | sealed days kept (`sealed_days`, `period`) |
-| Sensor `savings_versus_self_consumption` | `realised_incl_stored_value` | yes | included | stored finance-day rows with both `plain_self_consumption_cost_eur` and `actual_net_cost_eur` (`dates`, `days`, `window`; the old ledger figure is `ledger_basis_saving_eur`) |
+| Sensor `savings_versus_self_consumption` | `realised_incl_stored_value` | yes | included | sealed ledger days with a `self_consumption_total_eur`, via the shared saving function also used by `return_levels` (`days_used`, `date_from`, `date_to`, `excluded_count`, `dates`, `excluded_dates`; `ledger_basis_saving_eur` equals the sensor value) |
 | Sensor `net_return_after_wear` | `after_wear` | no | included | sealed days kept (`sealed_days`, `period`) |
 | `finance_days` aggregate `net_result_eur` | `realised_incl_stored_value` | yes | included | the aggregate period (week, month, year, version) |
 | `finance_days.return_levels` `realised_saving_eur` | `realised_incl_stored_value` | yes | included (net) | scope `day`, `last_7_days` or `month` (`days`, `window`); `last_7_days` covers only the regime of the newest sealed day, see `last_7_days_by_regime` for each regime |
