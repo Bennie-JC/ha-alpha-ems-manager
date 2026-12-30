@@ -29,11 +29,13 @@ MAX_EVENTS: Final = 50
 KIND_HOLD_KEPT = "hold_kept_after_restart"
 KIND_READBACK_MATCHES = "reserve_readback_matches_write"
 KIND_DISCHARGE_EXECUTED = "planned_discharge_executed"
+KIND_DISCHARGE_SHORTFALL = "planned_discharge_shortfall"
 KIND_CHARGE_CONFIRMED = "charge_confirmed_by_soc"
 KINDS: Final = (
     KIND_HOLD_KEPT,
     KIND_READBACK_MATCHES,
     KIND_DISCHARGE_EXECUTED,
+    KIND_DISCHARGE_SHORTFALL,
     KIND_CHARGE_CONFIRMED,
 )
 
@@ -47,6 +49,9 @@ PRACTICE_READBACK_TOLERANCE_PCT: Final = 0.5
 #: Measured battery energy per quarter (kWh) that counts as an executed
 #: discharge; same size as ``plan_execution.HOLD_BATTERY_THRESHOLD_KWH``.
 PRACTICE_DISCHARGE_MIN_KWH: Final = 0.1
+#: Share of the planned discharge energy that must be measured for the quarter
+#: to count as executed; ``PRACTICE_DISCHARGE_MIN_KWH`` stays the absolute floor.
+PRACTICE_DISCHARGE_MIN_SHARE: Final = 0.5
 #: SoC rise per quarter (percentage points) that confirms a charge.
 PRACTICE_CHARGE_SOC_RISE_MIN_PCT: Final = 0.5
 #: A plan-execution hold counts as "kept after a restart" only in this many
@@ -188,21 +193,47 @@ def _trace_events(
             "measured_reason"
         ):
             discharged = _discharge_kwh(trace)
-            if discharged is not None and discharged >= PRACTICE_DISCHARGE_MIN_KWH:
-                events.append(
-                    {
-                        "kind": KIND_DISCHARGE_EXECUTED,
-                        "at": at,
-                        "evidence": {
-                            "planned_action": action,
-                            "planned_kwh": _num(trace.get("planned_battery_kwh")),
-                            "measured_kwh": round(-discharged, 4),
-                            "soc_start_pct": soc_start,
-                            "soc_end_pct": soc_end,
-                            "min_kwh": PRACTICE_DISCHARGE_MIN_KWH,
-                        },
-                    }
+            planned_kwh = _num(trace.get("planned_battery_kwh"))
+            planned = 0.0 if planned_kwh is None else max(-planned_kwh, 0.0)
+            if discharged is not None:
+                measured = max(discharged, 0.0)
+                threshold = max(
+                    PRACTICE_DISCHARGE_MIN_KWH, PRACTICE_DISCHARGE_MIN_SHARE * planned
                 )
+                if measured >= threshold:
+                    events.append(
+                        {
+                            "kind": KIND_DISCHARGE_EXECUTED,
+                            "at": at,
+                            "evidence": {
+                                "planned_action": action,
+                                "planned_kwh": planned_kwh,
+                                "measured_kwh": round(-measured, 4) + 0.0,
+                                "soc_start_pct": soc_start,
+                                "soc_end_pct": soc_end,
+                                "min_kwh": PRACTICE_DISCHARGE_MIN_KWH,
+                                "min_share": PRACTICE_DISCHARGE_MIN_SHARE,
+                            },
+                        }
+                    )
+                elif planned > 0:
+                    events.append(
+                        {
+                            "kind": KIND_DISCHARGE_SHORTFALL,
+                            "at": at,
+                            "evidence": {
+                                "planned_action": action,
+                                "planned_kwh": planned_kwh,
+                                "measured_kwh": round(-measured, 4) + 0.0,
+                                "shortfall_kwh": round(planned - measured, 4),
+                                "share": round(measured / planned, 4),
+                                "soc_start_pct": soc_start,
+                                "soc_end_pct": soc_end,
+                                "min_kwh": PRACTICE_DISCHARGE_MIN_KWH,
+                                "min_share": PRACTICE_DISCHARGE_MIN_SHARE,
+                            },
+                        }
+                    )
         commanded = _num(trace.get("commanded_battery_kw"))
         charge_plan = action == ACTION_CHARGE or (
             commanded is not None and commanded > 0 and trace.get("command_written")

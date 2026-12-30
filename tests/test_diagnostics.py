@@ -6618,6 +6618,17 @@ def test_practice_evidence_still_counts_discharge_and_skips_others(monkeypatch):
     assert pending["counts_today"]["planned_discharge_executed"] == 0
 
 
+def test_practice_evidence_reports_a_discharge_shortfall(monkeypatch):
+    block = _executed_quarter_block(monkeypatch, "export", kwh=-0.34)
+    assert block["counts_today"]["planned_discharge_executed"] == 0
+    assert block["counts_today"]["planned_discharge_shortfall"] == 1
+    event = block["events"][0]
+    assert event["kind"] == "planned_discharge_shortfall"
+    assert event["evidence"]["planned_kwh"] == -2.0
+    assert event["evidence"]["shortfall_kwh"] == 1.66
+    assert event["evidence"]["share"] == 0.17
+
+
 async def test_ev_shadow_block_carries_the_connection_disagreement_keys(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:

@@ -47,11 +47,28 @@ level. Evidence: `last_written_pct`, `readback_pct`, `readback_age_s`,
 
 ### `planned_discharge_executed`
 A closed quarter with `planned_action` `discharge` or `export` (a planned grid
-export quarter is booked as `export`), no `measured_reason`, and a
-measured discharge of at least `PRACTICE_DISCHARGE_MIN_KWH` (0.1 kWh) from
-`measured_battery_kwh` (negative = discharge), or `measured_battery_kw` over a
-quarter hour when the energy is missing. Evidence: `planned_action`, `planned_kwh`, `measured_kwh`,
-`soc_start_pct`, `soc_end_pct`, `min_kwh`. `at` is the quarter start.
+export quarter is booked as `export`), no `measured_reason`, and a measured
+discharge `d` (from `measured_battery_kwh`, negative = discharge, or
+`measured_battery_kw` over a quarter hour when the energy is missing; a measured
+charge counts as `d = 0`) of at least
+`max(PRACTICE_DISCHARGE_MIN_KWH, PRACTICE_DISCHARGE_MIN_SHARE * p)`, where
+`p = max(-planned_battery_kwh, 0)` is the planned discharge. The floor is 0.1 kWh
+and the share is 0.5, so a quarter planned at 2.5 kWh needs 1.25 kWh. When
+`planned_battery_kwh` is missing or `p` is 0, only the 0.1 kWh floor applies.
+Evidence: `planned_action`, `planned_kwh`, `measured_kwh`, `soc_start_pct`,
+`soc_end_pct`, `min_kwh`, `min_share`. `at` is the quarter start.
+
+### `planned_discharge_shortfall`
+A closed quarter of the same kind (`discharge` or `export`, no
+`measured_reason`, a measured value present) with `p > 0` that does not reach the
+threshold above: the discharge was planned and mostly not delivered. Planned
+-2.5 kWh with -0.34 kWh measured gives `shortfall_kwh` 2.16 and `share` 0.136; a
+measured charge (wrong sign) gives `measured_kwh` 0, `shortfall_kwh` equal to `p`
+and `share` 0. Evidence: `planned_action`, `planned_kwh`, `measured_kwh`
+(negative = discharge, 0 for a wrong sign), `shortfall_kwh` (`p - d`), `share`
+(`d / p`), `soc_start_pct`, `soc_end_pct`, `min_kwh`, `min_share`; the numbers are
+rounded to 4 decimals. A quarter never produces both kinds. Shortfall events
+share the `MAX_EVENTS` (50) cap, newest kept. Diagnostics only.
 
 ### `charge_confirmed_by_soc`
 A closed quarter with a charge plan (`planned_action` `charge`, or a positive

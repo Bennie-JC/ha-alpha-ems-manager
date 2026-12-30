@@ -887,6 +887,8 @@ Dezelfde schaduw staat ook in het `backup_reserve`-blok als `would_be_worthy`: `
 
 Optie `planned_action_follows_model` (standaard uit): een holdkwartier dat als eigen verbruik is gemodelleerd, wordt in `quarter_history` opgeslagen met `planned_action` `self_consume` in plaats van `hold`, zodat het label bij `planned_battery_kwh` past. Uit houdt de rij `hold` naast de gemodelleerde ontlading. Lezers van het label (`raw_command_flag`, `execution_gap`, `hold_leak_kwh`, `hold_adjustment`) behandelen een gemodelleerde hold dan niet meer als hold. `negative_prices` en `practice_evidence` zijn ongewijzigd: ze lezen het opgeslagen label en volgen het.
 
+`practice_evidence`: een gesloten `discharge`- of `export`-kwartier telt alleen als `planned_discharge_executed` wanneer de gemeten ontlading 50 % van de geplande ontlaadenergie haalt (minstens 0,1 kWh); zonder geplande kWh geldt alleen de ondergrens van 0,1 kWh. Een kwartier met geplande ontlading die tekortschiet, ook bij gemeten laden, krijgt een `planned_discharge_shortfall`-event met `planned_kwh`, `measured_kwh`, `shortfall_kwh` en `share`. Beide soorten staan in `counts_today` en `last_by_kind`; events zijn beperkt tot 50, de nieuwste blijven. Alleen diagnostiek, geen planwijziging.
+
 ## Wat las de register-probe? (`register_probe`-blok)
 
 Alleen-lezen probe van de omvormerregisters (alleen Modbus-functiecode 03, nooit een schrijfactie). Eén ronde bij het opstarten, daarna hooguit één per interval (optie `probe_interval`, 60 tot 900 s, standaard 900 s; `interval_seconds` meldt de ingestelde waarde). Stel een laag interval in terwijl je omvormerinstellingen vergelijkt. Sleutels: `enabled`, `last_read_at`, `interval_seconds`, `registers` en `blocks`.

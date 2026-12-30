@@ -888,6 +888,8 @@ There is one guard block, `backup_reserve`. It names the active guard (`reserve_
 
 Option `planned_action_follows_model` (default off): a hold quarter that is modelled as self-consumption is stored in `quarter_history` with `planned_action` `self_consume` instead of `hold`, so the label matches `planned_battery_kwh`. Off, the row keeps `hold` next to the modelled discharge. Readers of the label (`raw_command_flag`, `execution_gap`, `hold_leak_kwh`, `hold_adjustment`) then no longer treat a modelled hold as a hold. `negative_prices` and `practice_evidence` are unchanged: they read the stored label and follow it.
 
+`practice_evidence`: a closed `discharge` or `export` quarter counts as `planned_discharge_executed` only when the measured discharge reaches 50 % of the planned discharge energy (at least 0.1 kWh); without a planned kWh only the 0.1 kWh floor applies. A quarter with a planned discharge that falls short, including a measured charge, gets a `planned_discharge_shortfall` event with `planned_kwh`, `measured_kwh`, `shortfall_kwh` and `share`. Both kinds are in `counts_today` and `last_by_kind`; events are capped at 50, newest kept. Diagnostics only, no plan change.
+
 ## Why is a hold quarter modelled instead of written? (`hold_execution` block)
 
 `hold_execution.quarters` lists only the hold quarters that were really written. `hold_execution.current` explains the running quarter: `quarter_start` (ISO UTC), `decision` (for example `write_hold` or `model_self_consume`) and `reason` (for example `not_owned` or `no_readback`). It is `null` when there is no hold record or the record belongs to another quarter.
