@@ -411,3 +411,74 @@ def test_expected_ev_source_labels_exist_in_both_languages():
     for lang in ("en", "nl"):
         for kind in ("plan", "user_set", "history"):
             assert titles.title_lookup(lang)(f"expected_ev_source_{kind}")
+
+
+def _savings_card(language: str, resolver=lambda key: f"sensor.x_{key}"):
+    config = build_dashboard(FULL, resolver, language=language)
+    cards = [
+        c
+        for view in config["views"]
+        for section in view.get("sections", [])
+        for c in section["cards"]
+        if c["type"] == "markdown" and "savings_vs_no_battery" in c.get("content", "")
+    ]
+    return cards[0] if cards else None
+
+
+@pytest.mark.parametrize(
+    ("language", "days_word", "no_value"),
+    [
+        ("en", "days", "No value or no window available"),
+        ("nl", "dagen", "Geen waarde of geen venster beschikbaar"),
+    ],
+)
+def test_net_return_card_shows_window_and_days_per_figure(
+    language, days_word, no_value
+):
+    card = _savings_card(language)
+    assert card is not None
+    assert card["type"] == "markdown"
+    assert not re.search(
+        r"\d", re.sub(r"sensor\.x_\w+|\{[%{].*?[%}]\}", "", card["content"])
+    )
+    ids = {
+        const.SENSOR_NET_RETURN_AFTER_WEAR: ("period", "sealed_days"),
+        const.SENSOR_SAVINGS_VS_NO_BATTERY: ("window", "days"),
+        const.SENSOR_SAVINGS_VS_SELF_CONSUMPTION: ("window", "days"),
+    }
+    lines = card["content"].split("\n\n")
+    assert len(lines) == 3
+    for line, (key, (win, days)) in zip(lines, ids.items(), strict=True):
+        entity = f"sensor.x_{key}"
+        assert entity in line
+        full = _render(
+            line,
+            {entity: "14.8"},
+            {entity: {win: "last 15 days", days: 15, "unit_of_measurement": "EUR"}},
+        )
+        assert "14.8 EUR" in full
+        assert f"last 15 days, 15 {days_word}" in full
+        # unknown state, missing window, missing days: the no-value text.
+        for st, attrs in (
+            ("unknown", {win: "w", days: 3}),
+            ("unavailable", {win: "w", days: 3}),
+            ("14.8", {days: 3}),
+            ("14.8", {win: "w"}),
+        ):
+            out = _render(line, {entity: st}, {entity: attrs})
+            assert no_value in out
+            assert "14.8" not in out
+
+
+def test_net_return_card_skips_a_missing_entity():
+    card = _savings_card(
+        "en",
+        lambda key: (
+            None
+            if key == const.SENSOR_SAVINGS_VS_SELF_CONSUMPTION
+            else f"sensor.x_{key}"
+        ),
+    )
+    assert card is not None
+    assert "savings_vs_self_consumption" not in card["content"]
+    assert len(card["content"].split("\n\n")) == 2
