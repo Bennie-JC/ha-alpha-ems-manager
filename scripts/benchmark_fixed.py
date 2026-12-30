@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -36,7 +37,63 @@ ROW_FIELDS = (
     "input_hashes",
     "runtime_s",
     "harness_commit",
+    "row_schema",
+    "missed_eur_by_cause",
+    "forecast_mae_by_horizon",
+    "learning",
+    "levels",
 )
+ROW_SCHEMA = 2
+# Optional, schema-versioned blocks of a row: scalar or flat dict of scalars.
+BLOCK_KEYS = (
+    "missed_eur_by_cause",
+    "forecast_mae_by_horizon",
+    "learning",
+    "levels",
+)
+FORECAST_KINDS = ("load", "pv", "airco", "ev", "price")
+LEAD_BUCKETS = ("h0_1", "h1_6", "h6_24", "h24_plus")
+# Per-strategy figures: {strategy: scalar} dicts, read for PLANNER_NAME.
+STRATEGY_FIGURES = (
+    "eur_per_year",
+    "cycles",
+    "wear_eur",
+    "net_before_wear_eur_per_year",
+    "dc_kwh_charged",
+    "dc_kwh_discharged",
+)
+SCALAR_FIELDS = (
+    "version",
+    "commit",
+    "manifest_hash",
+    "manifest_version",
+    "runtime_s",
+    "harness_commit",
+)
+# The one list of canonical figure names. A name is a top-level figure or
+# `block.key`; `<cause>` and `<item>` are slugs [a-z][a-z0-9_]*, `<forecast>`
+# one of FORECAST_KINDS and `<lead_bucket>` one of LEAD_BUCKETS.
+FIGURE_NAMES = (
+    *STRATEGY_FIGURES,
+    "runtime_s",
+    "missed_eur_by_cause.<cause>",
+    "forecast_mae_by_horizon.<forecast>_<lead_bucket>_mae",
+    "learning.<item>_effect_eur",
+    "learning.<item>_degradation",
+    "levels.theoretical_eur_per_year",
+    "levels.simulated_eur_per_year",
+    "levels.realised_eur_per_year",
+    "levels.gap_theoretical_simulated_eur",
+    "levels.gap_simulated_realised_eur",
+)
+_SLUG = "[a-z][a-z0-9_]*"
+_PLACEHOLDERS = {
+    "<cause>": _SLUG,
+    "<item>": _SLUG,
+    "<forecast>": "(?:" + "|".join(FORECAST_KINDS) + ")",
+    "<lead_bucket>": "(?:" + "|".join(LEAD_BUCKETS) + ")",
+}
+_MONTH = re.compile(r"\d{4}-(0[1-9]|1[0-2])\Z")
 # Optional keys of one annual.totals entry of the harness results.json.
 DC_CHARGED_KEY = "dc_kwh_charged"
 DC_DISCHARGED_KEY = "dc_kwh_discharged"
@@ -141,6 +198,108 @@ def _net_before_wear(eur_per_year, wear_eur) -> dict | None:
     )
 
 
+def _template_regex(template: str) -> re.Pattern:
+    out = re.escape(template)
+    for key, pattern in _PLACEHOLDERS.items():
+        out = out.replace(re.escape(key), pattern)
+    return re.compile(out + r"\Z")
+
+
+_FIGURE_PATTERNS = tuple((t, _template_regex(t)) for t in FIGURE_NAMES)
+
+
+def match_figure(name: str) -> str | None:
+    """Return the FIGURE_NAMES template that `name` matches, or None."""
+    if not isinstance(name, str):
+        return None
+    for template, pattern in _FIGURE_PATTERNS:
+        if pattern.match(name):
+            return template
+    return None
+
+
+def figure_value(row: dict, name: str):
+    """Stored value of a figure in a row, or None when absent.
+
+    A per-strategy figure returns the value of PLANNER_NAME."""
+    if match_figure(name) is None:
+        return None
+    if "." in name:
+        block, key = name.split(".", 1)
+        values = row.get(block)
+        return values.get(key) if isinstance(values, dict) else None
+    value = row.get(name)
+    if name in STRATEGY_FIGURES:
+        return value.get(PLANNER_NAME) if isinstance(value, dict) else None
+    return value
+
+
+def _is_scalar(value) -> bool:
+    return value is None or isinstance(value, (str, int, float, bool))
+
+
+def _flat_scalars(value) -> bool:
+    return isinstance(value, dict) and all(_is_scalar(v) for v in value.values())
+
+
+def validate_row(row: dict) -> None:
+    """Raise ValueError for a row that is not a valid history row.
+
+    Rows without `row_schema` (the old form) are valid. Only aggregates are
+    allowed: scalars, flat dicts, and the nested `net_eur_by_month`."""
+    if not isinstance(row, dict):
+        raise ValueError("row must be a dict")
+    unknown = sorted(set(row) - set(ROW_FIELDS))
+    if unknown:
+        raise ValueError(f"row has unknown fields: {', '.join(unknown)}")
+    schema = row.get("row_schema")
+    if schema is not None and (
+        isinstance(schema, bool) or not isinstance(schema, int) or schema < 1
+    ):
+        raise ValueError("row_schema must be a positive integer")
+    for field in STRATEGY_FIGURES:
+        value = row.get(field)
+        if value is not None and not _flat_scalars(value):
+            raise ValueError(f"{field} must be a flat dict of scalars")
+    months = row.get("net_eur_by_month")
+    if months is not None:
+        if not isinstance(months, dict):
+            raise ValueError("net_eur_by_month must be a dict per strategy")
+        for per_month in months.values():
+            ok = per_month is None or (
+                isinstance(per_month, dict)
+                and all(
+                    _MONTH.match(str(k))
+                    and isinstance(v, (int, float))
+                    and not isinstance(v, bool)
+                    for k, v in per_month.items()
+                )
+            )
+            if not ok:
+                raise ValueError(
+                    "net_eur_by_month must hold {YYYY-MM: number} per strategy"
+                )
+    if not _is_scalar(row.get("regime")):
+        raise ValueError("regime must be a scalar")
+    hashes = row.get("input_hashes")
+    if hashes is not None and not (
+        _flat_scalars(hashes) and all(isinstance(v, str) for v in hashes.values())
+    ):
+        raise ValueError("input_hashes must be a flat dict of hashes")
+    for field in SCALAR_FIELDS:
+        if not _is_scalar(row.get(field)):
+            raise ValueError(f"{field} must be a scalar")
+    for block in BLOCK_KEYS:
+        value = row.get(block)
+        if value is None or _is_scalar(value):
+            continue
+        if not _flat_scalars(value):
+            raise ValueError(f"{block} must be a scalar or a flat dict of scalars")
+        for key in value:
+            if match_figure(f"{block}.{key}") is None:
+                raise ValueError(f"{block}.{key} is not a known figure name")
+
+
 def build_row(
     *,
     version: str,
@@ -154,6 +313,10 @@ def build_row(
     dc_kwh_charged: dict | None = None,
     dc_kwh_discharged: dict | None = None,
     net_eur_by_month: dict | None = None,
+    missed_eur_by_cause: dict | None = None,
+    forecast_mae_by_horizon: dict | None = None,
+    learning: dict | None = None,
+    levels: dict | None = None,
 ) -> dict:
     """Build one history row (aggregates and hashes only).
 
@@ -170,6 +333,10 @@ def build_row(
 
     An optional field no strategy has is None as a whole; one only some
     strategies have is None for the others. Old rows lack these fields.
+
+    `row_schema` is ROW_SCHEMA. The blocks `missed_eur_by_cause`,
+    `forecast_mae_by_horizon`, `learning` and `levels` are flat dicts of
+    aggregates keyed per FIGURE_NAMES; a block that is not given is None.
     """
     manifest = _load(manifest_path)
     if harness_commit is None:
@@ -194,6 +361,11 @@ def build_row(
         },
         "runtime_s": runtime_s,
         "harness_commit": harness_commit,
+        "row_schema": ROW_SCHEMA,
+        "missed_eur_by_cause": missed_eur_by_cause or None,
+        "forecast_mae_by_horizon": forecast_mae_by_horizon or None,
+        "learning": learning or None,
+        "levels": levels or None,
     }
 
 
@@ -201,6 +373,7 @@ def append_row(row: dict, history_path: Path, manifest_path: Path) -> None:
     """Append one JSON line; refuse a row whose manifest hash is stale."""
     if row.get("manifest_hash") != manifest_hash(manifest_path):
         raise ValueError("row manifest_hash differs from the hash of the manifest")
+    validate_row(row)
     line = json.dumps(row, sort_keys=True) + "\n"
     with open(history_path, "a", encoding="utf-8") as handle:
         handle.write(line)
