@@ -323,6 +323,15 @@ betekent dat de markering aan staat maar het verslag niet klopt. Zie
 afgelopen opdracht met reden, doel, geleverde energie en wat er overbleef — zodat je het
 uren later nog kunt nakijken.
 
+**Hoe eindigde de laatste campagne, ook na een herstart?** `execution.completed_campaign` bevat
+het afsluitrecord van de laatste campagne (`null` als er nog geen was). Het wordt bij het sluiten
+van de campagne met de diagnostiekteller bewaard en bij de volgende start hersteld, zodat een
+herstart van Home Assistant het niet meer leegmaakt. Een bewaard record dat misvormd of te groot
+is, wordt weggegooid (`null`). `execution.completed_campaign_is_current` blijft alleen `true` als
+het record tijdens de huidige verversingscyclus is vastgelegd, dus een hersteld record meldt
+`false` tot er opnieuw een campagne sluit. Alleen diagnostiek: geen gedrag van batterij of
+omvormer verandert.
+
 **Waarom stopte de laatste uitvoering?** `execution.last_stop` bevat de laatste geverifieerde
 stop van een dispatch die van ons is (`null` vóór een stop) en `execution.recent_stops` de
 laatste tien, oudste eerst (`[]` vóór een stop). Er wordt niets vastgelegd als de dispatch niet

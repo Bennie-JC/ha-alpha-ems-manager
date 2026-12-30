@@ -317,6 +317,14 @@ but the record does not match. See
 with its reason, target, delivered energy and what was left — so you can ask hours
 afterwards.
 
+**How did the last campaign end, also after a restart?** `execution.completed_campaign` holds
+the closing record of the last campaign (`null` before any). It is stored with the diagnostics
+counters when the campaign closes and restored at the next start, so a Home Assistant restart no
+longer empties it. A stored record that is malformed or too large is dropped (`null`).
+`execution.completed_campaign_is_current` stays `true` only when the record was filed during the
+current refresh cycle, so a restored record always reads `false` until a campaign closes again.
+Diagnostics only: no battery or inverter behaviour changes.
+
 **Why did the last execution stop?** `execution.last_stop` holds the last verified stop of a
 dispatch we own (`null` before any stop), and `execution.recent_stops` the last ten, oldest
 first (`[]` before any stop). Nothing is recorded when the dispatch was not ours or the stop

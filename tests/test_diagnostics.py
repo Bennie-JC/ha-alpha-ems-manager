@@ -5205,6 +5205,7 @@ async def test_the_store_round_trips_the_block(
         "export_refusals": [],
         "reserve_decisions": [],
         "stops": [],
+        "completed_campaign": None,
     }
     store = LearningStore(hass, "entry-counters")
     store.diagnostics_counters = dict(block)
@@ -5224,8 +5225,8 @@ def test_the_physical_tick_requests_one_counters_save_and_no_event_save() -> Non
     tick = inspect.getsource(AlphaEmsCoordinator._async_correct_setpoint)
     assert tick.count("self._schedule_counters_save()") == 1
     source = inspect.getsource(AlphaEmsCoordinator)
-    # tick + restore + the reserve decision log (#3257)
-    assert source.count("self._schedule_counters_save()") == 3
+    # tick + restore + the reserve decision log (#3257) + the campaign close (#5233)
+    assert source.count("self._schedule_counters_save()") == 4
     helper = inspect.getsource(AlphaEmsCoordinator._schedule_counters_save)
     assert helper.count("schedule_save()") == 1
     assert "async_save" not in helper and "async_delay_save" not in helper
