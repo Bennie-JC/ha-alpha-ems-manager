@@ -112,19 +112,17 @@ def _flows(day, load, pv, starts, soc0):
     return out, soc
 
 
-def _figures(get) -> dict[str, float]:
-    """Six-figures values the harness day rows can feed, from their raw fields.
+def _figures(row) -> dict[str, float]:
+    """Six-figures values of one day row, from its raw fields.
 
-    ``get`` reads a ``FinanceDay`` field (a row, or an ``aggregate`` group). The
-    cash-saving based figures stay ``None`` in the harness (the measured ledger
-    does not seal there), so only the figures with real inputs are compared.
+    The harness ledger does not seal the cash-saving based figures, and the
+    ``ems_extra_eur`` inputs are back-filled one round after the seal, so only
+    the figures with stable inputs at the seal round are compared.
     """
     return {
-        "solar_benefit_eur": get("cost_no_solar_no_battery_eur")
-        - get("cost_without_battery_eur"),
-        "ems_extra_eur": get("plain_self_consumption_cost_eur")
-        - get("actual_net_cost_eur"),
-        "feed_in_revenue_eur": get("export_revenue_eur"),
+        "solar_benefit_eur": row.cost_no_solar_no_battery_eur
+        - row.cost_without_battery_eur,
+        "feed_in_revenue_eur": row.export_revenue_eur,
     }
 
 
@@ -179,10 +177,17 @@ async def test_h6_day_reports_exist_once_and_aggregate_once(harness):
     # Sensor level (AC-4): what the dashboard shows at 2-1 00:00 holds the year
     # as 2027 only (the 1-1 row) and last year as 2026 only (the 31-12 row).
     by_year = aggregate(rows, "year")
-    for scope, year in (("year", "2027"), ("last_year_netting_2026", "2026")):
-        want = _figures(by_year[year].__getitem__)
-        for fig, value in want.items():
-            assert sensor[f"{scope}_{fig}"] == pytest.approx(value), (scope, fig)
+    for scope, year, row in (
+        ("year", "2027", rows[1]),
+        (f"last_year_{REGIME_NETTING}", "2026", rows[0]),
+    ):
+        assert by_year[year]["days"] == 1
+        assert sensor[f"{scope}_feed_in_revenue_eur"] == pytest.approx(
+            by_year[year]["export_revenue_eur"]
+        ), scope
+        assert sensor[f"{scope}_solar_benefit_eur"] == pytest.approx(
+            _figures(row)["solar_benefit_eur"]
+        ), scope
     assert sensor["year_regimes"] == [REGIME_POST_NETTING]
     assert sensor["last_year_regimes"] == [REGIME_NETTING]
     # The same two rows fed twice would double the aggregate: the guard is real.
@@ -207,7 +212,7 @@ async def test_h11_dashboard_sensors_across_the_year_change(harness):
     assert list(shots) == ["31-12 23:45", "01-01 00:00", "01-01 00:15", "02-01 00:00"]
     rows = [decode_row(r) for r in store.rows()]
     nye, new_year = rows
-    want_nye = _figures(lambda f: getattr(nye, f))
+    want_nye = _figures(nye)
 
     # Before the seal nothing is published for yesterday either.
     before = shots["31-12 23:45"]
@@ -228,7 +233,7 @@ async def test_h11_dashboard_sensors_across_the_year_change(harness):
     # 2-1 00:00: year is 2027 (the 1-1 row only), last year is 2026 (31-12 only).
     attrs = shots["02-01 00:00"]
     assert attrs["six_figures_regime"] == REGIME_POST_NETTING
-    want_ny = _figures(lambda f: getattr(new_year, f))
+    want_ny = _figures(new_year)
     for fig, value in want_ny.items():
         assert attrs[f"year_{fig}"] == pytest.approx(value), fig
         assert attrs[f"yesterday_{fig}"] == pytest.approx(value), fig
