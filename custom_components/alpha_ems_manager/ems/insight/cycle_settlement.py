@@ -26,8 +26,10 @@ standby. No I/O, no Home Assistant, no storage, never raises.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Final
+from datetime import datetime, timedelta
+from typing import Any, Final
 
 from .accounting import stored_value_eur_kwh
 from .battery_inventory_buckets import BucketState, draw, standby_loss
@@ -205,4 +207,110 @@ def settle_cycle(
         net_yield_eur=net,
         net_yield_reason=net_reason,
         remaining=after,
+    )
+
+
+#: A cycle is not needed when no quarter within this many hours of its start
+#: paid more than charge price + margin + wear (the hours are the "N").
+UNNECESSARY_WINDOW_HOURS: Final = 6.0
+#: Required premium (EUR per kWh) of the discharge price over charge price + wear.
+UNNECESSARY_MARGIN_EUR_KWH: Final = 0.01
+#: A cycle that discharged less than this share of its charge ends below the
+#: inventory threshold: the unsold remainder is flagged.
+UNNECESSARY_INVENTORY_SHARE: Final = 0.5
+
+UNNECESSARY_NO_PROFIT: Final = "no_profitable_discharge"
+UNNECESSARY_INVENTORY: Final = "inventory_below_threshold"
+UNNECESSARY_NO_CYCLES: Final = "no_cycles"
+UNNECESSARY_NO_WEAR: Final = "no_wear"
+
+
+@dataclass(frozen=True)
+class UnnecessaryCycles:
+    """Flagged cycles of one day: a signal with reasons, never a penalty."""
+
+    count: int
+    kwh: float
+    eur: float
+    reasons: tuple[str, ...]
+    skipped: int
+
+
+def _when(value: object) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else None
+
+
+def flag_unnecessary_cycles(
+    cycles: Iterable[Mapping[str, Any]] | None,
+    prices: Iterable[tuple[Any, float | None]] | None,
+    wear_eur_per_dc_kwh: float | None,
+) -> tuple[UnnecessaryCycles | None, str | None]:
+    """Flag the cycles of a day that were not needed (pure, record only).
+
+    ``cycles`` are the stored cycle details (``start``, ``end``,
+    ``charged_kwh``, ``discharged_kwh``); ``prices`` the day's
+    ``(quarter_start ISO, EUR/kWh)`` path. The charge price is the price of the
+    quarter holding the cycle start; the best discharge price is the highest
+    price of the quarters starting within ``UNNECESSARY_WINDOW_HOURS`` of the
+    start. A cycle is flagged when that best price is not above charge price +
+    ``UNNECESSARY_MARGIN_EUR_KWH`` + wear (all charged kWh), or, when it is, when
+    it discharged less than ``UNNECESSARY_INVENTORY_SHARE`` of its charge (the
+    unsold remainder). EUR = flagged kWh x max(0, charge price + wear - best
+    price). A cycle without charged kWh or price is counted in ``skipped``,
+    never flagged. Returns ``(None, reason)`` without cycles or wear.
+    """
+    cycle_list = [c for c in (cycles or ()) if isinstance(c, Mapping)]
+    if not cycle_list:
+        return None, UNNECESSARY_NO_CYCLES
+    if not _ok(wear_eur_per_dc_kwh):
+        return None, UNNECESSARY_NO_WEAR
+    wear = float(wear_eur_per_dc_kwh)  # type: ignore[arg-type]
+    path: list[tuple[datetime, float]] = []
+    for start, price in prices or ():
+        moment = _when(start)
+        if moment is not None and _ok(price, non_negative=False):
+            path.append((moment, float(price)))  # type: ignore[arg-type]
+    path.sort(key=lambda p: p[0])
+    quarter = timedelta(minutes=15)
+    count = skipped = 0
+    kwh = eur = 0.0
+    reasons: list[str] = []
+    for cycle in cycle_list:
+        begin = _when(cycle.get("start"))
+        charged = cycle.get("charged_kwh")
+        discharged = cycle.get("discharged_kwh")
+        if (
+            begin is None
+            or not _ok(charged)
+            or not _ok(discharged)
+            or float(charged) <= 0
+        ):
+            skipped += 1
+            continue
+        charge_price = next((p for t, p in path if t <= begin < t + quarter), None)
+        horizon = begin + timedelta(hours=UNNECESSARY_WINDOW_HOURS)
+        window = [p for t, p in path if begin - quarter < t <= horizon]
+        if charge_price is None or not window:
+            skipped += 1
+            continue
+        best = max(window)
+        if best <= charge_price + UNNECESSARY_MARGIN_EUR_KWH + wear:
+            flagged, why = float(charged), UNNECESSARY_NO_PROFIT
+        elif float(discharged) < UNNECESSARY_INVENTORY_SHARE * float(charged):
+            flagged = float(charged) - float(discharged)
+            why = UNNECESSARY_INVENTORY
+        else:
+            continue
+        count += 1
+        kwh += flagged
+        eur += flagged * max(0.0, charge_price + wear - best)
+        if why not in reasons:
+            reasons.append(why)
+    return (
+        UnnecessaryCycles(count, round(kwh, 6), round(eur, 6), tuple(reasons), skipped),
+        None,
     )

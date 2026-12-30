@@ -1539,3 +1539,51 @@ def test_write_decision_row_without_a_spec_is_cap_unknown() -> None:
     assert row["planned_discharge_kwh"] == row["planned_discharge_raw_kwh"] == 8.0
     assert row["planned_over_feasible"] is None
     assert row["reasons"]["planned_discharge_kwh"] == "cap_unknown"
+
+
+def _cycle_row(wear: float | None) -> dict[str, Any]:
+    """A decision row written through ``write_decision_row`` with one cycle."""
+    coord = _decision_coord()
+    day = DAY.isoformat()
+    quarters = {
+        f"q{i}": {
+            "quarter_start": f"{day}T{i // 4:02d}:{i % 4 * 15:02d}:00+00:00",
+            "price": 0.10,  # synthetic flat prices: no profitable discharge
+        }
+        for i in range(8)
+    }
+    coord.evidence_store.days.setdefault(DAY.isoformat(), {})["quarter_history"] = {
+        "quarters": quarters
+    }
+    cycle = {  # synthetic cycle
+        "start": f"{DAY.isoformat()}T00:00:00+00:00",
+        "end": f"{DAY.isoformat()}T03:00:00+00:00",
+        "charged_kwh": 3.0,
+        "discharged_kwh": 3.0,
+    }
+    finance = {"cycle_details": [cycle]}
+    with (
+        patch.object(coord.finance_day_store, "get_row", return_value=finance),
+        patch.object(
+            missed_mod,
+            "settlement_assumptions",
+            return_value={"wear_eur_per_dc_kwh": wear},
+        ),
+    ):
+        missed_mod.write_decision_row(coord, DAY)
+    return coord.decision_day_store.get_row(DAY.isoformat())
+
+
+def test_write_decision_row_passes_cycles_and_wear_to_the_row() -> None:
+    row = _cycle_row(0.03)
+    assert row["unnecessary_cycle_count"] == 1
+    assert row["unnecessary_cycle_kwh"] == 3.0
+    assert row["unnecessary_cycle_eur"] == pytest.approx(0.09)  # wear 0.03 x 3 kWh
+    assert row["error_register"]["d"]["source"] == "cycle_settlements"
+    assert row["error_register"]["d"]["count"] == 1
+
+
+def test_write_decision_row_without_wear_records_no_wear() -> None:
+    row = _cycle_row(None)
+    assert row["unnecessary_cycle_kwh"] is None
+    assert row["reasons"]["unnecessary_cycle_kwh"] == "no_wear"
