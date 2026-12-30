@@ -289,6 +289,8 @@ def history_entry(
     return {
         "quarter_start": trace.slot_start.astimezone(UTC).isoformat(),
         "planned_action": trace.planned_action,
+        "first_planned_action": trace.first_planned_action,
+        "plan_solve_count": trace.plan_solve_count,
         "planned_battery_kw": None if planned is None else planned / _QUARTER_H,
         "planned_battery_kwh": planned,
         "price": trace.price,
@@ -387,6 +389,8 @@ def no_trace_history_entry(
     return {
         "quarter_start": slot_start.astimezone(UTC).isoformat(),
         "planned_action": None,
+        "first_planned_action": None,
+        "plan_solve_count": None,
         "planned_battery_kw": None,
         "planned_battery_kwh": None,
         "price": None,

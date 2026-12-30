@@ -123,6 +123,10 @@ class _PlanRecord:
     #: The executable row's planned fields (diagnostics only).
     grid_export_target_kwh: float | None = None
     row_battery_kwh: float | None = None
+    #: Action of the first solve for the quarter and the number of solves
+    #: recorded for it (diagnostics only).
+    first_action: str | None = None
+    solve_count: int = 1
 
 
 @dataclass(frozen=True)
@@ -155,6 +159,9 @@ class QuarterTrace:
     soc_end_pct: float | None = None
     #: True when a battery command with a power was published for the quarter.
     command_written: bool | None = None
+    #: Action of the first solve of the quarter and the number of solves.
+    first_planned_action: str | None = None
+    plan_solve_count: int | None = None
     #: Where the measured battery values come from (``integrated``: the flow
     #: meter's quarter); None when they are not measured.
     measured_source: str | None = None
@@ -535,6 +542,7 @@ class PlanExecutionTrace:
         if tz is not None:
             self._tz = tz
         self._last_day = day if day is not None else slot.date()
+        previous = self._planned.get(slot)
         self._planned[slot] = _PlanRecord(
             float(kwh),
             bool(no_command),
@@ -545,6 +553,8 @@ class PlanExecutionTrace:
             None if hold_value_eur_kwh is None else float(hold_value_eur_kwh),
             None if grid_export_target_kwh is None else float(grid_export_target_kwh),
             None if row_battery_kwh is None else float(row_battery_kwh),
+            action if previous is None else previous.first_action,
+            1 if previous is None else previous.solve_count + 1,
         )
         for old in sorted(self._planned)[:-_PLAN_KEEP]:
             if old != self._slot:
@@ -657,6 +667,8 @@ class PlanExecutionTrace:
                     self._soc_last if soc_end_pct is None else float(soc_end_pct)
                 ),
                 command_written=command is not None,
+                first_planned_action=None if record is None else record.first_action,
+                plan_solve_count=None if record is None else record.solve_count,
                 measured_reason=REASON_PENDING,
                 steering=steering,
                 battery_held=battery_held,
