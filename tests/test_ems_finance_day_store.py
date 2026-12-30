@@ -618,6 +618,7 @@ async def test_shutdown_flushes_finance_despite_failures() -> None:
         evidence_store=SimpleNamespace(async_flush=AsyncMock(side_effect=OSError)),
         history=SimpleNamespace(async_save_now=AsyncMock(side_effect=order.append)),
         finance_day_store=finance,
+        plan_execution_hold_store=None,
     )
     await AlphaEmsCoordinator.async_shutdown_store(coord)
     assert order[0] == "finance"
