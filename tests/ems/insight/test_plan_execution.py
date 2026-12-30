@@ -1609,3 +1609,50 @@ def test_commanded_hold_discharge_keeps_an_unknown_price_as_none() -> None:
     assert q["price_eur_kwh"] is None
     window = trace.window_commanded(T0.isoformat(), (T0 + pe.QUARTER).isoformat())
     assert window.complete and window.quarters == ((T0.isoformat(), 0.3, None),)
+
+
+def _solved_quarter(actions: list[str | None]) -> tuple[_Metered, QuarterTrace]:
+    trace = _Metered()
+    for action in actions:
+        trace.plan(T0, 0.0, no_command=True, import_kwh=0.5, action=action)
+    for m in range(15):
+        trace.sample(T0 + timedelta(minutes=m), 2000.0, 0.0, grid_import_w=0.0)
+    trace.close(T0 + timedelta(minutes=15))
+    return trace, trace.traces[-1]
+
+
+def test_first_action_and_solve_count_after_a_replan() -> None:
+    trace, quarter = _solved_quarter(["charge", "hold"])
+    assert quarter.first_planned_action == "charge"
+    assert quarter.planned_action == "hold"
+    assert quarter.plan_solve_count == 2
+    # the hold evidence and divergence follow the last solve, as before
+    single, single_q = _solved_quarter(["hold"])
+    assert pe.hold_leak_evidence("hold", quarter) == pe.hold_leak_evidence(
+        "hold", single_q
+    )
+    assert trace.hold_divergence() == single.hold_divergence()
+    assert trace.hold_leak() == single.hold_leak()
+
+
+def test_single_solve_has_count_one_and_equal_first_action() -> None:
+    _, quarter = _solved_quarter(["hold"])
+    assert quarter.plan_solve_count == 1
+    assert quarter.first_planned_action == quarter.planned_action == "hold"
+
+
+def test_three_solves_keep_the_first_action() -> None:
+    _, quarter = _solved_quarter(["charge", "hold", "discharge"])
+    assert quarter.first_planned_action == "charge"
+    assert quarter.planned_action == "discharge"
+    assert quarter.plan_solve_count == 3
+
+
+def test_quarter_without_record_has_no_first_action_or_count() -> None:
+    trace = PlanExecutionTrace()
+    for m in range(15):
+        trace.sample(T0 + timedelta(minutes=m), 2000.0, 0.0)
+    trace.close(T0 + timedelta(minutes=15))
+    if trace.traces:
+        assert trace.traces[-1].first_planned_action is None
+        assert trace.traces[-1].plan_solve_count is None
