@@ -108,6 +108,13 @@ views:
         ''no_supplier_profile'': ''no supplier profile'', ''profile_needs_confirmation'':
         ''profile needs confirmation''} -%}
 
+        {% set values = {''normal'': ''Normal'', ''winter'': ''Winter'', ''elevated'':
+        ''Elevated'', ''storm'': ''Storm'', ''announced'': ''Announced'', ''elevated_risk'':
+        ''Elevated risk'', ''outage_imminent'': ''Outage imminent'', ''fresh'': ''Fresh'',
+        ''last_good'': ''Last known good value'', ''fallback'': ''Fallback value'',
+        ''hold'': ''Hold'', ''charge_cheap_vs_future'': ''Charge: cheap now, expensive
+        later''} -%}
+
         {% set held = state_attr(''sensor.alpha_ems_decision_explanation'', ''held_at_reserve'')
         -%}
 
@@ -174,16 +181,25 @@ views:
         {%- else %}not calculated ({{ reason_text }}){% endif %}
 
 
-        **Recovery mode:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
-        ''recovery_mode'') | default(''-'', true) }}
+        **Recovery mode:** {% set v = state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''recovery_mode'') -%}
+
+        {{ ''-'' if v is none or v == '''' else (values[v] if v in values else v)
+        }}
 
 
-        **Reserve level:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
-        ''reserve_level'') | default(''-'', true) }}
+        **Reserve level:** {% set v = state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''reserve_level'') -%}
+
+        {{ ''-'' if v is none or v == '''' else (values[v] if v in values else v)
+        }}
 
 
-        **Level source:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
-        ''level_source'') | default(''-'', true) }}
+        **Level source:** {% set v = state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''level_source'') -%}
+
+        {{ ''-'' if v is none or v == '''' else (values[v] if v in values else v)
+        }}
 
 
         **Decision reason:** {{ states(''sensor.alpha_ems_decision_reason'') }}'
@@ -1906,8 +1922,15 @@ views:
     cards:
     - type: markdown
       title: Reserve floor and rule
-      content: '{% set lvl = state_attr(''sensor.alpha_ems_decision_explanation'',
-        ''reserve_level'') -%}
+      content: '{% set values = {''normal'': ''Normal'', ''winter'': ''Winter'', ''elevated'':
+        ''Elevated'', ''storm'': ''Storm'', ''announced'': ''Announced'', ''elevated_risk'':
+        ''Elevated risk'', ''outage_imminent'': ''Outage imminent'', ''fresh'': ''Fresh'',
+        ''last_good'': ''Last known good value'', ''fallback'': ''Fallback value'',
+        ''hold'': ''Hold'', ''charge_cheap_vs_future'': ''Charge: cheap now, expensive
+        later''} -%}
+
+        {% set lvl = state_attr(''sensor.alpha_ems_decision_explanation'', ''reserve_level'')
+        -%}
 
         {% if lvl is none or lvl == '''' -%}
 
@@ -1916,11 +1939,14 @@ views:
 
         {%- else -%}
 
-        **Reserve level:** {{ lvl }}
+        **Reserve level:** {{ values[lvl] if lvl in values else lvl }}
 
 
-        **Rule that set the level:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
-        ''level_source'') | default(''-'', true) }}
+        **Rule that set the level:** {% set v = state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''level_source'') -%}
+
+        {{ ''-'' if v is none or v == '''' else (values[v] if v in values else v)
+        }}
 
         {%- set rb = state_attr(''sensor.alpha_ems_decision_explanation'', ''reserve_readback_pct'')
         %}
@@ -1957,16 +1983,32 @@ views:
     cards:
     - type: markdown
       title: Recovery and reserve
-      content: '**Recovery mode:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
-        ''recovery_mode'') | default(''-'', true) }}
+      content: '{% set values = {''normal'': ''Normal'', ''winter'': ''Winter'', ''elevated'':
+        ''Elevated'', ''storm'': ''Storm'', ''announced'': ''Announced'', ''elevated_risk'':
+        ''Elevated risk'', ''outage_imminent'': ''Outage imminent'', ''fresh'': ''Fresh'',
+        ''last_good'': ''Last known good value'', ''fallback'': ''Fallback value'',
+        ''hold'': ''Hold'', ''charge_cheap_vs_future'': ''Charge: cheap now, expensive
+        later''} -%}
+
+        **Recovery mode:** {% set v = state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''recovery_mode'') -%}
+
+        {{ ''-'' if v is none or v == '''' else (values[v] if v in values else v)
+        }}
 
 
-        **Reserve level:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
-        ''reserve_level'') | default(''-'', true) }}
+        **Reserve level:** {% set v = state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''reserve_level'') -%}
+
+        {{ ''-'' if v is none or v == '''' else (values[v] if v in values else v)
+        }}
 
 
-        **Level source:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
-        ''level_source'') | default(''-'', true) }}
+        **Level source:** {% set v = state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''level_source'') -%}
+
+        {{ ''-'' if v is none or v == '''' else (values[v] if v in values else v)
+        }}
 
 
         {% if states(''sensor.alpha_ems_emergency_reserve'') in [''unknown'', ''unavailable'',

@@ -399,7 +399,7 @@ def test_floor_card_hides_unknown_values_instead_of_showing_them():
     for key in ("reserve_readback", "reserve_emergency", "write_floor"):
         assert TITLES["en"][f"plan_label_{key}"] not in out
     assert "None" not in out
-    assert "**Reserve level:** normal" in out
+    assert "**Reserve level:** Normal" in out
 
 
 def test_floor_card_without_emergency_entity_has_no_emergency_line():

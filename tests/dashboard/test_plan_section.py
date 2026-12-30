@@ -1540,3 +1540,102 @@ def test_upcoming_template_reason_texts_cover_every_code_in_both_languages():
             assert f"'{code}': '{TITLES[language]['decision_reason_' + code]}'" in (
                 content
             )
+
+
+# --- Dutch display values for recovery mode, reserve level, level source (#5048)
+
+LEVEL_SOURCES = ("fresh", "last_good", "fallback")
+
+
+def _safety_card(title_key, language):
+    entries = [_Entry(f"{ENTRY_ID}_{k}", f"sensor.reg_{k}") for k in sorted(_keys())]
+    config = build_dashboard(
+        PROFILE, registry_resolver(entries, ENTRY_ID), language=language
+    )
+    view = next(v for v in config["views"] if v["path"] == "reserve")
+    cards = [c for s in view["sections"] for c in s["cards"]]
+    return next(c for c in cards if c.get("title") == TITLES[language][title_key])
+
+
+def _value_out(card_key, language, attrs):
+    reserve = f"sensor.reg_{const.SENSOR_EMERGENCY_RESERVE_PERCENT}"
+    states = {
+        EXPLANATION: {"state": "x", "attrs": attrs},
+        reserve: {"state": "0.3", "attrs": {}},
+        REASON: {"state": "ok", "attrs": {}},
+        PLAN: {"state": "0", "attrs": {}},
+    }
+    if card_key == "decision":
+        content = _plan_section(language=language)[0]["content"]
+    else:
+        content = _safety_card(card_key, language)["content"]
+    return _render(content, states)
+
+
+@pytest.mark.parametrize("card", ["card_recovery", "card_reserve_floor", "decision"])
+@pytest.mark.parametrize("language", ["nl", "en"])
+@pytest.mark.parametrize("code", generator._VALUE_CODES)
+def test_value_cards_show_localised_level_and_source(card, language, code):
+    # AC-1, AC-2, AC-4: every known code is shown as its localised title.
+    out = _value_out(card, language, {"reserve_level": code, "level_source": code})
+    assert out.count(TITLES[language][f"value_{code}"]) >= 2
+    assert f": {code}\n" not in out + "\n"
+
+
+def test_recovery_card_shows_dutch_mode_level_and_source():
+    out = _value_out(
+        "card_recovery",
+        "nl",
+        {"recovery_mode": "elevated_risk", "reserve_level": "winter"},
+    )
+    assert "Verhoogd risico" in out
+    assert "Winter" in out
+    normal = _value_out("card_recovery", "nl", {"reserve_level": "normal"})
+    assert "Normaal" in normal
+    fresh = _value_out("card_recovery", "nl", {"level_source": "fresh"})
+    assert "Actueel" in fresh
+
+
+@pytest.mark.parametrize("card", ["card_recovery", "card_reserve_floor", "decision"])
+def test_value_cards_pass_unknown_values_through(card):
+    # AC-3
+    out = _value_out(card, "en", {"reserve_level": "foo", "level_source": "bar"})
+    assert "foo" in out
+    assert "bar" in out
+
+
+@pytest.mark.parametrize("card", ["card_recovery", "decision"])
+def test_value_cards_render_none_as_dash(card):
+    # AC-3
+    out = _value_out(card, "en", {})
+    for label in ("plan_label_recovery_mode", "plan_label_reserve_level"):
+        assert f"**{TITLES['en'][label]}:** -" in out
+    assert f"**{TITLES['en']['plan_label_level_source']}:** -" in out
+
+
+def test_value_codes_cover_every_source_value_and_have_titles():
+    # AC-5
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
+        RiskLevel,
+    )
+    from custom_components.alpha_ems_manager.ems.reserve_model.recovery_mode import (
+        RecoveryMode,
+    )
+
+    expected = (
+        {m.value for m in RecoveryMode}
+        | {lvl.name.lower() for lvl in RiskLevel}
+        | set(LEVEL_SOURCES)
+    )
+    assert expected <= set(generator._VALUE_CODES)
+    for code in generator._VALUE_CODES:
+        for lang in ("nl", "en"):
+            assert TITLES[lang].get(f"value_{code}"), (code, lang)
+
+
+def test_value_display_does_not_change_the_card_state_inputs():
+    # AC-6: display only; the template reads attributes and never writes them.
+    attrs = {"reserve_level": "winter", "level_source": "fresh"}
+    before = dict(attrs)
+    _value_out("card_recovery", "nl", attrs)
+    assert attrs == before
