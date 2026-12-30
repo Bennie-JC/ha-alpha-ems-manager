@@ -23,8 +23,10 @@ Simplifications (documented on purpose):
   money, a wrong "no room" only costs upside).
 * With ``headroom_kwh`` the resolver's headroom is the start instead; it is
   0 whenever the resolver finds its source unreliable.
-* A quarter whose feed-in price is unknown (``None``) keeps its import price;
-  the caller decides what to do with it.
+* A netting quarter whose feed-in price is unknown (``None``) keeps its import
+  price. A non-netting quarter with an unknown feed-in price never does: it
+  uses ``fallback_export_prices`` (contract feed-in compensation or market
+  plus markup) when finite, else 0.0, capped at the import price.
 """
 
 from __future__ import annotations
@@ -54,6 +56,7 @@ def marginal_export_prices(
     partial_year: bool = False,
     export_consumption_kwh: Sequence[float] | None = None,
     headroom_kwh: float | None = None,
+    fallback_export_prices: Sequence[float | None] | None = None,
 ) -> MarginalExport:
     """Return the export price the LP should use per quarter.
 
@@ -68,6 +71,10 @@ def marginal_export_prices(
     headroom, floored at 0. When given, ``partial_year``, ``year_import_kwh``
     and ``year_export_kwh`` are ignored for the start; ``None`` keeps the
     year-totals behaviour. ``partial_year`` is still passed through.
+
+    ``fallback_export_prices`` (same indexing) values a non-netting quarter
+    without a feed-in price; a missing or non-finite entry means 0.0. It never
+    changes netting quarters.
     """
     n = len(import_prices)
     planned = planned_import_kwh if planned_import_kwh is not None else [0.0] * n
@@ -85,8 +92,14 @@ def marginal_export_prices(
         if not netting_flags[i]:
             carrying = False
             remaining = 0.0
-            # feed is None: no export information, so the import price is the cap.
-            prices.append(imp if feed is None else min(feed, imp))
+            if feed is None:
+                fb = fallback_export_prices[i] if fallback_export_prices else None
+                feed = (
+                    fb
+                    if fb is not None and fb == fb and abs(fb) != float("inf")
+                    else 0.0
+                )
+            prices.append(min(feed, imp))
             continue
         if not carrying:
             remaining = 0.0

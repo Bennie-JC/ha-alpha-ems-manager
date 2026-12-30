@@ -35,13 +35,16 @@ from .backup_reserve import (
     FINANCIAL_HOLD_MIN_BENEFIT_EUR,
     FINANCIAL_RESTORE_RESERVED_WRITES,
 )
+from .boiler_write import read_setpoint_c, resolve_boiler_entity
 from .const import (
     BATTERY_MAX_SOC_PERCENT,
+    BOILER_EXPORT_MAX_DAYS,
     BOILER_HEATUP_BANDS_KEY,
     BOILER_THERMAL_KEY,
     CALENDAR_AGEING_SHARE,
     CONF_AIRCO_PLANNING_ENABLED,
     CONF_BATTERY_CAPACITY_KWH,
+    CONF_BOILER_DEVICE,
     CONF_BOILER_POWER_MAX_KW,
     CONF_EMERGENCY_KNMI_API_KEY,
     CONF_EMERGENCY_LATITUDE,
@@ -132,8 +135,14 @@ from .ems.forecast.load_metric import (
     double_count_verdict,
 )
 from .ems.forecast.load_promotion import promotion_status
+from .ems.forecast.pv_cloud_shadow import cloud_shadow_block
+from .ems.forecast.pv_site_shadow import (
+    day_part_kwh as site_day_part_kwh,
+)
+from .ems.forecast.pv_site_shadow import site_rows_block, site_split_verdict
 from .ems.forecast.state import LearnedState
 from .ems.forecast.weather_obs import ObsBuffer, obs_summary
+from .ems.insight import hold_gate_comparison as hgc
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import AdviceState
 from .ems.insight.attribution_summary import day_summary, recurring_categories
@@ -185,7 +194,7 @@ from .ems.insight.return_levels import (
     SCOPES as RETURN_LEVEL_SCOPES,
 )
 from .ems.insight.shadow_joint_report import shadow_joint_block
-from .ems.insight.shadow_log import COMPONENT_CLIMATE, summarise
+from .ems.insight.shadow_log import COMPONENT_CLIMATE, boiler_days, summarise
 from .ems.insight.six_figures import six_figures
 from .ems.insight.utilisation import rolling_utilisation
 from .ems.insight.value_labels import LABEL_DERIVED, not_computed
@@ -288,6 +297,7 @@ from .plan import plan_as_dict
 from .policy import DEFAULT_POLICY, SHIPPED_POLICIES
 from .price_forecast import PriceForecast
 from .pv_forecast import PvForecast, pv_error_metrics
+from .pv_forecast import build_forecast as build_site_forecast
 from .register_probe import (
     PROBE_INTERVAL_SECONDS,
     PROBE_REGISTERS,
@@ -299,13 +309,16 @@ from .sensor import (
     _ng_next_action_value,
     last_campaign_trade_fields,
 )
-from .solcast_source import SolcastFacts
+from .solcast_source import SolcastFacts, read_forecast
 from .solcast_source import discover as discover_solcast
 from .steering_status import STEERING_TEXTS_KEY, status_report
 from .storage import (
+    BOILER_COMPONENT_KEYS,
     DayRecord,
     elapsed_quarters_for,
     expected_quarters_for,
+    index_for_start_utc,
+    utc_midnight,
 )
 from .weather_select import learned_sigma_table
 
@@ -322,6 +335,57 @@ def _plan_publications_block(coordinator: Any) -> dict[str, Any]:
         return log.as_dict()
     except Exception:
         return {"available": False, "reason": "plan_publication_log_error"}
+
+
+def _quarter_plan_mismatch(coordinator: Any, decision: Any) -> dict[str, Any]:
+    """Flag a published export/discharge plan row for the running quarter that
+    the frozen quarter decision does not follow (self_consume or hold).
+
+    Read-only: only the plan publication log and the decision are read. Never
+    raises; any failure reads as no mismatch with reason ``no_plan_row``.
+    """
+    decision_action = getattr(decision, "action", None)
+    result: dict[str, Any] = {
+        "mismatch": False,
+        "plan_action": None,
+        "decision_action": decision_action,
+        "reason": "no_plan_row",
+    }
+    try:
+        log = getattr(coordinator, "plan_publication_log", None)
+        rows = log.as_dict().get("plan_rows") if log is not None else None
+        start = getattr(decision, "start", None)
+        if not isinstance(rows, (list, tuple)) or not isinstance(start, datetime):
+            return result
+        want = dt_util.as_utc(start)
+        for row in rows:
+            raw = row.get("start") if isinstance(row, dict) else None
+            parsed = dt_util.parse_datetime(raw) if isinstance(raw, str) else None
+            if parsed is None or dt_util.as_utc(parsed) != want:
+                continue
+            plan_action = row.get("action")
+            result["plan_action"] = plan_action
+            result["reason"] = None
+            if plan_action in ("export", "discharge") and decision_action in (
+                "self_consume",
+                "hold",
+            ):
+                result["mismatch"] = True
+                if getattr(decision, "refusal", None):
+                    result["reason"] = "decision_refusal"
+                elif getattr(decision, "hold_reason", None):
+                    result["reason"] = "decision_hold"
+                else:
+                    result["reason"] = "unknown"
+            return result
+    except Exception:
+        return {
+            "mismatch": False,
+            "plan_action": None,
+            "decision_action": decision_action,
+            "reason": "no_plan_row",
+        }
+    return result
 
 
 def _execution_block(coordinator: Any) -> dict[str, Any]:
@@ -368,7 +432,24 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
     )
     block["published_age_s"] = _published_age_s(block.get("published_at"))
     block["hold_execution"] = _hold_execution_block(coordinator)
+    block["hold_between_charges"] = _hold_between_charges_block(coordinator)
     return block
+
+
+def _hold_between_charges_block(coordinator: Any) -> dict[str, Any]:
+    """Read-only ``execution.hold_between_charges`` (#5058).
+
+    ``option`` is the state of ``financial_hold_between_charges``; ``current``
+    puts the remembered floor (old behaviour) and the held floor (new behaviour)
+    of the last reserve step side by side, or ``None`` when no raise was being
+    kept through a later charge in that step.
+    """
+    config = getattr(coordinator, "config", None)
+    view = getattr(coordinator, "_financial_hold_between_charges_view", None)
+    return {
+        "option": bool(getattr(config, "financial_hold_between_charges", True)),
+        "current": dict(view) if isinstance(view, dict) else None,
+    }
 
 
 def _hold_execution_block(coordinator: Any) -> dict[str, Any]:
@@ -387,13 +468,29 @@ def _hold_execution_block(coordinator: Any) -> dict[str, Any]:
         flows = reader() if callable(reader) else None
     except Exception:  # diagnostics must never fail on a missing source
         flows = None
+    readback = _safe_call(
+        getattr(
+            getattr(coordinator, "backup_reserve", None), "fresh_readback_pct", None
+        )
+    )
+    soc = _safe_call(getattr(coordinator, "read_soc_percent", None))
     return hold_execution_view(
         decision if isinstance(decision, QuarterDecision) else None,
         getattr(flows, "battery_discharge_w", None),
         getattr(flows, "battery_charge_w", None),
         getattr(flows, "house_load_w", None),
         getattr(flows, "grid_import_w", None),
+        readback,
+        soc,
     )
+
+
+def _safe_call(reader: Any) -> Any:
+    """Call an optional zero-argument reader; ``None`` when absent or failing."""
+    try:
+        return reader() if callable(reader) else None
+    except Exception:  # diagnostics must never fail on a missing source
+        return None
 
 
 def _published_age_s(published_at: Any) -> float | None:
@@ -1094,13 +1191,19 @@ def _bound_gap_per_quarter(gap: dict[str, Any]) -> dict[str, Any]:
 def _boiler_settlement_day(iso: Any, item: Any) -> dict[str, Any]:
     """One window day of the boiler shadow comparison; unknown values are None."""
 
-    def num(key: str) -> float | None:
-        value = item.get(key) if isinstance(item, dict) else None
+    def num_of(value: Any) -> float | None:
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return None
         return round(value, 4) if math.isfinite(value) else None
 
+    def num(key: str) -> float | None:
+        return num_of(item.get(key) if isinstance(item, dict) else None)
+
     reason = item.get("reason") if isinstance(item, dict) else "not_settled"
+    raw = item.get("components") if isinstance(item, dict) else None
+    components = None
+    if isinstance(raw, dict):
+        components = {k: num_of(raw.get(k)) for k in BOILER_COMPONENT_KEYS}
     return {
         "day": str(iso),
         "planned_kwh": num("planned_kwh"),
@@ -1110,6 +1213,7 @@ def _boiler_settlement_day(iso: Any, item: Any) -> dict[str, Any]:
         "delta_eur": num("delta_eur"),
         "coverage": num("coverage"),
         "reason": reason if isinstance(reason, str) else None,
+        "components": components,
     }
 
 
@@ -1236,6 +1340,43 @@ def _boiler_energy_decomposition(
     return out
 
 
+def _boiler_readback_capability(coordinator: Any) -> dict[str, Any]:
+    """Read-back capability of the boiler set-point, apart from any write.
+
+    Read only: no service call, nothing written. Every field is None when it
+    cannot be read. ``service_available`` is whether ``water_heater.
+    set_temperature`` is registered; the service itself is still unconfirmed on
+    hardware (docs/en/boiler-hardware-confirmation.md).
+    """
+    out: dict[str, Any] = {
+        "service_available": None,
+        "temperature_attribute_readable": None,
+        "last_read_c": None,
+        "last_verify_status": None,
+    }
+    with contextlib.suppress(Exception):
+        out["service_available"] = bool(
+            coordinator.hass.services.has_service("water_heater", "set_temperature")
+        )
+    try:
+        entity = resolve_boiler_entity(
+            coordinator.hass,
+            str(ev_options(coordinator).get(CONF_BOILER_DEVICE) or ""),
+        )
+        if entity is not None:
+            value = read_setpoint_c(coordinator.hass, entity)
+            out["last_read_c"] = value
+            out["temperature_attribute_readable"] = value is not None
+    except Exception:
+        pass
+    try:
+        result = coordinator.ems_shadow.boiler_write.last_result
+        out["last_verify_status"] = None if result is None else result.status
+    except Exception:
+        pass
+    return out
+
+
 def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
     """Why the plan does or does not hold a boiler row. Read only, no entity ids.
 
@@ -1291,11 +1432,20 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
             else None
         ),
         "settlement_7d": _boiler_settlement_7d(coordinator),
+        "readback_capability": _boiler_readback_capability(coordinator),
         "draw_profile": boiler_draw_profile_summary(),
         "energy_decomposition": _boiler_energy_decomposition(
             coordinator, runner, summary, planned
         ),
     }
+
+
+def _addback_shadow_report(coordinator: Any) -> dict[str, float]:
+    """Per-day shadow add-back of the weather load; empty before the first run."""
+    value = getattr(coordinator, "_ems_weather_addback_shadow", None)
+    if not isinstance(value, dict):
+        return {}
+    return {str(k): float(v) for k, v in value.items()}
 
 
 def _load_source_report(coordinator: Any, fallback: Any) -> dict[str, Any]:
@@ -1386,6 +1536,10 @@ def _load_components_report(coordinator: Any) -> dict[str, Any]:
     return {
         "fallback_reason": fallback,
         "load_source": _load_source_report(coordinator, fallback),
+        # Shadow: kWh per local day the weather path would add back for the
+        # unmodelled airco/deferrable roles (computed whether or not the
+        # ``weather_load_add_back_flex`` option is on).
+        "weather_addback_shadow_kwh_per_day": _addback_shadow_report(coordinator),
         # Flex add-back skipped on immature learner buckets: this plan, then a
         # persistent per-day counter (distinct quarters, kWh not added).
         "addback_skipped_immature": {
@@ -1807,8 +1961,12 @@ def _shadow_log_block(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Summary of the per-quarter shadow log; empty while no store exists."""
     store = getattr(coordinator, "shadow_log_store", None)
     if store is None:
-        return summarise([], float(SHADOW_LOG_RETENTION_DAYS))
-    return store.summary()
+        block = summarise([], float(SHADOW_LOG_RETENTION_DAYS))
+        block["boiler_days"] = boiler_days([])
+        return block
+    block = store.summary()
+    block["boiler_days"] = boiler_days(store.rows, max_days=BOILER_EXPORT_MAX_DAYS)
+    return block
 
 
 def _climate_rooms_report(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
@@ -2233,6 +2391,36 @@ _LP_SHADOW_KEYS = (
     "energy_without",
     "energy_with",
 )
+
+
+def _hold_gate_comparison_block(coordinator: Any) -> dict[str, Any]:
+    """Old against new hold-gate rule: latest decisions, today and recent days."""
+    block: dict[str, Any] = {"available": False}
+    with contextlib.suppress(Exception):  # diagnostics never raise
+        store = getattr(coordinator, "hold_gate_comparison_store", None)
+        config = getattr(coordinator, "config", None)
+        if store is None or getattr(config, "hold_value_cumulative", False) is not True:
+            return block
+        days = dict(store.days)
+        keys = sorted(days)
+        today = hgc.day_key(dt_util.utcnow(), dt_util.get_default_time_zone())
+
+        def _summary(record: dict[str, Any]) -> dict[str, Any]:
+            return {
+                k: v
+                for k, v in hgc.encode_day(record).items()
+                if k not in ("recent", "holds", "last_sample_ts", "last_below_minute")
+            }
+
+        block = {
+            "available": True,
+            "latest_decisions": [
+                d for key in keys[-2:] for d in days[key].get("recent", [])
+            ][-10:],
+            "today": _summary(days[today]) if today in days else None,
+            "recent_days": [_summary(days[k]) for k in keys[-7:]],
+        }
+    return block
 
 
 def _lp_shadow_block(record: Any) -> dict[str, Any] | None:
@@ -2672,7 +2860,9 @@ def _boiler_power_levels_report(
             report["advice"] = (
                 f"The measured element peak ({measured:g} kW) is below the "
                 f"configured maximum ({configured_kw:g} kW): planning uses the "
-                "measured value; consider lowering the setting."
+                "measured value. The measured value is a quarter-hour average, so "
+                "the instantaneous peak can be higher: do not lower the setting "
+                "to it."
             )
         elif measured is None:
             report["advice"] = "No measured element peak yet: the setting is used."
@@ -2732,7 +2922,9 @@ def _boiler_heatup_bands_report(state: Any) -> dict[str, Any]:
 def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Learned daily energy per device role, with the resolved boiler and EV value.
 
-    Each entry carries ``value``, ``source`` and ``confidence``. Shares are the
+    Each entry carries ``kwh_per_day`` (kWh per day), ``unit`` (``"kWh/day"``),
+    ``source`` and ``confidence``; ``value`` is a deprecated alias of
+    ``kwh_per_day``. Shares are the
     learner's own and never sum above 1; ``resolved`` is what an override, the
     learned value or the default gives.
     """
@@ -2750,6 +2942,8 @@ def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         if not isinstance(entry, dict):
             continue
         devices[role] = {
+            "kwh_per_day": entry.get("kwh_per_day"),
+            "unit": "kWh/day",
             "value": entry.get("kwh_per_day"),
             "source": "learned" if entry.get("kwh_per_day") is not None else "none",
             "confidence": entry.get("confidence"),
@@ -2762,6 +2956,8 @@ def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
             role, override, entry.get("kwh_per_day"), entry.get("confidence")
         )
         resolved[role] = {
+            "kwh_per_day": round(res.value, 3),
+            "unit": "kWh/day",
             "value": round(res.value, 3),
             "source": res.source,
             "confidence": res.confidence,
@@ -2805,6 +3001,111 @@ def _store_records(coordinator: AlphaEmsCoordinator) -> list[Any]:
     """Return the stored day records, empty when the store is unavailable."""
     days = getattr(getattr(coordinator, "store", None), "days", None)
     return list(days.values()) if isinstance(days, dict) else []
+
+
+def _pv_cloud_shadow(history: Any, today: date) -> dict[str, Any]:
+    """Shadow block: clear/cloudy ratio per day part beside the live series.
+
+    Rebuilt on demand from the stored PV snapshots and outcomes; nothing is
+    stored and nothing is read by planning. Any failure gives
+    ``status: unavailable`` and never raises.
+    """
+    note = (
+        "shadow only: the ratio is learned per day class and day part from closed "
+        "days and never feeds planning. live_kwh is the stored issued series "
+        "(before the live corrections), the series the ratio would scale"
+    )
+    try:
+        days: list[dict[str, Any]] = []
+        last_day: date | None = None
+        for day in sorted(d for d in history.days if d < today):
+            snapshot = history.latest_pv_snapshot(day)
+            outcome = history.pv_outcome(day)
+            if snapshot is None or outcome is None or not snapshot.available:
+                continue
+            last_day = day
+            days.append(
+                {
+                    "predicted": snapshot.predicted,
+                    "actual": outcome.actual,
+                    "status": outcome.status,
+                    "daylight": snapshot.daylight,
+                }
+            )
+        block = cloud_shadow_block(days)
+        block["target_day"] = (today - timedelta(days=1)).isoformat()
+        if last_day != today - timedelta(days=1):
+            block["yesterday"] = None  # the last closed day is older
+        return {**block, "status": "ok", "note": note}
+    except Exception as err:  # a diagnostics block never raises
+        return {"status": "unavailable", "reason": str(err), "note": note}
+
+
+async def _pv_site_shadow(
+    hass: Any, facts: SolcastFacts | None, today: date, tz: Any
+) -> dict[str, Any]:
+    """Shadow block: forecast kWh per Solcast site and day part (today only).
+
+    Reads through ``read_forecast`` (one attempt per site) and never touches the
+    live series. Any failure gives ``status: unavailable`` and never raises.
+    """
+    note = (
+        "shadow only: per-site forecast kWh by day part and each site's share; "
+        "no per-site correction is learned because only the all-site actual exists"
+    )
+    try:
+        if facts is None or not facts.sites:
+            return {
+                "site_split_per_roof": "unknown",
+                "sites": [],
+                "status": "unavailable",
+                "reason": "no sites known",
+                "note": note,
+            }
+        sites = list(facts.sites)[:MAX_PV_SITES_REPORTED]
+        start = utc_midnight(today, tz)
+        end = utc_midnight(today + timedelta(days=1), tz)
+        count = expected_quarters_for(today, tz)
+        starts = [
+            (start + timedelta(minutes=15 * i)).astimezone(tz) for i in range(count)
+        ]
+        collected: list[dict[str, Any]] = []
+        for site in sites:
+            query = await read_forecast(
+                hass, start=start, end=end, site_id=site.resource_id
+            )
+            if query.failed:
+                raise RuntimeError(f"read failed for site {site.resource_id}")
+            forecast = build_site_forecast(
+                [(site.resource_id, list(query.rows))],
+                target_day=today,
+                tz_key=str(tz),
+                interval_count=count,
+                index_of=lambda ts: index_for_start_utc(today, ts, tz),
+            )
+            collected.append(
+                {
+                    "site_id": site.resource_id,
+                    "azimuth": site.azimuth,
+                    "tilt": site.tilt,
+                    "capacity_kw": site.capacity_kw,
+                    "kwh": site_day_part_kwh(forecast.intervals, starts),
+                }
+            )
+        return {
+            "site_split_per_roof": site_split_verdict([s.azimuth for s in sites]),
+            "sites": site_rows_block(collected),
+            "status": "ok",
+            "note": note,
+        }
+    except Exception as err:
+        return {
+            "site_split_per_roof": "unknown",
+            "sites": [],
+            "status": "unavailable",
+            "reason": f"{type(err).__name__}: {err}"[:200],
+            "note": note,
+        }
 
 
 def _pv_site_report(
@@ -2936,9 +3237,10 @@ def _pv_evidence_report(history: Any, today: date) -> dict[str, Any]:
         "issued_total_kwh": None if snapshot is None else snapshot.total_kwh,
         "comparison": pv_error_metrics(snapshot, outcome),
         "adaptive_correction": (
-            "none. Phase 5 records what was forecast and what was measured and "
-            "computes no correction, no bias term and no dampening of its own, so "
-            "a bad day cannot change the next day's forecast"
+            "the Phase 5 recorder (snapshots and outcomes) computes no correction "
+            "of its own. the live PV series is corrected elsewhere: first by the "
+            "learned day-part factor, then by the bias factor. comparison scores "
+            "the RAW issued series, before those corrections"
         ),
     }
 
@@ -3753,7 +4055,7 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
         by: aggregate_finance_days(decoded, by) for by in AGGREGATE_BY
     }
     block["return_levels"] = return_levels(decoded, regime_of=regime_of)
-    block["six_figures"] = six_figures(decoded, regime_of)
+    block["six_figures"] = six_figures(decoded, regime_of, today=dt_util.now().date())
     block["utilisation"] = _utilisation_block(rows)
     block["recurring_faults"] = recurring_faults(decoded)
     return block
@@ -3843,7 +4145,35 @@ def _month_figures_block(coordinator: Any, aggregates: Any) -> dict[str, Any]:
         out["difference_eur"] = round(
             out["aggregate_net_result_eur"] - out["insight_net_month_eur"], 6
         )
+        out["difference_reason"] = _month_difference_reason(
+            out["difference_eur"],
+            out["insight_days_covered"],
+            out["aggregate_days_with_value"],
+        )
     return out
+
+
+def _month_difference_reason(
+    difference_eur: float, insight_days: Any, aggregate_days: Any
+) -> str | None:
+    """Name what the block itself can show about a month figure gap (read-only).
+
+    Only facts derivable from the block are stated; the revaluation part is
+    not quantified, so no split is claimed.
+    """
+    if difference_eur == 0:
+        return None
+    if insight_days is None or aggregate_days is None:
+        return (
+            "day sets not comparable (a day count is unknown); the insight "
+            "figure excludes stored-value revaluation, the aggregate includes it"
+        )
+    if insight_days != aggregate_days:
+        return (
+            f"day-count mismatch: insight covers {insight_days} days, "
+            f"aggregate has {aggregate_days} days with a value"
+        )
+    return "stored-value revaluation and gap correction (not split further)"
 
 
 def _import_check_quarters(sections: Any) -> dict[str, Any]:
@@ -4081,6 +4411,126 @@ def _quarter_history_vs_day_row_block(
     return block
 
 
+CASH_SAVING_QUARTERS_EXPECTED = 96
+CASH_SAVING_MIN_QUARTERS = 92  # shortest (DST) day
+
+
+def _quarter_cash_cost(quarters: Any) -> tuple[float | None, int, str | None]:
+    """Realised cash cost from the quarter rows: ``(cost, used, reason)``.
+
+    Per quarter: ``price * max(net, 0) - export_price * max(-net, 0)``. A quarter
+    without ``grid_net_kwh``, or without the price its direction needs, makes the
+    whole cost unknown (None with a reason), never a partial sum.
+    """
+    if isinstance(quarters, dict):
+        quarters = list(quarters.values())
+    if not isinstance(quarters, list) or not quarters:
+        return None, 0, "no_quarter_history"
+    cost = 0.0
+    used = 0
+    for entry in quarters:
+        entry = entry if isinstance(entry, dict) else {}
+        net = _import_num(entry.get("grid_net_kwh"))
+        if net is None:
+            return None, used, "quarter_without_grid_net_kwh"
+        if net > 0:
+            price = _import_num(entry.get("price"))
+            if price is None:
+                return None, used, "quarter_without_price"
+            cost += price * net
+        elif net < 0:
+            export_price = _import_num(entry.get("export_price_eur_kwh"))
+            if export_price is None:
+                return None, used, "quarter_without_export_price"
+            cost -= export_price * -net
+        used += 1
+    if used < CASH_SAVING_MIN_QUARTERS:
+        return None, used, "too_few_quarters"
+    return cost, used, None
+
+
+def _cash_saving_reproduction_block(
+    coordinator: Any, finance_days: dict[str, Any]
+) -> dict[str, Any]:
+    """Per sealed day: ``cash_saving_eur`` rebuilt from quarters and the bridge.
+
+    Record-only and never raises. Bridge (FINANCIAL_DEFINITIONS.md):
+    ``cash_saving_eur = cost_without_battery_eur - realised cash cost +
+    load_basis_offset_eur``, with the cash cost summed from the quarter rows.
+    The quarter net figure nets simultaneous import and export and may be a
+    sample mean, so a non-zero ``difference_eur`` (stored minus reproduced) is
+    reported, not explained. ``ev_kwh`` is shown for information only and takes
+    no part in any figure. A missing input gives None with a ``reason``.
+    """
+    block: dict[str, Any] = {
+        "days": [],
+        "reason": None,
+        "note": (
+            "difference_eur = stored minus reproduced; quarter nets net "
+            "simultaneous import and export and may be sample means, so a "
+            "difference is reported, not explained; ev_kwh is informational"
+        ),
+    }
+    try:
+        decoded = [
+            d for d in map(decode_finance_row, finance_days.get("rows") or []) if d
+        ][-IMPORT_CHECK_DAYS:]
+    except Exception:
+        block["reason"] = "finance_rows_unreadable"
+        return block
+    if not decoded:
+        block["reason"] = "no_finance_rows"
+        return block
+    store = getattr(coordinator, "evidence_store", None)
+    for row in decoded:
+        cost_wo = _import_num(getattr(row, "cost_without_battery_eur", None))
+        offset = _import_num(getattr(row, "load_basis_offset_eur", None))
+        stored = _import_num(getattr(row, "cash_saving_eur", None))
+        try:
+            sections = None if store is None else store.get_day(row.date)
+            history = (
+                sections.get("quarter_history") if isinstance(sections, dict) else None
+            )
+            quarters = history.get("quarters") if isinstance(history, dict) else None
+            cost, used, reason = _quarter_cash_cost(quarters)
+        except Exception:
+            cost, used, reason = None, 0, "quarter_history_unreadable"
+        if reason is None:
+            for name, value in (
+                ("cost_without_battery_eur", cost_wo),
+                ("load_basis_offset_eur", offset),
+                ("cash_saving_eur", stored),
+            ):
+                if value is None:
+                    reason = f"stored_{name}_missing"
+                    break
+        reproduced = (
+            None
+            if reason is not None or cost is None
+            else round(cost_wo - cost + offset, 4)
+        )
+        block["days"].append(
+            {
+                "date": row.date,
+                "reproduced_cash_saving_eur": reproduced,
+                "stored_cash_saving_eur": stored,
+                "difference_eur": (
+                    None
+                    if reproduced is None or stored is None
+                    else round(stored - reproduced, 4)
+                ),
+                "quarter_cash_cost_eur": None if cost is None else round(cost, 4),
+                "cost_without_battery_eur": cost_wo,
+                "load_basis_offset_eur": offset,
+                "ev_kwh": _import_num(getattr(row, "ev_kwh", None)),
+                "quarters_used": used,
+                "quarters_expected": CASH_SAVING_QUARTERS_EXPECTED,
+                "reason": reason,
+            }
+        )
+    return block
+
+
 def _savings_reconciliation_block(
     coordinator: Any, finance_days: dict[str, Any]
 ) -> dict[str, Any]:
@@ -4128,6 +4578,16 @@ def _savings_reconciliation_block(
         return {"rows": [], "reason": f"could not be built: {type(err).__name__}"}
 
 
+# Text only: which figure is the headline per period (realised cash after wear,
+# no stored-value revaluation). Every other figure is a different level or day
+# set. Mirrors docs/ems-ng/FINANCIAL_DEFINITIONS.md "Headline per period".
+SAVINGS_HEADLINE_PER_PERIOD = {
+    "day": "ng_net_return_today",
+    "month": "ng_net_return_month",
+    "total": "net_return_after_wear",
+}
+
+
 def _savings_definitions_block(
     coordinator: Any, finance_days: dict[str, Any]
 ) -> dict[str, Any]:
@@ -4136,6 +4596,8 @@ def _savings_definitions_block(
     Reads the existing readers and the finance days block; computes nothing new.
     ``figures`` is keyed by figure name; each entry has ``level``, ``days`` and
     ``window`` (``days`` 0 and ``window`` None while nothing is counted).
+    ``headline_per_period`` names the one headline figure for ``day``, ``month``
+    and ``total`` (text only).
 
     The reconciliation block's "stored-term sum" is the ledger ``soc_adjust_eur``
     plus the finance ``load_basis_offset_eur`` of a day; the rest of the ledger
@@ -4224,7 +4686,11 @@ def _savings_definitions_block(
             newest,
             group.get("net_result_eur"),
         )
-    return {"levels": list(SAVINGS_LEVELS), "figures": figures}
+    return {
+        "levels": list(SAVINGS_LEVELS),
+        "figures": figures,
+        "headline_per_period": dict(SAVINGS_HEADLINE_PER_PERIOD),
+    }
 
 
 CYCLE_SETTLEMENTS_RECENT = 20
@@ -4447,6 +4913,15 @@ def _battery_flow_register_block(
         "loss_dc_kwh": None,
         "loss_quarters_recorded": None,
         "loss_coverage_ratio": None,
+        # Unrecorded quarters per reason code (a quarter counts once per code).
+        "quarters_unrecorded": None,
+        "unrecorded_reasons": {},
+        "loss_unrecorded_reasons": {},
+        # Energy-weighted coverage against the raw battery (DC) charge.
+        "energy_reference_kwh": None,
+        "energy_gap_kwh": None,
+        "energy_coverage_ratio": None,
+        "energy_reference_quarters_unknown": None,
         "field_labels": {"loss_dc_kwh": "measured"},
         "reason": None,
         "field_reasons": {},
@@ -4463,10 +4938,35 @@ def _battery_flow_register_block(
         totals: dict[str, float | None] = dict.fromkeys(BATTERY_FLOW_REGISTER_FIELDS)
         recorded = 0
         first: datetime | None = None
+        # Per quarter start (UTC): (flows known, loss known, reason codes).
+        seen: dict[datetime, tuple[bool, bool, list[str]]] = {}
+        # Raw battery charge reference per quarter start (UTC), same day pass.
+        reference: dict[datetime, float] = {}
         day = date(local.year, 1, 1)
         while day <= local.date():
-            section = (store.get_day(day.isoformat()) or {}).get("battery_allocation")
+            day_data = store.get_day(day.isoformat()) or {}
+            section = day_data.get("battery_allocation")
             quarters = section.get("quarters") if isinstance(section, dict) else None
+            history = day_data.get("quarter_history")
+            history_q = history.get("quarters") if isinstance(history, dict) else None
+            for key, row in (history_q if isinstance(history_q, dict) else {}).items():
+                value = (
+                    row.get("raw_battery_charge_kwh") if isinstance(row, dict) else None
+                )
+                if (
+                    isinstance(value, (int, float))
+                    and not isinstance(value, bool)
+                    and math.isfinite(value)
+                    and value >= 0
+                ):
+                    try:
+                        hour, minute = (int(part) for part in key.split(":"))
+                        at = datetime(
+                            day.year, day.month, day.day, hour, minute, tzinfo=tz
+                        )
+                    except (AttributeError, TypeError, ValueError):
+                        continue
+                    reference[at.astimezone(UTC)] = float(value)
             for key, entry in sorted((quarters or {}).items()):
                 if not isinstance(entry, dict):
                     continue
@@ -4492,19 +4992,37 @@ def _battery_flow_register_block(
                         known = True
                 recorded += known
                 loss = entry.get("loss_dc_kwh")
-                if (
+                loss_known = (
                     isinstance(loss, (int, float))
                     and not isinstance(loss, bool)
                     and math.isfinite(loss)
-                ):
+                )
+                if loss_known:
                     loss_total = (loss_total or 0.0) + float(loss)
                     loss_recorded += 1
+                raw_reason = entry.get("reason")
+                codes = (
+                    [c.strip() for c in raw_reason.split(",") if c.strip()]
+                    if isinstance(raw_reason, str)
+                    else []
+                )
+                seen[start.astimezone(UTC)] = (
+                    known,
+                    bool(loss_known),
+                    codes or ["unspecified"],
+                )
             day += timedelta(days=1)
         if first is None:
             block["reason"] = "no_quarters"
             block["quarters_expected"] = None
             block["field_reasons"] = dict.fromkeys(
-                (*BATTERY_FLOW_REGISTER_FIELDS, "loss_dc_kwh"), "no_quarters"
+                (
+                    *BATTERY_FLOW_REGISTER_FIELDS,
+                    "loss_dc_kwh",
+                    "energy_gap_kwh",
+                    "energy_coverage_ratio",
+                ),
+                "no_quarters",
             )
             return block
         year_start = datetime(local.year, 1, 1, tzinfo=tz)
@@ -4517,6 +5035,40 @@ def _battery_flow_register_block(
             - _QUARTER
         )
         expected = max(0, int((last_closed - start_utc) / _QUARTER) + 1)
+        unrecorded: dict[str, int] = {}
+        loss_unrecorded: dict[str, int] = {}
+        unrecorded_quarters = 0
+        ref_total = 0.0
+        ref_known = 0
+        for index in range(expected):
+            at = start_utc + index * _QUARTER
+            known, loss_known, codes = seen.get(at, (False, False, ["no_record"]))
+            if not known:
+                unrecorded_quarters += 1
+                for code in dict.fromkeys(codes):
+                    unrecorded[code] = unrecorded.get(code, 0) + 1
+            if not loss_known:
+                for code in dict.fromkeys(codes):
+                    loss_unrecorded[code] = loss_unrecorded.get(code, 0) + 1
+            if at in reference:
+                ref_total += reference[at]
+                ref_known += 1
+        block["quarters_unrecorded"] = unrecorded_quarters
+        block["unrecorded_reasons"] = unrecorded
+        block["loss_unrecorded_reasons"] = loss_unrecorded
+        block["energy_reference_quarters_unknown"] = expected - ref_known
+        if ref_known and ref_total > 0:
+            registered = (totals["grid_charge_kwh"] or 0.0) + (
+                totals["pv_charge_kwh"] or 0.0
+            )
+            block["energy_reference_kwh"] = round(ref_total, 4)
+            block["energy_gap_kwh"] = round(ref_total - registered, 4)
+            block["energy_coverage_ratio"] = round(registered / ref_total, 4)
+        else:
+            for name in ("energy_gap_kwh", "energy_coverage_ratio"):
+                block["field_reasons"][name] = (
+                    "no_reference" if not ref_known else "reference_zero"
+                )
         block["quarters_recorded"] = recorded
         block["quarters_expected"] = expected
         block["coverage_ratio"] = round(recorded / expected, 4) if expected else None
@@ -4778,6 +5330,9 @@ def _hold_value_shadow_block(coordinator: Any) -> dict[str, Any]:
         return {
             "hold_value_eur_shadow": None,
             "hold_value_reason": "not_evaluated",
+            "hold_value_eur_old": None,
+            "hold_value_eur_corrected": None,
+            "option_on": None,
             "worthy_with_hold_value_shadow": None,
             "worthy_real": None,
             "steers_nothing": True,
@@ -4820,6 +5375,59 @@ def _plan_residual_explain_block(coordinator: Any) -> dict[str, Any]:
         terminal_basis=getattr(insight, "plan_terminal_basis", None),
         as_local=dt_util.as_local,
     )
+
+
+def _payback_window_reasons(day: Any) -> dict[str, float]:
+    """Minutes per cause of an incomplete day; ``{}`` for a complete day."""
+    if day.complete:
+        return {}
+    total = float(day.incomplete_minutes)
+    recorded = dict(getattr(day, "incomplete_reasons", None) or {})
+    rest = total - math.fsum(recorded.values())
+    if rest > 1e-6 or not recorded:
+        recorded["unattributed"] = max(rest, 0.0) if recorded else total
+    return recorded
+
+
+def _payback_window_block(coordinator: Any) -> dict[str, Any]:
+    """Per sealed battery day in the payback window: complete flag and reasons.
+
+    Follows the battery device the payback sensor uses, with the same purchase
+    date filter and the same trailing window. Diagnostics only.
+    """
+    try:
+        from .const import ROI_MIN_SAMPLE_DAYS, ROI_TRAILING_LONG_DAYS
+        from .sensor_provider import _investment_date, battery_sealed_days
+
+        invested_on = _investment_date(coordinator, "battery")
+        counted = tuple(
+            d
+            for d in (battery_sealed_days(coordinator) or ())
+            if invested_on is None or d.date >= invested_on.isoformat()
+        )
+        complete = [d for d in counted if d.complete]
+        window = complete[-ROI_TRAILING_LONG_DAYS:]
+        # Within the cap every counted day is listed (incomplete ones included);
+        # beyond it the listing starts at the oldest day of the window.
+        first = window[0].date if len(complete) > len(window) else ""
+        listed = [d for d in counted if d.date >= first]
+        return {
+            "days": [
+                {
+                    "date": d.date,
+                    "complete": bool(d.complete),
+                    "incomplete_minutes": float(d.incomplete_minutes),
+                    "reasons": _payback_window_reasons(d),
+                }
+                for d in listed
+            ],
+            "sample_days": len(window),
+            "complete_days": len(window),
+            "needed_days": ROI_MIN_SAMPLE_DAYS,
+            "invested_on": None if invested_on is None else invested_on.isoformat(),
+        }
+    except Exception as err:  # diagnostics must never break the report
+        return {"error": f"{type(err).__name__}: {err}"}
 
 
 def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
@@ -5055,6 +5663,16 @@ _TRACE_FIELDS: Final = (
     "hold_active",
     "battery_held",
 )
+
+
+def _export_row_trace(coordinator: Any) -> dict[str, Any] | None:
+    """Last ``export_row_trace`` record of the live selector; never raises."""
+    try:
+        source = coordinator.ems_shadow.non_steerable_source
+        record = getattr(source, "export_row_trace", None)
+        return dict(record) if isinstance(record, dict) else None
+    except Exception:
+        return None
 
 
 def _restart_window(coordinator: Any) -> tuple[bool, datetime | None]:
@@ -5408,6 +6026,47 @@ def _ev_switch_over(coordinator: Any, checks: list[dict[str, Any]]) -> dict[str,
     return build_switch_over(stage, checks, EV_WRITE_TIME_TO_LIVE_MINUTES, gate)
 
 
+def _boiler_comfort_days(coordinator: Any, days: Any) -> list[dict[str, Any]] | None:
+    """Comfort counters of the settled boiler days; ``None`` without a sensor."""
+    try:
+        if not getattr(coordinator.config, "boiler_temperature_entity", None):
+            return None
+        records = coordinator.store.days
+        out: list[dict[str, Any]] = []
+        for item in days if isinstance(days, list) else []:
+            if not isinstance(item, dict) or item.get("coverage") is None:
+                continue
+            record = records.get(date.fromisoformat(str(item.get("day"))))
+            if record is None:
+                continue
+            out.append(
+                {
+                    "elapsed_s": record.interval_count * 900,
+                    "covered_s": record.comfort_covered_s,
+                    "below_s": record.comfort_below_s,
+                }
+            )
+        return out
+    except Exception:  # diagnostics never fail on the checklist
+        return None
+
+
+def _boiler_other_writer(ems_shadow: Any) -> dict[str, Any]:
+    """Yield windows of the last 7 days and whether another writer was seen."""
+    try:
+        now = dt_util.utcnow()
+        writer = ems_shadow.boiler_write
+        count = writer.yield_windows_7d(now)
+        until = ems_shadow.boiler_ownership.yield_until
+        open_now = until is not None and now < until
+        return {
+            "yield_windows_7d": count,
+            "other_writer_seen": count > 0 or open_now,
+        }
+    except Exception:  # diagnostics never fail on the checklist
+        return {"yield_windows_7d": None, "other_writer_seen": None}
+
+
 def _boiler_shadow_exit_checks(
     coordinator: Any, ems_shadow: Any, settlement: dict[str, Any]
 ) -> list[dict[str, Any]]:
@@ -5415,6 +6074,9 @@ def _boiler_shadow_exit_checks(
     now = dt_util.utcnow()
     write_state: Any = None
     ownership: Any = None
+    windows_7d: int | None = None
+    with contextlib.suppress(Exception):
+        windows_7d = ems_shadow.boiler_write.yield_windows_7d(now)
     try:
         writer = ems_shadow.boiler_write
         result = writer.last_result
@@ -5434,13 +6096,92 @@ def _boiler_shadow_exit_checks(
     except Exception:
         pass
     return build_boiler_shadow_exit_checks(
+        comfort_days=_boiler_comfort_days(coordinator, settlement.get("days")),
         settlement_days=settlement.get("days"),
         write_state=write_state,
         ownership=ownership,
         legionella_report=report,
         now=now,
+        yield_windows_7d=windows_7d,
         legionella_due_in_horizon=due,
+        legionella_planned_by_ems=(
+            report.get("planned_by_ems") if isinstance(report, dict) else None
+        ),
     )
+
+
+def _sensor_states_block(coordinator: Any) -> dict[str, Any]:
+    """Map every empty sensor key to its reason code and class (read only).
+
+    Only sensor keys, reason codes and classes: no entity ids, no values.
+    Never raises; a sensor that cannot be read is skipped.
+    """
+    from . import sensor as sensor_module
+    from .sensor_provider import (
+        CLASS_EXPECTED_EMPTY,
+        CLASS_FAULT,
+        classify_empty,
+        unavailable_reason,
+    )
+
+    entries: dict[str, dict[str, Any]] = {}
+    try:
+        descriptions = (
+            *sensor_module.SENSORS,
+            *sensor_module.EV_PLAN_SENSORS,
+            *sensor_module.EMERGENCY_RESERVE_SENSORS,
+            *sensor_module.STEERING_SENSORS,
+            *sensor_module.OUTAGE_SENSORS,
+            *sensor_module.EXPECTATION_SENSORS,
+            *sensor_module.EXPECTATION_TOTAL_SENSORS,
+            *sensor_module.EXPECTATION_EV_DAY_SENSORS,
+            sensor_module.EXPECTATION_EV_SENSOR,
+            sensor_module.EV_CONNECTION_STATUS_SENSOR,
+            sensor_module.EXPECTATION_HEATING_COOLING_SENSOR,
+            sensor_module.EXPECTATION_BOILER_SENSOR,
+            *sensor_module.EXPECTATION_AIRCO_SENSORS,
+            *sensor_module.FORECAST_ERROR_TREND_SENSORS,
+        )
+    except Exception:
+        descriptions = ()
+    for description in descriptions:
+        try:
+            available = description.available_fn is None or bool(
+                description.available_fn(coordinator)
+            )
+            if available:
+                try:
+                    value = description.value_fn(coordinator)
+                except Exception:
+                    value = None
+                if value is not None:
+                    continue
+            code = None
+            if available:
+                attrs = (
+                    {}
+                    if description.attributes_fn is None
+                    else dict(description.attributes_fn(coordinator))
+                )
+                code = attrs.get("unavailable_reason")
+                if code is None:
+                    reason = unavailable_reason(coordinator, description.key)
+                    code = None if reason is None else reason["code"]
+            if available:
+                klass = classify_empty(coordinator, description.key, code)
+            else:
+                klass = CLASS_FAULT  # state unavailable
+            entries[description.key] = {"reason": code, "classification": klass}
+        except Exception:
+            continue
+    classes = [e["classification"] for e in entries.values()]
+    return {
+        "sensors": entries,
+        "counts": {
+            CLASS_EXPECTED_EMPTY: classes.count(CLASS_EXPECTED_EMPTY),
+            CLASS_FAULT: classes.count(CLASS_FAULT),
+        },
+    }
 
 
 async def async_get_config_entry_diagnostics(
@@ -5526,6 +6267,7 @@ async def async_get_config_entry_diagnostics(
     report: dict[str, Any] = {
         "price_source": _price_source_report(coordinator),
         "health": summarize(getattr(coordinator, "health_results", None)),
+        "sensor_states": _sensor_states_block(coordinator),
         "entry": _entry_block(entry),
         "options": _options_block(entry),
         "integration": {
@@ -5807,6 +6549,9 @@ async def async_get_config_entry_diagnostics(
         # Why a tick left a running dispatch alone and why a booking skipped
         # energy (#2232). Bounded, newest first; diagnostics only.
         "dispatch_gap_records": coordinator.dispatch_gap_report,
+        # Shadow only (#4939): why a planned export of the running quarter was or
+        # was not published (row class, hold reason, decision); null otherwise.
+        "export_row_trace": _export_row_trace(coordinator),
         # Every reserve write, financial decision, refusal and not-started charge,
         # oldest first (#3257); see docs/ems-ng/RESERVE_DECISION_LOG.md.
         "reserve_decision_log": coordinator.reserve_decision_log,
@@ -5873,6 +6618,12 @@ async def async_get_config_entry_diagnostics(
                 elapsed_quarters_for(today_date, tz, now),
             ),
             "evidence": _pv_evidence_report(coordinator.history, today_date),
+            # Shadow only: per-site day parts beside the live series.
+            "pv_site_shadow": await _pv_site_shadow(
+                hass, coordinator.pv_facts, today_date, tz
+            ),
+            # Shadow only: clear/cloudy ratio per day part, never fed to planning.
+            "pv_cloud_shadow": _pv_cloud_shadow(coordinator.history, today_date),
             "quota": {
                 "note": (
                     "the two actions Alpha EMS calls read the source's own cache "
@@ -6056,6 +6807,7 @@ async def async_get_config_entry_diagnostics(
         resolved_wear_dc(coordinator, apply_raise=False),
     )
     report["wear_cost"] = _wear_cost_block(coordinator)
+    report["payback_window"] = _payback_window_block(coordinator)
     report["hold_value_shadow"] = _hold_value_shadow_block(coordinator)
     report["plan_meta"] = _plan_meta_block(coordinator)
     report["plan_residual_explain"] = _plan_residual_explain_block(coordinator)
@@ -6065,6 +6817,9 @@ async def async_get_config_entry_diagnostics(
     )
     report["finance_days"]["quarter_history_vs_day_row"] = (
         _quarter_history_vs_day_row_block(coordinator, report["finance_days"])
+    )
+    report["finance_days"]["cash_saving_reproduction"] = (
+        _cash_saving_reproduction_block(coordinator, report["finance_days"])
     )
     report["finance_days"]["month_figures"] = _month_figures_block(
         coordinator, report["finance_days"].get("aggregates")
@@ -6133,13 +6888,18 @@ async def async_get_config_entry_diagnostics(
         reserve_writer = getattr(coordinator, "backup_reserve", None)
         readback_now = getattr(reserve_writer, "fresh_readback_pct", None)
         soc_now = getattr(coordinator, "read_soc_percent", None)
+        charge_now = getattr(coordinator, "read_battery_charge_kw", None)
         report["quarter_decision"] = decision_view(
             decision_now,
             effective_hold_label(
                 decision_now.hold_reason,
                 readback_now() if callable(readback_now) else None,
                 soc_now() if callable(soc_now) else None,
+                battery_charge_kw=charge_now() if callable(charge_now) else None,
             ),
+        )
+        report["quarter_plan_mismatch"] = _quarter_plan_mismatch(
+            coordinator, decision_now
         )
     weather_status = getattr(getattr(coordinator, "weather", None), "status", None)
     if weather_status is not None:
@@ -6186,6 +6946,7 @@ async def async_get_config_entry_diagnostics(
     report["dwell_smoothing"] = _dwell_smoothing_block(coordinator)
     report["planned_vs_feasible"] = _planned_vs_feasible_block(coordinator)
     report["write_feasibility"] = _write_feasibility_block(coordinator)
+    report["hold_gate_comparison"] = _hold_gate_comparison_block(coordinator)
     wear_state = getattr(coordinator, "wear_exposure", None)
     report["wear_exposure"] = (
         None
@@ -6279,6 +7040,7 @@ async def async_get_config_entry_diagnostics(
     report["boiler_shadow_exit_checks"] = _boiler_shadow_exit_checks(
         coordinator, ems_shadow, _boiler_settlement_7d(coordinator)
     )
+    report["boiler_other_writer"] = _boiler_other_writer(ems_shadow)
     executed_import = getattr(ems_shadow, "executed_import", None)
     if isinstance(executed_import, dict):
         report["ev_executed_import"] = dict(executed_import)

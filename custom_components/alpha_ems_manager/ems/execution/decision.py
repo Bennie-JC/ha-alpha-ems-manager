@@ -275,6 +275,24 @@ def signed_power_kw(decision: QuarterDecision) -> float:
 
 
 EFFECTIVE_HOLD_BY_RESERVE = "hold_by_reserve"
+EFFECTIVE_HOLD_CHARGE_TAIL = "charge_tail_running"
+# Charge power (kW) from which a battery counts as still charging.
+CHARGE_TAIL_MIN_KW = 0.1
+
+
+def charge_tail_label(
+    hold_reason: str | None, battery_charge_kw: float | None
+) -> str | None:
+    """Return ``charge_tail_running`` for a not-executable hold that still charges.
+
+    Display only: the previous charge dispatch has not timed out yet (dead-man
+    timer), so the battery charges although the quarter is a hold.
+    """
+    if hold_reason != HOLD_NOT_EXECUTABLE or battery_charge_kw is None:
+        return None
+    if battery_charge_kw >= CHARGE_TAIL_MIN_KW:
+        return EFFECTIVE_HOLD_CHARGE_TAIL
+    return None
 
 
 def readback_holds_soc(readback_pct: float, soc_pct: float) -> bool:
@@ -291,8 +309,12 @@ def effective_hold_label(
     hold_reason: str | None,
     readback_pct: float | None,
     soc_pct: float | None,
+    battery_charge_kw: float | None = None,
 ) -> str | None:
     """Return ``hold_by_reserve`` when the backup reserve really holds the battery.
+
+    A battery that still charges (``charge_tail_label``) is not held: that label
+    takes precedence.
 
     Only for a not-executable hold, with a fresh register read-back (percent)
     at or above ``floor(SoC)`` (percent). Display only: never the target, never a
@@ -300,6 +322,9 @@ def effective_hold_label(
     """
     if hold_reason != HOLD_NOT_EXECUTABLE:
         return None
+    tail = charge_tail_label(hold_reason, battery_charge_kw)
+    if tail is not None:
+        return tail
     if readback_pct is None or soc_pct is None:
         return None
     if readback_holds_soc(readback_pct, soc_pct):

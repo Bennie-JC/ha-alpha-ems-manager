@@ -87,6 +87,8 @@ REPAIR_FLOW_FIELDS = (
 #: ``reasons`` key and value that record a finished statistics repair of a row.
 REPAIR_MARKER = "statistics_backfill"
 REPAIR_MARKER_VALUE = "repaired"
+#: Idempotence marker of the EV-energy repair (separate from ``REPAIR_MARKER``).
+EV_REPAIR_MARKER = "ev_statistics_backfill"
 #: Reasons a repair may replace by the specific statistics reason.
 _GENERIC_FLOW_REASONS = ("no_input", "missing")
 _LATE_FIELDS = (
@@ -300,19 +302,29 @@ class FinanceDayStore:
     ) -> dict[str, dict[str, dict[str, Any]]]:
         """Copy of the month and year records (``months``, ``years``).
 
-        Stored records carry ``status: closed``. The current month (when it has
-        rows but no stored record) and the current year are computed here from
-        the stored rows with ``status: open``. Computed on read, never stored:
+        A month is ``closed`` only before the local current month, a year only
+        before the local current year; the running ones are ``open`` even when
+        a (backfilled) record is stored. The current month without a stored
+        record and the current year are computed here from the stored rows.
+        Computed on read, never stored:
         no dirty flag, no save. ``today`` defaults to the local date.
         """
         months = copy.deepcopy(self._months)
         years = copy.deepcopy(self._years)
-        for rec in (*months.values(), *years.values()):
-            rec["status"] = "closed"
         if today is None:
             today = dt_util.now().date()
         month = today.isoformat()[:7]
         year = month[:4]
+        for key, rec in months.items():
+            rec["status"] = "closed" if key < month else "open"
+        for key, rec in years.items():
+            rec["status"] = "closed" if key < year else "open"
+            # Derived on read from the month records, never stored.
+            year_months = {k: v for k, v in months.items() if k[:4] == key}
+            derived = build_year_records(year_months, today).get(key)
+            if derived is not None:
+                rec["days_with_value"] = derived["days_with_value"]
+                rec["days_total"] = derived["days_total"]
         if month not in months:
             decoded = []
             for day in sorted(self._days):
@@ -325,7 +337,7 @@ class FinanceDayStore:
                 record["status"] = "open"
                 months[month] = record
         year_months = {k: v for k, v in months.items() if k[:4] == year}
-        year_record = build_year_records(year_months).get(year)
+        year_record = build_year_records(year_months, today).get(year)
         if year_record is not None:
             year_record["status"] = "open"
             years[year] = year_record
@@ -356,7 +368,8 @@ class FinanceDayStore:
             self._months[month] = record
         year = month[:4]
         year_record = build_year_records(
-            {k: v for k, v in self._months.items() if k[:4] == year}
+            {k: v for k, v in self._months.items() if k[:4] == year},
+            dt_util.now().date(),
         ).get(year)
         if year_record is not None and self._years.get(year) != year_record:
             self._years[year] = year_record
@@ -630,6 +643,44 @@ class FinanceDayStore:
                 # generic one; it names why the one-shot repair stayed empty.
                 row_reasons[name] = str((reasons or {})[name])
         row_reasons[REPAIR_MARKER] = REPAIR_MARKER_VALUE
+        self._dirty = True
+        self.schedule_save()
+        return True
+
+    def repair_ev_kwh(
+        self, day: str, value: float | None, reason: str | None = None
+    ) -> bool:
+        """Fill a ``None`` ``ev_kwh`` of an existing row from statistics, once.
+
+        Touches no other field and never overwrites a value. A finite ``value``
+        sets ``ev_kwh``, drops its reason and marks the row with
+        ``EV_REPAIR_MARKER`` (a row with that marker is skipped; the older
+        ``REPAIR_MARKER`` is irrelevant). Without a value only ``reason`` is
+        recorded for ``ev_kwh`` (no marker, so a later run may still fill it).
+        Returns whether anything changed.
+        """
+        if self._read_only:
+            return False
+        row = self._days.get(day)
+        if row is None or row.get("ev_kwh") is not None:
+            return False
+        row_reasons = row.get("reasons")
+        if not isinstance(row_reasons, dict):
+            row_reasons = row["reasons"] = {}
+        if EV_REPAIR_MARKER in row_reasons:
+            return False
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+        ):
+            row["ev_kwh"] = float(value)
+            row_reasons.pop("ev_kwh", None)
+            row_reasons[EV_REPAIR_MARKER] = REPAIR_MARKER_VALUE
+        elif reason and row_reasons.get("ev_kwh") != reason:
+            row_reasons["ev_kwh"] = str(reason)
+        else:
+            return False
         self._dirty = True
         self.schedule_save()
         return True

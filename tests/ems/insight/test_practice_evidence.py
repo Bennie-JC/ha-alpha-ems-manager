@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from custom_components.alpha_ems_manager.ems.insight import practice_evidence as pe
 
 NOW = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
@@ -86,9 +88,9 @@ def test_planned_discharge_executed_and_skips():
     ev = ok["events"][0]["evidence"]
     assert ev["measured_kwh"] == -0.4 and ev["planned_kwh"] == -0.5
     assert ev["min_kwh"] == pe.PRACTICE_DISCHARGE_MIN_KWH
-    assert ev["min_share"] == pe.PRACTICE_DISCHARGE_MIN_SHARE
     for bad in (
         _trace(measured_reason="pending"),
+        _trace(measured_battery_kwh=-0.05),
         _trace(measured_battery_kwh=None),
         _trace(planned_action="hold"),
     ):
@@ -99,7 +101,7 @@ def test_planned_discharge_executed_and_skips():
     ]
 
 
-def _shortfall(planned, measured, **kw):
+def _partial(planned, measured, **kw):
     return pe.build_practice_evidence(
         {},
         NOW,
@@ -107,57 +109,119 @@ def _shortfall(planned, measured, **kw):
     )
 
 
-def test_shortfall_trickle_of_a_big_planned_quarter():
-    b = _shortfall(-2.5, -0.34, planned_action="export")
-    assert _kinds(b) == [pe.KIND_DISCHARGE_SHORTFALL]
+def test_partial_trickle_of_a_big_planned_quarter_has_shortfall_kwh():
+    b = _partial(-2.5, -0.34, planned_action="export")
+    assert _kinds(b) == [pe.KIND_DISCHARGE_PARTIAL]
     ev = b["events"][0]["evidence"]
-    assert ev["shortfall_kwh"] == 2.16 and ev["share"] == 0.136
+    assert ev["shortfall_kwh"] == 2.16 and ev["ratio"] == 0.136
     assert ev["planned_kwh"] == -2.5 and ev["measured_kwh"] == -0.34
-    assert b["counts_today"][pe.KIND_DISCHARGE_SHORTFALL] == 1
-    assert b["last_by_kind"][pe.KIND_DISCHARGE_SHORTFALL] is not None
+    assert b["counts_today"][pe.KIND_DISCHARGE_PARTIAL] == 1
+    assert b["last_by_kind"][pe.KIND_DISCHARGE_PARTIAL] is not None
 
 
 def test_executed_at_half_of_planned():
-    b = _shortfall(-2.5, -1.3)
+    b = _partial(-2.5, -1.3)
     assert _kinds(b) == [pe.KIND_DISCHARGE_EXECUTED]
     assert b["events"][0]["evidence"]["measured_kwh"] == -1.3
-    assert _kinds(_shortfall(-2.5, -1.25)) == [pe.KIND_DISCHARGE_EXECUTED]
-    assert _kinds(_shortfall(-2.5, -1.2)) == [pe.KIND_DISCHARGE_SHORTFALL]
+    assert "shortfall_kwh" not in b["events"][0]["evidence"]
+    assert _kinds(_partial(-2.5, -1.25)) == [pe.KIND_DISCHARGE_EXECUTED]
+    below = _partial(-2.5, -1.2)
+    assert _kinds(below) == [pe.KIND_DISCHARGE_PARTIAL]
+    assert below["events"][0]["evidence"]["shortfall_kwh"] == 1.3
 
 
-def test_small_plan_uses_absolute_floor():
-    b = _shortfall(-0.1, -0.05)
-    assert _kinds(b) == [pe.KIND_DISCHARGE_SHORTFALL]
-    assert b["events"][0]["evidence"]["shortfall_kwh"] == 0.05
-    assert _kinds(_shortfall(-0.1, -0.1)) == [pe.KIND_DISCHARGE_EXECUTED]
+def test_small_plan_below_floor_books_nothing_but_zero_is_partial():
+    assert _partial(-0.1, -0.05)["events"] == []
+    b = _partial(-0.1, 0.0)
+    assert _kinds(b) == [pe.KIND_DISCHARGE_PARTIAL]
+    assert b["events"][0]["evidence"]["shortfall_kwh"] == 0.1
+    assert _kinds(_partial(-0.1, -0.1)) == [pe.KIND_DISCHARGE_EXECUTED]
 
 
 def test_no_planned_kwh_keeps_old_floor_rule():
-    assert _kinds(_shortfall(None, -0.1)) == [pe.KIND_DISCHARGE_EXECUTED]
-    assert _shortfall(None, -0.05)["events"] == []
-    assert _shortfall(0.0, -0.05)["events"] == []
-    assert _kinds(_shortfall(0.3, -0.2)) == [pe.KIND_DISCHARGE_EXECUTED]
+    assert _kinds(_partial(None, -0.1)) == [pe.KIND_DISCHARGE_EXECUTED]
+    assert _partial(None, -0.05)["events"] == []
+    assert _partial(0.0, -0.05)["events"] == []
+    assert _kinds(_partial(0.3, -0.2)) == [pe.KIND_DISCHARGE_EXECUTED]
+    for planned in (None, 0.0, 0.3):
+        assert _partial(planned, 0.0)["events"] == []
+        assert _partial(planned, 0.4)["events"] == []
 
 
-def test_wrong_sign_is_a_full_shortfall():
-    b = _shortfall(-1.0, 0.3)
-    assert _kinds(b) == [pe.KIND_DISCHARGE_SHORTFALL]
+def test_zero_discharge_is_a_full_partial_shortfall():
+    b = _partial(-2.0, 0.0, planned_action="export")
+    assert _kinds(b) == [pe.KIND_DISCHARGE_PARTIAL]
     ev = b["events"][0]["evidence"]
-    assert ev["shortfall_kwh"] == 1.0 and ev["share"] == 0.0
-    assert ev["measured_kwh"] == 0.0
+    assert ev["ratio"] == 0.0 and ev["shortfall_kwh"] == 2.0
+    assert ev["min_ratio"] == pe.PRACTICE_DISCHARGE_MIN_RATIO
+    assert repr(ev["measured_kwh"]) == "0.0"
 
 
-def test_no_event_of_either_kind_for_reason_missing_or_other_actions():
+def test_wrong_sign_is_a_full_partial_shortfall():
+    b = _partial(-1.0, 0.3)
+    assert _kinds(b) == [pe.KIND_DISCHARGE_PARTIAL]
+    ev = b["events"][0]["evidence"]
+    assert ev["shortfall_kwh"] == 1.0 and ev["ratio"] == 0.0
+    assert ev["measured_kwh"] == 0.3
+    kw = _trace(
+        planned_battery_kwh=-1.0, measured_battery_kwh=None, measured_battery_kw=1.2
+    )
+    b = pe.build_practice_evidence({}, NOW, [kw])
+    assert _kinds(b) == [pe.KIND_DISCHARGE_PARTIAL]
+    assert b["events"][0]["evidence"]["shortfall_kwh"] == 1.0
+
+
+def test_no_discharge_event_for_reason_missing_or_other_actions():
     for bad in (
         _trace(measured_battery_kwh=-0.01, measured_reason="pending"),
         _trace(measured_battery_kwh=-0.01, planned_action="hold"),
         _trace(measured_battery_kwh=-0.01, planned_action="charge"),
         _trace(measured_battery_kwh=None, measured_battery_kw=None),
+        _trace(measured_battery_kwh=0.0, measured_reason="no_meter"),
     ):
         assert pe.build_practice_evidence({}, NOW, [bad])["events"] == []
 
 
-def test_sixty_shortfall_quarters_are_capped_newest_kept():
+@pytest.mark.parametrize(
+    ("planned", "measured", "kind", "ratio"),
+    [
+        (-2.5, -0.34, pe.KIND_DISCHARGE_PARTIAL, 0.136),
+        (-2.5, -2.4, pe.KIND_DISCHARGE_EXECUTED, 0.96),
+        (-0.5, -0.4, pe.KIND_DISCHARGE_EXECUTED, 0.8),
+        (-1.0, -0.5, pe.KIND_DISCHARGE_EXECUTED, 0.5),
+        (-1.0, -0.49, pe.KIND_DISCHARGE_PARTIAL, 0.49),
+        (None, -0.2, pe.KIND_DISCHARGE_EXECUTED, None),
+        (0.0, -0.2, pe.KIND_DISCHARGE_EXECUTED, None),
+        (0.4, -0.2, pe.KIND_DISCHARGE_EXECUTED, None),
+    ],
+)
+def test_discharge_ratio_rule(planned, measured, kind, ratio):
+    t = _trace(planned_battery_kwh=planned, measured_battery_kwh=measured)
+    block = pe.build_practice_evidence({}, NOW, [t])
+    assert _kinds(block) == [kind]
+    ev = block["events"][0]["evidence"]
+    assert ev["planned_kwh"] == planned and ev["measured_kwh"] == measured
+    assert ev["min_ratio"] == pe.PRACTICE_DISCHARGE_MIN_RATIO == 0.5
+    if ratio is None:
+        assert ev["ratio"] is None
+    else:
+        assert ev["ratio"] == pytest.approx(ratio, abs=0.001)
+    assert set(block["counts_today"]) == set(pe.KINDS)
+    assert block["counts_today"][kind] == 1
+    assert block["last_by_kind"][kind] == t["slot_start"]
+
+
+@pytest.mark.parametrize("planned", [-2.5, None, 0.0, 0.4])
+def test_discharge_below_gate_or_reason_books_nothing(planned):
+    for bad in (
+        _trace(planned_battery_kwh=planned, measured_battery_kwh=-0.05),
+        _trace(planned_battery_kwh=planned, measured_reason="pending"),
+        _trace(planned_battery_kwh=planned, planned_action="hold"),
+    ):
+        assert pe.build_practice_evidence({}, NOW, [bad])["events"] == []
+
+
+def test_sixty_partial_quarters_are_capped_newest_kept():
     traces = [
         _trace(
             slot_start=f"2026-01-09T{h:02d}:{m:02d}:00+00:00",
@@ -169,9 +233,23 @@ def test_sixty_shortfall_quarters_are_capped_newest_kept():
     ]
     b = pe.build_practice_evidence({}, NOW, traces)
     assert len(b["events"]) == pe.MAX_EVENTS
-    assert set(_kinds(b)) == {pe.KIND_DISCHARGE_SHORTFALL}
+    assert set(_kinds(b)) == {pe.KIND_DISCHARGE_PARTIAL}
     assert b["events"][-1]["at"] == "2026-01-09T14:45:00+00:00"
     assert b["events"][0]["at"] == "2026-01-09T02:30:00+00:00"
+
+
+def test_replay_of_seven_partial_quarters():
+    traces = [
+        _trace(
+            slot_start=f"2026-01-10T0{i}:00:00+00:00",
+            planned_battery_kwh=-1.4 - 0.18 * i,
+            measured_battery_kwh=-0.32 - 0.01 * i,
+        )
+        for i in range(7)
+    ]
+    counts = pe.build_practice_evidence({}, NOW, traces)["counts_today"]
+    assert counts[pe.KIND_DISCHARGE_EXECUTED] == 0
+    assert counts[pe.KIND_DISCHARGE_PARTIAL] == 7
 
 
 def test_planned_export_quarter_counts_with_planned_action():
@@ -356,8 +434,9 @@ def test_block_six_export_quarters_sums_and_fails():
     block = pe.build_practice_evidence({}, NOW, [_q(i) for i in range(6)])
     (b,) = block["discharge_blocks"]
     assert (b["planned_kwh"], b["executed_kwh"], b["shortfall_kwh"]) == (6.0, 1.2, 4.8)
-    assert b["share"] == 0.2
+    assert b["ratio"] == 0.2
     assert b["passed"] is False
+    assert b["partial_quarters"] == 6
     assert b["quarters"] == 6
     assert b["start"] == "2026-01-10T17:00:00+00:00"
     assert b["end"] == "2026-01-10T18:30:00+00:00"
@@ -365,10 +444,12 @@ def test_block_six_export_quarters_sums_and_fails():
     assert b["price_basis"] == "export_price_unknown"
 
 
-def test_block_passed_when_share_reached():
+def test_block_passed_when_ratio_reached():
     t = [_q(i, measured_battery_kwh=-0.6) for i in range(2)]
     (b,) = pe.build_practice_evidence({}, NOW, t)["discharge_blocks"]
     assert b["passed"] is True
+    assert b["ratio"] == 0.6
+    assert b["partial_quarters"] == 0
 
 
 def test_gap_and_other_action_split_blocks():
@@ -419,6 +500,7 @@ def test_block_unmeasured_counts_zero_and_pending_block_is_left_out():
     t = [_q(0, measured_reason="no_meter", measured_battery_kwh=None), _q(1)]
     (b,) = pe.build_practice_evidence({}, NOW, t)["discharge_blocks"]
     assert (b["planned_kwh"], b["executed_kwh"]) == (2.0, 0.2)
+    assert b["partial_quarters"] == 1
     t.append(_q(2, measured_reason="pending", measured_battery_kwh=None))
     assert pe.build_practice_evidence({}, NOW, t)["discharge_blocks"] == []
 
@@ -431,6 +513,7 @@ def test_block_wrong_sign_is_zero_executed_and_newest_eight_kept():
     assert len(blocks) == 8
     assert blocks[0]["start"] == _q(8)["slot_start"]
     assert blocks[0]["executed_kwh"] == 0.0
+    assert blocks[0]["partial_quarters"] == 1
 
 
 def test_blocks_do_not_change_other_keys():
@@ -439,5 +522,5 @@ def test_blocks_do_not_change_other_keys():
     priced = pe.build_practice_evidence({}, NOW, t, _price(0, 0.1))
     for key in ("schema", "day", "events", "counts_today", "last_by_kind"):
         assert plain[key] == priced[key]
-    assert plain["counts_today"]["planned_discharge_shortfall"] == 6
+    assert plain["counts_today"]["planned_discharge_partial"] == 6
     assert len(plain["events"]) == 6

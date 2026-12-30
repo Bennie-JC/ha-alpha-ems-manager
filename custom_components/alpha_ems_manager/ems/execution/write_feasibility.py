@@ -100,6 +100,9 @@ class AssessConfig:
     now_ts: float = 0.0
     #: The raise in place; None: no raise, so every hold needs a write.
     active_raise: ActiveRaise | None = None
+    #: ``financial_hold_between_charges`` (#5058): a hold window of at least two
+    #: quarters writes the held SoC instead of keeping the remembered level.
+    hold_between_charges: bool = True
 
 
 @dataclass(frozen=True)
@@ -204,12 +207,16 @@ def _gate_benefit(hold: PlannedHold, hold_value_worthy: bool = False) -> float |
 
 
 def _hold_level(
-    hold: PlannedHold, raise_: ActiveRaise | None
+    hold: PlannedHold,
+    raise_: ActiveRaise | None,
+    hold_between_charges: bool = True,
 ) -> tuple[float, int] | None:
     """``(target, level)`` the live gate would apply for ``hold``, else ``None``.
 
     Live order: the remembered-level rule (a higher target while another charge
-    follows keeps the remembered target), then the SoC cap and the level rule.
+    follows keeps the remembered target, unless #5058 applies: a hold window of
+    at least two quarters above the remembered level writes the held SoC), then
+    the SoC cap and the level rule.
     """
     soc = hold.soc_pct
     if soc is None or not math.isfinite(soc):
@@ -220,6 +227,11 @@ def _hold_level(
         and raise_.remembered is not None
         and target > raise_.remembered
         and hold.charge_follows
+        and not (
+            hold_between_charges
+            and hold.window_s >= _QUARTER_S + _QUARTER_S
+            and math.floor(soc) > raise_.remembered
+        )
     ):
         target = int(raise_.remembered)
     choice = financial_write_level(raise_.level if raise_ else None, target, soc)
@@ -228,11 +240,13 @@ def _hold_level(
     return target, choice[0]
 
 
-def _covered(hold: PlannedHold, raise_: ActiveRaise | None) -> bool:
+def _covered(
+    hold: PlannedHold, raise_: ActiveRaise | None, hold_between_charges: bool = True
+) -> bool:
     """Whether the raise in place already carries ``hold`` (no write needed)."""
     if raise_ is None or hold.discharge_before or hold.start_ts >= raise_.until_ts:
         return False
-    wanted = _hold_level(hold, raise_)
+    wanted = _hold_level(hold, raise_, hold_between_charges)
     if wanted is None or hold.soc_pct is None:
         return False
     return not financial_level_needs_write(raise_.level, wanted[0], hold.soc_pct)
@@ -262,7 +276,7 @@ def assess(
     needed = 0
     raise_ = config.active_raise
     for hold in sorted(plan_holds, key=lambda h: h.start_ts):
-        if _covered(hold, raise_):
+        if _covered(hold, raise_, config.hold_between_charges):
             # The raise in place carries this hold: no write, no budget slot.
             verdicts.append(HoldVerdict(hold.start_ts, True, None))
             continue
@@ -306,7 +320,7 @@ def assess(
             needed += 1
             last_write_ts = write_ts
             # The write sets the level the next holds are judged against.
-            wanted = _hold_level(hold, raise_)
+            wanted = _hold_level(hold, raise_, config.hold_between_charges)
             raise_ = (
                 None
                 if wanted is None or hold.until_ts is None

@@ -411,3 +411,117 @@ def test_a_day_without_flows_keeps_its_soc_and_books_no_stored_value() -> None:
     assert result.soc_adjust_eur == 0.0
     sealed = SealedDay("2027-03-09", 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0.0, True)
     assert sealed.soc_start_kwh is None and sealed.soc_end_kwh is None
+
+
+# --- incomplete_reasons (#4937) ---
+
+
+def _sealed_gap_day() -> NetReturnAccumulator:
+    """A day with a 40-minute flow gap, sealed by crossing midnight."""
+    acc = NetReturnAccumulator()
+    start = datetime(2027, 3, 10, 22, 0, tzinfo=TZ)
+    acc.add(start, BUSY, 5.0, PRICE, TZ, WEAR)
+    acc.add(start + timedelta(minutes=40), BUSY, 5.0, PRICE, TZ, WEAR)
+    at = start + timedelta(minutes=40)
+    while at < datetime(2027, 3, 11, 0, 30, tzinfo=TZ):
+        at += timedelta(minutes=10)
+        acc.add(at, BUSY, 5.0, PRICE, TZ, WEAR)
+    return acc
+
+
+def test_flow_gap_minutes_are_recorded_as_measurement_gap() -> None:
+    acc, _later = _with_gap()
+    assert acc._incomplete_reasons == {"2027-03-10": {"measurement_gap": 40.0}}
+
+
+def test_unpriced_quarter_minutes_are_recorded_as_unpriced_quarter() -> None:
+    acc = NetReturnAccumulator()
+    acc.add(NOW, OK, 5.0, (0.3, 0.1), TZ, 0.0, quarter_prices={})
+    acc.add(
+        NOW + timedelta(minutes=10), OK, 5.0, (0.3, 0.1), TZ, 0.0, quarter_prices={}
+    )
+    causes = acc._incomplete_reasons["2027-03-10"]
+    assert set(causes) == {"unpriced_quarter"}
+    assert causes["unpriced_quarter"] == pytest.approx(
+        acc._incomplete_minutes["2027-03-10"]
+    )
+    assert causes["unpriced_quarter"] > 0
+
+
+def test_reasons_survive_a_store_round_trip() -> None:
+    acc, later = _with_gap()
+    doc = json.loads(json.dumps(acc.to_dict(later, TZ)))
+    assert doc["incomplete_reasons"] == {"2027-03-10": {"measurement_gap": 40.0}}
+    fresh = NetReturnAccumulator()
+    assert fresh.restore(doc, later, TZ) is True
+    assert fresh._incomplete_reasons == acc._incomplete_reasons
+
+
+def test_document_without_incomplete_reasons_still_restores() -> None:
+    acc, later = _with_gap()
+    doc = acc.to_dict(later, TZ)
+    del doc["incomplete_reasons"]
+    fresh = NetReturnAccumulator()
+    assert fresh.restore(doc, later, TZ) is True
+    assert fresh._incomplete_reasons == {}
+    assert fresh.incomplete_minutes(later, TZ) == (40.0, 40.0)
+
+
+def test_corrupt_incomplete_reasons_start_empty() -> None:
+    acc, later = _with_gap()
+    doc = acc.to_dict(later, TZ)
+    doc["incomplete_reasons"] = {"2027-03-10": {"measurement_gap": "x"}}
+    assert NetReturnAccumulator().restore(doc, later, TZ) is False
+
+
+def test_sealed_day_carries_the_reasons_and_round_trips() -> None:
+    acc = _sealed_gap_day()
+    (sealed,) = acc.sealed_days()
+    assert sealed.complete is False
+    assert sealed.incomplete_reasons == {"measurement_gap": 40.0}
+    again = SealedDay.from_dict(json.loads(json.dumps(sealed.to_dict())))
+    assert again.incomplete_reasons == {"measurement_gap": 40.0}
+
+
+def test_sealed_day_without_reasons_key_loads_as_none() -> None:
+    (sealed,) = _sealed_gap_day().sealed_days()
+    data = sealed.to_dict()
+    del data["incomplete_reasons"]
+    assert SealedDay.from_dict(data).incomplete_reasons is None
+    data["incomplete_reasons"] = {"x": -1}
+    assert SealedDay.from_dict(data).incomplete_reasons is None
+
+
+def test_reasons_survive_merge_sealed() -> None:
+    (sealed,) = _sealed_gap_day().sealed_days()
+    merged = NetReturnAccumulator._merge_sealed([], [sealed])
+    assert merged[0].incomplete_reasons == {"measurement_gap": 40.0}
+
+
+def test_month_cleanup_removes_reasons_of_earlier_months() -> None:
+    acc, _later = _with_gap()
+    acc._drop_old_months(datetime(2027, 4, 2, 9, 0, tzinfo=TZ), TZ)
+    assert acc._incomplete_reasons == {}
+    assert acc._incomplete_minutes == {}
+
+
+def test_ledger_only_day_seals_complete_with_empty_reasons() -> None:
+    """A day only in ``_ledger_incomplete_days`` has no tallied minutes (AC-5)."""
+    from custom_components.alpha_ems_manager.diagnostics import _payback_window_block
+
+    acc = NetReturnAccumulator()
+    acc._ledger_incomplete_days.add("2027-03-10")
+    last = _drive(acc, datetime(2027, 3, 10, 22, 0, tzinfo=TZ), 12)
+    acc.add(last + timedelta(minutes=10), BUSY, 5.0, PRICE, TZ, WEAR)
+    acc.add(last + timedelta(minutes=20), BUSY, 5.0, PRICE, TZ, WEAR)
+    assert "2027-03-10" not in acc._incomplete_minutes
+    assert "2027-03-10" not in acc._incomplete_reasons
+    (sealed,) = acc.sealed_days()
+    assert sealed.complete is True and sealed.incomplete_minutes == 0.0
+    coord = SimpleNamespace(
+        ems_shadow=SimpleNamespace(net_return=acc),
+        config=SimpleNamespace(battery_investment_date=None),
+    )
+    (entry,) = _payback_window_block(coord)["days"]
+    assert entry["date"] == "2027-03-10"
+    assert entry["complete"] is True and entry["reasons"] == {}

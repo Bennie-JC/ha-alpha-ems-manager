@@ -192,6 +192,9 @@ def test_planning_off_has_no_legionella_values(monkeypatch) -> None:
         "window_count": 0,
         "by_step": None,
         "extra_kwh": {"learned": None, "default": 1.6, "used": 1.6},
+        # Added by #4922 (e87c73c): the cycle list and the planned-by-EMS flag.
+        "cycles": [],
+        "planned_by_ems": None,
     }
     assert r.boiler_planning_state(_coord({}), {}) == "off"
 

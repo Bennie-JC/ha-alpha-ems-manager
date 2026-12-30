@@ -269,6 +269,47 @@ def test_the_two_revisions_may_differ_and_the_payload_says_why() -> None:
         assert key in payload
 
 
+def _net_export_decision():
+    carry = decision_for.__globals__["carry_forward"](
+        None,
+        [published(OPENS, CLOSES, intent="net_export", purpose="export")],
+        OPENS - timedelta(minutes=15),
+        executable_intents=frozenset({"net_export"}),
+    )
+    assert carry.carried is not None
+    return decision_for(carry, OPENS)
+
+
+def test_the_power_block_names_the_basis_and_the_running_row() -> None:
+    """#4989 AC-1: net_export is on the campaign-window rolling basis."""
+    decision = _net_export_decision()
+    assert decision.demand is not None
+    payload = as_dict(decision, mode="shadow", executed=False, running_row_kw=1.75)
+    assert payload["power"]["basis"] == "campaign_window_rolling"
+    assert payload["power"]["running_row_kw"] == 1.75
+
+
+def test_the_running_row_defaults_to_zero_and_other_power_keys_hold() -> None:
+    """#4989 AC-2 and AC-4: absent means 0.0; no other key moves."""
+    decision = _net_export_decision()
+    bare = as_dict(decision, mode="shadow", executed=False)["power"]
+    given = as_dict(decision, mode="shadow", executed=False, running_row_kw=3.0)[
+        "power"
+    ]
+    assert bare["running_row_kw"] == 0.0
+    for key in bare:
+        if key != "running_row_kw":
+            assert bare[key] == given[key]
+
+
+def test_a_charge_decision_has_no_basis() -> None:
+    carry = decision_for.__globals__["carry_forward"](
+        None, [published(OPENS, CLOSES)], OPENS - timedelta(minutes=15)
+    )
+    payload = as_dict(decision_for(carry, OPENS), mode="shadow", executed=False)
+    assert payload["power"]["basis"] is None
+
+
 def test_the_frozen_group_really_is_frozen() -> None:
     """Not just the revision: the whole admitted block is one instant's reading."""
     carry_forward = decision_for.__globals__["carry_forward"]

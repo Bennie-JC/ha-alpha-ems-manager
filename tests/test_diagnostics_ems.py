@@ -204,11 +204,17 @@ def test_plan_execution_block_has_eight_keys_and_hold_divergence() -> None:
         "executed_basis",
         "hold_divergence",
         "hold_leak",
+        "hold_discharge_commanded",
         "daily_not_executed",
     }
     block.pop("daily_not_executed")
     assert block.pop("executed_basis") in ("dc", None)
     assert block.pop("hold_leak") == {
+        "days": {},
+        "kwh_threshold": 0.1,
+        "reserve_margin_pct": 1.0,
+    }
+    assert block.pop("hold_discharge_commanded") == {
         "days": {},
         "kwh_threshold": 0.1,
         "reserve_margin_pct": 1.0,
@@ -929,6 +935,8 @@ async def test_device_demand_block_defaults_and_override(
         "window_count": 0,
         "by_step": None,
         "extra_kwh": {"learned": None, "default": 1.6, "used": 1.6},
+        "cycles": [],
+        "planned_by_ems": None,
     }
     assert block["role_sources_unmapped"] == []
     setup_integration.runtime_data._role_unmapped = ("sensor.x_kwh",)
@@ -961,6 +969,10 @@ async def test_device_demand_block_defaults_and_override(
         "learning"
     ]["device_demand"]
     assert block["devices"]["ev"]["value"] == 8.0
+    assert block["devices"]["ev"]["kwh_per_day"] == 8.0
+    assert block["devices"]["ev"]["unit"] == "kWh/day"
+    assert block["resolved"]["boiler"]["kwh_per_day"] == 4.0
+    assert block["resolved"]["boiler"]["unit"] == "kWh/day"
     assert block["devices"]["boiler"]["confidence"] == 0.9
     assert block["resolved"]["boiler"]["source"] == "override"
     assert block["resolved"]["boiler"]["value"] == 4.0
@@ -2072,7 +2084,7 @@ async def test_hold_settlements_block_is_reported(
     assert (first["leak_kwh"], first["leak_eur_indicative"]) == (0.5, 0.07)
     assert first["leak_reason"] is None
     assert block["recent"][1]["leak_kwh"] is None
-    assert block["schema"] == 3
+    assert block["schema"] == 4
     for lang in ("en", "nl"):
         text = (
             Path(__file__).parent.parent / "docs" / lang / "diagnostics.md"
@@ -2288,3 +2300,24 @@ async def test_forecast_archive_block_without_store_has_reason() -> None:
     block = forecast_archive_diagnostics(SimpleNamespace(evidence_store=None))
     assert set(block) == {"reason"}
     assert set(forecast_archive_diagnostics(SimpleNamespace())) == {"reason"}
+
+
+def test_hold_value_shadow_block_shows_old_and_corrected_side_by_side() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _hold_value_shadow_block,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.hold_value_shadow import (
+        worthy_shadow,
+    )
+
+    empty = _hold_value_shadow_block(SimpleNamespace(hold_value_shadow=None))
+    assert empty["hold_value_eur_old"] is None
+    assert empty["hold_value_eur_corrected"] is None
+    assert empty["option_on"] is None
+    shadow = worthy_shadow(False, 0.15, 3600.0, 0.10, 4, False, 1.35, 0.15, False)
+    block = _hold_value_shadow_block(SimpleNamespace(hold_value_shadow=shadow))
+    assert block["hold_value_eur_old"] == 1.35
+    assert block["hold_value_eur_corrected"] == 0.15
+    assert block["option_on"] is False

@@ -18,7 +18,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Final
 
 import numpy as np
 from homeassistant.helpers.event import async_call_later
@@ -77,6 +77,7 @@ from .const import (
     CONF_BOILER_DEVICE,
     CONF_BOILER_PLANNING_ENABLED,
     CONF_BOILER_POWER_MAX_KW,
+    CONF_BOILER_RELEASE_ON_GATE_CLOSE,
     CONF_BOILER_T_MAX_C,
     CONF_BOILER_T_MIN_C,
     CONF_BOILER_TEMPERATURE_ENTITY,
@@ -89,12 +90,14 @@ from .const import (
     CONF_EV_SOC_MAX_AGE_MIN,
     CONF_GRID_CONNECTION_A_PER_PHASE,
     CONF_HORIZON_EXTENDED_ENABLED,
+    CONF_PERMIT_BOILER,
     CONF_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_ROOM_OVERRIDE_MINUTES,
     CONF_ROOMS,
     CONF_STEERING,
     CONF_WEATHER_ENTITY,
+    CONF_WEATHER_LOAD_ADD_BACK_FLEX,
     CONF_WEATHER_LOAD_ENABLED,
     DEFAULT_AIRCO_COOL_ABOVE_C,
     DEFAULT_AIRCO_HEAT_BELOW_C,
@@ -109,6 +112,7 @@ from .const import (
     DEFAULT_EV_MAX_CURRENT_A,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
+    DEFAULT_WEATHER_LOAD_ADD_BACK_FLEX,
     DEFAULT_WEATHER_LOAD_ENABLED,
     ECONOMIC_REASON_RESERVE_RECOVERY,
     EMS_MAX_PRICE_AGE_MINUTES,
@@ -165,6 +169,7 @@ from .ems.assets.boiler_legionella import (
     legionella_by_step,
     next_cycle_due,
     window_dates,
+    window_planned_by_ems,
 )
 from .ems.assets.ev import EvCharger
 from .ems.emergency_reserve.recovery_status import recovery_status
@@ -318,7 +323,14 @@ from .ems.forecast.weather_sigma import sigma_k
 from .ems.insight import shadow_joint as sj
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import floor_inputs, update_advice
-from .ems.insight.battery_flow_allocation import build_allocation_record
+from .ems.insight.battery_flow_allocation import (
+    REASON_CATCHUP_WINDOW,
+    REASON_NOT_FED,
+    REASON_SOC_UNVERIFIED,
+    REASON_UNKNOWN_FLOW,
+    build_allocation_record,
+    is_reason_only,
+)
 from .ems.insight.battery_flow_meter import (
     OVER_LIMIT_LOW_COVERAGE,
     OVER_LIMIT_NO_LIMITS,
@@ -360,6 +372,7 @@ from .ems.insight.evidence_sections import (
     SECTION_QUARTER_HISTORY,
     execution_entry,
     history_entry,
+    merge_allocation_quarter,
     merge_quarter,
     missing_history_rows,
     no_plan_history_entry,
@@ -374,6 +387,7 @@ from .ems.insight.hold_settlement import (
     encode_settlement,
     settle_hold,
     with_leak,
+    with_missed_hold,
 )
 from .ems.insight.plan_execution import (
     ACTION_NATIVE,
@@ -1168,7 +1182,7 @@ def boiler_energy_decomposition(
         n = min(steps, len(kw), len(inputs.draw_kwh_th), len(inputs.t_amb_c))
         cap = inputs.volume_l * WATER_KWH_PER_L_K
         temp = inputs.start_temp_c
-        draw_el = loss_el = extra = planned = 0.0
+        draw_el = loss_el = extra = planned = element = 0.0
         for k in range(n):
             power = max(0.0, float(kw[k]))
             cold = step_temperature(inputs, k, temp, 0.0, step_h)
@@ -1182,6 +1196,8 @@ def boiler_energy_decomposition(
                 if k in inputs.element_steps:
                     extra += (nxt - temp) * cap / eff
             planned += power * step_h
+            if k in inputs.element_steps:
+                element += power * step_h
             temp = nxt
         heat_up = planned - draw_el - loss_el - extra  # residual keeps the sum
         return {
@@ -1191,6 +1207,8 @@ def boiler_energy_decomposition(
             "losses_kwh_el": round(loss_el, 3),
             "heat_up_kwh_el": round(heat_up, 3),
             "legionella_extra_kwh_el": round(extra, 3),
+            "element_kwh_el": round(element, 3),
+            "heat_pump_kwh_el": round(planned - element, 3),
             "legionella_efficiency": BOILER_ELEMENT_EFFICIENCY,
         }
     except Exception:
@@ -1201,6 +1219,17 @@ def boiler_energy_decomposition(
 def boiler_planning_state(coordinator: Any, options: Mapping[str, Any]) -> str:
     """Why boiler planning is on or off (off, invalid_options, ...)."""
     return _boiler_build(coordinator, options, 1, note=False)[0]
+
+
+def _last_cycle_planned_by_ems(tracker: LegionellaTracker) -> bool | None:
+    """Attribution of the window that starts at ``last_cycle``; None if unknown."""
+    last = tracker.last_cycle
+    if last is None:
+        return None
+    for window in reversed(tracker.windows):
+        if window.get("start") == last.isoformat():
+            return window_planned_by_ems(window)
+    return None
 
 
 def boiler_legionella_report(
@@ -1216,6 +1245,11 @@ def boiler_legionella_report(
         "next_due": due.isoformat() if due else None,
         "peak_c": _tracker(coordinator).peak_c,
         "window_count": len(_tracker(coordinator).windows),
+        "planned_by_ems": _last_cycle_planned_by_ems(_tracker(coordinator)),
+        "cycles": [
+            {**w, "planned_by_ems": window_planned_by_ems(w)}
+            for w in _tracker(coordinator).windows
+        ],
         "by_step": inputs.legionella_by_step if inputs else None,
         "extra_kwh": {
             "learned": learned_legionella_kwh(coordinator),
@@ -2685,6 +2719,9 @@ def _weather_load(
         return None
     if len(series.p50) != steps:
         return None
+    series, components = _weather_add_back(
+        coordinator, options, series, components, flex, view
+    )
     _remember_challenger(coordinator, series, start)
     if not _promotion_met(coordinator, now, view):
         _set_fallback(coordinator, FALLBACK_NOT_PROMOTED)
@@ -2692,6 +2729,46 @@ def _weather_load(
     _set_fallback(coordinator, reason)
     _remember_components(coordinator, series, components)
     return series
+
+
+#: Roles the weather path may add back; the boiler has its own weather part.
+_WEATHER_ADD_BACK_ROLES = frozenset({"airco", "deferrable"})
+
+
+def _weather_add_back(
+    coordinator: Any,
+    options: Mapping[str, Any],
+    series: ForecastSeries,
+    components: Sequence[tuple[float, float, float]],
+    flex: frozenset[str],
+    view: RefreshView,
+) -> tuple[ForecastSeries, Sequence[tuple[float, float, float]]]:
+    """Add back the unmodelled airco/deferrable energy the base profile dropped.
+
+    The add-back is always computed in shadow and its per-day kWh kept for
+    diagnostics. The series is replaced only when the owner switched
+    ``weather_load_add_back_flex`` on (default off: output identical to before).
+    """
+    try:
+        added = _add_back(coordinator, series, flex & _WEATHER_ADD_BACK_ROLES, view.tz)
+        extra = [a - b for a, b in zip(added.p50, series.p50, strict=True)]
+        per_day: dict[str, float] = {}
+        for i, value in enumerate(extra):
+            day = (series.start + i * _STEP).astimezone(view.tz).date().isoformat()
+            per_day[day] = round(per_day.get(day, 0.0) + value, 4)
+        coordinator._ems_weather_addback_shadow = per_day
+    except Exception as err:
+        _LOGGER.debug("Weather add-back shadow not computed (%s)", err)
+        return series, components
+    if not options.get(
+        CONF_WEATHER_LOAD_ADD_BACK_FLEX, DEFAULT_WEATHER_LOAD_ADD_BACK_FLEX
+    ):
+        return series, components
+    shifted = [
+        (base + e, heating, boiler)
+        for (base, heating, boiler), e in zip(components, extra, strict=True)
+    ]
+    return added, shifted
 
 
 def _promotion_met(coordinator: Any, now: datetime, view: RefreshView) -> bool:
@@ -3725,6 +3802,9 @@ _QUARTER = timedelta(minutes=15)
 #: A quarter-boundary SoC sample counts only when taken this soon after the
 #: boundary (about one call cycle); a later one would misstate the boundary.
 _ALLOC_SOC_TOLERANCE = timedelta(minutes=2)
+#: Fallback for a quarter boundary without a sample inside the tolerance: the
+#: nearest sample on either side within this bound (record only, ``soc_source``).
+_ALLOC_SOC_NEAREST_BOUND = timedelta(minutes=5)
 #: Bound on closed quarters awaiting the flow meter (a few refreshes' worth).
 _PENDING_KEEP = 8
 #: Closed holds kept waiting for their last window quarter, and the age (after
@@ -4102,6 +4182,29 @@ def _ev_import_deduction_kw(options: Any, state: Any) -> float:
         return 0.0
 
 
+def _deliverable_ac_kwh(problem: Any, eta: float) -> float | None:
+    """AC energy the battery can deliver above the active reserve (display cap).
+
+    ``max(0, soc0 - floor) * eta`` on the planner's own state (the floor is the
+    applied emergency floor of the first step, else the physical floor): the same
+    quantity as ``battery_plan.state.deliverable_energy_ac_kwh``. It ignores
+    inverter power limits, so it is an upper bound and the displayed figure can
+    still be slightly generous. ``None`` when the inputs are missing.
+    """
+    try:
+        battery = problem.battery
+        capacity = float(battery.capacity_kwh)
+        floor = capacity * float(battery.min_soc_frac)
+        frac = getattr(problem, "emergency_floor_frac", None)
+        if frac:
+            want = min(max(float(frac[0]), 0.0), float(battery.max_soc_frac))
+            floor = max(floor, want * capacity)
+        cap = max(0.0, float(problem.soc0_kwh) - floor) * float(eta)
+    except (AttributeError, IndexError, TypeError, ValueError):
+        return None
+    return cap if math.isfinite(cap) else None
+
+
 def _hold_display(
     coordinator: Any,
     explanation: Any,
@@ -4113,7 +4216,8 @@ def _hold_display(
     """One amount and one alternative for a hold (display fields only).
 
     Source: the multiday net figure when that trade-off is shown, else the
-    positive ``holding_benefit`` value. Gate inputs are not touched.
+    positive ``holding_benefit`` value. Gate inputs are not touched; the energy
+    in the net figure is capped at the deliverable energy, for display only.
     """
     base = dt_util.utcnow() if now is None else now
     dates = [
@@ -4126,6 +4230,7 @@ def _hold_display(
         dates,
         wear_eur_per_ac_kwh=_wear_eur_per_ac_kwh(problem),
         efficiency=eta,
+        deliverable_ac_kwh=_deliverable_ac_kwh(problem, eta),
     )
     for_tomorrow = net is not None
     amount = net
@@ -4313,6 +4418,11 @@ class ShadowRunner:
     _alloc_export: dict[datetime, float] = field(default_factory=dict, init=False)
     # Record-only: SoC (kWh) sampled at the first call inside each quarter.
     _alloc_soc: dict[datetime, float] = field(default_factory=dict, init=False)
+    #: Every valid (time, SoC kWh) sample of the last two hours, for the
+    #: nearest-sample fallback of a boundary without a first-call sample.
+    _alloc_soc_samples: deque = field(
+        default_factory=lambda: deque(maxlen=720), init=False
+    )
     _alloc_last_sample: datetime | None = field(default=None, init=False)
     #: Emergency reserve sources and floors; inert while the feature is off.
     _emergency: EmergencyReserveRuntime = field(
@@ -4419,6 +4529,9 @@ class ShadowRunner:
     boiler_write: BoilerWriteState = field(default_factory=BoilerWriteState)
     boiler_ownership: OwnershipState = field(default_factory=OwnershipState)
     _boiler_intent: BoilerIntent | None = None
+    #: Last seen state of the permit_boiler gate (None before the first cycle);
+    #: only used for the ``boiler_release_on_gate_close`` edge.
+    _boiler_gate_open: bool | None = None
     #: Base setpoint (``t_min_c``) seen on the last boiler cycle; None until then.
     _boiler_base_c: float | None = None
     #: Summary of the boiler row of the last solve (memory only); see
@@ -4571,7 +4684,12 @@ class ShadowRunner:
                     index_for_start_utc(day, anchor + timedelta(minutes=15), tz),
                 )
                 coordinator.store.note_boiler_plan(
-                    day, tz, planned, first_open, planned_at
+                    day,
+                    tz,
+                    planned,
+                    first_open,
+                    planned_at,
+                    self._boiler_decomposition_by_day.get(day.isoformat()),
                 )
         except Exception:
             _LOGGER.debug("Boiler plan persistence failed", exc_info=True)
@@ -5504,7 +5622,11 @@ class ShadowRunner:
         )
         export = self._hold_export_prices(coordinator, prices)
         settlement = self._hold_with_leak(
-            settlement, decision.start_quarter, decision.end_quarter, export
+            settlement,
+            decision.start_quarter,
+            decision.end_quarter,
+            export,
+            getattr(config, "battery_round_trip_efficiency_percent", None),
         )
         self._hold_write(coordinator, opened["day"], encode_settlement(settlement))
         if (
@@ -5535,11 +5657,40 @@ class ShadowRunner:
         start: str,
         end: str,
         export: dict[str, Any],
+        round_trip_percent: Any = None,
     ) -> HoldSettlement:
         window = self.plan_execution.window_leak(start, end)
         if not window.complete:
-            return with_leak(settlement, None, export, window.reason)
-        return with_leak(settlement, window.quarters, export)
+            settlement = with_leak(settlement, None, export, window.reason)
+        else:
+            settlement = with_leak(settlement, window.quarters, export)
+        return self._hold_with_missed(
+            settlement, start, end, export, round_trip_percent
+        )
+
+    def _hold_with_missed(
+        self,
+        settlement: HoldSettlement,
+        start: str,
+        end: str,
+        export: dict[str, Any],
+        round_trip_percent: Any,
+    ) -> HoldSettlement:
+        """Fill the missed-hold fields from the commanded-discharge record."""
+        window = self.plan_execution.window_commanded(start, end)
+        if not window.complete:
+            return with_missed_hold(settlement, None, round_trip_percent, window.reason)
+        try:
+            end_key = datetime.fromisoformat(end).astimezone(UTC).isoformat()
+        except (TypeError, ValueError):
+            end_key = end
+        recharge = export.get(end_key) if isinstance(export, dict) else None
+        return with_missed_hold(
+            settlement,
+            window.quarters,
+            round_trip_percent,
+            recharge_price_eur_kwh=recharge,
+        )
 
     def _hold_resolve_pending(self, coordinator: Any, now: datetime) -> None:
         """Fill the leak of closed holds whose window has resolved since."""
@@ -5565,6 +5716,14 @@ class ShadowRunner:
                     ),
                 }
                 filled = with_leak(settlement, window.quarters, export)
+                config = getattr(coordinator, "config", None)
+                filled = self._hold_with_missed(
+                    filled,
+                    d.start_quarter,
+                    d.end_quarter,
+                    export,
+                    getattr(config, "battery_round_trip_efficiency_percent", None),
+                )
                 self._hold_write(
                     coordinator, record["day"], encode_settlement(filled), True
                 )
@@ -5771,8 +5930,6 @@ class ShadowRunner:
             capacity = getattr(
                 getattr(coordinator, "config", None), "battery_capacity_kwh", None
             )
-            if not store.verify_soc(soc_kwh, capacity):
-                return
             step = timedelta(minutes=15)
             last = store.last_quarter
             newest = current - step
@@ -5781,7 +5938,22 @@ class ShadowRunner:
                 if last is None
                 else datetime.fromisoformat(last).astimezone(UTC) + step
             )
+            if not store.verify_soc(soc_kwh, capacity):
+                # Record only: the store is untouched, the quarters get a reason.
+                self._record_skipped(
+                    coordinator, start, newest, tz, REASON_SOC_UNVERIFIED, meter
+                )
+                return
             quarter = max(start, newest - 4 * step)
+            self._record_skipped(
+                coordinator,
+                start,
+                quarter - step,
+                tz,
+                REASON_CATCHUP_WINDOW,
+                meter,
+                consume_share=True,
+            )
             while quarter <= newest:
                 key = quarter.astimezone(UTC).isoformat()
                 measured = meter.closed_quarter(quarter.astimezone(UTC))
@@ -5808,6 +5980,8 @@ class ShadowRunner:
                         soc_kwh,
                     )
                     if fed:
+                        start_soc = self._boundary_soc_source(quarter)
+                        end_soc = self._boundary_soc_source(quarter + step)
                         self._record_battery_allocation(
                             coordinator,
                             quarter,
@@ -5816,12 +5990,81 @@ class ShadowRunner:
                             measured,
                             share,
                             prices,
-                            soc_start_kwh=self._boundary_soc(quarter),
-                            soc_end_kwh=self._boundary_soc(quarter + step),
+                            soc_start_kwh=start_soc[0],
+                            soc_end_kwh=end_soc[0],
+                            soc_start_source=start_soc[1],
+                            soc_end_source=end_soc[1],
+                        )
+                    else:
+                        self._record_battery_allocation(
+                            coordinator,
+                            quarter,
+                            tz,
+                            pre,
+                            None,
+                            None,
+                            None,
+                            reason=REASON_NOT_FED,
                         )
                 quarter += step
         except Exception:
             _LOGGER.debug("Purchase value feed failed", exc_info=True)
+
+    def _record_skipped(
+        self,
+        coordinator: Any,
+        first: datetime,
+        last: datetime,
+        tz: Any,
+        reason: str,
+        meter: Any = None,
+        *,
+        consume_share: bool = False,
+    ) -> None:
+        """Allocation records for closed quarters ``first..last`` the store skipped.
+
+        Record only. A quarter the meter still holds gets its metered charge
+        and grid share (discharge stays unknown, with ``reason`` added), so the
+        register keeps the grid-charged energy; any other quarter gets a
+        reason-only record. The store is never fed. ``consume_share`` drops the
+        grid-share estimate of a quarter that will never be booked. Quarters
+        before this run started are left out, and at most one day of quarters
+        is written per call. Never raises.
+        """
+        try:
+            store = getattr(coordinator, "purchase_value_store", None)
+            step = timedelta(minutes=15)
+            quarter = max(first, last - 95 * step, self._pv_first_quarter or first)
+            while quarter <= last:
+                measured = None
+                if isinstance(meter, BatteryFlowMeter):
+                    measured = meter.closed_quarter(quarter.astimezone(UTC))
+                share = None
+                if measured is not None:
+                    acc = (
+                        self._pv_acc.pop(quarter, None)
+                        if consume_share
+                        else self._pv_acc.get(quarter)
+                    )
+                    share = (
+                        1.0
+                        if acc is None or acc[0] <= 0
+                        else min(1.0, max(0.0, acc[1] / acc[0]))
+                    )
+                self._record_battery_allocation(
+                    coordinator,
+                    quarter,
+                    tz,
+                    getattr(store, "buckets", None),
+                    measured,
+                    share,
+                    None,
+                    reason=reason,
+                    charge_only=measured is not None,
+                )
+                quarter += step
+        except Exception:
+            _LOGGER.debug("Skipped quarter record failed", exc_info=True)
 
     def _sample_allocation_soc(self, now: datetime, soc_kwh: float | None) -> None:
         """Keep the SoC of the first call inside each quarter (record only)."""
@@ -5829,6 +6072,7 @@ class ShadowRunner:
             if soc_kwh is None or not _finite(soc_kwh):
                 return
             quarter = _quarter_floor(now)
+            self._alloc_soc_samples.append((now, float(soc_kwh)))
             if quarter not in self._alloc_soc and (
                 now - quarter <= _ALLOC_SOC_TOLERANCE
             ):
@@ -5836,12 +6080,34 @@ class ShadowRunner:
             horizon = quarter - timedelta(hours=2)
             for old in [q for q in self._alloc_soc if q < horizon]:
                 del self._alloc_soc[old]
+            while self._alloc_soc_samples and self._alloc_soc_samples[0][0] < horizon:
+                self._alloc_soc_samples.popleft()
         except Exception:
             _LOGGER.debug("Allocation SoC sampling failed", exc_info=True)
 
     def _boundary_soc(self, boundary: datetime) -> float | None:
         """The SoC sampled at a quarter boundary, ``None`` when none is fresh."""
-        return self._alloc_soc.get(_quarter_floor(boundary))
+        return self._boundary_soc_source(boundary)[0]
+
+    def _boundary_soc_source(
+        self, boundary: datetime
+    ) -> tuple[float | None, str | None]:
+        """The boundary SoC and its source (``boundary`` or ``nearest``).
+
+        The first call inside the tolerance after the boundary wins. Without
+        one, the nearest sample on either side within
+        ``_ALLOC_SOC_NEAREST_BOUND`` is used; otherwise ``(None, None)``.
+        """
+        boundary = _quarter_floor(boundary)
+        value = self._alloc_soc.get(boundary)
+        if value is not None:
+            return value, "boundary"
+        best: tuple[timedelta, float] | None = None
+        for at, soc in self._alloc_soc_samples:
+            gap = abs(at - boundary)
+            if gap <= _ALLOC_SOC_NEAREST_BOUND and (best is None or gap < best[0]):
+                best = (gap, soc)
+        return (None, None) if best is None else (best[1], "nearest")
 
     def _accrue_allocation_export(self, now: datetime, flows: Any) -> None:
         """Integrate the grid export per quarter for the allocation record.
@@ -5880,14 +6146,25 @@ class ShadowRunner:
         *,
         soc_start_kwh: float | None = None,
         soc_end_kwh: float | None = None,
+        soc_start_source: str | None = None,
+        soc_end_source: str | None = None,
+        reason: str = REASON_UNKNOWN_FLOW,
+        charge_only: bool = False,
     ) -> None:
         """Store the per-quarter battery flow allocation (record only, never raises).
 
         ``pre`` is the bucket state from before the quarter was applied.
-        ``measured is None`` records an all-``None`` entry with reason
-        ``unknown_flow``. Nothing reads the entry back into planning or control.
+        ``measured is None`` records an all-``None`` entry with ``reason``
+        (default ``unknown_flow``). Nothing reads the entry back into planning
+        or control. ``charge_only`` records the metered charge of a quarter the
+        store skipped: discharge, export and SoC stay unknown and ``reason`` is
+        prepended to the record's own reasons.
         """
-        export = self._alloc_export.pop(quarter, None)
+        export = (
+            self._alloc_export.get(quarter)
+            if charge_only
+            else self._alloc_export.pop(quarter, None)
+        )
         try:
             evidence = getattr(coordinator, "evidence_store", None)
             if evidence is None:
@@ -5900,21 +6177,33 @@ class ShadowRunner:
                 start,
                 charge,
                 share,
-                None if measured is None else measured.discharge_kwh,
+                None if measured is None or charge_only else measured.discharge_kwh,
                 pre,
-                export if measured is not None else None,
+                export if measured is not None and not charge_only else None,
                 None if prices is None else prices[0],
                 None if prices is None else prices[1],
                 soc_start_kwh=soc_start_kwh if measured is not None else None,
                 soc_end_kwh=soc_end_kwh if measured is not None else None,
+                soc_start_source=soc_start_source,
+                soc_end_source=soc_end_source,
             )
             if measured is None:
-                record["reason"] = "unknown_flow"
+                record["reason"] = reason
+            elif charge_only:
+                record["reason"] = ",".join(
+                    dict.fromkeys([reason, *(record["reason"] or "").split(",")])
+                ).strip(",")
             local = start.astimezone(tz if tz is not None else UTC)
             day, key = local.date().isoformat(), local.strftime("%H:%M")
             current = (evidence.get_day(day) or {}).get(SECTION_BATTERY_ALLOCATION)
+            if charge_only:
+                old = ((current or {}).get("quarters") or {}).get(key)
+                if old is not None and not is_reason_only(old):
+                    return  # a booked record is never replaced by a recovery
             evidence.merge_section(
-                day, SECTION_BATTERY_ALLOCATION, merge_quarter(current, key, record)
+                day,
+                SECTION_BATTERY_ALLOCATION,
+                merge_allocation_quarter(current, key, record),
             )
         except Exception:
             _LOGGER.debug("Battery allocation record failed", exc_info=True)
@@ -6466,6 +6755,7 @@ class ShadowRunner:
             day = trace.slot_start.astimezone(tz).date()
             record = getattr(getattr(coordinator, "store", None), "days", {}).get(day)
             planned = measured = price = None
+            ev_kwh = import_kwh = None
             if record is not None:
                 index = index_for_start_utc(day, trace.slot_start, tz)
 
@@ -6477,13 +6767,53 @@ class ShadowRunner:
                 measured = _at((record.role_kwh or {}).get("boiler"))
                 prices = coordinator._prices_for_day(day, record.interval_count)
                 price = _at(prices[0]) if prices else None
+                ev_kwh = _at(record.ev)
+                import_kwh = _at(record.grid_import)
             log.put(
                 build_shadow_row(
-                    trace.slot_start, COMPONENT_BOILER, planned, measured, price
+                    trace.slot_start,
+                    COMPONENT_BOILER,
+                    planned,
+                    measured,
+                    price,
+                    simultaneity=ShadowRunner._shadow_simultaneity(
+                        coordinator, trace, ev_kwh, import_kwh
+                    ),
                 )
             )
         except Exception:
             _LOGGER.debug("Shadow boiler row failed", exc_info=True)
+
+    @staticmethod
+    def _shadow_simultaneity(
+        coordinator: Any, trace: Any, ev_kwh: Any, import_kwh: Any
+    ) -> dict[str, Any]:
+        """EV, battery grid-charge and connection-peak facts of a boiler row.
+
+        Read-only evidence: derived from the day record and the closed quarter's
+        trace. The connection limit comes from ``grid_connection_a_per_phase``
+        (``None`` when unset), the same helper as the shadow joint solve.
+        """
+        has_ev = isinstance(ev_kwh, (int, float)) and not isinstance(ev_kwh, bool)
+        has_import = isinstance(import_kwh, (int, float)) and not isinstance(
+            import_kwh, bool
+        )
+        battery = getattr(trace, "measured_battery_kwh", None)
+        has_battery = isinstance(battery, (int, float)) and not isinstance(
+            battery, bool
+        )
+        grid_charge = None
+        if has_battery and has_import:
+            grid_charge = battery > 0 and import_kwh > 0
+        phase = phase_limit_from_amps(
+            ev_options(coordinator).get(CONF_GRID_CONNECTION_A_PER_PHASE)
+        )
+        return {
+            "ev_charging": ev_kwh > 0 if has_ev else None,
+            "battery_grid_charging": grid_charge,
+            "grid_peak_kw": import_kwh * 4.0 if has_import else None,
+            "connection_limit_kw": None if phase is None else sum(phase),
+        }
 
     def _record_shadow_climate_rows(
         self, coordinator: Any, trace: Any, tz: Any
@@ -7407,8 +7737,13 @@ class ShadowRunner:
         ``fallback_only`` (LP suspended): no intent is computed or written; only
         the TTL fallback to the base setpoint can send, through the same gates.
         """
-        before = (self.boiler_write.last_written_c, self.boiler_write.last_written_at)
+        before = (
+            self.boiler_write.last_written_c,
+            self.boiler_write.last_written_at,
+            self.boiler_write.snapshot().get("yield_windows"),
+        )
         try:
+            await self._release_on_gate_close(coordinator, now)
             boiler = getattr(inputs, "boiler", None)
             if boiler is None:
                 return
@@ -7447,8 +7782,9 @@ class ShadowRunner:
                         str(ev_options(coordinator).get(CONF_BOILER_DEVICE) or ""),
                     ),
                 )
+            previous = self.boiler_ownership
             decision, self.boiler_ownership = decide(
-                self.boiler_ownership,
+                previous,
                 self.boiler_write.last_written_c,
                 read_c,
                 now,
@@ -7456,6 +7792,10 @@ class ShadowRunner:
             )
             if decision is Decision.YIELD:
                 self.boiler_write.last_written_c = None
+                if previous.yield_until is None:
+                    self.boiler_write.note_yield_open(now)
+            elif previous.yield_until is not None:
+                self.boiler_write.note_yield_close(previous.yield_until)
             await async_write_boiler_setpoint(
                 coordinator.hass,
                 None if intent is None else intent.setpoint_c,
@@ -7469,12 +7809,36 @@ class ShadowRunner:
             )
         except Exception:
             _LOGGER.debug("Boiler write failed", exc_info=True)
-        after = (self.boiler_write.last_written_c, self.boiler_write.last_written_at)
+        after = (
+            self.boiler_write.last_written_c,
+            self.boiler_write.last_written_at,
+            self.boiler_write.snapshot().get("yield_windows"),
+        )
         if before != after:
             await self._persist_boiler_write(coordinator)
 
+    async def _release_on_gate_close(self, coordinator: Any, now: datetime) -> None:
+        """Release to base once when permit_boiler goes from open to closed.
+
+        Only with option ``boiler_release_on_gate_close`` (default off). The
+        edge is remembered, so a repeated closed cycle sends nothing.
+        """
+        options = ev_options(coordinator)
+        gate_open = options.get(CONF_PERMIT_BOILER) is True
+        was_open = self._boiler_gate_open
+        self._boiler_gate_open = gate_open
+        if (
+            was_open is not True
+            or gate_open
+            or options.get(CONF_BOILER_RELEASE_ON_GATE_CLOSE) is not True
+        ):
+            return
+        await self.async_release_boiler_setpoint(
+            coordinator, now, gate_close_release=True
+        )
+
     async def async_release_boiler_setpoint(
-        self, coordinator: Any, now: datetime
+        self, coordinator: Any, now: datetime, *, gate_close_release: bool = False
     ) -> None:
         """Send the base setpoint once when the EMS left a higher one; never raises.
 
@@ -7483,7 +7847,10 @@ class ShadowRunner:
         """
         try:
             base_c = self._boiler_base_c
-            if base_c is None or self.boiler_write.last_written_c is None:
+            written_c = self.boiler_write.last_written_c
+            if base_c is None or written_c is None:
+                return
+            if gate_close_release and written_c <= base_c:
                 return
             decision = (
                 Decision.YIELD
@@ -7502,6 +7869,7 @@ class ShadowRunner:
                 base_c=base_c,
                 violations=(),
                 force=True,
+                gate_close_release=gate_close_release,
             )
         except Exception:
             _LOGGER.debug("Boiler setpoint release failed", exc_info=True)
@@ -9746,6 +10114,68 @@ def lp_export_target(
     }
 
 
+#: ``row_class`` values of ``export_row_trace`` (one set for code, diagnostics, tests).
+ROW_CLASS_ABSENT = "absent"
+ROW_CLASS_MODELLED_PRICE = "modelled_price"
+ROW_CLASS_LEADING_RUN = "leading_run"
+ROW_CLASS_NOT_EXECUTABLE = "not_executable"
+ROW_CLASS_NONE = "none"
+EXPORT_ROW_CLASSES: Final = (
+    ROW_CLASS_ABSENT,
+    ROW_CLASS_MODELLED_PRICE,
+    ROW_CLASS_LEADING_RUN,
+    ROW_CLASS_NOT_EXECUTABLE,
+    ROW_CLASS_NONE,
+)
+
+
+def export_row_trace(
+    rows: Iterable[RowSpec],
+    now: datetime,
+    modelled_starts: frozenset[datetime] = frozenset(),
+    commanded_battery_kw: float | None = None,
+) -> dict[str, Any]:
+    """Classify the running quarter's row as ``lp_export_target`` sees it.
+
+    Shadow only: reads, never mutates, feeds nothing but diagnostics. The caller
+    uses it when the plan step of the running quarter exports. ``row_class``:
+    ``absent`` (no row), ``modelled_price`` (marked), ``leading_run`` (executable
+    export row cut by ``_leading_run``), ``not_executable`` (another reason, see
+    ``hold_reason``) or ``none`` (published as an executable export row).
+    """
+    rows = tuple(rows)
+    rows, _ = mark_modelled_rows(rows, modelled_starts, (ACTION_EXPORT,))
+    row = next((r for r in rows if r.start <= now < r.end), None)
+    record: dict[str, Any] = {
+        "row_class": ROW_CLASS_ABSENT,
+        "not_executable": None,
+        "hold_reason": None,
+        "quarter_decision": None,
+        "commanded_battery_kw": commanded_battery_kw,
+        "quarter_start": _quarter_floor(now).isoformat(),
+    }
+    if row is None:
+        return record
+    decision = row.decision
+    record["not_executable"] = row.not_executable
+    record["hold_reason"] = row.hold_reason or (
+        decision.hold_reason if decision is not None else None
+    )
+    record["quarter_decision"] = decision.reason if decision is not None else None
+    record["quarter_start"] = row.start.isoformat()
+    if row.not_executable == "modelled_price":
+        record["row_class"] = ROW_CLASS_MODELLED_PRICE
+    elif row.not_executable or row.action != ACTION_EXPORT:
+        record["row_class"] = ROW_CLASS_NOT_EXECUTABLE
+    else:
+        executable = [
+            r for r in rows if r.action == ACTION_EXPORT and not r.not_executable
+        ]
+        in_run = row in _leading_run(executable, rows)
+        record["row_class"] = ROW_CLASS_NONE if in_run else ROW_CLASS_LEADING_RUN
+    return record
+
+
 #: Healthy cycles of LP steering before a fallback repair issue is deleted.
 NOTICE_CLEAR_CYCLES = 3
 #: Consecutive ``lp_recovering`` or ``lp_missing`` cycles (one shared count)
@@ -9853,6 +10283,15 @@ def _reserve_held_now(coordinator: Any) -> bool | None:
         if not math.isfinite(soc):
             soc = None
     return reserve_holds_soc(getattr(coordinator, "backup_reserve", None), soc)
+
+
+def _plan_exports(plan: Any, anchor: datetime, now: datetime) -> bool:
+    """Does the plan step covering ``now`` export to the grid? Never raises."""
+    try:
+        index = int((now - anchor) / timedelta(minutes=15))
+        return float(plan.steps[index].export_kwh) > 1e-9
+    except Exception:
+        return False
 
 
 def _commanded_kw(plan: Any, anchor: datetime, now: datetime) -> float | None:
@@ -10072,6 +10511,9 @@ class LiveSelector:
         #: Battery power (kW, charge positive) of the LP step of the last
         #: ``select``; ``None`` unless the LP was chosen. Diagnostics only.
         self.commanded_battery_kw: float | None = None
+        #: Shadow record of the running quarter's export row (``export_row_trace``),
+        #: set when the plan step exports; ``None`` otherwise. Diagnostics only.
+        self.export_row_trace: dict[str, Any] | None = None
         #: Battery power (kW, unsigned) the frozen decision of the quarter
         #: covering ``now`` executes: ``0.0`` when that quarter executes nothing
         #: (a hold, or a step below the minimum delivery); ``None`` when no
@@ -10298,6 +10740,7 @@ class LiveSelector:
         self._prev_charge_starts = frozenset()
         self._prev_charge_kwh = {}
         self.commanded_battery_kw = None
+        self.export_row_trace = None
         self.executed_step_kw = None
         self.current_row_action = None
         self.current_row_start = None
@@ -10967,6 +11410,7 @@ class LiveSelector:
         self.precautionary_blocked_count = 0
         self.purchase_class_counts = _empty_purchase_counts()
         self.commanded_battery_kw = None
+        self.export_row_trace = None
         self.executed_step_kw = None
         self.current_row_action = None
         self.current_row_start = None
@@ -11155,6 +11599,16 @@ class LiveSelector:
             # publishes nothing and nothing else may charge against it.
             self.source = SOURCE_LP
             self.commanded_battery_kw = _commanded_kw(outcome.plan, anchor, now)
+            self.export_row_trace = (
+                export_row_trace(
+                    rows,
+                    now,
+                    guard.modelled_starts if guard is not None else frozenset(),
+                    self.commanded_battery_kw,
+                )
+                if _plan_exports(outcome.plan, anchor, now)
+                else None
+            )
             self.executed_step_kw = _executed_kw(rows, now)
             self.current_row_action, self.current_row_start = _row_at(rows, now)
             self.current_row_reason = _row_reason_at(rows, now)

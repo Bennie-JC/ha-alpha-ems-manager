@@ -267,3 +267,168 @@ def test_connected_plan_sensors_carry_no_not_applicable_attributes(key):
     assert attrs["unavailable_reason"] == "not_planned"
     assert "applicable" not in attrs
     assert "not_applicable_reason" not in attrs
+
+
+# ---- #4997: not connected / charger no data instead of a bare unknown ----
+
+_NO_DATA = SimpleNamespace(
+    reason="input_problem",
+    total_kwh=None,
+    next_start=None,
+    next_kwh=None,
+    running_since=None,
+    expected_cost_eur=None,
+    expected_soc_percent=None,
+)
+
+
+def _with_language(coordinator, language):
+    coordinator.hass = SimpleNamespace(config=SimpleNamespace(language=language))
+    return coordinator
+
+
+@pytest.mark.parametrize("key", _KEYS)
+def test_not_connected_sets_status_and_text(key):
+    attrs = _description(key).attributes_fn(_plan_coordinator(_NOT_CONNECTED))
+    assert attrs["status"] == "not_connected"
+    assert attrs["status_text"] == "Not connected"
+    nl = _with_language(_plan_coordinator(_NOT_CONNECTED), "nl")
+    assert _description(key).attributes_fn(nl)["status_text"] == "Niet aangesloten"
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["ev_charge_plan", "ev_expected_cost", "ev_expected_soc_at_departure"],
+)
+def test_input_problem_gives_charger_no_data(key):
+    coordinator = _plan_coordinator(_NO_DATA)
+    assert sensor_provider.unavailable_reason(coordinator, key)["code"] == (
+        "charger_no_data"
+    )
+    attrs = _description(key).attributes_fn(coordinator)
+    assert attrs["unavailable_reason"] == "charger_no_data"
+    assert attrs["status"] == "no_data"
+    assert attrs["status_text"] == "Charger delivers no data"
+    assert "applicable" not in attrs
+    assert sensor_provider.classify_empty(coordinator, key, "charger_no_data") == (
+        "fault"
+    )
+    assert sensor_provider.classify_empty(coordinator, key, "not_connected") == (
+        "expected_empty"
+    )
+
+
+@pytest.mark.parametrize("key", ["ev_charge_plan", "ev_expected_cost"])
+def test_without_a_view_the_existing_reason_stays(key):
+    coordinator = _plan_coordinator(None)
+    attrs = _description(key).attributes_fn(coordinator)
+    assert attrs["unavailable_reason"] == "not_planned"
+    assert "status" not in attrs
+    assert "status_text" not in attrs
+
+
+@pytest.mark.parametrize(
+    ("view", "state"),
+    [
+        (_NOT_CONNECTED, "not_connected"),
+        (_NO_DATA, "no_data"),
+        (SimpleNamespace(reason="planned", total_kwh=10.0), "connected"),
+        (None, None),
+    ],
+)
+def test_connection_status_sensor(view, state):
+    coordinator = _plan_coordinator(view)
+    description = _description("ev_connection_status")
+    assert description.value_fn(coordinator) == state
+    attrs = description.attributes_fn(coordinator)
+    if state is None:
+        assert attrs["unavailable_reason"] == "not_planned"
+
+
+def test_connection_status_nl_text_and_state_translation():
+    import json
+    from pathlib import Path
+
+    coordinator = _with_language(_plan_coordinator(_NOT_CONNECTED), "nl")
+    attrs = _description("ev_connection_status").attributes_fn(coordinator)
+    assert attrs["status_text"] == "Niet aangesloten"
+    nl = json.loads(
+        Path("custom_components/alpha_ems_manager/translations/nl.json").read_text()
+    )
+    states = nl["entity"]["sensor"]["ev_connection_status"]["state"]
+    assert states["not_connected"] == "Niet aangesloten"
+
+
+def test_connected_car_has_no_status_attributes():
+    coordinator = _plan_coordinator(SimpleNamespace(reason="planned", total_kwh=10.0))
+    for key in ("expected_ev_today", "expected_ev_tomorrow"):
+        attrs = _description(key).attributes_fn(coordinator)
+        assert "status" not in attrs
+        assert "status_text" not in attrs
+        assert "applicable" not in attrs
+
+
+def test_destination_explanation_shows_not_connected_as_state():
+    from custom_components.alpha_ems_manager.sensor import DESTINATION_SENSOR
+
+    coordinator = _plan_coordinator(_NOT_CONNECTED)
+    assert DESTINATION_SENSOR.value_fn(coordinator) == "Not connected"
+    nl = _with_language(_plan_coordinator(_NOT_CONNECTED), "nl")
+    assert DESTINATION_SENSOR.value_fn(nl) == "Niet aangesloten"
+    attrs = DESTINATION_SENSOR.attributes_fn(nl)
+    assert attrs["status"] == "not_connected"
+
+
+_CONNECTED = SimpleNamespace(
+    reason="planned",
+    total_kwh=10.0,
+    next_start=datetime(2026, 12, 25, 22, 0, tzinfo=UTC),
+    next_kwh=4.0,
+    running_since=None,
+    expected_cost_eur=1.5,
+    expected_soc_percent=80.0,
+)
+
+
+@pytest.mark.parametrize("key", _KEYS)
+def test_connected_car_attributes_have_exactly_the_pre_change_keys(key):
+    """AC-4: with a car connected no new attribute key appears on any EV sensor."""
+    coordinator = _plan_coordinator(_CONNECTED)
+    description = _description(key)
+    attrs = description.attributes_fn(coordinator)
+    pre_change = {
+        "ev_charge_plan": {
+            "last_session",
+            "next_start",
+            "next_kwh",
+            "planned_total_kwh",
+            "running_since",
+            "unavailable_reason",
+            "unavailable_reason_text",
+        },
+        "ev_expected_cost": {"unavailable_reason", "unavailable_reason_text"},
+        "ev_expected_soc_at_departure": {
+            "unavailable_reason",
+            "unavailable_reason_text",
+        },
+    }.get(key)
+    if pre_change is not None:
+        assert set(attrs) == pre_change
+    assert not {"status", "status_text", "applicable"} & set(attrs)
+    if key in ("ev_charge_plan", "ev_expected_cost", "ev_expected_soc_at_departure"):
+        assert attrs.get("unavailable_reason") is None
+    else:  # an empty value here is not about the connection
+        assert attrs.get("unavailable_reason") != "not_connected"
+
+
+@pytest.mark.parametrize("key", _KEYS)
+def test_connected_car_values_and_attributes_equal_before_and_after(key, monkeypatch):
+    """AC-4: the pre-change path (status marking off) equals the current one."""
+    description = _description(key)
+    after_value = description.value_fn(_plan_coordinator(_CONNECTED))
+    after_attrs = description.attributes_fn(_plan_coordinator(_CONNECTED))
+    monkeypatch.setattr(sensor_module, "_mark_ev_status", lambda *a, **k: None)
+    before_value = description.value_fn(_plan_coordinator(_CONNECTED))
+    before_attrs = description.attributes_fn(_plan_coordinator(_CONNECTED))
+    assert after_value == before_value
+    assert after_attrs == before_attrs

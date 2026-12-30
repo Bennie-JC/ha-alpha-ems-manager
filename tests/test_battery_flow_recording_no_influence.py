@@ -62,7 +62,7 @@ def _night() -> dict:
     }
 
 
-def _run(monkeypatch, mode: str) -> dict:
+def _run(monkeypatch, mode: str, skip_minutes: tuple[int, ...] = ()) -> dict:
     """One planned, metered quarter in ``mode`` absent | noop | on | raise."""
     problems: list[str] = []
     inner = _real_step_solver(0.1, 0.0, 0.0)
@@ -108,6 +108,8 @@ def _run(monkeypatch, mode: str) -> dict:
     for minute in range(16):
         moment = SLOT + timedelta(minutes=minute)
         meter.add_sample(moment, -8000.0)
+        if minute in skip_minutes:
+            continue  # a late first refresh: the nearest-SoC fallback is used
         runner.feed_net_return(coord, moment, _view())
     # plan again after the quarter was recorded: its inputs must not have moved
     asyncio.run(coord.ems_shadow.async_run(coord, NOW + timedelta(minutes=16), _view()))
@@ -135,6 +137,17 @@ def runs(monkeypatch):
         with monkeypatch.context() as m:
             out[mode] = _run(m, mode)
     return out
+
+
+def test_late_refresh_pattern_changes_nothing_in_plan_or_control(monkeypatch) -> None:
+    late = (0, 1, 2)  # first call after the 2 minute window: nearest SoC is used
+    with monkeypatch.context() as m:
+        absent = _run(m, "absent", late)
+    with monkeypatch.context() as m:
+        on = _run(m, "on", late)
+    assert on["recorded"] == 1 and absent["recorded"] == 0
+    for key in ("problems", "night", "traces", "calls", "writes", "buckets"):
+        assert on[key] == absent[key], key
 
 
 def test_recording_really_ran_only_in_the_normal_run(runs) -> None:
@@ -226,3 +239,66 @@ def test_loss_fields_appear_only_in_allow_listed_sources() -> None:  # AC-9
 def test_loss_guard_catches_an_offending_sample(tmp_path) -> None:  # AC-9
     (tmp_path / "planner.py").write_text("x = entry['loss_dc_kwh']\n")
     assert _loss_files(tmp_path) == {"planner.py"}
+
+
+def _skip_run(monkeypatch, record: bool) -> dict:
+    """A stalled refresh loop (catch-up window) and an unverified SoC."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
+
+    t0 = datetime(2030, 1, 1, 10, 0, tzinfo=UTC)
+    if not record:
+        monkeypatch.setattr(ShadowRunner, "_record_skipped", lambda *a, **k: None)
+        monkeypatch.setattr(
+            ShadowRunner, "_record_battery_allocation", lambda *a, **k: None
+        )
+    runner = ShadowRunner()
+    runner._pv_first_quarter = t0
+    meter = BatteryFlowMeter(UTC)
+    for index in range(12):
+        for minute in range(15):
+            meter.add_sample(t0 + timedelta(minutes=15 * index + minute), 4000.0)
+    meter.add_sample(t0 + timedelta(hours=3), 0.0)
+    store = PurchaseValueStore(MagicMock(), "e")
+    store._mark_dirty = lambda: None
+    evidence = EmsEvidenceStore(MagicMock(), "e", now=lambda: t0)
+    evidence.schedule_save = lambda: None
+    coord = SimpleNamespace(
+        purchase_value_store=store,
+        evidence_store=evidence,
+        config=SimpleNamespace(battery_capacity_kwh=10.0),
+        read_soc_percent=lambda: 50.0,
+    )
+    steps = [(2, 10.0), (10, 10.0), (11, 0.0)]
+    for index, capacity in steps:
+        coord.config.battery_capacity_kwh = capacity
+        store._verified = capacity > 0
+        runner._feed_purchase_value(
+            coord, t0 + timedelta(minutes=15 * index + 1), None, {}, meter, UTC
+        )
+    day = evidence.get_day("2030-01-01") or {}
+    return {
+        "buckets": store.buckets,
+        "last_quarter": store.last_quarter,
+        "view": store.view(90.0, 0.0),
+        "entries": (day.get("battery_allocation") or {}).get("quarters", {}),
+    }
+
+
+def test_skipped_quarter_records_do_not_touch_the_purchase_value_store(
+    monkeypatch,
+) -> None:
+    with monkeypatch.context() as m:
+        off = _skip_run(m, False)
+    on = _skip_run(monkeypatch, True)
+    assert off["entries"] == {}
+    reasons = ",".join(e["reason"] for e in on["entries"].values() if e["reason"])
+    assert "catchup_window_exceeded" in reasons
+    assert "soc_unverified" in reasons
+    for entry in on["entries"].values():
+        if entry["reason"] in ("catchup_window_exceeded", "soc_unverified"):
+            assert entry["grid_charge_kwh"] is None
+    assert on["buckets"] == off["buckets"]
+    assert on["last_quarter"] == off["last_quarter"]
+    assert on["view"] == off["view"]

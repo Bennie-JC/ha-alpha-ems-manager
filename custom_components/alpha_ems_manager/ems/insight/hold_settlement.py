@@ -17,6 +17,11 @@ the end quarter (``basis`` ``price_comparison``), not a measurement of lost
 energy. The measured leak of
 the window is shown beside it: ``leak_kwh`` (DC) and ``leak_eur_indicative``
 (each leaking quarter's kWh at its export price, no efficiency conversion).
+Schema 4 adds ``missed_hold_kwh`` and ``missed_hold_eur_indicative``: the
+measured discharge of hold-planned quarters in which a command WAS written
+(the ``hold_discharge_commanded`` record), valued per quarter at
+``kwh * (recharge_price - price * round_trip / 100)``; ``missed_hold_reason``
+names why they are ``None``. Display and diagnostics only.
 
 Both legs use the finance day row's assumptions: ``accounting.
 stored_value_eur_kwh`` (price floored at zero, times the one-way efficiency)
@@ -38,12 +43,17 @@ from typing import Any, Final
 
 from .accounting import stored_value_eur_kwh
 
-SCHEMA: Final = 3
+SCHEMA: Final = 4
 #: Older stored schemas that still decode (``settled_kwh`` and ``cash`` read
-#: ``None`` before schema 3, the leak fields before schema 2).
-_READABLE_SCHEMAS: Final = (1, 2, 3)
+#: ``None`` before schema 3, the leak fields before schema 2, the missed-hold
+#: fields before schema 4).
+_READABLE_SCHEMAS: Final = (1, 2, 3, 4)
 #: Schemas that store the leak fields.
-_LEAK_SCHEMAS: Final = (2, 3)
+_LEAK_SCHEMAS: Final = (2, 3, 4)
+#: Schemas that store ``settled_kwh`` and ``cash``.
+_CASH_SCHEMAS: Final = (3, 4)
+#: Schemas that store the missed-hold fields.
+_MISSED_SCHEMAS: Final = (4,)
 BASIS_PRICE_COMPARISON: Final = "price_comparison"
 MAX_REASON_CHARS: Final = 48
 
@@ -78,6 +88,9 @@ FIELDS: Final = (
     "leak_reason",
     "settled_kwh",
     "cash",
+    "missed_hold_kwh",
+    "missed_hold_eur_indicative",
+    "missed_hold_reason",
 )
 _DECIMALS: Final = 6
 
@@ -111,6 +124,11 @@ class HoldSettlement:
     #: (a valuation); both ``None`` when decoded from a schema before 3.
     settled_kwh: float | None = None
     cash: bool | None = False
+    #: Measured discharge of hold-planned quarters with a written command (DC
+    #: kWh, indicative EUR); ``None`` with ``missed_hold_reason`` when unknown.
+    missed_hold_kwh: float | None = None
+    missed_hold_eur_indicative: float | None = None
+    missed_hold_reason: str | None = None
 
 
 def _num(value: Any) -> float | None:
@@ -252,6 +270,77 @@ def with_leak(
     return replace(settlement, leak_kwh=kwh, leak_eur_indicative=eur, leak_reason=None)
 
 
+def with_missed_hold(
+    settlement: HoldSettlement,
+    quarters: Iterable[tuple[str, float, float | None]] | None,
+    round_trip_efficiency_percent: float | None,
+    reason: str | None = None,
+    *,
+    recharge_price_eur_kwh: float | None = None,
+) -> HoldSettlement:
+    """``settlement`` with the missed-hold fields filled.
+
+    ``quarters`` are ``(quarter_key, kwh_lost, price_eur_kwh)`` of a complete
+    window (empty: 0 kWh and 0 EUR); ``None`` means the window is not known and
+    ``reason`` names why. Per quarter the value is
+    ``kwh_lost * (recharge_price - price * rt / 100)``; a missing price,
+    recharge price or efficiency gives ``None`` euro with a reason. The
+    settlement and leak figures stay untouched.
+    """
+    if quarters is None:
+        return replace(
+            settlement,
+            missed_hold_kwh=None,
+            missed_hold_eur_indicative=None,
+            missed_hold_reason=(reason or "")[:MAX_REASON_CHARS] or None,
+        )
+    rows = [(_num(k), _num(p)) for _key, k, p in quarters]
+    if any(k is None for k, _p in rows):
+        return replace(settlement, missed_hold_reason="no_missed_kwh")
+    kwh = round(math.fsum(k for k, _p in rows if k is not None), _DECIMALS)
+    rt = _num(round_trip_efficiency_percent)
+    recharge = _num(recharge_price_eur_kwh)
+    if not rows:
+        eur_reason = None
+    elif rt is None or rt <= 0:
+        eur_reason = REASON_NO_EFFICIENCY
+    elif recharge is None:
+        eur_reason = REASON_NO_END_PRICE
+    elif any(p is None for _k, p in rows):
+        eur_reason = REASON_NO_LEAK_PRICE
+    else:
+        eur_reason = None
+    if eur_reason is not None:
+        return replace(
+            settlement,
+            missed_hold_kwh=kwh,
+            missed_hold_eur_indicative=None,
+            missed_hold_reason=eur_reason,
+        )
+    if not rows:
+        return replace(
+            settlement,
+            missed_hold_kwh=kwh,
+            missed_hold_eur_indicative=0.0,
+            missed_hold_reason=None,
+        )
+    assert rt is not None and recharge is not None
+    eur = round(
+        math.fsum(
+            k * (recharge - p * rt / 100.0)
+            for k, p in rows
+            if k is not None and p is not None
+        ),
+        _DECIMALS,
+    )
+    return replace(
+        settlement,
+        missed_hold_kwh=kwh,
+        missed_hold_eur_indicative=eur,
+        missed_hold_reason=None,
+    )
+
+
 def encode_settlement(settlement: HoldSettlement) -> dict[str, Any]:
     """The settlement as a compact dict with the fixed key set."""
     d = settlement.decision
@@ -278,6 +367,13 @@ def encode_settlement(settlement: HoldSettlement) -> dict[str, Any]:
         ),
         "settled_kwh": settlement.settled_kwh,
         "cash": False,
+        "missed_hold_kwh": settlement.missed_hold_kwh,
+        "missed_hold_eur_indicative": settlement.missed_hold_eur_indicative,
+        "missed_hold_reason": (
+            None
+            if settlement.missed_hold_reason is None
+            else settlement.missed_hold_reason[:MAX_REASON_CHARS]
+        ),
     }
 
 
@@ -285,7 +381,8 @@ def decode_settlement(raw: Any) -> HoldSettlement | None:
     """A stored dict as a settlement; ``None`` for a non-mapping or unknown schema.
 
     Schema 1 rows decode with the leak fields ``None``; schemas 1 and 2 with
-    ``settled_kwh`` and ``cash`` ``None``.
+    ``settled_kwh`` and ``cash`` ``None``; schemas 1 to 3 with the missed-hold
+    fields ``None``.
     """
     if not isinstance(raw, Mapping) or raw.get("schema") not in _READABLE_SCHEMAS:
         return None
@@ -296,6 +393,9 @@ def decode_settlement(raw: Any) -> HoldSettlement | None:
     schema = raw.get("schema")
     has_leak = schema in _LEAK_SCHEMAS
     leak_reason = raw.get("leak_reason") if has_leak else None
+    has_cash = schema in _CASH_SCHEMAS
+    has_missed = schema in _MISSED_SCHEMAS
+    missed_reason = raw.get("missed_hold_reason") if has_missed else None
     decision = HoldDecision(
         start,
         end,
@@ -312,6 +412,9 @@ def decode_settlement(raw: Any) -> HoldSettlement | None:
         _num(raw.get("leak_kwh")) if has_leak else None,
         _num(raw.get("leak_eur_indicative")) if has_leak else None,
         leak_reason[:MAX_REASON_CHARS] if isinstance(leak_reason, str) else None,
-        _num(raw.get("settled_kwh")) if schema == SCHEMA else None,
-        (False if raw.get("cash") is False else None) if schema == SCHEMA else None,
+        _num(raw.get("settled_kwh")) if has_cash else None,
+        (False if raw.get("cash") is False else None) if has_cash else None,
+        _num(raw.get("missed_hold_kwh")) if has_missed else None,
+        _num(raw.get("missed_hold_eur_indicative")) if has_missed else None,
+        missed_reason[:MAX_REASON_CHARS] if isinstance(missed_reason, str) else None,
     )

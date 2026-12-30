@@ -27,3 +27,26 @@ def test_battery_plan_equal_with_the_publishing_code_running() -> None:
     assert np.array_equal(before.soc_kwh, after.soc_kwh)
     assert before.emergency_floor_kwh == after.emergency_floor_kwh
     assert before.physical_floor_kwh == after.physical_floor_kwh
+
+
+def test_plan_unchanged_after_period_change() -> None:
+    """The plan is identical before and after the (local-date) publish."""
+    before = build_and_solve(_night_problem(0.05))
+    coord = SimpleNamespace(finance_day_store=_FakeFinanceStore(_FINANCE_ROWS))
+    six_figures_attributes(coord)
+    after = build_and_solve(_night_problem(0.05))
+    assert np.array_equal(before.charge_ac_kwh, after.charge_ac_kwh)
+    assert np.array_equal(before.discharge_ac_kwh, after.discharge_ac_kwh)
+    assert np.array_equal(before.soc_kwh, after.soc_kwh)
+
+
+def test_plan_unchanged_multi_regime_publish() -> None:
+    """Publishing per-regime figures of a two-regime period leaves the plan alone."""
+    before = build_and_solve(_night_problem(0.05))
+    coord = SimpleNamespace(finance_day_store=_FakeFinanceStore(_FINANCE_ROWS))
+    attrs = six_figures_attributes(coord)
+    assert len(attrs["lifetime_regimes"]) >= 2
+    after = build_and_solve(_night_problem(0.05))
+    assert np.array_equal(before.charge_ac_kwh, after.charge_ac_kwh)
+    assert np.array_equal(before.discharge_ac_kwh, after.discharge_ac_kwh)
+    assert np.array_equal(before.soc_kwh, after.soc_kwh)

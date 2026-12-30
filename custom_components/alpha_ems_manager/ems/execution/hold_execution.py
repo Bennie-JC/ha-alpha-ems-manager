@@ -15,7 +15,7 @@ import math
 from typing import Any, Final
 
 from ...const import HOLD_NOT_EXECUTABLE, HOLD_NOT_EXECUTED_NO_BENEFIT
-from .decision import QuarterDecision, is_hold_decision
+from .decision import QuarterDecision, is_hold_decision, readback_holds_soc
 
 #: Tolerance (W) on discharge above the house load and on grid charging; the
 #: monitor's 0.3 kW.
@@ -38,10 +38,15 @@ def hold_execution_view(
     battery_charge_w: Any,
     house_load_w: Any,
     grid_import_w: Any,
+    reserve_readback_pct: Any = None,
+    soc_pct: Any = None,
 ) -> dict[str, Any]:
-    """Return the four stable ``hold_execution`` fields.
+    """Return the five stable ``hold_execution`` fields.
 
     ``hold_deviation`` needs known flows: unknown flows never raise it.
+    ``reserve_not_binding`` is true for an admitted ``hold_not_executable``
+    hold whose reserve read-back is below ``floor(SoC)`` (the reserve does not
+    hold the battery); unknown read-back or SoC never raise it.
     """
     admitted = is_hold_decision(decision)
     reason = getattr(decision, "hold_reason", None) if admitted else None
@@ -58,9 +63,19 @@ def hold_execution_view(
             discharge <= load + HOLD_LOAD_TOLERANCE_W  # type: ignore[operator]
             and grid_charge <= HOLD_LOAD_TOLERANCE_W
         )
+    readback = _watts(reserve_readback_pct)
+    soc = _watts(soc_pct)
+    not_binding = bool(
+        admitted
+        and reason == HOLD_NOT_EXECUTABLE
+        and readback is not None
+        and soc is not None
+        and not readback_holds_soc(readback, soc)
+    )
     return {
         "hold_deliberately_not_executed": skipped,
         "hold_skip_reason": reason if isinstance(reason, str) else None,
         "battery_covers_load_only": covers_only,
         "hold_deviation": bool(admitted and known and not covers_only),
+        "reserve_not_binding": not_binding,
     }

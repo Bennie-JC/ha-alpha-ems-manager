@@ -172,6 +172,67 @@ def _day_ratio(row: Mapping[str, Any]) -> float | None:
     return actual / lp
 
 
+ROBUST_BAND_LOW = 0.67
+ROBUST_BAND_HIGH = 1.5
+ROBUST_MIN_DAYS = 3
+
+
+def robust_shadow_factor(
+    prior_rows: Iterable[Mapping[str, Any]],
+    day: date,
+    window_days: int = SHADOW_RATIO_WINDOW_DAYS,
+) -> tuple[float, list[str], bool]:
+    """Outlier-robust pooled ratio: ``(factor, excluded_days, fallback)``.
+
+    Takes the window rows of ``ratio_shadow_factor`` and leaves out every day
+    whose own ratio lies outside ``ROBUST_BAND_LOW`` to ``ROBUST_BAND_HIGH``
+    times the median day ratio of the window. That drops high-load outliers
+    (candidate EV/boiler days) and low-load days. ``absence_flag`` only
+    detects low-load runs against an older baseline; this band is symmetric
+    and independent of it, so an absence day may be left out by both. The
+    remaining days are pooled and clamped exactly like ``ratio_shadow_factor``
+    (floor ``SHADOW_RATIO_MIN_FACTOR``, cap 1.0). With fewer than
+    ``ROBUST_MIN_DAYS`` days left the plain ratio factor is returned and
+    ``fallback`` is True. Never raises; shadow only.
+    """
+    plain = ratio_shadow_factor(prior_rows, day, window_days)
+    try:
+        first = day - timedelta(days=window_days)
+        entries: list[tuple[date, float, float, float]] = []
+        for row in prior_rows:
+            if not isinstance(row, Mapping):
+                continue
+            d = _parse_day(row.get("day"))
+            ratio = _day_ratio(row)
+            if d is None or ratio is None or not first <= d < day:
+                continue
+            entries.append(
+                (d, ratio, float(row["lp_base_kwh"]), float(row["actual_base_kwh"]))
+            )
+        if not entries:
+            return plain, [], True
+        ratios = sorted(e[1] for e in entries)
+        mid = len(ratios) // 2
+        median = ratios[mid] if len(ratios) % 2 else (ratios[mid - 1] + ratios[mid]) / 2
+        kept = [
+            e
+            for e in entries
+            if ROBUST_BAND_LOW * median <= e[1] <= ROBUST_BAND_HIGH * median
+        ]
+        excluded = sorted(
+            e[0].isoformat()
+            for e in entries
+            if not ROBUST_BAND_LOW * median <= e[1] <= ROBUST_BAND_HIGH * median
+        )
+        lp_sum = sum(e[2] for e in kept)
+        if len(kept) < ROBUST_MIN_DAYS or lp_sum <= 0:
+            return plain, excluded, True
+        ratio = sum(e[3] for e in kept) / lp_sum
+        return min(max(ratio, SHADOW_RATIO_MIN_FACTOR), 1.0), excluded, False
+    except Exception:
+        return plain, [], True
+
+
 def absence_flag(
     prior_rows: Iterable[Mapping[str, Any]], day: date
 ) -> tuple[bool, int, float | None]:
@@ -333,6 +394,68 @@ def _intraday_metrics(pairs: Any) -> dict[str, float | None] | None:
     return quarter_metrics(scaled, 1.0)
 
 
+LIVE_VS_SHADOW_DAYS = 7
+_LIVE_VS_SHADOW_FIELDS = {
+    "raw": ("bias_raw_pct", "wape_raw_pct"),
+    "ratio": ("bias_corrected_pct", "wape_corrected_pct"),
+    "ratio2": ("ratio2_bias_corrected_pct", "ratio2_wape_corrected_pct"),
+    "intraday": ("intraday_bias_corrected_pct", "intraday_wape_corrected_pct"),
+}
+
+
+def _mean2(values: list[float]) -> float | None:
+    return round(sum(values) / len(values), 2) if values else None
+
+
+def live_vs_shadow(
+    rows: Iterable[Mapping[str, Any]], n: int = LIVE_VS_SHADOW_DAYS
+) -> dict[str, Any]:
+    """Read-only summary of live (raw) versus shadow load forecast, last ``n`` days.
+
+    Per variant: ``bias_pct`` is the mean signed daily bias (positive = over-
+    forecast), ``wape_pct`` the mean daily WAPE, ``mae_bias_pct`` the mean of
+    the absolute daily bias and ``days_used`` the days that had the variant's
+    fields. A day lacking a field is skipped for that field only. Fewer than
+    ``n`` usable days (a day with any stored metric) gives ``collecting`` with
+    ``days_found`` and null variant values (``days_used`` 0).
+    """
+    usable = [
+        r
+        for r in rows
+        if isinstance(r, Mapping)
+        and any(
+            _number(r.get(f)) is not None
+            for fields in _LIVE_VS_SHADOW_FIELDS.values()
+            for f in fields
+        )
+    ][-n:]
+    ready = len(usable) >= n
+    variants: dict[str, dict[str, Any]] = {}
+    for name, (bias_key, wape_key) in _LIVE_VS_SHADOW_FIELDS.items():
+        if not ready:
+            variants[name] = {
+                "bias_pct": None,
+                "wape_pct": None,
+                "mae_bias_pct": None,
+                "days_used": 0,
+            }
+            continue
+        biases = [v for r in usable if (v := _number(r.get(bias_key))) is not None]
+        wapes = [v for r in usable if (v := _number(r.get(wape_key))) is not None]
+        variants[name] = {
+            "bias_pct": _mean2(biases),
+            "wape_pct": _mean2(wapes),
+            "mae_bias_pct": _mean2([abs(v) for v in biases]),
+            "days_used": len(biases),
+        }
+    return {
+        "status": "ready" if ready else "collecting",
+        "days_found": len(usable),
+        "window_days": n,
+        **variants,
+    }
+
+
 def shadow_day_row(
     alignment_row: Mapping[str, Any],
     evidence_rows: Iterable[Mapping[str, Any]],
@@ -369,6 +492,9 @@ def shadow_day_row(
         ratio2_factor = ratio_shadow_factor(
             prior_rows, day, window_days=SHADOW_FAST_WINDOW_DAYS
         )
+        robust_factor, robust_excluded, robust_fallback = robust_shadow_factor(
+            prior_rows, day
+        )
         absent, absent_days, absent_ratio = absence_flag(prior_rows, day)
         row = {
             "day": day.isoformat(),
@@ -384,11 +510,22 @@ def shadow_day_row(
             "ratio_shadow_kwh": round(ratio_factor * lp_base + addback, 4),
             "ratio2_factor": round(ratio2_factor, 4),
             "ratio2_shadow_kwh": round(ratio2_factor * lp_base + addback, 4),
+            "robust_factor": round(robust_factor, 4),
+            "robust_shadow_kwh": round(robust_factor * lp_base + addback, 4),
+            "robust_excluded_days": robust_excluded,
+            "robust_fallback": robust_fallback,
             "day_type": "weekend" if day.weekday() >= 5 else "workday",
             "absence_flag": absent,
             "absence_days": absent_days,
             "absence_ratio": absent_ratio,
         }
+        attribution = alignment_row.get("attribution")
+        if isinstance(attribution, Mapping):
+            row["attribution"] = {
+                name: dict(attribution[name])
+                for name in ATTRIBUTION_PARTS
+                if isinstance(attribution.get(name), Mapping)
+            }
         pairs = alignment_row.get("base_quarters")
         if isinstance(pairs, list) and pairs:
             raw = quarter_metrics(pairs, 1.0)
@@ -402,6 +539,10 @@ def shadow_day_row(
             row["ratio2_bias_corrected_pct"] = fast["bias_pct"]
             row["ratio2_wape_corrected_pct"] = fast["wape_pct"]
             row["ratio2_under_corrected_pct"] = fast["under_pct"]
+            robust = quarter_metrics(pairs, robust_factor)
+            row["robust_bias_corrected_pct"] = robust["bias_pct"]
+            row["robust_wape_corrected_pct"] = robust["wape_pct"]
+            row["robust_under_corrected_pct"] = robust["under_pct"]
         intraday = _intraday_metrics(pairs)
         if intraday is not None:
             row["intraday_bias_corrected_pct"] = intraday["bias_pct"]
@@ -410,6 +551,70 @@ def shadow_day_row(
         return row
     except Exception:
         return None
+
+
+ATTRIBUTION_PARTS = ("immature", "mature")
+
+
+def _attribution_part(
+    row: Mapping[str, Any], name: str
+) -> tuple[float, float, int] | None:
+    part = (row.get("attribution") or {}).get(name)
+    if not isinstance(part, Mapping):
+        return None
+    lp = _number(part.get("lp_base_kwh"))
+    actual = _number(part.get("actual_base_kwh"))
+    n = part.get("n_quarters")
+    if lp is None or actual is None or not isinstance(n, int):
+        return None
+    return lp, actual, n
+
+
+def _attribution_group(rows: list[Mapping[str, Any]]) -> dict[str, Any]:
+    """Pooled bias and error share per part over ``rows`` (all with attribution)."""
+    sums = {name: [0.0, 0.0, 0] for name in ATTRIBUTION_PARTS}
+    for row in rows:
+        for name in ATTRIBUTION_PARTS:
+            part = _attribution_part(row, name)
+            if part is not None:
+                for i in range(3):
+                    sums[name][i] += part[i]
+    errors = {n: abs(s[0] - s[1]) for n, s in sums.items()}
+    total = sum(errors.values())
+    out: dict[str, Any] = {"days_used": len(rows)}
+    for name, (lp, actual, n) in sums.items():
+        out[name] = {
+            "lp_base_kwh": round(lp, 4),
+            "actual_base_kwh": round(actual, 4),
+            "n_quarters": n,
+            "bias_pct": round(100 * (lp - actual) / actual, 2) if actual > 0 else None,
+            "error_share_pct": (
+                round(100 * errors[name] / total, 2) if total > 0 else None
+            ),
+        }
+    return out
+
+
+def attribution_summary(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """Pooled base-forecast bias per cause, overall and per ``day_type``.
+
+    Causes: ``immature`` (quarters whose add-back was skipped) and ``mature``
+    (the others). ``bias_pct = (sum lp_base - sum actual) / sum actual``;
+    ``error_share_pct`` is the part's share of the summed absolute pooled
+    errors of both parts (they add to 100, null when that total is 0). Rows
+    without ``attribution`` (older days) are skipped. Diagnostics only.
+    """
+    usable = [
+        r
+        for r in rows
+        if isinstance(r, Mapping) and isinstance(r.get("attribution"), Mapping)
+    ]
+    out = _attribution_group(usable)
+    for day_type in ("workday", "weekend"):
+        out[day_type] = _attribution_group(
+            [r for r in usable if r.get("day_type") == day_type]
+        )
+    return out
 
 
 def shadow_gate(
@@ -649,17 +854,93 @@ def indicative_eur_price_based(
     return round((errors[0] - errors[1]) * price, 4)
 
 
+QUARTER_PRICED_MIN = 0.9
+QUARTERS_PER_DAY = 96
+
+
+def _per_quarter_saving(
+    row: Mapping[str, Any], buy_prices: Any
+) -> tuple[float | None, int]:
+    """(saving, quarters priced) of one day; saving None when not priceable."""
+    try:
+        pairs = row.get("base_quarters")
+        idx = row.get("base_quarter_idx")
+        factor = _number(row.get("ratio_factor"))
+        if (
+            row.get("n_expected") != QUARTERS_PER_DAY
+            or not isinstance(pairs, list)
+            or not isinstance(idx, list)
+            or len(idx) != len(pairs)
+            or not pairs
+            or factor is None
+            or not isinstance(buy_prices, (list, tuple))
+            or len(buy_prices) != QUARTERS_PER_DAY
+        ):
+            return None, 0
+        total = 0.0
+        priced = 0
+        for pair, i in zip(pairs, idx, strict=True):
+            if isinstance(i, bool) or not isinstance(i, int):
+                continue
+            if not 0 <= i < QUARTERS_PER_DAY:
+                continue
+            price = _number(buy_prices[i])
+            lp_base = _number(pair[0]) if len(pair) == 2 else None
+            actual = _number(pair[1]) if len(pair) == 2 else None
+            if price is None or lp_base is None or actual is None:
+                continue
+            total += (abs(lp_base - actual) - abs(factor * lp_base - actual)) * price
+            priced += 1
+        if priced < QUARTER_PRICED_MIN * QUARTERS_PER_DAY:
+            return None, priced
+        return round(total, 4), priced
+    except Exception:
+        return None, 0
+
+
+def indicative_eur_per_quarter(
+    row: Mapping[str, Any], buy_prices: Sequence[Any]
+) -> float | None:
+    """Per-quarter-priced euro saving of the ratio shadow for one 96-quarter day.
+
+    ``row`` carries ``base_quarters`` ([lp_base, actual] pairs),
+    ``base_quarter_idx`` (local-day quarter index per pair), ``ratio_factor``
+    and ``n_expected``. Saving = sum of ``(|lp - actual| - |factor * lp -
+    actual|) * price[idx]``; quarters without a finite price are skipped and
+    below 90 % priced (or on a DST day, or without indices) the day is None.
+    """
+    return _per_quarter_saving(row, buy_prices)[0]
+
+
+def _alignment_fields(
+    alignment_by_day: Mapping[str, Mapping[str, Any]] | None, day: str
+) -> dict[str, Any]:
+    src = (alignment_by_day or {}).get(day)
+    if not isinstance(src, Mapping):
+        return {}
+    return {
+        k: src[k]
+        for k in ("base_quarters", "base_quarter_idx", "n_expected")
+        if k in src
+    }
+
+
 def indicative_eur_block(
     rows: Iterable[Mapping[str, Any]],
     window_days: Sequence[str],
     forecast_load_eur: Mapping[str, Any] | None,
     mean_price_by_day: Mapping[str, Any] | None = None,
+    buy_prices_by_day: Mapping[str, Any] | None = None,
+    alignment_by_day: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Per-window-day indicative euro effect; read-only, never raises.
 
     With ``mean_price_by_day`` every day also carries the price-based figure
     (``mean_price_eur_per_kwh``, ``saving_eur_price_based``) and the block its
-    total; without it the output is unchanged.
+    total; without it the output is unchanged. With ``buy_prices_by_day`` and
+    ``alignment_by_day`` (the closed-day alignment rows) every day also carries
+    ``saving_eur_per_quarter`` and ``quarters_priced``, and the block the
+    window total and an annualised figure (total / priced days * 365).
     """
     by_day: dict[str, Mapping[str, Any]] = {}
     try:
@@ -687,6 +968,19 @@ def indicative_eur_block(
                 if day in by_day
                 else None
             )
+        if buy_prices_by_day is not None:
+            merged = (
+                {**by_day[day], **_alignment_fields(alignment_by_day, day)}
+                if day in by_day
+                else None
+            )
+            saving_q, n_priced = (
+                _per_quarter_saving(merged, buy_prices_by_day.get(day))
+                if merged is not None
+                else (None, 0)
+            )
+            entry["saving_eur_per_quarter"] = saving_q
+            entry["quarters_priced"] = n_priced
         days.append(entry)
     savings = [d["saving_eur"] for d in days if d["saving_eur"] is not None]
     out: dict[str, Any] = {
@@ -702,4 +996,16 @@ def indicative_eur_block(
         ]
         out["price_based_label"] = "indicative, price-weighted"
         out["total_saving_eur_price_based"] = round(sum(priced), 4) if priced else None
+    if buy_prices_by_day is not None:
+        per_q = [
+            d["saving_eur_per_quarter"]
+            for d in days
+            if d["saving_eur_per_quarter"] is not None
+        ]
+        total_q = round(sum(per_q), 4) if per_q else None
+        out["per_quarter_label"] = "indicative"
+        out["total_saving_eur_per_quarter"] = total_q
+        out["annualised_eur_per_quarter"] = (
+            round(total_q / len(per_q) * 365, 2) if per_q else None
+        )
     return out

@@ -241,6 +241,7 @@ def test_settlement_7d_days_lists_every_window_day_with_reason() -> None:
         "delta_eur": 0.2,
         "coverage": 1.0,
         "reason": None,
+        "components": None,
     }
     for day, reason in ((d2, "no_coverage"), (d3, "not_settled")):
         assert day["reason"] == reason
@@ -336,3 +337,123 @@ def test_input_build_failed_is_a_serialisable_copy_of_the_summary_list() -> None
     block["input_build_failed"].append("x")
     assert _boiler_plan_report(coord)["input_build_failed"] == ["boiler", "ev"]
     json.dumps(block["input_build_failed"])
+
+
+def test_settlement_7d_days_export_components_and_legacy_day_is_null() -> None:
+    """#4900 AC-2/AC-4: fixed numeric key set per day; a legacy day gives None."""
+    from custom_components.alpha_ems_manager.storage import BOILER_COMPONENT_KEYS
+
+    comps = dict.fromkeys(BOILER_COMPONENT_KEYS, 0.5)
+    rows = {
+        "2026-12-01": {
+            "boiler_settlement": {
+                **_settlement(2.0, 3.0),
+                "components": {**comps, "extra": 7.0, "draw": "x"},
+            }
+        },
+        "2026-12-02": {"boiler_settlement": _settlement(2.0, 3.0)},
+        "2026-12-03": {"boiler_settlement": {"coverage": None, "reason": "no_plan"}},
+    }
+    block = _boiler_plan_report(_with_store(_coord(SIGNAL), rows))["settlement_7d"]
+    d1, d2, d3 = block["days"]
+    assert set(d1["components"]) == set(BOILER_COMPONENT_KEYS)
+    assert d1["components"]["heat_pump"] == 0.5
+    assert d1["components"]["draw"] is None  # non-numeric becomes None
+    assert d2["components"] is None and d3["components"] is None
+    assert block["planned_kwh_avg"] == pytest.approx(2.0)  # totals unchanged
+
+
+def _readback_coord(*, service: bool, attrs, last_result=None):
+    coord = _coord(SIGNAL)
+    coord.entry.options = {**SIGNAL, "boiler_device": "water_heater.boiler"}
+    coord.hass.services = SimpleNamespace(has_service=lambda d, s: service)
+    coord.hass.states = SimpleNamespace(
+        get=lambda eid: (
+            None
+            if attrs is None or eid != "water_heater.boiler"
+            else SimpleNamespace(state="heat", attributes=attrs)
+        )
+    )
+    coord.ems_shadow.boiler_write.last_result = last_result
+    return coord
+
+
+def test_readback_capability_is_shown_before_any_write() -> None:
+    coord = _readback_coord(service=True, attrs={"temperature": 45.0})
+    assert coord.ems_shadow.boiler_write.last_written_c is None
+    block = _boiler_plan_report(coord)["readback_capability"]
+    assert block == {
+        "service_available": True,
+        "temperature_attribute_readable": True,
+        "last_read_c": 45.0,
+        "last_verify_status": None,
+    }
+    json.dumps(block)
+
+
+def test_readback_capability_reports_missing_service_or_attribute() -> None:
+    block = _boiler_plan_report(_readback_coord(service=False, attrs={}))[
+        "readback_capability"
+    ]
+    assert block["service_available"] is False
+    assert block["temperature_attribute_readable"] is False
+    assert block["last_read_c"] is None
+    gone = _boiler_plan_report(_readback_coord(service=True, attrs=None))
+    assert gone["readback_capability"]["temperature_attribute_readable"] is False
+
+
+def test_readback_capability_shows_the_last_verify_status() -> None:
+    last = SimpleNamespace(status="verify_failed")
+    coord = _readback_coord(service=True, attrs={"temperature": 40}, last_result=last)
+    assert _boiler_plan_report(coord)["readback_capability"]["last_verify_status"] == (
+        "verify_failed"
+    )
+
+
+def test_readback_capability_never_raises_on_a_bare_coordinator() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _boiler_readback_capability,
+    )
+
+    assert _boiler_readback_capability(SimpleNamespace()) == {
+        "service_available": None,
+        "temperature_attribute_readable": None,
+        "last_read_c": None,
+        "last_verify_status": None,
+    }
+
+
+def test_other_writer_seen_and_yield_windows_exported_to_the_check() -> None:
+    """#4905 AC-4: the check gets a real count; the block shows other_writer_seen."""
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _boiler_other_writer,
+        _boiler_shadow_exit_checks,
+    )
+    from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
+
+    shadow = ShadowRunner()
+    block = _boiler_other_writer(shadow)
+    assert block == {"yield_windows_7d": 0, "other_writer_seen": False}
+    check = {
+        c["name"]: c for c in _boiler_shadow_exit_checks(_coord(SIGNAL), shadow, {})
+    }["other_writer"]
+    assert check["status"] == "ok" and check["evidence"]["yield_windows_7d"] == 0
+
+    now = dt_util.utcnow()
+    shadow.boiler_write.note_yield_open(now - timedelta(days=1))
+    shadow.boiler_write.note_yield_close(now - timedelta(hours=20))
+    block = _boiler_other_writer(shadow)
+    assert block == {"yield_windows_7d": 1, "other_writer_seen": True}
+    check = {
+        c["name"]: c for c in _boiler_shadow_exit_checks(_coord(SIGNAL), shadow, {})
+    }["other_writer"]
+    assert check["status"] == "missing" and check["evidence"]["yield_windows_7d"] == 1
+    json.dumps(block)
+    assert _boiler_other_writer(None) == {
+        "yield_windows_7d": None,
+        "other_writer_seen": None,
+    }

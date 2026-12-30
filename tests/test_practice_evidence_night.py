@@ -1,8 +1,8 @@
-"""The practice evidence shortfall check (#5089) never changes the plan.
+"""The practice evidence partial-discharge check (#5089, D-0558) never changes the plan.
 
 Mode: shadow. The same synthetic night problem gives the same battery charge,
 discharge and hold rows and the same reserve before and after the diagnostics
-``practice_evidence_block`` has judged shortfall quarters.
+``practice_evidence_block`` has judged partial (shortfall) quarters.
 """
 
 from __future__ import annotations
@@ -35,7 +35,8 @@ def test_night_plan_identical_after_practice_evidence_block() -> None:
     )
     block = practice_evidence_block(coordinator)
     after = build_and_solve(_night_problem(wear))
-    assert [e["kind"] for e in block["events"]] == ["planned_discharge_shortfall"]
+    assert [e["kind"] for e in block["events"]] == ["planned_discharge_partial"]
+    assert block["events"][0]["evidence"]["shortfall_kwh"] == 2.16
     (blk,) = block["discharge_blocks"]
     assert blk["shortfall_kwh"] == 2.16
     assert blk["passed"] is False

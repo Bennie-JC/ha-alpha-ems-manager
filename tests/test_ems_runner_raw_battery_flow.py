@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
 from custom_components.alpha_ems_manager.const import MIN_QUARTER_COVERAGE
+from custom_components.alpha_ems_manager.ems.insight import (
+    battery_inventory_buckets as buckets,
+)
+from custom_components.alpha_ems_manager.ems.insight.battery_flow_allocation import (
+    build_allocation_record,
+)
 from custom_components.alpha_ems_manager.ems.insight.battery_flow_meter import (
     BatteryFlowMeter,
 )
@@ -212,3 +220,236 @@ async def test_history_row_takes_the_p1_net_of_the_same_slot(
     assert row["grid_net_kwh"] == pytest.approx(kwh)
     assert row["grid_net_source"] == source
     assert row["grid_net_sample_mean_kwh"] == pytest.approx(0.025)
+
+
+# --- grid-charge gap (#4947): one test per candidate cause -------------------
+
+from custom_components.alpha_ems_manager.ems_purchase_value_store import (  # noqa: E402
+    PurchaseValueStore,
+)
+
+_STEP = timedelta(minutes=15)
+_G0 = datetime(2030, 1, 1, 10, 0, tzinfo=UTC)
+_CHARGE_KWH = 1.0  # per charged quarter of the synthetic day
+
+
+class _GapDay:
+    """A runner, meter, stores and a synthetic inverter counter for one day."""
+
+    def __init__(self, charged: set[int], soc_percent: float | None = 50.0) -> None:
+        self.runner = ShadowRunner()
+        self.meter = BatteryFlowMeter(UTC)
+        self.store = PurchaseValueStore(MagicMock(), "e")
+        self.store._mark_dirty = lambda: None
+        self.evidence = EmsEvidenceStore(MagicMock(), "e", now=lambda: _G0)
+        self.evidence.schedule_save = lambda: None
+        self.soc_percent = soc_percent
+        self.coord = SimpleNamespace(
+            purchase_value_store=self.store,
+            evidence_store=self.evidence,
+            config=SimpleNamespace(battery_capacity_kwh=10.0),
+            read_soc_percent=lambda: self.soc_percent,
+        )
+        self.charged = charged
+        #: the synthetic inverter counter: kWh grid-charged over the day
+        self.counter_kwh = _CHARGE_KWH * len(charged)
+
+    def feed_meter(self, quarter_index: int) -> None:
+        watts = 4000.0 if quarter_index in self.charged else 0.0
+        start = _G0 + quarter_index * _STEP
+        for minute in range(15):
+            self.meter.add_sample(start + timedelta(minutes=minute), watts)
+        self.meter.add_sample(start + _STEP, 0.0)
+
+    def refresh(self, quarter_index: int) -> None:
+        """A refresh inside quarter ``quarter_index`` (closes the one before)."""
+        now = _G0 + quarter_index * _STEP + timedelta(minutes=1)
+        self.runner._feed_purchase_value(self.coord, now, None, {}, self.meter, UTC)
+
+    def entries(self) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        for day in self.evidence.days():
+            section = (self.evidence.get_day(day) or {}).get("battery_allocation")
+            out.update((section or {}).get("quarters") or {})
+        return out
+
+    def register_kwh(self) -> float:
+        return sum(e.get("grid_charge_kwh") or 0.0 for e in self.entries().values())
+
+
+@pytest.fixture
+def grid_charge_gap_day() -> _GapDay:
+    """Synthetic day shaped like the 29-12 finding: 4 charged quarters, one
+    of them closed while the refresh loop was stalled for more than 4 quarters."""
+    day = _GapDay(charged={1, 2, 3, 5})
+    day.runner._pv_first_quarter = _G0
+    for index in range(14):
+        day.feed_meter(index)
+    return day
+
+
+def _key(index: int) -> str:
+    return (_G0 + index * _STEP).strftime("%H:%M")
+
+
+def test_candidate_b_gap_beyond_catchup_window_is_recovered_from_the_meter(
+    grid_charge_gap_day: _GapDay,
+) -> None:
+    day = grid_charge_gap_day
+    for index in (2, 3, 4):  # closes quarters 1, 2, 3
+        day.refresh(index)
+    day.refresh(13)  # the loop stalled: quarters 4..8 are beyond the window
+    entries = day.entries()
+    # The charged quarter 5 lies beyond the window: its metered grid charge is kept.
+    assert entries[_key(5)]["grid_charge_kwh"] == pytest.approx(_CHARGE_KWH, abs=0.01)
+    assert "catchup_window_exceeded" in entries[_key(5)]["reason"]
+    assert entries[_key(5)]["battery_to_house_kwh"] is None  # never 0
+    assert day.register_kwh() == pytest.approx(day.counter_kwh, rel=0.03)
+    for index in (4, 6, 7):  # nothing charged: figure 0 is metered, reason stays
+        assert "catchup_window_exceeded" in entries[_key(index)]["reason"]
+
+
+def test_candidate_b_stalled_charged_quarter_is_recovered_with_a_reason() -> None:
+    day = _GapDay(charged={1, 2})
+    day.runner._pv_first_quarter = _G0
+    for index in range(10):
+        day.feed_meter(index)
+    day.refresh(2)  # books quarter 1
+    day.refresh(9)  # quarter 2 is more than 4 quarters before quarter 8
+    assert day.register_kwh() == pytest.approx(day.counter_kwh, rel=0.03)
+    entry = day.entries()[_key(2)]
+    assert "catchup_window_exceeded" in entry["reason"]
+    assert entry["grid_charge_kwh"] == pytest.approx(_CHARGE_KWH, abs=0.01)
+
+
+def test_catchup_recovery_is_idempotent_and_never_feeds_the_store() -> None:
+    day = _GapDay(charged={1, 2})
+    day.runner._pv_first_quarter = _G0
+    for index in range(10):
+        day.feed_meter(index)
+    day.refresh(2)
+    day.refresh(9)
+    first = dict(day.entries())
+    last_quarter = day.store.last_quarter
+    day.runner._record_skipped(
+        day.coord,
+        _G0 + _STEP,
+        _G0 + 3 * _STEP,
+        UTC,
+        "catchup_window_exceeded",
+        day.meter,
+        consume_share=True,
+    )
+    assert day.entries() == first  # same sums, no duplicate keys
+    assert len(day.entries()) == len(first)
+    assert day.store.last_quarter == last_quarter  # inventory untouched
+
+
+def test_candidate_c_restart_with_unknown_soc_recovers_charge_with_a_reason() -> None:
+    day = _GapDay(charged={1, 2})
+    day.store._verified = False  # restart: no valid SoC yet
+    day.coord.config.battery_capacity_kwh = 0.0
+    day.runner._pv_first_quarter = _G0
+    for index in range(5):
+        day.feed_meter(index)
+    for index in (2, 3, 4):
+        day.refresh(index)  # SoC unknown: verify_soc stays False
+    assert day.store.last_quarter is None  # the store was not fed
+    assert day.register_kwh() == pytest.approx(day.counter_kwh, rel=0.03)
+    for index in (1, 2):
+        entry = day.entries()[_key(index)]
+        assert "soc_unverified" in entry["reason"]
+        assert entry["grid_charge_kwh"] == pytest.approx(_CHARGE_KWH, abs=0.01)
+        assert entry["battery_to_grid_kwh"] is None
+    day.coord.config.battery_capacity_kwh = 10.0
+    day.refresh(5)  # SoC known again: the window books what it still can
+    assert day.store.last_quarter is not None
+    assert day.register_kwh() == pytest.approx(day.counter_kwh, rel=0.03)
+
+
+def test_candidate_d_refused_feed_quarter_has_a_reason_record() -> None:
+    day = _GapDay(charged={1})
+    day.runner._pv_first_quarter = _G0
+    day.feed_meter(1)
+    day.feed_meter(2)
+    day.store.feed_quarter = lambda *a, **k: False
+    day.refresh(2)
+    entry = day.entries()[_key(1)]
+    assert entry["reason"] == "not_fed"
+    assert entry["grid_charge_kwh"] is None
+    assert entry["pv_charge_kwh"] is None
+
+
+def _key_utc(index: int) -> str:
+    return (_G0 + index * _STEP).isoformat()
+
+
+def test_candidate_d_refused_quarter_keeps_an_existing_real_record() -> None:
+    day = _GapDay(charged={1})
+    day.runner._pv_first_quarter = _G0
+    for index in range(3):
+        day.feed_meter(index)
+    day.refresh(2)
+    real = dict(day.entries()[_key(1)])
+    assert real["grid_charge_kwh"] == pytest.approx(_CHARGE_KWH, abs=0.01)
+    day.store.feed_quarter = lambda *a, **k: False
+    day.store._last_quarter = _key_utc(0)  # quarter 1 is fed again and refused
+    day.refresh(2)
+    assert day.entries()[_key(1)] == real  # no loss: the reason did not overwrite
+
+
+def test_candidate_e_coverage_zero_quarter_loses_energy_with_a_reason() -> None:
+    day = _GapDay(charged={1})
+    day.runner._pv_first_quarter = _G0
+    for index in range(3):
+        day.feed_meter(index)
+    real = day.meter.closed_quarter(_G0 + _STEP)
+    assert real is not None
+    blind = replace(real, coverage=0.0)  # the meter saw nothing of the quarter
+    day.meter.closed_quarter = lambda start: blind if start == _G0 + _STEP else None
+    day.refresh(2)
+    entry = day.entries()[_key(1)]
+    assert entry["grid_charge_kwh"] is None
+    assert entry["charge_dc_kwh"] is None
+    assert "no_meter_coverage" in entry["reason"]
+    assert day.register_kwh() < day.counter_kwh  # energy lost, with a reason
+
+
+def test_candidate_e_unknown_share_keeps_charge_but_no_grid_charge() -> None:
+
+    record = build_allocation_record(
+        _G0, 1.0, None, 0.0, buckets.BucketState(), 0.0, 0.2, 0.1
+    )
+    assert record["charge_dc_kwh"] == 1.0
+    assert record["grid_charge_kwh"] is None  # energy not in the register
+    assert "unknown_grid_share" in record["reason"]
+
+
+def test_runner_always_provides_a_share_so_the_register_is_complete() -> None:
+    day = _GapDay(charged={1})
+    day.runner._pv_first_quarter = _G0
+    for index in range(3):
+        day.feed_meter(index)
+    day.refresh(2)
+    entry = day.entries()[_key(1)]
+    assert entry["grid_charge_kwh"] == pytest.approx(_CHARGE_KWH, abs=0.01)
+    assert day.register_kwh() == pytest.approx(day.counter_kwh, abs=0.01)  # no loss
+
+
+def test_candidate_a_unknown_flow_quarter_is_a_gap_only_with_none_fields() -> None:
+    day = _GapDay(charged={1})
+    day.runner._pv_first_quarter = _G0
+    day.feed_meter(0)  # quarter 1 was never metered after the run started
+    day.refresh(2)
+    entry = day.entries()[_key(1)]
+    assert entry["reason"] == "unknown_flow"
+    assert all(
+        entry[k] is None
+        for k in (
+            "grid_charge_kwh",
+            "pv_charge_kwh",
+            "battery_to_grid_kwh",
+            "battery_to_house_kwh",
+        )
+    )
+    assert day.register_kwh() < day.counter_kwh  # energy lost, with a reason

@@ -17,7 +17,12 @@ from typing import Any
 
 from .. import const
 from .profile_stub import DeviceView, InstallationProfile
-from .titles import DECISION_REASON_CODES, TitleLookup, title_lookup
+from .titles import (
+    DECISION_NOT_EXECUTABLE_CODES,
+    DECISION_REASON_CODES,
+    TitleLookup,
+    title_lookup,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -88,6 +93,10 @@ EXPLANATION_ATTRS = (
     "reasons",
     "text_full_en",
     "text_full_nl",
+    "executed_action",
+    "executed_reason",
+    "planned_action",
+    "plan_differs",
 )
 #: Number of planned actions listed.
 UPCOMING_ACTIONS = 8
@@ -131,7 +140,22 @@ _DECISION_TEMPLATE = """\
 
 {% set action_texts = {@ACTION_TEXTS@} -%}
 {% set act = state_attr('@E@', 'action') -%}
+{% set differs = state_attr('@E@', 'plan_differs') is sameas true -%}
+{% set exe = state_attr('@E@', 'executed_action') -%}
+{% set exe_codes = {@EXECUTED_REASONS@} -%}
+{% set exe_code = state_attr('@E@', 'executed_reason') -%}
+{% set plan = state_attr('@E@', 'planned_action') or act -%}
+{% if differs and exe -%}
+{% set exe_text = action_texts[exe] if exe in action_texts else exe -%}
+{% set why = exe_codes[exe_code] if exe_code in exe_codes -%}
+{% set why = why or '@REASON_OTHER@ (' ~ exe_code ~ ')' -%}
+**@LABEL_ACTION@:** {{ exe_text }}{% if exe_code %}: @EXECUTED_PREFIX@ {{ why }}\
+{% endif %}
+
+@PLANNED_LINE@ {{ action_texts[plan] if plan in action_texts else plan }}
+{%- else -%}
 **@LABEL_ACTION@:** {{ action_texts[act] if act in action_texts else act }}
+{%- endif %}
 {% set full = state_attr('@E@', '@FULL_ATTR@') -%}
 {% if full is string and full | trim != '' and full | trim != states('@E@') | trim -%}
 
@@ -139,6 +163,7 @@ _DECISION_TEMPLATE = """\
 {% endif -%}
 @NOW@
 {% set reason_texts = {@REASON_TEXTS@} -%}
+{% set values = {@VALUES@} -%}
 {% set held = state_attr('@E@', 'held_at_reserve') -%}
 {% set ba = state_attr('@E@', 'best_alternative') -%}
 {% set bb = state_attr('@E@', 'best_alternative_benefit_eur') -%}
@@ -169,24 +194,49 @@ _DECISION_TEMPLATE = """\
 **@LABEL_BENEFIT@:** {% if b is number %}{{ '%.2f' | format(b) }} EUR
 {%- else %}@NOT_CALC@ ({{ reason_text }}){% endif %}
 
-**@LABEL_MODE@:** {{ state_attr('@E@', 'recovery_mode') | default('-', true) }}
+**@LABEL_MODE@:** {% set v = state_attr('@E@', 'recovery_mode') -%}
+{{ '-' if v is none or v == '' else (values[v] if v in values else v) }}
 
-**@LABEL_LEVEL@:** {{ state_attr('@E@', 'reserve_level') | default('-', true) }}
+**@LABEL_LEVEL@:** {% set v = state_attr('@E@', 'reserve_level') -%}
+{{ '-' if v is none or v == '' else (values[v] if v in values else v) }}
 
-**@LABEL_SOURCE@:** {{ state_attr('@E@', 'level_source') | default('-', true) }}
+**@LABEL_SOURCE@:** {% set v = state_attr('@E@', 'level_source') -%}
+{{ '-' if v is none or v == '' else (values[v] if v in values else v) }}
 @REASON@"""
 
 #: Reserve floor card (F-200): the one floor and the rule that set it, read from
 #: the decision explanation; an unreported value shows a reason text, never a
 #: bare unknown.
 _FLOOR_TEMPLATE = """\
+{% set values = {@VALUES@} -%}
 {% set lvl = state_attr('@E@', 'reserve_level') -%}
 {% if lvl is none or lvl == '' -%}
 @UNAVAILABLE@
 {%- else -%}
-**@LABEL_LEVEL@:** {{ lvl }}
+**@LABEL_LEVEL@:** {{ values[lvl] if lvl in values else lvl }}
 
-**@LABEL_RULE@:** {{ state_attr('@E@', 'level_source') | default('-', true) }}
+**@LABEL_RULE@:** {% set v = state_attr('@E@', 'level_source') -%}
+{{ '-' if v is none or v == '' else (values[v] if v in values else v) }}
+{%- set rb = state_attr('@E@', 'reserve_readback_pct') %}
+{%- if rb is number %}
+
+**@LABEL_READBACK@:** {{ rb | round(0) | int }} %
+{%- endif %}
+@EMERGENCY@
+{%- set wf = state_attr('@E@', 'write_floor_pct') %}
+{%- if wf is number %}
+
+**@LABEL_WRITE_FLOOR@:** {{ wf | round(0) | int }} %
+{%- endif %}
+{%- endif %}"""
+
+#: Emergency reserve line of the reserve floor card: a number only; the sensor is
+#: unavailable while the emergency reserve is off, then the line is left out.
+_FLOOR_EMERGENCY_LINE = """\
+{%- set em = states('@R@') | float(none) %}
+{%- if em is number %}
+
+**@LABEL_EMERGENCY@:** {{ em | round(0) | int }} %
 {%- endif %}"""
 
 #: Recovery card (#1880): mode, level and source of the decision explanation and
@@ -194,11 +244,15 @@ _FLOOR_TEMPLATE = """\
 #: reserve sensor is unavailable while the emergency reserve is off; a raised
 #: reserve is a level above ``normal`` and ``winter``.
 _RECOVERY_TEMPLATE = """\
-**@LABEL_MODE@:** {{ state_attr('@E@', 'recovery_mode') | default('-', true) }}
+{% set values = {@VALUES@} -%}
+**@LABEL_MODE@:** {% set v = state_attr('@E@', 'recovery_mode') -%}
+{{ '-' if v is none or v == '' else (values[v] if v in values else v) }}
 
-**@LABEL_LEVEL@:** {{ state_attr('@E@', 'reserve_level') | default('-', true) }}
+**@LABEL_LEVEL@:** {% set v = state_attr('@E@', 'reserve_level') -%}
+{{ '-' if v is none or v == '' else (values[v] if v in values else v) }}
 
-**@LABEL_SOURCE@:** {{ state_attr('@E@', 'level_source') | default('-', true) }}
+**@LABEL_SOURCE@:** {% set v = state_attr('@E@', 'level_source') -%}
+{{ '-' if v is none or v == '' else (values[v] if v in values else v) }}
 
 {% if states('@R@') in ['unknown', 'unavailable', 'none', ''] -%}
 @OFF@
@@ -208,11 +262,56 @@ _RECOVERY_TEMPLATE = """\
 @RAISED@
 {%- endif %}"""
 
+#: Machine codes of the missing-payback/return reasons that have a localised
+#: card text (``payback_reason_<code>`` titles). Any other code falls back to
+#: the sensor's published ``unavailable_reason_text``.
+_PAYBACK_REASON_CODES: tuple[str, ...] = (
+    "no_investment_configured",
+    "no_realised_benefit",
+    "battery_investment_not_configured",
+    "no_realised_source",
+    "insufficient_history",
+)
+
+
+def _payback_reason_map(t: TitleLookup) -> str:
+    """Jinja dict body mapping each payback reason code to its localised text."""
+    return ", ".join(
+        f"'{c}': '{t('payback_reason_' + c)}'" for c in _PAYBACK_REASON_CODES
+    )
+
+
+#: Machine codes printed raw by the recovery, floor and decision cards
+#: (``value_<code>`` titles): recovery modes, reserve risk levels, level
+#: sources and the decision actions that can appear through the same dict.
+_VALUE_CODES: tuple[str, ...] = (
+    "normal",
+    "winter",
+    "elevated",
+    "storm",
+    "announced",
+    "elevated_risk",
+    "outage_imminent",
+    "fresh",
+    "last_good",
+    "fallback",
+    "hold",
+    "charge_cheap_vs_future",
+)
+
+
+def _value_map(t: TitleLookup) -> str:
+    """Jinja dict body mapping each display value code to its localised text."""
+    return ", ".join(f"'{c}': '{t('value_' + c)}'" for c in _VALUE_CODES)
+
+
 #: One row of the payback card: the value in years, or the reason the sensor
 #: publishes while the payback cannot be computed (never a bare unknown).
 _PAYBACK_ROW = (
+    "{% set rt = {@REASON_MAP@} -%}"
     "**@LABEL@:** {% if states('@E@') in ['unknown', 'unavailable', 'none', ''] -%}"
-    "{{ state_attr('@E@', 'unavailable_reason_text') "
+    "{{ rt.get(state_attr('@E@', 'unavailable_reason')) "
+    "| default(state_attr('@E@', 'unavailable_reason_text'), true) "
     "| default(state_attr('@E@', 'unavailable_reason'), true) "
     "| default('@NO_REASON@', true) }}"
     "{%- else -%}{{ states('@E@') }} @YEARS@{%- endif %}"
@@ -228,16 +327,38 @@ _PAYBACK_ROWS: tuple[tuple[str, str, str | None], ...] = (
     (const.SENSOR_PAYBACK_HEAT_PUMP, "payback_heat_pump", "has_heating_cooling"),
 )
 
+#: One row of the expected-EV card: the value, else the EV status text (not
+#: connected / charger delivers no data), else the reason text.
+_EV_ROW = (
+    "**@LABEL@:** {% if states('@E@') in ['unknown', 'unavailable', 'none', ''] -%}"
+    "{{ state_attr('@E@', 'status_text') "
+    "| default(state_attr('@E@', 'unavailable_reason_text'), true) "
+    "| default(state_attr('@E@', 'unavailable_reason'), true) "
+    "| default('@NO_REASON@', true) }}"
+    "{%- else -%}{{ states('@E@') }} @YEARS@{%- endif %}"
+)
+
+#: Source kind suffix of an expected-EV row (``source_kind`` attribute).
+_EV_SOURCE_SUFFIX = (
+    "{% set k = state_attr('@E@', 'source_kind') -%}"
+    "{% if k == 'plan' %} ({{ '@PLAN@' }})"
+    "{%- elif k == 'user_set' %} ({{ '@USER_SET@' }})"
+    "{%- elif k == 'history' %} ({{ '@HISTORY@' }})"
+    "{%- endif %}"
+)
+
 #: One value of the investment card: a sensor attribute, or while it is unknown
 #: the reason the sensor reports (``@REASON@`` attribute first, then the sensor's
 #: reason text, then a fixed line). The card never computes or substitutes an amount.
 _INVEST_VALUE = (
     "{% set v = state_attr('@E@', '@ATTR@') -%}"
     "{% if v is none -%}"
-    "{{ state_attr('@E@', '@REASON@') "
+    "{% set rt = {@REASON_MAP@} -%}"
+    "{{ rt.get(state_attr('@E@', '@REASON@')) "
+    "| default(rt.get(state_attr('@E@', 'unavailable_reason')), true) "
     "| default(state_attr('@E@', 'unavailable_reason_text'), true) "
     "| default('@NO_REASON@', true) }}"
-    "{%- else -%}{{ v }}@UNIT@{%- endif %}"
+    "{%- else -%}{{ @FORMAT@ }}{%- endif %}"
 )
 
 #: Investment cards: sensor key, title key and the profile flag the component needs.
@@ -247,24 +368,49 @@ _INVESTMENT_CARDS: tuple[tuple[str, str, str], ...] = (
     (const.SENSOR_PAYBACK_BOILER, "card_investment_boiler", "has_boiler"),
 )
 
-#: Realised rows: label key, attribute, unit (reason: ``annual_return_reason``).
+#: Realised rows: label key, attribute, kind (``eur``, ``pct`` or ``years``).
+#: Reason attribute: ``annual_return_reason``.
 _INVEST_REALISED: tuple[tuple[str, str, str], ...] = (
-    ("invest_net_saving", "realised_net_saving_eur", " EUR"),
-    ("invest_recovered", "recovered_pct", " %"),
-    ("invest_annual_return", "annual_return_pct_realised", " %"),
+    ("invest_net_saving", "realised_net_saving_eur", "eur"),
+    ("invest_recovered", "recovered_pct", "pct"),
+    ("invest_annual_return", "annual_return_pct_realised", "pct"),
 )
 
 #: Forecast rows. Reason attribute is ``forecast_reason``.
 _INVEST_FORECAST: tuple[tuple[str, str, str], ...] = (
-    ("invest_remaining", "forecast_remaining_payback_years", " @YEARS@"),
-    ("invest_annual_return", "forecast_annual_return_pct", " %"),
+    ("invest_remaining", "forecast_remaining_payback_years", "years"),
+    ("invest_annual_return", "forecast_annual_return_pct", "pct"),
 )
+
+
+def _number_expr(expr: str, decimals: int, lang: str) -> str:
+    """Jinja expression that rounds ``expr`` to ``decimals`` decimals.
+
+    A number (not a boolean) becomes ``7.5`` in English and ``7,5`` in Dutch (the
+    dot is swapped for a comma). Anything else passes through unchanged. A real 0
+    is a number. Display only.
+    """
+    text = f"'{{:.{decimals}f}}'.format({expr})"
+    if lang == "nl":
+        text += ".replace('.', ',')"
+    return f"({text} if ({expr} is number and {expr} is not boolean) else {expr})"
+
+
+def _invest_format_expr(kind: str, t: TitleLookup) -> str:
+    """Jinja expression for the value ``v`` of one investment row (display only)."""
+    lang = t("number_locale")
+    if kind == "eur":
+        return _money_expr("v", lang)
+    number = _number_expr("v", 1, lang)
+    suffix = " %" if kind == "pct" else f" {t('payback_years')}"
+    text = f"({number} ~ '{suffix}')"
+    return f"({text} if (v is number and v is not boolean) else v)"
 
 
 def _investment_card(entity: str, component: str, t: TitleLookup) -> dict[str, Any]:
     """One component: investment, then labelled realised and forecast blocks."""
 
-    def row(label: str, attr: str, unit: str, reason: str) -> str:
+    def row(label: str, attr: str, kind: str, reason: str) -> str:
         value = _fill(
             _INVEST_VALUE,
             {
@@ -272,22 +418,23 @@ def _investment_card(entity: str, component: str, t: TitleLookup) -> dict[str, A
                 "ATTR": attr,
                 "REASON": reason,
                 "NO_REASON": t("payback_no_reason"),
-                "UNIT": unit.replace("@YEARS@", t("payback_years")),
+                "REASON_MAP": _payback_reason_map(t),
+                "FORMAT": _invest_format_expr(kind, t),
             },
         )
         return f"- {t(label)}: {value}"
 
     blocks = [
-        row("invest_total", "investment_eur", " EUR", "annual_return_reason"),
+        row("invest_total", "investment_eur", "eur", "annual_return_reason"),
         f"**{t('invest_realised')}**\n"
         + "\n".join(
-            row(lbl, attr, unit, "annual_return_reason")
-            for lbl, attr, unit in _INVEST_REALISED
+            row(lbl, attr, kind, "annual_return_reason")
+            for lbl, attr, kind in _INVEST_REALISED
         ),
         f"**{t('invest_forecast')}**\n"
         + "\n".join(
-            row(lbl, attr, unit, "forecast_reason")
-            for lbl, attr, unit in _INVEST_FORECAST
+            row(lbl, attr, kind, "forecast_reason")
+            for lbl, attr, kind in _INVEST_FORECAST
         ),
     ]
     return {
@@ -325,19 +472,50 @@ _SIX_FIGURE_SCOPES: tuple[tuple[str, str], ...] = (
     ("lifetime", "six_period_lifetime"),
 )
 
-#: One cell: the attribute (a real 0 or 0.0 included), else its reason, else
-#: ``-``. Only None falls back, so no ``default(.., true)``. A today value is
-#: followed by a "not final" marker (``@NF@``); a reason text needs none.
-_SIX_FIGURE_VALUE = (
-    "{% set v = state_attr('@E@', '@SCOPE@_@FIGURE@') %}"
-    "{{ v if v is not none else "
-    "(state_attr('@E@', '@SCOPE@_@FIGURE@_reason') or '-') }}"
-)
-_SIX_FIGURE_TODAY_VALUE = (
-    "{% set v = state_attr('@E@', 'today_@FIGURE@') %}"
-    "{{ (v ~ ' @NF@') if v is not none else "
-    "(state_attr('@E@', 'today_@FIGURE@_reason') or '-') }}"
-)
+
+def _money_expr(expr: str, lang: str) -> str:
+    """Jinja expression (no statements) that formats ``expr`` as euros.
+
+    A number (not a boolean) becomes ``€ 14,80`` in Dutch (decimal comma, dot as
+    thousands separator) and ``€ 14.80`` in English; a negative amount has the
+    sign in front of the euro sign (``-€ 3,46``) and a value that rounds to zero
+    shows ``€ 0,00``. Anything else (reason text, ``-``, None, a boolean) passes
+    through unchanged. Display only. Jinja has no thousands filter, so
+    ``str.format`` builds ``1,234.50`` and Dutch swaps the separators through a
+    ``_`` placeholder (no amount string contains ``_``).
+    """
+    amount = f"'{{:,.2f}}'.format({expr}|abs)"
+    if lang == "nl":
+        amount += ".replace(',', '_').replace('.', ',').replace('_', '.')"
+    sign = f"('-' if {expr}|round(2) < 0 else '')"
+    money = f"({sign} ~ '€ ' ~ {amount})"
+    return f"({money} if ({expr} is number and {expr} is not boolean) else {expr})"
+
+
+#: Short cell for a missing value (en dash); the legend names the reason.
+_DASH = "\u2013"
+
+
+def _six_cell_templates(lang: str) -> tuple[str, str]:
+    """The (period, today) cell templates for one language.
+
+    One cell: the attribute (a real 0 or 0.0 included), else an en dash. Only None
+    falls back, so no ``default(.., true)``. A number is shown as euros
+    (``_money_expr``). A today value is followed by a short marker (``@NF@``).
+    The cause of a missing value is not in the cell: the legend under the table
+    (``_six_legend``) explains it from the ``_reason_code`` attributes.
+    """
+    money = _money_expr("v", lang)
+    value = (
+        "{% set v = state_attr('@E@', '@SCOPE@_@FIGURE@') %}"
+        f"{{{{ {money} if v is not none else '{_DASH}' }}}}"
+    )
+    today = (
+        "{% set v = state_attr('@E@', 'today_@FIGURE@') %}"
+        f"{{{{ ({money} ~ ' @NF@') if v is not none else '{_DASH}' }}}}"
+    )
+    return value, today
+
 
 _RESERVE_STATUS_TEMPLATE = """\
 **@LABEL_LEVEL@:** {{ state_attr('@E@', 'level') | default('-', true) }}
@@ -493,9 +671,19 @@ _UPCOMING_TEMPLATE = (
     "{% endif %}\n{% endif %}{% endif %}\n{% endfor %}\n"
     + _RUN_LINE
     + "{% if ns.n == 0 %}@NONE@{% endif %}\n"
+    "@READBACK@"
     "{% set reserve = state_attr('@E@', '@RESERVE@') %}"
     "{% if reserve is number %}\n\n**@LABEL_RESERVE@:** "
     "{{ reserve | round(0) | int }} %{% endif %}"
+)
+
+#: Inverter reserve read-back line of the upcoming-actions card (#5062): only a
+#: number is shown; a missing or stale read-back hides the line. Never reads
+#: ``dispatch_soc``.
+_READBACK_LINE = (
+    "{% set rb = state_attr('@X@', 'reserve_readback_pct') %}"
+    "{% if rb is number %}\n\n**@LABEL_READBACK@:** "
+    "{{ rb | round(0) | int }} %{% endif %}"
 )
 
 
@@ -503,6 +691,65 @@ def _fill(template: str, values: dict[str, str]) -> str:
     for name, value in values.items():
         template = template.replace(f"@{name}@", value)
     return template
+
+
+#: Fixed legend reason codes (closed set of ``finance_cells``) and the title key
+#: of their legend sentence. ``missing_input:<field>`` has its own line.
+_SIX_LEGEND_CODES: tuple[str, ...] = (
+    "not_sealed_yet",
+    "no_sealed_day",
+    "no_value",
+    "unmapped",
+)
+_MISSING_INPUT_PREFIX = "missing_input:"
+#: Alias of a missing-input field name that is not a figure name.
+_SIX_FIELD_ALIASES: dict[str, str] = {"export_revenue_eur": "feed_in_revenue_eur"}
+
+
+def _six_legend(
+    entity: str,
+    t: TitleLookup,
+    figures: tuple[str, ...],
+    scopes: tuple[str, ...] | None = None,
+) -> str:
+    """One Jinja block: one legend line per distinct reason code of the table.
+
+    The codes of all cells are collected in one namespace (the loop is unrolled
+    here), so a code that occurs in several cells gives one line and a code that
+    does not occur gives none. ``scopes`` defaults to the six-figure periods.
+    """
+    if scopes is None:
+        scopes = tuple(scope for scope, _key in _SIX_FIGURE_SCOPES)
+    parts = ["{% set ns = namespace(codes=[]) %}"]
+    for figure in figures:
+        for scope in scopes:
+            parts.append(
+                f"{{% set c = state_attr('{entity}', "
+                f"'{scope}_{figure}_reason_code') %}}"
+                "{% if c and c not in ns.codes %}"
+                "{% set ns.codes = ns.codes + [c] %}{% endif %}"
+            )
+    labels = {f: t(f"six_{f}") for f in figures}
+    for alias, figure in _SIX_FIELD_ALIASES.items():
+        if figure in labels:
+            labels[alias] = labels[figure]
+    names = ", ".join(f"'{k}': '{v}'" for k, v in labels.items())
+    prefix_len = len(_MISSING_INPUT_PREFIX)
+    parts.append(f"{{% set names = {{{names}}} %}}")
+    parts.append("{% for c in ns.codes %}")
+    branches = []
+    for code in _SIX_LEGEND_CODES:
+        branches.append(f"c == '{code}' %}}\n\n_{t(f'six_reason_{code}')}_")
+    parts.append(
+        "{% if "
+        + "{% elif ".join(branches)
+        + f"{{% elif c.startswith('{_MISSING_INPUT_PREFIX}') %}}\n\n"
+        + "_{{ '"
+        + t("six_reason_missing_input")
+        + f"'.replace('{{label}}', names.get(c[{prefix_len}:], c[{prefix_len}:])) }}}}_"
+        + "{% endif %}{% endfor %}"
+    )
+    return "".join(parts)
 
 
 def _six_section(
@@ -516,12 +763,11 @@ def _six_section(
         f"|{head} |",
         "|" + "---|" * (len(_SIX_FIGURE_SCOPES) + 1),
     ]
+    cell_templates = _six_cell_templates(t("number_locale"))
     for figure in figures:
         cells = []
         for scope, _key in _SIX_FIGURE_SCOPES:
-            template = _SIX_FIGURE_VALUE
-            if scope == "today":
-                template = _SIX_FIGURE_TODAY_VALUE
+            template = cell_templates[1 if scope == "today" else 0]
             cells.append(
                 _fill(
                     template,
@@ -534,6 +780,7 @@ def _six_section(
                 )
             )
         lines.append(f"| {t(f'six_{figure}')} | " + " | ".join(cells) + " |")
+    lines.append(_six_legend(entity, t, figures))
     return "\n".join(lines)
 
 
@@ -577,27 +824,36 @@ _CMP_PERIODS: tuple[tuple[str, str, str, str], ...] = (
 )
 _CMP_BAR_WIDTH = 10
 
-#: One comparison row, single line. Numbers only: a missing value shows its
-#: reason (or ``-``) and gets no bar or difference. Bars are scaled to the larger
-#: absolute value of the pair (a zero maximum gives empty bars, no division);
-#: a negative value uses a lighter block. No ``default(.., true)``: a real 0 shows.
-_CMP_ROW = (
-    "{% set c = state_attr('@E@', '@CUR@_@FIGURE@') %}"
-    "{% set p = state_attr('@E@', '@PREV@_@FIGURE@') %}"
-    "{% set cn = c is number and c is not boolean %}"
-    "{% set pn = p is number and p is not boolean %}"
-    "{% set m = [(c | abs) if cn else 0, (p | abs) if pn else 0] | max %}"
-    "{% set cb = (((c | abs) / m * @W@) | round(0, 'ceil') | int) "
-    "if (cn and m > 0) else 0 %}"
-    "{% set pb = (((p | abs) / m * @W@) | round(0, 'ceil') | int) "
-    "if (pn and m > 0) else 0 %}"
-    "| @LABEL@ | "
-    "{{ c if cn else (state_attr('@E@', '@CUR@_@FIGURE@_reason') or '-') }} | "
-    "{{ p if pn else (state_attr('@E@', '@PREV@_@FIGURE@_reason') or '-') }} | "
-    "{{ ('%+.2f' | format(c - p)) if (cn and pn) else '-' }} | "
-    "{{ (('█' if c >= 0 else '▒') * cb) if cn else '-' }} | "
-    "{{ (('█' if p >= 0 else '▒') * pb) if pn else '-' }} |"
-)
+
+def _cmp_row(lang: str) -> str:
+    """One comparison row template for ``lang``, single line, five cells.
+
+    Numbers only: a missing value shows an en dash and gets no bar or difference
+    (the legend under the table names the reason from the ``_reason_code``
+    attributes). Amounts are euros (``_money_expr``); the difference is signed
+    (``+€ 4,80``, ``-€ 1,20``, ``€ 0,00`` when it rounds to zero). The bar shows
+    the current period only, scaled to the larger absolute value of the pair (a
+    zero maximum gives an empty bar, no division); a negative value uses a
+    lighter block. No ``default(.., true)``: a real 0 shows.
+    """
+    cur = _money_expr("c", lang)
+    prev = _money_expr("p", lang)
+    diff = _money_expr("d", lang)
+    return (
+        "{% set c = state_attr('@E@', '@CUR@_@FIGURE@') %}"
+        "{% set p = state_attr('@E@', '@PREV@_@FIGURE@') %}"
+        "{% set cn = c is number and c is not boolean %}"
+        "{% set pn = p is number and p is not boolean %}"
+        "{% set m = [(c | abs) if cn else 0, (p | abs) if pn else 0] | max %}"
+        "{% set cb = (((c | abs) / m * @W@) | round(0, 'ceil') | int) "
+        "if (cn and m > 0) else 0 %}"
+        "{% set d = (c - p) if (cn and pn) else 0 %}"
+        f"| @LABEL@ | {{{{ {cur} if cn else '{_DASH}' }}}} | "
+        f"{{{{ {prev} if pn else '{_DASH}' }}}} | "
+        f"{{{{ (('+' if d | round(2) > 0 else '') ~ {diff}) "
+        f"if (cn and pn) else '{_DASH}' }}}} | "
+        f"{{{{ (('█' if c >= 0 else '▒') * cb) if cn else '{_DASH}' }}}} |"
+    )
 
 
 def _comparison_table(
@@ -607,20 +863,12 @@ def _comparison_table(
     figures: tuple[str, ...],
 ) -> str:
     cur, prev, cur_key, prev_key = periods
-    head = " | ".join(
-        [
-            "",
-            t(cur_key),
-            t(prev_key),
-            t("cmp_difference"),
-            f"{t('cmp_bar')} {t(cur_key)}",
-            f"{t('cmp_bar')} {t(prev_key)}",
-        ]
-    )
-    lines = [f"|{head} |", "|" + "---|" * 6]
+    head = " | ".join(["", t(cur_key), t(prev_key), t("cmp_difference"), t("cmp_bar")])
+    lines = [f"|{head} |", "|" + "---|" * 5]
+    row = _cmp_row(t("number_locale"))
     lines.extend(
         _fill(
-            _CMP_ROW,
+            row,
             {
                 "E": entity,
                 "CUR": cur,
@@ -632,6 +880,7 @@ def _comparison_table(
         )
         for figure in figures
     )
+    lines.append(_six_legend(entity, t, figures, (cur, prev)))
     return "\n".join(lines)
 
 
@@ -659,12 +908,21 @@ def _expected_ev_cards(
     """Reason card of the expected-EV day sensors (unknown on purpose, #4535)."""
     rows = [
         _fill(
-            _PAYBACK_ROW,
+            _EV_ROW,
             {
                 "LABEL": t(label),
                 "E": entity,
                 "NO_REASON": t("expected_ev_no_reason"),
-                "YEARS": "kWh",
+                "YEARS": "kWh"
+                + _fill(
+                    _EV_SOURCE_SUFFIX,
+                    {
+                        "E": entity,
+                        "PLAN": t("expected_ev_source_plan"),
+                        "USER_SET": t("expected_ev_source_user_set"),
+                        "HISTORY": t("expected_ev_source_history"),
+                    },
+                ),
             },
         )
         for key, label in (
@@ -682,6 +940,37 @@ def _expected_ev_cards(
             "content": "\n\n".join(rows),
         }
     ]
+
+
+def _ev_plan_status_card(
+    e: Callable[[str], str | None], t: TitleLookup
+) -> dict[str, Any] | None:
+    """Rows of the EV plan sensors: the value, else why there is none."""
+    rows = [
+        _fill(
+            _EV_ROW,
+            {
+                "LABEL": t(label),
+                "E": entity,
+                "NO_REASON": t("expected_ev_no_reason"),
+                "YEARS": unit,
+            },
+        )
+        for key, label, unit in (
+            (const.SENSOR_EV_CHARGE_PLAN, "ev_row_charge_plan", ""),
+            (const.SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE, "ev_row_soc", "%"),
+            (const.SENSOR_EV_EXPECTED_COST, "ev_row_cost", "EUR"),
+            (const.SENSOR_EXPECTED_EV, "ev_row_need", "kWh"),
+        )
+        if (entity := e(key)) is not None
+    ]
+    if not rows:
+        return None
+    return {
+        "type": "markdown",
+        "title": t("card_ev_plan_status"),
+        "content": "\n\n".join(rows),
+    }
 
 
 _ENERGY_QUANTITIES = ("pv", "house", "charge", "discharge", "import", "export")
@@ -802,6 +1091,13 @@ def _plan_cards(
                         for c in DECISION_REASON_CODES
                     ),
                     "REASON_OTHER": t("decision_reason_other"),
+                    "EXECUTED_PREFIX": t("decision_executed_prefix"),
+                    "PLANNED_LINE": t("decision_planned_line"),
+                    "EXECUTED_REASONS": ", ".join(
+                        f"'{c}': '{t('decision_not_executable_reason_' + c)}'"
+                        for c in DECISION_NOT_EXECUTABLE_CODES
+                    ),
+                    "VALUES": _value_map(t),
                     "NOT_CALC": t("decision_not_calculated"),
                     "LABEL_ALT": t("plan_label_alternative"),
                     "LABEL_BENEFIT": t("plan_label_benefit"),
@@ -839,6 +1135,17 @@ def _plan_cards(
                     "SOC": t("plan_label_soc_expected"),
                     "RESERVE": PLAN_RESERVE_ATTR,
                     "LABEL_RESERVE": t("plan_label_reserve_floor"),
+                    "READBACK": (
+                        ""
+                        if explanation is None
+                        else _fill(
+                            _READBACK_LINE,
+                            {
+                                "X": explanation,
+                                "LABEL_READBACK": t("plan_label_reserve_readback"),
+                            },
+                        )
+                    ),
                 },
             ),
         }
@@ -930,7 +1237,7 @@ def registry_resolver(registry_entries: Iterable[Any], entry_id: str) -> Resolve
 
 
 def _fallback_card(explanation: str | None, t: TitleLookup) -> dict[str, Any] | None:
-    """The safe-fallback indicator, rendered only while tariffs are unconfirmed."""
+    """The safe-fallback card: details if tariffs are unconfirmed, else a status."""
     if explanation is None:
         return None
     content = _fill(
@@ -938,9 +1245,10 @@ def _fallback_card(explanation: str | None, t: TitleLookup) -> dict[str, Any] | 
         "@TEXT@\n\n**@L_STATUS@:** {{ state_attr('@E@', 'tariff_status') }}\n\n"
         "**@L_REASONS@:** {{ state_attr('@E@', 'gate_reasons') | join(', ') }}\n\n"
         "**@L_BEHAVIOUR@:** {{ state_attr('@E@', 'safe_behaviour') }}"
-        "{% endif %}",
+        "{% else %}@INACTIVE@{% endif %}",
         {
             "E": explanation,
+            "INACTIVE": t("fallback_inactive_text"),
             "TEXT": t("fallback_active_text"),
             "L_STATUS": t("fallback_label_status"),
             "L_REASONS": t("fallback_label_reasons"),
@@ -1212,9 +1520,13 @@ def build_dashboard(
     if ev_expected:
         expected.append(const.SENSOR_EXPECTED_EV_TODAY)
     expected.append(const.SENSOR_EXPECTED_LOAD_TODAY)
+    # The airco sensors exist with an airco role; without one the resolver
+    # finds no entity and ``keys`` leaves them out.
+    expected.append(const.SENSOR_EXPECTED_AIRCO_TODAY)
     expected.append(const.SENSOR_EXPECTED_BASE_TOMORROW)
     if ev_expected:
         expected.append(const.SENSOR_EXPECTED_EV_TOMORROW)
+    expected.append(const.SENSOR_EXPECTED_AIRCO_TOMORROW)
     expected += [
         const.SENSOR_EXPECTED_LOAD_TOMORROW,
         const.SENSOR_EXPECTED_BASE,
@@ -1292,7 +1604,7 @@ def build_dashboard(
                 "mdi:ev-station",
                 [
                     _entities(
-                        keys(const.SENSOR_EV_STATUS),
+                        keys(const.SENSOR_EV_STATUS, const.SENSOR_EV_CONNECTION_STATUS),
                         t("card_ev_status"),
                     ),
                     _entities(
@@ -1308,6 +1620,7 @@ def build_dashboard(
                         keys(const.SENSOR_EV_EXPECTED_COST),
                         t("card_ev_expected_cost"),
                     ),
+                    _ev_plan_status_card(e, t),
                     *_source_notes(e(const.SENSOR_EV_CHARGE_PLAN), t),
                 ],
             )
@@ -1378,6 +1691,7 @@ def build_dashboard(
                 "LABEL": t(label),
                 "E": entity,
                 "NO_REASON": t("payback_no_reason"),
+                "REASON_MAP": _payback_reason_map(t),
                 "YEARS": t("payback_years"),
             },
         )
@@ -1427,6 +1741,7 @@ def build_dashboard(
     safety = []
     if profile.has_battery:
         explanation = e(const.SENSOR_NG_DECISION_EXPLANATION)
+        reserve_state = e(const.SENSOR_EMERGENCY_RESERVE_PERCENT)
         if explanation is not None:
             floor = _fill(
                 _FLOOR_TEMPLATE,
@@ -1435,12 +1750,25 @@ def build_dashboard(
                     "LABEL_LEVEL": t("plan_label_reserve_level"),
                     "LABEL_RULE": t("plan_label_reserve_rule"),
                     "UNAVAILABLE": t("reserve_floor_unavailable"),
+                    "LABEL_READBACK": t("plan_label_reserve_readback"),
+                    "LABEL_WRITE_FLOOR": t("plan_label_write_floor"),
+                    "EMERGENCY": (
+                        ""
+                        if reserve_state is None
+                        else _fill(
+                            _FLOOR_EMERGENCY_LINE,
+                            {
+                                "R": reserve_state,
+                                "LABEL_EMERGENCY": t("plan_label_reserve_emergency"),
+                            },
+                        )
+                    ),
+                    "VALUES": _value_map(t),
                 },
             )
             safety.append(
                 {"type": "markdown", "title": t("card_reserve_floor"), "content": floor}
             )
-            reserve_state = e(const.SENSOR_EMERGENCY_RESERVE_PERCENT)
             if reserve_state is not None:
                 safety.append(
                     {
@@ -1454,6 +1782,7 @@ def build_dashboard(
                                 "LABEL_MODE": t("plan_label_recovery_mode"),
                                 "LABEL_LEVEL": t("plan_label_reserve_level"),
                                 "LABEL_SOURCE": t("plan_label_level_source"),
+                                "VALUES": _value_map(t),
                                 "OFF": t("recovery_reserve_off"),
                                 "ARMED": t("recovery_reserve_armed"),
                                 "RAISED": t("recovery_reserve_raised"),
@@ -1509,6 +1838,7 @@ def build_dashboard(
                         "LABEL": t("learning_reliability"),
                         "E": reliability,
                         "NO_REASON": t("learning_no_reason"),
+                        "REASON_MAP": "",
                         "YEARS": "%",
                     },
                 ),

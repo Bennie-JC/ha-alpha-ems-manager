@@ -434,3 +434,38 @@ def test_close_leaves_the_battery_plan_unchanged() -> None:
     before = solve()
     _close(date(2026, 12, 31), _FinanceStub())
     assert solve() == before
+
+
+_BOUNDARY_QUARTERS = [
+    datetime(y, m, d, h, mi, tzinfo=UTC)
+    for (y, m, d) in ((2026, 12, 31), (2027, 1, 1))
+    for (h, mi) in ((22, 0), (22, 45), (23, 0), (23, 15), (23, 30))
+]
+
+
+@pytest.mark.parametrize("start", _BOUNDARY_QUARTERS, ids=lambda s: s.isoformat())
+def test_lp_flag_and_booking_regime_equal_the_public_gate(start: datetime) -> None:
+    """One source: LP input flag and day-booking regimes agree with ``regime_of``."""
+    from custom_components.alpha_ems_manager import ems_runner
+    from custom_components.alpha_ems_manager.ems.insight import (
+        battery_flow_allocation,
+        day_history,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.gate import regime_of
+    from tests.test_netting_ytd_counters import _by_start, _cfg, _view_tz
+
+    local_day = start.astimezone(ZoneInfo("Europe/Amsterdam")).date()
+    expected = regime_of(local_day)
+
+    flags, _feed_in = ems_runner._netting_context(
+        _cfg(), _view_tz(), start, _by_start(start, 1, 0.1), 1
+    )
+    # An empty result means no quarter is netted.
+    lp_flag = bool(flags[0]) if flags else False
+    assert (REGIME_NETTING if lp_flag else REGIME_POST_NETTING) == expected
+    assert day_history._calendar_regime(local_day) == expected
+    # The allocation module has its own labels ("netting"/"post_netting").
+    alloc = battery_flow_allocation._regime(start)
+    assert (alloc == battery_flow_allocation.REGIME_NETTING) == (
+        expected == REGIME_NETTING
+    )

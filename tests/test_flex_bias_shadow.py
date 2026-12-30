@@ -576,7 +576,10 @@ def test_block_key_set_is_pinned() -> None:
         "promotion",
         "promotion_fast",
         "promotion_intraday",
+        "promotion_robust",
         "flagged_days",
+        "live_vs_shadow",
+        "attribution",
         "sign_convention",
     }
     assert set(block["promotion"]["indicative_eur"]) == {
@@ -585,6 +588,9 @@ def test_block_key_set_is_pinned() -> None:
         "total_saving_eur",
         "price_based_label",
         "total_saving_eur_price_based",
+        "per_quarter_label",
+        "total_saving_eur_per_quarter",
+        "annualised_eur_per_quarter",
     }
 
 
@@ -644,3 +650,450 @@ def test_flex_shadow_keeps_load_series_and_battery_plan(monkeypatch) -> None:
         return series, plan.steps, plan.end_soc_kwh, plan.status
 
     assert snapshot([]) == snapshot(rows)
+
+
+def _lvs_rows(n: int = 7) -> list[dict]:
+    rows = []
+    for i in range(n):
+        sign = 1 if i % 2 == 0 else -1
+        rows.append(
+            {
+                "day": f"2027-01-{i + 1:02d}",
+                "bias_raw_pct": sign * (10.0 + i),
+                "wape_raw_pct": 40.0 + i,
+                "bias_corrected_pct": sign * (5.0 + i),
+                "wape_corrected_pct": 30.0 + i,
+                "ratio2_bias_corrected_pct": sign * (4.0 + i),
+                "ratio2_wape_corrected_pct": 20.0 + i,
+                "intraday_bias_corrected_pct": sign * (3.0 + i),
+                "intraday_wape_corrected_pct": 10.0 + i,
+            }
+        )
+    return rows
+
+
+_LVS_FIELDS = {
+    "raw": ("bias_raw_pct", "wape_raw_pct"),
+    "ratio": ("bias_corrected_pct", "wape_corrected_pct"),
+    "ratio2": ("ratio2_bias_corrected_pct", "ratio2_wape_corrected_pct"),
+    "intraday": ("intraday_bias_corrected_pct", "intraday_wape_corrected_pct"),
+}
+
+
+def test_live_vs_shadow_collecting_below_seven_days() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.flex_shadow import (
+        live_vs_shadow,
+    )
+
+    out = live_vs_shadow(_lvs_rows(6))
+    assert out["status"] == "collecting"
+    assert out["days_found"] == 6
+    for name in _LVS_FIELDS:
+        assert out[name] == {
+            "bias_pct": None,
+            "wape_pct": None,
+            "mae_bias_pct": None,
+            "days_used": 0,
+        }
+    assert live_vs_shadow(_lvs_rows(7))["raw"]["bias_pct"] is not None
+    out = live_vs_shadow([])
+    assert out["status"] == "collecting" and out["days_found"] == 0
+    for name in _LVS_FIELDS:
+        assert out[name]["bias_pct"] is None
+        assert out[name]["wape_pct"] is None
+        assert out[name]["mae_bias_pct"] is None
+        assert out[name]["days_used"] == 0
+
+
+@pytest.mark.parametrize("name", list(_LVS_FIELDS))
+def test_live_vs_shadow_means_by_variant(name) -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.flex_shadow import (
+        live_vs_shadow,
+    )
+
+    rows = _lvs_rows(7)
+    bias_k, wape_k = _LVS_FIELDS[name]
+    biases = [r[bias_k] for r in rows]
+    out = live_vs_shadow(rows)
+    assert out["status"] == "ready" and out["days_found"] == 7
+    v = out[name]
+    assert v["bias_pct"] == round(sum(biases) / 7, 2)
+    assert v["wape_pct"] == round(sum(r[wape_k] for r in rows) / 7, 2)
+    assert v["mae_bias_pct"] == round(sum(abs(b) for b in biases) / 7, 2)
+    assert v["mae_bias_pct"] != v["bias_pct"]
+    assert v["days_used"] == 7
+
+
+def test_live_vs_shadow_missing_fields_skip_that_variant_only() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.flex_shadow import (
+        live_vs_shadow,
+    )
+
+    rows = _lvs_rows(7)
+    for k in _LVS_FIELDS["intraday"]:
+        del rows[2][k]
+    out = live_vs_shadow(rows)
+    assert out["status"] == "ready"
+    assert out["intraday"]["days_used"] == 6
+    assert out["raw"]["days_used"] == 7
+    kept = [r["intraday_bias_corrected_pct"] for r in rows if r is not rows[2]]
+    assert out["intraday"]["bias_pct"] == round(sum(kept) / 6, 2)
+
+
+def test_live_vs_shadow_uses_last_seven_days() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.flex_shadow import (
+        live_vs_shadow,
+    )
+
+    rows = _lvs_rows(9)
+    out = live_vs_shadow(rows)
+    last = rows[-7:]
+    assert out["raw"]["wape_pct"] == round(sum(r["wape_raw_pct"] for r in last) / 7, 2)
+
+
+def test_block_carries_live_vs_shadow(monkeypatch) -> None:
+    coord = SimpleNamespace(runtime_store=None)
+    rows = _lvs_rows(7)
+    monkeypatch.setattr(learned_mod, "flex_shadow_days", lambda c: rows)
+    before = [dict(r) for r in rows]
+    block = learned_mod.flex_shadow_block(coord, flex=True)
+    assert block["applied"] is False
+    assert block["live_vs_shadow"]["status"] == "ready"
+    assert block["live_vs_shadow"]["raw"]["days_used"] == 7
+    assert rows == before
+    std = learned_mod.flex_shadow_block(coord, flex=False)
+    assert std["applied"] is False
+    assert std["live_vs_shadow"]["status"] == "collecting"
+    assert std["live_vs_shadow"]["days_found"] == 0
+
+
+def _att_row(day, day_type, imm, mat):
+    return {
+        "day": day,
+        "day_type": day_type,
+        "attribution": {
+            "immature": dict(
+                zip(("lp_base_kwh", "actual_base_kwh", "n_quarters"), imm, strict=True)
+            ),
+            "mature": dict(
+                zip(("lp_base_kwh", "actual_base_kwh", "n_quarters"), mat, strict=True)
+            ),
+        },
+    }
+
+
+def test_attribution_summary_pooled_bias_and_shares_per_day_type() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.flex_shadow import (
+        attribution_summary,
+    )
+
+    rows = [
+        _att_row("2027-01-04", "workday", (15.0, 10.0, 4), (22.0, 20.0, 6)),
+        _att_row("2027-01-05", "workday", (5.0, 5.0, 2), (10.0, 10.0, 8)),
+        _att_row("2027-01-09", "weekend", (3.0, 2.0, 1), (9.0, 12.0, 9)),
+        {"day": "2027-01-01", "day_type": "workday"},  # older row, skipped
+    ]
+    out = attribution_summary(rows)
+    assert out["days_used"] == 3
+    assert out["immature"]["bias_pct"] == round(100 * (23 - 17) / 17, 2)
+    assert out["mature"]["bias_pct"] == round(100 * (41 - 42) / 42, 2)
+    assert out["immature"]["n_quarters"] == 7
+    assert out["immature"]["error_share_pct"] + out["mature"]["error_share_pct"] == (
+        pytest.approx(100, abs=0.01)
+    )
+    wd = out["workday"]
+    assert wd["days_used"] == 2
+    assert wd["immature"]["bias_pct"] == round(100 * 5 / 15, 2)
+    assert wd["mature"]["bias_pct"] == round(100 * 2 / 30, 2)
+    assert wd["immature"]["error_share_pct"] == round(100 * 5 / 7, 2)
+    assert out["weekend"]["days_used"] == 1
+    assert out["weekend"]["mature"]["bias_pct"] == -25.0
+
+
+def test_attribution_summary_null_when_nothing_to_split() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.flex_shadow import (
+        attribution_summary,
+    )
+
+    out = attribution_summary([])
+    assert out["days_used"] == 0
+    assert out["immature"]["bias_pct"] is None
+    assert out["immature"]["error_share_pct"] is None
+    zero = attribution_summary(
+        [_att_row("2027-01-04", "workday", (1.0, 1.0, 1), (2.0, 2.0, 1))]
+    )
+    assert zero["mature"]["bias_pct"] == 0.0
+    assert zero["mature"]["error_share_pct"] is None
+    assert zero["weekend"]["days_used"] == 0
+
+
+def test_shadow_day_row_copies_attribution_and_block_exposes_it(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.flex_shadow import (
+        shadow_day_row,
+    )
+
+    att = _att_row("x", "workday", (1.0, 1.0, 1), (2.0, 1.0, 3))["attribution"]
+    alignment = {
+        "day": "2027-01-04",
+        "lp_load_kwh": 5.0,
+        "addback_kwh": 2.0,
+        "actual_base_kwh": 2.0,
+        "attribution": att,
+    }
+    row = shadow_day_row(alignment, [])
+    assert row["attribution"] == att
+    assert "attribution" not in shadow_day_row({**alignment, "attribution": None}, [])
+    coord = SimpleNamespace(runtime_store=None)
+    rows = [row, {"day": "2027-01-03", "day_type": "workday"}]
+    monkeypatch.setattr(learned_mod, "flex_shadow_days", lambda c: rows)
+    block = learned_mod.flex_shadow_block(coord, flex=True)
+    assert block["applied"] is False
+    assert block["attribution"]["days_used"] == 1
+    assert block["attribution"]["mature"]["n_quarters"] == 3
+
+
+def _robust_prior(ratios: list[float], day: str = "2026-06-10") -> list[dict]:
+    from datetime import date
+
+    end = date.fromisoformat(day)
+    return [
+        {
+            "day": (end - timedelta(days=i + 1)).isoformat(),
+            "lp_base_kwh": 10.0,
+            "actual_base_kwh": 10.0 * r,
+        }
+        for i, r in enumerate(ratios)
+    ]
+
+
+def test_robust_factor_leaves_out_outlier_day() -> None:
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems.forecast.flex_shadow import (
+        ratio_shadow_factor,
+        robust_shadow_factor,
+    )
+
+    rows = _robust_prior([0.8] * 6 + [2.0])
+    day = date(2026, 6, 10)
+    factor, excluded, fallback = robust_shadow_factor(rows, day)
+    assert factor == pytest.approx(0.8)
+    assert excluded == ["2026-06-03"]
+    assert fallback is False
+    assert ratio_shadow_factor(rows, day) > factor
+
+
+def test_robust_factor_equals_ratio_when_all_inside_band() -> None:
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems.forecast.flex_shadow import (
+        ratio_shadow_factor,
+        robust_shadow_factor,
+    )
+
+    rows = _robust_prior([0.8, 0.85, 0.9, 0.75, 0.8, 0.82, 0.88])
+    day = date(2026, 6, 10)
+    factor, excluded, fallback = robust_shadow_factor(rows, day)
+    assert factor == ratio_shadow_factor(rows, day)
+    assert excluded == [] and fallback is False
+
+
+def test_robust_factor_falls_back_with_too_few_days_left() -> None:
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems.forecast.flex_shadow import (
+        ratio_shadow_factor,
+        robust_shadow_factor,
+    )
+
+    day = date(2026, 6, 10)
+    # 4 days: median 0.9 -> band 0.603..1.35, two days outside -> 2 left.
+    rows = _robust_prior([0.9, 0.9, 2.0, 0.3])
+    factor, excluded, fallback = robust_shadow_factor(rows, day)
+    assert len(excluded) == 2 and fallback is True
+    assert factor == ratio_shadow_factor(rows, day)
+    # Boundary: exactly 3 days left is not a fallback.
+    _, _, fb3 = robust_shadow_factor(_robust_prior([0.9, 0.9, 0.9, 2.0]), day)
+    assert fb3 is False
+    # No rows at all.
+    assert robust_shadow_factor([], day) == (1.0, [], True)
+
+
+def test_robust_factor_clamped_to_floor_and_cap() -> None:
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems.forecast.flex_shadow import (
+        SHADOW_RATIO_MIN_FACTOR,
+        robust_shadow_factor,
+    )
+
+    day = date(2026, 6, 10)
+    assert robust_shadow_factor(_robust_prior([0.2] * 5), day)[0] == (
+        SHADOW_RATIO_MIN_FACTOR
+    )
+    assert robust_shadow_factor(_robust_prior([1.4] * 5), day)[0] == 1.0
+
+
+def test_shadow_day_row_robust_fields_and_block_key() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.flex_shadow import (
+        shadow_day_row,
+    )
+
+    prior = [
+        {**r, "day": r["day"]} for r in _robust_prior([0.8] * 6 + [2.0], "2026-06-10")
+    ]
+    alignment = {
+        "day": "2026-06-10",
+        "lp_load_kwh": 12.0,
+        "addback_kwh": 2.0,
+        "actual_base_kwh": 8.0,
+        "base_quarters": [[5.0, 4.0], [5.0, 4.0]],
+    }
+    row = shadow_day_row(alignment, [], prior)
+    assert row is not None
+    assert row["robust_factor"] == pytest.approx(0.8)
+    assert row["robust_factor"] != row["ratio_factor"]
+    assert row["robust_shadow_kwh"] == pytest.approx(
+        row["robust_factor"] * row["lp_base_kwh"] + row["addback_kwh"], abs=1e-3
+    )
+    assert row["robust_excluded_days"] == ["2026-06-03"]
+    assert row["robust_fallback"] is False
+    for key in (
+        "robust_bias_corrected_pct",
+        "robust_wape_corrected_pct",
+        "robust_under_corrected_pct",
+    ):
+        assert row[key] is not None
+    assert "robust_bias_corrected_pct" not in (
+        shadow_day_row(
+            {k: v for k, v in alignment.items() if k != "base_quarters"}, [], prior
+        )
+    )
+
+
+def test_flex_shadow_block_has_promotion_robust() -> None:
+    coord = _flex_coord(_all_regret(3))
+    _run_days(coord, 3)
+    for flex in (True, False):
+        block = learned_mod.flex_shadow_block(coord, flex=flex)
+        assert block["promotion_robust"]["reason"] == "collecting_days"
+        assert block["applied"] is False
+
+
+def _q_row(n: int = 96, factor: float = 0.5, idx=None, n_expected: int = 96) -> dict:
+    pairs = [[1.0 + 0.01 * i, 0.5] for i in range(n)]
+    return {
+        "day": "2026-06-01",
+        "ratio_factor": factor,
+        "n_expected": n_expected,
+        "base_quarters": pairs,
+        "base_quarter_idx": list(range(n)) if idx is None else idx,
+    }
+
+
+def _hand_sum(row: dict, prices: list) -> float:
+    total = 0.0
+    for (lp, act), i in zip(row["base_quarters"], row["base_quarter_idx"], strict=True):
+        total += (abs(lp - act) - abs(row["ratio_factor"] * lp - act)) * prices[i]
+    return round(total, 4)
+
+
+def test_per_quarter_saving_matches_hand_computation() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast import flex_shadow as fs
+
+    row = _q_row()
+    prices = [0.1 + 0.002 * i for i in range(96)]
+    assert fs.indicative_eur_per_quarter(row, prices) == _hand_sum(row, prices)
+
+
+def test_per_quarter_saving_gap_uses_index_not_position() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast import flex_shadow as fs
+
+    idx = [i for i in range(96) if i not in (0, 1, 2, 3, 4)]
+    row = _q_row(n=91, idx=idx)
+    prices = [0.1 + 0.002 * i for i in range(96)]
+    assert fs.indicative_eur_per_quarter(row, prices) == _hand_sum(row, prices)
+
+
+@pytest.mark.parametrize("n", [92, 100])
+def test_per_quarter_saving_none_on_dst_day(n: int) -> None:
+    from custom_components.alpha_ems_manager.ems.forecast import flex_shadow as fs
+
+    assert fs.indicative_eur_per_quarter(_q_row(n=n, n_expected=n), [0.2] * 96) is None
+
+
+def test_per_quarter_saving_skips_unpriced_and_requires_90_percent() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast import flex_shadow as fs
+
+    row = _q_row()
+    prices = [0.2] * 96
+    for i in range(9):  # 87 priced of 96 = 90.6 %
+        prices[i] = None
+    expected = _hand_sum(
+        {
+            **row,
+            "base_quarters": row["base_quarters"][9:],
+            "base_quarter_idx": list(range(9, 96)),
+        },
+        prices,
+    )
+    assert fs.indicative_eur_per_quarter(row, prices) == expected
+    prices[9] = float("nan")  # 86 priced = 89.6 %
+    assert fs.indicative_eur_per_quarter(row, prices) is None
+    assert (
+        fs.indicative_eur_per_quarter({**row, "base_quarter_idx": None}, [0.2] * 96)
+        is None
+    )
+
+
+def test_block_per_quarter_totals_annualised_and_existing_fields_kept() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast import flex_shadow as fs
+
+    def shadow(day: str) -> dict:
+        return {
+            "day": day,
+            "lp_base_kwh": 100.0,
+            "ratio_shadow_kwh": 80.0,
+            "addback_kwh": 0.0,
+            "actual_base_kwh": 70.0,
+            "ratio_factor": 0.5,
+        }
+
+    rows = [shadow("2026-06-01"), shadow("2026-06-02"), shadow("2026-03-29")]
+    days = ["2026-06-01", "2026-06-02", "2026-03-29"]
+    align = {
+        "2026-06-01": _q_row(),
+        "2026-03-29": _q_row(n=92, n_expected=92),
+    }
+    prices = {"2026-06-01": [0.2] * 96, "2026-03-29": [0.2] * 96}
+    base = fs.indicative_eur_block(rows, days, None, dict.fromkeys(days, 0.25))
+    out = fs.indicative_eur_block(
+        rows, days, None, dict.fromkeys(days, 0.25), prices, align
+    )
+    by = {d["day"]: d for d in out["days"]}
+    one = fs.indicative_eur_per_quarter(align["2026-06-01"], prices["2026-06-01"])
+    assert by["2026-06-01"]["saving_eur_per_quarter"] == one
+    assert by["2026-06-01"]["quarters_priced"] == 96
+    assert by["2026-06-02"]["saving_eur_per_quarter"] is None
+    assert by["2026-03-29"]["saving_eur_per_quarter"] is None
+    assert out["per_quarter_label"] == "indicative"
+    assert out["total_saving_eur_per_quarter"] == one
+    assert out["annualised_eur_per_quarter"] == round(one * 365, 2)
+    assert out["total_saving_eur_price_based"] == base["total_saving_eur_price_based"]
+    for a, b in zip(base["days"], out["days"], strict=True):
+        for k in ("saving_eur", "saving_eur_price_based"):
+            assert a[k] == b[k]
+    none = fs.indicative_eur_block(rows, days, None, {}, {}, {})
+    assert none["total_saving_eur_per_quarter"] is None
+    assert none["annualised_eur_per_quarter"] is None
+
+
+def test_flex_shadow_block_reports_per_quarter_and_stays_unapplied() -> None:
+    coord = _flex_coord(_all_regret(3))
+    _run_days(coord, 3)
+    block = learned_mod.flex_shadow_block(coord, flex=True)
+    ind = block["promotion"]["indicative_eur"]
+    assert block["applied"] is False
+    assert ind["per_quarter_label"] == "indicative"
+    assert "total_saving_eur_per_quarter" in ind
+    assert "annualised_eur_per_quarter" in ind
