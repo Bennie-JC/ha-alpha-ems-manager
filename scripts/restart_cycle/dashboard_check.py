@@ -29,11 +29,15 @@ RESERVE_KEYS = (
     "emergency_reserve_reason",
 )
 NO_DEFERRABLE_DEVICE_KEYS = ("ng_start_advice_time",)
+#: The airco expectation sensors exist only with airco planning or an ``airco``
+#: device role (``sensor.py`` ``_expectation_descriptions``). The dashboard lists
+#: them for every profile and the live resolver drops them; the seed has neither.
+NO_AIRCO_KEYS = ("expected_airco_today", "expected_airco_tomorrow")
 
 
 def not_created(emergency_reserve: str) -> tuple[str, ...]:
     """Keys the seeded options do not create, so they are not expected."""
-    keys = NO_DEFERRABLE_DEVICE_KEYS
+    keys = NO_DEFERRABLE_DEVICE_KEYS + NO_AIRCO_KEYS
     return keys + (RESERVE_KEYS if emergency_reserve == "off" else ())
 
 
