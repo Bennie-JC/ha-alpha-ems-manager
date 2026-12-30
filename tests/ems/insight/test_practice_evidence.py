@@ -78,10 +78,9 @@ def test_planned_discharge_executed_and_skips():
     ev = ok["events"][0]["evidence"]
     assert ev["measured_kwh"] == -0.4 and ev["planned_kwh"] == -0.5
     assert ev["min_kwh"] == pe.PRACTICE_DISCHARGE_MIN_KWH
+    assert ev["min_share"] == pe.PRACTICE_DISCHARGE_MIN_SHARE
     for bad in (
         _trace(measured_reason="pending"),
-        _trace(measured_battery_kwh=-0.05),
-        _trace(measured_battery_kwh=0.4),
         _trace(measured_battery_kwh=None),
         _trace(planned_action="hold"),
     ):
@@ -90,6 +89,81 @@ def test_planned_discharge_executed_and_skips():
     assert _kinds(pe.build_practice_evidence({}, NOW, [kw])) == [
         pe.KIND_DISCHARGE_EXECUTED
     ]
+
+
+def _shortfall(planned, measured, **kw):
+    return pe.build_practice_evidence(
+        {},
+        NOW,
+        [_trace(planned_battery_kwh=planned, measured_battery_kwh=measured, **kw)],
+    )
+
+
+def test_shortfall_trickle_of_a_big_planned_quarter():
+    b = _shortfall(-2.5, -0.34, planned_action="export")
+    assert _kinds(b) == [pe.KIND_DISCHARGE_SHORTFALL]
+    ev = b["events"][0]["evidence"]
+    assert ev["shortfall_kwh"] == 2.16 and ev["share"] == 0.136
+    assert ev["planned_kwh"] == -2.5 and ev["measured_kwh"] == -0.34
+    assert b["counts_today"][pe.KIND_DISCHARGE_SHORTFALL] == 1
+    assert b["last_by_kind"][pe.KIND_DISCHARGE_SHORTFALL] is not None
+
+
+def test_executed_at_half_of_planned():
+    b = _shortfall(-2.5, -1.3)
+    assert _kinds(b) == [pe.KIND_DISCHARGE_EXECUTED]
+    assert b["events"][0]["evidence"]["measured_kwh"] == -1.3
+    assert _kinds(_shortfall(-2.5, -1.25)) == [pe.KIND_DISCHARGE_EXECUTED]
+    assert _kinds(_shortfall(-2.5, -1.2)) == [pe.KIND_DISCHARGE_SHORTFALL]
+
+
+def test_small_plan_uses_absolute_floor():
+    b = _shortfall(-0.1, -0.05)
+    assert _kinds(b) == [pe.KIND_DISCHARGE_SHORTFALL]
+    assert b["events"][0]["evidence"]["shortfall_kwh"] == 0.05
+    assert _kinds(_shortfall(-0.1, -0.1)) == [pe.KIND_DISCHARGE_EXECUTED]
+
+
+def test_no_planned_kwh_keeps_old_floor_rule():
+    assert _kinds(_shortfall(None, -0.1)) == [pe.KIND_DISCHARGE_EXECUTED]
+    assert _shortfall(None, -0.05)["events"] == []
+    assert _shortfall(0.0, -0.05)["events"] == []
+    assert _kinds(_shortfall(0.3, -0.2)) == [pe.KIND_DISCHARGE_EXECUTED]
+
+
+def test_wrong_sign_is_a_full_shortfall():
+    b = _shortfall(-1.0, 0.3)
+    assert _kinds(b) == [pe.KIND_DISCHARGE_SHORTFALL]
+    ev = b["events"][0]["evidence"]
+    assert ev["shortfall_kwh"] == 1.0 and ev["share"] == 0.0
+    assert ev["measured_kwh"] == 0.0
+
+
+def test_no_event_of_either_kind_for_reason_missing_or_other_actions():
+    for bad in (
+        _trace(measured_battery_kwh=-0.01, measured_reason="pending"),
+        _trace(measured_battery_kwh=-0.01, planned_action="hold"),
+        _trace(measured_battery_kwh=-0.01, planned_action="charge"),
+        _trace(measured_battery_kwh=None, measured_battery_kw=None),
+    ):
+        assert pe.build_practice_evidence({}, NOW, [bad])["events"] == []
+
+
+def test_sixty_shortfall_quarters_are_capped_newest_kept():
+    traces = [
+        _trace(
+            slot_start=f"2026-01-09T{h:02d}:{m:02d}:00+00:00",
+            planned_battery_kwh=-2.0,
+            measured_battery_kwh=-0.2,
+        )
+        for h in range(15)
+        for m in (0, 15, 30, 45)
+    ]
+    b = pe.build_practice_evidence({}, NOW, traces)
+    assert len(b["events"]) == pe.MAX_EVENTS
+    assert set(_kinds(b)) == {pe.KIND_DISCHARGE_SHORTFALL}
+    assert b["events"][-1]["at"] == "2026-01-09T14:45:00+00:00"
+    assert b["events"][0]["at"] == "2026-01-09T02:30:00+00:00"
 
 
 def test_planned_export_quarter_counts_with_planned_action():
