@@ -920,6 +920,17 @@ views:
         and v is not boolean) else v) ~ '' %'') if (v is number and v is not boolean)
         else v) }}{%- endif %}
 
+        {% set cd = state_attr(''sensor.alpha_ems_payback_solar_panels'', ''complete_days'')
+        -%}{% if cd is not none -%}{% set det = state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''incomplete_day_details'') or [] -%}{% set lab = {''measurement_gap'': ''measurement
+        gap (e.g. restart)'', ''unpriced_quarter'': ''quarter without a price'', ''unattributed'':
+        ''cause unknown''} -%}{% set ns = namespace(parts=[]) -%}{% for r in lab -%}{%
+        set n = det | selectattr(''reason'', ''equalto'', r) | list | length -%}{%
+        if n %}{% set ns.parts = ns.parts + [n ~ '' x '' ~ lab[r]] %}{% endif -%}{%
+        endfor -%}- {{ cd }} of {{ state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''needed_days'') }} complete days{% if ns.parts %} ({{ ns.parts | join('',
+        '') }}){% endif %}{%- endif %}
+
 
         **Forecast**
 
@@ -1031,6 +1042,17 @@ views:
         and v is not boolean) else v) ~ '' %'') if (v is number and v is not boolean)
         else v) }}{%- endif %}
 
+        {% set cd = state_attr(''sensor.alpha_ems_payback_battery'', ''complete_days'')
+        -%}{% if cd is not none -%}{% set det = state_attr(''sensor.alpha_ems_payback_battery'',
+        ''incomplete_day_details'') or [] -%}{% set lab = {''measurement_gap'': ''measurement
+        gap (e.g. restart)'', ''unpriced_quarter'': ''quarter without a price'', ''unattributed'':
+        ''cause unknown''} -%}{% set ns = namespace(parts=[]) -%}{% for r in lab -%}{%
+        set n = det | selectattr(''reason'', ''equalto'', r) | list | length -%}{%
+        if n %}{% set ns.parts = ns.parts + [n ~ '' x '' ~ lab[r]] %}{% endif -%}{%
+        endfor -%}- {{ cd }} of {{ state_attr(''sensor.alpha_ems_payback_battery'',
+        ''needed_days'') }} complete days{% if ns.parts %} ({{ ns.parts | join('',
+        '') }}){% endif %}{%- endif %}
+
 
         **Forecast**
 
@@ -1141,6 +1163,17 @@ views:
         reported)'', true) }}{%- else -%}{{ (((''{:.1f}''.format(v) if (v is number
         and v is not boolean) else v) ~ '' %'') if (v is number and v is not boolean)
         else v) }}{%- endif %}
+
+        {% set cd = state_attr(''sensor.alpha_ems_payback_boiler'', ''complete_days'')
+        -%}{% if cd is not none -%}{% set det = state_attr(''sensor.alpha_ems_payback_boiler'',
+        ''incomplete_day_details'') or [] -%}{% set lab = {''measurement_gap'': ''measurement
+        gap (e.g. restart)'', ''unpriced_quarter'': ''quarter without a price'', ''unattributed'':
+        ''cause unknown''} -%}{% set ns = namespace(parts=[]) -%}{% for r in lab -%}{%
+        set n = det | selectattr(''reason'', ''equalto'', r) | list | length -%}{%
+        if n %}{% set ns.parts = ns.parts + [n ~ '' x '' ~ lab[r]] %}{% endif -%}{%
+        endfor -%}- {{ cd }} of {{ state_attr(''sensor.alpha_ems_payback_boiler'',
+        ''needed_days'') }} complete days{% if ns.parts %} ({{ ns.parts | join('',
+        '') }}){% endif %}{%- endif %}
 
 
         **Forecast**

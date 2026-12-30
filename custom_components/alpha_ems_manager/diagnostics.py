@@ -5405,14 +5405,9 @@ def _plan_residual_explain_block(coordinator: Any) -> dict[str, Any]:
 
 def _payback_window_reasons(day: Any) -> dict[str, float]:
     """Minutes per cause of an incomplete day; ``{}`` for a complete day."""
-    if day.complete:
-        return {}
-    total = float(day.incomplete_minutes)
-    recorded = dict(getattr(day, "incomplete_reasons", None) or {})
-    rest = total - math.fsum(recorded.values())
-    if rest > 1e-6 or not recorded:
-        recorded["unattributed"] = max(rest, 0.0) if recorded else total
-    return recorded
+    from .sensor_provider import payback_day_reasons
+
+    return payback_day_reasons(day)
 
 
 def _payback_window_block(coordinator: Any) -> dict[str, Any]:
