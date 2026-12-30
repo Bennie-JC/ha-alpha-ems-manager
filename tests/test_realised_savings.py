@@ -208,6 +208,38 @@ def test_legacy_days_without_a_total_are_excluded_and_counted():
     assert other["legacy_baseline_days_excluded"] == 0
 
 
+def test_sealed_dates_and_component_sums_reproduce_the_sensor_value():
+    legacy = _day("2026-03-01", 3.0, 1.0, -0.5, sc=2.0, sc_total=None)
+    no_total = replace(
+        _day("2026-03-02", 2.0, 0.5, -0.25, sc=1.0, soc_adjust=0.5, sc_total=0.8),
+        total_eur=None,
+    )
+    full = _day("2026-03-03", 1.0, 0.5, -0.25, sc=0.5, sc_total=0.5)
+    coord = _coordinator([legacy, no_total, full])
+    attrs = SENSOR_BY_KEY[SAVINGS_SELF_CONSUMPTION_KEY].attributes_fn(coord)
+    assert attrs["sealed_dates"] == ["2026-03-02", "2026-03-03"]
+    # realized_eur stands in for the None total: 2.25 + 1.25.
+    assert attrs["system_total_sum_eur"] == pytest.approx(2.25 + 1.25)
+    assert attrs["baseline_total_sum_eur"] == pytest.approx(1.3)
+    value = realised_savings(coord, SAVINGS_SELF_CONSUMPTION_KEY).value
+    assert attrs["system_total_sum_eur"] - attrs["baseline_total_sum_eur"] == (
+        pytest.approx(value, abs=1e-9)
+    )
+    assert attrs["legacy_baseline_days_excluded"] == 1
+    other = SENSOR_BY_KEY[SAVINGS_NO_BATTERY_KEY].attributes_fn(coord)
+    assert other["baseline_total_sum_eur"] is None
+    assert other["sealed_dates"] == ["2026-03-01", "2026-03-02", "2026-03-03"]
+
+
+def test_sealed_dates_empty_and_sums_none_without_a_ledger():
+    coord = SimpleNamespace(ems_shadow=None)
+    for key in (SAVINGS_SELF_CONSUMPTION_KEY, SAVINGS_NO_BATTERY_KEY):
+        attrs = SENSOR_BY_KEY[key].attributes_fn(coord)
+        assert attrs["sealed_dates"] == []
+        assert attrs["system_total_sum_eur"] is None
+        assert attrs["baseline_total_sum_eur"] is None
+
+
 def test_self_consumption_counts_only_days_with_a_baseline_on_both_sides():
     days = [
         _day("2026-03-01", 3.0, 1.0, -0.5, sc=None),
