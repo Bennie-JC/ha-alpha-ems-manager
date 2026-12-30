@@ -34,6 +34,11 @@ async def _no_registered_kwh(*_args):
     return {}
 
 
+async def _no_open_run(*_args):
+    """The open session build-up of a fresh install: nothing stored."""
+    return [], [], None
+
+
 class _Async:
     async def async_load(self, *args):
         return None
@@ -99,6 +104,7 @@ def _setup(doc: dict):
             async_load_state=_no_ev_sessions,
             async_load_plan_snapshots=_no_plan_snapshots,
             async_load_registered_kwh=_no_registered_kwh,
+            async_load_open_run=_no_open_run,
         ),
         _ev_payload_key=lambda: (),
     )

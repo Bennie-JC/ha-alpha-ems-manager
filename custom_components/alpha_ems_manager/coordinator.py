@@ -1976,6 +1976,13 @@ def write_budget_infeasible_steps(
             reasserts_used_today=reasserts,
             now_ts=now.timestamp(),
             active_raise=_active_raise(coordinator),
+            hold_between_charges=bool(
+                getattr(
+                    coordinator.config,
+                    "financial_hold_between_charges",
+                    DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
+                )
+            ),
         ),
         getattr(coordinator.config, "battery_capacity_kwh", None),
     )
@@ -2023,6 +2030,13 @@ def _shadow_write_feasibility(
                 reasserts_used_today=reasserts,
                 now_ts=now.timestamp(),
                 active_raise=_active_raise(self),
+                hold_between_charges=bool(
+                    getattr(
+                        self.config,
+                        "financial_hold_between_charges",
+                        DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
+                    )
+                ),
             ),
         )
         self.write_feasibility_shadow = result.to_dict()

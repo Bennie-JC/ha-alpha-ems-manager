@@ -197,7 +197,9 @@ def test_weather_path_boiler_part_is_never_summed_with_the_add_back(state, monke
     legacy = ems_runner.snapshot_from_refresh(coord, NOW, _view()).load_forecast
     _series, source = ems_runner._load_series_unscaled(coord, NOW, _view(), legacy)
     assert source == ems_runner.LOAD_SOURCE_WEATHER
-    assert add_backs == []  # the weather series never runs the add-back too
+    # #5039 added a weather add-back for airco/deferrable only (shadow, default off);
+    # the boiler role must never be part of it.
+    assert all("boiler" not in args[2] for args in add_backs)
     if state == "active":
         assert seen["boiler"] is None
     else:
