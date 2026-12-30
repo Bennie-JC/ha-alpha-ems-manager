@@ -63,6 +63,7 @@ def _coord(
     view = build_plan_view(solve_plan(problem), problem, START)
     coord = SimpleNamespace(
         control_mode=CONTROL_MODE_ACTIVE if active else "shadow",
+        _record_hold_gate_decision=lambda *a, **k: None,
         config=SimpleNamespace(
             control_execution_enabled=True,
             hold_value_worthy=False,
@@ -153,6 +154,7 @@ def test_a_restored_anchor_is_kept_on_the_stand_in_and_never_moved(kwargs) -> No
     anchor = START - timedelta(hours=1)
     coord = SimpleNamespace(
         control_mode=CONTROL_MODE_ACTIVE if kwargs.get("active", True) else "shadow",
+        _record_hold_gate_decision=lambda *a, **k: None,
         config=SimpleNamespace(
             control_execution_enabled=True,
             hold_value_worthy=False,
@@ -250,6 +252,7 @@ async def test_the_shadow_does_not_change_the_recorded_writes(monkeypatch) -> No
         view = build_plan_view(solve_plan(problem), problem, START)
         coord = SimpleNamespace(
             control_mode=CONTROL_MODE_ACTIVE,
+            _record_hold_gate_decision=lambda *a, **k: None,
             config=SimpleNamespace(
                 control_execution_enabled=True,
                 hold_value_worthy=False,
@@ -317,6 +320,7 @@ def test_last_slot_is_reserved_for_a_worthy_hold(benefit, refused, monkeypatch) 
     view = build_plan_view(solve_plan(problem), problem, START)
     coord = SimpleNamespace(
         control_mode=CONTROL_MODE_ACTIVE,
+        _record_hold_gate_decision=lambda *a, **k: None,
         config=SimpleNamespace(
             control_execution_enabled=True,
             hold_value_worthy=False,
@@ -353,6 +357,7 @@ def test_a_spent_budget_lists_the_lost_hold_with_its_benefit(monkeypatch) -> Non
     view = build_plan_view(solve_plan(problem), problem, START)
     coord = SimpleNamespace(
         control_mode=CONTROL_MODE_ACTIVE,
+        _record_hold_gate_decision=lambda *a, **k: None,
         config=SimpleNamespace(
             control_execution_enabled=True,
             hold_value_worthy=False,
@@ -383,6 +388,7 @@ def _skip_coord(writer, benefit, monkeypatch, window=3600):
     view = build_plan_view(solve_plan(problem), problem, START)
     coord = SimpleNamespace(
         control_mode=CONTROL_MODE_ACTIVE,
+        _record_hold_gate_decision=lambda *a, **k: None,
         config=SimpleNamespace(
             control_execution_enabled=True,
             hold_value_worthy=False,
@@ -489,6 +495,7 @@ def test_a_hold_window_of_3599_seconds_is_refused_on_the_last_slot(monkeypatch) 
     view = build_plan_view(solve_plan(problem), problem, START)
     coord = SimpleNamespace(
         control_mode=CONTROL_MODE_ACTIVE,
+        _record_hold_gate_decision=lambda *a, **k: None,
         config=SimpleNamespace(
             control_execution_enabled=True,
             hold_value_worthy=False,
@@ -581,6 +588,7 @@ class _Handover:
         monkeypatch.setattr(mod, "lp_series_rows", lambda *a, **k: self.rows)
         self.coord = SimpleNamespace(
             control_mode=CONTROL_MODE_ACTIVE,
+            _record_hold_gate_decision=lambda *a, **k: None,
             config=SimpleNamespace(
                 control_execution_enabled=True,
                 hold_value_worthy=False,
@@ -1762,6 +1770,7 @@ def test_handover_flags_from_real_lp_series_rows(
     writer = BackupReserveWriter()
     coord = SimpleNamespace(
         control_mode=CONTROL_MODE_ACTIVE,
+        _record_hold_gate_decision=lambda *a, **k: None,
         config=SimpleNamespace(
             control_execution_enabled=True,
             hold_value_worthy=False,
