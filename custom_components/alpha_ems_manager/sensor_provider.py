@@ -93,6 +93,7 @@ from .data_provider.reasons import (
     REASON_SUPPLIER_UNRESOLVED,
     REASON_TARIFFS_UNCONFIRMED,
     REASON_TOO_FEW_SAMPLES,
+    REASON_TOO_FEW_SESSIONS,
     REASON_TREND_BIAS_MISSING,
 )
 from .data_provider.types import Kind, Reading, reading
@@ -421,6 +422,10 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     ),
     REASON_PATTERN_UNRELIABLE: (
         "The charging history is too short or too irregular to expect a value."
+    ),
+    REASON_TOO_FEW_SESSIONS: (
+        "No car is connected and fewer than 3 charge sessions are stored, "
+        "so there are too few sessions to expect a value."
     ),
     REASON_FIRST_DAY_IN_PROGRESS: (
         "The first day is still in progress, so there is no complete value yet."
@@ -777,7 +782,12 @@ EXPECTED_EMPTY_REASONS: dict[str, frozenset[str]] = {
     ),
     "airco_expected": frozenset({REASON_NO_AIRCO_HISTORY}),
     "ev_expected": frozenset(
-        {REASON_NOT_CONNECTED, REASON_EV_SHADOW_ONLY, REASON_PATTERN_UNRELIABLE}
+        {
+            REASON_NOT_CONNECTED,
+            REASON_EV_SHADOW_ONLY,
+            REASON_PATTERN_UNRELIABLE,
+            REASON_TOO_FEW_SESSIONS,
+        }
     ),
     "destination": frozenset(
         {
@@ -1062,7 +1072,9 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
         return reason_payload(reading.reason) if reading.reason else None
     if key in EV_EXPECTED_KEYS:
         if ev_not_connected(coordinator):
-            return reason_payload(REASON_NOT_CONNECTED)
+            # The sensor asks the stored sessions first, so an empty value
+            # without a car means there are too few of them.
+            return reason_payload(REASON_TOO_FEW_SESSIONS)
         if ev_no_data(coordinator):
             return reason_payload(REASON_CHARGER_NO_DATA)
         return reason_payload(REASON_PATTERN_UNRELIABLE)
