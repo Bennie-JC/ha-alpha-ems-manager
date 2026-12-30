@@ -1406,6 +1406,13 @@ DEFAULT_EXECUTION_OPEN_ROW_REFRESH: Final = False
 #: (P-2528, default off).
 CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE: Final = "open_row_for_published_grid_charge"
 DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE: Final = False
+#: A same-direction target revision smaller than one SoC step keeps a charge run
+#: instead of ending it with stage_a_hold (P-2530, default off).
+CONF_EXECUTION_CARRY_WITHIN_SOC_STEP: Final = "execution_carry_within_soc_step"
+DEFAULT_EXECUTION_CARRY_WITHIN_SOC_STEP: Final = False
+#: One step of the battery SoC sensor, in percent (its resolution).
+SOC_STEP_PERCENT: Final = 0.4
+
 #: A same-direction restart in the same window after a stage_a_hold stop is not
 #: refused by the start cooldown (P-2529, default off).
 CONF_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT: Final = (

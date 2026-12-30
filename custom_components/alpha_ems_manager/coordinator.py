@@ -240,6 +240,7 @@ from .const import (
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_POWER_ENTITY,
     CONF_EVENING_HOLD_PROBE,
+    CONF_EXECUTION_CARRY_WITHIN_SOC_STEP,
     CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
     CONF_EXECUTION_OPEN_ROW_REFRESH,
     CONF_EXECUTION_POST_STOP_PEAK_SHADOW,
@@ -373,6 +374,7 @@ from .const import (
     DEFAULT_EMERGENCY_WINTER_END_MONTH,
     DEFAULT_EMERGENCY_WINTER_START_MONTH,
     DEFAULT_EVENING_HOLD_PROBE,
+    DEFAULT_EXECUTION_CARRY_WITHIN_SOC_STEP,
     DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
     DEFAULT_EXECUTION_OPEN_ROW_REFRESH,
     DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW,
@@ -653,6 +655,7 @@ from .const import (
     SHORTFALL_SENSOR_INCOHERENCE,
     SHORTFALL_TARGET_REACHED,
     SKIP_LEGACY_CHARGE_ARM_NOT_EXECUTABLE,
+    SOC_STEP_PERCENT,
     SOURCE_OVERRIDE_AUTO,
     SOURCE_OVERRIDES,
     START_REFUSAL_CUTOFF_BELOW_INVERTER,
@@ -2514,6 +2517,8 @@ class SourceConfig:
     open_row_for_published_grid_charge: bool = (
         DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE
     )
+    #: A same-direction revision below one SoC step keeps the run (P-2530, off).
+    execution_carry_within_soc_step: bool = DEFAULT_EXECUTION_CARRY_WITHIN_SOC_STEP
     #: A same-direction restart in the same window after a stage_a_hold stop skips
     #: the start cooldown (P-2529, default off).
     start_cooldown_after_stage_a_hold_exempt: bool = (
@@ -2830,6 +2835,13 @@ class SourceConfig:
                 value(
                     CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
                     DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
+                )
+                is True
+            ),
+            execution_carry_within_soc_step=(
+                value(
+                    CONF_EXECUTION_CARRY_WITHIN_SOC_STEP,
+                    DEFAULT_EXECUTION_CARRY_WITHIN_SOC_STEP,
                 )
                 is True
             ),
@@ -14516,6 +14528,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     @callback
+    def _carry_soc_step_kwh(self) -> float:
+        """Return one SoC step in kWh for ``carry_forward``, 0.0 when not applicable.
+
+        Zero with the option ``execution_carry_within_soc_step`` off and with an
+        unknown, non-numeric or non-positive configured capacity (no tolerance).
+        """
+        if getattr(self.config, "execution_carry_within_soc_step", False) is not True:
+            return 0.0
+        capacity = getattr(self.config, "battery_capacity_kwh", None)
+        if isinstance(capacity, bool) or not isinstance(capacity, (int, float)):
+            return 0.0
+        if not capacity > 0.0:
+            return 0.0
+        return SOC_STEP_PERCENT / 100.0 * float(capacity)
+
     def _note_restored_run_not_started(self, outcome: Any, now: datetime) -> None:
         """Record a restored run that ended on its first refresh without starting."""
         if not self._adopted_this_refresh or outcome.ended is None:
@@ -19433,6 +19460,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # can see the schedule; see :meth:`_opened_row_owns`.
             row_open=self._opened_row_owns(now, self._carried),
             reserve_breach=reserve_breach,
+            soc_step_kwh=self._carry_soc_step_kwh(),
             restored=self._adopted_this_refresh,
             keep_open_row=self._adopted_this_refresh
             and isinstance(self.store.execution_record, dict)

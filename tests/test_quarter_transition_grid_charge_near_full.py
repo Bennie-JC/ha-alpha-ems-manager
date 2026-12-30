@@ -60,6 +60,7 @@ from custom_components.alpha_ems_manager.const import (
     EXECUTION_STOP_STAGE_A_HOLD,
     EXECUTION_STOP_WINDOW_ENDED,
     REFUSAL_QUARTER_NOT_OPENED,
+    SOC_STEP_PERCENT,
     STOP_SCOPE_ROW,
 )
 from custom_components.alpha_ems_manager.ems.execution.decision import (
@@ -426,13 +427,6 @@ async def test_published_grid_charge_target_opens_a_row(
     assert seen["after_0630_25"][0] == "06:30"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "P-2530: a revision within one SoC step ends no run with stage_a_hold; "
-        "needs option execution_carry_within_soc_step"
-    ),
-)
 async def test_revision_within_soc_step_causes_no_stage_a_hold(
     hass: HomeAssistant,
     config_data: dict,
@@ -443,12 +437,33 @@ async def test_revision_within_soc_step_causes_no_stage_a_hold(
 ) -> None:
     replay = await _replay(hass, config_data, frank, live_surface, monkeypatch)
     _with_option(replay.coordinator, "execution_carry_within_soc_step")
+    assert replay.coordinator.config.execution_carry_within_soc_step is True
     replay.soc(99.2)
     await replay.refresh(_at(6, 20, 5), publication("06:30", 1, 0.29, "hold-a"))
-    await replay.refresh(_at(6, 21, 44), publication("07:00", 1, 0.387, "hold-b"))
-    # 0.387 - 0.29 kWh is below one SoC percent of the battery.
-    assert CAPACITY_KWH / 100.0 > 0.387 - 0.29
+    # One SoC step (0.4 %) of 22.8 kWh is 0.0912 kWh; 0.29 -> 0.37 is below it.
+    assert 0.37 - 0.29 < SOC_STEP_PERCENT / 100.0 * CAPACITY_KWH
+    await replay.refresh(_at(6, 21, 44), publication("07:00", 1, 0.37, "hold-b"))
     assert EXECUTION_STOP_STAGE_A_HOLD not in [
+        o.ended for o in replay.carry_forward_outcomes
+    ]
+
+
+async def test_revision_of_one_step_or_more_still_ends_the_run_with_option_on(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """The live flip 0.29 -> 0.387 kWh (0.097) is larger than one step of 22.8 kWh."""
+    replay = await _replay(hass, config_data, frank, live_surface, monkeypatch)
+    _with_option(replay.coordinator, "execution_carry_within_soc_step")
+    replay.soc(99.2)
+    await replay.refresh(_at(6, 20, 5), publication("06:30", 1, 0.29, "hold-a"))
+    assert 0.387 - 0.29 >= SOC_STEP_PERCENT / 100.0 * CAPACITY_KWH
+    await replay.refresh(_at(6, 21, 44), publication("07:00", 1, 0.387, "hold-b"))
+    assert EXECUTION_STOP_STAGE_A_HOLD in [
         o.ended for o in replay.carry_forward_outcomes
     ]
 

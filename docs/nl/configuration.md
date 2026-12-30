@@ -679,6 +679,17 @@ niet voor nodig.
 
 Reservevloer, de eigen 10 % ontlaadgrens van de omvormer en de omvormerregisters worden nooit gewijzigd.
 
+### Run behouden bij een herziening binnen één SoC-stap (`execution_carry_within_soc_step`)
+
+**Standaard: uit.** Geavanceerde opties. Mode: off by default (option execution_carry_within_soc_step).
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: als de volgende publicatie een lopende laadrun niet meer bevestigt (bijvoorbeeld het doel wisselt van 0,387 naar 0,29 kWh en het venster verschuift), eindigt de run met `stage_a_hold`. |
+| **AAN** | Een gepubliceerd doel met dezelfde intentie waarvan de energie minder dan één SoC-stap (0,4 % van de ingestelde accucapaciteit) afwijkt van die van de run, en waarvan het venster uiterlijk één kwartier na het einde van het runvenster begint, houdt de run in stand; de geaccepteerde waarden veranderen niet. Een grotere herziening, een richtingswissel, een ingetrokken doel en een onbekende accucapaciteit werken zoals voorheen. |
+
+De eigen 10 % ontlaadgrens van de omvormer en de omvormerregisters worden nooit gewijzigd.
+
 ### Herstart na plan-hold zonder afkoeltijd (`start_cooldown_after_stage_a_hold_exempt`)
 
 **Standaard: uit.** Geavanceerde opties. Mode: off by default (option start_cooldown_after_stage_a_hold_exempt).

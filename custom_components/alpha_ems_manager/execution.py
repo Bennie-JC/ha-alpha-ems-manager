@@ -2970,6 +2970,38 @@ class ReserveBreach(StrEnum):
     UNKNOWN = "unknown"
 
 
+def within_soc_step_revision(
+    carried: CarriedRun,
+    targets: tuple[dict[str, Any], ...] | list[dict[str, Any]],
+    soc_step_kwh: float,
+) -> bool:
+    """Return whether a published target is a revision of the run within one SoC step.
+
+    Same intent, both energies positive (the same direction), the energies
+    differing by strictly less than ``soc_step_kwh``, and the window no later than
+    one quarter after the carried window's end (the head of Stage A's horizon
+    advances one quarter per refresh). Never true for a withdrawn run (nothing is
+    published) or for ``soc_step_kwh`` of zero.
+    """
+    if soc_step_kwh <= 0.0:
+        return False
+    accepted = carried.target.battery_target_kwh
+    for raw in targets:
+        entry = parse_target(raw)
+        if entry is None or entry.intent != carried.intent:
+            continue
+        if run_opened_too_long_ago(carried):
+            return False
+        revised = entry.battery_target_kwh
+        if accepted <= 0.0 or revised <= 0.0:
+            continue
+        if abs(revised - accepted) >= soc_step_kwh:
+            continue
+        if entry.window_start <= carried.window_end + timedelta(minutes=15):
+            return True
+    return False
+
+
 def carry_forward(
     carried: CarriedRun | None,
     targets: tuple[dict[str, Any], ...] | list[dict[str, Any]],
@@ -2983,6 +3015,7 @@ def carry_forward(
     restored: bool = False,
     keep_open_row: bool = False,
     yield_to_plan_id: str | None = None,
+    soc_step_kwh: float = 0.0,
 ) -> CarryOutcome:
     """Return the carried run after this refresh's publication.
 
@@ -3182,6 +3215,14 @@ def carry_forward(
         return CarryOutcome(
             carried=None, ended=EXECUTION_STOP_STALE_PLAN, ended_run=carried
         )
+
+    # **Option ``execution_carry_within_soc_step`` (P-2530), ``soc_step_kwh`` > 0.**
+    # A same-direction revision that is smaller than one SoC step is below what the
+    # battery sensor can resolve, so it is not a withdrawal: the run is kept as it
+    # is (its accepted figures are not overwritten). Without it a flip such as
+    # 0.387 -> 0.29 kWh ended a charge run with ``stage_a_hold`` here.
+    if soc_step_kwh > 0.0 and within_soc_step_revision(carried, targets, soc_step_kwh):
+        return CarryOutcome(carried=carried)
 
     # Nothing re-affirmed it, and its window has not opened. Either Stage A moved
     # this campaign elsewhere or dropped it; both are a withdrawal of work that has
