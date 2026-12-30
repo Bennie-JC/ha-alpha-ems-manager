@@ -803,3 +803,64 @@ async def test_startup_backfill_path_writes_ledger_rows(hass) -> None:
     written = await _in_loop(coord, _Recorder({}))
     assert written == 1
     assert decode_row(store.get_row("2026-12-16")).data_source == "ledger_backfill"
+
+
+async def test_ledger_backfill_malformed_day_does_not_stop_later_days(hass) -> None:
+    """Guard (#5269): one bad ledger day used to abort the whole backfill."""
+    store = await _store(hass)
+    coord, days = _ledger_coord(store, skip=("2026-12-16", "2026-12-18"))
+    bad = SimpleNamespace(date="2026-12-15", total_eur=1.0)  # no cash fields
+    assert store.get_row("2026-12-15") is not None
+    broken = SimpleNamespace(date="2026-12-14", total_eur=1.0)
+    coord.ems_shadow = SimpleNamespace(
+        net_return=SimpleNamespace(sealed_days=lambda: [broken, bad, *days])
+    )
+    assert fb.backfill_ledger_rows(coord) == 2
+    for iso in ("2026-12-16", "2026-12-18"):
+        assert decode_row(store.get_row(iso)).data_source == "ledger_backfill"
+    assert store.get_row("2026-12-14") is None
+
+
+async def test_ledger_backfill_never_overwrites_sealed_row(hass) -> None:  # AC-4
+    store = await _store(hass)
+    coord, days = _ledger_coord(store)
+    before = store.get_row("2026-12-15")
+    days[0].total_eur = 99.0
+    fb.backfill_ledger_rows(coord)
+    assert store.get_row("2026-12-15") == before
+    assert decode_row(before).data_source == "sealed"
+
+
+async def test_refresh_backfills_ledger_day_when_seal_pass_raises(
+    hass, mock_config_entry
+) -> None:  # 21e670f2: real call site in _async_update_data
+    """A raise in the seal pass must not skip the ledger backfill (#5269)."""
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    entry = MockConfigEntry(
+        domain=mock_config_entry.domain,
+        title=mock_config_entry.title,
+        data=mock_config_entry.data,
+        options={},
+        version=mock_config_entry.version,
+        entry_id="seal-raise-entry",
+    )
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coord = entry.runtime_data
+    day = "2026-12-16"
+    assert coord.finance_day_store.get_row(day) is None
+    ledger = (_ledger_day(1, 0.72),)  # 2026-12-16
+    assert ledger[0].date == day
+    boom = RuntimeError("seal pass failed")
+    with (
+        patch.object(coord.ems_shadow.net_return, "sealed_days", lambda: ledger),
+        patch.object(coord, "async_seal_finalizable_days", side_effect=boom),
+        pytest.raises(RuntimeError, match="seal pass failed"),
+    ):
+        await coord._async_update_data()
+    row = decode_row(coord.finance_day_store.get_row(day))
+    assert row.data_source == "ledger_backfill"
+    assert row.net_result_eur == pytest.approx(0.72)

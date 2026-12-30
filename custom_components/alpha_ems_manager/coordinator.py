@@ -18155,7 +18155,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Deliberately not "yesterday": every retained past day is offered, so a day
         # that was unfinalisable for a week and then became complete is picked up
         # rather than missed forever.
-        await self.async_seal_finalizable_days(plan, today)
+        try:
+            await self.async_seal_finalizable_days(plan, today)
+        finally:
+            # A raise inside the seal pass skipped its closing ledger backfill
+            # on every refresh; the backfill is idempotent, so run it here too.
+            backfill_ledger_rows(self)
 
         # Derived from runs already solved, so this costs no extra search.
         #

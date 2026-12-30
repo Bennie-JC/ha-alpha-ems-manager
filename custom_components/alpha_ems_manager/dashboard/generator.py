@@ -586,27 +586,42 @@ def _money_expr(expr: str, lang: str) -> str:
 
 #: Short cell for a missing value (en dash); the legend names the reason.
 _DASH = "\u2013"
+#: Periods whose regime can differ from today's: their cells carry a regime marker.
+_SIX_REGIME_SCOPES: frozenset[str] = frozenset({"last_month", "last_year", "lifetime"})
+#: Regime ids published in ``<scope>_regime`` (see ``sensor_provider``).
+_SIX_REGIME_IDS: tuple[str, ...] = ("netting_2026", "post_netting_2027")
 
 
-def _six_cell_templates(lang: str) -> tuple[str, str]:
-    """The (period, today) cell templates for one language.
+def _six_cell_templates(lang: str) -> tuple[str, str, str]:
+    """The (period, today, regime period) cell templates for one language.
 
     One cell: the attribute (a real 0 or 0.0 included), else an en dash. Only None
     falls back, so no ``default(.., true)``. A number is shown as euros
     (``_money_expr``). A today value is followed by a short marker (``@NF@``).
     The cause of a missing value is not in the cell: the legend under the table
-    (``_six_legend``) explains it from the ``_reason_code`` attributes.
+    (``_six_legend``) explains it from the ``_reason_code`` attributes. The
+    regime period cell (``_SIX_REGIME_SCOPES``) adds ``(<marker>)`` from
+    ``<scope>_regime`` after a value.
     """
     money = _money_expr("v", lang)
     value = (
         "{% set v = state_attr('@E@', '@SCOPE@_@FIGURE@') %}"
         f"{{{{ {money} if v is not none else '{_DASH}' }}}}"
     )
+    # last_month, last_year and lifetime may lie in an older regime than today:
+    # the short regime marker follows a value (never a dash, never a sum).
+    regime = (
+        "{% set v = state_attr('@E@', '@SCOPE@_@FIGURE@') %}"
+        "{% set rg = state_attr('@E@', '@SCOPE@_regime') %}"
+        "{% set rn = {@REGIMES@} %}"
+        f"{{{{ ({money} ~ (' (' ~ rn.get(rg, rg) ~ ')' if rg else ''))"
+        f" if v is not none else '{_DASH}' }}}}"
+    )
     today = (
         "{% set v = state_attr('@E@', 'today_@FIGURE@') %}"
         f"{{{{ ({money} ~ ' @NF@') if v is not none else '{_DASH}' }}}}"
     )
-    return value, today
+    return value, today, regime
 
 
 _RESERVE_STATUS_TEMPLATE = """\
@@ -856,10 +871,16 @@ def _six_section(
         "|" + "---|" * (len(_SIX_FIGURE_SCOPES) + 1),
     ]
     cell_templates = _six_cell_templates(t("number_locale"))
+    regimes = ", ".join(f"'{r}': '{t(f'six_regime_{r}')}'" for r in _SIX_REGIME_IDS)
     for figure in figures:
         cells = []
         for scope, _key in _SIX_FIGURE_SCOPES:
-            template = cell_templates[1 if scope == "today" else 0]
+            if scope == "today":
+                template = cell_templates[1]
+            elif scope in _SIX_REGIME_SCOPES:
+                template = cell_templates[2]
+            else:
+                template = cell_templates[0]
             cells.append(
                 _fill(
                     template,
@@ -868,11 +889,13 @@ def _six_section(
                         "SCOPE": scope,
                         "FIGURE": figure,
                         "NF": t("six_not_final"),
+                        "REGIMES": regimes,
                     },
                 )
             )
         lines.append(f"| {t(f'six_{figure}')} | " + " | ".join(cells) + " |")
     lines.append(_six_legend(entity, t, figures))
+    lines.append(f"\n_{t('six_regime_note')}_")
     return "\n".join(lines)
 
 

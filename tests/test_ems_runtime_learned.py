@@ -1029,6 +1029,11 @@ def test_champion_is_the_base_load_forecast_with_flexible_roles():
         patch.object(learned, "flex_roles", return_value=frozenset(means)),
         patch.object(learned, "learned_days", return_value=[]),
         patch.object(learned, "role_quarter_means", side_effect=lambda d, r: means[r]),
+        patch.object(
+            learned,
+            "profiled_role_means",
+            side_effect=lambda d, r, ds, ss, **k: [means[r][s] for s in ss],
+        ),
     ):
         learned.record_issued_champion(coord, {_D0: 1.0}, _TZ)
     corr = _load_learner_correction(coord, _D0)
@@ -1041,6 +1046,11 @@ def test_champion_is_the_base_load_forecast_with_flexible_roles():
         patch.object(learned, "flex_roles", return_value=frozenset(means)),
         patch.object(learned, "learned_days", return_value=[]),
         patch.object(learned, "role_quarter_means", side_effect=lambda d, r: means[r]),
+        patch.object(
+            learned,
+            "profiled_role_means",
+            side_effect=lambda d, r, ds, ss, **k: [means[r][s] for s in ss],
+        ),
     ):
         learned.record_issued_champion(coord, {other: 0.2}, _TZ)
     assert coord._ems_issued_champion[other] == 0.0
@@ -1071,6 +1081,11 @@ def test_intraday_forecast_keeps_the_legacy_basis_with_flexible_roles():
         patch.object(learned, "flex_roles", return_value=frozenset(means)),
         patch.object(learned, "learned_days", return_value=[]),
         patch.object(learned, "role_quarter_means", side_effect=lambda d, r: means[r]),
+        patch.object(
+            learned,
+            "profiled_role_means",
+            side_effect=lambda d, r, ds, ss, **k: [means[r][s] for s in ss],
+        ),
     ):
         coord._ems_issued_load[_D0] = 1.0
         learned.record_issued_champion(coord, {_D0: 1.0}, _TZ)
@@ -1231,3 +1246,134 @@ def test_night_plan_rows_and_reserve_unchanged_by_the_maturity_split():
     for field in ("charge_ac_kwh", "discharge_ac_kwh", "import_kwh", "soc_kwh"):
         assert np.allclose(getattr(off, field), getattr(on, field))
     assert off.objective == pytest.approx(on.objective)
+
+
+# --- champion flex-role basis (M1 double airco, M2 flat vs typed mean) ----------
+_SAT = datetime(2026, 3, 7, tzinfo=UTC)  # a Saturday
+
+
+def _champion_before_correction(coord, start, issued, means_by_role, *, subtract=()):
+    """Record one quarter and return the champion divided by the correction."""
+    flat = {r: m["flat"] for r, m in means_by_role.items()}
+
+    def typed(days, role, local_days, slots, **_kw):
+        series = means_by_role[role]
+        return [
+            series["weekend" if d.weekday() >= 5 else "weekday"][s]
+            for d, s in zip(local_days, slots, strict=True)
+        ]
+
+    with (
+        patch.object(learned, "flex_roles", return_value=frozenset(means_by_role)),
+        patch.object(learned, "learned_days", return_value=[]),
+        patch.object(learned, "role_quarter_means", side_effect=lambda d, r: flat[r]),
+        patch.object(learned, "profiled_role_means", side_effect=typed),
+        patch.object(learned, "learned_base_subtract_roles", return_value=subtract),
+    ):
+        learned.record_issued_champion(coord, {start: issued}, _TZ)
+    return coord._ems_issued_champion[start] / _load_learner_correction(coord, start)
+
+
+def _series(value):
+    return [value] * 96
+
+
+def _means(flat, weekday=None, weekend=None):
+    return {
+        "flat": _series(flat),
+        "weekday": _series(flat if weekday is None else weekday),
+        "weekend": _series(flat if weekend is None else weekend),
+    }
+
+
+def test_m1_airco_already_removed_by_the_legacy_baseline_is_not_subtracted_twice():
+    coord = _gate_coord()
+    means = {"airco": _means(0.10), "boiler": _means(0.20)}
+    got = _champion_before_correction(coord, _D0, 1.0, means, subtract=("airco",))
+    assert abs(got - 0.80) <= 1e-9
+
+
+def test_m2_weekend_quarter_uses_the_typed_boiler_mean():
+    coord = _gate_coord()
+    means = {"boiler": _means(0.20, weekday=0.20, weekend=0.05)}
+    got = _champion_before_correction(coord, _SAT, 1.0, means)
+    assert abs(got - 0.95) <= 1e-9
+
+
+def test_champion_with_both_options_off_subtracts_every_flex_role():
+    coord = _gate_coord()
+    means = {"airco": _means(0.10), "boiler": _means(0.20)}
+    got = _champion_before_correction(coord, _D0, 1.0, means)
+    assert abs(got - 0.70) <= 1e-9
+
+
+def test_champion_holiday_flat_fallback_is_finite_and_bounded():
+    # profiled_role_means itself falls back to flat with <2 same-type days
+    from custom_components.alpha_ems_manager.ems_history import (
+        MIN_TYPED_DAYS,
+        profiled_role_means,
+    )
+
+    assert MIN_TYPED_DAYS == 2
+    assert profiled_role_means([], "boiler", [_SAT.date()], [0]) == [0.0]
+    coord = _gate_coord()
+    for issued, role_mean in ((1.0, 0.3), (0.2, 5.0)):
+        means = {"boiler": _means(role_mean), "airco": _means(role_mean)}
+        got = _champion_before_correction(coord, _SAT, issued, means)
+        assert math.isfinite(got)
+        assert 0.0 <= got <= issued
+        _SAT_next = _SAT  # same key is kept once; reset for the next case
+        del coord._ems_issued_champion[_SAT_next]
+    assert got == 0.0
+
+
+def test_champion_basis_tag_is_flex_v2():
+    assert learned.CHAMPION_BASIS_TAG == "flex_v2"
+
+
+def test_legacy_champion_store_is_unchanged_by_the_flex_subtraction():
+    learner = BiasCorrectedLoadForecaster(FixedSeriesForecaster(None))
+    for _ in range(30):
+        learner.record(_D0, 1.5, 1.0)
+    coord = _gate_coord(state=LearnedState(load=learner.to_state()))
+    coord._ems_issued_champion_legacy = {}
+    means = {"airco": _means(0.10), "boiler": _means(0.20)}
+    _champion_before_correction(coord, _D0, 1.0, means, subtract=("airco",))
+    assert coord._ems_issued_champion_legacy[_D0] == pytest.approx(
+        1.0 * _load_learner_correction(coord, _D0)
+    )
+
+
+def test_champion_load_series_is_the_only_plan_input_that_changes():
+    import dataclasses as dc
+
+    from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
+    from tests.test_investment_plan_unchanged import _night_problem
+
+    base = _night_problem(0.05)
+    starts = [_D0 + timedelta(hours=i) for i in range(base.steps)]
+    means = {"airco": _means(0.10), "boiler": _means(0.20)}
+
+    def champion_series(subtract):
+        coord = _gate_coord()
+        series = []
+        for start in starts:
+            series.append(
+                _champion_before_correction(coord, start, 1.0, means, subtract=subtract)
+            )
+        return series
+
+    old = champion_series(())  # airco subtracted although the baseline removed it
+    new = champion_series(("airco",))
+    assert new != old and all(abs(n - 0.8) <= 1e-9 for n in new)
+    problem_old = dc.replace(base, load_kwh=old)
+    problem_new = dc.replace(base, load_kwh=new)
+    for field in dc.fields(base):
+        if field.name != "load_kwh":
+            assert getattr(problem_old, field.name) == getattr(
+                problem_new, field.name
+            ), field.name
+    assert problem_old.load_kwh != problem_new.load_kwh
+    # both solve; the plans are allowed to differ only through the load series
+    assert build_and_solve(problem_old) is not None
+    assert build_and_solve(problem_new) is not None

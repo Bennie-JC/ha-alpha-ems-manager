@@ -57,7 +57,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5060: the decision card headlines the executed action.
 #: Updated for #5062: reserve lines show the inverter read-back.
 #: Updated for #5192: the net-return card is markdown with window and days.
-FULL_HASH = "f318432073e6dac3f0b720204c8e310b0b8ec2e4277c0ae6ff384b36cac379de"
+FULL_HASH = "aa01eed843a4e3f3a776f68910c2b1a5898e5437e2d36f439f4c5e551a4bced6"
 
 
 class _Entry:
