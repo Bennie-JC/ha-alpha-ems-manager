@@ -6534,6 +6534,9 @@ async def async_get_config_entry_diagnostics(
         # Why a tick left a running dispatch alone and why a booking skipped
         # energy (#2232). Bounded, newest first; diagnostics only.
         "dispatch_gap_records": coordinator.dispatch_gap_report,
+        # Start deferred on a stale discharge-cutoff read-back after an own
+        # reserve write (at most 60 s); diagnostics only.
+        "reserve_readback_pending": coordinator.reserve_readback_report,
         # Shadow only (#4939): why a planned export of the running quarter was or
         # was not published (row class, hold reason, decision); null otherwise.
         "export_row_trace": _export_row_trace(coordinator),

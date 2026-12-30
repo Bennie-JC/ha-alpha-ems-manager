@@ -208,6 +208,16 @@ of the refusal). It writes one record per quarter and reason: repeated refusals 
 in the same quarter add nothing. The record only reports; it changes no write and no plan row.
 The same refusal also stays in `control.events` (`branch: start`).
 
+**Deferred, not refused (`reserve_readback_pending`).** Right after the EMS writes the backup
+reserve itself, the inverter's discharge-cutoff read-back can still show the old value for a few
+seconds. For at most 60 s after the write, or until the read-back equals the written value, a start
+that fails only on that comparison is deferred: nothing is armed or written, no `start_refused`
+record is filed, `control.events` shows `start_pending_reserve_readback`, and the next 60 s tick
+retries. The top-level key `reserve_readback_pending` holds `pending`, `since` (UTC time of the own
+write), `written_level`, `readback` and `delay_seconds` (seconds from the write to the start, filled
+once the start proceeds, else `null`). After 60 s a read-back that is still too high is refused as
+before; the comparison stays strict.
+
 ## Why does a row-size figure still read the size of an earlier row? (`completed_quarters`)
 
 **Look in:** `execution.quarter.completed_quarters[].planned_battery_kwh`
