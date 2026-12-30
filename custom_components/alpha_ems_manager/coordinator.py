@@ -947,7 +947,11 @@ from .ems_runtime import (
     quality as insight_quality,
 )
 from .ems_runtime.device_functions import DeviceFunction
-from .ems_runtime.finance_backfill import day_counter_pairs, p1_day_deltas
+from .ems_runtime.finance_backfill import (
+    backfill_ledger_rows,
+    day_counter_pairs,
+    p1_day_deltas,
+)
 from .ems_runtime.health_collect import run_health
 from .ems_runtime.learned import (
     SourceResolution,
@@ -21949,6 +21953,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._last_seal_count = 0
             self._last_seal_gap_days = []
             self._last_seal_blocked_reason = SEAL_PASS_BLOCKED_NO_PLAN
+            backfill_ledger_rows(self)
             return 0
         self._last_seal_blocked_reason = None
         candidates = self._seal_candidates(today, ROI_SEAL_CANDIDATE_BATCH)
@@ -21998,6 +22003,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._seal_finance_row(day, record, limits, pairs)
         if sealed:
             self.store.schedule_save()
+        # Ledger days that never got a sealed row: keep rows and ledger on the
+        # same days (record only; the row is labelled ``ledger_backfill``).
+        backfill_ledger_rows(self)
         self._last_seal_count = sealed
         self._last_seal_gap_days = gap_days[-7:]
         return sealed

@@ -5333,6 +5333,11 @@ def _assert_populated_reconciliation(block: dict) -> None:
     assert evaluation["days"] == 1
     assert evaluation["window"] == "2027-01-05/2027-01-05"
     assert evaluation["value_eur"] == 0.5
+    # Ledger total against the sum of the sealed rows (AC-2): 11-30 has a ledger
+    # day but no row, so the block flags a mismatch and names it.
+    flag = block["ledger_rows"]
+    assert flag["status"] == "mismatch"
+    assert flag["missing_rows_for_days"] == ["2026-11-30"]
 
 
 def test_diagnostics_savings_reconciliation_block_populated() -> None:
