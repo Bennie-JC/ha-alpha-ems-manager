@@ -291,7 +291,7 @@ van ons was of de stop niet te verifiëren was.
 | Veld | Betekenis |
 |---|---|
 | `at` | ISO-tijd van de stop |
-| `reason` | De stopreden (`null` als er geen was) |
+| `reason` | De stopreden; nooit leeg (`timer_expired_no_extension` als de dead-man-timer zonder verlenging afliep, `unspecified` als er geen reden was opgegeven) |
 | `scope` | `row`, `campaign` of `abort` |
 | `authority` | Hoe ver we mochten schrijven (`full` of `stop_only`) |
 | `cadence` | `physical_tick` of `quarter_refresh` |

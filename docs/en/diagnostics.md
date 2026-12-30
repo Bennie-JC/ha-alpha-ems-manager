@@ -285,7 +285,7 @@ could not be verified.
 | Field | Meaning |
 |---|---|
 | `at` | ISO time of the stop |
-| `reason` | The stop reason (`null` if none was given) |
+| `reason` | The stop reason; never empty (`timer_expired_no_extension` when the dead-man timer lapsed with no extension, `unspecified` when no reason was given) |
 | `scope` | `row`, `campaign` or `abort` |
 | `authority` | How far we were allowed to write (`full` or `stop_only`) |
 | `cadence` | `physical_tick` or `quarter_refresh` |
