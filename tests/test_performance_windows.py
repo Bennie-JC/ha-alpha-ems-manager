@@ -218,6 +218,17 @@ def test_recurring_cause_with_real_function() -> None:
     assert k["n_days"] == 4
 
 
+def test_recurring_cause_lists_flagged_unclassified_and_keeps_used() -> None:
+    rows = [
+        _row(a, fault_causes={"hold_leak": 0.1}, missed_execution_eur=0.5)
+        for a in range(1, 5)
+    ]
+    k = build_performance_windows(rows, TODAY)["7"]["kpis"]["recurring_cause"]
+    assert k["status"] == "known"
+    assert k["value"] == ["hold_leak", "unclassified"]
+    assert k["n_days"] == 4
+
+
 def test_diagnostics_block_reads_store_and_writes_nothing() -> None:
     from homeassistant.util import dt as dt_util
 

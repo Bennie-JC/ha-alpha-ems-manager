@@ -10,6 +10,11 @@ EUR minimum: a small recurring cause is still a recurring cause.
 with the cause times 365), not a measured yearly figure. A day whose
 ``fault_causes`` is empty with a recorded reason is UNKNOWN (``days_unknown``),
 never a zero. A day with no causes and no reason simply has no fault.
+
+``unclassified`` is a remainder, not a diagnosed fault: per day the part of
+``missed_execution_eur`` that the stored ``fault_causes`` do not explain. It is
+counted only when positive and only when ``missed_execution_eur`` is known. It
+is local to this block; ``FAULT_CAUSES`` and the stored causes are unchanged.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ from .day_history import FAULT_CAUSES, FinanceDay
 RECURRING_MIN_DAYS = 2
 RECURRING_WINDOW_DAYS = 7
 DAYS_PER_YEAR = 365
+UNCLASSIFIED_CAUSE = "unclassified"
 
 
 def _date(day: FinanceDay) -> date | None:
@@ -71,10 +77,26 @@ def recurring_faults(
         1 for d in window if not d.fault_causes and d.reasons.get("fault_causes")
     )
     causes: list[dict[str, Any]] = []
-    for code in FAULT_CAUSES:
-        values = [
-            v for d in window if (v := d.fault_causes.get(code)) is not None and v > 0
-        ]
+    remainders = [
+        r
+        for d in window
+        if d.missed_execution_eur is not None
+        and (r := d.missed_execution_eur - sum(d.fault_causes.values())) > 0
+    ]
+    for code, values in [
+        *(
+            (
+                code,
+                [
+                    v
+                    for d in window
+                    if (v := d.fault_causes.get(code)) is not None and v > 0
+                ],
+            )
+            for code in FAULT_CAUSES
+        ),
+        (UNCLASSIFIED_CAUSE, remainders),
+    ]:
         if not values:
             continue
         mean = sum(values) / len(values)
