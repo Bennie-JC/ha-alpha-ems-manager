@@ -17,6 +17,7 @@ from custom_components.alpha_ems_manager import async_remove_entry
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.ems.insight import day_history
 from custom_components.alpha_ems_manager.ems_finance_day_store import FinanceDayStore
+from custom_components.alpha_ems_manager.ems_runtime import missed as missed_mod
 
 ENTRY = "entry1"
 KEY = f"alpha_ems_manager.{ENTRY}.finance_days"
@@ -2341,3 +2342,162 @@ async def test_export_revenue_reason_survives_put_row(hass: HomeAssistant) -> No
     assert got is not None
     assert got["export_revenue_eur"] is None
     assert got["reasons"]["export_revenue_eur"] == "no_prices"
+
+
+def _sealed_without_split(store: FinanceDayStore, day: date) -> Any:
+    """Seal ``day`` while the regret split is still missing (``{}`` + reason)."""
+    fake = _fake_coordinator(day, store)
+    AlphaEmsCoordinator._seal_finance_row(fake, day, None, None)
+    row = store.get_row(day.isoformat())
+    assert row["fault_causes"] == {}
+    assert row["reasons"]["fault_causes"] == "split_unavailable"
+    return fake
+
+
+def _add_split(coord: Any, day: date) -> None:
+    sections = coord.evidence_store.get_day(day.isoformat())
+    sections["regret"].update(
+        {
+            "split": "computed",
+            "quarters": {"10:00": {"execution": 0.5}, "10:15": {"execution": -0.2}},
+        }
+    )
+    sections["execution"] = {
+        "quarters": {
+            "10:00": {"execution_gap": "not_commanded"},
+            "10:15": {"execution_gap": "hold_leak"},
+            "10:30": {"execution_gap": None},
+        }
+    }
+
+
+async def test_ac1_sealed_row_gets_fault_causes_once_the_split_exists(
+    hass: HomeAssistant,
+) -> None:
+    day = date(2026, 6, 3)
+    store = await _restart(hass)
+    coord = _sealed_without_split(store, day)
+    _add_split(coord, day)
+    assert missed_mod.apply_fault_causes(coord, day) is True
+    row = store.get_row("2026-06-03")
+    assert row["fault_causes"] == {"not_commanded": 0.5, "hold_leak": -0.2}
+    assert "fault_causes" not in row["reasons"]
+
+
+async def test_ac2_non_empty_causes_are_never_overwritten(
+    hass: HomeAssistant,
+) -> None:
+    day = date(2026, 6, 3)
+    store = await _restart(hass)
+    coord = _sealed_without_split(store, day)
+    store._days["2026-06-03"]["fault_causes"] = {"not_executed": 1.0}
+    _add_split(coord, day)
+    assert missed_mod.apply_fault_causes(coord, day) is False
+    assert store.get_row("2026-06-03")["fault_causes"] == {"not_executed": 1.0}
+    assert store.complete_fault_causes("2026-06-03", {"hold_leak": 9.0}) is False
+
+
+async def test_ac3_unavailable_split_leaves_the_row_unchanged(
+    hass: HomeAssistant,
+) -> None:
+    day = date(2026, 6, 3)
+    store = await _restart(hass)
+    coord = _sealed_without_split(store, day)
+    before = copy.deepcopy(store.get_row("2026-06-03"))
+    assert missed_mod.apply_fault_causes(coord, day) is False
+    coord.evidence_store = SimpleNamespace(get_day=lambda d: None)  # pruned
+    assert missed_mod.apply_fault_causes(coord, day) is False
+    assert store.get_row("2026-06-03") == before
+    assert before["reasons"]["fault_causes"] == "split_unavailable"
+    assert store.complete_fault_causes("2026-06-03", {}, "split_unavailable") is False
+
+
+async def test_ac4_a_day_without_gap_codes_leaves_the_row_unchanged(
+    hass: HomeAssistant,
+) -> None:
+    day = date(2026, 6, 3)
+    store = await _restart(hass)
+    coord = _sealed_without_split(store, day)
+    sections = coord.evidence_store.get_day(day.isoformat())
+    sections["regret"].update({"split": "computed", "quarters": {}})
+    sections["execution"] = {"quarters": {"10:00": {"execution_gap": None}}}
+    before = copy.deepcopy(store.get_row("2026-06-03"))
+    assert missed_mod.apply_fault_causes(coord, day) is False
+    assert store.get_row("2026-06-03") == before
+
+
+async def test_ac5_both_orders_seal_before_regret_and_regret_before_seal(
+    hass: HomeAssistant,
+) -> None:
+    # Seal first, regret later: the repair pass completes the row.
+    day = date(2026, 6, 3)
+    store = await _restart(hass)
+    coord = _sealed_without_split(store, day)
+    _add_split(coord, day)
+    assert missed_mod.complete_finance_row(coord, day) is True
+    assert store.get_row("2026-06-03")["fault_causes"] == {
+        "not_commanded": 0.5,
+        "hold_leak": -0.2,
+    }
+    assert "fault_causes" not in store.get_row("2026-06-03")["reasons"]
+
+    # Regret first, seal later: the seal path itself writes the causes.
+    other = date(2026, 6, 4)
+    fake = _fake_coordinator(other, store)
+    _add_split(fake, other)
+    AlphaEmsCoordinator._seal_finance_row(fake, other, None, None)
+    row = store.get_row("2026-06-04")
+    assert row["fault_causes"] == {"not_commanded": 0.5, "hold_leak": -0.2}
+    assert "fault_causes" not in row["reasons"]
+
+
+async def test_seal_path_calls_apply_fault_causes_after_the_split(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    """The seal path reaches ``apply_fault_causes`` (call-site pin)."""
+    calls: list[str] = []
+    real = missed_mod.apply_fault_causes
+    monkeypatch.setattr(
+        missed_mod,
+        "apply_fault_causes",
+        lambda c, d: (calls.append(d), real(c, d))[1],
+    )
+    day = date(2026, 6, 5)
+    store = await _restart(hass)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(day, store), day, None, None
+    )
+    assert calls == ["2026-06-05"]
+
+
+async def test_ac6_completed_causes_survive_save_and_load(
+    hass: HomeAssistant,
+) -> None:
+    day = date(2026, 6, 3)
+    store = await _restart(hass)
+    coord = _sealed_without_split(store, day)
+    _add_split(coord, day)
+    assert missed_mod.apply_fault_causes(coord, day)
+    # Unknown codes and non-finite values never get in.
+    assert store.complete_fault_causes("2026-06-03", {"bogus": 1.0}) is False
+    await store.async_flush()
+    again = await _restart(hass)
+    row = again.get_row("2026-06-03")
+    assert row["fault_causes"] == {"not_commanded": 0.5, "hold_leak": -0.2}
+    assert "fault_causes" not in row["reasons"]
+
+
+async def test_complete_fault_causes_guards(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    assert store.complete_fault_causes("2026-06-09", {"hold_leak": 1.0}) is False
+    store.put_row("2026-06-01", _row("2026-06-01"))
+    store._days["2026-06-01"]["fault_causes"] = {}
+    store._days["2026-06-01"]["reasons"] = {"fault_causes": "split_unavailable"}
+    assert (
+        store.complete_fault_causes("2026-06-01", {"hold_leak": float("nan")}) is False
+    )
+    store._read_only = True
+    assert store.complete_fault_causes("2026-06-01", {"hold_leak": 1.0}) is False
+    store._read_only = False
+    assert store.complete_fault_causes("2026-06-01", {"hold_leak": 1.0}) is True
+    assert store.get_row("2026-06-01")["fault_causes"] == {"hold_leak": 1.0}
