@@ -464,13 +464,29 @@ def _hold_execution_block(coordinator: Any) -> dict[str, Any]:
         flows = reader() if callable(reader) else None
     except Exception:  # diagnostics must never fail on a missing source
         flows = None
+    readback = _safe_call(
+        getattr(
+            getattr(coordinator, "backup_reserve", None), "fresh_readback_pct", None
+        )
+    )
+    soc = _safe_call(getattr(coordinator, "read_soc_percent", None))
     return hold_execution_view(
         decision if isinstance(decision, QuarterDecision) else None,
         getattr(flows, "battery_discharge_w", None),
         getattr(flows, "battery_charge_w", None),
         getattr(flows, "house_load_w", None),
         getattr(flows, "grid_import_w", None),
+        readback,
+        soc,
     )
+
+
+def _safe_call(reader: Any) -> Any:
+    """Call an optional zero-argument reader; ``None`` when absent or failing."""
+    try:
+        return reader() if callable(reader) else None
+    except Exception:  # diagnostics must never fail on a missing source
+        return None
 
 
 def _published_age_s(published_at: Any) -> float | None:
