@@ -19,6 +19,7 @@ from pathlib import Path
 _spec = importlib.util.spec_from_file_location(
     "benchmark_fixed", Path(__file__).resolve().with_name("benchmark_fixed.py")
 )
+assert _spec is not None and _spec.loader is not None
 bf = importlib.util.module_from_spec(_spec)
 sys.modules.setdefault("benchmark_fixed", bf)
 _spec.loader.exec_module(bf)
@@ -92,7 +93,7 @@ def compare_figures(prev: dict | None, cur: dict, figures=None) -> dict:
     names = list(figures) if figures is not None else _figure_names(prev, cur)
     out = {}
     for name in names:
-        entry = {"previous": None, "current": None, "difference": None}
+        entry: dict = {"previous": None, "current": None, "difference": None}
         if prev is None:
             entry["status"] = NO_PREVIOUS
         elif prev.get("manifest_hash") != cur.get("manifest_hash"):
@@ -188,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
             value = NOT_AVAILABLE if item["value"] is None else item["value"]
             print(f"{item['version']}: {value}")
         return 0
-    version = args.version or (rows[-1]["version"] if rows else None)
+    version = args.version or (rows[-1]["version"] if rows else "")
     cur = next((r for r in reversed(rows) if r.get("version") == version), None)
     if cur is None:
         print(f"no history row for version {version}", file=sys.stderr)
