@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `emergency_reserve.backup_reserve_readback_percent` (diagnostics only, shadow) carries the same read-back as `inverter_cutoff_percent`, which stays for compatibility: with the managed backup reserve it is the EMS's own written reserve, not the owner's physical discharge cutoff. Docs (en, nl) corrected. No register write, no behaviour change.
 - `finance_days.recurring_faults` reports an `unclassified` remainder (execution regret minus the stored fault causes, per day, when positive), flagged and annualised like the other causes. Diagnostics only (shadow): no plan, dispatch or stored-row change.
 
 ## [1.0.0-beta.117]

@@ -1912,6 +1912,8 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert wired["reserve_source"] == "last_good"
     assert wired["floor_source"] == "default"
     assert wired["floor_confirmed"] is False
+    assert wired["inverter_cutoff_percent"] is None
+    assert wired["backup_reserve_readback_percent"] is None
     hass.states.async_set(
         "number.alphaess_discharge_cutoff_soc", "10", {"unit_of_measurement": "%"}
     )
@@ -1924,6 +1926,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert read["manual_min_soc_stored_percent"] == configured
     assert read["inverter_cutoff_percent"] == 10.0
     assert read["inverter_cutoff_entity_class"] == "number"
+    assert read["backup_reserve_readback_percent"] == read["inverter_cutoff_percent"]
     assert read["floor_confirmed"] is True
     if configured >= 10.0:
         assert read["binding"] == "configured_min"
@@ -1963,6 +1966,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert on["binding"] == "hard_minimum"
     assert on["manual_min_soc_stored_percent"] == 15.0
     assert on["inverter_cutoff_percent"] == 12.0
+    assert on["backup_reserve_readback_percent"] == 12.0
     # A cutoff above the option is not followed either.
     hass.states.async_set(
         "number.alphaess_discharge_cutoff_soc", "30", {"unit_of_measurement": "%"}
@@ -1972,6 +1976,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     ]
     assert high["protection_floor_percent"] == 10.0
     assert high["inverter_cutoff_percent"] == 30.0
+    assert high["backup_reserve_readback_percent"] == 30.0
 
 
 @pytest.mark.parametrize("state", ["off", "on_not_raised", "on_raised"])
@@ -4436,6 +4441,22 @@ def test_every_import_price_breakdown_key_is_documented(lang: str) -> None:
     assert "`import_price_breakdown`" in text
     missing = [k for k in IMPORT_PRICE_BREAKDOWN_KEYS if f"`{k}`" not in text]
     assert not missing
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_backup_reserve_readback_key_is_documented(lang: str) -> None:
+    """The new key and the compatibility note on the old one are in both docs."""
+    from pathlib import Path
+
+    text = (Path(__file__).parents[1] / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    assert "- `backup_reserve_readback_percent`" in text
+    line = next(
+        ln for ln in text.splitlines() if ln.startswith("- `inverter_cutoff_percent`")
+    )
+    assert "backup_reserve_readback_percent" in line
+    assert "10" in text.split("- `backup_reserve_readback_percent`")[1].splitlines()[0]
 
 
 @pytest.mark.parametrize("lang", ["en", "nl"])

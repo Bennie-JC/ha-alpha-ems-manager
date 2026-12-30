@@ -817,7 +817,8 @@ onder die sleutel en niet meer op het hoogste niveau.
 Het blok `emergency_reserve` meldt het ingestelde minimum, de eigen cutoff van de omvormer en de bepalende waarde apart. De vloer komt nooit uit de cutoff: met de reserve uit is het het handmatige minimum, nooit onder de vaste 10 % bescherming (`OWNER_PROTECTION_FLOOR_PERCENT`), en met de reserve aan precies die bescherming.
 
 - `manual_min_soc_stored_percent`: de opgeslagen EMS-optie `battery_min_soc_percent` (het handmatige minimum). De bepalende vloer staat in het plan-blok als `resolved_floor_percent`.
-- `inverter_cutoff_percent`: de uit de omvormer gelezen ontlaadcutoff, of null als die niet te lezen is.
+- `inverter_cutoff_percent`: blijft bestaan voor compatibiliteit; het percentage dat is teruggelezen uit de ontlaadcutoff-number of -sensor van de omvormer, of null als dat niet te lezen is. Met de beheerde back-upreserve is dit de door de EMS zelf geschreven back-upreserve, niet de fysieke ontlaadcutoff van de eigenaar. Gebruik `backup_reserve_readback_percent`.
+- `backup_reserve_readback_percent`: dezelfde waarde als `inverter_cutoff_percent` (één uitlezing voedt beide), onder de naam die past: de terugmelding van de back-upreserve. De fysieke batterijbeveiliging van 10 % van de eigenaar is een andere instelling, staat hier niet en wordt nooit door de EMS gewijzigd.
 - `inverter_cutoff_entity_class`: `number`, `sensor` of null. Nooit een entiteit-id.
 - `binding`: welke waarde `protection_floor_percent` bepaalt: `configured_min` of `hard_minimum`.
 - `floor_source`: `configured_minimum` als de optie bepaalt; `hard_minimum` als de vaste bescherming bepaalt; `default` als de cutoff niet te lezen was. `inverter_register` wordt niet meer gemeld: de cutoff staat alleen in `inverter_cutoff_percent` en is nooit een vloer (met de beheerde back-upreserve is het de eigen schrijfactie van de EMS).
