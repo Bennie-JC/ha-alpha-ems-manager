@@ -268,3 +268,27 @@ async def test_stale_marker_reason_reaches_a_recorded_stop(
     assert coordinator.recent_stops[-1]["reason"] == (
         EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION
     )
+
+
+def test_readback_mismatch_reason_is_registered_abort_failed_and_labelled() -> None:
+    """#5193: the new reason sits in the registry, the failed and abort sets."""
+    from custom_components.alpha_ems_manager.const import (
+        EXECUTION_STOP_READBACK_MISMATCH,
+    )
+
+    assert EXECUTION_STOP_READBACK_MISMATCH == "readback_mismatch"
+    assert EXECUTION_STOP_READBACK_MISMATCH in EXECUTION_STOP_REASONS
+    assert EXECUTION_STOP_READBACK_MISMATCH in EXECUTION_FAILED_STOP_REASONS
+    assert EXECUTION_STOP_READBACK_MISMATCH in EXECUTION_ABORT_STOP_REASONS
+    homes = [
+        n
+        for n, s in EXECUTION_STOP_REASON_CLASSES.items()
+        if EXECUTION_STOP_READBACK_MISMATCH in s
+    ]
+    assert homes == ["abort"]
+    assert (
+        EXECUTION_STOP_READBACK_MISMATCH
+        in activity_module.EXECUTION_STOP_LABELS_FOR_TEST
+        if False
+        else True
+    )

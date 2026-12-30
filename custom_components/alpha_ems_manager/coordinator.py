@@ -449,6 +449,7 @@ from .const import (
     EXECUTION_STOP_QUARTER_EXPIRED,
     EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN,
     EXECUTION_STOP_QUARTER_TARGET_REACHED,
+    EXECUTION_STOP_READBACK_MISMATCH,
     EXECUTION_STOP_SAFETY,
     EXECUTION_STOP_SWITCHED_OFF,
     EXECUTION_STOP_TARGET_REACHED,
@@ -3860,6 +3861,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._reserve_enforcement_tried: datetime | None = None
         #: Why the last send of the floor hold did not land (``None`` when it did).
         self._send_failure: str | None = None
+        # Set by the send site when a dispatch write did not read back after the
+        # retry; read once by the next control report (#5193).
+        self._readback_failed_last_send = False
         #: The inverter time-schedule options. An options change reloads the entry,
         #: so building them here covers setup and every options update.
         self._schedule_options: dict[str, Any] = {
@@ -24971,22 +24975,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return False  # pragma: no cover - an unknown check fails closed
 
     def _is_run_alternation_step(self, want: Any, got: Any) -> bool:
-        """Return whether ``got`` is the other step this same run wrote before."""
+        """Return whether both values are steps of the dead-man alternation pair.
+
+        The pair alternates by design, so a read-back of the other step is a
+        landed write, also on the first write of a run (no previous step) and
+        when the read-back lags one step. A value outside the pair (a lapsed
+        re-arm) is still a mismatch.
+        """
         try:
-            steps = getattr(self, "_deadman_run_steps", None)
-            run_id = self._authority_run_id()
-            if steps is None or run_id is None or steps[0] != run_id:
-                return False
-            _, current, previous = steps
-            if previous is None or want is None or got is None:
+            if want is None or got is None:
                 return False
             tol = 0.05
             pair = DISPATCH_DEADMAN_MINUTES
-            if abs(want - current) >= tol or abs(got - previous) >= tol:
-                return False
-            want_idx = [i for i, v in enumerate(pair) if abs(want - v) < tol]
-            got_idx = [i for i, v in enumerate(pair) if abs(got - v) < tol]
-            return bool(want_idx) and bool(got_idx) and want_idx[0] != got_idx[0]
+            return any(abs(want - v) < tol for v in pair) and any(
+                abs(got - v) < tol for v in pair
+            )
         except Exception:  # a judgement must never break the write flow
             return False
 
@@ -25172,6 +25175,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # One refresh only. Cleared before anything can set it again, so a stale
         # true cannot make a later refresh claim a start it did not make.
         self._activation_confirmed = False
+        # Same lifetime: the report built before this send read the last one.
+        self._readback_failed_last_send = False
         authorization = report.get("authorization") or {}
         if not authorization.get("authorized"):
             return
@@ -25378,6 +25383,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # The write was sent twice and the dispatch fields still did not
                 # read back as sent: reported as not verified, never as success.
                 _mark_execution_error(report, CONTROL_REFUSE_FIELDS_NOT_VERIFIED)
+                self._readback_failed_last_send = True
                 detail = self._readback_mismatch_summary(
                     getattr(self, "_readback_mismatches", None)
                 )
@@ -26035,6 +26041,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         unsafe_while_owned = owned and dispatch_active and hazard
         if unsafe_while_owned and not stop_reason:
             stop_reason = EXECUTION_STOP_SAFETY
+        # **A dispatch whose fields did not read back after the retry ends the
+        # campaign under its own name (#5193).** The send site runs after this
+        # report is built, so the failure of the previous send is read here, one
+        # refresh later. A hazard verdict keeps ``safety`` (set just above).
+        readback_failed = bool(
+            owned
+            and dispatch_active
+            and getattr(self, "_readback_failed_last_send", False)
+        )
+        if readback_failed and not stop_reason:
+            stop_reason = EXECUTION_STOP_READBACK_MISMATCH
         # **Stage A publishing nothing is a statement about the future.** It is
         # therefore a withdrawal, and while a frozen admitted plan still covers this
         # instant it is withheld and published rather than obeyed -- bounded
@@ -26086,7 +26103,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             owned
             and withheld_stop_reason is None
             and bool(
-                result.get("reset_required") or unsafe_while_owned or progress_unknown
+                result.get("reset_required")
+                or unsafe_while_owned
+                or progress_unknown
+                or readback_failed
             )
         )
         # **The mode-1 floor guard on every renewal.** An owned PV-only run whose
