@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from custom_components.alpha_ems_manager.const import DECISION_DAY_MAX_ROW_BYTES
 from custom_components.alpha_ems_manager.ems.assets.battery import (
     BatterySpec,
@@ -96,7 +98,7 @@ def _full():
 def test_field_set_and_schema() -> None:
     row = _full()
     assert tuple(row) == dr.FIELDS
-    assert row["schema"] == dr.SCHEMA == 6
+    assert row["schema"] == dr.SCHEMA == 7
     assert row["date"] == "2026-03-02"
     assert row["missed_eur"] == 0.7 and row["tariff"] == "dynamic"
     assert row["regime"] == "post_netting" and row["minutes_below_reserve"] == 15
@@ -328,7 +330,7 @@ def test_schema_3_row_decodes_with_the_charged_total_null() -> None:
     old = {k: v for k, v in _full().items() if k != "battery_charged_total_kwh"}
     old["schema"] = 3
     got = dr.decode_row(old)
-    assert got["schema"] == 6 and got["battery_charged_total_kwh"] is None
+    assert got["schema"] == 7 and got["battery_charged_total_kwh"] is None
 
 
 def test_gap_counts_and_error_register_a_to_f() -> None:
@@ -380,7 +382,7 @@ def test_schema_4_row_decodes_with_the_new_fields_none_and_reasons_untouched() -
     }
     old["schema"] = 4
     got = dr.decode_row(old)
-    assert got["schema"] == 6
+    assert got["schema"] == 7
     assert got["gap_counts"] is None and got["error_register"] is None
     assert got["reasons"] == old["reasons"]
 
@@ -401,7 +403,7 @@ def test_schema_5_row_decodes_with_the_planned_fields_none_and_old_values_kept()
     }
     old["schema"] = 5
     got = dr.decode_row(old)
-    assert got["schema"] == 6
+    assert got["schema"] == 7
     for name in (
         "planned_charge_raw_kwh",
         "planned_discharge_raw_kwh",
@@ -473,3 +475,57 @@ def test_without_soc_or_spec_the_raw_sum_is_kept_and_flagged() -> None:
         assert row["planned_discharge_kwh"] == row["planned_discharge_raw_kwh"] == 8.0
         assert row["planned_over_feasible"] is None
         assert row["reasons"]["planned_discharge_kwh"] == dr.REASON_CAP_UNKNOWN
+
+
+def _cycle_sections(prices):
+    quarters = {
+        f"q{i}": {
+            "quarter_start": f"2026-03-02T{i // 4:02d}:{i % 4 * 15:02d}:00+00:00",
+            "price": p,
+        }
+        for i, p in enumerate(prices)
+    }
+    return {**_sections(), dr.SECTION_QUARTER_HISTORY: {"quarters": quarters}}
+
+
+_CYCLE = {
+    "start": "2026-03-02T00:00:00+00:00",
+    "end": "2026-03-02T03:00:00+00:00",
+    "charged_kwh": 2.0,
+    "discharged_kwh": 2.0,
+}
+
+
+def test_unnecessary_cycle_fields_and_error_register_d() -> None:
+    ext = {**EXTERNAL, "cycle_details": [_CYCLE], "cycle_wear_eur_per_dc_kwh": 0.02}
+    row = dr.build_decision_row("2026-03-02", _cycle_sections([0.10] * 8), FINANCE, ext)
+    assert row["unnecessary_cycle_count"] == 1
+    assert row["unnecessary_cycle_kwh"] == 2.0
+    assert row["unnecessary_cycle_eur"] == pytest.approx(0.04)
+    assert row["reasons"]["unnecessary_cycle"] == "no_profitable_discharge"
+    assert row["error_register"]["d"] == {
+        "count": 1,
+        "eur": row["unnecessary_cycle_eur"],
+        "source": "cycle_settlements",
+    }
+    assert row["unnecessary_eur"] is None  # the old field stays no_source
+    assert row["reasons"]["unnecessary_eur"] == "no_source"
+
+
+def test_unnecessary_cycle_profitable_day_registers_zero_count() -> None:
+    ext = {**EXTERNAL, "cycle_details": [_CYCLE], "cycle_wear_eur_per_dc_kwh": 0.02}
+    row = dr.build_decision_row(
+        "2026-03-02", _cycle_sections([0.10] * 4 + [0.40] * 4), FINANCE, ext
+    )
+    assert row["unnecessary_cycle_count"] == 0
+    assert row["error_register"]["d"]["count"] == 0
+
+
+def test_day_without_cycle_data_keeps_no_source() -> None:
+    for ext in (EXTERNAL, {**EXTERNAL, "cycle_details": []}):
+        row = dr.build_decision_row(
+            "2026-03-02", _cycle_sections([0.1] * 8), FINANCE, ext
+        )
+        assert row["unnecessary_cycle_kwh"] is None
+        assert row["reasons"]["unnecessary_cycle_kwh"] == "no_source"
+        assert row["error_register"]["d"]["source"] == "no_source"

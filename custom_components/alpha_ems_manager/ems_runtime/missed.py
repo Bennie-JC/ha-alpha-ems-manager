@@ -449,6 +449,12 @@ def write_decision_row(coord: Any, day: date | str) -> bool:
         stored = store.get_row(iso) or {}
         if isinstance(stored.get("gap_counts"), dict):
             external["gap_counts"] = stored["gap_counts"]  # stored count only
+        cycles = finance_row.get("cycle_details") if finance_row else None
+        if isinstance(cycles, list):
+            external["cycle_details"] = cycles
+            external["cycle_wear_eur_per_dc_kwh"] = settlement_assumptions(coord).get(
+                "wear_eur_per_dc_kwh"
+            )
         row = build_decision_row(iso, sections, finance_row, external)
         return bool(store.put_row(iso, row))
     except Exception:
