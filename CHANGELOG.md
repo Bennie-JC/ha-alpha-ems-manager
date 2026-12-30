@@ -7,11 +7,89 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.118]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.118.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.118.md). Publish as a full release (Latest) with `prerelease` set to false. Entries cite the issue number; where the merging PR differs and is named, it is written as PR.
+
+### Fixed
+
+- Six-figure scopes read the regimes their period covers (#5005).
+- EV sensors: show 'not connected' instead of 'unknown' and name a separate 'charger delivers no data' reason (#4997).
+- Net-return restore across a month boundary keeps the unsealed last day (accumulator and period totals) (#5003).
+- Six-figure periods follow the local date, not the newest sealed day (#5002).
+- Month record status follows the calendar; year record shows days with value and total days (#5004).
+- Correct the misleading 'adaptive_correction: none' text in the PV evidence diagnostics (text only) (#4976).
+- Option `export_running_quarter_row` (on by default, director decision; off restores the beta.117 behaviour): a planned export row for the running quarter is published and executed, or skipped with an explicit reason (#4940). [P0 fix]
+- Expected-empty sensors: payback shows an explicit 'insufficient history' status and diagnostics separates expected-empty from real faults (#4959).
+- practice_evidence: book planned_discharge_executed only when measured discharge is at least 50 % of the planned kWh, else a partial event with the ratio (#4955).
+- Battery flow register: repair the confirmed cause so grid charging matches the inverter counter within 3 % or each gap has a reason (#4948). [shadow]
+- Export valuation: never value a post-netting quarter without a known feed-in price at the import price (#4923).
+- Repair a None ev_kwh in a finance day row from the hourly statistics of the EV power entity (#5035).
+- Persist the open EV session build-up across a restart so a session keeps its first quarters (#5036).
+- Finance 7-day performance window compares only efficiency source and wear basis and names the differing field (#5027).
+- Dashboard: reserve lines show the inverter read-back (#5062); investment and payback cards show formatted euro, percent and year values and Dutch payback reasons (#5045, #5046); comparison card with euro formatting, compact columns and Dutch reasons (#5044); six-figures card is a compact table with euro amounts as '€ 14,80' (#5043, #5042); the 'Veilige terugvalstand' card shows a status line instead of an empty body (#5047); Dutch display values for recovery mode, reserve level and level source (#5048). Display only.
+- Import and export price sensors display 3 decimals instead of six, display precision only (#5041).
+
+### Tests and docs
+
+- Reconciliation test over the 2026/2027 boundary: sensor == stored period record == day report, per day, month and year (#5007).
+- Year-boundary integration test: finance history across 31-12 to 1-1 with a restart (#5006).
+- Test: every consumption stream sits in the joint plan exactly once (base, EV, airco, boiler, deferrable), including the weather load path (#4998).
+- Docs: docs/ems-ng/BENCHMARK.md and a doc test for the fixed benchmark, private input handling and manifest versioning (#4981).
+- Regression test: net_export command follows the running quarter's plan row on a 23 h campaign window (29-12 evening shape) (#4988).
+- Regression test: planned export row of the running quarter must not be zeroed by direction_gate (29-12 18:15-19:15 shape) (#4970).
+- Regression test: replayed export plan for the running quarter must publish an executable export row (29-12 16:15-17:15 UTC shape) (#4938).
+- Docs: name one authoritative savings figure per period and document the savings totals (#4911).
+- NEW_YEAR_2027_CHECKLIST: map every sub-point and H/I to existing test names (#4928).
+- e2e_year_boundary: one continuous scenario with restarts at 23:55 and 00:05 and a closing check of day row, net_return, finance rows and netting room (#4924).
+- Test that the tariff regime comes from one source in the LP input and in the day settlement, plus a scan for stray year comparisons (#4925).
+- Test and document that sensor forecast reliability follows the learned-day window and differs from diagnostics confidence (#4910).
+
 ### Added
 
+- Option `weather_load_add_back_flex` (default off): the weather load path adds back unmodelled flex roles; built only when the P-2488 test proves a missing load (#5000). [off by default]
+- Option `hold_value_cumulative` (default off): cap the deliverable energy of a hold run cumulatively; old and corrected value side by side (#5024). [off by default]
+- Option `dispatch_readback_settle` (default off): optional short wait before the stage-two dispatch read-back (#5078, merged as PR #5081). [off by default]
+- New airco expected-consumption sensors (rest of today, tomorrow), independent of airco planning and steering (#5001).
+- EV expected kWh today/tomorrow publish a history forecast without a car, with a source kind (plan, user set or history) shown on the dashboard (#4999). [shadow]
+- Finance cell source model: value, source, kind and reason code per cell (#5017); reason why export_revenue_eur stays empty in finance day rows (#5018); marked provisional today value from the running day (#5019); six-figure attributes publish a closed reason code (#5040). Record and display only.
+- Cap the displayed hold benefit at the energy that can actually be held (#5020); show a held reserve on the running quarter's decision attributes without changing action or reason (#5021); label a hold quarter whose charge is still running out as charge_tail_running (#5049); dashboard shows the executed action with the plan as second line (#5060). Display only.
+- Diagnostics: `rounded_write_floor_percent` on the Usable Battery Energy sensor (#5029); per-decision and per-day comparison of the old and new hold-gate rule (#5026); `reserve_not_binding` when a planned hold does not bind the battery (#5061); `kwh_per_day` and unit in the device demand diagnostics with a corrected boiler power advice text (#5037); which publication the plan_rows belong to in the plan publication log (#5076, PR #5080); first planned action and number of solves per quarter in the quarter history (#5077, PR #5082). [shadow]
+- Post-stop peak record: stop_kind, stop-time powers, seconds to peak and cleanup, battery_covers_load (measurement only) (#5054). [shadow]
+- Hold evidence records measured discharge in hold-planned quarters where a command was written (#5066, PR #5079); hold settlement adds missed_hold_kwh and missed_hold_eur_indicative, schema 4 (#5067, PR #5083). [shadow]
 - Option `financial_hold_between_charges` (on by default): a battery hold of at least two quarters between two charges writes the held SoC to the backup reserve instead of keeping the remembered level; budget, last-slot and value gates are unchanged, off restores the old behaviour, and diagnostics show both floors side by side (#5058). [P0 fix]
 - `flex_bias_shadow.live_vs_shadow`: read-only 7-day summary of live versus shadow load forecast (bias, WAPE, MAE-style bias) with a collecting state (#4960).
 - `flex_bias_shadow.attribution`: daily and pooled split of the base load forecast error over immature-bucket and mature quarters, also per day type (#4961).
+- net_export campaign power diagnostics: show the basis and the running plan row next to the rolling figure (#4989).
+- Shadow-only cloudiness factor for the PV forecast: diagnostics comparison against the live series, no activation (#4983).
+- Shadow-only diagnostics: PV forecast per Solcast site and a per-site day-part view beside the live series (#4982).
+- Fixed benchmark: `run` subcommand that runs a release tag or commit through the archived harness and appends a result row (#4980).
+- Fixed benchmark: scripts/benchmark_fixed.py hash check, manifest hash and result-row append (with unit tests) (#4979).
+- Fixed benchmark: versioned manifest benchmarks/fixed-2026/manifest.json with per-version tariff hashes, input hashes and 113/117 baselines (#4978).
+- Read-only offline report of PV forecast error per day and per quarter, including the euro effect (shadow, no live behaviour) (#4977).
+- Shadow euro valuation per quarter: weight the forecast error by the quarter price instead of the daily mean price (#4963).
+- Diagnostics: flag a plan_rows / quarter_decision mismatch for the running quarter (export planned, self_consume decided) (#4971).
+- Shadow variant: robust ratio factor that leaves out outlier days (candidate EV/boiler days) (#4962).
+- Battery flow register: sample the quarter-boundary SoC more reliably so loss is recorded or a per-quarter reason is given (#4950). [shadow]
+- Diagnostics: log the published export row (not_executable, hold_reason) next to commanded_battery_kw for the running quarter (#4939). [shadow]
+- Diagnostics: per-reason counts for unrecorded quarters and an energy-weighted coverage figure in battery_flow_register (#4949). [shadow]
+- Boiler shadow export: per-day on-moments, merged windows, kWh and price in diagnostics (#4908).
+- Battery flow register: find why grid-charge quarters go missing (failing test first) and record a reason for every skipped quarter (#4947). [shadow]
+- Option `boiler_release_on_gate_close` (default off): restore the base boiler setpoint once when permit_boiler closes (#4907). [off by default]
+- Diagnostics: per sealed day in the payback window, export the complete flag, incomplete minutes and the reason (#4937).
+- Diagnostics: rebuild a closed day's cash_saving_eur from quarter history via the stored zero-line bridge, EV kWh shown separately (#4912).
+- Boiler shadow rows: add ev_charging, battery_grid_charging, grid_peak_kw and over_connection_limit (#4906). [shadow]
+- Record a reason for every planned export quarter that never opened as net_export (shadow) (#4916).
+- Boiler second writer: test the yield window against an external automation and record yield windows (#4905).
+- Boiler setpoint write: expose read-back capability in diagnostics and document the one-shot hardware confirmation (#4904).
+- Boiler shadow: count comfort minutes below t_min from the measured water temperature (#4903).
+- Regime replay: explicit --force-regime post_netting_2027 switch for runs on real data outside CI, with documented command and assumptions (#4926).
+- Boiler legionella: record whether the last cycle was planned by the EMS (fill legionella_under_ems attribution) (#4902).
+- Record partial and zero delivery of every published net-export quarter, with planned and measured kWh and all refusal reasons (shadow) (#4915).
+- Boiler diagnostics: persist and export the planned-vs-measured breakdown per settled day (#4900).
+- Boiler legionella: fix the stale const comment and pin that the EMS never blocks the device's own cycle (#4901).
+- Explain month figure gap from day sets (#4909).
+- Wire the hold peak tracker into the coordinator and diagnostics, with en+nl docs (#4886).
 
 ## [1.0.0-beta.117]
 
