@@ -867,6 +867,9 @@ and decision explanation sensors) also carries `effective_hold`: `hold_by_reserv
 `hold_reason` is `hold_not_executable` and the fresh register read-back of the backup
 reserve (percent) is at or above the battery SoC (percent), else `null`. It only labels
 what the reserve already does; `action` is unchanged and nothing is written.
+In that case the view also carries `display_action` (`hold`) and `display_reason`
+(`hold_by_reserve`), display only; they are absent otherwise, and `action` and `reason`
+stay the frozen decision's values.
 The `reserve_pct`
 attribute of the LP plan series sensor shows the floor the plan and the writer use
 (`write_floor_percent`), not the policy target.
@@ -1039,6 +1042,8 @@ Always present, also when there are no sessions or the coordinator has none (the
 - `promotion_gate_switched`: whether the weather promotion gate has switched (`true` or `false`); `null` when the learned state or the gate cannot be read.
 
 The planner sensors' `source` and `plan_source` name the planner (`lp`), not the load source: use this field for that.
+
+Next to it, `load_components.weather_addback_shadow_kwh_per_day` maps each local day (ISO date) to the kWh the weather load would add back for the measured but unmodelled airco and deferrable roles. It is always computed in shadow, whether or not the `weather_load_add_back_flex` option (off by default) is on. It is an empty object before the first weather-load run.
 
 ## What is not in diagnostics
 

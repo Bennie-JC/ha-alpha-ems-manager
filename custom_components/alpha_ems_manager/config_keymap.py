@@ -225,5 +225,6 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "weather_entity",
         "weather_fallback_entity",
         "weather_load_enabled",
+        "weather_load_add_back_flex",
     }
 )

@@ -1501,6 +1501,10 @@ DEFAULT_AIRCO_PLANNING_ENABLED: Final = False
 CONF_WEATHER_LOAD_ENABLED: Final = "weather_load_enabled"
 # True means "allowed once proven"; the runner uses the model only after promotion.
 DEFAULT_WEATHER_LOAD_ENABLED: Final = True
+# Adds the measured but unmodelled airco/deferrable energy back onto the weather
+# load. Off by default: with it on the live battery plan can change.
+CONF_WEATHER_LOAD_ADD_BACK_FLEX: Final = "weather_load_add_back_flex"
+DEFAULT_WEATHER_LOAD_ADD_BACK_FLEX: Final = False
 DEFAULT_AIRCO_POWER_MAX_KW: Final = 2.0
 DEFAULT_AIRCO_HEAT_BELOW_C: Final = 14.0
 DEFAULT_AIRCO_COOL_ABOVE_C: Final = 18.0

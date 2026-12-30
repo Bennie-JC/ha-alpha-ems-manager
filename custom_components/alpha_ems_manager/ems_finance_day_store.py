@@ -87,6 +87,8 @@ REPAIR_FLOW_FIELDS = (
 #: ``reasons`` key and value that record a finished statistics repair of a row.
 REPAIR_MARKER = "statistics_backfill"
 REPAIR_MARKER_VALUE = "repaired"
+#: Idempotence marker of the EV-energy repair (separate from ``REPAIR_MARKER``).
+EV_REPAIR_MARKER = "ev_statistics_backfill"
 #: Reasons a repair may replace by the specific statistics reason.
 _GENERIC_FLOW_REASONS = ("no_input", "missing")
 _LATE_FIELDS = (
@@ -641,6 +643,44 @@ class FinanceDayStore:
                 # generic one; it names why the one-shot repair stayed empty.
                 row_reasons[name] = str((reasons or {})[name])
         row_reasons[REPAIR_MARKER] = REPAIR_MARKER_VALUE
+        self._dirty = True
+        self.schedule_save()
+        return True
+
+    def repair_ev_kwh(
+        self, day: str, value: float | None, reason: str | None = None
+    ) -> bool:
+        """Fill a ``None`` ``ev_kwh`` of an existing row from statistics, once.
+
+        Touches no other field and never overwrites a value. A finite ``value``
+        sets ``ev_kwh``, drops its reason and marks the row with
+        ``EV_REPAIR_MARKER`` (a row with that marker is skipped; the older
+        ``REPAIR_MARKER`` is irrelevant). Without a value only ``reason`` is
+        recorded for ``ev_kwh`` (no marker, so a later run may still fill it).
+        Returns whether anything changed.
+        """
+        if self._read_only:
+            return False
+        row = self._days.get(day)
+        if row is None or row.get("ev_kwh") is not None:
+            return False
+        row_reasons = row.get("reasons")
+        if not isinstance(row_reasons, dict):
+            row_reasons = row["reasons"] = {}
+        if EV_REPAIR_MARKER in row_reasons:
+            return False
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+        ):
+            row["ev_kwh"] = float(value)
+            row_reasons.pop("ev_kwh", None)
+            row_reasons[EV_REPAIR_MARKER] = REPAIR_MARKER_VALUE
+        elif reason and row_reasons.get("ev_kwh") != reason:
+            row_reasons["ev_kwh"] = str(reason)
+        else:
+            return False
         self._dirty = True
         self.schedule_save()
         return True

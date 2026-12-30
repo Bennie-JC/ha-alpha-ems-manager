@@ -869,7 +869,7 @@ van de sensoren voor gepland vermogen en beslissingsuitleg) bevat ook `effective
 `hold_by_reserve` als `hold_reason` gelijk is aan `hold_not_executable` en de verse
 terugleeswaarde van de back-upreserve (procent) op of boven de SoC van de batterij (procent)
 ligt, anders `null`. Het is alleen een label voor wat de reserve al doet; `action` blijft
-ongewijzigd en er wordt niets geschreven. Het attribuut `reserve_pct` van de LP-plansensor toont de ondergrens die plan en schrijver gebruiken
+ongewijzigd en er wordt niets geschreven. In dat geval bevat de weergave ook `display_action` (`hold`) en `display_reason` (`hold_by_reserve`), alleen ter weergave; ze ontbreken anders, en `action` en `reason` blijven de waarden van de bevroren beslissing. Het attribuut `reserve_pct` van de LP-plansensor toont de ondergrens die plan en schrijver gebruiken
 (`write_floor_percent`), niet het beleidsdoel.
 
 `quarter_plan_mismatch` staat naast `quarter_decision` en markeert een verschil voor het
@@ -1016,6 +1016,8 @@ een herstart en een wissel van de lastbasis en bewaart de laatste 7 dagen.
 - `promotion_gate_switched`: of de weerpromotiepoort is omgeschakeld (`true` of `false`); `null` als de geleerde staat of de poort niet gelezen kan worden.
 
 De `source` en `plan_source` van de plannersensoren noemen de planner (`lp`), niet de lastbron: gebruik dit veld daarvoor.
+
+Daarnaast koppelt `load_components.weather_addback_shadow_kwh_per_day` elke lokale dag (ISO-datum) aan de kWh die het weerverbruik zou terugtellen voor de gemeten maar niet gemodelleerde airco- en uitstelbare rollen. Dit wordt altijd in de schaduw berekend, ook als de optie `weather_load_add_back_flex` (standaard uit) uit staat. Vóór de eerste weerverbruiksrun is het een leeg object.
 
 ## Wat er níet in de diagnostiek staat
 
