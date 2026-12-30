@@ -7,6 +7,7 @@ import json
 import math
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -68,7 +69,10 @@ def _make_dump(root: Path) -> Path:
 def replay(tmp_path_factory):
     dump = _make_dump(tmp_path_factory.mktemp("rr"))
     a = Assumptions(capacity_kwh=10.0, forecast_source="perfect", horizon_h=24)
-    return rr.run_regime_replay(dump, rr.parse_days(DAYS), a), a
+    res = rr.run_regime_replay(
+        dump, rr.parse_days(DAYS), a, allow_unconfirmed_markup=True
+    )
+    return res, a
 
 
 def test_cli_writes_outside_git_and_refuses_inside(tmp_path, capsys):
@@ -76,6 +80,7 @@ def test_cli_writes_outside_git_and_refuses_inside(tmp_path, capsys):
     out = tmp_path / "out"
     args = ["--dump", str(dump), "--i-confirm-copy", "--days", DAYS]
     args += ["--capacity-kwh", "10", "--horizon-h", "24"]
+    args += ["--allow-unconfirmed-markup"]
     assert rr.main([*args, "--out", str(out)]) == 0
     results = json.loads((out / "results.json").read_text())
     assumptions = json.loads((out / "assumptions.json").read_text())
@@ -120,6 +125,7 @@ def _cli(tmp_path, *extra):
     out = tmp_path / "out"
     args = ["--dump", str(dump), "--i-confirm-copy", "--days", DAYS]
     args += ["--capacity-kwh", "10", "--horizon-h", "24", "--out", str(out)]
+    args += ["--allow-unconfirmed-markup"]
     assert rr.main([*args, *extra]) == 0
     res = json.loads((out / "results.json").read_text())["results"]
     asm_ = json.loads((out / "assumptions.json").read_text())
@@ -157,12 +163,16 @@ def test_single_regime_run_still_asserts_both_date_sets(replay, tmp_path, monkey
     dump = _make_dump(tmp_path)
     a = Assumptions(capacity_kwh=10.0, forecast_source="perfect", horizon_h=24)
     only = ("post_netting_2027",)
-    res = rr.run_regime_replay(dump, rr.parse_days(DAYS), a, regimes=only)
+    res = rr.run_regime_replay(
+        dump, rr.parse_days(DAYS), a, regimes=only, allow_unconfirmed_markup=True
+    )
     assert {e["regime"] for e in res["explanation"]} == set(only)
     # an invalid shifted set (shift 0) is still refused with one regime
     monkeypatch.setattr(rr, "DATE_SHIFT_DAYS", 0)
     with pytest.raises(rr.ScenarioError):
-        rr.run_regime_replay(dump, rr.parse_days(DAYS), a, regimes=only)
+        rr.run_regime_replay(
+            dump, rr.parse_days(DAYS), a, regimes=only, allow_unconfirmed_markup=True
+        )
 
 
 def test_regime_prices_differ_and_use_all_in_service(replay):
@@ -247,3 +257,164 @@ def test_module_has_no_network_or_home_assistant_import():
             names.add(node.module.split(".")[0])
     banned = {"homeassistant", "requests", "aiohttp", "urllib", "socket", "httpx"}
     assert not names & banned
+
+
+# --- purchase markup confirmation (issue #5151) ---------------------------------
+
+
+def _component(kind, value, *, confirmed=True, incl_vat=True, unit="eur_per_kwh"):
+    return SimpleNamespace(
+        kind=kind,
+        value=value,
+        unit=unit,
+        incl_vat=incl_vat,
+        confirmed=confirmed,
+        status="confirmed"
+        if confirmed
+        else ("missing" if value is None else "assumed"),
+    )
+
+
+def _registry(*profiles):
+    """``profiles``: ``(valid_from, [components])`` of supplier ``s`` / ``dynamic``."""
+    return SimpleNamespace(
+        profiles=tuple(
+            SimpleNamespace(
+                supplier_id="s",
+                contract_id="dynamic",
+                valid_from=vf,
+                components=tuple(comps),
+            )
+            for vf, comps in profiles
+        )
+    )
+
+
+def _rows(registry, **kw):
+    return rr._profile_terms(registry, "s", "dynamic", kw.get("allow", False))[0]
+
+
+def _vat():
+    return float(rr._integration("ems.tariffs.rules").DUTCH_RULES.vat.value)
+
+
+V0, V1 = date(2025, 1, 1), date(2026, 1, 1)
+
+
+def test_unconfirmed_missing_or_absent_markup_raises_by_default():
+    for comp in (
+        _component("purchase_markup", 0.018, confirmed=False),
+        _component("purchase_markup", None, confirmed=False),
+    ):
+        with pytest.raises(rr.ScenarioError, match="purchase_markup unconfirmed"):
+            rr.profile_options(_registry((V0, [comp])), "s", "dynamic")
+    # valueless stays an error even with the opt-in
+    with pytest.raises(rr.ScenarioError):
+        rr.profile_options(
+            _registry((V0, [_component("purchase_markup", None, confirmed=False)])),
+            "s",
+            "dynamic",
+            allow_unconfirmed_markup=True,
+        )
+    # absent after an earlier profile that had one
+    reg = _registry(
+        (V0, [_component("purchase_markup", 0.02)]),
+        (V1, [_component("fixed_monthly", 4.0)]),
+    )
+    with pytest.raises(rr.ScenarioError, match="absent"):
+        rr.profile_options(reg, "s", "dynamic", allow_unconfirmed_markup=True)
+
+
+def test_feed_in_only_contract_never_needs_a_markup():
+    reg = _registry((V0, [_component("fixed_monthly", 4.0)]), (V1, []))
+    assert rr.profile_options(reg, "s", "dynamic") is not None
+
+
+def test_opt_in_counts_the_unconfirmed_markup_and_labels_it():
+    reg = _registry((V0, [_component("purchase_markup", 0.0363, confirmed=False)]))
+    rows = _rows(reg, allow=True)
+    assert rows[0][1] == pytest.approx(0.0363 / (1 + _vat()))
+    rows_ex = rr._profile_terms(
+        _registry(
+            (V0, [_component("purchase_markup", 0.03, confirmed=False, incl_vat=False)])
+        ),
+        "s",
+        "dynamic",
+        True,
+    )
+    assert rows_ex[0][0][1] == pytest.approx(0.03)
+    assert rows_ex[1] is True
+    assert (
+        rr._profile_terms(
+            _registry((V0, [_component("purchase_markup", 0.03)])), "s", "dynamic", True
+        )[1]
+        is False
+    )
+
+
+def test_run_regime_replay_reports_the_markup_basis(tmp_path):
+    dump = _make_dump(tmp_path)
+    a = Assumptions(capacity_kwh=10.0, forecast_source="perfect", horizon_h=24)
+    days = rr.parse_days(DAYS)
+    with pytest.raises(rr.ScenarioError, match="allow_unconfirmed_markup"):
+        rr.run_regime_replay(dump, days, a)  # real Frank registry: unconfirmed
+    res = rr.run_regime_replay(dump, days, a, allow_unconfirmed_markup=True)
+    assert res["markup_basis"] == "unconfirmed_assumed"
+    assert "--allow-unconfirmed-markup" in rr.parser().format_help()
+
+
+def test_confirmed_registry_runs_without_opt_in(tmp_path, monkeypatch):
+    reg = _registry((V0, [_component("purchase_markup", 0.0363)]))
+    real = rr._integration("ems.tariffs.registry").load_bundled()
+    monkeypatch.setattr(
+        rr._integration("ems.tariffs.registry"), "load_bundled", lambda *a: reg
+    )
+    dump = _make_dump(tmp_path)
+    a = Assumptions(capacity_kwh=10.0, forecast_source="perfect", horizon_h=24)
+    res = rr.run_regime_replay(
+        dump, rr.parse_days(DAYS), a, supplier="s", contract="dynamic"
+    )
+    assert res["markup_basis"] == "confirmed"
+    assert real is not None
+
+
+@pytest.mark.parametrize("kind", ["feed_in_fee_fixed_month", "feed_in_markup"])
+def test_other_unconfirmed_kinds_stay_ignored(kind):
+    markup = _component("purchase_markup", 0.02)
+    for allow in (False, True):
+        on = _registry((V0, [markup, _component(kind, 4.0, confirmed=True)]))
+        off = _registry((V0, [markup, _component(kind, 4.0, confirmed=False)]))
+        base = _registry((V0, [markup]))
+        assert _rows(off, allow=allow) == _rows(base, allow=allow)
+        assert _rows(on, allow=allow) != _rows(base, allow=allow) or kind != (
+            "feed_in_fee_fixed_month"
+        )
+
+
+def test_shifted_2027_price_follows_the_production_formula():
+    reg = _registry(
+        (V0, [_component("purchase_markup", 0.02)]),
+        (date(2027, 1, 1), [_component("purchase_markup", 0.03)]),
+    )
+    options = rr.profile_options(reg, "s", "dynamic")
+    start = datetime(2026, 12, 26, 10, tzinfo=UTC)
+    market = (0.05, 0.07, 0.09, 0.11)
+    hour = rr.Hour(
+        start=start,
+        day=date(2026, 12, 26),
+        hour=11,
+        market=market,
+        load_kwh=1.0,
+        pv_kwh=0.0,
+        recorded_kwh=0.0,
+    )
+    imp, _ = rr.hourly_prices([hour], list(market), options, rr.DATE_SHIFT_DAYS)
+    svc = rr._integration("ems.tariffs.all_in").AllInPriceService
+    starts = [
+        start + timedelta(minutes=15 * k, days=rr.DATE_SHIFT_DAYS) for k in range(4)
+    ]
+    direct = svc.quarters(list(market), starts, options, TZ)
+    assert imp[0] == pytest.approx(sum(q.import_price for q in direct) / 4)
+    # the 2027 markup (not the 2026 one) is what the shifted path used
+    real = svc.quarters(list(market), [start] * 4, options, TZ)
+    assert direct[0].import_price != real[0].import_price
