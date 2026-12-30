@@ -776,7 +776,8 @@ voordeel. Alleen gemeten geld; geen voorspelling.
 
 **Terugverdientijd:** `estimated_payback_date`, `estimated_payback_years`,
 `payback_unavailable_reason`. Zolang een terugverdientijd-sensor per apparaat `unknown` is
-wegens `insufficient_history`, heeft die ook `sample_days` en `needed_days`.
+wegens `insufficient_history`, heeft die ook `sample_days`, `needed_days`, `complete_days` en
+`incomplete_day_details`.
 
 **Herkomst:** `investment_date`, `accounting_start_date`, `sealed_through`,
 `unsealed_past_days`, `unsealed_by_reason`, `lifetime_history_complete` en meer — die
@@ -819,7 +820,9 @@ investering heeft.
 De terugverdientijd-sensoren per apparaat (bijvoorbeeld `payback_battery`) blijven
 `unknown` met `insufficient_history` onder 30 volledige dagen en tonen dan `sample_days`
 (de volledige dagen in het meelopende venster, de teller die met het minimum wordt
-vergeleken) en `needed_days` (30) in hun attributen, zodat je de voortgang ziet. Er wordt
+vergeleken) en `needed_days` (30) in hun attributen, zodat je de voortgang ziet. `complete_days` herhaalt
+`sample_days`; `incomplete_day_details` somt maximaal de laatste 31 verzegelde dagen met ontbrekende
+minuten op (`date`, `incomplete_minutes`, `reason`, `covered_share`, `counts_for_payback`; een dag met minstens 95% dekking en zonder kwartier zonder prijs telt mee). Er wordt
 geen vroege schatting getoond.
 
 De terugverdientijd-sensoren hebben ook `payback_seasonal_days`, `payback_seasonal_reason` en

@@ -479,8 +479,16 @@ def lp_series_rows(
     effective_reserve_percent: float | None = None,
     financial_cap: bool = False,
     dwell_run_shift: bool = False,
+    suppress_charge_near_full: bool = False,
+    battery_capacity_kwh: float | None = None,
+    near_full_previous: bool = False,
 ) -> list[dict[str, Any]]:
     """Return one compact dict per LP step, over the full solver horizon (#530).
+
+    With ``suppress_charge_near_full`` (default off) a small grid_charge row a
+    nearly full battery cannot take shows as a hold with the reason
+    ``grid_charge_below_headroom`` (read-only; the state comes in as
+    ``near_full_previous``).
 
     ``battery_kw`` is positive when charging and 0 for a hold quarter. House
     load, PV and both prices come from the view's series; ``action`` from
@@ -542,11 +550,24 @@ def lp_series_rows(
         BELOW_MINIMUM,
         DWELL_GAP_FILLED,
         DWELL_SMOOTHED,
+        GRID_CHARGE_BELOW_HEADROOM,
         plan_to_quarter_rows,
     )
 
+    soc_pct = (
+        float(view.soc0_kwh) / battery_capacity_kwh * 100.0
+        if battery_capacity_kwh
+        else None
+    )
     rows = plan_to_quarter_rows(
-        view.plan, view.anchor, allow_grid_charging, dwell_run_shift=dwell_run_shift
+        view.plan,
+        view.anchor,
+        allow_grid_charging,
+        dwell_run_shift=dwell_run_shift,
+        suppress_charge_near_full=suppress_charge_near_full,
+        soc_pct=soc_pct,
+        battery_capacity_kwh=battery_capacity_kwh,
+        previous_suppressed=near_full_previous,
     )
     h = view.step_h
     out: list[dict[str, Any]] = []
@@ -653,7 +674,10 @@ def lp_series_rows(
             # next (smoothed) charge quarter into it.
             rewritten_kw = float(row.battery_kwh) / h
             battery_kw = round(rewritten_kw, 3) + 0.0
-        elif hold_reason is not None or row.not_executable == DWELL_SMOOTHED:
+        elif hold_reason is not None or row.not_executable in (
+            DWELL_SMOOTHED,
+            GRID_CHARGE_BELOW_HEADROOM,
+        ):
             rewritten_kw = 0.0
         if rewritten_kw is not None:
             net = load_kw - pv_kw + rewritten_kw

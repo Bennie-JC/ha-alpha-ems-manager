@@ -106,8 +106,8 @@ def _clamp_fake(decision, tracker, raises=False):
         ems_shadow=SimpleNamespace(plan_execution=tracker),
         _setpoint_for=lambda _target, _now: decision,
     )
-    fake._note_dispatch_diagnostics = lambda d, n: (
-        AlphaEmsCoordinator._note_dispatch_diagnostics(fake, d, n)
+    fake._note_dispatch_diagnostics = lambda d, n, **kw: (
+        AlphaEmsCoordinator._note_dispatch_diagnostics(fake, d, n, **kw)
     )
     return fake, AlphaEmsCoordinator._dispatch_setpoint
 
@@ -335,3 +335,63 @@ async def test_row_size_figures_after_a_refused_start_are_pinned(
         )
         # Nothing was delivered for the refused row.
         assert block["battery_realized_this_quarter_kwh"] == 0.0
+
+
+def _path_fake(progress, live, decision, tracker):
+    fake, fn = _clamp_fake(decision, tracker)
+    fake._quarter = SimpleNamespace(intent="net_export")
+    fake._quarter_progress = lambda _now: progress
+    fake._live_kw = lambda: live
+    fake._charge_limits = lambda *_a: None
+    fake._export_limits = lambda *_a: {}
+    fake._applied_setpoint_kw = None
+    fake._note_quarter_clamp = lambda *_a: None
+    fake._note_grid_import_guard = lambda *_a: None
+    return fake, fn
+
+
+@pytest.mark.parametrize(
+    ("progress", "live", "intent", "path", "reason"),
+    [
+        (None, (1.0, 0.0, 0.0), "x", "fallback", "no_progress"),
+        (object(), None, "x", "fallback", "no_live_kw"),
+        (object(), (1.0, 0.0, 0.0), None, "fallback", "no_decision"),
+        (
+            object(),
+            (1.0, 0.0, 0.0),
+            SimpleNamespace(limited_by="none", calculated_kw=0.0),
+            "quarter",
+            None,
+        ),
+    ],
+)
+def test_dispatch_setpoint_passes_the_path_and_fallback_reason(
+    monkeypatch, progress, live, intent, path, reason
+) -> None:
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    seen: list[tuple] = []
+    tracker = SimpleNamespace(
+        note_dispatch=lambda now, lim, pre, **kw: seen.append(
+            (kw["path"], kw["fallback_reason"])
+        )
+    )
+    decision = SimpleNamespace(limited_by="none", calculated_kw=0.0)
+    fake, fn = _path_fake(progress, live, decision, tracker)
+    monkeypatch.setattr(mod, "decide_for_intent", lambda **_k: intent)
+    fn(fake, NOW)
+    assert seen == [(path, reason)]
+
+
+def test_dispatch_setpoint_without_a_quarter_reports_no_quarter() -> None:
+    seen: list[tuple] = []
+    tracker = SimpleNamespace(
+        note_dispatch=lambda now, lim, pre, **kw: seen.append(
+            (kw["path"], kw["fallback_reason"])
+        )
+    )
+    fake, fn = _clamp_fake(
+        SimpleNamespace(limited_by="none", calculated_kw=0.0), tracker
+    )
+    fn(fake, NOW)
+    assert seen == [("fallback", "no_quarter")]

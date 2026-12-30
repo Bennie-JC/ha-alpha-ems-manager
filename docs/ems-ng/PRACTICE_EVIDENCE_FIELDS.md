@@ -15,6 +15,7 @@ current inputs prove. Unmeasured or missing values are never success.
 | `events` | At most 50 events, oldest first. |
 | `counts_today` | Events per kind whose `at` falls on `day` (all four kinds present). |
 | `last_by_kind` | Latest `at` per kind, `null` when none. |
+| `discharge_blocks` | One summary per planned discharge/export block, see below. Additive; schema stays 1. |
 
 Each event has `kind`, `at` (ISO time) and `evidence` (measured values only).
 
@@ -64,9 +65,18 @@ Same quarter and gates as `planned_discharge_executed` (discharge or export
 action, no `measured_reason`, measured discharge of at least 0.1 kWh), but the
 plan holds a discharge and the measured discharge is below
 `PRACTICE_DISCHARGE_MIN_RATIO` (0.5) of it, for example house-load coverage
-instead of a real discharge. Evidence: the same fields, with `ratio` always set.
-Diagnostics only; it changes no plan or command. `counts_today` and
-`last_by_kind` carry this kind too.
+instead of a real discharge. Evidence: the same fields, with `ratio` always set,
+plus `shortfall_kwh` (planned minus measured discharge, kWh, at least 0, 4
+decimals). Planned -2.5 kWh with -0.34 kWh measured gives `ratio` 0.136 and
+`shortfall_kwh` 2.16.
+
+Decision D-0558 also books a quarter with a planned discharge and a measured
+discharge of zero or the wrong sign (a measured charge) as this kind, with
+`ratio` 0 and the full planned kWh as `shortfall_kwh`; `measured_kwh` stays the
+measured value. A measured discharge above 0 but below the 0.1 kWh floor is
+still not recorded. A quarter never produces both kinds. Diagnostics only; it
+changes no plan or command. `counts_today` and `last_by_kind` carry this kind
+too.
 
 ### `charge_confirmed_by_soc`
 A closed quarter with a charge plan (`planned_action` `charge`, or a positive
@@ -74,6 +84,33 @@ A closed quarter with a charge plan (`planned_action` `charge`, or a positive
 rise of at least `PRACTICE_CHARGE_SOC_RISE_MIN_PCT` (0.5 percentage points).
 Evidence: `planned_kwh`, `soc_start_pct`, `soc_end_pct`, `soc_rise_pct`,
 `min_rise_pct`. `at` is the quarter start.
+
+## `discharge_blocks`
+Consecutive quarters (15 minutes apart by `slot_start`) with `planned_action`
+`discharge` or `export` form one block; a gap or another action ends it. Blocks
+come from the plan-execution ring (96 quarters, 24 hours), so a block cut by the
+start of the ring is reported as is. Per quarter the planned `p` and measured
+`d` are those of `planned_discharge_executed` (wrong sign `d = 0`); a quarter
+with `measured_reason` `no_samples`, `no_meter` or `low_coverage` counts its
+planned kWh and 0 executed. A block with a `pending` quarter is left out until
+it resolves. Oldest first, the newest 8 kept.
+
+Fields: `day` (Europe/Amsterdam local date of the first quarter, so a block from
+17:15 to 01:00 belongs to the day it started), `start`, `end` (UTC ISO, end is
+exclusive), `quarters`, `planned_kwh`, `executed_kwh`, `shortfall_kwh` (sum of
+`max(p - d, 0)`), `ratio` (`executed / planned`, `null` without planned kWh),
+`passed` (`ratio >= PRACTICE_DISCHARGE_MIN_RATIO`, true without planned kWh),
+`partial_quarters` (quarters of the block booked as `planned_discharge_partial`),
+`shortfall_eur_indicative` and `price_basis`.
+
+`shortfall_eur_indicative` is `sum(shortfall_q * export_price_q)` rounded to 4
+decimals, an indicative figure and not a ledger value. The export price is the
+`export_price_eur_kwh` of the persisted `quarter_history` row with the same
+`quarter_start` (UTC quarter key); the import `price` of the trace is never used.
+`price_basis` is `export_price_eur_kwh`. A quarter without a known export price
+makes the value `null` and `price_basis` `export_price_unknown`; the kWh fields
+are still reported. `counts_today`, `events` and `last_by_kind` are not affected;
+the block verdict lives only in `discharge_blocks[].passed`. Measurement only.
 
 ## Quarter history: price and grid fields
 

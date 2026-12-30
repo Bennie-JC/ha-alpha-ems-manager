@@ -96,6 +96,10 @@ invented household, not a prediction for yours.
 - **2027 energy tax.** The 2027 level is unconfirmed until the Eerste Kamer vote on
   2026-12-15. It is shown as unconfirmed; follow the status in the tariff rules and
   not this page.
+- **Battery double energy tax.** The correction for a home battery that is taxed twice
+  is only an input of the comparison (`battery_double_tax_correction_eur`). The service
+  does not pass it yet, so it is 0 here, and the finance day result does not include
+  it either.
 - **Bonuses have conditions.** A bonus counts only when you confirmed its condition
   (see below). Otherwise it is left out of the range.
 - **Per-contract results are ranges.** They are not a recommendation.

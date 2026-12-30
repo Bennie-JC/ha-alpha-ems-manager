@@ -192,6 +192,7 @@ SIM_ALLOWED_KEYS = strategy_sim.ALLOWED_KEYS | frozenset(
         "kwh",
         "loop",
         "market_price_source",
+        "markup_basis",
         "netting_2026",
         "period",
         "post_netting_2027",

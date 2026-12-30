@@ -10,9 +10,10 @@ from custom_components.alpha_ems_manager.ems.insight.recurring_faults import (
 )
 
 
-def _day(d: str, causes=None, reason: str = "") -> FinanceDay:
+def _day(d: str, causes=None, reason: str = "", missed=None) -> FinanceDay:
     return FinanceDay(
         date=d,
+        missed_execution_eur=missed,
         fault_causes=dict(causes or {}),
         reasons={"fault_causes": reason} if reason else {},
     )
@@ -135,3 +136,73 @@ def test_hold_leak_flagged_at_two_days_without_eur_minimum() -> None:
     assert c["days_with_cause"] == 2
     assert c["annualised_eur"] == 29.2
     assert c["flagged"] is True
+
+
+def test_unclassified_is_regret_minus_stored_causes() -> None:
+    out = recurring_faults([_day("2026-12-10", {"hold_leak": 0.36}, missed=0.80)])
+    c = _one(out, "unclassified")
+    assert c["total_eur"] == 0.44
+    assert c["days_with_cause"] == 1 and c["flagged"] is False
+    assert _one(out, "hold_leak")["total_eur"] == 0.36
+
+
+def test_unclassified_full_when_no_stored_causes() -> None:
+    out = recurring_faults([_day("2026-12-10", missed=0.60)])
+    assert _one(out, "unclassified")["total_eur"] == 0.6
+
+
+def test_unclassified_skips_unknown_regret_and_keeps_days_unknown() -> None:
+    out = recurring_faults(
+        [
+            _day("2026-12-09", reason="split_unavailable"),
+            _day("2026-12-10", {"not_executed": 1.0}),
+        ]
+    )
+    assert [c["cause"] for c in out["causes"]] == ["not_executed"]
+    assert out["days_unknown"] == 1
+
+
+def test_unclassified_zero_or_negative_remainder_not_counted() -> None:
+    out = recurring_faults(
+        [
+            _day("2026-12-09", {"not_executed": 0.5}, missed=0.5),
+            _day("2026-12-10", {"not_executed": 0.9}, missed=0.5),
+            _day("2026-12-11", missed=0.0),
+        ]
+    )
+    assert [c["cause"] for c in out["causes"]] == ["not_executed"]
+
+
+def test_unclassified_flagged_from_two_days_and_annualised() -> None:
+    out = recurring_faults(
+        [_day("2026-12-09", missed=0.02), _day("2026-12-10", missed=0.04)]
+    )
+    c = _one(out, "unclassified")
+    assert c["flagged"] is True
+    assert c["mean_eur_per_day"] == 0.03
+    assert c["annualised_eur"] == round(0.03 * 365, 2) == 10.95
+
+
+def test_unclassified_with_named_cause_lists_both_and_stored_unchanged() -> None:
+    days = [
+        _day("2026-12-09", {"hold_leak": 0.3}, missed=0.5),
+        _day("2026-12-10", {"hold_leak": 0.2}, missed=0.7),
+    ]
+    before = [dict(d.fault_causes) for d in days]
+    out = recurring_faults(days)
+    assert [c["cause"] for c in out["causes"]] == ["hold_leak", "unclassified"]
+    assert _one(out, "hold_leak")["total_eur"] == 0.5
+    assert _one(out, "unclassified")["total_eur"] == 0.7
+    assert [d.fault_causes for d in days] == before
+
+
+def test_only_unclassified_with_unknown_days_has_no_reason() -> None:
+    out = recurring_faults(
+        [
+            _day("2026-12-09", reason="split_unavailable"),
+            _day("2026-12-10", missed=0.6),
+        ]
+    )
+    assert out["days_unknown"] == 1
+    assert out["reason"] is None
+    assert [c["cause"] for c in out["causes"]] == ["unclassified"]

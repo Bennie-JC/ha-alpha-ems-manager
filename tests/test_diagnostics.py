@@ -135,6 +135,8 @@ async def test_diagnostics_report_every_documented_section(
         "load_forecast_alignment",
         # Seven-day double-counting verdict for the LP load series (#3658).
         "load_double_count_check",
+        # Learned base with and without airco, read-only shadow (#5135).
+        "learned_base_airco_shadow",
         # Leading load-forecast metric, 7/14/30 day windows (#3657).
         "load_forecast_metric",
         # Bounded learned reserve raise in the volatile floor hold.
@@ -1938,6 +1940,8 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert wired["reserve_source"] == "last_good"
     assert wired["floor_source"] == "default"
     assert wired["floor_confirmed"] is False
+    assert wired["inverter_cutoff_percent"] is None
+    assert wired["backup_reserve_readback_percent"] is None
     hass.states.async_set(
         "number.alphaess_discharge_cutoff_soc", "10", {"unit_of_measurement": "%"}
     )
@@ -1950,6 +1954,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert read["manual_min_soc_stored_percent"] == configured
     assert read["inverter_cutoff_percent"] == 10.0
     assert read["inverter_cutoff_entity_class"] == "number"
+    assert read["backup_reserve_readback_percent"] == read["inverter_cutoff_percent"]
     assert read["floor_confirmed"] is True
     if configured >= 10.0:
         assert read["binding"] == "configured_min"
@@ -1989,6 +1994,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert on["binding"] == "hard_minimum"
     assert on["manual_min_soc_stored_percent"] == 15.0
     assert on["inverter_cutoff_percent"] == 12.0
+    assert on["backup_reserve_readback_percent"] == 12.0
     # A cutoff above the option is not followed either.
     hass.states.async_set(
         "number.alphaess_discharge_cutoff_soc", "30", {"unit_of_measurement": "%"}
@@ -1998,6 +2004,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     ]
     assert high["protection_floor_percent"] == 10.0
     assert high["inverter_cutoff_percent"] == 30.0
+    assert high["backup_reserve_readback_percent"] == 30.0
 
 
 @pytest.mark.parametrize("state", ["off", "on_not_raised", "on_raised"])
@@ -4465,6 +4472,22 @@ def test_every_import_price_breakdown_key_is_documented(lang: str) -> None:
 
 
 @pytest.mark.parametrize("lang", ["en", "nl"])
+def test_backup_reserve_readback_key_is_documented(lang: str) -> None:
+    """The new key and the compatibility note on the old one are in both docs."""
+    from pathlib import Path
+
+    text = (Path(__file__).parents[1] / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    assert "- `backup_reserve_readback_percent`" in text
+    line = next(
+        ln for ln in text.splitlines() if ln.startswith("- `inverter_cutoff_percent`")
+    )
+    assert "backup_reserve_readback_percent" in line
+    assert "10" in text.split("- `backup_reserve_readback_percent`")[1].splitlines()[0]
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
 def test_return_levels_and_recurring_faults_fields_are_documented(
     lang: str,
 ) -> None:
@@ -4549,6 +4572,16 @@ def test_return_levels_and_recurring_faults_fields_are_documented(
     assert not missing
 
 
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_recurring_faults_unclassified_is_documented(lang: str) -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    assert "`unclassified`" in text
+
+
 # --- netting block (#2646) ---
 
 NETTING_KEYS = (
@@ -4621,7 +4654,14 @@ PAYBACK_WINDOW_KEYS = (
     "needed_days",
     "invested_on",
 )
-PAYBACK_WINDOW_DAY_KEYS = ("date", "complete", "incomplete_minutes", "reasons")
+PAYBACK_WINDOW_DAY_KEYS = (
+    "date",
+    "complete",
+    "incomplete_minutes",
+    "covered_share",
+    "counts_for_payback",
+    "reasons",
+)
 
 
 def _payback_day(day: str, minutes: float, reasons: dict | None):
@@ -4655,7 +4695,24 @@ def test_payback_window_block_has_exactly_the_documented_keys() -> None:
     assert all(tuple(d) == PAYBACK_WINDOW_DAY_KEYS for d in block["days"])
     assert block["days"][1]["reasons"] == {"measurement_gap": 40.0}
     assert block["days"][0]["reasons"] == {}
+    assert block["days"][0]["covered_share"] == 1.0
+    assert block["days"][1]["covered_share"] == round(1 - 40 / 1440, 4)
+    assert block["days"][1]["counts_for_payback"] is True
+    assert block["complete_days"] == block["sample_days"] == 2
     json.dumps(block)
+
+
+def test_payback_window_block_95_percent_rule() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import _payback_window_block
+
+    days = [
+        _payback_day("2027-01-01", 72.0, {"measurement_gap": 72.0}),
+        _payback_day("2027-01-02", 86.0, {"measurement_gap": 86.0}),
+        _payback_day("2027-01-03", 5.0, {"unpriced_quarter": 5.0}),
+    ]
+    block = _payback_window_block(_payback_coordinator(days))
+    assert [d["counts_for_payback"] for d in block["days"]] == [True, False, False]
+    assert block["complete_days"] == block["sample_days"] == 1
 
 
 def test_payback_window_reasons_remainder_and_older_days() -> None:
@@ -4663,7 +4720,7 @@ def test_payback_window_reasons_remainder_and_older_days() -> None:
 
     days = [
         _payback_day("2027-01-01", 50.0, {"unpriced_quarter": 15.0}),
-        _payback_day("2027-01-02", 30.0, None),  # sealed before the field
+        _payback_day("2027-01-02", 100.0, None),  # sealed before the field
         _payback_day("2027-01-03", 0.0, None),
     ]
     block = _payback_window_block(_payback_coordinator(days))
@@ -4672,7 +4729,7 @@ def test_payback_window_reasons_remainder_and_older_days() -> None:
         "unpriced_quarter": 15.0,
         "unattributed": 35.0,
     }
-    assert by_date["2027-01-02"]["reasons"] == {"unattributed": 30.0}
+    assert by_date["2027-01-02"]["reasons"] == {"unattributed": 100.0}
     assert by_date["2027-01-03"]["reasons"] == {}
     assert block["complete_days"] == 1
 
@@ -6750,6 +6807,73 @@ def test_practice_evidence_still_counts_discharge_and_skips_others(monkeypatch):
     assert pending["counts_today"]["planned_discharge_executed"] == 0
 
 
+def test_practice_evidence_reports_a_discharge_shortfall(monkeypatch):
+    # D-0558: the shortfall rides on the released planned_discharge_partial kind.
+    block = _executed_quarter_block(monkeypatch, "export", kwh=-0.34)
+    assert block["counts_today"]["planned_discharge_executed"] == 0
+    assert block["counts_today"]["planned_discharge_partial"] == 1
+    event = block["events"][0]
+    assert event["kind"] == "planned_discharge_partial"
+    assert event["evidence"]["planned_kwh"] == -2.0
+    assert event["evidence"]["shortfall_kwh"] == 1.66
+    assert event["evidence"]["ratio"] == 0.17
+    zero = _executed_quarter_block(monkeypatch, "export", kwh=0.0)
+    assert zero["counts_today"]["planned_discharge_partial"] == 1
+    evidence = zero["events"][0]["evidence"]
+    assert (evidence["ratio"], evidence["shortfall_kwh"]) == (0.0, 2.0)
+
+
+def test_practice_evidence_discharge_block_reads_export_price_from_history(
+    monkeypatch,
+):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import practice_evidence_block
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        QuarterTrace,
+    )
+
+    slot = datetime(2026, 12, 27, 18, 0, tzinfo=UTC)
+    monkeypatch.setattr(
+        diagnostics.dt_util, "utcnow", lambda: datetime(2026, 12, 27, 19, tzinfo=UTC)
+    )
+    traces = [
+        QuarterTrace(
+            slot_start=slot + timedelta(minutes=15 * i),
+            planned_battery_kwh=-1.0,
+            measured_battery_kwh=-0.2,
+            samples=15,
+            planned_action="export",
+            price=5.0,
+        )
+        for i in range(2)
+    ]
+    rows = [
+        {
+            "quarter_start": (slot + timedelta(minutes=15 * i)).isoformat(),
+            "export_price_eur_kwh": 0.10,
+        }
+        for i in range(2)
+    ]
+    store = SimpleNamespace(recent_quarter_history=lambda limit: rows)
+    coordinator = SimpleNamespace(
+        backup_reserve=None,
+        evidence_store=store,
+        ems_shadow=SimpleNamespace(plan_execution=SimpleNamespace(traces=traces)),
+    )
+    (blk,) = practice_evidence_block(coordinator)["discharge_blocks"]
+    assert blk["shortfall_kwh"] == 1.6
+    assert blk["shortfall_eur_indicative"] == 0.16
+    assert blk["price_basis"] == "export_price_eur_kwh"
+    rows[1]["export_price_eur_kwh"] = None
+    (blk,) = practice_evidence_block(coordinator)["discharge_blocks"]
+    assert blk["shortfall_eur_indicative"] is None
+    coordinator.evidence_store = None
+    (blk,) = practice_evidence_block(coordinator)["discharge_blocks"]
+    assert blk["price_basis"] == "export_price_unknown"
+
+
 async def test_ev_shadow_block_carries_the_connection_disagreement_keys(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -7040,19 +7164,31 @@ def test_execution_block_publishes_readback_mismatches() -> None:
         "expected": {"cutoff": 40.0},
         "got": {"cutoff": 45.0},
         "kind": "mismatch",
+        "delta": {"cutoff": 5.0},
+        "tolerance": {"cutoff": 0.5},
+        "retry_landed": False,
     }
     shell = SimpleNamespace(
         control_report=None,
         readback_mismatches=[entry],
         readback_mismatch_counts={"cutoff": 3},
+        readback_mismatch_max_abs_delta={"cutoff": 5.0},
+        readback_alternation_accepted_count=2,
+        readback_alternation_accepted=[{"at": "x", "attempt": 1}],
     )
     block = diagnostics_module._execution_block(shell)
     assert block["readback_mismatches"] == [entry]
     assert set(block["readback_mismatches"][0]) == set(entry)
     assert block["readback_mismatch_counts"] == {"cutoff": 3}
+    assert block["readback_mismatch_max_abs_delta"] == {"cutoff": 5.0}
+    assert block["readback_alternation_accepted_count"] == 2
+    assert block["readback_alternation_accepted"] == [{"at": "x", "attempt": 1}]
     empty = diagnostics_module._execution_block(SimpleNamespace(control_report=None))
     assert empty["readback_mismatches"] == []
     assert empty["readback_mismatch_counts"] == {}
+    assert empty["readback_mismatch_max_abs_delta"] == {}
+    assert empty["readback_alternation_accepted_count"] == 0
+    assert empty["readback_alternation_accepted"] == []
 
 
 def test_planned_cost_diagnosis_entry_keys_and_missing_input() -> None:
@@ -7123,9 +7259,13 @@ async def test_evening_hold_probe_reaches_the_diagnostics_payload(
 def test_decision_row_key_set_pins_the_charged_total() -> None:
     from custom_components.alpha_ems_manager.ems.insight import decision_row as dr
 
-    assert dr.SCHEMA == 4
-    assert dr.FIELDS[-1] == "battery_charged_total_kwh"
-    assert len(dr.FIELDS) == len(set(dr.FIELDS)) == 31
+    assert dr.SCHEMA == 5
+    assert dr.FIELDS[-3:] == (
+        "battery_charged_total_kwh",
+        "gap_counts",
+        "error_register",
+    )
+    assert len(dr.FIELDS) == len(set(dr.FIELDS)) == 33
 
 
 def test_start_refused_gap_record_key_set_and_ring_size_are_pinned() -> None:
@@ -7265,3 +7405,19 @@ async def test_diagnostics_quarter_decision_shows_charge_tail(
     view = payload["quarter_decision"]
     assert view["effective_hold"] == expected
     assert view["action"] == "hold"
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_grid_charge_below_headroom_reason_is_documented(lang: str) -> None:
+    """P-2531: the row reason key, option name and thresholds are in the docs."""
+    from pathlib import Path
+
+    from custom_components.alpha_ems_manager.const import GRID_CHARGE_BELOW_HEADROOM
+
+    root = Path(__file__).parent.parent / "docs" / lang
+    text = (root / "diagnostics.md").read_text(encoding="utf-8")
+    assert f"`{GRID_CHARGE_BELOW_HEADROOM}`" in text
+    assert "plan_rows_suppress_charge_near_full" in text
+    assert "plan_rows_suppress_charge_near_full" in (
+        root / "configuration.md"
+    ).read_text(encoding="utf-8")
