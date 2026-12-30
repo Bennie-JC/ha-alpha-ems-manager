@@ -792,7 +792,7 @@ vertellen welke dagen zijn meegeteld en welke nog niet, en waarom.
 
 Importbesparing plus exportopbrengst ten opzichte van geen batterij en geen slimme boiler,
 vóór slijtage. Gerealiseerde waarde over de bewaarde afgesloten dagen; zie
-[Financiële definities](../ems-ng/FINANCIAL_DEFINITIONS.md). Attribuut `level` is `realised_cash`, naast `sealed_days` en `period` (ook als `days` en `window`). De vergelijkingsbasis staat in `baseline` (`no_battery`), `wear_included` (`false`) en `stored_value_included` (`false`).
+[Financiële definities](../ems-ng/FINANCIAL_DEFINITIONS.md). Attribuut `level` is `realised_cash`, naast `sealed_days` en `period` (ook als `days` en `window`), plus `sealed_dates` (de ISO-datums die echt zijn opgeteld), `system_total_sum_eur` en `baseline_total_sum_eur` (de twee sommen over die dagen; de sensorwaarde is hun verschil; de basissom is `null` bij de sensor zonder batterij en beide sommen zijn `null` zonder opgeslagen dagen). De vergelijkingsbasis staat in `baseline` (`no_battery`), `wear_included` (`false`) en `stored_value_included` (`false`).
 
 `sensor.alpha_ems_savings_versus_self_consumption` — **EUR**
 

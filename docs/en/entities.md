@@ -811,7 +811,7 @@ say which days were counted, which were not, and why.
 
 Import saving plus export gain compared with no battery and no smart boiler, before wear.
 Realised figure over the sealed days kept; see
-[Financial definitions](../ems-ng/FINANCIAL_DEFINITIONS.md). Attribute `level` is `realised_cash`, next to `sealed_days` and `period` (also shown as `days` and `window`). The comparison basis is named by `baseline` (`no_battery`), `wear_included` (`false`) and `stored_value_included` (`false`).
+[Financial definitions](../ems-ng/FINANCIAL_DEFINITIONS.md). Attribute `level` is `realised_cash`, next to `sealed_days` and `period` (also shown as `days` and `window`), plus `sealed_dates` (the ISO dates actually summed), `system_total_sum_eur` and `baseline_total_sum_eur` (the two sums over those days; the sensor value is their difference; the baseline sum is `null` for the no-battery sensor, and both sums are `null` without sealed days). The comparison basis is named by `baseline` (`no_battery`), `wear_included` (`false`) and `stored_value_included` (`false`).
 
 `sensor.alpha_ems_savings_versus_self_consumption` — **EUR**
 
