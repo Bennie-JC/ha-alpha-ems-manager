@@ -5939,7 +5939,9 @@ def _airco_temperature_status(
             return off
         thermal = getattr(getattr(coordinator, "ems_learned", None), "thermal", None)
         heating = thermal.get("heating") if isinstance(thermal, Mapping) else None
-        status = heating.get("status") if isinstance(heating, Mapping) else None
+        if not isinstance(heating, Mapping):
+            heating = {}
+        status = heating.get("status")
         if status == HEATING_TOO_FEW_DAYS:
             off["temperature_correction_reason"] = AIRCO_TEMP_REASON_TOO_FEW_DAYS
             off["temperature_days"] = int(heating.get("days", 0))
