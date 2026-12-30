@@ -1218,14 +1218,41 @@ SIX_FIGURE_TODAY_REASON = (
 )
 
 
+#: Regimes in calendar order (oldest first); an unknown regime sorts last.
+_SIX_FIGURE_REGIME_ORDER = ("netting_2026", "post_netting_2027")
+
+
+def _scope_regime(six: dict[str, Any], scope: str) -> str | None:
+    """Regime whose block fills the unprefixed keys of ``scope``.
+
+    The only regime of the scope's own ``by_regime``; with several (lifetime
+    across the year boundary) the latest in calendar order.
+    """
+    regimes = list((six.get(scope) or {}).get("by_regime") or {})
+    if not regimes:
+        return None
+    return max(
+        regimes,
+        key=lambda r: (
+            _SIX_FIGURE_REGIME_ORDER.index(r)
+            if r in _SIX_FIGURE_REGIME_ORDER
+            else len(_SIX_FIGURE_REGIME_ORDER),
+            r,
+        ),
+    )
+
+
 def flat_six_figures(
     six: dict[str, Any], provisional: Mapping[str, Any] | None = None
 ) -> dict[str, Any]:
     """Flatten ``six_figures`` output to ``<scope>_<figure>`` attributes.
 
-    The unprefixed keys take the block of the regime of the first scope that
-    holds a sealed day. Each scope also publishes every regime it covers under
-    ``<scope>_<regime>_<figure>`` and lists them in ``<scope>_regimes``.
+    The unprefixed keys of each scope take the block of that scope's own regime
+    (``<scope>_regime``, see ``_scope_regime``), so a period that lies in an
+    older regime (``last_year`` on 1-1) keeps its value. ``six_figures_regime``
+    stays the regime of the first scope that holds a sealed day. Each scope
+    also publishes every regime it covers under ``<scope>_<regime>_<figure>``
+    and lists them in ``<scope>_regimes``.
     A figure without a value gets a sibling ``<scope>_<figure>_reason`` and a
     closed ``..._reason_code`` next to it (same condition).
     ``cells`` lists one flat row per scope and figure (value, source, kind and
@@ -1244,7 +1271,9 @@ def flat_six_figures(
     regime = next(iter(regimes), None)
     attrs: dict[str, Any] = {"six_figures_regime": regime}
     for scope in SIX_FIGURE_SCOPES:
-        block = ((six.get(scope) or {}).get("by_regime") or {}).get(regime) or {}
+        scope_regime = _scope_regime(six, scope)
+        attrs[f"{scope}_regime"] = scope_regime
+        block = ((six.get(scope) or {}).get("by_regime") or {}).get(scope_regime) or {}
         scope_reason = (six.get(scope) or {}).get("reason") or (
             "no sealed day of the current regime in this period"
         )

@@ -87,6 +87,7 @@ async def test_advanced_page_has_only_optional_fields(
         "hold_value_cumulative",
         "export_campaign_min_kwh",
         "write_budget_constraint",
+        "planner_cap_rows_on_achievable_power",
         "quarter_handover_continues",
         "planned_action_follows_model",
         "quarter_start_same_tick",

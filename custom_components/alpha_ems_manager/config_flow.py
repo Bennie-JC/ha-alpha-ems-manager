@@ -208,6 +208,7 @@ from .const import (
     CONF_PLAN_QUARTER_START_SOC_ANCHOR,
     CONF_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
     CONF_PLANNED_ACTION_FOLLOWS_MODEL,
+    CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
     CONF_PLANNER_VARIANT_SHADOW,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PROBE_HUB,
@@ -335,6 +336,7 @@ from .const import (
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
     DEFAULT_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
     DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL,
+    DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
     DEFAULT_PLANNER_VARIANT_SHADOW,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_PROBE_HUB,
@@ -4832,6 +4834,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
+                    default=bool(
+                        current(
+                            CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
+                            DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_QUARTER_HANDOVER_CONTINUES,
                     default=bool(
                         current(
@@ -4986,6 +4997,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_WRITE_BUDGET_CONSTRAINT in user_input:
                     merged[CONF_WRITE_BUDGET_CONSTRAINT] = bool(
                         user_input[CONF_WRITE_BUDGET_CONSTRAINT]
+                    )
+                if CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER in user_input:
+                    merged[CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER] = bool(
+                        user_input[CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER]
                     )
                 if CONF_QUARTER_HANDOVER_CONTINUES in user_input:
                     merged[CONF_QUARTER_HANDOVER_CONTINUES] = bool(
