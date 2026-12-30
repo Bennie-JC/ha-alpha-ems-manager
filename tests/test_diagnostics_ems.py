@@ -963,6 +963,10 @@ async def test_device_demand_block_defaults_and_override(
         "learning"
     ]["device_demand"]
     assert block["devices"]["ev"]["value"] == 8.0
+    assert block["devices"]["ev"]["kwh_per_day"] == 8.0
+    assert block["devices"]["ev"]["unit"] == "kWh/day"
+    assert block["resolved"]["boiler"]["kwh_per_day"] == 4.0
+    assert block["resolved"]["boiler"]["unit"] == "kWh/day"
     assert block["devices"]["boiler"]["confidence"] == 0.9
     assert block["resolved"]["boiler"]["source"] == "override"
     assert block["resolved"]["boiler"]["value"] == 4.0
