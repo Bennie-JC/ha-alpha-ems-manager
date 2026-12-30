@@ -569,16 +569,23 @@ _MISSING_INPUT_PREFIX = "missing_input:"
 _SIX_FIELD_ALIASES: dict[str, str] = {"export_revenue_eur": "feed_in_revenue_eur"}
 
 
-def _six_legend(entity: str, t: TitleLookup, figures: tuple[str, ...]) -> str:
+def _six_legend(
+    entity: str,
+    t: TitleLookup,
+    figures: tuple[str, ...],
+    scopes: tuple[str, ...] | None = None,
+) -> str:
     """One Jinja block: one legend line per distinct reason code of the table.
 
     The codes of all cells are collected in one namespace (the loop is unrolled
     here), so a code that occurs in several cells gives one line and a code that
-    does not occur gives none.
+    does not occur gives none. ``scopes`` defaults to the six-figure periods.
     """
+    if scopes is None:
+        scopes = tuple(scope for scope, _key in _SIX_FIGURE_SCOPES)
     parts = ["{% set ns = namespace(codes=[]) %}"]
     for figure in figures:
-        for scope, _key in _SIX_FIGURE_SCOPES:
+        for scope in scopes:
             parts.append(
                 f"{{% set c = state_attr('{entity}', "
                 f"'{scope}_{figure}_reason_code') %}}"
@@ -680,27 +687,36 @@ _CMP_PERIODS: tuple[tuple[str, str, str, str], ...] = (
 )
 _CMP_BAR_WIDTH = 10
 
-#: One comparison row, single line. Numbers only: a missing value shows its
-#: reason (or ``-``) and gets no bar or difference. Bars are scaled to the larger
-#: absolute value of the pair (a zero maximum gives empty bars, no division);
-#: a negative value uses a lighter block. No ``default(.., true)``: a real 0 shows.
-_CMP_ROW = (
-    "{% set c = state_attr('@E@', '@CUR@_@FIGURE@') %}"
-    "{% set p = state_attr('@E@', '@PREV@_@FIGURE@') %}"
-    "{% set cn = c is number and c is not boolean %}"
-    "{% set pn = p is number and p is not boolean %}"
-    "{% set m = [(c | abs) if cn else 0, (p | abs) if pn else 0] | max %}"
-    "{% set cb = (((c | abs) / m * @W@) | round(0, 'ceil') | int) "
-    "if (cn and m > 0) else 0 %}"
-    "{% set pb = (((p | abs) / m * @W@) | round(0, 'ceil') | int) "
-    "if (pn and m > 0) else 0 %}"
-    "| @LABEL@ | "
-    "{{ c if cn else (state_attr('@E@', '@CUR@_@FIGURE@_reason') or '-') }} | "
-    "{{ p if pn else (state_attr('@E@', '@PREV@_@FIGURE@_reason') or '-') }} | "
-    "{{ ('%+.2f' | format(c - p)) if (cn and pn) else '-' }} | "
-    "{{ (('█' if c >= 0 else '▒') * cb) if cn else '-' }} | "
-    "{{ (('█' if p >= 0 else '▒') * pb) if pn else '-' }} |"
-)
+
+def _cmp_row(lang: str) -> str:
+    """One comparison row template for ``lang``, single line, five cells.
+
+    Numbers only: a missing value shows an en dash and gets no bar or difference
+    (the legend under the table names the reason from the ``_reason_code``
+    attributes). Amounts are euros (``_money_expr``); the difference is signed
+    (``+€ 4,80``, ``-€ 1,20``, ``€ 0,00`` when it rounds to zero). The bar shows
+    the current period only, scaled to the larger absolute value of the pair (a
+    zero maximum gives an empty bar, no division); a negative value uses a
+    lighter block. No ``default(.., true)``: a real 0 shows.
+    """
+    cur = _money_expr("c", lang)
+    prev = _money_expr("p", lang)
+    diff = _money_expr("d", lang)
+    return (
+        "{% set c = state_attr('@E@', '@CUR@_@FIGURE@') %}"
+        "{% set p = state_attr('@E@', '@PREV@_@FIGURE@') %}"
+        "{% set cn = c is number and c is not boolean %}"
+        "{% set pn = p is number and p is not boolean %}"
+        "{% set m = [(c | abs) if cn else 0, (p | abs) if pn else 0] | max %}"
+        "{% set cb = (((c | abs) / m * @W@) | round(0, 'ceil') | int) "
+        "if (cn and m > 0) else 0 %}"
+        "{% set d = (c - p) if (cn and pn) else 0 %}"
+        f"| @LABEL@ | {{{{ {cur} if cn else '{_DASH}' }}}} | "
+        f"{{{{ {prev} if pn else '{_DASH}' }}}} | "
+        f"{{{{ (('+' if d | round(2) > 0 else '') ~ {diff}) "
+        f"if (cn and pn) else '{_DASH}' }}}} | "
+        f"{{{{ (('█' if c >= 0 else '▒') * cb) if cn else '{_DASH}' }}}} |"
+    )
 
 
 def _comparison_table(
@@ -710,20 +726,12 @@ def _comparison_table(
     figures: tuple[str, ...],
 ) -> str:
     cur, prev, cur_key, prev_key = periods
-    head = " | ".join(
-        [
-            "",
-            t(cur_key),
-            t(prev_key),
-            t("cmp_difference"),
-            f"{t('cmp_bar')} {t(cur_key)}",
-            f"{t('cmp_bar')} {t(prev_key)}",
-        ]
-    )
-    lines = [f"|{head} |", "|" + "---|" * 6]
+    head = " | ".join(["", t(cur_key), t(prev_key), t("cmp_difference"), t("cmp_bar")])
+    lines = [f"|{head} |", "|" + "---|" * 5]
+    row = _cmp_row(t("number_locale"))
     lines.extend(
         _fill(
-            _CMP_ROW,
+            row,
             {
                 "E": entity,
                 "CUR": cur,
@@ -735,6 +743,7 @@ def _comparison_table(
         )
         for figure in figures
     )
+    lines.append(_six_legend(entity, t, figures, (cur, prev)))
     return "\n".join(lines)
 
 
