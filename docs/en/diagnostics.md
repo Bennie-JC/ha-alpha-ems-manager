@@ -1238,7 +1238,7 @@ The `sensor_states` block lists every sensor of this integration whose state is 
 |---|---|---|
 | Payback sensors (battery, boiler, PV, heat pump, total) | `insufficient_history` | `expected_empty` |
 | Payback sensors | any other code | `fault` |
-| EV plan sensors and the expected EV sensors | `not_connected`, `ev_shadow_only`, `pattern_unreliable` | `expected_empty` |
+| EV plan sensors and the expected EV sensors | `not_connected`, `ev_shadow_only`, `pattern_unreliable`, `too_few_sessions` | `expected_empty` |
 | Expected airco sensors | `no_airco_history` | `expected_empty` |
 | EV plan sensors | `not_configured` | `expected_empty` |
 | EV plan sensors and the expected EV sensors | `charger_no_data` | `fault` |
