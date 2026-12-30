@@ -41,7 +41,10 @@ from ..ems.forecast.battery_learn import (
     merge_windowed,
 )
 from ..ems.forecast.cop_learn import fit_cop, gate_cop
-from ..ems.forecast.device_roles import resolve_device_roles
+from ..ems.forecast.device_roles import (
+    learned_base_subtract_roles,
+    resolve_device_roles,
+)
 from ..ems.forecast.efficiency_resolve import next_last_trusted
 from ..ems.forecast.error_trend import (
     BIAS_EVIDENCE_RETENTION,
@@ -92,6 +95,7 @@ from ..ems_history import (
     ensure_load_basis,
     flex_roles,
     load_basis,
+    profiled_role_means,
     remember_issued,
     role_quarter_means,
     teach_pv_quarter_closed,
@@ -800,6 +804,11 @@ def _load_learner(coord: Any) -> BiasCorrectedLoadForecaster:
     return BiasCorrectedLoadForecaster(FixedSeriesForecaster(None))
 
 
+#: Basis of the champion values written from now on (flex roles subtracted on
+#: the legacy-baseline basis: no double airco, typed boiler mean).
+CHAMPION_BASIS_TAG = "flex_v2"
+
+
 def record_issued_champion(coord: Any, issued: Mapping[Any, float], tz: tzinfo) -> None:
     """Store the base-load champion per quarter at issue time; never raises.
 
@@ -818,7 +827,7 @@ def record_issued_champion(coord: Any, issued: Mapping[Any, float], tz: tzinfo) 
             return
         learner = _load_learner(coord)
         try:
-            flex_means = _flex_slot_means(coord)
+            flex_means = _flex_slot_means(coord, list(issued), tz)
         except Exception as err:
             # Keep recording (old basis) rather than lose the champion.
             _LOGGER.warning(
@@ -841,7 +850,7 @@ def record_issued_champion(coord: Any, issued: Mapping[Any, float], tz: tzinfo) 
             [
                 (
                     key,
-                    _base_part(value, key.astimezone(tz), flex_means)
+                    _base_part(value, key, flex_means)
                     * learner.correction_for(key.astimezone(tz)),
                 )
                 for key, value in issued.items()
@@ -854,21 +863,41 @@ def record_issued_champion(coord: Any, issued: Mapping[Any, float], tz: tzinfo) 
     _record_shadow_base_native(coord, issued, tz)
 
 
-def _flex_slot_means(coord: Any) -> dict[str, Any]:
-    """Quarter-of-day means per classified flexible role; empty without roles."""
-    flex = flex_roles(resolve_device_roles(entry_options(coord)))
+def _flex_slot_means(
+    coord: Any, keys: Iterable[datetime], tz: tzinfo
+) -> dict[str, dict[datetime, float]]:
+    """Per flexible role the mean to subtract per issued quarter; empty without.
+
+    Roles the legacy baseline already removed (``learned_base_subtract_roles``)
+    are left out. The mean is the one the plan add-back uses
+    (``profiled_role_means``: typed boiler mean by day type, flat otherwise;
+    airco flat, no temperature factor).
+    """
+    options = entry_options(coord)
+    flex = frozenset(flex_roles(resolve_device_roles(options)))
+    flex -= set(learned_base_subtract_roles(options))
     if not flex:
         return {}
-    days = learned_days(coord)
-    return {role: role_quarter_means(days, role) for role in sorted(flex)}
+    ordered = list(keys)
+    local = [k.astimezone(tz) for k in ordered]
+    days = [loc.date() for loc in local]
+    slots = [loc.hour * 4 + loc.minute // 15 for loc in local]
+    history = learned_days(coord)
+    return {
+        role: dict(
+            zip(ordered, profiled_role_means(history, role, days, slots), strict=True)
+        )
+        for role in sorted(flex)
+    }
 
 
-def _base_part(value: float, local: datetime, means: Mapping[str, Any]) -> float:
+def _base_part(
+    value: float, key: datetime, means: Mapping[str, Mapping[datetime, float]]
+) -> float:
     """``value`` minus the flexible role means of its quarter, floored at 0."""
     if not means:
         return value
-    slot = local.hour * 4 + local.minute // 15
-    return max(0.0, float(value) - sum(series[slot] for series in means.values()))
+    return max(0.0, float(value) - sum(series[key] for series in means.values()))
 
 
 def _record_shadow_base_native(
