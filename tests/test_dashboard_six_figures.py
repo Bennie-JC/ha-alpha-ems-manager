@@ -7,6 +7,7 @@ import pytest
 from custom_components.alpha_ems_manager.dashboard import generator as gen
 from custom_components.alpha_ems_manager.dashboard import titles
 
+DASH = "\u2013"
 ENTITY = "sensor.net_return_after_wear"
 SCOPES = (
     "today",
@@ -33,8 +34,9 @@ def _t(lang: str):
 
 def _sections(lang: str) -> tuple[str, str]:
     content = gen._six_figures_card(ENTITY, _t(lang))["content"]
-    realised, theoretical = content.split("\n\n")
-    return realised, theoretical
+    head = "\n\n**"
+    realised, theoretical = content.split(head)
+    return realised, "**" + theoretical
 
 
 def test_seven_periods_are_the_published_attribute_scopes() -> None:
@@ -53,7 +55,7 @@ def test_every_figure_reads_every_period_with_reason_fallback(lang: str) -> None
     for figure in gen._SIX_FIGURE_NAMES:
         for scope in SCOPES:
             assert f"state_attr('{ENTITY}', '{scope}_{figure}')" in content
-            assert f"state_attr('{ENTITY}', '{scope}_{figure}_reason')" in content
+            assert f"state_attr('{ENTITY}', '{scope}_{figure}_reason_code')" in content
 
 
 @pytest.mark.parametrize("lang", ["en", "nl"])
@@ -74,40 +76,6 @@ def test_section_mapping_and_explanations(lang: str) -> None:
     for section in (realised, theoretical):
         header = next(ln for ln in section.splitlines() if ln.startswith("| |"))
         assert header.count("|") == len(SCOPES) + 2
-
-
-def test_today_cell_shows_reason_or_value_with_not_final_label() -> None:
-    from jinja2 import Environment
-
-    content = gen._six_figures_card(ENTITY, _t("en"))["content"]
-    assert "Today (not final)" in content  # header, always visible
-    row = next(ln for ln in content.splitlines() if ln.startswith("| Bill saving"))
-    cell = row.split(" | ")[1]
-    env = Environment()
-
-    def render(attrs: dict) -> str:
-        return env.from_string(cell).render(state_attr=lambda _e, name: attrs.get(name))
-
-    reason = "today is not sealed yet"
-    assert render({"today_bill_saving_eur_reason": reason}) == reason
-    assert render({"today_bill_saving_eur": 1.5}) == "€ 1.50 (provisional)"
-    assert render({"today_bill_saving_eur": 0}) == "€ 0.00 (provisional)"
-    assert render({}) == "-"
-
-
-def test_missing_shows_reason_and_real_zero_shows_zero() -> None:
-    from jinja2 import Environment
-
-    content = gen._six_figures_card(ENTITY, _t("en"))["content"]
-    row = next(ln for ln in content.splitlines() if ln.startswith("| Bill saving"))
-    cell = row.split(" | ")[3]  # month
-    env = Environment()
-
-    def render(attrs: dict) -> str:
-        return env.from_string(cell).render(state_attr=lambda _e, name: attrs.get(name))
-
-    assert render({"month_bill_saving_eur": 0.0}) == "€ 0.00"
-    assert render({"month_bill_saving_eur_reason": "no sealed day"}) == "no sealed day"
 
 
 def test_net_return_explanation() -> None:
@@ -170,8 +138,8 @@ def test_today_value_carries_short_marker() -> None:
 @pytest.mark.parametrize("lang", ["en", "nl"])
 def test_non_numbers_render_as_before(lang: str) -> None:
     cell = _cell(lang)
-    assert _render_cell(cell, {"month_net_return_eur_reason": "no day"}) == "no day"
-    assert _render_cell(cell, {}) == "-"
+    assert _render_cell(cell, {"month_net_return_eur_reason": "no day"}) == DASH
+    assert _render_cell(cell, {}) == DASH
     assert _render_cell(cell, {"month_net_return_eur": True}) == "True"
 
 
@@ -189,3 +157,88 @@ def test_money_expr_direct_render(lang: str, value: object, text: str) -> None:
 
     expr = gen._money_expr("x", lang)
     assert Environment().from_string("{{ " + expr + " }}").render(x=value) == text
+
+
+# --- compact table and legend -------------------------------------------------
+
+
+def _render_section(lang: str, index: int, attrs: dict) -> str:
+    from jinja2 import Environment
+
+    text = _sections(lang)[index]
+    return Environment().from_string(text).render(state_attr=lambda _e, n: attrs.get(n))
+
+
+def _table_rows(rendered: str) -> list[str]:
+    return [ln for ln in rendered.splitlines() if ln.startswith("|")]
+
+
+def _cells(row: str) -> list[str]:
+    return [c.strip() for c in row.strip().strip("|").split("|")]
+
+
+def test_today_missing_is_dash_and_legend_has_dutch_sentence() -> None:
+    attrs = {f"today_{f}_reason_code": "not_sealed_yet" for f in REALISED}
+    out = _render_section("nl", 0, attrs)
+    row = next(r for r in _table_rows(out) if r.startswith("| Nettorendement"))
+    assert _cells(row)[1] == DASH
+    assert "_Vandaag: nog niet afgesloten, geen waarde geraden_" in out
+    assert out.count("geen waarde geraden") == 1  # many cells, one line
+    assert "nog niet afgesloten" in titles.TITLES["nl"]["six_reason_not_sealed_yet"]
+
+
+def test_missing_input_legend_uses_dutch_label() -> None:
+    attrs = {"month_net_return_eur_reason_code": "missing_input:feed_in_revenue_eur"}
+    out = _render_section("nl", 0, attrs)
+    label = titles.TITLES["nl"]["six_feed_in_revenue_eur"]
+    assert f"_Ontbrekende invoer: {label}_" in out
+    assert "issing input" not in out
+    alias = {"month_net_return_eur_reason_code": "missing_input:export_revenue_eur"}
+    assert f"_Ontbrekende invoer: {label}_" in _render_section("nl", 0, alias)
+    unknown = {"month_net_return_eur_reason_code": "missing_input:zzz"}
+    assert "_Ontbrekende invoer: zzz_" in _render_section("nl", 0, unknown)
+
+
+def test_legend_only_for_codes_in_this_table() -> None:
+    attrs = {"month_solar_benefit_eur_reason_code": "no_sealed_day"}
+    realised = _render_section("nl", 0, attrs)
+    theoretical = _render_section("nl", 1, attrs)
+    assert "Geen afgesloten dag" not in realised
+    assert theoretical.count("Geen afgesloten dag in deze periode") == 1
+    assert "Reden onbekend" not in theoretical
+    attrs.update({"year_ems_extra_eur_reason_code": "no_sealed_day"})
+    assert _render_section("nl", 1, attrs).count("Geen afgesloten dag") == 1
+    attrs["year_ems_extra_eur_reason_code"] = "no_value"
+    two = _render_section("nl", 1, attrs)
+    assert "Geen waarde beschikbaar" in two and "Geen afgesloten dag" in two
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_every_row_has_one_label_plus_one_cell_per_scope(lang: str) -> None:
+    attrs = {"today_net_return_eur": 1234.5, "month_net_return_eur": -1.0}
+    for index in (0, 1):
+        rows = _table_rows(_render_section(lang, index, attrs))
+        assert len(rows) >= 2 + 3
+        for row in rows:
+            assert len(_cells(row)) == 1 + len(gen._SIX_FIGURE_SCOPES), row
+
+
+def test_no_nl_cell_is_longer_than_22_characters() -> None:
+    big = {f"{s}_{f}": 1234.5 for s in SCOPES for f in REALISED + THEORETICAL}
+    for index in (0, 1):
+        rows = _table_rows(_render_section("nl", index, big))
+        assert "€ 1.234,50 (voorlopig)" in rows[2]
+        for row in rows[2:]:
+            for cell in _cells(row)[1:]:
+                assert len(cell) <= 22, cell
+        for cell in _cells(rows[0])[1:]:
+            assert len(cell) <= 12, cell
+
+
+def test_attribute_reason_texts_and_codes_are_unchanged() -> None:
+    from custom_components.alpha_ems_manager import sensor_provider as sp
+
+    assert sp.SIX_FIGURE_TODAY_REASON == (
+        "today is not sealed yet: finance rows hold sealed days only, "
+        "no value is guessed"
+    )
