@@ -7369,3 +7369,19 @@ async def test_diagnostics_quarter_decision_shows_charge_tail(
     view = payload["quarter_decision"]
     assert view["effective_hold"] == expected
     assert view["action"] == "hold"
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_grid_charge_below_headroom_reason_is_documented(lang: str) -> None:
+    """P-2531: the row reason key, option name and thresholds are in the docs."""
+    from pathlib import Path
+
+    from custom_components.alpha_ems_manager.const import GRID_CHARGE_BELOW_HEADROOM
+
+    root = Path(__file__).parent.parent / "docs" / lang
+    text = (root / "diagnostics.md").read_text(encoding="utf-8")
+    assert f"`{GRID_CHARGE_BELOW_HEADROOM}`" in text
+    assert "plan_rows_suppress_charge_near_full" in text
+    assert "plan_rows_suppress_charge_near_full" in (
+        root / "configuration.md"
+    ).read_text(encoding="utf-8")

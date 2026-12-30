@@ -43,6 +43,7 @@ _OPTION_FIELDS = (
     "execution_open_row_refresh",
     "open_row_for_published_grid_charge",
     "execution_carry_within_soc_step",
+    "plan_rows_suppress_charge_near_full",
     "start_cooldown_after_stage_a_hold_exempt",
     "export_running_quarter_row",
     "deadman_review_after_stop_guard",

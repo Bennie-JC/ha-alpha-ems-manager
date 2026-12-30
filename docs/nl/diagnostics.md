@@ -1143,3 +1143,7 @@ Het blok vergelijkt, alleen lezen, de oude hold-waarde (som van de per-kwartier-
 ## Geen kwartier geopend voor een gepubliceerde netlading
 
 **Waarom startte een geplande netlading niets?** Als een gepubliceerd, uitvoerbaar grid_charge-doel het huidige tijdstip dekt maar er geen kwartier open is, dragen de controlegebeurtenissen (`branch: refresh`) en de dispatch-gaprecords (`kind: quarter_not_opened`) de benoemde reden `quarter_not_opened`, met plan-id, venster en SoC. Het kale token `legacy_charge_arm_not_executable` (en `no_commands` in het veiligheidsbesluit) wordt nog steeds vastgelegd; de nieuwe reden komt erbij, zodat bestaande lezers blijven werken. De optie `named_refusal_no_open_quarter` (pagina *Handel en accu-economie*) zet het extra record uit. Mode: on by default, als diagnose; niets hier verandert een schrijfactie.
+
+## Waarom is een kleine netlading bij een bijna volle accu niet gepland?
+
+**Waarom staat een geplande netlaadkwartier als hold met `grid_charge_below_headroom`?** Met de optie `plan_rows_suppress_charge_near_full` aan (pagina *Regelmodus en toestemmingen*; Mode: off by default) maken de planreeks (`lp_series`-rijen, veld `reason`) en de gepubliceerde rijen van een grid_charge-rij van hoogstens 0,5 kWh een hold zolang de ruimte in de accu 1,0 kWh of minder is, en houden dat vol tot 1,25 kWh. Met de optie uit komt deze reden nooit voor.

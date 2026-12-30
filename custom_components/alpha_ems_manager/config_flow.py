@@ -204,6 +204,7 @@ from .const import (
     CONF_PERMIT_PV_CURTAIL,
     CONF_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
     CONF_PLAN_QUARTER_START_SOC_ANCHOR,
+    CONF_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
     CONF_PLANNED_ACTION_FOLLOWS_MODEL,
     CONF_PLANNER_VARIANT_SHADOW,
     CONF_PRICE_RETENTION_DAYS,
@@ -328,6 +329,7 @@ from .const import (
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
+    DEFAULT_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
     DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL,
     DEFAULT_PLANNER_VARIANT_SHADOW,
     DEFAULT_PRICE_RETENTION_DAYS,
@@ -3088,6 +3090,16 @@ def _control_mode_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
             default=current(
                 CONF_EXECUTION_CARRY_WITHIN_SOC_STEP,
                 DEFAULT_EXECUTION_CARRY_WITHIN_SOC_STEP,
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
+            default=current(
+                CONF_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
+                DEFAULT_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
             )
             is True,
         )

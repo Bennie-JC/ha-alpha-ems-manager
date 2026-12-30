@@ -1175,3 +1175,7 @@ The block compares, read only, the old hold value (per-quarter cap summed) with 
 ## No quarter opened for a published grid charge
 
 **Why did a planned grid charge start nothing?** When a published, executable grid_charge target covers the current time but no quarter is open, the control events (`branch: refresh`) and the dispatch gap records (`kind: quarter_not_opened`) carry the named reason `quarter_not_opened`, with the plan id, the window and the SoC. The bare token `legacy_charge_arm_not_executable` (and `no_commands` in the safety decision) is still recorded as before; the new reason comes in addition, so existing readers keep working. The option `named_refusal_no_open_quarter` (page *Trading and battery economics*) switches the extra record off. Mode: on by default, as a diagnostic; nothing here changes a write.
+
+## Why was a small grid charge not planned near a full battery?
+
+**Why does a planned grid-charge quarter show as a hold with `grid_charge_below_headroom`?** With the option `plan_rows_suppress_charge_near_full` on (page *Control mode and permits*; Mode: off by default), the plan series (`lp_series` rows, field `reason`) and the published rows turn a grid_charge row of at most 0.5 kWh into a hold while the battery headroom is 1.0 kWh or less, and keep doing so until it is 1.25 kWh. With the option off the reason never appears.

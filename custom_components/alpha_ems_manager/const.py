@@ -1410,6 +1410,18 @@ DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE: Final = False
 #: instead of ending it with stage_a_hold (P-2530, default off).
 CONF_EXECUTION_CARRY_WITHIN_SOC_STEP: Final = "execution_carry_within_soc_step"
 DEFAULT_EXECUTION_CARRY_WITHIN_SOC_STEP: Final = False
+#: Suppress a small grid_charge row that a nearly full battery cannot take, with
+#: hysteresis (P-2531, default off). Headroom = (100 - SoC) / 100 x capacity.
+CONF_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL: Final = "plan_rows_suppress_charge_near_full"
+DEFAULT_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL: Final = False
+#: A grid_charge row of at most this grid energy (kWh) can be suppressed.
+NEAR_FULL_CHARGE_ROW_MAX_KWH: Final = 0.5
+#: Suppression starts when the headroom (kWh) is at or below this.
+NEAR_FULL_SUPPRESS_HEADROOM_KWH: Final = 1.0
+#: Once suppressing, it continues until the headroom (kWh) reaches this.
+NEAR_FULL_RELEASE_HEADROOM_KWH: Final = 1.25
+#: Row reason of a grid_charge row suppressed by the rule above.
+GRID_CHARGE_BELOW_HEADROOM: Final = "grid_charge_below_headroom"
 #: One step of the battery SoC sensor, in percent (its resolution).
 SOC_STEP_PERCENT: Final = 0.4
 

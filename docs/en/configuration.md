@@ -714,6 +714,17 @@ Reserve floor, the inverter's own 10 % discharge cutoff and the inverter registe
 
 The inverter's own 10 % discharge cutoff and the inverter registers are never changed.
 
+### No small grid charge near a full battery (`plan_rows_suppress_charge_near_full`)
+
+**Default: off.** Advanced options. Mode: off by default (option plan_rows_suppress_charge_near_full).
+
+| | |
+|---|---|
+| **OFF** | As before: the plan rows are exactly what the planner derived. |
+| **ON** | A grid_charge row of at most 0.5 kWh grid energy becomes a plain hold row (reason `grid_charge_below_headroom`) while the battery headroom, (100 - SoC) / 100 x capacity, is 1.0 kWh or less. Once suppressing, it continues until the headroom reaches 1.25 kWh, so SoC steps of 0.4 % do not toggle the row. An unknown battery capacity or SoC suppresses nothing. |
+
+The optimiser is not changed; only the rows derived from the finished plan. The inverter's own 10 % discharge cutoff and the inverter registers are never changed.
+
 ### Restart after a plan hold without cooldown (`start_cooldown_after_stage_a_hold_exempt`)
 
 **Default: off.** Advanced options. Mode: off by default (option start_cooldown_after_stage_a_hold_exempt).

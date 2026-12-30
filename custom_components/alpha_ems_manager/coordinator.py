@@ -288,6 +288,7 @@ from .const import (
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_PERMIT_BATTERY,
     CONF_PLAN_QUARTER_START_SOC_ANCHOR,
+    CONF_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
     CONF_PLANNED_ACTION_FOLLOWS_MODEL,
     CONF_PLANNER_VARIANT_SHADOW,
     CONF_PRICE_RETENTION_DAYS,
@@ -398,6 +399,7 @@ from .const import (
     DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
+    DEFAULT_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
     DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL,
     DEFAULT_PLANNER_VARIANT_SHADOW,
     DEFAULT_PRICE_RETENTION_DAYS,
@@ -2519,6 +2521,11 @@ class SourceConfig:
     )
     #: A same-direction revision below one SoC step keeps the run (P-2530, off).
     execution_carry_within_soc_step: bool = DEFAULT_EXECUTION_CARRY_WITHIN_SOC_STEP
+    #: Rows: no small grid_charge row near a full battery, with hysteresis
+    #: (P-2531, default off).
+    plan_rows_suppress_charge_near_full: bool = (
+        DEFAULT_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL
+    )
     #: A same-direction restart in the same window after a stage_a_hold stop skips
     #: the start cooldown (P-2529, default off).
     start_cooldown_after_stage_a_hold_exempt: bool = (
@@ -2835,6 +2842,13 @@ class SourceConfig:
                 value(
                     CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
                     DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
+                )
+                is True
+            ),
+            plan_rows_suppress_charge_near_full=(
+                value(
+                    CONF_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
+                    DEFAULT_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
                 )
                 is True
             ),
