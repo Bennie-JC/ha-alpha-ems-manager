@@ -23,6 +23,7 @@ from custom_components.alpha_ems_manager.ems_store import (
     EmsLearnedStore,
     EvPlanStore,
     EvWriteStore,
+    PlanExecutionHoldStore,
 )
 from custom_components.alpha_ems_manager.storage import LearningStore
 
@@ -195,6 +196,7 @@ async def test_unload_flushes_pending_state(
         (EvPlanStore, "ev_plan"),
         (BoilerWriteStore, "boiler_write"),
         (AircoWriteStore, "airco_write"),
+        (PlanExecutionHoldStore, "plan_execution_hold"),
     ],
 )
 async def test_write_stores_save_load_and_tolerate_garbage(
@@ -220,7 +222,13 @@ async def test_remove_entry_deletes_all_three_write_stores(
 ) -> None:
     entry = MockConfigEntry(domain=DOMAIN, entry_id=ENTRY_ID)
     keys = []
-    for cls in (EvWriteStore, EvPlanStore, BoilerWriteStore, AircoWriteStore):
+    for cls in (
+        EvWriteStore,
+        EvPlanStore,
+        BoilerWriteStore,
+        AircoWriteStore,
+        PlanExecutionHoldStore,
+    ):
         await cls(hass, ENTRY_ID).async_save({"a": 1})
         keys.append(cls(hass, ENTRY_ID)._store.key)
     assert all(k in hass_storage for k in keys)

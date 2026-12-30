@@ -8,6 +8,7 @@ Sign convention: charge positive.
 
 from __future__ import annotations
 
+import contextlib
 import math
 from collections import deque
 from collections.abc import Callable, Iterable
@@ -29,6 +30,8 @@ _RESPONSE_TOLERANCE = 0.1
 _RESPONSE_FLOOR_KW = 0.01
 #: Days of hold-divergence counters kept (the oldest day is dropped).
 HOLD_DAYS_KEEP = 7
+#: Version of the persisted hold-leak payload (``export_leaks``).
+HOLD_LEAK_STORE_VERSION = 1
 #: ... and ended more than this above the write floor.
 HOLD_LEAK_RESERVE_MARGIN_PCT = 1.0
 #: A no-command quarter diverges when the battery energy differs by more than this.
@@ -447,6 +450,10 @@ class PlanExecutionTrace:
     _ev_power: dict[datetime, tuple[float, int]] = field(default_factory=dict)
     #: Per local day: flagged hold-leak quarters (in memory only).
     _hold_leaks: dict[date, list[dict[str, Any]]] = field(default_factory=dict)
+    #: Called after a leak quarter was added (the coordinator schedules a save).
+    on_leak_added: Callable[[], None] | None = field(
+        default=None, repr=False, compare=False
+    )
     _hold_commanded: dict[date, list[dict[str, Any]]] = field(default_factory=dict)
     #: Per local day: counters of quarters without a battery command.
     _hold_days: dict[date, dict[str, int]] = field(default_factory=dict)
@@ -863,6 +870,52 @@ class PlanExecutionTrace:
         del quarters[:-96]
         for old in sorted(self._hold_leaks)[:-HOLD_DAYS_KEEP]:
             del self._hold_leaks[old]
+        if self.on_leak_added is not None:
+            # Record-only: a failed save must never touch the trace.
+            with contextlib.suppress(Exception):
+                self.on_leak_added()
+
+    def export_leaks(self) -> dict[str, Any]:
+        """JSON-safe payload of the flagged leak quarters (ISO date keys)."""
+        return {
+            "version": HOLD_LEAK_STORE_VERSION,
+            "leaks": {
+                d.isoformat(): [dict(q) for q in qs]
+                for d, qs in sorted(self._hold_leaks.items())
+            },
+        }
+
+    def restore_leaks(self, data: Any) -> None:
+        """Load a payload of ``export_leaks``; malformed parts are dropped."""
+        if not isinstance(data, dict) or data.get("version") != HOLD_LEAK_STORE_VERSION:
+            return
+        leaks = data.get("leaks")
+        if not isinstance(leaks, dict):
+            return
+        restored: dict[date, list[dict[str, Any]]] = {}
+        for key, quarters in leaks.items():
+            try:
+                day = date.fromisoformat(key)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(quarters, list):
+                continue
+            good = [
+                dict(q)
+                for q in quarters
+                if isinstance(q, dict)
+                and isinstance(q.get("quarter_start"), str)
+                and all(
+                    isinstance(q.get(f), (int, float)) and q.get(f) is not True
+                    for f in ("kwh_lost", "kwh_excluded")
+                )
+                and "adjustment" in q
+            ]
+            if good:
+                restored[day] = good[-96:]
+        for old in sorted(restored)[:-HOLD_DAYS_KEEP]:
+            del restored[old]
+        self._hold_leaks = restored
 
     def hold_leak(self) -> dict[str, Any]:
         """Per-day flagged hold-leak quarters; see QUARTER_WATCH_FIELDS."""

@@ -78,6 +78,10 @@ ems_store.py::EvPlanStore.async_remove::async_remove storage method sharing the 
 ems_store.py::EvPlanStore.async_save::async_save storage writes our own EV side plan store; restoring it never writes to the charger
 ems_store.py::EvWriteStore.async_remove::async_remove storage method sharing the name; deletes our own EV write-state store on entry removal
 ems_store.py::EvWriteStore.async_save::async_save storage writes our own last-written EV limit store; restoring it never writes to the charger
+ems_store.py::PlanExecutionHoldStore.async_remove::async_remove storage method sharing the name; deletes our own hold-leak evidence store on entry removal
+ems_store.py::PlanExecutionHoldStore.async_save::async_save storage writes our own hold-leak evidence store (record-only); never an actuator write
+ems_store.py::PlanExecutionHoldStore.schedule_save::async_delay_save storage delayed write of our own hold-leak evidence store; record-only, no actuator effect
+coordinator.py::AlphaEmsCoordinator.async_shutdown_store::async_save storage flushes the hold-leak evidence store on unload through the store method; record-only, no actuator effect
 ems_store.py::EvSessionStore.async_save_sessions::async_save storage writes our own learned EV charge session store; no actuator effect
 ems_store.py::OutageApprovalStore.async_save::async_save storage writes our own outage approval flag store; no actuator effect
 ems_store.py::OutageApprovalStore.async_remove::async_remove storage method sharing the name; deletes our own outage approval flag store on entry removal

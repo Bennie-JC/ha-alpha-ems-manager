@@ -13,6 +13,7 @@ an empty state and stays available for a fixed version or manual inspection.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import date, datetime
 from typing import Any
 
@@ -30,6 +31,7 @@ from .const import (
     EV_SESSIONS_STORAGE_VERSION,
     EV_WRITE_STORAGE_KEY,
     OUTAGE_APPROVAL_STORAGE_KEY,
+    PLAN_EXECUTION_HOLD_STORAGE_KEY,
     ROOM_CONTROL_STORAGE_KEY,
     STORAGE_VERSION_EMS,
 )
@@ -168,6 +170,49 @@ class EvWriteStore:
 
     async def async_save(self, data: dict[str, Any]) -> None:
         """Write ``data`` (the entry of ``EvWriteState.snapshot``) now."""
+        await self._store.async_save(data)
+
+    async def async_remove(self) -> None:
+        """Delete the stored file."""
+        await self._store.async_remove()
+
+
+#: Seconds a leak save waits so several flagged quarters share one write.
+PLAN_EXECUTION_HOLD_SAVE_DELAY = 30
+
+
+class PlanExecutionHoldStore:
+    """Flagged hold-leak quarters of the plan-execution trace, kept across restarts.
+
+    Record-only evidence: nothing steers on it. Its own ``.storage`` file; a
+    failed load starts empty. Payload: ``{"version": 1, "leaks": {...}}``.
+    """
+
+    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+        self._store: Store[dict[str, Any]] = Store(
+            hass,
+            STORAGE_VERSION_EMS,
+            PLAN_EXECUTION_HOLD_STORAGE_KEY.format(entry_id=entry_id),
+        )
+
+    async def async_load(self) -> dict[str, Any]:
+        """Return the stored payload, or an empty dict when absent or unreadable."""
+        try:
+            raw = await self._store.async_load()
+        except Exception as err:
+            _LOGGER.warning(
+                "Plan execution hold store could not be read (%s); starting empty",
+                type(err).__name__,
+            )
+            return {}
+        return raw if isinstance(raw, dict) else {}
+
+    def schedule_save(self, data_func: Callable[[], dict[str, Any]]) -> None:
+        """Write the payload of ``data_func`` after a short delay (debounced)."""
+        self._store.async_delay_save(data_func, PLAN_EXECUTION_HOLD_SAVE_DELAY)
+
+    async def async_save(self, data: dict[str, Any]) -> None:
+        """Write ``data`` now (used on unload)."""
         await self._store.async_save(data)
 
     async def async_remove(self) -> None:
