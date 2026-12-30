@@ -171,10 +171,12 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "execution_single_authority",
         "execution_stop_on_live_hold",
         "execution_stop_wait_dispatch_inactive",
+        "dispatch_readback_settle",
         "execution_post_stop_peak_shadow",
         "execution_hold_after_charge_stop",
         "execution_open_row_refresh",
         "export_running_quarter_row",
+        "financial_hold_between_charges",
         "deadman_review_after_stop_guard",
         "execution_safe_start_order",
         "boiler_release_on_gate_close",
@@ -193,6 +195,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "managed_backup_reserve",
         "inverter_guards_reserve",
         "hold_value_worthy",
+        "hold_value_cumulative",
         "write_budget_constraint",
         "quarter_handover_continues",
         "planned_action_follows_model",
@@ -224,5 +227,6 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "weather_entity",
         "weather_fallback_entity",
         "weather_load_enabled",
+        "weather_load_add_back_flex",
     }
 )

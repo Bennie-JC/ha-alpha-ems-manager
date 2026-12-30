@@ -48,7 +48,7 @@ import contextlib
 import logging
 import math
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -134,6 +134,7 @@ from .const import (
     EXPORT_BASIS_MARGINAL_NETTING_BLEND,
     EXPORT_BASIS_NETTING_IMPORT_PRICE,
     EXPORT_BASIS_SUPPLIER_FEED_IN,
+    HOLD_NOT_EXECUTABLE,
     HOLD_NOT_EXECUTED_NO_BENEFIT,
     LEDGER_BASIS_UNCLASSIFIED,
     LP_NO_LOAD_SHIFTING_REASON,
@@ -171,6 +172,8 @@ from .const import (
     SENSOR_EV_EXPECTED_COST,
     SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE,
     SENSOR_EV_STATUS,
+    SENSOR_EXPECTED_AIRCO_TODAY,
+    SENSOR_EXPECTED_AIRCO_TOMORROW,
     SENSOR_EXPECTED_BASE,
     SENSOR_EXPECTED_BASE_TODAY,
     SENSOR_EXPECTED_BASE_TOMORROW,
@@ -238,8 +241,15 @@ from .data_provider.reasons import (
 )
 from .ems.assets.boiler_legionella import next_cycle_due
 from .ems.emergency_reserve.runtime import next_change_status
+from .ems.energy.airco_expectation import day_quarter_starts, expected_airco_kwh
 from .ems.energy.plan_totals import period_costs, period_totals
-from .ems.ev.expectation import REASON_PATTERN_UNRELIABLE, expected_ev_kwh
+from .ems.ev.expectation import (
+    REASON_PATTERN_UNRELIABLE,
+    SOURCE_NEED,
+    SOURCE_PATTERN,
+    SOURCE_PLAN,
+    expected_ev_kwh,
+)
 from .ems.ev.plan_compare import compare_session, session_actual_cost
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
 from .ems.ev.plan_view import REASON_DISABLED
@@ -266,9 +276,10 @@ from .ems.execution.translate import (
     MIN_DELIVERY_KWH,
     plan_to_quarter_rows,
 )
-from .ems.forecast.device_roles import has_deferrable_device
+from .ems.forecast.device_roles import has_deferrable_device, resolve_device_roles
 from .ems.forecast.error_trend import MAX_WEEKS
 from .ems.forecast.error_trend import QUANTITIES as TREND_QUANTITIES
+from .ems.forecast.types import ForecastSeries
 from .ems.insight.accounting import equivalent_cycles
 from .ems.insight.decision_benefit import NO_ALTERNATIVE_REASON
 from .ems.insight.decision_text import (
@@ -319,7 +330,13 @@ from .ems_bridge import (
     resolve_coordinator_efficiency,
     resolved_wear_dc,
 )
-from .ems_history import FLEX_ROLES
+from .ems_history import (
+    FLEX_ROLES,
+    ROLE_MEAN_DAYS,
+    flex_roles,
+    profiled_role_means,
+    role_quarter_means,
+)
 from .ems_plan_view import (
     LP_SERIES_QUANTITIES,
     PLAN_BASIS_LP,
@@ -330,7 +347,7 @@ from .ems_plan_view import (
     lp_series_rows,
 )
 from .ems_purchase_value_store import purchase_value_view
-from .ems_runner import _live_steering, ev_options
+from .ems_runner import _add_back_temperatures, _live_steering, ev_options
 from .ems_runtime.health_collect import summarize
 from .ems_runtime.tariff_applied import candidate_version, last_applied
 from .entity_cleanup import remove_sensor_registry_entries
@@ -371,6 +388,7 @@ from .steering_status import (
     status_report as steering_report,
 )
 from .storage import interval_start_utc
+from .storage_reader import learned_days
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -449,8 +467,10 @@ _DISPLAY_PRECISION: dict[str, int] = {
     ),
     "battery_soc": 1,
     "economic_value": 4,
-    "import_price": 6,
-    "export_price": 6,
+    # Display precision is deliberately separate from the state rounding
+    # (PRICE_SENSOR_PRECISION).
+    "import_price": 3,
+    "export_price": 3,
 }
 
 
@@ -990,11 +1010,12 @@ def _ng_decision_explanation_attributes(
         "reserve_level": found.reserve_level,
         "level_source": found.level_source,
         "held_at_reserve": found.held_at_reserve,
-        **(
-            {}
-            if decision is None
-            else {"decision": _decision_display(coordinator, decision)}
+        **_executed_display_attributes(
+            found.action,
+            None if decision is None else _decision_display(coordinator, decision),
         ),
+        "reserve_readback_pct": _reserve_readback_pct(coordinator),
+        "write_floor_pct": _plan_reserve_pct(coordinator),
     }
 
 
@@ -1819,17 +1840,33 @@ def _quarter_decision(coordinator: AlphaEmsCoordinator) -> QuarterDecision | Non
     return found if isinstance(found, QuarterDecision) else None
 
 
+def _reserve_readback_pct(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Return the fresh inverter reserve read-back, else ``None`` (display only).
+
+    Uses the writer's freshness check like ``_effective_hold``: a stale read-back
+    gives ``None`` and never falls back to the last written level or a target.
+    """
+    writer = getattr(coordinator, "backup_reserve", None)
+    readback = getattr(writer, "fresh_readback_pct", None)
+    value = readback() if callable(readback) else None
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return None if value != value else float(value)
+
+
 def _effective_hold(
     coordinator: AlphaEmsCoordinator, decision: QuarterDecision
 ) -> str | None:
-    """Return ``hold_by_reserve`` when the read-back reserve holds the SoC."""
+    """Return ``charge_tail_running`` or ``hold_by_reserve`` (display only)."""
     writer = getattr(coordinator, "backup_reserve", None)
     readback = getattr(writer, "fresh_readback_pct", None)
     read_soc = getattr(coordinator, "read_soc_percent", None)
+    read_charge = getattr(coordinator, "read_battery_charge_kw", None)
     return effective_hold_label(
         decision.hold_reason,
         readback() if callable(readback) else None,
         read_soc() if callable(read_soc) else None,
+        battery_charge_kw=read_charge() if callable(read_charge) else None,
     )
 
 
@@ -1855,12 +1892,53 @@ def _decision_display(
     never ``effective_min_soc_percent``, so ``below_reserve`` at a SoC above
     the policy reserve is explained. Reason, action and power stay unchanged.
     """
-    view = decision_view(decision, _effective_hold(coordinator, decision))
+    effective_hold = _effective_hold(coordinator, decision)
+    view = decision_view(decision, effective_hold)
+    if (
+        effective_hold == "hold_by_reserve"
+        and getattr(decision, "reason", None) == HOLD_NOT_EXECUTABLE
+    ):
+        # Display only: ``action`` and ``reason`` keep the frozen decision's values.
+        view["display_action"] = "hold"
+        view["display_reason"] = "hold_by_reserve"
     _limits, floor_pct = _plan_limits_and_executed_floor(coordinator)
     if floor_pct is not None:
         view["floor_pct"] = floor_pct
         view["floor_basis"] = "rounded_write_floor"
     return view
+
+
+def _executed_display_attributes(
+    planned_action: object, view: dict[str, object] | None
+) -> dict[str, object]:
+    """Return the decision view plus display-only executed-versus-planned fields.
+
+    ``executed_action`` is what the quarter decision really does (``display_action``
+    when a hold by reserve is shown as hold). ``plan_differs`` lets the card show
+    the planned action as a secondary line. ``action``, ``reason`` and
+    ``benefit_eur`` of the explanation stay the plan's own.
+    """
+    if view is None:
+        # No quarter decision: nothing is executed that the card could contrast.
+        return {
+            "executed_action": None,
+            "executed_reason": None,
+            "planned_action": planned_action,
+            "plan_differs": False,
+        }
+    executed = view.get("display_action") or view.get("action")
+    code = (
+        view.get("display_reason")
+        or view.get("effective_hold")
+        or view.get("hold_reason")
+    )
+    return {
+        "decision": view,
+        "executed_action": executed,
+        "executed_reason": code,
+        "planned_action": planned_action,
+        "plan_differs": bool(executed and executed != planned_action),
+    }
 
 
 def _admitted_power_kw(
@@ -1920,7 +1998,7 @@ def _planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
 
 
 def _usable_energy_value(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Return the AC energy available above the reserve, in kWh.
+    """Return the AC energy available above the rounded write floor, in kWh.
 
     Needs no forecast, so this survives a young installation where the forecast
     is still withheld -- which is why it is published and a projected state of
@@ -1947,6 +2025,8 @@ def _usable_energy_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
             None if state is None else _round(state.energy_kwh, BATTERY_KWH_PRECISION)
         ),
         "resolved_floor_percent": plan.reserve.write_floor_percent,
+        # The level the state is measured above (ceil + 1 of the write floor).
+        "rounded_write_floor_percent": plan.reserve.rounded_write_floor_percent,
         "effective_min_soc_percent": plan.reserve.effective_min_soc_percent,
         "reserve_source": plan.reserve.source,
         # AC energy above the resolved floor before the ceil + 1 rounding step.
@@ -5578,14 +5658,19 @@ EXPECTATION_EV_SENSOR = _expectation_sensor(
 )
 
 
-def _ev_expectation(coordinator: AlphaEmsCoordinator, day_offset: int) -> Any:
+def _ev_expectation(
+    coordinator: AlphaEmsCoordinator, day_offset: int, ignore_plan: bool = False
+) -> Any:
     """EV expectation of today (0) or tomorrow (1) from the P-702 function.
 
     Read only: the plan series of the runner and the EV history of the store.
+    ``ignore_plan`` drops a (stale) plan so only need and history can answer.
     """
     now = dt_util.now()
     today = now.date()
     plan = getattr(getattr(coordinator, "ems_shadow", None), "_ev_plan", None)
+    if ignore_plan:
+        plan = None
     days = getattr(getattr(coordinator, "store", None), "days", None)
     history: dict[Any, float] = {}
     try:
@@ -5607,14 +5692,28 @@ def _ev_expected_value(
     day_offset: int,
 ) -> Callable[[AlphaEmsCoordinator], float | None]:
     def value(coordinator: AlphaEmsCoordinator) -> float | None:
-        if ev_not_connected(coordinator):
-            return None
-        result = _ev_expectation(coordinator, day_offset)
+        result = _ev_expectation(
+            coordinator, day_offset, ignore_plan=ev_not_connected(coordinator)
+        )
         if result.reason == REASON_PATTERN_UNRELIABLE:
             return None
         return _round(result.kwh) or 0.0
 
     return value
+
+
+def _ev_source_kind(coordinator: AlphaEmsCoordinator, source: str) -> str | None:
+    """Display kind of an expectation source: plan, user_set or history."""
+    if source == SOURCE_PATTERN:
+        return "history"
+    if source in (SOURCE_PLAN, SOURCE_NEED):
+        view = _ev_view(coordinator)
+        if source == SOURCE_PLAN and getattr(view, "plan_target_source", None) == (
+            "override"
+        ):
+            return "user_set"
+        return "plan"
+    return None
 
 
 def _ev_expected_attributes(
@@ -5624,14 +5723,18 @@ def _ev_expected_attributes(
     value_fn = _ev_expected_value(day_offset)
 
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-        if ev_not_connected(coordinator):
+        not_connected = ev_not_connected(coordinator)
+        if not_connected and value_fn(coordinator) is None:
             return _with_value_reason(coordinator, key, {}, value_fn)
-        result = _ev_expectation(coordinator, day_offset)
+        result = _ev_expectation(coordinator, day_offset, ignore_plan=not_connected)
         attrs = {
             "source": result.source,
             "reliability_percent": result.reliability_percent,
             "reason": result.reason,
         }
+        kind = _ev_source_kind(coordinator, result.source)
+        if kind is not None:
+            attrs["source_kind"] = kind
         return _with_value_reason(coordinator, key, attrs, value_fn)
 
     return attributes
@@ -5657,6 +5760,149 @@ EXPECTATION_EV_DAY_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     _ev_expected_sensor(SENSOR_EXPECTED_EV_TODAY, "Expected EV charging today", 0),
     _ev_expected_sensor(
         SENSOR_EXPECTED_EV_TOMORROW, "Expected EV charging tomorrow", 1
+    ),
+)
+
+
+#: Source and reason codes of the expected airco sensors.
+AIRCO_SOURCE_PLAN = "plan"
+AIRCO_SOURCE_HISTORY = "history"
+AIRCO_SOURCE_HISTORY_TEMPERATURE = "history_temperature"
+AIRCO_REASON_INSUFFICIENT_HISTORY = "insufficient_history"
+AIRCO_REASON_NO_TEMPERATURE_FORECAST = "no_temperature_forecast"
+AIRCO_REASON_NO_HISTORY = "no_airco_history"
+
+
+@dataclass(frozen=True)
+class _AircoExpectation:
+    """Expected airco kWh of one day with where it comes from."""
+
+    kwh: float | None
+    source: str | None
+    reason: str | None
+    sample_days: int
+
+
+def _airco_history_expectation(
+    coordinator: AlphaEmsCoordinator, day_offset: int
+) -> _AircoExpectation:
+    """The airco day value from the measurement history; never raises.
+
+    Reads only the finalised days, the weather and the learned heating slope:
+    no steering or planning option. A failing weather layer leaves the flat
+    history mean.
+    """
+    try:
+        tz = dt_util.DEFAULT_TIME_ZONE
+        now = dt_util.now()
+        days = learned_days(coordinator)
+        sample_days = len({r.day for r in days})
+        flat = role_quarter_means(days, "airco")
+        if not any(v > 0.0 for v in flat):
+            return _AircoExpectation(None, None, AIRCO_REASON_NO_HISTORY, sample_days)
+        starts, today_n, tomorrow_n = day_quarter_starts(now, tz)
+        local = [t.astimezone(tz) for t in starts]
+        slots = [t.hour * 4 + t.minute // 15 for t in local]
+        local_days = [t.date() for t in local]
+        series = ForecastSeries(
+            issued_at=now,
+            start=starts[0],
+            step_minutes=15,
+            p10=(0.0,) * len(starts),
+            p50=(0.0,) * len(starts),
+            p90=(0.0,) * len(starts),
+        )
+        slope, day_temps, forecast_temps = _add_back_temperatures(
+            coordinator, series, local, days, tz, True
+        )
+        means = profiled_role_means(
+            days,
+            "airco",
+            local_days,
+            slots,
+            day_temps=day_temps,
+            forecast_temps=forecast_temps,
+            slope=slope,
+        )
+        first, count = (0, today_n) if day_offset == 0 else (today_n, tomorrow_n)
+        kwh = expected_airco_kwh(means, first, count)
+        if sample_days < ROLE_MEAN_DAYS:
+            return _AircoExpectation(
+                kwh,
+                AIRCO_SOURCE_HISTORY,
+                AIRCO_REASON_INSUFFICIENT_HISTORY,
+                sample_days,
+            )
+        if slope > 0.0 and day_temps and forecast_temps:
+            return _AircoExpectation(
+                kwh, AIRCO_SOURCE_HISTORY_TEMPERATURE, None, sample_days
+            )
+        return _AircoExpectation(
+            kwh,
+            AIRCO_SOURCE_HISTORY,
+            AIRCO_REASON_NO_TEMPERATURE_FORECAST,
+            sample_days,
+        )
+    except Exception as err:
+        _LOGGER.debug("Expected airco from history failed (%s)", err)
+        return _AircoExpectation(None, None, AIRCO_REASON_NO_HISTORY, 0)
+
+
+def _airco_expectation(
+    coordinator: AlphaEmsCoordinator, day_offset: int
+) -> _AircoExpectation:
+    """Plan component when the airco is in the plan, else the history value."""
+    try:
+        day = _expectation_day(coordinator, day_offset)
+        components = getattr(day, "components_kwh", None)
+        if isinstance(components, Mapping) and "airco" in components:
+            return _AircoExpectation(
+                float(components["airco"]), AIRCO_SOURCE_PLAN, None, 0
+            )
+    except Exception as err:
+        _LOGGER.debug("Expected airco plan view unreadable (%s)", err)
+    return _airco_history_expectation(coordinator, day_offset)
+
+
+def _airco_expected_sensor(
+    key: str, name: str, day_offset: int
+) -> AlphaEmsSensorDescription:
+    def value(coordinator: AlphaEmsCoordinator) -> float | None:
+        return _round(_airco_expectation(coordinator, day_offset).kwh)
+
+    def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        result = _airco_expectation(coordinator, day_offset)
+        attrs: dict[str, Any] = {
+            "source": result.source,
+            "reason": result.reason,
+            "sample_days": result.sample_days,
+        }
+        reason = None
+        if result.kwh is None:
+            reason = unavailable_reason(coordinator, key)
+        _write_reason(attrs, reason)
+        return attrs
+
+    return AlphaEmsSensorDescription(
+        key=key,
+        name=name,
+        icon="mdi:air-conditioner",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        value_fn=value,
+        attributes_fn=attributes,
+        unrecorded=True,
+    )
+
+
+#: Registered with an ``airco`` role in ``device_roles`` or with airco planning.
+#: Display only: they read history, weather and the plan view, no steering switch.
+EXPECTATION_AIRCO_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
+    _airco_expected_sensor(
+        SENSOR_EXPECTED_AIRCO_TODAY, "Expected airco consumption today", 0
+    ),
+    _airco_expected_sensor(
+        SENSOR_EXPECTED_AIRCO_TOMORROW, "Expected airco consumption tomorrow", 1
     ),
 )
 
@@ -5708,6 +5954,10 @@ def _expectation_descriptions(
         found += (EXPECTATION_HEATING_COOLING_SENSOR,)
     if options.get(CONF_BOILER_PLANNING_ENABLED, False) is True:
         found += (EXPECTATION_BOILER_SENSOR,)
+    if options.get(CONF_AIRCO_PLANNING_ENABLED, False) is True or (
+        "airco" in flex_roles(resolve_device_roles(options))
+    ):
+        found += EXPECTATION_AIRCO_SENSORS
     # The EV expectations come from the EV plan, so they exist only while EV
     # planning is enabled, like the EV plan sensors (#2125).
     if options.get(CONF_EV_PLANNING_ENABLED, False) is True and (
@@ -5979,6 +6229,7 @@ def _option_gated_sensor_keys() -> frozenset[str]:
             DESTINATION_SENSOR,
             EXPECTATION_HEATING_COOLING_SENSOR,
             EXPECTATION_BOILER_SENSOR,
+            *EXPECTATION_AIRCO_SENSORS,
             BOILER_LEGIONELLA_NEXT_SENSOR,
             EXPECTATION_EV_SENSOR,
             *EXPECTATION_EV_DAY_SENSORS,

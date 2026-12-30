@@ -35,6 +35,7 @@ from .const import (
 )
 from .ems.ev.sessions import (
     ChargeSession,
+    open_run_from_payload,
     plan_snapshots_from_payload,
     registered_kwh_from_payload,
     sessions_from_payload,
@@ -423,6 +424,21 @@ class EvSessionStore(Store[dict[str, Any]]):
             return [], None
         return sessions_from_payload(raw), sessions_tracker_from_payload(raw)
 
+    async def async_load_open_run(
+        self, sample_limit: int, point_limit: int
+    ) -> tuple[
+        list[tuple[datetime, float]], list[tuple[datetime, float]], datetime | None
+    ]:
+        """Stored open session build-up ``(samples, points, folded_until)``.
+
+        Empty when absent (a payload from before this key), unreadable or corrupt.
+        """
+        try:
+            raw = await self.async_load()
+        except Exception:
+            return [], [], None
+        return open_run_from_payload(raw, sample_limit, point_limit)
+
     async def async_load_plan_snapshots(self) -> dict[str, dict[str, Any]]:
         """Stored EV plan snapshots by ISO ``plug_in``; ``{}`` when unreadable."""
         try:
@@ -447,9 +463,10 @@ class EvSessionStore(Store[dict[str, Any]]):
         tracker: dict[str, Any] | None = None,
         plan_snapshots: dict[str, dict[str, Any]] | None = None,
         registered_kwh: dict[date, float] | None = None,
+        open_run: dict[str, Any] | None = None,
     ) -> None:
-        """Write sessions (pruned to the newest bound), tracker, snapshots and
-        the per-day registered kWh (stamped with the save time)."""
+        """Write sessions (pruned to the newest bound), tracker, snapshots, the
+        per-day registered kWh (stamped with the save time) and the open run."""
         await self.async_save(
             sessions_to_payload(
                 sessions,
@@ -457,5 +474,6 @@ class EvSessionStore(Store[dict[str, Any]]):
                 plan_snapshots,
                 registered_kwh,
                 dt_util.utcnow() if registered_kwh else None,
+                open_run,
             )
         )

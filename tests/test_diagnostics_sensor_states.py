@@ -43,6 +43,8 @@ def _coord(*, connected=False, stage="live"):
         (EV_KEY, "pattern_unreliable", "expected_empty"),
         (EV_KEY, "not_configured", "expected_empty"),
         ("expected_ev_today", "not_connected", "expected_empty"),
+        ("expected_airco_today", "no_airco_history", "expected_empty"),
+        ("expected_airco_tomorrow", "insufficient_history", "fault"),
         ("expected_ev_tomorrow", "pattern_unreliable", "expected_empty"),
         ("ng_destination_explanation", "shadow_joint_pending", "expected_empty"),
         ("ng_destination_explanation", "recognition_not_ok", "expected_empty"),
@@ -124,6 +126,7 @@ def test_unavailable_sensor_is_a_fault(monkeypatch):
         "EXPECTATION_SENSORS",
         "EXPECTATION_TOTAL_SENSORS",
         "EXPECTATION_EV_DAY_SENSORS",
+        "EXPECTATION_AIRCO_SENSORS",
         "FORECAST_ERROR_TREND_SENSORS",
     ):
         monkeypatch.setattr(sensor_module, name, ())

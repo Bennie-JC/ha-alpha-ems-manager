@@ -60,6 +60,17 @@ notification and changes no control.
 These field names are stable: a rename is a breaking change for the daily
 report check.
 
+## `plan_execution.hold_discharge_commanded`
+
+Same shape and gates as `hold_leak`, with one difference: the quarter had a
+battery command written (`command_written` true) although the plan said `hold`
+and the battery measurably discharged. `hold_leak` (no command) is unchanged.
+Fields: `days` (same per-day entry as `hold_leak` without `quarters_adjusted`),
+`kwh_threshold` and `reserve_margin_pct`. Kept in memory only, at most 7 days.
+Evidence only: it changes no control. `hold_settlements` rows (schema 4) read it
+as `missed_hold_kwh`, `missed_hold_eur_indicative` and `missed_hold_reason`.
+
+
 ## `hold_execution`
 
 Top-level diagnostics block: one entry per executed explicit hold quarter

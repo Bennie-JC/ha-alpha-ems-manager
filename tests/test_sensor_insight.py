@@ -722,6 +722,12 @@ def test_decision_explanation_follows_the_ha_language(language, word) -> None:
         "level_source",
         "held_at_reserve",
         "purchase_value",
+        "executed_action",
+        "executed_reason",
+        "planned_action",
+        "plan_differs",
+        "reserve_readback_pct",
+        "write_floor_pct",
     }
     assert attrs["text_full_en"] == attrs["text_en"]
     assert attrs["text_full_nl"] == attrs["text_nl"]

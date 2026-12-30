@@ -309,6 +309,9 @@ BOILER_EXPORT_MAX_DAYS: Final = SHADOW_LOG_RETENTION_DAYS
 #: Hard cap of the serialised document (14 days x 96 x 3 rows is about 280 KB).
 SHADOW_LOG_MAX_BYTES: Final = 384 * 1024
 DECISION_DAY_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.decision_days"
+HOLD_GATE_COMPARISON_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.hold_gate_comparison"
+HOLD_GATE_COMPARISON_STORAGE_VERSION: Final = 1
+HOLD_GATE_COMPARISON_SAVE_DELAY: Final = 60
 DECISION_DAY_STORAGE_VERSION: Final = 1
 DECISION_DAY_SAVE_DELAY: Final = 30
 
@@ -324,10 +327,11 @@ PURCHASE_VALUE_SOC_TOLERANCE_FRACTION: Final = 0.10
 DECISION_DAY_MIN_RETENTION_DAYS: Final = 90
 DECISION_DAY_RETENTION_DAYS: Final = 120
 #: Hard cap of the serialised document and of one serialised row. The row cap
-#: leaves room for ``MAX_HOLDS_PER_DAY`` settled holds (about 250 bytes each);
-#: the document cap keeps 120 full rows.
-DECISION_DAY_MAX_BYTES: Final = 1048576
-DECISION_DAY_MAX_ROW_BYTES: Final = 8192
+#: leaves room for ``MAX_HOLDS_PER_DAY`` settled holds (about 450 bytes each
+#: with the schema 4 fields);
+#: the document cap keeps the minimum retention of full rows.
+DECISION_DAY_MAX_BYTES: Final = 1310720
+DECISION_DAY_MAX_ROW_BYTES: Final = 12288
 # Evidence store: per-day sections of evaluation evidence, one partition per
 # month, own version. Holds no prices (PriceStore stays the only price store).
 EVIDENCE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev.{{month}}"
@@ -1354,6 +1358,10 @@ CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE: Final = (
     "execution_stop_wait_dispatch_inactive"
 )
 DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE: Final = True
+#: Dispatch read-back settle (default off): wait briefly and re-read the helper
+#: fields before a stage-two mismatch is counted and the step set resent.
+CONF_DISPATCH_READBACK_SETTLE: Final = "dispatch_readback_settle"
+DEFAULT_DISPATCH_READBACK_SETTLE: Final = False
 #: Safe start order switch (default off). Plumbing only: nothing reads it yet.
 CONF_EXECUTION_SAFE_START_ORDER: Final = "execution_safe_start_order"
 DEFAULT_EXECUTION_SAFE_START_ORDER: Final = False
@@ -1498,6 +1506,10 @@ DEFAULT_AIRCO_PLANNING_ENABLED: Final = False
 CONF_WEATHER_LOAD_ENABLED: Final = "weather_load_enabled"
 # True means "allowed once proven"; the runner uses the model only after promotion.
 DEFAULT_WEATHER_LOAD_ENABLED: Final = True
+# Adds the measured but unmodelled airco/deferrable energy back onto the weather
+# load. Off by default: with it on the live battery plan can change.
+CONF_WEATHER_LOAD_ADD_BACK_FLEX: Final = "weather_load_add_back_flex"
+DEFAULT_WEATHER_LOAD_ADD_BACK_FLEX: Final = False
 DEFAULT_AIRCO_POWER_MAX_KW: Final = 2.0
 DEFAULT_AIRCO_HEAT_BELOW_C: Final = 14.0
 DEFAULT_AIRCO_COOL_ABOVE_C: Final = 18.0
@@ -2186,6 +2198,8 @@ SENSOR_BOILER_LEGIONELLA_NEXT: Final = "boiler_legionella_next"
 SENSOR_EXPECTED_EV: Final = "expected_ev_need"
 SENSOR_EXPECTED_EV_TODAY: Final = "expected_ev_today"
 SENSOR_EXPECTED_EV_TOMORROW: Final = "expected_ev_tomorrow"
+SENSOR_EXPECTED_AIRCO_TODAY: Final = "expected_airco_today"
+SENSOR_EXPECTED_AIRCO_TOMORROW: Final = "expected_airco_tomorrow"
 SENSOR_EXPECTED_PV: Final = "expected_pv"
 SENSOR_ACTUAL_LOAD_SO_FAR: Final = "actual_load_so_far"
 SENSOR_MEASURED_LOAD_SO_FAR: Final = "measured_load_so_far"
@@ -3544,6 +3558,15 @@ DEFAULT_ALLOW_BATTERY_EXPORT: Final = False
 #: start one quarter earlier instead of losing LP charge energy.
 CONF_DWELL_RUN_SHIFT: Final = "dwell_run_shift"
 DEFAULT_DWELL_RUN_SHIFT: Final = False
+#: Hold between two charges (#5058). Default ON (coordinator decision D-0554: a
+#: plan that chooses hold must hold). While a hold window of at least two
+#: quarters is running and floor(SoC) is above the remembered reserve level,
+#: the reserve step writes the held SoC instead of keeping the remembered level
+#: because another charge follows. Off = the remembered level is kept (old
+#: behaviour, kept as the fallback). Budget, last-slot and value gates run
+#: unchanged either way.
+CONF_FINANCIAL_HOLD_BETWEEN_CHARGES: Final = "financial_hold_between_charges"
+DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES: Final = True
 
 #: Entity key. One, and only one: the counterfactual plans, the per-run detail,
 #: the solver figures and the provenance are all diagnostics.
@@ -6653,6 +6676,12 @@ DEFAULT_INVERTER_GUARDS_RESERVE: Final = True
 #: the last raise slot. Off by default; the caps and spacing stay as they are.
 CONF_HOLD_VALUE_WORTHY: Final = "hold_value_worthy"
 DEFAULT_HOLD_VALUE_WORTHY: Final = False
+#: Cap the deliverable energy of a hold run once over the whole run (instead of
+#: per quarter) for the write gate and the worthy test, and record the "no
+#: benefit" display reason only when the hold is really not written. Off by
+#: default; the old and the corrected value are always shown side by side.
+CONF_HOLD_VALUE_CUMULATIVE: Final = "hold_value_cumulative"
+DEFAULT_HOLD_VALUE_CUMULATIVE: Final = False
 #: Plan with the write budget: after the first solve the hold quarters the
 #: writer could not carry out are forbidden and the LP is solved once more
 #: (at most 2 solves). Off by default; never switched on by a migration.

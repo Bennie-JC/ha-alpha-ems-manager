@@ -79,6 +79,20 @@ def _parse(iso: str) -> datetime:
 
 
 @dataclass(frozen=True)
+class WindowCommanded:
+    """Measured discharge of commanded hold quarters; see ``window_commanded``.
+
+    ``quarters`` are ``(quarter_start_iso, kwh_lost, price_eur_kwh)`` (the price
+    may be None). When ``complete`` is False they are empty and ``reason``
+    names why.
+    """
+
+    quarters: tuple[tuple[str, float, float | None], ...]
+    complete: bool
+    reason: str | None
+
+
+@dataclass(frozen=True)
 class WindowLeak:
     """Measured hold leak of a quarter window; see ``window_leak``.
 
@@ -109,6 +123,10 @@ class _PlanRecord:
     #: The executable row's planned fields (diagnostics only).
     grid_export_target_kwh: float | None = None
     row_battery_kwh: float | None = None
+    #: Action of the first solve for the quarter and the number of solves
+    #: recorded for it (diagnostics only).
+    first_action: str | None = None
+    solve_count: int = 1
 
 
 @dataclass(frozen=True)
@@ -141,6 +159,9 @@ class QuarterTrace:
     soc_end_pct: float | None = None
     #: True when a battery command with a power was published for the quarter.
     command_written: bool | None = None
+    #: Action of the first solve of the quarter and the number of solves.
+    first_planned_action: str | None = None
+    plan_solve_count: int | None = None
     #: Where the measured battery values come from (``integrated``: the flow
     #: meter's quarter); None when they are not measured.
     measured_source: str | None = None
@@ -227,7 +248,7 @@ ADJUSTMENT_NO_OVER_LIMIT_DATA = "no_over_limit_data"
 
 
 def hold_adjustment(
-    action: str, trace: QuarterTrace
+    action: str, trace: QuarterTrace, *, commanded: bool = False
 ) -> tuple[float, float, str] | None:
     """Adjusted loss of a hold quarter before the threshold test.
 
@@ -238,6 +259,10 @@ def hold_adjustment(
     written command, no active hold, known reserve, SoC and measured battery
     energy, an (adjusted) loss strictly above HOLD_LEAK_KWH_THRESHOLD and an end
     SoC more than HOLD_LEAK_RESERVE_MARGIN_PCT above the reserve.
+
+    With ``commanded=True`` the command gate flips: the quarter needs a written
+    command (``command_written is True``); every other gate is unchanged. That
+    is the evidence behind ``hold_discharge_commanded``.
 
     Only when ``measured_source`` is ``integrated`` and the over-limit
     discharge energy is known is that energy (raw meter, same basis) taken off
@@ -250,7 +275,7 @@ def hold_adjustment(
     kwh = trace.measured_battery_kwh
     if (
         action != ACTION_HOLD
-        or trace.command_written is not False
+        or trace.command_written is not commanded
         or trace.hold_active is not False
         or trace.reserve_pct is None
         or trace.soc_start_pct is None
@@ -422,6 +447,7 @@ class PlanExecutionTrace:
     _ev_power: dict[datetime, tuple[float, int]] = field(default_factory=dict)
     #: Per local day: flagged hold-leak quarters (in memory only).
     _hold_leaks: dict[date, list[dict[str, Any]]] = field(default_factory=dict)
+    _hold_commanded: dict[date, list[dict[str, Any]]] = field(default_factory=dict)
     #: Per local day: counters of quarters without a battery command.
     _hold_days: dict[date, dict[str, int]] = field(default_factory=dict)
     #: Per quarter slot: (last clamp reason, pre-clamp kW); see ``note_dispatch``.
@@ -516,6 +542,7 @@ class PlanExecutionTrace:
         if tz is not None:
             self._tz = tz
         self._last_day = day if day is not None else slot.date()
+        previous = self._planned.get(slot)
         self._planned[slot] = _PlanRecord(
             float(kwh),
             bool(no_command),
@@ -526,6 +553,8 @@ class PlanExecutionTrace:
             None if hold_value_eur_kwh is None else float(hold_value_eur_kwh),
             None if grid_export_target_kwh is None else float(grid_export_target_kwh),
             None if row_battery_kwh is None else float(row_battery_kwh),
+            action if previous is None else previous.first_action,
+            1 if previous is None else previous.solve_count + 1,
         )
         for old in sorted(self._planned)[:-_PLAN_KEEP]:
             if old != self._slot:
@@ -638,6 +667,8 @@ class PlanExecutionTrace:
                     self._soc_last if soc_end_pct is None else float(soc_end_pct)
                 ),
                 command_written=command is not None,
+                first_planned_action=None if record is None else record.first_action,
+                plan_solve_count=None if record is None else record.solve_count,
                 measured_reason=REASON_PENDING,
                 steering=steering,
                 battery_held=battery_held,
@@ -739,7 +770,39 @@ class PlanExecutionTrace:
         record = self._hold_pending.pop(slot, None)
         if corrected is not None and record is not None:
             self._count_hold(record, corrected)
+        if corrected is not None:
+            self._count_hold_commanded(corrected)
         return corrected
+
+    def _count_hold_commanded(self, trace: QuarterTrace) -> None:
+        """Record a hold quarter that discharged although a command was written.
+
+        Evidence only; separate from ``hold_leak`` (no command) and never
+        pending: it works from the closed trace and its ``planned_action``.
+        """
+        found = hold_adjustment(trace.planned_action or "", trace, commanded=True)
+        if found is None or found[0] <= HOLD_LEAK_KWH_THRESHOLD:
+            return
+        lost, excluded, adjustment = found
+        try:
+            day = trace.slot_start.astimezone(self._tz).date()
+        except (AttributeError, TypeError, ValueError):
+            day = trace.slot_start.date()
+        quarters = self._hold_commanded.setdefault(day, [])
+        quarters.append(
+            {
+                "quarter_start": trace.slot_start.isoformat(),
+                "kwh_lost": round(lost, 4),
+                "kwh_excluded": round(excluded, 4),
+                "adjustment": adjustment,
+                "price_eur_kwh": trace.price,
+                "soc_start_pct": trace.soc_start_pct,
+                "soc_end_pct": trace.soc_end_pct,
+            }
+        )
+        del quarters[:-96]
+        for old in sorted(self._hold_commanded)[:-HOLD_DAYS_KEEP]:
+            del self._hold_commanded[old]
 
     def _count_hold(self, record: _PlanRecord, trace: QuarterTrace) -> None:
         """Count one closed no-command quarter on its local day."""
@@ -829,26 +892,7 @@ class PlanExecutionTrace:
         as 0. Otherwise ``reason`` is ``window_unresolved`` (a quarter has no
         trace yet or is still pending) or ``window_unmeasured``. Never raises.
         """
-        try:
-            start, end = _floor(_parse(start_iso)), _floor(_parse(end_iso))
-        except (TypeError, ValueError):
-            return WindowLeak((), 0.0, False, REASON_WINDOW_UNRESOLVED)
-        slots = []
-        slot = start
-        while slot < end and len(slots) <= RING_SIZE:
-            slots.append(slot)
-            slot += QUARTER
-        if not slots:
-            return WindowLeak((), 0.0, False, REASON_WINDOW_UNRESOLVED)
-        by_slot = {t.slot_start: t for t in self.traces}
-        reason = None
-        for slot in slots:
-            trace = by_slot.get(slot)
-            if trace is None or trace.measured_reason == REASON_PENDING:
-                reason = REASON_WINDOW_UNRESOLVED
-                break
-            if trace.measured_battery_kwh is None:
-                reason = REASON_WINDOW_UNMEASURED
+        slots, reason = self._window_slots(start_iso, end_iso)
         if reason is not None:
             return WindowLeak((), 0.0, False, reason)
         wanted = set(slots)
@@ -867,6 +911,77 @@ class PlanExecutionTrace:
                     excluded += float(q["kwh_excluded"])
         leaks.sort()
         return WindowLeak(tuple(leaks), round(excluded, 4), True, None)
+
+    def _window_slots(
+        self, start_iso: str, end_iso: str
+    ) -> tuple[list[datetime], str | None]:
+        """Quarters of [start, end) and why the window is not complete (or None)."""
+        try:
+            start, end = _floor(_parse(start_iso)), _floor(_parse(end_iso))
+        except (TypeError, ValueError):
+            return [], REASON_WINDOW_UNRESOLVED
+        slots = []
+        slot = start
+        while slot < end and len(slots) <= RING_SIZE:
+            slots.append(slot)
+            slot += QUARTER
+        if not slots:
+            return [], REASON_WINDOW_UNRESOLVED
+        by_slot = {t.slot_start: t for t in self.traces}
+        reason = None
+        for slot in slots:
+            trace = by_slot.get(slot)
+            if trace is None or trace.measured_reason == REASON_PENDING:
+                return slots, REASON_WINDOW_UNRESOLVED
+            if trace.measured_battery_kwh is None:
+                reason = REASON_WINDOW_UNMEASURED
+        return slots, reason
+
+    def hold_discharge_commanded(self) -> dict[str, Any]:
+        """Per-day hold-planned quarters that discharged despite a written command."""
+        return {
+            "days": {
+                d.isoformat(): {
+                    "quarters": [dict(q) for q in qs],
+                    "count": len(qs),
+                    "kwh_lost_total": round(sum(q["kwh_lost"] for q in qs), 4),
+                    "kwh_excluded_total": round(sum(q["kwh_excluded"] for q in qs), 4),
+                }
+                for d, qs in sorted(self._hold_commanded.items())
+            },
+            "kwh_threshold": HOLD_LEAK_KWH_THRESHOLD,
+            "reserve_margin_pct": HOLD_LEAK_RESERVE_MARGIN_PCT,
+        }
+
+    def window_commanded(self, start_iso: str, end_iso: str) -> WindowCommanded:
+        """Commanded-discharge quarters in [``start_iso``, ``end_iso``).
+
+        Same completeness rule as ``window_leak``: complete only when every
+        quarter has a measured trace; a measured quarter without a record counts
+        as 0. Never raises.
+        """
+        slots, reason = self._window_slots(start_iso, end_iso)
+        if reason is not None:
+            return WindowCommanded((), False, reason)
+        wanted = set(slots)
+        found: list[tuple[str, float, float | None]] = []
+        for quarters in self._hold_commanded.values():
+            for q in quarters:
+                try:
+                    when = _parse(q["quarter_start"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if when in wanted:
+                    price = q.get("price_eur_kwh")
+                    found.append(
+                        (
+                            when.astimezone(UTC).isoformat(),
+                            float(q["kwh_lost"]),
+                            None if price is None else float(price),
+                        )
+                    )
+        found.sort(key=lambda x: x[0])
+        return WindowCommanded(tuple(found), True, None)
 
     def hold_divergence(self) -> dict[str, Any]:
         """Per-day counters of no-command quarters; see QUARTER_WATCH_FIELDS."""
@@ -915,5 +1030,6 @@ class PlanExecutionTrace:
             "executed_basis": EXECUTED_BASIS_DC if n else None,
             "hold_divergence": self.hold_divergence(),
             "hold_leak": self.hold_leak(),
+            "hold_discharge_commanded": self.hold_discharge_commanded(),
             "daily_not_executed": self.daily_not_executed(),
         }

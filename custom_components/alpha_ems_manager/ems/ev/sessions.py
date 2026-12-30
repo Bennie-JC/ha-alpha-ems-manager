@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final
 
 from .connection import ConnectionWindow
@@ -497,8 +497,11 @@ def sessions_to_payload(
     plan_snapshots: Mapping[str, Mapping[str, Any]] | None = None,
     registered_kwh: Mapping[date, float] | None = None,
     saved_at: datetime | None = None,
+    open_run: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {"sessions": [s.to_dict() for s in prune_sessions(sessions)]}
+    if open_run:
+        out["open_run"] = dict(open_run)
     if registered_kwh and saved_at is not None:
         out["registered_kwh"] = {d.isoformat(): v for d, v in registered_kwh.items()}
         out["registered_kwh_saved_at"] = saved_at.isoformat()
@@ -507,6 +510,77 @@ def sessions_to_payload(
     if plan_snapshots:
         out["plan_snapshots"] = {k: dict(v) for k, v in plan_snapshots.items()}
     return out
+
+
+def open_run_to_payload(
+    samples: Sequence[tuple[datetime, float]],
+    power_points: Sequence[tuple[datetime, float]],
+    folded_until: datetime | None,
+) -> dict[str, Any] | None:
+    """The open session build-up as plain data (UTC ISO times); ``None`` if empty."""
+    if not samples and not power_points:
+        return None
+    out: dict[str, Any] = {
+        "samples": [
+            [m.astimezone(UTC).isoformat(), k]
+            for m, k in samples
+            if _finite(k) is not None
+        ],
+        "power_points": [
+            [m.astimezone(UTC).isoformat(), k]
+            for m, k in power_points
+            if _finite(k) is not None
+        ],
+    }
+    if folded_until is not None:
+        out["folded_until"] = folded_until.astimezone(UTC).isoformat()
+    return out
+
+
+def _timed_values(raw: Any) -> list[tuple[datetime, float]]:
+    out: list[tuple[datetime, float]] = []
+    if not isinstance(raw, (list, tuple)):
+        return out
+    for item in raw:
+        try:
+            moment = _moment(item[0])
+            value = _finite(item[1])
+        except (TypeError, IndexError, KeyError):
+            continue
+        if moment is not None and moment.tzinfo is not None and value is not None:
+            out.append((moment, value))
+    return out
+
+
+def open_run_from_payload(
+    raw: Any, sample_limit: int, point_limit: int
+) -> tuple[list[tuple[datetime, float]], list[tuple[datetime, float]], datetime | None]:
+    """``(samples, power points, folded_until)``; empty when absent or corrupt.
+
+    Samples and points older than ``folded_until`` are dropped (they already
+    belong to a recorded session), duplicate sample starts keep the last one,
+    and both lists are capped to the newest ``*_limit`` entries. Never raises.
+    """
+    try:
+        block = raw.get("open_run") if isinstance(raw, Mapping) else None
+        if not isinstance(block, Mapping):
+            return [], [], None
+        folded = _moment(block.get("folded_until"))
+        if folded is not None and folded.tzinfo is None:
+            folded = None
+        samples = dict(_timed_values(block.get("samples")))
+        points = _timed_values(block.get("power_points"))
+        if folded is not None:
+            samples = {m: k for m, k in samples.items() if m >= folded}
+            points = [p for p in points if p[0] >= folded]
+        ordered = sorted(samples.items())
+        return (
+            ordered[-sample_limit:] if sample_limit > 0 else [],
+            sorted(points)[-point_limit:] if point_limit > 0 else [],
+            folded,
+        )
+    except Exception:
+        return [], [], None
 
 
 def plan_snapshots_from_payload(raw: Any) -> dict[str, dict[str, Any]]:

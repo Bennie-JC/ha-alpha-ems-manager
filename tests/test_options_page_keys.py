@@ -105,6 +105,7 @@ BASIS_KEYS: dict[str, tuple[str, ...]] = {
         "airco_heat_below_c",
         "airco_cool_above_c",
         "weather_load_enabled",
+        "weather_load_add_back_flex",
         "weather_entity",
         "weather_fallback_entity",
     ),

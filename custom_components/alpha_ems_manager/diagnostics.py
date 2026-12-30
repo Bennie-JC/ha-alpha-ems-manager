@@ -142,6 +142,7 @@ from .ems.forecast.pv_site_shadow import (
 from .ems.forecast.pv_site_shadow import site_rows_block, site_split_verdict
 from .ems.forecast.state import LearnedState
 from .ems.forecast.weather_obs import ObsBuffer, obs_summary
+from .ems.insight import hold_gate_comparison as hgc
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import AdviceState
 from .ems.insight.attribution_summary import day_summary, recurring_categories
@@ -427,7 +428,24 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
     )
     block["published_age_s"] = _published_age_s(block.get("published_at"))
     block["hold_execution"] = _hold_execution_block(coordinator)
+    block["hold_between_charges"] = _hold_between_charges_block(coordinator)
     return block
+
+
+def _hold_between_charges_block(coordinator: Any) -> dict[str, Any]:
+    """Read-only ``execution.hold_between_charges`` (#5058).
+
+    ``option`` is the state of ``financial_hold_between_charges``; ``current``
+    puts the remembered floor (old behaviour) and the held floor (new behaviour)
+    of the last reserve step side by side, or ``None`` when no raise was being
+    kept through a later charge in that step.
+    """
+    config = getattr(coordinator, "config", None)
+    view = getattr(coordinator, "_financial_hold_between_charges_view", None)
+    return {
+        "option": bool(getattr(config, "financial_hold_between_charges", True)),
+        "current": dict(view) if isinstance(view, dict) else None,
+    }
 
 
 def _hold_execution_block(coordinator: Any) -> dict[str, Any]:
@@ -446,13 +464,29 @@ def _hold_execution_block(coordinator: Any) -> dict[str, Any]:
         flows = reader() if callable(reader) else None
     except Exception:  # diagnostics must never fail on a missing source
         flows = None
+    readback = _safe_call(
+        getattr(
+            getattr(coordinator, "backup_reserve", None), "fresh_readback_pct", None
+        )
+    )
+    soc = _safe_call(getattr(coordinator, "read_soc_percent", None))
     return hold_execution_view(
         decision if isinstance(decision, QuarterDecision) else None,
         getattr(flows, "battery_discharge_w", None),
         getattr(flows, "battery_charge_w", None),
         getattr(flows, "house_load_w", None),
         getattr(flows, "grid_import_w", None),
+        readback,
+        soc,
     )
+
+
+def _safe_call(reader: Any) -> Any:
+    """Call an optional zero-argument reader; ``None`` when absent or failing."""
+    try:
+        return reader() if callable(reader) else None
+    except Exception:  # diagnostics must never fail on a missing source
+        return None
 
 
 def _published_age_s(published_at: Any) -> float | None:
@@ -1402,6 +1436,14 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
     }
 
 
+def _addback_shadow_report(coordinator: Any) -> dict[str, float]:
+    """Per-day shadow add-back of the weather load; empty before the first run."""
+    value = getattr(coordinator, "_ems_weather_addback_shadow", None)
+    if not isinstance(value, dict):
+        return {}
+    return {str(k): float(v) for k, v in value.items()}
+
+
 def _load_source_report(coordinator: Any, fallback: Any) -> dict[str, Any]:
     """The load source the last plan used; read-only, never raises."""
     source = getattr(getattr(coordinator, "ems_shadow", None), "load_source", None)
@@ -1490,6 +1532,10 @@ def _load_components_report(coordinator: Any) -> dict[str, Any]:
     return {
         "fallback_reason": fallback,
         "load_source": _load_source_report(coordinator, fallback),
+        # Shadow: kWh per local day the weather path would add back for the
+        # unmodelled airco/deferrable roles (computed whether or not the
+        # ``weather_load_add_back_flex`` option is on).
+        "weather_addback_shadow_kwh_per_day": _addback_shadow_report(coordinator),
         # Flex add-back skipped on immature learner buckets: this plan, then a
         # persistent per-day counter (distinct quarters, kWh not added).
         "addback_skipped_immature": {
@@ -2343,6 +2389,36 @@ _LP_SHADOW_KEYS = (
 )
 
 
+def _hold_gate_comparison_block(coordinator: Any) -> dict[str, Any]:
+    """Old against new hold-gate rule: latest decisions, today and recent days."""
+    block: dict[str, Any] = {"available": False}
+    with contextlib.suppress(Exception):  # diagnostics never raise
+        store = getattr(coordinator, "hold_gate_comparison_store", None)
+        config = getattr(coordinator, "config", None)
+        if store is None or getattr(config, "hold_value_cumulative", False) is not True:
+            return block
+        days = dict(store.days)
+        keys = sorted(days)
+        today = hgc.day_key(dt_util.utcnow(), dt_util.get_default_time_zone())
+
+        def _summary(record: dict[str, Any]) -> dict[str, Any]:
+            return {
+                k: v
+                for k, v in hgc.encode_day(record).items()
+                if k not in ("recent", "holds", "last_sample_ts", "last_below_minute")
+            }
+
+        block = {
+            "available": True,
+            "latest_decisions": [
+                d for key in keys[-2:] for d in days[key].get("recent", [])
+            ][-10:],
+            "today": _summary(days[today]) if today in days else None,
+            "recent_days": [_summary(days[k]) for k in keys[-7:]],
+        }
+    return block
+
+
 def _lp_shadow_block(record: Any) -> dict[str, Any] | None:
     """Fixed-key copy of the shadow pre-pass record; ``None`` without a run."""
     if not isinstance(record, dict):
@@ -2780,7 +2856,9 @@ def _boiler_power_levels_report(
             report["advice"] = (
                 f"The measured element peak ({measured:g} kW) is below the "
                 f"configured maximum ({configured_kw:g} kW): planning uses the "
-                "measured value; consider lowering the setting."
+                "measured value. The measured value is a quarter-hour average, so "
+                "the instantaneous peak can be higher: do not lower the setting "
+                "to it."
             )
         elif measured is None:
             report["advice"] = "No measured element peak yet: the setting is used."
@@ -2840,7 +2918,9 @@ def _boiler_heatup_bands_report(state: Any) -> dict[str, Any]:
 def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Learned daily energy per device role, with the resolved boiler and EV value.
 
-    Each entry carries ``value``, ``source`` and ``confidence``. Shares are the
+    Each entry carries ``kwh_per_day`` (kWh per day), ``unit`` (``"kWh/day"``),
+    ``source`` and ``confidence``; ``value`` is a deprecated alias of
+    ``kwh_per_day``. Shares are the
     learner's own and never sum above 1; ``resolved`` is what an override, the
     learned value or the default gives.
     """
@@ -2858,6 +2938,8 @@ def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         if not isinstance(entry, dict):
             continue
         devices[role] = {
+            "kwh_per_day": entry.get("kwh_per_day"),
+            "unit": "kWh/day",
             "value": entry.get("kwh_per_day"),
             "source": "learned" if entry.get("kwh_per_day") is not None else "none",
             "confidence": entry.get("confidence"),
@@ -2870,6 +2952,8 @@ def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
             role, override, entry.get("kwh_per_day"), entry.get("confidence")
         )
         resolved[role] = {
+            "kwh_per_day": round(res.value, 3),
+            "unit": "kWh/day",
             "value": round(res.value, 3),
             "source": res.source,
             "confidence": res.confidence,
@@ -5242,6 +5326,9 @@ def _hold_value_shadow_block(coordinator: Any) -> dict[str, Any]:
         return {
             "hold_value_eur_shadow": None,
             "hold_value_reason": "not_evaluated",
+            "hold_value_eur_old": None,
+            "hold_value_eur_corrected": None,
+            "option_on": None,
             "worthy_with_hold_value_shadow": None,
             "worthy_real": None,
             "steers_nothing": True,
@@ -6037,6 +6124,7 @@ def _sensor_states_block(coordinator: Any) -> dict[str, Any]:
             sensor_module.EV_CONNECTION_STATUS_SENSOR,
             sensor_module.EXPECTATION_HEATING_COOLING_SENSOR,
             sensor_module.EXPECTATION_BOILER_SENSOR,
+            *sensor_module.EXPECTATION_AIRCO_SENSORS,
             *sensor_module.FORECAST_ERROR_TREND_SENSORS,
         )
     except Exception:
@@ -6784,12 +6872,14 @@ async def async_get_config_entry_diagnostics(
         reserve_writer = getattr(coordinator, "backup_reserve", None)
         readback_now = getattr(reserve_writer, "fresh_readback_pct", None)
         soc_now = getattr(coordinator, "read_soc_percent", None)
+        charge_now = getattr(coordinator, "read_battery_charge_kw", None)
         report["quarter_decision"] = decision_view(
             decision_now,
             effective_hold_label(
                 decision_now.hold_reason,
                 readback_now() if callable(readback_now) else None,
                 soc_now() if callable(soc_now) else None,
+                battery_charge_kw=charge_now() if callable(charge_now) else None,
             ),
         )
         report["quarter_plan_mismatch"] = _quarter_plan_mismatch(
@@ -6840,6 +6930,7 @@ async def async_get_config_entry_diagnostics(
     report["dwell_smoothing"] = _dwell_smoothing_block(coordinator)
     report["planned_vs_feasible"] = _planned_vs_feasible_block(coordinator)
     report["write_feasibility"] = _write_feasibility_block(coordinator)
+    report["hold_gate_comparison"] = _hold_gate_comparison_block(coordinator)
     wear_state = getattr(coordinator, "wear_exposure", None)
     report["wear_exposure"] = (
         None

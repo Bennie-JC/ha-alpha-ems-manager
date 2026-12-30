@@ -562,7 +562,10 @@ def test_profile_from_config_copies_the_thermal_and_outage_flags() -> None:
         ds.profile_from_config(_config_with(has_heating_cooling=True)), resolve
     )
     assert "thermal" in _paths(cooling)
-    assert "outage" not in json.dumps(base).lower()
+    # The recovery value dict (#5048) names the ``outage_imminent`` recovery
+    # mode on the decision cards; it is not outage management.
+    no_value_codes = json.dumps(base).lower().replace("outage_imminent", "")
+    assert "outage" not in no_value_codes.replace("outage imminent", "")
     outage = build_dashboard(
         ds.profile_from_config(_config_with(has_outage_management=True)), resolve
     )

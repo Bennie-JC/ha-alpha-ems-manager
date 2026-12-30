@@ -298,7 +298,7 @@ async def test_a_resolved_window_is_stored_with_the_leak_at_once(
     _round(runner, coord, inputs, outcome, Action.HOLD, T0)
     _round(runner, coord, inputs, outcome, Action.DISCHARGE, T1)
     (hold,) = store.get_row(DAY)["holds"]
-    assert hold["basis"] == "price_comparison" and hold["schema"] == 3
+    assert hold["basis"] == "price_comparison" and hold["schema"] == 4
     assert hold["leak_kwh"] == pytest.approx(0.3)
     assert hold["leak_eur_indicative"] == pytest.approx(0.3 * 0.10)  # export of T0
     assert hold["leak_reason"] is None
@@ -410,3 +410,33 @@ async def test_without_the_replace_the_late_update_is_red(
     _measure(runner, T0, 0.4)
     _round(runner, coord, inputs, outcome, Action.DISCHARGE, T1 + timedelta(minutes=5))
     assert len(store.get_row(DAY)["holds"]) == 2
+
+
+async def test_missed_hold_is_stored_from_the_commanded_record(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    store = DecisionDayStore(hass, "m1")
+    await store.async_load()
+    runner, coord, inputs, outcome = _rig(monkeypatch, store)
+    _measure(runner, T0, None)
+    runner.plan_execution._hold_commanded.setdefault(T0.date(), []).append(
+        {
+            "quarter_start": T0.isoformat(),
+            "kwh_lost": 0.3,
+            "kwh_excluded": 0.0,
+            "adjustment": "applied",
+            "price_eur_kwh": 0.20,
+            "soc_start_pct": 60.0,
+            "soc_end_pct": 59.0,
+        }
+    )
+    _round(runner, coord, inputs, outcome, Action.HOLD, T0)
+    _round(runner, coord, inputs, outcome, Action.DISCHARGE, T1)
+    (hold,) = store.get_row(DAY)["holds"]
+    assert hold["leak_kwh"] == 0.0
+    assert hold["missed_hold_kwh"] == pytest.approx(0.3)
+    # recharge price = export of the end quarter (0.30), round trip 81 %.
+    assert hold["missed_hold_eur_indicative"] == pytest.approx(
+        0.3 * (0.30 - 0.20 * 0.81), abs=1e-5
+    )
+    assert hold["missed_hold_reason"] is None

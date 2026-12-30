@@ -42,6 +42,7 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.118.md`](docs/ems-ng/
 
 ### Added
 
+- Option `financial_hold_between_charges` (on by default): a battery hold of at least two quarters between two charges writes the held SoC to the backup reserve instead of keeping the remembered level; budget, last-slot and value gates are unchanged, off restores the old behaviour, and diagnostics show both floors side by side (#5058). [P0 fix]
 - `flex_bias_shadow.live_vs_shadow`: read-only 7-day summary of live versus shadow load forecast (bias, WAPE, MAE-style bias) with a collecting state (#4960).
 - `flex_bias_shadow.attribution`: daily and pooled split of the base load forecast error over immature-bucket and mature quarters, also per day type (#4961).
 - net_export campaign power diagnostics: show the basis and the running plan row next to the rolling figure (#4989).

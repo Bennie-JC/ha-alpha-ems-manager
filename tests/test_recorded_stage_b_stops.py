@@ -18,6 +18,7 @@ from custom_components.alpha_ems_manager.const import (
     EXECUTION_INTENT_NET_EXPORT,
     EXECUTION_STOP_MARKER_LOST,
     EXECUTION_STOP_SWITCHED_OFF,
+    EXECUTION_STOP_TIMER_NOT_REFRESHED,
     EXECUTION_STOP_WINDOW_ENDED,
     EXECUTION_VERIFY_DISPATCH_INACTIVE,
     QUARTER_END_EXPIRED,
@@ -233,3 +234,34 @@ async def test_delivered_or_unpublished_export_is_not_filed(
     coordinator._record_completed_quarter(charge, QUARTER_END_EXPIRED)
 
     assert coordinator._export_refusals == {}
+
+
+async def test_deadman_reset_stamps_post_stop_cleanup_through_the_real_handler(
+    hass,
+    config_data,
+    source_entities,
+    frank,
+    live_surface,
+    monkeypatch,
+) -> None:
+    """#5054 AC-6: the staged reset lands stop and cleanup in one sequence."""
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    install(coordinator, quarter_at(10, 45))
+    coordinator.config = dataclasses.replace(
+        coordinator.config, execution_post_stop_peak_shadow=True
+    )
+
+    await _dispatch_stop(
+        coordinator,
+        monkeypatch,
+        landed=True,
+        emergency=False,
+        reason=EXECUTION_STOP_TIMER_NOT_REFRESHED,
+    )
+
+    rec = coordinator._post_stop_pending
+    assert rec is not None
+    assert rec["stop_kind"] == "deadman_expiry"
+    assert rec["seconds_stop_to_cleanup"] == 0.0
+    assert rec["cleanup_kind"] == "full"
+    coordinator._cancel_post_stop_peak_timer()

@@ -119,6 +119,8 @@ async def test_diagnostics_report_every_documented_section(
         "planned_vs_feasible",
         # Write-budget feasibility of the planned holds (shadow, #4150).
         "write_feasibility",
+        # Old against new hold-gate rule per decision and day (#5026).
+        "hold_gate_comparison",
         # Wear exposure counter: cycles, C-rate, SoC dwell hours, temperature.
         "wear_exposure",
         # Capacity trend: band, expectation, status and the wear raise factor.
@@ -800,6 +802,7 @@ async def test_the_forecast_history_block_survives_an_unreadable_index(
 LOAD_COMPONENT_KEYS = {
     "fallback_reason",
     "load_source",
+    "weather_addback_shadow_kwh_per_day",
     "addback_skipped_immature",
     "mean_forecast_kw_next_24h",
     "base_profile",
@@ -873,6 +876,18 @@ async def test_load_source_is_null_before_any_refresh(
     assert block["load_source"]["source"] is None
     assert block["load_source"]["fallback_reason"] == block["fallback_reason"]
     assert block["load_source"]["promotion_gate_switched"] is False
+
+
+async def test_weather_addback_shadow_is_published_per_day(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator._ems_weather_addback_shadow = {"2026-12-29": 4.8}
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["forecast_history"]["provenance"]["load_components"]
+
+    assert block["weather_addback_shadow_kwh_per_day"] == {"2026-12-29": 4.8}
 
 
 @pytest.mark.parametrize("source", ["weather", "learned", "legacy"])
@@ -1778,6 +1793,9 @@ async def test_emergency_reserve_section_reports_the_live_decision(
         "would_be_worthy",
         "reason",
         "hold_value_eur",
+        "hold_value_eur_old",
+        "hold_value_eur_corrected",
+        "option_on",
         "steers_nothing",
     }
     assert not [k for k in guard if k.startswith("fallback_hold_")]
@@ -5971,6 +5989,7 @@ async def test_diagnostics_report_carries_the_performance_windows(
             "missing_wear_rate_eur_per_dc_kwh",
             "missing_stored_value_rate_eur_kwh",
             "missing_efficiency_source",
+            "missing_wear_cpy_known",
             "tuple_mismatch_days",
             "backfilled_days",
             "days_short_of_min",
@@ -6219,6 +6238,7 @@ async def test_diagnostics_quarter_decision_shows_effective_hold(
     )
     coordinator.current_quarter_decision = lambda: held
     coordinator.read_soc_percent = lambda: 50.0
+    coordinator.read_battery_charge_kw = lambda: None
     real = coordinator.backup_reserve
     coordinator.backup_reserve = SimpleNamespace(
         fresh_readback_pct=lambda: readback,
@@ -7169,3 +7189,73 @@ def test_export_row_trace_block_has_exactly_the_documented_fields() -> None:
     assert "present" not in got
     assert got["row_class"] == "absent"
     assert _export_row_trace(SimpleNamespace()) is None
+
+
+async def test_diagnostics_show_remembered_and_held_floor_side_by_side(
+    hass,
+    setup_integration,
+) -> None:
+    """AC-11 through the real diagnostics entry point."""
+    from custom_components.alpha_ems_manager.diagnostics import (
+        async_get_config_entry_diagnostics,
+    )
+
+    coord = setup_integration.runtime_data
+    coord._financial_hold_between_charges_view = {
+        "at": "2026-12-30T00:16:00+00:00",
+        "option": True,
+        "remembered_floor": 45,
+        "held_floor": 59,
+        "written_floor": 59,
+        "held_applies": True,
+    }
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["execution"]["hold_between_charges"]
+    assert block["option"] is True
+    assert block["current"]["remembered_floor"] == 45
+    assert block["current"]["held_floor"] == 59
+
+
+@pytest.mark.parametrize(
+    ("charge_kw", "expected"),
+    [
+        (2.27, "charge_tail_running"),
+        (0.05, "hold_by_reserve"),
+        (None, "hold_by_reserve"),
+    ],
+)
+async def test_diagnostics_quarter_decision_shows_charge_tail(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, charge_kw, expected
+) -> None:
+    """A charge tail beats the reserve label at the diagnostics site."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.const import HOLD_NOT_EXECUTABLE
+    from custom_components.alpha_ems_manager.ems.execution.decision import (
+        QuarterDecision,
+    )
+
+    coordinator = setup_integration.runtime_data
+    held = QuarterDecision(
+        datetime(2027, 1, 6, 12, 0, tzinfo=UTC),
+        "hold",
+        0.0,
+        "plan_hold",
+        None,
+        0.0,
+        None,
+        hold_reason=HOLD_NOT_EXECUTABLE,
+    )
+    coordinator.current_quarter_decision = lambda: held
+    coordinator.read_soc_percent = lambda: 50.0
+    coordinator.read_battery_charge_kw = lambda: charge_kw
+    real = coordinator.backup_reserve
+    coordinator.backup_reserve = SimpleNamespace(fresh_readback_pct=lambda: 50.0)
+    try:
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    finally:
+        coordinator.backup_reserve = real
+    view = payload["quarter_decision"]
+    assert view["effective_hold"] == expected
+    assert view["action"] == "hold"

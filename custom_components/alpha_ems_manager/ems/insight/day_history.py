@@ -986,6 +986,7 @@ def build_day_row(
     export_revenue_eur: float | None = None,
     no_solar_no_battery_cost: float | None = None,
     no_solar_no_battery_reason: str = "",
+    export_revenue_reason: str = "",
     allocation: Mapping[str, Any] | None = None,
 ) -> FinanceDay:
     """The row of one day.
@@ -1164,6 +1165,9 @@ def build_day_row(
         extras[name] = _finite(raw)
         if extras[name] is None:
             reasons[name] = REASON_NO_INPUT
+            if name == "export_revenue_eur" and export_revenue_reason:
+                # The caller names why (no_prices / incomplete_quarters).
+                reasons[name] = export_revenue_reason
 
     causes = _clean_causes(fault_causes)
     if not causes and fault_causes_reason:

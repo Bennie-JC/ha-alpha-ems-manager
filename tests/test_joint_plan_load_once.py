@@ -8,7 +8,7 @@ LP load series plus the LP assets. Code references:
 * EV: ``ems_runner.ShadowRunner._with_ev_stage`` (live adds the EV asset, shadow
   is LP-neutral, D-0435); the EV is subtracted from the base load
 * airco / deferrable: ``ems_runner._add_back`` (learned path) and
-  ``ems_runner._weather_load`` (weather path, no add-back)
+  ``ems_runner._weather_load`` (weather path; add-back needs the option)
 * boiler: ``ems_runner._boiler_quarters`` and ``tests/test_boiler_counted_once.py``
 """
 
@@ -157,17 +157,18 @@ def test_airco_modelled_is_not_added_back_and_not_in_the_weather_load():
     assert ems_runner._weather_load(coord, NOW, _view(), None) is None
 
 
-_MISSING_ADD_BACK = "weather load path drops unmodelled flex roles (missing add-back)"
+_ADD_BACK_ON = {"weather_load_add_back_flex": True}
 
 
-@pytest.mark.xfail(strict=True, reason=_MISSING_ADD_BACK)
-def test_weather_path_unmodelled_airco_is_in_the_series():
-    """AC-2: a measured, unmodelled airco must be in the weather series.
+def test_weather_path_unmodelled_airco_is_in_the_series_with_the_option_on():
+    """AC-2: a measured, unmodelled airco is in the weather series once.
 
-    Today it is subtracted by ``_base_profile`` and never added back, so the
-    series is 0.05 * 96 = 4.8 kWh a day short of the whole-house 9.6 kWh.
+    ``_base_profile`` subtracts it; with ``weather_load_add_back_flex`` on the
+    add-back restores the whole-house 9.6 kWh. Default off keeps the 4.8 kWh
+    (``tests/test_weather_addback_flex_night.py``).
     """
-    assert _weather_kwh_per_day(_coord("airco")) == pytest.approx(HOUSE * DAY)
+    coord = _coord("airco", extra=_ADD_BACK_ON)
+    assert _weather_kwh_per_day(coord) == pytest.approx(HOUSE * DAY)
 
 
 # --- boiler ----------------------------------------------------------------
@@ -196,6 +197,6 @@ def test_deferrable_is_added_back_once_on_the_learned_path():
     assert _add_back_extra(coord, "deferrable") == pytest.approx([ROLE] * 8)
 
 
-@pytest.mark.xfail(strict=True, reason=_MISSING_ADD_BACK)
-def test_weather_path_deferrable_is_in_the_series():
-    assert _weather_kwh_per_day(_coord("deferrable")) == pytest.approx(HOUSE * DAY)
+def test_weather_path_deferrable_is_in_the_series_with_the_option_on():
+    coord = _coord("deferrable", extra=_ADD_BACK_ON)
+    assert _weather_kwh_per_day(coord) == pytest.approx(HOUSE * DAY)

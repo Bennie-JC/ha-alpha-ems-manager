@@ -53,6 +53,7 @@ def _row(age: int, **kw) -> FinanceDay:
         "wear_rate_eur_per_dc_kwh": 0.031,
         "stored_value_rate_eur_kwh": 0.117,
         "efficiency_source": "measured",
+        "wear_cpy_known": True,
         "missed_eur": 0.5,
         "missed_execution_eur": 0.1,
         "net_result_eur": 1.0,
@@ -98,6 +99,7 @@ def test_days_built_from_real_settlement_shape_form_a_window() -> None:
             wear=0.2,
             cycles=0.8,
             wear_rate=0.031,
+            wear_cpy_known=True,
             stored_value_rate_eur_kwh=0.117,
             conversion_loss_eur=0.5,
             cash_saving_eur=2.0,
@@ -161,19 +163,54 @@ def test_window_sizes_limit_rows() -> None:
 
 def test_mixed_assumptions_are_excluded_and_counted() -> None:
     rows = _rows(7)
-    rows[1] = _row(2, wear_rate_eur_per_dc_kwh=0.05, missed_eur=100.0)
-    rows[2] = _row(3, stored_value_rate_eur_kwh=0.2, missed_eur=100.0)
+    rows[1] = _row(2, wear_rate_eur_per_dc_kwh=0.05)
+    rows[2] = _row(3, stored_value_rate_eur_kwh=0.2)
     rows[3] = _row(4, efficiency_source="default", missed_eur=100.0)
     rows[4] = _row(5, efficiency_source=None, missed_eur=100.0)
+    rows[5] = _row(6, wear_cpy_known=False, missed_eur=100.0)
     out = build_performance_windows(rows, TODAY)["7"]
-    assert out["days_with_data"] == 3
-    assert out["excluded_days"] == 4
+    assert out["days_with_data"] == 4
+    assert out["excluded_days"] == 3
     assert out["kpis"]["regret_eur_per_day"]["value"] == 0.5
+
+
+def test_daily_rates_may_differ_and_missing_rates_are_kept() -> None:
+    rows = [
+        _row(
+            a,
+            wear_rate_eur_per_dc_kwh=0.03 + a / 1000,
+            stored_value_rate_eur_kwh=None if a == 3 else 0.1 + a / 100,
+        )
+        for a in range(1, 8)
+    ]
+    rows[4] = _row(5, wear_rate_eur_per_dc_kwh=None)
+    w = build_performance_windows(rows, TODAY)["7"]
+    assert w["days_with_data"] == 7 and w["excluded_days"] == 0
+    assert w["kpis"]["regret_eur_per_day"]["status"] == "known"
+    assert w["exclusion_causes"]["missing_stored_value_rate_eur_kwh"] == 1
+    assert w["exclusion_causes"]["missing_wear_rate_eur_per_dc_kwh"] == 1
+    assert w["reason_detail"] is None
+
+
+def test_different_wear_basis_is_excluded_and_named() -> None:
+    rows = _rows(2) + [_row(a, wear_cpy_known=False) for a in (3, 4, 5)]
+    w = build_performance_windows(rows, TODAY)["7"]
+    assert w["days_with_data"] == 2
+    assert w["exclusion_causes"]["tuple_mismatch_days"] == 3
+    assert w["reason_detail"] == "assumption_tuple_mismatch:wear_cpy_known"
+
+
+def test_missing_wear_basis_is_excluded_and_counted() -> None:
+    rows = [*_rows(4), _row(5, wear_cpy_known=None)]
+    w = build_performance_windows(rows, TODAY)["7"]
+    assert w["days_with_data"] == 4 and w["excluded_days"] == 1
+    assert w["exclusion_causes"]["missing_wear_cpy_known"] == 1
+    assert w["exclusion_causes"]["tuple_mismatch_days"] == 0
 
 
 def test_reference_is_newest_day_with_all_three() -> None:
     rows = [_row(1, efficiency_source=None), *_rows(8)[1:]]
-    rows[1] = _row(2, wear_rate_eur_per_dc_kwh=0.04)
+    rows[1] = _row(2, efficiency_source="learned")
     out = build_performance_windows(rows, TODAY)["7"]
     # day 2 is the reference; the others differ from it
     assert out["days_with_data"] == 1 and out["excluded_days"] == 6
@@ -460,7 +497,7 @@ def test_forecast_regret_share_needs_enough_counted_days() -> None:
 def test_forecast_regret_share_follows_the_equal_assumption_filter() -> None:
     rows = [_row(a, missed_eur=2.0, missed_forecast_eur=1.0) for a in (1, 2, 3)]
     rows.append(
-        _row(4, wear_rate_eur_per_dc_kwh=0.9, missed_eur=50.0, missed_forecast_eur=50.0)
+        _row(4, efficiency_source="default", missed_eur=50.0, missed_forecast_eur=50.0)
     )
     share = build_performance_windows(rows, TODAY)["7"]["kpis"]["forecast_regret_share"]
     assert share["value"] == 0.5 and share["n_days"] == 3
@@ -807,30 +844,29 @@ CAUSE_KEYS = {
     "missing_wear_rate_eur_per_dc_kwh",
     "missing_stored_value_rate_eur_kwh",
     "missing_efficiency_source",
+    "missing_wear_cpy_known",
     "tuple_mismatch_days",
     "backfilled_days",
     "days_short_of_min",
 }
 
 
-def test_all_rows_lack_stored_value_rate_names_the_field() -> None:
+def test_all_rows_lack_stored_value_rate_are_kept_and_counted() -> None:
     w = build_performance_windows(_rows(5, stored_value_rate_eur_kwh=None), TODAY)["7"]
     assert set(w["exclusion_causes"]) == CAUSE_KEYS
     assert all(type(v) is int for v in w["exclusion_causes"].values())
     assert w["exclusion_causes"]["missing_stored_value_rate_eur_kwh"] == 5
     assert w["exclusion_causes"]["missing_wear_rate_eur_per_dc_kwh"] == 0
     assert w["exclusion_causes"]["missing_efficiency_source"] == 0
-    assert w["reason_detail"] == "missing_assumption:stored_value_rate_eur_kwh"
-    assert w["kpis"]["regret_eur_per_day"]["reason"] == "no_reference_day"
-    assert w["days_with_data"] == 0 and w["excluded_days"] == 5
+    assert w["reason_detail"] is None
+    assert w["days_with_data"] == 5 and w["excluded_days"] == 0
 
 
 @pytest.mark.parametrize(
     "field",
     [
-        "wear_rate_eur_per_dc_kwh",
-        "stored_value_rate_eur_kwh",
         "efficiency_source",
+        "wear_cpy_known",
     ],
 )
 def test_each_missing_field_alone_is_named(field: str) -> None:
@@ -846,12 +882,12 @@ def test_all_present_has_no_cause() -> None:
 
 
 def test_mixed_tuples_count_mismatch_days() -> None:
-    rows = _rows(2) + [_row(a, wear_rate_eur_per_dc_kwh=0.05) for a in (3, 4, 5)]
+    rows = _rows(2) + [_row(a, efficiency_source="default") for a in (3, 4, 5)]
     w = build_performance_windows(rows, TODAY)["7"]
     assert w["days_with_data"] == 2
     assert w["exclusion_causes"]["tuple_mismatch_days"] == 3
     assert w["exclusion_causes"]["days_short_of_min"] == 1
-    assert w["reason_detail"] == "assumption_tuple_mismatch"
+    assert w["reason_detail"] == "assumption_tuple_mismatch:efficiency_source"
     assert w["kpis"]["regret_eur_per_day"]["reason"] == "insufficient_days"
 
 
