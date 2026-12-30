@@ -338,7 +338,9 @@ def _signals(row: dict[str, Any], section: Any) -> None:
     row["signals"] = dict(sorted(counts.items()))
 
 
-def _negative_prices(row: dict[str, Any], secs: Mapping[str, Any]) -> None:
+def _negative_prices(
+    row: dict[str, Any], secs: Mapping[str, Any], spec: Any = None
+) -> None:
     """Negative-price quarters and the EMS actions in them (see negative_prices)."""
     reasons = row["reasons"]
     history = secs.get(SECTION_QUARTER_HISTORY)
@@ -349,7 +351,9 @@ def _negative_prices(row: dict[str, Any], secs: Mapping[str, Any]) -> None:
         for name in _NEGATIVE_FIELDS:
             reasons[name] = REASON_NO_SOURCE
         return
-    found = day_negative_prices(hist, exe)
+    found = day_negative_prices(
+        hist, exe, spec if isinstance(spec, BatterySpec) else None
+    )
     if found["reason"]:
         for name in _NEGATIVE_FIELDS:
             reasons[name] = _reason(found["reason"])
@@ -506,7 +510,7 @@ def build_decision_row(
         _finance_fields(row, finance_row)
         _attribution(row, secs.get(SECTION_ATTRIBUTION))
         _signals(row, secs.get(SECTION_FINDINGS))
-        _negative_prices(row, secs)
+        _negative_prices(row, secs, ext_in.get("battery_spec"))
         _charged_total(row, external)
         ext = external if isinstance(external, Mapping) else {}
         gaps = ext.get("gap_counts")

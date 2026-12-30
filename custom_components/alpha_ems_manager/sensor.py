@@ -3231,7 +3231,12 @@ def _not_executed_today(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | No
         return None
     try:
         now = dt_util.now()
-        return daily_not_executed(ring, now.date(), now.tzinfo or UTC)
+        spec = getattr(
+            getattr(getattr(coordinator, "ems_shadow", None), "plan_execution", None),
+            "battery_spec",
+            None,
+        )
+        return daily_not_executed(ring, now.date(), now.tzinfo or UTC, spec)
     except Exception:  # a diagnostic attribute never breaks the sensor
         return None
 

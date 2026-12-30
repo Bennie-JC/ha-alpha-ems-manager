@@ -2283,6 +2283,7 @@ def _planned_vs_feasible_block(coordinator: Any) -> dict[str, Any]:
         "quarters_observed": 0,
         "quarters_above_ceiling": 0,
         "planned_kwh_above_ceiling": 0.0,
+        "planned_kwh_above_ceiling_raw": 0.0,
         "ceiling_kwh_of_those": 0.0,
         "excess_kwh": 0.0,
         "measured_kwh": 0.0,
@@ -2333,7 +2334,15 @@ def _planned_vs_feasible_block(coordinator: Any) -> dict[str, Any]:
                 direction, q.soc_start_pct, configured[direction], now
             )
 
-        block.update(planned_vs_ceiling(trace.traces, ceiling, day, tz))
+        block.update(
+            planned_vs_ceiling(
+                trace.traces,
+                ceiling,
+                day,
+                tz,
+                getattr(trace, "battery_spec", None),
+            )
+        )
         block["day"] = day.isoformat()
         block["available"] = block["quarters_observed"] > 0
     except Exception:  # diagnostics never raise

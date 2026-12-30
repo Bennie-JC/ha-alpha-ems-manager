@@ -5888,6 +5888,10 @@ class ShadowRunner:
                 )
                 if closed is not None:
                     self.pending_quarters.append(closed)
+                    # Caps the window totals of ``daily_not_executed``.
+                    self.plan_execution.battery_spec = baseline_battery_spec(
+                        coordinator, now
+                    )
                 # A quarter without a plan only feeds the wear exposure counter.
                 unplanned = self.plan_execution.take_unplanned()
                 if isinstance(unplanned, UnplannedQuarter):
