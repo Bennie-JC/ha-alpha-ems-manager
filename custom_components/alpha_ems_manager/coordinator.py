@@ -623,6 +623,7 @@ from .const import (
     REASON_VOCABULARY_RUN_STOP,
     REFUSE_MODE_NOT_ACTIVE,
     RESERVE_DECISION_LOG_MAX,
+    RESERVE_READBACK_PENDING_S,
     RETENTION_GATE_NO_PV,
     ROI_MIN_SAMPLE_DAYS,
     ROI_PAYBACK_UNAVAILABLE_INSUFFICIENT_HISTORY,
@@ -648,6 +649,7 @@ from .const import (
     SKIP_LEGACY_CHARGE_ARM_NOT_EXECUTABLE,
     SOURCE_OVERRIDE_AUTO,
     SOURCE_OVERRIDES,
+    START_PENDING_RESERVE_READBACK,
     START_REFUSAL_CUTOFF_BELOW_INVERTER,
     START_REFUSAL_NO_SETPOINT,
     START_REFUSAL_SIGN_MISMATCH,
@@ -4240,6 +4242,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pending_is_emergency: bool = False
         #: Why this refresh's staged write is a reset, for the teardown.
         self._pending_stop_reason: str | None = None
+        #: A start was deferred on a stale read-back: retry on the next 60 s tick.
+        self._start_readback_retry: bool = False
+        #: Last pending episode (own write time/level, read-back) for diagnostics.
+        self._reserve_readback_episode: dict[str, Any] | None = None
         #: Write authority of the pending stop, for its ``recent_stops`` entry.
         self._pending_stop_authority: str = DISPATCH_WRITE_FULL
         # **The two stages of the pending sequence, and what is checked between
@@ -6420,8 +6426,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._sample_balance()
         record_source_samples(self, moment.timestamp())
         self.hass.async_create_task(self._async_physical_tick(moment))
+        self._retry_pending_start()
         # Keep the restart marker fresh between quarter boundaries.
         self.hass.async_create_task(refresh_restart_marker(self, moment))
+
+    @callback
+    def _retry_pending_start(self) -> None:
+        """Re-run the start branch once when it was deferred on a stale read-back.
+
+        ``async_refresh`` (not the debounced request) for the reason in
+        ``_async_request_first_refresh``. The start branch sets the flag again
+        only while the read-back is still pending, so this stops by itself.
+        """
+        if not self._start_readback_retry:
+            return
+        self._start_readback_retry = False
+        self.hass.async_create_task(self.async_refresh())
 
     @callback
     def _recovery_exception_row(self, now: datetime) -> Any:
@@ -14940,6 +14960,92 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not sign_matches_intent(live_intent, setpoint.applied_kw):
             return START_REFUSAL_SIGN_MISMATCH
         return START_REFUSAL_CUTOFF_BELOW_INVERTER
+
+    def _own_reserve_write(self) -> tuple[float, int] | None:
+        """Return ``(last_at, last_level)`` of the own reserve write, read only."""
+        ledger = getattr(self._bind_backup_reserve_writer(), "_real", None)
+        at = getattr(ledger, "last_at", None)
+        level = getattr(ledger, "last_level", None)
+        if at is None or level is None:
+            return None
+        return at, level
+
+    @callback
+    def _reserve_readback_pending(self) -> bool:
+        """Return whether the cutoff read-back may still lag the own reserve write.
+
+        True for at most ``RESERVE_READBACK_PENDING_S`` after the write, and only
+        while the read-back differs from the written level. Everything else
+        (no write, a restored negative age, an unreadable read-back) is False.
+        """
+        try:
+            own = self._own_reserve_write()
+        except Exception:
+            return False
+        if own is None:
+            return False
+        at, level = own
+        age = time.monotonic() - at
+        if not 0 <= age < RESERVE_READBACK_PENDING_S:
+            return False
+        readback = self._discharge_cutoff_readback()
+        return readback is not None and readback != level
+
+    @callback
+    def _defer_start_on_readback(self, now: datetime) -> None:
+        """Record a deferred start (not a refusal) and schedule the 60 s retry."""
+        own = self._own_reserve_write()
+        at, level = own if own is not None else (None, None)
+        iso = None
+        if at is not None:
+            iso = (
+                dt_util.utcnow() - timedelta(seconds=time.monotonic() - at)
+            ).isoformat()
+        self._reserve_readback_episode = {
+            "since": iso,
+            "since_monotonic": at,
+            "written_level": level,
+            "readback": self._discharge_cutoff_readback(),
+            "delay_seconds": None,
+        }
+        self._control_events.insert(
+            0,
+            {
+                "at": now.isoformat(),
+                "state": START_PENDING_RESERVE_READBACK,
+                "inhibit_reason": None,
+                "refusal": None,
+                "branch": "start",
+            },
+        )
+        del self._control_events[MAX_CONTROL_EVENTS_REPORTED:]
+        self._start_readback_retry = True
+
+    @callback
+    def _close_readback_episode(self) -> None:
+        """Fill ``delay_seconds`` when a start proceeds after a pending episode."""
+        episode = self._reserve_readback_episode
+        if episode is None or episode.get("delay_seconds") is not None:
+            return
+        since = episode.get("since_monotonic")
+        if since is not None:
+            episode["delay_seconds"] = round(max(0.0, time.monotonic() - since), 1)
+
+    @property
+    def reserve_readback_report(self) -> dict[str, Any]:
+        """Return the bounded read-back pending report for diagnostics."""
+        episode = self._reserve_readback_episode or {}
+        try:
+            pending = self._reserve_readback_pending()
+        except Exception:
+            pending = False
+        return {
+            "pending": pending,
+            "since": episode.get("since"),
+            "written_level": episode.get("written_level"),
+            "readback": episode.get("readback"),
+            "delay_seconds": episode.get("delay_seconds"),
+        }
 
     @callback
     def _start_cutoff_below_inverter(self, command: Any) -> bool:
@@ -25776,6 +25882,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._note_advisory_arm_skipped(
                     now, SKIP_LEGACY_CHARGE_ARM_NOT_EXECUTABLE
                 )
+        elif (
+            setpoint is not None
+            and setpoint.applied_kw != 0.0
+            and sign_matches_intent(live_intent, setpoint.applied_kw)
+            and self._start_cutoff_below_inverter(command)
+            and self._reserve_readback_pending()
+        ):
+            # **Stale read-back right after the EMS's own reserve write.** Deferred,
+            # not refused and not armed: no gap record, the quarter latch stays
+            # free, and the next 60 s tick re-runs this branch (at most 60 s).
+            self._defer_start_on_readback(now)
         elif not (
             setpoint is not None
             and setpoint.applied_kw != 0.0
@@ -25810,6 +25927,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._note_start_refusal(now, mode1_refusal)
             else:
                 arming = True
+                self._close_readback_episode()
                 verify_stage_two = EXECUTION_VERIFY_DISPATCH_FIELDS
                 stage_two = plan_dispatch_arm(
                     mode=dispatch_mode_for_intent(live_intent),

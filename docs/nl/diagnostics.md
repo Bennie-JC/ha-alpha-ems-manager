@@ -210,6 +210,17 @@ weigering). Het schrijft één record per kwartier en reden: een herhaalde weige
 reden in hetzelfde kwartier voegt niets toe. Het record meldt alleen; het wijzigt geen schrijfactie
 en geen planrij. Dezelfde weigering blijft ook in `control.events` (`branch: start`).
 
+**Uitgesteld, niet geweigerd (`reserve_readback_pending`).** Direct nadat het EMS zelf de
+back-upreserve schrijft, kan de uitlezing van de ontlaadgrens van de omvormer nog enkele seconden de
+oude waarde tonen. Maximaal 60 s na het schrijven, of tot de uitlezing gelijk is aan de geschreven
+waarde, wordt een start die alleen op die vergelijking faalt uitgesteld: er wordt niets ingeschakeld
+of geschreven, er komt geen `start_refused`-record, `control.events` toont
+`start_pending_reserve_readback` en de volgende 60 s-tik probeert opnieuw. De topniveausleutel
+`reserve_readback_pending` bevat `pending`, `since` (UTC-tijd van het eigen schrijven),
+`written_level`, `readback` en `delay_seconds` (seconden van het schrijven tot de start, gevuld
+zodra de start doorgaat, anders `null`). Na 60 s wordt een nog te hoge uitlezing geweigerd zoals
+voorheen; de vergelijking blijft strikt.
+
 ## Waarom toont een rijgrootte nog de grootte van een eerdere rij? (`completed_quarters`)
 
 **Kijk in:** `execution.quarter.completed_quarters[].planned_battery_kwh`
