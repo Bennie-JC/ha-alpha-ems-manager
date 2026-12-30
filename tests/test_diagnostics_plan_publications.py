@@ -12,6 +12,7 @@ from custom_components.alpha_ems_manager.ems.insight.plan_publication_log import
     MAX_SERIALISED_CHARS,
     PLAN_ROWS_LIMIT,
     PUBLICATION_LIMIT,
+    WINDOW_PLAN_LIMIT,
     PlanPublicationLog,
 )
 
@@ -95,9 +96,40 @@ def test_block_has_documented_top_level_fields() -> None:  # AC-1
         "order",
         "plan_rows_publication_index",
         "plan_rows_digest",
+        "window_plans",
+        "window_plans_limit",
+        "persisted",
     }
     assert len(block["publications"]) == PUBLICATION_LIMIT
     assert len(block["plan_rows"]) == PLAN_ROWS_LIMIT
+
+
+def _log_with_window_plans() -> PlanPublicationLog:
+    log = PlanPublicationLog()
+    for i in range(WINDOW_PLAN_LIMIT + 1):
+        day, hour = divmod(i, 6)
+        now = f"2026-01-{day + 1:02d}T{hour * 4:02d}:05:00+00:00"
+        assert log.record(now, [_target(i), _target(i + 20)], _rows(salt=i))
+    return log
+
+
+def test_window_plans_block_shape_and_size() -> None:  # AC-1, AC-3
+    block = _plan_publications_block(_coord(_log_with_window_plans()))
+    assert len(block["window_plans"]) == WINDOW_PLAN_LIMIT
+    assert block["window_plans_limit"] == WINDOW_PLAN_LIMIT
+    assert block["persisted"] is False
+    for entry in block["window_plans"]:
+        assert set(entry) == {
+            "window_start",
+            "at",
+            "digest",
+            "basis",
+            "quarters_kwh",
+            "sum_kwh",
+        }
+        assert len(entry["quarters_kwh"]) == 16
+    assert len(block["publications"]) == PUBLICATION_LIMIT
+    assert len(json.dumps(block)) <= MAX_SERIALISED_CHARS
 
 
 def test_every_output_key_is_documented_and_vice_versa() -> None:  # AC-2

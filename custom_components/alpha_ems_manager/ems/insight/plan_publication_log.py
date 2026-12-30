@@ -16,13 +16,20 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import deque
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 SCHEMA = 1
 PUBLICATION_LIMIT = 8
 PLAN_ROWS_LIMIT = 96
 MAX_SERIALISED_CHARS = 60000
+WINDOW_PLAN_LIMIT = 12
+WINDOW_HOURS = 4
+WINDOW_QUARTERS = 16
+# ``battery_kw`` of ``lp_series_rows`` is battery AC power (positive = charging),
+# so the per-quarter energy is AC as well (same basis as ``planned_battery_kwh``).
+WINDOW_BASIS = "ac"
+_QUARTER_H = 0.25
 _STR_LIMIT = 64
 
 _TARGET_STR_KEYS = ("campaign_id", "intent", "window_start")
@@ -101,6 +108,34 @@ def _digest(targets: list[dict[str, Any]], rows: list[dict[str, Any]]) -> str:
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
 
+def _window_start(now: Any) -> str | None:
+    """UTC start (ISO) of the 4-hour window ``now`` falls in, else None."""
+    if isinstance(now, str):
+        try:
+            now = datetime.fromisoformat(now)
+        except ValueError:
+            return None
+    if not isinstance(now, datetime):
+        return None
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    utc = now.astimezone(UTC)
+    start = utc.replace(
+        hour=utc.hour - utc.hour % WINDOW_HOURS, minute=0, second=0, microsecond=0
+    )
+    return start.isoformat()
+
+
+def _window_quarters(rows: list[dict[str, Any]]) -> list[float | None]:
+    """Battery kWh of the first 16 rows (None where a row has no battery_kw)."""
+    out: list[float | None] = []
+    for row in rows[:WINDOW_QUARTERS]:
+        kw = row.get("battery_kw")
+        out.append(round(kw * _QUARTER_H, 3) if isinstance(kw, float) else None)
+    out.extend([None] * (WINDOW_QUARTERS - len(out)))
+    return out
+
+
 class PlanPublicationLog:
     """Ring of the newest distinct plan publications. In memory only."""
 
@@ -108,6 +143,7 @@ class PlanPublicationLog:
         self._entries: deque[dict[str, Any]] = deque(maxlen=PUBLICATION_LIMIT)
         self._plan_rows: list[dict[str, Any]] = []
         self._plan_rows_digest: str | None = None
+        self._window_plans: deque[dict[str, Any]] = deque(maxlen=WINDOW_PLAN_LIMIT)
 
     def record(self, now: Any, targets: Any, plan_rows: Any) -> bool:
         """Append a publication unless it equals the last one. Never raises."""
@@ -116,6 +152,7 @@ class PlanPublicationLog:
             cleaned = [_target(t) for t in raw]
             rows = _plan_rows(plan_rows)
             digest = _digest(cleaned, rows)
+            self._record_window_plan(now, digest, rows)
             if self._entries and self._entries[-1]["digest"] == digest:
                 return False
             self._entries.append(
@@ -130,6 +167,28 @@ class PlanPublicationLog:
             return True
         except Exception:
             return False
+
+    def _record_window_plan(self, now: Any, digest: str, rows: list) -> None:
+        """Keep the first publication seen in each 4-hour window. Never raises."""
+        try:
+            start = _window_start(now)
+            if start is None or not rows:
+                return
+            if any(w["window_start"] == start for w in self._window_plans):
+                return
+            quarters = _window_quarters(rows)
+            self._window_plans.append(
+                {
+                    "window_start": start,
+                    "at": _clean(now) if isinstance(now, (str, datetime)) else None,
+                    "digest": digest,
+                    "basis": WINDOW_BASIS,
+                    "quarters_kwh": quarters,
+                    "sum_kwh": round(sum(q for q in quarters if q is not None), 3),
+                }
+            )
+        except Exception:
+            return
 
     def as_dict(self) -> dict[str, Any]:
         """Return the JSON-safe log, trimmed to MAX_SERIALISED_CHARS."""
@@ -150,6 +209,12 @@ class PlanPublicationLog:
                 len(publications) - 1 if publications else None
             ),
             "plan_rows_digest": self._plan_rows_digest,
+            "window_plans": [
+                {**w, "quarters_kwh": list(w["quarters_kwh"])}
+                for w in self._window_plans
+            ],
+            "window_plans_limit": WINDOW_PLAN_LIMIT,
+            "persisted": False,
         }
         # Over budget: drop quarter detail of the oldest publications first, so
         # the newest keep theirs and the publication count stays intact.
@@ -159,4 +224,8 @@ class PlanPublicationLog:
             for target in entry["targets"]:
                 target["quarters"] = []
                 target["truncated"] = True
+        # Window plans are small and the only record of earlier windows: they
+        # go last, oldest first, and only if quarter detail did not suffice.
+        while result["window_plans"] and len(json.dumps(result)) > MAX_SERIALISED_CHARS:
+            result["window_plans"].pop(0)
         return result

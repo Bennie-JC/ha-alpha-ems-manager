@@ -8,7 +8,7 @@ The block is a bounded, in-memory, record-only log of the plan the coordinator
 published. It is empty after a restart until the next publication. It holds no
 entity ids and no installation specs. Its serialised size never exceeds
 `MAX_SERIALISED_CHARS` (60000); over budget, the quarter detail of the oldest
-publications is dropped first and `truncated` is set on their targets.
+publications is dropped first and `truncated` is set on their targets; only if that is not enough, the oldest `window_plans` entries go.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -19,6 +19,15 @@ publications is dropped first and `truncated` is set on their targets.
 | `plan_publications.order` | string | Order of `publications`: `oldest_first`. |
 | `plan_publications.plan_rows_publication_index` | int or null | Index in `publications` of the entry the `plan_rows` belong to (the newest); null when empty. |
 | `plan_publications.plan_rows_digest` | string or null | Digest of that publication; null when empty. |
+| `plan_publications.window_plans` | list | Plan in force at the start of each UTC 4-hour window (first publication seen in it, never overwritten), oldest first; a window without an entry is absent. |
+| `plan_publications.window_plans_limit` | int | Maximum number of kept window plans (12). |
+| `plan_publications.persisted` | bool | Always `false`: the log is lost on a restart. |
+| `plan_publications.window_plans[].window_start` | string | Window start (ISO, UTC). |
+| `plan_publications.window_plans[].at` | string | Time of the publication kept (ISO). |
+| `plan_publications.window_plans[].digest` | string | Digest of that publication. |
+| `plan_publications.window_plans[].basis` | string | Energy basis of `quarters_kwh`: `ac` (battery AC side; the measured value is DC). |
+| `plan_publications.window_plans[].quarters_kwh` | list | Planned battery kWh of the next 16 quarters (positive = charging); null where unknown. |
+| `plan_publications.window_plans[].sum_kwh` | number | Sum of `quarters_kwh`. |
 | `plan_publications.plan_rows[].start` | string | Row start time (ISO). |
 | `plan_publications.plan_rows[].action` | string | Planned action of the row. |
 | `plan_publications.plan_rows[].battery_kw` | number | Planned battery power. |
