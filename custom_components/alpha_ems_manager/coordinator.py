@@ -14343,8 +14343,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @callback
     def _note_dispatch_gap(self, record: dict[str, Any]) -> None:
         """Add one record to the bounded dispatch-gap trail, newest first."""
+        self._count_dispatch_gap(record)
         self._dispatch_gap_records.insert(0, record)
         del self._dispatch_gap_records[MAX_CONTROL_EVENTS_REPORTED:]
+
+    def _count_dispatch_gap(self, record: dict[str, Any]) -> None:
+        """Count the record on its local day in the decision-day store (record only)."""
+        try:
+            store = getattr(self, "decision_day_store", None)
+            if store is None:
+                return
+            at = dt_util.as_local(datetime.fromisoformat(str(record.get("at"))))
+            store.add_gap_count(
+                at.date().isoformat(),
+                str(record.get("kind") or "unknown"),
+                str(record.get("reason") or "unknown"),
+            )
+        except Exception:
+            _LOGGER.debug("Dispatch gap not counted", exc_info=True)
 
     @callback
     def _run_age_seconds(self, now: datetime) -> float | None:
