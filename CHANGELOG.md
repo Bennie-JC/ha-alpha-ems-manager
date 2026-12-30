@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0-beta.118]
 
-Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.118.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.118.md). Publish as a full release (Latest) with `prerelease` set to false.
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.118.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.118.md). Publish as a full release (Latest) with `prerelease` set to false. Entries cite the issue number; where the merging PR differs and is named, it is written as PR.
 
 ### Fixed
 
@@ -49,14 +49,14 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.118.md`](docs/ems-ng/
 
 - Option `weather_load_add_back_flex` (default off): the weather load path adds back unmodelled flex roles; built only when the P-2488 test proves a missing load (#5000). [off by default]
 - Option `hold_value_cumulative` (default off): cap the deliverable energy of a hold run cumulatively; old and corrected value side by side (#5024). [off by default]
-- Option `dispatch_readback_settle` (default off): optional short wait before the stage-two dispatch read-back (#5078). [off by default]
+- Option `dispatch_readback_settle` (default off): optional short wait before the stage-two dispatch read-back (#5078, merged as PR #5081). [off by default]
 - New airco expected-consumption sensors (rest of today, tomorrow), independent of airco planning and steering (#5001).
 - EV expected kWh today/tomorrow publish a history forecast without a car, with a source kind (plan, user set or history) shown on the dashboard (#4999). [shadow]
 - Finance cell source model: value, source, kind and reason code per cell (#5017); reason why export_revenue_eur stays empty in finance day rows (#5018); marked provisional today value from the running day (#5019); six-figure attributes publish a closed reason code (#5040). Record and display only.
 - Cap the displayed hold benefit at the energy that can actually be held (#5020); show a held reserve on the running quarter's decision attributes without changing action or reason (#5021); label a hold quarter whose charge is still running out as charge_tail_running (#5049); dashboard shows the executed action with the plan as second line (#5060). Display only.
-- Diagnostics: `rounded_write_floor_percent` on the Usable Battery Energy sensor (#5029); per-decision and per-day comparison of the old and new hold-gate rule (#5026); `reserve_not_binding` when a planned hold does not bind the battery (#5061); `kwh_per_day` and unit in the device demand diagnostics with a corrected boiler power advice text (#5037); which publication the plan_rows belong to in the plan publication log (#5076); first planned action and number of solves per quarter in the quarter history (#5077). [shadow]
+- Diagnostics: `rounded_write_floor_percent` on the Usable Battery Energy sensor (#5029); per-decision and per-day comparison of the old and new hold-gate rule (#5026); `reserve_not_binding` when a planned hold does not bind the battery (#5061); `kwh_per_day` and unit in the device demand diagnostics with a corrected boiler power advice text (#5037); which publication the plan_rows belong to in the plan publication log (#5076, PR #5080); first planned action and number of solves per quarter in the quarter history (#5077, PR #5082). [shadow]
 - Post-stop peak record: stop_kind, stop-time powers, seconds to peak and cleanup, battery_covers_load (measurement only) (#5054). [shadow]
-- Hold evidence records measured discharge in hold-planned quarters where a command was written (#5066); hold settlement adds missed_hold_kwh and missed_hold_eur_indicative, schema 4 (#5067). [shadow]
+- Hold evidence records measured discharge in hold-planned quarters where a command was written (#5066, PR #5079); hold settlement adds missed_hold_kwh and missed_hold_eur_indicative, schema 4 (#5067, PR #5083). [shadow]
 - Option `financial_hold_between_charges` (on by default): a battery hold of at least two quarters between two charges writes the held SoC to the backup reserve instead of keeping the remembered level; budget, last-slot and value gates are unchanged, off restores the old behaviour, and diagnostics show both floors side by side (#5058). [P0 fix]
 - `flex_bias_shadow.live_vs_shadow`: read-only 7-day summary of live versus shadow load forecast (bias, WAPE, MAE-style bias) with a collecting state (#4960).
 - `flex_bias_shadow.attribution`: daily and pooled split of the base load forecast error over immature-bucket and mature quarters, also per day type (#4961).
