@@ -1885,15 +1885,23 @@ def test_no_admitted_target_records_lp_row() -> None:
 
 
 def test_admitted_target_changes_planned_vs_measured_totals() -> None:
-    measured = -0.99
-    _, before = _late_replan(None)
-    _, after = _late_replan(pe.admitted_target_for_quarter(_report(), T0))
-    # before: -0.40 planned against about -0.99 measured; after: the target
+    before_trace, before = _late_replan(None)
+    after_trace, after = _late_replan(pe.admitted_target_for_quarter(_report(), T0))
+    assert before.measured_battery_kwh == pytest.approx(-0.99)
+    assert after.measured_battery_kwh == pytest.approx(-0.99)
+    # before: -0.40 planned against -0.99 measured; after: -0.99 against the target
     assert before.planned_battery_kwh == pytest.approx(-0.40)
-    assert after.planned_battery_kwh == pytest.approx(measured)
-    # before: a self_consume plan the hold-leak evidence still reads; after:
-    # the export target, which is not a hold plan
+    assert after.planned_battery_kwh == pytest.approx(-0.99)
     assert before.planned_action == "self_consume"
-    assert pe.hold_leak_evidence(after.planned_action or "", after) is None
     assert after.planned_action == "export"
+    # planned-versus-measured sums (measured minus planned) over the quarter
+    b = before_trace.summary()
+    a = after_trace.summary()
+    assert b["mean_signed_bias_kwh"] == pytest.approx(-0.59)
+    assert b["mean_abs_deviation_kwh"] == pytest.approx(0.59)
+    assert a["mean_signed_bias_kwh"] == pytest.approx(0.0)
+    assert a["mean_abs_deviation_kwh"] == pytest.approx(0.0)
+    # hold-leak evidence: neither plan is a hold, so none is booked either way
+    assert pe.hold_leak_evidence(before.planned_action, before) is None
+    assert pe.hold_leak_evidence(after.planned_action, after) is None
     assert before.lp_row_action == after.lp_row_action == "self_consume"
