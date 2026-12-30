@@ -23960,14 +23960,43 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if not landed:
                     failed.append("power")
             if not landed:
-                self._record_readback_mismatch(attempt, failed, expected, readings)
+                self._record_readback_mismatch(
+                    attempt, failed, expected, readings, tolerance
+                )
                 self._send_failure = (
                     BLOCK_ENTITY_UNAVAILABLE
                     if any(readings[name] is None for name in expected)
                     else BLOCK_READBACK_MISMATCH
                 )
+            elif attempt == 2:
+                self._mark_readback_retry_landed()
             return landed
         return False  # pragma: no cover - an unknown check fails closed
+
+    def _mark_readback_retry_landed(self) -> None:
+        """Flag the attempt-1 record when attempt 2 passed. Passive, never raises."""
+        try:
+            records = getattr(self, "_readback_mismatches", None)
+            if records and records[-1].get("attempt") == 1:
+                records[-1]["retry_landed"] = True
+        except Exception:  # a record must never break the write flow
+            _LOGGER.debug("Could not mark a read-back retry", exc_info=True)
+
+    @staticmethod
+    def _readback_mismatch_summary(
+        records: Any,
+    ) -> str | None:
+        """Return ``field expected->got`` pairs of the newest attempt-2 record."""
+        try:
+            if not records or records[-1].get("attempt") != 2:
+                return None
+            record = records[-1]
+            return ", ".join(
+                f"{name} {record['expected'].get(name)}->{record['got'].get(name)}"
+                for name in record["fields"]
+            )
+        except Exception:  # a log detail must never break the write flow
+            return None
 
     def _record_readback_mismatch(
         self,
@@ -23975,6 +24004,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         fields: list[str],
         expected: Mapping[str, Any],
         readings: Mapping[str, Any],
+        tolerance: Mapping[str, float] | None = None,
     ) -> None:
         """Record which dispatch fields failed the read-back. Passive, never raises."""
         try:
@@ -23990,6 +24020,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 readings.get(name) is None or expected.get(name) is None
                 for name in fields
             )
+            deltas: dict[str, float | None] = {}
+            for name in fields:
+                got, want = readings.get(name), expected.get(name)
+                numeric = all(
+                    isinstance(v, (int, float)) and not isinstance(v, bool)
+                    for v in (got, want)
+                )
+                deltas[name] = round(got - want, 4) if numeric else None
+            max_abs = getattr(self, "_readback_mismatch_max_abs_delta", None)
+            if max_abs is None:
+                max_abs = self._readback_mismatch_max_abs_delta = {}
             records.append(
                 {
                     "at": dt_util.now().isoformat(),
@@ -23998,10 +24039,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "expected": {name: expected.get(name) for name in fields},
                     "got": {name: readings.get(name) for name in fields},
                     "kind": "unavailable" if unavailable else "mismatch",
+                    "delta": deltas,
+                    "tolerance": {name: (tolerance or {}).get(name) for name in fields},
+                    "retry_landed": False,
                 }
             )
             for name in fields:
                 counts[name] = counts.get(name, 0) + 1
+                if deltas[name] is not None:
+                    max_abs[name] = max(max_abs.get(name, 0.0), abs(deltas[name]))
         except Exception:  # a record must never break the write flow
             _LOGGER.debug("Could not record a read-back mismatch", exc_info=True)
 
@@ -24014,6 +24060,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "fields": list(item["fields"]),
                 "expected": dict(item["expected"]),
                 "got": dict(item["got"]),
+                "delta": dict(item.get("delta") or {}),
+                "tolerance": dict(item.get("tolerance") or {}),
             }
             for item in (getattr(self, "_readback_mismatches", None) or ())
         ]
@@ -24022,6 +24070,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def readback_mismatch_counts(self) -> dict[str, int]:
         """Return how often each dispatch field failed the read-back."""
         return dict(getattr(self, "_readback_mismatch_counts", None) or {})
+
+    @property
+    def readback_mismatch_max_abs_delta(self) -> dict[str, float]:
+        """Return the largest absolute read-back deviation seen per numeric field."""
+        return dict(getattr(self, "_readback_mismatch_max_abs_delta", None) or {})
 
     async def _async_dispatch(
         self, report: dict[str, Any] | None, now: datetime
@@ -24252,10 +24305,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # The write was sent twice and the dispatch fields still did not
                 # read back as sent: reported as not verified, never as success.
                 _mark_execution_error(report, CONTROL_REFUSE_FIELDS_NOT_VERIFIED)
-                _LOGGER.warning(
-                    "A dispatch write did not read back in mode, power, cutoff and "
-                    "duration after one retry"
+                detail = self._readback_mismatch_summary(
+                    getattr(self, "_readback_mismatches", None)
                 )
+                if detail:
+                    _LOGGER.warning(
+                        "A dispatch write did not read back in mode, power, cutoff "
+                        "and duration after one retry (expected->read: %s)",
+                        detail,
+                    )
+                else:
+                    _LOGGER.warning(
+                        "A dispatch write did not read back in mode, power, cutoff "
+                        "and duration after one retry"
+                    )
                 await self._async_stop_failed_mode1(now)
                 return
             if not landed:

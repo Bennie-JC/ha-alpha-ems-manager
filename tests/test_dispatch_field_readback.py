@@ -231,12 +231,24 @@ async def test_each_failing_field_is_recorded(
         is False
     )
     (entry,) = coord.readback_mismatches
-    assert set(entry) == {"at", "attempt", "fields", "expected", "got", "kind"}
+    assert set(entry) == {
+        "at",
+        "attempt",
+        "fields",
+        "expected",
+        "got",
+        "kind",
+        "delta",
+        "tolerance",
+        "retry_landed",
+    }
     assert entry["fields"] == [field]
     assert entry["expected"] == {field: want}
     assert entry["got"][field] == next(iter(change.values()))
     assert entry["attempt"] == 1
     assert entry["kind"] == "mismatch"
+    assert entry["delta"] == {field: pytest.approx(next(iter(change.values())) - want)}
+    assert entry["retry_landed"] is False
     assert coord.readback_mismatch_counts == {field: 1}
     assert coord._send_failure == coord_mod.BLOCK_READBACK_MISMATCH
 
@@ -377,3 +389,71 @@ async def test_a_recording_failure_never_breaks_the_readback(hass, monkeypatch) 
         coord._staged_write_landed(const.EXECUTION_VERIFY_DISPATCH_FIELDS, _steps())
         is False
     )
+
+
+async def test_delta_tolerance_and_max_abs_delta(hass, monkeypatch) -> None:
+    coord, real = await _landed_rig(hass, monkeypatch, _steps())
+    _patch_snapshot(
+        monkeypatch,
+        real,
+        dispatch_duration_minutes=17.5,
+        dispatch_setpoint_kw=-3.0 - 3 * coord_mod.DISPATCH_POWER_STEP_KW,
+        dispatch_selected_mode=99,
+    )
+    coord._staged_write_landed(const.EXECUTION_VERIFY_DISPATCH_FIELDS, _steps())
+    (entry,) = coord.readback_mismatches
+    assert entry["delta"]["duration"] == pytest.approx(-2.5)
+    assert entry["tolerance"]["duration"] == 0.05
+    assert entry["tolerance"]["power"] == coord_mod.DISPATCH_POWER_STEP_KW
+    assert entry["tolerance"]["mode"] is None
+    assert entry["delta"]["mode"] == 99 - DISPATCH_MODE_SOC_CONTROL
+    assert coord.readback_mismatch_max_abs_delta["duration"] == pytest.approx(2.5)
+    _patch_snapshot(monkeypatch, real, dispatch_duration_minutes=21.0)
+    coord._staged_write_landed(const.EXECUTION_VERIFY_DISPATCH_FIELDS, _steps())
+    assert coord.readback_mismatch_max_abs_delta["duration"] == pytest.approx(2.5)
+
+
+async def test_missing_reading_has_no_delta(hass, monkeypatch) -> None:
+    coord, real = await _landed_rig(hass, monkeypatch, _steps())
+    _patch_snapshot(monkeypatch, real, dispatch_cutoff_percent=None)
+    coord._staged_write_landed(const.EXECUTION_VERIFY_DISPATCH_FIELDS, _steps())
+    assert coord.readback_mismatches[-1]["delta"] == {"cutoff": None}
+    assert coord.readback_mismatch_max_abs_delta == {}
+
+
+async def test_retry_landed_is_set_only_when_attempt_two_passes(
+    hass, monkeypatch
+) -> None:
+    coord, _state = _rig(hass, monkeypatch, drop=DISPATCH_DURATION, drops=1)
+    assert await coord._async_send_locked(
+        _steps(), now=NOW, verify=const.EXECUTION_VERIFY_DISPATCH_FIELDS
+    )
+    (entry,) = coord.readback_mismatches
+    assert entry["attempt"] == 1
+    assert entry["retry_landed"] is True
+    failed, _s = _rig(hass, monkeypatch, drop=DISPATCH_DURATION, drops=5)
+    await failed._async_send_locked(
+        _steps(), now=NOW, verify=const.EXECUTION_VERIFY_DISPATCH_FIELDS
+    )
+    assert [e["retry_landed"] for e in failed.readback_mismatches] == [False, False]
+
+
+def test_warning_summary_names_fields_expected_and_read() -> None:
+    summary = coord_mod.AlphaEmsCoordinator._readback_mismatch_summary(
+        [
+            {
+                "attempt": 2,
+                "fields": ["duration", "power"],
+                "expected": {"duration": 3.0, "power": -8.7},
+                "got": {"duration": 2.5, "power": -9.2},
+            }
+        ]
+    )
+    assert summary == "duration 3.0->2.5, power -8.7->-9.2"
+
+
+@pytest.mark.parametrize(
+    "records", [None, [], [{"attempt": 1, "fields": ["power"]}], [{"attempt": 2}]]
+)
+def test_warning_summary_without_usable_record_is_none(records) -> None:
+    assert coord_mod.AlphaEmsCoordinator._readback_mismatch_summary(records) is None

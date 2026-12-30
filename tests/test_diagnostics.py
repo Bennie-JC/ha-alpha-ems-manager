@@ -6970,19 +6970,25 @@ def test_execution_block_publishes_readback_mismatches() -> None:
         "expected": {"cutoff": 40.0},
         "got": {"cutoff": 45.0},
         "kind": "mismatch",
+        "delta": {"cutoff": 5.0},
+        "tolerance": {"cutoff": 0.5},
+        "retry_landed": False,
     }
     shell = SimpleNamespace(
         control_report=None,
         readback_mismatches=[entry],
         readback_mismatch_counts={"cutoff": 3},
+        readback_mismatch_max_abs_delta={"cutoff": 5.0},
     )
     block = diagnostics_module._execution_block(shell)
     assert block["readback_mismatches"] == [entry]
     assert set(block["readback_mismatches"][0]) == set(entry)
     assert block["readback_mismatch_counts"] == {"cutoff": 3}
+    assert block["readback_mismatch_max_abs_delta"] == {"cutoff": 5.0}
     empty = diagnostics_module._execution_block(SimpleNamespace(control_report=None))
     assert empty["readback_mismatches"] == []
     assert empty["readback_mismatch_counts"] == {}
+    assert empty["readback_mismatch_max_abs_delta"] == {}
 
 
 def test_planned_cost_diagnosis_entry_keys_and_missing_input() -> None:
