@@ -810,3 +810,227 @@ def test_would_be_worthy_helper_cases() -> None:
     assert none["would_be_worthy"] is False
     assert none["reason"] == "no_hold_value"
     assert would_be_worthy(True, None, None, 0)["worthy"] is True
+
+
+# --- #5058: hold between two charges writes the held SoC (default on) ---------
+
+
+class _WithHoldBetweenCharges:
+    """The real config with ``financial_hold_between_charges`` set (or absent)."""
+
+    def __init__(self, inner, flag: bool) -> None:
+        self._inner = inner
+        self.financial_hold_between_charges = flag
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+def _wrap_option(s, flag: bool | None) -> None:
+    """Set the option on the step's config; ``None`` keeps the stored default."""
+    if flag is not None:
+        s.coord.config = _WithHoldBetweenCharges(s.coord.config, flag)
+
+
+def _levels(s) -> list[int]:
+    assert {a for a, _ in s.hub.writes} == {BACKUP_RESERVE_WRITE_REGISTER}
+    return [level for _, level in s.hub.writes]
+
+
+def test_option_defaults_on_in_the_real_config_class() -> None:
+    from custom_components.alpha_ems_manager.const import (
+        DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
+    )
+
+    assert DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES is True
+
+
+async def test_option_off_keeps_remembered_level_between_charges(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """Option off: the night fixture is exactly the old run (AC-2, AC-9).
+
+    Night fixture: charge, hold x3, charge, hold x2, charge, holds to the evening
+    discharge. The remembered level is kept through the
+    charges: two writes in all (first hold, after the last charge), the held
+    levels between the charges stay at the first one.
+    """
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    _wrap_option(setup, False)
+    out = await _replay(setup, None)
+    assert _levels(setup) == [60, 84]  # the pre-#5058 writer calls
+    assert [out["held"][i] for i in (2, 3, 4, 6, 7)] == [60] * 5
+    assert out["ends"] == 0
+    # the reserve rows: raised in every hold quarter up to the 12 h limit
+    assert all(level is not None for level in out["held"].values())
+
+
+async def test_option_on_writes_held_soc_between_charges(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """Option on (the default): each hold window between charges writes floor(SoC)."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    out = await _replay(setup, None)  # option left at its default
+    # SoC 60.4 -> 68.4 -> 76.4 -> 84.4 over the three charges
+    assert _levels(setup) == [60, 68, 76, 84]
+    assert [out["held"][i] for i in (2, 3, 4)] == [68, 68, 68]
+    assert [out["held"][i] for i in (6, 7)] == [76, 76]
+    assert out["ends"] == 0
+    assert out["max_fin"] <= FINANCIAL_MAX_WRITES_PER_DAY
+
+
+async def test_option_default_equals_explicit_on(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    _wrap_option(setup, True)
+    await _replay(setup, None)
+    assert _levels(setup) == [60, 68, 76, 84]
+
+
+_NIGHT_ANCHOR = datetime(2026, 12, 30, 0, 0, tzinfo=UTC)
+_BENEFIT = _PLAN_BENEFIT_EUR
+
+
+async def _two_charge_night(
+    s,
+    flag: bool | None,
+    steps: tuple[tuple[int, float, float | None], ...],
+    charge_quarter: int = 7,
+) -> None:
+    """Hold quarters of a plan with one charge at ``charge_quarter`` (01:45Z).
+
+    ``steps`` are ``(quarter, live SoC %, plan benefit)``. The reserve step
+    runs through the real coordinator and writer with a fixed clock.
+    """
+    soc = [steps[0][1]]
+    view = _replay_view(_NIGHT_ANCHOR, charge_quarters=(charge_quarter,))
+    _real_step_setup(s, view, soc, None)
+    _clean_writer(s, None)
+    s.coord._financial_anchor = None
+    s.coord._financial_last = None
+    s.hub.writes.clear()
+    _wrap_option(s, flag)
+    actions = [r["action"] for r in lp_series_rows(view, None, True)]
+    assert actions[:charge_quarter] == ["hold"] * charge_quarter
+    assert actions[charge_quarter] == "charge"
+    for quarter, live_soc, benefit in steps:
+        soc[0] = live_soc
+        now = _NIGHT_ANCHOR + timedelta(minutes=15 * quarter + 1)
+        s.coord.decision_explanation = SimpleNamespace(
+            action="hold", benefit_eur=benefit
+        )
+        with freeze_time(now):
+            await s.coord._async_backup_reserve_step(now)
+
+
+@pytest.mark.parametrize("flag", [None, True, False])
+async def test_option_one_quarter_hold_window_keeps_remembered_level(
+    setup,  # noqa: F811
+    monkeypatch,
+    flag,
+) -> None:
+    """AC-5a: the last hold quarter before a charge (window of 1 quarter)."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    await _two_charge_night(setup, flag, ((0, 45.4, _BENEFIT), (6, 59.6, _BENEFIT)))
+    assert _levels(setup) == [45]
+    view = setup.coord._financial_hold_between_charges_view
+    assert view["held_applies"] is False and view["written_floor"] == 45
+
+
+@pytest.mark.parametrize("flag", [None, False])
+async def test_option_soc_not_above_remembered_level_keeps_it(
+    setup,  # noqa: F811
+    monkeypatch,
+    flag,
+) -> None:
+    """AC-5b: SoC floor at the remembered level: nothing new is written."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    await _two_charge_night(setup, flag, ((0, 45.4, _BENEFIT), (2, 45.9, _BENEFIT)))
+    assert _levels(setup) == [45]
+
+
+async def test_option_on_budget_gate_still_refuses(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-4a: a spent daily budget refuses the held write; no writer call."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    monkeypatch.setattr(
+        type(setup.coord.backup_reserve),
+        "financial_hold_available",
+        property(lambda self: len(setup.hub.writes) < 1),
+    )
+    await _two_charge_night(setup, True, ((0, 45.4, _BENEFIT), (2, 59.6, _BENEFIT)))
+    # The refused held write (59) never reaches the writer; the refusal ends the
+    # raise like any refused hold, which is the old release write.
+    levels = _levels(setup)
+    assert levels[0] == 45 and 59 not in levels
+
+
+async def test_option_on_last_slot_gate_still_refuses(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-4b: only the last plan slot is left; a hold that is not worthy waits."""
+    from custom_components.alpha_ems_manager import backup_reserve as br
+
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    real_clean = _clean_writer
+
+    def clean_one_slot_left(s, emergency) -> None:
+        real_clean(s, emergency)
+        w = s.coord.backup_reserve
+        slots = br._financial_plan_slots(w.charge_ahead, w.protects_charge)
+        w._real.financial_today = slots - 2  # the first write takes slot - 1
+
+    monkeypatch.setattr(
+        "tests.test_financial_reserve_replay._clean_writer", clean_one_slot_left
+    )
+    # No known benefit in the second step: not worthy of the last slot.
+    await _two_charge_night(setup, True, ((0, 45.4, _BENEFIT), (2, 59.6, None)))
+    # The refused held write (59) never reaches the writer; the refusal ends the
+    # raise like any refused hold, which is the old release write.
+    levels = _levels(setup)
+    assert levels[0] == 45 and 59 not in levels
+
+
+async def test_option_on_value_gate_still_refuses(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-4c: a hold value below the hurdle is not written, option on."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    hub = setup.hub
+    monkeypatch.setattr(
+        mod, "_hold_gate_benefit", lambda *a, **k: 0.5 if not hub.writes else 0.0
+    )
+    await _two_charge_night(setup, True, ((0, 45.4, _BENEFIT), (2, 59.6, _BENEFIT)))
+    # The refused held write (59) never reaches the writer; the refusal ends the
+    # raise like any refused hold, which is the old release write.
+    levels = _levels(setup)
+    assert levels[0] == 45 and 59 not in levels
+
+
+@pytest.mark.parametrize(
+    ("flag", "expected"), [(None, [45, 59]), (True, [45, 59]), (False, [45])]
+)
+async def test_practice_night_hold_writes_59_not_45(
+    setup,  # noqa: F811
+    monkeypatch,
+    flag,
+    expected,
+) -> None:
+    """AC-10: SoC 59.6 %, hold now, next charge 01:45Z, remembered 45 %.
+
+    The default (and an explicit on) hands 59 to the writer; off keeps 45.
+    """
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    await _two_charge_night(setup, flag, ((0, 45.4, _BENEFIT), (2, 59.6, _BENEFIT)))
+    assert _levels(setup) == expected
+    view = setup.coord._financial_hold_between_charges_view
+    assert view["remembered_floor"] == 45
+    assert view["held_floor"] == 59

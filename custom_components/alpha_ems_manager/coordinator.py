@@ -251,6 +251,7 @@ from .const import (
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     CONF_FEED_IN_FEE_EUR_KWH,
+    CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CONNECTION_A_PER_PHASE,
@@ -376,6 +377,7 @@ from .const import (
     DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
     DEFAULT_EXPORT_RUNNING_QUARTER_ROW,
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
+    DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_HOLD_VALUE_CUMULATIVE,
@@ -2353,6 +2355,8 @@ class SourceConfig:
     export_uncertainty_cap_eur_per_kwh: float
     allow_grid_charging: bool
     dwell_run_shift: bool
+    #: #5058: hold between two charges writes the held SoC (default on).
+    financial_hold_between_charges: bool
     allow_battery_export: bool
     #: What the battery cost, what came back, and when it was bought. beta.42.
     #:
@@ -2647,6 +2651,12 @@ class SourceConfig:
                 value(CONF_ALLOW_GRID_CHARGING, DEFAULT_ALLOW_GRID_CHARGING)
             ),
             dwell_run_shift=bool(value(CONF_DWELL_RUN_SHIFT, DEFAULT_DWELL_RUN_SHIFT)),
+            financial_hold_between_charges=bool(
+                value(
+                    CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
+                    DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
+                )
+            ),
             allow_battery_export=bool(
                 value(CONF_ALLOW_BATTERY_EXPORT, DEFAULT_ALLOW_BATTERY_EXPORT)
             ),
@@ -5015,14 +5025,39 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # instead of spending a daily write slot on every charge quarter. The
         # new level is written once, after the last charge (never above SoC:
         # the writer caps the level at the actual SoC).
+        # #5058: with the option on (default) a hold window of at least two
+        # quarters is not part of that: the held SoC is written (the target is
+        # already floor(SoC)) and the normal gates below decide.
         remembered = getattr(self, "_financial_last", None)
+        self._financial_hold_between_charges_view = None
         if (
             remembered is not None
             and getattr(self, "_financial_anchor", None) is not None
             and target > remembered[0]
             and charge_before_discharge(rows, now)
         ):
-            target = int(remembered[0])
+            _hold_option = bool(
+                getattr(
+                    self.config,
+                    "financial_hold_between_charges",
+                    DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
+                )
+            )
+            _hold_held = bool(
+                _hold_option
+                and hold_window_seconds(rows, now) >= 2 * 900
+                and math.floor(soc) > remembered[0]
+            )
+            self._financial_hold_between_charges_view = {
+                "at": now.isoformat(),
+                "option": _hold_option,
+                "remembered_floor": int(remembered[0]),
+                "held_floor": int(target),
+                "written_floor": int(target) if _hold_held else int(remembered[0]),
+                "held_applies": _hold_held,
+            }
+            if not _hold_held:
+                target = int(remembered[0])
         # A spent daily budget cannot carry a new or changed raise: hand over
         # only a raise that is already in place at its level (no write needed).
         writer = getattr(self, "backup_reserve", None)
