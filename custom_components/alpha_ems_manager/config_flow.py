@@ -103,6 +103,7 @@ from .const import (
     CONF_DEVICE_POWER_ENTITIES,
     CONF_DEVICE_ROLES,
     CONF_DEVICE_ROLES_CONFIRMED,
+    CONF_DISPATCH_READBACK_SETTLE,
     CONF_DRY_RUN,
     CONF_DWELL_RUN_SHIFT,
     CONF_EMERGENCY_CALENDAR_ENTITY,
@@ -267,6 +268,7 @@ from .const import (
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
     DEFAULT_DEADMAN_REVIEW_AFTER_STOP_GUARD,
+    DEFAULT_DISPATCH_READBACK_SETTLE,
     DEFAULT_DRY_RUN,
     DEFAULT_DWELL_RUN_SHIFT,
     DEFAULT_EMERGENCY_DSO,
@@ -3011,6 +3013,16 @@ def _control_mode_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
             default=current(
                 CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
                 DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_DISPATCH_READBACK_SETTLE,
+            default=current(
+                CONF_DISPATCH_READBACK_SETTLE,
+                DEFAULT_DISPATCH_READBACK_SETTLE,
             )
             is True,
         )

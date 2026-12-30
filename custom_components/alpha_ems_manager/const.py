@@ -1357,6 +1357,10 @@ CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE: Final = (
     "execution_stop_wait_dispatch_inactive"
 )
 DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE: Final = True
+#: Dispatch read-back settle (default off): wait briefly and re-read the helper
+#: fields before a stage-two mismatch is counted and the step set resent.
+CONF_DISPATCH_READBACK_SETTLE: Final = "dispatch_readback_settle"
+DEFAULT_DISPATCH_READBACK_SETTLE: Final = False
 #: Safe start order switch (default off). Plumbing only: nothing reads it yet.
 CONF_EXECUTION_SAFE_START_ORDER: Final = "execution_safe_start_order"
 DEFAULT_EXECUTION_SAFE_START_ORDER: Final = False
