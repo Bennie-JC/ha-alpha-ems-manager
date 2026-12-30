@@ -36,6 +36,7 @@ from typing import Any
 
 from ..tariffs.gate import regime_of as default_regime_of
 from .day_history import FinanceDay
+from .self_consumption_saving import savings_vs_self_consumption
 
 SCOPES = ("day", "last_7_days", "month")
 WINDOW_DAYS = 7
@@ -117,7 +118,30 @@ def _empty(reason: str) -> dict[str, Any]:
     return block
 
 
-def _scope(days: list[FinanceDay]) -> dict[str, Any]:
+def _ledger_saving(
+    days: list[FinanceDay], ledger_by_date: dict[str, Any]
+) -> dict[str, Any]:
+    """Plain self-consumption saving of a scope from the sealed ledger days."""
+    matched: list[Any] = []
+    excluded: list[dict[str, Any]] = []
+    for d in days:
+        led = ledger_by_date.get(d.date)
+        if led is None:
+            excluded.append({"date": d.date, "reasons": ["no sealed ledger day"]})
+        else:
+            matched.append(led)
+    res = savings_vs_self_consumption(matched)
+    excluded += [{"date": e["date"], "reasons": [e["reason"]]} for e in res["excluded"]]
+    return {
+        "saving_vs_plain_self_consumption_eur": res["eur"],
+        "saving_days_used": res["dates_used"],
+        "saving_days_excluded": excluded,
+    }
+
+
+def _scope(
+    days: list[FinanceDay], ledger_by_date: dict[str, Any] | None = None
+) -> dict[str, Any]:
     if not days:
         return _empty("no sealed finance day in this scope")
     block = _empty("")
@@ -127,6 +151,9 @@ def _scope(days: list[FinanceDay]) -> dict[str, Any]:
         f"{dates[0].isoformat()}/{dates[-1].isoformat()}" if dates else None
     )
     block.update(_paired_savings(days))
+    if ledger_by_date is not None:
+        block["evaluation_saving_eur"] = block["saving_vs_plain_self_consumption_eur"]
+        block.update(_ledger_saving(days, ledger_by_date))
     missing: list[str] = []
     for name, attr in _LEVELS:
         costs = savings = 0.0
@@ -193,6 +220,7 @@ def return_levels(
     days: Iterable[FinanceDay],
     reference: date | None = None,
     regime_of: Callable[[date], str] | None = None,
+    ledger_days: Iterable[Any] | None = None,
 ) -> dict[str, Any]:
     """The three levels for ``day``, ``last_7_days`` and ``month``.
 
@@ -201,8 +229,17 @@ def return_levels(
     names it in ``regime`` and counts the other-regime days of the window in
     ``excluded_other_regime_days``); ``last_7_days_by_regime`` holds one scope
     per regime present in the window. ``regime_of`` defaults to the public
-    ``ems.tariffs.gate.regime_of``.
+    ``ems.tariffs.gate.regime_of``. With ``ledger_days`` (sealed ledger days) the
+    ``saving_vs_plain_self_consumption_eur`` of each scope is
+    ``ems.insight.self_consumption_saving.savings_vs_self_consumption`` over the
+    ledger days of the scope's dates (``saving_days_used`` / ``saving_days_excluded``
+    follow it); the day-row figure stays as ``evaluation_saving_eur``.
     """
+    ledger_by_date: dict[str, Any] | None = None
+    if ledger_days is not None:
+        ledger_by_date = {
+            d.date: d for d in ledger_days if isinstance(getattr(d, "date", None), str)
+        }
     if regime_of is None:
         regime_of = default_regime_of
     dated: dict[date, FinanceDay] = {}
@@ -224,19 +261,22 @@ def return_levels(
     for k, v in window:
         by_regime.setdefault(_regime(v, k, regime_of), []).append(v)
     newest_regime = _regime(dated[newest], newest, regime_of)
-    week = _scope(by_regime[newest_regime])
+    week = _scope(by_regime[newest_regime], ledger_by_date)
     week["regime"] = newest_regime
     week["excluded_other_regime_days"] = len(window) - len(by_regime[newest_regime])
     return {
-        "day": _scope([dated[newest]]),
+        "day": _scope([dated[newest]], ledger_by_date),
         "last_7_days": week,
-        "last_7_days_by_regime": {r: _scope(v) for r, v in by_regime.items()},
+        "last_7_days_by_regime": {
+            r: _scope(v, ledger_by_date) for r, v in by_regime.items()
+        },
         "month": _scope(
             [
                 v
                 for k, v in sorted(dated.items())
                 if (k.year, k.month) == (newest.year, newest.month)
-            ]
+            ],
+            ledger_by_date,
         ),
     }
 

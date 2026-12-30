@@ -638,8 +638,9 @@ Savings are always measured against `plain_self_consumption_cost_eur`. Each scop
 | --- | --- |
 | `theoretical_cost_eur`, `achievable_cost_eur`, `realised_cost_eur` | Summed cost of that level over the scope's days. |
 | `theoretical_saving_eur`, `achievable_saving_eur`, `realised_saving_eur` | Baseline minus that cost, summed over the days that have both. |
-| `saving_vs_no_battery_eur`, `saving_vs_plain_self_consumption_eur` | Two separate savings over the same days: the stored `cash_saving_eur` (against no battery, a cash saving on the house load) and `plain_self_consumption_cost_eur` minus `actual_net_cost_eur` (against plain self-consumption, a return). A cash level is never subtracted from a return. `null` when no day has both. |
-| `saving_days_used`, `saving_days_excluded` | Dates used for both savings, and the excluded days as `{date, reasons}` (for example `cash_saving_eur missing`). |
+| `saving_vs_no_battery_eur`, `saving_vs_plain_self_consumption_eur` | Two separate savings over the same days: the stored `cash_saving_eur` (against no battery, a cash saving on the house load) and the sealed ledger saving against plain self-consumption (a return): per sealed ledger day `total_eur` (else `realized_eur`) minus `self_consumption_total_eur`, summed over the scope's dates that carry that baseline (`ems/insight/self_consumption_saving.py`, one definition). A cash level is never subtracted from a return. `null` (never 0) when no day qualifies. |
+| `evaluation_saving_eur` | The finance-day-row figure of the same scope (`plain_self_consumption_cost_eur` minus `actual_net_cost_eur`), kept next to the headline; the two can differ (see `savings_reconciliation`). |
+| `saving_days_used`, `saving_days_excluded` | Dates summed in `saving_vs_plain_self_consumption_eur`, and the excluded days as `{date, reasons}` (for example `self_consumption_total_eur missing` or `no sealed ledger day`). `saving_vs_no_battery_eur` still sums the days that have `cash_saving_eur`. |
 | `plan_gap_eur` | Realised minus achievable cost: what execution lost against the issued plan. |
 | `baseline` | Baseline id of the scope savings: `plain_self_consumption`. |
 | `level` | Savings level of `realised_saving_eur`: `realised_incl_stored_value`. |
