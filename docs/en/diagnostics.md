@@ -815,7 +815,8 @@ ids stay readable. `entry.options` and `entry.data` are unchanged.
 The `emergency_reserve` block reports the configured minimum, the inverter's own cutoff and the binding value separately. The floor never comes from the cutoff: it is the manual minimum with the reserve off, never below the fixed 10 % protection (`OWNER_PROTECTION_FLOOR_PERCENT`), and exactly that protection with the reserve on.
 
 - `manual_min_soc_stored_percent`: the stored EMS option `battery_min_soc_percent` (the manual minimum). The resolved floor lives in the plan block as `resolved_floor_percent`.
-- `inverter_cutoff_percent`: the discharge cutoff read from the inverter, or null when it cannot be read.
+- `inverter_cutoff_percent`: kept for compatibility; the percent read back from the inverter's discharge-cutoff number or sensor entity, or null when it cannot be read. With the managed backup reserve this is the EMS's own written backup reserve, not the owner's physical discharge cutoff. Use `backup_reserve_readback_percent`.
+- `backup_reserve_readback_percent`: the same value as `inverter_cutoff_percent` (one read feeds both), named for what it is: the backup-reserve read-back. The owner's physical 10 % battery protection is a different setting and is not shown here; the EMS never changes it.
 - `inverter_cutoff_entity_class`: `number`, `sensor` or null. Never an entity id.
 - `binding`: which value sets `protection_floor_percent`: `configured_min` or `hard_minimum`.
 - `floor_source`: `configured_minimum` when the option binds; `hard_minimum` when the fixed protection binds; `default` when the cutoff could not be read. `inverter_register` is no longer reported: the cutoff is only shown in `inverter_cutoff_percent`, never used as a floor (with the managed backup reserve it is the EMS's own write).

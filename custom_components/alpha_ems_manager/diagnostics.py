@@ -6018,6 +6018,7 @@ async def async_get_config_entry_diagnostics(
         floor_confirmed=floor.confirmed,
         inverter_cutoff_percent=cutoff_percent,
         inverter_cutoff_entity_class=cutoff_class,
+        backup_reserve_readback_percent=cutoff_percent,
         binding=floor.binding,
         manual_min_soc_ignored=emergency_enabled(reserve_options),
         manual_min_soc_stored_percent=coordinator.config.battery_min_soc_percent,
