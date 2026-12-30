@@ -262,3 +262,72 @@ async def test_setup_loads_ev_plan_store_into_restore(
     assert seen == [{"plan": [1.0]}]
     coordinator = mock_config_entry.runtime_data
     assert isinstance(coordinator.ev_plan_store, EvPlanStore)
+
+
+def _stored_leak(day: str, lost: float) -> dict[str, Any]:
+    return {
+        "version": 1,
+        "leaks": {
+            day: [
+                {
+                    "quarter_start": f"{day}T02:00:00+00:00",
+                    "kwh_lost": lost,
+                    "kwh_excluded": 0.0,
+                    "adjustment": "applied",
+                    "price_eur_kwh": 0.2,
+                    "soc_start_pct": 60.0,
+                    "soc_end_pct": 58.0,
+                }
+            ]
+        },
+    }
+
+
+async def test_setup_restores_hold_leaks_schedules_saves_and_flushes_on_unload(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    mock_config_entry: MockConfigEntry,
+    setup_integration: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The real setup restores the stored leaks, hooks the save and unload flushes."""
+    entry_id = mock_config_entry.entry_id
+    key = f"alpha_ems_manager.{entry_id}.plan_execution_hold"
+    scheduled: list[Any] = []
+    monkeypatch.setattr(
+        PlanExecutionHoldStore,
+        "schedule_save",
+        lambda _s, data_func: scheduled.append(data_func),
+    )
+    # unload first: its flush would overwrite a pre-loaded document
+    assert await hass.config_entries.async_unload(entry_id)
+    hass_storage[key] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": key,
+        "data": _stored_leak("2030-03-05", 0.7),
+    }
+    assert await hass.config_entries.async_setup(entry_id)
+    await hass.async_block_till_done()
+    coordinator = mock_config_entry.runtime_data
+    assert isinstance(coordinator.plan_execution_hold_store, PlanExecutionHoldStore)
+    tracker = coordinator.ems_shadow.plan_execution
+    days = tracker.hold_leak()["days"]
+    assert days["2030-03-05"]["kwh_lost_total"] == 0.7
+    # the tracker's callback is the coordinator's debounced save
+    assert scheduled == []
+    tracker.on_leak_added()
+    assert len(scheduled) == 1
+    assert scheduled[0]() == tracker.export_leaks()
+    # the unload flush writes the newest evidence (a second day added in memory)
+    tracker.restore_leaks(
+        {
+            "version": 1,
+            "leaks": {
+                **_stored_leak("2030-03-05", 0.7)["leaks"],
+                **_stored_leak("2030-03-06", 0.3)["leaks"],
+            },
+        }
+    )
+    assert await hass.config_entries.async_unload(entry_id)
+    assert set(hass_storage[key]["data"]["leaks"]) == {"2030-03-05", "2030-03-06"}
