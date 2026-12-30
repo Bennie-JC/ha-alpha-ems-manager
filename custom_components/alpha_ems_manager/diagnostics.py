@@ -267,6 +267,7 @@ from .ems_runtime.learned import (
     load_alignment_rows,
 )
 from .ems_runtime.load_challenge import LoadScoreDay
+from .ems_runtime.load_models import learned_base_airco_shadow
 from .ems_runtime.missed import regime_of
 from .ems_runtime.price_options import resolve_price_options
 from .ems_runtime.registry_notice import (
@@ -7028,8 +7029,17 @@ async def async_get_config_entry_diagnostics(
         else row
         for row in alignment_rows
     ]
+    try:
+        airco_block: dict[str, Any] | None = learned_base_airco_shadow(
+            storage_reader.learned_days(coordinator, before=today_date), today_date
+        )
+    except Exception:  # diagnostics never fail on the shadow figure
+        airco_block = None
+    report["learned_base_airco_shadow"] = airco_block
     report["load_double_count_check"] = double_count_verdict(
-        alignment_rows, rejections=load_alignment_rejections(coordinator)
+        alignment_rows,
+        rejections=load_alignment_rejections(coordinator),
+        airco_block=airco_block,
     )
     report["load_forecast_metric"] = build_load_forecast_metric(
         getattr(coordinator, "forecast_error_trend", None),

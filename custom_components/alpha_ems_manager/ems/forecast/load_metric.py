@@ -34,6 +34,9 @@ DOUBLE_COUNT_RATIO_CENTRE = 1.0
 DOUBLE_COUNT_TOLERANCE = 0.05
 #: Fewest days with a ratio before the double-count check gives a verdict.
 DOUBLE_COUNT_MIN_DAYS = 3
+#: Airco counts as contained in the learned base from this share of the EV-only base.
+AIRCO_IN_BASE_MIN_SHARE = 0.05
+AIRCO_IN_BASE_MIN_DAYS = DOUBLE_COUNT_MIN_DAYS
 #: Reasons a closed day gives no ratio (ties resolve in this order).
 REJECTION_REASONS = (
     "no_actual",
@@ -241,11 +244,50 @@ def build_load_forecast_metric(
     }
 
 
+def airco_in_base_verdict(block: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Is airco energy inside the learned (EV-only) base? A named share rule.
+
+    The house meter feeding the base includes the measured airco, so with at
+    least ``AIRCO_IN_BASE_MIN_DAYS`` valid days and an airco share of the
+    EV-only base of ``AIRCO_IN_BASE_MIN_SHARE`` or more the verdict is
+    ``in_base``, below it ``not_in_base``. Pure and read-only.
+    """
+    out: dict[str, Any] = {
+        "verdict": "unknown",
+        "reason": "no_airco_data",
+        "share": None,
+        "days_valid": 0,
+        "days_needed": AIRCO_IN_BASE_MIN_DAYS,
+        "min_share": AIRCO_IN_BASE_MIN_SHARE,
+    }
+    if not isinstance(block, Mapping):
+        return out
+    valid = block.get("days_valid")
+    valid = valid if isinstance(valid, int) and not isinstance(valid, bool) else 0
+    out["days_valid"] = valid
+    if block.get("reason") == "no_airco_role":
+        out["reason"] = "no_airco_role"
+        return out
+    out["reason"] = "insufficient_days"
+    base = _num(block.get("mean_kwh_per_day_ev_only"))
+    airco = _num(block.get("airco_kwh_per_day_mean"))
+    if valid < AIRCO_IN_BASE_MIN_DAYS or base is None or airco is None or base <= 0:
+        return out
+    share = airco / base
+    out["share"] = round(share, 4)
+    if share >= AIRCO_IN_BASE_MIN_SHARE:
+        out["verdict"], out["reason"] = "in_base", "airco_in_base"
+    else:
+        out["verdict"], out["reason"] = "not_in_base", "airco_not_in_base"
+    return out
+
+
 def double_count_verdict(
     rows: Iterable[Mapping[str, Any]],
     tolerance: float = DOUBLE_COUNT_TOLERANCE,
     min_days: int = DOUBLE_COUNT_MIN_DAYS,
     rejections: Iterable[Mapping[str, Any]] | None = None,
+    airco_block: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Summarise ``lp_over_actual_plus_addback`` of the alignment rows.
 
@@ -258,6 +300,9 @@ def double_count_verdict(
     only fill ``rejections`` and ``dominant_rejection``. With 1 to
     ``min_days - 1`` valid days ``provisional_verdict`` gives the same median
     reading, labelled provisional; ``verdict`` and ``reason`` never change.
+
+    ``airco_block`` (``learned_base_airco_shadow``) fills the nested
+    ``airco_in_base`` verdict, see :func:`airco_in_base_verdict`.
     """
     counts = dict.fromkeys(REJECTION_REASONS, 0)
     for item in rejections or ():
@@ -288,6 +333,7 @@ def double_count_verdict(
         "provisional_verdict": None,
         "verdict": "unknown",
         "reason": "insufficient_days",
+        "airco_in_base": airco_in_base_verdict(airco_block),
     }
     if ratios and len(ratios) < max(1, min_days):
         out["provisional_verdict"] = (
