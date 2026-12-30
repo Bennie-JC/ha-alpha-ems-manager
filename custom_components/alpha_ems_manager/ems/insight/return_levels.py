@@ -29,6 +29,7 @@ per regime present in the window; their ``days`` add up to the window's rows.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Iterable
 from datetime import date, timedelta
 from typing import Any
@@ -299,11 +300,41 @@ def ledger_rows_reconciliation(
     }
 
 
+def _only_sum(
+    figures: dict[str, tuple[float | None, str | None]], keys: list[str]
+) -> tuple[float | None, str | None]:
+    """Sum of the saving over ``keys``; ``None`` naming dates that lack one."""
+    missing = [k for k in keys if figures[k][0] is None]
+    if missing:
+        return None, f"saving missing on {', '.join(missing)}"
+    return math.fsum(figures[k][0] for k in keys), None  # type: ignore[misc]
+
+
+def _dates_in_window(keys: list[str], window: Any) -> list[str]:
+    """Sorted ISO dates of ``keys`` inside a ``first/last`` window; else ``[]``."""
+    if not isinstance(window, str) or "/" not in window:
+        return []
+    first, _, last = window.partition("/")
+    try:
+        lo, hi = date.fromisoformat(first), date.fromisoformat(last)
+    except ValueError:
+        return []
+    out = []
+    for k in keys:
+        try:
+            if lo <= date.fromisoformat(k) <= hi:
+                out.append(k)
+        except ValueError:
+            continue
+    return sorted(out)
+
+
 def savings_reconciliation(
     ledger_days: Iterable[Any] | None,
     finance_days: Iterable[FinanceDay],
     ledger_headline: dict[str, Any] | None = None,
     evaluation_headline: dict[str, Any] | None = None,
+    evaluation_windows: dict[str, str | None] | None = None,
 ) -> dict[str, Any]:
     """Per date: sensor-path saving next to evaluation-path saving (pure).
 
@@ -325,7 +356,13 @@ def savings_reconciliation(
     ``common_total_unexplained_eur`` sum only rows where both exist. The sum is a
     reading instrument, not a proven cause. ``ledger_headline`` and
     ``evaluation_headline`` (``value``, ``days``, ``window``) are the figures each
-    path reports today.
+    path reports today. ``headline_gap_split`` divides the headline gap into
+    ``common_days_difference_eur``, ``ledger_only_eur`` and ``evaluation_only_eur``
+    plus a ``headline_gap_residual_eur`` (``None`` unless every part is a number;
+    non-zero when a headline covers other days than the rows). ``windows`` lists,
+    per ``ledger``, ``last_7_days`` and ``month``, the window and the dates it
+    covers (evaluation dates by window bounds). Both are a reading instrument and
+    name no cause.
     """
     ledger_days_list = list(ledger_days or ())
     finance_list = list(finance_days or ())
@@ -430,10 +467,65 @@ def savings_reconciliation(
         )
     ledger_headline = ledger_headline or {}
     evaluation_headline = evaluation_headline or {}
+    only_in_ledger = sorted(set(ledger) - set(evaluation))
+    only_in_evaluation = sorted(set(evaluation) - set(ledger))
+    ledger_only, ledger_only_reason = _only_sum(ledger, only_in_ledger)
+    eval_only, eval_only_reason = _only_sum(evaluation, only_in_evaluation)
+    common_diff = total_ledger - total_eval if counted else None
+    led_value = _num(ledger_headline.get("value"))
+    ev_value = _num(evaluation_headline.get("value"))
+    gap = (
+        led_value - ev_value if led_value is not None and ev_value is not None else None
+    )
+    parts = (gap, common_diff, ledger_only, eval_only)
+    residual = (
+        None
+        if any(p is None for p in parts)
+        else gap - common_diff - ledger_only + eval_only  # type: ignore[operator]
+    )
+    reasons_split = [
+        r
+        for r in (
+            None if gap is not None else "a headline value is missing",
+            None if common_diff is not None else "no date with both savings",
+            ledger_only_reason,
+            eval_only_reason,
+        )
+        if r
+    ]
+    windows_in = evaluation_windows or {}
+    window_block = {
+        "ledger": {
+            "window": ledger_headline.get("window"),
+            "dates": _dates_in_window(
+                [
+                    k
+                    for k, d in ledger_src.items()
+                    if _num(getattr(d, "self_consumption_total_eur", None)) is not None
+                ],
+                ledger_headline.get("window"),
+            ),
+        },
+    }
+    for name in ("last_7_days", "month"):
+        win = windows_in.get(name)
+        window_block[name] = {
+            "window": win,
+            "dates": _dates_in_window(list(evaluation_src), win),
+        }
     return {
         "rows": rows,
-        "only_in_ledger": sorted(set(ledger) - set(evaluation)),
-        "only_in_evaluation": sorted(set(evaluation) - set(ledger)),
+        "only_in_ledger": only_in_ledger,
+        "only_in_evaluation": only_in_evaluation,
+        "headline_gap_split": {
+            "common_days_difference_eur": common_diff,
+            "ledger_only_eur": ledger_only,
+            "evaluation_only_eur": eval_only,
+            "headline_gap_eur": gap,
+            "headline_gap_residual_eur": residual,
+            "reason": "; ".join(reasons_split) or None,
+        },
+        "windows": window_block,
         "common_days": len(counted),
         "common_total_ledger_eur": total_ledger if counted else None,
         "common_total_evaluation_eur": total_eval if counted else None,

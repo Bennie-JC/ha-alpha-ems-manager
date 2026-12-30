@@ -225,3 +225,99 @@ def test_ledger_rows_ok_within_tolerance_and_flags_backfill() -> None:
     out = savings_reconciliation(ledger, rows)["ledger_rows"]
     assert out["status"] == "ok"
     assert out["backfilled_days"] == ["2026-12-16"]
+
+
+def _split_inputs():
+    ledger = [
+        _led("2026-12-01", 5.0, 1.0),
+        _led("2026-12-02", 4.0, 1.0),
+        _led("2026-12-03", 3.0, 1.0),
+    ]
+    fin = [
+        _fin("2026-12-02", 4.0, 3.0),
+        _fin("2026-12-03", 2.0, 1.5),
+        _fin("2026-12-04", 3.0, 1.0),
+    ]
+    return ledger, fin
+
+
+def test_headline_gap_split_residual_zero_when_headlines_are_row_sums() -> None:
+    ledger, fin = _split_inputs()
+    # ledger savings 4, 3, 2; evaluation savings (common) 1, 0.5; only 2.0
+    out = savings_reconciliation(
+        ledger,
+        fin,
+        {"value": 9.0, "days": 3, "window": "2026-12-01/2026-12-03"},
+        {"value": 3.5, "days": 3, "window": "2026-12-02/2026-12-04"},
+    )
+    split = out["headline_gap_split"]
+    assert split["ledger_only_eur"] == 4.0
+    assert split["evaluation_only_eur"] == 2.0
+    assert split["common_days_difference_eur"] == 3.5
+    assert split["headline_gap_eur"] == 5.5
+    assert abs(split["headline_gap_residual_eur"]) < 1e-9
+    assert split["reason"] is None
+
+
+def test_headline_gap_split_nonzero_residual_formula() -> None:
+    ledger, fin = _split_inputs()
+    out = savings_reconciliation(ledger, fin, {"value": 10.0}, {"value": 3.0})[
+        "headline_gap_split"
+    ]
+    assert out["headline_gap_eur"] == 7.0
+    assert abs(out["headline_gap_residual_eur"] - (7.0 - 3.5 - 4.0 + 2.0)) < 1e-9
+
+
+def test_headline_gap_split_none_when_figure_or_headline_missing() -> None:
+    ledger, fin = _split_inputs()
+    ledger.append(_led("2026-12-05", 1.0, None))
+    out = savings_reconciliation(ledger, fin, {"value": 9.0}, {"value": 3.5})
+    split = out["headline_gap_split"]
+    assert split["ledger_only_eur"] is None
+    assert "2026-12-05" in split["reason"]
+    assert split["evaluation_only_eur"] == 2.0
+    assert split["headline_gap_residual_eur"] is None
+    assert split["headline_gap_eur"] == 5.5
+    # missing headline value and no common date
+    no_head = savings_reconciliation(*_split_inputs())["headline_gap_split"]
+    assert no_head["headline_gap_eur"] is None
+    assert no_head["headline_gap_residual_eur"] is None
+    none_common = savings_reconciliation(
+        [_led("2026-12-01", 5.0, 1.0)],
+        [_fin("2026-12-02", 4.0, 3.0)],
+        {"value": 4.0},
+        {"value": 1.0},
+    )["headline_gap_split"]
+    assert none_common["common_days_difference_eur"] is None
+    assert none_common["headline_gap_residual_eur"] is None
+    assert none_common["ledger_only_eur"] == 4.0
+
+
+def test_empty_sources_have_split_and_windows() -> None:
+    out = savings_reconciliation(None, [])
+    split = out["headline_gap_split"]
+    assert split["ledger_only_eur"] == 0.0 and split["evaluation_only_eur"] == 0.0
+    assert split["headline_gap_residual_eur"] is None
+    assert out["windows"] == {
+        "ledger": {"window": None, "dates": []},
+        "last_7_days": {"window": None, "dates": []},
+        "month": {"window": None, "dates": []},
+    }
+
+
+def test_windows_dates_by_bounds_and_stored_figure() -> None:
+    ledger, fin = _split_inputs()
+    ledger.append(_led("2026-12-05", 1.0, None))
+    out = savings_reconciliation(
+        ledger,
+        fin,
+        {"value": 1.0, "window": "2026-12-01/2026-12-05"},
+        {},
+        {"last_7_days": "2026-12-03/2026-12-04", "month": "garbage"},
+    )["windows"]
+    assert out["ledger"]["dates"] == ["2026-12-01", "2026-12-02", "2026-12-03"]
+    assert out["last_7_days"] == {
+        "window": "2026-12-03/2026-12-04",
+        "dates": ["2026-12-03", "2026-12-04"],
+    }
+    assert out["month"] == {"window": "garbage", "dates": []}

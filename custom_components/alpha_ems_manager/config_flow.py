@@ -147,6 +147,7 @@ from .const import (
     CONF_EV_SOC_AGE_ENTITY,
     CONF_EV_SOC_MAX_AGE_MIN,
     CONF_EVENING_HOLD_PROBE,
+    CONF_EXECUTION_CARRY_WITHIN_SOC_STEP,
     CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
     CONF_EXECUTION_OPEN_ROW_REFRESH,
     CONF_EXECUTION_POST_STOP_PEAK_SHADOW,
@@ -182,17 +183,20 @@ from .const import (
     CONF_INVERTER_GRID_IMPORT_ENERGY_ENTITY,
     CONF_INVERTER_GUARDS_RESERVE,
     CONF_INVERTER_MODEL,
+    CONF_LEARNED_BASE_SUBTRACT_AIRCO,
     CONF_MANAGED_BACKUP_RESERVE,
     CONF_MARGINAL_WEAR_FLOOR,
     CONF_MAX_EXPORT_KW,
     CONF_MIN_CHARGE_NET_BENEFIT_EUR,
     CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_NAME,
+    CONF_NAMED_REFUSAL_NO_OPEN_QUARTER,
     CONF_NETTING_BASELINE_DATE,
     CONF_NETTING_BASELINE_KWH,
     CONF_NETTING_PERIOD_START_DAY,
     CONF_NETTING_PERIOD_START_MONTH,
     CONF_NETTING_YTD_BALANCE_KWH,
+    CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_PERMIT_AIRCO,
@@ -202,6 +206,7 @@ from .const import (
     CONF_PERMIT_PV_CURTAIL,
     CONF_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
     CONF_PLAN_QUARTER_START_SOC_ANCHOR,
+    CONF_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
     CONF_PLANNED_ACTION_FOLLOWS_MODEL,
     CONF_PLANNER_VARIANT_SHADOW,
     CONF_PRICE_RETENTION_DAYS,
@@ -228,6 +233,7 @@ from .const import (
     CONF_SELECTED_SOLCAST_SITE_IDS,
     CONF_SERIALIZE_CONTROL_WRITES,
     CONF_SOLCAST_ENTRY_ID,
+    CONF_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
     CONF_STEERING,
     CONF_SUPPLIER_ID,
     CONF_TARIFF_RULES_FROM,
@@ -295,6 +301,7 @@ from .const import (
     DEFAULT_EV_REQUIRED_ENERGY_KWH,
     DEFAULT_EV_SHADOW_JOINT_ENABLED,
     DEFAULT_EVENING_HOLD_PROBE,
+    DEFAULT_EXECUTION_CARRY_WITHIN_SOC_STEP,
     DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
     DEFAULT_EXECUTION_OPEN_ROW_REFRESH,
     DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW,
@@ -317,12 +324,16 @@ from .const import (
     DEFAULT_INVERTER_AC_MAX_KW,
     DEFAULT_INVERTER_GUARDS_RESERVE,
     DEFAULT_INVERTER_MODEL,
+    DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO,
     DEFAULT_MANAGED_BACKUP_RESERVE,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
+    DEFAULT_NAMED_REFUSAL_NO_OPEN_QUARTER,
+    DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
+    DEFAULT_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
     DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL,
     DEFAULT_PLANNER_VARIANT_SHADOW,
     DEFAULT_PRICE_RETENTION_DAYS,
@@ -339,6 +350,7 @@ from .const import (
     DEFAULT_ROOM_OVERRIDE_MINUTES,
     DEFAULT_ROOM_STAGE,
     DEFAULT_SERIALIZE_CONTROL_WRITES,
+    DEFAULT_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
     DEFAULT_STEERING,
     DEFAULT_SUPPLIER_ID,
     DEFAULT_TAX_REDUCTION_EUR_YEAR,
@@ -1747,6 +1759,13 @@ def _economics_schema(
                     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
                 ),
             ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_NAMED_REFUSAL_NO_OPEN_QUARTER,
+                default=current(
+                    CONF_NAMED_REFUSAL_NO_OPEN_QUARTER,
+                    DEFAULT_NAMED_REFUSAL_NO_OPEN_QUARTER,
+                ),
+            ): selector.BooleanSelector(),
             # **Optional, and that is the whole of their semantics.** These four are
             # genuinely absent on an installation that has not entered them, exactly
             # as the three hardware facts are -- so they take no default. An absent
@@ -3056,6 +3075,46 @@ def _control_mode_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
             default=current(
                 CONF_EXECUTION_OPEN_ROW_REFRESH,
                 DEFAULT_EXECUTION_OPEN_ROW_REFRESH,
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
+            default=current(
+                CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
+                DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_EXECUTION_CARRY_WITHIN_SOC_STEP,
+            default=current(
+                CONF_EXECUTION_CARRY_WITHIN_SOC_STEP,
+                DEFAULT_EXECUTION_CARRY_WITHIN_SOC_STEP,
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
+            default=current(
+                CONF_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
+                DEFAULT_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
+            default=current(
+                CONF_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
+                DEFAULT_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
             )
             is True,
         )
@@ -4850,6 +4909,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         max=REGRET_ISSUED_MIN_COVERAGE_MAX,
                     ),
                 ),
+                vol.Optional(
+                    CONF_LEARNED_BASE_SUBTRACT_AIRCO,
+                    default=bool(
+                        current(
+                            CONF_LEARNED_BASE_SUBTRACT_AIRCO,
+                            DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
             }
         )
         schema = vol.Schema({**schema.schema, **meters.schema, **probe.schema})
@@ -4950,6 +5018,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_REGRET_ISSUED_MIN_COVERAGE in user_input:
                     merged[CONF_REGRET_ISSUED_MIN_COVERAGE] = clamp_regret_min_coverage(
                         user_input[CONF_REGRET_ISSUED_MIN_COVERAGE]
+                    )
+                if CONF_LEARNED_BASE_SUBTRACT_AIRCO in user_input:
+                    merged[CONF_LEARNED_BASE_SUBTRACT_AIRCO] = bool(
+                        user_input[CONF_LEARNED_BASE_SUBTRACT_AIRCO]
                     )
                 if CONF_PRICE_RETENTION_DAYS in user_input:
                     merged[CONF_PRICE_RETENTION_DAYS] = int(

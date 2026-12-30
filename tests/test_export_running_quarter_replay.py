@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, timedelta
 from unittest import mock
 
 import pytest
@@ -27,6 +27,9 @@ from custom_components.alpha_ems_manager.coordinator import (
     AlphaEmsCoordinator as Coordinator,
 )
 from custom_components.alpha_ems_manager.dispatch import DISPATCH_LIMIT_DIRECTION_GATE
+from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+    PlanExecutionTrace,
+)
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .conftest import BATTERY_SOC, set_absorbing_snapshot, set_sensor
@@ -151,6 +154,10 @@ async def test_default_options_execute_the_running_quarter_export_row(
     assert decision.limited_by != DISPATCH_LIMIT_DIRECTION_GATE
     assert c._applied_setpoint_kw == pytest.approx(decision.applied_kw)
     assert _trace_reason(c)[0] != DISPATCH_LIMIT_DIRECTION_GATE
+    paths = c.ems_shadow.plan_execution._dispatch_path
+    note = paths[c._quarter.quarter_start.astimezone(UTC)]
+    assert note[0] == "quarter" and note[1] is None
+    assert note[2] is not True
 
 
 @pytest.mark.parametrize("quarter", list(TARGETS), ids=QUARTER_IDS)
@@ -209,6 +216,12 @@ async def test_positive_control_without_a_quarter_the_direction_gate_zeroes_the_
     c._applied_setpoint_kw = None
     c._quarter = None
     now = t(*quarter, 70)
+    # A fresh history holding the planned export row of this quarter, as the runner
+    # feeds it, so the closed quarter can carry the dispatch path.
+    history = PlanExecutionTrace()
+    history.plan(t(*quarter), -1.0, grid_export_target_kwh=TARGETS[quarter])
+    history.sample(t(*quarter), 1000.0, 0.0)
+    c.ems_shadow.plan_execution = history
     with spies() as (fallback, gate, intent), frozen(now):
         decision = c._dispatch_setpoint(now)
     assert intent == []
@@ -219,6 +232,12 @@ async def test_positive_control_without_a_quarter_the_direction_gate_zeroes_the_
     assert decision.required_kw == pytest.approx(2.371)
     assert decision.calculated_kw == 0.0 and decision.applied_kw == 0.0
     assert _trace_reason(c) == (DISPATCH_LIMIT_DIRECTION_GATE, 0.0)
+    closed = history.close(t(*quarter) + timedelta(minutes=16))
+    assert closed is not None
+    assert closed.dispatch_path == "fallback"
+    assert closed.dispatch_fallback_reason == "no_quarter"
+    assert closed.dispatch_limit_reason == DISPATCH_LIMIT_DIRECTION_GATE
+    assert closed.direction_gate_on_planned_export is True
 
 
 #: The 23 h campaign shape: planned export of -7 kW then -5.17 kW per quarter.

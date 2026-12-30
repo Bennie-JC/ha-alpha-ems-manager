@@ -219,6 +219,11 @@ def dispatch_diagnostic_fields(trace: QuarterTrace | None = None) -> dict[str, A
         "battery_kwh": getattr(trace, "row_battery_kwh", None),
         "dispatch_limit_reason": getattr(trace, "dispatch_limit_reason", None),
         "dispatch_pre_clamp_kw": getattr(trace, "dispatch_pre_clamp_kw", None),
+        "dispatch_path": getattr(trace, "dispatch_path", None),
+        "dispatch_fallback_reason": getattr(trace, "dispatch_fallback_reason", None),
+        "direction_gate_on_planned_export": getattr(
+            trace, "direction_gate_on_planned_export", None
+        ),
     }
 
 

@@ -85,6 +85,7 @@ from .const import (
     CONTROL_MODE_ACTIVE,
     EMERGENCY_STOP_MAX_ATTEMPTS,
     EXECUTION_INTENT_NET_EXPORT,
+    EXECUTION_STOP_STAGE_A_HOLD,
     EXECUTION_STOP_WINDOW_ENDED,
     EXPORT_REFUSE_ABOVE_DEVICE_MAXIMUM,
     EXPORT_REFUSE_BELOW_DEVICE_MINIMUM,
@@ -1071,6 +1072,7 @@ def start_continues_previous_window(
     last_stop_reason: str | None,
     last_stop_at: datetime | None,
     last_campaign_end_at: datetime | None = None,
+    allow_after_stage_a_hold: bool = False,
 ) -> bool:
     """Return whether a start continues the previous own run into the next window.
 
@@ -1093,6 +1095,14 @@ def start_continues_previous_window(
     any other reason and a power increase in the same window stay under the
     cooldown.
 
+    **Opt-in exception (``allow_after_stage_a_hold``, default off).** A run that
+    ended with ``stage_a_hold`` and is re-published in the *same* window in the
+    same direction is not flapping either: the stop was a plan revision, not a
+    fault. With the keyword set, a start qualifies when it moves the battery in
+    the same direction as the last own start, the last own stop came after that
+    start with reason ``stage_a_hold``, and the start is in the same window as
+    the last start. Any other stop reason and a reversal stay under the cooldown.
+
     **A campaign that genuinely ended is not flapping either (#3084).** When the
     last campaign-scoped end (``last_campaign_end_at``) came after the last start,
     the next campaign's planned charge row starts in the same direction whatever
@@ -1110,7 +1120,11 @@ def start_continues_previous_window(
         return True
     if last_start_at is None or last_stop_at is None or last_start_window_end is None:
         return False
-    if last_stop_reason != EXECUTION_STOP_WINDOW_ENDED or last_stop_at < last_start_at:
+    if last_stop_at < last_start_at:
+        return False
+    if allow_after_stage_a_hold and last_stop_reason == EXECUTION_STOP_STAGE_A_HOLD:
+        return quarter_window(now)[1] == last_start_window_end
+    if last_stop_reason != EXECUTION_STOP_WINDOW_ENDED:
         return False
     return quarter_window(now)[0] == last_start_window_end
 

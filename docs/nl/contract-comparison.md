@@ -96,6 +96,10 @@ bandbreedte voor dit verzonnen huishouden, geen voorspelling voor het jouwe.
 - **Energiebelasting 2027.** Het niveau voor 2027 is onbevestigd tot de stemming in de
   Eerste Kamer op 2026-12-15. Het wordt als onbevestigd getoond; volg de status in de
   tariefregels en niet deze pagina.
+- **Dubbele energiebelasting op de batterij.** De correctie voor een thuisbatterij die
+  dubbel belast wordt is alleen een invoer van de vergelijking
+  (`battery_double_tax_correction_eur`). De service geeft hem nog niet door, dus hij
+  is hier 0, en het financiële dagresultaat bevat hem ook niet.
 - **Bonussen hebben voorwaarden.** Een bonus telt alleen mee als je de voorwaarde hebt
   bevestigd (zie hieronder). Anders blijft hij buiten de bandbreedte.
 - **Resultaten per contract zijn bandbreedtes.** Ze zijn geen aanbeveling.

@@ -98,29 +98,44 @@ def parse_days(text: str) -> list[date]:
     return days
 
 
-def profile_options(registry: Any, supplier: str, contract: str) -> Any:
-    """``TariffOptions`` with the registry profile terms (excl. VAT) per period.
-
-    Mirrors ``registry_notice.profile_terms_excl_vat`` (which needs Home
-    Assistant) for the confirmed components of every profile of the contract.
-    """
+def _profile_terms(
+    registry: Any, supplier: str, contract: str, allow_unconfirmed_markup: bool
+) -> tuple[list[tuple], bool]:
+    """Profile term rows plus whether an unconfirmed markup was counted."""
     reg = _integration("ems.tariffs.registry")
     calc = _integration("ems.tariffs.calculator")
-    fio = _integration("ems.tariffs.from_options")
     rules = _integration("ems.tariffs.rules")
     vat = float(rules.DUTCH_RULES.vat.value or 0.0)
     rows = []
+    assumed = False
+    had_markup = False
     for p in sorted(registry.profiles, key=lambda x: x.valid_from):
         if p.supplier_id != supplier or p.contract_id != contract:
             continue
         margin = comp_sum = fee = fixed = 0.0
+        markups = [c for c in p.components if c.kind == "purchase_markup"]
+        if not markups and had_markup:
+            raise ScenarioError(
+                f"purchase_markup absent in profile {p.valid_from.isoformat()}; "
+                "an earlier profile of the contract carried one"
+            )
+        had_markup = had_markup or bool(markups)
+        for c in markups:
+            if c.value is None or not (c.confirmed or allow_unconfirmed_markup):
+                raise ScenarioError(
+                    f"purchase_markup unconfirmed in profile "
+                    f"{p.valid_from.isoformat()}; pass allow_unconfirmed_markup "
+                    "to price it as an assumption"
+                )
+            assumed = assumed or not c.confirmed
+            margin += c.value / (1.0 + vat) if c.incl_vat else c.value
         for c in p.components:
-            if not c.confirmed or c.value is None:
+            # Production (``registry_notice.profile_terms_excl_vat``) skips an
+            # unconfirmed component, so every other kind keeps that rule.
+            if c.kind == "purchase_markup" or not c.confirmed or c.value is None:
                 continue
             kind = reg.direction_of(c.kind)
-            if c.kind == "purchase_markup":
-                margin += c.value / (1.0 + vat) if c.incl_vat else c.value
-            elif kind in ("compensation", "conditional_bonus"):
+            if kind in ("compensation", "conditional_bonus"):
                 if c.unit in (calc.FRACTION_UNIT, "fraction"):
                     continue
                 comp_sum += c.value
@@ -133,11 +148,39 @@ def profile_options(registry: Any, supplier: str, contract: str) -> Any:
         )
     if not rows:
         raise ScenarioError("no registry profile for the supplier and contract")
+    return rows, assumed
+
+
+def _options_from_rows(rows: list[tuple]) -> Any:
+    fio = _integration("ems.tariffs.from_options")
+    rules = _integration("ems.tariffs.rules")
     return fio.TariffOptions(
         rules_from=rules.DUTCH_RULES.netting_ends,
         automatic_rules=True,
         profile_terms=tuple(rows),
     )
+
+
+def profile_options(
+    registry: Any,
+    supplier: str,
+    contract: str,
+    *,
+    allow_unconfirmed_markup: bool = False,
+) -> Any:
+    """``TariffOptions`` with the registry profile terms (excl. VAT) per period.
+
+    Mirrors ``registry_notice.profile_terms_excl_vat`` (which needs Home
+    Assistant) for the confirmed components of every profile of the contract.
+    Production lists an unconfirmed, valueless or absent ``purchase_markup`` as
+    missing (``missing_mandatory_kinds``), so by default this raises
+    ``ScenarioError`` instead of silently using margin 0. With
+    ``allow_unconfirmed_markup`` an unconfirmed markup is counted at its stored
+    value (an assumption, not a production price); a valueless or absent one
+    still raises.
+    """
+    rows, _ = _profile_terms(registry, supplier, contract, allow_unconfirmed_markup)
+    return _options_from_rows(rows)
 
 
 def assert_regimes(starts_real: list[datetime], starts_shifted: list[datetime]) -> None:
@@ -387,13 +430,17 @@ def run_regime_replay(
     contract: str = "dynamic",
     time_limit_s: float = DEFAULT_TIME_LIMIT_S,
     regimes: tuple[str, ...] = REGIMES,
+    allow_unconfirmed_markup: bool = False,
 ) -> dict[str, Any]:
     a = assumptions
     if not regimes or not set(regimes) <= set(REGIMES):
         raise ScenarioError("regimes must be a non-empty subset of the gate regimes")
     hours = build_hours(dump, days)
     registry = _integration("ems.tariffs.registry").load_bundled()
-    options = profile_options(registry, supplier, contract)
+    rows, assumed = _profile_terms(
+        registry, supplier, contract, allow_unconfirmed_markup
+    )
+    options = _options_from_rows(rows)
     real = [h.start for h in hours]
     shifted = [s + timedelta(days=DATE_SHIFT_DAYS) for s in real]
     assert_regimes(real, shifted)
@@ -472,7 +519,11 @@ def run_regime_replay(
         for regime in regimes
         for e in explain(regime, traces[regime], rec_own, rec_at[regime])
     ]
-    return {"hourly_rows": table, "explanation": explanation}
+    return {
+        "hourly_rows": table,
+        "explanation": explanation,
+        "markup_basis": "unconfirmed_assumed" if assumed else "confirmed",
+    }
 
 
 def selected_regimes(force_regime: str) -> tuple[str, ...]:
@@ -518,6 +569,12 @@ def parser() -> argparse.ArgumentParser:
         default="both",
         help="regime(s) that get an LP replay (default: both)",
     )
+    p.add_argument(
+        "--allow-unconfirmed-markup",
+        action="store_true",
+        help="price an unconfirmed purchase_markup as an assumption "
+        "(results.markup_basis = unconfirmed_assumed)",
+    )
     p.add_argument("--time-limit-s", type=float, default=DEFAULT_TIME_LIMIT_S)
     asm.add_arguments(p)
     p.set_defaults(forecast_source="perfect")
@@ -542,6 +599,7 @@ def main(argv: list[str] | None = None) -> int:
             contract=ns.contract,
             time_limit_s=ns.time_limit_s,
             regimes=regimes,
+            allow_unconfirmed_markup=ns.allow_unconfirmed_markup,
         )
         text = json.dumps(assumptions, indent=2, sort_keys=True) + "\n"
         payload = {

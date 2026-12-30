@@ -404,6 +404,9 @@ async def live_targets(
             export_campaign_min_kwh=export_campaign_min(
                 getattr(coord.config, "export_campaign_min_kwh", 0.0)
             ),
+            suppress_charge_near_full=bool(
+                getattr(coord.config, "plan_rows_suppress_charge_near_full", False)
+            ),
         )
         # #4400: a completed LP cycle is a publication, also one without a target
         # (no row for any quarter). A failed or own-mode cycle is not.

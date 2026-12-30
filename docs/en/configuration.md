@@ -530,7 +530,7 @@ technical settings, which now live on **Advanced**.
 | `supplier_terms` | Confirm your supplier terms | `confirm_profile`, `confirmed_conditions`, `confirm_*` and `override_*` per component |
 | `supplier_terms_next` | Confirm your next supplier terms | The same fields (`confirm_profile`, `confirmed_conditions`, `confirm_*`, `override_*`) for the upcoming profile, so it is confirmed before its start date; each purchase markup and fixed fee override has an incl. VAT switch (also on the supplier terms step) |
 | `supplier_advanced` | Statutory values - override only (menu entry: Supplier: statutory values) | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update`, `clear_energy_tax_eur_kwh`, `clear_export_tax_refund_eur_kwh`, `clear_export_floor_eur_kwh`, `clear_feed_in_fee_eur_kwh` (tick and save to clear the stored value; leaving a field empty keeps it) |
-| `economics` | Trading and battery economics (menu entry: Supplier: trading and economics) | `max_export_kw`, `grid_connection_a_per_phase`, `grid_phase_power_entity_l1`, `grid_phase_power_entity_l2`, `grid_phase_power_entity_l3`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur`, `battery_investment_require_configured` (show an unset battery investment as unknown in the finance figures instead of 11,000 / 1,250 euro, default off; no effect on the plan), `battery_residual_value_percent`, `battery_expected_life_cycles` (technical life, wear divisor, default 10000; wins over the legacy `battery_warranty_cycles`), `battery_warranty_cycles`, `calendar_life_years` (calendar life, default 15), `marginal_wear_floor` (lowest marginal wear factor, default 0.25), `battery_wear_basis` (wear basis: current (default), marginal or throughput-bound), `dwell_run_shift` (let a cut charge run start a quarter earlier, default off), `financial_hold_between_charges` (write the held SoC in a hold of at least two quarters between two charges instead of keeping the remembered reserve level, default on; off keeps the remembered level), `clear_max_export_kw`, `clear_grid_connection_a_per_phase`, `clear_battery_investment_eur`, `clear_battery_subsidy_eur`, `clear_other_one_time_credit_eur`, `clear_battery_investment_date`, `clear_boiler_investment_eur`, `clear_pv_investment_eur`, `clear_heat_pump_investment_eur` (tick and save to clear the stored value; leaving a field empty keeps it), `clear_grid_phase_power_entity_l1`, `clear_grid_phase_power_entity_l2`, `clear_grid_phase_power_entity_l3` |
+| `economics` | Trading and battery economics (menu entry: Supplier: trading and economics) | `max_export_kw`, `grid_connection_a_per_phase`, `grid_phase_power_entity_l1`, `grid_phase_power_entity_l2`, `grid_phase_power_entity_l3`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur`, `battery_investment_require_configured` (show an unset battery investment as unknown in the finance figures instead of 11,000 / 1,250 euro, default off; no effect on the plan), `battery_residual_value_percent`, `battery_expected_life_cycles` (technical life, wear divisor, default 10000; wins over the legacy `battery_warranty_cycles`), `battery_warranty_cycles`, `calendar_life_years` (calendar life, default 15), `marginal_wear_floor` (lowest marginal wear factor, default 0.25), `battery_wear_basis` (wear basis: current (default), marginal or throughput-bound), `dwell_run_shift` (let a cut charge run start a quarter earlier, default off), `financial_hold_between_charges`, `named_refusal_no_open_quarter` (write the held SoC in a hold of at least two quarters between two charges instead of keeping the remembered reserve level, default on; off keeps the remembered level), `clear_max_export_kw`, `clear_grid_connection_a_per_phase`, `clear_battery_investment_eur`, `clear_battery_subsidy_eur`, `clear_other_one_time_credit_eur`, `clear_battery_investment_date`, `clear_boiler_investment_eur`, `clear_pv_investment_eur`, `clear_heat_pump_investment_eur` (tick and save to clear the stored value; leaving a field empty keeps it), `clear_grid_phase_power_entity_l1`, `clear_grid_phase_power_entity_l2`, `clear_grid_phase_power_entity_l3` |
 | `advanced` | Advanced: learned values (menu entry: Advanced: learned and overrides) | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, `netting_ytd_balance_kwh`, plus the source and override fields of the control and sensor settings |
 
 **You confirm** your contract data on `supplier` and `supplier_terms`. **Automatic** are the
@@ -703,6 +703,50 @@ The inverter's own 10 % discharge cutoff and the inverter registers are never ch
 
 A too high minimum also suppresses small, economic exports. Only the published export target changes: the reserve floor, the inverter's own 10 % discharge cutoff and the inverter registers are never changed.
 
+### Open a row for a published grid charge (`open_row_for_published_grid_charge`)
+
+**Default: off.** Advanced options. Mode: off by default (option open_row_for_published_grid_charge).
+
+| | |
+|---|---|
+| **OFF** | As before: when the boundary refresh leaves no schedule row for the running quarter, no quarter opens and the planned grid charge is filed as `no_schedule_row`. |
+| **ON** | When the published target is an executable `grid_charge` covering now and the frozen schedule has no executable row for it, one row is admitted from that same target. SoC headroom and the safety guards still decide whether it starts and name a refusal if not. |
+
+Reserve floor, the inverter's own 10 % discharge cutoff and the inverter registers are never changed.
+
+### Keep a run through a revision within one SoC step (`execution_carry_within_soc_step`)
+
+**Default: off.** Advanced options. Mode: off by default (option execution_carry_within_soc_step).
+
+| | |
+|---|---|
+| **OFF** | As before: when the next publication no longer re-affirms a carried charge run (for example the target flips from 0.387 to 0.29 kWh and the window moves), the run ends with `stage_a_hold`. |
+| **ON** | A published target of the same intent whose energy differs from the run's by less than one SoC step (0.4 % of the configured battery capacity) and whose window starts no later than one quarter after the run's window end keeps the run; its accepted figures are not changed. A larger revision, a change of direction, a withdrawn target and an unknown battery capacity behave as before. |
+
+The inverter's own 10 % discharge cutoff and the inverter registers are never changed.
+
+### No small grid charge near a full battery (`plan_rows_suppress_charge_near_full`)
+
+**Default: off.** Advanced options. Mode: off by default (option plan_rows_suppress_charge_near_full).
+
+| | |
+|---|---|
+| **OFF** | As before: the plan rows are exactly what the planner derived. |
+| **ON** | A grid_charge row of at most 0.5 kWh grid energy becomes a plain hold row (reason `grid_charge_below_headroom`) while the battery headroom, (100 - SoC) / 100 x capacity, is 1.0 kWh or less. Once suppressing, it continues until the headroom reaches 1.25 kWh, so SoC steps of 0.4 % do not toggle the row. An unknown battery capacity or SoC suppresses nothing. |
+
+The optimiser is not changed; only the rows derived from the finished plan. The inverter's own 10 % discharge cutoff and the inverter registers are never changed.
+
+### Restart after a plan hold without cooldown (`start_cooldown_after_stage_a_hold_exempt`)
+
+**Default: off.** Advanced options. Mode: off by default (option start_cooldown_after_stage_a_hold_exempt).
+
+| | |
+|---|---|
+| **OFF** | As before: a start after an own stop is refused with `cooldown` for up to 900 s, except after a `window_ended` stop in the next window. |
+| **ON** | A start in the same direction in the same quarter window after a stop with reason `stage_a_hold` is not refused by the cooldown. A reversal of direction, a power increase and any other stop reason stay under the cooldown. |
+
+The inverter's own 10 % discharge cutoff and the inverter registers are never changed.
+
 ### Running quarter export row (`export_running_quarter_row`)
 
 **Default: on (emergency off-switch).** Advanced options. A stored configuration without the key counts as on; an explicit off restores the beta.117 behaviour. Needs `execution_single_authority`.
@@ -735,6 +779,17 @@ Nothing is written to the inverter either way.
 | **ON** | When the frozen schedule, admitted before the boundary, already holds an executable row that starts exactly at the boundary, the boundary tick acts on it at once (no extra stop and start pair). Without such a row the tick still waits for the refresh. |
 
 The inverter's own 10 % discharge cutoff and the inverter registers are never changed. See the diagnostics page for the cause.
+
+### Learned base without airco (`learned_base_subtract_airco`)
+
+**Default: off** (`DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO = False`). Advanced options.
+
+| | |
+|---|---|
+| **OFF** | As before: the learned base load (forecast, learner buckets, measured baseline) is the house reading minus the EV only, so airco energy sits inside the base. |
+| **ON** | With a device in the `airco` role, the airco sub-meter energy is subtracted per quarter as well, like the EV. A quarter without an airco sample is left out, never counted as zero. The `baseline_definition` of forecast snapshots gets the suffix `+airco`. |
+
+The record-quality counters (`baseline_valid_count`, `baseline_total_kwh`) stay EV-only in both states. Nothing is written to the inverter.
 
 ### Serialize control writes (`serialize_control_writes`)
 
