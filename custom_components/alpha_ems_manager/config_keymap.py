@@ -177,6 +177,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "execution_open_row_refresh",
         "export_running_quarter_row",
         "financial_hold_between_charges",
+        "named_refusal_no_open_quarter",
         "deadman_review_after_stop_guard",
         "execution_safe_start_order",
         "boiler_release_on_gate_close",

@@ -276,6 +276,7 @@ from .const import (
     CONF_MARGINAL_WEAR_FLOOR,
     CONF_MAX_EXPORT_KW,
     CONF_MIN_CHARGE_NET_BENEFIT_EUR,
+    CONF_NAMED_REFUSAL_NO_OPEN_QUARTER,
     CONF_NETTING_BASELINE_DATE,
     CONF_NETTING_BASELINE_KWH,
     CONF_NETTING_PERIOD_START_DAY,
@@ -389,6 +390,7 @@ from .const import (
     DEFAULT_INVERTER_MODEL,
     DEFAULT_MARGINAL_WEAR_FLOOR,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
+    DEFAULT_NAMED_REFUSAL_NO_OPEN_QUARTER,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
     DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL,
@@ -621,6 +623,7 @@ from .const import (
     REASON_VOCABULARY_CAMPAIGN_END,
     REASON_VOCABULARY_QUARTER_COMPLETION,
     REASON_VOCABULARY_RUN_STOP,
+    REFUSAL_QUARTER_NOT_OPENED,
     REFUSE_MODE_NOT_ACTIVE,
     RESERVE_DECISION_LOG_MAX,
     RETENTION_GATE_NO_PV,
@@ -2373,6 +2376,8 @@ class SourceConfig:
     dwell_run_shift: bool
     #: #5058: hold between two charges writes the held SoC (default on).
     financial_hold_between_charges: bool
+    #: #5100: name the refusal when a published grid_charge target opens no quarter.
+    named_refusal_no_open_quarter: bool
     allow_battery_export: bool
     #: What the battery cost, what came back, and when it was bought. beta.42.
     #:
@@ -2674,6 +2679,12 @@ class SourceConfig:
                 value(
                     CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
                     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
+                )
+            ),
+            named_refusal_no_open_quarter=bool(
+                value(
+                    CONF_NAMED_REFUSAL_NO_OPEN_QUARTER,
+                    DEFAULT_NAMED_REFUSAL_NO_OPEN_QUARTER,
                 )
             ),
             allow_battery_export=bool(
@@ -14927,6 +14938,67 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         del self._control_events[MAX_CONTROL_EVENTS_REPORTED:]
 
+    @callback
+    def _note_quarter_not_opened(self, now: datetime) -> None:
+        """Name a published executable grid_charge target that opened no quarter.
+
+        #5100, diagnostics only: files ``quarter_not_opened`` (plan id, window,
+        SoC) in the control events and the dispatch gap record, in addition to
+        the bare ``no_commands`` / advisory token (once per quarter and plan).
+        Nothing here changes a write; never raises.
+        """
+        try:
+            if not getattr(self.config, "named_refusal_no_open_quarter", True):
+                return
+            if self._quarter is not None:
+                return
+            for target in self.execution_targets or ():
+                for row in target.get("quarter_schedule") or ():
+                    start = dt_util.parse_datetime(str(row.get("start")))
+                    end = dt_util.parse_datetime(str(row.get("end")))
+                    if start is None or end is None or not start <= now < end:
+                        continue
+                    if float(row.get("grid_authorised_kwh") or 0.0) <= 0.0:
+                        continue
+                    if any(
+                        g.get("kind") == "quarter_not_opened"
+                        and g.get("quarter_start") == start.isoformat()
+                        and g.get("plan_id") == target.get("plan_id")
+                        for g in self._dispatch_gap_records
+                    ):
+                        return
+                    soc = self._read_soc_percent()
+                    self._control_events.insert(
+                        0,
+                        {
+                            "at": now.isoformat(),
+                            "state": REFUSAL_QUARTER_NOT_OPENED,
+                            "inhibit_reason": None,
+                            "refusal": REFUSAL_QUARTER_NOT_OPENED,
+                            "branch": "refresh",
+                            "plan_id": target.get("plan_id"),
+                            "window_start": target.get("window_start"),
+                            "window_end": target.get("window_end"),
+                            "soc_percent": soc,
+                        },
+                    )
+                    del self._control_events[MAX_CONTROL_EVENTS_REPORTED:]
+                    self._note_dispatch_gap(
+                        {
+                            "kind": "quarter_not_opened",
+                            "at": now.isoformat(),
+                            "reason": REFUSAL_QUARTER_NOT_OPENED,
+                            "quarter_start": start.isoformat(),
+                            "plan_id": target.get("plan_id"),
+                            "window_start": target.get("window_start"),
+                            "window_end": target.get("window_end"),
+                            "soc_percent": soc,
+                        }
+                    )
+                    return
+        except Exception:  # diagnostics must never stop the refresh
+            _LOGGER.debug("Quarter-not-opened record failed", exc_info=True)
+
     def _start_refusal_reason(
         self, live_intent: Any, setpoint: Any, command: Any
     ) -> str:
@@ -25999,6 +26071,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Diagnostics are rarely captured at the moment production moved, so a
         # download taken later has to be able to reconstruct the quarter rather
         # than only describe the instant it was taken.
+        # **Nothing is sent and no quarter is open**: say so by name when a published
+        # executable grid_charge target covers now (#5100, diagnostics only).
+        if not commands:
+            self._note_quarter_not_opened(now)
         stage_b["controller"] = self._controller_block(setpoint, now)
         self._record_dispatch_start_sample(
             snapshot, now, cadence=CADENCE_QUARTER_REFRESH

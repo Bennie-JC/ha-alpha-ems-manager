@@ -187,6 +187,7 @@ from .const import (
     CONF_MIN_CHARGE_NET_BENEFIT_EUR,
     CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_NAME,
+    CONF_NAMED_REFUSAL_NO_OPEN_QUARTER,
     CONF_NETTING_BASELINE_DATE,
     CONF_NETTING_BASELINE_KWH,
     CONF_NETTING_PERIOD_START_DAY,
@@ -318,6 +319,7 @@ from .const import (
     DEFAULT_MANAGED_BACKUP_RESERVE,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
+    DEFAULT_NAMED_REFUSAL_NO_OPEN_QUARTER,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
@@ -1742,6 +1744,13 @@ def _economics_schema(
                 default=current(
                     CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
                     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_NAMED_REFUSAL_NO_OPEN_QUARTER,
+                default=current(
+                    CONF_NAMED_REFUSAL_NO_OPEN_QUARTER,
+                    DEFAULT_NAMED_REFUSAL_NO_OPEN_QUARTER,
                 ),
             ): selector.BooleanSelector(),
             # **Optional, and that is the whole of their semantics.** These four are

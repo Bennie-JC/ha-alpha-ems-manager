@@ -56,6 +56,7 @@ from custom_components.alpha_ems_manager.const import (
     CHARGE_NOT_STARTED_NO_SOC_HEADROOM,
     EXECUTION_STOP_STAGE_A_HOLD,
     EXECUTION_STOP_WINDOW_ENDED,
+    REFUSAL_QUARTER_NOT_OPENED,
     STOP_SCOPE_ROW,
 )
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
@@ -290,6 +291,59 @@ async def test_sequence_opens_no_quarter_and_names_no_schedule_row(
         "06:00",
         "06:15",
         "06:30",
+    ]
+
+
+async def test_named_refusal_quarter_not_opened_in_addition_to_bare_token(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """#5100 AC-1/AC-6: the event names ``quarter_not_opened`` next to the old one."""
+    replay = await _replay(hass, config_data, frank, live_surface, monkeypatch)
+    assert replay.coordinator.config.named_refusal_no_open_quarter is True
+    monkeypatch.setattr(replay.coordinator, "_read_soc_percent", lambda: 98.4)
+    await _sequence_to_0630_25(replay)
+    events = replay.coordinator._control_events
+    named = [e for e in events if e["refusal"] == REFUSAL_QUARTER_NOT_OPENED]
+    assert named
+    assert named[0]["plan_id"] == "q0630b"
+    assert named[0]["soc_percent"] == 98.4
+    assert named[0]["window_start"] and named[0]["window_end"]
+    # The bare refusal of the safety decision stays, the named one is added.
+    assert [e for e in events if e["refusal"] == "nothing_to_command"]
+    gaps = [
+        r
+        for r in replay.coordinator.dispatch_gap_report
+        if r["kind"] == "quarter_not_opened"
+    ]
+    assert gaps and gaps[0]["plan_id"] == "q0630b"
+    assert not [c for c in live_surface.calls if float(c.data["value"]) < 0.0]
+
+
+async def test_named_refusal_option_off_records_only_the_bare_token(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    replay = await _replay(hass, config_data, frank, live_surface, monkeypatch)
+    replay.coordinator.config = dataclasses.replace(
+        replay.coordinator.config, named_refusal_no_open_quarter=False
+    )
+    await _sequence_to_0630_25(replay)
+    refusals = [e["refusal"] for e in replay.coordinator._control_events]
+    assert REFUSAL_QUARTER_NOT_OPENED not in refusals
+    assert "nothing_to_command" in refusals
+    assert not [
+        r
+        for r in replay.coordinator.dispatch_gap_report
+        if r["kind"] == "quarter_not_opened"
     ]
 
 
