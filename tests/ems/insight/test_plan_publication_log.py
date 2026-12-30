@@ -87,6 +87,53 @@ def test_ac1_keeps_newest_limit_in_order():
     assert ids == [f"c-{i}" for i in range(3, PUBLICATION_LIMIT + 3)]
 
 
+def test_plan_rows_publication_marker_after_overflow():
+    log = PlanPublicationLog()
+    for i in range(PUBLICATION_LIMIT + 1):
+        log.record(NOW, _targets(2, tag=str(i)), _rows(2 + i % 2))
+    data = log.as_dict()
+    assert data["order"] == "oldest_first"
+    assert data["plan_rows_publication_index"] == len(data["publications"]) - 1
+    assert data["plan_rows_digest"] == data["publications"][-1]["digest"]
+    assert list(data)[:5] == [
+        "schema",
+        "limit",
+        "rows_limit",
+        "plan_rows",
+        "publications",
+    ]
+
+
+def test_plan_rows_publication_marker_empty_and_duplicate():
+    log = PlanPublicationLog()
+    data = log.as_dict()
+    assert data["plan_rows_publication_index"] is None
+    assert data["plan_rows_digest"] is None
+    assert data["plan_rows"] == []
+    log.record(NOW, _targets(), _rows())
+    log.record(NOW, _targets(), _rows())
+    data = log.as_dict()
+    assert data["plan_rows_publication_index"] == 0
+    assert data["plan_rows_digest"] == data["publications"][0]["digest"]
+
+
+def test_plan_rows_publication_marker_survives_trimming():
+    log = PlanPublicationLog()
+    long = "r" * 500
+    for i in range(PUBLICATION_LIMIT):
+        log.record(
+            NOW,
+            _targets(PLAN_ROWS_LIMIT, tag=str(i) + "z" * 200, reason=long),
+            _rows(PLAN_ROWS_LIMIT),
+        )
+    data = log.as_dict()
+    assert data["publications"][0]["targets"][0].get("truncated") is True
+    assert data["plan_rows_publication_index"] == PUBLICATION_LIMIT - 1
+    assert data["plan_rows_digest"] == data["publications"][-1]["digest"]
+    assert data["order"] == "oldest_first"
+    assert len(json.dumps(data)) <= MAX_SERIALISED_CHARS
+
+
 def test_ac2_identical_content_records_once():
     log = PlanPublicationLog()
     assert log.record(NOW, _targets(), _rows()) is True

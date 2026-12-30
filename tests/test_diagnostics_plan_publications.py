@@ -86,7 +86,16 @@ def _paths(value, prefix: str) -> set[str]:
 
 def test_block_has_documented_top_level_fields() -> None:  # AC-1
     block = _plan_publications_block(_coord(_full_log()))
-    assert set(block) == {"schema", "limit", "rows_limit", "plan_rows", "publications"}
+    assert set(block) == {
+        "schema",
+        "limit",
+        "rows_limit",
+        "plan_rows",
+        "publications",
+        "order",
+        "plan_rows_publication_index",
+        "plan_rows_digest",
+    }
     assert len(block["publications"]) == PUBLICATION_LIMIT
     assert len(block["plan_rows"]) == PLAN_ROWS_LIMIT
 
