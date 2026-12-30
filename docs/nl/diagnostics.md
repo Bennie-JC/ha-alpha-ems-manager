@@ -301,7 +301,8 @@ van ons was of de stop niet te verifiëren was.
 | `limited_by` | Gesorteerde begrenzingen van het kwartier, `[]` zonder |
 
 De stop-tick staat ook in `stage_b.physical_decisions` met `stop_reason` gelijk aan dezelfde
-reden; andere regels houden `stop_reason: null`.
+reden, die nooit leeg is (`timer_expired_no_extension` voor een verlopen dead-man-timer zonder
+verlenging, `unspecified` als er geen reden was opgegeven); andere regels houden `stop_reason: null`.
 
 ⚠️ Dit is **per sessie**. Een herstart wist het, met opzet: een bewaarde bewering over een
 sessie die niet meer draait, zou een verouderd feit zijn dat zich voordoet als een actueel

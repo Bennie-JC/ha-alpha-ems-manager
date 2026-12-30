@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager import activity as activity_module
+from custom_components.alpha_ems_manager import coordinator as coordinator_module
 from custom_components.alpha_ems_manager.alphaess_device import (
     BOOLEAN_EXECUTION_OWNER,
     SENSOR_DISPATCH_START,
@@ -23,10 +25,12 @@ from custom_components.alpha_ems_manager.const import (
     EXECUTION_STOP_REASONS,
     EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION,
     EXECUTION_STOP_UNSPECIFIED,
+    EXECUTION_VERIFY_DISPATCH_INACTIVE,
     EXECUTION_WITHDRAWAL_STOP_REASONS,
     STOP_SCOPE_ABORT,
 )
 from custom_components.alpha_ems_manager.coordinator import (
+    DISPATCH_WRITE_FULL,
     DISPATCH_WRITE_STOP_ONLY,
     AlphaEmsCoordinator,
 )
@@ -157,19 +161,20 @@ async def test_reset_without_reason_or_stale_source_records_unspecified(
 
 
 @pytest.mark.parametrize("reason", [None, *NEW_REASONS])
-async def test_abandon_execution_is_identical_for_all_three(
-    hass, config_data, source_entities, frank, live_surface, reason
+async def test_abandon_execution_and_writes_are_identical(
+    hass, config_data, source_entities, frank, live_surface, monkeypatch, reason
 ) -> None:
-    """AC-5: same abort teardown, campaign outcome and latch for each reason."""
+    """AC-5: same abort teardown, campaign outcome, latch and planned writes.
+
+    Expectations are literals taken from the reasonless (``None``) behaviour, so no
+    parametrisation depends on another one.
+    """
     coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
     install(coordinator, quarter_at(10, 45))
     now = local(NORMAL, 10, 50)
     coordinator._abandon_execution(now, reason)
     closed = coordinator._closed_campaign or {}
-    outcome = closed.get("outcome")
-    # Baseline recorded for ``None``: partial or no terminal at all.
-    baseline = _baseline.setdefault("outcome", outcome)
-    assert outcome == baseline
+    assert closed.get("outcome") == "partial"
     assert coordinator.store.execution_record is None
     assert coordinator._plan is None
     assert coordinator._quarter is None
@@ -177,4 +182,89 @@ async def test_abandon_execution_is_identical_for_all_three(
     assert coordinator._last_own_stop == (reason, now)
 
 
-_baseline: dict[str, object] = {}
+@pytest.mark.parametrize("reason", [None, *NEW_REASONS])
+async def test_planned_writes_are_identical(
+    hass, config_data, source_entities, frank, live_surface, monkeypatch, reason
+) -> None:
+    """AC-5: the writes a verified reset sends do not depend on the reason."""
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    install(coordinator, quarter_at(10, 45))
+    execute = AsyncMock()
+    monkeypatch.setattr(coordinator_module, "async_execute", execute)
+    await _stop_with(coordinator, monkeypatch, reason)
+    sent = [
+        tuple(step.entity_id for step in call.args[1])
+        for call in execute.call_args_list
+    ]
+    assert sent == [tuple(s.entity_id for s in coordinator_module.plan_dispatch_stop())]
+
+
+@pytest.mark.parametrize("reason", NEW_REASONS)
+async def test_close_campaign_gives_the_reasonless_outcome(
+    hass, config_data, source_entities, frank, live_surface, reason
+) -> None:
+    """The ``_close_campaign`` rung: new reasons close ``partial``, like ``None``."""
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    install(coordinator, quarter_at(10, 45))
+    coordinator._close_campaign(local(NORMAL, 10, 50), reason)
+    closed = coordinator._closed_campaign
+    assert closed["outcome"] == "partial"
+    assert closed["reason"] == reason
+
+
+async def _stop_with(coordinator, monkeypatch, reason, *, via_refresh=False):
+    monkeypatch.setattr(coordinator, "_staged_write_landed", lambda *a, **k: True)
+    steps = coordinator_module.plan_dispatch_stop()
+    coordinator._pending_commands = steps
+    coordinator._pending_stage_one = steps
+    coordinator._pending_stage_two = ()
+    coordinator._pending_verify = EXECUTION_VERIFY_DISPATCH_INACTIVE
+    coordinator._pending_verify_stage_two = None
+    coordinator._pending_is_reset = True
+    coordinator._pending_is_emergency = False
+    if not via_refresh:
+        coordinator._pending_stop_reason = reason
+    coordinator._pending_stop_authority = DISPATCH_WRITE_FULL
+    coordinator._pending_activates = False
+    report = {
+        "authorization": {"authorized": True},
+        "commands_planned": len(steps),
+        "execution": {"power": {}, "result": {}},
+    }
+    await coordinator._async_dispatch(report, dt_util.now())
+
+
+async def test_stale_marker_reason_reaches_a_recorded_stop(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """AC-2/AC-3: the reason the real refresh sets is what the recording stores.
+
+    A pure stale-marker release verifies nothing (``verify`` is ``None``), so the
+    refresh itself files no entry. This test takes the pending state the real
+    refresh produced and runs the recording site (``_async_dispatch``) with a
+    verified-inactive stop, the only way that site is reached with a stale source.
+    """
+    from custom_components.alpha_ems_manager.const import CONTROL_MODE_TRIAL
+
+    from .test_control_modes import set_mode
+
+    coordinator = setup_integration.runtime_data
+    await set_mode(hass, CONTROL_MODE_TRIAL)
+    hass.states.async_set(BOOLEAN_EXECUTION_OWNER, "on")
+    hass.states.async_set(SENSOR_DISPATCH_START, "0")
+    await hass.async_block_till_done()
+    report = await step_once(hass, coordinator, live_surface)
+    boundary = (report.get("execution") or {}).get("write_boundary") or {}
+    assert boundary.get("source") == "stale_marker_release", boundary
+    assert coordinator._pending_stop_reason == EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION
+    coordinator._last_stop = None
+    coordinator._recent_stops.clear()
+    monkeypatch.setattr(coordinator_module, "async_execute", AsyncMock())
+    await _stop_with(coordinator, monkeypatch, None, via_refresh=True)
+    assert coordinator.last_stop["reason"] == EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION
+    assert coordinator.recent_stops[-1]["reason"] == (
+        EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION
+    )

@@ -295,7 +295,8 @@ could not be verified.
 | `limited_by` | Sorted clamps that bound the quarter, `[]` when none |
 
 The stop tick also appears in `stage_b.physical_decisions` with `stop_reason` set to the same
-reason; other entries keep `stop_reason: null`.
+reason, which is never empty (`timer_expired_no_extension` for a lapsed dead-man timer with no
+extension, `unspecified` when no reason was given); other entries keep `stop_reason: null`.
 
 ⚠️ This is **session-local**. A restart clears it, deliberately: a retained claim about a
 session that is no longer running would be a stale fact wearing the clothes of a current
