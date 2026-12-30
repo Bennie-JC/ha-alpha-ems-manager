@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `finance_days.recurring_faults` reports an `unclassified` remainder (execution regret minus the stored fault causes, per day, when positive), flagged and annualised like the other causes. Diagnostics only (shadow): no plan, dispatch or stored-row change (#5085, PR #5087).
 - `practice_evidence.discharge_blocks`: one summary per block of consecutive planned discharge/export quarters with planned, executed and shortfall kWh, `ratio`, `passed`, `partial_quarters` and an indicative euro shortfall at the export price (#5090, PR #5092). [shadow]
 - Dispatch read-back mismatch records carry `delta`, `tolerance` and `retry_landed`, diagnostics add `readback_mismatch_max_abs_delta`, and the warning names each failed field with expected and read value; with `dispatch_readback_settle` on, only a landed attempt 2 marks `retry_landed` (#5093, #5094, PR #5095). [shadow]
+- Option `learned_base_subtract_airco` (advanced page, default off): the legacy learned base (`DayRecord.baseline_at`: forecast, learner buckets, measured baseline) also subtracts the `airco` role energy per quarter, like the EV; `baseline_definition` gets `+airco` when on. New default: `DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO = False`; because the advanced form freezes defaults on submit, the coordinator must give the key `learned_base_subtract_airco` explicitly when switching it on. Off: behaviour and executed plan unchanged (#5136).
 
 ### Changed
 

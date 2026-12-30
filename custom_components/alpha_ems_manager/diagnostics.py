@@ -116,7 +116,10 @@ from .ems.forecast.backtest import build_days, run_backtest
 from .ems.forecast.challenger import MIN_SCORED_STEPS, read_gate
 from .ems.forecast.device_demand import MIN_DAYS
 from .ems.forecast.device_demand_resolve import resolve_device_demand
-from .ems.forecast.device_roles import resolve_device_roles
+from .ems.forecast.device_roles import (
+    learned_base_subtract_roles,
+    resolve_device_roles,
+)
 from .ems.forecast.efficiency_resolve import rejected_estimate
 from .ems.forecast.error_trend import BiasCorrectionState
 from .ems.forecast.load_components import (
@@ -1597,7 +1600,10 @@ async def _forecast_history_report(
         # written under an older value is re-derived while its snapshot and its
         # learning record are both still retained.
         "matcher_version": FORECAST_MATCHER_VERSION,
-        "baseline_definition": baseline_definition(coordinator.config.ev_power_entity),
+        "baseline_definition": baseline_definition(
+            coordinator.config.ev_power_entity,
+            learned_base_subtract_roles(entry_options(coordinator)),
+        ),
         "raw_retention_days": FORECAST_RAW_RETENTION_DAYS,
         "summary_retention_days": FORECAST_SUMMARY_RETENTION_DAYS,
         "max_snapshots_per_target": FORECAST_MAX_SNAPSHOTS_PER_TARGET,

@@ -756,6 +756,17 @@ Er wordt in beide gevallen niets naar de omvormer geschreven.
 
 De eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden nooit gewijzigd. Zie de diagnostiekpagina voor de oorzaak.
 
+### Geleerde basis zonder airco (`learned_base_subtract_airco`)
+
+**Standaard: uit** (`DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO = False`). Geavanceerde opties.
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: de geleerde basislast (voorspelling, leerbuckets, gemeten basislijn) is de huismeting min alleen de EV, dus de airco-energie zit in de basis. |
+| **AAN** | Met een apparaat in de rol `airco` wordt de airco-submeterenergie per kwartier ook afgetrokken, net als de EV. Een kwartier zonder airco-meting valt weg, nooit als nul geteld. De `baseline_definition` van voorspellingssnapshots krijgt het achtervoegsel `+airco`. |
+
+De kwaliteitsteller (`baseline_valid_count`, `baseline_total_kwh`) blijft in beide standen alleen-EV. Er wordt niets naar de omvormer geschreven.
+
 ### Stuurschrijfacties serialiseren (`serialize_control_writes`)
 
 **Standaard: aan.** Geavanceerde opties. Een ontbrekende sleutel telt als aan; alleen een expliciete uit herstelt het oude gedrag.

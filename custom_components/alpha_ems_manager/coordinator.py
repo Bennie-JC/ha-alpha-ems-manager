@@ -793,6 +793,7 @@ from .ems.execution.write_feasibility import (
 )
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.boiler_temp_filter import BoilerTempFilter
+from .ems.forecast.device_roles import learned_base_subtract_roles
 from .ems.forecast.error_trend import ErrorTrend
 from .ems.forecast.inverter_profiles import InverterProfile
 from .ems.forecast.load import (
@@ -17711,17 +17712,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # and the reference day, so building it per target repeated the most
         # expensive part of the refresh -- around 90 ms at a year of history --
         # for no difference in result.
-        inputs = collect_forecast_inputs(records, today)
+        subtract_roles = learned_base_subtract_roles(entry_options(self))
+        inputs = collect_forecast_inputs(records, today, subtract_roles)
         baseline_today = build_forecast(records, today, today, tz, inputs)
         forecast_tomorrow = build_forecast(records, today, tomorrow, tz, inputs)
 
         today_record = self.store.days.get(today)
         if today_record is not None:
             measured_baseline = [
-                today_record.baseline_at(index)
+                today_record.baseline_at(index, subtract_roles)
                 for index in range(today_record.interval_count)
             ]
-            baseline_so_far = today_record.baseline_total_kwh
+            baseline_so_far = today_record.baseline_total_for(subtract_roles)
             measured_so_far = today_record.measured_total_kwh
             ev_so_far = today_record.ev_total_kwh
         else:
@@ -26957,6 +26959,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 confidence_percent=breakdown.percent,
                 confidence=breakdown.as_dict(),
                 ev_power_entity=self.config.ev_power_entity,
+                subtract_roles=learned_base_subtract_roles(entry_options(self)),
             )
         except Exception:
             self._log.warning(
