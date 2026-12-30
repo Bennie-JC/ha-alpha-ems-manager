@@ -282,11 +282,68 @@ def test_insufficient_history_exposes_progress_attributes(complete):
     assert attrs["needed_days"] == MIN_DAYS == 30
 
 
+def _gap_day(index, minutes, reasons=None):
+    return replace(
+        _day(index, complete=False),
+        incomplete_minutes=minutes,
+        incomplete_reasons=reasons,
+    )
+
+
+def test_insufficient_history_lists_incomplete_days_with_their_reason():
+    days = [_day(i) for i in range(3)]
+    days += [
+        _gap_day(3, 40.0, {"measurement_gap": 40.0}),
+        _gap_day(4, 15.0, {"unpriced_quarter": 15.0}),
+        _gap_day(5, 30.0, None),  # sealed before the reasons were stored
+    ]
+    coord = _coordinator(days, config=BATTERY_CONFIG)
+    attrs = payback_attributes(coord, "payback_battery", TODAY)
+    assert attrs["complete_days"] == attrs["sample_days"] == 3
+    assert attrs["needed_days"] == 30
+    assert attrs["incomplete_day_details"] == [
+        {
+            "date": days[i].date,
+            "incomplete_minutes": m,
+            "reason": r,
+            "counts_for_payback": False,
+        }
+        for i, m, r in (
+            (3, 40.0, "measurement_gap"),
+            (4, 15.0, "unpriced_quarter"),
+            (5, 30.0, "unattributed"),
+        )
+    ]
+    # The existing sealed-day integer count keeps its name and meaning.
+    assert attrs["sealed_days"] == 6
+
+
+def test_incomplete_day_details_are_capped_at_the_last_31_days():
+    days = [_gap_day(i, 10.0, {"measurement_gap": 10.0}) for i in range(40)]
+    coord = _coordinator(days, config=BATTERY_CONFIG)
+    details = payback_attributes(coord, "payback_battery", TODAY)[
+        "incomplete_day_details"
+    ]
+    assert len(details) == 31
+    assert details[0]["date"] == days[9].date
+    assert details[-1]["date"] == days[39].date
+
+
+def test_incomplete_day_details_main_cause_is_the_largest_share():
+    days = [_gap_day(0, 50.0, {"unpriced_quarter": 15.0, "measurement_gap": 30.0})]
+    coord = _coordinator(days, config=BATTERY_CONFIG)
+    details = payback_attributes(coord, "payback_battery", TODAY)[
+        "incomplete_day_details"
+    ]
+    assert details[0]["reason"] == "measurement_gap"
+
+
 def test_enough_history_has_a_value_and_no_progress_attributes():
     coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=BATTERY_CONFIG)
     assert payback_reading(coord, "payback_battery", TODAY).value is not None
     attrs = payback_attributes(coord, "payback_battery", TODAY)
     assert "sample_days" not in attrs and "needed_days" not in attrs
+    assert "complete_days" not in attrs and "incomplete_day_details" not in attrs
 
 
 @pytest.mark.parametrize("key", ["payback_battery", PAYBACK_TOTAL_KEY])

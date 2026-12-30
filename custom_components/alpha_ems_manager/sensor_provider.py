@@ -1711,6 +1711,10 @@ def payback_attributes(
         # window), not ``sealed_days``; progress towards the minimum.
         attributes["sample_days"] = one.sample_days
         attributes["needed_days"] = ROI_MIN_SAMPLE_DAYS
+        attributes["complete_days"] = one.sample_days
+        attributes["incomplete_day_details"] = _incomplete_day_details(
+            coordinator, device
+        )
     _add_history_status(
         attributes,
         payback,
@@ -1736,6 +1740,54 @@ def _add_history_status(
         attributes["history_status"] = REASON_INSUFFICIENT_HISTORY
         attributes["history_days_collected"] = days_collected
         attributes["history_days_needed"] = ROI_MIN_SAMPLE_DAYS
+
+
+def payback_day_reasons(day: Any) -> dict[str, float]:
+    """Minutes per cause of an incomplete day; ``{}`` for a complete day.
+
+    Shared by the diagnostics payback window and the payback sensor attributes.
+    Minutes without a stored cause (or a day sealed before causes were stored)
+    count as ``unattributed``.
+    """
+    if day.complete:
+        return {}
+    total = float(day.incomplete_minutes)
+    recorded = dict(getattr(day, "incomplete_reasons", None) or {})
+    rest = total - math.fsum(recorded.values())
+    if rest > 1e-6 or not recorded:
+        recorded["unattributed"] = max(rest, 0.0) if recorded else total
+    return recorded
+
+
+#: Cap of ``incomplete_day_details`` (recorder attribute size).
+INCOMPLETE_DAY_DETAILS_MAX = 31
+
+
+def _incomplete_day_details(coordinator: Any, device: str) -> list[dict[str, Any]]:
+    """The last sealed days with missing minutes and their main cause (display only).
+
+    Same purchase-date filter as ``_counted_complete_days``. ``counts_for_payback``
+    is False for every listed day: a day with any missing minute is not complete.
+    """
+    invested_on = _investment_date(coordinator, device)
+    listed = [
+        d
+        for d in device_realised_days(coordinator, device) or ()
+        if d.incomplete_minutes > 0
+        and (invested_on is None or d.date >= invested_on.isoformat())
+    ]
+    details: list[dict[str, Any]] = []
+    for d in listed[-INCOMPLETE_DAY_DETAILS_MAX:]:
+        reasons = payback_day_reasons(d) or {"unattributed": 0.0}
+        details.append(
+            {
+                "date": d.date,
+                "incomplete_minutes": float(d.incomplete_minutes),
+                "reason": max(reasons, key=lambda r: reasons[r]),
+                "counts_for_payback": False,
+            }
+        )
+    return details
 
 
 def _counted_complete_days(coordinator: Any, device: str) -> int:

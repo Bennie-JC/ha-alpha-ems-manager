@@ -56,7 +56,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5047: fallback card status line and neutral title.
 #: Updated for #5060: the decision card headlines the executed action.
 #: Updated for #5062: reserve lines show the inverter read-back.
-FULL_HASH = "32a28ffab28cc28fd6fae1bb283bde4ff8bcc13906c6f48d2231721242502bf5"
+FULL_HASH = "a27f08fbefb4969367e46410fd2d16510f294568458dc5243cb9795c1606d641"
 
 
 class _Entry:
@@ -1025,6 +1025,40 @@ def test_investment_card_dutch_reason_from_annual_return_reason():
     text = _render(card["content"], {entity: "unknown"}, {entity: attrs})
     assert TITLES["nl"]["payback_reason_insufficient_history"] in text
     assert "insufficient_history" not in text
+
+
+@pytest.mark.parametrize(
+    ("lang", "title"),
+    [("en", "Investment: Battery"), ("nl", "Investering: Batterij")],
+)
+def test_investment_card_shows_complete_days_and_reason_summary(lang, title):
+    card = _card(
+        build_dashboard(
+            FULL, registry_resolver(_all_present(), ENTRY_ID), language=lang
+        ),
+        title,
+    )
+    entity = "sensor.reg_payback_battery"
+    attrs = {
+        "complete_days": 5,
+        "needed_days": 30,
+        "incomplete_day_details": [
+            {"reason": "measurement_gap"},
+            {"reason": "measurement_gap"},
+            {"reason": "unattributed"},
+        ],
+    }
+    text = _render(card["content"], {entity: "unknown"}, {entity: attrs})
+    t = TITLES[lang]
+    line = t["payback_complete_days"].replace("@CD@", "5").replace("@ND@", "30")
+    assert line in text
+    assert f"2 x {t['payback_incomplete_measurement_gap']}" in text
+    assert f"1 x {t['payback_incomplete_unattributed']}" in text
+    assert t["payback_incomplete_unpriced_quarter"] not in text
+    assert "@" not in text
+    # Without the attributes the card shows no progress line.
+    plain = _render(card["content"], {entity: "unknown"}, {entity: {}})
+    assert line not in plain
 
 
 def test_investment_card_unknown_code_shows_published_text():
