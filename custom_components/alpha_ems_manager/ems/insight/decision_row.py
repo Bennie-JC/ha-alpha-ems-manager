@@ -19,7 +19,10 @@ bridge key list was not supplied, so these names stand until it is:
 * minutes below reserve -> ``minutes_below_reserve``
 * lowest SoC -> ``lowest_soc_pct`` (minimum ``soc_end_pct`` of ``quarter_history``)
 * missed euros -> ``missed_eur`` (finance row name); unnecessary euros ->
-  ``unnecessary_eur`` (no stored field supports it: ``None`` / ``no_source``)
+  ``unnecessary_eur`` (no stored field supports it: ``None`` / ``no_source``);
+  cycles flagged as unnecessary by ``cycle_settlement.flag_unnecessary_cycles`` ->
+  ``unnecessary_cycle_count`` / ``_kwh`` / ``_eur`` (record only; ``no_source`` on a
+  day without cycle data)
 * cycles, wear, net result -> ``cycles``, ``wear_eur``, ``net_result_eur``
 * load / PV bias and WAPE -> ``load_forecast_bias_pct``, ``load_forecast_wape_pct``,
   ``pv_forecast_bias_pct``, ``pv_forecast_wape_pct``
@@ -48,6 +51,7 @@ from datetime import datetime
 from typing import Any, Final
 
 from ..assets.battery import BatterySpec
+from .cycle_settlement import flag_unnecessary_cycles
 from .evidence_sections import SECTION_EXECUTION, SECTION_QUARTER_HISTORY
 from .findings import SECTION_FINDINGS
 from .hold_settlement import decode_settlement, encode_settlement
@@ -56,7 +60,7 @@ from .regret_attribution import CATEGORIES, SECTION_ATTRIBUTION, SPLIT_COMPUTED
 from .utilisation import day_utilisation
 from .window_energy import QuarterEnergy, window_energy
 
-SCHEMA: Final = 6
+SCHEMA: Final = 7
 MAX_REASON_CHARS: Final = 48
 #: Settled holds kept per day; the oldest is dropped first.
 MAX_HOLDS_PER_DAY: Final = 24
@@ -85,6 +89,9 @@ FIELDS: Final = (
     "lowest_soc_pct",
     "missed_eur",
     "unnecessary_eur",
+    "unnecessary_cycle_count",
+    "unnecessary_cycle_kwh",
+    "unnecessary_cycle_eur",
     "cycles",
     "wear_eur",
     "net_result_eur",
@@ -415,6 +422,48 @@ def _regret_entry(row: Mapping[str, Any], names: tuple[str, ...]) -> dict[str, A
     return _entry(count, round(math.fsum(known), _DECIMALS), "regret_attribution")
 
 
+def _unnecessary_cycles(
+    row: dict[str, Any], secs: Mapping[str, Any], ext: Mapping[str, Any]
+) -> None:
+    """Flag unnecessary cycles from the finance row's cycles (record only)."""
+    reasons = row["reasons"]
+    names = (
+        "unnecessary_cycle_count",
+        "unnecessary_cycle_kwh",
+        "unnecessary_cycle_eur",
+    )
+    history = secs.get(SECTION_QUARTER_HISTORY)
+    quarters = history.get("quarters") if isinstance(history, Mapping) else None
+    cycles = ext.get("cycle_details")
+    if (
+        not isinstance(quarters, Mapping)
+        or not isinstance(cycles, (list, tuple))
+        or not cycles
+    ):
+        for name in names:
+            reasons[name] = REASON_NO_SOURCE
+        return
+    prices = [
+        (q.get("quarter_start"), _num(q.get("price")))
+        for q in quarters.values()
+        if isinstance(q, Mapping)
+    ]
+    result, why = flag_unnecessary_cycles(
+        cycles, prices, _num(ext.get("cycle_wear_eur_per_dc_kwh"))
+    )
+    if result is None:
+        for name in names:
+            reasons[name] = _reason(why or REASON_NO_SOURCE)
+        return
+    row["unnecessary_cycle_count"] = result.count
+    row["unnecessary_cycle_kwh"] = result.kwh
+    row["unnecessary_cycle_eur"] = result.eur
+    if result.reasons:
+        reasons["unnecessary_cycle"] = _reason(",".join(result.reasons))
+    if result.skipped:
+        reasons["unnecessary_cycle_skipped"] = str(result.skipped)
+
+
 def _error_register(row: dict[str, Any]) -> None:
     """The error register a-f from the row's own sources (record only)."""
     totals = _gap_totals(row.get("gap_counts"))
@@ -424,8 +473,12 @@ def _error_register(row: dict[str, Any]) -> None:
         reg["b"] = _entry(totals[1], None, "gap_counts")
     reg["c"] = _regret_entry(row, _REGRET_C)
     unnecessary = _num(row.get("unnecessary_eur"))
+    cycle_count = row.get("unnecessary_cycle_count")
+    cycle_eur = _num(row.get("unnecessary_cycle_eur"))
     if unnecessary is not None:
         reg["d"] = _entry(None, unnecessary, "unnecessary_eur")
+    elif isinstance(cycle_count, int) and cycle_eur is not None:
+        reg["d"] = _entry(cycle_count, cycle_eur, "cycle_settlements")
     reg["e"] = _regret_entry(row, _REGRET_E)
     row["error_register"] = reg
 
@@ -463,6 +516,7 @@ def build_decision_row(
                 for k, v in gaps.items()
                 if isinstance(v, Mapping)
             }
+        _unnecessary_cycles(row, secs, ext)
         _error_register(row)
         for name in _EXTERNAL_FIELDS:
             value = ext.get(name)
