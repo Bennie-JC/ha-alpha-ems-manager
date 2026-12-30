@@ -1615,3 +1615,38 @@ def test_sensor_window_counts_gap_days_in_sample_and_mean():
         math.fsum(d.realized_eur for d in window)
         / math.fsum(sensor_provider.payback_day_coverage(d) for d in window)
     )
+
+
+def test_complete_days_equals_sample_days_beyond_the_trailing_window():
+    from custom_components.alpha_ems_manager.diagnostics import _payback_window_block
+
+    days = [_day(i) for i in range(100)]
+    days.append(_gap_day(100, 58.0, {"measurement_gap": 58.0}))
+    coord = _coordinator(days, config=BATTERY_CONFIG)
+    returns, _sealed, _reason = sensor_provider._device_returns(coord, TODAY)
+    sample = returns["battery"].sample_days
+    assert sample == 90
+    assert sensor_provider._counted_complete_days(coord, "battery") == sample
+    assert _payback_window_block(coord)["complete_days"] == sample
+
+
+def test_year_boundary_gap_day_keeps_counts_and_coverage_stable():
+    days = _year_end_days()
+    on = days[27].date  # 2026-12-31
+    assert on == "2026-12-31"
+    days[27] = replace(
+        days[27],
+        complete=False,
+        incomplete_minutes=58.0,
+        incomplete_reasons={"measurement_gap": 58.0},
+    )
+    coord = _coordinator(days, config=BATTERY_CONFIG)
+    returns, _sealed, _reason = sensor_provider._device_returns(coord, YEAR_END_TODAY)
+    assert returns["battery"].sample_days == 30
+    assert sensor_provider._counted_complete_days(coord, "battery") == 30
+    details = sensor_provider._incomplete_day_details(coord, "battery")
+    assert [(d["date"], d["counts_for_payback"]) for d in details] == [(on, True)]
+    assert details[0]["covered_share"] == round(1 - 58 / 1440, 4)
+    # Same result with only the 2027 days left in the ledger window.
+    shorter = _coordinator(days[1:], config=BATTERY_CONFIG)
+    assert sensor_provider._incomplete_day_details(shorter, "battery") == details

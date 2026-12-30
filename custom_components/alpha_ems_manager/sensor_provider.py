@@ -1828,14 +1828,19 @@ def _incomplete_day_details(coordinator: Any, device: str) -> list[dict[str, Any
 
 
 def _counted_complete_days(coordinator: Any, device: str) -> int:
-    """Complete sealed days on or after the device's purchase date."""
+    """Days counting for payback on or after the purchase date.
+
+    Capped at the trailing window (``ROI_TRAILING_LONG_DAYS``) like the sensor
+    window and the diagnostics block, so it always equals ``sample_days``.
+    """
     invested_on = _investment_date(coordinator, device)
-    return sum(
+    counted = sum(
         1
         for d in device_realised_days(coordinator, device) or ()
         if day_counts_for_payback(d)
         and (invested_on is None or d.date >= invested_on.isoformat())
     )
+    return min(counted, ROI_TRAILING_LONG_DAYS)
 
 
 def _realised_roi_attributes(
