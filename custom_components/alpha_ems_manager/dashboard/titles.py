@@ -257,6 +257,12 @@ TITLES: dict[str, dict[str, str]] = {
         "six_period_last_year": "Vorig jaar",
         "six_period_lifetime": "Sinds start",
         "six_not_final": "(voorlopig)",
+        "six_regime_netting_2026": "salderen 2026",
+        "six_regime_post_netting_2027": "na salderen",
+        "six_regime_note": (
+            "Vorige maand, vorig jaar en sinds start tonen de waarde van één "
+            "regime, met het regime tussen haakjes; regimes worden nooit opgeteld."
+        ),
         "six_reason_not_sealed_yet": (
             "Vandaag: nog niet afgesloten, geen waarde geraden"
         ),
@@ -549,6 +555,12 @@ TITLES: dict[str, dict[str, str]] = {
         "six_period_last_year": "Last year",
         "six_period_lifetime": "Since start",
         "six_not_final": "(provisional)",
+        "six_regime_netting_2026": "netting 2026",
+        "six_regime_post_netting_2027": "post-netting",
+        "six_regime_note": (
+            "Last month, last year and since start show the value of one regime, "
+            "with the regime in brackets; regimes are never summed."
+        ),
         "six_reason_not_sealed_yet": "Today: not sealed yet, no value guessed",
         "six_reason_no_sealed_day": "No sealed day in this period",
         "six_reason_no_value": "No value available",
