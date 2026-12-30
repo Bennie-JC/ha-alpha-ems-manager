@@ -6831,12 +6831,14 @@ async def async_get_config_entry_diagnostics(
         reserve_writer = getattr(coordinator, "backup_reserve", None)
         readback_now = getattr(reserve_writer, "fresh_readback_pct", None)
         soc_now = getattr(coordinator, "read_soc_percent", None)
+        charge_now = getattr(coordinator, "read_battery_charge_kw", None)
         report["quarter_decision"] = decision_view(
             decision_now,
             effective_hold_label(
                 decision_now.hold_reason,
                 readback_now() if callable(readback_now) else None,
                 soc_now() if callable(soc_now) else None,
+                battery_charge_kw=charge_now() if callable(charge_now) else None,
             ),
         )
         report["quarter_plan_mismatch"] = _quarter_plan_mismatch(

@@ -6037,6 +6037,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Public read of a source power in watts (diagnostics)."""
         return self._read_power(entity_id)
 
+    def read_battery_charge_kw(self) -> float | None:
+        """Read-only battery charge power in kW (0.0 idle or discharging)."""
+        cfg = self.config
+        power = self._read_power(cfg.battery_power_entity)
+        if power is None:
+            return None
+        charge_w, _discharge_w = split_battery_power(power, cfg.battery_power_sign)
+        return charge_w / 1000.0
+
     def resolved_entity(self, flow: str) -> str | None:
         """Return the entity the LP reads for ``flow`` ("grid" or "pv").
 
