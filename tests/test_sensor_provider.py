@@ -375,6 +375,16 @@ def _synthetic_day_figures(
     )  # fmt: skip
     accumulator = SimpleNamespace(sealed_days=lambda: (sealed,), no_soc_source=False)
     coordinator = SimpleNamespace(ems_shadow=SimpleNamespace(net_return=accumulator))
+    # The sensor reads the stored finance-day row (plain - actual net cost).
+    coordinator.finance_day_store = SimpleNamespace(
+        rows=lambda: [
+            {
+                "date": day.isoformat(),
+                "plain_self_consumption_cost_eur": -baseline_total,
+                "actual_net_cost_eur": -total,
+            }
+        ]
+    )
     sensor = realised_savings(coordinator, SAVINGS_SELF_CONSUMPTION_KEY).value
 
     cash = import_saving + export_gain + wear

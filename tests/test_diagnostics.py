@@ -7435,3 +7435,33 @@ def test_grid_charge_below_headroom_reason_is_documented(lang: str) -> None:
     assert "plan_rows_suppress_charge_near_full" in (
         root / "configuration.md"
     ).read_text(encoding="utf-8")
+
+
+def test_savings_definitions_self_consumption_describes_the_displayed_value() -> None:
+    """#5190 AC-8: days and window come from the finance rows, not the ledger."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _finance_days_block,
+        _savings_definitions_block,
+    )
+
+    ledger = SimpleNamespace(sealed_days=lambda: _LEDGER_DAYS, no_soc_source=False)
+    rows = [
+        {
+            "date": d,
+            "plain_self_consumption_cost_eur": -1.0,
+            "actual_net_cost_eur": -3.0,
+        }
+        for d in ("2026-12-10", "2026-12-11")
+    ]
+    coord = SimpleNamespace(
+        finance_day_store=_FakeFinanceStore(rows),
+        ems_shadow=SimpleNamespace(net_return=ledger, last_plan_view=None),
+        lp_plan_view=lambda: None,
+    )
+    block = _savings_definitions_block(coord, _finance_days_block(coord))
+    entry = block["figures"]["sensor_savings_vs_self_consumption"]
+    assert entry["days"] == 2
+    assert entry["window"] == "2026-12-10/2026-12-11"
+    assert entry["value"] == 4.0
