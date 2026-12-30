@@ -1477,7 +1477,11 @@ def _day_with_gap(acc, utc_start):
     midnight refresh, so the payback sensor already shows its progress counts.
     Returns the last refresh (UTC).
     """
-    _feed(acc, utc_start - timedelta(days=1), 150)  # crosses local midnight
+    first = utc_start - timedelta(days=1)
+    _feed(acc, first, 0)
+    # An install that had been running since that day's local midnight (#5114).
+    acc._before_first.clear()
+    _feed(acc, first, 150)  # crosses local midnight
     _feed(acc, utc_start, 20)
     gap = utc_start + timedelta(minutes=70)
     return _feed(acc, gap, 30)

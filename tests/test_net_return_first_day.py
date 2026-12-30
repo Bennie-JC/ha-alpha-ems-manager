@@ -598,3 +598,52 @@ def test_counter_books_the_resolver_value_on_the_dc_discharge_only():
         datetime(2027, 1, 6, 0, 5, tzinfo=TZ), TZ, value, (0.3, 0.1)
     )
     assert acc.sealed_days()[0].wear_eur == pytest.approx(-value * discharge)
+
+
+# --- a partial first ledger day is not sealed complete (#5114) -------------
+
+from datetime import UTC  # noqa: E402
+
+_FD_FLOWS = PowerFlows(
+    house_load_w=1000.0,
+    pv_w=0.0,
+    grid_import_w=500.0,
+    grid_export_w=0.0,
+    battery_charge_w=0.0,
+    battery_discharge_w=500.0,
+)
+_FD_PRICE = (0.30, 0.10)
+
+
+def _first_day_sealed(start_h, start_m=0):
+    """Refresh every 15 min from the given local time (UTC) to the next day."""
+    acc = NetReturnAccumulator()
+    t = datetime(2030, 1, 10, start_h, start_m, tzinfo=UTC)
+    end = datetime(2030, 1, 11, 0, 0, tzinfo=UTC)
+    prices = {}
+    q = t
+    while q < end:
+        prices[q] = _FD_PRICE
+        q += timedelta(minutes=15)
+    soc = 8.0
+    while t <= end:
+        acc.add(t, _FD_FLOWS, soc, _FD_PRICE, UTC, 0.1, prices)
+        soc -= 0.01
+        t += timedelta(minutes=15)
+    acc.add(end + timedelta(minutes=15), _FD_FLOWS, soc, _FD_PRICE, UTC, 0.1, {})
+    return {d.date: d for d in acc.sealed_days()}
+
+
+def test_first_day_started_mid_day_is_not_complete():
+    day = _first_day_sealed(14)["2030-01-10"]
+    assert day.complete is False
+    assert day.incomplete_minutes == 14 * 60
+    assert day.incomplete_reasons == {"before_first_refresh": 14 * 60}
+    assert sensor_provider.day_counts_for_payback(day) is False
+
+
+def test_first_day_started_at_midnight_is_complete():
+    day = _first_day_sealed(0)["2030-01-10"]
+    assert day.complete is True
+    assert day.incomplete_minutes == 0
+    assert sensor_provider.day_counts_for_payback(day) is True
