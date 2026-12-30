@@ -175,7 +175,9 @@ def advance_gate(state: LearnedState, accumulator: LoadScoreDay) -> LearnedState
     return challenger.with_gate(state, gate)
 
 
-def record_trend(trend: ErrorTrend, accumulator: LoadScoreDay) -> bool:
+def record_trend(
+    trend: ErrorTrend, accumulator: LoadScoreDay, *, basis: str | None = None
+) -> bool:
     """Record both forecasters' scores of the completed day in the error trend.
 
     Uses the same scores as the gate and the same minimum of valid quarters;
@@ -185,13 +187,15 @@ def record_trend(trend: ErrorTrend, accumulator: LoadScoreDay) -> bool:
     if scored is None or min(s.n for s in scored) < challenger.MIN_SCORED_STEPS:
         return False
     s_champ, s_chall = scored
-    trend.record("load", LOAD_CHAMPION_ID, accumulator.day, s_champ)
-    trend.record("load", LOAD_CHALLENGER_ID, accumulator.day, s_chall)
-    record_maturity_trend(trend, accumulator)
+    trend.record("load", LOAD_CHAMPION_ID, accumulator.day, s_champ, basis=basis)
+    trend.record("load", LOAD_CHALLENGER_ID, accumulator.day, s_chall, basis=basis)
+    record_maturity_trend(trend, accumulator, basis=basis)
     return True
 
 
-def record_champion_trend(trend: ErrorTrend, accumulator: LoadScoreDay) -> bool:
+def record_champion_trend(
+    trend: ErrorTrend, accumulator: LoadScoreDay, *, basis: str | None = None
+) -> bool:
     """Record only the champion's score of a day that had no challenger.
 
     Same minimum of valid quarters as ``record_trend``; the gate is not involved.
@@ -199,12 +203,14 @@ def record_champion_trend(trend: ErrorTrend, accumulator: LoadScoreDay) -> bool:
     scored = accumulator.scores()
     if scored is None or scored[0].n < challenger.MIN_SCORED_STEPS:
         return False
-    trend.record("load", LOAD_CHAMPION_ID, accumulator.day, scored[0])
-    record_maturity_trend(trend, accumulator)
+    trend.record("load", LOAD_CHAMPION_ID, accumulator.day, scored[0], basis=basis)
+    record_maturity_trend(trend, accumulator, basis=basis)
     return True
 
 
-def record_trend_split(trend: ErrorTrend, accumulator: LoadScoreDay) -> bool:
+def record_trend_split(
+    trend: ErrorTrend, accumulator: LoadScoreDay, *, basis: str | None = None
+) -> bool:
     """Record each side of a trend-only day that has enough own quarters.
 
     The champion counts every quarter it was scored on, the challenger only
@@ -214,16 +220,18 @@ def record_trend_split(trend: ErrorTrend, accumulator: LoadScoreDay) -> bool:
     s_champ, s_chall = accumulator.scores_split()
     recorded = False
     if s_champ is not None and s_champ.n >= challenger.MIN_SCORED_STEPS:
-        trend.record("load", LOAD_CHAMPION_ID, accumulator.day, s_champ)
+        trend.record("load", LOAD_CHAMPION_ID, accumulator.day, s_champ, basis=basis)
         recorded = True
     if s_chall is not None and s_chall.n >= challenger.MIN_SCORED_STEPS:
-        trend.record("load", LOAD_CHALLENGER_ID, accumulator.day, s_chall)
+        trend.record("load", LOAD_CHALLENGER_ID, accumulator.day, s_chall, basis=basis)
         recorded = True
-    record_maturity_trend(trend, accumulator)
+    record_maturity_trend(trend, accumulator, basis=basis)
     return recorded
 
 
-def record_maturity_trend(trend: ErrorTrend, accumulator: LoadScoreDay) -> None:
+def record_maturity_trend(
+    trend: ErrorTrend, accumulator: LoadScoreDay, *, basis: str | None = None
+) -> None:
     """Record the champion split by learner maturity (observation only).
 
     Mature quarters go under ``LOAD_CHAMPION_MATURE_ID`` (same minimum of valid
@@ -251,4 +259,4 @@ def record_maturity_trend(trend: ErrorTrend, accumulator: LoadScoreDay) -> None:
         ]
         side = _side_score([a for a, _ in picked], [c for _, c in picked])
         if side is not None and side.n >= minimum:
-            trend.record("load", forecaster_id, accumulator.day, side)
+            trend.record("load", forecaster_id, accumulator.day, side, basis=basis)

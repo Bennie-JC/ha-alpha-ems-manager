@@ -264,6 +264,7 @@ def test_closed_pv_days_record_trend_samples_and_open_day_does_not():
         learned.teach_pv(coord, SimpleNamespace(start_utc=s), 0.25, tz)
     days = coord.forecast_error_trend.to_dict()["data"]["pv"]["pv_correction"]["days"]
     assert sorted(days) == ["2026-06-01", "2026-06-02"]
+    assert "basis" not in coord.forecast_error_trend.to_dict()  # PV stays untagged
 
 
 def test_pv_without_issued_forecast_records_nothing():
@@ -481,3 +482,41 @@ def test_mask_of_the_wrong_length_records_no_split():
     trend = ErrorTrend()
     lc.record_maturity_trend(trend, acc)
     assert trend.day_errors("load", "load_champion_mature") == []
+
+
+def _split_day():
+    acc = LoadScoreDay(D0, split=True)
+    for _ in range(96):
+        acc.add(0.3, 0.5, 0.2)
+    return acc
+
+
+def _mature_day():
+    acc = make_day(0)
+    acc.mature = [q >= 40 for q in range(96)]
+    return acc
+
+
+def test_record_functions_pass_the_basis_to_every_trend_record():
+    """Each of the four record paths tags its days; no basis leaves them untagged."""
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import ErrorTrend
+
+    cases = (
+        (lc.record_trend, make_day(0), {"load_champion", "load_challenger"}),
+        (lc.record_champion_trend, make_day(0), {"load_champion"}),
+        (lc.record_trend_split, _split_day(), {"load_champion", "load_challenger"}),
+        (
+            lc.record_maturity_trend,
+            _mature_day(),
+            {"load_champion_mature", "load_champion_immature"},
+        ),
+    )
+    for fn, acc, expected in cases:
+        trend = ErrorTrend()
+        fn(trend, acc, basis="flex_v2")
+        tags = trend.to_dict()["basis"]["load"]
+        assert expected <= set(tags), fn.__name__
+        assert all(set(t.values()) == {"flex_v2"} for t in tags.values())
+        plain = ErrorTrend()
+        fn(plain, acc)
+        assert plain.to_dict()["data"] and "basis" not in plain.to_dict()

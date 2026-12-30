@@ -23,6 +23,8 @@ QUANTITIES = ("load", "pv", "cop")
 MAX_WEEKS = 12
 MAX_DAYS = 35
 MAX_FORECASTERS = 8
+#: Basis tag of a stored day that carries no tag (recorded before tags existed).
+LEGACY_BASIS = "legacy"
 
 LOAD_CHAMPION_ID = "load_champion"
 LOAD_CHALLENGER_ID = "load_challenger"
@@ -96,6 +98,8 @@ class ErrorTrend:
         # quantity -> forecaster -> {"days": {iso: bucket}, "weeks": {key: bucket}}
         self._data: dict[str, dict[str, dict[str, dict[str, list[float]]]]] = {}
         self._active: dict[str, str] = {}
+        # quantity -> forecaster -> iso day -> basis tag (tagged days only)
+        self._basis: dict[str, dict[str, dict[str, str]]] = {}
 
     def set_active(self, quantity: str, forecaster_id: str) -> None:
         """Remember which forecaster is in charge of ``quantity``."""
@@ -103,9 +107,17 @@ class ErrorTrend:
             self._active[quantity] = str(forecaster_id)
 
     def record(
-        self, quantity: str, forecaster_id: str, day: date, score: ForecastScore
+        self,
+        quantity: str,
+        forecaster_id: str,
+        day: date,
+        score: ForecastScore,
+        basis: str | None = None,
     ) -> bool:
-        """Add one scored day; return False when it was ignored (bad input)."""
+        """Add one scored day; return False when it was ignored (bad input).
+
+        ``basis`` tags the day (a day without one reads back as ``legacy``).
+        """
         if quantity not in QUANTITIES or not forecaster_id:
             return False
         mae = _finite(score.mae_kwh)
@@ -126,15 +138,25 @@ class ErrorTrend:
         entry = forecasters.setdefault(forecaster_id, {"days": {}, "weeks": {}})
         _merge(entry["days"].setdefault(day.isoformat(), [0.0] * _SLOTS), row)
         _merge(entry["weeks"].setdefault(_week_key(day), [0.0] * _SLOTS), row)
-        self._prune(entry)
+        tags = self._basis.setdefault(quantity, {}).setdefault(forecaster_id, {})
+        if basis:
+            tags[day.isoformat()] = str(basis)
+        else:
+            tags.pop(day.isoformat(), None)
+        self._prune(entry, tags)
         return True
 
     @staticmethod
-    def _prune(entry: dict[str, dict[str, list[float]]]) -> None:
+    def _prune(
+        entry: dict[str, dict[str, list[float]]], tags: dict[str, str] | None = None
+    ) -> None:
         for name, limit in (("days", MAX_DAYS), ("weeks", MAX_WEEKS)):
             items = entry[name]
             for key in sorted(items)[:-limit]:
                 del items[key]
+        if tags is not None:
+            for key in [k for k in tags if k not in entry["days"]]:
+                del tags[key]
 
     def day_bias(self, quantity: str, forecaster_id: str, day: date) -> float | None:
         """Signed bias in percent of one recorded day (forecast - actual), or None."""
@@ -216,12 +238,21 @@ class ErrorTrend:
             per: dict[str, Any] = {}
             for fid, entry in forecasters.items():
                 days = {date.fromisoformat(k): v for k, v in entry["days"].items()}
-                recent = [d for d in days if today - timedelta(days=1) <= d <= today]
-                last = {max(recent): days[max(recent)]} if recent else {}
+                tags = self._basis.get(quantity, {}).get(fid, {})
+                tag_of = {d: tags.get(d.isoformat(), LEGACY_BASIS) for d in days}
+                current = tag_of[max(tag_of)] if tag_of else LEGACY_BASIS
+                other = {d for d, t in tag_of.items() if t != current}
+                own = {d: v for d, v in days.items() if d not in other}
+                recent = [d for d in own if today - timedelta(days=1) <= d <= today]
+                last = {max(recent): own[max(recent)]} if recent else {}
                 per[fid] = {
-                    "24h": self._window(last),
-                    "7d": self._window(days, today, 7),
-                    "30d": self._window(days, today, 30),
+                    "24h": self._window(last, excluded=self._excluded(other, today, 1)),
+                    "7d": self._window(
+                        own, today, 7, excluded=self._excluded(other, today, 7)
+                    ),
+                    "30d": self._window(
+                        own, today, 30, excluded=self._excluded(other, today, 30)
+                    ),
                     "weekly": [
                         {"week": key, **(_view(entry["weeks"][key]) or {})}
                         for key in sorted(entry["weeks"])
@@ -234,8 +265,18 @@ class ErrorTrend:
         return out
 
     @staticmethod
+    def _excluded(other: set[date], today: date, span: int) -> int:
+        """Days of another basis inside the window (``24h`` uses the last two days)."""
+        return sum(
+            1 for d in other if today - timedelta(days=span + (span == 1)) < d <= today
+        )
+
+    @staticmethod
     def _window(
-        days: Mapping[date, list[float]], today: date | None = None, span: int = 0
+        days: Mapping[date, list[float]],
+        today: date | None = None,
+        span: int = 0,
+        excluded: int = 0,
     ) -> dict[str, Any] | None:
         total = [0.0] * _SLOTS
         used: list[date] = []
@@ -250,10 +291,12 @@ class ErrorTrend:
         # the calendar span from the first to the last of them (gaps count).
         view["days"] = len(used)
         view["span_days"] = (max(used) - min(used)).days + 1
+        # Days of another basis than the current one are left out of the window.
+        view["days_excluded_other_basis"] = excluded
         return view
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "v": 1,
             "active": dict(self._active),
             "data": {
@@ -267,6 +310,14 @@ class ErrorTrend:
                 for q, fs in self._data.items()
             },
         }
+        # Optional additive key: a reader that does not know it ignores it.
+        basis = {
+            q: {f: dict(t) for f, t in fs.items() if t} for q, fs in self._basis.items()
+        }
+        basis = {q: fs for q, fs in basis.items() if fs}
+        if basis:
+            out["basis"] = basis
+        return out
 
     @classmethod
     def from_dict(cls, raw: Any) -> ErrorTrend:
@@ -308,6 +359,26 @@ class ErrorTrend:
                         entry[name][key] = clean
                 self._prune(entry)
                 self._data.setdefault(q, {})[str(fid)] = entry
+        self._load_basis(raw.get("basis"))
+
+    def _load_basis(self, raw: Any) -> None:
+        """Read the optional day tags; anything malformed drops the tags only."""
+        try:
+            parsed: dict[str, dict[str, dict[str, str]]] = {}
+            for q, fs in raw.items() if isinstance(raw, Mapping) else ():
+                for fid, tags in fs.items():
+                    entry = self._data.get(q, {}).get(str(fid))
+                    if entry is None:
+                        continue
+                    for key, tag in tags.items():
+                        date.fromisoformat(key)
+                        if not isinstance(tag, str) or not tag:
+                            raise ValueError("malformed basis tag")
+                        if key in entry["days"]:
+                            parsed.setdefault(q, {}).setdefault(str(fid), {})[key] = tag
+        except Exception:
+            return
+        self._basis = parsed
 
 
 # --- bounded bias correction (load and PV) ---------------------------------
