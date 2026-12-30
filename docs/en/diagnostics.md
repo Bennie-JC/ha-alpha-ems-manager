@@ -1134,6 +1134,12 @@ Always present: a list of three checks, each `{name, status, evidence}` with `st
 
 Always present, also when there are no sessions or the coordinator has none (then the counts are 0 and `newest` is empty). Fields: `total` (sessions held), `window_known` and `window_unknown` (sessions with and without a known plug-in window) and `newest` (at most 5 sessions, newest first). Each listed session has `start`, `plug_in`, `unplug`, `available_min` (minutes from plug-in to unplug), `charging_min` (minutes actually charging inside that window), `kwh` and `window_known`. `start_plan` holds `entries` and `total_kwh` of the per-quarter plan frozen at the start of the open plug-in session (at most 96 quarters; both `null` when there is none). When the window is unknown, `window_known` is `false` and the plug-in, unplug and minute fields are `null`, never 0: unknown stays unknown.
 
+## Load forecast since install (`load_forecast_metric.since_install`)
+
+Always present inside `load_forecast_metric`, read-only. It judges the load forecast over the first hours after an install, without mixing in forecasts issued before it. Fields: `installed_version` (the `version` of `manifest.json`), `started_at` (UTC start of this process), `quarters` (scored quarters issued at or after `started_at`), `bias_pct` (100 x (sum of champion - sum of actual) / sum of actual; `null` when the actual sum is 0), `mae_kwh` (mean absolute error per quarter), `mae_pct_of_mean` (that error as a percentage of the mean actual quarter) and `status`. The actual is the base load (EV and flexible roles taken out), also on installs with flexible roles. `status` is `insufficient` below 24 quarters (6 h; the figures are still shown), `ok` from 24 quarters and `unknown` (all figures `null`) when `started_at` is missing.
+
+Restart rule: nothing is stored. After any restart `started_at` moves to the restart and the window starts again, so a restart in the first 24 h shortens the measured window; read `quarters` to judge it. At most 672 quarters (7 days) are kept.
+
 ## Which load source did the plan use? (`load_components.load_source`)
 
 `forecast_history.provenance.load_components.load_source` names the load series the last plan was built on. It is always present and read-only. The field names and values are stable. Keys:
