@@ -228,6 +228,7 @@ from .const import (
     CONF_CONTROL_MODE,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_DEADMAN_REVIEW_AFTER_STOP_GUARD,
+    CONF_DISPATCH_READBACK_SETTLE,
     CONF_DRY_RUN,
     CONF_DWELL_RUN_SHIFT,
     CONF_EMERGENCY_RESERVE_ENABLED,
@@ -361,6 +362,7 @@ from .const import (
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
     DEFAULT_DEADMAN_REVIEW_AFTER_STOP_GUARD,
+    DEFAULT_DISPATCH_READBACK_SETTLE,
     DEFAULT_DRY_RUN,
     DEFAULT_DWELL_RUN_SHIFT,
     DEFAULT_EMERGENCY_TARGET_NORMAL,
@@ -2475,6 +2477,9 @@ class SourceConfig:
     execution_stop_wait_dispatch_inactive: bool = (
         DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE
     )
+    #: Dispatch read-back settle (default off): one short wait before a stage-two
+    #: mismatch is counted.
+    dispatch_readback_settle: bool = DEFAULT_DISPATCH_READBACK_SETTLE
     execution_post_stop_peak_shadow: bool = DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW
     #: Safe start order switch (default off). Plumbing only: nothing reads it yet.
     execution_safe_start_order: bool = DEFAULT_EXECUTION_SAFE_START_ORDER
@@ -2815,6 +2820,13 @@ class SourceConfig:
                 value(
                     CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
                     DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
+                )
+                is True
+            ),
+            dispatch_readback_settle=(
+                value(
+                    CONF_DISPATCH_READBACK_SETTLE,
+                    DEFAULT_DISPATCH_READBACK_SETTLE,
                 )
                 is True
             ),
@@ -3677,6 +3689,10 @@ def latched_decision(latch: Any, now: datetime) -> tuple[bool, Any]:
 
 # Most distinct refusal codes kept per published export quarter (``reasons``).
 EXPORT_REFUSAL_REASONS_MAX = 5
+
+
+#: Seconds the optional read-back settle waits before a stage-two mismatch counts.
+DISPATCH_READBACK_SETTLE_S: float = 1.0
 
 
 class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -13601,7 +13617,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if verify is None:
                 return True
             if verify == EXECUTION_VERIFY_DISPATCH_FIELDS:
-                if self._staged_write_landed(verify, steps, attempt=attempt):
+                if await self._verify_with_settle(verify, steps, attempt):
                     return True
             else:
                 return self._staged_write_landed(verify)
@@ -24412,7 +24428,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return expected
 
     def _staged_write_landed(
-        self, verify: str, steps: tuple[Any, ...] = (), *, attempt: int = 1
+        self,
+        verify: str,
+        steps: tuple[Any, ...] = (),
+        *,
+        attempt: int = 1,
+        record: bool = True,
     ) -> bool:
         """Return whether stage one's write can be *read back*.
 
@@ -24426,6 +24447,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         cleanup gated on it would be withheld every time and the marker released
         never. The register is still what ownership and the dead-man read; it is
         not what tells us our own write landed.
+
+        ``record=False`` makes a failed dispatch-fields evaluation passive: no
+        mismatch record and no ``_send_failure`` update (settle pre-check).
         """
         snapshot = read_snapshot(self.hass, options=self._schedule_options)
         if verify == EXECUTION_VERIFY_MARKER_ON:
@@ -24506,7 +24530,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 landed = readings["power"] is not None and readings["power"] < 0.0
                 if not landed:
                     failed.append("power")
-            if not landed:
+            if not landed and record:
                 self._record_readback_mismatch(attempt, failed, expected, readings)
                 self._send_failure = (
                     BLOCK_ENTITY_UNAVAILABLE
@@ -24515,6 +24539,26 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             return landed
         return False  # pragma: no cover - an unknown check fails closed
+
+    async def _verify_with_settle(
+        self, verify: str, steps: tuple[Any, ...], attempt: int
+    ) -> bool:
+        """Read the dispatch fields back, optionally after a short settle wait.
+
+        Option ``dispatch_readback_settle`` off (default): one evaluation that
+        records a mismatch, exactly as before. On: a first passive evaluation;
+        when it fails, one patched-length sleep and a recording evaluation, so
+        there is at most one sleep and one record per failed attempt.
+        """
+        if (
+            verify != EXECUTION_VERIFY_DISPATCH_FIELDS
+            or getattr(self.config, "dispatch_readback_settle", False) is not True
+        ):
+            return self._staged_write_landed(verify, steps, attempt=attempt)
+        if self._staged_write_landed(verify, steps, attempt=attempt, record=False):
+            return True
+        await asyncio.sleep(DISPATCH_READBACK_SETTLE_S)
+        return self._staged_write_landed(verify, steps, attempt=attempt)
 
     def _record_readback_mismatch(
         self,
@@ -24753,8 +24797,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             write_guard=self._control_write_guard(),
                         )
                         sent = tuple(stage_two)
-                        if stage_two_verify is None or self._staged_write_landed(
-                            stage_two_verify, stage_two, attempt=attempt
+                        if stage_two_verify is None or await self._verify_with_settle(
+                            stage_two_verify, stage_two, attempt
                         ):
                             fields_unverified = False
                             break
