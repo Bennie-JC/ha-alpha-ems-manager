@@ -1373,7 +1373,7 @@
         "battery_investment_not_configured": "Er is geen batterij-investering ingesteld en de optie om die te eisen staat aan, dus er is geen rendement of terugverdientijd om te tonen.",
         "no_investment_configured": "Er is geen investeringsbedrag ingesteld, dus er is geen rendement om te tonen.",
         "no_realised_benefit": "Er is nog geen voordeel gerealiseerd, dus er is geen terugverdientijd om te tonen.",
-        "no_realised_source": "Dit apparaat heeft nog geen geregistreerde bron voor gerealiseerd voordeel (de boiler draait in schaduwmodus, waar de afrekening geen besparing is), dus er is geen terugverdientijd om te tonen.",
+        "no_realised_source": "Dit apparaat heeft nog geen geregistreerde bron voor gerealiseerd voordeel (bijvoorbeeld een apparaat in schaduwmodus, waar de afrekening geen besparing is), dus er is geen terugverdientijd om te tonen.",
         "insufficient_history": "Er zijn minder dan 30 volledige dagen gemeten rendement, dus er is nog geen terugverdientijd om te tonen."
       }
     },

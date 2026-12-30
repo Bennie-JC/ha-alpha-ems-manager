@@ -437,9 +437,9 @@ UNAVAILABLE_REASONS: dict[str, str] = {
         "there is no return or payback to show."
     ),
     REASON_NO_REALISED_SOURCE: (
-        "This device has no registered realised-benefit source yet (the boiler "
-        "is in shadow mode, where its settlement is not a saving), so there is "
-        "no payback to show."
+        "This device has no registered realised-benefit source yet (for "
+        "example a device in shadow mode, where its settlement is not a saving), "
+        "so there is no payback to show."
     ),
     REASON_INSUFFICIENT_HISTORY: (
         "Fewer than 30 complete days of measured return are available, "
@@ -1209,7 +1209,9 @@ def flat_six_figures(
     A figure without a value gets a sibling ``<scope>_<figure>_reason`` and a
     closed ``..._reason_code`` next to it (same condition).
     ``cells`` lists one flat row per scope and figure (value, source, kind and
-    reason code, see ``ems.insight.finance_cells``). Never a nested mapping.
+    reason code, see ``ems.insight.finance_cells``). It is for tests and tools
+    only: the sensor does not publish it as a state attribute (entity contract,
+    at most 8 items per array attribute; the 64 rows would bloat the recorder).
     ``provisional`` (running-day values, see ``provisional_today``) fills
     ``today_<figure>`` with kind ``provisional`` only when it is in the
     published regime; otherwise ``today_*`` stays empty with a reason.
@@ -1305,6 +1307,7 @@ def six_figures_attributes(coordinator: Any) -> dict[str, Any]:
             getattr(coordinator.ems_shadow.net_return, "no_soc_source", False),
             today,
             regime_of(today),
+            dt_util.get_default_time_zone(),
         )
     except Exception:
         provisional = None

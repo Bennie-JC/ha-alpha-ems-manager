@@ -124,7 +124,13 @@ def test_net_return_after_wear_is_savings_minus_wear_without_a_plan():
     assert attrs["wear_eur"] == pytest.approx(-1.5)
     assert attrs["sealed_days"] == 3
     assert attrs["unavailable_reason"] is None
-    assert not any(isinstance(v, (dict, list)) for v in attrs.values())
+    # ``<scope>_regimes`` lists (at most two regime names) are intentional since
+    # a0a1ff7 (#5013) and are allowed the same way as in test_six_figures_publish.
+    assert not [
+        k
+        for k, v in attrs.items()
+        if isinstance(v, (dict, list)) and not k.endswith("_regimes")
+    ]
 
 
 def test_savings_sensors_carry_a_level_next_to_days_and_period():

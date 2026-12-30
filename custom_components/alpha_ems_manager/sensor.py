@@ -4151,7 +4151,12 @@ def _net_return_after_wear_attributes(
         "sealed_days": len(days),
         "period": result.period,
     }
-    attrs.update(six_figures_attributes(coordinator))
+    # ``cells`` (64 rows) stays out of the state attributes: entity contract,
+    # at most 8 items per array attribute (O-0141, 525e161). The dashboard
+    # reads the flat ``<scope>_<figure>`` attributes.
+    attrs.update(
+        {k: v for k, v in six_figures_attributes(coordinator).items() if k != "cells"}
+    )
     return _with_value_reason(
         coordinator, SENSOR_NET_RETURN_AFTER_WEAR, attrs, _net_return_after_wear_value
     )

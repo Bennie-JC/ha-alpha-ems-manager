@@ -10,10 +10,8 @@ from the figure.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from datetime import date
+from datetime import UTC, date, tzinfo
 from typing import Any
-
-from homeassistant.util import dt as dt_util
 
 #: scope -> (source, kind) for a realised regime.
 SCOPE_SOURCE_KIND: dict[str, tuple[str, str]] = {
@@ -88,11 +86,13 @@ def provisional_today(
     no_soc_source: Any,
     today: date,
     today_regime: str | None,
+    local_tz: tzinfo = UTC,
 ) -> dict[str, Any] | None:
     """Provisional running-day values, or ``None`` when the input is unreliable.
 
     Reliable means: a ``net_today`` exists, its reset falls on the local
-    ``today``, there is a SoC source and at most
+    ``today`` in ``local_tz`` (passed in: insight stays free of Home Assistant),
+    there is a SoC source and at most
     ``PROVISIONAL_MAX_INCOMPLETE_MINUTES`` minutes are incomplete. The snapshot
     carries no timestamp, so freshness is the same-local-day rule plus that cap.
     Read-only: nothing is stored or called.
@@ -102,7 +102,7 @@ def provisional_today(
     if net is None or not hasattr(reset, "tzinfo") or no_soc_source is True:
         return None
     try:
-        if dt_util.as_local(reset).date() != today:
+        if reset.astimezone(local_tz).date() != today:
             return None
         minutes = getattr(insight, "incomplete_minutes_today", None)
         if isinstance(minutes, bool) or not isinstance(minutes, (int, float)):
