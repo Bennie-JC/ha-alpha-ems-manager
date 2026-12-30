@@ -117,8 +117,7 @@ def make_decision(
         "new": new,
         "differs": old["write"] != new["write"] or old["worthy"] != new["worthy"],
         "driver": driver,
-        "outcome": outcome
-        or (OUTCOME_WRITTEN if actual_write else OUTCOME_SKIPPED),
+        "outcome": outcome or (OUTCOME_WRITTEN if actual_write else OUTCOME_SKIPPED),
         "reason": reason,
         "reserve_readback_pct": None,
         "discharge_w_max": None,

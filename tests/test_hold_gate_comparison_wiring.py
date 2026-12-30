@@ -9,7 +9,7 @@ path. Synthetic numbers only.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 from custom_components.alpha_ems_manager import diagnostics
@@ -204,35 +204,39 @@ async def test_refused_hold_is_recorded_once_with_its_reason(env) -> None:
     env.coord.decision_explanation = SimpleNamespace(benefit_eur=0.0)
     _fresh_writer(env, financial_today=2)
     await _step(env)
-    await _step(env)  # unchanged decision: no second row
     rec = _today(store)
-    rows = rec["recent"]
-    assert len(rows) == 1 and rec["decisions"] == 1
-    d = rows[0]
+    assert len(rec["recent"]) == 1 and rec["decisions"] == 1
+    d = rec["recent"][0]
     assert d["outcome"] == "refused"
     assert d["reason"] in ("hold_last_slot_reserved", "hold_budget_spent")
     assert d["driver"] == "none" and not env.writes
-    assert env.coord._hold_gate_open is None if hasattr(
-        env.coord, "_hold_gate_open"
-    ) else True
+    assert getattr(env.coord, "_hold_gate_open", None) is None
+    # The same decision again (next nudge) adds no row.
+    for _ in range(3):
+        env.coord._record_hold_gate_decision(
+            START,
+            datetime.fromisoformat(d["window"]),
+            None,
+            True,
+            False,
+            False,
+            "refused",
+            d["reason"],
+        )
+    assert len(_today(store)["recent"]) == 1
     block = diagnostics._hold_gate_comparison_block(env.coord)
     assert block["latest_decisions"][-1]["outcome"] == "refused"
 
 
 async def test_refused_row_follows_a_changed_reason(env) -> None:
     store = _setup(env, old=1.35, new=0.15)
-    env.coord.decision_explanation = SimpleNamespace(benefit_eur=0.0)
-    _fresh_writer(env, financial_today=2)
-    await _step(env)
-    rows = _today(store)["recent"]
-    other = (
-        "hold_budget_spent"
-        if rows[-1]["reason"] == "hold_last_slot_reserved"
-        else "hold_last_slot_reserved"
-    )
-    store.days[next(iter(store.days))]["recent"][-1]["reason"] = other
-    await _step(env)
-    assert len(_today(store)["recent"]) == 2
+    until = START + timedelta(hours=2)
+    for reason in ("hold_budget_spent", "hold_budget_spent", "hold_last_slot_reserved"):
+        env.coord._record_hold_gate_decision(
+            START, until, None, True, False, False, "refused", reason
+        )
+    reasons = [r["reason"] for r in _today(store)["recent"]]
+    assert reasons == ["hold_budget_spent", "hold_last_slot_reserved"]
 
 
 async def test_skipped_hold_carries_outcome_and_reason(env) -> None:
