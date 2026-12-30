@@ -317,6 +317,14 @@ but the record does not match. See
 with its reason, target, delivered energy and what was left — so you can ask hours
 afterwards.
 
+**How did the last campaign end, also after a restart?** `execution.completed_campaign` holds
+the closing record of the last campaign (`null` before any). It is stored with the diagnostics
+counters when the campaign closes and restored at the next start, so a Home Assistant restart no
+longer empties it. A stored record that is malformed or too large is dropped (`null`).
+`execution.completed_campaign_is_current` stays `true` only when the record was filed during the
+current refresh cycle, so a restored record always reads `false` until a campaign closes again.
+Diagnostics only: no battery or inverter behaviour changes.
+
 **Why did the last execution stop?** `execution.last_stop` holds the last verified stop of a
 dispatch we own (`null` before any stop), and `execution.recent_stops` the last ten, oldest
 first (`[]` before any stop). Nothing is recorded when the dispatch was not ours or the stop
@@ -727,7 +735,7 @@ The `quarter_history` row of the evidence store (one per closed quarter) also ca
 
 `quarter_history` also carries `field_notes` and `window_totals` (diagnostics only, nothing stored changes). `field_notes.planned_battery_kwh` says the value is rolling: the first plan row of the plan in force at that quarter, so it must not be summed as one plan, and its basis is AC (the measured value is DC). `window_totals` sums the rows that hold both values: `quarters`, `planned_sum_kwh`, `measured_sum_kwh`, `quarters_without_value` (rows skipped for a missing value) and `planned_sum_not_a_plan`, which is `true` when the absolute planned sum exceeds the configured battery capacity, `false` below it, and `null` with `capacity_reason` `battery_capacity_unknown` when the capacity is missing or not above 0. Empty or no-store gives zero sums.
 
-The `quarter_history` row also carries `first_planned_action` and `plan_solve_count` (diagnostics only): the action of the first plan solve recorded for the quarter and the number of solves recorded for it. `planned_action` stays the action of the last solve, so a replan inside the quarter shows as a different first action or a count above 1. Both are `null` when the quarter has no plan record (including the rows kept without a plan). They feed no plan, hold-divergence count or hold-leak evidence.
+The `quarter_history` row also carries `first_planned_action`, `plan_solve_count`, `lp_row_action` and `lp_row_kwh` (diagnostics only): the action of the first plan solve recorded for the quarter, the number of solves recorded for it, and the action and AC battery energy of the last LP row solved for it. While an admitted target is prepared or running for the quarter (execution state `prepared` or `running`, intent `grid_charge` or `net_export`, an executable admitted row starting at the quarter start), `planned_action` and `planned_battery_kwh` are that admitted target (signed: charge positive, export negative) instead of the LP row a late replan re-solved; the LP row is then only in `lp_row_action` and `lp_row_kwh`. Without an admitted target (idle, armed, stopping, or no executable row for the quarter) `planned_action` stays the action of the last solve and `lp_row_action` and `lp_row_kwh` equal that same LP row. A replan inside the quarter shows as a different first action or a count above 1. All four are `null` when the quarter has no plan record (including the rows kept without a plan, and rows stored before these fields existed). Because hold-leak evidence, the hold adjustment and the planned-versus-measured sums read `planned_action` and `planned_battery_kwh`, they follow the admitted target for such a quarter.
 
 The same row also carries four diagnostics-only fields for the dispatch of the quarter, `null` when unknown: `grid_export_target_kwh` and `battery_kwh` (the planned executable row's meter export target and battery energy), `dispatch_limit_reason` (the `DISPATCH_LIMIT_*` value that last bounded the setpoint in the quarter, `null` when no clamp applied) and `dispatch_pre_clamp_kw` (the calculated setpoint before that clamp). They change no setpoint and no write. Rows stored before this change lack the keys and read as unknown.
 

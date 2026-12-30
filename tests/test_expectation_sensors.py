@@ -1165,3 +1165,18 @@ def test_measured_so_far_stays_on_the_today_sensor_only() -> None:
     ).extra_state_attributes
     assert today["measured_so_far_kwh"] == pytest.approx(ACTUAL_SO_FAR)
     assert "measured_so_far_kwh" not in tomorrow
+
+
+def test_airco_sensors_expose_the_temperature_correction_status() -> None:
+    """Both airco expectation sensors carry the status attributes (#5204)."""
+    from tests.test_airco_expectation import (
+        SYNTHETIC_ROLES,
+        _coordinator,
+        _records,
+    )
+
+    c = _coordinator(_records(20), options={"device_roles": SYNTHETIC_ROLES})
+    for description in sensor_module.EXPECTATION_AIRCO_SENSORS:
+        attrs = description.attributes_fn(c)
+        assert attrs["temperature_correction"] == "off"
+        assert attrs["temperature_correction_reason"] == "no_weather_entity"

@@ -59,6 +59,12 @@ HOLD_BATTERY_POWER_THRESHOLD_KW = 0.1
 #: insight stays free of imports from the rest of the package).
 _ACTION_SELF_CONSUME = "self_consume"
 ACTION_HOLD = "hold"
+#: Actions of an admitted target (same values as ems.execution.translate).
+_ACTION_CHARGE = "charge"
+_ACTION_EXPORT = "export"
+#: Execution states in which the admitted target is the running quarter's plan
+#: (values of const.EXECUTION_STATE_PREPARED / _RUNNING).
+_ADMITTED_STATES = ("prepared", "running")
 #: Booked as ``planned_action`` while the LP does not steer the battery (own
 #: mode, recovery or first-action gate): the plan is shadow only, the native
 #: mode decides. Such quarters are never counted as planned holds.
@@ -115,6 +121,46 @@ class WindowLeak:
     reason: str | None
 
 
+def admitted_target_for_quarter(
+    execution_report: Any, quarter_start: datetime
+) -> tuple[str, float] | None:
+    """Return the admitted target ``(action, signed AC kWh)`` of a quarter.
+
+    Only while the published execution report is prepared or running, its
+    quarter intent is ``grid_charge`` or ``net_export`` and its admitted plan
+    holds an executable row starting at ``quarter_start``. Rows carry unsigned
+    magnitudes: charge is positive, export negative. None otherwise.
+    """
+    if not isinstance(execution_report, dict):
+        return None
+    if execution_report.get("state") not in _ADMITTED_STATES:
+        return None
+    quarter = execution_report.get("quarter")
+    intent = quarter.get("intent") if isinstance(quarter, dict) else None
+    if intent == "grid_charge":
+        action, sign = _ACTION_CHARGE, 1.0
+    elif intent == "net_export":
+        action, sign = _ACTION_EXPORT, -1.0
+    else:
+        return None
+    admitted = execution_report.get("admitted_plan")
+    rows = admitted.get("rows") if isinstance(admitted, dict) else None
+    for row in rows or ():
+        if not isinstance(row, dict) or row.get("executable") is not True:
+            continue
+        try:
+            start = datetime.fromisoformat(str(row.get("start")))
+            energy = float(row["battery_kwh"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if start.tzinfo is None:
+            continue
+        if start == quarter_start:
+            # Adding zero turns an exported ``-0.0`` into ``0.0``.
+            return action, sign * abs(energy) + 0.0
+    return None
+
+
 @dataclass(frozen=True)
 class _PlanRecord:
     """What was planned for one quarter."""
@@ -135,6 +181,10 @@ class _PlanRecord:
     #: recorded for it (diagnostics only).
     first_action: str | None = None
     solve_count: int = 1
+    #: The re-solved LP row's action and AC energy, kept apart from the admitted
+    #: target that may be booked as ``action`` / ``battery_kwh`` (diagnostics only).
+    lp_row_action: str | None = None
+    lp_row_kwh: float | None = None
 
 
 @dataclass(frozen=True)
@@ -170,6 +220,9 @@ class QuarterTrace:
     #: Action of the first solve of the quarter and the number of solves.
     first_planned_action: str | None = None
     plan_solve_count: int | None = None
+    #: The last LP solve's row for the quarter; None on rows stored before.
+    lp_row_action: str | None = None
+    lp_row_kwh: float | None = None
     #: Where the measured battery values come from (``integrated``: the flow
     #: meter's quarter); None when they are not measured.
     measured_source: str | None = None
@@ -591,6 +644,8 @@ class PlanExecutionTrace:
         tz: tzinfo | None = None,
         grid_export_target_kwh: float | None = None,
         row_battery_kwh: float | None = None,
+        lp_row_action: str | None = None,
+        lp_row_kwh: float | None = None,
     ) -> None:
         """Record (or replace) the plan of a quarter.
 
@@ -616,8 +671,12 @@ class PlanExecutionTrace:
             None if hold_value_eur_kwh is None else float(hold_value_eur_kwh),
             None if grid_export_target_kwh is None else float(grid_export_target_kwh),
             None if row_battery_kwh is None else float(row_battery_kwh),
-            action if previous is None else previous.first_action,
+            (lp_row_action if lp_row_action is not None else action)
+            if previous is None
+            else previous.first_action,
             1 if previous is None else previous.solve_count + 1,
+            lp_row_action,
+            None if lp_row_kwh is None else float(lp_row_kwh),
         )
         for old in sorted(self._planned)[:-_PLAN_KEEP]:
             if old != self._slot:
@@ -733,6 +792,8 @@ class PlanExecutionTrace:
                 command_written=command is not None,
                 first_planned_action=None if record is None else record.first_action,
                 plan_solve_count=None if record is None else record.solve_count,
+                lp_row_action=None if record is None else record.lp_row_action,
+                lp_row_kwh=None if record is None else record.lp_row_kwh,
                 measured_reason=REASON_PENDING,
                 steering=steering,
                 battery_held=battery_held,

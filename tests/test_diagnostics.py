@@ -5205,6 +5205,7 @@ async def test_the_store_round_trips_the_block(
         "export_refusals": [],
         "reserve_decisions": [],
         "stops": [],
+        "completed_campaign": None,
     }
     store = LearningStore(hass, "entry-counters")
     store.diagnostics_counters = dict(block)
@@ -5224,8 +5225,8 @@ def test_the_physical_tick_requests_one_counters_save_and_no_event_save() -> Non
     tick = inspect.getsource(AlphaEmsCoordinator._async_correct_setpoint)
     assert tick.count("self._schedule_counters_save()") == 1
     source = inspect.getsource(AlphaEmsCoordinator)
-    # tick + restore + the reserve decision log (#3257)
-    assert source.count("self._schedule_counters_save()") == 3
+    # tick + restore + the reserve decision log (#3257) + the campaign close (#5233)
+    assert source.count("self._schedule_counters_save()") == 4
     helper = inspect.getsource(AlphaEmsCoordinator._schedule_counters_save)
     assert helper.count("schedule_save()") == 1
     assert "async_save" not in helper and "async_delay_save" not in helper
@@ -7583,3 +7584,53 @@ def test_practice_evidence_block_passes_the_battery_spec_on(monkeypatch):
     ):
         practice_evidence_block(coordinator)
     assert build.call_args.kwargs["battery_spec"] is sentinel
+
+
+async def test_quarter_history_rows_carry_the_lp_row_fields_in_the_payload(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """#5194: ``lp_row_action`` / ``lp_row_kwh`` reach the diagnostics payload."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
+        history_entry,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        QuarterTrace,
+    )
+
+    coordinator = setup_integration.runtime_data
+    day = dt_util.now().date().isoformat()
+    trace = QuarterTrace(
+        slot_start=datetime(2030, 1, 1, 15, 45, tzinfo=UTC),
+        planned_battery_kwh=-0.99,
+        measured_battery_kwh=-0.99,
+        samples=15,
+        planned_action="export",
+        lp_row_action="self_consume",
+        lp_row_kwh=-0.4,
+    )
+    assert coordinator.evidence_store.merge_section(
+        day, "quarter_history", {"quarters": {"15:45": history_entry(trace)}}
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    def _find(node: Any) -> dict[str, Any] | None:
+        if isinstance(node, dict):
+            quarters = node.get("quarters")
+            if isinstance(quarters, list) and any(
+                isinstance(q, dict) and q.get("lp_row_action") for q in quarters
+            ):
+                return node
+            for value in node.values():
+                found = _find(value)
+                if found is not None:
+                    return found
+        return None
+
+    block = _find(payload)
+    assert block is not None
+    (row,) = [q for q in block["quarters"] if q.get("lp_row_action")]
+    assert row["planned_action"] == "export"
+    assert row["lp_row_action"] == "self_consume"
+    assert row["lp_row_kwh"] == -0.4
