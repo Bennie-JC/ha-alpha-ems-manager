@@ -5058,6 +5058,8 @@ BATTERY_FLOW_REGISTER_FIELDS = (
 _QUARTER = timedelta(minutes=15)
 #: Most recent local days kept in ``battery_flow_register.days``.
 BATTERY_FLOW_REGISTER_MAX_DAYS = 31
+#: Newest entries kept in ``battery_flow_register.unrecorded_quarter_list``.
+BATTERY_FLOW_REGISTER_MAX_UNRECORDED = 48
 
 
 def _battery_flow_register_block(
@@ -5092,6 +5094,10 @@ def _battery_flow_register_block(
         "quarters_unrecorded": None,
         "unrecorded_reasons": {},
         "loss_unrecorded_reasons": {},
+        # Newest quarters without a known flow figure or loss (oldest first).
+        "unrecorded_quarter_list": [],
+        "unrecorded_quarter_list_total": None,
+        "unrecorded_quarter_list_truncated": False,
         # Energy-weighted coverage against the raw battery (DC) charge.
         "energy_reference_kwh": None,
         "energy_gap_kwh": None,
@@ -5225,6 +5231,7 @@ def _battery_flow_register_block(
         unrecorded_quarters = 0
         ref_total = 0.0
         ref_known = 0
+        gap_rows: list[dict[str, Any]] = []
         for index in range(expected):
             at = start_utc + index * _QUARTER
             known, loss_known, codes = seen.get(at, (False, False, ["no_record"]))
@@ -5238,6 +5245,16 @@ def _battery_flow_register_block(
             if at in reference:
                 ref_total += reference[at]
                 ref_known += 1
+            if not known or not loss_known:
+                gap_rows.append(
+                    {
+                        "quarter_start": at.isoformat(),
+                        "flows_recorded": known,
+                        "loss_recorded": loss_known,
+                        "reasons": list(dict.fromkeys(codes)),
+                        "raw_charge_kwh": reference.get(at),
+                    }
+                )
         day_rows: list[dict[str, Any]] = []
         for day_key in sorted(day_acc):
             grid, pv, day_recorded, day_loss = day_acc[day_key]
@@ -5272,6 +5289,13 @@ def _battery_flow_register_block(
         block["quarters_unrecorded"] = unrecorded_quarters
         block["unrecorded_reasons"] = unrecorded
         block["loss_unrecorded_reasons"] = loss_unrecorded
+        block["unrecorded_quarter_list_total"] = len(gap_rows)
+        block["unrecorded_quarter_list_truncated"] = (
+            len(gap_rows) > BATTERY_FLOW_REGISTER_MAX_UNRECORDED
+        )
+        block["unrecorded_quarter_list"] = gap_rows[
+            -BATTERY_FLOW_REGISTER_MAX_UNRECORDED:
+        ]
         block["energy_reference_quarters_unknown"] = expected - ref_known
         if ref_known and ref_total > 0:
             registered = (totals["grid_charge_kwh"] or 0.0) + (
