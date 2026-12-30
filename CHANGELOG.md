@@ -19,11 +19,16 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.118.md`](docs/ems-ng/
 - Six-figure periods follow the local date, not the newest sealed day (#5002).
 - Month record status follows the calendar; year record shows days with value and total days (#5004).
 - Correct the misleading 'adaptive_correction: none' text in the PV evidence diagnostics (text only) (#4976).
-- Fix: a planned export row for the running quarter must be published and executed, or skipped with an explicit reason (default-off option) (#4940). [off by default]
+- Option `export_running_quarter_row` (on by default, director decision; off restores the beta.117 behaviour): a planned export row for the running quarter is published and executed, or skipped with an explicit reason (#4940). [P0 fix]
 - Expected-empty sensors: payback shows an explicit 'insufficient history' status and diagnostics separates expected-empty from real faults (#4959).
 - practice_evidence: book planned_discharge_executed only when measured discharge is at least 50 % of the planned kWh, else a partial event with the ratio (#4955).
 - Battery flow register: repair the confirmed cause so grid charging matches the inverter counter within 3 % or each gap has a reason (#4948). [shadow]
 - Export valuation: never value a post-netting quarter without a known feed-in price at the import price (#4923).
+- Repair a None ev_kwh in a finance day row from the hourly statistics of the EV power entity (#5035).
+- Persist the open EV session build-up across a restart so a session keeps its first quarters (#5036).
+- Finance 7-day performance window compares only efficiency source and wear basis and names the differing field (#5027).
+- Dashboard: reserve lines show the inverter read-back (#5062); investment and payback cards show formatted euro, percent and year values and Dutch payback reasons (#5045, #5046); comparison card with euro formatting, compact columns and Dutch reasons (#5044); six-figures card is a compact table with euro amounts as '€ 14,80' (#5043, #5042); the 'Veilige terugvalstand' card shows a status line instead of an empty body (#5047); Dutch display values for recovery mode, reserve level and level source (#5048). Display only.
+- Import and export price sensors display 3 decimals instead of six, display precision only (#5041).
 
 ### Tests and docs
 
@@ -42,6 +47,16 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.118.md`](docs/ems-ng/
 
 ### Added
 
+- Option `weather_load_add_back_flex` (default off): the weather load path adds back unmodelled flex roles; built only when the P-2488 test proves a missing load (#5000). [off by default]
+- Option `hold_value_cumulative` (default off): cap the deliverable energy of a hold run cumulatively; old and corrected value side by side (#5024). [off by default]
+- Option `dispatch_readback_settle` (default off): optional short wait before the stage-two dispatch read-back (#5078). [off by default]
+- New airco expected-consumption sensors (rest of today, tomorrow), independent of airco planning and steering (#5001).
+- EV expected kWh today/tomorrow publish a history forecast without a car, with a source kind (plan, user set or history) shown on the dashboard (#4999). [shadow]
+- Finance cell source model: value, source, kind and reason code per cell (#5017); reason why export_revenue_eur stays empty in finance day rows (#5018); marked provisional today value from the running day (#5019); six-figure attributes publish a closed reason code (#5040). Record and display only.
+- Cap the displayed hold benefit at the energy that can actually be held (#5020); show a held reserve on the running quarter's decision attributes without changing action or reason (#5021); label a hold quarter whose charge is still running out as charge_tail_running (#5049); dashboard shows the executed action with the plan as second line (#5060). Display only.
+- Diagnostics: `rounded_write_floor_percent` on the Usable Battery Energy sensor (#5029); per-decision and per-day comparison of the old and new hold-gate rule (#5026); `reserve_not_binding` when a planned hold does not bind the battery (#5061); `kwh_per_day` and unit in the device demand diagnostics with a corrected boiler power advice text (#5037); which publication the plan_rows belong to in the plan publication log (#5076); first planned action and number of solves per quarter in the quarter history (#5077). [shadow]
+- Post-stop peak record: stop_kind, stop-time powers, seconds to peak and cleanup, battery_covers_load (measurement only) (#5054). [shadow]
+- Hold evidence records measured discharge in hold-planned quarters where a command was written (#5066); hold settlement adds missed_hold_kwh and missed_hold_eur_indicative, schema 4 (#5067). [shadow]
 - Option `financial_hold_between_charges` (on by default): a battery hold of at least two quarters between two charges writes the held SoC to the backup reserve instead of keeping the remembered level; budget, last-slot and value gates are unchanged, off restores the old behaviour, and diagnostics show both floors side by side (#5058). [P0 fix]
 - `flex_bias_shadow.live_vs_shadow`: read-only 7-day summary of live versus shadow load forecast (bias, WAPE, MAE-style bias) with a collecting state (#4960).
 - `flex_bias_shadow.attribution`: daily and pooled split of the base load forecast error over immature-bucket and mature quarters, also per day type (#4961).
@@ -60,7 +75,7 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.118.md`](docs/ems-ng/
 - Diagnostics: per-reason counts for unrecorded quarters and an energy-weighted coverage figure in battery_flow_register (#4949). [shadow]
 - Boiler shadow export: per-day on-moments, merged windows, kWh and price in diagnostics (#4908).
 - Battery flow register: find why grid-charge quarters go missing (failing test first) and record a reason for every skipped quarter (#4947). [shadow]
-- Boiler rollback: option to restore the base setpoint once when permit_boiler closes (default off) (#4907). [off by default]
+- Option `boiler_release_on_gate_close` (default off): restore the base boiler setpoint once when permit_boiler closes (#4907). [off by default]
 - Diagnostics: per sealed day in the payback window, export the complete flag, incomplete minutes and the reason (#4937).
 - Diagnostics: rebuild a closed day's cash_saving_eur from quarter history via the stored zero-line bridge, EV kWh shown separately (#4912).
 - Boiler shadow rows: add ev_charging, battery_grid_charging, grid_peak_kw and over_connection_limit (#4906). [shadow]
