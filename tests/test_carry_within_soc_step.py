@@ -1,3 +1,4 @@
+# ruff: noqa: F811
 """P-2530: a same-direction revision within one SoC step keeps a charge run.
 
 The function that ends the run with ``stage_a_hold`` is the final return of
@@ -26,9 +27,13 @@ from custom_components.alpha_ems_manager.execution import (
     parse_target,
     within_soc_step_revision,
 )
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
+from .test_beta24_live_charge import live_surface  # noqa: F401
 from .test_stage_b_carry_forward import BEFORE, published
 from .test_stage_b_controller import CLOSES, OPENS
+
+pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
 
 CAPACITY_KWH = 20.0
 STEP_KWH = 0.4 / 100.0 * CAPACITY_KWH  # 0.08
@@ -140,3 +145,41 @@ def test_option_defaults_off() -> None:
 
     assert DEFAULT_EXECUTION_CARRY_WITHIN_SOC_STEP is False
     assert EXECUTION_INTENT_GRID_CHARGE
+
+
+# --- night fixture: default (option absent) equals the explicit off value ----------
+
+_NIGHT_ROWS = [1.629, 0.729, 1.547, 0.097, 0.0]
+
+
+@pytest.mark.parametrize("option", [None, False], ids=["absent", "explicit_off"])
+async def test_night_rows_and_reserve_unchanged_with_default_option(
+    option, hass, config_data, source_entities, frank, live_surface
+) -> None:
+    """Rule 73043559: the default configuration gives the same night plan.
+
+    The frozen charge night (05:00 to 06:00) is replayed with the option
+    ``execution_carry_within_soc_step`` untouched and with an explicit off value;
+    both give the charge/hold rows and the reserve pinned for the pre-option night.
+    """
+    from dataclasses import replace
+
+    from .test_execution_single_plan_authority import refresh, t
+    from .test_single_plan_authority_open_row import _frozen, _idle
+
+    c, _ = await _frozen(hass, config_data, frank, live_surface, refresh_opt=False)
+    if option is not None:
+        c.config = replace(c.config, execution_carry_within_soc_step=option)
+    assert c.config.execution_carry_within_soc_step is False
+    assert c._carry_soc_step_kwh() == 0.0
+    reserve = c.backup_reserve.target_pct
+    await refresh(hass, c, live_surface, t(4, 45, 5))
+    seen = []
+    moment = t(5, 0, 5)
+    while moment <= t(6, 0, 5):
+        _idle(c)
+        await refresh(hass, c, live_surface, moment)
+        seen.append(c._plan.row_covering(moment).battery_kwh)
+        moment += timedelta(minutes=15)
+    assert seen == pytest.approx(_NIGHT_ROWS)
+    assert c.backup_reserve.target_pct == reserve

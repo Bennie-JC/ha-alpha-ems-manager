@@ -14527,7 +14527,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             }
         )
 
-    @callback
     def _carry_soc_step_kwh(self) -> float:
         """Return one SoC step in kWh for ``carry_forward``, 0.0 when not applicable.
 
@@ -14543,6 +14542,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return 0.0
         return SOC_STEP_PERCENT / 100.0 * float(capacity)
 
+    @callback
     def _note_restored_run_not_started(self, outcome: Any, now: datetime) -> None:
         """Record a restored run that ended on its first refresh without starting."""
         if not self._adopted_this_refresh or outcome.ended is None:
