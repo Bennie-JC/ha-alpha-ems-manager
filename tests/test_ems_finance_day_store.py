@@ -2501,3 +2501,94 @@ async def test_complete_fault_causes_guards(hass: HomeAssistant) -> None:
     store._read_only = False
     assert store.complete_fault_causes("2026-06-01", {"hold_leak": 1.0}) is True
     assert store.get_row("2026-06-01")["fault_causes"] == {"hold_leak": 1.0}
+
+
+def _overlay_entries():
+    from custom_components.alpha_ems_manager.ems.insight import correction_overlay
+
+    overlay, _ = correction_overlay.parse_entries(
+        [
+            {
+                "day": "2026-06-01",
+                "field": "demo_field",
+                "corrected": 1.0,
+                "original": 2.0,
+                "basis": "calculated",
+                "reason": "synthetic",
+            }
+        ]
+    )
+    return overlay
+
+
+async def test_overlay_is_stored_apart_and_rows_stay_raw(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = await _restart(hass)
+    assert store.put_row("2026-06-01", _row("2026-06-01", 1))
+    raw_before = copy.deepcopy(store.get_row("2026-06-01"))
+    assert store.set_overlay(_overlay_entries())
+    await store.async_flush()
+    doc = hass_storage[KEY]["data"]
+    assert doc["overlay"][0]["field"] == "demo_field"
+    assert "demo_field" not in doc["days"]["2026-06-01"]
+    again = await _restart(hass)
+    assert again.overlay == _overlay_entries()
+    assert again.get_row("2026-06-01") == raw_before
+
+
+async def test_document_without_overlay_key_upgrades_with_rows_unchanged(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    row = _row("2026-06-01", 1)
+    hass_storage[KEY] = {
+        "version": 3,
+        "minor_version": 1,
+        "key": KEY,
+        "data": {"days": {"2026-06-01": copy.deepcopy(row)}},
+    }
+    store = await _restart(hass)
+    assert store.overlay == {} and not store.read_only
+    assert store.get_row("2026-06-01") == row
+    store.set_overlay(_overlay_entries())
+    await store.async_flush()
+    assert hass_storage[KEY]["data"]["days"]["2026-06-01"] == row
+
+
+async def test_unusable_overlay_key_is_ignored(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[KEY] = {
+        "version": 3,
+        "minor_version": 1,
+        "key": KEY,
+        "data": {"days": {}, "overlay": "garbage"},
+    }
+    store = await _restart(hass)
+    assert store.overlay == {} and not store.read_only
+
+
+async def test_shutdown_persists_loaded_overlay_through_finance_store() -> None:
+    finance = SimpleNamespace(
+        async_flush=AsyncMock(), set_overlay=MagicMock(return_value=True)
+    )
+    overlay = _overlay_entries()
+    coord = SimpleNamespace(
+        _cancel_arm_observation=MagicMock(),
+        _capture_open_integration=MagicMock(),
+        store=SimpleNamespace(async_save_now=AsyncMock()),
+        runtime_store=SimpleNamespace(async_flush=AsyncMock()),
+        evidence_store=SimpleNamespace(async_flush=AsyncMock()),
+        history=SimpleNamespace(async_save_now=AsyncMock()),
+        finance_day_store=finance,
+        plan_execution_hold_store=None,
+        correction_overlay=overlay,
+    )
+    await AlphaEmsCoordinator.async_shutdown_store(coord)
+    finance.set_overlay.assert_called_once_with(overlay)
+    finance.async_flush.assert_awaited_once()
+    # An empty overlay (no file) never overwrites a stored one.
+    finance.set_overlay.reset_mock()
+    coord.correction_overlay = {}
+    await AlphaEmsCoordinator.async_shutdown_store(coord)
+    finance.set_overlay.assert_not_called()

@@ -31,6 +31,11 @@ from .const import (
     FINANCE_DAY_STORAGE_KEY,
     FINANCE_DAY_STORAGE_VERSION,
 )
+from .ems.insight.correction_overlay import (
+    Overlay,
+    overlay_to_list,
+    parse_entries,
+)
 from .ems.insight.day_history import (
     BACKFILL_PREFIX,
     BENEFIT_FIELDS,
@@ -185,6 +190,23 @@ class FinanceDayStore:
         self._months: dict[str, dict[str, Any]] = {}
         self._years: dict[str, dict[str, Any]] = {}
         self._backfill: dict[str, Any] | None = None
+        self._overlay: Overlay = {}
+
+    @property
+    def overlay(self) -> Overlay:
+        """The stored correction overlay (separate from the raw rows)."""
+        return dict(self._overlay)
+
+    def set_overlay(self, overlay: Overlay) -> bool:
+        """Keep the correction overlay; rows are never touched. False when refused."""
+        if self._read_only:
+            return False
+        new = dict(overlay)
+        if new != self._overlay:
+            self._overlay = new
+            self._dirty = True
+            self.schedule_save()
+        return True
 
     @property
     def backfill(self) -> dict[str, Any] | None:
@@ -238,6 +260,7 @@ class FinanceDayStore:
         self._months = {}
         self._years = {}
         self._backfill = None
+        self._overlay = {}
         self._dirty = False
         self._read_only = False
         try:
@@ -285,6 +308,11 @@ class FinanceDayStore:
                 self._backfill = {"first": first, "last": last}
             except (KeyError, ValueError):
                 self._backfill = None  # unusable marker: never run
+        # Additive ``overlay`` key (same document, no version bump): a list of
+        # correction entries kept apart from the rows; unusable entries are dropped.
+        stored = raw.get("overlay")
+        if isinstance(stored, list):
+            self._overlay, _skipped = parse_entries(stored)
         periods = raw.get("periods")
         if isinstance(periods, dict):
             months, years = periods.get("months"), periods.get("years")
@@ -963,6 +991,8 @@ class FinanceDayStore:
             data["periods"] = {"months": self._months, "years": self._years}
         if self._backfill is not None:
             data["backfill"] = self._backfill
+        if self._overlay:
+            data["overlay"] = overlay_to_list(self._overlay)
         return data
 
     async def async_flush(self) -> None:
@@ -977,5 +1007,6 @@ class FinanceDayStore:
         self._months = {}
         self._years = {}
         self._backfill = None
+        self._overlay = {}
         self._dirty = False
         await self._store.async_remove()

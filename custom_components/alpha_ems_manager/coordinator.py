@@ -821,6 +821,11 @@ from .ems.insight.battery_flow_meter import (
 from .ems.insight.boiler_cost import BoilerDayCost, boiler_day_cost
 from .ems.insight.boiler_settlement import settle_boiler_day
 from .ems.insight.capacity_trend import CapacityTrendState
+from .ems.insight.correction_overlay import (
+    OVERLAY_FILE_NAME,
+    REASON_FILE_INVALID,
+    load_overlay_file,
+)
 from .ems.insight.counter_side import CounterWindow, QuarterCounterDelta
 from .ems.insight.cycle_detection import (
     CycleState,
@@ -5589,6 +5594,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception:
             _LOGGER.debug("Could not record the failed release", exc_info=True)
 
+    async def _async_load_correction_overlay(self) -> None:
+        """Read the private correction overlay file once; never raises.
+
+        Record and diagnostics only. A missing or invalid file leaves an empty
+        overlay and one reason in ``correction_overlay_reasons``.
+        """
+        try:
+            path = self.hass.config.path(OVERLAY_FILE_NAME)
+            overlay, reasons = await self.hass.async_add_executor_job(
+                load_overlay_file, path
+            )
+        except Exception:
+            overlay, reasons = {}, [REASON_FILE_INVALID]
+        self.correction_overlay = overlay
+        self.correction_overlay_reasons = reasons
+
     async def async_prepare(self) -> None:
         """Load persisted history before entities are added.
 
@@ -5598,6 +5619,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         await self.store.async_load(str(dt_util.get_default_time_zone()))
         await self.history.async_load()
+        await self._async_load_correction_overlay()
         sessions, snapshot = await self._ev_session_store.async_load_state()
         self.ev_sessions = sessions
         self._ev_tracker = ConnectionTracker.from_snapshot(snapshot)
@@ -6219,6 +6241,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         finance_store = getattr(self, "finance_day_store", None)
         if finance_store is not None:
             try:
+                # Persist a loaded correction overlay under its own key.
+                overlay = getattr(self, "correction_overlay", None)
+                if overlay:
+                    finance_store.set_overlay(overlay)
                 await finance_store.async_flush()
             except Exception:
                 _LOGGER.exception("Finance day store could not be flushed to disk")
