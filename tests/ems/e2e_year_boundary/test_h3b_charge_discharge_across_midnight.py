@@ -16,15 +16,19 @@ from __future__ import annotations
 import datetime as dt
 
 from custom_components.alpha_ems_manager.const import (
-    CONF_ALLOW_BATTERY_EXPORT,
     ACTION_CHARGE,
-    ACTION_DISCHARGE,
+    CONF_ALLOW_BATTERY_EXPORT,
+    ECONOMIC_ACTION_EXPORT,
 )
 
 from . import harness as h
 from .test_h3_plan_continuity_across_midnight import FIRST, ROUNDS, _check_round
 
 TIMES = ["23:00", "23:15", "23:30", "23:45", "00:00", "00:15", "00:30", "00:45"]
+# The dispatch duration is a dead-man timer the execution tick renews with the time
+# left in the quarter (3.0 then 2.5 minutes in one round): a renewal, not a clash.
+# Mode, power and cutoff stay under the no-double-write rule.
+RENEWED = frozenset({"input_number.alphaess_helper_dispatch_duration"})
 HORIZON = 96  # a day of quarters: no cheaper quarter later in the plan to pull on
 CAMPAIGN = ("23:30", "23:45", "00:00", "00:15")
 
@@ -43,7 +47,7 @@ def _shape(campaign: float, around: float) -> dict[dt.datetime, float]:
 def _check_campaign(records, action: str, dispatch_sign: int) -> None:
     assert [r.local.strftime("%H:%M") for r in records] == TIMES
     for record in records:
-        _check_round(record)
+        _check_round(record, RENEWED)
     hits = [i for i, r in enumerate(records) if r.plan_action == action]
     assert [TIMES[i] for i in hits] == list(CAMPAIGN), [
         (r.local.strftime("%H:%M"), r.plan_action) for r in records
@@ -57,7 +61,7 @@ def _check_campaign(records, action: str, dispatch_sign: int) -> None:
         assert record.dispatch_mode == "dispatch"
         assert record.dispatch_power_kw * dispatch_sign > 0
     for i in set(range(ROUNDS)) - set(hits):
-        assert records[i].plan_action not in (ACTION_CHARGE, ACTION_DISCHARGE)
+        assert records[i].plan_action not in (ACTION_CHARGE, ECONOMIC_ACTION_EXPORT)
     assert records[0].local.year == 2026 and records[-1].local.year == 2027
 
 
@@ -84,4 +88,4 @@ async def test_h3b_discharge_dispatch_stays_continuous_across_midnight(
     rig.inverter.soc = 80.0  # energy to sell: the harness default (15 %) has none
     await rig.advance_to(FIRST)
     records = await rig.run_rounds(ROUNDS)
-    _check_campaign(records, ACTION_DISCHARGE, 1)
+    _check_campaign(records, ECONOMIC_ACTION_EXPORT, 1)
