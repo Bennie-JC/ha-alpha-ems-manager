@@ -14,6 +14,10 @@ import pytest
 from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager import coordinator as coordinator_module
+from custom_components.alpha_ems_manager.ems.insight.plan_publication_log import (
+    WINDOW_PLAN_LIMIT,
+    PlanPublicationLog,
+)
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .frank_capture import synthetic_day  # noqa: F401
@@ -161,3 +165,52 @@ async def test_helper_swallows_a_failing_row_builder(
 
     monkeypatch.setattr(coordinator_module, "lp_series_rows", boom)
     c._record_plan_publication(t(9, 46))
+
+
+def _rows(kw: float, n: int = 20) -> list[dict]:
+    return [{"start": f"s{i}", "action": "charge", "battery_kw": kw} for i in range(n)]
+
+
+def test_three_replans_in_one_window_keep_the_first() -> None:  # AC-2
+    log = PlanPublicationLog()
+    for minute, kw in ((5, 1.0), (50, 2.0), (59, 3.0)):
+        log.record(f"2026-01-01T08:{minute:02d}:00+00:00", [], _rows(kw))
+    plans = log.as_dict()["window_plans"]
+    assert len(plans) == 1
+    assert plans[0]["window_start"] == "2026-01-01T08:00:00+00:00"
+    assert plans[0]["quarters_kwh"] == [0.25] * 16
+    assert plans[0]["sum_kwh"] == 4.0
+    assert plans[0]["basis"] == "ac"
+
+
+def test_thirteen_windows_keep_the_newest_twelve() -> None:  # AC-1
+    log = PlanPublicationLog()
+    for i in range(WINDOW_PLAN_LIMIT + 1):
+        day, hour = divmod(i, 6)
+        log.record(f"2026-01-{day + 1:02d}T{hour * 4:02d}:01:00+00:00", [], _rows(i))
+    plans = log.as_dict()["window_plans"]
+    assert len(plans) == WINDOW_PLAN_LIMIT
+    assert plans[0]["window_start"] == "2026-01-01T04:00:00+00:00"
+
+
+def test_window_is_utc_not_local() -> None:
+    log = PlanPublicationLog()
+    log.record("2026-01-01T09:30:00+02:00", [], _rows(1.0))  # 07:30 UTC
+    assert log.as_dict()["window_plans"][0]["window_start"] == (
+        "2026-01-01T04:00:00+00:00"
+    )
+
+
+@pytest.mark.parametrize("rows", [None, [], "x"])
+def test_no_plan_rows_creates_no_window_entry(rows) -> None:  # AC-6
+    log = PlanPublicationLog()
+    log.record("2026-01-01T08:05:00+00:00", [], rows)
+    assert log.as_dict()["window_plans"] == []
+
+
+def test_new_log_is_empty_and_not_persisted() -> None:  # AC-5
+    log = PlanPublicationLog()
+    log.record("2026-01-01T08:05:00+00:00", [], _rows(1.0))
+    data = PlanPublicationLog().as_dict()
+    assert data["window_plans"] == []
+    assert data["persisted"] is False
