@@ -202,6 +202,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "hold_value_cumulative",
         "export_campaign_min_kwh",
         "write_budget_constraint",
+        "planner_cap_rows_on_achievable_power",
         "quarter_handover_continues",
         "planned_action_follows_model",
         "quarter_start_same_tick",

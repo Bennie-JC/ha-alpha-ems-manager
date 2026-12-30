@@ -18,6 +18,7 @@ from ..forecast.power_learn import (
     BandEntry,
     all_band_keys,
     band_key,
+    band_starts,
     charge_band_starts,
     effective_limit,
     is_high_soc_charge_key,
@@ -299,6 +300,23 @@ class AchievablePowerState:
             ceiling = effective_power_limits(configured_kw, value)
             if ceiling is not None:
                 rows.append((start, ceiling * (1.0 - CHARGE_POWER_MARGIN_FRACTION)))
+        return tuple(rows)
+
+    def row_cap_table(
+        self, direction: str, configured_kw: float | None, now: datetime | None = None
+    ) -> tuple[tuple[float, float], ...]:
+        """Guard-approved ``(band_start_percent, kw)`` per band of ``direction``.
+
+        Each value is ``quarter_ceiling_kw`` of that band start (charge with its
+        margin); bands without an approved limit stay out. Reads only.
+        """
+        if configured_kw is None:
+            return ()
+        rows: list[tuple[float, float]] = []
+        for start in charge_band_starts() if direction == "charge" else band_starts():
+            cap = self.quarter_ceiling_kw(direction, start, configured_kw, now)
+            if cap is not None:
+                rows.append((start, cap))
         return tuple(rows)
 
     def quarter_ceiling_kw(
