@@ -110,6 +110,7 @@ def role_quarter_means(
     window_days: int = ROLE_MEAN_DAYS,
     skip_days: Collection[date] = (),
     day_type: str | None = None,
+    holiday_period: bool = False,
 ) -> list[float]:
     """Mean energy of ``role`` per local slot over the last ``window_days`` days.
 
@@ -123,7 +124,7 @@ def role_quarter_means(
     kept = [r for r in days if r.day not in skip_days]
     window = sorted(kept, key=lambda r: r.day)[-window_days:]
     if day_type is not None:
-        window = [r for r in window if r.day_type == day_type]
+        window = [r for r in window if r.day_type_with(holiday_period) == day_type]
     for record in window:
         for index in range(record.interval_count):
             sample = _role_sample(record, role, index)
@@ -169,6 +170,7 @@ def profiled_role_means(
     day_temps: Mapping[date, float] | None = None,
     forecast_temps: Mapping[date, float] | None = None,
     slope: float = 0.0,
+    holiday_period: bool = False,
 ) -> list[float]:
     """Add-back of ``role`` per forecast step (``local_days``/``slots`` aligned).
 
@@ -188,11 +190,17 @@ def profiled_role_means(
         cache: dict[str, list[float]] = {}
         out = []
         for day, slot in zip(local_days, slots, strict=True):
-            kind = day_type_of(day)
+            kind = day_type_of(day, holiday_period)
             if kind not in cache:
-                n = sum(1 for r in window if r.day_type == kind)
+                n = sum(1 for r in window if r.day_type_with(holiday_period) == kind)
                 cache[kind] = (
-                    role_quarter_means(days, role, skip_days=skip_days, day_type=kind)
+                    role_quarter_means(
+                        days,
+                        role,
+                        skip_days=skip_days,
+                        day_type=kind,
+                        holiday_period=holiday_period,
+                    )
                     if n >= MIN_TYPED_DAYS
                     else flat
                 )

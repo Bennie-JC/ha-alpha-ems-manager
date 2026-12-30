@@ -61,6 +61,7 @@ from homeassistant.helpers.storage import Store
 
 from .const import (
     BALANCE_SAMPLE_WINDOW,
+    DAY_TYPE_HOLIDAY_PERIOD,
     DAY_TYPE_WEEKDAY,
     DAY_TYPE_WEEKEND,
     MAX_CAMPAIGN_LIFECYCLE_REMEMBERED,
@@ -94,14 +95,24 @@ _TEMP_PRECISION = 1
 _QUARTER = timedelta(minutes=QUARTER_MINUTES)
 
 
-def day_type_of(day: date) -> str:
+def is_holiday_period(day: date) -> bool:
+    """Return True for 24-12 to 31-12 and 1-1 (the year-end period)."""
+    return (day.month == 12 and day.day >= 24) or (day.month == 1 and day.day == 1)
+
+
+def day_type_of(day: date, holiday_period: bool = False) -> str:
     """Return the day type of ``day``.
+
+    With ``holiday_period`` (default off) the year-end period 24-12 to 1-1 is
+    its own type and wins over weekend and public holiday.
 
     Monday-Friday and Saturday-Sunday are the two buckets; Dutch public
     holidays count as weekend days. A full day-of-week
     model needs far more history than a household installation accumulates in
     its first season, and overfits badly before then.
     """
+    if holiday_period and is_holiday_period(day):
+        return DAY_TYPE_HOLIDAY_PERIOD
     if day.weekday() >= 5 or is_dutch_public_holiday(day):
         return DAY_TYPE_WEEKEND
     return DAY_TYPE_WEEKDAY
@@ -459,6 +470,10 @@ class DayRecord:
     def day_type(self) -> str:
         """Return ``weekday`` or ``weekend``."""
         return day_type_of(self.day)
+
+    def day_type_with(self, holiday_period: bool) -> str:
+        """Return the day type, with the optional year-end period type."""
+        return day_type_of(self.day, holiday_period)
 
     def local_slot(self, index: int) -> int:
         """Return the behavioural wall-clock slot of a chronological interval."""

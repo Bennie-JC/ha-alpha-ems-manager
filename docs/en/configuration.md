@@ -791,6 +791,17 @@ The inverter's own 10 % discharge cutoff and the inverter registers are never ch
 
 The record-quality counters (`baseline_valid_count`, `baseline_total_kwh`) stay EV-only in both states. Nothing is written to the inverter.
 
+### Year-end period as its own day type (`holiday_period_day_type`)
+
+**Default: off** (`DEFAULT_HOLIDAY_PERIOD_DAY_TYPE = False`). Advanced options.
+
+| | |
+|---|---|
+| **OFF** | As before: 25/26 December and 1 January count as weekend days, 24 and 27 to 31 December as ordinary weekdays. `baseline_definition` and the forecast fingerprint are unchanged. |
+| **ON** | 24, 25, 26, 27, 28, 29, 30 and 31 December and 1 January form their own day type `holiday_period`, which wins over weekend and public holiday. A target day in that period is predicted from earlier days of the same type, and history days of those dates are typed the same way. `day_type_reason` keeps the holiday name for 25/26 December and 1 January and reports `holiday_period` for the other days. |
+
+Honest limit: a look-back window with fewer than `MIN_OBSERVATIONS_PER_WINDOW` (2) observations of the type is dropped and falls back to all days, and with fewer than `MIN_DAYS_FOR_DAY_TYPE` (2) learned days of the type all days are pooled. Until a year-end period has been learned the result equals today's forecast. The type is derived from the date; nothing new is stored. Nothing is written to the inverter.
+
 ### Serialize control writes (`serialize_control_writes`)
 
 **Default: on.** Advanced options. A missing key counts as on; only an explicit off restores the old behaviour.

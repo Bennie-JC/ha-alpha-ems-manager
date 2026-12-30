@@ -405,6 +405,8 @@ MIN_OBSERVATIONS_PER_WINDOW: Final = 2
 
 DAY_TYPE_WEEKDAY: Final = "weekday"
 DAY_TYPE_WEEKEND: Final = "weekend"
+#: Year-end period 24-12 to 1-1 as its own day type (option, off by default).
+DAY_TYPE_HOLIDAY_PERIOD: Final = "holiday_period"
 
 #: Minimum number of valid days of a given day type before the day-type split is
 #: trusted. Below this the model falls back to all-day statistics, which keeps a
@@ -6746,6 +6748,8 @@ DEFAULT_HOLD_VALUE_WORTHY: Final = False
 #: per quarter) for the write gate and the worthy test, and record the "no
 #: benefit" display reason only when the hold is really not written. Off by
 #: default; the old and the corrected value are always shown side by side.
+CONF_HOLIDAY_PERIOD_DAY_TYPE: Final = "holiday_period_day_type"
+DEFAULT_HOLIDAY_PERIOD_DAY_TYPE: Final = False
 CONF_HOLD_VALUE_CUMULATIVE: Final = "hold_value_cumulative"
 DEFAULT_HOLD_VALUE_CUMULATIVE: Final = False
 #: Smallest battery AC energy (kWh) of a run of export rows contiguous in time

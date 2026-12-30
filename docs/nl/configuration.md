@@ -767,6 +767,17 @@ Er wordt in beide gevallen niets naar de omvormer geschreven.
 
 De eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden nooit gewijzigd. Zie de diagnostiekpagina voor de oorzaak.
 
+### Jaarwisseling als eigen dagtype (`holiday_period_day_type`)
+
+**Standaard: uit** (`DEFAULT_HOLIDAY_PERIOD_DAY_TYPE = False`). Geavanceerde opties.
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: 25/26 december en 1 januari tellen als weekenddag, 24 en 27 tot en met 31 december als gewone werkdag. `baseline_definition` en de vingerafdruk van de voorspelling blijven ongewijzigd. |
+| **AAN** | 24, 25, 26, 27, 28, 29, 30 en 31 december en 1 januari vormen een eigen dagtype `holiday_period`, dat boven weekend en feestdag gaat. Een doeldag in die periode wordt voorspeld uit eerdere dagen van hetzelfde type, en historiedagen op die data krijgen hetzelfde type. `day_type_reason` houdt de feestdagnaam voor 25/26 december en 1 januari en meldt `holiday_period` voor de overige dagen. |
+
+Eerlijke beperking: een terugkijkvenster met minder dan `MIN_OBSERVATIONS_PER_WINDOW` (2) waarnemingen van het type valt af en valt terug op alle dagen, en met minder dan `MIN_DAYS_FOR_DAY_TYPE` (2) geleerde dagen van het type worden alle dagen gepoold. Zolang er geen jaarwisseling is geleerd, is het resultaat gelijk aan de huidige voorspelling. Het type volgt uit de datum; er wordt niets nieuws opgeslagen. Er wordt niets naar de omvormer geschreven.
+
 ### Geleerde basis zonder airco (`learned_base_subtract_airco`)
 
 **Standaard: uit** (`DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO = False`). Geavanceerde opties.
