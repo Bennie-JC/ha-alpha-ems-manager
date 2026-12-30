@@ -21,11 +21,14 @@ from custom_components.alpha_ems_manager.alphaess_device import (
 )
 from custom_components.alpha_ems_manager.const import (
     EXECUTION_STOP_QUARTER_DECISION_HOLD,
+    EXECUTION_STOP_TIMER_NOT_REFRESHED,
     POST_STOP_PEAK_WINDOW_S,
     SIGN_BATTERY_NEGATIVE_IS_CHARGE,
     SIGN_GRID_POSITIVE_IS_IMPORT,
+    STOP_SCOPE_ABORT,
     STOP_SCOPE_ROW,
 )
+from custom_components.alpha_ems_manager.coordinator import DISPATCH_WRITE_STOP_ONLY
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .test_stop_wait_dispatch_inactive import (  # noqa: F401
@@ -206,3 +209,129 @@ async def test_post_stop_peak_opened_by_the_real_stop_records_the_spike(
     assert record["applied_kw_before"] == PLAN_KW
     assert record["flag"] == "post_stop_discharge_spike"
     assert coordinator._post_stop_pending is None
+
+
+def _peak_config(coordinator):
+    coordinator.config = replace(
+        coordinator.config,
+        execution_post_stop_peak_shadow=True,
+        battery_power_entity=BATTERY_ENTITY,
+        battery_power_sign=SIGN_BATTERY_NEGATIVE_IS_CHARGE,
+        grid_power_entity=GRID_ENTITY,
+        grid_power_sign=SIGN_GRID_POSITIVE_IS_IMPORT,
+    )
+    coordinator.source_resolution = {}
+
+
+def _run_window(coordinator, hass, seconds):
+    for second in range(seconds):
+        battery, grid = (-2000.0, 2400.0) if second < 3 else (11000.0, -10000.0)
+        if second >= 13:
+            battery, grid = 0.0, 300.0
+        hass.states.async_set(
+            BATTERY_ENTITY, str(battery), {"unit_of_measurement": "W"}
+        )
+        hass.states.async_set(GRID_ENTITY, str(grid), {"unit_of_measurement": "W"})
+        coordinator._note_post_stop_peak(PAST + timedelta(seconds=second))
+
+
+async def test_full_cleanup_after_the_window_stamps_the_closed_record(
+    hass,
+    config_data,
+    source_entities,
+    frank,
+    live_surface,  # noqa: F811
+) -> None:
+    """AC-3/AC-4/AC-7: new fields, cleanup stamped after the window closed."""
+    coordinator, sent = await _rig(hass, config_data, frank, live_surface, option=True)
+    _peak_config(coordinator)
+    hass.states.async_set(BATTERY_ENTITY, "-2300", {"unit_of_measurement": "W"})
+    hass.states.async_set(GRID_ENTITY, "2400", {"unit_of_measurement": "W"})
+    await _late_stop(coordinator, hass)
+    pending = coordinator._post_stop_pending
+    assert pending["stop_kind"] == "quarter_decision"
+    assert pending["battery_w_at_stop"] == -2300.0
+    assert pending["grid_w_at_stop"] == 2400.0
+
+    _run_window(coordinator, hass, POST_STOP_PEAK_WINDOW_S + 5)
+    [record] = coordinator.post_stop_peak
+    assert record["seconds_stop_to_cleanup"] is None
+    assert record["seconds_stop_to_peak"] == record["t_max_discharge_s"]
+    assert record["flag"] == "post_stop_discharge_spike"
+
+    _register(hass, "0")
+    await coordinator._async_pending_stop_cleanup(
+        PAST + timedelta(seconds=POST_STOP_PEAK_WINDOW_S + 30), read_snapshot(hass)
+    )
+    assert sent == [STOP, FULL_CLEANUP]
+    [record] = coordinator.post_stop_peak
+    assert record["seconds_stop_to_cleanup"] == POST_STOP_PEAK_WINDOW_S + 30
+    assert record["cleanup_kind"] == "full"
+
+
+async def test_reduced_cleanup_stamps_cleanup_kind_reduced(
+    hass,
+    config_data,
+    source_entities,
+    frank,
+    live_surface,  # noqa: F811
+) -> None:
+    """AC-4/AC-7: the deadline timeout stamps ``reduced``, still no extra write."""
+    coordinator, sent = await _rig(hass, config_data, frank, live_surface, option=True)
+    _peak_config(coordinator)
+    await _late_stop(coordinator, hass)
+    await coordinator._async_pending_stop_cleanup(
+        PAST + timedelta(seconds=10), read_snapshot(hass)
+    )
+    assert sent == [STOP, REDUCED]
+    pending = coordinator._post_stop_pending  # window still open
+    assert pending["seconds_stop_to_cleanup"] == 10.0
+    assert pending["cleanup_kind"] == "reduced"
+
+
+async def test_immediate_full_cleanup_stamps_zero_seconds(
+    hass,
+    config_data,
+    source_entities,
+    frank,
+    live_surface,  # noqa: F811
+) -> None:
+    """AC-4: the register already reads inactive, so the cleanup is immediate."""
+    coordinator, _sent = await _rig(hass, config_data, frank, live_surface, option=True)
+    _peak_config(coordinator)
+    coordinator.config = replace(
+        coordinator.config, execution_stop_wait_dispatch_inactive=False
+    )
+    await _late_stop(coordinator, hass)
+    pending = coordinator._post_stop_pending
+    assert pending["seconds_stop_to_cleanup"] == 0.0
+    assert pending["cleanup_kind"] == "full"
+
+
+async def test_deadman_stop_records_kind_and_no_write(
+    hass,
+    config_data,
+    source_entities,
+    frank,
+    live_surface,  # noqa: F811
+) -> None:
+    """AC-6/AC-7: dead-man stop with abort scope writes nothing; reset stamps 0."""
+    coordinator, sent = await _rig(hass, config_data, frank, live_surface, option=True)
+    _peak_config(coordinator)
+    hass.states.async_set(BATTERY_ENTITY, "-2300", {"unit_of_measurement": "W"})
+    hass.states.async_set(GRID_ENTITY, "2400", {"unit_of_measurement": "W"})
+    coordinator._note_stop(
+        PAST,
+        EXECUTION_STOP_TIMER_NOT_REFRESHED,
+        STOP_SCOPE_ABORT,
+        DISPATCH_WRITE_STOP_ONLY,
+    )
+    assert sent == []
+    _run_window(coordinator, hass, POST_STOP_PEAK_WINDOW_S + 1)
+    coordinator._stamp_post_stop_cleanup(PAST, PAST, "full")
+    [record] = coordinator.post_stop_peak
+    assert record["stop_kind"] == "deadman_expiry"
+    assert record["battery_w_at_stop"] == -2300.0
+    assert record["grid_w_at_stop"] == 2400.0
+    assert record["seconds_stop_to_cleanup"] == 0.0
+    assert sent == []
