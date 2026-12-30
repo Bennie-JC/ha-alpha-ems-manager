@@ -163,6 +163,7 @@ _DECISION_TEMPLATE = """\
 {% endif -%}
 @NOW@
 {% set reason_texts = {@REASON_TEXTS@} -%}
+{% set values = {@VALUES@} -%}
 {% set held = state_attr('@E@', 'held_at_reserve') -%}
 {% set ba = state_attr('@E@', 'best_alternative') -%}
 {% set bb = state_attr('@E@', 'best_alternative_benefit_eur') -%}
@@ -193,24 +194,29 @@ _DECISION_TEMPLATE = """\
 **@LABEL_BENEFIT@:** {% if b is number %}{{ '%.2f' | format(b) }} EUR
 {%- else %}@NOT_CALC@ ({{ reason_text }}){% endif %}
 
-**@LABEL_MODE@:** {{ state_attr('@E@', 'recovery_mode') | default('-', true) }}
+**@LABEL_MODE@:** {% set v = state_attr('@E@', 'recovery_mode') -%}
+{{ '-' if v is none or v == '' else (values[v] if v in values else v) }}
 
-**@LABEL_LEVEL@:** {{ state_attr('@E@', 'reserve_level') | default('-', true) }}
+**@LABEL_LEVEL@:** {% set v = state_attr('@E@', 'reserve_level') -%}
+{{ '-' if v is none or v == '' else (values[v] if v in values else v) }}
 
-**@LABEL_SOURCE@:** {{ state_attr('@E@', 'level_source') | default('-', true) }}
+**@LABEL_SOURCE@:** {% set v = state_attr('@E@', 'level_source') -%}
+{{ '-' if v is none or v == '' else (values[v] if v in values else v) }}
 @REASON@"""
 
 #: Reserve floor card (F-200): the one floor and the rule that set it, read from
 #: the decision explanation; an unreported value shows a reason text, never a
 #: bare unknown.
 _FLOOR_TEMPLATE = """\
+{% set values = {@VALUES@} -%}
 {% set lvl = state_attr('@E@', 'reserve_level') -%}
 {% if lvl is none or lvl == '' -%}
 @UNAVAILABLE@
 {%- else -%}
-**@LABEL_LEVEL@:** {{ lvl }}
+**@LABEL_LEVEL@:** {{ values[lvl] if lvl in values else lvl }}
 
-**@LABEL_RULE@:** {{ state_attr('@E@', 'level_source') | default('-', true) }}
+**@LABEL_RULE@:** {% set v = state_attr('@E@', 'level_source') -%}
+{{ '-' if v is none or v == '' else (values[v] if v in values else v) }}
 {%- endif %}"""
 
 #: Recovery card (#1880): mode, level and source of the decision explanation and
@@ -218,11 +224,15 @@ _FLOOR_TEMPLATE = """\
 #: reserve sensor is unavailable while the emergency reserve is off; a raised
 #: reserve is a level above ``normal`` and ``winter``.
 _RECOVERY_TEMPLATE = """\
-**@LABEL_MODE@:** {{ state_attr('@E@', 'recovery_mode') | default('-', true) }}
+{% set values = {@VALUES@} -%}
+**@LABEL_MODE@:** {% set v = state_attr('@E@', 'recovery_mode') -%}
+{{ '-' if v is none or v == '' else (values[v] if v in values else v) }}
 
-**@LABEL_LEVEL@:** {{ state_attr('@E@', 'reserve_level') | default('-', true) }}
+**@LABEL_LEVEL@:** {% set v = state_attr('@E@', 'reserve_level') -%}
+{{ '-' if v is none or v == '' else (values[v] if v in values else v) }}
 
-**@LABEL_SOURCE@:** {{ state_attr('@E@', 'level_source') | default('-', true) }}
+**@LABEL_SOURCE@:** {% set v = state_attr('@E@', 'level_source') -%}
+{{ '-' if v is none or v == '' else (values[v] if v in values else v) }}
 
 {% if states('@R@') in ['unknown', 'unavailable', 'none', ''] -%}
 @OFF@
@@ -249,6 +259,30 @@ def _payback_reason_map(t: TitleLookup) -> str:
     return ", ".join(
         f"'{c}': '{t('payback_reason_' + c)}'" for c in _PAYBACK_REASON_CODES
     )
+
+
+#: Machine codes printed raw by the recovery, floor and decision cards
+#: (``value_<code>`` titles): recovery modes, reserve risk levels, level
+#: sources and the decision actions that can appear through the same dict.
+_VALUE_CODES: tuple[str, ...] = (
+    "normal",
+    "winter",
+    "elevated",
+    "storm",
+    "announced",
+    "elevated_risk",
+    "outage_imminent",
+    "fresh",
+    "last_good",
+    "fallback",
+    "hold",
+    "charge_cheap_vs_future",
+)
+
+
+def _value_map(t: TitleLookup) -> str:
+    """Jinja dict body mapping each display value code to its localised text."""
+    return ", ".join(f"'{c}': '{t('value_' + c)}'" for c in _VALUE_CODES)
 
 
 #: One row of the payback card: the value in years, or the reason the sensor
@@ -1033,6 +1067,7 @@ def _plan_cards(
                         f"'{c}': '{t('decision_not_executable_reason_' + c)}'"
                         for c in DECISION_NOT_EXECUTABLE_CODES
                     ),
+                    "VALUES": _value_map(t),
                     "NOT_CALC": t("decision_not_calculated"),
                     "LABEL_ALT": t("plan_label_alternative"),
                     "LABEL_BENEFIT": t("plan_label_benefit"),
@@ -1673,6 +1708,7 @@ def build_dashboard(
                     "LABEL_LEVEL": t("plan_label_reserve_level"),
                     "LABEL_RULE": t("plan_label_reserve_rule"),
                     "UNAVAILABLE": t("reserve_floor_unavailable"),
+                    "VALUES": _value_map(t),
                 },
             )
             safety.append(
@@ -1692,6 +1728,7 @@ def build_dashboard(
                                 "LABEL_MODE": t("plan_label_recovery_mode"),
                                 "LABEL_LEVEL": t("plan_label_reserve_level"),
                                 "LABEL_SOURCE": t("plan_label_level_source"),
+                                "VALUES": _value_map(t),
                                 "OFF": t("recovery_reserve_off"),
                                 "ARMED": t("recovery_reserve_armed"),
                                 "RAISED": t("recovery_reserve_raised"),

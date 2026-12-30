@@ -55,7 +55,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5060: the decision card headlines the executed action.
 #: Updated for #5046: payback reason texts in the investment and payback cards.
 #: Updated for #5047: fallback card status line and neutral title.
-FULL_HASH = "93160f04990d3adb4f2ddf14873e41853de2e8d2fcf1e6819ad3408193464152"
+FULL_HASH = "9cf500affb505d0b84975b3b3a2a93792d17483a51812a3626b3c7c57a0fb08e"
 
 
 class _Entry:
@@ -311,7 +311,8 @@ def test_recovery_card_per_reserve_state(reserve_state, attrs, line):
     reserve = "sensor.reg_emergency_reserve_percent"
     text = _render(card["content"], {reserve: reserve_state}, {explanation: attrs})
     for value in attrs.values():
-        assert value in text
+        # Known codes show their English title, unknown ones pass through.
+        assert TITLES["en"].get(f"value_{value}", value) in text
     assert line in text
     others = {"Emergency reserve off", "on, not raised", "Emergency reserve raised"}
     assert not any(other in text for other in others - {line})
