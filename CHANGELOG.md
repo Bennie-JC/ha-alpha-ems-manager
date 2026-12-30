@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Mode: P0 fix. A dispatch read-back of either dead-man duration (3 or 2.5 min) counts as landed, also on the first write of a run, so a duration-only mismatch no longer stops a running campaign; a real read-back failure of mode, power, cutoff or reserve stops with the new reason `readback_mismatch` instead of `safety` (#5193).
 - While an execution target is active (`prepared` or `running`, `grid_charge` or `net_export`), planned battery power, next action and decision explanation show that target instead of the LP quarter row; `display_source`, `target_intent` and `target_power_kw` are added then (display only) (#5186).
 - Skipped-hold entries report `estimated_loss_eur` in four decimals and `null` with `estimated_loss_reason` instead of a false 0 (display/diagnostics only) (#5172).
+- Mode: shadow. `quarter_history` books the admitted `prepared`/`running` target as `planned_action` and `planned_battery_kwh` instead of a late re-solved LP row; the LP row is in new `lp_row_action` and `lp_row_kwh` (record only; derived hold-leak and planned-versus-measured totals follow the target) (#5194).
 - Docs name where `quarter_history`, `quarter_decision`, `economic_action` and the skip report intentionally differ (#5172).
 - `hold_gate_comparison.latest_decisions` also records refused and no-write holds with `outcome` and `reason` (record only) (#5169).
 
