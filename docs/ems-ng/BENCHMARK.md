@@ -136,6 +136,31 @@ python scripts/benchmark_fixed.py compare \
   --from 1.0.0-beta.118 --to 1.0.0-beta.120 --allow-manifest-change
 ```
 
+### Changed planner files
+
+With `--planner-repo <path>` (a clone of the planner repository), `compare`
+adds a section `Changed planner files`: the files changed between the commit of
+the `--from` row and the commit of the `--to` row
+(`git diff --name-only <from_commit> <to_commit>`, read-only) inside
+`ems/optimizer`, `ems/assets`, `ems/forecast`, `ems/tariffs` and
+`ems/emergency_reserve/shortfall.py`. Each file is marked `exercised by the
+benchmark` or `not exercised by the benchmark`, according to the constant
+`HARNESS_EXERCISED` in the script: the six planner files the harness loads.
+That list is derived from the harness imports, not measured, so a file the
+harness imports indirectly can be missing from it.
+
+```
+python scripts/benchmark_fixed.py compare \
+  --from 1.0.0-beta.118 --to 1.0.0-beta.119 \
+  --planner-repo /path/to/planner-clone
+```
+
+When the net energy cost including wear and the cycles of both rows are equal,
+the section ends with a verdict: `expected equal: no exercised file changed
+(not proof that the change is neutral)`, or `equal despite changed exercised
+files` when a changed file is exercised. Without `--planner-repo` the section
+reads `not available`.
+
 ## History row fields
 
 `eur_per_year` is the net energy cost including wear, in EUR per year (lower is

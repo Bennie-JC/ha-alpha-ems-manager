@@ -277,3 +277,129 @@ def test_cli_strategy_option(tmp_path, capsys):
     )
     assert rc == 0
     assert "Strategy: S1" in capsys.readouterr().out
+
+
+# --- changed planner files (#5208) ---
+
+PKG = "custom_components/alpha_ems_manager/ems"
+
+
+def _fake_git(names, calls=None):
+    def run(argv, cwd=None, env=None):
+        if calls is not None:
+            calls.append(argv)
+        out = "".join(f"{n}\n" for n in names).encode()
+        return type("R", (), {"returncode": 0, "stdout": out})()
+
+    return run
+
+
+def _cmp(names, to_s3=900.0, calls=None):
+    return bf.compare_rows(
+        _row("A"),
+        _row("B", s3=to_s3),
+        planner_repo="/repo",
+        run_command=_fake_git(names, calls),
+    )
+
+
+def test_changed_files_runs_scoped_read_only_diff():
+    calls = []
+    out = bf.changed_files(
+        _fake_git([f"{PKG}/optimizer/x.py"], calls), "/r", "a1", "b2"
+    )
+    assert out == [f"{PKG}/optimizer/x.py"]
+    argv = calls[0]
+    assert argv[:4] == ["git", "-C", "/r", "diff"]
+    assert argv[4:7] == ["--name-only", "a1", "b2"]
+    assert argv[7] == "--"
+    assert tuple(argv[8:]) == bf.PLANNER_SCOPE
+
+
+def test_changed_files_missing_commit_refused():
+    with pytest.raises(bf.BenchmarkError):
+        bf.changed_files(_fake_git([]), "/r", None, "b")
+
+
+def test_classify_marks_exercised_and_not():
+    got = dict(bf.classify([f"{PKG}/assets/pv.py", f"{PKG}/optimizer/hold_value.py"]))
+    assert got[f"{PKG}/assets/pv.py"] is True
+    assert got[f"{PKG}/optimizer/hold_value.py"] is False
+
+
+def test_section_lists_files_with_marks_not_exercised_equal():
+    text = _cmp([f"{PKG}/optimizer/hold_value.py"])
+    assert f"- {PKG}/optimizer/hold_value.py: not exercised by the benchmark" in text
+    assert (
+        "expected equal: no exercised file changed "
+        "(not proof that the change is neutral)"
+    ) in text
+    assert "equal despite" not in text
+
+
+def test_equal_with_exercised_file_changed():
+    text = _cmp([f"{PKG}/optimizer/model.py", f"{PKG}/forecast/a.py"])
+    assert f"- {PKG}/optimizer/model.py: exercised by the benchmark" in text
+    assert f"- {PKG}/forecast/a.py: not exercised by the benchmark" in text
+    assert "equal despite changed exercised files" in text
+    assert "expected equal" not in text
+
+
+def test_different_results_print_no_verdict():
+    text = _cmp([f"{PKG}/optimizer/hold_value.py"], to_s3=850.0)
+    assert "expected equal" not in text
+    assert "equal despite" not in text
+    assert "hold_value.py" in text
+
+
+def test_equal_cost_different_cycles_prints_no_verdict():
+    to = _row("B")
+    to["cycles"]["S3"] = 151.0
+    text = bf.compare_rows(_row("A"), to, planner_repo="/r", run_command=_fake_git([]))
+    assert "expected equal" not in text
+    assert "equal despite" not in text
+
+
+def test_no_changed_files_listed_as_none():
+    assert "- none" in _cmp([])
+
+
+def test_without_planner_repo_not_available(tmp_path):
+    text = bf.compare_rows(_row("A"), _row("B"))
+    assert "Changed planner files: not available" in text
+    assert "expected equal" not in text
+    path = _write(tmp_path, _row("A"), _row("B"))
+    rc = bf.main(["compare", "--from", "A", "--to", "B", "--history", str(path)])
+    assert rc == 0
+
+
+def test_cli_planner_repo_passes_row_commits(tmp_path, monkeypatch, capsys):
+    a, b = _row("A"), _row("B")
+    a["commit"], b["commit"] = "aaaa111", "bbbb222"
+    calls = []
+    monkeypatch.setattr(bf, "default_run_command", _fake_git([], calls))
+    path = _write(tmp_path, a, b)
+    rc = bf.main(
+        [
+            "compare",
+            "--from",
+            "A",
+            "--to",
+            "B",
+            "--history",
+            str(path),
+            "--planner-repo",
+            str(tmp_path),
+        ]
+    )
+    assert rc == 0
+    assert calls and calls[0][5:7] == ["aaaa111", "bbbb222"]
+    assert "expected equal" in capsys.readouterr().out
+
+
+def test_harness_exercised_paths_exist_in_repo():
+    assert len(bf.HARNESS_EXERCISED) == 6
+    for path in bf.HARNESS_EXERCISED:
+        assert (ROOT / path).is_file(), path
+    for path in bf.PLANNER_SCOPE:
+        assert (ROOT / path).exists(), path

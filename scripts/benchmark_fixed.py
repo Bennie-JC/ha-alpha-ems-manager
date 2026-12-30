@@ -594,11 +594,96 @@ def _line(label, a, b, basis) -> str:
     return f"| {label} | {_fmt(a)} | {_fmt(b)} | {_delta(a, b)} | {basis} |"
 
 
+PLANNER_PKG = "custom_components/alpha_ems_manager/ems"
+PLANNER_SCOPE = (
+    f"{PLANNER_PKG}/optimizer",
+    f"{PLANNER_PKG}/assets",
+    f"{PLANNER_PKG}/forecast",
+    f"{PLANNER_PKG}/tariffs",
+    f"{PLANNER_PKG}/emergency_reserve/shortfall.py",
+)
+# The planner files the harness loads: the modules it imports
+# (ems.optimizer.model, ems.optimizer.terminal, ems.assets.battery,
+# ems.assets.pv; planner_versions.py:126-131 in archive tag
+# archive/benchmark-2026-final-20261229) plus what those import. Derived once
+# from those imports, not measured: a file imported indirectly can be missing.
+HARNESS_EXERCISED = frozenset(
+    {
+        f"{PLANNER_PKG}/optimizer/model.py",
+        f"{PLANNER_PKG}/optimizer/terminal.py",
+        f"{PLANNER_PKG}/assets/battery.py",
+        f"{PLANNER_PKG}/assets/pv.py",
+        f"{PLANNER_PKG}/assets/load.py",
+        f"{PLANNER_PKG}/emergency_reserve/shortfall.py",
+    }
+)
+EXERCISED_LABEL = "exercised by the benchmark"
+NOT_EXERCISED_LABEL = "not exercised by the benchmark"
+
+
+def changed_files(run_command, repo, from_commit, to_commit) -> list[str]:
+    """Files changed between two commits inside PLANNER_SCOPE (read-only git)."""
+    if not from_commit or not to_commit:
+        raise BenchmarkError("row commit missing: changed planner files unknown")
+    out = _git(
+        run_command,
+        repo,
+        "diff",
+        "--name-only",
+        from_commit,
+        to_commit,
+        "--",
+        *PLANNER_SCOPE,
+    )
+    return sorted(x for x in out.decode().splitlines() if x.strip())
+
+
+def classify(files) -> list[tuple[str, bool]]:
+    """(file, exercised by the harness) per file, in the given order."""
+    return [(f, f in HARNESS_EXERCISED) for f in files]
+
+
+def equal_verdict(from_row: dict, to_row: dict, strategy: str, files) -> str | None:
+    """Verdict line when the results are equal; None when they differ."""
+    for field in ("eur_per_year", "cycles"):
+        a, b = _pick(from_row, field, strategy), _pick(to_row, field, strategy)
+        if a is None or b is None or a != b:
+            return None
+    if any(exercised for _, exercised in classify(files)):
+        return "equal despite changed exercised files"
+    return (
+        "expected equal: no exercised file changed "
+        "(not proof that the change is neutral)"
+    )
+
+
+def planner_files_section(
+    from_row: dict, to_row: dict, strategy: str, planner_repo, run_command
+) -> list[str]:
+    if planner_repo is None:
+        return ["", f"Changed planner files: {NOT_AVAILABLE}"]
+    files = changed_files(
+        run_command, planner_repo, from_row.get("commit"), to_row.get("commit")
+    )
+    lines = ["", "Changed planner files:"]
+    for name, exercised in classify(files):
+        label = EXERCISED_LABEL if exercised else NOT_EXERCISED_LABEL
+        lines.append(f"- {name}: {label}")
+    if not files:
+        lines.append("- none")
+    verdict = equal_verdict(from_row, to_row, strategy, files)
+    if verdict:
+        lines += ["", verdict]
+    return lines
+
+
 def compare_rows(
     from_row: dict,
     to_row: dict,
     strategy: str = PLANNER_NAME,
     allow_manifest_change: bool = False,
+    planner_repo=None,
+    run_command=default_run_command,
 ) -> str:
     """Markdown table of two history rows for one strategy; delta = to - from.
 
@@ -705,6 +790,9 @@ def compare_rows(
             MEASURED_LABEL,
         )
     )
+    lines += planner_files_section(
+        from_row, to_row, strategy, planner_repo, run_command
+    )
     return "\n".join(lines) + "\n"
 
 
@@ -731,6 +819,7 @@ def build_parser() -> argparse.ArgumentParser:
     cmp_.add_argument("--allow-manifest-change", action="store_true")
     cmp_.add_argument("--history", type=Path, default=DEFAULT_HISTORY)
     cmp_.add_argument("--output", type=Path, default=None)
+    cmp_.add_argument("--planner-repo", type=Path, default=None)
     return parser
 
 
@@ -746,6 +835,8 @@ def main(argv: list[str] | None = None) -> int:
                 load_version_row(args.history, args.to_version),
                 strategy=args.strategy,
                 allow_manifest_change=args.allow_manifest_change,
+                planner_repo=args.planner_repo,
+                run_command=default_run_command,
             )
         except BenchmarkError as exc:
             print(f"error: {exc}")
@@ -762,6 +853,7 @@ def main(argv: list[str] | None = None) -> int:
                 harness_dir=args.harness_dir,
                 planner_ref=args.planner_ref,
                 planner_repo=args.planner_repo,
+                run_command=default_run_command,
                 work_dir=args.work_dir,
                 history_path=args.history,
             )
