@@ -1812,7 +1812,8 @@ def hold_run_value_eur(problem: Problem, plan: PlanResult) -> float | None:
     """Sum of ``hold_value_eur`` over the plain-hold quarters of ``plan``.
 
     The deliverable-energy cap is applied per quarter, so a long flat run counts
-    the same energy again in every quarter: this is the old (overstated) value.
+    the same energy again in every quarter: this is the old (overstated) value;
+    the corrected one is never above it.
     ``hold_run_value_cumulative_eur`` is the corrected one. ``None`` when no
     quarter has a value (no plain hold, or no later step).
     """
