@@ -4230,6 +4230,7 @@ def _month_figures_block(coordinator: Any, aggregates: Any) -> dict[str, Any]:
         "aggregate_reason": None,
         "difference_eur": None,
         "difference_reason": None,
+        "ledger_days_without_row": _ledger_days_without_row(coordinator, month_key),
         "field_days": {"actual": None, "without_battery": None, "net_result": None},
         "definitions": dict(MONTH_FIGURE_DEFINITIONS),
     }
@@ -4278,7 +4279,34 @@ def _month_figures_block(coordinator: Any, aggregates: Any) -> dict[str, Any]:
             out["insight_days_covered"],
             out["aggregate_days_with_value"],
         )
+        missing = out["ledger_days_without_row"]
+        if out["difference_eur"] != 0 and missing:
+            named = ", ".join(
+                f"{m['date']} ({m['net_result_eur']} EUR)" for m in missing
+            )
+            out["difference_reason"] = (
+                f"ledger days without a finance row: {named}; "
+                f"{out['difference_reason'] or ''}"
+            ).rstrip("; ")
     return out
+
+
+def _ledger_days_without_row(coordinator: Any, month_key: str) -> list[dict[str, Any]]:
+    """Net-return ledger days of the month that have no finance row (read-only).
+
+    Each entry is ``{"date", "net_result_eur"}`` (the ledger's day total).
+    Empty when every ledger day has a row or the ledger cannot be read.
+    """
+    try:
+        have = {str(r.get("date")) for r in coordinator.finance_day_store.rows()}
+        ledger = coordinator.ems_shadow.net_return.sealed_days()
+        return [
+            {"date": d.date, "net_result_eur": round(float(d.total_eur), 6)}
+            for d in ledger
+            if str(d.date).startswith(month_key) and str(d.date) not in have
+        ]
+    except Exception:
+        return []
 
 
 def _month_difference_reason(

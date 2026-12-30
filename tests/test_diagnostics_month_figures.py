@@ -180,3 +180,40 @@ def test_missing_reason_unchanged(monkeypatch):
     block = diag._month_figures_block(_coord(net_month=None), _aggs(_rows()))
     assert block["difference_reason"] == "one of the two figures is missing"
     assert block["difference_eur"] is None
+
+
+def _ledger_day(day, total):
+    return SimpleNamespace(date=f"2030-01-{day:02d}", total_eur=total)
+
+
+def _coord_with_ledger(days, rows):
+    coord = _coord()
+    coord.ems_shadow.net_return.sealed_days = lambda: days
+    coord.finance_day_store = SimpleNamespace(rows=lambda: rows)
+    return coord
+
+
+def test_ledger_days_without_row_listed_with_amount(monkeypatch):  # AC-2, AC-3
+    _fix_clock(monkeypatch)
+    rows = _rows()
+    ledger = [_ledger_day(1, 2.0), _ledger_day(3, 0.72), _ledger_day(4, 3.5)]
+    block = diag._month_figures_block(_coord_with_ledger(ledger, rows), _aggs(rows))
+    assert block["ledger_days_without_row"] == [
+        {"date": "2030-01-03", "net_result_eur": 0.72}
+    ]
+    assert "2030-01-03 (0.72 EUR)" in block["difference_reason"]
+
+
+def test_ledger_days_without_row_empty_when_covered(monkeypatch):
+    _fix_clock(monkeypatch)
+    rows = _rows()
+    ledger = [_ledger_day(1, 2.0), _ledger_day(4, 3.5), _ledger_day(31, 1.0)]
+    block = diag._month_figures_block(_coord_with_ledger(ledger[:2], rows), _aggs(rows))
+    assert block["ledger_days_without_row"] == []
+    assert "ledger days without" not in block["difference_reason"]
+
+
+def test_ledger_days_without_row_unreadable_ledger_is_empty(monkeypatch):
+    _fix_clock(monkeypatch)
+    block = diag._month_figures_block(_coord(), _aggs(_rows()))
+    assert block["ledger_days_without_row"] == []
