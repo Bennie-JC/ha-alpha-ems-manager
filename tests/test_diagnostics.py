@@ -5231,6 +5231,23 @@ def test_the_physical_tick_requests_one_counters_save_and_no_event_save() -> Non
     assert "async_save" not in helper and "async_delay_save" not in helper
 
 
+_QH_NOTE = (
+    "rolling_first_row_per_quarter; do_not_sum_across_quarters; "
+    "basis ac (measured_battery_kwh is dc)"
+)
+
+
+def _qh_zero_totals() -> dict:
+    return {
+        "quarters": 0,
+        "planned_sum_kwh": 0.0,
+        "measured_sum_kwh": 0.0,
+        "quarters_without_value": 0,
+        "planned_sum_not_a_plan": None,
+        "capacity_reason": "battery_capacity_unknown",
+    }
+
+
 def test_quarter_history_block_shape_with_and_without_a_store() -> None:
     from types import SimpleNamespace
 
@@ -5238,15 +5255,23 @@ def test_quarter_history_block_shape_with_and_without_a_store() -> None:
 
     rows = [{"quarter_start": "2030-01-01T10:00:00+00:00"}]
     store = SimpleNamespace(recent_quarter_history=lambda limit: rows[:limit])
-    assert _quarter_history_block(SimpleNamespace(evidence_store=store)) == {
+    block = _quarter_history_block(SimpleNamespace(evidence_store=store))
+    assert block == {
         "quarters": rows,
         "limit": 96,
         "battery_discharge_during_ev_quarters": 0,
+        "field_notes": {"planned_battery_kwh": _QH_NOTE},
+        "window_totals": {
+            **_qh_zero_totals(),
+            "quarters_without_value": 1,
+        },
     }
     empty = {
         "quarters": [],
         "limit": 96,
         "battery_discharge_during_ev_quarters": 0,
+        "field_notes": {"planned_battery_kwh": _QH_NOTE},
+        "window_totals": _qh_zero_totals(),
     }
     assert _quarter_history_block(SimpleNamespace(evidence_store=None)) == empty
     assert _quarter_history_block(SimpleNamespace()) == empty
@@ -5256,6 +5281,50 @@ def test_quarter_history_block_shape_with_and_without_a_store() -> None:
 
     broken = SimpleNamespace(recent_quarter_history=boom)
     assert _quarter_history_block(SimpleNamespace(evidence_store=broken)) == empty
+
+
+def _qh_totals(rows: list, capacity) -> dict:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _quarter_history_block
+
+    coordinator = SimpleNamespace(
+        evidence_store=SimpleNamespace(recent_quarter_history=lambda limit: rows),
+        config=SimpleNamespace(battery_capacity_kwh=capacity),
+    )
+    return _quarter_history_block(coordinator)["window_totals"]
+
+
+def _qh_rows() -> list:
+    return [
+        {"planned_battery_kwh": -10.0, "measured_battery_kwh": -3.0},
+        {"planned_battery_kwh": -20.0, "measured_battery_kwh": -4.0},
+        {"planned_battery_kwh": None, "measured_battery_kwh": -1.0},
+        {"planned_battery_kwh": -5.0, "measured_battery_kwh": None},
+    ]
+
+
+def test_quarter_history_window_totals_flag_against_capacity() -> None:
+    above = _qh_totals(_qh_rows(), 22.8)
+    assert above == {
+        "quarters": 2,
+        "planned_sum_kwh": -30.0,
+        "measured_sum_kwh": -7.0,
+        "quarters_without_value": 2,
+        "planned_sum_not_a_plan": True,
+        "capacity_reason": None,
+    }
+    below = _qh_totals(_qh_rows(), 40.0)
+    assert below["planned_sum_not_a_plan"] is False
+    assert below["capacity_reason"] is None
+
+
+def test_quarter_history_window_totals_capacity_unknown() -> None:
+    for capacity in (None, 0, -5.0, "x"):
+        totals = _qh_totals(_qh_rows(), capacity)
+        assert totals["planned_sum_not_a_plan"] is None
+        assert totals["capacity_reason"] == "battery_capacity_unknown"
+        assert totals["planned_sum_kwh"] == -30.0
 
 
 def _finance_row(day: str, version: str, cost: float) -> dict:

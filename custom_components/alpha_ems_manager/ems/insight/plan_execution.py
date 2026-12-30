@@ -1,6 +1,8 @@
 """Plan-versus-execution record per quarter (pure, no HA imports).
 
-Compares the planned battery AC energy of a quarter with the energy the
+Compares the planned battery AC energy of a quarter (the LP's inverter-side
+``charge_ac_kwh`` / ``discharge_ac_kwh``, carried by ``RowSpec.battery_kwh``) with the
+DC energy the
 ``BatteryFlowMeter`` measured for that quarter (the instant samples here only
 count samples, grid power and SoC; they never give battery power or energy).
 Sign convention: charge positive.
@@ -137,7 +139,7 @@ class _PlanRecord:
 
 @dataclass(frozen=True)
 class QuarterTrace:
-    """One closed quarter: planned battery AC energy versus measured energy.
+    """One closed quarter: planned battery AC energy versus measured DC energy.
 
     The measured side (``measured_battery_kwh``) is DC energy at the battery
     terminals; ``executed_basis`` names that basis.
