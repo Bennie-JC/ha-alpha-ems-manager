@@ -80,7 +80,7 @@ def test_option_defaults_are_unchanged() -> None:
     from custom_components.alpha_ems_manager import const
 
     assert const.MAX_CONTROL_EVENTS_REPORTED == 16
-    assert dr.SCHEMA == 5
+    assert dr.SCHEMA == 6
 
 
 def test_twenty_gaps_keep_sixteen_records_and_count_twenty() -> None:
