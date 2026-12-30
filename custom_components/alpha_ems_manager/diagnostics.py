@@ -523,6 +523,59 @@ def _published_age_s(published_at: Any) -> float | None:
 QUARTER_HISTORY_LIMIT = 96
 
 
+# ``planned_battery_kwh`` is battery-side AC energy: ``StepPlan.charge_ac_kwh`` /
+# ``discharge_ac_kwh`` (ems/optimizer/result.py:60-61) become ``RowSpec.battery_kwh``
+# in ``ems/execution/translate.py:_row`` (lines 188 and 193), which
+# ``ExecutionQuarter.battery_allowance_kwh`` (execution.py:1044) returns. The
+# measured side is DC at the battery terminals (``EXECUTED_BASIS_DC``).
+_QUARTER_HISTORY_FIELD_NOTES: Final = {
+    "planned_battery_kwh": (
+        "rolling_first_row_per_quarter; do_not_sum_across_quarters; "
+        "basis ac (measured_battery_kwh is dc)"
+    ),
+}
+
+
+def _quarter_window_totals(
+    coordinator: Any, quarters: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Sum the stored rows and flag whether the planned sum can be one plan."""
+    planned = measured = 0.0
+    counted = missing = 0
+    for row in quarters:
+        p = row.get("planned_battery_kwh")
+        m = row.get("measured_battery_kwh")
+        if isinstance(p, bool) or isinstance(m, bool):
+            p = m = None
+        if not isinstance(p, (int, float)) or not isinstance(m, (int, float)):
+            missing += 1
+            continue
+        planned += float(p)
+        measured += float(m)
+        counted += 1
+    capacity = getattr(
+        getattr(coordinator, "config", None), "battery_capacity_kwh", None
+    )
+    flag: bool | None = None
+    reason: str | None = None
+    if (
+        isinstance(capacity, bool)
+        or not isinstance(capacity, (int, float))
+        or not capacity > 0
+    ):
+        reason = "battery_capacity_unknown"
+    else:
+        flag = abs(planned) > float(capacity)
+    return {
+        "quarters": counted,
+        "planned_sum_kwh": round(planned, 3),
+        "measured_sum_kwh": round(measured, 3),
+        "quarters_without_value": missing,
+        "planned_sum_not_a_plan": flag,
+        "capacity_reason": reason,
+    }
+
+
 def _quarter_history_block(coordinator: Any) -> dict[str, Any]:
     """Return the persisted history of the last closed quarters (read only)."""
     quarters: list[dict[str, Any]] = []
@@ -540,6 +593,8 @@ def _quarter_history_block(coordinator: Any) -> dict[str, Any]:
         "quarters": quarters,
         "limit": QUARTER_HISTORY_LIMIT,
         "battery_discharge_during_ev_quarters": len(ev_discharge),
+        "field_notes": dict(_QUARTER_HISTORY_FIELD_NOTES),
+        "window_totals": _quarter_window_totals(coordinator, quarters),
     }
 
 

@@ -124,7 +124,9 @@ def replay_issued(
 ) -> list[StepFlow]:
     """Execute the issued battery plan perfectly on the actual load and PV.
 
-    ``planned_battery_kwh`` is battery AC energy per step, charge positive. The
+    ``planned_battery_kwh`` is battery AC energy per step (the LP's
+    ``charge_ac_kwh`` / ``discharge_ac_kwh``, not the DC measured side),
+    charge positive. The
     grid takes the balance; the plan is cut only by the battery's own power and
     SoC limits. Raises ``ValueError`` when a step has no issued plan. With
     ``min_coverage`` set, missing steps are held (0 kWh) when the stored share
