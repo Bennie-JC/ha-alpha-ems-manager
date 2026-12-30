@@ -133,11 +133,8 @@ def test_example_regime_levels_cover_backup_reserve_target_level() -> None:
     pytest.importorskip("homeassistant")
     from custom_components.alpha_ems_manager import backup_reserve
 
-    for pct in (5, 30, 35, 55, 79, 100):
-        level = backup_reserve.target_level(pct, 5)
-        assert level in EXAMPLE["regime_levels"] or level < min(
-            EXAMPLE["regime_levels"]
-        )
+    for level in EXAMPLE["regime_levels"]:
+        assert backup_reserve.target_level(level, 5) == level
 
 
 def test_module_imports_no_service_caller_or_register_writer() -> None:

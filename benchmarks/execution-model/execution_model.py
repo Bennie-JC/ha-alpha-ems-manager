@@ -101,7 +101,7 @@ def simulate(cfg: ModelConfig, plan: list[dict[str, Any]]) -> dict[str, Any]:
     soc = capacity * cfg.start_soc_pct / 100.0
     held_kw = 0.0
     last_dir = 0
-    last_change = -(10**9)
+    last_change: int | None = None
     rows: list[dict[str, Any]] = []
     for q, row in enumerate(plan):
         planned_kw = float(row["battery_kw"])
@@ -118,6 +118,7 @@ def simulate(cfg: ModelConfig, plan: list[dict[str, Any]]) -> dict[str, Any]:
         if (
             direction != last_dir
             and direction != 0
+            and last_change is not None
             and q - last_change < cfg.cooldown_quarters
         ):
             kw = 0.0
