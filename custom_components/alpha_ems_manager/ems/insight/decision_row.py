@@ -44,16 +44,19 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any, Final
 
+from ..assets.battery import BatterySpec
 from .evidence_sections import SECTION_EXECUTION, SECTION_QUARTER_HISTORY
 from .findings import SECTION_FINDINGS
 from .hold_settlement import decode_settlement, encode_settlement
 from .negative_prices import day_negative_prices
 from .regret_attribution import CATEGORIES, SECTION_ATTRIBUTION, SPLIT_COMPUTED
 from .utilisation import day_utilisation
+from .window_energy import QuarterEnergy, window_energy
 
-SCHEMA: Final = 5
+SCHEMA: Final = 6
 MAX_REASON_CHARS: Final = 48
 #: Settled holds kept per day; the oldest is dropped first.
 MAX_HOLDS_PER_DAY: Final = 24
@@ -62,6 +65,9 @@ REASON_NO_SOURCE: Final = "no_source"
 REASON_NO_PLAN: Final = "no_plan"
 REASON_NO_MEASUREMENT: Final = "no_measurement"
 REASON_UNMEASURED = "unmeasured_quarters"
+REASON_CAP_UNKNOWN: Final = "cap_unknown"
+#: ``planned_basis``: the planned value is the first row of whichever plan applied.
+PLANNED_BASIS_ROLLING: Final = "rolling_first_row"
 
 FIELDS: Final = (
     "date",
@@ -71,6 +77,10 @@ FIELDS: Final = (
     "planned_discharge_kwh",
     "executed_discharge_kwh",
     "deviation_quarters",
+    "planned_charge_raw_kwh",
+    "planned_discharge_raw_kwh",
+    "planned_basis",
+    "planned_over_feasible",
     "minutes_below_reserve",
     "lowest_soc_pct",
     "missed_eur",
@@ -163,7 +173,59 @@ def _blank() -> dict[str, Any]:
     return row
 
 
-def _execution_fields(row: dict[str, Any], section: Any) -> None:
+def _slot(q: Mapping[str, Any]) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(q.get("quarter_start")))
+    except ValueError:
+        return None
+
+
+def _planned_fields(
+    row: dict[str, Any], quarters: list[Mapping[str, Any]], spec: Any
+) -> None:
+    """Planned totals from the window-energy helper (capped, raw kept)."""
+    reasons = row["reasons"]
+    energy = [
+        QuarterEnergy(
+            _slot(q),
+            _cell(q, "planned_battery_kwh"),
+            _cell(q, "measured_battery_kwh"),
+            _num(q.get("soc_start_pct")),
+            _num(q.get("soc_end_pct")),
+        )
+        for q in quarters
+    ]
+    energy.sort(key=lambda e: (e.slot_start is None, e.slot_start or datetime.min))
+    row["planned_basis"] = PLANNED_BASIS_ROLLING
+    if not isinstance(spec, BatterySpec):
+        planned = [e.planned_kwh for e in energy if e.planned_kwh is not None]
+        for key, charge in (("charge", True), ("discharge", False)):
+            value = _kwh(planned, charge=charge)
+            row[f"planned_{key}_kwh"] = row[f"planned_{key}_raw_kwh"] = value
+        reasons["planned_charge_kwh"] = reasons["planned_discharge_kwh"] = (
+            REASON_CAP_UNKNOWN
+        )
+        return
+    result = window_energy(energy, spec)
+    unknown = False
+    flags: list[bool | None] = []
+    for key in ("charge", "discharge"):
+        d = result[key]
+        row[f"planned_{key}_raw_kwh"] = round(d["planned_raw_kwh"], _DECIMALS)
+        row[f"planned_{key}_kwh"] = round(d["planned_capped_kwh"], _DECIMALS)
+        unknown = unknown or d["cap_unknown"]
+        flags.append(d["over_feasible"])
+    if unknown:
+        reasons["planned_charge_kwh"] = reasons["planned_discharge_kwh"] = (
+            REASON_CAP_UNKNOWN
+        )
+    if True in flags:
+        row["planned_over_feasible"] = True
+    elif not unknown and False in flags:
+        row["planned_over_feasible"] = False
+
+
+def _execution_fields(row: dict[str, Any], section: Any, spec: Any = None) -> None:
     reasons = row["reasons"]
     quarters = _quarters(section)
     names = (
@@ -184,8 +246,7 @@ def _execution_fields(row: dict[str, Any], section: Any) -> None:
         v for q in quarters if (v := _cell(q, "measured_battery_kwh")) is not None
     ]
     if planned:
-        row["planned_charge_kwh"] = _kwh(planned, charge=True)
-        row["planned_discharge_kwh"] = _kwh(planned, charge=False)
+        _planned_fields(row, quarters, spec)
     else:
         reasons["planned_charge_kwh"] = reasons["planned_discharge_kwh"] = (
             REASON_NO_PLAN
@@ -386,7 +447,8 @@ def build_decision_row(
     row["date"] = str(day)
     secs = sections if isinstance(sections, Mapping) else {}
     try:
-        _execution_fields(row, secs.get(SECTION_EXECUTION))
+        ext_in = external if isinstance(external, Mapping) else {}
+        _execution_fields(row, secs.get(SECTION_EXECUTION), ext_in.get("battery_spec"))
         _lowest_soc(row, secs.get(SECTION_QUARTER_HISTORY))
         _finance_fields(row, finance_row)
         _attribution(row, secs.get(SECTION_ATTRIBUTION))

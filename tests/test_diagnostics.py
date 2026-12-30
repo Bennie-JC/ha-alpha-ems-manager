@@ -7342,13 +7342,13 @@ async def test_evening_hold_probe_reaches_the_diagnostics_payload(
 def test_decision_row_key_set_pins_the_charged_total() -> None:
     from custom_components.alpha_ems_manager.ems.insight import decision_row as dr
 
-    assert dr.SCHEMA == 5
+    assert dr.SCHEMA == 6
     assert dr.FIELDS[-3:] == (
         "battery_charged_total_kwh",
         "gap_counts",
         "error_register",
     )
-    assert len(dr.FIELDS) == len(set(dr.FIELDS)) == 33
+    assert len(dr.FIELDS) == len(set(dr.FIELDS)) == 37
 
 
 def test_start_refused_gap_record_key_set_and_ring_size_are_pinned() -> None:
@@ -7561,3 +7561,24 @@ def test_diagnostics_finance_days_return_levels_use_sealed_ledger_days() -> None
     day = _finance_days_block(coord)["return_levels"]["day"]
     assert day["saving_vs_plain_self_consumption_eur"] == 0.5
     assert day["saving_days_used"] == ["2027-01-05"]
+
+
+def test_practice_evidence_block_passes_the_battery_spec_on(monkeypatch):
+    """The diagnostics caller hands the baseline battery spec to the builder."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from custom_components.alpha_ems_manager import diagnostics
+    from custom_components.alpha_ems_manager.diagnostics import practice_evidence_block
+
+    sentinel = object()
+    coordinator = SimpleNamespace(
+        backup_reserve=None,
+        ems_shadow=SimpleNamespace(non_steerable_source=None, plan_execution=None),
+    )
+    with (
+        patch.object(diagnostics, "baseline_battery_spec", return_value=sentinel),
+        patch.object(diagnostics, "build_practice_evidence", return_value={}) as build,
+    ):
+        practice_evidence_block(coordinator)
+    assert build.call_args.kwargs["battery_spec"] is sentinel
