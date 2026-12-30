@@ -323,3 +323,50 @@ def test_ac9_docs_describe_both_keys_in_en_and_nl() -> None:
         assert "execution.readback_alternation_accepted_count" in text
         assert "execution.readback_alternation_accepted`" in text
         assert "5/10" in text
+
+
+def test_ac10_real_run_writes_no_forbidden_register_and_no_cutoff_below_10(
+    monkeypatch,
+) -> None:
+    """Drive a real run: arm, then six dead-man steps with alternation read-backs.
+
+    Every step the run writes is collected from the real planners. None may
+    target 0x0712, 0x084F or 0x0850, and no cutoff written may be below 10.
+    """
+    from custom_components.alpha_ems_manager import alphaess_device as dev
+
+    c = _coord()
+    written = list(
+        dev.plan_dispatch_arm(
+            mode=2, power_kw=-3.0, cutoff_soc_percent=10, duration_minutes=3
+        )
+    )
+    prev = 3.0
+    accepted = 0
+    for _ in range(6):
+        minutes = c._deadman_minutes(
+            SimpleNamespace(dispatch_duration_minutes=prev), NOW
+        )
+        written.extend(dev.plan_dispatch_rearm(minutes))
+        # The inverter still shows the other step: accepted, no extra write.
+        if c._deadman_run_steps[2] is not None:
+            assert _check(c, monkeypatch, _exp(minutes), duration=prev) is True
+            accepted += 1
+        prev = minutes
+    assert accepted == 5
+    assert c.readback_alternation_accepted_count == 5
+    assert c.readback_mismatches == []
+    assert c._send_failure is None
+    assert [s.value for s in written if s.entity_id == dev.DISPATCH_DURATION][1:] == [
+        2.5,
+        3.0,
+        2.5,
+        3.0,
+        2.5,
+        3.0,
+    ]
+    for step in written:
+        blob = f"{step.entity_id} {step.domain} {step.service}".lower()
+        assert not any(r in blob for r in ("0712", "084f", "0850"))
+    cutoffs = [s.value for s in written if s.entity_id == dev.DISPATCH_CUTOFF_SOC]
+    assert cutoffs and all(v >= 10 for v in cutoffs)
