@@ -1166,7 +1166,7 @@ The `sensor_states` block lists every sensor of this integration whose state is 
 
 Any code that is not listed is a `fault`. The three `input_button.alphaess_helper_*` buttons are not sensors of this integration and are not listed.
 
-While a payback sensor has no value because of too little history, its state stays unknown (a numeric sensor with a unit cannot show text) and it carries `history_status: insufficient_history`, `history_days_collected` (the complete days counted, equal to `sample_days`) and `history_days_needed` (the minimum, equal to `needed_days`). The same attributes appear when only `payback_seasonal_reason` is `insufficient_history`. A payback sensor with a number has none of them.
+While a payback sensor has no value because of too little history, its state stays unknown (a numeric sensor with a unit cannot show text) and it carries `history_status: insufficient_history`, `history_days_collected` (the complete days counted, equal to `sample_days`) and `history_days_needed` (the minimum, equal to `needed_days`). The same attributes appear when only `payback_seasonal_reason` is `insufficient_history`. A payback sensor with a number has none of them. The same state also adds `complete_days` (equal to `sample_days`) and `incomplete_day_details`: at most the last 31 sealed days with missing minutes, each `{date, incomplete_minutes, reason, counts_for_payback}`. `reason` is the main cause (`measurement_gap`, `unpriced_quarter` or `unattributed`) and `counts_for_payback` is false for every listed day. The investment card shows "x of 30 complete days" and the count per cause (display only).
 
 ## How do I judge the old against the new hold rule? (`hold_gate_comparison` block)
 
