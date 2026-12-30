@@ -16,6 +16,7 @@ from __future__ import annotations
 import datetime as dt
 
 from custom_components.alpha_ems_manager.const import (
+    CONF_ALLOW_BATTERY_EXPORT,
     ACTION_CHARGE,
     ACTION_DISCHARGE,
 )
@@ -24,6 +25,7 @@ from . import harness as h
 from .test_h3_plan_continuity_across_midnight import FIRST, ROUNDS, _check_round
 
 TIMES = ["23:00", "23:15", "23:30", "23:45", "00:00", "00:15", "00:30", "00:45"]
+HORIZON = 96  # a day of quarters: no cheaper quarter later in the plan to pull on
 CAMPAIGN = ("23:30", "23:45", "00:00", "00:15")
 
 
@@ -31,11 +33,10 @@ def _shape(campaign: float, around: float) -> dict[dt.datetime, float]:
     """Published price per quarter start (UTC): ``campaign`` on the four action
     quarters, ``around`` on every other quarter of the window."""
     out: dict[dt.datetime, float] = {}
-    for i in range(ROUNDS):
+    for i in range(HORIZON):
         local = FIRST + dt.timedelta(minutes=15 * i)
-        out[local.astimezone(h.UTC)] = (
-            campaign if local.strftime("%H:%M") in CAMPAIGN else around
-        )
+        in_campaign = i < ROUNDS and local.strftime("%H:%M") in CAMPAIGN
+        out[local.astimezone(h.UTC)] = campaign if in_campaign else around
     return out
 
 
@@ -73,6 +74,13 @@ async def test_h3b_discharge_dispatch_stays_continuous_across_midnight(
     build_harness,
 ) -> None:
     rig = await build_harness(env={}, price_override=_shape(1.50, 0.60))
+    # Selling to the grid is opt-in; the options are read at setup, so reload once
+    # before the run (a set-up step, not a restart inside the run).
+    rig.hass.config_entries.async_update_entry(
+        rig.entry, options={**rig.entry.options, CONF_ALLOW_BATTERY_EXPORT: True}
+    )
+    await rig.restart_ha()
+    rig.restarts.clear()
     rig.inverter.soc = 80.0  # energy to sell: the harness default (15 %) has none
     await rig.advance_to(FIRST)
     records = await rig.run_rounds(ROUNDS)
