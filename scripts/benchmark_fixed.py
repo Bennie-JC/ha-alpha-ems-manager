@@ -259,8 +259,8 @@ def validate_row(row: dict) -> None:
         raise ValueError("row_schema must be a positive integer")
     for field in STRATEGY_FIGURES:
         value = row.get(field)
-        if value is not None and not _flat_scalars(value):
-            raise ValueError(f"{field} must be a flat dict of scalars")
+        if not (_is_scalar(value) or _flat_scalars(value)):
+            raise ValueError(f"{field} must be a scalar or a flat dict of scalars")
     months = row.get("net_eur_by_month")
     if months is not None:
         if not isinstance(months, dict):
