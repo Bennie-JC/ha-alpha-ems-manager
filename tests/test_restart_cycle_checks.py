@@ -277,6 +277,36 @@ def test_dashboard_check_expects_what_the_seeded_options_create() -> None:
     assert not set(dashboard_check.RESERVE_KEYS) & set(on)
     assert "ng_start_advice_time" in off
     assert "ng_start_advice_time" in on
+    for key in dashboard_check.NO_AIRCO_KEYS:
+        assert key in off and key in on
+
+
+def test_dashboard_check_skips_the_airco_sensors_the_seed_does_not_create() -> None:
+    """The dashboard lists the airco sensors; the seeded options never create them."""
+    import importlib
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import sensor
+    from custom_components.alpha_ems_manager.const import CONF_AIRCO_PLANNING_ENABLED
+    from scripts.restart_cycle import dashboard_check
+
+    vde = importlib.import_module("scripts.verify_dashboard_entities")
+    keys, _ = vde.dashboard_entities(vde.build_profile(dashboard_check.SEED_PROFILE))
+    airco = {d.key for d in sensor.EXPECTATION_AIRCO_SENSORS}
+    assert set(dashboard_check.NO_AIRCO_KEYS) == airco
+    assert airco <= set(keys)
+    for scenario in ("blocked", "confirmed", *seed.WRITE_SCENARIOS):
+        for reserve in seed.EMERGENCY_RESERVE_STATES:
+            options = seed.entry_options(scenario, reserve)
+            created = sensor._expectation_descriptions(options, SimpleNamespace())
+            assert not airco & {d.key for d in created}, (scenario, reserve)
+            assert airco <= set(dashboard_check.not_created(reserve))
+    # With airco planning on, the sensors exist, so the skip is seed-specific.
+    planned = sensor._expectation_descriptions(
+        {**seed.entry_options("confirmed"), CONF_AIRCO_PLANNING_ENABLED: True},
+        SimpleNamespace(),
+    )
+    assert airco <= {d.key for d in planned}
 
 
 def test_dashboard_check_skips_only_the_named_keys() -> None:
