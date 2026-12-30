@@ -345,7 +345,10 @@ van ons was of de stop niet te verifiëren was.
 | `remaining_objective_kwh` | Wat het doel van het open kwartier bij de stop nog tegoed had, of `null` |
 
 De vier triggervelden worden met de stop opgeslagen en hersteld. Een stop in de laatste 90 s
-van een kwartier waarvan de run op koers ligt, telt nooit als `deadman_not_refreshed`.
+van een kwartier waarvan de run op koers ligt, telt nooit als `deadman_not_refreshed`, en een
+timerstand die minder dan 45 s na een dead-man-schrijfactie is gelezen ook niet: de
+leveranciersautomatisering herstart de timer pas als ze de gewijzigde duur ziet, dus zo'n stand
+kan nog het vorige einde tonen.
 
 De stop-tick staat ook in `stage_b.physical_decisions` met `stop_reason` gelijk aan dezelfde
 reden, die nooit leeg is (`timer_expired_no_extension` voor een verlopen dead-man-timer zonder

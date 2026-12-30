@@ -339,7 +339,9 @@ could not be verified.
 | `remaining_objective_kwh` | What the open quarter's objective still owed at the stop, or `null` |
 
 The four trigger fields are stored and restored with the stop. A stop in the last 90 s of a
-quarter whose run is on target is never counted as `deadman_not_refreshed`.
+quarter whose run is on target is never counted as `deadman_not_refreshed`, and neither is a
+timer reading taken less than 45 s after a dead-man write: the vendor automation restarts the
+timer only after it sees the duration change, so such a reading can still show the previous end.
 
 The stop tick also appears in `stage_b.physical_decisions` with `stop_reason` set to the same
 reason, which is never empty (`timer_expired_no_extension` for a lapsed dead-man timer with no
