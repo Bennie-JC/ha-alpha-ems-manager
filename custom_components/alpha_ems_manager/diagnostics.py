@@ -363,6 +363,9 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
     block["readback_mismatch_counts"] = dict(
         getattr(coordinator, "readback_mismatch_counts", None) or {}
     )
+    block["readback_mismatch_max_abs_delta"] = dict(
+        getattr(coordinator, "readback_mismatch_max_abs_delta", None) or {}
+    )
     block["published_age_s"] = _published_age_s(block.get("published_at"))
     block["hold_execution"] = _hold_execution_block(coordinator)
     return block
