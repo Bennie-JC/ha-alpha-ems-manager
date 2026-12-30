@@ -51,6 +51,33 @@ uitgesplitst naar hoe ver vooruit ze werden gemaakt en naar tijdstip van de dag.
 
 ---
 
+## Zit airco-energie in de geleerde basis? (`learned_base_airco_shadow`, `load_double_count_check.airco_in_base`)
+
+**Kijk in:** `learned_base_airco_shadow` en `load_double_count_check.airco_in_base`
+
+De geleerde basislast haalt alleen de EV eraf. Gemeten airco-energie blijft er dus in zitten.
+`learned_base_airco_shadow` toont het verschil per gesloten dag, alleen-lezen; niets wat het
+plan leest verandert:
+
+- `mean_kwh_per_day_ev_only`: de geleerde basis per dag zoals nu gebruikt (EV eraf).
+- `mean_kwh_per_day_without_airco`: dezelfde basis met ook de gemeten airco-energie eraf.
+- `airco_kwh_per_day_mean`: de gemeten airco-energie per dag.
+- `per_day`: één item per geldige dag met `day`, `ev_only`, `without_airco` en `airco` (kWh).
+- `days_valid`, `days_requested`: een dag is alleen geldig als elk kwartier een huis-, EV- (indien
+  verwacht) en airco-meting heeft; een gat sluit de hele dag uit, er wordt niets met nul gevuld.
+- `reason`: `no_airco_role` (geen airco-rol ingesteld), `no_valid_days` of `null`.
+
+`load_double_count_check.airco_in_base` zegt met een benoemde regel of airco-energie in de
+geleerde basis zit: aandeel = `airco_kwh_per_day_mean` / `mean_kwh_per_day_ev_only`. Met minstens
+`days_needed` (3) geldige dagen geeft een aandeel van `min_share` (0,05, constante
+`AIRCO_IN_BASE_MIN_SHARE`) of meer `verdict: in_base` (`reason: airco_in_base`), een lager aandeel
+`not_in_base` (`reason: airco_not_in_base`). Anders `verdict: unknown` met `reason`
+`insufficient_days`, `no_airco_role` of `no_airco_data` (geen blok beschikbaar). De sleutels
+`share`, `days_valid`, `days_needed` en `min_share` worden getoond. Het bestaande uitlijningsoordeel
+verandert niet.
+
+---
+
 ## Waarom is de weer-backtest leeg? (`load_backtest.weather_diagnosis`)
 
 Het blok `load_backtest` scoort de weerbron op opgeslagen gesloten dagen. Staat de weerbron op `no_temperature_history`, dan staat er ook een `zero_reason` (`no_day_temperatures`, `fewer_than_7_prior_days_with_temperature` of `no_usable_temperature_fit`). Het blok `weather_diagnosis` ernaast toont alleen aantallen, leeftijden en vlaggen (geen temperaturen, geen entiteit-id's):

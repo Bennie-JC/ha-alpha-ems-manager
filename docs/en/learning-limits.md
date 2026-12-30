@@ -98,6 +98,10 @@ threshold gives no row. Partial rows count as valid rows.
 - `suspect`: the median ratio lies outside the tolerance.
 
 The verdict uses the median, so one outlier day cannot flip it; the mean is only reported.
+
+The block also carries a nested `airco_in_base` verdict (share of airco energy in the EV-only
+learned base against `AIRCO_IN_BASE_MIN_SHARE` = 0.05, at least 3 valid days), fed by the
+read-only `learned_base_airco_shadow` block; see the diagnostics guide.
 `suspect` states a measurement, not a cause. The check changes no limit, factor or forecast.
 
 ## Skipped flex add-back on immature learner buckets (diagnostics)

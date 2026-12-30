@@ -59,6 +59,32 @@ down by how far ahead they were made and by time of day.
 
 ---
 
+## Is airco energy inside the learned base? (`learned_base_airco_shadow`, `load_double_count_check.airco_in_base`)
+
+**Look in:** `learned_base_airco_shadow` and `load_double_count_check.airco_in_base`
+
+The learned base load removes only the EV. Measured airco energy therefore stays in it.
+`learned_base_airco_shadow` shows the difference per closed day, read-only; nothing the plan
+reads changes:
+
+- `mean_kwh_per_day_ev_only`: the learned base per day as used now (EV removed).
+- `mean_kwh_per_day_without_airco`: the same base with the measured airco energy removed too.
+- `airco_kwh_per_day_mean`: the measured airco energy per day.
+- `per_day`: one entry per valid day with `day`, `ev_only`, `without_airco` and `airco` (kWh).
+- `days_valid`, `days_requested`: a day is valid only when every quarter has a house, EV (when
+  expected) and airco reading; a gap excludes the whole day, nothing is zero-filled.
+- `reason`: `no_airco_role` (no airco role configured), `no_valid_days`, or `null`.
+
+`load_double_count_check.airco_in_base` states by a named rule whether airco energy is in the
+learned base: share = `airco_kwh_per_day_mean` / `mean_kwh_per_day_ev_only`. With at least
+`days_needed` (3) valid days, a share of `min_share` (0.05, constant `AIRCO_IN_BASE_MIN_SHARE`)
+or more gives `verdict: in_base` (`reason: airco_in_base`), a lower share gives `not_in_base`
+(`reason: airco_not_in_base`). Otherwise `verdict: unknown` with `reason` `insufficient_days`,
+`no_airco_role` or `no_airco_data` (no block available). The keys `share`, `days_valid`,
+`days_needed` and `min_share` are reported. The existing alignment verdict is unchanged.
+
+---
+
 ## Why did Alpha EMS *not* buy?
 
 **Look in:** `sensor.alpha_ems_economic_action` → `execution_blocked_reason`

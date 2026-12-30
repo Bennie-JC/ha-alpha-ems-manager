@@ -134,6 +134,8 @@ async def test_diagnostics_report_every_documented_section(
         "load_forecast_alignment",
         # Seven-day double-counting verdict for the LP load series (#3658).
         "load_double_count_check",
+        # Learned base with and without airco, read-only shadow (#5135).
+        "learned_base_airco_shadow",
         # Leading load-forecast metric, 7/14/30 day windows (#3657).
         "load_forecast_metric",
         # Bounded learned reserve raise in the volatile floor hold.

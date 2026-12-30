@@ -828,8 +828,12 @@ async def test_diagnostics_double_count_check_uses_recorded_alignment_rows(
     report = await async_get_config_entry_diagnostics(hass, setup_integration)
     block = report["load_double_count_check"]
     assert block == double_count_verdict(
-        rows, rejections=learned.load_alignment_rejections(recorded)
+        rows,
+        rejections=learned.load_alignment_rejections(recorded),
+        airco_block=report["learned_base_airco_shadow"],
     )
+    assert "learned_base_airco_shadow" in report
+    assert block["airco_in_base"]["verdict"] == "unknown"
     assert block["days_needed"] == 3 and block["provisional_verdict"] is None
     assert block["days_valid"] == 3
     assert block["verdict"] in {"consistent", "suspect"}
@@ -859,7 +863,9 @@ async def test_diagnostics_alignment_rows_drop_base_quarters(
     assert report["load_forecast_alignment"] == plain
     assert all("base_quarters" not in r for r in report["load_forecast_alignment"])
     assert report["load_double_count_check"] == double_count_verdict(
-        plain, rejections=learned.load_alignment_rejections(recorded)
+        plain,
+        rejections=learned.load_alignment_rejections(recorded),
+        airco_block=report["learned_base_airco_shadow"],
     )
     assert double_count_verdict(rows) == double_count_verdict(plain)
     assert double_count_verdict(legacy) == double_count_verdict(plain)
