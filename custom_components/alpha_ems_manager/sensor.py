@@ -1010,10 +1010,9 @@ def _ng_decision_explanation_attributes(
         "reserve_level": found.reserve_level,
         "level_source": found.level_source,
         "held_at_reserve": found.held_at_reserve,
-        **(
-            {}
-            if decision is None
-            else {"decision": _decision_display(coordinator, decision)}
+        **_executed_display_attributes(
+            found.action,
+            None if decision is None else _decision_display(coordinator, decision),
         ),
     }
 
@@ -1891,6 +1890,39 @@ def _decision_display(
         view["floor_pct"] = floor_pct
         view["floor_basis"] = "rounded_write_floor"
     return view
+
+
+def _executed_display_attributes(
+    planned_action: object, view: dict[str, object] | None
+) -> dict[str, object]:
+    """Return the decision view plus display-only executed-versus-planned fields.
+
+    ``executed_action`` is what the quarter decision really does (``display_action``
+    when a hold by reserve is shown as hold). ``plan_differs`` lets the card show
+    the planned action as a secondary line. ``action``, ``reason`` and
+    ``benefit_eur`` of the explanation stay the plan's own.
+    """
+    if view is None:
+        # No quarter decision: nothing is executed that the card could contrast.
+        return {
+            "executed_action": None,
+            "executed_reason": None,
+            "planned_action": planned_action,
+            "plan_differs": False,
+        }
+    executed = view.get("display_action") or view.get("action")
+    code = (
+        view.get("display_reason")
+        or view.get("effective_hold")
+        or view.get("hold_reason")
+    )
+    return {
+        "decision": view,
+        "executed_action": executed,
+        "executed_reason": code,
+        "planned_action": planned_action,
+        "plan_differs": bool(executed and executed != planned_action),
+    }
 
 
 def _admitted_power_kw(

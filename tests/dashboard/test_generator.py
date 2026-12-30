@@ -52,9 +52,10 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: card. Earlier: the main merge, the plan view also carries "Now (this quarter)"
 #: and the "Next planned actions" wording.
 #: Updated for #5042: euro amounts in the six-figure cells (money format).
+#: Updated for #5060: the decision card headlines the executed action.
 #: Updated for #5046: payback reason texts in the investment and payback cards.
 #: Updated for #5047: fallback card status line and neutral title.
-FULL_HASH = "72f55360dad3f67b6ab21d7eaa8939bb15c91a142d1073cc9db42efcfd9d2762"
+FULL_HASH = "9cf500affb505d0b84975b3b3a2a93792d17483a51812a3626b3c7c57a0fb08e"
 
 
 class _Entry:
@@ -875,6 +876,113 @@ def test_comparison_card_absent_without_the_sensor_and_dutch():
         "Vergelijking maand en jaar",
     )
     assert "Verschil" in card["content"] and "Deze maand" in card["content"]
+
+
+# --- #5060: the decision card headlines the executed action ------------------
+
+_EXPLANATION = "sensor.reg_ng_decision_explanation"
+
+
+def _decision_text(attrs, language="nl", state="Vasthouden"):
+    from custom_components.alpha_ems_manager.dashboard.generator import (
+        build_dashboard,
+    )
+
+    config = build_dashboard(
+        FULL, registry_resolver(_all_present(), ENTRY_ID), language
+    )
+    card = next(c for c in _cards(config) if c.get("title") in _DECISION_TITLES)
+    return _render(card["content"], {_EXPLANATION: state}, {_EXPLANATION: attrs})
+
+
+_DECISION_TITLES = {"Huidige beslissing", "Current decision"}
+# Derived, synthetic values shaped like the 30-12 snapshot (no household data).
+_PLAN_HOLD = {
+    "action": "hold",
+    "benefit_eur": 1.59,
+    "reasons": [],
+    "executed_action": "self_consume",
+    "executed_reason": "hold_not_executable",
+    "planned_action": "hold",
+    "plan_differs": True,
+}
+
+
+def test_decision_card_headlines_executed_action_with_planned_second_line():
+    text = _decision_text(_PLAN_HOLD)
+    headline = text.split("**Actie:**")[1].splitlines()[0]
+    assert "Batterij dekt huisverbruik" in headline
+    assert (
+        "vasthouden kan nu niet, omdat de reserve onder de huidige lading staat"
+        in headline
+    )
+    assert "Gepland: Vasthouden" in text
+    assert headline.strip().split(" ")[0] != "Vasthouden"
+    assert text.index("Gepland:") > text.index("vasthouden kan nu niet")
+
+
+def test_decision_card_english_executed_and_planned_lines():
+    text = _decision_text(_PLAN_HOLD, language="en")
+    assert "Battery covers house load: holding is not possible now, because" in text
+    assert "the reserve is below the current charge" in text
+    assert "Planned: Hold" in text
+
+
+def test_decision_card_equal_actions_has_no_planned_line():
+    attrs = {
+        **_PLAN_HOLD,
+        "executed_action": "hold",
+        "executed_reason": None,
+        "plan_differs": False,
+    }
+    text = _decision_text(attrs)
+    assert "Gepland" not in text
+    assert "kan nu niet" not in text
+    assert "**Actie:** Vasthouden" in text
+
+
+def test_decision_card_without_new_attributes_is_unchanged():
+    text = _decision_text({"action": "hold", "benefit_eur": 1.59, "reasons": []})
+    assert "**Actie:** Vasthouden" in text
+    assert "Gepland" not in text
+
+
+def test_decision_card_hold_by_reserve_keeps_hold_headline():
+    attrs = {
+        **_PLAN_HOLD,
+        "executed_action": "hold",
+        "executed_reason": "hold_by_reserve",
+        "plan_differs": False,
+    }
+    text = _decision_text(attrs)
+    assert "**Actie:** Vasthouden" in text
+    assert "Gepland" not in text
+
+
+def test_decision_card_unknown_reason_code_shows_raw_code():
+    text = _decision_text({**_PLAN_HOLD, "executed_reason": "brand_new_code"})
+    assert "geen reden gemeld (brand_new_code)" in text
+    assert "Gepland: Vasthouden" in text
+
+
+def test_decision_card_no_reason_code_still_shows_executed_action():
+    text = _decision_text({**_PLAN_HOLD, "executed_reason": None})
+    assert "**Actie:** Batterij dekt huisverbruik\n" in text
+    assert "Gepland: Vasthouden" in text
+
+
+def test_executed_reason_titles_have_same_keys_in_both_languages():
+    from custom_components.alpha_ems_manager.dashboard.titles import (
+        DECISION_NOT_EXECUTABLE_CODES,
+        TITLES,
+    )
+
+    wanted = {"decision_executed_prefix", "decision_planned_line"} | {
+        f"decision_not_executable_reason_{c}" for c in DECISION_NOT_EXECUTABLE_CODES
+    }
+    assert wanted <= set(TITLES["nl"]) and wanted <= set(TITLES["en"])
+    assert set(TITLES["nl"]) == set(TITLES["en"])
+    assert all(TITLES[lang][k].strip() for lang in TITLES for k in wanted)
 
 
 _PAYBACK_REASON_CONSTANTS = (

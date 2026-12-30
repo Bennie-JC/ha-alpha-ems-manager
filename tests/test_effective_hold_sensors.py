@@ -39,6 +39,11 @@ def _planned(coord):
 
 
 def _explanation(coord, monkeypatch):
+    _stub_explanation(monkeypatch)
+    return sensor_module._ng_decision_explanation_attributes(coord)["decision"]
+
+
+def _stub_explanation(monkeypatch):
     monkeypatch.setattr(
         sensor_module,
         "_decision_explanation",
@@ -74,7 +79,6 @@ def _explanation(coord, monkeypatch):
     monkeypatch.setattr(
         sensor_module, "_gate_attributes", lambda *_a: {}, raising=False
     )
-    return sensor_module._ng_decision_explanation_attributes(coord)["decision"]
 
 
 @pytest.mark.parametrize(
@@ -316,3 +320,81 @@ def test_not_executed_record_shape_adds_no_display_attributes(monkeypatch):
     assert view["reason"] == HOLD_NOT_EXECUTED_NO_BENEFIT
     assert "display_action" not in view
     assert "display_reason" not in view
+
+
+# --- #5060: executed and planned action as display fields ---------------------
+
+
+def _explanation_attrs(coord, monkeypatch, plan_action="hold"):
+    _stub_explanation(monkeypatch)
+    found = sensor_module._decision_explanation(coord)
+    found.action = plan_action
+    found.benefit_eur = 1.59
+    found.reasons = ("r1",)
+    monkeypatch.setattr(sensor_module, "_decision_explanation", lambda _c: found)
+    return sensor_module._ng_decision_explanation_attributes(coord)
+
+
+def _self_consume_coord(readback, soc, charge_kw=None, reason="plan_hold"):
+    decision = QuarterDecision(
+        T0,
+        "self_consume",
+        0.0,
+        reason,
+        None,
+        0.0,
+        None,
+        hold_reason=HOLD_NOT_EXECUTABLE,
+    )
+    coord = _coordinator(readback, soc, charge_kw=charge_kw)
+    coord.current_quarter_decision = lambda: decision
+    return coord
+
+
+def test_snapshot_shape_executed_self_consume_planned_hold(monkeypatch):
+    # Read-back below floor(SoC): no hold_by_reserve; derived values only.
+    attrs = _explanation_attrs(_self_consume_coord(45.0, 59.6), monkeypatch)
+    assert attrs["executed_action"] == "self_consume"
+    assert attrs["executed_reason"] == HOLD_NOT_EXECUTABLE
+    assert attrs["planned_action"] == "hold"
+    assert attrs["plan_differs"] is True
+    # The plan's own attributes keep their values.
+    assert attrs["action"] == "hold"
+    assert attrs["benefit_eur"] == 1.59
+    assert attrs["reasons"] == ["r1"]
+
+
+def test_charge_tail_is_the_executed_reason(monkeypatch):
+    attrs = _explanation_attrs(
+        _self_consume_coord(45.0, 59.6, charge_kw=2.27), monkeypatch
+    )
+    assert attrs["executed_reason"] == "charge_tail_running"
+    assert attrs["plan_differs"] is True
+
+
+def test_plan_equals_executed_does_not_differ(monkeypatch):
+    attrs = _explanation_attrs(
+        _self_consume_coord(45.0, 59.6), monkeypatch, plan_action="self_consume"
+    )
+    assert attrs["plan_differs"] is False
+    assert attrs["action"] == "self_consume"
+
+
+def test_hold_by_reserve_keeps_hold_as_executed_action(monkeypatch):
+    attrs = _explanation_attrs(
+        _self_consume_coord(60.0, 59.6, reason=HOLD_NOT_EXECUTABLE), monkeypatch
+    )
+    assert attrs["executed_action"] == "hold"
+    assert attrs["executed_reason"] == "hold_by_reserve"
+    assert attrs["plan_differs"] is False
+    assert attrs["decision"]["display_action"] == "hold"
+
+
+def test_explanation_without_decision_has_no_executed_fields(monkeypatch):
+    coord = _self_consume_coord(45.0, 59.6)
+    coord.current_quarter_decision = lambda: None
+    attrs = _explanation_attrs(coord, monkeypatch)
+    assert attrs["executed_action"] is None
+    assert attrs["plan_differs"] is False
+    assert "decision" not in attrs
+    assert attrs["action"] == "hold"
