@@ -19211,9 +19211,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return False
 
     @callback
-    def _deadman_is_stale(
-        self, snapshot: Any, run_id: str | None, now: datetime | None = None
-    ) -> bool:
+    def _deadman_is_stale(self, snapshot: Any, run_id: str | None) -> bool:
         """Return whether the last re-arm failed to move the device dead-man.
 
         **A measurement, not an assumption, and that is the whole point.** The one
@@ -19240,11 +19238,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         After a restart nothing is stored, the run id does not match, and the
         answer is ``False``.
         """
-        if now is not None and self._quarter_end_on_target(now):
-            # The last 90 s of a quarter that is on target: a timer reading that
-            # looks stale here is the quarter hand-over, not a lapsed dead-man
-            # (#5231). The real timeout path outside this window is unchanged.
-            return False
         if self._deadman_review(snapshot, dt_util.utcnow()):
             # A short value was not applied: the next write is the 5/10 minute
             # fallback, so this is not a run whose timer stopped being refreshed.
@@ -19978,8 +19971,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ended_run=outcome.ended_run,
             # Measured, not assumed: the last re-arm either moved the device
             # dead-man forward or it did not, and the run ends deliberately if not.
-            deadman_stale=self._deadman_is_stale(
-                snapshot, None if carried is None else carried.run_id, now
+            # The last 90 s of an on-target quarter never count as a dead-man
+            # failure (#5231); the real timeout elsewhere in the quarter does.
+            deadman_stale=(
+                self._deadman_is_stale(
+                    snapshot, None if carried is None else carried.run_id
+                )
+                and not self._quarter_end_on_target(now)
             ),
         )
         # Held so ``_stage_b_intent`` builds from the same decision this report

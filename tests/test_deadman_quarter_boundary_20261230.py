@@ -64,6 +64,13 @@ def open_quarter(coordinator, *, remaining_kwh: float, objective_kwh: float = 1.
     )
 
 
+def judged(coordinator, snapshot, now) -> bool:
+    """The verdict the control report acts on: measurement and quarter-end guard."""
+    return coordinator._deadman_is_stale(
+        snapshot, RUN
+    ) and not coordinator._quarter_end_on_target(now)
+
+
 def write(coordinator, at: datetime, minutes: float, before):
     coordinator._sustained_run_id = RUN
     coordinator._sustained_deadline = before
@@ -84,7 +91,7 @@ def test_per_minute_refresh_with_alternating_pair_never_goes_stale(
     for minute in range(10):  # 16:55 .. 17:04, across the 17:00 boundary
         at = start + timedelta(minutes=minute, seconds=33)
         if end is not None:
-            assert coordinator._deadman_is_stale(timer(end), RUN, at) is False, at
+            assert judged(coordinator, timer(end), at) is False, at
         end = write(coordinator, at, PAIR[minute % 2], end)
 
 
@@ -96,7 +103,7 @@ def test_last_90_seconds_on_target_is_not_a_deadman_failure(coordinator) -> None
     write(coordinator, Q_START + timedelta(minutes=2), 3.0, Q_START)
     frozen = timer(Q_START)  # an obviously stale reading
     inside = Q_END - timedelta(seconds=27)  # 16:59:33
-    assert coordinator._deadman_is_stale(frozen, RUN, inside) is False
+    assert judged(coordinator, frozen, inside) is False
 
 
 def test_real_timeout_still_stops_outside_the_guard(coordinator) -> None:
@@ -104,16 +111,15 @@ def test_real_timeout_still_stops_outside_the_guard(coordinator) -> None:
     frozen = timer(Q_START)
     mid = Q_START + timedelta(minutes=8)
     open_quarter(coordinator, remaining_kwh=0.0)
-    assert coordinator._deadman_is_stale(frozen, RUN, mid) is True
+    assert judged(coordinator, frozen, mid) is True
     # Inside the last 90 s but far off target: still a failure.
     open_quarter(coordinator, remaining_kwh=0.9)
     inside = Q_END - timedelta(seconds=30)
-    assert coordinator._deadman_is_stale(frozen, RUN, inside) is True
+    assert judged(coordinator, frozen, inside) is True
     # No quarter at all: unchanged behaviour.
     coordinator._quarter = None
-    assert coordinator._deadman_is_stale(frozen, RUN, inside) is True
-    # Without ``now`` (older callers) nothing changes either.
-    open_quarter(coordinator, remaining_kwh=0.0)
+    assert judged(coordinator, frozen, inside) is True
+    # The measurement itself is unchanged by the guard.
     assert coordinator._deadman_is_stale(frozen, RUN) is True
 
 

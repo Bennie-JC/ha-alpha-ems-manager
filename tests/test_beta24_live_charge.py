@@ -2192,7 +2192,7 @@ async def test_a_deadman_that_did_not_advance_stops_the_charge(
     monkeypatch.setattr(
         type(coordinator),
         "_deadman_is_stale",
-        lambda self, snapshot, run_id, now=None: True,
+        lambda self, snapshot, run_id: True,
     )
     report = await step_once(hass, coordinator, live_surface)
 
