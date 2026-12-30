@@ -4847,6 +4847,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: against the pre-write reading, because the 20/25 alternation moves the
         #: timer end earlier by design.
         self._sustained_expected_end: datetime | None = None
+        #: When that duration write landed. A timer reading taken sooner than
+        #: :data:`DEADMAN_REVIEW_MIN_AGE` after it may not show the re-arm yet
+        #: (the vendor automation restarts the timer asynchronously), so it is
+        #: not judged (#5231).
+        self._sustained_written_at: datetime | None = None
         #: The short dead-man (180/150 s) is verified one renewal tick after its
         #: write (:meth:`_deadman_review`): the pending write, the start of the
         #: 5/10 minute fallback episode (``None`` = short values in use) and whether
@@ -13960,6 +13965,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._clear_execution_record()
         self._sustained_deadline = None
         self._sustained_expected_end = None
+        self._sustained_written_at = None
         self._sustained_run_id = None
         self._carried = None
         self._quarter = None
@@ -15645,6 +15651,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._clear_execution_record()
             self._sustained_deadline = None
             self._sustained_expected_end = None
+            self._sustained_written_at = None
             self._sustained_run_id = None
             self._carried = None
             if scope == STOP_SCOPE_CAMPAIGN:
@@ -19250,6 +19257,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return False
         current = None if snapshot is None else snapshot.dispatch_timer_finishes_at
         if current is None:
+            return False
+        written_at = getattr(self, "_sustained_written_at", None)
+        if (
+            written_at is not None
+            and timedelta(0) <= dt_util.now() - written_at < DEADMAN_REVIEW_MIN_AGE
+        ):
+            # **Too soon after the write to judge (#5231).** The vendor automation
+            # restarts the timer only after it sees the duration helper change, so
+            # a refresh that reads the timer within seconds of the write still sees
+            # the previous end. After a 150 s write the next 180 s write moves the
+            # expected end 90 s past that reading, beyond the tolerance. That
+            # matches the 30-12 stop, one second after the 16:58:32 write. Judged
+            # on the next refresh instead; a timer that is really not refreshed
+            # still is.
             return False
         if current < expected_end - DEADMAN_EXPECTED_END_TOLERANCE:
             return True
@@ -25675,6 +25696,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._sustained_deadline = self._pending_deadline
                 self._sustained_run_id = self._pending_run_id
                 self._last_deadman_refresh_at = now
+                self._sustained_written_at = now
                 # What this write should have made the timer end. The duration
                 # alternates 20/25 min, so the end may legitimately be earlier than
                 # the pre-write reading kept above.

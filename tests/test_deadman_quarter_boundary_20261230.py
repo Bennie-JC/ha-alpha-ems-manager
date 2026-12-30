@@ -282,3 +282,70 @@ async def test_control_report_last_90_s_off_target_still_stops(
         minute=59, second=33, remaining=0.4,
     )  # fmt: skip
     assert _stop_reason(report) == EXECUTION_STOP_TIMER_NOT_REFRESHED
+
+
+# Item 1: a refresh inside the vendor's re-arm latency -------------------------
+
+
+async def _report_then_lagging_timer(hass, config_data, frank, live_surface):
+    """Own a live charge, let a refresh re-arm it, then freeze the timer reading.
+
+    The freeze is the vendor latency: the automation restarts the timer only
+    after it sees the duration helper change, so a refresh within seconds of a
+    write still reads the previous timer end.
+    """
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        DISPATCH_DURATION,
+        DISPATCH_TIMER,
+    )
+
+    from .test_beta24_live_charge import owned_live_charge, step_once
+
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        SENSOR_DISPATCH_TIME,
+    )
+
+    from .forecast_helpers import NORMAL, local
+
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    # The 11:00 renewal wrote the 150 s step, as on 30-12 before 16:58:32.
+    helper = hass.states.get(DISPATCH_DURATION)
+    hass.states.async_set(DISPATCH_DURATION, "2.5", dict(helper.attributes))
+    hass.states.async_set(SENSOR_DISPATCH_TIME, "150.0")
+    end = local(NORMAL, 11, 0) + timedelta(seconds=150)
+    hass.states.async_set(DISPATCH_TIMER, "active", {"finishes_at": end.isoformat()})
+    before = hass.states.get(DISPATCH_TIMER)
+    report = await step_once(hass, coordinator, live_surface, hour=11, minute=1)
+    written = [float(c.data["value"]) for c in live_surface.steps_of(DISPATCH_DURATION)]
+    assert written and written[-1] == 3.0, written
+    assert _stop_reason(report) is None, report.get("execution")
+    assert coordinator._sustained_written_at is not None
+    # The previous end is still what the timer entity shows.
+    hass.states.async_set(DISPATCH_TIMER, before.state, dict(before.attributes))
+    return coordinator, step_once
+
+
+async def test_refresh_one_second_after_a_rearm_does_not_stop(
+    hass, config_data, source_entities, frank, live_surface
+) -> None:
+    """30-12: write at 16:58:32, ``deadman_not_refreshed`` at 16:58:33."""
+    coordinator, step_once = await _report_then_lagging_timer(
+        hass, config_data, frank, live_surface
+    )
+    report = await step_once(
+        hass, coordinator, live_surface, hour=11, minute=1, second=1
+    )
+    assert _stop_reason(report) != EXECUTION_STOP_TIMER_NOT_REFRESHED
+
+
+async def test_timer_still_frozen_after_the_settle_time_stops(
+    hass, config_data, source_entities, frank, live_surface
+) -> None:
+    """A timer the write never moved is still a dead-man failure once judged."""
+    coordinator, step_once = await _report_then_lagging_timer(
+        hass, config_data, frank, live_surface
+    )
+    report = await step_once(
+        hass, coordinator, live_surface, hour=11, minute=1, second=50
+    )
+    assert _stop_reason(report) == EXECUTION_STOP_TIMER_NOT_REFRESHED
