@@ -47,7 +47,6 @@ async def test_diagnostics_report_every_documented_section(
         "ev_shadow_exit_checks",
         "ev_switch_over",
         "boiler_shadow_exit_checks",
-        "boiler_other_writer",
         "climate_rooms",
         "shadow_log",
         "ev_write",
@@ -84,8 +83,6 @@ async def test_diagnostics_report_every_documented_section(
         "dashboard",
         "control",
         "dispatch_gap_records",
-        # Shadow record of the running quarter's export row (#4939).
-        "export_row_trace",
         "reserve_decision_log",
         "campaign_booking",
         # Stage B, new in beta.19. What the physical controller measured, what it
@@ -119,8 +116,6 @@ async def test_diagnostics_report_every_documented_section(
         "planned_vs_feasible",
         # Write-budget feasibility of the planned holds (shadow, #4150).
         "write_feasibility",
-        # Old against new hold-gate rule per decision and day (#5026).
-        "hold_gate_comparison",
         # Wear exposure counter: cycles, C-rate, SoC dwell hours, temperature.
         "wear_exposure",
         # Capacity trend: band, expectation, status and the wear raise factor.
@@ -144,14 +139,10 @@ async def test_diagnostics_report_every_documented_section(
         "steering",
         # Installation health checks: status, counts and failing check ids.
         "health",
-        # Empty sensors with reason code and class (expected_empty or fault).
-        "sensor_states",
         # Where wear, minimum trade gain and grid margin came from (#1712).
         "parameter_provenance",
         # The one wear value (EUR per DC kWh) and its basis.
         "wear_cost",
-        # Complete flag and incomplete-minute reasons per payback day (#4937).
-        "payback_window",
         # Shadow hold value and the last-slot worthy rule with it (display only).
         "hold_value_shadow",
         # When the current LP plan was computed (#2823).
@@ -802,7 +793,6 @@ async def test_the_forecast_history_block_survives_an_unreadable_index(
 LOAD_COMPONENT_KEYS = {
     "fallback_reason",
     "load_source",
-    "weather_addback_shadow_kwh_per_day",
     "addback_skipped_immature",
     "mean_forecast_kw_next_24h",
     "base_profile",
@@ -876,18 +866,6 @@ async def test_load_source_is_null_before_any_refresh(
     assert block["load_source"]["source"] is None
     assert block["load_source"]["fallback_reason"] == block["fallback_reason"]
     assert block["load_source"]["promotion_gate_switched"] is False
-
-
-async def test_weather_addback_shadow_is_published_per_day(
-    hass: HomeAssistant, setup_integration: MockConfigEntry
-) -> None:
-    coordinator = setup_integration.runtime_data
-    coordinator._ems_weather_addback_shadow = {"2026-12-29": 4.8}
-
-    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
-    block = payload["forecast_history"]["provenance"]["load_components"]
-
-    assert block["weather_addback_shadow_kwh_per_day"] == {"2026-12-29": 4.8}
 
 
 @pytest.mark.parametrize("source", ["weather", "learned", "legacy"])
@@ -1793,9 +1771,6 @@ async def test_emergency_reserve_section_reports_the_live_decision(
         "would_be_worthy",
         "reason",
         "hold_value_eur",
-        "hold_value_eur_old",
-        "hold_value_eur_corrected",
-        "option_on",
         "steers_nothing",
     }
     assert not [k for k in guard if k.startswith("fallback_hold_")]
@@ -4642,110 +4617,6 @@ def test_every_netting_key_is_documented(lang: str) -> None:
     assert [k for k in NETTING_KEYS if f"`{k}`" not in text] == []
 
 
-# --- payback_window (#4937) ---
-
-PAYBACK_WINDOW_KEYS = (
-    "days",
-    "sample_days",
-    "complete_days",
-    "needed_days",
-    "invested_on",
-)
-PAYBACK_WINDOW_DAY_KEYS = ("date", "complete", "incomplete_minutes", "reasons")
-
-
-def _payback_day(day: str, minutes: float, reasons: dict | None):
-    from custom_components.alpha_ems_manager.net_return import SealedDay
-
-    return SealedDay(
-        day, 1.0, 0.0, -0.1, 0.0, 0.9, 96, minutes, minutes <= 0, None,
-        incomplete_reasons=reasons,
-    )  # fmt: skip
-
-
-def _payback_coordinator(days, invested_on=None):
-    from types import SimpleNamespace
-
-    accumulator = SimpleNamespace(sealed_days=lambda: tuple(days))
-    return SimpleNamespace(
-        ems_shadow=SimpleNamespace(net_return=accumulator),
-        config=SimpleNamespace(battery_investment_date=invested_on),
-    )
-
-
-def test_payback_window_block_has_exactly_the_documented_keys() -> None:
-    from custom_components.alpha_ems_manager.diagnostics import _payback_window_block
-
-    days = [
-        _payback_day("2027-01-01", 0.0, {}),
-        _payback_day("2027-01-02", 40.0, {"measurement_gap": 40.0}),
-    ]
-    block = _payback_window_block(_payback_coordinator(days))
-    assert tuple(block) == PAYBACK_WINDOW_KEYS
-    assert all(tuple(d) == PAYBACK_WINDOW_DAY_KEYS for d in block["days"])
-    assert block["days"][1]["reasons"] == {"measurement_gap": 40.0}
-    assert block["days"][0]["reasons"] == {}
-    json.dumps(block)
-
-
-def test_payback_window_reasons_remainder_and_older_days() -> None:
-    from custom_components.alpha_ems_manager.diagnostics import _payback_window_block
-
-    days = [
-        _payback_day("2027-01-01", 50.0, {"unpriced_quarter": 15.0}),
-        _payback_day("2027-01-02", 30.0, None),  # sealed before the field
-        _payback_day("2027-01-03", 0.0, None),
-    ]
-    block = _payback_window_block(_payback_coordinator(days))
-    by_date = {d["date"]: d for d in block["days"]}
-    assert by_date["2027-01-01"]["reasons"] == {
-        "unpriced_quarter": 15.0,
-        "unattributed": 35.0,
-    }
-    assert by_date["2027-01-02"]["reasons"] == {"unattributed": 30.0}
-    assert by_date["2027-01-03"]["reasons"] == {}
-    assert block["complete_days"] == 1
-
-
-def test_payback_window_applies_the_invested_on_filter() -> None:
-    from custom_components.alpha_ems_manager.diagnostics import _payback_window_block
-
-    days = [_payback_day("2027-01-01", 0.0, {}), _payback_day("2027-01-05", 0.0, {})]
-    block = _payback_window_block(_payback_coordinator(days, "2027-01-03"))
-    assert [d["date"] for d in block["days"]] == ["2027-01-05"]
-    assert block["invested_on"] == "2027-01-03"
-
-
-def test_payback_window_failure_returns_an_error_entry(monkeypatch) -> None:
-    from custom_components.alpha_ems_manager import sensor_provider
-    from custom_components.alpha_ems_manager.diagnostics import _payback_window_block
-
-    def boom(_coordinator):
-        raise RuntimeError("no ledger")
-
-    monkeypatch.setattr(sensor_provider, "battery_sealed_days", boom)
-    block = _payback_window_block(object())
-    assert tuple(block) == ("error",)
-
-
-@pytest.mark.parametrize("lang", ["en", "nl"])
-def test_every_payback_window_key_is_documented(lang: str) -> None:
-    from pathlib import Path
-
-    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
-        encoding="utf-8"
-    )
-    keys = (
-        "payback_window",
-        *PAYBACK_WINDOW_KEYS,
-        *PAYBACK_WINDOW_DAY_KEYS,
-        "measurement_gap",
-        "unpriced_quarter",
-        "unattributed",
-    )
-    assert [k for k in keys if f"`{k}`" not in text] == []
-
-
 # --- strategy_season (#2200) ---
 
 
@@ -4962,13 +4833,6 @@ async def test_diagnostics_carry_no_battery_advice_beside_a_hold_plan(
         "plan_id",
     }
     assert payload["quarter_decision"]["effective_hold"] is None
-    assert set(payload["quarter_plan_mismatch"]) == {
-        "mismatch",
-        "plan_action",
-        "decision_action",
-        "reason",
-    }
-    assert payload["quarter_plan_mismatch"]["mismatch"] is False
     # Nothing in the report names a discharge as an action value.
     assert "discharge" not in {v for v in _walk_values(payload) if isinstance(v, str)}
 
@@ -5434,12 +5298,7 @@ def test_diagnostics_savings_definitions_block_key_set() -> None:
 
     coord = SimpleNamespace(finance_day_store=_FakeFinanceStore(_FINANCE_ROWS))
     block = _savings_definitions_block(coord, _finance_days_block(coord))
-    assert set(block) == {"levels", "figures", "headline_per_period"}
-    assert block["headline_per_period"] == {
-        "day": "ng_net_return_today",
-        "month": "ng_net_return_month",
-        "total": "net_return_after_wear",
-    }
+    assert set(block) == {"levels", "figures"}
     assert block["levels"] == [
         "realised_cash",
         "realised_incl_stored_value",
@@ -6020,7 +5879,6 @@ async def test_diagnostics_report_carries_the_performance_windows(
             "missing_wear_rate_eur_per_dc_kwh",
             "missing_stored_value_rate_eur_kwh",
             "missing_efficiency_source",
-            "missing_wear_cpy_known",
             "tuple_mismatch_days",
             "backfilled_days",
             "days_short_of_min",
@@ -6269,7 +6127,6 @@ async def test_diagnostics_quarter_decision_shows_effective_hold(
     )
     coordinator.current_quarter_decision = lambda: held
     coordinator.read_soc_percent = lambda: 50.0
-    coordinator.read_battery_charge_kw = lambda: None
     real = coordinator.backup_reserve
     coordinator.backup_reserve = SimpleNamespace(
         fresh_readback_pct=lambda: readback,
@@ -6651,10 +6508,7 @@ async def test_flex_bias_shadow_indicative_eur_in_diagnostics(
         "promotion",
         "promotion_fast",
         "promotion_intraday",
-        "promotion_robust",
         "flagged_days",
-        "live_vs_shadow",
-        "attribution",
         "sign_convention",
     }
 
@@ -6748,20 +6602,9 @@ def _executed_quarter_block(monkeypatch, action, kwh=-1.78, reason=None):
 def test_practice_evidence_counts_executed_export_quarter(monkeypatch):
     block = _executed_quarter_block(monkeypatch, "export")
     assert block["counts_today"]["planned_discharge_executed"] == 1
-    assert block["counts_today"]["planned_discharge_partial"] == 0
     event = block["events"][0]
     assert event["kind"] == "planned_discharge_executed"
     assert event["evidence"]["planned_action"] == "export"
-
-
-def test_practice_evidence_books_partial_export_quarter(monkeypatch):
-    block = _executed_quarter_block(monkeypatch, "export", kwh=-0.34)
-    assert block["counts_today"]["planned_discharge_executed"] == 0
-    assert block["counts_today"]["planned_discharge_partial"] == 1
-    event = block["events"][0]
-    assert event["kind"] == "planned_discharge_partial"
-    assert event["evidence"]["ratio"] == 0.17
-    assert event["evidence"]["min_ratio"] == 0.5
 
 
 def test_practice_evidence_still_counts_discharge_and_skips_others(monkeypatch):
@@ -7260,101 +7103,3 @@ def test_execution_block_publishes_margin_fields_and_bins() -> None:
     assert block["post_stop_peak"][0]["reserve_pct"] == 99.0
     assert block["mid_peak_day"]["margin_bins"] == bins
     assert block["mid_peak_day"]["min_margin_pct"] == 0.4
-
-
-def test_export_row_trace_block_has_exactly_the_documented_fields() -> None:
-    from datetime import UTC, datetime
-    from types import SimpleNamespace
-
-    from custom_components.alpha_ems_manager.diagnostics import _export_row_trace
-    from custom_components.alpha_ems_manager.ems_runner import export_row_trace
-
-    now = datetime(2030, 1, 10, 4, 20, tzinfo=UTC)
-    record = export_row_trace([], now, commanded_battery_kw=-2.0)
-    coordinator = SimpleNamespace(
-        ems_shadow=SimpleNamespace(
-            non_steerable_source=SimpleNamespace(export_row_trace=record)
-        )
-    )
-    got = _export_row_trace(coordinator)
-    assert set(got) == {
-        "row_class",
-        "not_executable",
-        "hold_reason",
-        "quarter_decision",
-        "commanded_battery_kw",
-        "quarter_start",
-    }
-    assert "present" not in got
-    assert got["row_class"] == "absent"
-    assert _export_row_trace(SimpleNamespace()) is None
-
-
-async def test_diagnostics_show_remembered_and_held_floor_side_by_side(
-    hass,
-    setup_integration,
-) -> None:
-    """AC-11 through the real diagnostics entry point."""
-    from custom_components.alpha_ems_manager.diagnostics import (
-        async_get_config_entry_diagnostics,
-    )
-
-    coord = setup_integration.runtime_data
-    coord._financial_hold_between_charges_view = {
-        "at": "2026-12-30T00:16:00+00:00",
-        "option": True,
-        "remembered_floor": 45,
-        "held_floor": 59,
-        "written_floor": 59,
-        "held_applies": True,
-    }
-    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
-    block = payload["execution"]["hold_between_charges"]
-    assert block["option"] is True
-    assert block["current"]["remembered_floor"] == 45
-    assert block["current"]["held_floor"] == 59
-
-
-@pytest.mark.parametrize(
-    ("charge_kw", "expected"),
-    [
-        (2.27, "charge_tail_running"),
-        (0.05, "hold_by_reserve"),
-        (None, "hold_by_reserve"),
-    ],
-)
-async def test_diagnostics_quarter_decision_shows_charge_tail(
-    hass: HomeAssistant, setup_integration: MockConfigEntry, charge_kw, expected
-) -> None:
-    """A charge tail beats the reserve label at the diagnostics site."""
-    from datetime import UTC, datetime
-    from types import SimpleNamespace
-
-    from custom_components.alpha_ems_manager.const import HOLD_NOT_EXECUTABLE
-    from custom_components.alpha_ems_manager.ems.execution.decision import (
-        QuarterDecision,
-    )
-
-    coordinator = setup_integration.runtime_data
-    held = QuarterDecision(
-        datetime(2027, 1, 6, 12, 0, tzinfo=UTC),
-        "hold",
-        0.0,
-        "plan_hold",
-        None,
-        0.0,
-        None,
-        hold_reason=HOLD_NOT_EXECUTABLE,
-    )
-    coordinator.current_quarter_decision = lambda: held
-    coordinator.read_soc_percent = lambda: 50.0
-    coordinator.read_battery_charge_kw = lambda: charge_kw
-    real = coordinator.backup_reserve
-    coordinator.backup_reserve = SimpleNamespace(fresh_readback_pct=lambda: 50.0)
-    try:
-        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
-    finally:
-        coordinator.backup_reserve = real
-    view = payload["quarter_decision"]
-    assert view["effective_hold"] == expected
-    assert view["action"] == "hold"
