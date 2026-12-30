@@ -155,6 +155,7 @@ from .const import (
     CONF_EXECUTION_SINGLE_AUTHORITY,
     CONF_EXECUTION_STOP_ON_LIVE_HOLD,
     CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
+    CONF_EXPORT_CAMPAIGN_MIN_KWH,
     CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_RUNNING_QUARTER_ROW,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
@@ -308,6 +309,7 @@ from .const import (
     DEFAULT_EXECUTION_SINGLE_AUTHORITY,
     DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD,
     DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
+    DEFAULT_EXPORT_CAMPAIGN_MIN_KWH,
     DEFAULT_EXPORT_FLOOR_EUR_KWH,
     DEFAULT_EXPORT_RUNNING_QUARTER_ROW,
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
@@ -514,6 +516,7 @@ from .ems.tariffs.registry import Profile, Registry, next_profile_after, profile
 from .ems.tariffs.rule_status import OVERRIDE, tariff_rule_statuses
 from .ems.tariffs.rules import CONFIRMED
 from .ems.tariffs.terms import ProfileConfirmation, UserTerms, unconfirmed_kinds
+from .ems_runner import export_campaign_min
 from .ems_runtime.dashboard_sync import async_rebuild_dashboard
 from .ems_runtime.device_functions import with_confirmed
 from .ems_runtime.outage_failsafe import async_clear_failsafe
@@ -4803,6 +4806,23 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_EXPORT_CAMPAIGN_MIN_KWH,
+                    default=export_campaign_min(
+                        current(
+                            CONF_EXPORT_CAMPAIGN_MIN_KWH,
+                            DEFAULT_EXPORT_CAMPAIGN_MIN_KWH,
+                        )
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0,
+                        max=100,
+                        step=0.01,
+                        unit_of_measurement="kWh",
+                        mode=selector.NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Optional(
                     CONF_WRITE_BUDGET_CONSTRAINT,
                     default=bool(
                         current(
@@ -4958,6 +4978,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_HOLD_VALUE_CUMULATIVE in user_input:
                     merged[CONF_HOLD_VALUE_CUMULATIVE] = bool(
                         user_input[CONF_HOLD_VALUE_CUMULATIVE]
+                    )
+                if CONF_EXPORT_CAMPAIGN_MIN_KWH in user_input:
+                    merged[CONF_EXPORT_CAMPAIGN_MIN_KWH] = export_campaign_min(
+                        user_input[CONF_EXPORT_CAMPAIGN_MIN_KWH]
                     )
                 if CONF_WRITE_BUDGET_CONSTRAINT in user_input:
                     merged[CONF_WRITE_BUDGET_CONSTRAINT] = bool(

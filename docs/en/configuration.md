@@ -692,6 +692,17 @@ not needed for that.
 
 The inverter's own 10 % discharge cutoff and the inverter registers are never changed.
 
+### Minimum export campaign energy (`export_campaign_min_kwh`)
+
+**Default: 0 (off).** Advanced options, in kWh of battery AC energy. A stored configuration without the key counts as 0. Submitting the advanced form stores the default 0.0 in the options.
+
+| | |
+|---|---|
+| **0 (OFF)** | As before: the export campaign runs from the first export quarter to the last executable export quarter, so self-consume quarters in between stay inside it. |
+| **Above 0** | Export quarters are split into runs that are contiguous in time (a quarter of another action ends a run). The first run whose battery AC energy reaches the minimum is published; smaller runs are not published, so no reserve release and no export start follows. When no run reaches the minimum, no export campaign is published. |
+
+A too high minimum also suppresses small, economic exports. Only the published export target changes: the reserve floor, the inverter's own 10 % discharge cutoff and the inverter registers are never changed.
+
 ### Open a row for a published grid charge (`open_row_for_published_grid_charge`)
 
 **Default: off.** Advanced options. Mode: off by default (option open_row_for_published_grid_charge).

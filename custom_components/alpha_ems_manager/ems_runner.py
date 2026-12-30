@@ -9986,6 +9986,28 @@ def _leading_run(executable: list[RowSpec], rows: Iterable[RowSpec]) -> list[Row
     return run
 
 
+def export_campaign_min(raw: Any) -> float:
+    """Clean ``export_campaign_min_kwh``: finite and above 0, else 0 (off)."""
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return 0.0
+    return value if math.isfinite(value) and value > 0 else 0.0
+
+
+def _first_run_reaching(
+    executable: list[RowSpec], min_kwh: float
+) -> list[RowSpec] | None:
+    """First run of rows adjacent in time whose battery kWh reaches ``min_kwh``."""
+    runs: list[list[RowSpec]] = []
+    for row in sorted(executable, key=lambda r: r.start):
+        if runs and runs[-1][-1].end == row.start:
+            runs[-1].append(row)
+        else:
+            runs.append([row])
+    return next((r for r in runs if sum(x.battery_kwh for x in r) >= min_kwh), None)
+
+
 def lp_target_classified(
     rows: Iterable[RowSpec],
     now: datetime,
@@ -10087,6 +10109,8 @@ def lp_export_target(
     now: datetime,
     reserve_floor_kwh: float,
     modelled_starts: frozenset[datetime] = frozenset(),
+    *,
+    min_campaign_kwh: float = 0.0,
 ) -> dict[str, Any] | None:
     """Return a ``net_export`` published-target dict from the export rows, or ``None``.
 
@@ -10097,12 +10121,23 @@ def lp_export_target(
     ``*_basis`` keys name both. The live selector
     calls it in every planning cycle next to ``lp_target``; an LP export quarter
     with an actual price becomes a published ``net_export`` target.
+
+    ``min_campaign_kwh`` (battery AC kWh, option ``export_campaign_min_kwh``):
+    0 keeps the leading run. Above 0 the executable rows are split into runs
+    adjacent in time (a row of another action ends a run) and the first run
+    that reaches the minimum is published; none gives ``None``.
     """
     rows, _ = mark_modelled_rows(rows, modelled_starts, (ACTION_EXPORT,))
     executable = [r for r in rows if r.action == ACTION_EXPORT and not r.not_executable]
     if not executable:
         return None
-    executable = _leading_run(executable, rows)
+    if min_campaign_kwh > 0:
+        run = _first_run_reaching(executable, min_campaign_kwh)
+        if run is None:
+            return None
+        executable = run
+    else:
+        executable = _leading_run(executable, rows)
     intent = EXECUTION_INTENT_NET_EXPORT
     start, end = executable[0].start, executable[-1].end
     schedule = [
@@ -11365,6 +11400,7 @@ class LiveSelector:
         reserve_ready: bool = True,
         hold_executable: bool = False,
         dwell_run_shift: bool = False,
+        export_campaign_min_kwh: float = 0.0,
         suppress_charge_near_full: bool = False,
     ) -> tuple[dict[str, Any], ...]:
         """Run ``_select`` and log one INFO line when the chosen source changed."""
@@ -11383,6 +11419,7 @@ class LiveSelector:
                 reserve_ready,
                 hold_executable,
                 dwell_run_shift,
+                export_campaign_min_kwh,
                 suppress_charge_near_full,
             )
         finally:
@@ -11437,6 +11474,7 @@ class LiveSelector:
         reserve_ready: bool = True,
         hold_executable: bool = False,
         dwell_run_shift: bool = False,
+        export_campaign_min_kwh: float = 0.0,
         suppress_charge_near_full: bool = False,
     ) -> tuple[dict[str, Any], ...]:
         """Return the targets to publish; none, in own mode, on any doubt.
@@ -11631,6 +11669,7 @@ class LiveSelector:
                     now,
                     reserve_floor_kwh,
                     guard.modelled_starts if guard is not None else frozenset(),
+                    min_campaign_kwh=export_campaign_min_kwh,
                 )
                 targets = [t for t in (*charge_targets, export_target) if t is not None]
             targets = [t for t in targets if _has_reason(t)]

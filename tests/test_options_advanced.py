@@ -85,6 +85,7 @@ async def test_advanced_page_has_only_optional_fields(
         "inverter_guards_reserve",
         "hold_value_worthy",
         "hold_value_cumulative",
+        "export_campaign_min_kwh",
         "write_budget_constraint",
         "quarter_handover_continues",
         "planned_action_follows_model",
@@ -722,3 +723,41 @@ async def test_planned_action_follows_model_defaults_off_and_is_stored(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options["planned_action_follows_model"] is True
     assert setup_integration.runtime_data.config.planned_action_follows_model is True
+
+
+async def test_export_campaign_min_default_equals_runtime_default(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """#5171: the frozen form default is the runtime default (off)."""
+    from custom_components.alpha_ems_manager.const import (
+        CONF_EXPORT_CAMPAIGN_MIN_KWH,
+        DEFAULT_EXPORT_CAMPAIGN_MIN_KWH,
+    )
+
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    marker = {str(k): k for k in result["data_schema"].schema}[
+        CONF_EXPORT_CAMPAIGN_MIN_KWH
+    ]
+    assert marker.default() == DEFAULT_EXPORT_CAMPAIGN_MIN_KWH == 0.0
+    json_dumps(
+        voluptuous_serialize.convert(
+            result["data_schema"], custom_serializer=cv.custom_serializer
+        )
+    )
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    await hass.async_block_till_done()
+    assert setup_integration.options[CONF_EXPORT_CAMPAIGN_MIN_KWH] == 0.0
+    assert setup_integration.runtime_data.config.export_campaign_min_kwh == 0.0
+
+
+async def test_export_campaign_min_is_saved_and_reaches_the_config(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"export_campaign_min_kwh": 0.3}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["export_campaign_min_kwh"] == 0.3
+    assert setup_integration.runtime_data.config.export_campaign_min_kwh == 0.3

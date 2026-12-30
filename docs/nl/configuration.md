@@ -734,6 +734,17 @@ Reservevloer, de eigen 10 %-afsluiting van de omvormer en de omvormerregisters w
 
 De eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden nooit gewijzigd.
 
+### Minimale exportcampagne-energie (`export_campaign_min_kwh`)
+
+**Standaard: 0 (uit).** Geavanceerde opties, in kWh batterij-AC-energie. Een opgeslagen configuratie zonder de sleutel telt als 0. Het opslaan van het geavanceerde formulier slaat de standaard 0,0 op in de opties.
+
+| | |
+|---|---|
+| **0 (UIT)** | Zoals voorheen: de exportcampagne loopt van het eerste exportkwartier tot het laatste uitvoerbare exportkwartier, dus eigenverbruikkwartieren ertussen blijven erin. |
+| **Boven 0** | Exportkwartieren worden gesplitst in reeksen die in de tijd aaneensluiten (een kwartier met een andere actie beëindigt een reeks). De eerste reeks waarvan de batterij-AC-energie het minimum haalt wordt gepubliceerd; kleinere reeksen worden niet gepubliceerd, dus er volgt geen reservevrijgave en geen exportstart. Haalt geen enkele reeks het minimum, dan wordt geen exportcampagne gepubliceerd. |
+
+Een te hoog minimum onderdrukt ook kleine, rendabele exports. Alleen het gepubliceerde exportdoel verandert: de reservevloer, de eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden nooit gewijzigd.
+
 ### Geplande actie volgt het model (`planned_action_follows_model`)
 
 **Standaard: uit.** Geavanceerde opties. Wordt nooit door een migratie ingeschakeld.
