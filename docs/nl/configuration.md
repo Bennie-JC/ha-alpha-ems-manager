@@ -804,6 +804,17 @@ Met de optie aan krijgt ook de ontlaadlimiet van het plan dezelfde marge van 5 %
 
 De optie haalt alleen holds weg. De noodreservevloer, de eigen 10 %-afschakeling van de omvormer en de omvormerregisters worden nooit aangepast. De twee kosten staan in `write_feasibility.lp_constraint` van de diagnostiek.
 
+### Planrijen begrenzen op haalbaar vermogen (`planner_cap_rows_on_achievable_power`)
+
+**Standaard: uit.** Geavanceerde opties. De standaard aanzetten is een aparte beslissing, genomen op basis van de aan/uit-benchmark.
+
+| | |
+|---|---|
+| **UIT** | Het plan is zoals voorheen: één geleerde limiet, gelezen bij de SoC aan het begin van de planning, begrenst elk kwartier. |
+| **AAN** | Elke geplande laad- en ontlaadrij wordt begrensd op de geleerde limiet (`min(ingesteld, door de bewaker goedgekeurd geleerd)`) van de band van de SoC waarmee dat kwartier naar verwachting begint, per richting (7 kW betekent hooguit 1,75 kWh per kwartier). Het plan wordt opnieuw berekend met de verlaagde grens op de rijen boven hun grens (hooguit 6 rondes); energie boven de grens gaat naar een ander kwartier of vervalt. Mislukt een nieuwe berekening, dan blijft het vorige plan. |
+
+De scalaire limiet bond niet omdat hij één keer wordt gelezen, bij de SoC aan het begin van de planning, en dan voor de hele horizon geldt: een plan dat boven een bandgrens begint houdt de hogere limiet voor kwartieren die in een lagere band vallen. De optie verlaagt alleen vermogen. De reservevloer, de eigen 10 %-afschakeling van de omvormer en de registers worden nooit aangepast.
+
 ### Avondhold-meting (`evening_hold_probe`)
 
 **Standaard: uit.** Geavanceerde opties. Alleen schaduw: wat de meting berekent wordt nooit toegepast.

@@ -175,7 +175,7 @@ from .ems.insight.hold_settlement import SCHEMA as HOLD_SETTLEMENT_SCHEMA
 from .ems.insight.meter_basis import _counter_delta as counter_delta
 from .ems.insight.negative_prices import rolling_negative_prices
 from .ems.insight.performance_windows import build_performance_windows, hold_counts
-from .ems.insight.plan_execution import planned_vs_ceiling
+from .ems.insight.plan_execution import QuarterTrace, planned_vs_ceiling
 from .ems.insight.plan_inputs import row_value
 from .ems.insight.plan_residual import build as build_plan_residual
 from .ems.insight.practice_evidence import (
@@ -2271,6 +2271,34 @@ def _dwell_smoothing_block(coordinator: Any) -> dict[str, Any]:
 PLANNED_VS_FEASIBLE_DETAIL_MAX = 10
 
 
+def _published_plan_traces(coordinator: Any) -> tuple[QuarterTrace, ...]:
+    """Rows of the published LP plan as measurement-free traces (read only).
+
+    ``soc_start_pct`` is the SoC the row is expected to start at (the plan's own
+    trajectory), so the ceiling is read per row, not at planning start.
+    """
+    view_fn = getattr(coordinator, "lp_plan_view", None)
+    view = view_fn() if callable(view_fn) else None
+    capacity = float(getattr(coordinator.config, "battery_capacity_kwh", 0) or 0)
+    if view is None or capacity <= 0:
+        return ()
+    out: list[QuarterTrace] = []
+    start_kwh = float(view.soc0_kwh)
+    for i, step in enumerate(view.plan.steps):
+        net = float(step.charge_ac_kwh) - float(step.discharge_ac_kwh)
+        out.append(
+            QuarterTrace(
+                slot_start=view.anchor + timedelta(hours=view.step_h * i),
+                planned_battery_kwh=net,
+                measured_battery_kwh=None,
+                samples=0,
+                soc_start_pct=100.0 * start_kwh / capacity,
+            )
+        )
+        start_kwh = float(step.soc_kwh)
+    return tuple(out)
+
+
 def _planned_vs_feasible_block(coordinator: Any) -> dict[str, Any]:
     """Plan against the learned power ceiling plus the day's skipped holds.
 
@@ -2282,6 +2310,7 @@ def _planned_vs_feasible_block(coordinator: Any) -> dict[str, Any]:
         "day": None,
         "quarters_observed": 0,
         "quarters_above_ceiling": 0,
+        "published_rows_checked": 0,
         "planned_kwh_above_ceiling": 0.0,
         "ceiling_kwh_of_those": 0.0,
         "excess_kwh": 0.0,
@@ -2316,7 +2345,9 @@ def _planned_vs_feasible_block(coordinator: Any) -> dict[str, Any]:
         trace = getattr(runner, "plan_execution", None)
         config = getattr(coordinator, "config", None)
         power_state = getattr(coordinator, "achievable_power", None)
-        if trace is None or config is None or not len(trace.traces):
+        closed = tuple(trace.traces) if trace is not None else ()
+        published = _published_plan_traces(coordinator)
+        if config is None or not (closed or published):
             return block
         tz = dt_util.get_default_time_zone()
         now = dt_util.utcnow()
@@ -2333,9 +2364,11 @@ def _planned_vs_feasible_block(coordinator: Any) -> dict[str, Any]:
                 direction, q.soc_start_pct, configured[direction], now
             )
 
-        block.update(planned_vs_ceiling(trace.traces, ceiling, day, tz))
+        block.update(planned_vs_ceiling(closed, ceiling, day, tz, published))
         block["day"] = day.isoformat()
-        block["available"] = block["quarters_observed"] > 0
+        block["available"] = (
+            block["quarters_observed"] > 0 or block["published_rows_checked"] > 0
+        )
     except Exception:  # diagnostics never raise
         return block
     return block

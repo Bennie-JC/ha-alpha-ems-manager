@@ -3156,6 +3156,56 @@ async def test_options_advanced_write_budget_constraint_serialises_and_submits(
 
 
 @pytest.mark.parametrize(
+    "stored",
+    [
+        {},
+        {"planner_cap_rows_on_achievable_power": None},
+        {"planner_cap_rows_on_achievable_power": True},
+    ],
+)
+async def test_options_advanced_planner_cap_option_serialises_and_submits(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """Default off, serialises like the frontend (no vol.UNDEFINED) and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    from custom_components.alpha_ems_manager.const import (
+        DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
+    )
+
+    assert DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER is False
+    # A fresh entry has the option off (nothing switched it on).
+    assert not setup_integration.options.get(
+        "planner_cap_rows_on_achievable_power", False
+    )
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(
+        f for f in fields if f["name"] == "planner_cap_rows_on_achievable_power"
+    )
+    expected = stored.get("planner_cap_rows_on_achievable_power") is True
+    assert field["default"] is expected
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["planner_cap_rows_on_achievable_power"] is expected
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"planner_cap_rows_on_achievable_power": not expected}
+    )
+    assert setup_integration.options["planner_cap_rows_on_achievable_power"] is (
+        not expected
+    )
+
+
+@pytest.mark.parametrize(
     ("stored", "expected_cov"),
     [
         ({}, 0.8),
