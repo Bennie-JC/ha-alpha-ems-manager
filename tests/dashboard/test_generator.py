@@ -56,7 +56,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5047: fallback card status line and neutral title.
 #: Updated for #5060: the decision card headlines the executed action.
 #: Updated for #5062: reserve lines show the inverter read-back.
-FULL_HASH = "32a28ffab28cc28fd6fae1bb283bde4ff8bcc13906c6f48d2231721242502bf5"
+FULL_HASH = "38ccfc95cb1b4e577ace4f745e03b57520509f561197382cfb570ebe6d501daa"
 
 
 class _Entry:
@@ -1070,3 +1070,50 @@ def test_payback_row_dutch_reason_and_unknown_code_fallback():
         },
     )
     assert "English text." in other
+
+
+def _net_return_today_card(language="en"):
+    config = build_dashboard(
+        FULL, registry_resolver(_all_present(), ENTRY_ID), language
+    )
+    cards = _view_cards(config, "financial")
+    idx = next(
+        i
+        for i, c in enumerate(cards)
+        if c.get("type") == "statistic"
+        and c["entity"] == "sensor.reg_ng_net_return_today"
+    )
+    return cards[idx + 1]
+
+
+def test_net_return_today_card_shows_cash_stored_and_total():
+    card = _net_return_today_card("nl")
+    assert card["type"] == "markdown"
+    ent = "sensor.reg_ng_net_return_today"
+    for attr in ("cash_result_eur", "soc_revaluation_eur", "net_incl_stored_value_eur"):
+        assert f"state_attr('{ent}', '{attr}')" in card["content"]
+    assert "Opladen voor later is een kost vandaag, geen verlies." in card["content"]
+    attrs = {
+        ent: {
+            "cash_result_eur": -1.749,
+            "soc_revaluation_eur": 2.5425,
+            "net_incl_stored_value_eur": 0.7934,
+        }
+    }
+    text = _render(card["content"], {}, attrs)
+    assert "EUR -1,75" in text
+    assert "EUR 2,54" in text
+    assert "EUR 0,79" in text
+    assert "1.75" not in text and "2.54" not in text and "0.79" not in text
+
+
+def test_net_return_today_card_shows_dash_when_unavailable():
+    text = _render(_net_return_today_card("nl")["content"], {}, {})
+    assert text.count(": -") == 3
+    assert "EUR" not in text
+
+
+def test_net_return_today_english_sentence_exists():
+    from custom_components.alpha_ems_manager.dashboard.titles import TITLES
+
+    assert "Charging for later is a cost today, not a loss." in str(TITLES["en"])
