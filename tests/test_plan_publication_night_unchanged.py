@@ -60,3 +60,27 @@ def test_night_plan_equal_before_and_after_plan_publications_block() -> None:
     assert np.array_equal(before.soc_kwh, after.soc_kwh)
     assert before.emergency_floor_kwh == after.emergency_floor_kwh
     assert before.physical_floor_kwh == after.physical_floor_kwh
+
+
+def test_night_plan_equal_with_plan_rows_publication_marker() -> None:
+    """Mode: shadow. The new plan_rows_publication_index fields change no plan."""
+    before = build_and_solve(_night_problem(0.05))
+    log = PlanPublicationLog()
+    rows = [
+        {"start": f"s{i}", "action": "charge", "battery_kw": float(c)}
+        for i, c in enumerate(before.charge_ac_kwh)
+    ]
+    log.record("t1", [], rows)
+    log.record("t2", [], rows[:-1])
+    data = log.as_dict()
+    assert data["plan_rows_publication_index"] == 1
+    assert data["plan_rows_digest"] == data["publications"][-1]["digest"]
+    assert data["order"] == "oldest_first"
+    after = build_and_solve(_night_problem(0.05))
+
+    assert float(before.charge_ac_kwh.sum()) > 0.0
+    assert np.array_equal(before.charge_ac_kwh, after.charge_ac_kwh)
+    assert np.array_equal(before.discharge_ac_kwh, after.discharge_ac_kwh)
+    assert np.array_equal(before.soc_kwh, after.soc_kwh)
+    assert before.emergency_floor_kwh == after.emergency_floor_kwh
+    assert before.physical_floor_kwh == after.physical_floor_kwh
