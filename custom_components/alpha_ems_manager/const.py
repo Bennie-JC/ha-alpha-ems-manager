@@ -84,6 +84,10 @@ MAX_CATCHUP_SECONDS: Final = 86_400
 #: Safety sampling interval. Guarantees the accumulator advances even when the
 #: source entity is quiet. Exactly one timer is registered per config entry.
 SAFETY_SAMPLE_SECONDS: Final = 60
+#: Longest an own backup reserve write keeps the discharge-cutoff read-back pending.
+RESERVE_READBACK_PENDING_S: Final = 60
+#: Control event state: a start deferred on a read-back that is still catching up.
+START_PENDING_RESERVE_READBACK: Final = "start_pending_reserve_readback"
 
 # Tariff gate diagnostics: which quarters the last plan was based on.
 PLANNING_BASIS_CONFIRMED: Final = "confirmed"
