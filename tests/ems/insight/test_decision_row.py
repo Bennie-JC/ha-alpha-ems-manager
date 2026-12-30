@@ -142,7 +142,14 @@ def test_day_without_findings() -> None:
 def test_empty_sources_give_none_with_reason_never_zero() -> None:
     row = dr.build_decision_row("d", None, None, None)
     for name in dr.FIELDS:
-        if name in ("date", "schema", "reasons", "holds"):
+        if name in (
+            "date",
+            "schema",
+            "reasons",
+            "holds",
+            "gap_counts",
+            "error_register",
+        ):
             continue
         assert row[name] is None, name
         expected = (

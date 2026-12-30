@@ -1,4 +1,4 @@
-"""``gap_counts`` and ``error_register`` (#5119) are record only: the night is unchanged.
+"""``gap_counts`` and ``error_register`` (#5119) are record only (night unchanged).
 
 One synthetic night through a real ``solve_joint_gated`` gives the same battery
 rows, reserve and end SoC with and without the new fields, and the options keep
