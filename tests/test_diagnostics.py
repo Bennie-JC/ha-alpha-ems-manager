@@ -7191,6 +7191,31 @@ def test_export_row_trace_block_has_exactly_the_documented_fields() -> None:
     assert _export_row_trace(SimpleNamespace()) is None
 
 
+async def test_diagnostics_show_remembered_and_held_floor_side_by_side(
+    hass,
+    setup_integration,
+) -> None:
+    """AC-11 through the real diagnostics entry point."""
+    from custom_components.alpha_ems_manager.diagnostics import (
+        async_get_config_entry_diagnostics,
+    )
+
+    coord = setup_integration.runtime_data
+    coord._financial_hold_between_charges_view = {
+        "at": "2026-12-30T00:16:00+00:00",
+        "option": True,
+        "remembered_floor": 45,
+        "held_floor": 59,
+        "written_floor": 59,
+        "held_applies": True,
+    }
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["execution"]["hold_between_charges"]
+    assert block["option"] is True
+    assert block["current"]["remembered_floor"] == 45
+    assert block["current"]["held_floor"] == 59
+
+
 @pytest.mark.parametrize(
     ("charge_kw", "expected"),
     [

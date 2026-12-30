@@ -408,6 +408,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "allow_grid_charging",
         "allow_battery_export",
         "dwell_run_shift",
+        "financial_hold_between_charges",
         "battery_investment_eur",
         "battery_subsidy_eur",
         "battery_expected_life_cycles",
