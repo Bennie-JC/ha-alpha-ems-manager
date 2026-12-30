@@ -5619,7 +5619,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         await self.store.async_load(str(dt_util.get_default_time_zone()))
         await self.history.async_load()
-        await self._async_load_correction_overlay()
+        # Read in the background: setup never waits on the private overlay file.
+        self.correction_overlay = {}
+        self.correction_overlay_reasons = []
+        self.hass.async_create_background_task(
+            self._async_load_correction_overlay(), "alpha_ems_correction_overlay"
+        )
         sessions, snapshot = await self._ev_session_store.async_load_state()
         self.ev_sessions = sessions
         self._ev_tracker = ConnectionTracker.from_snapshot(snapshot)

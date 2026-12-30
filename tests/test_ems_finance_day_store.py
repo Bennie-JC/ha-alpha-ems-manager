@@ -2592,3 +2592,12 @@ async def test_shutdown_persists_loaded_overlay_through_finance_store() -> None:
     coord.correction_overlay = {}
     await AlphaEmsCoordinator.async_shutdown_store(coord)
     finance.set_overlay.assert_not_called()
+
+
+async def test_setup_loads_overlay_in_background_missing_file_one_reason(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    await hass.async_block_till_done()
+    coordinator = setup_integration.runtime_data
+    assert coordinator.correction_overlay == {}
+    assert coordinator.correction_overlay_reasons == ["overlay_file_missing"]
