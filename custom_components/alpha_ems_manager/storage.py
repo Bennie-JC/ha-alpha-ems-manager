@@ -1248,6 +1248,53 @@ def sanitise_day_charge_counters(value: Any) -> dict[str, float]:
     return dict(sorted(out.items())[-MAX_DAY_CHARGE_COUNTERS:])
 
 
+MAX_COMPLETED_CAMPAIGN_KEYS: Final = 80
+MAX_COMPLETED_CAMPAIGN_ROWS: Final = 200
+MAX_COMPLETED_CAMPAIGN_TEXT: Final = 2000
+
+
+def sanitise_completed_campaign(value: Any) -> dict[str, Any] | None:
+    """Return the stored closing record of the last campaign, or ``None``.
+
+    Flat scalars plus the one list of flat scalar rows the record carries,
+    bounded. A record that is not a dict, has no ``ended_at`` text, has too many
+    keys, a too long text or a non-scalar value is dropped whole: a partial
+    closing record would read as a different outcome than the one that was filed.
+    """
+    if not isinstance(value, dict) or len(value) > MAX_COMPLETED_CAMPAIGN_KEYS:
+        return None
+    if not isinstance(value.get("ended_at"), str):
+        return None
+
+    def scalar(item: Any) -> bool:
+        if isinstance(item, str):
+            return len(item) <= MAX_COMPLETED_CAMPAIGN_TEXT
+        if isinstance(item, float):
+            return math.isfinite(item)
+        return item is None or isinstance(item, (bool, int))
+
+    kept: dict[str, Any] = {}
+    for key, item in value.items():
+        if not isinstance(key, str):
+            return None
+        if isinstance(item, list):
+            if len(item) > MAX_COMPLETED_CAMPAIGN_ROWS:
+                return None
+            rows = []
+            for row in item:
+                if not isinstance(row, dict) or not all(
+                    isinstance(k, str) and scalar(v) for k, v in row.items()
+                ):
+                    return None
+                rows.append(dict(row))
+            kept[key] = rows
+        elif scalar(item):
+            kept[key] = item
+        else:
+            return None
+    return kept
+
+
 def sanitise_diagnostics_counters(value: Any) -> dict[str, Any] | None:
     """Validate a stored diagnostics counters block; corrupt or missing is ``None``."""
     if not isinstance(value, dict):
@@ -1274,6 +1321,9 @@ def sanitise_diagnostics_counters(value: Any) -> dict[str, Any] | None:
         "reserve_decisions": sanitise_reserve_decisions(value.get("reserve_decisions")),
         "export_refusals": _sanitise_record_tail(value.get("export_refusals")),
         "stops": _sanitise_record_tail(value.get("stops")),
+        "completed_campaign": sanitise_completed_campaign(
+            value.get("completed_campaign")
+        ),
     }
 
 
