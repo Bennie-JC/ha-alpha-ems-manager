@@ -1,0 +1,433 @@
+"""Quarter sequence 06:00-06:45 with grid_charge targets near full SoC (#5099).
+
+Regression test that **reproduces and pins today's behaviour**; no production code
+changes. Synthetic round numbers only: a 22.8 kWh battery, SoC 99.2 -> 98.4 %, and
+grid_charge quarter targets of 0.29 / 0.387 kWh published for the quarters 06:00,
+06:15 and 06:30 (a mid-quarter revision flips 0.29 <-> 0.387).
+
+Findings (the follow-ups P-2528 and P-2530 build on them):
+
+**Why no quarter opened (06:00, 06:15, 06:30).**
+1. *Boundary.* The tick at a boundary answers ``awaiting_boundary_refresh``; the
+   refresh a few seconds later is a boundary refresh, so the newest publication
+   replaces the frozen schedule (``carry_plan_verbose``, "between quarters the
+   newest publication governs", #4400). Stage A's horizon head is ``elapsed + 1``,
+   so that publication starts at the *next* quarter: the row that was meant to open
+   is gone and nothing covers ``now``. ``_note_planned_charge_without_row``
+   (coordinator.py:14498) then files ``no_schedule_row`` from the LP plan view.
+2. *06:30:25 refresh.* The publication of 06:30:05 describes the open quarter, yet
+   the 06:30:25 refresh does not turn it into a schedule row: the carried run of
+   06:30:05 re-affirms (``execution.affirms``: same intent, overlapping windows), so
+   the run identity stays the earlier publication. The newer publication enters only
+   through ``_splice_affirmed_schedule`` (coordinator.py:8659) ->
+   ``splice_affirmed_plan`` -> ``splice_plan``, which replaces rows from the next
+   quarter boundary and never touches the open quarter, and the open-row refresh
+   (``execution_open_row_refresh``) only revises a row that already exists. Variant
+   tried: the same publication delivered as the first one of the boundary refresh
+   *does* open the quarter (see the contrast test), so the cause is the already
+   taken run identity, not the row's content.
+
+**What ends the run with ``stage_a_hold``.** ``execution.carry_forward``'s final
+return (execution.py:3144, ``ended=EXECUTION_STOP_STAGE_A_HOLD``): no publication
+affirms the run (here the revision moved the window past ``window_end``), the run is
+not stale and its window has not opened. It is *not* the stop-reason inference in
+``decide`` (execution.py:3818), which only runs when ``carry_ended`` is None, and
+not an upstream ``no_soc_headroom`` decision (coordinator.py:2191, a financial-raise
+note filed in the dispatch gap report, never a run stop). The tests assert the
+``CarryOutcome`` of ``carry_forward`` and the absence of a ``no_soc_headroom`` record.
+
+The wanted behaviour is encoded as strict xfail tests. Each follow-up passes its
+option in the test config (``_with_option``) and removes the marker.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+from homeassistant.core import HomeAssistant
+
+from custom_components.alpha_ems_manager import coordinator as coord_mod
+from custom_components.alpha_ems_manager.const import (
+    ACTION_CHARGE,
+    CHARGE_NOT_STARTED_NO_SCHEDULE_ROW,
+    CHARGE_NOT_STARTED_NO_SOC_HEADROOM,
+    EXECUTION_STOP_STAGE_A_HOLD,
+    EXECUTION_STOP_WINDOW_ENDED,
+    STOP_SCOPE_ROW,
+)
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
+
+from .conftest import BATTERY_SOC
+from .forecast_helpers import NORMAL, local
+from .start_cooldown_helpers import (
+    _admitted,
+    _assert_started,
+    _coordinator,
+    _refresh,
+)
+from .test_beta24_live_charge import LiveSurface
+from .test_stage_b_controller import raw_target
+from .test_start_cooldown_window_continuation import LATE_START, NEXT_START, _started
+from .test_start_cooldown_window_continuation import _stop as _stop_run
+
+pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
+
+CAPACITY_KWH = 22.8
+
+
+@pytest.fixture
+def live_surface(hass: HomeAssistant, control_surface: None) -> LiveSurface:
+    return LiveSurface(hass)
+
+
+def _at(hour: int, minute: int, second: int = 0) -> datetime:
+    return local(NORMAL, hour, minute, second)
+
+
+def publication(first: str, count: int, kwh: float, plan_id: str, revision: int = 1):
+    """Return a synthetic grid_charge publication of ``count`` quarters from ``first``.
+
+    ``first`` is ``"HH:MM"``. Every row carries ``kwh``; the head of Stage A's
+    horizon is the quarter after the one being solved, so a publication issued in a
+    quarter starts at the next one.
+    """
+    hour, minute = (int(part) for part in first.split(":"))
+    rows = []
+    for index in range(count):
+        start = _at(hour, minute) + timedelta(minutes=15 * index)
+        rows.append(
+            {
+                "start": start.isoformat(),
+                "end": (start + timedelta(minutes=15)).isoformat(),
+                "battery_kwh": kwh,
+                "grid_authorised_kwh": kwh,
+                "grid_export_target_kwh": 0.0,
+                "grid_export_caused_kwh": 0.0,
+                "desired_grid_kw": kwh * 4,
+            }
+        )
+    return raw_target(
+        plan_id=plan_id,
+        revision=revision,
+        window_start=rows[0]["start"],
+        window_end=rows[-1]["end"],
+        issued_at=_at(5, 50).isoformat(),
+        stale_after=_at(8, 0).isoformat(),
+        battery_target_kwh=kwh * count,
+        quarter_schedule=rows,
+        reserve_floor_kwh=0.0,
+        required_headroom_kwh=None,
+        max_end_energy_kwh=None,
+        headroom_until=None,
+    )
+
+
+def _with_option(coordinator, name: str) -> None:
+    """Switch an option of a follow-up issue on, only if the config has it yet."""
+    names = {field.name for field in dataclasses.fields(type(coordinator.config))}
+    if name in names:
+        coordinator.config = dataclasses.replace(coordinator.config, **{name: True})
+
+
+class Replay:
+    """One coordinator replaying the 06:00-06:45 sequence publication by publication."""
+
+    def __init__(self, hass, coordinator, surface, monkeypatch) -> None:
+        self.hass = hass
+        self.coordinator = coordinator
+        self.surface = surface
+        self.published: list = []
+        self.carry_forward_outcomes: list = []
+        coordinator.config = dataclasses.replace(
+            coordinator.config, battery_capacity_kwh=CAPACITY_KWH
+        )
+
+        async def live_targets(now, view, published_before=()):
+            return list(self.published)
+
+        coordinator._async_live_targets = live_targets
+        original = coord_mod.carry_forward
+
+        def spy(*args, **kwargs):
+            outcome = original(*args, **kwargs)
+            self.carry_forward_outcomes.append(outcome)
+            return outcome
+
+        monkeypatch.setattr(coord_mod, "carry_forward", spy)
+        self._lp_plan_says_charge(monkeypatch)
+
+    def _lp_plan_says_charge(self, monkeypatch) -> None:
+        """The LP plan view plans a charge in every quarter, as the live plan did."""
+        coordinator = self.coordinator
+        rows = []
+        for minute in (0, 15, 30):
+            start = _at(6, minute)
+            rows.append(
+                SimpleNamespace(
+                    start=start,
+                    end=start + timedelta(minutes=15),
+                    action=ACTION_CHARGE,
+                    not_executable=None,
+                )
+            )
+        view = SimpleNamespace(
+            plan=SimpleNamespace(steps=(object(),)), anchor=rows[0].start
+        )
+        original = coordinator._note_planned_charge_without_row
+
+        def note_with_lp_view(now):
+            # The LP plan view is swapped in for this one diagnostic only.
+            with monkeypatch.context() as scoped:
+                scoped.setattr(coordinator, "lp_plan_view", lambda: view)
+                scoped.setattr(
+                    coord_mod, "plan_to_quarter_rows", lambda *_a, **_k: tuple(rows)
+                )
+                original(now)
+
+        monkeypatch.setattr(
+            coordinator, "_note_planned_charge_without_row", note_with_lp_view
+        )
+
+    def soc(self, percent: float) -> None:
+        self.hass.states.async_set(BATTERY_SOC, str(percent))
+
+    async def tick(self, moment: datetime) -> str:
+        self.surface.at(moment)
+        await self.coordinator._async_physical_tick(moment)
+        await self.hass.async_block_till_done()
+        return self.coordinator._tick_outcome.reason
+
+    async def refresh(self, moment: datetime, *publications: dict) -> None:
+        self.published = list(publications)
+        await _refresh(self.hass, self.coordinator, self.surface, moment)
+
+    @property
+    def plan_starts(self) -> list[str]:
+        plan = self.coordinator._plan
+        return [] if plan is None else [r.start.strftime("%H:%M") for r in plan.rows]
+
+    @property
+    def quarter(self) -> str | None:
+        quarter = self.coordinator._quarter
+        return None if quarter is None else quarter.quarter_start.strftime("%H:%M")
+
+    def gap_reasons(self, reason: str) -> list[str]:
+        return sorted(
+            datetime.fromisoformat(r["quarter_start"]).strftime("%H:%M")
+            for r in self.coordinator.dispatch_gap_report
+            if r["kind"] == "charge_not_started" and r["reason"] == reason
+        )
+
+
+async def _replay(hass, config_data, frank, surface, monkeypatch) -> Replay:
+    coordinator = await _coordinator(hass, config_data, frank, monkeypatch)
+    return Replay(hass, coordinator, surface, monkeypatch)
+
+
+async def _sequence_to_0630_25(replay: Replay) -> dict[str, list]:
+    """Replay 05:50-06:30:25; return the observed state per refresh."""
+    seen: dict[str, list] = {}
+    replay.soc(99.2)
+    await replay.refresh(_at(5, 50), publication("06:00", 1, 0.29, "q0600"))
+    assert replay.plan_starts == ["06:00"]
+    # 06:00: the boundary tick waits for the refresh; the refresh swaps the schedule.
+    seen["tick_0600"] = [await replay.tick(_at(6, 0))]
+    await replay.refresh(_at(6, 0, 5), publication("06:15", 1, 0.29, "q0615"))
+    seen["after_0600"] = [replay.quarter, replay.plan_starts]
+    # 06:15 with a mid-quarter revision 0.29 -> 0.387 -> 0.29 of the next quarter.
+    seen["tick_0615"] = [await replay.tick(_at(6, 15))]
+    await replay.refresh(_at(6, 15, 5), publication("06:30", 1, 0.29, "q0630"))
+    seen["after_0615"] = [replay.quarter, replay.plan_starts]
+    await replay.refresh(_at(6, 17), publication("06:30", 1, 0.387, "q0630", 2))
+    await replay.refresh(_at(6, 24), publication("06:30", 1, 0.29, "q0630", 3))
+    seen["after_revisions"] = [replay.quarter, replay.plan_starts]
+    # 06:30 at SoC 98.4: boundary tick, then the 06:30:05 and 06:30:25 refreshes.
+    replay.soc(98.4)
+    seen["tick_0630"] = [await replay.tick(_at(6, 30))]
+    await replay.refresh(_at(6, 30, 5), publication("06:45", 1, 0.29, "q0645"))
+    seen["after_0630_05"] = [replay.quarter, replay.plan_starts]
+    await replay.refresh(_at(6, 30, 25), publication("06:30", 2, 0.387, "q0630b"))
+    seen["after_0630_25"] = [replay.quarter, replay.plan_starts]
+    return seen
+
+
+async def test_sequence_opens_no_quarter_and_names_no_schedule_row(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """AC-1/AC-3: today no quarter opens; each one is named ``no_schedule_row``."""
+    replay = await _replay(hass, config_data, frank, live_surface, monkeypatch)
+    seen = await _sequence_to_0630_25(replay)
+
+    # The boundary tick waits for the refresh, and the refresh swaps the schedule
+    # for the newest publication, which starts at the next quarter.
+    assert seen["tick_0600"] == ["awaiting_boundary_refresh"]
+    assert seen["after_0600"] == [None, ["06:15"]]
+    assert seen["tick_0615"] == ["awaiting_boundary_refresh"]
+    assert seen["after_0615"] == [None, ["06:30"]]
+    assert seen["after_revisions"] == [None, ["06:30"]]
+    assert seen["tick_0630"] == ["awaiting_boundary_refresh"]
+    assert seen["after_0630_05"] == [None, ["06:45"]]
+    # 06:30:25: the 06:30:05 publication describes the open quarter, no row appears.
+    assert seen["after_0630_25"] == [None, ["06:45"]]
+    assert replay.coordinator._plan.rows[0].battery_kwh == pytest.approx(0.387)
+    assert replay.coordinator._carried.plan_id == "q0645"  # run identity unchanged
+    splice = replay.coordinator._splice_state
+    assert splice["ran"] is True
+    assert splice["from_plan_id"] == "q0630b"
+    assert splice["rows_changed"] is True
+    assert "open_row_refresh" not in splice  # nothing revises a row that is absent
+    # Nothing was written to the inverter and every quarter has a named refusal.
+    assert not [c for c in live_surface.calls if float(c.data["value"]) < 0.0]
+    assert replay.gap_reasons(CHARGE_NOT_STARTED_NO_SCHEDULE_ROW) == [
+        "06:00",
+        "06:15",
+        "06:30",
+    ]
+
+
+async def test_variant_open_quarter_publication_first_at_boundary_is_admitted(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """AC-3 variant: the same open-quarter publication opens a row when it is first.
+
+    So the 06:30:25 outcome is the run identity taken by the 06:30:05 publication,
+    not the content of the row.
+    """
+    replay = await _replay(hass, config_data, frank, live_surface, monkeypatch)
+    replay.soc(98.4)
+    await replay.refresh(_at(6, 20), publication("06:30", 1, 0.29, "q0630"))
+    await replay.refresh(_at(6, 30, 5), publication("06:30", 2, 0.387, "q0630b"))
+    assert replay.quarter == "06:30"
+    assert replay.plan_starts == ["06:30", "06:45"]
+
+
+async def test_stage_a_hold_comes_from_carry_forward_not_headroom(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """AC-4: the run ends in ``carry_forward`` (execution.py:3144), not elsewhere.
+
+    The window is moved past the carried run's ``window_end`` (the quantisation
+    step shifted the campaign). The outcome of ``carry_forward`` itself carries
+    ``ended == stage_a_hold`` with the carried run, which excludes the inference in
+    ``decide`` (it only runs with ``carry_ended`` None); no ``no_soc_headroom``
+    record exists, which excludes the upstream headroom decision.
+    """
+    replay = await _replay(hass, config_data, frank, live_surface, monkeypatch)
+    replay.soc(99.2)
+    await replay.refresh(_at(6, 20, 5), publication("06:30", 1, 0.29, "hold-a"))
+    carried = replay.coordinator._carried
+    assert carried is not None and carried.plan_id == "hold-a"
+    assert not [o for o in replay.carry_forward_outcomes if o.ended]
+
+    await replay.refresh(_at(6, 21, 44), publication("07:00", 1, 0.387, "hold-b"))
+
+    ended = [o for o in replay.carry_forward_outcomes if o.ended]
+    assert [o.ended for o in ended] == [EXECUTION_STOP_STAGE_A_HOLD]
+    assert ended[0].ended_run == carried
+    assert ended[0].carried is None
+    assert replay.gap_reasons(CHARGE_NOT_STARTED_NO_SOC_HEADROOM) == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "P-2528: an executable published grid_charge target for the open quarter "
+        "opens a row; needs option open_row_for_published_grid_charge"
+    ),
+)
+async def test_published_grid_charge_target_opens_a_row(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    replay = await _replay(hass, config_data, frank, live_surface, monkeypatch)
+    _with_option(replay.coordinator, "open_row_for_published_grid_charge")
+    seen = await _sequence_to_0630_25(replay)
+    assert seen["after_0630_25"][0] == "06:30"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "P-2530: a revision within one SoC step ends no run with stage_a_hold; "
+        "needs option execution_carry_within_soc_step"
+    ),
+)
+async def test_revision_within_soc_step_causes_no_stage_a_hold(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    replay = await _replay(hass, config_data, frank, live_surface, monkeypatch)
+    _with_option(replay.coordinator, "execution_carry_within_soc_step")
+    replay.soc(99.2)
+    await replay.refresh(_at(6, 20, 5), publication("06:30", 1, 0.29, "hold-a"))
+    await replay.refresh(_at(6, 21, 44), publication("07:00", 1, 0.387, "hold-b"))
+    # 0.387 - 0.29 kWh is below one SoC percent of the battery.
+    assert CAPACITY_KWH / 100.0 > 0.387 - 0.29
+    assert EXECUTION_STOP_STAGE_A_HOLD not in [
+        o.ended for o in replay.carry_forward_outcomes
+    ]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "P-2529: a restart after stage_a_hold in the same quarter is not refused by "
+        "the cooldown; needs option start_cooldown_after_stage_a_hold_exempt"
+    ),
+)
+async def test_restart_after_stage_a_hold_is_not_refused_by_cooldown(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    coordinator = await _coordinator(hass, config_data, frank, monkeypatch)
+    _with_option(coordinator, "start_cooldown_after_stage_a_hold_exempt")
+    await _admitted(hass, coordinator, live_surface)
+    await _started(hass, coordinator, live_surface, LATE_START)
+    await _stop_run(
+        hass,
+        coordinator,
+        live_surface,
+        local(NORMAL, 10, 42),
+        EXECUTION_STOP_STAGE_A_HOLD,
+        STOP_SCOPE_ROW,
+    )
+    since = len(live_surface.calls)
+    report = await _refresh(hass, coordinator, live_surface, local(NORMAL, 10, 43))
+    _assert_started(hass, report, live_surface, since)
+
+
+def test_constants_used_by_the_replay_exist() -> None:
+    """The stop reasons the replay names are real constants (guards renames)."""
+    assert EXECUTION_STOP_STAGE_A_HOLD == "stage_a_hold"
+    assert EXECUTION_STOP_WINDOW_ENDED == "window_ended"
+    assert NEXT_START > LATE_START
