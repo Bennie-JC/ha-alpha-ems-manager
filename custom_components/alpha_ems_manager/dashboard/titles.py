@@ -66,7 +66,7 @@ TITLES: dict[str, dict[str, str]] = {
         "plan_vs_executed_executed": "Uitgevoerd (kWh)",
         "plan_vs_executed_none": "Nog geen afgesloten kwartieren.",
         "plan_label_soc_expected": "verwachte SoC",
-        "plan_label_reserve_floor": "Reserve",
+        "plan_label_reserve_floor": "Planondergrens",
         "card_plan_blocked": "Handel geblokkeerd",
         "card_plan_prices": "Prijzen en batterijvermogen",
         "plan_label_action": "Actie",
@@ -298,6 +298,9 @@ TITLES: dict[str, dict[str, str]] = {
         "learning_reliability": "Betrouwbaarheid voorspelling",
         "learning_no_reason": "Nog geen waarde (geen reden gemeld)",
         "card_system_status": "Systeemstatus en problemen",
+        "plan_label_reserve_readback": "Reserve (omvormer)",
+        "plan_label_reserve_emergency": "Noodreserve",
+        "plan_label_write_floor": "Schrijfondergrens",
     },
     "en": {
         "dashboard": "Alpha EMS",
@@ -320,7 +323,7 @@ TITLES: dict[str, dict[str, str]] = {
         "plan_vs_executed_executed": "Executed (kWh)",
         "plan_vs_executed_none": "No closed quarters yet.",
         "plan_label_soc_expected": "expected SoC",
-        "plan_label_reserve_floor": "Reserve",
+        "plan_label_reserve_floor": "Plan floor",
         "card_plan_blocked": "Trading blocked",
         "card_plan_prices": "Prices and battery power",
         "plan_label_action": "Action",
@@ -550,6 +553,9 @@ TITLES: dict[str, dict[str, str]] = {
         "learning_reliability": "Forecast reliability",
         "learning_no_reason": "No value yet (no reason reported)",
         "card_system_status": "System status and problems",
+        "plan_label_reserve_readback": "Reserve (inverter)",
+        "plan_label_reserve_emergency": "Emergency reserve",
+        "plan_label_write_floor": "Write floor",
     },
 }
 

@@ -154,3 +154,19 @@ def test_plan_vs_executed_card_follows_the_lp_plan_series_entity():
     without = cards(const.SENSOR_LP_PLAN_SERIES)
     assert "plan_vs_executed" not in without
     assert const.SENSOR_LP_PLAN_SERIES not in without
+
+
+def test_reserve_lines_follow_the_explanation_and_emergency_entities():
+    def cards(skip):
+        config = build_dashboard(
+            BATTERY_ONLY, lambda key: None if key == skip else f"sensor.syn_{key}"
+        )
+        return _text(config)
+
+    assert "reserve_readback_pct" in cards(None)
+    without = cards(const.SENSOR_NG_DECISION_EXPLANATION)
+    assert "reserve_readback_pct" not in without
+    assert "write_floor_pct" not in without
+    no_emergency = cards(const.SENSOR_EMERGENCY_RESERVE_PERCENT)
+    assert "reserve_readback_pct" in no_emergency
+    assert f"sensor.syn_{const.SENSOR_EMERGENCY_RESERVE_PERCENT}" not in no_emergency

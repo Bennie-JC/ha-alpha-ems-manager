@@ -151,6 +151,7 @@ def test_upcoming_template_uses_the_attributes_of_the_sensor_code():
         generator.PLAN_STEP_MINUTES_ATTR,
         generator.PLAN_QUARTERS_ATTR,
         generator.PLAN_RESERVE_ATTR,
+        "reserve_readback_pct",
     }
     assert "soc_pct" in used
     assert generator.PLAN_RESERVE_ATTR in attributes
@@ -180,8 +181,12 @@ def test_decision_template_uses_the_explanation_attributes_of_the_code():
 
 def _render(template, entity_states):
     env = Environment()
-    env.globals["states"] = lambda e: entity_states[e]["state"]
-    env.globals["state_attr"] = lambda e, a: entity_states[e]["attrs"].get(a)
+    # A missing entity reads as in Home Assistant: no state attribute.
+    missing = {"state": "unknown", "attrs": {}}
+    env.globals["states"] = lambda e: entity_states.get(e, missing)["state"]
+    env.globals["state_attr"] = lambda e, a: entity_states.get(e, missing)["attrs"].get(
+        a
+    )
     env.globals["as_timestamp"] = lambda v: v
     env.globals["now"] = lambda: 0
     env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
@@ -266,7 +271,7 @@ def test_upcoming_shows_soc_and_reserve_only_when_numbers(action, soc, reserve):
     out = _render(_plan_section()[1]["content"], _soc_states(soc, reserve, action))
     assert "None" not in out
     assert ("expected SoC 55 %" in out) == (soc is not None and action != "hold")
-    assert ("Reserve:** 30 %" in out) == (reserve is not None)
+    assert ("Plan floor:** 30 %" in out) == (reserve is not None)
 
 
 def test_upcoming_template_without_series_shows_the_empty_text():
@@ -501,8 +506,10 @@ def test_upcoming_shows_self_consume_from_real_lp_series_rows():
 
     env = Environment()
     states = {PLAN: {"state": "3", "attrs": {"quarters": rows, "step_minutes": 15}}}
-    env.globals["states"] = lambda e: states[e]["state"]
-    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["states"] = lambda e: states.get(e, {"state": "unknown"})["state"]
+    env.globals["state_attr"] = lambda e, a: states.get(e, {"attrs": {}})["attrs"].get(
+        a
+    )
     env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
     env.globals["now"] = lambda: anchor.isoformat()
     env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
@@ -563,8 +570,10 @@ def test_upcoming_shows_a_modelled_hold_from_real_lp_series_rows():
 
     env = Environment()
     states = {PLAN: {"state": "2", "attrs": {"quarters": rows, "step_minutes": 15}}}
-    env.globals["states"] = lambda e: states[e]["state"]
-    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["states"] = lambda e: states.get(e, {"state": "unknown"})["state"]
+    env.globals["state_attr"] = lambda e, a: states.get(e, {"attrs": {}})["attrs"].get(
+        a
+    )
     env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
     env.globals["now"] = lambda: anchor.isoformat()
     env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
@@ -635,8 +644,10 @@ def test_upcoming_card_follows_the_reserve_covered_row_from_real_rows(reserve):
 
     env = Environment()
     states = {PLAN: {"state": "2", "attrs": {"quarters": rows, "step_minutes": 15}}}
-    env.globals["states"] = lambda e: states[e]["state"]
-    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["states"] = lambda e: states.get(e, {"state": "unknown"})["state"]
+    env.globals["state_attr"] = lambda e, a: states.get(e, {"attrs": {}})["attrs"].get(
+        a
+    )
     env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
     env.globals["now"] = lambda: anchor.isoformat()
     env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
@@ -698,8 +709,10 @@ def test_upcoming_card_with_real_rows_of_a_smoothed_and_an_overlaid_quarter():
 
     env = Environment()
     states = {PLAN: {"state": "4", "attrs": {"quarters": rows, "step_minutes": 15}}}
-    env.globals["states"] = lambda e: states[e]["state"]
-    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["states"] = lambda e: states.get(e, {"state": "unknown"})["state"]
+    env.globals["state_attr"] = lambda e, a: states.get(e, {"attrs": {}})["attrs"].get(
+        a
+    )
     env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
     env.globals["now"] = lambda: anchor.isoformat()
     env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
@@ -790,8 +803,10 @@ def test_upcoming_renders_a_margin_capped_charge_from_real_lp_series_rows():
     assert [r["battery_kw"] for r in rows] == [9.5, 9.5]
     env = Environment()
     states = {PLAN: {"state": "2", "attrs": {"quarters": rows, "step_minutes": 15}}}
-    env.globals["states"] = lambda e: states[e]["state"]
-    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["states"] = lambda e: states.get(e, {"state": "unknown"})["state"]
+    env.globals["state_attr"] = lambda e, a: states.get(e, {"attrs": {}})["attrs"].get(
+        a
+    )
     env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
     env.globals["now"] = lambda: anchor.isoformat()
     env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
@@ -810,8 +825,10 @@ def test_upcoming_finds_the_natural_deficit_block_in_real_lp_series_rows():
     assert [r["action"] for r in rows] == ["self_consume", "charge", "hold"]
     env = Environment()
     states = {PLAN: {"state": "3", "attrs": {"quarters": rows, "step_minutes": 15}}}
-    env.globals["states"] = lambda e: states[e]["state"]
-    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["states"] = lambda e: states.get(e, {"state": "unknown"})["state"]
+    env.globals["state_attr"] = lambda e, a: states.get(e, {"attrs": {}})["attrs"].get(
+        a
+    )
     env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
     env.globals["now"] = lambda: ANCHOR.astimezone(UTC).isoformat()
     env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
@@ -948,8 +965,10 @@ def test_upcoming_shows_a_sub_minimum_export_as_self_consume_from_real_rows():
 
     env = Environment()
     states = {PLAN: {"state": "2", "attrs": {"quarters": rows, "step_minutes": 15}}}
-    env.globals["states"] = lambda e: states[e]["state"]
-    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["states"] = lambda e: states.get(e, {"state": "unknown"})["state"]
+    env.globals["state_attr"] = lambda e, a: states.get(e, {"attrs": {}})["attrs"].get(
+        a
+    )
     env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
     env.globals["now"] = lambda: anchor.isoformat()
     env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
@@ -1027,8 +1046,10 @@ def test_upcoming_shows_a_floor_limited_row_from_real_lp_series_rows():
     ]
     env = Environment()
     states = {PLAN: {"state": "4", "attrs": {"quarters": rows, "step_minutes": 15}}}
-    env.globals["states"] = lambda e: states[e]["state"]
-    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["states"] = lambda e: states.get(e, {"state": "unknown"})["state"]
+    env.globals["state_attr"] = lambda e, a: states.get(e, {"attrs": {}})["attrs"].get(
+        a
+    )
     env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
     env.globals["now"] = lambda: anchor.isoformat()
     env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
@@ -1063,8 +1084,10 @@ def _render_cards(quarters, now, step=15):
         PLAN: {"state": "1", "attrs": {"quarters": quarters, "step_minutes": step}},
     }
     env = Environment()
-    env.globals["states"] = lambda e: states[e]["state"]
-    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["states"] = lambda e: states.get(e, {"state": "unknown"})["state"]
+    env.globals["state_attr"] = lambda e, a: states.get(e, {"attrs": {}})["attrs"].get(
+        a
+    )
     env.globals["as_timestamp"] = _as_timestamp
     env.globals["now"] = lambda: now
     env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
@@ -1350,8 +1373,10 @@ def _render_upcoming(rows, language="en"):
 
     env = Environment()
     states = {PLAN: {"state": "x", "attrs": {"quarters": rows, "step_minutes": 15}}}
-    env.globals["states"] = lambda e: states[e]["state"]
-    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["states"] = lambda e: states.get(e, {"state": "unknown"})["state"]
+    env.globals["state_attr"] = lambda e, a: states.get(e, {"attrs": {}})["attrs"].get(
+        a
+    )
     env.globals["as_timestamp"] = lambda v: (
         datetime.fromisoformat(v).timestamp() if isinstance(v, str) else v
     )

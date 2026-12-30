@@ -48,7 +48,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: and the "Next planned actions" wording.
 #: Updated for #5042: euro amounts in the six-figure cells (money format).
 #: Updated for #5060: the decision card headlines the executed action.
-FULL_HASH = "74c56b1d71d8cfc3c1b14d91c673f28bcae9648451e091d855fcce9d12a5b4ee"
+FULL_HASH = "9d2369cf99bfc7e9c7414f4bc829ece71ea4f87adefd81b502704c8ea7c5e64a"
 
 
 class _Entry:

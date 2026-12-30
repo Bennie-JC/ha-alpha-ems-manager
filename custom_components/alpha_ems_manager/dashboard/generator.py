@@ -211,6 +211,26 @@ _FLOOR_TEMPLATE = """\
 **@LABEL_LEVEL@:** {{ lvl }}
 
 **@LABEL_RULE@:** {{ state_attr('@E@', 'level_source') | default('-', true) }}
+{%- set rb = state_attr('@E@', 'reserve_readback_pct') %}
+{%- if rb is number %}
+
+**@LABEL_READBACK@:** {{ rb | round(0) | int }} %
+{%- endif %}
+@EMERGENCY@
+{%- set wf = state_attr('@E@', 'write_floor_pct') %}
+{%- if wf is number %}
+
+**@LABEL_WRITE_FLOOR@:** {{ wf | round(0) | int }} %
+{%- endif %}
+{%- endif %}"""
+
+#: Emergency reserve line of the reserve floor card: a number only; the sensor is
+#: unavailable while the emergency reserve is off, then the line is left out.
+_FLOOR_EMERGENCY_LINE = """\
+{%- set em = states('@R@') | float(none) %}
+{%- if em is number %}
+
+**@LABEL_EMERGENCY@:** {{ em | round(0) | int }} %
 {%- endif %}"""
 
 #: Recovery card (#1880): mode, level and source of the decision explanation and
@@ -593,9 +613,19 @@ _UPCOMING_TEMPLATE = (
     "{% endif %}\n{% endif %}{% endif %}\n{% endfor %}\n"
     + _RUN_LINE
     + "{% if ns.n == 0 %}@NONE@{% endif %}\n"
+    "@READBACK@"
     "{% set reserve = state_attr('@E@', '@RESERVE@') %}"
     "{% if reserve is number %}\n\n**@LABEL_RESERVE@:** "
     "{{ reserve | round(0) | int }} %{% endif %}"
+)
+
+#: Inverter reserve read-back line of the upcoming-actions card (#5062): only a
+#: number is shown; a missing or stale read-back hides the line. Never reads
+#: ``dispatch_soc``.
+_READBACK_LINE = (
+    "{% set rb = state_attr('@X@', 'reserve_readback_pct') %}"
+    "{% if rb is number %}\n\n**@LABEL_READBACK@:** "
+    "{{ rb | round(0) | int }} %{% endif %}"
 )
 
 
@@ -1046,6 +1076,17 @@ def _plan_cards(
                     "SOC": t("plan_label_soc_expected"),
                     "RESERVE": PLAN_RESERVE_ATTR,
                     "LABEL_RESERVE": t("plan_label_reserve_floor"),
+                    "READBACK": (
+                        ""
+                        if explanation is None
+                        else _fill(
+                            _READBACK_LINE,
+                            {
+                                "X": explanation,
+                                "LABEL_READBACK": t("plan_label_reserve_readback"),
+                            },
+                        )
+                    ),
                 },
             ),
         }
@@ -1639,6 +1680,7 @@ def build_dashboard(
     safety = []
     if profile.has_battery:
         explanation = e(const.SENSOR_NG_DECISION_EXPLANATION)
+        reserve_state = e(const.SENSOR_EMERGENCY_RESERVE_PERCENT)
         if explanation is not None:
             floor = _fill(
                 _FLOOR_TEMPLATE,
@@ -1647,12 +1689,24 @@ def build_dashboard(
                     "LABEL_LEVEL": t("plan_label_reserve_level"),
                     "LABEL_RULE": t("plan_label_reserve_rule"),
                     "UNAVAILABLE": t("reserve_floor_unavailable"),
+                    "LABEL_READBACK": t("plan_label_reserve_readback"),
+                    "LABEL_WRITE_FLOOR": t("plan_label_write_floor"),
+                    "EMERGENCY": (
+                        ""
+                        if reserve_state is None
+                        else _fill(
+                            _FLOOR_EMERGENCY_LINE,
+                            {
+                                "R": reserve_state,
+                                "LABEL_EMERGENCY": t("plan_label_reserve_emergency"),
+                            },
+                        )
+                    ),
                 },
             )
             safety.append(
                 {"type": "markdown", "title": t("card_reserve_floor"), "content": floor}
             )
-            reserve_state = e(const.SENSOR_EMERGENCY_RESERVE_PERCENT)
             if reserve_state is not None:
                 safety.append(
                     {

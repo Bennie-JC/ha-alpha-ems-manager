@@ -300,11 +300,16 @@ views:
         {% set ns.run = false %}{% endif %}{% if ns.n == 0 %}No actions planned.{%
         endif %}
 
-        {% set reserve = state_attr(''sensor.alpha_ems_lp_plan_series'', ''reserve_pct'')
-        %}{% if reserve is number %}
+        {% set rb = state_attr(''sensor.alpha_ems_decision_explanation'', ''reserve_readback_pct'')
+        %}{% if rb is number %}
 
 
-        **Reserve:** {{ reserve | round(0) | int }} %{% endif %}'
+        **Reserve (inverter):** {{ rb | round(0) | int }} %{% endif %}{% set reserve
+        = state_attr(''sensor.alpha_ems_lp_plan_series'', ''reserve_pct'') %}{% if
+        reserve is number %}
+
+
+        **Plan floor:** {{ reserve | round(0) | int }} %{% endif %}'
   - type: grid
     cards:
     - type: markdown
@@ -1711,6 +1716,36 @@ views:
 
         **Rule that set the level:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
         ''level_source'') | default(''-'', true) }}
+
+        {%- set rb = state_attr(''sensor.alpha_ems_decision_explanation'', ''reserve_readback_pct'')
+        %}
+
+        {%- if rb is number %}
+
+
+        **Reserve (inverter):** {{ rb | round(0) | int }} %
+
+        {%- endif %}
+
+        {%- set em = states(''sensor.alpha_ems_emergency_reserve'') | float(none)
+        %}
+
+        {%- if em is number %}
+
+
+        **Emergency reserve:** {{ em | round(0) | int }} %
+
+        {%- endif %}
+
+        {%- set wf = state_attr(''sensor.alpha_ems_decision_explanation'', ''write_floor_pct'')
+        %}
+
+        {%- if wf is number %}
+
+
+        **Write floor:** {{ wf | round(0) | int }} %
+
+        {%- endif %}
 
         {%- endif %}'
   - type: grid

@@ -62,6 +62,8 @@ The "Devices by area" view lists the devices of your energy dashboard, one secti
 
 ## Recovery mode, level and source
 
+The reserve lines of the dashboard show the level the inverter enforces, never the raw dispatch register (`dispatch_soc` is not read by any card). The explanation sensor publishes `reserve_readback_pct` (the fresh inverter reserve read-back; empty when the read-back is stale or unknown, so there is no fallback to the last written level) and `write_floor_pct` (the plan's write floor, `write_floor_percent`). The reserve floor card lists "Reserve (inverter)" from `reserve_readback_pct`, "Emergency reserve" from the emergency reserve percent sensor and "Write floor" from `write_floor_pct`; a value that is not a number is left out. The "Next planned actions" card shows "Reserve (inverter)" the same way (hidden without a fresh read-back) and the plan series `reserve_pct` only under the label "Plan floor". Display only: nothing is written.
+
 The "Reserve and outages" view also has a "Recovery and reserve" card with the recovery mode, the reserve level and the level source of the decision explanation, and one line that tells the state of the emergency reserve: off (no reserve is held back), on but not raised (armed, level `normal` or `winter`), or raised (the level shown is the higher reserve floor and the source names the reserve).
 
 ## Net return, savings and payback
