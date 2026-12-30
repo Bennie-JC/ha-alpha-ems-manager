@@ -297,15 +297,11 @@ async def _report_then_lagging_timer(hass, config_data, frank, live_surface):
     from custom_components.alpha_ems_manager.alphaess_device import (
         DISPATCH_DURATION,
         DISPATCH_TIMER,
-    )
-
-    from .test_beta24_live_charge import owned_live_charge, step_once
-
-    from custom_components.alpha_ems_manager.alphaess_device import (
         SENSOR_DISPATCH_TIME,
     )
 
     from .forecast_helpers import NORMAL, local
+    from .test_beta24_live_charge import owned_live_charge, step_once
 
     coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
     # The 11:00 renewal wrote the 150 s step, as on 30-12 before 16:58:32.
