@@ -1530,6 +1530,7 @@ def test_no_command_hold_leak_is_not_in_the_commanded_record() -> None:
     [
         {"action": "self_consume"},
         {"active": True},
+        {"active": None},
         {"kwh": 0.4},
         {"kwh": -0.05},
         {"reserve": None},
@@ -1551,3 +1552,60 @@ def test_window_commanded_counts_complete_windows_only() -> None:
     assert empty.complete and empty.quarters == ()
     late = trace.window_commanded(T0.isoformat(), (T0 + 3 * pe.QUARTER).isoformat())
     assert not late.complete and late.reason == pe.REASON_WINDOW_UNRESOLVED
+
+
+def _commanded_adj(kwh, source, over, price=0.3):
+    trace = PlanExecutionTrace()
+    trace.plan(T0, 0.0, no_command=False, action="hold", price=price)
+    trace.command(T0, 1.0)
+    for at, pct in ((T0, 69.0), (T0 + pe.QUARTER, 67.0)):
+        trace.sample(at, 0.0, 1000.0, soc_pct=pct, reserve_pct=40.0, hold_active=False)
+    trace.resolve(
+        T0,
+        -1.6,
+        kwh,
+        source,
+        None,
+        1.0,
+        1.6,
+        over_limit=(
+            (1, over, 0.0, 11000.0, None)
+            if over is not None
+            else (None, None, None, None, "raw_coverage_low")
+        ),
+    )
+    return trace
+
+
+@pytest.mark.parametrize(
+    ("kwh", "source", "over", "lost", "excluded", "adjustment"),
+    [
+        (-0.3, "integrated", 0.05, 0.25, 0.05, "applied"),
+        (-0.12, "integrated", 0.12, None, None, None),  # adjusted loss 0
+        (-0.3, "integrated", 0.5, None, None, None),  # clamped to 0
+        (-0.3, "counter", 0.2, 0.3, 0.0, "counter_basis"),
+        (-0.3, "integrated", None, 0.3, 0.0, "no_over_limit_data"),
+    ],
+)
+def test_commanded_hold_discharge_excludes_over_limit_energy(
+    kwh, source, over, lost, excluded, adjustment
+) -> None:
+    trace = _commanded_adj(kwh, source, over)
+    day = trace.hold_discharge_commanded()["days"].get(T0.date().isoformat())
+    assert _flagged(trace) == 0
+    if lost is None:
+        assert day is None
+        return
+    (q,) = day["quarters"]
+    assert q["kwh_lost"] == pytest.approx(lost)
+    assert q["kwh_excluded"] == pytest.approx(excluded)
+    assert q["adjustment"] == adjustment
+    assert day["kwh_excluded_total"] == pytest.approx(excluded)
+
+
+def test_commanded_hold_discharge_keeps_an_unknown_price_as_none() -> None:
+    trace = _commanded_adj(-0.3, "counter", None, price=None)
+    (q,) = trace.hold_discharge_commanded()["days"][T0.date().isoformat()]["quarters"]
+    assert q["price_eur_kwh"] is None
+    window = trace.window_commanded(T0.isoformat(), (T0 + pe.QUARTER).isoformat())
+    assert window.complete and window.quarters == ((T0.isoformat(), 0.3, None),)
