@@ -247,6 +247,7 @@ from .const import (
     CONF_EXECUTION_SINGLE_AUTHORITY,
     CONF_EXECUTION_STOP_ON_LIVE_HOLD,
     CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
+    CONF_EXPORT_CAMPAIGN_MIN_KWH,
     CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_RUNNING_QUARTER_ROW,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
@@ -377,6 +378,7 @@ from .const import (
     DEFAULT_EXECUTION_SINGLE_AUTHORITY,
     DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD,
     DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
+    DEFAULT_EXPORT_CAMPAIGN_MIN_KWH,
     DEFAULT_EXPORT_RUNNING_QUARTER_ROW,
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
@@ -913,6 +915,7 @@ from .ems_runner import (
     _planner_power_limits,
     boiler_effective_power_kw,
     ev_options,
+    export_campaign_min,
     observed_indoor_c,
     observed_outdoor_c,
 )
@@ -2474,6 +2477,8 @@ class SourceConfig:
     hold_value_worthy: bool = False
     #: Cumulative hold run value drives the gate and worthy test (default off).
     hold_value_cumulative: bool = False
+    #: Minimum battery AC kWh of a published export campaign (0 = off).
+    export_campaign_min_kwh: float = DEFAULT_EXPORT_CAMPAIGN_MIN_KWH
     #: Forbid the holds the write budget cannot carry out in the LP (default off).
     write_budget_constraint: bool = False
     #: Continue over a quarter boundary into a same-direction row (default on).
@@ -2761,6 +2766,9 @@ class SourceConfig:
             ),
             hold_value_cumulative=bool(
                 value(CONF_HOLD_VALUE_CUMULATIVE, DEFAULT_HOLD_VALUE_CUMULATIVE)
+            ),
+            export_campaign_min_kwh=export_campaign_min(
+                value(CONF_EXPORT_CAMPAIGN_MIN_KWH, DEFAULT_EXPORT_CAMPAIGN_MIN_KWH)
             ),
             write_budget_constraint=bool(
                 value(CONF_WRITE_BUDGET_CONSTRAINT, DEFAULT_WRITE_BUDGET_CONSTRAINT)

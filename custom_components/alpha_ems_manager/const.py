@@ -6696,6 +6696,11 @@ DEFAULT_HOLD_VALUE_WORTHY: Final = False
 #: default; the old and the corrected value are always shown side by side.
 CONF_HOLD_VALUE_CUMULATIVE: Final = "hold_value_cumulative"
 DEFAULT_HOLD_VALUE_CUMULATIVE: Final = False
+#: Smallest battery AC energy (kWh) of a run of export rows contiguous in time
+#: that is published as an export campaign. 0 = off: the leading run is
+#: published as before. Above 0 a smaller run is not published.
+CONF_EXPORT_CAMPAIGN_MIN_KWH: Final = "export_campaign_min_kwh"
+DEFAULT_EXPORT_CAMPAIGN_MIN_KWH: Final = 0.0
 #: Plan with the write budget: after the first solve the hold quarters the
 #: writer could not carry out are forbidden and the LP is solved once more
 #: (at most 2 solves). Off by default; never switched on by a migration.
