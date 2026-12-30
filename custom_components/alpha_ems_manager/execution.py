@@ -1858,6 +1858,52 @@ def carry_plan_verbose(
     return candidate, None
 
 
+def admit_published_open_row(
+    current: AdmittedPlan | None,
+    targets: Any,
+    now: datetime,
+    *,
+    executable_intents: frozenset[str] = frozenset({EXECUTION_INTENT_GRID_CHARGE}),
+    frozen_remaining_kwh: float | None = None,
+) -> AdmittedPlan | None:
+    """Return a plan built from the published executable grid_charge target for now.
+
+    P-2528 (option ``open_row_for_published_grid_charge``): after the boundary
+    refresh the frozen schedule can hold no row for the running quarter although a
+    newer publication describes it (Stage A's head is ``elapsed + 1`` at the
+    boundary, the describing publication arrives seconds later). When the frozen
+    schedule has no executable row covering ``now``, admit one plan from that single
+    published target, so the tick and the refresh steer from the same authority
+    (lesson 83d28dd6). ``None`` keeps ``current``: a row already covering ``now``
+    stays frozen, and only an executable ``grid_charge`` target is considered.
+    """
+    if current is not None:
+        row = current.row_covering(now)
+        if row is not None and row.executable:
+            return None
+    best: Target | None = None
+    for raw in targets or ():
+        target = raw if isinstance(raw, Target) else parse_target(raw)
+        if (
+            target is None
+            or target.intent != EXECUTION_INTENT_GRID_CHARGE
+            or target.intent not in executable_intents
+        ):
+            continue
+        covering = next(
+            (r for r in target.quarter_schedule or () if r.covers(now)), None
+        )
+        if covering is None or not covering.executable or covering.battery_kwh <= 0.0:
+            continue
+        if best is None or target.revision > best.revision:
+            best = target
+    if best is None:
+        return None
+    return admit_plan(
+        best, run=None, now=now, frozen_remaining_kwh=frozen_remaining_kwh
+    )
+
+
 def admit_quarter(
     row: QuarterRow,
     *,

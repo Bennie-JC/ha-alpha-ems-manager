@@ -54,10 +54,17 @@ from custom_components.alpha_ems_manager.const import (
     ACTION_CHARGE,
     CHARGE_NOT_STARTED_NO_SCHEDULE_ROW,
     CHARGE_NOT_STARTED_NO_SOC_HEADROOM,
+    EXECUTION_INTENT_HOLD,
+    EXECUTION_INTENT_NET_EXPORT,
     EXECUTION_STOP_STAGE_A_HOLD,
     EXECUTION_STOP_WINDOW_ENDED,
     REFUSAL_QUARTER_NOT_OPENED,
     STOP_SCOPE_ROW,
+)
+from custom_components.alpha_ems_manager.execution import (
+    admit_plan,
+    admit_published_open_row,
+    parse_target,
 )
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
@@ -400,13 +407,6 @@ async def test_stage_a_hold_comes_from_carry_forward_not_headroom(
     assert replay.gap_reasons(CHARGE_NOT_STARTED_NO_SOC_HEADROOM) == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "P-2528: an executable published grid_charge target for the open quarter "
-        "opens a row; needs option open_row_for_published_grid_charge"
-    ),
-)
 async def test_published_grid_charge_target_opens_a_row(
     hass: HomeAssistant,
     config_data: dict,
@@ -485,3 +485,148 @@ def test_constants_used_by_the_replay_exist() -> None:
     assert EXECUTION_STOP_STAGE_A_HOLD == "stage_a_hold"
     assert EXECUTION_STOP_WINDOW_ENDED == "window_ended"
     assert NEXT_START > LATE_START
+
+
+# --- P-2528: option open_row_for_published_grid_charge ---------------------------
+
+
+def _frozen(plan_id: str, first: str, count: int, kwh: float, *, intent=None):
+    """Return an admitted plan (the frozen schedule A) built from a synthetic target."""
+    raw = publication(first, count, kwh, plan_id)
+    if intent is not None:
+        raw["intent"] = intent
+    return admit_plan(parse_target(raw), run=None, now=_at(5, 50))
+
+
+def _row_at(plan, moment):
+    return None if plan is None else plan.row_covering(moment)
+
+
+async def test_option_on_replay_each_quarter_opened_or_named_refusal(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """AC-2: with the option on every quarter has an opened row or a named refusal."""
+    replay = await _replay(hass, config_data, frank, live_surface, monkeypatch)
+    _with_option(replay.coordinator, "open_row_for_published_grid_charge")
+    assert replay.coordinator.config.open_row_for_published_grid_charge is True
+    seen = await _sequence_to_0630_25(replay)
+    assert seen["after_0630_25"][0] == "06:30"
+    named = set(replay.gap_reasons(CHARGE_NOT_STARTED_NO_SCHEDULE_ROW))
+    # 06:30 opened a row at 06:30:25 (the earlier named refusals of that quarter are
+    # history); 06:00 and 06:15 had no publication covering them: named refusal.
+    assert {"06:00", "06:15"} <= named
+    for quarter in ("06:00", "06:15", "06:30"):
+        assert quarter in named or seen["after_0630_25"][0] == quarter
+
+
+async def test_option_off_and_absent_give_the_same_replay(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """AC-1 (replay form): the default (False) is the pre-change behaviour."""
+    replay = await _replay(hass, config_data, frank, live_surface, monkeypatch)
+    assert replay.coordinator.config.open_row_for_published_grid_charge is False
+    seen = await _sequence_to_0630_25(replay)
+    assert seen["after_0630_25"] == [None, ["06:45"]]
+
+
+NOW = _at(6, 30, 25)
+
+
+@pytest.mark.parametrize("frozen", ["none", "other_quarter", "exec_row", "hold_row"])
+@pytest.mark.parametrize("published", ["charge", "export", "hold", "no_cover"])
+def test_ab_disagreement_matrix(frozen: str, published: str) -> None:
+    """AC-5: frozen schedule A vs newer publication B, per combination.
+
+    A and B are both ``admit_plan`` results of synthetic targets; the pure helper
+    decides whether B opens a row where A has none (and only then).
+    """
+    if frozen == "none":
+        a = None
+    elif frozen == "other_quarter":
+        a = _frozen("a", "06:45", 2, 0.3)
+    elif frozen == "exec_row":
+        a = _frozen("a", "06:30", 1, 0.3)
+    else:  # a frozen hold: the row covering now carries no energy
+        a = _frozen("a", "06:30", 1, 0.0)
+    first = "06:45" if published == "no_cover" else "06:30"
+    raw = publication(first, 1, 0.0 if published == "hold" else 0.4, "b", 2)
+    if published == "export":
+        raw["intent"] = EXECUTION_INTENT_NET_EXPORT
+    result = admit_published_open_row(a, [raw], NOW)
+    a_acts = a is not None and a.row_covering(NOW) is not None
+    a_acts = a_acts and a.row_covering(NOW).executable
+    b_charges = published == "charge"
+    if a_acts:
+        # A acts where B charges, holds or exports: A is never replaced here.
+        assert result is None
+    elif b_charges:
+        # B acts where A has no executable row: one plan from B, same plan id.
+        assert result is not None and result.plan_id == "b"
+        assert result.row_covering(NOW).battery_kwh == pytest.approx(0.4)
+    else:
+        # B export / hold / not covering now: nothing is opened by this option.
+        assert result is None
+
+
+def test_ab_running_dispatch_and_quarter_decision_keep_frozen_row() -> None:
+    """AC-5: a running A row keeps governing although B holds or exports."""
+    a = _frozen("a", "06:30", 1, 0.3)
+    for intent, kwh in (
+        (EXECUTION_INTENT_HOLD, 0.0),
+        (EXECUTION_INTENT_NET_EXPORT, 0.4),
+    ):
+        raw = publication("06:30", 1, kwh, "b", 2)
+        raw["intent"] = intent
+        assert admit_published_open_row(a, [raw], NOW) is None
+    # A without a row, B charge, but the intent is not executable right now.
+    raw = publication("06:30", 1, 0.4, "b", 2)
+    assert (
+        admit_published_open_row(None, [raw], NOW, executable_intents=frozenset())
+        is None
+    )
+    # Newest revision wins when two targets cover now.
+    old = publication("06:30", 1, 0.2, "b", 1)
+    new = publication("06:30", 1, 0.4, "b", 3)
+    got = admit_published_open_row(None, [old, new], NOW)
+    assert got.row_covering(NOW).battery_kwh == pytest.approx(0.4)
+
+
+@pytest.mark.parametrize("option_on", [False, True])
+async def test_guard_writes_stay_above_configured_cutoff_all_scenarios(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+    option_on: bool,
+) -> None:
+    """AC-6: every write respects the configured cutoff; no forbidden register."""
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        DISPATCH_CUTOFF_SOC,
+        NUMBER_DISCHARGE_CUTOFF_SOC,
+    )
+
+    cutoff = float(hass.states.get(NUMBER_DISCHARGE_CUTOFF_SOC).state)
+    replay = await _replay(hass, config_data, frank, live_surface, monkeypatch)
+    if option_on:
+        _with_option(replay.coordinator, "open_row_for_published_grid_charge")
+    await _sequence_to_0630_25(replay)
+    await replay.tick(_at(6, 30, 30))
+    await replay.refresh(_at(6, 31), publication("06:30", 1, 0.387, "q0630c", 3))
+    await replay.tick(_at(6, 31, 5))
+    for call in live_surface.calls:
+        entity = call.data["entity_id"]
+        assert not any(r in entity.lower() for r in ("0712", "084f", "0850"))
+        if entity == DISPATCH_CUTOFF_SOC:
+            assert float(call.data["value"]) >= cutoff

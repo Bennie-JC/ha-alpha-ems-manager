@@ -1402,6 +1402,10 @@ CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP: Final = "execution_hold_after_charge_stop
 DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP: Final = False
 CONF_EXECUTION_OPEN_ROW_REFRESH: Final = "execution_open_row_refresh"
 DEFAULT_EXECUTION_OPEN_ROW_REFRESH: Final = False
+#: Open a schedule row for a published executable grid_charge target covering now
+#: (P-2528, default off).
+CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE: Final = "open_row_for_published_grid_charge"
+DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE: Final = False
 #: Running-quarter export row (#4940, director decision D-0541): a replan reaches the
 #: frozen schedule one quarter late (the newest publication opens one interval from
 #: now), so its export row for the quarter that is running by then stayed frozen as
