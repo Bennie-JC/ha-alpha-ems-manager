@@ -174,3 +174,137 @@ def test_no_append_subcommand():
 
 def test_history_file_is_empty_and_default_path():
     assert (ROOT / bf.DEFAULT_HISTORY).read_bytes() == b""
+
+
+# --- row schema, figure names and validate_row (#5213) ---------------------
+
+
+def _full_row(mpath, **blocks):
+    return bf.build_row(
+        version="beta.1",
+        commit="c" * 40,
+        manifest_path=mpath,
+        eur_per_year={"S3": 1.5, "S0": 3.0},
+        cycles={"S3": 10.0, "S0": 0.0},
+        wear_eur={"S3": 2.0, "S0": 0.0},
+        runtime_s=3.0,
+        dc_kwh_charged={"S3": 100.0, "S0": 0.0},
+        dc_kwh_discharged={"S3": 90.0, "S0": 0.0},
+        net_eur_by_month={"S3": {"2026-01": 1.0}, "S0": {"2026-01": 2.0}},
+        **blocks,
+    )
+
+
+def test_build_row_records_schema_and_null_blocks(fx):
+    row = _row(fx[0])
+    assert row["row_schema"] == bf.ROW_SCHEMA
+    for block in bf.BLOCK_KEYS:
+        assert row[block] is None
+    bf.validate_row(row)
+
+
+def test_build_row_accepts_blocks(fx):
+    row = _full_row(
+        fx[0],
+        missed_eur_by_cause={"forecast_error": 1.0},
+        forecast_mae_by_horizon={"pv_h6_24_mae": 0.2},
+        learning={"airco_effect_eur": 3.0, "airco_degradation": 0.1},
+        levels={"realised_eur_per_year": 5.0},
+    )
+    bf.validate_row(row)
+    assert row["levels"] == {"realised_eur_per_year": 5.0}
+
+
+def test_old_row_validates_and_appends(fx, tmp_path):
+    old = {k: v for k, v in _row(fx[0]).items() if k not in bf.BLOCK_KEYS}
+    del old["row_schema"]
+    bf.validate_row(old)
+    bf.append_row(old, tmp_path / "h.jsonl", fx[0])
+    assert json.loads((tmp_path / "h.jsonl").read_text()) == old
+
+
+def test_current_row_with_nested_fields_validates(fx):
+    bf.validate_row(_full_row(fx[0]))
+
+
+def test_append_row_validates(fx, tmp_path):
+    bad = dict(_row(fx[0]), levels=[1])
+    hist = tmp_path / "h.jsonl"
+    with pytest.raises(ValueError, match="levels"):
+        bf.append_row(bad, hist, fx[0])
+    assert not hist.exists()
+
+
+def test_unknown_block_rejected(fx):
+    with pytest.raises(ValueError, match="unknown fields"):
+        bf.validate_row(dict(_row(fx[0]), household={"a": 1}))
+
+
+@pytest.mark.parametrize(
+    "value", [[1, 2], {"levels_x": {"a": 1}}, {"2026-01-01": [1]}], ids=str
+)
+def test_block_shape_rejected(fx, value):
+    with pytest.raises(ValueError, match="learning"):
+        bf.validate_row(dict(_row(fx[0]), learning=value))
+
+
+def test_block_nested_dict_rejected(fx):
+    with pytest.raises(ValueError, match="levels"):
+        bf.validate_row(dict(_row(fx[0]), levels={"a": {"b": 1}}))
+
+
+def test_block_per_day_dict_rejected(fx):
+    day = {"2026-01-01": 1.0}
+    with pytest.raises(ValueError, match="not a known figure"):
+        bf.validate_row(dict(_row(fx[0]), missed_eur_by_cause=day))
+
+
+def test_block_scalar_and_flat_dict_pass(fx):
+    bf.validate_row(dict(_row(fx[0]), levels=1.5))
+    bf.validate_row(dict(_row(fx[0]), levels={"simulated_eur_per_year": 1.0}))
+
+
+@pytest.mark.parametrize(
+    ("block", "key"),
+    [
+        ("forecast_mae_by_horizon", "load_h0_1_rmse"),
+        ("forecast_mae_by_horizon", "wind_h0_1_mae"),
+        ("missed_eur_by_cause", "Bad-Cause"),
+        ("levels", "other"),
+    ],
+)
+def test_unknown_key_in_block_rejected(fx, block, key):
+    with pytest.raises(ValueError, match="not a known figure"):
+        bf.validate_row(dict(_row(fx[0]), **{block: {key: 1.0}}))
+
+
+def test_known_key_in_block_accepted(fx):
+    row = dict(_row(fx[0]), forecast_mae_by_horizon={"pv_h6_24_mae": 0.1})
+    bf.validate_row(row)
+
+
+def test_nested_dict_in_strategy_figure_rejected(fx):
+    row = dict(_row(fx[0]), cycles={"S3": {"2026-01-01": 1}})
+    with pytest.raises(ValueError, match="cycles"):
+        bf.validate_row(row)
+
+
+def test_match_figure():
+    assert (
+        bf.match_figure("forecast_mae_by_horizon.pv_h6_24_mae")
+        == "forecast_mae_by_horizon.<forecast>_<lead_bucket>_mae"
+    )
+    assert bf.match_figure("dc_kwh_charged") == "dc_kwh_charged"
+    assert bf.match_figure("learning.ev_effect_eur") == "learning.<item>_effect_eur"
+    assert bf.match_figure("nope") is None
+    assert bf.match_figure("levels.x") is None
+
+
+def test_figure_value(fx):
+    row = _full_row(fx[0], levels={"realised_eur_per_year": 5.0})
+    assert bf.figure_value(row, "levels.realised_eur_per_year") == 5.0
+    assert bf.figure_value(row, "eur_per_year") == 1.5
+    assert bf.figure_value(row, "dc_kwh_charged") == 100.0
+    assert bf.figure_value(row, "runtime_s") == 3.0
+    assert bf.figure_value(row, "missed_eur_by_cause.x") is None
+    assert bf.figure_value(row, "unknown") is None
