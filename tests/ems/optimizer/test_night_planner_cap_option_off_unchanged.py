@@ -68,9 +68,12 @@ def test_option_default_is_off() -> None:
     assert CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER == (
         "planner_cap_rows_on_achievable_power"
     )
-    assert SourceConfig.__dataclass_fields__[
-        "planner_cap_rows_on_achievable_power"
-    ].default is False
+    assert (
+        SourceConfig.__dataclass_fields__[
+            "planner_cap_rows_on_achievable_power"
+        ].default
+        is False
+    )
 
 
 def test_night_plan_identical_with_row_cap_fields_absent_or_default() -> None:

@@ -139,7 +139,9 @@ def _valid_row_cap_bands(raw: Any) -> tuple[tuple[float, float], ...]:
     return tuple(sorted(rows))
 
 
-def row_cap_kw(bands: tuple[tuple[float, float], ...], soc_percent: float) -> float | None:
+def row_cap_kw(
+    bands: tuple[tuple[float, float], ...], soc_percent: float
+) -> float | None:
     """kW cap of the last band starting at or below ``soc_percent``, else ``None``."""
     cap: float | None = None
     for start, kw in bands:

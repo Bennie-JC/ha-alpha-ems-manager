@@ -75,8 +75,17 @@ def _soc_inside_band(problem: Problem, plan) -> bool:
     return any(50.0 <= p < 70.0 for p in _start_pct(problem, plan))
 
 
-@pytest.mark.parametrize("floor", [0.1, 0.1, 0.25], ids=["off", "on-not-raised", "on-raised"])
-def test_ac1_ac2_ac6_no_row_above_the_band_of_its_own_start_soc(floor: float) -> None:
+@pytest.mark.parametrize(
+    ("reserve_on", "raised"),
+    [(False, False), (True, False), (True, True)],
+    ids=["off", "on-not-raised", "on-raised"],
+)
+def test_ac1_ac2_ac6_no_row_above_the_band_of_its_own_start_soc(
+    reserve_on: bool, raised: bool
+) -> None:
+    # Reserve off / on-not-raised leave the floor at 10 %; raised lifts it to 25 %
+    # and the higher floor wins.
+    floor = 0.25 if reserve_on and raised else 0.1
     capped = _problem(69.2, floor=floor)
     plan = solve_plan(capped)
     uncapped = solve_plan(_problem(69.2, table=(), floor=floor))

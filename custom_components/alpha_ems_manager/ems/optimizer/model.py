@@ -1196,14 +1196,19 @@ def _row_cap_violations(
         ):
             kw = row_cap_kw(bands, pct) if bands else None
             cap = None if kw is None else kw * dt
-            caps.append(cap if cap is not None and flow[t] > cap + _ROW_CAP_TOL_KWH else None)
+            caps.append(
+                cap if cap is not None and flow[t] > cap + _ROW_CAP_TOL_KWH else None
+            )
         if caps[0] is not None or caps[1] is not None:
             out[t] = (caps[0], caps[1])
     return out
 
 
 def _tighten(
-    bounds: dict[int, StepFlowBounds], t: int, charge: float | None, discharge: float | None
+    bounds: dict[int, StepFlowBounds],
+    t: int,
+    charge: float | None,
+    discharge: float | None,
 ) -> None:
     """Lower the upper bound of step ``t`` to the given caps (never raises it)."""
     old = bounds.get(t) or StepFlowBounds()
