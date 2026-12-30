@@ -62,7 +62,7 @@ The "Devices by area" view lists the devices of your energy dashboard, one secti
 
 ## Recovery mode, level and source
 
-The "Reserve and outages" view also has a "Recovery and reserve" card with the recovery mode, the reserve level and the level source of the decision explanation, and one line that tells the state of the emergency reserve: off (no reserve is held back), on but not raised (armed, level `normal` or `winter`), or raised (the level shown is the higher reserve floor and the source names the reserve).
+The "Reserve and outages" view also has a "Recovery and reserve" card with the recovery mode, the reserve level and the level source of the decision explanation, and one line that tells the state of the emergency reserve: off (no reserve is held back), on but not raised (armed, level Normal or Winter), or raised (the level shown is the higher reserve floor and the source names the reserve). Known codes (for example `elevated_risk`, `storm`, `fresh`, `last_good`) are shown as localised words on this card, the reserve floor card and the decision card; an unknown value is shown unchanged and a missing one as `-`.
 
 ## Net return, savings and payback
 
