@@ -204,11 +204,17 @@ def test_plan_execution_block_has_eight_keys_and_hold_divergence() -> None:
         "executed_basis",
         "hold_divergence",
         "hold_leak",
+        "hold_discharge_commanded",
         "daily_not_executed",
     }
     block.pop("daily_not_executed")
     assert block.pop("executed_basis") in ("dc", None)
     assert block.pop("hold_leak") == {
+        "days": {},
+        "kwh_threshold": 0.1,
+        "reserve_margin_pct": 1.0,
+    }
+    assert block.pop("hold_discharge_commanded") == {
         "days": {},
         "kwh_threshold": 0.1,
         "reserve_margin_pct": 1.0,
@@ -2078,7 +2084,7 @@ async def test_hold_settlements_block_is_reported(
     assert (first["leak_kwh"], first["leak_eur_indicative"]) == (0.5, 0.07)
     assert first["leak_reason"] is None
     assert block["recent"][1]["leak_kwh"] is None
-    assert block["schema"] == 3
+    assert block["schema"] == 4
     for lang in ("en", "nl"):
         text = (
             Path(__file__).parent.parent / "docs" / lang / "diagnostics.md"
