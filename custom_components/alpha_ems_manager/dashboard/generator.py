@@ -364,6 +364,7 @@ _INVEST_VALUE = (
 #: Reason keys of ``incomplete_day_details``, in display order.
 _INCOMPLETE_REASON_CODES: tuple[str, ...] = (
     "measurement_gap",
+    "before_first_refresh",
     "unpriced_quarter",
     "unattributed",
 )

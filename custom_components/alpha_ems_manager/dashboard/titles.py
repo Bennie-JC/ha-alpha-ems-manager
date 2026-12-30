@@ -301,6 +301,7 @@ TITLES: dict[str, dict[str, str]] = {
         "payback_reason_insufficient_history": "Er zijn minder dan 30 volledige dagen gemeten rendement, dus er is nog geen terugverdientijd om te tonen.",  # noqa: E501
         "payback_complete_days": "@CD@ van @ND@ dagen met minstens 95% dekking",
         "payback_incomplete_measurement_gap": "meetgat (bijv. herstart)",
+        "payback_incomplete_before_first_refresh": "vóór de eerste meting",
         "payback_incomplete_unpriced_quarter": "kwartier zonder prijs",
         "payback_incomplete_unattributed": "oorzaak onbekend",
         "card_outage_management": "Storingsbeheer",
@@ -578,6 +579,7 @@ TITLES: dict[str, dict[str, str]] = {
         "payback_reason_insufficient_history": "Fewer than 30 complete days of measured return are available, so there is no payback to show yet.",  # noqa: E501
         "payback_complete_days": "@CD@ of @ND@ days with at least 95% coverage",
         "payback_incomplete_measurement_gap": "measurement gap (e.g. restart)",
+        "payback_incomplete_before_first_refresh": "before the first refresh",
         "payback_incomplete_unpriced_quarter": "quarter without a price",
         "payback_incomplete_unattributed": "cause unknown",
         "card_outage_management": "Outage management",
