@@ -341,6 +341,7 @@ from .ems.insight.battery_flow_meter import (
     resolve_quarter_measurement,
 )
 from .ems.insight.capacity_trend import CapacityTrendState
+from .ems.insight.day_history import EXTERNAL_INSTALLATION
 from .ems.insight.decision_row import append_hold, replace_hold
 from .ems.insight.decision_text import (
     HELD_OVERRIDE_ACTIONS,
@@ -604,6 +605,7 @@ from .net_return import (
     _finite,
     _quarter_floor,
 )
+from .reload_reason import quarter_overlaps_restart
 from .shadow_evidence import (
     VERDICT_NOT_RECOGNISED,
     VERDICT_SKIPPED_GATE_OPEN,
@@ -6718,6 +6720,9 @@ class ShadowRunner:
             flagged = getattr(coordinator, "is_outage_quarter", None)
             if callable(flagged) and flagged(trace.slot_start) is True:
                 execution["outage"] = True
+            external = self._external_installation_quarter(coordinator, trace)
+            if external:
+                execution[EXTERNAL_INSTALLATION] = True
             basis = getattr(coordinator, "meter_basis_for", None)
             meter_basis = basis(trace.slot_start) if callable(basis) else (None, None)
             grid_p1_net = _grid_p1_net_of(coordinator, trace.slot_start)
@@ -6738,6 +6743,8 @@ class ShadowRunner:
                 ),
             )
             for section, entry in entries:
+                if external and section == SECTION_QUARTER_HISTORY:
+                    entry = {**entry, EXTERNAL_INSTALLATION: True}
                 current = (store.get_day(day) or {}).get(section)
                 merged = merge_quarter(current, key, entry)
                 if store.merge_section(day, section, merged):
@@ -6749,6 +6756,27 @@ class ShadowRunner:
             self._fill_history_gaps(store, trace, day, tz)
         except Exception:
             _LOGGER.debug("Evidence quarter record failed", exc_info=True)
+
+    def _external_installation_quarter(self, coordinator: Any, trace: Any) -> bool:
+        """Whether a restart, install, update or reload disrupted this quarter.
+
+        The window starts at the setup stamp of ``last_reload_reason`` and runs
+        to the end of the open restart-gate recovery, if any. Record only;
+        never raises.
+        """
+        try:
+            reason = getattr(coordinator, "last_reload_reason", None)
+            at = reason.get("at") if isinstance(reason, dict) else None
+            if not isinstance(at, str):
+                return False
+            begin = datetime.fromisoformat(at)
+            end = None
+            chain = getattr(self.non_steerable_source, "chain", None)
+            if getattr(chain, "recovery_started_at", None) is not None:
+                end = getattr(chain, "recovery_deadline", None)
+            return quarter_overlaps_restart(trace.slot_start, begin, end)
+        except Exception:
+            return False
 
     @staticmethod
     def _history_prices(
