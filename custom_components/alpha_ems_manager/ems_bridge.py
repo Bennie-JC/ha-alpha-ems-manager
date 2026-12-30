@@ -229,6 +229,11 @@ class BridgeSnapshot:
     # Guard-approved charge ceilings per SoC band as (band start %, kW), margin
     # applied; empty when none is approved. Read by the planner side only.
     battery_charge_ceiling_bands: tuple[tuple[float, float], ...] = ()
+    # Per-row caps ``(band start %, kW)`` per direction on the learned band of the
+    # SoC a quarter is expected to start at; empty unless the option
+    # ``planner_cap_rows_on_achievable_power`` is on (#5232).
+    battery_charge_row_cap_bands: tuple[tuple[float, float], ...] = ()
+    battery_discharge_row_cap_bands: tuple[tuple[float, float], ...] = ()
     # Final per-quarter prices (EUR/kWh), the first one starting at prices_start.
     # When both are given they replace ``market_prices`` + ``tariff``: the
     # integration already holds the finished import and export prices.
@@ -558,6 +563,8 @@ def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
             bands=(EfficiencyBand(max(chg, dis), eta, eta),),
             standby_kw=standby_kw,
             charge_ceiling_bands=snap.battery_charge_ceiling_bands,
+            charge_row_cap_bands=snap.battery_charge_row_cap_bands,
+            discharge_row_cap_bands=snap.battery_discharge_row_cap_bands,
         )
     except ValueError:
         return None

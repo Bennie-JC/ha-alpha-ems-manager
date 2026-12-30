@@ -817,6 +817,17 @@ With the option on, the plan's discharge power limit also gets the same 5 % marg
 
 The option only removes holds. The emergency reserve floor, the inverter's own 10 % discharge cutoff and the inverter registers are never changed. The two costs are shown in `write_feasibility.lp_constraint` of the diagnostics.
 
+### Cap plan rows on achievable power (`planner_cap_rows_on_achievable_power`)
+
+**Default: off.** Advanced options. Turning the default on is a separate decision, taken from the on/off benchmark.
+
+| | |
+|---|---|
+| **OFF** | The plan is as before: one learned limit read at the SoC at planning start bounds every quarter. |
+| **ON** | Every planned charge and discharge row is capped on the learned limit (`min(configured, guard-approved learned)`) of the band of the SoC that quarter is expected to start at, per direction (7 kW means at most 1.75 kWh per quarter). The plan is solved again with the lowered bound on the rows above their cap (6 rounds at most); energy above the cap moves to another quarter or lapses. A failed re-solve keeps the previous plan. |
+
+The scalar limit did not bind because it is read once, at the SoC at planning start, and then holds for the whole horizon: a plan that starts above a band edge keeps the higher limit for quarters that fall into a lower band. The option only lowers power. The reserve floor, the inverter's own 10 % discharge cutoff and the registers are never touched.
+
 ### Evening hold probe (`evening_hold_probe`)
 
 **Default: off.** Advanced options. Shadow only: nothing the probe computes is ever applied.
