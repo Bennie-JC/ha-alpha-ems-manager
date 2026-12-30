@@ -990,6 +990,7 @@ from .ems_store import (
     EvPlanStore,
     EvSessionStore,
     EvWriteStore,
+    PlanExecutionHoldStore,
     RoomControlStore,
 )
 from .energy_balance import (
@@ -3942,6 +3943,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Learned EMS-NG state and its store; both are assigned at setup.
         self.ems_store: EmsLearnedStore | None = None
         self.ev_write_store: EvWriteStore | None = None
+        self.plan_execution_hold_store: PlanExecutionHoldStore | None = None
         self.ev_plan_store: EvPlanStore | None = None
         #: Manual EV "charge now" switch. Memory only: off after a restart.
         self.ev_charge_now: bool = False
@@ -6013,6 +6015,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
 
+    def schedule_hold_leak_save(self) -> None:
+        """Debounced save of the flagged hold-leak quarters (record-only)."""
+        store = self.plan_execution_hold_store
+        if store is not None:
+            store.schedule_save(self.ems_shadow.plan_execution.export_leaks)
+
     async def async_shutdown_store(self) -> None:
         """Flush pending learning and forecast data to disk.
 
@@ -6043,6 +6051,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "history is written normally and is unaffected"
             )
         await self.store.async_save_now()
+        hold_store = self.plan_execution_hold_store
+        if hold_store is not None:
+            try:
+                await hold_store.async_save(
+                    self.ems_shadow.plan_execution.export_leaks()
+                )
+            except Exception:
+                _LOGGER.exception("Hold-leak evidence could not be flushed to disk")
         try:
             await self.runtime_store.async_flush()
         except Exception:

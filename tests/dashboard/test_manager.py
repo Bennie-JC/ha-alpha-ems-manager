@@ -1002,6 +1002,7 @@ def patch_remove_stores():
         "LearningStore",
         "EmsLearnedStore",
         "EvWriteStore",
+        "PlanExecutionHoldStore",
         "EvPlanStore",
         "OutageApprovalStore",
         "BoilerWriteStore",

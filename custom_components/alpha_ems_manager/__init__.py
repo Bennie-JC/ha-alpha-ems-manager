@@ -117,6 +117,7 @@ from .ems_store import (
     EvPlanStore,
     EvWriteStore,
     OutageApprovalStore,
+    PlanExecutionHoldStore,
     RoomControlStore,
 )
 from .entity_cleanup import remove_sensor_registry_entries
@@ -785,6 +786,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
         await ev_write_store.async_load(), dt_util.utcnow()
     )
 
+    # Flagged hold-leak quarters survive a restart (record-only evidence).
+    hold_store = PlanExecutionHoldStore(hass, entry.entry_id)
+    coordinator.plan_execution_hold_store = hold_store
+    coordinator.ems_shadow.plan_execution.restore_leaks(await hold_store.async_load())
+    coordinator.ems_shadow.plan_execution.on_leak_added = (
+        coordinator.schedule_hold_leak_save
+    )
+
     # The EV side plan is only loaded here; restore_ev_plan keeps the dict.
     ev_plan_store = EvPlanStore(hass, entry.entry_id)
     coordinator.ev_plan_store = ev_plan_store
@@ -1111,6 +1120,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await LearningStore(hass, entry.entry_id).async_remove()
     await EmsLearnedStore(hass, entry.entry_id).async_remove()
     await EvWriteStore(hass, entry.entry_id).async_remove()
+    await PlanExecutionHoldStore(hass, entry.entry_id).async_remove()
     await EvPlanStore(hass, entry.entry_id).async_remove()
     await OutageApprovalStore(hass, entry.entry_id).async_remove()
     await BoilerWriteStore(hass, entry.entry_id).async_remove()

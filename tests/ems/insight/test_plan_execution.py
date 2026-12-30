@@ -1656,3 +1656,88 @@ def test_quarter_without_record_has_no_first_action_or_count() -> None:
     if trace.traces:
         assert trace.traces[-1].first_planned_action is None
         assert trace.traces[-1].plan_solve_count is None
+
+
+# -- hold-leak persistence (record-only) -------------------------------------
+
+
+def _persist_trace():
+    trace = _leak()
+    _leak(trace=trace, slot=T0 + timedelta(minutes=15))
+    return trace
+
+
+def _json_round(payload):
+    import json
+
+    return json.loads(json.dumps(payload))
+
+
+def test_leaks_round_trip_through_json_keeps_date_keys() -> None:  # AC-1
+    from datetime import date
+
+    trace = _persist_trace()
+    fresh = PlanExecutionTrace()
+    fresh.restore_leaks(_json_round(trace.export_leaks()))
+    assert fresh.hold_leak() == trace.hold_leak()
+    assert all(type(k) is date for k in fresh._hold_leaks)
+    # The trace ring is not persisted; the measured quarters are given back to
+    # it here as a restarted tracker would see them again.
+    window = (T0.isoformat(), (T0 + 2 * pe.QUARTER).isoformat())
+    for slot in (T0, T0 + pe.QUARTER):
+        fresh.traces.append(_wl_trace(slot))
+        trace.traces.append(_wl_trace(slot))
+    assert fresh.window_leak(*window) == trace.window_leak(*window)  # AC-4
+    assert fresh.window_leak(*window).quarters
+
+
+def test_restore_leaks_ignores_malformed_payloads() -> None:  # AC-2
+    good = _persist_trace().export_leaks()
+    day = T0.date().isoformat()
+    bad = [
+        None,
+        [],
+        "x",
+        {"version": 2, "leaks": good["leaks"]},
+        {"version": 1, "leaks": []},
+        {"version": 1, "leaks": {"not-a-date": good["leaks"][day]}},
+        {"version": 1, "leaks": {day: "nope"}},
+        {"version": 1, "leaks": {day: [1, {"kwh_lost": "x"}, {}]}},
+        {"version": 1, "leaks": {5: []}},
+    ]
+    for payload in bad:
+        fresh = PlanExecutionTrace()
+        fresh.restore_leaks(payload)
+        assert fresh.hold_leak()["days"] == {}
+
+
+def test_restore_leaks_keeps_at_most_hold_days_keep_days() -> None:  # AC-2
+    from datetime import date
+
+    quarter = _persist_trace().export_leaks()["leaks"][T0.date().isoformat()][0]
+    leaks = {
+        date(2030, 2, 1 + i).isoformat(): [dict(quarter)]
+        for i in range(pe.HOLD_DAYS_KEEP + 3)
+    }
+    fresh = PlanExecutionTrace()
+    fresh.restore_leaks({"version": 1, "leaks": leaks})
+    days = sorted(fresh.hold_leak()["days"])
+    assert len(days) == pe.HOLD_DAYS_KEEP
+    assert days[-1] == sorted(leaks)[-1]
+
+
+def test_a_save_is_scheduled_only_when_a_leak_quarter_is_added() -> None:  # AC-5
+    calls: list[int] = []
+    trace = PlanExecutionTrace()
+    trace.on_leak_added = lambda: calls.append(1)
+    _leak(trace=trace, action="hold", soc=(69.0, 69.0), kwh=0.0)  # no loss: no flag
+    assert calls == []
+    _leak(trace=trace, slot=T0 + timedelta(minutes=15))
+    assert calls == [1]
+
+    def boom():
+        raise RuntimeError("save failed")
+
+    trace.on_leak_added = boom
+    _leak(trace=trace, slot=T0 + timedelta(minutes=30))  # never raises
+    assert _flagged(trace) == 2
