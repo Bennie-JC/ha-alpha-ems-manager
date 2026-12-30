@@ -2823,7 +2823,9 @@ def _boiler_power_levels_report(
             report["advice"] = (
                 f"The measured element peak ({measured:g} kW) is below the "
                 f"configured maximum ({configured_kw:g} kW): planning uses the "
-                "measured value; consider lowering the setting."
+                "measured value. The measured value is a quarter-hour average, so "
+                "the instantaneous peak can be higher: do not lower the setting "
+                "to it."
             )
         elif measured is None:
             report["advice"] = "No measured element peak yet: the setting is used."
@@ -2883,7 +2885,9 @@ def _boiler_heatup_bands_report(state: Any) -> dict[str, Any]:
 def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Learned daily energy per device role, with the resolved boiler and EV value.
 
-    Each entry carries ``value``, ``source`` and ``confidence``. Shares are the
+    Each entry carries ``kwh_per_day`` (kWh per day), ``unit`` (``"kWh/day"``),
+    ``source`` and ``confidence``; ``value`` is a deprecated alias of
+    ``kwh_per_day``. Shares are the
     learner's own and never sum above 1; ``resolved`` is what an override, the
     learned value or the default gives.
     """
@@ -2901,6 +2905,8 @@ def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         if not isinstance(entry, dict):
             continue
         devices[role] = {
+            "kwh_per_day": entry.get("kwh_per_day"),
+            "unit": "kWh/day",
             "value": entry.get("kwh_per_day"),
             "source": "learned" if entry.get("kwh_per_day") is not None else "none",
             "confidence": entry.get("confidence"),
@@ -2913,6 +2919,8 @@ def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
             role, override, entry.get("kwh_per_day"), entry.get("confidence")
         )
         resolved[role] = {
+            "kwh_per_day": round(res.value, 3),
+            "unit": "kWh/day",
             "value": round(res.value, 3),
             "source": res.source,
             "confidence": res.confidence,

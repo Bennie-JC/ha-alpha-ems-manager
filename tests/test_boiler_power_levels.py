@@ -478,6 +478,9 @@ def test_peak_at_heat_pump_level_advice_does_not_claim_measured() -> None:
         _coord({"heat_pump_kw": 0.55, "element_peak_kw": 2.3}).ems_learned, 4.0
     )
     assert "2.3" in learned["advice"] and "measured value" in learned["advice"]
+    assert "consider lowering" not in learned["advice"]
+    assert "quarter-hour average" in learned["advice"]
+    assert "instantaneous peak can be higher" in learned["advice"]
 
 
 def test_effective_power_does_not_write_options() -> None:
