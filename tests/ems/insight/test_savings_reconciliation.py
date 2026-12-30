@@ -199,3 +199,29 @@ def test_common_total_explained_sums_only_rows_with_both() -> None:
     assert out["common_total_explained_eur"] == 1.5
     assert abs(out["common_total_unexplained_eur"] - 2.0) < 1e-9
     assert out["common_total_difference_eur"] == 3.5 + 3.5 + 0.0
+
+
+def _net_led(d: str, total: float) -> SimpleNamespace:
+    return SimpleNamespace(date=d, total_eur=total, self_consumption_total_eur=0.0)
+
+
+def test_ledger_rows_mismatch_names_missing_day_and_difference() -> None:  # AC-2
+    ledger = [_net_led(f"2026-12-{d:02d}", 1.0) for d in (15, 16, 17)]
+    rows = [FinanceDay(date=f"2026-12-{d:02d}", net_result_eur=1.0) for d in (15, 17)]
+    out = savings_reconciliation(ledger, rows)["ledger_rows"]
+    assert out["status"] == "mismatch"
+    assert out["missing_rows_for_days"] == ["2026-12-16"]
+    assert out["difference_eur"] == 1.0
+
+
+def test_ledger_rows_ok_within_tolerance_and_flags_backfill() -> None:
+    ledger = [_net_led("2026-12-15", 1.0), _net_led("2026-12-16", 2.0)]
+    rows = [
+        FinanceDay(date="2026-12-15", net_result_eur=1.005),
+        FinanceDay(
+            date="2026-12-16", net_result_eur=2.0, data_source="ledger_backfill"
+        ),
+    ]
+    out = savings_reconciliation(ledger, rows)["ledger_rows"]
+    assert out["status"] == "ok"
+    assert out["backfilled_days"] == ["2026-12-16"]

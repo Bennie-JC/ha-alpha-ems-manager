@@ -64,6 +64,8 @@ BENEFIT_FIELDS = (
 #: Text fields of the v3 row: where the figures came from and how complete they are.
 DATA_SOURCE_SEALED = "sealed"
 DATA_SOURCE_RECONSTRUCTED = "reconstructed"
+#: Row written from the net-return ledger because no sealed row existed.
+DATA_SOURCE_LEDGER_BACKFILL = "ledger_backfill"
 #: Extra fields that ``aggregate()`` also sums (None when no day has a value).
 AGGREGATE_EXTRA_FIELDS = (
     "cash_saving_eur",
