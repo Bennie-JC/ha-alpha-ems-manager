@@ -115,6 +115,56 @@ def test_regimes_come_from_the_gate_and_the_dates_are_shifted():
         rr.assert_regimes(shifted, real)
 
 
+def _cli(tmp_path, *extra):
+    dump = _make_dump(tmp_path)
+    out = tmp_path / "out"
+    args = ["--dump", str(dump), "--i-confirm-copy", "--days", DAYS]
+    args += ["--capacity-kwh", "10", "--horizon-h", "24", "--out", str(out)]
+    assert rr.main([*args, *extra]) == 0
+    res = json.loads((out / "results.json").read_text())["results"]
+    asm_ = json.loads((out / "assumptions.json").read_text())
+    return res, asm_
+
+
+@pytest.mark.parametrize(
+    ("choice", "want"),
+    [
+        ("netting_2026", ["netting_2026"]),
+        ("post_netting_2027", ["post_netting_2027"]),
+        ("both", ["netting_2026", "post_netting_2027"]),
+    ],
+)
+def test_force_regime_selects_the_replayed_regimes(tmp_path, choice, want):
+    res, assumptions = _cli(tmp_path, "--force-regime", choice)
+    assert assumptions["tariff_regime"] == want
+    assert {e["regime"] for e in res["explanation"]} == set(want)
+    for row in res["hourly_rows"]:
+        assert [k for k in row if k in rr.REGIMES] == want
+        assert "eur_post_netting_2027" in row["recorded"]
+    # The regime of the date sets comes from the public gate rule.
+    gate = rr._integration("ems.tariffs.gate")
+    assert gate.regime_of(date(2026, 12, 26)) == "netting_2026"
+    assert gate.regime_of(date(2027, 1, 2)) == "post_netting_2027"
+
+
+def test_default_force_regime_equals_both(tmp_path):
+    default, _ = _cli(tmp_path / "a")
+    both, _ = _cli(tmp_path / "b", "--force-regime", "both")
+    assert default == both
+
+
+def test_single_regime_run_still_asserts_both_date_sets(replay, tmp_path, monkeypatch):
+    dump = _make_dump(tmp_path)
+    a = Assumptions(capacity_kwh=10.0, forecast_source="perfect", horizon_h=24)
+    only = ("post_netting_2027",)
+    res = rr.run_regime_replay(dump, rr.parse_days(DAYS), a, regimes=only)
+    assert {e["regime"] for e in res["explanation"]} == set(only)
+    # an invalid shifted set (shift 0) is still refused with one regime
+    monkeypatch.setattr(rr, "DATE_SHIFT_DAYS", 0)
+    with pytest.raises(rr.ScenarioError):
+        rr.run_regime_replay(dump, rr.parse_days(DAYS), a, regimes=only)
+
+
 def test_regime_prices_differ_and_use_all_in_service(replay):
     rows = replay[0]["hourly_rows"]
     assert {r["netting_2026"]["action"] for r in rows} <= {

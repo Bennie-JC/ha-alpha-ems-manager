@@ -21,6 +21,16 @@
  },
  {
   "attributes": {},
+  "entity_id": "sensor.alpha_ems_expected_airco_consumption_tomorrow",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_expected_airco_consumption_today",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
   "entity_id": "sensor.alpha_ems_battery_power",
   "state": "1.5"
  },

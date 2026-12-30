@@ -223,6 +223,7 @@ def _handover_coordinator(benefit: float | None, shell):
             allow_grid_charging=True,
         ),
         _outage_gate_open=lambda: False,
+        _record_hold_gate_decision=lambda *a, **k: None,
         lp_plan_view=lambda: None,
         _read_soc_percent=lambda: 50.0,
         _reserve_percent_now=lambda: 20.0,

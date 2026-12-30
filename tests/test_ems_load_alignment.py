@@ -535,3 +535,98 @@ def test_double_count_diagnostics_are_read_only_by_diagnostics_and_metric() -> N
         or "double_count_verdict" in p.read_text()
     }
     assert readers == {"diagnostics.py", "ems/forecast/load_metric.py"}
+
+
+def _skip_quarters(coord, indices) -> None:
+    start = _midnight(DAY)
+    learned_mod.record_addback_skipped(
+        coord,
+        {
+            (start + timedelta(minutes=15 * i)).astimezone(UTC).isoformat(): 0.1
+            for i in indices
+        },
+    )
+
+
+def test_attribution_splits_immature_and_mature_quarters() -> None:
+    coord = _prepared(True)
+    _refresh(coord)
+    _skip_quarters(coord, (3, 10, 40, 70))
+    _teach_day(coord, DAY)
+    _close(coord, DAY)
+    (row,) = learned_mod.load_alignment_rows(coord)
+    att = row["attribution"]
+    assert att["immature"]["n_quarters"] == 4
+    assert att["mature"]["n_quarters"] == 92
+    for part in att.values():
+        assert part["actual_base_kwh"] == pytest.approx(part["n_quarters"] * 0.3)
+    lp_base = row["lp_load_kwh"] - row["addback_kwh"]
+    assert att["immature"]["lp_base_kwh"] + att["mature"]["lp_base_kwh"] == (
+        pytest.approx(lp_base, abs=1e-3)
+    )
+    assert att["immature"]["actual_base_kwh"] + att["mature"]["actual_base_kwh"] == (
+        pytest.approx(row["actual_base_kwh"], abs=1e-3)
+    )
+    per_quarter = lp_base / 96
+    assert att["immature"]["lp_base_kwh"] == pytest.approx(4 * per_quarter, abs=1e-3)
+
+
+def test_attribution_counts_only_quarters_of_the_row() -> None:
+    """Skipped quarters of other days or dropped one-sided quarters do not count."""
+    coord = _prepared(True)
+    _refresh(coord)
+    _skip_quarters(coord, (0, 2, 4, 6, 100, 150))  # 100 and 150 fall on the next day
+    _teach_day(coord, DAY)
+    _close(coord, DAY)
+    (row,) = learned_mod.load_alignment_rows(coord)
+    assert row["attribution"]["immature"]["n_quarters"] == 4
+    assert row["attribution"]["mature"]["n_quarters"] == 92
+    assert row["n_quarters"] == 96
+
+
+def test_attribution_without_skipped_quarters_is_all_mature() -> None:
+    coord = _prepared(False)
+    _refresh(coord)
+    _teach_day(coord, DAY)
+    _close(coord, DAY)
+    (row,) = learned_mod.load_alignment_rows(coord)
+    assert row["attribution"]["immature"]["n_quarters"] == 0
+    assert row["attribution"]["immature"]["lp_base_kwh"] == 0
+    assert row["attribution"]["mature"]["n_quarters"] == 96
+
+
+def _idx_row(day: date, skip: set[int] = frozenset()) -> dict:
+    coord = _coord(None)
+    state = learned_mod._alignment_for_basis(coord, "native")
+    start = datetime.combine(day, datetime.min.time(), tzinfo=TZ).astimezone(UTC)
+    full = learned_mod._full_day_quarters(day, TZ)
+    quarters = {}
+    for i in range(full):
+        if i in skip:
+            continue
+        key = (start + timedelta(minutes=15 * i)).isoformat()
+        state["buffer"][key] = [0.2, 0.05]
+        quarters[key] = 0.1
+    acc = {"day": day.isoformat(), "n": len(quarters), "quarters": quarters}
+    row = learned_mod._alignment_row(coord, state, acc, TZ)
+    assert row is not None
+    return row
+
+
+@pytest.mark.parametrize(
+    ("day", "full"),
+    [(date(2026, 3, 29), 92), (date(2026, 10, 25), 100), (date(2026, 6, 1), 96)],
+)
+def test_base_quarter_idx_is_local_day_index(day: date, full: int) -> None:
+    row = _idx_row(day)
+    assert row["n_expected"] == full
+    assert row["base_quarter_idx"] == list(range(full))
+    assert len(row["base_quarter_idx"]) == len(row["base_quarters"])
+
+
+def test_base_quarter_idx_keeps_gaps() -> None:
+    row = _idx_row(date(2026, 6, 1), skip={0, 10, 11})
+    idx = row["base_quarter_idx"]
+    assert 0 not in idx and 10 not in idx and 11 not in idx
+    assert idx == [i for i in range(96) if i not in {0, 10, 11}]
+    assert len(idx) == len(row["base_quarters"])

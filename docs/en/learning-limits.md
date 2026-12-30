@@ -249,6 +249,10 @@ from then on its value is frozen. Days of 92 and 100 quarters keep a list of
 that length. A day without a boiler plan stores nothing, and a record written
 before this field existed loads with the field empty. It is information only,
 kept for a later planned versus measured comparison: nothing reads it back.
+The same record also keeps `boiler_components`, the plan's energy split (`draw`,
+`losses`, `heat_up`, `legionella_extra`, `element`, `heat_pump`, in kWh of
+electricity) of the first solve of that day; an older record loads with it empty.
+It is only exported in the boiler diagnostics and never enters a total.
 
 ## Boiler draw profile (planning)
 
@@ -276,3 +280,22 @@ contains normal heating inside the window, so it is an upper estimate. The
 value is stored in the learned state (`boiler_legionella_learned`). Nothing is
 written to the boiler. The diagnostics block `boiler_legionella.extra_kwh`
 shows `learned`, `default` and `used`.
+
+## PV forecast-error report (offline, shadow)
+
+`scripts/pv_error_report.py --data FILE [--out FILE]` prints the PV forecast error per day, per
+quarter, per day part (morning, midday, afternoon via `bucket_of`) and per weather class
+(`clear`, `cloudy`, `unknown`, from the actuals only by `classify_day`), plus the sum of
+`missed_forecast_eur`. It reads a JSON file kept outside the repo and changes no behaviour:
+
+```json
+{"days": [{"day": "YYYY-MM-DD", "predicted": [0.0, 0.1], "actual": [0.0, 0.2],
+           "status": ["valid", "valid"], "daylight": "01", "missed_forecast_eur": 0.12}]}
+```
+
+`predicted` is the stored snapshot field `p` (latest snapshot of the target day), `actual` and
+`status` are the outcome fields `a` and `st`, `daylight` is the snapshot mask `d`, and
+`missed_forecast_eur` comes from the finance day row (`null` is not counted as 0). Only `valid`
+quarters are scored. The output holds aggregates only, hides groups of fewer than 3 days (`n<3`),
+rejects entity-id-like strings, records the sha256 of the input, and `--out` refuses a path inside
+a git tree.

@@ -2226,14 +2226,117 @@ async def test_open_month_and_year_are_computed_on_read(
     assert store._dirty is False
 
 
-async def test_closed_current_month_keeps_stored_values(hass: HomeAssistant) -> None:
+async def test_stored_current_month_stays_open_until_month_ends(
+    hass: HomeAssistant,
+) -> None:
     store = await _restart(hass)
     _month_rows(store, 2026, 6, 30)
     assert store.rebuild_periods("2026-06")
     stored = copy.deepcopy(store._months["2026-06"])
     records = store.period_records(date(2026, 6, 30))
-    assert records["months"]["2026-06"] == {**stored, "status": "closed"}
+    assert records["months"]["2026-06"] == {**stored, "status": "open"}
+    assert store.period_records(date(2026, 7, 1))["months"]["2026-06"]["status"] == (
+        "closed"
+    )
     assert "status" not in store._months["2026-06"]
     assert records["years"]["2026"]["status"] == "open"
     later = store.period_records(date(2027, 1, 2))["years"]
     assert later["2026"]["status"] == "closed" and "2027" not in later
+
+
+async def test_december_open_on_29_12_closed_on_1_1_with_stored_record(
+    hass: HomeAssistant,
+) -> None:
+    """AC-1/AC-3: a backfilled running month stays open; nothing is rewritten."""
+    store = await _restart(hass)
+    _month_rows(store, 2026, 12, 14)
+    assert store.rebuild_periods("2026-12")
+    stored = copy.deepcopy((store._months, store._years))
+    store.schedule_save = lambda: pytest.fail("period_records must not save")
+    on_29 = store.period_records(date(2026, 12, 29))
+    assert on_29["months"]["2026-12"]["status"] == "open"
+    assert on_29["years"]["2026"]["status"] == "open"
+    on_1_1 = store.period_records(date(2027, 1, 1))
+    assert on_1_1["months"]["2026-12"]["status"] == "closed"
+    assert on_1_1["years"]["2026"]["status"] == "closed"
+    assert (store._months, store._years) == stored
+
+
+async def test_year_record_days_with_value_and_total(hass: HomeAssistant) -> None:
+    """AC-2: gaps are visible as days_with_value against days_total."""
+    store = await _restart(hass)
+    _month_rows(store, 2026, 12, 14)
+    assert store.rebuild_periods("2026-12")
+    store._months["2026-12"]["unknown_days"] = 4
+    year = store.period_records(date(2026, 12, 29))["years"]["2026"]
+    assert year["days"] == 14
+    assert year["days_with_value"] == 10
+    assert year["days_total"] == 362  # 1 Jan .. 28 Dec
+    past = store.period_records(date(2027, 3, 1))["years"]["2026"]
+    assert past["days_total"] == 365
+    assert day_history.build_year_records(store._months)["2026"]["days_total"] is None
+
+
+async def test_period_record_plan_unchanged(hass: HomeAssistant) -> None:
+    """AC-4: reading period records leaves a real solve_plan result untouched."""
+    from custom_components.alpha_ems_manager.ems.assets.battery import (
+        BatterySpec,
+        EfficiencyBand,
+    )
+    from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+    from custom_components.alpha_ems_manager.ems.optimizer import Problem
+    from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
+
+    def _problem() -> Problem:
+        return Problem(
+            steps=4,
+            step_h=1.0,
+            import_price=[0.10, 0.40, 0.10, 0.40],
+            export_price=[0.0] * 4,
+            load_kwh=[1.0] * 4,
+            pv_kwh=[0.0] * 4,
+            battery=BatterySpec(
+                capacity_kwh=10.0,
+                min_soc_frac=0.0,
+                max_soc_frac=1.0,
+                bands=(EfficiencyBand(5.0, 0.9, 0.9),),
+                wear_eur_per_dc_kwh=0.0,
+            ),
+            inverter=InverterSpec(max_ac_kw=10.0, curtail_supported=False),
+            soc0_kwh=0.0,
+        )
+
+    before = solve_plan(_problem())
+    store = await _restart(hass)
+    _month_rows(store, 2026, 12, 14)
+    assert store.rebuild_periods("2026-12")
+    store.period_records(date(2026, 12, 29))
+    assert solve_plan(_problem()) == before
+
+
+async def test_export_revenue_reason_survives_put_row(hass: HomeAssistant) -> None:
+    """A sealed row keeps the reason of its empty export revenue (AC-4)."""
+    store = await _restart(hass)
+    row = day_history.encode_row(
+        day_history.build_day_row(
+            "2026-06-01",
+            "1.0.0",
+            None,
+            None,
+            "",
+            1.0,
+            0.1,
+            0.5,
+            None,
+            export_revenue_reason="no_prices",
+        )
+    )
+    assert store.put_row("2026-06-01", row)
+    # A later put of the same day (late fields only) must not drop the reason.
+    store.put_row("2026-06-01", copy.deepcopy(row))
+    await store.async_flush()
+    again = await _restart(hass)
+    got = again.get_row("2026-06-01")
+    assert got is not None
+    assert got["export_revenue_eur"] is None
+    assert got["reasons"]["export_revenue_eur"] == "no_prices"

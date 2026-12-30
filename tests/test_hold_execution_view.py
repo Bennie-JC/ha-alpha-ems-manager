@@ -32,6 +32,7 @@ KEYS = {
     "hold_skip_reason",
     "battery_covers_load_only",
     "hold_deviation",
+    "reserve_not_binding",
 }
 T0 = datetime(2026, 12, 28, 16, 15, tzinfo=UTC)
 
@@ -68,6 +69,7 @@ def test_skip_and_load_only_is_no_deviation() -> None:
         "hold_skip_reason": HOLD_NOT_EXECUTABLE,
         "battery_covers_load_only": True,
         "hold_deviation": False,
+        "reserve_not_binding": False,
     }
     assert _view(NO_BENEFIT, discharge=900.0)["hold_deviation"] is False
     assert _view(NO_BENEFIT)["hold_skip_reason"] == HOLD_NOT_EXECUTED_NO_BENEFIT
@@ -131,6 +133,7 @@ def test_every_bool_is_reachable_both_ways() -> None:
         _view(SKIP, discharge=5000.0),
         _view(ADMITTED),
         _view(PLAIN),
+        hold_execution_view(SKIP, 0.0, 0.0, 1000.0, 0.0, 45, 59.6),
     ]
     for view in cases:
         for key, value in view.items():
@@ -139,12 +142,82 @@ def test_every_bool_is_reachable_both_ways() -> None:
         assert seen[key] == {True, False}, key
 
 
-def _shell(decision, flows):
+def _binding(decision, readback, soc):
+    return hold_execution_view(decision, 0.0, 0.0, 1000.0, 0.0, readback, soc)[
+        "reserve_not_binding"
+    ]
+
+
+def test_reserve_not_binding_true_for_snapshot_case() -> None:
+    """AC-1: hold_not_executable, read-back 45, SoC 59.6."""
+    view = hold_execution_view(SKIP, 1370.0, 0.0, 1388.0, 0.0, 45, 59.6)
+    assert view["reserve_not_binding"] is True
+    # AC-4: the other fields keep their results.
+    assert view["hold_deviation"] is False
+    assert view["battery_covers_load_only"] is True
+    assert view["hold_deliberately_not_executed"] is True
+
+
+def test_reserve_not_binding_false_when_readback_holds_soc() -> None:
+    """AC-2: read-back >= floor(SoC)."""
+    assert _binding(SKIP, 59, 59.6) is False
+    assert _binding(SKIP, 60, 59.6) is False
+    assert _binding(SKIP, 58, 59.6) is True
+
+
+@pytest.mark.parametrize(
+    ("decision", "readback", "soc"),
+    [
+        (SKIP, None, 59.6),
+        (SKIP, 45, None),
+        (SKIP, float("nan"), 59.6),
+        (SKIP, 45, float("nan")),
+        (SKIP, True, 59.6),
+        (None, 45, 59.6),
+        (PLAIN, 45, 59.6),
+        (ADMITTED, 45, 59.6),
+        (NO_BENEFIT, 45, 59.6),
+    ],
+)
+def test_reserve_not_binding_false_for_unknown_or_other_cases(
+    decision, readback, soc
+) -> None:
+    """AC-3: unknown input, no admitted hold, or another reason."""
+    assert _binding(decision, readback, soc) is False
+
+
+def test_reserve_not_binding_defaults_keep_old_callers_valid() -> None:
+    assert _view(SKIP)["reserve_not_binding"] is False
+
+
+def _shell(decision, flows, readback=None, soc=None):
     return SimpleNamespace(
         control_report=None,
         display_quarter_decision=lambda: decision,
         read_flows=lambda: flows,
+        backup_reserve=SimpleNamespace(fresh_readback_pct=lambda: readback),
+        read_soc_percent=lambda: soc,
     )
+
+
+def test_execution_block_reports_reserve_not_binding() -> None:
+    """AC-5: block through a fake coordinator, 45 / 59.6 gives true."""
+    block = diagnostics_module._execution_block(_shell(SKIP, None, 45, 59.6))
+    assert set(block["hold_execution"]) == KEYS
+    assert block["hold_execution"]["reserve_not_binding"] is True
+    block = diagnostics_module._execution_block(_shell(SKIP, None, 59, 59.6))
+    assert block["hold_execution"]["reserve_not_binding"] is False
+
+
+def test_execution_block_survives_failing_readers() -> None:
+    def boom():
+        raise RuntimeError("no source")
+
+    shell = _shell(SKIP, None)
+    shell.backup_reserve = SimpleNamespace(fresh_readback_pct=boom)
+    shell.read_soc_percent = boom
+    block = diagnostics_module._execution_block(shell)
+    assert block["hold_execution"]["reserve_not_binding"] is False
 
 
 def test_execution_block_publishes_hold_execution_from_the_coordinator() -> None:
@@ -171,6 +244,7 @@ def test_execution_block_without_sources_publishes_the_stable_keys() -> None:
         "hold_skip_reason": None,
         "battery_covers_load_only": False,
         "hold_deviation": False,
+        "reserve_not_binding": False,
     }
 
 
@@ -199,6 +273,7 @@ async def test_rendered_diagnostics_carry_hold_execution(
         "hold_skip_reason": HOLD_NOT_EXECUTABLE,
         "battery_covers_load_only": True,
         "hold_deviation": False,
+        "reserve_not_binding": False,
     }
     flows[0] = PowerFlows(
         battery_discharge_w=3000.0,

@@ -2013,3 +2013,134 @@ async def test_live_hold_option_on_refresh_alone_starts_and_rearms_nothing(
     assert len(live_surface.calls) == writes
     report = (c.control_report or {}).get("commands_planned")
     assert not report
+
+
+# == #4938: replayed export plan for the running quarter ======================
+# Synthetic replay of the 29-12 evening shape: frozen A has ``lp_no_charge`` for
+# the 16:30 quarter; the replan B exports for 16:30, 16:45 and 17:00.
+
+
+def _evening_a():
+    """Frozen A: charges 16:00, then ``lp_no_charge`` for 16:30 and later."""
+    a = pub(t(16, 0), t(17, 30), {t(16, 0): 2.0}, pid="A", campaign_id="camp-A")
+    for row in a["quarter_schedule"]:
+        if row["executable"] is False:
+            row["not_executable"] = "lp_no_charge"
+    return a
+
+
+def _evening_b():
+    """Completed net_export B: -10 kW (2.5 kWh), -4.2 kW, -10 kW from 16:30."""
+    return _newer(
+        t(16, 15),
+        t(17, 15),
+        {t(16, 30): 2.5, t(16, 45): 1.05, t(17, 0): 2.5},
+        pid="B",
+        intent="net_export",
+        issued=t(16, 15),
+    )
+
+
+async def test_replayed_export_plan_publishes_an_executable_row_for_the_running_quarter(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+):
+    """Published stage: B's schedule holds an executable export row for the running
+    quarter; the executor dispatches it (export enable on) and never reports
+    ``lp_self_consume`` for it."""
+    c, box = await setup(hass, config_data, frank, live_surface, None)
+    box["targets"] = (_evening_a(),)
+    await refresh(hass, c, live_surface, t(16, 0, 5))
+    await tick(hass, c, live_surface, t(16, 1, 10))
+    assert await tick(hass, c, live_surface, t(16, 14, 10)) == "on"
+    box["targets"] = (_evening_b(),)
+    box["completed"] = True
+    await refresh(hass, c, live_surface, t(16, 15, 5))
+    await tick(hass, c, live_surface, t(16, 16, 10))
+    await refresh(hass, c, live_surface, t(16, 30))
+    await refresh(hass, c, live_surface, t(16, 30, 5))
+    published_b = _evening_b()
+    row = next(
+        r
+        for r in published_b["quarter_schedule"]
+        if r["start"] == t(16, 30).isoformat()
+    )
+    assert row["executable"] and row["grid_export_target_kwh"] > 0
+    assert c._plan.plan_id == "B"
+    assert c._plan.row_covering(t(16, 30, 5)).executable
+    assert state(hass, c) == "on"
+    for second in range(70, 14 * 60 + 20, 60):
+        assert await tick(hass, c, live_surface, t(16, 30, second)) == "on"
+    assert c._quarter is not None and c._quarter.intent == "net_export"
+
+
+def _admission_target(kwh, export_kwh):
+    """A net_export target whose only upcoming row carries the given energies."""
+    pubd = _newer(t(16, 0), t(17, 0), {t(16, 30): 2.0}, pid="Z", intent="net_export")
+    for row in pubd["quarter_schedule"]:
+        if row["start"] == t(16, 30).isoformat():
+            row["battery_kwh"] = kwh
+            row["grid_export_target_kwh"] = export_kwh
+    return pubd
+
+
+@pytest.mark.parametrize(
+    ("kwh", "export_kwh", "admitted"),
+    [(0.0, 0.0, False), (2.0, 0.0, True), (0.0, 2.0, True)],
+    ids=["zero_energy", "battery_only", "export_only"],
+)
+def test_admission_stage_skips_only_a_zero_energy_row(kwh, export_kwh, admitted):
+    """Admitted stage (execution.carry_quarter): a row with no battery energy and no
+    export target is skipped; a row with either is admitted."""
+    from custom_components.alpha_ems_manager.const import EXECUTION_INTENT_NET_EXPORT
+    from custom_components.alpha_ems_manager.execution import carry_quarter
+
+    got = carry_quarter(
+        None,
+        [_admission_target(kwh, export_kwh)],
+        t(16, 29, 50),
+        run=None,
+        executable_intents=frozenset({EXECUTION_INTENT_NET_EXPORT}),
+    )
+    assert (got is not None) is admitted
+
+
+async def _export_power_block(hass, c, box, surface, moment):
+    await refresh(hass, c, surface, moment)
+    return ((c.control_report or {}).get("execution") or {}).get("power")
+
+
+async def test_power_diagnostics_show_the_running_export_row(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+):
+    """#4989 AC-3: a 1.75 kWh export row reports 7.0 kW; no open row reports 0.0."""
+    c, box = await setup(
+        hass, config_data, frank, live_surface, lambda now: ("export", 7.0)
+    )
+    box["targets"] = (
+        pub(t(10, 0), t(14, 0), {t(10, 0): 1.75, t(12, 0): 2.0}, "net_export"),
+    )
+    await refresh(hass, c, live_surface, t(9, 45, 5))
+    inside = await _export_power_block(hass, c, box, live_surface, t(10, 0, 5))
+    assert inside is not None
+    assert inside["basis"] == "campaign_window_rolling"
+    assert inside["running_row_kw"] == 7.0
+    # 11:00 is inside the plan but its row carries no export energy.
+    later = await _export_power_block(hass, c, box, live_surface, t(11, 0, 5))
+    assert later is not None
+    assert later["running_row_kw"] == 0.0
+    # A plan whose open quarter has no row at all: 0.0, not null and not a stale 7.0.
+    assert c._plan is not None
+    c._plan = replace(c._plan, rows=c._plan.rows[-2:])
+    assert c._plan.row_covering(t(11, 0, 5)) is None
+    report = c._stage_b_report(
+        plan=None, snapshot=None, now=t(11, 0, 5), mode=c.control_mode
+    )
+    assert report["power"]["running_row_kw"] == 0.0

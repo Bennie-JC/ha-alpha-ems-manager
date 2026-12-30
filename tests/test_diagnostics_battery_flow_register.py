@@ -35,26 +35,32 @@ def _entry(grid=1.0, pv=0.5, to_grid=0.25, to_house=0.75, reason=None):
 
 
 class FakeEvidence:
-    def __init__(self, quarters_by_day: dict[str, dict[str, dict]]):
+    def __init__(self, quarters_by_day: dict[str, dict[str, dict]], history=None):
         self.data = quarters_by_day
+        self.history = history or {}
         self.get_calls: list[str] = []
         self.other_calls: list[str] = []
 
     def get_day(self, day):
         self.get_calls.append(day)
         quarters = self.data.get(day)
-        return (
-            None if quarters is None else {"battery_allocation": {"quarters": quarters}}
-        )
+        if quarters is None and day not in self.history:
+            return None
+        out = {}
+        if quarters is not None:
+            out["battery_allocation"] = {"quarters": quarters}
+        if day in self.history:
+            out["quarter_history"] = {"quarters": self.history[day]}
+        return out
 
     def __getattr__(self, name):  # any other access is a side-effect risk
         self.other_calls.append(name)
         raise AttributeError(name)
 
 
-def _block(data, now=NOW):
+def _block(data, now=NOW, history=None):
     return _battery_flow_register_block(
-        SimpleNamespace(evidence_store=FakeEvidence(data)), now
+        SimpleNamespace(evidence_store=FakeEvidence(data, history)), now
     )
 
 
@@ -179,7 +185,11 @@ def test_year_is_read_per_day_in_one_pass_without_side_effects() -> None:  # AC-
 
 def test_fields_are_documented() -> None:  # AC-8
     root = Path(diagnostics.__file__).parents[2]
-    for doc in ("docs/en/diagnostics.md", "docs/LEARNED_DATA_INVENTORY.md"):
+    for doc in (
+        "docs/en/diagnostics.md",
+        "docs/nl/diagnostics.md",
+        "docs/LEARNED_DATA_INVENTORY.md",
+    ):
         text = (root / doc).read_text()
         assert "battery_flow_register" in text, doc
         for name in (
@@ -187,6 +197,15 @@ def test_fields_are_documented() -> None:  # AC-8
             "quarters_recorded",
             "quarters_expected",
             "coverage_ratio",
+            "quarters_unrecorded",
+            "unrecorded_reasons",
+            "loss_unrecorded_reasons",
+            "no_record",
+            "unspecified",
+            "energy_reference_kwh",
+            "energy_gap_kwh",
+            "energy_coverage_ratio",
+            "energy_reference_quarters_unknown",
         ):
             assert f"`{name}`" in text, (doc, name)
 
@@ -249,3 +268,107 @@ def test_loss_is_labelled_measured_block_label_stays_estimated() -> None:  # AC-
 
 def test_loss_is_not_a_non_negative_register_field() -> None:  # AC-5
     assert "loss_dc_kwh" not in BATTERY_FLOW_REGISTER_FIELDS
+
+
+def _hist(charge):
+    return {"raw_battery_charge_kwh": charge}
+
+
+def test_unrecorded_reasons_split_codes_and_count_missing_quarters() -> None:  # AC-1
+    none = {"grid_charge_kwh": None, "pv_charge_kwh": None}
+    empty = {**_entry(None, None, None, None)}
+    data = {
+        "2027-03-12": {
+            "10:00": _entry(),
+            "10:15": {**empty, "reason": "unknown_flow,no_meter_coverage"},
+            "10:30": {**empty, "reason": "unknown_flow"},
+            "10:45": {**empty, **none, "reason": None},
+            # 11:00 .. 11:45 have no entry at all
+        }
+    }
+    block = _block(data)
+    assert block["quarters_expected"] == 8
+    assert block["quarters_recorded"] == 1
+    assert block["unrecorded_reasons"] == {
+        "unknown_flow": 2,
+        "no_meter_coverage": 1,
+        "unspecified": 1,
+        "no_record": 4,
+    }
+    assert block["quarters_unrecorded"] == 7
+    assert block["quarters_unrecorded"] == (
+        block["quarters_expected"] - block["quarters_recorded"]
+    )
+    # every quarter but the first has an unknown loss
+    assert block["loss_unrecorded_reasons"]["no_record"] == 4
+    assert block["loss_unrecorded_reasons"]["unspecified"] == 2  # 10:00 + 10:45
+
+
+def test_energy_coverage_with_a_gap_and_unknown_reference() -> None:  # AC-2
+    data = {"2027-03-12": {"10:00": _entry(1.0, 0.5), "10:15": _entry(1.0, 0.0)}}
+    history = {
+        "2027-03-12": {
+            "10:00": _hist(2.0),
+            "10:15": _hist(2.0),
+            "10:30": _hist(1.0),
+            "10:45": {"raw_battery_charge_kwh": None},
+        }
+    }
+    block = _block(data, history=history)
+    assert block["energy_reference_kwh"] == pytest.approx(5.0)
+    assert block["energy_gap_kwh"] == pytest.approx(5.0 - 2.5)
+    assert block["energy_coverage_ratio"] == pytest.approx(0.5)
+    # 8 expected quarters, 3 with a reference
+    assert block["energy_reference_quarters_unknown"] == 5
+
+
+def test_energy_figures_none_without_reference() -> None:  # AC-2
+    block = _block({"2027-03-12": {"10:00": _entry()}})
+    assert block["energy_gap_kwh"] is None
+    assert block["energy_coverage_ratio"] is None
+    assert block["field_reasons"]["energy_gap_kwh"] == "no_reference"
+    assert block["field_reasons"]["energy_coverage_ratio"] == "no_reference"
+    assert block["energy_reference_quarters_unknown"] == block["quarters_expected"]
+
+
+def test_new_fields_leave_existing_values_unchanged() -> None:  # AC-3
+    block = _block({"2027-03-12": {"10:00": _entry(), "10:15": _entry()}})
+    assert block["quarters_recorded"] == 2
+    assert block["coverage_ratio"] == round(2 / 8, 4)
+    assert block["grid_charge_kwh"] == pytest.approx(2.0)
+
+
+def test_unreadable_history_does_not_raise() -> None:  # AC-5
+    history = {"2027-03-12": {"bad": _hist(1.0), "10:00": "x"}}
+    block = _block({"2027-03-12": {"10:00": _entry()}}, history=history)
+    assert block["reason"] is None
+    assert block["energy_coverage_ratio"] is None
+
+
+def test_new_soc_reason_codes_and_source_are_counted_correctly() -> None:  # AC-6
+    base = _entry()
+    data = {
+        "2027-03-12": {
+            "10:00": {**base, "loss_dc_kwh": 0.2, "soc_source": "boundary"},
+            "10:15": {**base, "loss_dc_kwh": 0.1, "soc_source": "nearest"},
+            "10:30": {
+                **base,
+                "loss_dc_kwh": None,
+                "soc_source": None,
+                "reason": "unknown_soc_start,unknown_soc_end",
+            },
+            "10:45": {
+                **base,
+                "loss_dc_kwh": None,
+                "soc_source": None,
+                "reason": "unknown_soc_end",
+            },
+        }
+    }
+    block = _block(data)
+    assert block["quarters_recorded"] == 4
+    assert block["loss_quarters_recorded"] == 2
+    assert block["loss_dc_kwh"] == pytest.approx(0.3)
+    assert block["loss_unrecorded_reasons"]["unknown_soc_start"] == 1
+    assert block["loss_unrecorded_reasons"]["unknown_soc_end"] == 2
+    assert "soc_source" not in block

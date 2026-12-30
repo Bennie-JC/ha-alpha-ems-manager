@@ -3719,6 +3719,12 @@ have not sealed yet, and `unsealed_day_reasons` is the instrument that says whic
 A day short of coverage, or lacking prices, stays unsealed rather than being sealed
 on partial evidence.
 
+Net-return sealed days (`SealedDay`) also persist `incomplete_reasons`: minutes of an
+incomplete day per cause (`measurement_gap`, `unpriced_quarter`), written next to
+`incomplete_minutes` in the document and `None` on days sealed before the field. It is
+read only by the `payback_window` diagnostics block; the seal and the payback maths
+ignore it.
+
 `Battery Return` reads only sealed days. No forecast, no planner valuation and no
 day in progress reaches it — which is why it is the one money figure on the
 integration that is purely measured cash.

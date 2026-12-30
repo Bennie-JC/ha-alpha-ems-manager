@@ -124,7 +124,13 @@ def test_net_return_after_wear_is_savings_minus_wear_without_a_plan():
     assert attrs["wear_eur"] == pytest.approx(-1.5)
     assert attrs["sealed_days"] == 3
     assert attrs["unavailable_reason"] is None
-    assert not any(isinstance(v, (dict, list)) for v in attrs.values())
+    # ``<scope>_regimes`` lists (at most two regime names) are intentional since
+    # a0a1ff7 (#5013) and are allowed the same way as in test_six_figures_publish.
+    assert not [
+        k
+        for k, v in attrs.items()
+        if isinstance(v, (dict, list)) and not k.endswith("_regimes")
+    ]
 
 
 def test_savings_sensors_carry_a_level_next_to_days_and_period():
@@ -281,6 +287,50 @@ def test_enough_history_has_a_value_and_no_progress_attributes():
     assert payback_reading(coord, "payback_battery", TODAY).value is not None
     attrs = payback_attributes(coord, "payback_battery", TODAY)
     assert "sample_days" not in attrs and "needed_days" not in attrs
+
+
+@pytest.mark.parametrize("key", ["payback_battery", PAYBACK_TOTAL_KEY])
+@pytest.mark.parametrize("complete", [1, MIN_DAYS - 1])
+def test_insufficient_history_carries_an_explicit_status(key, complete):
+    days = [_day(i) for i in range(complete)]
+    coord = _coordinator(days, config=BATTERY_CONFIG)
+    attrs = payback_attributes(coord, key, TODAY)
+    assert attrs["history_status"] == "insufficient_history"
+    assert attrs["history_days_collected"] == complete
+    assert attrs["history_days_needed"] == MIN_DAYS
+    assert not [k for k in attrs if "month" in k and k.startswith("history")]
+    assert payback_reading(coord, key, TODAY).value is None
+
+
+def test_seasonal_reason_alone_carries_the_history_days():
+    from custom_components.alpha_ems_manager.sensor_provider import (
+        _add_history_status,
+    )
+
+    empty = SimpleNamespace(value=None, reason=REASON_NO_REALISED_BENEFIT)
+    attrs = {"payback_seasonal_reason": "insufficient_history"}
+    _add_history_status(attrs, empty, 7)
+    assert attrs["history_status"] == "insufficient_history"
+    assert (attrs["history_days_collected"], attrs["history_days_needed"]) == (
+        7,
+        MIN_DAYS,
+    )
+    other = {"payback_seasonal_reason": "no_positive_rate"}
+    _add_history_status(other, empty, 7)
+    assert "history_status" not in other
+
+
+def test_a_payback_number_has_no_history_status():
+    coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=BATTERY_CONFIG)
+    for key in ("payback_battery", PAYBACK_TOTAL_KEY):
+        assert payback_reading(coord, key, TODAY).value is not None
+        attrs = payback_attributes(coord, key, TODAY)
+        assert not [k for k in attrs if k.startswith("history_")]
+
+
+def test_the_payback_descriptions_keep_unit_and_device_class():
+    description = PAYBACK_DEVICE_SENSORS["battery"]
+    assert description.native_unit_of_measurement == "y"
 
 
 def test_days_before_the_investment_date_are_left_out():
@@ -1253,3 +1303,41 @@ def test_fallback_day_totals_equal_the_row_net_result():
     assert day.total_eur == pytest.approx(1.75)
     assert day.realized_eur == pytest.approx(1.5)
     assert day.complete is True
+
+
+# --- payback_window diagnostics block (#4937) ---
+
+
+def test_payback_window_complete_days_equal_the_sensor_sample_days():
+    from custom_components.alpha_ems_manager.diagnostics import _payback_window_block
+
+    config = {**BATTERY_CONFIG, "battery_investment_date": "2026-03-04"}
+    days = [_day(i) for i in range(6)]
+    days += [_day(6 + i, complete=False) for i in range(3)]
+    coord = _coordinator(days, config=config)
+    before = (
+        payback_reading(coord, "payback_battery", TODAY),
+        payback_attributes(coord, "payback_battery", TODAY),
+    )
+    block = _payback_window_block(coord)
+    after = (
+        payback_reading(coord, "payback_battery", TODAY),
+        payback_attributes(coord, "payback_battery", TODAY),
+    )
+    assert before == after  # the block never changes the sensor output
+    assert block["complete_days"] == block["sample_days"]
+    assert block["complete_days"] == after[1]["sample_days"] == 3
+    assert block["needed_days"] == after[1]["needed_days"]
+    assert block["invested_on"] == "2026-03-04"
+    assert block["days"][0]["date"] == "2026-03-04"
+    assert len(block["days"]) == 6  # days before the purchase date left out
+
+
+def test_payback_window_caps_at_the_trailing_window():
+    from custom_components.alpha_ems_manager.const import ROI_TRAILING_LONG_DAYS
+    from custom_components.alpha_ems_manager.diagnostics import _payback_window_block
+
+    days = [_day(i) for i in range(ROI_TRAILING_LONG_DAYS + 5)]
+    block = _payback_window_block(_coordinator(days, config=BATTERY_CONFIG))
+    assert block["complete_days"] == ROI_TRAILING_LONG_DAYS
+    assert len(block["days"]) == ROI_TRAILING_LONG_DAYS

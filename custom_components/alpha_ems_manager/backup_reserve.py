@@ -1724,6 +1724,9 @@ class BackupReserveWriter:
             "would_be_worthy": None,
             "reason": "not_evaluated",
             "hold_value_eur": None,
+            "hold_value_eur_old": None,
+            "hold_value_eur_corrected": None,
+            "option_on": None,
             "steers_nothing": True,
         }
 
@@ -1925,6 +1928,9 @@ def would_be_worthy(
     plan_benefit: Any,
     hold_value: Any,
     window_seconds: float,
+    value_old_eur: Any = None,
+    value_corrected_eur: Any = None,
+    option_on: bool = False,
 ) -> dict[str, Any]:
     """The live worthy rule and the same rule with the hold value as a benefit.
 
@@ -1952,6 +1958,9 @@ def would_be_worthy(
         "would_be_worthy": shadow,
         "reason": None if held is not None else "no_hold_value",
         "hold_value_eur": held,
+        "hold_value_eur_old": value_old_eur,
+        "hold_value_eur_corrected": value_corrected_eur,
+        "option_on": bool(option_on),
         "steers_nothing": True,
     }
 

@@ -38,6 +38,7 @@ FIELDS = [
     "soc_start_kwh",
     "soc_end_kwh",
     "loss_dc_kwh",
+    "soc_source",
     "regime",
     "reason",
 ]
@@ -205,8 +206,8 @@ def test_negative_loss_is_kept_unclamped():  # AC-2
     [
         ({"charge_dc_kwh": None}, "no_meter_coverage"),
         ({"discharge_dc_kwh": None}, "unknown_discharge"),
-        ({"soc_start_kwh": None}, "unknown_soc"),
-        ({"soc_end_kwh": None}, "unknown_soc"),
+        ({"soc_start_kwh": None}, "unknown_soc_start"),
+        ({"soc_end_kwh": None}, "unknown_soc_end"),
     ],
 )
 def test_missing_input_gives_none_loss_with_reason(kw, reason):  # AC-2
@@ -218,3 +219,44 @@ def test_missing_input_gives_none_loss_with_reason(kw, reason):  # AC-2
 def test_soc_arguments_are_optional():  # AC-2
     r = _rec(soc_start_kwh=None, soc_end_kwh=None)
     assert r["soc_start_kwh"] is None and r["loss_dc_kwh"] is None
+
+
+def test_is_reason_only_needs_all_four_register_fields_none() -> None:
+    from custom_components.alpha_ems_manager.ems.insight import (
+        battery_flow_allocation as alloc,
+    )
+
+    is_reason_only = alloc.is_reason_only
+    base = {
+        "grid_charge_kwh": None,
+        "pv_charge_kwh": None,
+        "battery_to_grid_kwh": None,
+        "battery_to_house_kwh": None,
+    }
+    assert is_reason_only(base)
+    for name in base:
+        assert not is_reason_only({**base, name: 0.0})
+    assert not is_reason_only(None)
+
+
+def test_no_soc_source_gives_split_reasons_and_never_a_zero_loss():  # AC-3
+    r = _rec(soc_start_kwh=None, soc_end_kwh=None)
+    assert r["loss_dc_kwh"] is None and r["soc_source"] is None
+    assert r["reason"].split(",") == ["unknown_soc_start", "unknown_soc_end"]
+    assert "unknown_soc" not in r["reason"].split(",")
+    only_end = _rec(soc_start_kwh=2.0, soc_end_kwh=None)
+    assert only_end["loss_dc_kwh"] is None
+    assert "unknown_soc_end" in only_end["reason"].split(",")
+    assert "unknown_soc_start" not in only_end["reason"].split(",")
+
+
+def test_soc_source_is_nearest_when_either_boundary_is_nearest():  # AC-1
+    both = _rec(soc_start_kwh=2.0, soc_end_kwh=2.3, soc_start_source="boundary")
+    assert both["soc_source"] == "boundary"
+    near = _rec(
+        soc_start_kwh=2.0,
+        soc_end_kwh=2.3,
+        soc_start_source="boundary",
+        soc_end_source="nearest",
+    )
+    assert near["soc_source"] == "nearest" and near["loss_dc_kwh"] is not None

@@ -204,3 +204,40 @@ async def test_disable_with_a_timed_out_write_still_unloads(
     hass.services.async_register("water_heater", "set_temperature", slow)
     await _unload(hass, setup_integration, boiler, monkeypatch, disable=True)
     assert setup_integration.state.name == "NOT_LOADED"
+
+
+# --- yield-window history (#4905) -------------------------------------------
+
+
+def test_yield_windows_round_trip_and_legacy_payload() -> None:
+    state = BoilerWriteState()
+    state.note_yield_open(NOW)
+    state.note_yield_close(NOW + timedelta(hours=4))
+    state.note_yield_open(NOW + timedelta(days=1))
+    later = NOW + timedelta(days=2)
+    fresh = BoilerWriteState()
+    fresh.restore(state.snapshot(), later)  # no write stored: windows still load
+    assert fresh.yield_windows == state.yield_windows
+    assert fresh.yield_windows_7d(later) == 2
+    assert fresh.yield_windows[1]["close"] is None
+    legacy = BoilerWriteState()
+    assert legacy.restore(
+        {"last_written_c": 50.0, "last_written_at": NOW.isoformat()}, later
+    )
+    assert legacy.yield_windows == [] and legacy.yield_windows_7d(later) == 0
+    junk = BoilerWriteState()
+    junk.restore({"yield_windows": [{"open": "x"}, 5, {"close": None}]}, later)
+    assert junk.yield_windows == []
+    assert BoilerWriteState().snapshot() == {}
+
+
+def test_yield_windows_are_capped_and_pruned_to_seven_days() -> None:
+    state = BoilerWriteState()
+    for i in range(60):
+        state.note_yield_open(NOW + timedelta(minutes=i))
+    assert len(state.yield_windows) == 50
+    assert state.yield_windows[0]["open"] == (NOW + timedelta(minutes=10)).isoformat()
+    state.note_yield_open(NOW + timedelta(days=8))
+    assert len(state.yield_windows) == 1
+    assert state.yield_windows_7d(NOW + timedelta(days=8)) == 1
+    assert state.yield_windows_7d(NOW + timedelta(days=16)) == 0

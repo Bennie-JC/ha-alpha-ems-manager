@@ -16,6 +16,9 @@ publications is dropped first and `truncated` is set on their targets.
 | `plan_publications.limit` | int | Maximum number of kept publications. |
 | `plan_publications.rows_limit` | int | Maximum number of plan rows (and quarters per target). |
 | `plan_publications.plan_rows` | list | Plan rows of the newest publication. |
+| `plan_publications.order` | string | Order of `publications`: `oldest_first`. |
+| `plan_publications.plan_rows_publication_index` | int or null | Index in `publications` of the entry the `plan_rows` belong to (the newest); null when empty. |
+| `plan_publications.plan_rows_digest` | string or null | Digest of that publication; null when empty. |
 | `plan_publications.plan_rows[].start` | string | Row start time (ISO). |
 | `plan_publications.plan_rows[].action` | string | Planned action of the row. |
 | `plan_publications.plan_rows[].battery_kw` | number | Planned battery power. |

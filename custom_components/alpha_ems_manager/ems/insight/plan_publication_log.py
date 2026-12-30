@@ -107,6 +107,7 @@ class PlanPublicationLog:
     def __init__(self) -> None:
         self._entries: deque[dict[str, Any]] = deque(maxlen=PUBLICATION_LIMIT)
         self._plan_rows: list[dict[str, Any]] = []
+        self._plan_rows_digest: str | None = None
 
     def record(self, now: Any, targets: Any, plan_rows: Any) -> bool:
         """Append a publication unless it equals the last one. Never raises."""
@@ -125,6 +126,7 @@ class PlanPublicationLog:
                 }
             )
             self._plan_rows = rows
+            self._plan_rows_digest = digest
             return True
         except Exception:
             return False
@@ -141,6 +143,13 @@ class PlanPublicationLog:
             "rows_limit": PLAN_ROWS_LIMIT,
             "plan_rows": list(self._plan_rows),
             "publications": publications,
+            # plan_rows always belong to the newest publication; the ring is
+            # listed oldest first. Index points into "publications".
+            "order": "oldest_first",
+            "plan_rows_publication_index": (
+                len(publications) - 1 if publications else None
+            ),
+            "plan_rows_digest": self._plan_rows_digest,
         }
         # Over budget: drop quarter detail of the oldest publications first, so
         # the newest keep theirs and the publication count stays intact.

@@ -19,6 +19,10 @@ from custom_components.alpha_ems_manager.const import (
     POST_STOP_PEAK_WINDOW_S,
 )
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+from custom_components.alpha_ems_manager.ems.execution.decision import (
+    HOLD_NOT_EXECUTABLE,
+    QuarterDecision,
+)
 
 T0 = datetime(2026, 12, 28, 3, 16, 5, tzinfo=UTC)
 SIGN_CONVENTION = {"battery": "negative_is_charge", "grid": "positive_is_import"}
@@ -272,7 +276,7 @@ def test_stop_record_keeps_its_fields_plus_kind() -> None:
     stop(c)
     run_incident(c)
     [rec] = c.post_stop_peak
-    assert set(rec) == STOP_FIELDS | {"kind", "flag"}
+    assert set(rec) == STOP_FIELDS | {"kind", "flag", *NEW_KEYS}
     assert rec["kind"] == "stop"
 
 
@@ -391,3 +395,223 @@ def test_stop_record_margin_is_none_when_inputs_are_unknown_or_broken() -> None:
         "stop": None,
         "start": 50.0,
     }
+
+
+NEW_KEYS = (
+    "stop_kind",
+    "battery_w_at_stop",
+    "grid_w_at_stop",
+    "seconds_stop_to_peak",
+    "seconds_stop_to_cleanup",
+    "cleanup_kind",
+    "battery_covers_load",
+)
+
+
+def _decision(action, hold_reason=None, start=None):
+    return QuarterDecision(
+        start=start or coordinator_module.containing_quarter_start(T0),
+        action=action,
+        power_kw=0.0,
+        reason=None,
+        purchase_class=None,
+        floor_kwh=0.0,
+        plan_id="p",
+        hold_reason=hold_reason,
+    )
+
+
+def _live(c, decisions, source=None):
+    c.ems_live = SimpleNamespace(
+        source=coordinator_module.SOURCE_LP if source is None else source,
+        quarter_decisions=decisions,
+    )
+
+
+@pytest.mark.parametrize(
+    ("reason", "kind"),
+    [
+        ("deadman_not_refreshed", "deadman_expiry"),
+        ("quarter_decision_hold", "quarter_decision"),
+        ("plan_end", "own_enable_off"),
+        (None, "own_enable_off"),
+    ],
+)
+def test_stop_kind_from_reason(reason, kind) -> None:
+    """AC-1."""
+    c = make()
+    c._open_post_stop_peak(T0, reason, "row", -1.8, 0.4)
+    assert c._post_stop_pending["stop_kind"] == kind
+    assert coordinator_module._post_stop_kind(reason) == kind
+
+
+def test_start_record_has_none_of_the_new_keys() -> None:
+    """AC-1: a start record is unchanged."""
+    c = make()
+    c._open_post_start_peak(T0, -1.8, 0.4)
+    rec = c._post_start_pending
+    assert all(k not in rec for k in NEW_KEYS)
+
+
+def test_stop_time_powers_are_signed_in_record_convention() -> None:
+    """AC-2: charge 2300 W is -2300, import 2400 W is +2400, export negative."""
+    c = make()
+    c.series.update(battery=-2300.0, grid=2400.0)
+    stop(c)
+    rec = c._post_stop_pending
+    assert rec["battery_w_at_stop"] == -2300.0
+    assert rec["grid_w_at_stop"] == 2400.0
+    c2 = make()
+    c2.series.update(battery=800.0, grid=-1500.0)
+    stop(c2)
+    assert c2._post_stop_pending["battery_w_at_stop"] == 800.0
+    assert c2._post_stop_pending["grid_w_at_stop"] == -1500.0
+
+
+def test_stop_time_powers_none_when_readings_missing_or_raise() -> None:
+    """AC-2: a missing or failing reading gives None and nothing raises."""
+    c = make()
+    c.series.update(battery=None, grid=None)
+    stop(c)
+    rec = c._post_stop_pending
+    assert rec["battery_w_at_stop"] is None and rec["grid_w_at_stop"] is None
+    c2 = make()
+
+    def boom():
+        raise RuntimeError("x")
+
+    c2._canonical_battery_power_w = boom
+    c2._read_power = lambda entity: boom()
+    stop(c2)
+    assert c2._post_stop_pending["battery_w_at_stop"] is None
+    assert c2._post_stop_pending["grid_w_at_stop"] is None
+    assert c2._post_stop_pending["stop_kind"] == "own_enable_off"
+
+
+def test_seconds_stop_to_peak_aliases_t_max_discharge() -> None:
+    """AC-3: alias set at close; the old fields keep their values."""
+    c = make()
+    stop(c)
+    run_incident(c)
+    [rec] = c.post_stop_peak
+    assert rec["seconds_stop_to_peak"] == rec["t_max_discharge_s"]
+    assert rec["seconds_stop_to_peak"] == pytest.approx(3, abs=1)
+    assert rec["flag"] == "post_stop_discharge_spike"
+    assert rec["max_battery_discharge_w"] == pytest.approx(11000, abs=1)
+    assert rec["discharge_wh_over_load"] == pytest.approx(29.4, rel=0.1)
+    assert rec["export_wh"] == pytest.approx(27.8, rel=0.1)
+
+
+def test_seconds_stop_to_peak_none_when_never_set() -> None:
+    c = make()
+    stop(c)
+    c._close_post_stop_peak(T0 + timedelta(seconds=40), kind="stop")
+    assert c.post_stop_peak[0]["seconds_stop_to_peak"] is None
+
+
+@pytest.mark.parametrize(
+    ("decision", "expected"),
+    [
+        (_decision("self_consume"), True),
+        (_decision("hold"), True),
+        (_decision("self_consume", HOLD_NOT_EXECUTABLE), True),
+        (_decision("charge"), False),
+        (_decision("discharge"), False),
+        (_decision("export"), False),
+    ],
+)
+def test_battery_covers_load_by_action(decision, expected) -> None:
+    """AC-5."""
+    c = make()
+    _live(c, (decision,))
+    stop(c)
+    assert c._post_stop_pending["battery_covers_load"] is expected
+
+
+def test_battery_covers_load_unknown_cases() -> None:
+    """AC-5: non-LP source, missing decisions, no decision at the stop time."""
+    d = _decision("self_consume")
+    for live in (
+        SimpleNamespace(source="other", quarter_decisions=(d,)),
+        SimpleNamespace(source=coordinator_module.SOURCE_LP, quarter_decisions=None),
+        SimpleNamespace(source=coordinator_module.SOURCE_LP, quarter_decisions=[d]),
+        SimpleNamespace(
+            source=coordinator_module.SOURCE_LP,
+            quarter_decisions=(_decision("charge", start=T0 + timedelta(hours=2)),),
+        ),
+    ):
+        c = make()
+        c.ems_live = live
+        stop(c)
+        assert c._post_stop_pending["battery_covers_load"] is None
+    c = make()  # no ems_live at all
+    stop(c)
+    assert c._post_stop_pending["battery_covers_load"] is None
+
+
+def test_option_off_creates_no_record_and_no_stamp() -> None:
+    """AC-8."""
+    c = make(option=False)
+    stop(c)
+    c._stamp_post_stop_cleanup(T0, T0 + timedelta(seconds=60), "full")
+    assert c._post_stop_pending is None and c.post_stop_peak == []
+
+
+def test_stamp_on_pending_record() -> None:
+    """AC-4: a cleanup while the record is open stamps the pending record."""
+    c = make()
+    stop(c)
+    c._stamp_post_stop_cleanup(T0, T0 + timedelta(seconds=12.34), "full")
+    assert c._post_stop_pending["seconds_stop_to_cleanup"] == 12.3
+    assert c._post_stop_pending["cleanup_kind"] == "full"
+    run_incident(c)
+    [rec] = c.post_stop_peak  # survives the close
+    assert rec["seconds_stop_to_cleanup"] == 12.3 and rec["cleanup_kind"] == "full"
+
+
+def test_stamp_on_closed_record_and_none_without_cleanup() -> None:
+    """AC-4: a late cleanup stamps the closed record; none leaves None."""
+    c = make()
+    stop(c)
+    run_incident(c)
+    [rec] = c.post_stop_peak
+    assert rec["seconds_stop_to_cleanup"] is None and rec["cleanup_kind"] is None
+    c._stamp_post_stop_cleanup(T0, T0 + timedelta(seconds=60), "reduced")
+    [rec] = c.post_stop_peak
+    assert rec["seconds_stop_to_cleanup"] == 60.0
+    assert rec["cleanup_kind"] == "reduced"
+
+
+def test_stamp_matches_stop_at_and_first_stamp_wins() -> None:
+    """AC-4: an earlier stop's cleanup never stamps a later stop's record."""
+    c = make()
+    stop(c)
+    t1 = T0 + timedelta(seconds=45)
+    stop(c, at=t1)  # closes the first record, opens the second
+    c._stamp_post_stop_cleanup(T0, T0 + timedelta(seconds=50), "full")
+    first, second = c.post_stop_peak[0], c._post_stop_pending
+    assert first["seconds_stop_to_cleanup"] == 50.0
+    assert second["seconds_stop_to_cleanup"] is None
+    c._stamp_post_stop_cleanup(T0, T0 + timedelta(seconds=90), "reduced")
+    assert c.post_stop_peak[0]["seconds_stop_to_cleanup"] == 50.0
+    assert c.post_stop_peak[0]["cleanup_kind"] == "full"
+    c._stamp_post_stop_cleanup(t1, t1 + timedelta(seconds=5), "full")
+    assert c._post_stop_pending["seconds_stop_to_cleanup"] == 5.0
+
+
+def test_stamp_never_raises() -> None:
+    c = make()
+    c._post_stop_peaks = [None]
+    c._stamp_post_stop_cleanup(T0, T0, "full")
+
+
+def test_new_keys_pass_through_diagnostics() -> None:
+    """The diagnostics block publishes the new keys."""
+    c = make()
+    c.series.update(battery=-2300.0, grid=2400.0)
+    stop(c)
+    run_incident(c)
+    shell = SimpleNamespace(control_report=None, post_stop_peak=c.post_stop_peak)
+    [item] = diagnostics_module._execution_block(shell)["post_stop_peak"]
+    assert all(k in item for k in NEW_KEYS)
+    assert item["battery_w_at_stop"] == -2300.0

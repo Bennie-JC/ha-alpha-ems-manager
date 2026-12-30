@@ -25,6 +25,7 @@ Back to the [project page](../../README.md) (Dutch).
 | [Diagnostics](diagnostics.md) | Why did Alpha EMS do that? |
 | [Learning limits](learning-limits.md) | The bounds and fallbacks of every learner |
 | [Troubleshooting](troubleshooting.md) | Common problems |
+| [Boiler hardware confirmation](boiler-hardware-confirmation.md) | One-shot check of the boiler set-point write |
 
 ## Where do I start?
 

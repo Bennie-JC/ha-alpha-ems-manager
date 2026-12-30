@@ -68,6 +68,7 @@ def test_admission_refusal_of_a_net_export_is_recorded_once() -> None:
         "kind": "export_not_armed",
         "quarter_start": START.isoformat(),
         "reason": ADMISSION_REFUSED_INTENT_NOT_EXECUTABLE,
+        "reasons": ADMISSION_REFUSED_INTENT_NOT_EXECUTABLE,
         "source": "admission",
         "first_seen": NOW.isoformat(),
     }
@@ -321,3 +322,288 @@ async def test_admission_hook_fires_through_a_real_refresh(
 def live_surface(hass: HomeAssistant, control_surface: None) -> LiveSurface:
     """Return a control surface that responds to writes."""
     return LiveSurface(hass)
+
+
+# -- partial delivery, planned/realised kWh, all reasons (#4915, shadow) --------
+
+
+async def _finish_export(
+    hass, config_data, frank, live_surface, *, target, realised, admission=None
+):
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    quarter = quarter_at(
+        10,
+        45,
+        intent=EXECUTION_INTENT_NET_EXPORT,
+        battery=0.0,
+        authorised=0.0,
+        export=target,
+    )
+    install(coordinator, quarter)
+    coordinator._quarter_grid_export_kwh = realised
+    coordinator._admission_refusal = admission
+    coordinator._record_completed_quarter(quarter, "expired")
+    return coordinator, quarter
+
+
+@pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
+async def test_partial_delivery_is_recorded_with_both_kwh_figures(
+    hass, config_data, source_entities, frank, live_surface
+) -> None:
+    """AC-1."""
+    coordinator, quarter = await _finish_export(
+        hass, config_data, frank, live_surface, target=1.2, realised=0.3
+    )
+    record = coordinator._export_refusals[quarter.quarter_start.isoformat()]
+    assert record["kind"] == "export_not_armed"
+    assert record["reason"] == "export_undelivered"
+    assert record["planned_kwh"] == 1.2
+    assert record["realised_kwh"] == 0.3
+
+
+@pytest.mark.parametrize("realised", [1.2, 1.195, 1.19])
+@pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
+async def test_a_delivered_quarter_gets_no_record(
+    hass, config_data, source_entities, frank, live_surface, realised
+) -> None:
+    """AC-2: within METER_AUDIT_TOLERANCE_KWH of the target (0.01) is delivered."""
+    coordinator, _ = await _finish_export(
+        hass, config_data, frank, live_surface, target=1.2, realised=realised
+    )
+    assert coordinator._export_refusals == {}
+
+
+@pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
+async def test_zero_delivery_keeps_the_code_and_adds_the_kwh(
+    hass, config_data, source_entities, frank, live_surface
+) -> None:
+    """AC-3."""
+    coordinator, quarter = await _finish_export(
+        hass, config_data, frank, live_surface, target=1.2, realised=0.0
+    )
+    record = coordinator._export_refusals[quarter.quarter_start.isoformat()]
+    assert record["reason"] == "export_undelivered"
+    assert record["reasons"] == "export_undelivered"
+    assert record["planned_kwh"] == 1.2
+    assert record["realised_kwh"] == 0.0
+
+
+@pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
+async def test_an_earlier_refusal_stays_the_reason_and_reasons_has_both(
+    hass, config_data, source_entities, frank, live_surface
+) -> None:
+    """AC-4: first code stays ``reason``; both in ``reasons``, no duplicates."""
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    quarter = quarter_at(
+        10,
+        45,
+        intent=EXECUTION_INTENT_NET_EXPORT,
+        battery=0.0,
+        authorised=0.0,
+        export=1.2,
+    )
+    install(coordinator, quarter)
+    coordinator._note_export_refusal(
+        quarter.quarter_start, ADMISSION_REFUSED_ABANDONED, "admission", NOW
+    )
+    coordinator._quarter_grid_export_kwh = 0.0
+    coordinator._admission_refusal = None
+    coordinator._record_completed_quarter(quarter, "expired")
+    # A second finish (duplicate call) adds nothing.
+    coordinator._record_completed_quarter(quarter, "expired")
+    record = coordinator._export_refusals[quarter.quarter_start.isoformat()]
+    assert record["reason"] == ADMISSION_REFUSED_ABANDONED
+    assert record["reasons"] == f"{ADMISSION_REFUSED_ABANDONED},export_undelivered"
+
+
+def test_reasons_are_bounded() -> None:
+    coordinator = _coordinator()
+    for index in range(20):
+        coordinator._note_export_refusal(START, f"r{index}", "export_gate", NOW)
+    record = coordinator._export_refusals[START.isoformat()]
+    assert record["reason"] == "r0"
+    assert (
+        len(record["reasons"].split(","))
+        == coordinator_module.EXPORT_REFUSAL_REASONS_MAX
+    )
+
+
+def test_new_fields_survive_the_real_save_and_restore() -> None:
+    """AC-5: through sanitise_diagnostics_counters and the counters block."""
+    store = _FakeStore()
+    first = _counters_coordinator(store)
+    first._note_export_refusal(START, "admission_abandoned", "admission", NOW)
+    first._note_export_refusal(
+        START,
+        "export_undelivered",
+        "quarter_end",
+        NOW,
+        planned_kwh=1.2,
+        realised_kwh=0.3,
+    )
+    block = sanitise_diagnostics_counters(first._diagnostics_counters_block())
+    store.diagnostics_counters = block
+    saved = block["export_refusals"][0]
+    assert saved["reasons"] == "admission_abandoned,export_undelivered"
+    assert saved["planned_kwh"] == 1.2 and saved["realised_kwh"] == 0.3
+
+    second = _counters_coordinator(store)
+    second._restore_diagnostics_counters()
+    assert second._export_refusals == first._export_refusals
+
+    # An old record without the new keys restores without error and can be extended.
+    old = {
+        "kind": "export_not_armed",
+        "quarter_start": START.isoformat(),
+        "reason": "x",
+        "source": "admission",
+        "first_seen": NOW.isoformat(),
+    }
+    store.diagnostics_counters = {"day": None, "export_refusals": [old]}
+    third = _counters_coordinator(store)
+    third._restore_diagnostics_counters()
+    assert third._export_refusals[START.isoformat()]["reason"] == "x"
+    third._note_export_refusal(START, "y", "quarter_end", NOW, planned_kwh=1.0)
+    assert third._export_refusals[START.isoformat()]["reasons"] == "y"
+
+
+# --- planned export quarters that never opened as net_export (#4916, shadow) ---
+
+PLANNED_KWH = 0.5
+
+
+def _lp_view(exporting: bool = True) -> Any:
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.optimizer.result import (
+        ObjectiveBreakdown,
+        PlanResult,
+        StepPlan,
+    )
+    from custom_components.alpha_ems_manager.ems_plan_view import LpPlanView
+
+    anchor = datetime(2026, 12, 9, 10, 0, tzinfo=UTC)
+    step = (
+        StepPlan(0, 0.0, PLANNED_KWH, 0.0, 1.0, 0.0, 0.0, 0.0, 5.0, 0.0)
+        if exporting
+        else StepPlan(0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 5.0, 0.0)
+    )
+    plan = PlanResult(
+        "optimal", 0.0, ObjectiveBreakdown(0, 0, 0, 0, 0, 0), (step,), 5.0, 0.0, 0.0
+    )
+    return anchor, LpPlanView(
+        anchor=anchor,
+        step_h=0.25,
+        plan=plan,
+        import_price=(0.2,),
+        export_price=(0.05,),
+        load_kwh=(0.1,),
+        pv_kwh=(0.0,),
+        soc0_kwh=3.0,
+    )
+
+
+def _no_row_coordinator(
+    *, exporting: bool = True, intent: str | None = None, quarter_intent=None
+) -> tuple[Any, Any]:
+    anchor, view = _lp_view(exporting)
+    coordinator = _coordinator()
+    coordinator.config = SimpleNamespace(allow_grid_charging=True)
+    coordinator.lp_plan_view = lambda: view
+    coordinator._quarter = (
+        None if quarter_intent is None else SimpleNamespace(intent=quarter_intent)
+    )
+    coordinator._plan = (
+        None
+        if intent is None
+        else SimpleNamespace(intent=intent, row_covering=lambda now: object())
+    )
+    return coordinator, anchor + timedelta(minutes=7)
+
+
+def test_not_opened_is_recorded_once_with_planned_and_zero_realised() -> None:
+    """AC-1: no schedule row at all."""
+    coordinator, now = _no_row_coordinator()
+    coordinator._note_planned_export_without_row(now)
+    coordinator._note_planned_export_without_row(now + timedelta(minutes=1))
+    assert len(coordinator._export_refusals) == 1
+    record = next(iter(coordinator._export_refusals.values()))
+    assert record["kind"] == "export_not_armed"
+    assert record["reason"] == record["reasons"] == const.EXPORT_NOT_ARMED_NOT_OPENED
+    assert record["planned_kwh"] == PLANNED_KWH
+    assert record["realised_kwh"] == 0.0
+
+
+def test_intent_changed_names_the_other_intent() -> None:
+    """AC-2: the schedule has a row, with another intent (a hold quarter runs)."""
+    coordinator, now = _no_row_coordinator(intent="hold", quarter_intent="hold")
+    coordinator._note_planned_export_without_row(now)
+    coordinator._note_planned_export_without_row(now)
+    assert len(coordinator._export_refusals) == 1
+    record = next(iter(coordinator._export_refusals.values()))
+    assert record["reason"] == const.EXPORT_NOT_ARMED_INTENT_CHANGED
+    assert record["intent"] == "hold"
+    assert record["planned_kwh"] == PLANNED_KWH
+
+
+def test_an_earlier_reason_stays_first_and_the_new_code_is_appended_once() -> None:
+    """AC-3."""
+    coordinator, now = _no_row_coordinator()
+    start = _lp_view()[0]
+    coordinator._note_export_refusal(start, "admission_abandoned", "admission", now)
+    coordinator._note_planned_export_without_row(now)
+    coordinator._note_planned_export_without_row(now)
+    record = coordinator._export_refusals[start.isoformat()]
+    assert record["reason"] == "admission_abandoned"
+    assert record["reasons"] == "admission_abandoned,not_opened"
+
+
+def test_no_record_without_planned_export_or_when_net_export_opened() -> None:
+    """AC-5."""
+    coordinator, now = _no_row_coordinator(exporting=False)
+    coordinator._note_planned_export_without_row(now)
+    assert coordinator._export_refusals == {}
+    opened, now = _no_row_coordinator(
+        intent=EXECUTION_INTENT_NET_EXPORT, quarter_intent=EXECUTION_INTENT_NET_EXPORT
+    )
+    opened._note_planned_export_without_row(now)
+    assert opened._export_refusals == {}
+
+
+def test_a_failing_plan_view_never_raises() -> None:
+    coordinator, now = _no_row_coordinator()
+
+    def boom() -> Any:
+        raise RuntimeError("x")
+
+    coordinator.lp_plan_view = boom
+    coordinator._note_planned_export_without_row(now)
+    assert coordinator._export_refusals == {}
+
+
+def test_refresh_executing_quarter_files_the_record_through_the_call_site() -> None:
+    coordinator, now = _no_row_coordinator()
+    coordinator._admission_abandoned = lambda plan: False
+    coordinator._note_planned_charge_without_row = lambda n: None
+    coordinator._refresh_executing_quarter(now)
+    assert [r["reason"] for r in coordinator._export_refusals.values()] == [
+        "not_opened"
+    ]
+
+
+def test_merged_reasons_survive_the_real_save_and_restore() -> None:
+    """AC-4."""
+    store = _FakeStore()
+    first = _counters_coordinator(store)
+    first._note_export_refusal(START, "admission_abandoned", "admission", NOW)
+    first._note_export_refusal(
+        START, "intent_changed", "intent_changed", NOW, planned_kwh=0.5, intent="hold"
+    )
+    block = sanitise_diagnostics_counters(first._diagnostics_counters_block())
+    store.diagnostics_counters = block
+    saved = block["export_refusals"][0]
+    assert saved["reasons"] == "admission_abandoned,intent_changed"
+    assert saved["intent"] == "hold"
+    second = _counters_coordinator(store)
+    second._restore_diagnostics_counters()
+    assert second._export_refusals == first._export_refusals

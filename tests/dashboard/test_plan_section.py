@@ -151,6 +151,7 @@ def test_upcoming_template_uses_the_attributes_of_the_sensor_code():
         generator.PLAN_STEP_MINUTES_ATTR,
         generator.PLAN_QUARTERS_ATTR,
         generator.PLAN_RESERVE_ATTR,
+        "reserve_readback_pct",
     }
     assert "soc_pct" in used
     assert generator.PLAN_RESERVE_ATTR in attributes
@@ -180,8 +181,12 @@ def test_decision_template_uses_the_explanation_attributes_of_the_code():
 
 def _render(template, entity_states):
     env = Environment()
-    env.globals["states"] = lambda e: entity_states[e]["state"]
-    env.globals["state_attr"] = lambda e, a: entity_states[e]["attrs"].get(a)
+    # A missing entity reads as in Home Assistant: no state attribute.
+    missing = {"state": "unknown", "attrs": {}}
+    env.globals["states"] = lambda e: entity_states.get(e, missing)["state"]
+    env.globals["state_attr"] = lambda e, a: entity_states.get(e, missing)["attrs"].get(
+        a
+    )
     env.globals["as_timestamp"] = lambda v: v
     env.globals["now"] = lambda: 0
     env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
@@ -266,7 +271,7 @@ def test_upcoming_shows_soc_and_reserve_only_when_numbers(action, soc, reserve):
     out = _render(_plan_section()[1]["content"], _soc_states(soc, reserve, action))
     assert "None" not in out
     assert ("expected SoC 55 %" in out) == (soc is not None and action != "hold")
-    assert ("Reserve:** 30 %" in out) == (reserve is not None)
+    assert ("Plan floor:** 30 %" in out) == (reserve is not None)
 
 
 def test_upcoming_template_without_series_shows_the_empty_text():
@@ -501,8 +506,10 @@ def test_upcoming_shows_self_consume_from_real_lp_series_rows():
 
     env = Environment()
     states = {PLAN: {"state": "3", "attrs": {"quarters": rows, "step_minutes": 15}}}
-    env.globals["states"] = lambda e: states[e]["state"]
-    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["states"] = lambda e: states.get(e, {"state": "unknown"})["state"]
+    env.globals["state_attr"] = lambda e, a: states.get(e, {"attrs": {}})["attrs"].get(
+        a
+    )
     env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
     env.globals["now"] = lambda: anchor.isoformat()
     env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
@@ -563,8 +570,10 @@ def test_upcoming_shows_a_modelled_hold_from_real_lp_series_rows():
 
     env = Environment()
     states = {PLAN: {"state": "2", "attrs": {"quarters": rows, "step_minutes": 15}}}
-    env.globals["states"] = lambda e: states[e]["state"]
-    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["states"] = lambda e: states.get(e, {"state": "unknown"})["state"]
+    env.globals["state_attr"] = lambda e, a: states.get(e, {"attrs": {}})["attrs"].get(
+        a
+    )
     env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
     env.globals["now"] = lambda: anchor.isoformat()
     env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
@@ -635,8 +644,10 @@ def test_upcoming_card_follows_the_reserve_covered_row_from_real_rows(reserve):
 
     env = Environment()
     states = {PLAN: {"state": "2", "attrs": {"quarters": rows, "step_minutes": 15}}}
-    env.globals["states"] = lambda e: states[e]["state"]
-    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["states"] = lambda e: states.get(e, {"state": "unknown"})["state"]
+    env.globals["state_attr"] = lambda e, a: states.get(e, {"attrs": {}})["attrs"].get(
+        a
+    )
     env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
     env.globals["now"] = lambda: anchor.isoformat()
     env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
@@ -698,8 +709,10 @@ def test_upcoming_card_with_real_rows_of_a_smoothed_and_an_overlaid_quarter():
 
     env = Environment()
     states = {PLAN: {"state": "4", "attrs": {"quarters": rows, "step_minutes": 15}}}
-    env.globals["states"] = lambda e: states[e]["state"]
-    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["states"] = lambda e: states.get(e, {"state": "unknown"})["state"]
+    env.globals["state_attr"] = lambda e, a: states.get(e, {"attrs": {}})["attrs"].get(
+        a
+    )
     env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
     env.globals["now"] = lambda: anchor.isoformat()
     env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
@@ -790,8 +803,10 @@ def test_upcoming_renders_a_margin_capped_charge_from_real_lp_series_rows():
     assert [r["battery_kw"] for r in rows] == [9.5, 9.5]
     env = Environment()
     states = {PLAN: {"state": "2", "attrs": {"quarters": rows, "step_minutes": 15}}}
-    env.globals["states"] = lambda e: states[e]["state"]
-    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["states"] = lambda e: states.get(e, {"state": "unknown"})["state"]
+    env.globals["state_attr"] = lambda e, a: states.get(e, {"attrs": {}})["attrs"].get(
+        a
+    )
     env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
     env.globals["now"] = lambda: anchor.isoformat()
     env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
@@ -810,8 +825,10 @@ def test_upcoming_finds_the_natural_deficit_block_in_real_lp_series_rows():
     assert [r["action"] for r in rows] == ["self_consume", "charge", "hold"]
     env = Environment()
     states = {PLAN: {"state": "3", "attrs": {"quarters": rows, "step_minutes": 15}}}
-    env.globals["states"] = lambda e: states[e]["state"]
-    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["states"] = lambda e: states.get(e, {"state": "unknown"})["state"]
+    env.globals["state_attr"] = lambda e, a: states.get(e, {"attrs": {}})["attrs"].get(
+        a
+    )
     env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
     env.globals["now"] = lambda: ANCHOR.astimezone(UTC).isoformat()
     env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
@@ -845,6 +862,11 @@ def test_fallback_card_is_gated_on_unconfirmed_tariffs_and_names_the_fields():
     assert card["title"] == TITLES["en"]["card_fallback_active"]
 
 
+def test_fallback_card_titles_are_neutral():
+    assert TITLES["nl"]["card_fallback_active"] == "Veilige terugvalstand"
+    assert TITLES["en"]["card_fallback_active"] == "Safe fallback"
+
+
 def test_fallback_card_texts_exist_in_en_and_nl():
     for key in (
         "card_fallback_active",
@@ -852,6 +874,7 @@ def test_fallback_card_texts_exist_in_en_and_nl():
         "fallback_label_status",
         "fallback_label_reasons",
         "fallback_label_behaviour",
+        "fallback_inactive_text",
     ):
         assert TITLES["en"][key] and TITLES["nl"][key]
         assert TITLES["nl"][key] != TITLES["en"][key]
@@ -879,7 +902,23 @@ def test_fallback_card_renders_only_while_tariffs_are_unconfirmed():
     assert TITLES["en"]["fallback_active_text"] in shown
     assert "unconfirmed_supplier_profile, x" in shown
     assert "missing" in shown and "block_arbitrage" in shown
-    assert _render_fallback({"tariffs_confirmed": True}) == ""
+    # AC-1: confirmed tariffs render the status line, never an empty body.
+    confirmed = _render_fallback({"tariffs_confirmed": True})
+    assert confirmed == TITLES["en"]["fallback_inactive_text"]
+    assert confirmed == "Not active: the tariffs are confirmed."
+
+
+def test_fallback_card_nl_status_line_when_tariffs_confirmed():
+    from custom_components.alpha_ems_manager.dashboard.generator import _fallback_card
+
+    card = _fallback_card("sensor.x", lambda k: TITLES["nl"][k])
+    out = (
+        Environment()
+        .from_string(card["content"])
+        .render(state_attr=lambda _e, n: {"tariffs_confirmed": True}.get(n))
+    )
+    assert out.strip() == "Niet actief: de tarieven zijn bevestigd."
+    assert card["title"] == "Veilige terugvalstand"
 
 
 def test_decision_attributes_carry_the_gate_fields_json_serialisable():
@@ -948,8 +987,10 @@ def test_upcoming_shows_a_sub_minimum_export_as_self_consume_from_real_rows():
 
     env = Environment()
     states = {PLAN: {"state": "2", "attrs": {"quarters": rows, "step_minutes": 15}}}
-    env.globals["states"] = lambda e: states[e]["state"]
-    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["states"] = lambda e: states.get(e, {"state": "unknown"})["state"]
+    env.globals["state_attr"] = lambda e, a: states.get(e, {"attrs": {}})["attrs"].get(
+        a
+    )
     env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
     env.globals["now"] = lambda: anchor.isoformat()
     env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
@@ -1027,8 +1068,10 @@ def test_upcoming_shows_a_floor_limited_row_from_real_lp_series_rows():
     ]
     env = Environment()
     states = {PLAN: {"state": "4", "attrs": {"quarters": rows, "step_minutes": 15}}}
-    env.globals["states"] = lambda e: states[e]["state"]
-    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["states"] = lambda e: states.get(e, {"state": "unknown"})["state"]
+    env.globals["state_attr"] = lambda e, a: states.get(e, {"attrs": {}})["attrs"].get(
+        a
+    )
     env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
     env.globals["now"] = lambda: anchor.isoformat()
     env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
@@ -1063,8 +1106,10 @@ def _render_cards(quarters, now, step=15):
         PLAN: {"state": "1", "attrs": {"quarters": quarters, "step_minutes": step}},
     }
     env = Environment()
-    env.globals["states"] = lambda e: states[e]["state"]
-    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["states"] = lambda e: states.get(e, {"state": "unknown"})["state"]
+    env.globals["state_attr"] = lambda e, a: states.get(e, {"attrs": {}})["attrs"].get(
+        a
+    )
     env.globals["as_timestamp"] = _as_timestamp
     env.globals["now"] = lambda: now
     env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
@@ -1350,8 +1395,10 @@ def _render_upcoming(rows, language="en"):
 
     env = Environment()
     states = {PLAN: {"state": "x", "attrs": {"quarters": rows, "step_minutes": 15}}}
-    env.globals["states"] = lambda e: states[e]["state"]
-    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["states"] = lambda e: states.get(e, {"state": "unknown"})["state"]
+    env.globals["state_attr"] = lambda e, a: states.get(e, {"attrs": {}})["attrs"].get(
+        a
+    )
     env.globals["as_timestamp"] = lambda v: (
         datetime.fromisoformat(v).timestamp() if isinstance(v, str) else v
     )
@@ -1493,3 +1540,102 @@ def test_upcoming_template_reason_texts_cover_every_code_in_both_languages():
             assert f"'{code}': '{TITLES[language]['decision_reason_' + code]}'" in (
                 content
             )
+
+
+# --- Dutch display values for recovery mode, reserve level, level source (#5048)
+
+LEVEL_SOURCES = ("fresh", "last_good", "fallback")
+
+
+def _safety_card(title_key, language):
+    entries = [_Entry(f"{ENTRY_ID}_{k}", f"sensor.reg_{k}") for k in sorted(_keys())]
+    config = build_dashboard(
+        PROFILE, registry_resolver(entries, ENTRY_ID), language=language
+    )
+    view = next(v for v in config["views"] if v["path"] == "reserve")
+    cards = [c for s in view["sections"] for c in s["cards"]]
+    return next(c for c in cards if c.get("title") == TITLES[language][title_key])
+
+
+def _value_out(card_key, language, attrs):
+    reserve = f"sensor.reg_{const.SENSOR_EMERGENCY_RESERVE_PERCENT}"
+    states = {
+        EXPLANATION: {"state": "x", "attrs": attrs},
+        reserve: {"state": "0.3", "attrs": {}},
+        REASON: {"state": "ok", "attrs": {}},
+        PLAN: {"state": "0", "attrs": {}},
+    }
+    if card_key == "decision":
+        content = _plan_section(language=language)[0]["content"]
+    else:
+        content = _safety_card(card_key, language)["content"]
+    return _render(content, states)
+
+
+@pytest.mark.parametrize("card", ["card_recovery", "card_reserve_floor", "decision"])
+@pytest.mark.parametrize("language", ["nl", "en"])
+@pytest.mark.parametrize("code", generator._VALUE_CODES)
+def test_value_cards_show_localised_level_and_source(card, language, code):
+    # AC-1, AC-2, AC-4: every known code is shown as its localised title.
+    out = _value_out(card, language, {"reserve_level": code, "level_source": code})
+    assert out.count(TITLES[language][f"value_{code}"]) >= 2
+    assert f": {code}\n" not in out + "\n"
+
+
+def test_recovery_card_shows_dutch_mode_level_and_source():
+    out = _value_out(
+        "card_recovery",
+        "nl",
+        {"recovery_mode": "elevated_risk", "reserve_level": "winter"},
+    )
+    assert "Verhoogd risico" in out
+    assert "Winter" in out
+    normal = _value_out("card_recovery", "nl", {"reserve_level": "normal"})
+    assert "Normaal" in normal
+    fresh = _value_out("card_recovery", "nl", {"level_source": "fresh"})
+    assert "Actueel" in fresh
+
+
+@pytest.mark.parametrize("card", ["card_recovery", "card_reserve_floor", "decision"])
+def test_value_cards_pass_unknown_values_through(card):
+    # AC-3
+    out = _value_out(card, "en", {"reserve_level": "foo", "level_source": "bar"})
+    assert "foo" in out
+    assert "bar" in out
+
+
+@pytest.mark.parametrize("card", ["card_recovery", "decision"])
+def test_value_cards_render_none_as_dash(card):
+    # AC-3
+    out = _value_out(card, "en", {})
+    for label in ("plan_label_recovery_mode", "plan_label_reserve_level"):
+        assert f"**{TITLES['en'][label]}:** -" in out
+    assert f"**{TITLES['en']['plan_label_level_source']}:** -" in out
+
+
+def test_value_codes_cover_every_source_value_and_have_titles():
+    # AC-5
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
+        RiskLevel,
+    )
+    from custom_components.alpha_ems_manager.ems.reserve_model.recovery_mode import (
+        RecoveryMode,
+    )
+
+    expected = (
+        {m.value for m in RecoveryMode}
+        | {lvl.name.lower() for lvl in RiskLevel}
+        | set(LEVEL_SOURCES)
+    )
+    assert expected <= set(generator._VALUE_CODES)
+    for code in generator._VALUE_CODES:
+        for lang in ("nl", "en"):
+            assert TITLES[lang].get(f"value_{code}"), (code, lang)
+
+
+def test_value_display_does_not_change_the_card_state_inputs():
+    # AC-6: display only; the template reads attributes and never writes them.
+    attrs = {"reserve_level": "winter", "level_source": "fresh"}
+    before = dict(attrs)
+    _value_out("card_recovery", "nl", attrs)
+    assert attrs == before

@@ -35,6 +35,7 @@ DESCRIPTIONS = (
     *sensor_module.EXPECTATION_TOTAL_SENSORS,
     *sensor_module.EXPECTATION_EV_DAY_SENSORS,
     sensor_module.EXPECTATION_EV_SENSOR,
+    sensor_module.EV_CONNECTION_STATUS_SENSOR,
     sensor_module.EXPECTATION_HEATING_COOLING_SENSOR,
     sensor_module.EXPECTATION_BOILER_SENSOR,
     *sensor_module.FORECAST_ERROR_TREND_SENSORS,
@@ -145,7 +146,9 @@ def test_unreliable_ev_pattern_is_unknown_and_a_computed_zero_stays_zero(
     monkeypatch.setattr(
         sensor_module,
         "_ev_expectation",
-        lambda c, offset: EvExpectation(0.0, "pattern", REASON_PATTERN, 90),
+        lambda c, offset, ignore_plan=False: EvExpectation(
+            0.0, "pattern", REASON_PATTERN, 90
+        ),
     )
     assert description.value_fn(coordinator) == 0.0
     assert description.attributes_fn(coordinator).get("unavailable_reason") is None
@@ -352,3 +355,59 @@ def test_minimum_soc_forecast_reason_follows_the_plan() -> None:
     assert description.value_fn(reached) is not None
     assert description.attributes_fn(reached)["reason"] is None
     assert _reason("minimum_soc_forecast", reached) == "no_plan_yet"
+
+
+@pytest.mark.parametrize("description", DESCRIPTIONS, ids=lambda d: d.key)
+def test_every_unknown_description_gets_a_class(description) -> None:
+    from custom_components.alpha_ems_manager.sensor_provider import classify_empty
+
+    coordinator = _Empty(None)
+    try:
+        value = description.value_fn(coordinator)
+    except Exception:
+        value = None
+    if value is not None:
+        return
+    reason = unavailable_reason(coordinator, description.key)
+    code = None if reason is None else reason["code"]
+    assert classify_empty(coordinator, description.key, code) in (
+        "expected_empty",
+        "fault",
+    )
+
+
+def test_every_expected_empty_code_is_in_the_catalogue() -> None:
+    from custom_components.alpha_ems_manager.sensor_provider import (
+        EXPECTED_EMPTY_REASONS,
+    )
+
+    for codes in EXPECTED_EMPTY_REASONS.values():
+        assert codes <= set(UNAVAILABLE_REASONS)
+
+
+@pytest.mark.parametrize("key", ["expected_ev_today", "expected_ev_tomorrow"])
+def test_expected_ev_without_a_car_has_a_value_or_a_reason(key, monkeypatch) -> None:
+    """Pattern value; empty + not_connected; empty + charger_no_data (#4999)."""
+    from datetime import timedelta
+
+    from .test_ev_expected_source_kind import NOW, _coordinator
+
+    monkeypatch.setattr(sensor_module.dt_util, "now", lambda *a, **k: NOW)
+    description = next(d for d in DESCRIPTIONS if d.key == key)
+    offset = 0 if key == "expected_ev_today" else 1
+    day = NOW.date() + timedelta(days=offset)
+    days = {
+        day - timedelta(days=7 * k): SimpleNamespace(ev_total_kwh=10.0)
+        for k in range(1, 8)
+    }
+    c = _coordinator(reason="not_connected", days=days)
+    assert description.value_fn(c) == 10.0
+    attrs = description.attributes_fn(c)
+    assert attrs["source_kind"] == "history"
+    assert attrs.get("unavailable_reason") is None
+    c = _coordinator(reason="not_connected")
+    assert description.value_fn(c) is None
+    assert description.attributes_fn(c)["unavailable_reason"] == "not_connected"
+    c = _coordinator(reason="input_problem")
+    assert description.value_fn(c) is None
+    assert description.attributes_fn(c)["unavailable_reason"] == "charger_no_data"

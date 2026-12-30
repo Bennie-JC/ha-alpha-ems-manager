@@ -40,7 +40,33 @@ REASON_DRAW_SHORTFALL = "draw_shortfall"
 REASON_UNKNOWN_IMPORT_PRICE = "unknown_import_price"
 REASON_UNKNOWN_EXPORT_PRICE = "unknown_export_price"
 REASON_UNKNOWN_SHARE = "unknown_grid_share"
-REASON_UNKNOWN_SOC = "unknown_soc"
+#: SoC unknown at the quarter start / end boundary. The legacy ``unknown_soc``
+#: is no longer written; records stored earlier keep it.
+REASON_UNKNOWN_SOC_START = "unknown_soc_start"
+REASON_UNKNOWN_SOC_END = "unknown_soc_end"
+#: ``soc_source`` values: the boundary sample itself, or the nearest sample.
+SOC_SOURCE_BOUNDARY = "boundary"
+SOC_SOURCE_NEAREST = "nearest"
+#: Reason-only records of a closed quarter that was skipped (all register fields None).
+REASON_UNKNOWN_FLOW = "unknown_flow"
+REASON_CATCHUP_WINDOW = "catchup_window_exceeded"
+REASON_SOC_UNVERIFIED = "soc_unverified"
+REASON_NOT_FED = "not_fed"
+
+_REGISTER_FIELDS = (
+    "grid_charge_kwh",
+    "pv_charge_kwh",
+    "battery_to_grid_kwh",
+    "battery_to_house_kwh",
+)
+
+
+def is_reason_only(entry: object) -> bool:
+    """True when a record carries no register figure (all four fields None)."""
+    return isinstance(entry, dict) and all(
+        entry.get(name) is None for name in _REGISTER_FIELDS
+    )
+
 
 _TZ = ZoneInfo("Europe/Amsterdam")
 _EPS = 1e-6
@@ -85,13 +111,17 @@ def build_allocation_record(
     *,
     soc_start_kwh: float | None = None,
     soc_end_kwh: float | None = None,
+    soc_start_source: str | None = None,
+    soc_end_source: str | None = None,
 ) -> dict:
     """Return the allocation record of one closed quarter (no side effects).
 
     ``loss_dc_kwh`` is the measured battery (DC) side loss
     ``charge - discharge - (soc_end - soc_start)``; ``None`` with a reason when
     any input is unknown, never 0. It may be slightly negative (metering noise)
-    and is stored unclamped. Inverter loss is not included.
+    and is stored unclamped. Inverter loss is not included. ``soc_source`` is
+    ``nearest`` when either boundary SoC is the nearest sample within the bound,
+    ``boundary`` when both are boundary samples, ``None`` when a SoC is unknown.
     """
     reasons: list[str] = []
 
@@ -140,8 +170,17 @@ def build_allocation_record(
 
     soc_start = _r(soc_start_kwh) if _ok(soc_start_kwh) else None
     soc_end = _r(soc_end_kwh) if _ok(soc_end_kwh) else None
-    if soc_start is None or soc_end is None:
-        reasons.append(REASON_UNKNOWN_SOC)
+    if soc_start is None:
+        reasons.append(REASON_UNKNOWN_SOC_START)
+    if soc_end is None:
+        reasons.append(REASON_UNKNOWN_SOC_END)
+    soc_source = None
+    if soc_start is not None and soc_end is not None:
+        soc_source = (
+            SOC_SOURCE_NEAREST
+            if SOC_SOURCE_NEAREST in (soc_start_source, soc_end_source)
+            else SOC_SOURCE_BOUNDARY
+        )
     loss = None
     if (
         charge_dc is not None
@@ -175,6 +214,7 @@ def build_allocation_record(
         "soc_start_kwh": soc_start,
         "soc_end_kwh": soc_end,
         "loss_dc_kwh": loss,
+        "soc_source": soc_source,
         "regime": _regime(quarter_start),
         "reason": ",".join(dict.fromkeys(reasons)) or None,
     }

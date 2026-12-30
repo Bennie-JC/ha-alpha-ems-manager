@@ -313,6 +313,7 @@
           "allow_grid_charging": "Inkopen vanaf het net toestaan",
           "allow_battery_export": "Verkopen uit de accu toestaan",
           "dwell_run_shift": "Korte laadblokken eerder laten starten",
+          "financial_hold_between_charges": "Hold tussen laden: vastgehouden SoC",
           "battery_investment_eur": "Investering batterij (bruto)",
           "battery_subsidy_eur": "Ontvangen subsidie",
           "battery_expected_life_cycles": "Verwachte levensduur batterij (cycli)",
@@ -349,6 +350,7 @@
           "allow_grid_charging": "Laat het plan in goedkope uren netenergie inkopen voor de accu. Standaard uit. Eigen zon vraagt geen toestemming.",
           "allow_battery_export": "Laat het plan opgeslagen energie aan het net verkopen. Standaard uit. Alleen bij een prijs boven de waarde voor je huis.",
           "dwell_run_shift": "Ingekort laadblok mag een kwartier eerder starten (behoudt energie). Kost een kwartier eerder laden. Standaard uit.",
+          "financial_hold_between_charges": "Schrijf de vastgehouden SoC bij een hold tussen twee laadbeurten, niet het oude niveau. Poorten blijven. Standaard aan.",
           "battery_investment_eur": "Kosten van de batterij in euro voor subsidie. Optioneel. Voedt de slijtagekosten, niet direct de aansturing.",
           "battery_subsidy_eur": "Ontvangen subsidie in euro. Wordt van de investering afgetrokken. Voedt de slijtagekosten, niet de aansturing.",
           "battery_expected_life_cycles": "Technische levensduur in volle cycli. Standaard 10000. Wint van de oude garantiecycli. Garantie blijft.",
@@ -834,6 +836,7 @@
           "managed_backup_reserve": "Beheerde back-upreserve (standaard uit)",
           "inverter_guards_reserve": "Hold los als omvormer reserve bewaakt",
           "hold_value_worthy": "Houdwaarde telt mee (standaard uit)",
+          "hold_value_cumulative": "Cumulatieve houdwaarde (standaard uit)",
           "write_budget_constraint": "Schrijfbudget in plan (standaard uit)",
           "quarter_handover_continues": "Kwartieroverdracht (standaard aan)",
           "planned_action_follows_model": "Geplande actie volgt het model",
@@ -897,6 +900,7 @@
           "managed_backup_reserve": "Laat de integratie de back-upreserve van de omvormer beheren vanuit het reserveniveau. Vereist de probe-hub. Nog niet actief: er wordt niets geschreven; de beoogde actie staat in de diagnostiek.",
           "inverter_guards_reserve": "Laat de EMS-reserve-hold los zolang de back-upreserve van de omvormer bewaakt (actief, verse uitlezing gelijk aan doel, geen afwijking, geen schrijfactie open). Anders, of uit: hold blijft.",
           "hold_value_worthy": "Laat de waarde van het vasthouden meetellen bij de keuze of een hold het laatste verhoogslot van de dag mag nemen. Dagbudget, 15 minuten tussentijd en flashgrenzen blijven gelijk.",
+          "hold_value_cumulative": "Tel de leverbare energie één keer over de hele holdreeks, niet in elk kwartier, voor schrijfpoort en worthy-test. Oude en gecorrigeerde waarde staan altijd naast elkaar.",
           "evening_hold_probe": "Alleen schaduw: los na elk plan het probleem nog vier keer op (varianten) en leg de getallen vast in de diagnostiek. Past niets toe. Vier extra berekeningen per run.",
           "planner_variant_shadow": "Alleen schaduw: los na elk plan één keer per variant op en leg getallen vast in de diagnostiek. Past niets toe. Eén extra berekening per variant.",
           "write_budget_constraint": "Verbied holds die het dagbudget niet haalt en plan opnieuw (hooguit 2 berekeningen). Reservevloer en omvormergrens blijven.",
@@ -1006,11 +1010,14 @@
           "execution_single_authority": "Uitvoering: één plan-autoriteit",
           "execution_stop_on_live_hold": "Uitvoering: stoppen bij een live hold",
           "execution_stop_wait_dispatch_inactive": "Uitvoering: stop wacht op dispatch-einde",
+          "dispatch_readback_settle": "Dispatch: wacht voor her-uitlezing",
           "execution_post_stop_peak_shadow": "Uitvoering: schaduw piek na stop",
           "execution_hold_after_charge_stop": "Uitvoering: hold na laadstop",
           "execution_open_row_refresh": "Uitvoering: open kwartierrij vernieuwen",
+          "export_running_quarter_row": "Uitvoering: exportrij lopend kwartier",
           "deadman_review_after_stop_guard": "Uitvoering: dead-man-controle na stop",
           "execution_safe_start_order": "Uitvoering: veilige startvolgorde",
+          "boiler_release_on_gate_close": "Boiler: basis bij intrekken toestemming",
           "plan_quarter_start_soc_anchor": "Plan: anker op SoC bij kwartierstart",
           "plan_charge_keep_min_price_advantage": "Plan: laadkwartier behouden",
           "airco_devices": "Airco-apparaten"
@@ -1025,11 +1032,14 @@
           "execution_single_authority": "Standaard aan; uit herstelt het gedrag met een bevroren plan (niet bijgewerkt).",
           "execution_stop_on_live_hold": "Standaard uit. Indien aan stopt een live hold een lopende eigen laad- of exportrij.",
           "execution_stop_wait_dispatch_inactive": "Standaard aan. Indien aan stelt een eigen stop de opruimschrijfacties uit tot Dispatch Start 0 meldt.",
+          "dispatch_readback_settle": "Standaard uit. Indien aan wacht een afwijkende uitlezing ongeveer 1 s en leest opnieuw, vóór opnieuw verzenden.",
           "execution_post_stop_peak_shadow": "Standaard aan. Indien aan legt diagnostiek batterij- en netpieken in de 30 s na een eigen stop vast.",
           "execution_hold_after_charge_stop": "Standaard uit. Zet de hold direct na een laadstop voor een hold. Beter zelfverbruik is aan de planner.",
           "execution_open_row_refresh": "Standaard uit. Lopende kwartierrij volgt het LP-planbeeld zolang geen vermogen is geschreven. Vereist enkele autoriteit.",
+          "export_running_quarter_row": "Standaard aan (noodschakelaar). Het lopende kwartier exporteert de geplande rij zolang geen vermogen is geschreven.",
           "deadman_review_after_stop_guard": "Standaard aan. Een rustwaarde na een stop, of een niet-actieve dispatch, telt niet als mislukte korte dead-man.",
           "execution_safe_start_order": "Standaard uit. Voorlopig alleen bedrading: niets leest de optie nog, dus de schrijfacties blijven gelijk.",
+          "boiler_release_on_gate_close": "Standaard uit. Intrekken van de boilertoestemming stuurt eenmalig het basissetpoint als de EMS hoger liet.",
           "plan_quarter_start_soc_anchor": "Standaard uit. Gereserveerd voor een latere planstart-fix (SoC bij kwartierstart); verandert nu niets.",
           "plan_charge_keep_min_price_advantage": "EUR/kWh, 0,0 = uit (standaard). Behoudt een laadkwartier bij kleiner prijsvoordeel. Voorstel: 0,005.",
           "airco_devices": "De airco-apparaten (met een climate-entiteit) die een setpoint mogen krijgen. Optioneel; zonder wordt niets verstuurd."
@@ -1076,6 +1086,7 @@
           "airco_heat_below_c": "Verwarmen onder buitentemperatuur",
           "airco_cool_above_c": "Koelen boven buitentemperatuur",
           "weather_load_enabled": "Weerverbruik (pas na bewezen winst)",
+          "weather_load_add_back_flex": "Weerverbruik: flex-rollen terugtellen",
           "weather_entity": "Weerentiteit (optioneel)",
           "weather_fallback_entity": "Tweede weerentiteit (optioneel)",
           "clear_airco_outdoor_temperature_entity": "Wissen: Buitentemperatuur-entiteit airco",
@@ -1091,6 +1102,7 @@
           "airco_heat_below_c": "De airco verwarmt als de buitentemperatuur onder deze waarde ligt (standaard 14 °C).",
           "airco_cool_above_c": "De airco koelt boven deze buitentemperatuur (standaard 18 °C). Niet onder de verwarmwaarde; daartussen staat hij uit.",
           "weather_load_enabled": "Pas gebruikt na bewezen beter dan geleerd verbruik; tot dan schaduw-gescoord. Uit = alleen schaduw.",
+          "weather_load_add_back_flex": "Standaard uit. Aan: niet-geplande airco/uitstelbare last telt mee in weerverbruik; kan plan wijzigen.",
           "weather_entity": "Primaire weerentiteit voor de temperatuur. Voorspellingen ouder dan 3 u (uurlijks) of 12 u (dagelijks) vervallen.",
           "weather_fallback_entity": "Optionele tweede weerentiteit, gebruikt als de primaire geen bruikbare voorspelling heeft. Anders de laatst opgeslagen.",
           "clear_airco_outdoor_temperature_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
@@ -1335,6 +1347,7 @@
         "plan_not_available": "Er is geen actueel plan om deze waarde uit te halen.",
         "not_planned": "Voor deze periode is niets gepland.",
         "not_connected": "Er is geen auto verbonden, dus er is geen EV-plan.",
+        "charger_no_data": "De EV-lader levert geen bruikbare gegevens, dus er is geen EV-plan.",
         "ev_shadow_only": "EV-laden wordt alleen in schaduwmodus gepland, dus het live plan bevat geen EV-behoefte. Zie de sensor EV-laadplan.",
         "recognition_not_ok": "Het schaduw-gezamenlijke plan is overgeslagen omdat het EV-laadpatroon nog niet betrouwbaar wordt herkend, dus er is geen bestemming om toe te lichten.",
         "no_ev_spec": "Het schaduw-gezamenlijke plan is overgeslagen omdat er geen EV-laderspecificatie bekend is, dus er is geen bestemming om toe te lichten.",
@@ -1346,6 +1359,7 @@
         "legionella_unreachable": "De boiler kan de legionellatemperatuur niet binnen de planningshorizon bereiken, dus de boiler wordt niet gepland.",
         "no_health_check_yet": "De gezondheidscontroles zijn nog niet gedraaid.",
         "no_period_applied": "Er is nog geen leveranciersperiode toegepast, dus er is geen updatetijd om te tonen.",
+        "no_airco_history": "Er is nog geen gemeten airco-energie beschikbaar, dus er is geen airco-verwachting.",
         "pattern_unreliable": "De laadhistorie is te kort of te onregelmatig om een waarde te verwachten.",
         "first_day_in_progress": "De eerste dag loopt nog, dus er is nog geen volledige waarde.",
         "sealing_pending": "Er zijn afgesloten dagen, maar het netto rendement heeft er nog geen verzegeld; de volgende dag wordt verzegeld na de eerstvolgende dagwisseling.",
@@ -1359,7 +1373,7 @@
         "battery_investment_not_configured": "Er is geen batterij-investering ingesteld en de optie om die te eisen staat aan, dus er is geen rendement of terugverdientijd om te tonen.",
         "no_investment_configured": "Er is geen investeringsbedrag ingesteld, dus er is geen rendement om te tonen.",
         "no_realised_benefit": "Er is nog geen voordeel gerealiseerd, dus er is geen terugverdientijd om te tonen.",
-        "no_realised_source": "Dit apparaat heeft nog geen geregistreerde bron voor gerealiseerd voordeel (de boiler draait in schaduwmodus, waar de afrekening geen besparing is), dus er is geen terugverdientijd om te tonen.",
+        "no_realised_source": "Dit apparaat heeft nog geen geregistreerde bron voor gerealiseerd voordeel (bijvoorbeeld een apparaat in schaduwmodus, waar de afrekening geen besparing is), dus er is geen terugverdientijd om te tonen.",
         "insufficient_history": "Er zijn minder dan 30 volledige dagen gemeten rendement, dus er is nog geen terugverdientijd om te tonen."
       }
     },
@@ -2002,6 +2016,14 @@
           "input_problem": "Ontbrekende of ongeldige invoer"
         }
       },
+      "ev_connection_status": {
+        "name": "Aansluiting auto",
+        "state": {
+          "connected": "Aangesloten",
+          "not_connected": "Niet aangesloten",
+          "no_data": "Lader levert geen gegevens"
+        }
+      },
       "ev_status": {
         "name": "Status auto laden",
         "state": {
@@ -2417,6 +2439,12 @@
       },
       "expected_ev_tomorrow": {
         "name": "Verwacht EV-laden morgen"
+      },
+      "expected_airco_today": {
+        "name": "Verwacht airco-verbruik vandaag"
+      },
+      "expected_airco_tomorrow": {
+        "name": "Verwacht airco-verbruik morgen"
       },
       "expected_pv": {
         "name": "Verwachte zonne-opbrengst"

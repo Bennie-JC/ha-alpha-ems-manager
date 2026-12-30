@@ -50,8 +50,23 @@ A closed quarter with `planned_action` `discharge` or `export` (a planned grid
 export quarter is booked as `export`), no `measured_reason`, and a
 measured discharge of at least `PRACTICE_DISCHARGE_MIN_KWH` (0.1 kWh) from
 `measured_battery_kwh` (negative = discharge), or `measured_battery_kw` over a
-quarter hour when the energy is missing. Evidence: `planned_action`, `planned_kwh`, `measured_kwh`,
-`soc_start_pct`, `soc_end_pct`, `min_kwh`. `at` is the quarter start.
+quarter hour when the energy is missing. When the quarter plans a discharge
+(`planned_battery_kwh` negative), the measured discharge must also be at least
+`PRACTICE_DISCHARGE_MIN_RATIO` (0.5) of the planned kWh; a ratio of exactly 0.5
+counts. A smaller ratio is booked as `planned_discharge_partial` instead. When
+`planned_battery_kwh` is missing, 0 or positive, the 0.1 kWh gate alone decides
+and `ratio` is `null`. Evidence: `planned_action`, `planned_kwh`, `measured_kwh`,
+`ratio` (measured over planned, 4 decimals), `min_ratio`, `soc_start_pct`,
+`soc_end_pct`, `min_kwh`. `at` is the quarter start.
+
+### `planned_discharge_partial`
+Same quarter and gates as `planned_discharge_executed` (discharge or export
+action, no `measured_reason`, measured discharge of at least 0.1 kWh), but the
+plan holds a discharge and the measured discharge is below
+`PRACTICE_DISCHARGE_MIN_RATIO` (0.5) of it, for example house-load coverage
+instead of a real discharge. Evidence: the same fields, with `ratio` always set.
+Diagnostics only; it changes no plan or command. `counts_today` and
+`last_by_kind` carry this kind too.
 
 ### `charge_confirmed_by_soc`
 A closed quarter with a charge plan (`planned_action` `charge`, or a positive

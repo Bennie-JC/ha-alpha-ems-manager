@@ -77,7 +77,7 @@ from .ems.insight.self_consumption_compare import (
     simulate_self_consumption,
 )
 from .ems.insight.wear_exposure import cycles_per_year_estimate
-from .ems.optimizer.hold_value import hold_value_eur
+from .ems.optimizer.hold_value import hold_run_value_cumulative_eur, hold_value_eur
 from .ems.optimizer.margins import (
     charge_net_benefit_eur,
     charge_net_benefit_ok,
@@ -852,6 +852,7 @@ def _netting_exports(
         partial_year=totals.partial_year,
         export_consumption_kwh=_planned_slice(snap.planned_export_kwh, off, n),
         headroom_kwh=start_headroom,
+        fallback_export_prices=exports[:n],
     )
     if report is not None:
         basis: list[str | None] = [
@@ -879,6 +880,9 @@ def _netting_exports(
             # Padded quarter without feed-in: keep the extension's own export
             # price (market + markup); never copy the import price.
             out.append(exports[k])
+        elif not flags[k] and feed[k] is None:
+            # Non-netting quarter without feed-in: never at the import price.
+            out.append(p if p < i else 0.0)
         else:
             out.append(p - NETTING_EXPORT_HAIRCUT_EUR_KWH if p >= i else p)
     return out
@@ -1807,7 +1811,10 @@ def _action_cost(name: str, r: StrategyResult) -> ActionCost:
 def hold_run_value_eur(problem: Problem, plan: PlanResult) -> float | None:
     """Sum of ``hold_value_eur`` over the plain-hold quarters of ``plan``.
 
-    ``None`` when no quarter has a value (no plain hold, or no later step).
+    The deliverable-energy cap is applied per quarter, so a long flat run counts
+    the same energy again in every quarter: this is the old (overstated) value.
+    ``hold_run_value_cumulative_eur`` is the corrected one. ``None`` when no
+    quarter has a value (no plain hold, or no later step).
     """
     values = [hold_value_eur(problem, plan, k) for k in range(len(plan.steps))]
     found = [v for v in values if v is not None]
@@ -1829,9 +1836,10 @@ def holding_benefit_report(
     battery, battery discharged straight into the house, no trading), with the
     flexible loads of ``plan.loads`` as given. It is not a second LP solve: an
     LP would defer discharge to the same expensive hours and show about 0.
-    ``benefit_eur`` is the value of the hold itself (``hold_run_value_eur``);
-    the whole-plan difference against this reference is published separately as
-    ``plan_vs_self_consumption_eur``.
+    ``benefit_eur`` is the value of the hold itself (``hold_run_value_eur``) and
+    ``benefit_cumulative_eur`` the same run with one shared energy budget
+    (``hold_run_value_cumulative_eur``); the whole-plan difference against this
+    reference is published separately as ``plan_vs_self_consumption_eur``.
     ``solve`` and ``time_limit_s`` are accepted for existing callers and unused.
     Both plans are valued by the same accountant on the same ``problem`` prices.
     """
@@ -1852,7 +1860,11 @@ def holding_benefit_report(
         [_action_cost("self_consumption", alt)],
         assessment,
     )
-    return holding_payload(benefit, hold_run_value_eur(problem, plan))
+    return holding_payload(
+        benefit,
+        hold_run_value_eur(problem, plan),
+        hold_run_value_cumulative_eur(problem, plan),
+    )
 
 
 CURTAIL_ALLOWED = "allowed"

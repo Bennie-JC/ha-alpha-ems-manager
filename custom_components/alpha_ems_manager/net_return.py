@@ -154,6 +154,18 @@ def day_flow_sums(
     return out
 
 
+def _reasons_from_raw(raw: Any) -> dict[str, float] | None:
+    """A valid cause-to-minutes mapping, else ``None`` (absent or invalid)."""
+    if not isinstance(raw, Mapping):
+        return None
+    out: dict[str, float] = {}
+    for cause, minutes in raw.items():
+        if not isinstance(cause, str) or not _finite(minutes) or minutes < 0:
+            return None
+        out[cause] = float(minutes)
+    return out
+
+
 @dataclass(frozen=True)
 class SealedDay:
     """One finished local day of the LP net return, sealed in the store.
@@ -234,6 +246,9 @@ class SealedDay:
     # Value of the day's DC discharge at the import prices of its steps (EUR);
     # information only, ``None`` for an older document or a day with a gap.
     discharge_value_eur: float | None = None
+    # Minutes of an incomplete day per cause (``measurement_gap``,
+    # ``unpriced_quarter``). ``None`` for a day sealed before this field existed.
+    incomplete_reasons: dict[str, float] | None = None
 
     @property
     def realized_eur(self) -> float:
@@ -264,6 +279,8 @@ class SealedDay:
             extra["baseline_meter_basis"] = self.baseline_meter_basis
         if self.discharge_value_eur is not None:
             extra["discharge_value_eur"] = self.discharge_value_eur
+        if self.incomplete_reasons is not None:
+            extra["incomplete_reasons"] = dict(self.incomplete_reasons)
         return {
             **extra,
             "date": self.date,
@@ -344,6 +361,7 @@ class SealedDay:
         dv = data.get("discharge_value_eur")
         if dv is not None and not _finite(dv):
             raise ValueError("sealed day discharge value is not finite")
+        reasons = _reasons_from_raw(data.get("incomplete_reasons"))
         return cls(
             day,
             *numbers[:5],
@@ -360,6 +378,7 @@ class SealedDay:
             *flow_fields,
             basis,
             None if dv is None else float(dv),
+            reasons,
         )
 
 
@@ -410,6 +429,8 @@ class NetReturnAccumulator:
         self._flows: list[StepFlow] = []
         self._prices: list[tuple[float, float]] = []
         self._incomplete_minutes: dict[str, float] = {}
+        # Day key to cause to minutes; explains ``_incomplete_minutes``.
+        self._incomplete_reasons: dict[str, dict[str, float]] = {}
         #: Quarter prices seen so far (in memory only), so a refresh that
         #: started in an earlier quarter finds that quarter's price.
         self._known_prices: dict[datetime, tuple[float, float]] = {}
@@ -468,6 +489,9 @@ class NetReturnAccumulator:
             "last_soc_kwh": self._last_soc_kwh,
             "gap_throughput": {k: dict(v) for k, v in self._gap_tally.items()},
             "incomplete_minutes": dict(self._incomplete_minutes),
+            "incomplete_reasons": {
+                k: dict(v) for k, v in self._incomplete_reasons.items()
+            },
             "day": self._day,
             "last_reset_day": _iso(self._last_reset_day),
             "last_reset_month": _iso(self._last_reset_month),
@@ -547,8 +571,11 @@ class NetReturnAccumulator:
     def restore(self, data: Any, now: datetime, tz: tzinfo) -> bool:
         """Load a saved document of the current local month; never raises.
 
-        A missing, corrupt, newer-version or other-month document leaves the
-        accumulator empty and returns ``False``.
+        A missing, corrupt or newer-version document leaves the accumulator
+        empty and returns ``False``. A document of an earlier month restores
+        its sealed days and its streams (so the unsealed last day is sealed by
+        the next ``add``, before the old month is dropped), reports reason
+        ``other_month`` and returns ``False``.
         """
         self.restored = True
         info: dict[str, Any] = {
@@ -587,10 +614,15 @@ class NetReturnAccumulator:
             )
         self._sealed_days = self._merge_sealed([], sealed)
         info["sealed_days_restored"] = len(self._sealed_days)
+        current_month = now.astimezone(tz).strftime("%Y-%m")
+        doc_month = data.get("month")
+        other_month = doc_month != current_month
+        if other_month and not (
+            isinstance(doc_month, str) and doc_month < current_month
+        ):
+            info["reason"] = "other_month"
+            return False
         try:
-            if data.get("month") != now.astimezone(tz).strftime("%Y-%m"):
-                info["reason"] = "other_month"
-                return False
             ledger = self._ledger_from_dict(data.get("trade_ledger"))
             flows = [step_flow_from_dict(f) for f in data["flows"]]
             if any(f.discharge_dc_kwh is None for f in flows):
@@ -621,20 +653,44 @@ class NetReturnAccumulator:
                 if not _finite(minutes) or minutes < 0:
                     raise ValueError("incomplete minutes are not valid")
                 incomplete[day_key] = float(minutes)
+            reasons: dict[str, dict[str, float]] = {}
+            raw_reasons = data.get("incomplete_reasons")
+            if isinstance(raw_reasons, Mapping):
+                for day_key, causes in raw_reasons.items():
+                    date.fromisoformat(day_key)
+                    clean = _reasons_from_raw(causes)
+                    if clean is None:
+                        raise ValueError("incomplete reasons are not valid")
+                    reasons[day_key] = clean
         except Exception:
+            if other_month:
+                info["reason"] = "other_month"
+                return False
             _LOGGER.warning("Net-return document unusable; starting empty")
             info["reason"] = "flows_invalid"
             return False
         self._flows, self._prices = flows, prices
         self._last_soc_kwh, self._gap_tally = self._gap_from_dict(data)
-        if ledger is not None:
+        if ledger is not None and not other_month:
             self._ledger, self._ledger_since, self._ledger_incomplete_days = ledger
         self._soc_start = None if soc_start is None else float(soc_start)
         self._last_at = last_at
         self._incomplete_minutes = incomplete
+        self._incomplete_reasons = reasons
         self._day = day
         info["day"] = day
         self._last_reset_day, self._last_reset_month = reset_day, reset_month
+        if other_month:
+            # Earlier-month document: keep the streams so the first ``add``
+            # seals the unsealed last day (``_seal_finished_days``) before
+            # ``_drop_old_months`` discards them. Never dropped silently.
+            info["reason"] = "other_month"
+            sealed_keys = {d.date for d in self._sealed_days}
+            info["unsealed_days_pending"] = sorted(
+                {f.start.astimezone(tz).strftime("%Y-%m-%d") for f in flows}
+                - sealed_keys
+            )
+            return False
         self._drop_old_months(now, tz)
         return True
 
@@ -931,6 +987,7 @@ class NetReturnAccumulator:
                     **sums,
                     baseline_meter_basis=basis,
                     discharge_value_eur=discharge_value,
+                    incomplete_reasons=dict(self._incomplete_reasons.get(key, {})),
                 )
             )
         if new:
@@ -941,6 +998,11 @@ class NetReturnAccumulator:
             "reason": None,
             "sealed_count": len(new),
         }
+
+    def _note_reason(self, key: str, cause: str, minutes: float) -> None:
+        """Add incomplete minutes of a day to the tally of their cause."""
+        causes = self._incomplete_reasons.setdefault(key, {})
+        causes[cause] = causes.get(cause, 0.0) + minutes
 
     def last_seal(self) -> dict[str, Any] | None:
         """Copy of the last seal attempt record, ``None`` before the first."""
@@ -1040,6 +1102,7 @@ class NetReturnAccumulator:
                     self._incomplete_minutes[key] = (
                         self._incomplete_minutes.get(key, 0.0) + minutes
                     )
+                    self._note_reason(key, "measurement_gap", minutes)
             elif dt_h > 0:
                 for seg_start, seg_end in _quarter_parts(previous, now):
                     seg_price = self._known_prices.get(_quarter_floor(seg_start))
@@ -1052,9 +1115,11 @@ class NetReturnAccumulator:
                     if seg_price is None:
                         key = seg_start.astimezone(tz).strftime("%Y-%m-%d")
                         self._ledger_incomplete_days.add(key)
-                        self._incomplete_minutes[key] = self._incomplete_minutes.get(
-                            key, 0.0
-                        ) + ((seg_end - seg_start).total_seconds() / 60.0)
+                        minutes = (seg_end - seg_start).total_seconds() / 60.0
+                        self._incomplete_minutes[key] = (
+                            self._incomplete_minutes.get(key, 0.0) + minutes
+                        )
+                        self._note_reason(key, "unpriced_quarter", minutes)
                         continue
                     seg_h = (seg_end - seg_start).total_seconds() / 3600.0
                     load, pv, imp, exp, chg, dis = (v / 1000.0 * seg_h for v in values)
@@ -1268,6 +1333,8 @@ class NetReturnAccumulator:
             del self._flows[:keep], self._prices[:keep]
         for day_key in [k for k in self._incomplete_minutes if not k.startswith(month)]:
             del self._incomplete_minutes[day_key]
+        for day_key in [k for k in self._incomplete_reasons if not k.startswith(month)]:
+            del self._incomplete_reasons[day_key]
         for day_key in [k for k in self._gap_tally if not k.startswith(month)]:
             del self._gap_tally[day_key]
 
