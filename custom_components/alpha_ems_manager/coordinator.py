@@ -19267,8 +19267,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # restarts the timer only after it sees the duration helper change, so
             # a refresh that reads the timer within seconds of the write still sees
             # the previous end. After a 150 s write the next 180 s write moves the
-            # expected end 90 s past that reading, beyond the tolerance. That
-            # matches the 30-12 stop, one second after the 16:58:32 write. Judged
+            # expected end 90 s past that reading, beyond the tolerance. This is a
+            # mechanism reproduced in tests, not a cause confirmed from field data;
+            # the stop's trigger fields make the next occurrence diagnosable. Judged
             # on the next refresh instead; a timer that is really not refreshed
             # still is.
             return False
