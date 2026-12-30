@@ -764,6 +764,25 @@ views:
       stat_type: change
   - type: grid
     cards:
+    - type: markdown
+      content: '{% set v = state_attr(''sensor.alpha_ems_net_return_today'', ''cash_result_eur'')
+        %}Cash result: {{ ''EUR '' ~ (''%.2f'' | format(v | float(0)) | replace(''.'',
+        '','')) if v is number else ''-'' }}
+
+
+        {% set v = state_attr(''sensor.alpha_ems_net_return_today'', ''soc_revaluation_eur'')
+        %}Stored value: {{ ''EUR '' ~ (''%.2f'' | format(v | float(0)) | replace(''.'',
+        '','')) if v is number else ''-'' }}
+
+
+        {% set v = state_attr(''sensor.alpha_ems_net_return_today'', ''net_incl_stored_value_eur'')
+        %}Total incl. stored value: {{ ''EUR '' ~ (''%.2f'' | format(v | float(0))
+        | replace(''.'', '','')) if v is number else ''-'' }}
+
+
+        Charging for later is a cost today, not a loss.'
+  - type: grid
+    cards:
     - type: statistic
       entity: sensor.alpha_ems_net_return_this_month
       name: Net return this month

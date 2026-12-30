@@ -1361,6 +1361,30 @@ def _gauge(entity: str | None, name: str, maximum: int) -> dict[str, Any] | None
     }
 
 
+def _eur_line(entity: str, attr: str, label: str) -> str:
+    """One ``label: EUR x,xx`` line; a dash while the attribute is missing."""
+    return (
+        f"{{% set v = state_attr('{entity}', '{attr}') %}}"
+        f"{label}: {{{{ 'EUR ' ~ ('%.2f' | format(v | float(0))"
+        f" | replace('.', ',')) if v is number else '-' }}}}"
+    )
+
+
+def _net_return_today_card(entity: str | None, t: TitleLookup) -> dict[str, Any] | None:
+    """Cash result, stored value and total of today, with the cost sentence."""
+    if entity is None:
+        return None
+    lines = [
+        _eur_line(entity, "cash_result_eur", t("net_return_today_cash")),
+        _eur_line(entity, "soc_revaluation_eur", t("net_return_today_stored")),
+        _eur_line(entity, "net_incl_stored_value_eur", t("net_return_today_total")),
+    ]
+    return {
+        "type": "markdown",
+        "content": "\n\n".join([*lines, t("net_return_today_sentence")]),
+    }
+
+
 def _statistic(
     entity: str | None, name: str, period: str, stat_type: str
 ) -> dict[str, Any] | None:
@@ -1677,6 +1701,7 @@ def build_dashboard(
             "day",
             "change",
         ),
+        _net_return_today_card(e(const.SENSOR_NG_NET_RETURN_TODAY), t),
         _statistic(
             e(const.SENSOR_NG_NET_RETURN_MONTH),
             t("card_net_return_month"),
