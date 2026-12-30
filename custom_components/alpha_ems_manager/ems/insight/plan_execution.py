@@ -340,8 +340,14 @@ def planned_vs_ceiling(
     ceiling_kw: Callable[[QuarterTrace, str], float | None],
     day: date,
     tz: tzinfo,
+    published: Iterable[QuarterTrace] = (),
 ) -> dict[str, Any]:
     """Planned battery energy against the power ceiling, per quarter of ``day``.
+
+    ``published`` are the rows of the currently published plan (as traces without
+    a measurement, ``soc_start_pct`` the expected start SoC); a row whose slot is
+    not a closed trace of ``day`` counts like one (``quarters_above_ceiling`` is
+    the rows of the closed quarters and of the published plan above the band).
 
     ``ceiling_kw(trace, direction)`` gives the ceiling in kW for the quarter
     (direction ``charge`` or ``discharge``) or None when unknown. A quarter is
@@ -352,10 +358,16 @@ def planned_vs_ceiling(
     quarters = 0
     planned_total = ceiling_total = excess_total = measured_total = 0.0
     leak_total = excluded_total = 0.0
-    for trace in traces:
-        if trace.slot_start.astimezone(tz).date() != day:
-            continue
-        quarters += 1
+    closed = [t for t in traces if t.slot_start.astimezone(tz).date() == day]
+    seen = {t.slot_start for t in closed}
+    ahead = [
+        t
+        for t in published
+        if t.slot_start not in seen and t.slot_start.astimezone(tz).date() == day
+    ]
+    published_checked = len(ahead)
+    for trace in [*closed, *ahead]:
+        quarters += trace.slot_start in seen
         planned = trace.planned_battery_kwh
         measured = trace.measured_battery_kwh
         direction = "charge" if planned > 0 else "discharge"
@@ -387,6 +399,7 @@ def planned_vs_ceiling(
     return {
         "quarters_observed": quarters,
         "quarters_above_ceiling": len(rows),
+        "published_rows_checked": published_checked,
         "planned_kwh_above_ceiling": round(planned_total, 3),
         "ceiling_kwh_of_those": round(ceiling_total, 3),
         "excess_kwh": round(excess_total, 3),

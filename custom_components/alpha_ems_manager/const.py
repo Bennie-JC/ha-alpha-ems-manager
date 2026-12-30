@@ -6787,6 +6787,10 @@ def clamp_regret_min_coverage(raw: object) -> float:
 
 CONF_WRITE_BUDGET_CONSTRAINT: Final = "write_budget_constraint"
 DEFAULT_WRITE_BUDGET_CONSTRAINT: Final = False
+#: Cap every planned battery row on the learned achievable-power band of the
+#: quarter's expected SoC (#5232). Default off: the plan is identical to before.
+CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER: Final = "planner_cap_rows_on_achievable_power"
+DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER: Final = False
 #: Quarter hand-over: an ended discharge row whose successor row continues in the
 #: same direction does not stop the dispatch with ``quarter_expired``. On by
 #: default (D-0509): an absent key reads as on, an explicit False stays off.

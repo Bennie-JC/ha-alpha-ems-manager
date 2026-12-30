@@ -245,6 +245,7 @@ from .const import (
     CONF_WEATHER_FALLBACK_ENTITY,
     CONF_WEATHER_LOAD_ADD_BACK_FLEX,
     CONF_WEATHER_LOAD_ENABLED,
+    CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
     CONF_WRITE_BUDGET_CONSTRAINT,
     CONFIG_ENTRY_MINOR_VERSION,
     CONFIG_ENTRY_VERSION,
@@ -357,6 +358,7 @@ from .const import (
     DEFAULT_TAX_REDUCTION_FROM,
     DEFAULT_WEATHER_LOAD_ADD_BACK_FLEX,
     DEFAULT_WEATHER_LOAD_ENABLED,
+    DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
     DEFAULT_WRITE_BUDGET_CONSTRAINT,
     DEVICE_ROLES,
     DOMAIN,
@@ -4832,6 +4834,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
+                    default=bool(
+                        current(
+                            CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
+                            DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_QUARTER_HANDOVER_CONTINUES,
                     default=bool(
                         current(
@@ -4986,6 +4997,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_WRITE_BUDGET_CONSTRAINT in user_input:
                     merged[CONF_WRITE_BUDGET_CONSTRAINT] = bool(
                         user_input[CONF_WRITE_BUDGET_CONSTRAINT]
+                    )
+                if CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER in user_input:
+                    merged[CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER] = bool(
+                        user_input[CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER]
                     )
                 if CONF_QUARTER_HANDOVER_CONTINUES in user_input:
                     merged[CONF_QUARTER_HANDOVER_CONTINUES] = bool(

@@ -6462,6 +6462,7 @@ _PVF_KEYS = {
     "day",
     "quarters_observed",
     "quarters_above_ceiling",
+    "published_rows_checked",
     "planned_kwh_above_ceiling",
     "ceiling_kwh_of_those",
     "excess_kwh",
