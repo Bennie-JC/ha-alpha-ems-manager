@@ -595,7 +595,9 @@ async def test_a_dead_man_that_stops_advancing_stops_the_run(
     """The measured unknown, and its one behaviour."""
     coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
     monkeypatch.setattr(
-        type(coordinator), "_deadman_is_stale", lambda self, snapshot, run_id: True
+        type(coordinator),
+        "_deadman_is_stale",
+        lambda self, snapshot, run_id, now=None: True,
     )
 
     report = await step_once(hass, coordinator, live_surface)

@@ -9,6 +9,7 @@ stops. Every abort stop stores its trigger, and the fields survive a restart.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -28,6 +29,8 @@ from custom_components.alpha_ems_manager.storage import (
     sanitise_diagnostics_counters,
 )
 from tests.tariff_fixtures import confirmed_tariffs as confirmed_tariffs
+
+from .test_beta24_live_charge import live_surface as live_surface
 
 pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
@@ -92,7 +95,7 @@ def test_last_90_seconds_on_target_is_not_a_deadman_failure(coordinator) -> None
     open_quarter(coordinator, remaining_kwh=0.0)
     write(coordinator, Q_START + timedelta(minutes=2), 3.0, Q_START)
     frozen = timer(Q_START)  # an obviously stale reading
-    inside = Q_END - timedelta(seconds=27)  # 16:59:33, the 30-12 stop
+    inside = Q_END - timedelta(seconds=27)  # 16:59:33
     assert coordinator._deadman_is_stale(frozen, RUN, inside) is False
 
 
@@ -199,3 +202,77 @@ def test_replay_15_45_alternation_readback_is_not_a_failure(coordinator) -> None
         assert (
             DISPATCH_TIME_MIN_SECONDS / 60 <= minutes <= max(DEADMAN_FALLBACK_MINUTES)
         )
+
+
+# AC-2 / AC-3 / AC-4 through the real control report --------------------------
+
+
+async def _stale_charge_step(
+    hass, config_data, frank, live_surface, monkeypatch, *, minute, second, remaining
+):
+    """Own a live charge, make the real staleness test read stale, step once."""
+    from .test_beta24_live_charge import owned_live_charge, step_once
+
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    run_id = coordinator._owned_run_id()
+    assert run_id is not None
+    # Real bookkeeping: the last write promised an end an hour away, the timer
+    # entity reads the real, earlier end -> the real ``_deadman_is_stale`` is True.
+    coordinator._sustained_run_id = run_id
+    coordinator._sustained_deadline = live_surface.timer_finishes_at
+    coordinator._sustained_expected_end = live_surface.timer_finishes_at + timedelta(
+        hours=1
+    )
+    real = type(coordinator)._quarter_progress
+
+    def progress(self, now):
+        found = real(self, now)
+        if found is None:
+            return None
+        return replace(
+            found, battery_remaining_kwh=remaining, grid_remaining_kwh=remaining
+        )
+
+    monkeypatch.setattr(type(coordinator), "_quarter_progress", progress)
+    return await step_once(
+        hass, coordinator, live_surface, hour=10, minute=minute, second=second
+    )
+
+
+def _stop_reason(report) -> str | None:
+    boundary = (report.get("execution") or {}).get("write_boundary") or {}
+    return (
+        boundary.get("stop_reason")
+        if boundary.get("source") == "stage_b_reset"
+        else None
+    )
+
+
+async def test_control_report_last_90_s_on_target_does_not_stop(
+    hass, config_data, source_entities, frank, live_surface, monkeypatch
+) -> None:
+    report = await _stale_charge_step(
+        hass, config_data, frank, live_surface, monkeypatch,
+        minute=59, second=33, remaining=0.03,
+    )  # fmt: skip
+    assert _stop_reason(report) != EXECUTION_STOP_TIMER_NOT_REFRESHED
+
+
+async def test_control_report_real_timeout_outside_the_guard_still_stops(
+    hass, config_data, source_entities, frank, live_surface, monkeypatch
+) -> None:
+    mid = await _stale_charge_step(
+        hass, config_data, frank, live_surface, monkeypatch,
+        minute=45, second=0, remaining=0.4,
+    )  # fmt: skip
+    assert _stop_reason(mid) == EXECUTION_STOP_TIMER_NOT_REFRESHED
+
+
+async def test_control_report_last_90_s_off_target_still_stops(
+    hass, config_data, source_entities, frank, live_surface, monkeypatch
+) -> None:
+    report = await _stale_charge_step(
+        hass, config_data, frank, live_surface, monkeypatch,
+        minute=59, second=33, remaining=0.4,
+    )  # fmt: skip
+    assert _stop_reason(report) == EXECUTION_STOP_TIMER_NOT_REFRESHED

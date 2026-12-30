@@ -1950,7 +1950,7 @@ async def owned_live_charge(hass, config_data, frank, live_surface, *, quarters=
     return coordinator
 
 
-async def step_once(hass, coordinator, live_surface, *, hour=10, minute=45):
+async def step_once(hass, coordinator, live_surface, *, hour=10, minute=45, second=0):
     """Drive one more refresh at a given local time and return the control report.
 
     **The control layer's own exception guard is lifted for the duration.** In
@@ -1961,7 +1961,7 @@ async def step_once(hass, coordinator, live_surface, *, hour=10, minute=45):
     """
     from .forecast_helpers import NORMAL, local, refresh_at
 
-    moment = local(NORMAL, hour, minute)
+    moment = local(NORMAL, hour, minute, second)
     live_surface.at(moment)
     kind = type(coordinator)
     guarded = kind._build_control_report_safely
@@ -2190,7 +2190,9 @@ async def test_a_deadman_that_did_not_advance_stops_the_charge(
     coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
 
     monkeypatch.setattr(
-        type(coordinator), "_deadman_is_stale", lambda self, snapshot, run_id: True
+        type(coordinator),
+        "_deadman_is_stale",
+        lambda self, snapshot, run_id, now=None: True,
     )
     report = await step_once(hass, coordinator, live_surface)
 

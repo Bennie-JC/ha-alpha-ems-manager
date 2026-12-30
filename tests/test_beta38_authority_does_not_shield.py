@@ -171,7 +171,9 @@ async def test_a_stalled_deadman_still_stops_an_opened_row(
         hass, config_data, frank, live_surface, monkeypatch, intent=intent
     )
     monkeypatch.setattr(
-        type(coordinator), "_deadman_is_stale", lambda self, snapshot, run_id: True
+        type(coordinator),
+        "_deadman_is_stale",
+        lambda self, snapshot, run_id, now=None: True,
     )
     report = await step_once(hass, coordinator, live_surface, **step_clock(0))
 
