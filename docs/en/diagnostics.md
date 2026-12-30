@@ -189,6 +189,15 @@ executable row starts within one planning interval; the run then ends as `plan_r
 
 ---
 
+## The planned battery power shows export while the LP row says self-consume
+
+While the execution state is `prepared` or `running` with a `grid_charge` or `net_export`
+quarter intent, `battery_planned_power`, `next_action` and `decision_explanation` show the
+execution target, not the LP quarter row. Check the attribute `display_source`
+(`execution_target`), `target_intent` and `target_power_kw` on `battery_planned_power`; the
+LP row stays in `planned_power_kw` and `decision`. Without those attributes no target is
+active and the LP row is shown. Display only.
+
 ## Battery peak with no own write
 
 This section ties together the peak records of `execution.post_stop_peak`, the day summary `execution.mid_peak_day` and the `post_write_peak` field of the `backup_reserve` block. The option `execution_post_stop_peak_shadow` (page *Control mode and permits*) drives all of it. It is on by default (Mode: on by default, as a measurement), and nothing here changes behaviour: no write, no plan change, no gate.
