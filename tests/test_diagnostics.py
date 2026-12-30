@@ -6467,6 +6467,7 @@ def test_planned_vs_feasible_passes_twelve_skips_through_and_resets() -> None:
         "reason": "hold_below_min_benefit",
         "window_until": "w2",
         "estimated_loss_eur": 2.5,
+        "estimated_loss_reason": None,
     }
     json.dumps(block)
     writer._real.roll("d1")

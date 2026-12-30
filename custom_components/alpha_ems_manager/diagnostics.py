@@ -2247,6 +2247,7 @@ def _planned_vs_feasible_block(coordinator: Any) -> dict[str, Any]:
                     "reason": e.get("reason"),
                     "window_until": e.get("window_until"),
                     "estimated_loss_eur": e.get("estimated_loss_eur"),
+                    "estimated_loss_reason": e.get("estimated_loss_reason"),
                 }
                 for e in (summary.get("unprotected_holds") or [])
             ][-PLANNED_VS_FEASIBLE_DETAIL_MAX:]
