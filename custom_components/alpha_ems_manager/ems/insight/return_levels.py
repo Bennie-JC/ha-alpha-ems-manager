@@ -329,6 +329,63 @@ def _dates_in_window(keys: list[str], window: Any) -> list[str]:
     return sorted(out)
 
 
+_LEDGER_COMPONENTS = (
+    "total_eur",
+    "self_consumption_total_eur",
+    "self_consumption_realized_eur",
+    "import_saving_eur",
+    "export_gain_eur",
+    "wear_eur",
+    "soc_adjust_eur",
+)
+_EVALUATION_COMPONENTS = (
+    "plain_self_consumption_cost_eur",
+    "actual_net_cost_eur",
+    "cost_without_battery_eur",
+    "wear_eur",
+    "stored_value_eur",
+    "price_revaluation_eur",
+    "meter_basis_diff_eur",
+)
+
+
+def _components(ledger_day: Any, finance_day: Any) -> dict[str, Any]:
+    """Stored components of both paths and three like-for-like diffs (pure)."""
+    missing: dict[str, str] = {}
+
+    def _pick(src: Any, side: str, names: tuple[str, ...]) -> dict[str, float | None]:
+        out: dict[str, float | None] = {}
+        for name in names:
+            value = _num(getattr(src, name, None))
+            out[name] = value
+            if value is None:
+                missing[f"{side}.{name}"] = "not_stored"
+        return out
+
+    led = _pick(ledger_day, "ledger", _LEDGER_COMPONENTS)
+    ev = _pick(finance_day, "evaluation", _EVALUATION_COMPONENTS)
+
+    def _sub(a: float | None, b: float | None) -> float | None:
+        return None if a is None or b is None else a - b
+
+    plain = ev["plain_self_consumption_cost_eur"]
+    return {
+        "ledger": led,
+        "evaluation": ev,
+        "diff": {
+            "wear_eur": _sub(led["wear_eur"], ev["wear_eur"]),
+            "stored_value_vs_soc_adjust_eur": _sub(
+                led["soc_adjust_eur"], ev["stored_value_eur"]
+            ),
+            "baseline_total_vs_plain_cost_eur": _sub(
+                led["self_consumption_total_eur"],
+                None if plain is None else -plain,
+            ),
+        },
+        "missing": missing,
+    }
+
+
 def savings_reconciliation(
     ledger_days: Iterable[Any] | None,
     finance_days: Iterable[FinanceDay],
@@ -362,7 +419,12 @@ def savings_reconciliation(
     non-zero when a headline covers other days than the rows). ``windows`` lists,
     per ``ledger``, ``last_7_days`` and ``month``, the window and the dates it
     covers (evaluation dates by window bounds). Both are a reading instrument and
-    name no cause.
+    name no cause. Each row also has ``components``: ``ledger`` (7 stored day
+    fields) and ``evaluation`` (7 stored finance fields), copied verbatim, a
+    missing or non-numeric one is ``None`` and named in ``components.missing``
+    (reason ``not_stored``); ``components.diff`` holds ledger minus evaluation for
+    ``wear_eur``, ``stored_value_vs_soc_adjust_eur`` and
+    ``baseline_total_vs_plain_cost_eur`` (``None`` when a side is missing).
     """
     ledger_days_list = list(ledger_days or ())
     finance_list = list(finance_days or ())
@@ -463,6 +525,7 @@ def savings_reconciliation(
                 },
                 "explained_eur": explained,
                 "unexplained_eur": unexplained,
+                "components": _components(ld, fd),
             }
         )
     ledger_headline = ledger_headline or {}

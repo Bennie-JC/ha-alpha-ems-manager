@@ -321,3 +321,68 @@ def test_windows_dates_by_bounds_and_stored_figure() -> None:
         "dates": ["2026-12-03", "2026-12-04"],
     }
     assert out["month"] == {"window": "garbage", "dates": []}
+
+
+_LED_F = {
+    "total_eur": 11.0,
+    "self_consumption_total_eur": 7.0,
+    "self_consumption_realized_eur": 6.5,
+    "import_saving_eur": 5.5,
+    "export_gain_eur": 4.5,
+    "wear_eur": 0.75,
+    "soc_adjust_eur": 1.25,
+}
+_EV_F = {
+    "plain_self_consumption_cost_eur": 3.0,
+    "actual_net_cost_eur": 2.0,
+    "cost_without_battery_eur": 9.5,
+    "wear_eur": 0.5,
+    "stored_value_eur": 0.25,
+    "price_revaluation_eur": 0.125,
+    "meter_basis_diff_eur": 0.0625,
+}
+
+
+def _comp_row(led: dict, ev: dict) -> dict:
+    out = savings_reconciliation(
+        [SimpleNamespace(date="2026-12-01", **led)],
+        [FinanceDay(date="2026-12-01", **ev)],
+    )
+    return out["rows"][0]["components"]
+
+
+def test_components_verbatim_with_three_diffs() -> None:
+    c = _comp_row(_LED_F, _EV_F)
+    assert c["ledger"] == _LED_F
+    assert c["evaluation"] == _EV_F
+    assert c["missing"] == {}
+    assert c["diff"] == {
+        "wear_eur": 0.25,
+        "stored_value_vs_soc_adjust_eur": 1.0,
+        "baseline_total_vs_plain_cost_eur": 10.0,
+    }
+
+
+def test_components_legacy_missing_and_non_numeric_are_none() -> None:
+    led = {k: v for k, v in _LED_F.items() if k != "self_consumption_realized_eur"}
+    led["wear_eur"] = "bad"
+    ev = dict(_EV_F, stored_value_eur=None)
+    c = _comp_row(led, ev)
+    assert c["ledger"]["self_consumption_realized_eur"] is None
+    assert c["ledger"]["wear_eur"] is None
+    assert c["evaluation"]["stored_value_eur"] is None
+    assert c["missing"] == {
+        "ledger.self_consumption_realized_eur": "not_stored",
+        "ledger.wear_eur": "not_stored",
+        "evaluation.stored_value_eur": "not_stored",
+    }
+    assert c["diff"]["wear_eur"] is None
+    assert c["diff"]["stored_value_vs_soc_adjust_eur"] is None
+    assert c["diff"]["baseline_total_vs_plain_cost_eur"] == 10.0
+
+
+def test_components_when_a_side_has_no_fields() -> None:
+    c = _comp_row({}, _EV_F)
+    assert all(v is None for v in c["ledger"].values())
+    assert all(v is None for v in c["diff"].values())
+    assert len(c["missing"]) == 7
