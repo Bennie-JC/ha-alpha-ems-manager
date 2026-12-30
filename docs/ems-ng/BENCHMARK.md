@@ -101,6 +101,41 @@ python scripts/benchmark_fixed.py manifest-hash --manifest benchmarks/fixed-2026
 5. Read the history file: the new row has the version, the commit, the manifest
    hash, the results per strategy and `runtime_s`.
 
+## Comparing two versions
+
+`compare` reads the latest history row of two versions and prints (and with
+`--output` also writes) a markdown table for one strategy (`--strategy`,
+default `S3`):
+
+```
+python scripts/benchmark_fixed.py compare \
+  --from 1.0.0-beta.118 --to 1.0.0-beta.119 \
+  --strategy S3 \
+  --history benchmarks/fixed-2026/history.jsonl \
+  --output /scratch/compare.md
+```
+
+The table shows the net energy cost before and including wear (EUR/yr, lower
+is better), cycles, wear, DC kWh, net per month and per quarter (sum of the
+three months), the advantage versus no battery (`S0`) and versus default
+self-consumption (`S1`) as `cost(reference) - cost(strategy)` (positive means
+the strategy is cheaper), the manifest hash and version, the regime, the input
+hashes per role and the runtime. The delta column is `to - from`. Figures that
+depend on the wear tariff are labelled `assumed (wear tariff)`, the others
+`measured`; a null value reads `not available`. The line `Other regimes: not
+available` is always printed.
+
+`compare` exits 1 and names the field when the regime, the manifest hash or an
+input hash differs, when a version has no row, or when a row lacks the
+strategy. `--allow-manifest-change` lifts only the manifest hash refusal and
+the input hash refusal that follows from it; the table header then states
+`MANIFEST CHANGED: <from> -> <to>`. The regime refusal stays.
+
+```
+python scripts/benchmark_fixed.py compare \
+  --from 1.0.0-beta.118 --to 1.0.0-beta.120 --allow-manifest-change
+```
+
 ## History row fields
 
 `eur_per_year` is the net energy cost including wear, in EUR per year (lower is

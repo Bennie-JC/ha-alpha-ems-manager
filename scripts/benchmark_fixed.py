@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fixed benchmark: input hash check, manifest hash, result-row append and run.
+"""Fixed benchmark: input hash check, manifest hash, result-row append, run, compare.
 
 ``run`` benchmarks a release tag or commit through the archived harness and
 appends one history row. It is tooling only and never runs in CI.
@@ -52,6 +52,20 @@ PINNED_FILES = frozenset(
 RUNNERS_DIR = "benchmarks/2026-under-2027/runners"
 END_SOC_FRAC = "0.5"
 PLANNER_NAME = "S3"
+NO_BATTERY_NAME = "S0"
+SELF_CONSUMPTION_NAME = "S1"
+ASSUMED_FIELDS = (
+    "wear_eur",
+    "eur_per_year",
+    "net_before_wear_eur_per_year",
+    "net_eur_by_month",
+    "net_eur_by_quarter",
+)
+MEASURED_FIELDS = ("cycles", "dc_kwh_charged", "dc_kwh_discharged", "runtime_s")
+ASSUMED_LABEL = "assumed (wear tariff)"
+MEASURED_LABEL = "measured"
+NOT_AVAILABLE = "not available"
+REQUIRED_STRATEGY_FIELDS = ("eur_per_year", "cycles", "wear_eur")
 
 
 def _load(manifest_path: Path) -> dict:
@@ -490,6 +504,210 @@ def _run_after_verify(
     return row
 
 
+def load_version_row(history_path: Path, version: str) -> dict:
+    """Latest history row of `version`; BenchmarkError when there is none."""
+    found = None
+    if Path(history_path).exists():
+        with open(history_path, encoding="utf-8") as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                if row.get("version") == version:
+                    found = row
+    if found is None:
+        raise BenchmarkError(f"no history row for version {version}")
+    return found
+
+
+def advantage_eur_per_year(row: dict, reference: str, strategy: str) -> float | None:
+    """Cost difference `cost(reference) - cost(strategy)` in EUR per year.
+
+    Positive means the strategy is cheaper. The costs are `eur_per_year`
+    entries: net energy cost including wear, same period and same tariffs
+    within one row. For reference S1 (default self-consumption) this is the
+    same definition as the shared self-consumption saving of the integration
+    (#5196): net cost including wear of the reference minus that of the
+    strategy. The shared function works on ledger rows at runtime and is not
+    importable from this tooling script, so no second saving calculation is
+    added: this is the same difference of the two cost figures, pinned by a
+    test on sign and basis.
+    """
+    costs = row.get("eur_per_year") or {}
+    ref, own = costs.get(reference), costs.get(strategy)
+    if ref is None or own is None:
+        return None
+    return ref - own
+
+
+def _check_strategy(row: dict, strategy: str) -> None:
+    for field in REQUIRED_STRATEGY_FIELDS:
+        values = row.get(field)
+        if not isinstance(values, dict) or strategy not in values:
+            raise BenchmarkError(
+                f"strategy {strategy} missing in {field} of row {row.get('version')}"
+            )
+
+
+def _pick(row: dict, field: str, strategy: str):
+    values = row.get(field)
+    if not isinstance(values, dict):
+        return None
+    return values.get(strategy)
+
+
+def _months(row: dict, strategy: str) -> dict:
+    months = _pick(row, MONTHLY_KEY, strategy)
+    return months if isinstance(months, dict) else {}
+
+
+def _quarters(row: dict, strategy: str) -> dict:
+    """{"YYYY-Qn": sum of its three months, or None when a month is null}."""
+    months = _months(row, strategy)
+    out: dict = {}
+    for key in sorted(months):
+        year, _, month = key.partition("-")
+        out.setdefault(f"{year}-Q{(int(month) - 1) // 3 + 1}", None)
+    for quarter in out:
+        year, q = quarter.split("-Q")
+        keys = [f"{year}-{m:02d}" for m in range(3 * int(q) - 2, 3 * int(q) + 1)]
+        vals = [months.get(k) for k in keys]
+        out[quarter] = None if any(v is None for v in vals) else sum(vals)
+    return out
+
+
+def _fmt(value) -> str:
+    if value is None:
+        return NOT_AVAILABLE
+    if isinstance(value, float):
+        return f"{value:.4f}"
+    return str(value)
+
+
+def _delta(a, b) -> str:
+    if a is None or b is None:
+        return NOT_AVAILABLE
+    return f"{b - a:+.4f}"
+
+
+def _line(label, a, b, basis) -> str:
+    return f"| {label} | {_fmt(a)} | {_fmt(b)} | {_delta(a, b)} | {basis} |"
+
+
+def compare_rows(
+    from_row: dict,
+    to_row: dict,
+    strategy: str = PLANNER_NAME,
+    allow_manifest_change: bool = False,
+) -> str:
+    """Markdown table of two history rows for one strategy; delta = to - from.
+
+    Refuses (BenchmarkError) on a different regime, manifest hash or input
+    hash, and on a row lacking the strategy. `allow_manifest_change` lifts
+    only the manifest hash refusal and the input hash refusal that follows
+    from it; the regime refusal stays.
+    """
+    for row in (from_row, to_row):
+        for field in ("regime", "input_hashes", "manifest_hash"):
+            if row.get(field) is None:
+                raise BenchmarkError(
+                    f"{field} missing in row {row.get('version')}: "
+                    "comparability cannot be proven"
+                )
+    if from_row["regime"] != to_row["regime"]:
+        raise BenchmarkError("regime differs between the two rows")
+    manifest_changed = from_row["manifest_hash"] != to_row["manifest_hash"]
+    if manifest_changed and not allow_manifest_change:
+        raise BenchmarkError("manifest_hash differs between the two rows")
+    f_in, t_in = from_row["input_hashes"], to_row["input_hashes"]
+    differing = sorted(r for r in set(f_in) | set(t_in) if f_in.get(r) != t_in.get(r))
+    if differing and not (manifest_changed and allow_manifest_change):
+        raise BenchmarkError(f"input_hashes differ for role {', '.join(differing)}")
+    _check_strategy(from_row, strategy)
+    _check_strategy(to_row, strategy)
+
+    lines = [
+        f"# Fixed benchmark: {from_row['version']} -> {to_row['version']}",
+        "",
+        f"Strategy: {strategy}",
+        f"Regime: {from_row['regime']}",
+        "Other regimes: not available",
+    ]
+    if manifest_changed:
+        lines.append(
+            f"MANIFEST CHANGED: {from_row['manifest_hash']} -> "
+            f"{to_row['manifest_hash']}"
+        )
+        lines.append(f"Differing input roles: {', '.join(differing) or 'none'}")
+    lines += [
+        f"Manifest hash: {from_row['manifest_hash']} -> {to_row['manifest_hash']}",
+        f"Manifest version: {from_row.get('manifest_version')} -> "
+        f"{to_row.get('manifest_version')}",
+        "Input hashes:",
+    ]
+    for role in sorted(set(f_in) | set(t_in)):
+        lines.append(f"- {role}: {f_in.get(role)} -> {t_in.get(role)}")
+    lines += [
+        "",
+        "Net energy cost is in EUR/yr: lower is better. Delta = to - from.",
+        "",
+        f"| Metric | {from_row['version']} | {to_row['version']} | Delta | Basis |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    rows = [
+        ("Net energy cost before wear (EUR/yr)", "net_before_wear_eur_per_year"),
+        ("Net energy cost including wear (EUR/yr)", "eur_per_year"),
+        ("Cycles", "cycles"),
+        ("Wear (EUR)", "wear_eur"),
+        ("DC kWh charged", "dc_kwh_charged"),
+        ("DC kWh discharged", "dc_kwh_discharged"),
+    ]
+    for label, field in rows:
+        basis = ASSUMED_LABEL if field in ASSUMED_FIELDS else MEASURED_LABEL
+        lines.append(
+            _line(
+                label,
+                _pick(from_row, field, strategy),
+                _pick(to_row, field, strategy),
+                basis,
+            )
+        )
+    for label, fn in (("Net per month", _months), ("Net per quarter", _quarters)):
+        f_vals, t_vals = fn(from_row, strategy), fn(to_row, strategy)
+        if not f_vals and not t_vals:
+            lines.append(_line(label, None, None, ASSUMED_LABEL))
+        for period in sorted(set(f_vals) | set(t_vals)):
+            lines.append(
+                _line(
+                    f"{label} {period}",
+                    f_vals.get(period),
+                    t_vals.get(period),
+                    ASSUMED_LABEL,
+                )
+            )
+    for label, reference in (
+        ("Advantage versus no battery (S0)", NO_BATTERY_NAME),
+        ("Advantage versus self-consumption (S1)", SELF_CONSUMPTION_NAME),
+    ):
+        lines.append(
+            _line(
+                f"{label}, cost({reference}) - cost({strategy}) (EUR/yr)",
+                advantage_eur_per_year(from_row, reference, strategy),
+                advantage_eur_per_year(to_row, reference, strategy),
+                ASSUMED_LABEL,
+            )
+        )
+    lines.append(
+        _line(
+            "Runtime (s)",
+            from_row.get("runtime_s"),
+            to_row.get("runtime_s"),
+            MEASURED_LABEL,
+        )
+    )
+    return "\n".join(lines) + "\n"
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Fixed benchmark bookkeeping")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -506,6 +724,13 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--planner-repo", type=Path, required=True)
     run.add_argument("--work-dir", type=Path, required=True)
     run.add_argument("--history", type=Path, default=DEFAULT_HISTORY)
+    cmp_ = sub.add_parser("compare", help="markdown table of two versions")
+    cmp_.add_argument("--from", dest="from_version", required=True)
+    cmp_.add_argument("--to", dest="to_version", required=True)
+    cmp_.add_argument("--strategy", default=PLANNER_NAME)
+    cmp_.add_argument("--allow-manifest-change", action="store_true")
+    cmp_.add_argument("--history", type=Path, default=DEFAULT_HISTORY)
+    cmp_.add_argument("--output", type=Path, default=None)
     return parser
 
 
@@ -513,6 +738,21 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "manifest-hash":
         print(manifest_hash(args.manifest))
+        return 0
+    if args.command == "compare":
+        try:
+            text = compare_rows(
+                load_version_row(args.history, args.from_version),
+                load_version_row(args.history, args.to_version),
+                strategy=args.strategy,
+                allow_manifest_change=args.allow_manifest_change,
+            )
+        except BenchmarkError as exc:
+            print(f"error: {exc}")
+            return 1
+        print(text, end="")
+        if args.output:
+            args.output.write_text(text, encoding="utf-8")
         return 0
     if args.command == "run":
         try:
