@@ -55,7 +55,9 @@ uitgesplitst naar hoe ver vooruit ze werden gemaakt en naar tijdstip van de dag.
 
 **Kijk in:** `learned_base_airco_shadow` en `load_double_count_check.airco_in_base`
 
-De geleerde basislast haalt alleen de EV eraf. Gemeten airco-energie blijft er dus in zitten.
+De geleerde basislast haalt standaard alleen de EV eraf. Gemeten airco-energie blijft er dus in zitten.
+De optie `learned_base_subtract_airco` (standaard uit, geavanceerde opties) haalt de airco er ook af,
+zoals de EV; de `baseline_definition` in de diagnostiek eindigt dan op `+airco` (alleen-EV-tellers blijven alleen-EV).
 `learned_base_airco_shadow` toont het verschil per gesloten dag, alleen-lezen; niets wat het
 plan leest verandert:
 

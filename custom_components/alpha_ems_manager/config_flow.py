@@ -182,6 +182,7 @@ from .const import (
     CONF_INVERTER_GRID_IMPORT_ENERGY_ENTITY,
     CONF_INVERTER_GUARDS_RESERVE,
     CONF_INVERTER_MODEL,
+    CONF_LEARNED_BASE_SUBTRACT_AIRCO,
     CONF_MANAGED_BACKUP_RESERVE,
     CONF_MARGINAL_WEAR_FLOOR,
     CONF_MAX_EXPORT_KW,
@@ -321,6 +322,7 @@ from .const import (
     DEFAULT_INVERTER_AC_MAX_KW,
     DEFAULT_INVERTER_GUARDS_RESERVE,
     DEFAULT_INVERTER_MODEL,
+    DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO,
     DEFAULT_MANAGED_BACKUP_RESERVE,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
@@ -4887,6 +4889,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         max=REGRET_ISSUED_MIN_COVERAGE_MAX,
                     ),
                 ),
+                vol.Optional(
+                    CONF_LEARNED_BASE_SUBTRACT_AIRCO,
+                    default=bool(
+                        current(
+                            CONF_LEARNED_BASE_SUBTRACT_AIRCO,
+                            DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
             }
         )
         schema = vol.Schema({**schema.schema, **meters.schema, **probe.schema})
@@ -4983,6 +4994,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_REGRET_ISSUED_MIN_COVERAGE in user_input:
                     merged[CONF_REGRET_ISSUED_MIN_COVERAGE] = clamp_regret_min_coverage(
                         user_input[CONF_REGRET_ISSUED_MIN_COVERAGE]
+                    )
+                if CONF_LEARNED_BASE_SUBTRACT_AIRCO in user_input:
+                    merged[CONF_LEARNED_BASE_SUBTRACT_AIRCO] = bool(
+                        user_input[CONF_LEARNED_BASE_SUBTRACT_AIRCO]
                     )
                 if CONF_PRICE_RETENTION_DAYS in user_input:
                     merged[CONF_PRICE_RETENTION_DAYS] = int(

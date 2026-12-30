@@ -63,7 +63,9 @@ down by how far ahead they were made and by time of day.
 
 **Look in:** `learned_base_airco_shadow` and `load_double_count_check.airco_in_base`
 
-The learned base load removes only the EV. Measured airco energy therefore stays in it.
+The learned base load removes only the EV by default. Measured airco energy therefore stays in it.
+The option `learned_base_subtract_airco` (default off, advanced options) removes the airco too, like
+the EV; the diagnostics `baseline_definition` then ends in `+airco` (EV-only counters stay EV-only).
 `learned_base_airco_shadow` shows the difference per closed day, read-only; nothing the plan
 reads changes:
 

@@ -769,6 +769,17 @@ Nothing is written to the inverter either way.
 
 The inverter's own 10 % discharge cutoff and the inverter registers are never changed. See the diagnostics page for the cause.
 
+### Learned base without airco (`learned_base_subtract_airco`)
+
+**Default: off** (`DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO = False`). Advanced options.
+
+| | |
+|---|---|
+| **OFF** | As before: the learned base load (forecast, learner buckets, measured baseline) is the house reading minus the EV only, so airco energy sits inside the base. |
+| **ON** | With a device in the `airco` role, the airco sub-meter energy is subtracted per quarter as well, like the EV. A quarter without an airco sample is left out, never counted as zero. The `baseline_definition` of forecast snapshots gets the suffix `+airco`. |
+
+The record-quality counters (`baseline_valid_count`, `baseline_total_kwh`) stay EV-only in both states. Nothing is written to the inverter.
+
 ### Serialize control writes (`serialize_control_writes`)
 
 **Default: on.** Advanced options. A missing key counts as on; only an explicit off restores the old behaviour.
