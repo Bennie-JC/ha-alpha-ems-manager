@@ -220,7 +220,7 @@ TITLES: dict[str, dict[str, str]] = {
         "card_comparison": "Vergelijking maand en jaar",
         "cmp_difference": "Verschil",
         "cmp_bar": "Balk",
-        "six_period_today": "Vandaag (nog niet definitief)",
+        "six_period_today": "Vandaag",
         "six_period_yesterday": "Gisteren",
         "six_period_month": "Deze maand",
         "six_period_last_month": "Vorige maand",
@@ -228,6 +228,13 @@ TITLES: dict[str, dict[str, str]] = {
         "six_period_last_year": "Vorig jaar",
         "six_period_lifetime": "Sinds start",
         "six_not_final": "(voorlopig)",
+        "six_reason_not_sealed_yet": (
+            "Vandaag: nog niet afgesloten, geen waarde geraden"
+        ),
+        "six_reason_no_sealed_day": "Geen afgesloten dag in deze periode",
+        "six_reason_no_value": "Geen waarde beschikbaar",
+        "six_reason_unmapped": "Reden onbekend",
+        "six_reason_missing_input": "Ontbrekende invoer: {label}",
         "number_locale": "nl",
         "six_section_realised": "Gerealiseerd (gemeten, geld)",
         "six_section_realised_explain": (
@@ -457,7 +464,7 @@ TITLES: dict[str, dict[str, str]] = {
         "card_comparison": "Month and year comparison",
         "cmp_difference": "Difference",
         "cmp_bar": "Bar",
-        "six_period_today": "Today (not final)",
+        "six_period_today": "Today",
         "six_period_yesterday": "Yesterday",
         "six_period_month": "This month",
         "six_period_last_month": "Last month",
@@ -465,6 +472,11 @@ TITLES: dict[str, dict[str, str]] = {
         "six_period_last_year": "Last year",
         "six_period_lifetime": "Since start",
         "six_not_final": "(provisional)",
+        "six_reason_not_sealed_yet": "Today: not sealed yet, no value guessed",
+        "six_reason_no_sealed_day": "No sealed day in this period",
+        "six_reason_no_value": "No value available",
+        "six_reason_unmapped": "Reason unknown",
+        "six_reason_missing_input": "Missing input: {label}",
         "number_locale": "en",
         "six_section_realised": "Realised (metered, cash)",
         "six_section_realised_explain": (

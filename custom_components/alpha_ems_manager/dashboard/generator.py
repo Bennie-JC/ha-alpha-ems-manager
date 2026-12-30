@@ -365,24 +365,27 @@ def _money_expr(expr: str, lang: str) -> str:
     return f"({money} if ({expr} is number and {expr} is not boolean) else {expr})"
 
 
+#: Short cell for a missing value (en dash); the legend names the reason.
+_DASH = "\u2013"
+
+
 def _six_cell_templates(lang: str) -> tuple[str, str]:
     """The (period, today) cell templates for one language.
 
-    One cell: the attribute (a real 0 or 0.0 included), else its reason, else
-    ``-``. Only None falls back, so no ``default(.., true)``. A number is shown
-    as euros (``_money_expr``). A today value is followed by a short marker
-    (``@NF@``); a reason text needs none.
+    One cell: the attribute (a real 0 or 0.0 included), else an en dash. Only None
+    falls back, so no ``default(.., true)``. A number is shown as euros
+    (``_money_expr``). A today value is followed by a short marker (``@NF@``).
+    The cause of a missing value is not in the cell: the legend under the table
+    (``_six_legend``) explains it from the ``_reason_code`` attributes.
     """
     money = _money_expr("v", lang)
     value = (
         "{% set v = state_attr('@E@', '@SCOPE@_@FIGURE@') %}"
-        f"{{{{ {money} if v is not none else "
-        "(state_attr('@E@', '@SCOPE@_@FIGURE@_reason') or '-') }}"
+        f"{{{{ {money} if v is not none else '{_DASH}' }}}}"
     )
     today = (
         "{% set v = state_attr('@E@', 'today_@FIGURE@') %}"
-        f"{{{{ ({money} ~ ' @NF@') if v is not none else "
-        "(state_attr('@E@', 'today_@FIGURE@_reason') or '-') }}"
+        f"{{{{ ({money} ~ ' @NF@') if v is not none else '{_DASH}' }}}}"
     )
     return value, today
 
@@ -553,6 +556,58 @@ def _fill(template: str, values: dict[str, str]) -> str:
     return template
 
 
+#: Fixed legend reason codes (closed set of ``finance_cells``) and the title key
+#: of their legend sentence. ``missing_input:<field>`` has its own line.
+_SIX_LEGEND_CODES: tuple[str, ...] = (
+    "not_sealed_yet",
+    "no_sealed_day",
+    "no_value",
+    "unmapped",
+)
+_MISSING_INPUT_PREFIX = "missing_input:"
+#: Alias of a missing-input field name that is not a figure name.
+_SIX_FIELD_ALIASES: dict[str, str] = {"export_revenue_eur": "feed_in_revenue_eur"}
+
+
+def _six_legend(entity: str, t: TitleLookup, figures: tuple[str, ...]) -> str:
+    """One Jinja block: one legend line per distinct reason code of the table.
+
+    The codes of all cells are collected in one namespace (the loop is unrolled
+    here), so a code that occurs in several cells gives one line and a code that
+    does not occur gives none.
+    """
+    parts = ["{% set ns = namespace(codes=[]) %}"]
+    for figure in figures:
+        for scope, _key in _SIX_FIGURE_SCOPES:
+            parts.append(
+                f"{{% set c = state_attr('{entity}', "
+                f"'{scope}_{figure}_reason_code') %}}"
+                "{% if c and c not in ns.codes %}"
+                "{% set ns.codes = ns.codes + [c] %}{% endif %}"
+            )
+    labels = {f: t(f"six_{f}") for f in figures}
+    for alias, figure in _SIX_FIELD_ALIASES.items():
+        if figure in labels:
+            labels[alias] = labels[figure]
+    names = ", ".join(f"'{k}': '{v}'" for k, v in labels.items())
+    prefix_len = len(_MISSING_INPUT_PREFIX)
+    parts.append(f"{{% set names = {{{names}}} %}}")
+    parts.append("{% for c in ns.codes %}")
+    branches = []
+    for code in _SIX_LEGEND_CODES:
+        branches.append(f"c == '{code}' %}}\n\n_{t(f'six_reason_{code}')}_")
+    parts.append(
+        "{% if "
+        + "{% elif ".join(branches)
+        + f"{{% elif c.startswith('{_MISSING_INPUT_PREFIX}') %}}\n\n"
+        + "_{{ '"
+        + t("six_reason_missing_input")
+        + f"'.replace('{{label}}', names.get(c[{prefix_len}:], c[{prefix_len}:])) }}}}_"
+        + "{% endif %}{% endfor %}"
+    )
+    return "".join(parts)
+
+
 def _six_section(
     entity: str, t: TitleLookup, heading: str, explain: str, figures: tuple[str, ...]
 ) -> str:
@@ -581,6 +636,7 @@ def _six_section(
                 )
             )
         lines.append(f"| {t(f'six_{figure}')} | " + " | ".join(cells) + " |")
+    lines.append(_six_legend(entity, t, figures))
     return "\n".join(lines)
 
 

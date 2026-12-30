@@ -47,7 +47,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: card. Earlier: the main merge, the plan view also carries "Now (this quarter)"
 #: and the "Next planned actions" wording.
 #: Updated for #5042: euro amounts in the six-figure cells (money format).
-FULL_HASH = "94cdc77e280037edc1dec2dd4d34de0cc26da63b4c4de1b2084ab76f3046e2e8"
+FULL_HASH = "395e91334cefb93d1f268769dec72f415b799a2bbd1c7181b47b9d7a460f587f"
 
 
 class _Entry:
@@ -530,14 +530,14 @@ def test_six_figures_card_values_reasons_and_explanation():
         "year_net_return_eur": "300",
         "lifetime_net_return_eur": "900",
         "month_bill_saving_eur": None,
-        "month_bill_saving_eur_reason": "no sealed day",
+        "month_bill_saving_eur_reason_code": "no_sealed_day",
         "today_net_return_eur": "2",
     }
     text = _render(card["content"], {ent: "1.5"}, {ent: attrs})
     assert "| Net return | " in text
     assert "2 (provisional)" in text
     assert "40" in text and "300" in text and "900" in text
-    assert "no sealed day" in text
+    assert "No sealed day in this period" in text
     assert "Net return = bill saving minus wear cost" in text
     assert "Realised (metered, cash)" in text and "Theoretical (modelled)" in text
     assert "None" not in text.replace("None of", "")
@@ -573,14 +573,14 @@ def test_six_figures_card_shows_a_zero_value_not_its_reason(zero):
         "month_net_return_eur_reason": "stale reason",
         "year_net_return_eur": None,
         "year_net_return_eur_reason": "no sealed day",
-        # last_year_net_return_eur absent: no reason either, so a dash
+        # last_year_net_return_eur absent: a dash as well
     }
     text = _render(card["content"], {ent: "0"}, {ent: attrs})
     row = next(ln for ln in text.splitlines() if ln.startswith("| Net return |"))
     cells = [c.strip() for c in row.strip("|").split("|")]
     assert cells[3] == "€ 0.00"
-    assert cells[5] == "no sealed day"
-    assert cells[6] == "-"
+    assert cells[5] == "\u2013"
+    assert cells[6] == "\u2013"
     assert "stale reason" not in text
 
 
