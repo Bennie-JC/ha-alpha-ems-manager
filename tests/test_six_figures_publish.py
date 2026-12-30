@@ -36,7 +36,10 @@ def test_attributes_equal_diagnostics_for_newest_regime() -> None:
     regime = attrs["six_figures_regime"]
     assert regime in block["day"]["by_regime"]
     for scope in SIX_FIGURE_SCOPES:
-        cell = block[scope].get("by_regime", {}).get(regime)
+        # each scope fills its unprefixed keys from its own regime
+        scope_regime = attrs[f"{scope}_regime"]
+        assert scope_regime in (None, *block[scope].get("by_regime", {}))
+        cell = block[scope].get("by_regime", {}).get(scope_regime)
         if cell is None:
             assert "value" not in block[scope] or block[scope]["reason"]
             for name in SIX_FIGURE_NAMES:

@@ -1228,6 +1228,24 @@ def test_planned_vs_ceiling_reports_the_quarter_above_the_ceiling() -> None:
     assert out["measured_kwh"] == 1.7
 
 
+def test_planned_vs_ceiling_counts_published_rows_above_the_band() -> None:
+    # AC-3 (#5232): published rows count like closed ones; a capped plan gives 0.
+    published = [_q(4, -2.0, None, soc=69.2), _q(5, -1.0, None, soc=60.0)]
+    uncapped = pe.planned_vs_ceiling([], lambda _t, _d: 4.0, T0.date(), UTC, published)
+    assert uncapped["quarters_above_ceiling"] == 1
+    assert uncapped["published_rows_checked"] == 2
+    assert uncapped["quarters_observed"] == 0
+    capped = [_q(4, -1.0, None, soc=69.2), _q(5, -1.0, None, soc=60.0)]
+    ok = pe.planned_vs_ceiling([], lambda _t, _d: 4.0, T0.date(), UTC, capped)
+    assert ok["quarters_above_ceiling"] == 0
+    # A published row of a quarter that is already a closed trace counts once.
+    both = pe.planned_vs_ceiling(
+        [_q(4, -2.0, -1.0)], lambda _t, _d: 4.0, T0.date(), UTC, published
+    )
+    assert both["quarters_above_ceiling"] == 1
+    assert both["published_rows_checked"] == 1
+
+
 def test_planned_vs_ceiling_below_the_ceiling_has_no_rows() -> None:
     out = _pvc([_q(0, 1.0), _q(1, -0.5)])
     assert out["quarters_above_ceiling"] == 0
@@ -1996,7 +2014,7 @@ def test_planned_vs_ceiling_caps_the_window_total_and_keeps_raw() -> None:  # AC
         for i in range(4)
     ]
     ceil = lambda _t, _d: 4.0  # 1.0 kWh per quarter  # noqa: E731
-    out = pe.planned_vs_ceiling(traces, ceil, T0.date(), UTC, _SPEC)
+    out = pe.planned_vs_ceiling(traces, ceil, T0.date(), UTC, spec=_SPEC)
     assert out["planned_kwh_above_ceiling_raw"] == pytest.approx(8.0)
     assert out["planned_kwh_above_ceiling"] == pytest.approx(1.8)
     assert out["excess_kwh"] == pytest.approx(4.0)  # per-quarter figures unchanged

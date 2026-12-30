@@ -6140,7 +6140,7 @@ async def test_diagnostics_report_carries_the_performance_windows(
             "backfilled_days",
             "days_short_of_min",
         }
-        assert len(window["kpis"]) == 10
+        assert len(window["kpis"]) == 11
         assert window["kpis"]["plan_execution_deviation"]["reason"] == (
             "not_recorded_per_day"
         )
@@ -6463,6 +6463,7 @@ _PVF_KEYS = {
     "day",
     "quarters_observed",
     "quarters_above_ceiling",
+    "published_rows_checked",
     "planned_kwh_above_ceiling",
     "planned_kwh_above_ceiling_raw",
     "ceiling_kwh_of_those",

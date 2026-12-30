@@ -282,7 +282,7 @@ De sturingsstatus toont de blokkade `ev.shadow` als de lader toestemming heeft m
 
 ---
 
-Onbekende EV-plansensoren noemen de reden in `unavailable_reason` (`not_connected`, `not_planned`, `ev_shadow_only`); bij `not_connected` dragen ze ook `applicable: false` en `not_applicable_reason: ev_not_connected`; zie [Sensoren en entiteiten](entities.md#ev-sensoren).
+Onbekende EV-plansensoren noemen de reden in `unavailable_reason` (`not_connected`, `not_planned`, `ev_shadow_only`); bij `not_connected` dragen ze ook `applicable: false` en `not_applicable_reason: ev_not_connected`; zie [Sensoren en entiteiten](entities.md#ev-sensoren). Zonder auto vallen `expected_ev_today` en `expected_ev_tomorrow` terug op de opgeslagen laadsessies als het weekdagpatroon onbetrouwbaar is: vanaf 3 sessies tonen ze een kWh met lage zekerheid (`source: sessions`, `reason` `few_sessions_low_confidence` of, vanaf 6 sessies, `session_pattern`, plus `sessions_used`, `confidence_percent` en de dagdeelverdeling `day_parts_kwh`); met minder dan 3 sessies blijven ze onbekend met de reden `too_few_sessions`. Dit is alleen weergave: het schaduwplan houdt zijn eigen sessieregel.
 
 ## Van shadow naar live: volgorde en terugval
 

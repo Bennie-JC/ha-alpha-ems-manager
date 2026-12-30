@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Final
 
 REASON_OPTIONS_UPDATE: Final = "options_update"
@@ -72,3 +72,18 @@ def valid_record(raw: Any) -> dict[str, Any] | None:
         "at": at,
         "start": start if start in (START_WARM, START_COLD) else START_COLD,
     }
+
+
+def quarter_overlaps_restart(
+    slot_start: datetime, begin: datetime | None, end: datetime | None = None
+) -> bool:
+    """Whether the quarter ``[slot_start, slot_start + 15 min)`` overlaps the window.
+
+    The window is ``[begin, max(begin, end)]``. A restart exactly on a quarter
+    boundary belongs to the quarter that starts there, not to the one that ends
+    there. No ``begin`` means no restart known: never tagged.
+    """
+    if begin is None:
+        return False
+    last = begin if end is None or end < begin else end
+    return slot_start <= last and begin < slot_start + timedelta(minutes=15)

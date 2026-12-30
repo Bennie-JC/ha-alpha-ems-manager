@@ -78,7 +78,7 @@ def test_daily_not_executed_matches_the_old_code_on_a_feasible_night() -> None:
 
 def test_planned_vs_ceiling_matches_the_old_code_on_a_feasible_night() -> None:
     traces = _night()
-    out = pe.planned_vs_ceiling(traces, lambda _t, _d: 4.0, T0.date(), UTC, SPEC)
+    out = pe.planned_vs_ceiling(traces, lambda _t, _d: 4.0, T0.date(), UTC, spec=SPEC)
     old = sum(
         abs(t.planned_battery_kwh) for t in traces if abs(t.planned_battery_kwh) > 1.0
     )

@@ -539,12 +539,17 @@ def _finite(value: Any) -> float | None:
     return float(value) if math.isfinite(value) else None
 
 
-#: Fixed fault cause codes of ``execution_gap`` (evidence_sections).
+#: Cause of a quarter disrupted by a restart, install, update or reload. Record
+#: only: its EUR is kept apart from the execution faults; no control path reads it.
+EXTERNAL_INSTALLATION = "external_installation"
+#: Fixed fault cause codes of ``execution_gap`` (evidence_sections) plus
+#: ``external_installation`` (the ``external_installation`` flag of a quarter).
 FAULT_CAUSES = (
     "not_commanded",
     "not_executed",
     "discharged_instead",
     "hold_leak",
+    EXTERNAL_INSTALLATION,
 )
 REASON_SPLIT_UNAVAILABLE = "split_unavailable"
 
@@ -567,7 +572,8 @@ def fault_causes_from_sections(
     """Execution cost per fault cause from the stored evidence of a day.
 
     For each quarter label whose ``execution`` entry carries an
-    ``execution_gap`` code, the quarter's execution value of the regret
+    ``execution_gap`` code (or the ``external_installation`` flag, which wins
+    over the gap code), the quarter's execution value of the regret
     ladder split (``regret.quarters[label].execution``) is added to that code,
     WITH its sign. The result is therefore not required to equal the day
     execution component: quarters without a gap code count in the day
@@ -593,6 +599,9 @@ def fault_causes_from_sections(
     causes: dict[str, float] = {}
     for label, entry in exec_quarters.items():
         code = entry.get("execution_gap") if isinstance(entry, Mapping) else None
+        if isinstance(entry, Mapping) and entry.get(EXTERNAL_INSTALLATION) is True:
+            # A disrupted quarter replaces its gap code, whatever it was.
+            code = EXTERNAL_INSTALLATION
         if code not in FAULT_CAUSES:
             continue
         quarter = ladder_quarters.get(label)

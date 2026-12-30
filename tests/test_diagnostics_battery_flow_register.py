@@ -210,6 +210,20 @@ def test_fields_are_documented() -> None:  # AC-8
             assert f"`{name}`" in text, (doc, name)
 
 
+def test_days_fields_are_documented_in_en_and_nl() -> None:  # AC-8
+    root = Path(diagnostics.__file__).parents[2]
+    for doc in ("docs/en/diagnostics.md", "docs/nl/diagnostics.md"):
+        text = (root / doc).read_text()
+        for name in (
+            "days",
+            "days_truncated",
+            "date",
+            "loss_quarters_recorded",
+            "loss_coverage_ratio",
+        ):
+            assert f"`{name}`" in text, (doc, name)
+
+
 def test_night_plan_equal_with_the_block_called() -> None:  # AC-9
     before = build_and_solve(_night_problem(0.05))
     _block({"2027-03-12": {"10:00": _entry()}})
@@ -372,3 +386,142 @@ def test_new_soc_reason_codes_and_source_are_counted_correctly() -> None:  # AC-
     assert block["loss_unrecorded_reasons"]["unknown_soc_start"] == 1
     assert block["loss_unrecorded_reasons"]["unknown_soc_end"] == 2
     assert "soc_source" not in block
+
+
+# --- per-local-day split (days / days_truncated) ---------------------------
+
+
+def _days(block):
+    return {row["date"]: row for row in block["days"]}
+
+
+def test_days_one_row_per_day_with_gap_oldest_first() -> None:  # AC-1, AC-2
+    data = {
+        "2027-03-12": {
+            "10:00": _entry(grid=2.0, pv=1.0),
+            "10:15": _entry(None, None, None, None),
+        },
+        "2027-03-10": {"00:00": _entry(grid=1.0, pv=0.25, to_grid=None)},
+    }
+    block = _block(data)
+    assert [r["date"] for r in block["days"]] == ["2027-03-10", "2027-03-12"]
+    assert block["days_truncated"] is False
+    first, last = block["days"]
+    assert set(first) == {
+        "date",
+        "grid_charge_kwh",
+        "pv_charge_kwh",
+        "quarters_recorded",
+        "quarters_expected",
+        "coverage_ratio",
+        "loss_quarters_recorded",
+        "loss_coverage_ratio",
+    }
+    assert first["grid_charge_kwh"] == 1.0 and first["pv_charge_kwh"] == 0.25
+    assert first["quarters_expected"] == 96  # full day from 10 March 00:00
+    assert first["quarters_recorded"] == 1
+    assert first["coverage_ratio"] == round(1 / 96, 4)
+    assert last["quarters_recorded"] == 1  # the all-None quarter is a gap
+    assert last["quarters_expected"] == 48  # 00:00 .. 11:45 on 12 March
+    assert sum(r["grid_charge_kwh"] for r in block["days"]) == pytest.approx(
+        block["grid_charge_kwh"]
+    )
+    assert sum(r["pv_charge_kwh"] for r in block["days"]) == pytest.approx(
+        block["pv_charge_kwh"]
+    )
+
+
+def test_days_loss_coverage_per_day() -> None:  # AC-1
+    data = {
+        "2027-03-12": {"10:00": {**_entry(), "loss_dc_kwh": -0.1}, "10:15": _entry()}
+    }
+    row = _block(data)["days"][0]
+    assert row["loss_quarters_recorded"] == 1
+    assert row["loss_coverage_ratio"] == round(1 / row["quarters_expected"], 4)
+
+
+def test_days_truncated_to_latest_31() -> None:  # AC-3
+    data = {}
+    for i in range(40):
+        day = datetime(2027, 1, 1) + timedelta(days=i)
+        data[day.date().isoformat()] = {"10:00": _entry(grid=1.0)}
+    block = _block(data)
+    assert len(block["days"]) == 31
+    assert block["days_truncated"] is True
+    assert block["days"][0]["date"] == "2027-01-10"
+    assert block["days"][-1]["date"] == "2027-02-09"
+    assert block["grid_charge_kwh"] == 40.0  # year totals unchanged
+
+
+def test_exactly_31_days_is_not_truncated() -> None:  # AC-3
+    data = {
+        (datetime(2027, 2, 1) + timedelta(days=i)).date().isoformat(): {
+            "10:00": _entry()
+        }
+        for i in range(31)
+    }
+    block = _block(data)
+    assert len(block["days"]) == 31 and block["days_truncated"] is False
+
+
+def test_day_without_known_figures_gives_none_not_zero() -> None:  # AC-4
+    data = {
+        "2027-03-11": {"10:00": _entry(None, None, None, None, reason="no_soc")},
+        "2027-03-12": {"10:00": _entry(grid=1.0, pv=None)},
+    }
+    days = _days(_block(data))
+    empty = days["2027-03-11"]
+    assert empty["grid_charge_kwh"] is None and empty["pv_charge_kwh"] is None
+    assert empty["quarters_recorded"] == 0
+    assert empty["coverage_ratio"] == 0.0
+    assert days["2027-03-12"]["grid_charge_kwh"] == 1.0
+    assert days["2027-03-12"]["pv_charge_kwh"] is None
+
+
+def test_initial_and_early_return_blocks_keep_the_days_keys() -> None:  # AC-4, AC-7
+    for block in (
+        _battery_flow_register_block(SimpleNamespace(evidence_store=None), NOW),
+        _block({}),
+    ):
+        assert block["days"] == [] and block["days_truncated"] is False
+
+
+def test_dst_spring_day_has_92_expected_quarters() -> None:  # AC-5
+    now = datetime(2027, 3, 29, 12, 7, tzinfo=TZ)  # 28 March is the 23 h day
+    block = _block({"2027-03-28": {"00:00": _entry()}}, now=now)
+    assert _days(block)["2027-03-28"]["quarters_expected"] == 92
+
+
+def test_dst_autumn_day_has_100_expected_quarters() -> None:  # AC-5
+    now = datetime(2027, 10, 31, 12, 7, tzinfo=TZ)  # 31 Oct is the 25 h day
+    block = _block({"2027-10-30": {"00:00": _entry()}}, now=now)
+    assert _days(block)["2027-10-30"]["quarters_expected"] == 96
+    now = datetime(2027, 11, 1, 12, 7, tzinfo=TZ)
+    block = _block({"2027-10-31": {"00:00": _entry()}}, now=now)
+    assert _days(block)["2027-10-31"]["quarters_expected"] == 100
+
+
+def test_day_clamps_to_first_and_last_closed_quarter() -> None:  # AC-6
+    data = {"2027-03-10": {"10:00": _entry()}, "2027-03-12": {"10:00": _entry()}}
+    days = _days(_block(data))
+    # First day starts at the first recorded quarter, not at local midnight.
+    assert days["2027-03-10"]["quarters_expected"] == 56  # 10:00 .. 23:45
+    assert days["2027-03-12"]["quarters_expected"] == 48  # 00:00 .. 11:45
+    assert days["2027-03-10"]["coverage_ratio"] == round(1 / 56, 4)
+
+
+def test_day_fully_after_last_closed_has_none_ratios() -> None:  # AC-6
+    now = datetime(2027, 3, 12, 0, 5, tzinfo=TZ)  # last closed 23:45 on the 11th
+    block = _block(
+        {"2027-03-11": {"23:30": _entry()}, "2027-03-12": {"00:00": _entry()}}, now=now
+    )
+    row = _days(block)["2027-03-12"]
+    assert row["quarters_expected"] == 0
+    assert row["coverage_ratio"] is None and row["loss_coverage_ratio"] is None
+
+
+def test_year_fields_unchanged_by_days() -> None:  # AC-7
+    block = _block({"2027-03-12": {"10:00": _entry()}})
+    assert block["grid_charge_kwh"] == 1.0
+    assert block["quarters_recorded"] == 1
+    assert block["quarters_expected"] == 8
