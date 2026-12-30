@@ -316,7 +316,7 @@ views:
   - type: grid
     cards:
     - type: markdown
-      title: Safe fallback active
+      title: Safe fallback
       content: '{% if state_attr(''sensor.alpha_ems_decision_explanation'', ''tariffs_confirmed'')
         == false %}**Tariffs not confirmed:** the safe fallback is active. Confirm
         the tariffs on the economics options page of Alpha EMS Manager.
@@ -331,7 +331,8 @@ views:
 
 
         **Safe behaviour:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
-        ''safe_behaviour'') }}{% endif %}'
+        ''safe_behaviour'') }}{% else %}Not active: the tariffs are confirmed.{% endif
+        %}'
   - type: grid
     cards:
     - type: entities
