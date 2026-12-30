@@ -232,11 +232,32 @@ _RECOVERY_TEMPLATE = """\
 @RAISED@
 {%- endif %}"""
 
+#: Machine codes of the missing-payback/return reasons that have a localised
+#: card text (``payback_reason_<code>`` titles). Any other code falls back to
+#: the sensor's published ``unavailable_reason_text``.
+_PAYBACK_REASON_CODES: tuple[str, ...] = (
+    "no_investment_configured",
+    "no_realised_benefit",
+    "battery_investment_not_configured",
+    "no_realised_source",
+    "insufficient_history",
+)
+
+
+def _payback_reason_map(t: TitleLookup) -> str:
+    """Jinja dict body mapping each payback reason code to its localised text."""
+    return ", ".join(
+        f"'{c}': '{t('payback_reason_' + c)}'" for c in _PAYBACK_REASON_CODES
+    )
+
+
 #: One row of the payback card: the value in years, or the reason the sensor
 #: publishes while the payback cannot be computed (never a bare unknown).
 _PAYBACK_ROW = (
+    "{% set rt = {@REASON_MAP@} -%}"
     "**@LABEL@:** {% if states('@E@') in ['unknown', 'unavailable', 'none', ''] -%}"
-    "{{ state_attr('@E@', 'unavailable_reason_text') "
+    "{{ rt.get(state_attr('@E@', 'unavailable_reason')) "
+    "| default(state_attr('@E@', 'unavailable_reason_text'), true) "
     "| default(state_attr('@E@', 'unavailable_reason'), true) "
     "| default('@NO_REASON@', true) }}"
     "{%- else -%}{{ states('@E@') }} @YEARS@{%- endif %}"
@@ -278,7 +299,9 @@ _EV_SOURCE_SUFFIX = (
 _INVEST_VALUE = (
     "{% set v = state_attr('@E@', '@ATTR@') -%}"
     "{% if v is none -%}"
-    "{{ state_attr('@E@', '@REASON@') "
+    "{% set rt = {@REASON_MAP@} -%}"
+    "{{ rt.get(state_attr('@E@', '@REASON@')) "
+    "| default(rt.get(state_attr('@E@', 'unavailable_reason')), true) "
     "| default(state_attr('@E@', 'unavailable_reason_text'), true) "
     "| default('@NO_REASON@', true) }}"
     "{%- else -%}{{ @FORMAT@ }}{%- endif %}"
@@ -341,6 +364,7 @@ def _investment_card(entity: str, component: str, t: TitleLookup) -> dict[str, A
                 "ATTR": attr,
                 "REASON": reason,
                 "NO_REASON": t("payback_no_reason"),
+                "REASON_MAP": _payback_reason_map(t),
                 "FORMAT": _invest_format_expr(kind, t),
             },
         )
@@ -1590,6 +1614,7 @@ def build_dashboard(
                 "LABEL": t(label),
                 "E": entity,
                 "NO_REASON": t("payback_no_reason"),
+                "REASON_MAP": _payback_reason_map(t),
                 "YEARS": t("payback_years"),
             },
         )
@@ -1721,6 +1746,7 @@ def build_dashboard(
                         "LABEL": t("learning_reliability"),
                         "E": reliability,
                         "NO_REASON": t("learning_no_reason"),
+                        "REASON_MAP": "",
                         "YEARS": "%",
                     },
                 ),

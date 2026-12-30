@@ -293,6 +293,11 @@ TITLES: dict[str, dict[str, str]] = {
         "invest_annual_return": "Jaarlijks rendement",
         "invest_remaining": "Resterende terugverdientijd",
         "payback_no_reason": "Niet te berekenen (geen reden gemeld)",
+        "payback_reason_no_investment_configured": "Er is geen investeringsbedrag ingesteld, dus er is geen rendement om te tonen.",  # noqa: E501
+        "payback_reason_no_realised_benefit": "Er is nog geen voordeel gerealiseerd, dus er is geen terugverdientijd om te tonen.",  # noqa: E501
+        "payback_reason_battery_investment_not_configured": "Er is geen batterij-investering ingesteld en de optie om die te eisen staat aan, dus er is geen rendement of terugverdientijd om te tonen.",  # noqa: E501
+        "payback_reason_no_realised_source": "Dit apparaat heeft nog geen geregistreerde bron voor gerealiseerd voordeel (de boiler draait in schaduwmodus, waar de afrekening geen besparing is), dus er is geen terugverdientijd om te tonen.",  # noqa: E501
+        "payback_reason_insufficient_history": "Er zijn minder dan 30 volledige dagen gemeten rendement, dus er is nog geen terugverdientijd om te tonen.",  # noqa: E501
         "card_outage_management": "Storingsbeheer",
         "card_learning": "Leren",
         "learning_reliability": "Betrouwbaarheid voorspelling",
@@ -545,6 +550,11 @@ TITLES: dict[str, dict[str, str]] = {
         "invest_annual_return": "Annual return",
         "invest_remaining": "Remaining payback time",
         "payback_no_reason": "Cannot be computed (no reason reported)",
+        "payback_reason_no_investment_configured": "No investment amount is configured, so there is no return to show.",  # noqa: E501
+        "payback_reason_no_realised_benefit": "No benefit has been realised yet, so there is no payback to show.",  # noqa: E501
+        "payback_reason_battery_investment_not_configured": "No battery investment is set and the option to require one is on, so there is no return or payback to show.",  # noqa: E501
+        "payback_reason_no_realised_source": "This device has no registered realised-benefit source yet (the boiler is in shadow mode, where its settlement is not a saving), so there is no payback to show.",  # noqa: E501
+        "payback_reason_insufficient_history": "Fewer than 30 complete days of measured return are available, so there is no payback to show yet.",  # noqa: E501
         "card_outage_management": "Outage management",
         "card_learning": "Learning",
         "learning_reliability": "Forecast reliability",

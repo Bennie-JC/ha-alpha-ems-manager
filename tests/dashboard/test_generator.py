@@ -12,8 +12,13 @@ from custom_components.alpha_ems_manager.dashboard import (
     config_hash,
     registry_resolver,
 )
-from custom_components.alpha_ems_manager.dashboard.generator import CORE_CARD_TYPES
+from custom_components.alpha_ems_manager.dashboard.generator import (
+    _PAYBACK_REASON_CODES,
+    CORE_CARD_TYPES,
+)
 from custom_components.alpha_ems_manager.dashboard.profile_stub import DeviceView
+from custom_components.alpha_ems_manager.dashboard.titles import TITLES
+from custom_components.alpha_ems_manager.data_provider import reasons
 from tests.test_dashboard_yaml import CORE_CARDS
 
 ENTRY_ID = "synthetic_entry"
@@ -48,7 +53,8 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: and the "Next planned actions" wording.
 #: Updated for #5042: euro amounts in the six-figure cells (money format).
 #: Updated for #5060: the decision card headlines the executed action.
-FULL_HASH = "74c56b1d71d8cfc3c1b14d91c673f28bcae9648451e091d855fcce9d12a5b4ee"
+#: Updated for #5046: payback reason texts in the investment and payback cards.
+FULL_HASH = "2cc6747a44bd632b5712a634d7d2256cb6998dcc76af1ed57a562b5544377c42"
 
 
 class _Entry:
@@ -334,7 +340,9 @@ def test_payback_card_shows_value_or_reason():
     )
     assert "7.5 years" in text
     assert "6.0 years" in text
-    assert "No investment amount is set." in text
+    # A known code renders its localised text, not the published English one.
+    assert TITLES["en"]["payback_reason_no_investment_configured"] in text
+    assert "No investment amount is set." not in text
     # A sensor without any reason still never renders blank.
     assert "Cannot be computed (no reason reported)" in text
     assert "unknown" not in text
@@ -642,8 +650,10 @@ def test_investment_card_shows_sensor_reason_never_its_own_amount():
         "forecast_reason": "insufficient_history",
     }
     text = _render(card["content"], {entity: "unknown"}, {entity: attrs})
-    assert text.count("no_investment_configured") == 4
-    assert text.count("insufficient_history") == 2
+    en = TITLES["en"]
+    assert text.count(en["payback_reason_no_investment_configured"]) == 4
+    assert text.count(en["payback_reason_insufficient_history"]) == 2
+    assert "no_investment_configured" not in text
     assert "EUR" not in text
     assert "11000" not in text
     # No reason at all: a fixed line, never blank, never an amount.
@@ -971,3 +981,89 @@ def test_executed_reason_titles_have_same_keys_in_both_languages():
     assert wanted <= set(TITLES["nl"]) and wanted <= set(TITLES["en"])
     assert set(TITLES["nl"]) == set(TITLES["en"])
     assert all(TITLES[lang][k].strip() for lang in TITLES for k in wanted)
+
+
+_PAYBACK_REASON_CONSTANTS = (
+    reasons.REASON_NO_INVESTMENT,
+    reasons.REASON_NO_REALISED_BENEFIT,
+    reasons.REASON_BATTERY_INVESTMENT_NOT_CONFIGURED,
+    reasons.REASON_NO_REALISED_SOURCE,
+    reasons.REASON_INSUFFICIENT_HISTORY,
+)
+
+
+@pytest.mark.parametrize("code", _PAYBACK_REASON_CONSTANTS)
+def test_payback_reason_codes_have_titles_in_both_languages(code):
+    assert code in _PAYBACK_REASON_CODES
+    assert f"payback_reason_{code}" in TITLES["nl"]
+    assert f"payback_reason_{code}" in TITLES["en"]
+
+
+def test_payback_reason_codes_tuple_is_exactly_the_constants():
+    assert set(_PAYBACK_REASON_CODES) == set(_PAYBACK_REASON_CONSTANTS)
+
+
+def _nl_payback_text(states, attrs):
+    config = build_dashboard(
+        FULL, registry_resolver(_all_present(), ENTRY_ID), language="nl"
+    )
+    return config, _render(_card(config, "Terugverdientijd")["content"], states, attrs)
+
+
+def test_investment_card_dutch_reason_from_annual_return_reason():
+    card = _card(
+        build_dashboard(
+            FULL, registry_resolver(_all_present(), ENTRY_ID), language="nl"
+        ),
+        "Investering: Batterij",
+    )
+    entity = "sensor.reg_payback_battery"
+    attrs = {"annual_return_reason": "insufficient_history", "forecast_reason": None}
+    text = _render(card["content"], {entity: "unknown"}, {entity: attrs})
+    assert TITLES["nl"]["payback_reason_insufficient_history"] in text
+    assert "insufficient_history" not in text
+
+
+def test_investment_card_unknown_code_shows_published_text():
+    card = _card(_build(FULL), "Investment: Battery")
+    entity = "sensor.reg_payback_battery"
+    attrs = {
+        "annual_return_reason": "something_new",
+        "unavailable_reason_text": "Published fallback text.",
+    }
+    text = _render(card["content"], {entity: "unknown"}, {entity: attrs})
+    assert "Published fallback text." in text
+    assert "something_new" not in text
+
+
+def test_investment_card_falls_back_to_unavailable_reason_code():
+    card = _card(_build(FULL), "Investment: Battery")
+    entity = "sensor.reg_payback_battery"
+    attrs = {"unavailable_reason": "no_realised_source"}
+    text = _render(card["content"], {entity: "unknown"}, {entity: attrs})
+    assert TITLES["en"]["payback_reason_no_realised_source"] in text
+
+
+def test_payback_row_dutch_reason_and_unknown_code_fallback():
+    boiler = "sensor.reg_payback_boiler"
+    _, text = _nl_payback_text(
+        {boiler: "unknown"},
+        {
+            boiler: {
+                "unavailable_reason": "no_realised_source",
+                "unavailable_reason_text": "English text.",
+            }
+        },
+    )
+    assert TITLES["nl"]["payback_reason_no_realised_source"] in text
+    assert "English text." not in text
+    _, other = _nl_payback_text(
+        {boiler: "unknown"},
+        {
+            boiler: {
+                "unavailable_reason": "sensor_specific",
+                "unavailable_reason_text": "English text.",
+            }
+        },
+    )
+    assert "English text." in other
