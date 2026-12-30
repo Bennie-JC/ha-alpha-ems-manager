@@ -649,7 +649,7 @@ Elk record bevat ook `soc_source`: `boundary` (beide SoC-waarden zijn grensmonst
 Een record met alleen een reden (alle vier registervelden `null`) vervangt nooit een kwartier dat al registercijfers heeft; een echt record vervangt een record met alleen een reden.
 
 
-Rijen hebben schema 2. Twee opgeslagen rijvelden voeden de onderstaande blokken: `hindsight_cost_eur` (de theoretische kosten van de dag) en `fault_causes` (uitvoeringskosten in EUR per foutoorzaak: `not_commanded`, `not_executed`, `discharged_instead`, `hold_leak`). Rijen van vóór schema 2 hebben `null` (of een lege `fault_causes`) met een reden in `reasons`; ze worden nooit als 0 gelezen.
+Rijen hebben schema 2. Twee opgeslagen rijvelden voeden de onderstaande blokken: `hindsight_cost_eur` (de theoretische kosten van de dag) en `fault_causes` (uitvoeringskosten in EUR per foutoorzaak: `not_commanded`, `not_executed`, `discharged_instead`, `hold_leak`). Rijen van vóór schema 2 hebben `null` (of een lege `fault_causes`) met een reden in `reasons`; ze worden nooit als 0 gelezen. Een rij die is verzegeld voordat de regret-splitsing bestond (`fault_causes` leeg met reden `split_unavailable`) krijgt de oorzaken achteraf, en de reden vervalt, zodra de splitsing is opgeslagen; zolang de splitsing ontbreekt blijft de rij ongewijzigd.
 
 De gemarkeerde hold-lekkwartieren achter `ems_shadow.plan_execution.hold_leak.days` (en de `hold_leak`-kosten hierboven) staan in een eigen kleine opslag, zodat het lekbewijs een herstart overleeft; de nieuwste 7 dagen blijven bewaard. Dit is alleen registratie: er wordt niets op aangestuurd en er wordt geen register geschreven.
 

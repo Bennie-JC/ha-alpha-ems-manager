@@ -639,7 +639,7 @@ Each record also carries `soc_source`: `boundary` (both SoC values are boundary 
 A reason-only record (all four register fields `null`) never replaces a quarter that already has register figures; a real record replaces a reason-only one.
 
 
-Rows are schema 2. Two stored row fields feed the blocks below: `hindsight_cost_eur` (the theoretical cost of the day) and `fault_causes` (execution cost in EUR per fault cause: `not_commanded`, `not_executed`, `discharged_instead`, `hold_leak`). Rows sealed before schema 2 carry `null` (or an empty `fault_causes`) with a reason in `reasons`; they are never read as 0.
+Rows are schema 2. Two stored row fields feed the blocks below: `hindsight_cost_eur` (the theoretical cost of the day) and `fault_causes` (execution cost in EUR per fault cause: `not_commanded`, `not_executed`, `discharged_instead`, `hold_leak`). Rows sealed before schema 2 carry `null` (or an empty `fault_causes`) with a reason in `reasons`; they are never read as 0. A row sealed before the regret split existed (`fault_causes` empty with reason `split_unavailable`) gets its causes afterwards, and the reason is dropped, once the split is stored; while the split is unavailable the row stays unchanged.
 
 The flagged hold-leak quarters behind `ems_shadow.plan_execution.hold_leak.days` (and the `hold_leak` cost above) are kept in their own small store, so the leak evidence survives a restart; the newest 7 days are kept. It is record-only: nothing steers on it and no register is written.
 
