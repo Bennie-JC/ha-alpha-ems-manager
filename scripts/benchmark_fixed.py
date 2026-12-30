@@ -18,6 +18,7 @@ import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 DEFAULT_MANIFEST = Path("benchmarks/fixed-2026/manifest.json")
 DEFAULT_HISTORY = Path("benchmarks/fixed-2026/history.jsonl")
@@ -306,8 +307,8 @@ def build_row(
     commit: str,
     manifest_path: Path,
     eur_per_year: dict,
-    cycles: float,
-    wear_eur: float,
+    cycles: dict | float,
+    wear_eur: dict | float,
     runtime_s: float,
     harness_commit: str | None = None,
     dc_kwh_charged: dict | None = None,
@@ -656,6 +657,9 @@ def _run_after_verify(
             results[strategy] = values
         optional.update(read_optional(work / name / "results.json", calibration_sha))
     runtime = clock() - started
+    extra: dict[str, Any] = {
+        key: {k: optional.get(k, {}).get(key) for k in results} for key in OPTIONAL_KEYS
+    }
     row = build_row(
         version=planner_ref,
         commit=commit,
@@ -664,10 +668,7 @@ def _run_after_verify(
         cycles={k: v[1] for k, v in results.items()},
         wear_eur={k: v[2] for k, v in results.items()},
         runtime_s=runtime,
-        **{
-            key: {k: optional.get(k, {}).get(key) for k in results}
-            for key in OPTIONAL_KEYS
-        },
+        **extra,
     )
     append_row(row, history_path, manifest_path)
     out(f"row appended for {planner_ref} ({commit})")
