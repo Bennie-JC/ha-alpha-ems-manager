@@ -34,10 +34,10 @@ NET_RETURN_STORAGE_VERSION = 1
 NET_RETURN_SAVE_DELAY = 60
 
 #: Counters that advance on every refresh even when no flow, price or sealed
-#: day changed (the last sample time and the minutes without a price). They
-#: alone never schedule a save; they are written along with the next durable
-#: change and on unload.
-_VOLATILE = ("last_at", "incomplete_minutes")
+#: day changed (the last sample time, the minutes without a price and their
+#: per-cause split). They alone never schedule a save; they are written along
+#: with the next durable change and on unload.
+_VOLATILE = ("last_at", "incomplete_minutes", "incomplete_reasons")
 _VOLATILE_LEDGER = ("incomplete_days", "since")
 
 

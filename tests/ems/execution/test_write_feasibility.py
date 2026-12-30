@@ -209,6 +209,7 @@ def _real_gate(monkeypatch, rows, used, benefit, value, worthy_opt):
             battery_capacity_kwh=10.0,
         ),
         _outage_gate_open=lambda: False,
+        _record_hold_gate_decision=lambda *a, **k: None,
         lp_plan_view=lambda: None,
         _read_soc_percent=lambda: 50.0,
         _reserve_percent_now=lambda: 20.0,
@@ -319,12 +320,16 @@ def _soc_hold(soc, i=0, **kw):
     )
 
 
-def _assess_raise(holds, raise_, used=SPENT, charges=()):
+def _assess_raise(holds, raise_, used=SPENT, charges=(), between_charges=False):
+    # ``between_charges`` is the #5058 option; the helper defaults it off so the
+    # remembered-level rule of these cases (AC-4/AC-5) is exercised unchanged.
     return assess(
         holds,
         list(charges),
         used,
-        AssessConfig(now_ts=T0, active_raise=raise_),
+        AssessConfig(
+            now_ts=T0, active_raise=raise_, hold_between_charges=between_charges
+        ),
     )
 
 
@@ -403,6 +408,19 @@ def test_remembered_level_covers_a_higher_target_while_a_charge_follows() -> Non
     assert not _assess_raise([covered], _raise(50, None)).feasible
 
 
+def test_hold_between_charges_writes_the_held_soc_like_the_live_gate() -> None:
+    # #5058 (option on, default): a hold of two quarters or more above the
+    # remembered level is a write; a single quarter keeps the remembered level.
+    long_hold = _soc_hold(70.0, charge_follows=True)  # four quarters
+    assert not _assess_raise(
+        [long_hold], _raise(50, 50.0), between_charges=True
+    ).feasible
+    short = PlannedHold(
+        T0, Q, 0.5, None, soc_pct=70.0, until_ts=T0 + 8 * 3600.0, charge_follows=True
+    )
+    assert _assess_raise([short], _raise(50, 50.0), between_charges=True).feasible
+
+
 def test_remembered_level_still_meets_the_soc_cap() -> None:
     # AC-4/AC-5: remembered 50 kept, but the SoC fell to 44: the cap needs a write.
     held = _soc_hold(44.0, charge_follows=True)
@@ -446,6 +464,7 @@ def _raised_gate(monkeypatch, rows, soc, level, remembered):
             battery_capacity_kwh=10.0,
         ),
         _outage_gate_open=lambda: False,
+        _record_hold_gate_decision=lambda *a, **k: None,
         lp_plan_view=lambda: None,
         _read_soc_percent=lambda: soc,
         _reserve_percent_now=lambda: 10.0,

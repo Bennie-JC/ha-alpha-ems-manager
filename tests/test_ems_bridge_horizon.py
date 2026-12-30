@@ -422,11 +422,13 @@ def test_padded_quarters_keep_the_extension_export_price() -> None:
 
 
 def test_without_padded_from_index_the_import_copy_remains() -> None:
-    # AC-5: the default behaves as before (import minus the haircut).
+    # AC-5 (updated by #4932): without padded_from_index a quarter without a
+    # feed-in price is no longer valued at the import price (minus haircut); it
+    # keeps its own export price when that is below the import price.
     res = b.build_problem_inputs(_padded_snap(None))
     exp = res.inputs.problem.export_price
     for k in range(8, 12):
-        assert exp[k] == pytest.approx(0.31 - 0.0001)
+        assert exp[k] == pytest.approx(0.08)
 
 
 def test_padded_quarters_do_not_change_published_quarter_prices() -> None:

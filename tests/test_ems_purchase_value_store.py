@@ -404,6 +404,7 @@ async def test_wildly_different_inventory_leaves_plan_and_writes_identical(
                 allow_grid_charging=True,
             ),
             _outage_gate_open=lambda: False,
+            _record_hold_gate_decision=lambda *a, **k: None,
             lp_plan_view=lambda: view,
             _read_soc_percent=lambda: 55.5,
             _reserve_percent_now=lambda: 20.0,
