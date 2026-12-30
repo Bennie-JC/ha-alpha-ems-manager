@@ -692,6 +692,17 @@ not needed for that.
 
 The inverter's own 10 % discharge cutoff and the inverter registers are never changed.
 
+### Open a row for a published grid charge (`open_row_for_published_grid_charge`)
+
+**Default: off.** Advanced options. Mode: off by default (option open_row_for_published_grid_charge).
+
+| | |
+|---|---|
+| **OFF** | As before: when the boundary refresh leaves no schedule row for the running quarter, no quarter opens and the planned grid charge is filed as `no_schedule_row`. |
+| **ON** | When the published target is an executable `grid_charge` covering now and the frozen schedule has no executable row for it, one row is admitted from that same target. SoC headroom and the safety guards still decide whether it starts and name a refusal if not. |
+
+Reserve floor, the inverter's own 10 % discharge cutoff and the inverter registers are never changed.
+
 ### Running quarter export row (`export_running_quarter_row`)
 
 **Default: on (emergency off-switch).** Advanced options. A stored configuration without the key counts as on; an explicit off restores the beta.117 behaviour. Needs `execution_single_authority`.

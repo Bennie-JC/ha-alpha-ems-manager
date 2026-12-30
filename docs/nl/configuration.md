@@ -668,6 +668,17 @@ niet voor nodig.
 | **UIT** | Alpha EMS mag een verkoopkans wél berekenen en tonen, maar voert hem niet uit. |
 | **AAN** | Verkopen mag onderdeel worden van het plan, en mag worden uitgevoerd zodra Control Mode op *Live* staat en het versturen van commando's aan staat. |
 
+### Rij openen voor gepubliceerde netlading (`open_row_for_published_grid_charge`)
+
+**Standaard: uit.** Geavanceerde opties. Mode: off by default (option open_row_for_published_grid_charge).
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: laat de grensverversing geen schemarij over voor het lopende kwartier, dan opent geen kwartier en wordt de geplande netlading als `no_schedule_row` vastgelegd. |
+| **AAN** | Is het gepubliceerde doel een uitvoerbare `grid_charge` die nu geldt en heeft het bevroren schema daarvoor geen uitvoerbare rij, dan wordt één rij toegelaten uit datzelfde doel. SoC-ruimte en de veiligheidsgrenzen beslissen nog of het start en benoemen een weigering zo niet. |
+
+Reservevloer, de eigen 10 % ontlaadgrens van de omvormer en de omvormerregisters worden nooit gewijzigd.
+
 ### Exportrij lopend kwartier (`export_running_quarter_row`)
 
 **Standaard: aan (noodschakelaar).** Geavanceerde opties. Een opgeslagen configuratie zonder de sleutel telt als aan; een expliciete uit herstelt het gedrag van beta.117. Vereist `execution_single_authority`.

@@ -282,6 +282,7 @@ from .const import (
     CONF_NETTING_PERIOD_START_DAY,
     CONF_NETTING_PERIOD_START_MONTH,
     CONF_NETTING_YTD_BALANCE_KWH,
+    CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_PERMIT_BATTERY,
@@ -391,6 +392,7 @@ from .const import (
     DEFAULT_MARGINAL_WEAR_FLOOR,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_NAMED_REFUSAL_NO_OPEN_QUARTER,
+    DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
     DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL,
@@ -1024,6 +1026,7 @@ from .execution import (
     _quarter_rows,
     action_for_intent,
     actionable_target,
+    admit_published_open_row,
     adopt_newest_publication,
     affirms,
     carried_from_record,
@@ -2506,6 +2509,9 @@ class SourceConfig:
     #: next quarter is a hold (default off, D-0480).
     execution_hold_after_charge_stop: bool = DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP
     execution_open_row_refresh: bool = DEFAULT_EXECUTION_OPEN_ROW_REFRESH
+    open_row_for_published_grid_charge: bool = (
+        DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE
+    )
     #: The running quarter's export row follows the LP plan view (default on, #4940).
     export_running_quarter_row: bool = DEFAULT_EXPORT_RUNNING_QUARTER_ROW
     #: Do not judge a short dead-man write once a stop/rest write followed it or the
@@ -2810,6 +2816,13 @@ class SourceConfig:
                 value(
                     CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
                     DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
+                )
+                is True
+            ),
+            open_row_for_published_grid_charge=(
+                value(
+                    CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
+                    DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
                 )
                 is True
             ),
@@ -19449,6 +19462,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 or self._carried.intent == self._plan.intent
             ),
         )
+        if getattr(self.config, "open_row_for_published_grid_charge", False):
+            opened = admit_published_open_row(
+                self._plan,
+                self.execution_targets,
+                now,
+                executable_intents=self._executable_dispatch_intents(),
+                frozen_remaining_kwh=self._frozen_battery_remaining_kwh(),
+            )
+            if opened is not None:
+                self._plan = opened
+                refusal = None
         self._splice_affirmed_schedule(outcome, now)
         quarter_start = containing_quarter_start(now)
         if (
