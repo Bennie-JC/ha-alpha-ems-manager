@@ -3287,6 +3287,33 @@ def _planner_power_limits(
         return _margin_charge(charge), _margin_discharge(coordinator, discharge)
 
 
+def _row_cap_fields(coordinator: Any, cfg: Any, now: datetime) -> dict[str, Any]:
+    """Per-row cap tables for the snapshot; empty unless the option is on (reads only).
+
+    Option ``planner_cap_rows_on_achievable_power``: per direction the guard-approved
+    ``min(configured, learned)`` of every SoC band, so the solver can read the band
+    of each quarter's expected SoC instead of the one scalar at planning start. With
+    the option off (the default) nothing is added and the plan is unchanged.
+    """
+    if getattr(cfg, "planner_cap_rows_on_achievable_power", False) is not True:
+        return {}
+    state = getattr(coordinator, "achievable_power", None)
+    if state is None or not hasattr(state, "row_cap_table"):
+        return {}
+    try:
+        return {
+            "battery_charge_row_cap_bands": state.row_cap_table(
+                "charge", cfg.battery_max_charge_kw, now
+            ),
+            "battery_discharge_row_cap_bands": state.row_cap_table(
+                "discharge", cfg.battery_max_discharge_kw, now
+            ),
+        }
+    except Exception:
+        _LOGGER.debug("Row cap tables not built", exc_info=True)
+        return {}
+
+
 def _monotone_charge_ceiling(
     rows: Iterable[tuple[float, float]], scalar_kw: Any
 ) -> tuple[tuple[float, float], ...]:
@@ -3611,6 +3638,7 @@ def snapshot_from_refresh(
         battery_charge_ceiling_bands=_charge_ceiling_bands(
             coordinator, cfg, now, power_limits[0]
         ),
+        **_row_cap_fields(coordinator, cfg, now),
         battery_round_trip_efficiency_percent=(
             cfg.battery_round_trip_efficiency_percent
         ),

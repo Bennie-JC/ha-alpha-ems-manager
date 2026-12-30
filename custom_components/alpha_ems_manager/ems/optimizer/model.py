@@ -22,7 +22,7 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from ..assets.battery import BatterySpec
+from ..assets.battery import BatterySpec, row_cap_kw
 from ..assets.load import LoadModule
 from ..assets.pv import InverterSpec
 from ..emergency_reserve.shortfall import (  # noqa: F401 (re-export)
@@ -1172,7 +1172,96 @@ def _add_exclusive_rows(
     return cols_bin, list(steps)
 
 
+_ROW_CAP_ROUNDS = 6
+_ROW_CAP_TOL_KWH = 1e-6
+
+
+def _row_cap_violations(
+    problem: Problem, raw: RawSolution
+) -> dict[int, tuple[float | None, float | None]]:
+    """Per step the ``(charge, discharge)`` AC kWh cap its expected SoC implies.
+
+    Only steps whose planned flow exceeds the cap of the band of the SoC the step
+    starts at (``problem.soc0_kwh`` or the previous step's end SoC) are listed.
+    """
+    b, dt = problem.battery, problem.step_h
+    out: dict[int, tuple[float | None, float | None]] = {}
+    for t in range(problem.steps):
+        start = problem.soc0_kwh if t == 0 else float(raw.soc_kwh[t - 1])
+        pct = 100.0 * start / b.capacity_kwh
+        caps: list[float | None] = []
+        for bands, flow in (
+            (b.charge_row_cap_bands, raw.charge_ac_kwh),
+            (b.discharge_row_cap_bands, raw.discharge_ac_kwh),
+        ):
+            kw = row_cap_kw(bands, pct) if bands else None
+            cap = None if kw is None else kw * dt
+            caps.append(
+                cap if cap is not None and flow[t] > cap + _ROW_CAP_TOL_KWH else None
+            )
+        if caps[0] is not None or caps[1] is not None:
+            out[t] = (caps[0], caps[1])
+    return out
+
+
+def _tighten(
+    bounds: dict[int, StepFlowBounds],
+    t: int,
+    charge: float | None,
+    discharge: float | None,
+) -> None:
+    """Lower the upper bound of step ``t`` to the given caps (never raises it)."""
+    old = bounds.get(t) or StepFlowBounds()
+    merged: list[tuple[float, float] | None] = []
+    for rng, cap in ((old.charge_ac_kwh, charge), (old.discharge_ac_kwh, discharge)):
+        if cap is None:
+            merged.append(rng)
+        elif rng is None:
+            merged.append((0.0, cap))
+        else:
+            hi = min(rng[1], cap)
+            merged.append((min(rng[0], hi), hi))
+    bounds[t] = StepFlowBounds(merged[0], merged[1])
+
+
 def build_and_solve(
+    problem: Problem,
+    *,
+    time_limit_s: float | None = None,
+    step_bounds: Mapping[int, StepFlowBounds] = {},
+    _zeroed: frozenset[tuple[str, int]] = frozenset(),
+) -> RawSolution:
+    """Solve the problem, with optional per-row power caps on the expected SoC.
+
+    Without ``charge_row_cap_bands`` / ``discharge_row_cap_bands`` on the battery
+    this is exactly ``_build_and_solve_base``. With them the plan is re-solved
+    (``_ROW_CAP_ROUNDS`` rounds at most) with the per-step energy bound lowered on
+    every step whose flow exceeds the cap of the band of its expected start SoC;
+    energy above the cap moves to another quarter or lapses. A re-solve that
+    fails keeps the last feasible plan.
+    """
+    kw = {"time_limit_s": time_limit_s, "_zeroed": _zeroed}
+    raw = _build_and_solve_base(problem, step_bounds=step_bounds, **kw)
+    b = problem.battery
+    if not (b.charge_row_cap_bands or b.discharge_row_cap_bands):
+        return raw
+    bounds = dict(step_bounds)
+    for _ in range(_ROW_CAP_ROUNDS):
+        found = _row_cap_violations(problem, raw)
+        if not found:
+            break
+        for t, (c, d) in found.items():
+            _tighten(bounds, t, c, d)
+        try:
+            raw = _build_and_solve_base(problem, step_bounds=bounds, **kw)
+        except SolveTimeout:
+            raise
+        except SolveError:
+            break
+    return raw
+
+
+def _build_and_solve_base(
     problem: Problem,
     *,
     time_limit_s: float | None = None,
