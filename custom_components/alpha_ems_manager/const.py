@@ -5091,6 +5091,10 @@ CAP_NONE: Final = "none"
 
 #: Stop reasons added by beta.25.
 EXECUTION_STOP_MARKER_LOST: Final = "ownership_marker_lost"
+#: The dead-man timer lapsed with no extension (stale marker, nothing behind it),
+#: and the generic fallback so no recorded stop carries an empty reason.
+EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION: Final = "timer_expired_no_extension"
+EXECUTION_STOP_UNSPECIFIED: Final = "unspecified"
 EXECUTION_STOP_COHERENCE_LOST: Final = "sensor_coherence_lost"
 EXECUTION_STOP_CONFLICTING_FAMILY: Final = "conflicting_family_active"
 
@@ -5391,6 +5395,8 @@ EXECUTION_STOP_REASONS: Final = (
     # progress are not the optimiser changing its mind.
     EXECUTION_STOP_MARKER_LOST,
     EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN,
+    EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION,
+    EXECUTION_STOP_UNSPECIFIED,
 )
 
 #: Which stop reasons mean something went **wrong**, as against the optimiser
@@ -5495,6 +5501,9 @@ EXECUTION_ABORT_STOP_REASONS: Final = (
     # The battery owner left ``automatic``: a user or another writer took over.
     EXECUTION_STOP_MANUAL_TAKEOVER,
     EXECUTION_STOP_EXTERNAL_WRITER,
+    # A lapsed dead-man timer and an unreasoned stop: ``None`` already aborts.
+    EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION,
+    EXECUTION_STOP_UNSPECIFIED,
 )
 
 #: Every stop reason belongs to exactly one of the three, and the partition is

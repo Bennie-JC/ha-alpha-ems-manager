@@ -439,7 +439,9 @@ from .const import (
     EXECUTION_STOP_SAFETY,
     EXECUTION_STOP_SWITCHED_OFF,
     EXECUTION_STOP_TARGET_REACHED,
+    EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION,
     EXECUTION_STOP_TIMER_NOT_REFRESHED,
+    EXECUTION_STOP_UNSPECIFIED,
     EXECUTION_STOP_WINDOW_ENDED,
     EXECUTION_VERIFY_DISPATCH_FIELDS,
     EXECUTION_VERIFY_DISPATCH_INACTIVE,
@@ -12709,6 +12711,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # that missed its tolerance *Canceled*, including a 4.3 % miss on a
             # charge that physically worked.
             outcome = OUTCOME_PARTIAL
+        elif stop_reason in (
+            EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION,
+            EXECUTION_STOP_UNSPECIFIED,
+        ):
+            # Reasons that only name what used to be ``None``: same outcome as
+            # the reasonless close below (record-only change).
+            outcome = OUTCOME_PARTIAL
         elif stop_reason:
             outcome = OUTCOME_CANCELED
         else:
@@ -15628,6 +15637,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         Written before the stop clears the quarter, the setpoint and the record,
         so the evidence survives. Evidence only: no write, no listener update.
         """
+        raw_reason = reason
+        reason = reason or EXECUTION_STOP_UNSPECIFIED
         try:
             quarter = self._quarter
             live = self._live_kw()
@@ -15655,7 +15666,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._applied_setpoint_kw,
                 entry["house_load_kw"],
             )
-            self._note_early_own_stop(now, reason)
+            self._note_early_own_stop(now, raw_reason)
             ring = {
                 "controller_refresh_at": now.isoformat(),
                 "update_reason": reason,
@@ -26394,8 +26405,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pending_is_emergency = bool(degraded)
         # Carried to the teardown so the campaign terminal names why it ended,
         # rather than being closed with an anonymous ``None``.
-        self._pending_stop_reason = (stage_b.get("write_boundary") or {}).get(
-            "stop_reason"
+        _boundary = stage_b.get("write_boundary") or {}
+        self._pending_stop_reason = _boundary.get("stop_reason") or (
+            EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION
+            if _boundary.get("source") == "stale_marker_release"
+            else None
         )
         self._pending_stop_authority = (
             DISPATCH_WRITE_STOP_ONLY if degraded else DISPATCH_WRITE_FULL
