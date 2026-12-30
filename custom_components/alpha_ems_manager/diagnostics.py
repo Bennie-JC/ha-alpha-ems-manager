@@ -428,7 +428,24 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
     )
     block["published_age_s"] = _published_age_s(block.get("published_at"))
     block["hold_execution"] = _hold_execution_block(coordinator)
+    block["hold_between_charges"] = _hold_between_charges_block(coordinator)
     return block
+
+
+def _hold_between_charges_block(coordinator: Any) -> dict[str, Any]:
+    """Read-only ``execution.hold_between_charges`` (#5058).
+
+    ``option`` is the state of ``financial_hold_between_charges``; ``current``
+    puts the remembered floor (old behaviour) and the held floor (new behaviour)
+    of the last reserve step side by side, or ``None`` when no raise was being
+    kept through a later charge in that step.
+    """
+    config = getattr(coordinator, "config", None)
+    view = getattr(coordinator, "_financial_hold_between_charges_view", None)
+    return {
+        "option": bool(getattr(config, "financial_hold_between_charges", True)),
+        "current": dict(view) if isinstance(view, dict) else None,
+    }
 
 
 def _hold_execution_block(coordinator: Any) -> dict[str, Any]:

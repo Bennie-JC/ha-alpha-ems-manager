@@ -47,7 +47,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: card. Earlier: the main merge, the plan view also carries "Now (this quarter)"
 #: and the "Next planned actions" wording.
 #: Updated for #5042: euro amounts in the six-figure cells (money format).
-FULL_HASH = "395e91334cefb93d1f268769dec72f415b799a2bbd1c7181b47b9d7a460f587f"
+FULL_HASH = "502b8d8670d30a409b71262ef4ef6a47c361605900dea97792639ff2e55b1b16"
 
 
 class _Entry:
@@ -617,11 +617,11 @@ def test_investment_card_labelled_realised_and_forecast_blocks():
     text = _render(card["content"], {entity: "7.3"}, {entity: attrs})
     realised, forecast = text.split("**Forecast**")
     assert "**Realised**" in realised
-    assert "Total investment: 9000 EUR" in text
-    for expected in ("Net saving: 1234.5 EUR", "Paid back: 13.7 %"):
+    assert "Total investment: € 9,000.00" in text
+    for expected in ("Net saving: € 1,234.50", "Paid back: 13.7 %"):
         assert expected in realised
     assert "Annual return: 6.1 %" in realised
-    assert "Remaining payback time: 7.25 years" in forecast
+    assert "Remaining payback time: 7.2 years" in forecast
     assert "Annual return: 8.4 %" in forecast
     assert "6.1" not in forecast
     assert "7.25" not in realised
@@ -659,8 +659,74 @@ def test_investment_card_zero_is_a_value_not_a_missing_one():
         {entity: "5"},
         {entity: {"recovered_pct": 0, "realised_net_saving_eur": 0.0}},
     )
-    assert "Paid back: 0 %" in text
-    assert "Net saving: 0.0 EUR" in text
+    assert "Paid back: 0.0 %" in text
+    assert "Net saving: € 0.00" in text
+
+
+def _invest_text(language, attrs):
+    config = build_dashboard(
+        FULL, registry_resolver(_all_present(), ENTRY_ID), language=language
+    )
+    title = "Investering: Batterij" if language == "nl" else "Investment: Battery"
+    card = _card(config, title)
+    entity = "sensor.reg_payback_battery"
+    return _render(card["content"], {entity: "1"}, {entity: attrs})
+
+
+def test_investment_card_dutch_formats_euro_percent_and_years():
+    text = _invest_text(
+        "nl",
+        {
+            "investment_eur": 9750.0,
+            "realised_net_saving_eur": 14.80478666695615,
+            "recovered_pct": 0.166752,
+            "annual_return_pct_realised": 0.2,
+            "forecast_remaining_payback_years": 7.456,
+            "forecast_annual_return_pct": 0,
+        },
+    )
+    assert "€ 9.750,00" in text
+    assert "€ 14,80" in text
+    assert text.count("0,2 %") == 2
+    assert "7,5 jaar" in text
+    assert "0,0 %" in text
+
+
+def test_investment_card_english_formats_euro_percent_and_years():
+    text = _invest_text(
+        "en",
+        {
+            "investment_eur": 9750.0,
+            "realised_net_saving_eur": 14.80478666695615,
+            "recovered_pct": 0.2,
+            "forecast_remaining_payback_years": 7.456,
+        },
+    )
+    assert "€ 9,750.00" in text
+    assert "€ 14.80" in text
+    assert "Paid back: 0.2 %" in text
+    assert "7.5 years" in text
+
+
+def test_investment_card_non_numbers_pass_through_unformatted():
+    for lang in ("nl", "en"):
+        text = _invest_text(
+            lang,
+            {
+                "investment_eur": True,
+                "realised_net_saving_eur": "n/a",
+                "recovered_pct": True,
+                "forecast_remaining_payback_years": "n/a",
+            },
+        )
+        assert ": True" in text
+        assert ": n/a" in text
+        assert "True %" not in text and "n/a %" not in text
+        assert "€ True" not in text and "n/a jaar" not in text
+        assert "n/a years" not in text
+
+
+DASH = "\u2013"
 
 
 def _cmp_card(config):
@@ -675,60 +741,110 @@ def _cmp_cells(row):
     return [c.strip() for c in row.strip("|").split("|")]
 
 
-def test_comparison_card_month_and_year_with_difference_and_bars():
+CMP_ENT = "sensor.reg_net_return_after_wear"
+
+
+def _cmp_text(attrs, language="en"):
+    config = build_dashboard(
+        FULL, registry_resolver(_all_present(), ENTRY_ID), language=language
+    )
+    title = (
+        "Month and year comparison"
+        if language == "en"
+        else ("Vergelijking maand en jaar")
+    )
+    card = _card(config, title)
+    return _render(card["content"], {CMP_ENT: "1"}, {CMP_ENT: attrs})
+
+
+def test_comparison_card_month_and_year_with_difference_and_bar():
     card = _cmp_card(_build(FULL))
     assert card["type"] == "markdown"
-    ent = "sensor.reg_net_return_after_wear"
     attrs = {
-        "month_net_return_eur": 40,
-        "last_month_net_return_eur": 20.0,
+        "month_net_return_eur": 14.80478666695615,
+        "last_month_net_return_eur": 10.0,
         "year_net_return_eur": 100,
         "last_year_net_return_eur": 400,
     }
-    text = _render(card["content"], {ent: "1"}, {ent: attrs})
+    text = _render(card["content"], {CMP_ENT: "1"}, {CMP_ENT: attrs})
     month, year = _cmp_rows(text, "Net return")
     cells = _cmp_cells(month)
-    assert cells[1:4] == ["40", "20.0", "+20.00"]
-    assert cells[4] == "█" * 10 and cells[5] == "█" * 5
+    assert cells[1:4] == ["€ 14.80", "€ 10.00", "+€ 4.80"]
+    assert cells[4] == "█" * 10
     cells = _cmp_cells(year)
-    assert cells[1:4] == ["100", "400", "-300.00"]
-    assert cells[4] == "█" * 3 and cells[5] == "█" * 10
+    assert cells[1:4] == ["€ 100.00", "€ 400.00", "-€ 300.00"]
+    assert cells[4] == "█" * 3
     assert "This month / Last month" in text and "This year / Last year" in text
     assert "None" not in text
 
 
+def test_comparison_card_dutch_amounts():
+    text = _cmp_text(
+        {"month_net_return_eur": 14.80478666695615, "last_month_net_return_eur": 10.0},
+        "nl",
+    )
+    cells = _cmp_cells(_cmp_rows(text, "Nettorendement")[0])
+    assert cells[1:4] == ["€ 14,80", "€ 10,00", "+€ 4,80"]
+
+
 def test_comparison_card_missing_negative_and_zero_values():
-    card = _cmp_card(_build(FULL))
-    ent = "sensor.reg_net_return_after_wear"
     attrs = {
-        # missing current with a reason, previous present: no bar, no difference
         "month_net_return_eur": None,
-        "month_net_return_eur_reason": "no sealed day",
+        "month_net_return_eur_reason_code": "no_sealed_day",
         "last_month_net_return_eur": 5,
-        # both missing and no reason: dashes
-        # zero maximum: no division, empty bars, difference 0
         "month_solar_benefit_eur": 0,
         "last_month_solar_benefit_eur": 0.0,
-        # mixed signs: negative uses the lighter block, scaled to the larger abs
         "month_battery_benefit_eur": -10,
         "last_month_battery_benefit_eur": 5,
         "month_ems_extra_eur": -2.5,
         "last_month_ems_extra_eur": -5,
     }
-    text = _render(card["content"], {ent: "1"}, {ent: attrs})
+    text = _cmp_text(attrs)
     cells = _cmp_cells(_cmp_rows(text, "Net return")[0])
-    assert cells[1:] == ["no sealed day", "5", "-", "-", "█" * 10]
+    assert cells[1:] == [DASH, "€ 5.00", DASH, DASH]
     cells = _cmp_cells(_cmp_rows(text, "Feed-in revenue")[0])
-    assert cells[1:] == ["-", "-", "-", "-", "-"]
+    assert cells[1:] == [DASH] * 4
     cells = _cmp_cells(_cmp_rows(text, "Solar benefit")[0])
-    assert cells[1:] == ["0", "0.0", "+0.00", "", ""]
+    assert cells[1:] == ["€ 0.00", "€ 0.00", "€ 0.00", ""]
     cells = _cmp_cells(_cmp_rows(text, "Battery benefit")[0])
-    assert cells[1:] == ["-10", "5", "-15.00", "▒" * 10, "█" * 5]
+    assert cells[1:] == ["-€ 10.00", "€ 5.00", "-€ 15.00", "▒" * 10]
     cells = _cmp_cells(_cmp_rows(text, "EMS extra")[0])
-    assert cells[1:] == ["-2.5", "-5", "+2.50", "▒" * 5, "▒" * 10]
-    # An entity without any attribute still renders every row.
-    bare = _render(card["content"], {ent: "unknown"}, {})
+    assert cells[1:] == ["-€ 2.50", "-€ 5.00", "+€ 2.50", "▒" * 5]
+    bare = _render(_cmp_card(_build(FULL))["content"], {CMP_ENT: "unknown"}, {})
     assert len(_cmp_rows(bare, "Net return")) == 2
+
+
+def test_comparison_card_legend_names_reason_in_dutch():
+    attrs = {
+        "month_net_return_eur": None,
+        "month_net_return_eur_reason_code": "no_sealed_day",
+        "last_month_net_return_eur": 5,
+    }
+    text = _cmp_text(attrs, "nl")
+    assert "Geen afgesloten dag in deze periode" in text
+    assert "no_sealed_day" not in text and "no sealed day" not in text
+    # No code, no legend line.
+    assert "Geen afgesloten dag" not in _cmp_text({}, "nl")
+
+
+def test_comparison_card_rows_have_five_short_cells():
+    attrs = {
+        "month_net_return_eur": 1234567.891,
+        "last_month_net_return_eur": -1234567.891,
+        "year_net_return_eur": 0,
+        "last_year_net_return_eur": 0,
+    }
+    for lang in ("en", "nl"):
+        text = _cmp_text(attrs, lang)
+        table = [ln for ln in text.splitlines() if ln.startswith("|")]
+        assert len(table) >= 4 * 5
+        for line in table:
+            cells = _cmp_cells(line)
+            assert len(cells) == 5 == line.count("|") - 1, line
+            assert all(len(c) <= 22 for c in cells[1:]), line
+    # zero maximum: empty bar, no error
+    year = _cmp_cells(_cmp_rows(_cmp_text(attrs), "Net return")[1])
+    assert year[1:] == ["€ 0.00", "€ 0.00", "€ 0.00", ""]
 
 
 def test_comparison_card_absent_without_the_sensor_and_dutch():

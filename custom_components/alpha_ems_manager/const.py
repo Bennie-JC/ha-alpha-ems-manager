@@ -3553,6 +3553,15 @@ DEFAULT_ALLOW_BATTERY_EXPORT: Final = False
 #: start one quarter earlier instead of losing LP charge energy.
 CONF_DWELL_RUN_SHIFT: Final = "dwell_run_shift"
 DEFAULT_DWELL_RUN_SHIFT: Final = False
+#: Hold between two charges (#5058). Default ON (coordinator decision D-0554: a
+#: plan that chooses hold must hold). While a hold window of at least two
+#: quarters is running and floor(SoC) is above the remembered reserve level,
+#: the reserve step writes the held SoC instead of keeping the remembered level
+#: because another charge follows. Off = the remembered level is kept (old
+#: behaviour, kept as the fallback). Budget, last-slot and value gates run
+#: unchanged either way.
+CONF_FINANCIAL_HOLD_BETWEEN_CHARGES: Final = "financial_hold_between_charges"
+DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES: Final = True
 
 #: Entity key. One, and only one: the counterfactual plans, the per-run detail,
 #: the solver figures and the provenance are all diagnostics.
