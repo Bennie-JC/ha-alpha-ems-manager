@@ -53,6 +53,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
@@ -107,7 +108,9 @@ def model_params_hash() -> str:
     return _digest(payload)
 
 
-def baseline_definition(ev_power_entity: str | None) -> str:
+def baseline_definition(
+    ev_power_entity: str | None, subtract_roles: Collection[str] = ()
+) -> str:
     """Return a fingerprint of what "baseline load" currently means.
 
     ``baseline = max(measured - flexible, 0)``, so configuring or removing a
@@ -115,8 +118,15 @@ def baseline_definition(ev_power_entity: str | None) -> str:
     actual -- mid-day, and with nothing in the Phase-1 history to mark it. A
     prediction made under one definition cannot honestly be scored against an
     actual measured under another, so the definition travels with the snapshot.
+
+    With ``learned_base_subtract_airco`` on (and an airco role) the airco energy
+    is subtracted too and the string gets a ``+airco`` suffix; off it is the
+    legacy string.
     """
-    return f"ev:{ev_power_entity}" if ev_power_entity else "none"
+    base = f"ev:{ev_power_entity}" if ev_power_entity else "none"
+    if "airco" in subtract_roles:
+        return f"{base}+airco"
+    return base
 
 
 def _digest(payload: Any) -> str:
@@ -272,7 +282,7 @@ class ForecastSnapshot:
     @property
     def ev_configured(self) -> bool:
         """Return whether a flexible load was configured at issuance."""
-        return self.baseline_definition != "none"
+        return self.baseline_definition.startswith("ev:")
 
     def predicted_at(self, index: int) -> float | None:
         """Return the prediction for one chronological interval, or ``None``."""
@@ -437,6 +447,7 @@ def build_snapshot(
     confidence_percent: float | None,
     confidence: dict[str, Any] | None,
     ev_power_entity: str | None,
+    subtract_roles: Collection[str] = (),
 ) -> ForecastSnapshot:
     """Capture one forecast as an immutable snapshot.
 
@@ -445,7 +456,7 @@ def build_snapshot(
     reference would let a later refresh rewrite evidence that is supposed to be
     frozen at the moment of issuance.
     """
-    baseline_def = baseline_definition(ev_power_entity)
+    baseline_def = baseline_definition(ev_power_entity, subtract_roles)
     params = model_params_hash()
     context = {
         LOAD_MODEL_CONTEXT.key: LOAD_MODEL_CONTEXT.build(
@@ -610,6 +621,7 @@ def build_outcome(
     finalized_at: datetime,
     fallback_tz_key: str,
     fallback_interval_count: int,
+    subtract_roles: Collection[str] = (),
 ) -> DayOutcome:
     """Match a finished target day against the predictions made for it.
 
@@ -642,7 +654,7 @@ def build_outcome(
     actual: list[float | None] = []
     status: list[str] = []
     for index in range(count):
-        value = record.baseline_at(index)
+        value = record.baseline_at(index, subtract_roles)
         if value is not None:
             actual.append(value)
             status.append(STATUS_VALID)

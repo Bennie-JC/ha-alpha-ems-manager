@@ -796,7 +796,8 @@ cash only; no forecast reaches it.
 
 **Payback:** `estimated_payback_date`, `estimated_payback_years`,
 `payback_unavailable_reason`. While a per-device payback sensor is `unknown` for
-`insufficient_history` it also carries `sample_days` and `needed_days`.
+`insufficient_history` it also carries `sample_days`, `needed_days`, `complete_days` and
+`incomplete_day_details`.
 
 **Provenance:** `investment_date`, `accounting_start_date`, `sealed_through`,
 `unsealed_past_days`, `unsealed_by_reason`, `lifetime_history_complete` and more — these
@@ -836,7 +837,9 @@ also when any device has no known investment.
 The per-device payback sensors (for example `payback_battery`) stay `unknown` with
 `insufficient_history` below 30 complete days and then show `sample_days` (the complete
 days in the trailing window, the count compared with the minimum) and `needed_days` (30)
-in their attributes, so you can see the progress. No early estimate is shown.
+in their attributes, so you can see the progress. `complete_days` repeats `sample_days`;
+`incomplete_day_details` lists at most the last 31 sealed days with missing minutes (`date`,
+`incomplete_minutes`, `reason`, `covered_share`, `counts_for_payback`; a day with at least 95% coverage and no unpriced minute counts). No early estimate is shown.
 
 The payback sensors also carry `payback_seasonal_days`, `payback_seasonal_reason` and
 `payback_seasonal_basis`: the same payback with the trailing mean multiplied by a seasonal

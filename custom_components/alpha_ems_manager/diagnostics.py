@@ -116,7 +116,10 @@ from .ems.forecast.backtest import build_days, run_backtest
 from .ems.forecast.challenger import MIN_SCORED_STEPS, read_gate
 from .ems.forecast.device_demand import MIN_DAYS
 from .ems.forecast.device_demand_resolve import resolve_device_demand
-from .ems.forecast.device_roles import resolve_device_roles
+from .ems.forecast.device_roles import (
+    learned_base_subtract_roles,
+    resolve_device_roles,
+)
 from .ems.forecast.efficiency_resolve import rejected_estimate
 from .ems.forecast.error_trend import BiasCorrectionState
 from .ems.forecast.load_components import (
@@ -177,6 +180,7 @@ from .ems.insight.plan_inputs import row_value
 from .ems.insight.plan_residual import build as build_plan_residual
 from .ems.insight.practice_evidence import (
     PRACTICE_RESTART_WINDOW_QUARTERS,
+    _quarter_key,
     build_practice_evidence,
 )
 from .ems.insight.reconcile_summary import reconciliation_as_dict
@@ -266,6 +270,7 @@ from .ems_runtime.learned import (
     load_alignment_rows,
 )
 from .ems_runtime.load_challenge import LoadScoreDay
+from .ems_runtime.load_models import learned_base_airco_shadow
 from .ems_runtime.missed import regime_of
 from .ems_runtime.price_options import resolve_price_options
 from .ems_runtime.registry_notice import (
@@ -425,6 +430,15 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
     )
     block["readback_mismatch_counts"] = dict(
         getattr(coordinator, "readback_mismatch_counts", None) or {}
+    )
+    block["readback_mismatch_max_abs_delta"] = dict(
+        getattr(coordinator, "readback_mismatch_max_abs_delta", None) or {}
+    )
+    block["readback_alternation_accepted_count"] = int(
+        getattr(coordinator, "readback_alternation_accepted_count", 0) or 0
+    )
+    block["readback_alternation_accepted"] = list(
+        getattr(coordinator, "readback_alternation_accepted", None) or []
     )
     block["published_age_s"] = _published_age_s(block.get("published_at"))
     block["hold_execution"] = _hold_execution_block(coordinator)
@@ -1586,7 +1600,10 @@ async def _forecast_history_report(
         # written under an older value is re-derived while its snapshot and its
         # learning record are both still retained.
         "matcher_version": FORECAST_MATCHER_VERSION,
-        "baseline_definition": baseline_definition(coordinator.config.ev_power_entity),
+        "baseline_definition": baseline_definition(
+            coordinator.config.ev_power_entity,
+            learned_base_subtract_roles(entry_options(coordinator)),
+        ),
         "raw_retention_days": FORECAST_RAW_RETENTION_DAYS,
         "summary_retention_days": FORECAST_SUMMARY_RETENTION_DAYS,
         "max_snapshots_per_target": FORECAST_MAX_SNAPSHOTS_PER_TARGET,
@@ -2165,7 +2182,27 @@ def _dwell_smoothing_block(coordinator: Any) -> dict[str, Any]:
         )
         if limits is not None:
             socs = [limits.soc_for_energy(s.soc_kwh) for s in view.plan.steps]
-            series = lp_series_rows(view, limits, allow_grid, dwell_run_shift=dwell)
+            series = lp_series_rows(
+                view,
+                limits,
+                allow_grid,
+                dwell_run_shift=dwell,
+                suppress_charge_near_full=bool(
+                    getattr(
+                        coordinator.config, "plan_rows_suppress_charge_near_full", False
+                    )
+                ),
+                battery_capacity_kwh=getattr(
+                    coordinator.config, "battery_capacity_kwh", None
+                ),
+                near_full_previous=bool(
+                    getattr(
+                        getattr(coordinator, "ems_live", None),
+                        "near_full_suppressed",
+                        False,
+                    )
+                ),
+            )
             block["lp_soc_peak_percent"] = round(max(socs), 3) if socs else None
             block["published_soc_peak_percent"] = (
                 max(r["soc_pct"] for r in series) if series else None
@@ -5380,14 +5417,9 @@ def _plan_residual_explain_block(coordinator: Any) -> dict[str, Any]:
 
 def _payback_window_reasons(day: Any) -> dict[str, float]:
     """Minutes per cause of an incomplete day; ``{}`` for a complete day."""
-    if day.complete:
-        return {}
-    total = float(day.incomplete_minutes)
-    recorded = dict(getattr(day, "incomplete_reasons", None) or {})
-    rest = total - math.fsum(recorded.values())
-    if rest > 1e-6 or not recorded:
-        recorded["unattributed"] = max(rest, 0.0) if recorded else total
-    return recorded
+    from .sensor_provider import payback_day_reasons
+
+    return payback_day_reasons(day)
 
 
 def _payback_window_block(coordinator: Any) -> dict[str, Any]:
@@ -5398,7 +5430,12 @@ def _payback_window_block(coordinator: Any) -> dict[str, Any]:
     """
     try:
         from .const import ROI_MIN_SAMPLE_DAYS, ROI_TRAILING_LONG_DAYS
-        from .sensor_provider import _investment_date, battery_sealed_days
+        from .sensor_provider import (
+            _investment_date,
+            battery_sealed_days,
+            day_counts_for_payback,
+            payback_day_coverage,
+        )
 
         invested_on = _investment_date(coordinator, "battery")
         counted = tuple(
@@ -5406,7 +5443,7 @@ def _payback_window_block(coordinator: Any) -> dict[str, Any]:
             for d in (battery_sealed_days(coordinator) or ())
             if invested_on is None or d.date >= invested_on.isoformat()
         )
-        complete = [d for d in counted if d.complete]
+        complete = [d for d in counted if day_counts_for_payback(d)]
         window = complete[-ROI_TRAILING_LONG_DAYS:]
         # Within the cap every counted day is listed (incomplete ones included);
         # beyond it the listing starts at the oldest day of the window.
@@ -5418,6 +5455,8 @@ def _payback_window_block(coordinator: Any) -> dict[str, Any]:
                     "date": d.date,
                     "complete": bool(d.complete),
                     "incomplete_minutes": float(d.incomplete_minutes),
+                    "covered_share": round(payback_day_coverage(d), 4),
+                    "counts_for_payback": day_counts_for_payback(d),
                     "reasons": _payback_window_reasons(d),
                 }
                 for d in listed
@@ -5711,7 +5750,18 @@ def practice_evidence_block(coordinator: Any) -> dict[str, Any]:
             traces.append(row)
     except Exception:
         traces = []
-    return build_practice_evidence(snapshot, now, traces)
+    export_prices: dict[str, float | None] = {}
+    try:
+        store = getattr(coordinator, "evidence_store", None)
+        rows = store.recent_quarter_history(QUARTER_HISTORY_LIMIT) if store else []
+        for row in rows:
+            key = _quarter_key(row.get("quarter_start"))
+            price = row.get("export_price_eur_kwh")
+            if key and isinstance(price, int | float) and not isinstance(price, bool):
+                export_prices[key] = float(price)
+    except Exception:
+        export_prices = {}
+    return build_practice_evidence(snapshot, now, traces, export_prices)
 
 
 def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
@@ -6777,6 +6827,7 @@ async def async_get_config_entry_diagnostics(
         floor_confirmed=floor.confirmed,
         inverter_cutoff_percent=cutoff_percent,
         inverter_cutoff_entity_class=cutoff_class,
+        backup_reserve_readback_percent=cutoff_percent,
         binding=floor.binding,
         manual_min_soc_ignored=emergency_enabled(reserve_options),
         manual_min_soc_stored_percent=coordinator.config.battery_min_soc_percent,
@@ -6992,8 +7043,17 @@ async def async_get_config_entry_diagnostics(
         else row
         for row in alignment_rows
     ]
+    try:
+        airco_block: dict[str, Any] | None = learned_base_airco_shadow(
+            storage_reader.learned_days(coordinator, before=today_date), today_date
+        )
+    except Exception:  # diagnostics never fail on the shadow figure
+        airco_block = None
+    report["learned_base_airco_shadow"] = airco_block
     report["load_double_count_check"] = double_count_verdict(
-        alignment_rows, rejections=load_alignment_rejections(coordinator)
+        alignment_rows,
+        rejections=load_alignment_rejections(coordinator),
+        airco_block=airco_block,
     )
     report["load_forecast_metric"] = build_load_forecast_metric(
         getattr(coordinator, "forecast_error_trend", None),

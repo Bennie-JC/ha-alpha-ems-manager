@@ -1901,6 +1901,13 @@ def _decision_display(
         # Display only: ``action`` and ``reason`` keep the frozen decision's values.
         view["display_action"] = "hold"
         view["display_reason"] = "hold_by_reserve"
+    elif (
+        effective_hold is None
+        and getattr(decision, "reason", None) == HOLD_NOT_EXECUTABLE
+        and _reserve_readback_pct(coordinator) is None
+    ):
+        # Stale or missing read-back: do not claim the reserve is below the charge.
+        view["display_reason"] = "hold_readback_unconfirmed"
     _limits, floor_pct = _plan_limits_and_executed_floor(coordinator)
     if floor_pct is not None:
         view["floor_pct"] = floor_pct

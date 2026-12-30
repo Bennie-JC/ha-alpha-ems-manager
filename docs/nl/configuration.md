@@ -543,7 +543,7 @@ technische instellingen, die nu onder **Geavanceerd** staan.
 | `supplier_terms` | Bevestig je leveranciersvoorwaarden | `confirm_profile`, `confirmed_conditions`, `confirm_*` en `override_*` per component |
 | `supplier_terms_next` | Bevestig je volgende leveranciersvoorwaarden | Dezelfde velden (`confirm_profile`, `confirmed_conditions`, `confirm_*`, `override_*`) voor het aankomende profiel, zodat het vóór de ingangsdatum bevestigd is; elke inkoopopslag- en vast-bedrag-override heeft een incl. btw-schakelaar (ook op de leveranciersvoorwaarden-stap) |
 | `supplier_advanced` | Wettelijke waarden - alleen overschrijven (menu-item: Leverancier: wettelijke waarden) | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update`, `clear_energy_tax_eur_kwh`, `clear_export_tax_refund_eur_kwh`, `clear_export_floor_eur_kwh`, `clear_feed_in_fee_eur_kwh` (aanvinken en opslaan wist de opgeslagen waarde; een leeg veld laat de waarde staan) |
-| `economics` | Handel en accu-economie (menu-item: Leverancier: handel en economie) | `max_export_kw`, `grid_connection_a_per_phase`, `grid_phase_power_entity_l1`, `grid_phase_power_entity_l2`, `grid_phase_power_entity_l3`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur`, `battery_investment_require_configured` (toon een niet ingestelde batterij-investering als onbekend in de financiële cijfers in plaats van 11.000 / 1.250 euro, standaard uit; geen invloed op het plan), `battery_residual_value_percent`, `battery_expected_life_cycles` (technische levensduur, slijtagedeler, standaard 10000; wint van de oude `battery_warranty_cycles`), `battery_warranty_cycles`, `calendar_life_years` (kalenderlevensduur, standaard 15), `marginal_wear_floor` (laagste marginale slijtagefactor, standaard 0.25), `battery_wear_basis` (slijtagebasis: current (standaard), marginal of throughput-bound), `dwell_run_shift` (laat een ingekort laadblok een kwartier eerder starten, standaard uit), `financial_hold_between_charges` (schrijf de vastgehouden SoC bij een hold van minstens twee kwartier tussen twee laadbeurten in plaats van het onthouden reserveniveau te houden, standaard aan; uit houdt het onthouden niveau), `clear_max_export_kw`, `clear_grid_connection_a_per_phase`, `clear_battery_investment_eur`, `clear_battery_subsidy_eur`, `clear_other_one_time_credit_eur`, `clear_battery_investment_date`, `clear_boiler_investment_eur`, `clear_pv_investment_eur`, `clear_heat_pump_investment_eur` (aanvinken en opslaan wist de opgeslagen waarde; een leeg veld laat de waarde staan), `clear_grid_phase_power_entity_l1`, `clear_grid_phase_power_entity_l2`, `clear_grid_phase_power_entity_l3` |
+| `economics` | Handel en accu-economie (menu-item: Leverancier: handel en economie) | `max_export_kw`, `grid_connection_a_per_phase`, `grid_phase_power_entity_l1`, `grid_phase_power_entity_l2`, `grid_phase_power_entity_l3`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur`, `battery_investment_require_configured` (toon een niet ingestelde batterij-investering als onbekend in de financiële cijfers in plaats van 11.000 / 1.250 euro, standaard uit; geen invloed op het plan), `battery_residual_value_percent`, `battery_expected_life_cycles` (technische levensduur, slijtagedeler, standaard 10000; wint van de oude `battery_warranty_cycles`), `battery_warranty_cycles`, `calendar_life_years` (kalenderlevensduur, standaard 15), `marginal_wear_floor` (laagste marginale slijtagefactor, standaard 0.25), `battery_wear_basis` (slijtagebasis: current (standaard), marginal of throughput-bound), `dwell_run_shift` (laat een ingekort laadblok een kwartier eerder starten, standaard uit), `financial_hold_between_charges`, `named_refusal_no_open_quarter` (schrijf de vastgehouden SoC bij een hold van minstens twee kwartier tussen twee laadbeurten in plaats van het onthouden reserveniveau te houden, standaard aan; uit houdt het onthouden niveau), `clear_max_export_kw`, `clear_grid_connection_a_per_phase`, `clear_battery_investment_eur`, `clear_battery_subsidy_eur`, `clear_other_one_time_credit_eur`, `clear_battery_investment_date`, `clear_boiler_investment_eur`, `clear_pv_investment_eur`, `clear_heat_pump_investment_eur` (aanvinken en opslaan wist de opgeslagen waarde; een leeg veld laat de waarde staan), `clear_grid_phase_power_entity_l1`, `clear_grid_phase_power_entity_l2`, `clear_grid_phase_power_entity_l3` |
 | `advanced` | Geavanceerd: geleerde waarden (menu-item: Geavanceerd: geleerd en overrides) | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, `netting_ytd_balance_kwh`, plus de bron- en overschrijfvelden van de besturing en sensoren |
 
 **Jij bevestigt** je contractgegevens op `supplier` en `supplier_terms`. **Automatisch** zijn de
@@ -668,6 +668,50 @@ niet voor nodig.
 | **UIT** | Alpha EMS mag een verkoopkans wél berekenen en tonen, maar voert hem niet uit. |
 | **AAN** | Verkopen mag onderdeel worden van het plan, en mag worden uitgevoerd zodra Control Mode op *Live* staat en het versturen van commando's aan staat. |
 
+### Rij openen voor gepubliceerde netlading (`open_row_for_published_grid_charge`)
+
+**Standaard: uit.** Geavanceerde opties. Mode: off by default (option open_row_for_published_grid_charge).
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: laat de grensverversing geen schemarij over voor het lopende kwartier, dan opent geen kwartier en wordt de geplande netlading als `no_schedule_row` vastgelegd. |
+| **AAN** | Is het gepubliceerde doel een uitvoerbare `grid_charge` die nu geldt en heeft het bevroren schema daarvoor geen uitvoerbare rij, dan wordt één rij toegelaten uit datzelfde doel. SoC-ruimte en de veiligheidsgrenzen beslissen nog of het start en benoemen een weigering zo niet. |
+
+Reservevloer, de eigen 10 % ontlaadgrens van de omvormer en de omvormerregisters worden nooit gewijzigd.
+
+### Run behouden bij een herziening binnen één SoC-stap (`execution_carry_within_soc_step`)
+
+**Standaard: uit.** Geavanceerde opties. Mode: off by default (option execution_carry_within_soc_step).
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: als de volgende publicatie een lopende laadrun niet meer bevestigt (bijvoorbeeld het doel wisselt van 0,387 naar 0,29 kWh en het venster verschuift), eindigt de run met `stage_a_hold`. |
+| **AAN** | Een gepubliceerd doel met dezelfde intentie waarvan de energie minder dan één SoC-stap (0,4 % van de ingestelde accucapaciteit) afwijkt van die van de run, en waarvan het venster uiterlijk één kwartier na het einde van het runvenster begint, houdt de run in stand; de geaccepteerde waarden veranderen niet. Een grotere herziening, een richtingswissel, een ingetrokken doel en een onbekende accucapaciteit werken zoals voorheen. |
+
+De eigen 10 % ontlaadgrens van de omvormer en de omvormerregisters worden nooit gewijzigd.
+
+### Geen kleine netlading bij een bijna volle accu (`plan_rows_suppress_charge_near_full`)
+
+**Standaard: uit.** Geavanceerde opties. Mode: off by default (option plan_rows_suppress_charge_near_full).
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: de planrijen zijn precies wat de planner afleidde. |
+| **AAN** | Een grid_charge-rij van hoogstens 0,5 kWh netenergie wordt een gewone houdrij (reden `grid_charge_below_headroom`) zolang de ruimte in de accu, (100 - SoC) / 100 x capaciteit, 1,0 kWh of minder is. Eenmaal onderdrukt blijft dat zo tot de ruimte 1,25 kWh bereikt, zodat SoC-stappen van 0,4 % de rij niet laten wisselen. Een onbekende accucapaciteit of SoC onderdrukt niets. |
+
+De optimizer wordt niet gewijzigd; alleen de rijen die uit het afgeronde plan volgen. De eigen 10 % ontlaadgrens van de omvormer en de omvormerregisters worden nooit gewijzigd.
+
+### Herstart na plan-hold zonder afkoeltijd (`start_cooldown_after_stage_a_hold_exempt`)
+
+**Standaard: uit.** Geavanceerde opties. Mode: off by default (option start_cooldown_after_stage_a_hold_exempt).
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: een start na een eigen stop wordt tot 900 s geweigerd met `cooldown`, behalve na een `window_ended`-stop in het volgende venster. |
+| **AAN** | Een start in dezelfde richting binnen hetzelfde kwartier na een stop met reden `stage_a_hold` wordt niet door de afkoeltijd geweigerd. Een richtingswissel, een vermogensverhoging en elke andere stopreden blijven onder de afkoeltijd. |
+
+De eigen 10 % ontlaadgrens van de omvormer en de omvormerregisters worden nooit gewijzigd.
+
 ### Exportrij lopend kwartier (`export_running_quarter_row`)
 
 **Standaard: aan (noodschakelaar).** Geavanceerde opties. Een opgeslagen configuratie zonder de sleutel telt als aan; een expliciete uit herstelt het gedrag van beta.117. Vereist `execution_single_authority`.
@@ -711,6 +755,17 @@ Er wordt in beide gevallen niets naar de omvormer geschreven.
 | **AAN** | Bevat het bevroren schema, vóór de grens toegelaten, al een uitvoerbare rij die precies op de grens begint, dan handelt de grenstick direct (geen extra stop- en startpaar). Zonder zo'n rij wacht de tick nog op de vernieuwing. |
 
 De eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden nooit gewijzigd. Zie de diagnostiekpagina voor de oorzaak.
+
+### Geleerde basis zonder airco (`learned_base_subtract_airco`)
+
+**Standaard: uit** (`DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO = False`). Geavanceerde opties.
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: de geleerde basislast (voorspelling, leerbuckets, gemeten basislijn) is de huismeting min alleen de EV, dus de airco-energie zit in de basis. |
+| **AAN** | Met een apparaat in de rol `airco` wordt de airco-submeterenergie per kwartier ook afgetrokken, net als de EV. Een kwartier zonder airco-meting valt weg, nooit als nul geteld. De `baseline_definition` van voorspellingssnapshots krijgt het achtervoegsel `+airco`. |
+
+De kwaliteitsteller (`baseline_valid_count`, `baseline_total_kwh`) blijft in beide standen alleen-EV. Er wordt niets naar de omvormer geschreven.
 
 ### Stuurschrijfacties serialiseren (`serialize_control_writes`)
 

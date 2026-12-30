@@ -56,6 +56,8 @@ def _sensor_day():
     acc = NetReturnAccumulator()
     battery = BatterySpec(capacity_kwh=CAPACITY, wear_eur_per_dc_kwh=WEAR)
     acc.add(START, PowerFlows(), SOC_START, (0.30, 0.10), TZ, WEAR, quarter_prices)
+    # Model an install that was already running since local midnight (#5114).
+    acc._before_first.clear()
     for i, q in enumerate(QUARTERS):
         now = START + timedelta(minutes=15 * (i + 1))
         flows = PowerFlows(**dict(zip(NAMES, q[:6], strict=True)))

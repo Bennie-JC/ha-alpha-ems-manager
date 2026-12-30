@@ -144,7 +144,7 @@ per variant and the re-plan assumptions.
 ## Scenario: regime replay (netting_2026 vs post_netting_2027 vs beta.113)
 
 ```
-python -m tools.simulation.scenarios.regime_replay --dump PATH --i-confirm-copy --out DIR --days 2026-12-26,2026-12-27 --capacity-kwh KWH [--force-regime {netting_2026,post_netting_2027,both}] [--supplier frank-energie --contract dynamic] [--seed N]
+python -m tools.simulation.scenarios.regime_replay --dump PATH --i-confirm-copy --out DIR --days 2026-12-26,2026-12-27 --capacity-kwh KWH [--force-regime {netting_2026,post_netting_2027,both}] [--supplier frank-energie --contract dynamic] [--allow-unconfirmed-markup] [--seed N]
 ```
 
 Replays the planner of this line with the hourly loop of `replan.py` under the
@@ -154,6 +154,15 @@ inside a git tree is refused before anything is read or written. The live Home
 Assistant is never contacted: the dump is a copy and the module imports neither
 Home Assistant nor a network library.
 
+- **Purchase markup must be confirmed**: production does not price an
+  unconfirmed, valueless or absent `purchase_markup` (`missing_mandatory_kinds`),
+  so the tool raises instead of inverting the 2026 price with margin 0. The
+  bundled Frank 2026 profile is unconfirmed, so it needs
+  **`--allow-unconfirmed-markup`** (`allow_unconfirmed_markup=True`): the stored
+  value is then counted as an assumption and `results.markup_basis` is
+  `unconfirmed_assumed` (else `confirmed`); such a report is not a production
+  price. A valueless or absent markup still raises. Other unconfirmed component
+  kinds stay ignored. No registry status changes.
 - **Regimes** are the production names `netting_2026` and `post_netting_2027`
   of `ems.tariffs.gate`, not the harness `flat/dynamic` price shapes. They are
   forced without patching production: the market prices are priced through
