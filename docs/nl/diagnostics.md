@@ -1203,7 +1203,7 @@ Het `sensor_states`-blok somt elke sensor van deze integratie op waarvan de stat
 |---|---|---|
 | Terugverdiensensoren (batterij, boiler, PV, warmtepomp, totaal) | `insufficient_history` | `expected_empty` |
 | Terugverdiensensoren | elke andere code | `fault` |
-| EV-plansensoren en de verwachte EV-sensoren | `not_connected`, `ev_shadow_only`, `pattern_unreliable` | `expected_empty` |
+| EV-plansensoren en de verwachte EV-sensoren | `not_connected`, `ev_shadow_only`, `pattern_unreliable`, `too_few_sessions` | `expected_empty` |
 | Verwachte airco-sensoren | `no_airco_history` | `expected_empty` |
 | EV-plansensoren | `not_configured` | `expected_empty` |
 | EV-plansensoren en de verwachte EV-sensoren | `charger_no_data` | `fault` |
