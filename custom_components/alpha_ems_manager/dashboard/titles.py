@@ -15,6 +15,13 @@ DEFAULT_LANGUAGE = "en"
 #: Looks up the title for a key.
 TitleLookup = Callable[[str], str]
 
+#: Closed codes of ``executed_reason`` the decision card translates when the
+#: executed action differs from the planned one (display only).
+DECISION_NOT_EXECUTABLE_CODES: tuple[str, ...] = (
+    "hold_not_executable",
+    "charge_tail_running",
+    "hold_by_reserve",
+)
 #: Reason codes the decision card can show (``decision_reason_<code>`` titles).
 #: Codes from ``decision_benefit.py`` and ``ems/tariffs/assessment.py``, plus
 #: ``held_at_reserve`` (the boolean attribute, which wins over ``reasons``).
@@ -71,6 +78,17 @@ TITLES: dict[str, dict[str, str]] = {
         "plan_label_decision_reason": "Reden van de beslissing",
         "decision_not_calculated": "niet berekend",
         "decision_reason_other": "geen reden gemeld",
+        "decision_executed_prefix": "vasthouden kan nu niet, omdat",
+        "decision_planned_line": "Gepland:",
+        "decision_not_executable_reason_hold_not_executable": (
+            "de reserve onder de huidige lading staat"
+        ),
+        "decision_not_executable_reason_charge_tail_running": (
+            "de vorige laadopdracht nog loopt"
+        ),
+        "decision_not_executable_reason_hold_by_reserve": (
+            "de reserve de batterij vasthoudt"
+        ),
         "decision_reason_held_at_reserve": "batterij op reserve gehouden",
         "decision_reason_no_alternative": "geen alternatief om mee te vergelijken",
         "decision_reason_chosen_worse_than_alternative": (
@@ -314,6 +332,17 @@ TITLES: dict[str, dict[str, str]] = {
         "plan_label_decision_reason": "Decision reason",
         "decision_not_calculated": "not calculated",
         "decision_reason_other": "no reason reported",
+        "decision_executed_prefix": "holding is not possible now, because",
+        "decision_planned_line": "Planned:",
+        "decision_not_executable_reason_hold_not_executable": (
+            "the reserve is below the current charge"
+        ),
+        "decision_not_executable_reason_charge_tail_running": (
+            "the previous charge command is still running"
+        ),
+        "decision_not_executable_reason_hold_by_reserve": (
+            "the reserve holds the battery"
+        ),
         "decision_reason_held_at_reserve": "battery held at the reserve",
         "decision_reason_no_alternative": "no alternative to compare with",
         "decision_reason_chosen_worse_than_alternative": (

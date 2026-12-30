@@ -17,7 +17,12 @@ from typing import Any
 
 from .. import const
 from .profile_stub import DeviceView, InstallationProfile
-from .titles import DECISION_REASON_CODES, TitleLookup, title_lookup
+from .titles import (
+    DECISION_NOT_EXECUTABLE_CODES,
+    DECISION_REASON_CODES,
+    TitleLookup,
+    title_lookup,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -88,6 +93,10 @@ EXPLANATION_ATTRS = (
     "reasons",
     "text_full_en",
     "text_full_nl",
+    "executed_action",
+    "executed_reason",
+    "planned_action",
+    "plan_differs",
 )
 #: Number of planned actions listed.
 UPCOMING_ACTIONS = 8
@@ -131,7 +140,19 @@ _DECISION_TEMPLATE = """\
 
 {% set action_texts = {@ACTION_TEXTS@} -%}
 {% set act = state_attr('@E@', 'action') -%}
+{% set differs = state_attr('@E@', 'plan_differs') is sameas true -%}
+{% set exe = state_attr('@E@', 'executed_action') -%}
+{% set exe_codes = {@EXECUTED_REASONS@} -%}
+{% set exe_code = state_attr('@E@', 'executed_reason') -%}
+{% if differs and exe -%}
+**@LABEL_ACTION@:** {{ action_texts[exe] if exe in action_texts else exe }}{% if exe_code %}: @EXECUTED_PREFIX@ \
+{{ exe_codes[exe_code] if exe_code in exe_codes else '@REASON_OTHER@ (' ~ exe_code ~ ')' }}\
+{% endif %}
+
+@PLANNED_LINE@ {{ action_texts[act] if act in action_texts else act }}
+{%- else -%}
 **@LABEL_ACTION@:** {{ action_texts[act] if act in action_texts else act }}
+{%- endif %}
 {% set full = state_attr('@E@', '@FULL_ATTR@') -%}
 {% if full is string and full | trim != '' and full | trim != states('@E@') | trim -%}
 
@@ -979,6 +1000,12 @@ def _plan_cards(
                         for c in DECISION_REASON_CODES
                     ),
                     "REASON_OTHER": t("decision_reason_other"),
+                    "EXECUTED_PREFIX": t("decision_executed_prefix"),
+                    "PLANNED_LINE": t("decision_planned_line"),
+                    "EXECUTED_REASONS": ", ".join(
+                        f"'{c}': '{t('decision_not_executable_reason_' + c)}'"
+                        for c in DECISION_NOT_EXECUTABLE_CODES
+                    ),
                     "NOT_CALC": t("decision_not_calculated"),
                     "LABEL_ALT": t("plan_label_alternative"),
                     "LABEL_BENEFIT": t("plan_label_benefit"),

@@ -32,7 +32,33 @@ views:
         {% set act = state_attr(''sensor.alpha_ems_decision_explanation'', ''action'')
         -%}
 
+        {% set differs = state_attr(''sensor.alpha_ems_decision_explanation'', ''plan_differs'')
+        is sameas true -%}
+
+        {% set exe = state_attr(''sensor.alpha_ems_decision_explanation'', ''executed_action'')
+        -%}
+
+        {% set exe_codes = {''hold_not_executable'': ''the reserve is below the current
+        charge'', ''charge_tail_running'': ''the previous charge command is still
+        running'', ''hold_by_reserve'': ''the reserve holds the battery''} -%}
+
+        {% set exe_code = state_attr(''sensor.alpha_ems_decision_explanation'', ''executed_reason'')
+        -%}
+
+        {% if differs and exe -%}
+
+        **Action:** {{ action_texts[exe] if exe in action_texts else exe }}{% if exe_code
+        %}: holding is not possible now, because {{ exe_codes[exe_code] if exe_code
+        in exe_codes else ''no reason reported ('' ~ exe_code ~ '')'' }}{% endif %}
+
+
+        Planned: {{ action_texts[act] if act in action_texts else act }}
+
+        {%- else -%}
+
         **Action:** {{ action_texts[act] if act in action_texts else act }}
+
+        {%- endif %}
 
         {% set full = state_attr(''sensor.alpha_ems_decision_explanation'', ''text_full_en'')
         -%}
