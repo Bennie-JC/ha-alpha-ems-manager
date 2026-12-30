@@ -56,7 +56,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5047: fallback card status line and neutral title.
 #: Updated for #5060: the decision card headlines the executed action.
 #: Updated for #5062: reserve lines show the inverter read-back.
-FULL_HASH = "9dbab8ea9c106cdc875b057806aac87f30a31fc50f875024467e70e082e03dd6"
+FULL_HASH = "16499ea63e4905bfe3824932d3cd682f14af94791d5073612b037396d75372fa"
 
 
 class _Entry:
@@ -958,6 +958,28 @@ def test_decision_card_hold_by_reserve_keeps_hold_headline():
     text = _decision_text(attrs)
     assert "**Actie:** Vasthouden" in text
     assert "Gepland" not in text
+
+
+@pytest.mark.parametrize(
+    ("language", "expected", "claim"),
+    [
+        (
+            "nl",
+            "de reserve nog niet is teruggelezen",
+            "reserve onder de huidige lading",
+        ),
+        (
+            "en",
+            "the reserve read-back is not confirmed yet",
+            "reserve is below the current charge",
+        ),
+    ],
+)
+def test_decision_card_hold_readback_unconfirmed(language, expected, claim):
+    attrs = {**_PLAN_HOLD, "executed_reason": "hold_readback_unconfirmed"}
+    text = _decision_text(attrs, language=language)
+    assert expected in text
+    assert claim not in text
 
 
 def test_decision_card_unknown_reason_code_shows_raw_code():
