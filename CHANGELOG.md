@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `finance_days.recurring_faults` reports an `unclassified` remainder (execution regret minus the stored fault causes, per day, when positive), flagged and annualised like the other causes. Diagnostics only (shadow): no plan, dispatch or stored-row change.
+
 ## [1.0.0-beta.117]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.117.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.117.md). Publish as a full release (Latest) with `prerelease` set to false. 1.0.0-beta.116 was never published: its content (next section) is first published in this release.

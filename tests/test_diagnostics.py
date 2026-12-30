@@ -4523,6 +4523,16 @@ def test_return_levels_and_recurring_faults_fields_are_documented(
     assert not missing
 
 
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_recurring_faults_unclassified_is_documented(lang: str) -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    assert "`unclassified`" in text
+
+
 # --- netting block (#2646) ---
 
 NETTING_KEYS = (
