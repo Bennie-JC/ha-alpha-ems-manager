@@ -26,6 +26,7 @@ import datetime as dt
 from custom_components.alpha_ems_manager.const import (
     ACTION_CHARGE,
     ACTION_DISCHARGE,
+    ECONOMIC_ACTION_EXPORT,
 )
 
 from . import harness as h
@@ -34,7 +35,8 @@ FIRST = dt.datetime(2026, 12, 31, 23, 0, tzinfo=h.AMS)
 ROUNDS = 8  # 23:00 .. 00:45
 
 
-def _check_round(record) -> None:
+def _check_round(record, renewed: frozenset[str] = frozenset()) -> None:
+    """``renewed``: registers the execution tick legitimately rewrites in a round."""
     where = record.local.strftime("%d-%m %H:%M")
     assert record.plan_available is True, f"{where}: plan unavailable"
     assert record.plan_reason is None, f"{where}: reason {record.plan_reason}"
@@ -43,7 +45,8 @@ def _check_round(record) -> None:
         assert record.plan_power_kw is not None and record.plan_power_kw > 0, where
         assert record.dispatch_mode == "dispatch", where
         assert record.dispatch_power_kw < 0, f"{where}: charge must be negative"
-    elif record.plan_action == ACTION_DISCHARGE:
+    elif record.plan_action in (ACTION_DISCHARGE, ECONOMIC_ACTION_EXPORT):
+        # a sale to the grid is planned as ``export`` and dispatched as a discharge
         assert record.plan_power_kw is not None and record.plan_power_kw < 0, where
         assert record.dispatch_mode == "dispatch", where
         assert record.dispatch_power_kw > 0, f"{where}: discharge must be positive"
@@ -52,6 +55,8 @@ def _check_round(record) -> None:
         assert record.dispatch_power_kw == 0.0, where
     by_register: dict[str, set] = {}
     for register, value in record.writes:
+        if register in renewed:
+            continue
         by_register.setdefault(register, set()).add(repr(value))
     clashes = {r: v for r, v in by_register.items() if len(v) > 1}
     assert not clashes, f"{where}: register written with different values {clashes}"

@@ -180,6 +180,8 @@ Definitions:
 | H1 regime switch | `tests/ems/e2e_year_boundary/test_h1_h2_regime.py` | test_h1_regime_switches_at_the_quarter_starting_midnight_nl, test_h1_plan_at_2330_prices_each_side_with_its_own_year_rules |
 | H2 all-in value table | `tests/ems/e2e_year_boundary/test_h1_h2_regime.py` | test_h2_all_in_import_and_export_value_table, test_h2_table_fails_when_the_boundary_moves_one_quarter |
 | H3 plan and dispatch continuity | `tests/ems/e2e_year_boundary/test_h3_plan_continuity_across_midnight.py` | test_h3_plan_and_dispatch_stay_continuous_across_midnight |
+| H3b charge and discharge dispatch continuity | `tests/ems/e2e_year_boundary/test_h3b_charge_discharge_across_midnight.py` | test_h3b_charge_dispatch_stays_continuous_across_midnight, test_h3b_discharge_dispatch_stays_continuous_across_midnight |
+| H3c unpriced 2027 quarters | `tests/ems/e2e_year_boundary/test_h3c_unpriced_2027_across_midnight.py` | test_h3c_no_profit_trading_on_2027_when_the_energy_tax_is_unknown, test_h3c_control_with_the_tax_known_plans_a_charge_on_cheap_2027, test_h3c_published_prices_swallows_the_unknown_tax_and_adds_nothing, test_h3c_extend_prices_swallows_the_unknown_tax_and_adds_nothing |
 | H4 restarts | `tests/ems/e2e_year_boundary/test_h4_h5_h7_resilience.py` | test_h4_restart_at_2355_keeps_plan_intent_and_reserve, test_h4_restart_at_0005_restores_state_and_plans_on_2027_prices |
 | H5 late prices | `tests/ems/e2e_year_boundary/test_h4_h5_h7_resilience.py` | test_h5_late_1_1_prices_hold_a_safe_plan_then_replan |
 | H6 day reports and saving | `tests/ems/e2e_year_boundary/test_h6_h8_reports.py` | test_h6_day_reports_exist_once_and_aggregate_once, test_h6_saving_is_continuous_across_midnight |
