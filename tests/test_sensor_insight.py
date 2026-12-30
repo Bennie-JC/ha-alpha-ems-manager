@@ -198,7 +198,7 @@ def test_unknown_values_are_none_not_zero() -> None:
 
 
 def test_values_outside_the_options_are_none() -> None:
-    snap = _snapshot(next_action="export", fallback_reason="weird", active_strategy="x")
+    snap = _snapshot(next_action="bogus", fallback_reason="weird", active_strategy="x")
     assert _sensor("ng_next_action", snap).native_value is None
     assert _sensor("ng_fallback_reason", snap).native_value is None
     assert _sensor("ng_active_strategy", snap).native_value is None
@@ -206,7 +206,8 @@ def test_values_outside_the_options_are_none() -> None:
 
 def test_action_options_are_the_four_actions_and_economic_is_untouched() -> None:
     assert tuple(NG["ng_next_action"].options) == NG_ACTION_OPTIONS
-    assert set(NG_ACTION_OPTIONS) == {a.value for a in Action} | {"native"}
+    # ``export`` is the display of an executing net_export target (#5242).
+    assert set(NG_ACTION_OPTIONS) == {a.value for a in Action} | {"native", "export"}
     assert tuple(NG["ng_decision_reason"].options) == REASON_KEYS
     assert len(ECONOMIC_ACTION_OPTIONS) > 4
 
