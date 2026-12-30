@@ -703,6 +703,17 @@ The inverter's own 10 % discharge cutoff and the inverter registers are never ch
 
 Reserve floor, the inverter's own 10 % discharge cutoff and the inverter registers are never changed.
 
+### Keep a run through a revision within one SoC step (`execution_carry_within_soc_step`)
+
+**Default: off.** Advanced options. Mode: off by default (option execution_carry_within_soc_step).
+
+| | |
+|---|---|
+| **OFF** | As before: when the next publication no longer re-affirms a carried charge run (for example the target flips from 0.387 to 0.29 kWh and the window moves), the run ends with `stage_a_hold`. |
+| **ON** | A published target of the same intent whose energy differs from the run's by less than one SoC step (0.4 % of the configured battery capacity) and whose window starts no later than one quarter after the run's window end keeps the run; its accepted figures are not changed. A larger revision, a change of direction, a withdrawn target and an unknown battery capacity behave as before. |
+
+The inverter's own 10 % discharge cutoff and the inverter registers are never changed.
+
 ### Restart after a plan hold without cooldown (`start_cooldown_after_stage_a_hold_exempt`)
 
 **Default: off.** Advanced options. Mode: off by default (option start_cooldown_after_stage_a_hold_exempt).

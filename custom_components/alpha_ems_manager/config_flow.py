@@ -147,6 +147,7 @@ from .const import (
     CONF_EV_SOC_AGE_ENTITY,
     CONF_EV_SOC_MAX_AGE_MIN,
     CONF_EVENING_HOLD_PROBE,
+    CONF_EXECUTION_CARRY_WITHIN_SOC_STEP,
     CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
     CONF_EXECUTION_OPEN_ROW_REFRESH,
     CONF_EXECUTION_POST_STOP_PEAK_SHADOW,
@@ -297,6 +298,7 @@ from .const import (
     DEFAULT_EV_REQUIRED_ENERGY_KWH,
     DEFAULT_EV_SHADOW_JOINT_ENABLED,
     DEFAULT_EVENING_HOLD_PROBE,
+    DEFAULT_EXECUTION_CARRY_WITHIN_SOC_STEP,
     DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
     DEFAULT_EXECUTION_OPEN_ROW_REFRESH,
     DEFAULT_EXECUTION_POST_STOP_PEAK_SHADOW,
@@ -3076,6 +3078,16 @@ def _control_mode_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
             default=current(
                 CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
                 DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_EXECUTION_CARRY_WITHIN_SOC_STEP,
+            default=current(
+                CONF_EXECUTION_CARRY_WITHIN_SOC_STEP,
+                DEFAULT_EXECUTION_CARRY_WITHIN_SOC_STEP,
             )
             is True,
         )
