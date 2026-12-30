@@ -190,7 +190,11 @@ def test_today_reset_uses_local_date() -> None:
     # In a zone behind UTC this instant is already the next UTC day.
     reset = local.astimezone(UTC)
     assert fc.provisional_today(
-        _insight(net_today_reset=reset), False, _TODAY, "netting_2026"
+        _insight(net_today_reset=reset),
+        False,
+        _TODAY,
+        "netting_2026",
+        dt_util.get_default_time_zone(),
     )
 
 
