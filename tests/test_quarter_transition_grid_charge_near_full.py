@@ -441,7 +441,7 @@ async def test_revision_within_soc_step_causes_no_stage_a_hold(
     replay.soc(99.2)
     await replay.refresh(_at(6, 20, 5), publication("06:30", 1, 0.29, "hold-a"))
     # One SoC step (0.4 %) of 22.8 kWh is 0.0912 kWh; 0.29 -> 0.37 is below it.
-    assert 0.37 - 0.29 < SOC_STEP_PERCENT / 100.0 * CAPACITY_KWH
+    assert SOC_STEP_PERCENT / 100.0 * CAPACITY_KWH > 0.37 - 0.29
     await replay.refresh(_at(6, 21, 44), publication("07:00", 1, 0.37, "hold-b"))
     assert EXECUTION_STOP_STAGE_A_HOLD not in [
         o.ended for o in replay.carry_forward_outcomes
@@ -461,7 +461,7 @@ async def test_revision_of_one_step_or_more_still_ends_the_run_with_option_on(
     _with_option(replay.coordinator, "execution_carry_within_soc_step")
     replay.soc(99.2)
     await replay.refresh(_at(6, 20, 5), publication("06:30", 1, 0.29, "hold-a"))
-    assert 0.387 - 0.29 >= SOC_STEP_PERCENT / 100.0 * CAPACITY_KWH
+    assert SOC_STEP_PERCENT / 100.0 * CAPACITY_KWH <= 0.387 - 0.29
     await replay.refresh(_at(6, 21, 44), publication("07:00", 1, 0.387, "hold-b"))
     assert EXECUTION_STOP_STAGE_A_HOLD in [
         o.ended for o in replay.carry_forward_outcomes
