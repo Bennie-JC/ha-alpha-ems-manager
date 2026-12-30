@@ -436,6 +436,12 @@ class YearBoundaryHarness:
         state = self.hass.states.get(entity_id)
         return None if state is None else state.state
 
+    def six_figures(self) -> dict[str, Any]:
+        """State and attributes of the six-figures sensor in ``hass.states``."""
+        state = self.hass.states.get("sensor.alpha_ems_net_return_after_wear")
+        assert state is not None, "six-figures sensor is not published"
+        return {"state": state.state, "attributes": dict(state.attributes)}
+
     def _plan(self):
         data = self.coordinator.data or {}
         return data.get("battery_plan")
