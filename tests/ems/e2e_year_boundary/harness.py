@@ -190,6 +190,7 @@ class YearBoundaryHarness:
         tomorrow_hour: int = TOMORROW_PUBLISHED_HOUR,
         start: dt.datetime = START,
         price_days: dict[dt.date, dt.date] | None = None,
+        price_override: dict[dt.datetime, float] | None = None,
     ) -> None:
         self.hass = hass
         self.freezer = freezer
@@ -206,6 +207,11 @@ class YearBoundaryHarness:
         #: target local day -> public source day whose prices it publishes
         #: (``inputs.relabel``); default ``inputs.DAY_MAP`` (31-12 .. 3-1).
         self.price_days = dict(inputs.DAY_MAP if price_days is None else price_days)
+        #: published price (after ``price_scale``) per quarter, keyed by quarter
+        #: start; replaces the public series on those quarters only.
+        self.price_override = {
+            k.astimezone(UTC): v for k, v in (price_override or {}).items()
+        }
         self.now = start
         self.round_index = 0
         self.log: list[RoundRecord] = []
@@ -303,7 +309,9 @@ class YearBoundaryHarness:
                 return None
             if day == tomorrow and local.hour < self.tomorrow_hour:
                 return None
-            return _price_blocks(day, self.price_scale, self.price_days)
+            return _price_blocks(
+                day, self.price_scale, self.price_days, self.price_override
+            )
 
         self.frank.publish(
             today=blocks(today),
@@ -500,7 +508,10 @@ def _retail(day: dt.date, local: dt.datetime) -> float:
 
 
 def _price_blocks(
-    day: dt.date, scale: float = 1.0, price_days: dict[dt.date, dt.date] | None = None
+    day: dt.date,
+    scale: float = 1.0,
+    price_days: dict[dt.date, dt.date] | None = None,
+    override: dict[dt.datetime, float] | None = None,
 ) -> list[dict[str, Any]]:
     """The day's 96 published quarters in the price source's block shape."""
     if price_days is None:
@@ -513,7 +524,7 @@ def _price_blocks(
         synthetic_block(
             start.astimezone(AMS).isoformat(),
             (start + ROUND).astimezone(AMS).isoformat(),
-            prices[start] * scale,
+            (override or {}).get(start, prices[start] * scale),
         )
         for start in inputs.day_quarters(day)
     ]
