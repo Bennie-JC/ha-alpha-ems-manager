@@ -317,6 +317,61 @@ _PAYBACK_ROW = (
     "{%- else -%}{{ states('@E@') }} @YEARS@{%- endif %}"
 )
 
+#: One figure line of the net-return card: friendly name, value with unit and the
+#: basis (window and day count) from the entity attributes; a missing state or
+#: attribute shows the no-value text.
+_SAVINGS_BASIS_ROW = (
+    "{% set w = state_attr('@E@', '@WINDOW@') -%}"
+    "{% set d = state_attr('@E@', '@DAYS@') -%}"
+    "**{{ state_attr('@E@', 'friendly_name') }}:** "
+    "{% if states('@E@') in ['unknown', 'unavailable', 'none', ''] "
+    "or w in [none, ''] or d is none -%}"
+    "@NO_VALUE@"
+    "{%- else -%}{{ states('@E@') }} "
+    "{{ state_attr('@E@', 'unit_of_measurement') or '' }} "
+    "(@PATTERN@){%- endif %}"
+)
+
+#: Net-return card figures: sensor key, window attribute and day-count attribute.
+_SAVINGS_BASIS_FIGURES: tuple[tuple[str, str, str], ...] = (
+    (const.SENSOR_NET_RETURN_AFTER_WEAR, "period", "sealed_days"),
+    (const.SENSOR_SAVINGS_VS_NO_BATTERY, "window", "days"),
+    (const.SENSOR_SAVINGS_VS_SELF_CONSUMPTION, "window", "days"),
+)
+
+
+def _savings_basis_card(
+    e: Callable[[str], str | None], t: TitleLookup
+) -> dict[str, Any] | None:
+    """Markdown card: every savings figure with its window and day count."""
+    pattern = (
+        t("savings_window_days")
+        .replace("{window}", "{{ w }}")
+        .replace("{days}", "{{ d }}")
+    )
+    rows = [
+        _fill(
+            _SAVINGS_BASIS_ROW,
+            {
+                "E": entity,
+                "WINDOW": window,
+                "DAYS": days,
+                "NO_VALUE": t("savings_no_value"),
+                "PATTERN": pattern,
+            },
+        )
+        for key, window, days in _SAVINGS_BASIS_FIGURES
+        if (entity := e(key)) is not None
+    ]
+    if not rows:
+        return None
+    return {
+        "type": "markdown",
+        "title": t("card_net_return_savings"),
+        "content": "\n\n".join(rows),
+    }
+
+
 #: Payback rows: sensor key, label key and the profile flag the device needs
 #: (``None`` for the total).
 _PAYBACK_ROWS: tuple[tuple[str, str, str | None], ...] = (
@@ -1778,16 +1833,7 @@ def build_dashboard(
         financial.append(_six_figures_card(six_entity, t))
         financial.append(_comparison_card(six_entity, t))
     if profile.has_battery:
-        financial.append(
-            _entities(
-                keys(
-                    const.SENSOR_NET_RETURN_AFTER_WEAR,
-                    const.SENSOR_SAVINGS_VS_NO_BATTERY,
-                    const.SENSOR_SAVINGS_VS_SELF_CONSUMPTION,
-                ),
-                t("card_net_return_savings"),
-            )
-        )
+        financial.append(_savings_basis_card(e, t))
         financial.append(
             _entities(
                 keys(

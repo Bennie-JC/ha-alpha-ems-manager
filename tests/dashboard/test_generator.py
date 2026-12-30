@@ -56,7 +56,8 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5047: fallback card status line and neutral title.
 #: Updated for #5060: the decision card headlines the executed action.
 #: Updated for #5062: reserve lines show the inverter read-back.
-FULL_HASH = "731efce030e9d902c4f27a3ee37e7b9fe70e96b1dae7b8f7464ae43a17a495d2"
+#: Updated for #5192: the net-return card is markdown with window and days.
+FULL_HASH = "f318432073e6dac3f0b720204c8e310b0b8ec2e4277c0ae6ff384b36cac379de"
 
 
 class _Entry:
@@ -369,7 +370,8 @@ def test_payback_card_has_no_total_row_without_the_total_entity():
 
 def test_net_return_and_savings_card_present():
     card = _card(_build(FULL), "Net return after wear and savings")
-    assert len(card["entities"]) == 3
+    assert card["type"] == "markdown"
+    assert len(card["content"].split("\n\n")) == 3
 
 
 # --- devices view (grouped by area) -----------------------------------------
