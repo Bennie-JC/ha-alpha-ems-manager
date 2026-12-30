@@ -312,3 +312,14 @@ def test_ac10_no_forbidden_register_writes_in_the_new_code() -> None:
     src += inspect.getsource(coord_mod.AlphaEmsCoordinator._record_alternation_accepted)
     for reg in ("0x0712", "0x084F", "0x0850", "async_write", "async_call"):
         assert reg not in src
+
+
+def test_ac9_docs_describe_both_keys_in_en_and_nl() -> None:
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent / "docs"
+    for lang in ("en", "nl"):
+        text = (root / lang / "diagnostics.md").read_text()
+        assert "execution.readback_alternation_accepted_count" in text
+        assert "execution.readback_alternation_accepted`" in text
+        assert "5/10" in text
