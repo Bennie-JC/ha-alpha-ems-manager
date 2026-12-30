@@ -780,8 +780,8 @@ views:
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
         is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (the boiler is in shadow mode,
-        where its settlement is not a saving), so there is no payback to show.'',
+        has no registered realised-benefit source yet (for example a device in shadow
+        mode, where its settlement is not a saving), so there is no payback to show.'',
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}**Battery:** {% if
         states(''sensor.alpha_ems_payback_battery'') in [''unknown'', ''unavailable'',
@@ -798,8 +798,8 @@ views:
         been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
         is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (the boiler is in shadow mode,
-        where its settlement is not a saving), so there is no payback to show.'',
+        has no registered realised-benefit source yet (for example a device in shadow
+        mode, where its settlement is not a saving), so there is no payback to show.'',
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}**Boiler:** {% if
         states(''sensor.alpha_ems_payback_boiler'') in [''unknown'', ''unavailable'',
@@ -816,8 +816,8 @@ views:
         been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
         is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (the boiler is in shadow mode,
-        where its settlement is not a saving), so there is no payback to show.'',
+        has no registered realised-benefit source yet (for example a device in shadow
+        mode, where its settlement is not a saving), so there is no payback to show.'',
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}**Solar panels:**
         {% if states(''sensor.alpha_ems_payback_solar_panels'') in [''unknown'', ''unavailable'',
@@ -834,8 +834,8 @@ views:
         been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
         is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (the boiler is in shadow mode,
-        where its settlement is not a saving), so there is no payback to show.'',
+        has no registered realised-benefit source yet (for example a device in shadow
+        mode, where its settlement is not a saving), so there is no payback to show.'',
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}**Heat pump:** {%
         if states(''sensor.alpha_ems_payback_heat_pump'') in [''unknown'', ''unavailable'',
@@ -855,8 +855,8 @@ views:
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
         is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (the boiler is in shadow mode,
-        where its settlement is not a saving), so there is no payback to show.'',
+        has no registered realised-benefit source yet (for example a device in shadow
+        mode, where its settlement is not a saving), so there is no payback to show.'',
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_solar_panels'',
         ''annual_return_reason'')) | default(rt.get(state_attr(''sensor.alpha_ems_payback_solar_panels'',
@@ -875,8 +875,8 @@ views:
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
         is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (the boiler is in shadow mode,
-        where its settlement is not a saving), so there is no payback to show.'',
+        has no registered realised-benefit source yet (for example a device in shadow
+        mode, where its settlement is not a saving), so there is no payback to show.'',
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_solar_panels'',
         ''annual_return_reason'')) | default(rt.get(state_attr(''sensor.alpha_ems_payback_solar_panels'',
@@ -892,8 +892,8 @@ views:
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
         is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (the boiler is in shadow mode,
-        where its settlement is not a saving), so there is no payback to show.'',
+        has no registered realised-benefit source yet (for example a device in shadow
+        mode, where its settlement is not a saving), so there is no payback to show.'',
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_solar_panels'',
         ''annual_return_reason'')) | default(rt.get(state_attr(''sensor.alpha_ems_payback_solar_panels'',
@@ -909,8 +909,8 @@ views:
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
         is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (the boiler is in shadow mode,
-        where its settlement is not a saving), so there is no payback to show.'',
+        has no registered realised-benefit source yet (for example a device in shadow
+        mode, where its settlement is not a saving), so there is no payback to show.'',
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_solar_panels'',
         ''annual_return_reason'')) | default(rt.get(state_attr(''sensor.alpha_ems_payback_solar_panels'',
@@ -929,8 +929,8 @@ views:
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
         is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (the boiler is in shadow mode,
-        where its settlement is not a saving), so there is no payback to show.'',
+        has no registered realised-benefit source yet (for example a device in shadow
+        mode, where its settlement is not a saving), so there is no payback to show.'',
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_solar_panels'',
         ''forecast_reason'')) | default(rt.get(state_attr(''sensor.alpha_ems_payback_solar_panels'',
@@ -946,8 +946,8 @@ views:
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
         is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (the boiler is in shadow mode,
-        where its settlement is not a saving), so there is no payback to show.'',
+        has no registered realised-benefit source yet (for example a device in shadow
+        mode, where its settlement is not a saving), so there is no payback to show.'',
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_solar_panels'',
         ''forecast_reason'')) | default(rt.get(state_attr(''sensor.alpha_ems_payback_solar_panels'',
@@ -966,8 +966,8 @@ views:
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
         is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (the boiler is in shadow mode,
-        where its settlement is not a saving), so there is no payback to show.'',
+        has no registered realised-benefit source yet (for example a device in shadow
+        mode, where its settlement is not a saving), so there is no payback to show.'',
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_battery'',
         ''annual_return_reason'')) | default(rt.get(state_attr(''sensor.alpha_ems_payback_battery'',
@@ -986,8 +986,8 @@ views:
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
         is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (the boiler is in shadow mode,
-        where its settlement is not a saving), so there is no payback to show.'',
+        has no registered realised-benefit source yet (for example a device in shadow
+        mode, where its settlement is not a saving), so there is no payback to show.'',
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_battery'',
         ''annual_return_reason'')) | default(rt.get(state_attr(''sensor.alpha_ems_payback_battery'',
@@ -1003,8 +1003,8 @@ views:
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
         is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (the boiler is in shadow mode,
-        where its settlement is not a saving), so there is no payback to show.'',
+        has no registered realised-benefit source yet (for example a device in shadow
+        mode, where its settlement is not a saving), so there is no payback to show.'',
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_battery'',
         ''annual_return_reason'')) | default(rt.get(state_attr(''sensor.alpha_ems_payback_battery'',
@@ -1020,8 +1020,8 @@ views:
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
         is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (the boiler is in shadow mode,
-        where its settlement is not a saving), so there is no payback to show.'',
+        has no registered realised-benefit source yet (for example a device in shadow
+        mode, where its settlement is not a saving), so there is no payback to show.'',
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_battery'',
         ''annual_return_reason'')) | default(rt.get(state_attr(''sensor.alpha_ems_payback_battery'',
@@ -1040,8 +1040,8 @@ views:
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
         is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (the boiler is in shadow mode,
-        where its settlement is not a saving), so there is no payback to show.'',
+        has no registered realised-benefit source yet (for example a device in shadow
+        mode, where its settlement is not a saving), so there is no payback to show.'',
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_battery'',
         ''forecast_reason'')) | default(rt.get(state_attr(''sensor.alpha_ems_payback_battery'',
@@ -1057,8 +1057,8 @@ views:
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
         is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (the boiler is in shadow mode,
-        where its settlement is not a saving), so there is no payback to show.'',
+        has no registered realised-benefit source yet (for example a device in shadow
+        mode, where its settlement is not a saving), so there is no payback to show.'',
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_battery'',
         ''forecast_reason'')) | default(rt.get(state_attr(''sensor.alpha_ems_payback_battery'',
@@ -1077,8 +1077,8 @@ views:
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
         is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (the boiler is in shadow mode,
-        where its settlement is not a saving), so there is no payback to show.'',
+        has no registered realised-benefit source yet (for example a device in shadow
+        mode, where its settlement is not a saving), so there is no payback to show.'',
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_boiler'',
         ''annual_return_reason'')) | default(rt.get(state_attr(''sensor.alpha_ems_payback_boiler'',
@@ -1097,8 +1097,8 @@ views:
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
         is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (the boiler is in shadow mode,
-        where its settlement is not a saving), so there is no payback to show.'',
+        has no registered realised-benefit source yet (for example a device in shadow
+        mode, where its settlement is not a saving), so there is no payback to show.'',
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_boiler'',
         ''annual_return_reason'')) | default(rt.get(state_attr(''sensor.alpha_ems_payback_boiler'',
@@ -1114,8 +1114,8 @@ views:
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
         is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (the boiler is in shadow mode,
-        where its settlement is not a saving), so there is no payback to show.'',
+        has no registered realised-benefit source yet (for example a device in shadow
+        mode, where its settlement is not a saving), so there is no payback to show.'',
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_boiler'',
         ''annual_return_reason'')) | default(rt.get(state_attr(''sensor.alpha_ems_payback_boiler'',
@@ -1131,8 +1131,8 @@ views:
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
         is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (the boiler is in shadow mode,
-        where its settlement is not a saving), so there is no payback to show.'',
+        has no registered realised-benefit source yet (for example a device in shadow
+        mode, where its settlement is not a saving), so there is no payback to show.'',
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_boiler'',
         ''annual_return_reason'')) | default(rt.get(state_attr(''sensor.alpha_ems_payback_boiler'',
@@ -1151,8 +1151,8 @@ views:
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
         is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (the boiler is in shadow mode,
-        where its settlement is not a saving), so there is no payback to show.'',
+        has no registered realised-benefit source yet (for example a device in shadow
+        mode, where its settlement is not a saving), so there is no payback to show.'',
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_boiler'',
         ''forecast_reason'')) | default(rt.get(state_attr(''sensor.alpha_ems_payback_boiler'',
@@ -1168,8 +1168,8 @@ views:
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
         is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (the boiler is in shadow mode,
-        where its settlement is not a saving), so there is no payback to show.'',
+        has no registered realised-benefit source yet (for example a device in shadow
+        mode, where its settlement is not a saving), so there is no payback to show.'',
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_boiler'',
         ''forecast_reason'')) | default(rt.get(state_attr(''sensor.alpha_ems_payback_boiler'',

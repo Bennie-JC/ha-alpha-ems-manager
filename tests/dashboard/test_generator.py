@@ -56,7 +56,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5047: fallback card status line and neutral title.
 #: Updated for #5060: the decision card headlines the executed action.
 #: Updated for #5062: reserve lines show the inverter read-back.
-FULL_HASH = "85995803342bceb252f522e261decd6e117fa84369c9028137723c5a1c9724bb"
+FULL_HASH = "32a28ffab28cc28fd6fae1bb283bde4ff8bcc13906c6f48d2231721242502bf5"
 
 
 class _Entry:
