@@ -109,6 +109,7 @@ from .const import (
     CONF_EV_CONTROL_STAGE,
     CONF_EV_PLANNING_ENABLED,
     CONF_HORIZON_EXTENDED_ENABLED,
+    CONF_WEATHER_ENTITY,
     CONTROL_MODE_ACTIVE,
     CONTROL_STATE_OPTIONS,
     DECISION_MODEL_SELF_CONSUME,
@@ -279,6 +280,12 @@ from .ems.execution.translate import (
 from .ems.forecast.device_roles import has_deferrable_device, resolve_device_roles
 from .ems.forecast.error_trend import MAX_WEEKS
 from .ems.forecast.error_trend import QUANTITIES as TREND_QUANTITIES
+from .ems.forecast.load_components import (
+    HEATING_NO_SLOPE,
+    HEATING_OK,
+    HEATING_TOO_FEW_DAYS,
+    MIN_CLEAN_DAYS,
+)
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.accounting import equivalent_cycles
 from .ems.insight.decision_benefit import NO_ALTERNATIVE_REASON
@@ -5891,6 +5898,11 @@ AIRCO_SOURCE_HISTORY_TEMPERATURE = "history_temperature"
 AIRCO_REASON_INSUFFICIENT_HISTORY = "insufficient_history"
 AIRCO_REASON_NO_TEMPERATURE_FORECAST = "no_temperature_forecast"
 AIRCO_REASON_NO_HISTORY = "no_airco_history"
+#: Why the temperature correction is off (``temperature_correction_reason``).
+AIRCO_TEMP_REASON_NO_WEATHER_ENTITY = "no_weather_entity"
+AIRCO_TEMP_REASON_NO_FORECAST = "no_forecast_available"
+AIRCO_TEMP_REASON_TOO_FEW_DAYS = "heating_fit_too_few_days"
+AIRCO_TEMP_REASON_NO_SLOPE = "heating_fit_no_slope"
 
 
 @dataclass(frozen=True)
@@ -5901,6 +5913,45 @@ class _AircoExpectation:
     source: str | None
     reason: str | None
     sample_days: int
+    temperature_correction: str | None = None
+    temperature_correction_reason: str | None = None
+    temperature_days: int | None = None
+    temperature_days_required: int | None = None
+
+
+def _airco_temperature_status(
+    coordinator: AlphaEmsCoordinator,
+    slope: float,
+    day_temps: Mapping[Any, float],
+    forecast_temps: Mapping[Any, float],
+) -> dict[str, Any]:
+    """Whether the airco temperature correction is on, and if not why.
+
+    Read only and never raises: it reads the learned heating fit, the weather
+    option and the outcome of the add-back call, and changes nothing.
+    """
+    try:
+        if slope > 0.0 and day_temps and forecast_temps:
+            return {"temperature_correction": "on"}
+        off: dict[str, Any] = {"temperature_correction": "off"}
+        if not entry_options(coordinator).get(CONF_WEATHER_ENTITY):
+            off["temperature_correction_reason"] = AIRCO_TEMP_REASON_NO_WEATHER_ENTITY
+            return off
+        thermal = getattr(getattr(coordinator, "ems_learned", None), "thermal", None)
+        heating = thermal.get("heating") if isinstance(thermal, Mapping) else None
+        status = heating.get("status") if isinstance(heating, Mapping) else None
+        if status == HEATING_TOO_FEW_DAYS:
+            off["temperature_correction_reason"] = AIRCO_TEMP_REASON_TOO_FEW_DAYS
+            off["temperature_days"] = int(heating.get("days", 0))
+            off["temperature_days_required"] = MIN_CLEAN_DAYS
+        elif status == HEATING_NO_SLOPE or (status == HEATING_OK and slope <= 0.0):
+            off["temperature_correction_reason"] = AIRCO_TEMP_REASON_NO_SLOPE
+        else:
+            off["temperature_correction_reason"] = AIRCO_TEMP_REASON_NO_FORECAST
+        return off
+    except Exception as err:
+        _LOGGER.debug("Airco temperature status unreadable (%s)", err)
+        return {}
 
 
 def _airco_history_expectation(
@@ -5946,22 +5997,27 @@ def _airco_history_expectation(
         )
         first, count = (0, today_n) if day_offset == 0 else (today_n, tomorrow_n)
         kwh = expected_airco_kwh(means, first, count)
+        status = _airco_temperature_status(
+            coordinator, slope, day_temps, forecast_temps
+        )
         if sample_days < ROLE_MEAN_DAYS:
             return _AircoExpectation(
                 kwh,
                 AIRCO_SOURCE_HISTORY,
                 AIRCO_REASON_INSUFFICIENT_HISTORY,
                 sample_days,
+                **status,
             )
         if slope > 0.0 and day_temps and forecast_temps:
             return _AircoExpectation(
-                kwh, AIRCO_SOURCE_HISTORY_TEMPERATURE, None, sample_days
+                kwh, AIRCO_SOURCE_HISTORY_TEMPERATURE, None, sample_days, **status
             )
         return _AircoExpectation(
             kwh,
             AIRCO_SOURCE_HISTORY,
             AIRCO_REASON_NO_TEMPERATURE_FORECAST,
             sample_days,
+            **status,
         )
     except Exception as err:
         _LOGGER.debug("Expected airco from history failed (%s)", err)
@@ -5997,6 +6053,14 @@ def _airco_expected_sensor(
             "reason": result.reason,
             "sample_days": result.sample_days,
         }
+        if result.temperature_correction is not None:
+            attrs["temperature_correction"] = result.temperature_correction
+            attrs["temperature_correction_reason"] = (
+                result.temperature_correction_reason
+            )
+            if result.temperature_days is not None:
+                attrs["temperature_days"] = result.temperature_days
+                attrs["temperature_days_required"] = result.temperature_days_required
         reason = None
         if result.kwh is None:
             reason = unavailable_reason(coordinator, key)
