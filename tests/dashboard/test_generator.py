@@ -52,10 +52,11 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: card. Earlier: the main merge, the plan view also carries "Now (this quarter)"
 #: and the "Next planned actions" wording.
 #: Updated for #5042: euro amounts in the six-figure cells (money format).
-#: Updated for #5060: the decision card headlines the executed action.
 #: Updated for #5046: payback reason texts in the investment and payback cards.
 #: Updated for #5047: fallback card status line and neutral title.
-FULL_HASH = "9cf500affb505d0b84975b3b3a2a93792d17483a51812a3626b3c7c57a0fb08e"
+#: Updated for #5060: the decision card headlines the executed action.
+#: Updated for #5062: reserve lines show the inverter read-back.
+FULL_HASH = "85995803342bceb252f522e261decd6e117fa84369c9028137723c5a1c9724bb"
 
 
 class _Entry:

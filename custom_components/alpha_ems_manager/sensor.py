@@ -1014,6 +1014,8 @@ def _ng_decision_explanation_attributes(
             found.action,
             None if decision is None else _decision_display(coordinator, decision),
         ),
+        "reserve_readback_pct": _reserve_readback_pct(coordinator),
+        "write_floor_pct": _plan_reserve_pct(coordinator),
     }
 
 
@@ -1836,6 +1838,20 @@ def _quarter_decision(coordinator: AlphaEmsCoordinator) -> QuarterDecision | Non
     found = getattr(coordinator, "current_quarter_decision", None)
     found = found() if callable(found) else None
     return found if isinstance(found, QuarterDecision) else None
+
+
+def _reserve_readback_pct(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Return the fresh inverter reserve read-back, else ``None`` (display only).
+
+    Uses the writer's freshness check like ``_effective_hold``: a stale read-back
+    gives ``None`` and never falls back to the last written level or a target.
+    """
+    writer = getattr(coordinator, "backup_reserve", None)
+    readback = getattr(writer, "fresh_readback_pct", None)
+    value = readback() if callable(readback) else None
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return None if value != value else float(value)
 
 
 def _effective_hold(

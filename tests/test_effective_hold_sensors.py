@@ -398,3 +398,47 @@ def test_explanation_without_decision_has_no_executed_fields(monkeypatch):
     assert attrs["plan_differs"] is False
     assert "decision" not in attrs
     assert attrs["action"] == "hold"
+
+
+# --- #5062: inverter read-back and write floor on the explanation sensor ------
+
+
+def _with_plan(coord, write_floor, min_soc):
+    coord.battery_plan = SimpleNamespace(
+        reserve=SimpleNamespace(
+            write_floor_percent=write_floor, effective_min_soc_percent=min_soc
+        )
+    )
+    return coord
+
+
+def test_explanation_publishes_the_fresh_readback_and_write_floor(monkeypatch):
+    coord = _with_plan(_coordinator(45.0, 59.6), 41.0, 10.0)
+    attrs = _explanation_attrs(coord, monkeypatch)
+    assert attrs["reserve_readback_pct"] == 45.0
+    assert attrs["write_floor_pct"] == 41.0
+    # Existing attributes keep their names and values (AC-7).
+    assert attrs["action"] == "hold"
+    assert attrs["reasons"] == ["r1"]
+
+
+@pytest.mark.parametrize("stale", [None])
+def test_stale_readback_is_none_even_with_a_last_written_level(monkeypatch, stale):
+    coord = _coordinator(stale, 59.6)
+    coord.backup_reserve.last_written_pct = 40.0
+    coord.backup_reserve.target_pct = 40.0
+    assert _explanation_attrs(coord, monkeypatch)["reserve_readback_pct"] is None
+
+
+def test_write_floor_is_write_floor_percent_not_effective_min_soc(monkeypatch):
+    for min_soc in (10.0, 55.0):
+        coord = _with_plan(_coordinator(45.0, 59.6), 41.0, min_soc)
+        assert _explanation_attrs(coord, monkeypatch)["write_floor_pct"] == 41.0
+
+
+def test_no_writer_and_no_plan_give_none(monkeypatch):
+    coord = _coordinator(45.0, 59.6)
+    coord.backup_reserve = None
+    attrs = _explanation_attrs(coord, monkeypatch)
+    assert attrs["reserve_readback_pct"] is None
+    assert attrs["write_floor_pct"] is None
