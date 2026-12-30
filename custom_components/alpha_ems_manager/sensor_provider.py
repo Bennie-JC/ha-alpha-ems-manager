@@ -12,7 +12,7 @@ never an exception.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -25,6 +25,8 @@ from .const import (
     CONF_USER_TERMS,
     DEFAULT_EV_CONTROL_STAGE,
     EV_CONTROL_STAGE_SHADOW,
+    PAYBACK_DAY_MINUTES,
+    PAYBACK_MIN_DAY_COVERAGE,
     ROI_MIN_SAMPLE_DAYS,
     ROI_TRAILING_LONG_DAYS,
     ROI_UNAVAILABLE_NO_HISTORY,
@@ -1505,10 +1507,10 @@ def _device_returns(
         counted = tuple(
             d for d in days if invested_on is None or d.date >= invested_on.isoformat()
         )
-        window = [d for d in counted if d.complete][-ROI_TRAILING_LONG_DAYS:]
-        mean = (
-            math.fsum(d.realized_eur for d in window) / len(window) if window else None
-        )
+        window = [d for d in counted if day_counts_for_payback(d)][
+            -ROI_TRAILING_LONG_DAYS:
+        ]
+        mean = payback_window_mean(window)
         result[device] = device_return(
             device,
             _summed_net(counted),
@@ -1711,7 +1713,7 @@ def payback_attributes(
         # window), not ``sealed_days``; progress towards the minimum.
         attributes["sample_days"] = one.sample_days
         attributes["needed_days"] = ROI_MIN_SAMPLE_DAYS
-        attributes["complete_days"] = one.sample_days
+        attributes["complete_days"] = _counted_complete_days(coordinator, device)
         attributes["incomplete_day_details"] = _incomplete_day_details(
             coordinator, device
         )
@@ -1742,6 +1744,40 @@ def _add_history_status(
         attributes["history_days_needed"] = ROI_MIN_SAMPLE_DAYS
 
 
+def payback_day_coverage(day: Any) -> float:
+    """Share of the day's minutes that were measured (1.0 for a complete day)."""
+    if day.complete:
+        return 1.0
+    missing = float(day.incomplete_minutes)
+    return min(1.0, max(0.0, 1.0 - missing / PAYBACK_DAY_MINUTES))
+
+
+def day_counts_for_payback(day: Any) -> bool:
+    """A sealed day counts when coverage is at least 95% and nothing was unpriced.
+
+    Serves every device's days. Shared by the payback window, the counted-days
+    count and the diagnostics block so they always agree.
+    """
+    if day.complete:
+        return True
+    reasons = getattr(day, "incomplete_reasons", None) or {}
+    if reasons.get("unpriced_quarter", 0.0) > 0:
+        return False
+    return payback_day_coverage(day) >= PAYBACK_MIN_DAY_COVERAGE - 1e-9
+
+
+def payback_window_mean(window: Iterable[Any]) -> float | None:
+    """Mean EUR per measured day: sum of ``realized_eur`` / sum of coverage.
+
+    No fill-in of the missing minutes; a 96% day weighs 0.96 of a day.
+    """
+    days = list(window)
+    weight = math.fsum(payback_day_coverage(d) for d in days)
+    if not days or weight <= 0:
+        return None
+    return math.fsum(d.realized_eur for d in days) / weight
+
+
 def payback_day_reasons(day: Any) -> dict[str, float]:
     """Minutes per cause of an incomplete day; ``{}`` for a complete day.
 
@@ -1767,7 +1803,7 @@ def _incomplete_day_details(coordinator: Any, device: str) -> list[dict[str, Any
     """The last sealed days with missing minutes and their main cause (display only).
 
     Same purchase-date filter as ``_counted_complete_days``. ``counts_for_payback``
-    is False for every listed day: a day with any missing minute is not complete.
+    comes from ``day_counts_for_payback`` (a day with at least 95% coverage counts).
     """
     invested_on = _investment_date(coordinator, device)
     listed = [
@@ -1784,20 +1820,27 @@ def _incomplete_day_details(coordinator: Any, device: str) -> list[dict[str, Any
                 "date": d.date,
                 "incomplete_minutes": float(d.incomplete_minutes),
                 "reason": max(reasons, key=lambda r: reasons[r]),
-                "counts_for_payback": False,
+                "covered_share": round(payback_day_coverage(d), 4),
+                "counts_for_payback": day_counts_for_payback(d),
             }
         )
     return details
 
 
 def _counted_complete_days(coordinator: Any, device: str) -> int:
-    """Complete sealed days on or after the device's purchase date."""
+    """Days counting for payback on or after the purchase date.
+
+    Capped at the trailing window (``ROI_TRAILING_LONG_DAYS``) like the sensor
+    window and the diagnostics block, so it always equals ``sample_days``.
+    """
     invested_on = _investment_date(coordinator, device)
-    return sum(
+    counted = sum(
         1
         for d in device_realised_days(coordinator, device) or ()
-        if d.complete and (invested_on is None or d.date >= invested_on.isoformat())
+        if day_counts_for_payback(d)
+        and (invested_on is None or d.date >= invested_on.isoformat())
     )
+    return min(counted, ROI_TRAILING_LONG_DAYS)
 
 
 def _realised_roi_attributes(

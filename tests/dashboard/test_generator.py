@@ -56,7 +56,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5047: fallback card status line and neutral title.
 #: Updated for #5060: the decision card headlines the executed action.
 #: Updated for #5062: reserve lines show the inverter read-back.
-FULL_HASH = "a27f08fbefb4969367e46410fd2d16510f294568458dc5243cb9795c1606d641"
+FULL_HASH = "120fb5931b018980047295d1868e444d3823991b28a58a168186adce170f2dd2"
 
 
 class _Entry:
@@ -1052,6 +1052,11 @@ def test_investment_card_shows_complete_days_and_reason_summary(lang, title):
     t = TITLES[lang]
     line = t["payback_complete_days"].replace("@CD@", "5").replace("@ND@", "30")
     assert line in text
+    assert (
+        "days with at least 95% coverage"
+        if lang == "en"
+        else "dagen met minstens 95% dekking"
+    ) in line
     assert f"2 x {t['payback_incomplete_measurement_gap']}" in text
     assert f"1 x {t['payback_incomplete_unattributed']}" in text
     assert t["payback_incomplete_unpriced_quarter"] not in text

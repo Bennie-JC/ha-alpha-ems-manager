@@ -80,7 +80,7 @@ def _day(index, imp=2.0, exp=0.0, wear=-0.5, complete=True):
         0.0,
         imp + exp + wear,
         96,
-        0.0 if complete else 30.0,
+        0.0 if complete else 200.0,
         complete,
     )
 
@@ -294,9 +294,9 @@ def _gap_day(index, minutes, reasons=None):
 def test_insufficient_history_lists_incomplete_days_with_their_reason():
     days = [_day(i) for i in range(3)]
     days += [
-        _gap_day(3, 40.0, {"measurement_gap": 40.0}),
+        _gap_day(3, 100.0, {"measurement_gap": 100.0}),
         _gap_day(4, 15.0, {"unpriced_quarter": 15.0}),
-        _gap_day(5, 30.0, None),  # sealed before the reasons were stored
+        _gap_day(5, 90.0, None),  # sealed before the reasons were stored
     ]
     coord = _coordinator(days, config=BATTERY_CONFIG)
     attrs = payback_attributes(coord, "payback_battery", TODAY)
@@ -307,12 +307,13 @@ def test_insufficient_history_lists_incomplete_days_with_their_reason():
             "date": days[i].date,
             "incomplete_minutes": m,
             "reason": r,
+            "covered_share": round(1 - m / 1440.0, 4),
             "counts_for_payback": False,
         }
         for i, m, r in (
-            (3, 40.0, "measurement_gap"),
+            (3, 100.0, "measurement_gap"),
             (4, 15.0, "unpriced_quarter"),
-            (5, 30.0, "unattributed"),
+            (5, 90.0, "unattributed"),
         )
     ]
     # The existing sealed-day integer count keeps its name and meaning.
@@ -322,7 +323,9 @@ def test_insufficient_history_lists_incomplete_days_with_their_reason():
 def test_pv_payback_publishes_the_same_progress_attributes(monkeypatch):
     # The attributes come from the generic per-device branch: PV (a device with
     # a realised-day source) gets them too. The boiler has no source yet.
-    days = [_day(i) for i in range(2)] + [_gap_day(2, 20.0, {"measurement_gap": 20.0})]
+    days = [_day(i) for i in range(2)] + [
+        _gap_day(2, 200.0, {"measurement_gap": 200.0})
+    ]
     monkeypatch.setitem(
         sensor_provider._REALISED_DAY_SOURCES, "pv", lambda coordinator: tuple(days)
     )
@@ -336,7 +339,7 @@ def test_pv_payback_publishes_the_same_progress_attributes(monkeypatch):
 
 
 def test_incomplete_day_details_are_capped_at_the_last_31_days():
-    days = [_gap_day(i, 10.0, {"measurement_gap": 10.0}) for i in range(40)]
+    days = [_gap_day(i, 100.0, {"measurement_gap": 100.0}) for i in range(40)]
     coord = _coordinator(days, config=BATTERY_CONFIG)
     details = payback_attributes(coord, "payback_battery", TODAY)[
         "incomplete_day_details"
@@ -1536,3 +1539,114 @@ def test_payback_counts_and_reasons_survive_a_restart_across_31_12_to_1_1():
     # The idle hours before the evening plus the 50 minute gap, as without restart.
     assert details[0]["incomplete_minutes"] == 1340.0
     assert _counts(restarted, today) == _counts(control, today)
+
+
+# --- payback day coverage (#5113) ---------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("minutes", "reasons", "counts"),
+    [
+        (0.0, {}, True),
+        (58.0, {"measurement_gap": 58.0}, True),  # 96%
+        (72.0, {"measurement_gap": 72.0}, True),  # exactly 95%
+        (86.0, {"measurement_gap": 86.0}, False),  # 94%
+        (5.0, {"unpriced_quarter": 5.0}, False),  # any unpriced minute
+        (60.0, {"measurement_gap": 55.0, "unpriced_quarter": 5.0}, False),
+    ],
+)
+def test_day_counts_for_payback_from_coverage(minutes, reasons, counts):
+    day = _day(0) if minutes == 0 else _gap_day(0, minutes, reasons)
+    assert sensor_provider.day_counts_for_payback(day) is counts
+    assert sensor_provider.payback_day_coverage(day) == pytest.approx(
+        1 - minutes / 1440.0
+    )
+
+
+def test_gap_day_realized_eur_and_mean_over_measured_minutes():
+    full = _day(0, imp=2.0, wear=-0.5)
+    gap = replace(
+        _day(1, imp=1.8, wear=-0.4, complete=False),
+        incomplete_minutes=58.0,
+        incomplete_reasons={"measurement_gap": 58.0},
+    )
+    # realized_eur of a gap day = measured import saving + export gain + wear
+    # (the wear already carries the estimated gap discharge); the gap itself
+    # adds no import saving or export gain.
+    assert gap.realized_eur == pytest.approx(1.8 + 0.0 - 0.4)
+    coverage = 1.0 + (1 - 58.0 / 1440.0)
+    expected = (full.realized_eur + gap.realized_eur) / coverage
+    assert sensor_provider.payback_window_mean([full, gap]) == pytest.approx(
+        expected, abs=1e-12
+    )
+    assert sensor_provider.payback_window_mean([]) is None
+
+
+@pytest.mark.parametrize("device", ["battery", "boiler"])
+def test_window_helper_and_counts_agree_for_a_device(monkeypatch, device):
+    days = [_day(0), _gap_day(1, 58.0, {"measurement_gap": 58.0})]
+    days += [_gap_day(2, 86.0, {"measurement_gap": 86.0})]
+    days += [_gap_day(3, 10.0, {"unpriced_quarter": 10.0})]
+    monkeypatch.setitem(
+        sensor_provider._REALISED_DAY_SOURCES, device, lambda coordinator: tuple(days)
+    )
+    coord = _coordinator(days, config=BATTERY_CONFIG)
+    assert sensor_provider._counted_complete_days(coord, device) == 2
+    details = sensor_provider._incomplete_day_details(coord, device)
+    assert [(d["date"], d["counts_for_payback"]) for d in details] == [
+        (days[1].date, True),
+        (days[2].date, False),
+        (days[3].date, False),
+    ]
+    assert details[0]["covered_share"] == round(1 - 58 / 1440, 4)
+    assert all(d["date"] != days[0].date for d in details)
+
+
+def test_sensor_window_counts_gap_days_in_sample_and_mean():
+    days = [_day(i) for i in range(MIN_DAYS - 1)]
+    days.append(_gap_day(MIN_DAYS - 1, 58.0, {"measurement_gap": 58.0}))
+    days.append(_gap_day(MIN_DAYS, 86.0, {"measurement_gap": 86.0}))
+    coord = _coordinator(days, config=BATTERY_CONFIG)
+    returns, _sealed, _reason = sensor_provider._device_returns(coord, TODAY)
+    one = returns["battery"]
+    assert one.sample_days == MIN_DAYS
+    window = days[:MIN_DAYS]
+    assert one.trailing_mean_eur_per_day == pytest.approx(
+        math.fsum(d.realized_eur for d in window)
+        / math.fsum(sensor_provider.payback_day_coverage(d) for d in window)
+    )
+
+
+def test_complete_days_equals_sample_days_beyond_the_trailing_window():
+    from custom_components.alpha_ems_manager.diagnostics import _payback_window_block
+
+    days = [_day(i) for i in range(100)]
+    days.append(_gap_day(100, 58.0, {"measurement_gap": 58.0}))
+    coord = _coordinator(days, config=BATTERY_CONFIG)
+    returns, _sealed, _reason = sensor_provider._device_returns(coord, TODAY)
+    sample = returns["battery"].sample_days
+    assert sample == 90
+    assert sensor_provider._counted_complete_days(coord, "battery") == sample
+    assert _payback_window_block(coord)["complete_days"] == sample
+
+
+def test_year_boundary_gap_day_keeps_counts_and_coverage_stable():
+    days = _year_end_days()
+    on = days[27].date  # 2026-12-31
+    assert on == "2026-12-31"
+    days[27] = replace(
+        days[27],
+        complete=False,
+        incomplete_minutes=58.0,
+        incomplete_reasons={"measurement_gap": 58.0},
+    )
+    coord = _coordinator(days, config=BATTERY_CONFIG)
+    returns, _sealed, _reason = sensor_provider._device_returns(coord, YEAR_END_TODAY)
+    assert returns["battery"].sample_days == 30
+    assert sensor_provider._counted_complete_days(coord, "battery") == 30
+    details = sensor_provider._incomplete_day_details(coord, "battery")
+    assert [(d["date"], d["counts_for_payback"]) for d in details] == [(on, True)]
+    assert details[0]["covered_share"] == round(1 - 58 / 1440, 4)
+    # Same result with only the 2027 days left in the ledger window.
+    shorter = _coordinator(days[1:], config=BATTERY_CONFIG)
+    assert sensor_provider._incomplete_day_details(shorter, "battery") == details

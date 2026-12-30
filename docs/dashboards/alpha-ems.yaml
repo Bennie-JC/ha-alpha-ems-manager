@@ -928,8 +928,8 @@ views:
         set n = det | selectattr(''reason'', ''equalto'', r) | list | length -%}{%
         if n %}{% set ns.parts = ns.parts + [n ~ '' x '' ~ lab[r]] %}{% endif -%}{%
         endfor -%}- {{ cd }} of {{ state_attr(''sensor.alpha_ems_payback_solar_panels'',
-        ''needed_days'') }} complete days{% if ns.parts %} ({{ ns.parts | join('',
-        '') }}){% endif %}{%- endif %}
+        ''needed_days'') }} days with at least 95% coverage{% if ns.parts %} ({{ ns.parts
+        | join('', '') }}){% endif %}{%- endif %}
 
 
         **Forecast**
@@ -1050,8 +1050,8 @@ views:
         set n = det | selectattr(''reason'', ''equalto'', r) | list | length -%}{%
         if n %}{% set ns.parts = ns.parts + [n ~ '' x '' ~ lab[r]] %}{% endif -%}{%
         endfor -%}- {{ cd }} of {{ state_attr(''sensor.alpha_ems_payback_battery'',
-        ''needed_days'') }} complete days{% if ns.parts %} ({{ ns.parts | join('',
-        '') }}){% endif %}{%- endif %}
+        ''needed_days'') }} days with at least 95% coverage{% if ns.parts %} ({{ ns.parts
+        | join('', '') }}){% endif %}{%- endif %}
 
 
         **Forecast**
@@ -1172,8 +1172,8 @@ views:
         set n = det | selectattr(''reason'', ''equalto'', r) | list | length -%}{%
         if n %}{% set ns.parts = ns.parts + [n ~ '' x '' ~ lab[r]] %}{% endif -%}{%
         endfor -%}- {{ cd }} of {{ state_attr(''sensor.alpha_ems_payback_boiler'',
-        ''needed_days'') }} complete days{% if ns.parts %} ({{ ns.parts | join('',
-        '') }}){% endif %}{%- endif %}
+        ''needed_days'') }} days with at least 95% coverage{% if ns.parts %} ({{ ns.parts
+        | join('', '') }}){% endif %}{%- endif %}
 
 
         **Forecast**
