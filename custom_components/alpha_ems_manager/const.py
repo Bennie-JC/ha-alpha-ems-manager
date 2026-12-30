@@ -1878,6 +1878,8 @@ CHARGE_NOT_STARTED_NO_SCHEDULE_ROW: Final = "no_schedule_row"
 #: Named refusal (#5100): a published executable grid_charge target covers now,
 #: but no quarter is open. Filed in addition to the bare advisory token.
 REFUSAL_QUARTER_NOT_OPENED: Final = "quarter_not_opened"
+#: Control-event ``branch`` value of the quarter-refresh path (persisted, unchanged).
+CONTROL_BRANCH_REFRESH: Final = "refresh"
 CHARGE_NOT_STARTED_NOTHING_TO_COMMAND: Final = "nothing_to_command"
 #: One plain-language sentence per ``charge_not_started`` reason.
 CHARGE_NOT_STARTED_EXPLANATION: Final[dict[str, str]] = {

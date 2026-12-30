@@ -318,6 +318,7 @@ from .const import (
     CONF_USE_PV_FORECAST,
     CONF_USER_TERMS,
     CONF_WRITE_BUDGET_CONSTRAINT,
+    CONTROL_BRANCH_REFRESH,
     CONTROL_CUTOFF_MAX_PERCENT,
     CONTROL_CUTOFF_MIN_PERCENT,
     CONTROL_EXECUTION_AVAILABLE,
@@ -15078,7 +15079,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             "state": REFUSAL_QUARTER_NOT_OPENED,
                             "inhibit_reason": None,
                             "refusal": REFUSAL_QUARTER_NOT_OPENED,
-                            "branch": "refresh",
+                            "branch": CONTROL_BRANCH_REFRESH,
                             "plan_id": target.get("plan_id"),
                             "window_start": target.get("window_start"),
                             "window_end": target.get("window_end"),
@@ -18661,9 +18662,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         of preference as ``_claim_authority``, and deliberately the same order: the
         carried run when there is one, the admitted plan otherwise.
         """
-        if self._carried is not None:
-            return self._carried.run_id
-        plan = self._plan
+        # getattr: an object that skipped ``__init__`` must read as "no run".
+        carried = getattr(self, "_carried", None)
+        if carried is not None:
+            return carried.run_id
+        plan = getattr(self, "_plan", None)
         return None if plan is None else plan.run_id
 
     @callback
