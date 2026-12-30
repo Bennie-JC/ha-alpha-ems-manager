@@ -407,7 +407,7 @@ def test_expected_ev_without_a_car_has_a_value_or_a_reason(key, monkeypatch) -> 
     assert attrs.get("unavailable_reason") is None
     c = _coordinator(reason="not_connected")
     assert description.value_fn(c) is None
-    assert description.attributes_fn(c)["unavailable_reason"] == "not_connected"
+    assert description.attributes_fn(c)["unavailable_reason"] == "too_few_sessions"
     c = _coordinator(reason="input_problem")
     assert description.value_fn(c) is None
     assert description.attributes_fn(c)["unavailable_reason"] == "charger_no_data"

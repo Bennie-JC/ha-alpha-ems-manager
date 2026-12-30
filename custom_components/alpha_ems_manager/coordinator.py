@@ -291,6 +291,7 @@ from .const import (
     CONF_PLAN_QUARTER_START_SOC_ANCHOR,
     CONF_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
     CONF_PLANNED_ACTION_FOLLOWS_MODEL,
+    CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
     CONF_PLANNER_VARIANT_SHADOW,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PROBE_HUB,
@@ -404,6 +405,7 @@ from .const import (
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
     DEFAULT_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
     DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL,
+    DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
     DEFAULT_PLANNER_VARIANT_SHADOW,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_QUARTER_HANDOVER_CONTINUES,
@@ -2519,6 +2521,8 @@ class SourceConfig:
     export_campaign_min_kwh: float = DEFAULT_EXPORT_CAMPAIGN_MIN_KWH
     #: Forbid the holds the write budget cannot carry out in the LP (default off).
     write_budget_constraint: bool = False
+    #: Cap plan rows on the learned band of the expected SoC (default off).
+    planner_cap_rows_on_achievable_power: bool = False
     #: Continue over a quarter boundary into a same-direction row (default on).
     quarter_handover_continues: bool = True
     #: Record a modelled hold as self_consume in quarter_history (#4797, default off).
@@ -2831,6 +2835,12 @@ class SourceConfig:
             ),
             write_budget_constraint=bool(
                 value(CONF_WRITE_BUDGET_CONSTRAINT, DEFAULT_WRITE_BUDGET_CONSTRAINT)
+            ),
+            planner_cap_rows_on_achievable_power=bool(
+                value(
+                    CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
+                    DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
+                )
             ),
             quarter_handover_continues=bool(
                 value(

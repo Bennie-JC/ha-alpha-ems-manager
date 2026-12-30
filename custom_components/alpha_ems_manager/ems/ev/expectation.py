@@ -16,6 +16,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 
+from .const import LEARN_MIN_SESSIONS
 from .need import EvNeed
 from .sessions import ChargeSession, season_key
 
@@ -23,6 +24,7 @@ SOURCE_PLAN = "plan"
 SOURCE_NEED = "need"
 SOURCE_PATTERN = "pattern"
 SOURCE_NONE = "none"
+SOURCE_SESSIONS = "sessions"
 
 REASON_PLANNED = "planned"
 REASON_DEPARTURE_NEED = "departure_need"
@@ -42,6 +44,16 @@ MIN_SEASON_SESSIONS = 2
 SEASON_FACTOR_BOUNDS = (0.5, 2.0)
 REASON_SESSIONS = "session_pattern"
 REASON_FEW_SESSIONS = "too_few_sessions"
+REASON_FEW_SESSIONS_LOW_CONFIDENCE = "few_sessions_low_confidence"
+#: Sessions that would give 100 % confidence in the low-confidence variant.
+LOW_CONFIDENCE_FULL_SESSIONS = 24
+#: Day parts of the split (name, first hour, end hour); hours are local.
+DAY_PARTS: tuple[tuple[str, int, int], ...] = (
+    ("night", 0, 6),
+    ("morning", 6, 12),
+    ("afternoon", 12, 18),
+    ("evening", 18, 24),
+)
 
 _STEP = timedelta(minutes=15)
 _STEP_HOURS = 0.25
@@ -202,6 +214,30 @@ def _window_facts(
     return len(known), mean_h, frac, unknown
 
 
+def _usable_sessions(
+    sessions: Sequence[ChargeSession] | None, day: date, today: date
+) -> list[ChargeSession]:
+    last = min(day, today) - timedelta(days=1)
+    first = last - timedelta(days=SESSION_WINDOW_DAYS - 1)
+    return [
+        s
+        for s in (sessions or ())
+        if (v := _finite(s.kwh)) is not None
+        and v > 0.0
+        and first <= s.start.date() <= last
+    ]
+
+
+def sessions_in_window(
+    sessions: Sequence[ChargeSession] | None, day: date, today: date
+) -> int:
+    """Number of sessions that ``session_expectation`` would use; never raises."""
+    try:
+        return len(_usable_sessions(sessions, day, today))
+    except Exception:
+        return 0
+
+
 def session_expectation(
     sessions: Sequence[ChargeSession] | None, day: date, today: date
 ) -> SessionExpectation:
@@ -213,18 +249,48 @@ def session_expectation(
     the sessions in the season of ``day`` over the overall mean (clamped), and
     stays 1 when that season has too few sessions.
     """
+    return _session_expectation(sessions, day, today, MIN_SESSIONS, None)
+
+
+def session_expectation_low_confidence(
+    sessions: Sequence[ChargeSession] | None, day: date, today: date
+) -> SessionExpectation:
+    """``session_expectation`` that already answers from ``LEARN_MIN_SESSIONS``.
+
+    From ``MIN_SESSIONS`` sessions the result is exactly that of
+    ``session_expectation``. With 3 to 5 sessions the same maths runs, with the
+    reason ``few_sessions_low_confidence`` and a confidence of
+    ``100 * n / LOW_CONFIDENCE_FULL_SESSIONS``. Below 3 it gives 0 with
+    ``too_few_sessions``; no kWh is invented. Sensor use only: the shadow plan
+    keeps ``session_expectation``.
+    """
+    return _session_expectation(
+        sessions, day, today, LEARN_MIN_SESSIONS, LOW_CONFIDENCE_FULL_SESSIONS
+    )
+
+
+def day_part_kwh(kwh: float, weights: Sequence[float]) -> dict[str, float] | None:
+    """Split ``kwh`` over the day parts by start-hour weights; ``None`` if unusable."""
+    total = sum(weights) if len(weights) == 24 else 0.0
+    if total <= 0.0:
+        return None
+    return {
+        name: round(kwh * sum(weights[lo:hi]) / total, 3) for name, lo, hi in DAY_PARTS
+    }
+
+
+def _session_expectation(
+    sessions: Sequence[ChargeSession] | None,
+    day: date,
+    today: date,
+    minimum: int,
+    low_full: int | None,
+) -> SessionExpectation:
     try:
-        last = min(day, today) - timedelta(days=1)
-        first = last - timedelta(days=SESSION_WINDOW_DAYS - 1)
-        used = [
-            s
-            for s in (sessions or ())
-            if (v := _finite(s.kwh)) is not None
-            and v > 0.0
-            and first <= s.start.date() <= last
-        ]
-        if len(used) < MIN_SESSIONS:
+        used = _usable_sessions(sessions, day, today)
+        if len(used) < minimum:
             return SessionExpectation(0.0, REASON_FEW_SESSIONS, 0)
+        last = min(day, today) - timedelta(days=1)
         mean = statistics.fmean(s.kwh for s in used)
         span_days = (last - min(s.start.date() for s in used)).days + 1
         weeks = min(max(span_days / 7, MIN_SPAN_WEEKS), SESSION_WINDOW_DAYS / 7)
@@ -241,10 +307,14 @@ def session_expectation(
             hours[s.start_hour % 24] += 1.0
         weights = tuple(h / len(used) for h in hours)
         confidence = round(100 * min(1.0, len(used) / (4 * MIN_SESSIONS)))
+        reason = REASON_SESSIONS
+        if low_full is not None and len(used) < MIN_SESSIONS:
+            confidence = round(100 * len(used) / low_full)
+            reason = REASON_FEW_SESSIONS_LOW_CONFIDENCE
         w_n, w_h, w_frac, w_unknown = _window_facts(used)
         return SessionExpectation(
             per_week * p_day * mean * factor,
-            REASON_SESSIONS,
+            reason,
             confidence,
             per_week,
             mean,

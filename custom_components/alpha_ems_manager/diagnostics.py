@@ -175,7 +175,7 @@ from .ems.insight.hold_settlement import SCHEMA as HOLD_SETTLEMENT_SCHEMA
 from .ems.insight.meter_basis import _counter_delta as counter_delta
 from .ems.insight.negative_prices import rolling_negative_prices
 from .ems.insight.performance_windows import build_performance_windows, hold_counts
-from .ems.insight.plan_execution import planned_vs_ceiling
+from .ems.insight.plan_execution import QuarterTrace, planned_vs_ceiling
 from .ems.insight.plan_inputs import row_value
 from .ems.insight.plan_residual import build as build_plan_residual
 from .ems.insight.practice_evidence import (
@@ -2271,6 +2271,34 @@ def _dwell_smoothing_block(coordinator: Any) -> dict[str, Any]:
 PLANNED_VS_FEASIBLE_DETAIL_MAX = 10
 
 
+def _published_plan_traces(coordinator: Any) -> tuple[QuarterTrace, ...]:
+    """Rows of the published LP plan as measurement-free traces (read only).
+
+    ``soc_start_pct`` is the SoC the row is expected to start at (the plan's own
+    trajectory), so the ceiling is read per row, not at planning start.
+    """
+    view_fn = getattr(coordinator, "lp_plan_view", None)
+    view = view_fn() if callable(view_fn) else None
+    capacity = float(getattr(coordinator.config, "battery_capacity_kwh", 0) or 0)
+    if view is None or capacity <= 0:
+        return ()
+    out: list[QuarterTrace] = []
+    start_kwh = float(view.soc0_kwh)
+    for i, step in enumerate(view.plan.steps):
+        net = float(step.charge_ac_kwh) - float(step.discharge_ac_kwh)
+        out.append(
+            QuarterTrace(
+                slot_start=view.anchor + timedelta(hours=view.step_h * i),
+                planned_battery_kwh=net,
+                measured_battery_kwh=None,
+                samples=0,
+                soc_start_pct=100.0 * start_kwh / capacity,
+            )
+        )
+        start_kwh = float(step.soc_kwh)
+    return tuple(out)
+
+
 def _planned_vs_feasible_block(coordinator: Any) -> dict[str, Any]:
     """Plan against the learned power ceiling plus the day's skipped holds.
 
@@ -2282,6 +2310,7 @@ def _planned_vs_feasible_block(coordinator: Any) -> dict[str, Any]:
         "day": None,
         "quarters_observed": 0,
         "quarters_above_ceiling": 0,
+        "published_rows_checked": 0,
         "planned_kwh_above_ceiling": 0.0,
         "ceiling_kwh_of_those": 0.0,
         "excess_kwh": 0.0,
@@ -2316,7 +2345,9 @@ def _planned_vs_feasible_block(coordinator: Any) -> dict[str, Any]:
         trace = getattr(runner, "plan_execution", None)
         config = getattr(coordinator, "config", None)
         power_state = getattr(coordinator, "achievable_power", None)
-        if trace is None or config is None or not len(trace.traces):
+        closed = tuple(trace.traces) if trace is not None else ()
+        published = _published_plan_traces(coordinator)
+        if config is None or not (closed or published):
             return block
         tz = dt_util.get_default_time_zone()
         now = dt_util.utcnow()
@@ -2333,9 +2364,11 @@ def _planned_vs_feasible_block(coordinator: Any) -> dict[str, Any]:
                 direction, q.soc_start_pct, configured[direction], now
             )
 
-        block.update(planned_vs_ceiling(trace.traces, ceiling, day, tz))
+        block.update(planned_vs_ceiling(closed, ceiling, day, tz, published))
         block["day"] = day.isoformat()
-        block["available"] = block["quarters_observed"] > 0
+        block["available"] = (
+            block["quarters_observed"] > 0 or block["published_rows_checked"] > 0
+        )
     except Exception:  # diagnostics never raise
         return block
     return block
@@ -5013,6 +5046,8 @@ BATTERY_FLOW_REGISTER_FIELDS = (
     "battery_to_house_kwh",
 )
 _QUARTER = timedelta(minutes=15)
+#: Most recent local days kept in ``battery_flow_register.days``.
+BATTERY_FLOW_REGISTER_MAX_DAYS = 31
 
 
 def _battery_flow_register_block(
@@ -5027,6 +5062,9 @@ def _battery_flow_register_block(
     never added as 0. ``quarters_expected`` counts the quarters from the later
     of 1 January 00:00 local and the first recorded entry up to the last closed
     quarter. Unknown totals are ``None`` with ``reason`` / ``field_reasons``.
+    ``days`` splits the same entries per local day (latest 31 with an entry,
+    ``days_truncated`` when older ones were dropped); a day's expected quarters
+    are its local-midnight span clamped to the year block's window.
     """
     local = now if now is not None else dt_util.now()
     block: dict[str, Any] = {
@@ -5052,6 +5090,8 @@ def _battery_flow_register_block(
         "field_labels": {"loss_dc_kwh": "measured"},
         "reason": None,
         "field_reasons": {},
+        "days": [],
+        "days_truncated": False,
     }
     try:
         store = getattr(coordinator, "evidence_store", None)
@@ -5069,6 +5109,8 @@ def _battery_flow_register_block(
         seen: dict[datetime, tuple[bool, bool, list[str]]] = {}
         # Raw battery charge reference per quarter start (UTC), same day pass.
         reference: dict[datetime, float] = {}
+        # Per local day with an entry: [grid, pv, recorded, loss recorded].
+        day_acc: dict[date, list[Any]] = {}
         day = date(local.year, 1, 1)
         while day <= local.date():
             day_data = store.get_day(day.isoformat()) or {}
@@ -5106,6 +5148,7 @@ def _battery_flow_register_block(
                     continue
                 if first is None or start < first:
                     first = start
+                acc = day_acc.setdefault(day, [None, None, 0, 0])
                 known = False
                 for name in BATTERY_FLOW_REGISTER_FIELDS:
                     value = entry.get(name)
@@ -5117,7 +5160,11 @@ def _battery_flow_register_block(
                     ):
                         totals[name] = (totals[name] or 0.0) + float(value)
                         known = True
+                        if name in ("grid_charge_kwh", "pv_charge_kwh"):
+                            slot = 0 if name == "grid_charge_kwh" else 1
+                            acc[slot] = (acc[slot] or 0.0) + float(value)
                 recorded += known
+                acc[2] += known
                 loss = entry.get("loss_dc_kwh")
                 loss_known = (
                     isinstance(loss, (int, float))
@@ -5127,6 +5174,7 @@ def _battery_flow_register_block(
                 if loss_known:
                     loss_total = (loss_total or 0.0) + float(loss)
                     loss_recorded += 1
+                    acc[3] += 1
                 raw_reason = entry.get("reason")
                 codes = (
                     [c.strip() for c in raw_reason.split(",") if c.strip()]
@@ -5180,6 +5228,37 @@ def _battery_flow_register_block(
             if at in reference:
                 ref_total += reference[at]
                 ref_known += 1
+        day_rows: list[dict[str, Any]] = []
+        for day_key in sorted(day_acc):
+            grid, pv, day_recorded, day_loss = day_acc[day_key]
+            day_start = datetime(
+                day_key.year, day_key.month, day_key.day, tzinfo=tz
+            ).astimezone(UTC)
+            next_day = day_key + timedelta(days=1)
+            day_end = datetime(
+                next_day.year, next_day.month, next_day.day, tzinfo=tz
+            ).astimezone(UTC)
+            lo = max(day_start, start_utc)
+            hi = min(day_end - _QUARTER, last_closed)
+            day_expected = max(0, int((hi - lo) / _QUARTER) + 1) if hi >= lo else 0
+            day_rows.append(
+                {
+                    "date": day_key.isoformat(),
+                    "grid_charge_kwh": None if grid is None else round(grid, 4),
+                    "pv_charge_kwh": None if pv is None else round(pv, 4),
+                    "quarters_recorded": day_recorded,
+                    "quarters_expected": day_expected,
+                    "coverage_ratio": (
+                        round(day_recorded / day_expected, 4) if day_expected else None
+                    ),
+                    "loss_quarters_recorded": day_loss,
+                    "loss_coverage_ratio": (
+                        round(day_loss / day_expected, 4) if day_expected else None
+                    ),
+                }
+            )
+        block["days_truncated"] = len(day_rows) > BATTERY_FLOW_REGISTER_MAX_DAYS
+        block["days"] = day_rows[-BATTERY_FLOW_REGISTER_MAX_DAYS:]
         block["quarters_unrecorded"] = unrecorded_quarters
         block["unrecorded_reasons"] = unrecorded
         block["loss_unrecorded_reasons"] = loss_unrecorded

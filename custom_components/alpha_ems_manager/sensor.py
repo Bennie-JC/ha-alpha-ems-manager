@@ -239,17 +239,23 @@ from .data_provider.reasons import (
     REASON_NOT_PLANNED,
     REASON_SHADOW_JOINT_FAILED,
     REASON_SHADOW_JOINT_PENDING,
+    REASON_TOO_FEW_SESSIONS,
 )
 from .ems.assets.boiler_legionella import next_cycle_due
 from .ems.emergency_reserve.runtime import next_change_status
 from .ems.energy.airco_expectation import day_quarter_starts, expected_airco_kwh
 from .ems.energy.plan_totals import period_costs, period_totals
 from .ems.ev.expectation import (
+    REASON_FEW_SESSIONS,
     REASON_PATTERN_UNRELIABLE,
     SOURCE_NEED,
     SOURCE_PATTERN,
     SOURCE_PLAN,
+    SOURCE_SESSIONS,
+    day_part_kwh,
     expected_ev_kwh,
+    session_expectation_low_confidence,
+    sessions_in_window,
 )
 from .ems.ev.plan_compare import compare_session, session_actual_cost
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
@@ -3405,7 +3411,7 @@ def _mark_ev_not_applicable(
     """
     if (
         reason is not None
-        and reason["code"] == REASON_NOT_CONNECTED
+        and reason["code"] in (REASON_NOT_CONNECTED, REASON_TOO_FEW_SESSIONS)
         and (key in EV_EXPECTED_KEYS or key in EV_PLAN_KEYS)
     ):
         attrs["applicable"] = False
@@ -3449,6 +3455,8 @@ def _mark_ev_status(
         return
     status = {
         REASON_NOT_CONNECTED: "not_connected",
+        # No car and too few sessions: still the not-connected status.
+        REASON_TOO_FEW_SESSIONS: "not_connected",
         REASON_CHARGER_NO_DATA: "no_data",
     }.get(reason["code"])
     if status is not None:
@@ -5815,14 +5823,34 @@ def _ev_expectation(
     )
 
 
+def _ev_session_expectation(
+    coordinator: AlphaEmsCoordinator, day_offset: int
+) -> tuple[Any, int]:
+    """Low-confidence session expectation of the day and the sessions it used.
+
+    Only sessions that started before both the day and today count, so
+    today's session never feeds tomorrow.
+    """
+    today = dt_util.now().date()
+    day = today + timedelta(days=day_offset)
+    sessions = getattr(coordinator, "ev_sessions", None) or []
+    return (
+        session_expectation_low_confidence(sessions, day, today),
+        sessions_in_window(sessions, day, today),
+    )
+
+
 def _ev_expected_value(
     day_offset: int,
 ) -> Callable[[AlphaEmsCoordinator], float | None]:
     def value(coordinator: AlphaEmsCoordinator) -> float | None:
-        result = _ev_expectation(
-            coordinator, day_offset, ignore_plan=ev_not_connected(coordinator)
-        )
+        not_connected = ev_not_connected(coordinator)
+        result = _ev_expectation(coordinator, day_offset, ignore_plan=not_connected)
         if result.reason == REASON_PATTERN_UNRELIABLE:
+            if not_connected:
+                sessions, _used = _ev_session_expectation(coordinator, day_offset)
+                if sessions.reason != REASON_FEW_SESSIONS:
+                    return _round(sessions.kwh) or 0.0
             return None
         return _round(result.kwh) or 0.0
 
@@ -5831,7 +5859,7 @@ def _ev_expected_value(
 
 def _ev_source_kind(coordinator: AlphaEmsCoordinator, source: str) -> str | None:
     """Display kind of an expectation source: plan, user_set or history."""
-    if source == SOURCE_PATTERN:
+    if source in (SOURCE_PATTERN, SOURCE_SESSIONS):
         return "history"
     if source in (SOURCE_PLAN, SOURCE_NEED):
         view = _ev_view(coordinator)
@@ -5851,9 +5879,25 @@ def _ev_expected_attributes(
 
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         not_connected = ev_not_connected(coordinator)
-        if not_connected and value_fn(coordinator) is None:
-            return _with_value_reason(coordinator, key, {}, value_fn)
         result = _ev_expectation(coordinator, day_offset, ignore_plan=not_connected)
+        attrs: dict[str, Any] = {}
+        if not_connected and result.reason == REASON_PATTERN_UNRELIABLE:
+            sessions, used = _ev_session_expectation(coordinator, day_offset)
+            if sessions.reason == REASON_FEW_SESSIONS:
+                attrs = {"reason": REASON_FEW_SESSIONS, "sessions_used": used}
+                return _with_value_reason(coordinator, key, attrs, value_fn)
+            attrs = {
+                "source": SOURCE_SESSIONS,
+                "reliability_percent": None,
+                "reason": sessions.reason,
+                "sessions_used": used,
+                "confidence_percent": sessions.confidence_percent,
+                "day_parts_kwh": day_part_kwh(
+                    sessions.kwh, sessions.start_hour_weights
+                ),
+            }
+            attrs["source_kind"] = "history"
+            return _with_value_reason(coordinator, key, attrs, value_fn)
         attrs = {
             "source": result.source,
             "reliability_percent": result.reliability_percent,
