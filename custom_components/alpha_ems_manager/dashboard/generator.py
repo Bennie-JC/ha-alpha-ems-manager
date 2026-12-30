@@ -144,12 +144,15 @@ _DECISION_TEMPLATE = """\
 {% set exe = state_attr('@E@', 'executed_action') -%}
 {% set exe_codes = {@EXECUTED_REASONS@} -%}
 {% set exe_code = state_attr('@E@', 'executed_reason') -%}
+{% set plan = state_attr('@E@', 'planned_action') or act -%}
 {% if differs and exe -%}
-**@LABEL_ACTION@:** {{ action_texts[exe] if exe in action_texts else exe }}{% if exe_code %}: @EXECUTED_PREFIX@ \
-{{ exe_codes[exe_code] if exe_code in exe_codes else '@REASON_OTHER@ (' ~ exe_code ~ ')' }}\
+{% set exe_text = action_texts[exe] if exe in action_texts else exe -%}
+{% set why = exe_codes[exe_code] if exe_code in exe_codes -%}
+{% set why = why or '@REASON_OTHER@ (' ~ exe_code ~ ')' -%}
+**@LABEL_ACTION@:** {{ exe_text }}{% if exe_code %}: @EXECUTED_PREFIX@ {{ why }}\
 {% endif %}
 
-@PLANNED_LINE@ {{ action_texts[act] if act in action_texts else act }}
+@PLANNED_LINE@ {{ action_texts[plan] if plan in action_texts else plan }}
 {%- else -%}
 **@LABEL_ACTION@:** {{ action_texts[act] if act in action_texts else act }}
 {%- endif %}
