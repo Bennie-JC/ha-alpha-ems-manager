@@ -1399,9 +1399,13 @@ def _add_trend_quarter(
             completed = True
             try:
                 if acc.split or split:
-                    recorded = record_trend_split(error_trend(coord), acc)
+                    recorded = record_trend_split(
+                        error_trend(coord), acc, basis=CHAMPION_BASIS_TAG
+                    )
                 else:
-                    recorded = record_champion_trend(error_trend(coord), acc)
+                    recorded = record_champion_trend(
+                        error_trend(coord), acc, basis=CHAMPION_BASIS_TAG
+                    )
                 if recorded:
                     coord.forecast_error_trend.set_active("load", LOAD_CHAMPION_ID)
                     persist_error_trend(coord)
@@ -1449,7 +1453,7 @@ def _score_quarter(
             learned = advance_gate(learned, acc)
             completed = True
             try:
-                if record_trend(error_trend(coord), acc):
+                if record_trend(error_trend(coord), acc, basis=CHAMPION_BASIS_TAG):
                     coord.forecast_error_trend.set_active("load", LOAD_CHAMPION_ID)
                     persist_error_trend(coord)
                 _advance_bias(coord, acc.day, ("load",))

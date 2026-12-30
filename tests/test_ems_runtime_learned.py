@@ -1377,3 +1377,39 @@ def test_champion_load_series_is_the_only_plan_input_that_changes():
     # both solve; the plans are allowed to differ only through the load series
     assert build_and_solve(problem_old) is not None
     assert build_and_solve(problem_new) is not None
+
+
+# --- basis tag of the load error trend (real day-close call sites) -------------
+def _basis_tags(coord):
+    return coord.forecast_error_trend.to_dict().get("basis", {}).get("load", {})
+
+
+@pytest.mark.parametrize(
+    ("flex", "challenger_kwh", "expected"),
+    [
+        (False, 1.0, {"load_champion", "load_challenger"}),  # record_trend
+        (False, None, {"load_champion"}),  # record_champion_trend
+        (True, None, {"load_champion"}),  # record_trend_split
+        (True, 1.0, {"load_champion", "load_challenger"}),  # record_trend_split
+    ],
+)
+def test_load_day_close_tags_every_recorded_id_with_the_champion_basis(
+    flex, challenger_kwh, expected
+):
+    coord = _flex_coord()
+    kw = {"challenger_kwh": challenger_kwh}
+    if flex:
+        kw["role_kwh"] = {"airco": 0.0}
+    with patch.object(
+        learned, "flex_roles", return_value=frozenset({"airco"} if flex else ())
+    ):
+        _day(coord, 0, **kw)
+        _day(coord, 1, quarters=1, **kw)
+    tags = _basis_tags(coord)
+    day = _D0.date().isoformat()
+    ids = {f for f in tags if f in expected}
+    assert expected <= set(tags)  # every main id plus the maturity split ids
+    assert ids == expected
+    for fid, per_day in tags.items():
+        assert per_day == {day: learned.CHAMPION_BASIS_TAG}, fid
+    assert learned.CHAMPION_BASIS_TAG == "flex_v2"

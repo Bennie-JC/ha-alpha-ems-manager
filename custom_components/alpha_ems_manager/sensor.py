@@ -4947,6 +4947,7 @@ def _trend_window(window: dict[str, Any] | None) -> dict[str, Any] | None:
         "samples": window["n"],
         "days": window.get("days"),
         "span_days": window.get("span_days"),
+        "days_excluded_other_basis": window.get("days_excluded_other_basis"),
     }
 
 
