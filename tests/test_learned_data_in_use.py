@@ -140,6 +140,8 @@ async def test_load_pv_and_device_demand_come_from_the_seeds(
     report = _device_demand_report(coordinator)
     for role, entry_ in seeded_demand.items():
         assert report["devices"][role] == {
+            "kwh_per_day": entry_["kwh_per_day"],
+            "unit": "kWh/day",
             "value": entry_["kwh_per_day"],
             "source": "learned",
             "confidence": entry_["confidence"],
