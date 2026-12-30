@@ -94,6 +94,7 @@ async def test_advanced_page_has_only_optional_fields(
         "planner_variant_shadow",
         "regret_gap_tolerant_issued",
         "regret_issued_min_coverage",
+        "learned_base_subtract_airco",
     }
     assert all(type(marker).__name__ == "Optional" for marker in schema)
 
@@ -294,6 +295,22 @@ async def test_quarter_handover_false_is_stored_and_reaches_the_config(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options["quarter_handover_continues"] is False
     assert setup_integration.runtime_data.config.quarter_handover_continues is False
+
+
+async def test_learned_base_subtract_airco_defaults_off_and_saves(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """#5136: a checkbox on the advanced page, default off, stored as a bool."""
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    schema = {str(k): k for k in result["data_schema"].schema}
+    assert schema["learned_base_subtract_airco"].default() is False
+    assert "learned_base_subtract_airco" not in setup_integration.options
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"learned_base_subtract_airco": True}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["learned_base_subtract_airco"] is True
 
 
 async def test_netting_ytd_balance_is_saved_and_reaches_the_config(

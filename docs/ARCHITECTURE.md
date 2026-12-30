@@ -3720,7 +3720,7 @@ A day short of coverage, or lacking prices, stays unsealed rather than being sea
 on partial evidence.
 
 Net-return sealed days (`SealedDay`) also persist `incomplete_reasons`: minutes of an
-incomplete day per cause (`measurement_gap`, `unpriced_quarter`), written next to
+incomplete day per cause (`measurement_gap`, `before_first_refresh`, `unpriced_quarter`), written next to
 `incomplete_minutes` in the document and `None` on days sealed before the field. It is
 read only by the `payback_window` diagnostics block; the seal and the payback maths
 ignore it.

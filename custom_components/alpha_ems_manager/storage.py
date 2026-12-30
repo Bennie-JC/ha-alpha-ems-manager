@@ -50,7 +50,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final
@@ -464,17 +464,50 @@ class DayRecord:
         """Return the behavioural wall-clock slot of a chronological interval."""
         return local_slot_for_index(self.day, index, self.tz)
 
-    def baseline_at(self, index: int) -> float | None:
+    def baseline_at(
+        self, index: int, subtract_roles: Collection[str] = ()
+    ) -> float | None:
         """Return the baseline energy of one interval, or ``None`` if invalid.
 
         This is the strict reading (see :meth:`total_load_at` for the loose one).
         Invalid means either no measured reading, or a configured flexible load
         with no usable reading for that interval. Guessing zero for a missing EV
         sample would quietly fold a charging session into the baseline.
+
+        ``subtract_roles`` (default none: the exact legacy EV-only call) also
+        takes the energy of those device roles out; a missing role sample is a
+        gap (``None``), never zero.
         """
+        if not subtract_roles:
+            return quarter_base_kwh(
+                self.measured[index], self.ev[index], self.ev_expected[index], None, ()
+            )
+        roles: dict[str, float | None] = {}
+        for role in subtract_roles:
+            series = self.role_kwh.get(role)
+            roles[role] = (
+                series[index] if series is not None and index < len(series) else None
+            )
         return quarter_base_kwh(
-            self.measured[index], self.ev[index], self.ev_expected[index], None, ()
+            self.measured[index],
+            self.ev[index],
+            self.ev_expected[index],
+            roles,
+            subtract_roles,
         )
+
+    def baseline_total_for(self, subtract_roles: Collection[str] = ()) -> float:
+        """Return the day's baseline energy over valid intervals for the roles.
+
+        Same definition as :meth:`baseline_at` with ``subtract_roles``. Unlike
+        :attr:`baseline_total_kwh` (EV-only, a record-quality counter).
+        """
+        total = 0.0
+        for index in range(self.interval_count):
+            value = self.baseline_at(index, subtract_roles)
+            if value is not None:
+                total += value
+        return round(total, 4)
 
     def total_load_at(self, index: int) -> float | None:
         """Return the whole household's energy for one interval, or ``None``.
@@ -561,7 +594,11 @@ class DayRecord:
 
     @property
     def baseline_valid_count(self) -> int:
-        """Return how many intervals carry a usable baseline value."""
+        """Return how many intervals carry a usable baseline value.
+
+        EV-only on purpose, whatever ``learned_base_subtract_airco`` says: a
+        record-quality and confidence counter, not a forecast value.
+        """
         return sum(
             1
             for index in range(self.interval_count)
@@ -580,7 +617,11 @@ class DayRecord:
 
     @property
     def baseline_total_kwh(self) -> float:
-        """Return the day's baseline energy across valid intervals."""
+        """Return the day's baseline energy across valid intervals.
+
+        EV-only on purpose (see :meth:`baseline_valid_count`); use
+        :meth:`baseline_total_for` for the option-aware forecast definition.
+        """
         total = 0.0
         for index in range(self.interval_count):
             value = self.baseline_at(index)

@@ -45,6 +45,8 @@ def _drive(rows):
     """Four quarter steps ending at midnight; the last refresh seals the day."""
     acc = NetReturnAccumulator()
     _add(acc, D1, STEPS[0])
+    # An install running since local midnight (#5114).
+    acc._before_first.clear()
     t = D1
     for row in rows:
         t += timedelta(minutes=15)

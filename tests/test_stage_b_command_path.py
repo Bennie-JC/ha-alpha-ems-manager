@@ -617,6 +617,7 @@ async def test_an_arm_whose_fields_never_read_back_is_sent_twice_then_reported(
     setup_integration: MockConfigEntry,
     frank,
     writes: list,
+    caplog,
 ) -> None:
     """The recorded writes never move a register, so the field read-back fails.
 
@@ -643,14 +644,67 @@ async def test_an_arm_whose_fields_never_read_back_is_sent_twice_then_reported(
         "execution": {"power": {}, "result": {}},
     }
 
-    await coordinator._async_dispatch(report, dt_util.now())
+    with caplog.at_level("WARNING"):
+        await coordinator._async_dispatch(report, dt_util.now())
 
     assert len(writes) == 2 * len(commands)
     result = report["execution"]["result"]
     assert result["execution_error"] == CONTROL_REFUSE_FIELDS_NOT_VERIFIED
+    # #5094: exactly one warning, naming each failed field with expected->read.
+    (warning,) = [
+        r.getMessage() for r in caplog.records if "did not read back" in r.getMessage()
+    ]
+    last = coordinator.readback_mismatches[-1]
+    for name in last["fields"]:
+        assert f"{name} {last['expected'][name]}->{last['got'][name]}" in warning
     # #4859: the stage-two loop passes the attempt explicitly (AC-5).
     assert [e["attempt"] for e in coordinator.readback_mismatches] == [1, 2]
     assert all(e["fields"] for e in coordinator.readback_mismatches)
+
+
+async def test_the_unverified_warning_keeps_its_old_text_without_a_record(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    frank,
+    writes: list,
+    caplog,
+    monkeypatch,
+) -> None:
+    """#5094 AC-2/AC-3: no record -> the previous text, same error, one warning."""
+    from custom_components.alpha_ems_manager.const import (
+        CONTROL_REFUSE_FIELDS_NOT_VERIFIED,
+        EXECUTION_VERIFY_DISPATCH_FIELDS,
+    )
+
+    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_ACTIVE)
+    await sweep(coordinator, CAMPAIGN[:2])
+    writes.clear()
+    monkeypatch.setattr(coordinator, "_record_readback_mismatch", lambda *a, **k: None)
+    commands = coordinator._pending_commands
+    coordinator._pending_stage_one = ()
+    coordinator._pending_stage_two = tuple(commands)
+    coordinator._pending_verify = None
+    coordinator._pending_verify_stage_two = EXECUTION_VERIFY_DISPATCH_FIELDS
+    coordinator._pending_is_reset = False
+    report = {
+        "authorization": {"authorized": True},
+        "commands_planned": len(commands),
+        "execution": {"power": {}, "result": {}},
+    }
+
+    with caplog.at_level("WARNING"):
+        await coordinator._async_dispatch(report, dt_util.now())
+
+    assert report["execution"]["result"]["execution_error"] == (
+        CONTROL_REFUSE_FIELDS_NOT_VERIFIED
+    )
+    (warning,) = [
+        r.getMessage() for r in caplog.records if "did not read back" in r.getMessage()
+    ]
+    assert warning == (
+        "A dispatch write did not read back in mode, power, cutoff and duration "
+        "after one retry"
+    )
 
 
 # ===========================================================================

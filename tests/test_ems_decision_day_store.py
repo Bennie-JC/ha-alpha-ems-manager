@@ -232,7 +232,7 @@ async def test_old_rows_decode_unchanged_with_holds_none(
     # decode re-stamps the current schema; the new utilisation keys read None
     assert {k: v for k, v in decoded.items() if k != "holds" and v is not None} == {
         **old,
-        "schema": 4,
+        "schema": 5,
     }
     assert decoded["utilisation_ratio"] is None
 
@@ -263,3 +263,49 @@ async def test_put_holds_caps_and_respects_read_only(hass: HomeAssistant) -> Non
     assert len(store.get_row(_day(0))["holds"]) == 24
     store._read_only = True
     assert not store.put_holds(_day(1), [_hold(1)])
+
+
+async def test_gap_counts_survive_a_restart_and_are_not_overwritten(
+    hass: HomeAssistant,
+) -> None:
+    store = await _restart(hass)
+    for _ in range(20):
+        assert store.add_gap_count(_day(0), "early_stop", "r1")
+    await store.async_flush()
+    again = await _restart(hass)
+    assert again.get_row(_day(0))["gap_counts"] == {"early_stop": {"r1": 20}}
+    for _ in range(3):
+        again.add_gap_count(_day(0), "early_stop", "r1")
+    assert again.get_row(_day(0))["gap_counts"]["early_stop"]["r1"] == 23
+    # the close-of-day row fills only None fields: the count stays
+    again.put_row(_day(0), {"date": _day(0), "cycles": 1.0, "gap_counts": {"x": {}}})
+    row = again.get_row(_day(0))
+    assert row["gap_counts"]["early_stop"]["r1"] == 23 and row["cycles"] == 1.0
+
+
+async def test_gap_counts_are_bounded_per_kind(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    for n in range(20):
+        store.add_gap_count(_day(0), "k", f"reason{n}")
+    counts = store.get_row(_day(0))["gap_counts"]["k"]
+    assert len(counts) == 17 and counts["other"] == 4
+
+
+async def test_schema_4_document_restores_with_gap_counts_none(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    from custom_components.alpha_ems_manager.ems.insight.decision_row import (
+        decode_row,
+    )
+
+    old = {"date": "2026-03-01", "schema": 4, "cycles": 2.0, "reasons": {"a": "b"}}
+    hass_storage[KEY] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": KEY,
+        "data": {"days": {"2026-03-01": old}},
+    }
+    store = await _restart(hass)
+    got = decode_row(store.get_row("2026-03-01"))
+    assert got["gap_counts"] is None and got["error_register"] is None
+    assert got["reasons"] == {"a": "b"}

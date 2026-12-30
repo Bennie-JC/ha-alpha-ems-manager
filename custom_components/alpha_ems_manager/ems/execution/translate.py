@@ -17,6 +17,7 @@ from measured load and PV.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -29,6 +30,10 @@ from ...const import (
     BATTERY_STATE_PV_OFF,
     BATTERY_STATE_PV_ONLY_CHARGE,
     CONTROL_MIN_DWELL_STEPS,
+    GRID_CHARGE_BELOW_HEADROOM,
+    NEAR_FULL_CHARGE_ROW_MAX_KWH,
+    NEAR_FULL_RELEASE_HEADROOM_KWH,
+    NEAR_FULL_SUPPRESS_HEADROOM_KWH,
     NO_CHARGE,
     OTHER_INTENT,
 )
@@ -431,6 +436,62 @@ def _shift_charge_runs(
     return tuple(out)
 
 
+def near_full_headroom_kwh(soc_pct: float, capacity_kwh: float) -> float:
+    """Energy the battery can still take: (100 - SoC) / 100 x capacity."""
+    return (100.0 - soc_pct) / 100.0 * capacity_kwh
+
+
+def suppress_charge_rows_near_full(
+    rows: tuple[RowSpec, ...],
+    soc_pct: float | None,
+    capacity_kwh: float | None,
+    previous_suppressed: bool = False,
+) -> tuple[tuple[RowSpec, ...], bool]:
+    """Turn small grid_charge rows into holds while the battery is nearly full.
+
+    Pure: the hysteresis state goes in (``previous_suppressed``) and comes back
+    with the rows. Suppression starts at a headroom of at most
+    ``NEAR_FULL_SUPPRESS_HEADROOM_KWH`` and holds until it reaches
+    ``NEAR_FULL_RELEASE_HEADROOM_KWH``. A row is suppressed when it is an
+    executable grid charge of at most ``NEAR_FULL_CHARGE_ROW_MAX_KWH`` of grid
+    energy; it becomes a hold row with ``GRID_CHARGE_BELOW_HEADROOM``. An unknown
+    SoC or capacity suppresses nothing and keeps the state.
+    """
+    if (
+        soc_pct is None
+        or capacity_kwh is None
+        or not math.isfinite(soc_pct)
+        or not math.isfinite(capacity_kwh)
+        or capacity_kwh <= 0.0
+    ):
+        return rows, previous_suppressed
+    headroom = near_full_headroom_kwh(soc_pct, capacity_kwh)
+    if previous_suppressed:
+        active = headroom < NEAR_FULL_RELEASE_HEADROOM_KWH
+    else:
+        active = headroom <= NEAR_FULL_SUPPRESS_HEADROOM_KWH
+    if not active:
+        return rows, False
+    out = tuple(
+        replace(
+            r,
+            action=ACTION_HOLD,
+            battery_kwh=0.0,
+            grid_authorised_kwh=0.0,
+            desired_grid_kw=r.desired_grid_kw - r.grid_authorised_kwh / STEP_H,
+            not_executable=GRID_CHARGE_BELOW_HEADROOM,
+        )
+        if (
+            r.action == ACTION_CHARGE
+            and r.not_executable is None
+            and 0.0 < r.grid_authorised_kwh <= NEAR_FULL_CHARGE_ROW_MAX_KWH
+        )
+        else r
+        for r in rows
+    )
+    return out, True
+
+
 def plan_to_quarter_rows(
     plan: PlanResult,
     now: datetime,
@@ -438,6 +499,10 @@ def plan_to_quarter_rows(
     smooth_battery_states: bool = True,
     pv_charge_executable: bool = False,
     dwell_run_shift: bool = False,
+    suppress_charge_near_full: bool = False,
+    soc_pct: float | None = None,
+    battery_capacity_kwh: float | None = None,
+    previous_suppressed: bool = False,
 ) -> tuple[RowSpec, ...]:
     """Return one row per plan step, step 0 starting on the quarter of ``now``.
 
@@ -456,6 +521,10 @@ def plan_to_quarter_rows(
     energy is kept; the last quarter of the run becomes a plain hold
     (``_shift_charge_runs``). The default output is unchanged.
     ``smooth_battery_states`` False returns the rows as the LP planned them.
+    With ``suppress_charge_near_full`` (default off) a small grid_charge row the
+    nearly full battery cannot take becomes a hold row
+    (``grid_charge_below_headroom``), see ``suppress_charge_rows_near_full``;
+    callers that keep the hysteresis state call that function themselves.
     """
     first = _floor_quarter(now)
     simultaneous = set(plan.simultaneous_steps)
@@ -469,6 +538,10 @@ def plan_to_quarter_rows(
         else r
         for s, r in zip(plan.steps, rows, strict=True)
     )
+    if suppress_charge_near_full:
+        rows, _ = suppress_charge_rows_near_full(
+            rows, soc_pct, battery_capacity_kwh, previous_suppressed
+        )
     if not smooth_battery_states:
         return rows
     out = _fill_dwell_gaps(rows, _smooth_battery_states(rows))

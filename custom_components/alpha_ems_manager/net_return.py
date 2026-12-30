@@ -431,6 +431,11 @@ class NetReturnAccumulator:
         self._incomplete_minutes: dict[str, float] = {}
         # Day key to cause to minutes; explains ``_incomplete_minutes``.
         self._incomplete_reasons: dict[str, dict[str, float]] = {}
+        #: Local day key to minutes before the first refresh of a fresh start.
+        #: Counted only when the day is sealed (never in the live figures, the
+        #: ledger windows or the flow sums), so a day that began mid-day is
+        #: never sealed complete.
+        self._before_first: dict[str, float] = {}
         #: Quarter prices seen so far (in memory only), so a refresh that
         #: started in an earlier quarter finds that quarter's price.
         self._known_prices: dict[datetime, tuple[float, float]] = {}
@@ -492,6 +497,7 @@ class NetReturnAccumulator:
             "incomplete_reasons": {
                 k: dict(v) for k, v in self._incomplete_reasons.items()
             },
+            "before_first_refresh_minutes": dict(self._before_first),
             "day": self._day,
             "last_reset_day": _iso(self._last_reset_day),
             "last_reset_month": _iso(self._last_reset_month),
@@ -662,6 +668,14 @@ class NetReturnAccumulator:
                     if clean is None:
                         raise ValueError("incomplete reasons are not valid")
                     reasons[day_key] = clean
+            before_first: dict[str, float] = {}
+            for day_key, minutes in (
+                data.get("before_first_refresh_minutes") or {}
+            ).items():
+                date.fromisoformat(day_key)
+                if not _finite(minutes) or minutes < 0:
+                    raise ValueError("before-first minutes are not valid")
+                before_first[day_key] = float(minutes)
         except Exception:
             if other_month:
                 info["reason"] = "other_month"
@@ -677,6 +691,7 @@ class NetReturnAccumulator:
         self._last_at = last_at
         self._incomplete_minutes = incomplete
         self._incomplete_reasons = reasons
+        self._before_first = before_first
         self._day = day
         info["day"] = day
         self._last_reset_day, self._last_reset_month = reset_day, reset_month
@@ -938,6 +953,7 @@ class NetReturnAccumulator:
             if key >= today or key in sealed:
                 continue
             missing = self._incomplete_minutes.get(key, 0.0)
+            unseen = self._before_first.get(key, 0.0)
             # Wear and total carry the gap discharge, like the live day figure
             # (``_totals``); the throughput is added from the tally below.
             net = self._with_gap(period.net, [key], wear) or period.net
@@ -972,8 +988,8 @@ class NetReturnAccumulator:
                     None if day_rate is None else net.soc_adjust_eur,
                     None if day_rate is None else net.total_eur,
                     period.steps,
-                    missing,
-                    missing <= 0,
+                    missing + unseen,
+                    missing + unseen <= 0,
                     None if base is None else base.realized_eur,
                     (period.net.throughput_dc_kwh or 0.0)
                     + gap.get("throughput_dc_kwh", 0.0),
@@ -987,7 +1003,10 @@ class NetReturnAccumulator:
                     **sums,
                     baseline_meter_basis=basis,
                     discharge_value_eur=discharge_value,
-                    incomplete_reasons=dict(self._incomplete_reasons.get(key, {})),
+                    incomplete_reasons={
+                        **self._incomplete_reasons.get(key, {}),
+                        **({"before_first_refresh": unseen} if unseen > 0 else {}),
+                    },
                 )
             )
         if new:
@@ -1070,6 +1089,14 @@ class NetReturnAccumulator:
         previous, self._last_at = self._last_at, now
         if previous is not None and self._ledger_since is None:
             self._ledger_since = previous
+        if previous is None and not self._flows and not self._sealed_days:
+            # Fresh start (nothing restored): the local day before this first
+            # refresh was never seen.
+            local_now = now.astimezone(tz)
+            midnight = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+            unseen = (local_now - midnight).total_seconds() / 60.0
+            if unseen > 0:
+                self._before_first[local_now.strftime("%Y-%m-%d")] = unseen
         if quarter_prices:
             self._known_prices.update(quarter_prices)
             horizon = _quarter_floor(now) - timedelta(hours=2)
@@ -1335,6 +1362,8 @@ class NetReturnAccumulator:
             del self._incomplete_minutes[day_key]
         for day_key in [k for k in self._incomplete_reasons if not k.startswith(month)]:
             del self._incomplete_reasons[day_key]
+        for day_key in [k for k in self._before_first if not k.startswith(month)]:
+            del self._before_first[day_key]
         for day_key in [k for k in self._gap_tally if not k.startswith(month)]:
             del self._gap_tally[day_key]
 
