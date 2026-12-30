@@ -124,6 +124,7 @@ from .const import (
     EXECUTION_STOP_QUARTER_EXPIRED,
     EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN,
     EXECUTION_STOP_QUARTER_TARGET_REACHED,
+    EXECUTION_STOP_READBACK_MISMATCH,
     EXECUTION_STOP_SAFETY,
     EXECUTION_STOP_STAGE_A_HOLD,
     EXECUTION_STOP_STALE_PLAN,
@@ -272,6 +273,7 @@ _STOPPED_REASONS: frozenset[str] = frozenset(
 #: changing its mind, and an error is something that needs looking at.
 _ERROR_REASONS: dict[str, str] = {
     EXECUTION_STOP_EXECUTION_ERROR: "Command Failed",
+    EXECUTION_STOP_READBACK_MISMATCH: "Read-back Mismatch",
     EXECUTION_STOP_TIMER_NOT_REFRESHED: "Timer Not Refreshed",
     EXECUTION_STOP_DEADMAN_NOT_SHORT: "Short Timer Not Confirmed",
     # **Two reasons the controller has always produced and no map ever named.**

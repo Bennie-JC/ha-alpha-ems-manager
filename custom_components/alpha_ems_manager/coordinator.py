@@ -449,6 +449,7 @@ from .const import (
     EXECUTION_STOP_QUARTER_EXPIRED,
     EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN,
     EXECUTION_STOP_QUARTER_TARGET_REACHED,
+    EXECUTION_STOP_READBACK_MISMATCH,
     EXECUTION_STOP_SAFETY,
     EXECUTION_STOP_SWITCHED_OFF,
     EXECUTION_STOP_TARGET_REACHED,
@@ -24971,22 +24972,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return False  # pragma: no cover - an unknown check fails closed
 
     def _is_run_alternation_step(self, want: Any, got: Any) -> bool:
-        """Return whether ``got`` is the other step this same run wrote before."""
+        """Return whether both values are steps of the dead-man alternation pair.
+
+        The pair alternates by design, so a read-back of the other step is a
+        landed write, also on the first write of a run (no previous step) and
+        when the read-back lags one step. A value outside the pair (a lapsed
+        re-arm) is still a mismatch.
+        """
         try:
-            steps = getattr(self, "_deadman_run_steps", None)
-            run_id = self._authority_run_id()
-            if steps is None or run_id is None or steps[0] != run_id:
-                return False
-            _, current, previous = steps
-            if previous is None or want is None or got is None:
+            if want is None or got is None:
                 return False
             tol = 0.05
             pair = DISPATCH_DEADMAN_MINUTES
-            if abs(want - current) >= tol or abs(got - previous) >= tol:
-                return False
-            want_idx = [i for i, v in enumerate(pair) if abs(want - v) < tol]
-            got_idx = [i for i, v in enumerate(pair) if abs(got - v) < tol]
-            return bool(want_idx) and bool(got_idx) and want_idx[0] != got_idx[0]
+            return any(abs(want - v) < tol for v in pair) and any(
+                abs(got - v) < tol for v in pair
+            )
         except Exception:  # a judgement must never break the write flow
             return False
 
@@ -26009,7 +26009,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Activity vocabulary and structurally unreachable, which is R10. Read here,
         # and only where no more specific reason already stands.
         if not stop_reason and result.get("execution_error"):
-            stop_reason = EXECUTION_STOP_EXECUTION_ERROR
+            stop_reason = (
+                EXECUTION_STOP_READBACK_MISMATCH
+                if result.get("execution_error") == CONTROL_REFUSE_FIELDS_NOT_VERIFIED
+                else EXECUTION_STOP_EXECUTION_ERROR
+            )
         # **An unsafe verdict is not automatically a hazard. beta.36.**
         #
         # This line used to read ``owned and dispatch_active and not verdict.safe``,

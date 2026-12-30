@@ -5336,6 +5336,7 @@ EXECUTION_STOP_SWITCHED_TO_SHADOW: Final = "user_switched_to_shadow"
 EXECUTION_STOP_SWITCHED_OFF: Final = "user_switched_off"
 EXECUTION_STOP_OWNERSHIP_CONFLICT: Final = "ownership_conflict"
 EXECUTION_STOP_EXECUTION_ERROR: Final = "execution_error"
+EXECUTION_STOP_READBACK_MISMATCH: Final = "readback_mismatch"
 #: The approved grid energy for this run has all been bought.
 EXECUTION_STOP_GRID_CEILING: Final = "grid_energy_ceiling"
 #: A sustaining re-arm did not demonstrably advance the device dead-man.
@@ -5434,6 +5435,7 @@ EXECUTION_STOP_REASONS: Final = (
     EXECUTION_STOP_SWITCHED_OFF,
     EXECUTION_STOP_OWNERSHIP_CONFLICT,
     EXECUTION_STOP_EXECUTION_ERROR,
+    EXECUTION_STOP_READBACK_MISMATCH,
     # **beta.32: two reasons the controller has always produced and no vocabulary
     # ever admitted.** Both are assigned in ``_build_control_report``; neither was
     # in this tuple, so both fell through the Activity map to the fallback and
@@ -5455,6 +5457,7 @@ EXECUTION_STOP_REASONS: Final = (
 #: and Activity can render a decision it did not make.
 EXECUTION_FAILED_STOP_REASONS: Final = (
     EXECUTION_STOP_EXECUTION_ERROR,
+    EXECUTION_STOP_READBACK_MISMATCH,
     EXECUTION_STOP_TIMER_NOT_REFRESHED,
     EXECUTION_STOP_MARKER_LOST,
     EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN,
@@ -5537,6 +5540,7 @@ EXECUTION_ABORT_STOP_REASONS: Final = (
     EXECUTION_STOP_MARKER_LOST,
     EXECUTION_STOP_TIMER_NOT_REFRESHED,
     EXECUTION_STOP_EXECUTION_ERROR,
+    EXECUTION_STOP_READBACK_MISMATCH,
     EXECUTION_STOP_SWITCHED_OFF,
     EXECUTION_STOP_SWITCHED_TO_SHADOW,
     EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN,
