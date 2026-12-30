@@ -4575,8 +4575,8 @@ def _savings_reconciliation_block(
     """
     from .sensor_provider import (
         SAVINGS_SELF_CONSUMPTION_KEY,
+        ledger_basis_saving,
         measured_sealed_days,
-        realised_savings,
         realised_savings_attributes,
     )
 
@@ -4593,11 +4593,9 @@ def _savings_reconciliation_block(
                 coordinator, SAVINGS_SELF_CONSUMPTION_KEY
             )
             ledger_headline = {
-                "value": realised_savings(
-                    coordinator, SAVINGS_SELF_CONSUMPTION_KEY
-                ).value,
+                "value": ledger_basis_saving(coordinator).value,
                 "days": attrs["sealed_days"],
-                "window": attrs["period"],
+                "window": attrs["ledger_basis_window"],
             }
         week = (finance_days.get("return_levels") or {}).get("last_7_days") or {}
         evaluation_headline = {
@@ -4679,10 +4677,11 @@ def _savings_definitions_block(
         try:
             attrs = realised_savings_attributes(coordinator, key)
             value = realised_savings(coordinator, key).value
+            displayed = key == SAVINGS_SELF_CONSUMPTION_KEY
             figures[f"sensor_{key}"] = entry(
                 attrs["level"],
-                attrs["sealed_days"],
-                attrs["period"],
+                attrs["days"] if displayed else attrs["sealed_days"],
+                attrs["window"] if displayed else attrs["period"],
                 value,
                 SAVINGS_BASIS[key],
             )
