@@ -54,12 +54,16 @@ from custom_components.alpha_ems_manager.const import (
     ACTION_CHARGE,
     CHARGE_NOT_STARTED_NO_SCHEDULE_ROW,
     CHARGE_NOT_STARTED_NO_SOC_HEADROOM,
+    EXECUTION_INTENT_GRID_CHARGE,
     EXECUTION_INTENT_HOLD,
     EXECUTION_INTENT_NET_EXPORT,
     EXECUTION_STOP_STAGE_A_HOLD,
     EXECUTION_STOP_WINDOW_ENDED,
     REFUSAL_QUARTER_NOT_OPENED,
     STOP_SCOPE_ROW,
+)
+from custom_components.alpha_ems_manager.ems.execution.decision import (
+    QuarterDecision,
 )
 from custom_components.alpha_ems_manager.execution import (
     admit_plan,
@@ -69,14 +73,15 @@ from custom_components.alpha_ems_manager.execution import (
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .conftest import BATTERY_SOC
-from .forecast_helpers import NORMAL, local
+from .forecast_helpers import NORMAL, local, refresh_at
 from .start_cooldown_helpers import (
     _admitted,
     _assert_started,
     _coordinator,
     _refresh,
 )
-from .test_beta24_live_charge import LiveSurface
+from .test_beta24_live_charge import LiveSurface, owned_live_charge
+from .test_beta27_quarter_execution import install, quarter_at
 from .test_stage_b_controller import raw_target
 from .test_start_cooldown_window_continuation import LATE_START, NEXT_START, _started
 from .test_start_cooldown_window_continuation import _stop as _stop_run
@@ -601,32 +606,137 @@ def test_ab_running_dispatch_and_quarter_decision_keep_frozen_row() -> None:
     assert got.row_covering(NOW).battery_kwh == pytest.approx(0.4)
 
 
+def _published(intent: str, kwh: float):
+    """Publication B for the 20:30 quarter, fresh at the refresh below."""
+    raw = publication("20:30", 1, kwh, "pb", 2)
+    raw["intent"] = intent
+    raw["issued_at"] = _at(20, 20).isoformat()
+    raw["stale_after"] = _at(23, 0).isoformat()
+    return raw
+
+
+def _hold_decision(_now=None):
+    return QuarterDecision(
+        start=_at(20, 30),
+        action="hold",
+        power_kw=0.0,
+        reason=None,
+        purchase_class=None,
+        floor_kwh=1.0,
+        plan_id="x",
+    )
+
+
+@pytest.mark.parametrize("decision", [None, "hold"])
+@pytest.mark.parametrize("b", ["charge", "export", "hold"])
+@pytest.mark.parametrize("a", ["none", "charge"])
+@pytest.mark.parametrize("running", [False, True])
 @pytest.mark.parametrize("option_on", [False, True])
-async def test_guard_writes_stay_above_configured_cutoff_all_scenarios(
+async def test_ab_disagreement_through_refresh_and_tick(
     hass: HomeAssistant,
     config_data: dict,
     source_entities: None,
     frank,
     live_surface: LiveSurface,
-    monkeypatch,
     option_on: bool,
+    running: bool,
+    a: str,
+    b: str,
+    decision: str | None,
 ) -> None:
-    """AC-6: every write respects the configured cutoff; no forbidden register."""
+    """AC-5 and AC-6 through the real refresh and the real tick.
+
+    A is the frozen schedule (none, or an executable 20:30 charge row), B the newer
+    publication for the same quarter (charge, export or hold), with a live dispatch
+    (``running``) or without, and with or without a hold quarter decision. The plan
+    the dispatch layer sees after the refresh is the observable of who governs; the
+    tick and its writes show what is executed. Every write is checked against the
+    cutoff configured in the test config and against the forbidden registers.
+    """
     from custom_components.alpha_ems_manager.alphaess_device import (
         DISPATCH_CUTOFF_SOC,
         NUMBER_DISCHARGE_CUTOFF_SOC,
     )
 
-    cutoff = float(hass.states.get(NUMBER_DISCHARGE_CUTOFF_SOC).state)
-    replay = await _replay(hass, config_data, frank, live_surface, monkeypatch)
+    c = await owned_live_charge(hass, config_data, frank, live_surface)
+    configured_cutoff = float(hass.states.get(NUMBER_DISCHARGE_CUTOFF_SOC).state)
     if option_on:
-        _with_option(replay.coordinator, "open_row_for_published_grid_charge")
-    await _sequence_to_0630_25(replay)
-    await replay.tick(_at(6, 30, 30))
-    await replay.refresh(_at(6, 31), publication("06:30", 1, 0.387, "q0630c", 3))
-    await replay.tick(_at(6, 31, 5))
-    for call in live_surface.calls:
-        entity = call.data["entity_id"]
-        assert not any(r in entity.lower() for r in ("0712", "084f", "0850"))
-        if entity == DISPATCH_CUTOFF_SOC:
-            assert float(call.data["value"]) >= cutoff
+        c.config = dataclasses.replace(
+            c.config, open_row_for_published_grid_charge=True
+        )
+    if not running:
+        c._applied_setpoint_kw = None
+    if a == "charge":
+        install(c, quarter_at(20, 30, battery=2.0, authorised=2.0))
+    else:
+        c._plan = None
+        c._quarter = None
+    intent = {
+        "charge": EXECUTION_INTENT_GRID_CHARGE,
+        "export": EXECUTION_INTENT_NET_EXPORT,
+        "hold": EXECUTION_INTENT_HOLD,
+    }[b]
+    raw = _published(intent, 0.0 if b == "hold" else 0.4)
+
+    async def live_targets(now, view, published_before=()):
+        return [raw]
+
+    c._async_live_targets = live_targets
+    if decision == "hold":
+        c.current_quarter_decision = _hold_decision
+    seen: list = []
+    sent: list = []
+    original_dispatch = c._async_dispatch
+    original_send = c._async_send_locked
+
+    async def dispatch(control, now, *args, **kwargs):
+        plan = c._plan
+        seen.append(None if plan is None else (plan.plan_id, plan.rows[0].battery_kwh))
+        return await original_dispatch(control, now, *args, **kwargs)
+
+    async def send(steps, **kwargs):
+        sent.extend(steps)
+        return await original_send(steps, **kwargs)
+
+    c._async_dispatch = dispatch
+    c._async_send_locked = send
+    refresh_moment = _at(20, 30, 25)
+    live_surface.at(refresh_moment)
+    await refresh_at(c, refresh_moment)
+    await hass.async_block_till_done()
+    tick = _at(20, 30, 40)
+    live_surface.at(tick)
+    await c._async_physical_tick(tick)
+    await hass.async_block_till_done()
+
+    (governing,) = seen
+    if a == "charge" and b == "charge":
+        # The newer publication governs the open quarter in both option states.
+        assert governing == ("pb", 0.4)
+    elif a == "charge":
+        # A acts where B holds or exports: A keeps its row, option or not.
+        assert governing is not None and governing[0] != "pb"
+        assert governing[1] == pytest.approx(2.0)
+    elif option_on and b == "charge":
+        # B acts where A has no row: one row from that single target.
+        assert governing == ("pb", 0.4)
+    else:
+        # Option off, or B is no executable charge (export never opens a row).
+        assert governing is None
+
+    if a == "charge" and b == "charge" and decision is None:
+        assert c._tick_outcome.reason == "within_deadband"
+        assert len(sent) == 1
+    elif a == "charge" and b == "charge":
+        assert c._tick_outcome.reason == "stopped_quarter_decision_hold"
+    else:
+        assert c._tick_outcome.reason == "dispatch_not_active"
+        assert sent == []
+    if c._tick_outcome.reason == "stopped_quarter_decision_hold":
+        # Non-vacuous: this scenario writes, so the cutoff guard really runs.
+        cutoffs = [s.value for s in sent if s.entity_id == DISPATCH_CUTOFF_SOC]
+        assert cutoffs
+    for step in sent:
+        assert not any(r in step.entity_id.lower() for r in ("0712", "084f", "0850"))
+        if step.entity_id == DISPATCH_CUTOFF_SOC:
+            assert float(step.value) >= configured_cutoff
