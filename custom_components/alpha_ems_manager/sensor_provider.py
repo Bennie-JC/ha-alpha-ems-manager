@@ -123,6 +123,7 @@ from .ems.insight.returns import (
     savings_vs_baseline,
     summarize,
 )
+from .ems.insight.self_consumption_saving import savings_vs_self_consumption
 from .ems.outage.const import CONF_OUTAGE_ENABLED
 from .ems_runtime.tariff_applied import last_applied
 from .ems_runtime.tariff_auto_confirm import has_confirmation
@@ -505,8 +506,9 @@ SAVINGS_BASIS: dict[str, dict[str, Any]] = {
 }
 #: Evaluation definition of the self-consumption saving (a sensor attribute).
 SAVINGS_SELF_CONSUMPTION_DEFINITION = (
-    "sum over every stored finance-day row with both values of "
-    "plain_self_consumption_cost_eur - actual_net_cost_eur"
+    "sum over the sealed ledger days that carry self_consumption_total_eur of "
+    "total_eur - self_consumption_total_eur (the saving_vs_plain_self_consumption "
+    "definition of return_levels)"
 )
 REALISED_SAVINGS_KEYS = frozenset(
     {SAVINGS_NO_BATTERY_KEY, SAVINGS_SELF_CONSUMPTION_KEY}
@@ -2106,6 +2108,15 @@ def _ledger_savings(coordinator: Any, key: str) -> Reading:
         else:
             code = _no_sealed_day_reason(coordinator)
         return reading(quantity, Kind.REALISED, None, "EUR", reason=code)
+    if key == SAVINGS_SELF_CONSUMPTION_KEY:
+        # The one shared definition (also behind ``return_levels``): the stored
+        # total minus the stored baseline total, over the days that carry it.
+        saving = savings_vs_self_consumption(used)
+        return savings_vs_baseline(
+            NetReturn(0.0, 0.0, 0.0, 0.0, saving["eur"]),
+            NetReturn(0.0, 0.0, 0.0, 0.0, 0.0),
+            period=f"{saving['date_from']}/{saving['date_to']}",
+        )
     net = NetReturn(
         math.fsum(d.import_saving_eur for d in used),
         math.fsum(d.export_gain_eur for d in used),
@@ -2113,14 +2124,7 @@ def _ledger_savings(coordinator: Any, key: str) -> Reading:
         math.fsum(d.soc_adjust_eur or 0.0 for d in used),
         _system_total_sum(used),
     )
-    period = f"{used[0].date}/{used[-1].date}"
-    if key != SAVINGS_SELF_CONSUMPTION_KEY:
-        return savings_vs_baseline(net, period=period)
-    # Only ``total_eur`` of the baseline is compared, so it carries the whole
-    # baseline total (cash plus SoC value) in one component.
-    plain_total = _baseline_total_sum(used)
-    plain = NetReturn(plain_total, 0.0, 0.0, 0.0, plain_total)
-    return savings_vs_baseline(net, plain, period=period)
+    return savings_vs_baseline(net, period=f"{used[0].date}/{used[-1].date}")
 
 
 def ledger_basis_saving(coordinator: Any) -> Reading:
@@ -2142,49 +2146,15 @@ def finance_day_rows(coordinator: Any) -> list[Any] | None:
     return [d for d in map(decode_row, rows) if d is not None]
 
 
-def _finance_rows_split(
-    coordinator: Any,
-) -> tuple[list[tuple[str, float]], list[dict[str, Any]]]:
-    """``([(date, plain - actual)], excluded)`` over the stored finance-day rows."""
-    used: list[tuple[str, float]] = []
-    excluded: list[dict[str, Any]] = []
-    for d in finance_day_rows(coordinator) or ():
-        base = d.plain_self_consumption_cost_eur
-        real = d.actual_net_cost_eur
-        missing = []
-        if isinstance(base, bool) or not isinstance(base, (int, float)):
-            missing.append("plain_self_consumption_cost_eur missing")
-        if isinstance(real, bool) or not isinstance(real, (int, float)):
-            missing.append("actual_net_cost_eur missing")
-        if missing:
-            excluded.append({"date": d.date, "reason": ", ".join(missing)})
-            continue
-        used.append((d.date, float(base) - float(real)))
-    return used, excluded
-
-
 def realised_savings(coordinator: Any, key: str) -> Reading:
     """Realised savings in EUR (kind realised); never raises, never a zero.
 
-    ``savings_vs_no_battery``: ledger figure (import saving plus export gain).
-    ``savings_vs_self_consumption``: the sum over every stored finance-day row
-    with both values of ``plain_self_consumption_cost_eur -
-    actual_net_cost_eur`` (the day-row formula); the ledger figure stays in
-    ``ledger_basis_saving``.
+    ``savings_vs_no_battery``: import saving plus export gain.
+    ``savings_vs_self_consumption``: ``ems.insight.self_consumption_saving.
+    savings_vs_self_consumption`` over the sealed ledger days, the same figure
+    ``return_levels`` shows for the same days.
     """
-    if key != SAVINGS_SELF_CONSUMPTION_KEY:
-        return _ledger_savings(coordinator, key)
-    quantity = "savings_vs_self_consumption"
-    used, _excluded = _finance_rows_split(coordinator)
-    if not used:
-        return reading(quantity, Kind.REALISED, None, "EUR", reason=REASON_NO_DAY_DATA)
-    total = math.fsum(v for _, v in used)
-    period = f"{used[0][0]}/{used[-1][0]}"
-    return savings_vs_baseline(
-        NetReturn(0.0, 0.0, 0.0, 0.0, total),
-        NetReturn(0.0, 0.0, 0.0, 0.0, 0.0),
-        period=period,
-    )
+    return _ledger_savings(coordinator, key)
 
 
 def sealed_wear_rate_range(days: Any) -> tuple[float | None, float | None]:
@@ -2217,6 +2187,7 @@ def _applied_wear_rate_now(coordinator: Any) -> float | None:
 def realised_savings_attributes(coordinator: Any, key: str) -> dict[str, Any]:
     """Basis, sealed days and period of a realised savings figure."""
     days = measured_sealed_days(coordinator) or ()
+    all_days = days
     legacy = 0
     if key == SAVINGS_SELF_CONSUMPTION_KEY:
         kept = tuple(d for d in days if d.self_consumption_total_eur is not None)
@@ -2225,14 +2196,17 @@ def realised_savings_attributes(coordinator: Any, key: str) -> dict[str, Any]:
     result = realised_savings(coordinator, key)
     extra: dict[str, Any] = {}
     if key == SAVINGS_SELF_CONSUMPTION_KEY:
-        ledger = ledger_basis_saving(coordinator)
-        used, excluded = _finance_rows_split(coordinator)
+        saving = savings_vs_self_consumption(all_days)
         extra = {
             "definition": SAVINGS_SELF_CONSUMPTION_DEFINITION,
-            "dates": [d for d, _ in used],
-            "excluded_dates": excluded,
-            "ledger_basis_saving_eur": ledger.value,
-            "ledger_basis_window": ledger.period,
+            "dates": saving["dates_used"],
+            "days_used": saving["days_used"],
+            "date_from": saving["date_from"],
+            "date_to": saving["date_to"],
+            "excluded_dates": saving["excluded"],
+            "excluded_count": len(saving["excluded"]),
+            "ledger_basis_saving_eur": result.value,
+            "ledger_basis_window": result.period,
         }
     rate_min, rate_max = sealed_wear_rate_range(days)
     # The summed days and both component sums, so the sensor value can be
