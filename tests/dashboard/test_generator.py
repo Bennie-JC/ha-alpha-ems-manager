@@ -47,7 +47,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: card. Earlier: the main merge, the plan view also carries "Now (this quarter)"
 #: and the "Next planned actions" wording.
 #: Updated for #5042: euro amounts in the six-figure cells (money format).
-FULL_HASH = "5edbf7292075091f998488a5a85a638a64aac3b3f60647e525109ac8d0947738"
+FULL_HASH = "502b8d8670d30a409b71262ef4ef6a47c361605900dea97792639ff2e55b1b16"
 
 
 class _Entry:
@@ -617,11 +617,11 @@ def test_investment_card_labelled_realised_and_forecast_blocks():
     text = _render(card["content"], {entity: "7.3"}, {entity: attrs})
     realised, forecast = text.split("**Forecast**")
     assert "**Realised**" in realised
-    assert "Total investment: 9000 EUR" in text
-    for expected in ("Net saving: 1234.5 EUR", "Paid back: 13.7 %"):
+    assert "Total investment: € 9,000.00" in text
+    for expected in ("Net saving: € 1,234.50", "Paid back: 13.7 %"):
         assert expected in realised
     assert "Annual return: 6.1 %" in realised
-    assert "Remaining payback time: 7.25 years" in forecast
+    assert "Remaining payback time: 7.2 years" in forecast
     assert "Annual return: 8.4 %" in forecast
     assert "6.1" not in forecast
     assert "7.25" not in realised
@@ -659,8 +659,71 @@ def test_investment_card_zero_is_a_value_not_a_missing_one():
         {entity: "5"},
         {entity: {"recovered_pct": 0, "realised_net_saving_eur": 0.0}},
     )
-    assert "Paid back: 0 %" in text
-    assert "Net saving: 0.0 EUR" in text
+    assert "Paid back: 0.0 %" in text
+    assert "Net saving: € 0.00" in text
+
+
+def _invest_text(language, attrs):
+    config = build_dashboard(
+        FULL, registry_resolver(_all_present(), ENTRY_ID), language=language
+    )
+    title = "Investering: Batterij" if language == "nl" else "Investment: Battery"
+    card = _card(config, title)
+    entity = "sensor.reg_payback_battery"
+    return _render(card["content"], {entity: "1"}, {entity: attrs})
+
+
+def test_investment_card_dutch_formats_euro_percent_and_years():
+    text = _invest_text(
+        "nl",
+        {
+            "investment_eur": 9750.0,
+            "realised_net_saving_eur": 14.80478666695615,
+            "recovered_pct": 0.166752,
+            "annual_return_pct_realised": 0.2,
+            "forecast_remaining_payback_years": 7.456,
+            "forecast_annual_return_pct": 0,
+        },
+    )
+    assert "€ 9.750,00" in text
+    assert "€ 14,80" in text
+    assert text.count("0,2 %") == 2
+    assert "7,5 jaar" in text
+    assert "0,0 %" in text
+
+
+def test_investment_card_english_formats_euro_percent_and_years():
+    text = _invest_text(
+        "en",
+        {
+            "investment_eur": 9750.0,
+            "realised_net_saving_eur": 14.80478666695615,
+            "recovered_pct": 0.2,
+            "forecast_remaining_payback_years": 7.456,
+        },
+    )
+    assert "€ 9,750.00" in text
+    assert "€ 14.80" in text
+    assert "Paid back: 0.2 %" in text
+    assert "7.5 years" in text
+
+
+def test_investment_card_non_numbers_pass_through_unformatted():
+    for lang in ("nl", "en"):
+        text = _invest_text(
+            lang,
+            {
+                "investment_eur": True,
+                "realised_net_saving_eur": "n/a",
+                "recovered_pct": True,
+                "forecast_remaining_payback_years": "n/a",
+            },
+        )
+        assert ": True" in text
+        assert ": n/a" in text
+        assert "True %" not in text and "n/a %" not in text
+        assert "€ True" not in text and "n/a jaar" not in text
+        assert "n/a years" not in text
 
 
 DASH = "\u2013"
