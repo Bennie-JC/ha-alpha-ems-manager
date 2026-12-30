@@ -1,0 +1,130 @@
+# Fixed benchmark
+
+The fixed benchmark compares every release of the planner in the same way: the
+same period, the same private inputs, the same tariff set and the same archived
+harness. The tooling is `scripts/benchmark_fixed.py`; the versioned definition
+is `benchmarks/fixed-2026/manifest.json`; results are appended to
+`benchmarks/fixed-2026/history.jsonl`. It is tooling only and never runs in CI.
+
+## Comparability rule
+
+Results only count when all manifest input hashes and the tariff set
+(`tariff_set` in the manifest) match. A result with a differing hash is not
+comparable with the history rows of that manifest version. Every history row
+records the manifest hash and the manifest version it was produced with.
+
+Fields of the manifest:
+
+- `manifest_version`, `comparability_rule`, `period` and `regime`: what is
+  replayed.
+- `inputs`: per input a `role`, a `file_name` and a `sha256`.
+- `tariff_set`: the tariff label, the harness profile file and, per baseline
+  version, the planner commit with the sha256 of the registry files at that
+  commit.
+- `parameters`: planner horizon, replan interval, forecast mode, seed and
+  battery model settings.
+- `harness`: the archive tag, the harness commit and `pin_patch_sha256`.
+- `tool_versions`: Python, numpy and highspy versions.
+- `baselines`: the reference rows per baseline version. The `source` of a row is
+  `reproduced` for the planner row and `research report` for the other rows.
+
+## When to run it
+
+Once per release candidate on the programme line, never per build or per review
+round. The manager runs it.
+
+Run durations are measurements, not estimates:
+
+- The planner run alone took 169.5 s (measured in the research).
+- A run with all runs started at once on 2 CPU took 2,985 s for the planner
+  comparison run and about 45 to 50 minutes for the variants and joint runs
+  (measured).
+- A sequential full run has not been measured. The `runtime_s` field of the
+  history row is the record.
+
+## Private input
+
+The calibration, the bundles, the mapping and the weather file are private. They
+are read from the directory given by `--inputs-dir` (the agent input folder),
+each by the `file_name` in the manifest. The names are unique; the copies of the
+raw and trimmed bundle and of the modelled and joint bundle carry the distinct
+names of the manifest. Only their sha256 is in git. The calibration is derived
+from the private installation snapshot and is never committed.
+
+The joint bundle (EV column 0) is an input that the person supplying the inputs
+prepares; `run` does not create it.
+
+Check the inputs against the manifest:
+
+```
+python scripts/benchmark_fixed.py verify --inputs-dir /path/to/inputs
+```
+
+`manifest-hash` prints the canonical hash of the manifest:
+
+```
+python scripts/benchmark_fixed.py manifest-hash --manifest benchmarks/fixed-2026/manifest.json
+```
+
+## How to run
+
+1. Fetch the archived harness tag in a fresh repository (the tag is not in the
+   project clone; the date is only part of the tag name):
+
+   ```
+   git init /scratch/harness
+   cd /scratch/harness
+   git fetch --depth 1 <repo url> refs/tags/archive/benchmark-2026-final-20261229
+   git checkout FETCH_HEAD
+   ```
+
+2. Apply the calibration pin edit, in scratch only: replace the old canonical
+   calibration hash by the calibration hash of the manifest in
+   `benchmarks/2026-under-2027/results/MANIFEST.md` and
+   `benchmarks/2026-under-2027/scripts/calibration_source.py` (`sed -i`). `run`
+   checks that `git diff` of that checkout hashes to `pin_patch_sha256` of the
+   manifest.
+3. Create a separate planner checkout of the release (the tag repository does
+   not contain it).
+4. Run the benchmark:
+
+   ```
+   python scripts/benchmark_fixed.py run \
+     --inputs-dir /path/to/inputs \
+     --harness-dir /scratch/harness \
+     --planner-ref <release tag or commit> \
+     --planner-repo /path/to/planner-checkout \
+     --work-dir /scratch/bench-work \
+     --history benchmarks/fixed-2026/history.jsonl
+   ```
+
+5. Read the history file: the new row has the version, the commit, the manifest
+   hash, the results per strategy and `runtime_s`.
+
+## Manifest versioning and tariffs
+
+The tariff hashes in a manifest are recorded per baseline version (beta.113 and
+beta.117 differ in the registry files yet gave identical results). They are
+checked against the blobs at those commits, never against the live files, so
+ordinary tariff updates do not touch the manifest.
+
+When the benchmark is to use different tariff data (for example definitive 2027
+supplier tariffs), a new calibration, another period or another harness commit,
+create a NEW manifest version: `fixed-2026-v2`, a new file next to the old one,
+with its own baseline. The old manifest and its history rows are never
+overwritten.
+
+A tariff value that cannot be re-confirmed never turns a confirmed profile into
+an unconfirmed one.
+
+## Limits
+
+The benchmark replays only the optimizer, not the execution layer or the wear
+derivation of the product. 113 equals 117 here by design.
+
+## Privacy
+
+The repository is public. Never commit the private inputs, the calibration, or
+values derived from the installation. Git holds the manifest hashes and
+aggregate results only. See `tests/test_repo_privacy_guard.py`
+([guard test](../../tests/test_repo_privacy_guard.py)).

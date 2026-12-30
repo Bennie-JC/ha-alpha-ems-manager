@@ -7,6 +7,7 @@ one field, so the real read-back (``_staged_write_landed``) decides the result.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -29,6 +30,7 @@ from .dispatch_labels import STANDARD_MODE_LABELS
 from .fakes import FakeAlphaEss
 
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
+_SETTLE_S = 0.123
 FIELDS = (DISPATCH_MODE_SELECT, DISPATCH_POWER, DISPATCH_CUTOFF_SOC, DISPATCH_DURATION)
 
 
@@ -41,17 +43,53 @@ def _steps():
     )
 
 
-def _rig(hass: HomeAssistant, monkeypatch, *, drop: str | None, drops: int):
-    """Return a bare coordinator whose writer drops ``drop`` ``drops`` times."""
+def _rig(
+    hass: HomeAssistant,
+    monkeypatch,
+    *,
+    drop: str | None,
+    drops: int,
+    settle: bool | None = None,
+    late: bool = False,
+):
+    """Return a bare coordinator whose writer drops ``drop`` ``drops`` times.
+
+    ``settle`` sets ``dispatch_readback_settle`` (None leaves the key absent).
+    With ``late`` a dropped step is applied when the patched settle sleep runs,
+    like a helper that updates late.
+    """
     FakeAlphaEss(hass)
     coord = object.__new__(coord_mod.AlphaEmsCoordinator)
     coord.hass = hass
     coord._schedule_options = None
     coord.config = SimpleNamespace(dry_run=False, serialize_control_writes=False)
+    if settle is not None:
+        coord.config.dispatch_readback_settle = settle
     coord.own_contexts = None
     coord._executing_intent = lambda: None
     coord._send_failure = None
-    state = {"sends": 0, "dropped": 0}
+    state = {"sends": 0, "dropped": 0, "sleeps": 0, "pending": []}
+
+    async def call(step):
+        data = {"entity_id": step.entity_id}
+        if step.option is not None:
+            data["option"] = step.option
+        elif step.value is not None:
+            data["value"] = step.value
+        await hass.services.async_call(step.domain, step.service, data, blocking=True)
+
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(delay, *args, **kwargs):
+        if delay != _SETTLE_S:
+            return await real_sleep(delay, *args, **kwargs)
+        state["sleeps"] += 1
+        pending, state["pending"] = state["pending"], []
+        for step in pending:
+            await call(step)
+
+    monkeypatch.setattr(coord_mod, "DISPATCH_READBACK_SETTLE_S", _SETTLE_S)
+    monkeypatch.setattr(coord_mod.asyncio, "sleep", fake_sleep)
 
     async def write(hass_, steps, **_kwargs):
         state["sends"] += 1
@@ -60,15 +98,10 @@ def _rig(hass: HomeAssistant, monkeypatch, *, drop: str | None, drops: int):
             state["dropped"] += 1
         for step in steps:
             if lose and step.entity_id == drop:
+                if late:
+                    state["pending"].append(step)
                 continue
-            data = {"entity_id": step.entity_id}
-            if step.option is not None:
-                data["option"] = step.option
-            elif step.value is not None:
-                data["value"] = step.value
-            await hass_.services.async_call(
-                step.domain, step.service, data, blocking=True
-            )
+            await call(step)
 
     monkeypatch.setattr(coord_mod, "async_execute", write)
     return coord, state
@@ -457,3 +490,117 @@ def test_warning_summary_names_fields_expected_and_read() -> None:
 )
 def test_warning_summary_without_usable_record_is_none(records) -> None:
     assert coord_mod.AlphaEmsCoordinator._readback_mismatch_summary(records) is None
+
+
+# --- dispatch_readback_settle (#5078) ---------------------------------------
+
+
+async def test_off_a_late_duration_is_resent_once_and_recorded(
+    hass, monkeypatch
+) -> None:
+    coord, state = _rig(
+        hass, monkeypatch, drop=DISPATCH_DURATION, drops=1, settle=False, late=True
+    )
+    landed = await coord._async_send_locked(
+        _steps(), now=NOW, verify=const.EXECUTION_VERIFY_DISPATCH_FIELDS
+    )
+    assert landed is True
+    assert state["sends"] == 2
+    assert state["sleeps"] == 0
+    assert [e["attempt"] for e in coord.readback_mismatches] == [1]
+
+
+async def test_off_a_field_that_never_updates_warns_after_one_retry(
+    hass, monkeypatch
+) -> None:
+    coord, state = _rig(
+        hass, monkeypatch, drop=DISPATCH_DURATION, drops=5, settle=False
+    )
+    landed = await coord._async_send_locked(
+        _steps(), now=NOW, verify=const.EXECUTION_VERIFY_DISPATCH_FIELDS
+    )
+    assert landed is False
+    assert state["sends"] == 2
+    assert state["sleeps"] == 0
+    assert [e["attempt"] for e in coord.readback_mismatches] == [1, 2]
+
+
+async def test_on_a_late_duration_needs_no_resend_and_records_nothing(
+    hass, monkeypatch
+) -> None:
+    coord, state = _rig(
+        hass, monkeypatch, drop=DISPATCH_DURATION, drops=1, settle=True, late=True
+    )
+    landed = await coord._async_send_locked(
+        _steps(), now=NOW, verify=const.EXECUTION_VERIFY_DISPATCH_FIELDS
+    )
+    assert landed is True
+    assert state["sends"] == 1
+    assert state["sleeps"] == 1
+    assert coord.readback_mismatches == []
+    assert coord.readback_mismatch_counts == {}
+
+
+async def test_on_a_field_that_never_updates_sends_twice_and_warns(
+    hass, monkeypatch
+) -> None:
+    coord, state = _rig(hass, monkeypatch, drop=DISPATCH_DURATION, drops=5, settle=True)
+    landed = await coord._async_send_locked(
+        _steps(), now=NOW, verify=const.EXECUTION_VERIFY_DISPATCH_FIELDS
+    )
+    assert landed is False
+    assert state["sends"] == 2
+    assert state["sleeps"] == 2  # at most one per attempt
+    assert coord._send_failure is not None
+    # Exactly one record per failed attempt, never two for the same attempt.
+    assert [e["attempt"] for e in coord.readback_mismatches] == [1, 2]
+    assert coord.readback_mismatch_counts == {"duration": 2}
+
+
+async def test_on_both_attempts_failing_never_marks_the_retry_landed(
+    hass, monkeypatch
+) -> None:
+    # The passive (record=False) attempt-2 check fails too; it must not flag
+    # the attempt-1 record as retried (#5095 next to #5078).
+    coord, state = _rig(hass, monkeypatch, drop=DISPATCH_DURATION, drops=5, settle=True)
+    landed = await coord._async_send_locked(
+        _steps(), now=NOW, verify=const.EXECUTION_VERIFY_DISPATCH_FIELDS
+    )
+    assert landed is False
+    assert state["sleeps"] == 2
+    assert [e["attempt"] for e in coord.readback_mismatches] == [1, 2]
+    assert [e["retry_landed"] for e in coord.readback_mismatches] == [False, False]
+
+
+async def test_on_a_healthy_write_never_sleeps(hass, monkeypatch) -> None:
+    coord, state = _rig(hass, monkeypatch, drop=None, drops=0, settle=True)
+    landed = await coord._async_send_locked(
+        _steps(), now=NOW, verify=const.EXECUTION_VERIFY_DISPATCH_FIELDS
+    )
+    assert landed is True
+    assert (state["sends"], state["sleeps"]) == (1, 0)
+
+
+@pytest.mark.parametrize("settle", [None, False, True])
+async def test_the_step_set_never_writes_forbidden_registers(
+    hass, monkeypatch, settle
+) -> None:
+    sent: list = []
+    coord, _state = _rig(
+        hass, monkeypatch, drop=DISPATCH_DURATION, drops=5, settle=settle
+    )
+    inner = coord_mod.async_execute
+
+    async def spy(hass_, steps, **kwargs):
+        sent.extend(steps)
+        await inner(hass_, steps, **kwargs)
+
+    monkeypatch.setattr(coord_mod, "async_execute", spy)
+    await coord._async_send_locked(
+        _steps(), now=NOW, verify=const.EXECUTION_VERIFY_DISPATCH_FIELDS
+    )
+    blob = " ".join(str(step) for step in sent).lower()
+    for register in ("0x0712", "0x084f", "0x0850"):
+        assert register not in blob
+    cutoffs = {step.value for step in sent if step.entity_id == DISPATCH_CUTOFF_SOC}
+    assert cutoffs == {40}

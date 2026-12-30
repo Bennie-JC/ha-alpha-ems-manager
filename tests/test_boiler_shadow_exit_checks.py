@@ -115,6 +115,35 @@ def test_comfort_minutes_unknown_no_source() -> None:
     assert check["evidence"] == {"reason": "no_source"}
 
 
+def _comfort_day(covered: float, below: float = 0.0, elapsed: float = 86400.0):
+    return {"covered_s": covered, "below_s": below, "elapsed_s": elapsed}
+
+
+def test_comfort_ok_missing_unknown() -> None:
+    ok = m.comfort_check([_comfort_day(86400)] * 7)
+    assert ok["status"] == "ok"
+    assert ok["evidence"]["minutes_below_t_min"] == 0.0
+    low = m.comfort_check([_comfort_day(86400, 600)] * 7)
+    assert low["status"] == "missing"
+    assert low["evidence"]["minutes_below_t_min"] == 70.0
+
+
+def test_comfort_coverage_boundary_080() -> None:
+    at = m.comfort_check([_comfort_day(80, 0, 100)])
+    assert at["status"] == "ok"
+    under = m.comfort_check([_comfort_day(79, 0, 100)])
+    assert under["status"] == "unknown"
+    assert under["evidence"]["reason"] == "insufficient_coverage"
+    assert under["evidence"]["coverage"] == 0.79
+
+
+def test_comfort_legacy_and_empty_days_are_insufficient() -> None:
+    legacy = m.comfort_check([_comfort_day(None, None)])  # type: ignore[arg-type]
+    assert legacy["evidence"]["reason"] == "insufficient_coverage"
+    assert m.comfort_check([])["evidence"]["reason"] == "insufficient_coverage"
+    assert m.comfort_check(None)["evidence"] == {"reason": "no_source"}
+
+
 def test_build_fixed_order_and_json() -> None:
     checks = m.build_boiler_shadow_exit_checks(
         settlement_days=None,
@@ -195,3 +224,37 @@ async def test_payload_legionella_unknown_without_attribution(
     check = _by_name(payload["boiler_shadow_exit_checks"])["legionella_under_ems"]
     assert check["status"] == "unknown"
     assert check["evidence"]["reason"] == "attribution_not_recorded"
+
+
+def test_diagnostics_passes_report_attribution_to_the_check(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager import diagnostics as d
+
+    last = (NOW - timedelta(days=1)).isoformat()
+    monkeypatch.setattr(d, "boiler_legionella_due_in_horizon", lambda *a: False)
+    monkeypatch.setattr(d, "entry_options", lambda c: {})
+    monkeypatch.setattr(d.dt_util, "utcnow", lambda: NOW)
+    for planned, status in ((True, "ok"), (False, "missing"), (None, "unknown")):
+        report = {"last_cycle": last, "planned_by_ems": planned}
+        monkeypatch.setattr(d, "boiler_legionella_report", lambda *a, r=report: r)
+        rows = d._boiler_shadow_exit_checks(None, None, {})
+        assert _by_name(rows)["legionella_under_ems"]["status"] == status
+
+
+def test_writer_never_ran_says_no_write_was_attempted() -> None:
+    never = m.setpoint_readback_check({"last_written_c": None, "last_status": None})
+    assert never["evidence"]["reason"] == "writer_never_ran"
+    assert never["evidence"]["detail"] == "no write was attempted yet"
+    written = m.setpoint_readback_check(
+        {"last_written_c": 55.0, "last_status": "written"}
+    )
+    assert "detail" not in written["evidence"]
+
+
+def test_other_writer_from_recorded_windows_0_1_and_repeated() -> None:
+    """#4905: the status follows the recorded 7-day history."""
+    own = {"yield_until": None}
+    assert m.other_writer_check(own, NOW, 0)["status"] == "ok"
+    one = m.other_writer_check(own, NOW, 1)
+    assert (one["status"], one["evidence"]["yield_windows_7d"]) == ("missing", 1)
+    many = m.other_writer_check(own, NOW, 5)
+    assert (many["status"], many["evidence"]["yield_windows_7d"]) == ("missing", 5)

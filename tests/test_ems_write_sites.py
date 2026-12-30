@@ -39,6 +39,7 @@ STORE_MODULES = {
     "ems_evidence_store.py",
     "ems_quarter_store.py",
     "ems_decision_day_store.py",
+    "ems_hold_gate_comparison_store.py",
     "ems_finance_day_store.py",
     "ems_shadow_log_store.py",
     "ems_purchase_value_store.py",

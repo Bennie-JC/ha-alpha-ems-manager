@@ -334,3 +334,45 @@ async def test_failing_open_run_accessor_never_raises(hass: Any) -> None:
     coordinator.ev_open_run = _boom
     _record(coordinator)
     assert not [r for r in log.rows if r["c"] == "ev_q"]
+
+
+# --- simultaneity fields (#4906) ---------------------------------------------
+
+
+async def _sim_row(hass: Any, options: dict[str, Any], **trace_kw: Any) -> Any:
+    store = EmsEvidenceStore(hass, "e", now=lambda: T0)
+    await store.async_load()
+    log = ShadowLogStore(hass, "e")
+    await log.async_load()
+    coordinator = _coordinator(store, log)
+    record = coordinator.store.days[DAY]
+    record.ev = [None] * 96
+    record.grid_import = [None] * 96
+    record.ev[FIRST] = 1.0
+    record.grid_import[FIRST] = 3.0  # kWh in a quarter = 12 kW
+    coordinator.entry = SimpleNamespace(data={}, options=options)
+    ShadowRunner()._record_closed_quarter(coordinator, _trace(**trace_kw), UTC)
+    (row,) = log.rows
+    return row
+
+
+async def test_boiler_row_gets_flags_and_peak_over_the_connection_limit(
+    hass: Any,
+) -> None:
+    # 16 A x 3 phases x 230 V = 11.04 kW; 12 kW peak is over it.
+    row = await _sim_row(hass, {"grid_connection_a_per_phase": 16})
+    assert (row["ev"], row["bgc"], row["gp"], row["ocl"]) == (True, True, 12.0, True)
+    row = await _sim_row(hass, {"grid_connection_a_per_phase": 25})
+    assert row["ocl"] is False and row["gp"] == 12.0
+
+
+async def test_option_unset_gives_null_over_connection_limit(hass: Any) -> None:
+    row = await _sim_row(hass, {})
+    assert row["ocl"] is None and row["gp"] == 12.0 and row["ev"] is True
+
+
+async def test_discharging_battery_is_not_grid_charging(hass: Any) -> None:
+    row = await _sim_row(hass, {}, measured_battery_kwh=-0.4)
+    assert row["bgc"] is False
+    row = await _sim_row(hass, {}, measured_battery_kwh=None)
+    assert row["bgc"] is None

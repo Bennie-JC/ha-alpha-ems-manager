@@ -313,6 +313,7 @@
           "allow_grid_charging": "Allow buying from the grid",
           "allow_battery_export": "Allow selling from the battery",
           "dwell_run_shift": "Shift short charge runs earlier",
+          "financial_hold_between_charges": "Hold between charges: write held SoC",
           "battery_investment_eur": "Battery investment (gross)",
           "battery_subsidy_eur": "Subsidy received",
           "battery_expected_life_cycles": "Battery expected life (cycles)",
@@ -349,6 +350,7 @@
           "allow_grid_charging": "Lets the plan buy grid energy for the battery in cheap hours. Off by default. Own solar needs no permission.",
           "allow_battery_export": "Lets the plan sell stored energy to the grid. Off by default. It only sells if the price beats its value to your home.",
           "dwell_run_shift": "A cut charge run may start a quarter earlier to keep its energy. Costs a quarter of earlier charging. Default off.",
+          "financial_hold_between_charges": "Write the held SoC during a hold between two charges, not the remembered level. Gates still apply. Default on.",
           "battery_investment_eur": "Battery cost in euros before subsidy. Optional. Feeds the wear cost, not the dispatch directly.",
           "battery_subsidy_eur": "Subsidy received, in euros. Subtracted from the investment. Feeds the wear cost, not the dispatch.",
           "battery_expected_life_cycles": "Technical life in full cycles. Default 10000. Wins over the legacy warranty cycles. Warranty terms stay.",
@@ -834,6 +836,7 @@
           "managed_backup_reserve": "Managed backup reserve (off by default)",
           "inverter_guards_reserve": "Release hold if inverter guards reserve",
           "hold_value_worthy": "Hold value counts (off by default)",
+          "hold_value_cumulative": "Cumulative hold value (off by default)",
           "write_budget_constraint": "Write budget in plan (off by default)",
           "quarter_handover_continues": "Quarter hand-over (on by default)",
           "planned_action_follows_model": "Planned action follows the model",
@@ -897,6 +900,7 @@
           "managed_backup_reserve": "Let the integration manage the inverter's backup reserve from its reserve level. Needs the probe hub. Not active yet: nothing is written, the intended action only shows in diagnostics.",
           "inverter_guards_reserve": "Release the EMS reserve hold while the inverter's own backup reserve guards it (armed, fresh read-back equals the target, no mismatch, no write pending). Otherwise, or off, the hold stays.",
           "hold_value_worthy": "Let the value of holding the reserve count when deciding whether a hold may take the last raise slot of the day. The daily write budget, the 15-minute spacing and the flash limits stay as they are.",
+          "hold_value_cumulative": "Count the deliverable energy once over the whole hold run, not in every quarter, for the write gate and worthy test. Old and corrected values are always shown side by side.",
           "evening_hold_probe": "Shadow only: after each plan, solve the problem four more times (variants) and record the numbers in the diagnostics. Applies nothing. Four extra solves per run.",
           "planner_variant_shadow": "Shadow only: after each plan, solve once per registered variant and record numbers in the diagnostics. Applies nothing. One extra solve per variant.",
           "write_budget_constraint": "Forbid holds the daily write budget cannot carry out and plan once more (2 solves at most). Reserve floor and inverter cutoff stay.",
@@ -1006,11 +1010,14 @@
           "execution_single_authority": "Execution: single plan authority",
           "execution_stop_on_live_hold": "Execution: stop on a live hold",
           "execution_stop_wait_dispatch_inactive": "Execution: stop waits for dispatch end",
+          "dispatch_readback_settle": "Dispatch: settle before read-back retry",
           "execution_post_stop_peak_shadow": "Execution: post-stop peak shadow",
           "execution_hold_after_charge_stop": "Execution: hold after charge stop",
           "execution_open_row_refresh": "Execution: refresh open quarter row",
+          "export_running_quarter_row": "Execution: running quarter export row",
           "deadman_review_after_stop_guard": "Execution: dead-man review stop guard",
           "execution_safe_start_order": "Execution: safe start order",
+          "boiler_release_on_gate_close": "Boiler: restore base on permit close",
           "plan_quarter_start_soc_anchor": "Plan: anchor to quarter-start SoC",
           "plan_charge_keep_min_price_advantage": "Plan: keep a charging quarter",
           "airco_devices": "Airco devices"
@@ -1025,11 +1032,14 @@
           "execution_single_authority": "On by default; off restores the frozen-plan behaviour (the frozen plan is not updated).",
           "execution_stop_on_live_hold": "Off by default. When on, a live hold stops a running own charge or export row.",
           "execution_stop_wait_dispatch_inactive": "On by default. When on, an own stop defers its cleanup writes until Dispatch Start reads 0.",
+          "dispatch_readback_settle": "Off by default. When on, a dispatch read-back mismatch waits about 1 s and re-reads before the step set is resent.",
           "execution_post_stop_peak_shadow": "On by default. When on, records battery and grid peaks in the 30 s after an own stop in diagnostics. Records only.",
           "execution_hold_after_charge_stop": "Off by default. Arms the hold right after a charge stop before a hold. Better self-consumption is the planner's call.",
           "execution_open_row_refresh": "Off by default. Open quarter row follows the LP plan view while no power is written. Needs single authority.",
+          "export_running_quarter_row": "On by default (emergency switch). The running quarter exports its planned row while no power is written.",
           "deadman_review_after_stop_guard": "On by default. A rest value after a stop, or an inactive dispatch, is not a failed short dead-man.",
           "execution_safe_start_order": "Off by default. Plumbing only for now: nothing reads it yet, so the writes are unchanged.",
+          "boiler_release_on_gate_close": "Off by default. Closing the boiler permit sends one restore to base if the EMS left a higher setpoint.",
           "plan_quarter_start_soc_anchor": "Off by default. Reserved for a later plan-start fix (quarter-start SoC); it changes nothing yet.",
           "plan_charge_keep_min_price_advantage": "EUR/kWh, 0.0 = off (default). Keeps a charging quarter for a smaller price gain. Suggested: 0.005.",
           "airco_devices": "The airco devices (with a climate entity) that may receive a setpoint. Optional; without any nothing is sent."
@@ -1076,6 +1086,7 @@
           "airco_heat_below_c": "Heat below outdoor temperature",
           "airco_cool_above_c": "Cool above outdoor temperature",
           "weather_load_enabled": "Weather load (only once proven better)",
+          "weather_load_add_back_flex": "Weather load: add back flex roles",
           "weather_entity": "Weather entity (optional)",
           "weather_fallback_entity": "Second weather entity (optional)",
           "clear_airco_outdoor_temperature_entity": "Clear: Airco outdoor temperature entity",
@@ -1091,6 +1102,7 @@
           "airco_heat_below_c": "The airco heats when the outdoor temperature is below this value (default 14 °C).",
           "airco_cool_above_c": "The airco cools above this outdoor temperature (default 18 °C). Not below the heating value; in between it is idle.",
           "weather_load_enabled": "Used only after it proved better than learned load; shadow-scored until then. Off = shadow only.",
+          "weather_load_add_back_flex": "Off by default. On: unmodelled airco/deferrable energy joins the weather load; may change the plan.",
           "weather_entity": "Primary weather entity for the temperature forecast. Forecasts older than 3 h (hourly) or 12 h (daily) are ignored.",
           "weather_fallback_entity": "Optional second weather entity, used when the primary has no usable forecast. Else the last stored forecast is used.",
           "clear_airco_outdoor_temperature_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
@@ -1335,6 +1347,7 @@
         "plan_not_available": "There is no current plan to take this value from.",
         "not_planned": "Nothing is planned for this period.",
         "not_connected": "No car is connected, so there is no EV plan.",
+        "charger_no_data": "The EV charger delivers no usable data, so there is no EV plan.",
         "ev_shadow_only": "EV charging is only planned in shadow mode, so the live plan holds no EV need. See the EV charge plan sensor.",
         "recognition_not_ok": "The shadow joint plan was skipped because the EV charging pattern is not recognised reliably yet, so there is no destination to explain.",
         "no_ev_spec": "The shadow joint plan was skipped because no EV charger specification is known, so there is no destination to explain.",
@@ -1346,6 +1359,7 @@
         "legionella_unreachable": "The boiler cannot reach the legionella temperature within the planning horizon, so the boiler is not planned.",
         "no_health_check_yet": "The health checks have not run yet.",
         "no_period_applied": "No supplier period has been applied yet, so there is no update time to show.",
+        "no_airco_history": "No measured airco energy is available yet, so there is no airco expectation.",
         "pattern_unreliable": "The charging history is too short or too irregular to expect a value.",
         "first_day_in_progress": "The first day is still in progress, so there is no complete value yet.",
         "sealing_pending": "Finalised days exist, but the net return has not sealed one yet; the next day is sealed after the next day change.",
@@ -1359,7 +1373,7 @@
         "battery_investment_not_configured": "No battery investment is set and the option to require one is on, so there is no return or payback to show.",
         "no_investment_configured": "No investment amount is configured, so there is no return to show.",
         "no_realised_benefit": "No benefit has been realised yet, so there is no payback to show.",
-        "no_realised_source": "This device has no registered realised-benefit source yet (the boiler is in shadow mode, where its settlement is not a saving), so there is no payback to show.",
+        "no_realised_source": "This device has no registered realised-benefit source yet (for example a device in shadow mode, where its settlement is not a saving), so there is no payback to show.",
         "insufficient_history": "Fewer than 30 complete days of measured return are available, so there is no payback to show yet."
       }
     },
@@ -2002,6 +2016,14 @@
           "input_problem": "Missing or invalid input"
         }
       },
+      "ev_connection_status": {
+        "name": "EV connection status",
+        "state": {
+          "connected": "Connected",
+          "not_connected": "Not connected",
+          "no_data": "Charger delivers no data"
+        }
+      },
       "ev_status": {
         "name": "EV Status",
         "state": {
@@ -2417,6 +2439,12 @@
       },
       "expected_ev_tomorrow": {
         "name": "Expected EV charging tomorrow"
+      },
+      "expected_airco_today": {
+        "name": "Expected airco consumption today"
+      },
+      "expected_airco_tomorrow": {
+        "name": "Expected airco consumption tomorrow"
       },
       "expected_pv": {
         "name": "Expected PV"

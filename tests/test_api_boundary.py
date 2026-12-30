@@ -205,7 +205,10 @@ def test_an_out_of_range_interval_index_is_never_silently_accepted() -> None:
     }
     # ems_runner joined in #3909 (a3e162d) to index the planned boiler kWh per
     # quarter; it never records measured intervals, only the coordinator does.
-    assert users == {"coordinator", "ems_runner"}
+    # diagnostics joined in #4992 (3ccd3ec) as the index_of callback of the
+    # per-site PV forecast view; pv_forecast._map_one_site discards any index
+    # outside 0 <= index < interval_count, so it never records an interval.
+    assert users == {"coordinator", "diagnostics", "ems_runner"}
     coordinator_source = (COMPONENT_DIR / "coordinator.py").read_text(encoding="utf-8")
     assert "REJECT_INTERVAL_OUT_OF_RANGE" in coordinator_source
     assert "if not record.record_interval(" in coordinator_source

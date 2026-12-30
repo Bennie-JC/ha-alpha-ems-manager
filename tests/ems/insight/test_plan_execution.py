@@ -292,6 +292,7 @@ def test_signed_bias_and_summary_keys() -> None:
         "executed_basis",
         "hold_divergence",
         "hold_leak",
+        "hold_discharge_commanded",
         "daily_not_executed",
     }
     assert summary["mean_signed_bias_kwh"] == pytest.approx(-0.5, abs=0.02)
@@ -1483,3 +1484,175 @@ def test_modelled_hold_is_counted_as_a_hold_leak_only_with_the_option_off(
     ((action, kwh),) = _modelled_rows(monkeypatch, option, [-0.40])
     quarter = _leak(action=action, planned=kwh, kwh=-0.40).traces[-1]
     assert (hold_leak_kwh(action, quarter) is not None) is leaks
+
+
+# --- hold_discharge_commanded (commanded hold quarters that discharged) -------
+
+
+def _commanded(
+    command=True, action="hold", active=False, kwh=-0.4, reserve=10.0, soc=(69.0, 67.0)
+):
+    trace = pe.PlanExecutionTrace()
+    slot = T0
+    trace.plan(slot, 0.0, no_command=not command, action=action, price=0.3)
+    if command:
+        trace.command(slot, 1.0)
+    for at, pct in ((slot, soc[0]), (slot + pe.QUARTER, soc[1])):
+        trace.sample(
+            at, 0.0, 1000.0, soc_pct=pct, reserve_pct=reserve, hold_active=active
+        )
+    trace.resolve(slot, -1.6, kwh, "integrated", None, 1.0, 1.6)
+    return trace
+
+
+def _commanded_count(trace):
+    day = trace.hold_discharge_commanded()["days"].get(T0.date().isoformat())
+    return 0 if day is None else day["count"]
+
+
+def test_commanded_hold_discharge_is_recorded_and_hold_leak_stays_empty() -> None:
+    trace = _commanded()
+    block = trace.summary()["hold_discharge_commanded"]
+    day = block["days"][T0.date().isoformat()]
+    assert day["count"] == 1 and day["kwh_lost_total"] == pytest.approx(0.4)
+    assert day["quarters"][0]["price_eur_kwh"] == 0.3
+    assert block["kwh_threshold"] == HOLD_LEAK_KWH_THRESHOLD
+    assert _flagged(trace) == 0
+
+
+def test_no_command_hold_leak_is_not_in_the_commanded_record() -> None:
+    trace = _commanded(command=False)
+    assert _flagged(trace) == 1 and _commanded_count(trace) == 0
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"action": "self_consume"},
+        {"active": True},
+        {"active": None},
+        {"kwh": 0.4},
+        {"kwh": -0.05},
+        {"reserve": None},
+        {"soc": (11.0, 10.5)},
+    ],
+)
+def test_commanded_hold_discharge_gates(kwargs) -> None:
+    assert _commanded_count(_commanded(**kwargs)) == 0
+
+
+def test_window_commanded_counts_complete_windows_only() -> None:
+    slots = [T0, T0 + pe.QUARTER]
+    trace = _wl_trace_obj(slots)
+    q = _wl_leak(slots[1], 0.3)
+    trace._hold_commanded[T0.date()] = [q]
+    got = trace.window_commanded(T0.isoformat(), (T0 + 2 * pe.QUARTER).isoformat())
+    assert got.complete and got.quarters == ((slots[1].isoformat(), 0.3, None),)
+    empty = trace.window_commanded(T0.isoformat(), slots[1].isoformat())
+    assert empty.complete and empty.quarters == ()
+    late = trace.window_commanded(T0.isoformat(), (T0 + 3 * pe.QUARTER).isoformat())
+    assert not late.complete and late.reason == pe.REASON_WINDOW_UNRESOLVED
+
+
+def _commanded_adj(kwh, source, over, price=0.3):
+    trace = PlanExecutionTrace()
+    trace.plan(T0, 0.0, no_command=False, action="hold", price=price)
+    trace.command(T0, 1.0)
+    for at, pct in ((T0, 69.0), (T0 + pe.QUARTER, 67.0)):
+        trace.sample(at, 0.0, 1000.0, soc_pct=pct, reserve_pct=40.0, hold_active=False)
+    trace.resolve(
+        T0,
+        -1.6,
+        kwh,
+        source,
+        None,
+        1.0,
+        1.6,
+        over_limit=(
+            (1, over, 0.0, 11000.0, None)
+            if over is not None
+            else (None, None, None, None, "raw_coverage_low")
+        ),
+    )
+    return trace
+
+
+@pytest.mark.parametrize(
+    ("kwh", "source", "over", "lost", "excluded", "adjustment"),
+    [
+        (-0.3, "integrated", 0.05, 0.25, 0.05, "applied"),
+        (-0.12, "integrated", 0.12, None, None, None),  # adjusted loss 0
+        (-0.3, "integrated", 0.5, None, None, None),  # clamped to 0
+        (-0.3, "counter", 0.2, 0.3, 0.0, "counter_basis"),
+        (-0.3, "integrated", None, 0.3, 0.0, "no_over_limit_data"),
+    ],
+)
+def test_commanded_hold_discharge_excludes_over_limit_energy(
+    kwh, source, over, lost, excluded, adjustment
+) -> None:
+    trace = _commanded_adj(kwh, source, over)
+    day = trace.hold_discharge_commanded()["days"].get(T0.date().isoformat())
+    assert _flagged(trace) == 0
+    if lost is None:
+        assert day is None
+        return
+    (q,) = day["quarters"]
+    assert q["kwh_lost"] == pytest.approx(lost)
+    assert q["kwh_excluded"] == pytest.approx(excluded)
+    assert q["adjustment"] == adjustment
+    assert day["kwh_excluded_total"] == pytest.approx(excluded)
+
+
+def test_commanded_hold_discharge_keeps_an_unknown_price_as_none() -> None:
+    trace = _commanded_adj(-0.3, "counter", None, price=None)
+    (q,) = trace.hold_discharge_commanded()["days"][T0.date().isoformat()]["quarters"]
+    assert q["price_eur_kwh"] is None
+    window = trace.window_commanded(T0.isoformat(), (T0 + pe.QUARTER).isoformat())
+    assert window.complete and window.quarters == ((T0.isoformat(), 0.3, None),)
+
+
+def _solved_quarter(actions: list[str | None]) -> tuple[_Metered, QuarterTrace]:
+    trace = _Metered()
+    for action in actions:
+        trace.plan(T0, 0.0, no_command=True, import_kwh=0.5, action=action)
+    for m in range(15):
+        trace.sample(T0 + timedelta(minutes=m), 2000.0, 0.0, grid_import_w=0.0)
+    trace.close(T0 + timedelta(minutes=15))
+    return trace, trace.traces[-1]
+
+
+def test_first_action_and_solve_count_after_a_replan() -> None:
+    trace, quarter = _solved_quarter(["charge", "hold"])
+    assert quarter.first_planned_action == "charge"
+    assert quarter.planned_action == "hold"
+    assert quarter.plan_solve_count == 2
+    # the hold evidence and divergence follow the last solve, as before
+    single, single_q = _solved_quarter(["hold"])
+    assert pe.hold_leak_evidence("hold", quarter) == pe.hold_leak_evidence(
+        "hold", single_q
+    )
+    assert trace.hold_divergence() == single.hold_divergence()
+    assert trace.hold_leak() == single.hold_leak()
+
+
+def test_single_solve_has_count_one_and_equal_first_action() -> None:
+    _, quarter = _solved_quarter(["hold"])
+    assert quarter.plan_solve_count == 1
+    assert quarter.first_planned_action == quarter.planned_action == "hold"
+
+
+def test_three_solves_keep_the_first_action() -> None:
+    _, quarter = _solved_quarter(["charge", "hold", "discharge"])
+    assert quarter.first_planned_action == "charge"
+    assert quarter.planned_action == "discharge"
+    assert quarter.plan_solve_count == 3
+
+
+def test_quarter_without_record_has_no_first_action_or_count() -> None:
+    trace = PlanExecutionTrace()
+    for m in range(15):
+        trace.sample(T0 + timedelta(minutes=m), 2000.0, 0.0)
+    trace.close(T0 + timedelta(minutes=15))
+    if trace.traces:
+        assert trace.traces[-1].first_planned_action is None
+        assert trace.traces[-1].plan_solve_count is None

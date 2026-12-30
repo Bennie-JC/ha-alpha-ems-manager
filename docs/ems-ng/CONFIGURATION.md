@@ -67,6 +67,11 @@ features, each on its own switch and each independent of the others:
   over enough closed days. Until then it is scored in shadow and the learned load is
   used; the same applies without a temperature or enough history. Switch it off here to
   keep it in shadow only. It is skipped when the airco is modelled separately.
+- **Weather load: add back flex roles** (`weather_load_add_back_flex`, off by default):
+  adds the measured but unmodelled airco and deferrable energy back onto the weather
+  load, which otherwise leaves it out. Off keeps the series exactly as before. The
+  per-day kWh it would add is always shown in diagnostics as
+  `weather_addback_shadow_kwh_per_day`.
 - **Plan the boiler (shadow)** (`boiler_planning_enabled`), **Plan the airco
   (shadow)** (`airco_planning_enabled`) and **Plan EV charging**
   (`ev_planning_enabled`): each needs its own entities and limits on its page.

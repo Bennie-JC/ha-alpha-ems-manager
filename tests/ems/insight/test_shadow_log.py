@@ -100,3 +100,63 @@ def test_ev_q_is_the_last_component_and_a_valid_row() -> None:
     assert valid_row(row) and row["c"] == "ev_q"
     unknown = build_row(T0, "ev_q", None, None, 0.2)
     assert unknown["wk"] is None and unknown["ak"] is None and valid_row(unknown)
+
+
+# --- simultaneity fields of boiler rows (#4906) ----------------------------
+
+
+def _sim(**kw):
+    base = {
+        "ev_charging": True,
+        "battery_grid_charging": False,
+        "grid_peak_kw": 12.0,
+        "connection_limit_kw": 11.0,
+    }
+    return {**base, **kw}
+
+
+def test_boiler_row_carries_simultaneity_fields_and_expands_them() -> None:
+    row = build_row(T0, "boiler", 0.5, 0.4, 0.2, simultaneity=_sim())
+    assert (row["ev"], row["bgc"], row["gp"], row["ocl"]) == (True, False, 12.0, True)
+    assert valid_row(row)
+    out = expand(row)
+    assert out["ev_charging"] is True
+    assert out["battery_grid_charging"] is False
+    assert out["grid_peak_kw"] == 12.0
+    assert out["over_connection_limit"] is True
+
+
+def test_over_connection_limit_is_null_without_limit_or_peak() -> None:
+    no_limit = build_row(
+        T0, "boiler", 0.5, 0.4, 0.2, simultaneity=_sim(connection_limit_kw=None)
+    )
+    no_peak = build_row(
+        T0, "boiler", 0.5, 0.4, 0.2, simultaneity=_sim(grid_peak_kw=None)
+    )
+    assert no_limit["ocl"] is None and no_limit["gp"] == 12.0
+    assert no_peak["ocl"] is None and no_peak["gp"] is None
+    under = build_row(T0, "boiler", 0.5, 0.4, 0.2, simultaneity=_sim(grid_peak_kw=5.0))
+    assert under["ocl"] is False
+
+
+def test_legacy_boiler_row_loads_with_new_fields_null() -> None:
+    legacy = {"q": 1, "c": "boiler", "wk": 0.5, "ak": 0.4, "p": 0.2, "r": None}
+    assert valid_row(legacy)
+    out = expand(legacy)
+    assert out["ev_charging"] is out["battery_grid_charging"] is None
+    assert out["grid_peak_kw"] is out["over_connection_limit"] is None
+    old_keys = {k for k in out if not k.startswith(("ev_", "batt", "grid_", "over"))}
+    assert old_keys == set(expand({**legacy, "c": "climate"}))
+
+
+def test_other_components_and_rows_without_simultaneity_are_unchanged() -> None:
+    row = build_row(T0, "boiler", 0.5, 0.4, 0.2)
+    assert not {"ev", "bgc", "gp", "ocl"} & set(row)
+    assert "ev_charging" not in expand(build_row(T0, "climate", 1, 1, 1, room="a"))
+
+
+def test_bad_simultaneity_values_are_invalid_or_null() -> None:
+    row = build_row(T0, "boiler", 0.5, 0.4, 0.2, simultaneity=_sim(ev_charging=1))
+    assert row["ev"] is None
+    assert not valid_row({**row, "bgc": "yes"})
+    assert not valid_row({**row, "gp": "x"})

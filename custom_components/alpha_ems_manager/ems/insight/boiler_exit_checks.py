@@ -29,12 +29,14 @@ CHECK_COMFORT: Final = "comfort_minutes_below_t_min"
 REQUIRED_SETTLED_DAYS: Final = 7
 PLAN_TOLERANCE: Final = 0.2
 LEGIONELLA_WINDOW: Final = timedelta(days=7)
+COMFORT_MIN_COVERAGE: Final = 0.80
 
 # Plain words: the diagnostics privacy scan flags snake_case ids as tokens.
 SRC_SETTLEMENT: Final = "boiler settlement 7d"
 SRC_WRITER: Final = "boiler write state"
 SRC_OWNERSHIP: Final = "boiler ownership state"
 SRC_LEGIONELLA: Final = "boiler legionella report"
+SRC_COMFORT: Final = "boiler day record comfort counters"
 
 #: ``WriteResult.status`` values (boiler_write.py) that prove a verified write.
 _VERIFIED = frozenset({"written", "unchanged"})
@@ -128,7 +130,13 @@ def setpoint_readback_check(write_state: Any) -> dict[str, Any]:
             name, STATUS_OK, SRC_WRITER, last_status=status, last_written_c=written
         )
     if status is None and written is None:
-        return _check(name, STATUS_MISSING, SRC_WRITER, reason="writer_never_ran")
+        return _check(
+            name,
+            STATUS_MISSING,
+            SRC_WRITER,
+            reason="writer_never_ran",
+            detail="no write was attempted yet",
+        )
     if status in _FAILED:
         return _check(name, STATUS_MISSING, SRC_WRITER, last_status=status)
     return _check(
@@ -146,9 +154,9 @@ def other_writer_check(
     """Whether another writer holds or took the set-point.
 
     ``yield_windows_7d`` is the count of yield windows in the last 7 days. The
-    runner keeps only the current ``OwnershipState``, no history, so the
-    diagnostics wrapper passes ``None`` today: the check then shows an open
-    window (``missing``) but cannot prove the 7 days clean (``unknown``).
+    runner records the windows (``BoilerWriteState.yield_windows``); with
+    ``None`` the check shows an open window (``missing``) but cannot prove the
+    7 days clean (``unknown``).
     """
     name = CHECK_OTHER_WRITER
     if not isinstance(ownership, Mapping) or "yield_until" not in ownership:
@@ -190,9 +198,11 @@ def legionella_check(
 ) -> dict[str, Any]:
     """Whether the last legionella cycle ran under EMS control.
 
-    The tracker recognises a cycle from tank readings but records no planner
-    attribution, so ``planned_by_ems`` is ``None`` today and a recent cycle
-    reports ``unknown`` (``attribution_not_recorded``).
+    The tracker records per cycle whether the plan held a legionella heat-up at
+    its start (attribution by plan content, not proof of causation): ``True``
+    is ``ok``, ``False`` is ``missing``. ``None`` (plan state unavailable, or a
+    cycle stored before attribution existed) reports ``unknown``
+    (``attribution_not_recorded``).
     """
     name = CHECK_LEGIONELLA
     if not isinstance(report, Mapping) or now is None:
@@ -234,9 +244,48 @@ def legionella_check(
     )
 
 
-def comfort_check() -> dict[str, Any]:
-    """Minutes below ``t_min``: no source records it, so always unknown."""
-    return _check(CHECK_COMFORT, STATUS_UNKNOWN, "none", reason="no_source")
+def comfort_check(days: Any = None) -> dict[str, Any]:
+    """Minutes below ``t_min`` over the settled days, from the shadow counters.
+
+    ``days`` holds, per settled day, ``covered_s`` (seconds covered by accepted
+    temperature samples), ``below_s`` (the part under ``t_min``) and
+    ``elapsed_s`` (the day's length). ``None`` means no temperature sensor:
+    unknown ``no_source``. Coverage (covered over elapsed) under
+    ``COMFORT_MIN_COVERAGE`` is unknown ``insufficient_coverage``; otherwise
+    ``ok`` without minutes below ``t_min`` and ``missing`` with. Counting only.
+    """
+    if days is None:
+        return _check(CHECK_COMFORT, STATUS_UNKNOWN, "none", reason="no_source")
+    covered = below = elapsed = 0.0
+    count = 0
+    if isinstance(days, Sequence) and not isinstance(days, str | bytes):
+        for day in days:
+            if not isinstance(day, Mapping):
+                continue
+            day_elapsed = _number(day.get("elapsed_s"))
+            if day_elapsed is None or day_elapsed <= 0:
+                continue
+            count += 1
+            elapsed += day_elapsed
+            day_covered = max(0.0, _number(day.get("covered_s")) or 0.0)
+            covered += day_covered
+            below += min(max(0.0, _number(day.get("below_s")) or 0.0), day_covered)
+    coverage = covered / elapsed if elapsed > 0 else 0.0
+    evidence = {
+        "settled_days": count,
+        "coverage": round(coverage, 4),
+        "minutes_below_t_min": round(below / 60, 1),
+    }
+    if coverage < COMFORT_MIN_COVERAGE:
+        return _check(
+            CHECK_COMFORT,
+            STATUS_UNKNOWN,
+            SRC_COMFORT,
+            reason="insufficient_coverage",
+            **evidence,
+        )
+    status = STATUS_OK if below <= 0 else STATUS_MISSING
+    return _check(CHECK_COMFORT, status, SRC_COMFORT, **evidence)
 
 
 def build_boiler_shadow_exit_checks(
@@ -249,6 +298,7 @@ def build_boiler_shadow_exit_checks(
     legionella_planned_by_ems: bool | None = None,
     legionella_due_in_horizon: bool | None = None,
     yield_windows_7d: int | None = None,
+    comfort_days: Any = None,
 ) -> list[dict[str, Any]]:
     """The six checks, in a fixed order."""
     return [
@@ -262,5 +312,5 @@ def build_boiler_shadow_exit_checks(
             legionella_planned_by_ems,
             legionella_due_in_horizon,
         ),
-        comfort_check(),
+        comfort_check(comfort_days),
     ]

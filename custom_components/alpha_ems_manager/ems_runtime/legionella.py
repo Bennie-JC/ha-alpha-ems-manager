@@ -15,9 +15,16 @@ from typing import Any
 from ..const import BOILER_TEMP_RANGE_C, CONF_BOILER_TEMPERATURE_ENTITY
 from ..ems.assets.boiler_legionella import (
     LEGIONELLA_MAX_WINDOWS,
+    LEGIONELLA_MIN_C,
     LegionellaTracker,
 )
-from ..ems_runner import _temperature, ev_options
+from ..ems_runner import (
+    MAX_STEPS,
+    _boiler_build,
+    _legionella_due_steps,
+    _temperature,
+    ev_options,
+)
 from ..year_stats import read_hourly_statistics
 from .roles import read_role_w
 
@@ -56,6 +63,22 @@ def persist_legionella(coord: Any) -> None:
         )
 
 
+def plan_holds_legionella(coord: Any, now: datetime) -> bool | None:
+    """Whether the boiler plan holds the legionella due day now; None if no plan.
+
+    Same condition as the ``heat_up_reason == legionella`` attribute. Attribution
+    by plan content, not proof of causation. Never raises.
+    """
+    try:
+        inputs = _boiler_build(coord, ev_options(coord), MAX_STEPS, now, False)[1]
+        if inputs is None:
+            return None
+        tracker = coord.legionella_tracker
+        return len(_legionella_due_steps(tracker.last_cycle, now, MAX_STEPS)) > 0
+    except Exception:
+        return None
+
+
 def feed_legionella(coord: Any, now: datetime) -> None:
     """Feed one tank sample to the tracker; persist when a run closes. Never raises."""
     try:
@@ -71,7 +94,10 @@ def feed_legionella(coord: Any, now: datetime) -> None:
             return
         entities = getattr(coord, "_role_entities", {}).get("boiler")
         power = read_role_w(coord.hass, entities) if entities else None
-        if tracker.observe(now, temp, power):
+        planned: bool | None = None
+        if not tracker.run_open and temp > LEGIONELLA_MIN_C:
+            planned = plan_holds_legionella(coord, now)  # only at a run's start
+        if tracker.observe(now, temp, power, planned):
             persist_legionella(coord)
     except Exception as err:
         _LOGGER.debug("EMS legionella feed skipped (%s)", type(err).__name__)

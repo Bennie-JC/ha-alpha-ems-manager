@@ -18,6 +18,7 @@ are computed at read time by :func:`expand` and stay ``None`` when an input is
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Iterable, Mapping
 from datetime import UTC as _UTC
@@ -49,6 +50,17 @@ _REASON_ORDER = (REASON_NO_PLAN, REASON_NO_MEASURED_SERIES, REASON_NO_PRICES)
 RECENT_ROWS = 8
 
 _MINUTES_PER_DAY = 1440
+_QUARTER_MINUTES = 15
+
+#: Caps of the boiler export in diagnostics (independent of the store's own
+#: byte cap). The day cap (``const.BOILER_EXPORT_MAX_DAYS``, equal to the
+#: retention days) is passed in by the caller: insight modules import no const.
+BOILER_EXPORT_MAX_WINDOWS_PER_DAY = 12
+BOILER_EXPORT_MAX_BYTES = 24576
+
+#: Optional boolean fields of a boiler row; a row stored before they existed
+#: lacks them and reads as ``None``.
+_FLAGS = ("ev", "bgc", "ocl")
 
 
 def _number(value: Any) -> float | None:
@@ -57,6 +69,11 @@ def _number(value: Any) -> float | None:
         return None
     number = float(value)
     return round(number, 6) if math.isfinite(number) else None
+
+
+def _flag(value: Any) -> bool | None:
+    """A real bool, or None for anything else."""
+    return value if isinstance(value, bool) else None
 
 
 def quarter_minutes(slot_start: datetime) -> int:
@@ -73,8 +90,14 @@ def build_row(
     *,
     reasons: Mapping[str, str] | None = None,
     room: str | None = None,
+    simultaneity: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build one compact row; an unknown field is ``None`` and sets ``r``.
+
+    ``simultaneity`` (boiler rows) carries ``ev_charging``, ``battery_grid_charging``
+    (bool or ``None``), ``grid_peak_kw`` and ``connection_limit_kw`` (number or
+    ``None``); it stores ``ev``, ``bgc``, ``gp`` and ``ocl`` (over the connection
+    limit; ``None`` when the limit or the peak is unknown). Unknown stays ``None``.
 
     ``reasons`` maps an unknown field (``wk``, ``ak``, ``p``) to its reason code;
     an unknown field without one gets the boiler default of that field.
@@ -101,6 +124,13 @@ def build_row(
     }
     if room is not None:
         row["rm"] = room
+    if simultaneity is not None:
+        peak = _number(simultaneity.get("grid_peak_kw"))
+        limit = _number(simultaneity.get("connection_limit_kw"))
+        row["ev"] = _flag(simultaneity.get("ev_charging"))
+        row["bgc"] = _flag(simultaneity.get("battery_grid_charging"))
+        row["gp"] = peak
+        row["ocl"] = None if peak is None or limit is None else peak > limit
     return row
 
 
@@ -120,6 +150,8 @@ def valid_row(row: Any) -> bool:
             row.get(k) is None or _number(row.get(k)) is not None
             for k in ("wk", "ak", "p")
         )
+        and all(row.get(k) is None or isinstance(row.get(k), bool) for k in _FLAGS)
+        and (row.get("gp") is None or _number(row.get("gp")) is not None)
         and (row.get("r") is None or isinstance(row.get("r"), str))
         and (row.get("rm") is None or isinstance(row.get("rm"), str))
     )
@@ -149,6 +181,11 @@ def expand(row: Mapping[str, Any]) -> dict[str, Any]:
     }
     if row.get("rm") is not None:
         out["room"] = row["rm"]
+    if row.get("c") == COMPONENT_BOILER:
+        out["ev_charging"] = row.get("ev")
+        out["battery_grid_charging"] = row.get("bgc")
+        out["grid_peak_kw"] = row.get("gp")
+        out["over_connection_limit"] = row.get("ocl")
     return out
 
 
@@ -169,3 +206,82 @@ def summarise(
         "retention_days_effective": retention_days_effective,
         "recent": [expand(r) for r in rows[-RECENT_ROWS:]],
     }
+
+
+def _iso(minutes: int) -> str:
+    return datetime.fromtimestamp(minutes * 60, tz=_UTC).isoformat()
+
+
+def _window(quarters: list[Mapping[str, Any]]) -> dict[str, Any]:
+    """One merged window of consecutive boiler-on quarters (``start`` = UTC HH:MM)."""
+    kwh = sum(r["wk"] for r in quarters)
+    priced = [r for r in quarters if r.get("p") is not None]
+    priced_kwh = sum(r["wk"] for r in priced)
+    avg = (
+        round(sum(r["wk"] * r["p"] for r in priced) / priced_kwh, 6)
+        if priced_kwh > 0
+        else None
+    )
+    out: dict[str, Any] = {
+        "start": _iso(quarters[0]["q"])[11:16],
+        "quarters": len(quarters),
+        "kwh": round(kwh, 6),
+        "price": avg,
+    }
+    # P-2433 flags (ev, bgc, ocl) per window; omitted when unknown in every row.
+    for key in ("ev", "bgc", "ocl"):
+        values = [r.get(key) for r in quarters if r.get(key) is not None]
+        if values:
+            out[key] = any(values)
+    return out
+
+
+def boiler_days(
+    rows: Iterable[Mapping[str, Any]],
+    *,
+    max_days: int | None = None,
+    max_windows_per_day: int = BOILER_EXPORT_MAX_WINDOWS_PER_DAY,
+    max_bytes: int = BOILER_EXPORT_MAX_BYTES,
+) -> dict[str, Any]:
+    """Per UTC day the boiler on-moments as merged windows, kWh and price.
+
+    Read-side only. Consecutive quarters with ``wk > 0`` merge into a window;
+    the newest ``max_windows_per_day`` windows of a day are kept
+    (``windows_dropped``). Only the newest ``max_days`` days (all when None) are
+    exported and,
+    when the JSON size exceeds ``max_bytes``, the oldest days go first
+    (``days_dropped``).
+    """
+    by_day: dict[int, list[Mapping[str, Any]]] = {}
+    for row in sorted(rows, key=row_key):
+        wk = row.get("wk")
+        if row.get("c") == COMPONENT_BOILER and wk is not None and wk > 0:
+            by_day.setdefault(row["q"] // _MINUTES_PER_DAY, []).append(row)
+    days: dict[str, Any] = {}
+    for day in sorted(by_day):
+        windows: list[list[Mapping[str, Any]]] = []
+        for row in by_day[day]:
+            if windows and row["q"] - windows[-1][-1]["q"] <= _QUARTER_MINUTES:
+                windows[-1].append(row)
+            else:
+                windows.append([row])
+        kept = windows[-max_windows_per_day:] if max_windows_per_day > 0 else []
+        quarters = [r for w in windows for r in w]
+        label = _iso(day * _MINUTES_PER_DAY)[:10]
+        days[label] = {
+            "on_quarters": len(quarters),
+            "kwh": round(sum(r["wk"] for r in quarters), 6),
+            "windows": [_window(w) for w in kept],
+            "windows_dropped": len(windows) - len(kept),
+        }
+    keys = sorted(days)
+    dropped = 0 if max_days is None else max(0, len(keys) - max(0, max_days))
+    keys = keys[dropped:]
+
+    def block() -> dict[str, Any]:
+        return {"days": {k: days[k] for k in keys}, "days_dropped": dropped}
+
+    while keys and len(json.dumps(block(), separators=(",", ":"))) > max_bytes:
+        keys.pop(0)
+        dropped += 1
+    return block()

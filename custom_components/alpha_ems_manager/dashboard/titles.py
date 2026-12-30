@@ -15,6 +15,13 @@ DEFAULT_LANGUAGE = "en"
 #: Looks up the title for a key.
 TitleLookup = Callable[[str], str]
 
+#: Closed codes of ``executed_reason`` the decision card translates when the
+#: executed action differs from the planned one (display only).
+DECISION_NOT_EXECUTABLE_CODES: tuple[str, ...] = (
+    "hold_not_executable",
+    "charge_tail_running",
+    "hold_by_reserve",
+)
 #: Reason codes the decision card can show (``decision_reason_<code>`` titles).
 #: Codes from ``decision_benefit.py`` and ``ems/tariffs/assessment.py``, plus
 #: ``held_at_reserve`` (the boolean attribute, which wins over ``reasons``).
@@ -59,7 +66,7 @@ TITLES: dict[str, dict[str, str]] = {
         "plan_vs_executed_executed": "Uitgevoerd (kWh)",
         "plan_vs_executed_none": "Nog geen afgesloten kwartieren.",
         "plan_label_soc_expected": "verwachte SoC",
-        "plan_label_reserve_floor": "Reserve",
+        "plan_label_reserve_floor": "Planondergrens",
         "card_plan_blocked": "Handel geblokkeerd",
         "card_plan_prices": "Prijzen en batterijvermogen",
         "plan_label_action": "Actie",
@@ -71,6 +78,17 @@ TITLES: dict[str, dict[str, str]] = {
         "plan_label_decision_reason": "Reden van de beslissing",
         "decision_not_calculated": "niet berekend",
         "decision_reason_other": "geen reden gemeld",
+        "decision_executed_prefix": "vasthouden kan nu niet, omdat",
+        "decision_planned_line": "Gepland:",
+        "decision_not_executable_reason_hold_not_executable": (
+            "de reserve onder de huidige lading staat"
+        ),
+        "decision_not_executable_reason_charge_tail_running": (
+            "de vorige laadopdracht nog loopt"
+        ),
+        "decision_not_executable_reason_hold_by_reserve": (
+            "de reserve de batterij vasthoudt"
+        ),
         "decision_reason_held_at_reserve": "batterij op reserve gehouden",
         "decision_reason_no_alternative": "geen alternatief om mee te vergelijken",
         "decision_reason_chosen_worse_than_alternative": (
@@ -114,7 +132,7 @@ TITLES: dict[str, dict[str, str]] = {
             "koopt en verkoopt niet tot u de tarieven bevestigt. Zie de "
             "reparatiemelding van Alpha EMS Manager."
         ),
-        "card_fallback_active": "Veilige terugvalstand actief",
+        "card_fallback_active": "Veilige terugvalstand",
         "fallback_active_text": (
             "**Tarieven niet bevestigd:** de veilige terugvalstand is actief. "
             "Bevestig de tarieven op de economie-opties pagina van Alpha EMS "
@@ -123,6 +141,7 @@ TITLES: dict[str, dict[str, str]] = {
         "fallback_label_status": "Tariefstatus",
         "fallback_label_reasons": "Redenen",
         "fallback_label_behaviour": "Veilig gedrag",
+        "fallback_inactive_text": "Niet actief: de tarieven zijn bevestigd.",
         "view_flows": "Energiestromen",
         "view_expectations": "Verwachtingen",
         "view_solar": "Zon",
@@ -151,6 +170,9 @@ TITLES: dict[str, dict[str, str]] = {
         "expected_ev_today": "EV-lading vandaag",
         "expected_ev_tomorrow": "EV-lading morgen",
         "expected_ev_no_reason": "Niet berekend (geen reden gemeld)",
+        "expected_ev_source_plan": "EMS-planning",
+        "expected_ev_source_user_set": "ingesteld door gebruiker",
+        "expected_ev_source_history": "prognose uit eerder gedrag",
         "card_energy_expectation": "Energieverwachting",
         "energy_col_rest_of_today": "Rest van vandaag",
         "energy_col_tomorrow": "Morgen",
@@ -175,6 +197,11 @@ TITLES: dict[str, dict[str, str]] = {
         "card_battery_soc_measured": "Gemeten: batterijlading (SoC)",
         "card_battery_power_planned": "Gepland: batterijvermogen",
         "card_ev_status": "Status: EV laden",
+        "card_ev_plan_status": "Status: EV-plan",
+        "ev_row_charge_plan": "Laadplan",
+        "ev_row_soc": "Verwachte SoC bij vertrek",
+        "ev_row_cost": "Verwachte kosten",
+        "ev_row_need": "Verwachte EV-behoefte",
         "card_ev_charge_plan": "Gepland: EV-laadplan",
         "card_ev_expected_cost": "Verwacht: EV-laadkosten",
         "card_expected_demand": "Verwachte vraag",
@@ -212,14 +239,22 @@ TITLES: dict[str, dict[str, str]] = {
         "card_comparison": "Vergelijking maand en jaar",
         "cmp_difference": "Verschil",
         "cmp_bar": "Balk",
-        "six_period_today": "Vandaag (nog niet definitief)",
+        "six_period_today": "Vandaag",
         "six_period_yesterday": "Gisteren",
         "six_period_month": "Deze maand",
         "six_period_last_month": "Vorige maand",
         "six_period_year": "Dit jaar",
         "six_period_last_year": "Vorig jaar",
         "six_period_lifetime": "Sinds start",
-        "six_not_final": "(nog niet definitief)",
+        "six_not_final": "(voorlopig)",
+        "six_reason_not_sealed_yet": (
+            "Vandaag: nog niet afgesloten, geen waarde geraden"
+        ),
+        "six_reason_no_sealed_day": "Geen afgesloten dag in deze periode",
+        "six_reason_no_value": "Geen waarde beschikbaar",
+        "six_reason_unmapped": "Reden onbekend",
+        "six_reason_missing_input": "Ontbrekende invoer: {label}",
+        "number_locale": "nl",
         "six_section_realised": "Gerealiseerd (gemeten, geld)",
         "six_section_realised_explain": (
             "Gemeten geld: besparing op de rekening, terugleververgoeding en "
@@ -259,11 +294,31 @@ TITLES: dict[str, dict[str, str]] = {
         "invest_annual_return": "Jaarlijks rendement",
         "invest_remaining": "Resterende terugverdientijd",
         "payback_no_reason": "Niet te berekenen (geen reden gemeld)",
+        "payback_reason_no_investment_configured": "Er is geen investeringsbedrag ingesteld, dus er is geen rendement om te tonen.",  # noqa: E501
+        "payback_reason_no_realised_benefit": "Er is nog geen voordeel gerealiseerd, dus er is geen terugverdientijd om te tonen.",  # noqa: E501
+        "payback_reason_battery_investment_not_configured": "Er is geen batterij-investering ingesteld en de optie om die te eisen staat aan, dus er is geen rendement of terugverdientijd om te tonen.",  # noqa: E501
+        "payback_reason_no_realised_source": "Dit apparaat heeft nog geen geregistreerde bron voor gerealiseerd voordeel (bijvoorbeeld een apparaat in schaduwmodus, waar de afrekening geen besparing is), dus er is geen terugverdientijd om te tonen.",  # noqa: E501
+        "payback_reason_insufficient_history": "Er zijn minder dan 30 volledige dagen gemeten rendement, dus er is nog geen terugverdientijd om te tonen.",  # noqa: E501
         "card_outage_management": "Storingsbeheer",
         "card_learning": "Leren",
         "learning_reliability": "Betrouwbaarheid voorspelling",
         "learning_no_reason": "Nog geen waarde (geen reden gemeld)",
         "card_system_status": "Systeemstatus en problemen",
+        "value_normal": "Normaal",
+        "value_winter": "Winter",
+        "value_elevated": "Verhoogd",
+        "value_storm": "Storm",
+        "value_announced": "Aangekondigd",
+        "value_elevated_risk": "Verhoogd risico",
+        "value_outage_imminent": "Storing op komst",
+        "value_fresh": "Actueel",
+        "value_last_good": "Laatst bekende goede waarde",
+        "value_fallback": "Terugvalwaarde",
+        "value_hold": "Vasthouden",
+        "value_charge_cheap_vs_future": "Laden: goedkoop nu, duur later",
+        "plan_label_reserve_readback": "Reserve (omvormer)",
+        "plan_label_reserve_emergency": "Noodreserve",
+        "plan_label_write_floor": "Schrijfondergrens",
     },
     "en": {
         "dashboard": "Alpha EMS",
@@ -286,7 +341,7 @@ TITLES: dict[str, dict[str, str]] = {
         "plan_vs_executed_executed": "Executed (kWh)",
         "plan_vs_executed_none": "No closed quarters yet.",
         "plan_label_soc_expected": "expected SoC",
-        "plan_label_reserve_floor": "Reserve",
+        "plan_label_reserve_floor": "Plan floor",
         "card_plan_blocked": "Trading blocked",
         "card_plan_prices": "Prices and battery power",
         "plan_label_action": "Action",
@@ -298,6 +353,17 @@ TITLES: dict[str, dict[str, str]] = {
         "plan_label_decision_reason": "Decision reason",
         "decision_not_calculated": "not calculated",
         "decision_reason_other": "no reason reported",
+        "decision_executed_prefix": "holding is not possible now, because",
+        "decision_planned_line": "Planned:",
+        "decision_not_executable_reason_hold_not_executable": (
+            "the reserve is below the current charge"
+        ),
+        "decision_not_executable_reason_charge_tail_running": (
+            "the previous charge command is still running"
+        ),
+        "decision_not_executable_reason_hold_by_reserve": (
+            "the reserve holds the battery"
+        ),
         "decision_reason_held_at_reserve": "battery held at the reserve",
         "decision_reason_no_alternative": "no alternative to compare with",
         "decision_reason_chosen_worse_than_alternative": (
@@ -343,7 +409,7 @@ TITLES: dict[str, dict[str, str]] = {
             "not buy or sell until you confirm the tariffs. See the repair "
             "notice of Alpha EMS Manager."
         ),
-        "card_fallback_active": "Safe fallback active",
+        "card_fallback_active": "Safe fallback",
         "fallback_active_text": (
             "**Tariffs not confirmed:** the safe fallback is active. Confirm "
             "the tariffs on the economics options page of Alpha EMS Manager."
@@ -351,6 +417,7 @@ TITLES: dict[str, dict[str, str]] = {
         "fallback_label_status": "Tariff status",
         "fallback_label_reasons": "Reasons",
         "fallback_label_behaviour": "Safe behaviour",
+        "fallback_inactive_text": "Not active: the tariffs are confirmed.",
         "view_flows": "Energy flows",
         "view_expectations": "Expectations",
         "view_solar": "Solar",
@@ -379,6 +446,9 @@ TITLES: dict[str, dict[str, str]] = {
         "expected_ev_today": "EV charging today",
         "expected_ev_tomorrow": "EV charging tomorrow",
         "expected_ev_no_reason": "Not calculated (no reason reported)",
+        "expected_ev_source_plan": "EMS plan",
+        "expected_ev_source_user_set": "set by user",
+        "expected_ev_source_history": "forecast from historic behaviour",
         "card_energy_expectation": "Energy expectation",
         "energy_col_rest_of_today": "Rest of today",
         "energy_col_tomorrow": "Tomorrow",
@@ -403,6 +473,11 @@ TITLES: dict[str, dict[str, str]] = {
         "card_battery_soc_measured": "Measured: battery charge (SoC)",
         "card_battery_power_planned": "Planned: battery power",
         "card_ev_status": "Status: EV charging",
+        "card_ev_plan_status": "Status: EV plan",
+        "ev_row_charge_plan": "Charge plan",
+        "ev_row_soc": "Expected SoC at departure",
+        "ev_row_cost": "Expected cost",
+        "ev_row_need": "Expected EV need",
         "card_ev_charge_plan": "Planned: EV charge plan",
         "card_ev_expected_cost": "Expected: EV charging cost",
         "card_expected_demand": "Expected demand",
@@ -440,14 +515,20 @@ TITLES: dict[str, dict[str, str]] = {
         "card_comparison": "Month and year comparison",
         "cmp_difference": "Difference",
         "cmp_bar": "Bar",
-        "six_period_today": "Today (not final)",
+        "six_period_today": "Today",
         "six_period_yesterday": "Yesterday",
         "six_period_month": "This month",
         "six_period_last_month": "Last month",
         "six_period_year": "This year",
         "six_period_last_year": "Last year",
         "six_period_lifetime": "Since start",
-        "six_not_final": "(not final)",
+        "six_not_final": "(provisional)",
+        "six_reason_not_sealed_yet": "Today: not sealed yet, no value guessed",
+        "six_reason_no_sealed_day": "No sealed day in this period",
+        "six_reason_no_value": "No value available",
+        "six_reason_unmapped": "Reason unknown",
+        "six_reason_missing_input": "Missing input: {label}",
+        "number_locale": "en",
         "six_section_realised": "Realised (metered, cash)",
         "six_section_realised_explain": (
             "Metered money: bill saving, feed-in revenue and wear cost. Net "
@@ -486,11 +567,31 @@ TITLES: dict[str, dict[str, str]] = {
         "invest_annual_return": "Annual return",
         "invest_remaining": "Remaining payback time",
         "payback_no_reason": "Cannot be computed (no reason reported)",
+        "payback_reason_no_investment_configured": "No investment amount is configured, so there is no return to show.",  # noqa: E501
+        "payback_reason_no_realised_benefit": "No benefit has been realised yet, so there is no payback to show.",  # noqa: E501
+        "payback_reason_battery_investment_not_configured": "No battery investment is set and the option to require one is on, so there is no return or payback to show.",  # noqa: E501
+        "payback_reason_no_realised_source": "This device has no registered realised-benefit source yet (for example a device in shadow mode, where its settlement is not a saving), so there is no payback to show.",  # noqa: E501
+        "payback_reason_insufficient_history": "Fewer than 30 complete days of measured return are available, so there is no payback to show yet.",  # noqa: E501
         "card_outage_management": "Outage management",
         "card_learning": "Learning",
         "learning_reliability": "Forecast reliability",
         "learning_no_reason": "No value yet (no reason reported)",
         "card_system_status": "System status and problems",
+        "value_normal": "Normal",
+        "value_winter": "Winter",
+        "value_elevated": "Elevated",
+        "value_storm": "Storm",
+        "value_announced": "Announced",
+        "value_elevated_risk": "Elevated risk",
+        "value_outage_imminent": "Outage imminent",
+        "value_fresh": "Fresh",
+        "value_last_good": "Last known good value",
+        "value_fallback": "Fallback value",
+        "value_hold": "Hold",
+        "value_charge_cheap_vs_future": "Charge: cheap now, expensive later",
+        "plan_label_reserve_readback": "Reserve (inverter)",
+        "plan_label_reserve_emergency": "Emergency reserve",
+        "plan_label_write_floor": "Write floor",
     },
 }
 

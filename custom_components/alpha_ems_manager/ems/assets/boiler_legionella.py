@@ -214,7 +214,8 @@ class LegionellaTracker:
     below 60 C for longer than ``LEGIONELLA_CLOSE_GRACE`` (time below 60 C is
     not counted). It counts only with a peak of at least 61 C, some sample
     with power above zero and at least 30 min above 60 C. ``last_cycle`` is the run
-    start. Only the last cycle, its peak and the window list persist; an
+    start. Only the last cycle, its peak and the window list (each window with an
+    optional ``planned_by_ems``, absent when unknown) persist; an
     open run is forgotten on restart. Nothing is written to a device.
     """
 
@@ -232,15 +233,30 @@ class LegionellaTracker:
         self._powered = False
         self._below_since: datetime | None = None
         self._last_seen: datetime | None = None
+        self._planned: bool | None = None
+
+    @property
+    def run_open(self) -> bool:
+        """Whether a run above 60 C is being tracked right now."""
+        return self._start is not None
 
     @property
     def next_due(self) -> datetime | None:
         return next_cycle_due(self.last_cycle)
 
     def observe(
-        self, now: datetime, temp_c: float | None, power_w: float | None = None
+        self,
+        now: datetime,
+        temp_c: float | None,
+        power_w: float | None = None,
+        planned_by_ems: bool | None = None,
     ) -> bool:
-        """Feed one sample; True when this sample closed a recognised run."""
+        """Feed one sample; True when this sample closed a recognised run.
+
+        ``planned_by_ems`` is read only on the sample that opens a run: whether
+        the plan held a legionella heat-up then (``None`` when unknown). It is
+        attribution by plan content, not proof of causation.
+        """
         if temp_c is None or not math.isfinite(temp_c):
             return False
         if self._last_seen is not None and now - self._last_seen > LEGIONELLA_MAX_GAP:
@@ -249,6 +265,7 @@ class LegionellaTracker:
         if temp_c > LEGIONELLA_MIN_C + _TOL:
             if self._start is None:
                 self._start = now
+                self._planned = planned_by_ems
             elif (
                 self._below_since is None and self._end is not None and now > self._end
             ):
@@ -276,13 +293,14 @@ class LegionellaTracker:
         if recognised:
             self.last_cycle = self._start
             self.peak_c = self._peak
-            self.windows.append(
-                {
-                    "start": self._start.isoformat(),
-                    "end": self._end.isoformat(),
-                    "peak_c": self._peak,
-                }
-            )
+            window: dict[str, object] = {
+                "start": self._start.isoformat(),
+                "end": self._end.isoformat(),
+                "peak_c": self._peak,
+            }
+            if self._planned is not None:
+                window["planned_by_ems"] = self._planned
+            self.windows.append(window)
             del self.windows[:-LEGIONELLA_MAX_WINDOWS]
         self._reset_run()
         return recognised
@@ -315,6 +333,8 @@ class LegionellaTracker:
                 }
                 if item.get("source") == "stats":
                     window["source"] = "stats"
+                if isinstance(item.get("planned_by_ems"), bool):
+                    window["planned_by_ems"] = item["planned_by_ems"]
                 windows.append(window)
             tracker.windows = windows[-LEGIONELLA_MAX_WINDOWS:]
             tracker.last_cycle = _parse_time(raw.get("last_cycle"))
@@ -322,3 +342,9 @@ class LegionellaTracker:
         except (AttributeError, TypeError):
             return cls()
         return tracker
+
+
+def window_planned_by_ems(window: Mapping[str, object]) -> bool | None:
+    """The stored attribution of one window: True, False or None (unknown)."""
+    value = window.get("planned_by_ems")
+    return value if isinstance(value, bool) else None

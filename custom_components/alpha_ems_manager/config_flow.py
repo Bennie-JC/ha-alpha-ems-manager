@@ -88,6 +88,7 @@ from .const import (
     CONF_BOILER_PLANNING_ENABLED,
     CONF_BOILER_POWER_ENTITY,
     CONF_BOILER_POWER_MAX_KW,
+    CONF_BOILER_RELEASE_ON_GATE_CLOSE,
     CONF_BOILER_T_MAX_C,
     CONF_BOILER_T_MIN_C,
     CONF_BOILER_TEMPERATURE_ENTITY,
@@ -102,6 +103,7 @@ from .const import (
     CONF_DEVICE_POWER_ENTITIES,
     CONF_DEVICE_ROLES,
     CONF_DEVICE_ROLES_CONFIRMED,
+    CONF_DISPATCH_READBACK_SETTLE,
     CONF_DRY_RUN,
     CONF_DWELL_RUN_SHIFT,
     CONF_EMERGENCY_CALENDAR_ENTITY,
@@ -153,9 +155,11 @@ from .const import (
     CONF_EXECUTION_STOP_ON_LIVE_HOLD,
     CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
     CONF_EXPORT_FLOOR_EUR_KWH,
+    CONF_EXPORT_RUNNING_QUARTER_ROW,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     CONF_FEED_IN_FEE_EUR_KWH,
+    CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
@@ -168,6 +172,7 @@ from .const import (
     CONF_GRID_SOURCE_OVERRIDE,
     CONF_HAS_PV,
     CONF_HEAT_PUMP_INVESTMENT_EUR,
+    CONF_HOLD_VALUE_CUMULATIVE,
     CONF_HOLD_VALUE_WORTHY,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_HOUSE_LOAD_ENTITY,
@@ -231,6 +236,7 @@ from .const import (
     CONF_USER_TERMS,
     CONF_WEATHER_ENTITY,
     CONF_WEATHER_FALLBACK_ENTITY,
+    CONF_WEATHER_LOAD_ADD_BACK_FLEX,
     CONF_WEATHER_LOAD_ENABLED,
     CONF_WRITE_BUDGET_CONSTRAINT,
     CONFIG_ENTRY_MINOR_VERSION,
@@ -254,6 +260,7 @@ from .const import (
     DEFAULT_BATTERY_POWER_SIGN,
     DEFAULT_BOILER_PLANNING_ENABLED,
     DEFAULT_BOILER_POWER_MAX_KW,
+    DEFAULT_BOILER_RELEASE_ON_GATE_CLOSE,
     DEFAULT_BOILER_T_MAX_C,
     DEFAULT_BOILER_T_MIN_C,
     DEFAULT_BOILER_VOLUME_L,
@@ -261,6 +268,7 @@ from .const import (
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
     DEFAULT_DEADMAN_REVIEW_AFTER_STOP_GUARD,
+    DEFAULT_DISPATCH_READBACK_SETTLE,
     DEFAULT_DRY_RUN,
     DEFAULT_DWELL_RUN_SHIFT,
     DEFAULT_EMERGENCY_DSO,
@@ -294,10 +302,13 @@ from .const import (
     DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD,
     DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
     DEFAULT_EXPORT_FLOOR_EUR_KWH,
+    DEFAULT_EXPORT_RUNNING_QUARTER_ROW,
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
+    DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DEFAULT_GRID_POWER_SIGN,
+    DEFAULT_HOLD_VALUE_CUMULATIVE,
     DEFAULT_HOLD_VALUE_WORTHY,
     DEFAULT_HORIZON_EXTENDED_ENABLED,
     DEFAULT_INSTANCE_NAME,
@@ -330,6 +341,7 @@ from .const import (
     DEFAULT_SUPPLIER_ID,
     DEFAULT_TAX_REDUCTION_EUR_YEAR,
     DEFAULT_TAX_REDUCTION_FROM,
+    DEFAULT_WEATHER_LOAD_ADD_BACK_FLEX,
     DEFAULT_WEATHER_LOAD_ENABLED,
     DEFAULT_WRITE_BUDGET_CONSTRAINT,
     DEVICE_ROLES,
@@ -829,6 +841,15 @@ def _control_schema(
                 CONF_WEATHER_LOAD_ENABLED,
                 default=bool(
                     current(CONF_WEATHER_LOAD_ENABLED, DEFAULT_WEATHER_LOAD_ENABLED)
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_WEATHER_LOAD_ADD_BACK_FLEX,
+                default=bool(
+                    current(
+                        CONF_WEATHER_LOAD_ADD_BACK_FLEX,
+                        DEFAULT_WEATHER_LOAD_ADD_BACK_FLEX,
+                    )
                 ),
             ): selector.BooleanSelector(),
             vol.Required(
@@ -1715,6 +1736,13 @@ def _economics_schema(
             vol.Required(
                 CONF_DWELL_RUN_SHIFT,
                 default=current(CONF_DWELL_RUN_SHIFT, DEFAULT_DWELL_RUN_SHIFT),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
+                default=current(
+                    CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
+                    DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
+                ),
             ): selector.BooleanSelector(),
             # **Optional, and that is the whole of their semantics.** These four are
             # genuinely absent on an installation that has not entered them, exactly
@@ -2991,6 +3019,16 @@ def _control_mode_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
     ] = selector.BooleanSelector()
     fields[
         vol.Required(
+            CONF_DISPATCH_READBACK_SETTLE,
+            default=current(
+                CONF_DISPATCH_READBACK_SETTLE,
+                DEFAULT_DISPATCH_READBACK_SETTLE,
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
             CONF_EXECUTION_POST_STOP_PEAK_SHADOW,
             default=current(
                 CONF_EXECUTION_POST_STOP_PEAK_SHADOW,
@@ -3021,6 +3059,16 @@ def _control_mode_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
     ] = selector.BooleanSelector()
     fields[
         vol.Required(
+            CONF_EXPORT_RUNNING_QUARTER_ROW,
+            default=current(
+                CONF_EXPORT_RUNNING_QUARTER_ROW,
+                DEFAULT_EXPORT_RUNNING_QUARTER_ROW,
+            )
+            is not False,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
             CONF_DEADMAN_REVIEW_AFTER_STOP_GUARD,
             default=current(
                 CONF_DEADMAN_REVIEW_AFTER_STOP_GUARD,
@@ -3035,6 +3083,16 @@ def _control_mode_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
             default=current(
                 CONF_EXECUTION_SAFE_START_ORDER,
                 DEFAULT_EXECUTION_SAFE_START_ORDER,
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_BOILER_RELEASE_ON_GATE_CLOSE,
+            default=current(
+                CONF_BOILER_RELEASE_ON_GATE_CLOSE,
+                DEFAULT_BOILER_RELEASE_ON_GATE_CLOSE,
             )
             is True,
         )
@@ -3096,6 +3154,7 @@ _HEATING_KEYS: tuple[str, ...] = (
     CONF_AIRCO_CONTROL_ENABLED,
     CONF_AIRCO_DEVICE,
     CONF_WEATHER_LOAD_ENABLED,
+    CONF_WEATHER_LOAD_ADD_BACK_FLEX,
     CONF_WEATHER_ENTITY,
     CONF_WEATHER_FALLBACK_ENTITY,
     CONF_BOILER_PLANNING_ENABLED,
@@ -3129,6 +3188,7 @@ _AIRCO_PAGE_KEYS: tuple[str, ...] = (
     CONF_AIRCO_HEAT_BELOW_C,
     CONF_AIRCO_COOL_ABOVE_C,
     CONF_WEATHER_LOAD_ENABLED,
+    CONF_WEATHER_LOAD_ADD_BACK_FLEX,
     CONF_WEATHER_ENTITY,
     CONF_WEATHER_FALLBACK_ENTITY,
 )
@@ -4676,6 +4736,14 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_HOLD_VALUE_CUMULATIVE,
+                    default=bool(
+                        current(
+                            CONF_HOLD_VALUE_CUMULATIVE, DEFAULT_HOLD_VALUE_CUMULATIVE
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_WRITE_BUDGET_CONSTRAINT,
                     default=bool(
                         current(
@@ -4818,6 +4886,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_HOLD_VALUE_WORTHY in user_input:
                     merged[CONF_HOLD_VALUE_WORTHY] = bool(
                         user_input[CONF_HOLD_VALUE_WORTHY]
+                    )
+                if CONF_HOLD_VALUE_CUMULATIVE in user_input:
+                    merged[CONF_HOLD_VALUE_CUMULATIVE] = bool(
+                        user_input[CONF_HOLD_VALUE_CUMULATIVE]
                     )
                 if CONF_WRITE_BUDGET_CONSTRAINT in user_input:
                     merged[CONF_WRITE_BUDGET_CONSTRAINT] = bool(

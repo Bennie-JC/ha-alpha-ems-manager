@@ -41,6 +41,7 @@ __init__.py::_migrate_2_15_to_2_16::async_update_entry config one-off options mi
 __init__.py::_migrate_2_16_to_2_17::async_update_entry config one-off options migration at setup; adds inverter_ac_max_kw and inverter_model with setdefault only, deletes nothing, touches options only, idempotent, bumps the minor version
 config_flow.py::AlphaEmsOptionsFlow.async_step_outage_priorities::async_save storage saves the user's outage priorities in our own outage store; no actuator effect
 __init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
+ems_hold_gate_comparison_store.py::HoldGateComparisonStore.schedule_save::async_delay_save storage saves the old-against-new hold-gate day records in our own store; diagnostics only, no actuator effect
 ems_runtime/dashboard_sync.py::LovelaceBackend.async_save::async_save storage saves the generated dashboard config into the integration's own "alpha-ems" Lovelace dashboard, only when the live config is empty or still hashes to the stored hash; never touches another dashboard; no actuator effect
 ems_runtime/dashboard_sync.py::_save_config_and_hash::async_save storage saves the hash and integration version of the dashboard config we last wrote in our own store; no actuator effect
 ems_runtime/dashboard_sync.py::async_rebuild_dashboard::async_save storage saves the live dashboard config, its version and a timestamp into the backup store of this entry before a confirmed rebuild writes anything; only the last backup is kept; no actuator effect

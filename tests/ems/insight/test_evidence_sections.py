@@ -224,6 +224,8 @@ def test_missing_or_broken_store_never_raises(store: Any) -> None:
 HISTORY_FIELDS = {
     "quarter_start",
     "planned_action",
+    "first_planned_action",
+    "plan_solve_count",
     "planned_battery_kw",
     "planned_battery_kwh",
     "price",
@@ -1068,3 +1070,53 @@ def test_battery_allocation_section_name_and_merge_quarter() -> None:
     merged = merge_quarter(None, "10:15", {"a": 1})
     merged = merge_quarter(merged, "10:00", {"a": 2})
     assert list(merged["quarters"]) == ["10:00", "10:15"]
+
+
+def test_merge_allocation_quarter_keeps_register_figures_both_orders() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
+        merge_allocation_quarter,
+    )
+
+    real = {
+        "grid_charge_kwh": 1.0,
+        "pv_charge_kwh": 0.5,
+        "battery_to_grid_kwh": None,
+        "battery_to_house_kwh": None,
+        "reason": None,
+    }
+    only = {
+        "grid_charge_kwh": None,
+        "pv_charge_kwh": None,
+        "battery_to_grid_kwh": None,
+        "battery_to_house_kwh": None,
+        "reason": "not_fed",
+    }
+    # a reason-only record never replaces a real one
+    kept = merge_allocation_quarter(
+        merge_allocation_quarter(None, "10:00", real), "10:00", only
+    )
+    assert kept["quarters"]["10:00"] == real
+    # a real record replaces a reason-only one
+    swapped = merge_allocation_quarter(
+        merge_allocation_quarter(None, "10:00", only), "10:00", real
+    )
+    assert swapped["quarters"]["10:00"] == real
+    # reason-only over reason-only replaces; other quarters are kept and sorted
+    again = merge_allocation_quarter(swapped, "09:45", only)
+    assert list(again["quarters"]) == ["09:45", "10:00"]
+    assert merge_allocation_quarter(None, "10:00", only)["quarters"]["10:00"] == only
+
+
+def test_history_entry_carries_first_action_and_solve_count() -> None:
+    row = history_entry(
+        _trace(planned_action="hold", first_planned_action="charge", plan_solve_count=2)
+    )
+    assert row["planned_action"] == "hold"
+    assert row["first_planned_action"] == "charge"
+    assert row["plan_solve_count"] == 2
+
+
+def test_history_entry_without_a_record_has_null_first_action_and_count() -> None:
+    row = history_entry(_trace())
+    assert row["first_planned_action"] is None
+    assert row["plan_solve_count"] is None

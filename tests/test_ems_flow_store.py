@@ -78,7 +78,15 @@ def test_previous_month_document_is_discarded() -> None:
     now = datetime(2027, 3, 1, 0, 5, tzinfo=AMS)
     fresh = NetReturnAccumulator()
     assert fresh.restore(doc, now, AMS) is False
-    assert fresh.to_dict(now, AMS)["flows"] == []
+    # #5011 (#5003): the earlier month's streams are kept at restore so the first
+    # ``add`` can seal the unsealed last day; the document is still not restored.
+    assert fresh.restore_info["reason"] == "other_month"
+    fresh.add(now, _flows(), 4.9, PRICE, AMS, 0.0)
+    # After the first refresh the earlier month is discarded.
+    assert all(
+        datetime.fromisoformat(str(row[0])).astimezone(AMS).month == 3
+        for row in fresh.to_dict(now, AMS)["flows"]
+    )
 
 
 def test_previous_day_flows_drop_out_of_the_day_total() -> None:

@@ -18,7 +18,13 @@ from custom_components.alpha_ems_manager.ems.insight.hold_settlement import (
 
 PKG = Path(hs.__file__).parents[2]  # custom_components/alpha_ems_manager
 ALLOWED_READERS: frozenset[str] = frozenset(
-    {"decision_row", "ems_runner", "performance_windows", "diagnostics"}
+    {
+        "decision_row",
+        "ems_runner",
+        "performance_windows",
+        "diagnostics",
+        "hold_gate_comparison",
+    }
 )
 STEERING = ("ems_runner", "coordinator", "backup_reserve")
 
@@ -87,15 +93,15 @@ def test_round_trip_and_unknown_schema():
     assert decode_settlement("nope") is None
 
 
-def test_encoded_settlement_is_schema_3_with_the_price_comparison_basis():
+def test_encoded_settlement_is_schema_4_with_the_price_comparison_basis():
     raw = encode_settlement(settle_hold(_decision(), {"q1": 0.1, "q2": 0.3}, WEAR, RT))
-    assert raw["schema"] == 3 == hs.SCHEMA
+    assert raw["schema"] == 4 == hs.SCHEMA
     assert raw["cash"] is False and raw["settled_kwh"] == 2.0
     assert raw["basis"] == "price_comparison"
     assert raw["leak_kwh"] is None and raw["leak_eur_indicative"] is None
 
 
-def test_schema_1_decodes_with_the_leak_fields_none_and_schema_4_is_rejected():
+def test_schema_1_decodes_with_the_leak_fields_none_and_schema_5_is_rejected():
     s = settle_hold(_decision(), {"q1": 0.10, "q2": 0.30}, WEAR, RT)
     old = {k: v for k, v in encode_settlement(s).items() if k in hs.FIELDS[:10]}
     old["schema"] = 1
@@ -104,7 +110,7 @@ def test_schema_1_decodes_with_the_leak_fields_none_and_schema_4_is_rejected():
     assert got.realised_eur == s.realised_eur
     assert (got.leak_kwh, got.leak_eur_indicative, got.leak_reason) == (None,) * 3
     assert (got.settled_kwh, got.cash) == (None, None)
-    assert decode_settlement({**old, "schema": 4}) is None
+    assert decode_settlement({**old, "schema": 5}) is None
 
 
 PRICES = {"q1": 0.10, "q2": 0.30}
@@ -293,3 +299,58 @@ def test_unknown_input_gives_no_cap_and_a_reason(kwargs, reason) -> None:
 
 def test_a_missing_quarter_in_the_window_gives_no_cap() -> None:
     assert _cap({Q0: 0.1, Q2: 0.1}, start=Q0, end=Q3) == (None, "cap_no_load")
+
+
+def _s4():
+    return settle_hold(_decision(), {"q1": 0.10, "q2": 0.30}, WEAR, RT)
+
+
+def test_with_missed_hold_values_each_quarter_against_the_recharge_price():
+    s = hs.with_missed_hold(
+        _s4(), [("a", 0.3, 0.20), ("b", 0.1, 0.10)], 80.0, recharge_price_eur_kwh=0.30
+    )
+    assert s.missed_hold_kwh == pytest.approx(0.4)
+    assert s.missed_hold_eur_indicative == pytest.approx(
+        0.3 * (0.30 - 0.20 * 0.8) + 0.1 * (0.30 - 0.10 * 0.8)
+    )
+    assert s.missed_hold_reason is None
+    base = _s4()
+    assert (s.realised_eur, s.settlement_eur, s.leak_kwh) == (
+        base.realised_eur,
+        base.settlement_eur,
+        base.leak_kwh,
+    )
+    assert decode_settlement(encode_settlement(s)) == s
+
+
+def test_with_missed_hold_empty_window_is_zero_and_unknown_is_none():
+    zero = hs.with_missed_hold(_s4(), [], None)
+    assert (zero.missed_hold_kwh, zero.missed_hold_eur_indicative) == (0.0, 0.0)
+    unknown = hs.with_missed_hold(_s4(), None, RT, "window_unresolved")
+    assert unknown.missed_hold_kwh is None
+    assert unknown.missed_hold_reason == "window_unresolved"
+
+
+@pytest.mark.parametrize(
+    ("quarters", "rt", "recharge", "reason"),
+    [
+        ([("a", 0.3, None)], 80.0, 0.3, "no_price"),
+        ([("a", 0.3, 0.2)], 80.0, None, "no_end_price"),
+        ([("a", 0.3, 0.2)], None, 0.3, "no_efficiency"),
+    ],
+)
+def test_with_missed_hold_missing_price_keeps_kwh_and_drops_euro(
+    quarters, rt, recharge, reason
+):
+    s = hs.with_missed_hold(_s4(), quarters, rt, recharge_price_eur_kwh=recharge)
+    assert s.missed_hold_kwh == pytest.approx(0.3)
+    assert s.missed_hold_eur_indicative is None and s.missed_hold_reason == reason
+
+
+def test_stored_schema_3_row_keeps_cash_and_leak_and_reads_missed_as_none():
+    raw = encode_settlement(_s4())
+    old = {**raw, "schema": 3, "leak_kwh": 0.2, "missed_hold_kwh": 9.0}
+    got = decode_settlement(old)
+    assert (got.settled_kwh, got.cash, got.leak_kwh) == (2.0, False, 0.2)
+    assert (got.missed_hold_kwh, got.missed_hold_eur_indicative) == (None, None)
+    assert got.missed_hold_reason is None

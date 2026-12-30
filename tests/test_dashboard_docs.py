@@ -141,5 +141,6 @@ def test_dashboard_yaml_prints_the_ev_expectation_reason():
 def test_finance_card_and_comparison_view_are_documented(page: Path):
     text = page.read_text(encoding="utf-8")
     assert "seven periods" in text or "zeven perioden" in text
+    assert "provisional" in text or "voorlopig" in text
     assert "not final" in text or "nog niet definitief" in text
     assert "Month and year comparison" in text or "Vergelijking maand en jaar" in text

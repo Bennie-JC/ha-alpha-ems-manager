@@ -548,8 +548,15 @@ def _multiday_figures(
     step_dates: Sequence[object],
     wear_eur_per_ac_kwh: float,
     efficiency: float,
+    deliverable_ac_kwh: float | None = None,
 ) -> tuple[float, float, float, float] | None:
-    """``(p_today, p_tomorrow, kwh_moved, net_eur)`` or ``None`` (see the line)."""
+    """``(p_today, p_tomorrow, kwh_moved, net_eur)`` or ``None`` (see the line).
+
+    ``deliverable_ac_kwh`` (display only) caps the moved energy at what the
+    battery can deliver above its reserve and then prices today's side at the
+    first step of today in which the plan discharges (the discharge that is
+    given up now), when there is one. ``None`` keeps the uncapped figures.
+    """
     n = min(len(steps), len(import_price), len(step_dates))
     if n < 2:
         return None
@@ -567,6 +574,16 @@ def _multiday_figures(
         p_today = max(float(import_price[i]) for i in today_idx)
         p_tom = max(float(import_price[i]) for i in tom_idx)
         kwh = sum(float(steps[i].discharge_ac_kwh) for i in tom_idx)
+        if deliverable_ac_kwh is not None:
+            cap = float(deliverable_ac_kwh)
+            if not math.isfinite(cap):
+                return None
+            kwh = min(kwh, max(0.0, cap))
+            first = next(
+                (i for i in today_idx if float(steps[i].discharge_ac_kwh) > 0), None
+            )
+            if first is not None:
+                p_today = float(import_price[first])
         wear = float(wear_eur_per_ac_kwh)
         eff = float(efficiency)
     except (TypeError, ValueError):
@@ -588,10 +605,16 @@ def multiday_tradeoff_net_eur(
     *,
     wear_eur_per_ac_kwh: float,
     efficiency: float,
+    deliverable_ac_kwh: float | None = None,
 ) -> float | None:
     """Net value of the multiday trade-off line; ``None`` when no line is shown."""
     figures = _multiday_figures(
-        steps, import_price, step_dates, wear_eur_per_ac_kwh, efficiency
+        steps,
+        import_price,
+        step_dates,
+        wear_eur_per_ac_kwh,
+        efficiency,
+        deliverable_ac_kwh,
     )
     return None if figures is None else figures[3]
 
@@ -604,6 +627,7 @@ def multiday_tradeoff_line(
     wear_eur_per_ac_kwh: float,
     efficiency: float,
     lang: str,
+    deliverable_ac_kwh: float | None = None,
 ) -> str | None:
     """One display-only line on holding today for a better price tomorrow.
 
@@ -611,10 +635,16 @@ def multiday_tradeoff_line(
     today. Compares today's best remaining import price with the best price on
     the next date, moves the plan's discharge of that date back to today and
     values it after ``efficiency`` and wear. ``None`` unless the net value is
-    positive and every input is finite.
+    positive and every input is finite. ``deliverable_ac_kwh`` is the optional
+    display cap described at ``_multiday_figures``.
     """
     figures = _multiday_figures(
-        steps, import_price, step_dates, wear_eur_per_ac_kwh, efficiency
+        steps,
+        import_price,
+        step_dates,
+        wear_eur_per_ac_kwh,
+        efficiency,
+        deliverable_ac_kwh,
     )
     if figures is None:
         return None

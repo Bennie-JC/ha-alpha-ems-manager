@@ -483,3 +483,69 @@ def test_start_plan_round_trips_capped_and_old_records_load() -> None:
     # old records without the field load with start_plan absent
     old = replace(_session(1), plan=dict(_PLAN))
     assert "start_plan" not in sessions_from_payload([old.to_dict()])[0].plan
+
+
+# --- #5036: the open run in the payload
+
+
+def test_open_run_round_trip_is_exact_and_legacy_payload_is_empty() -> None:
+    from custom_components.alpha_ems_manager.ems.ev.sessions import (
+        open_run_from_payload,
+        open_run_to_payload,
+    )
+
+    first = datetime(2026, 6, 3, 3, 0, tzinfo=UTC)
+    samples = [(first + timedelta(minutes=15 * i), 2.6) for i in range(3)]
+    points = [(first + timedelta(minutes=i), 10.4) for i in range(3)]
+    folded = first - timedelta(minutes=15)
+    payload = sessions_to_payload(
+        [], open_run=open_run_to_payload(samples, points, folded)
+    )
+    assert open_run_from_payload(payload, 400, 3000) == (samples, points, folded)
+    # Caps keep the newest entries.
+    assert open_run_from_payload(payload, 2, 1) == (samples[-2:], points[-1:], folded)
+    # AC-2: a payload from before this key loads empty.
+    assert open_run_from_payload(sessions_to_payload([]), 400, 3000) == ([], [], None)
+    assert open_run_from_payload([], 400, 3000) == ([], [], None)
+    assert open_run_to_payload([], [], None) is None
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "x",
+        5,
+        [],
+        {"samples": "x", "power_points": 3, "folded_until": 7},
+        {"samples": [["nope", 1.0], [None], 5, ["2026-06-03T03:00:00+00:00", "x"]]},
+        {"samples": [["2026-06-03T03:00:00", 1.0]], "folded_until": "bad"},
+    ],
+)
+def test_corrupt_open_run_is_ignored_and_does_not_stop_the_load(bad) -> None:
+    from custom_components.alpha_ems_manager.ems.ev.sessions import (
+        open_run_from_payload,
+    )
+
+    payload = {"sessions": [], "open_run": bad}
+    assert open_run_from_payload(payload, 400, 3000) == ([], [], None)
+    assert sessions_from_payload(payload) == []
+
+
+async def test_store_loads_open_run_and_survives_a_corrupt_one(
+    hass: HomeAssistant,
+) -> None:
+    from custom_components.alpha_ems_manager.ems.ev.sessions import open_run_to_payload
+
+    store = EvSessionStore(hass, "e1")
+    first = datetime(2026, 6, 3, 3, 0, tzinfo=UTC)
+    run = open_run_to_payload([(first, 2.6)], [(first, 10.4)], None)
+    store.async_load = AsyncMock(return_value=sessions_to_payload([], open_run=run))
+    assert await store.async_load_open_run(400, 3000) == (
+        [(first, 2.6)],
+        [(first, 10.4)],
+        None,
+    )
+    store.async_load = AsyncMock(return_value={"sessions": [], "open_run": "bad"})
+    assert await store.async_load_open_run(400, 3000) == ([], [], None)
+    store.async_load = AsyncMock(side_effect=OSError("x"))
+    assert await store.async_load_open_run(400, 3000) == ([], [], None)
