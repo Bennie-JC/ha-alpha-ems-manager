@@ -1846,6 +1846,9 @@ BOOKING_SKIP_NO_OWNERSHIP: Final = "booking_no_ownership"
 CHARGE_NOT_STARTED_NO_SOC_HEADROOM: Final = "no_soc_headroom"
 CHARGE_NOT_STARTED_NO_OWNERSHIP: Final = "no_ownership"
 CHARGE_NOT_STARTED_NO_SCHEDULE_ROW: Final = "no_schedule_row"
+#: Named refusal (#5100): a published executable grid_charge target covers now,
+#: but no quarter is open. Filed in addition to the bare advisory token.
+REFUSAL_QUARTER_NOT_OPENED: Final = "quarter_not_opened"
 CHARGE_NOT_STARTED_NOTHING_TO_COMMAND: Final = "nothing_to_command"
 #: One plain-language sentence per ``charge_not_started`` reason.
 CHARGE_NOT_STARTED_EXPLANATION: Final[dict[str, str]] = {
@@ -3567,6 +3570,12 @@ DEFAULT_DWELL_RUN_SHIFT: Final = False
 #: unchanged either way.
 CONF_FINANCIAL_HOLD_BETWEEN_CHARGES: Final = "financial_hold_between_charges"
 DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES: Final = True
+#: Named refusal when no quarter opens (#5100). Default ON, a diagnostic only:
+#: a published executable grid_charge target that covers ``now`` while no quarter
+#: is open is recorded as ``quarter_not_opened`` next to the bare advisory token.
+#: Nothing here changes a write.
+CONF_NAMED_REFUSAL_NO_OPEN_QUARTER: Final = "named_refusal_no_open_quarter"
+DEFAULT_NAMED_REFUSAL_NO_OPEN_QUARTER: Final = True
 
 #: Entity key. One, and only one: the counterfactual plans, the per-run detail,
 #: the solver figures and the provenance are all diagnostics.
