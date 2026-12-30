@@ -430,6 +430,12 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
     block["readback_mismatch_max_abs_delta"] = dict(
         getattr(coordinator, "readback_mismatch_max_abs_delta", None) or {}
     )
+    block["readback_alternation_accepted_count"] = int(
+        getattr(coordinator, "readback_alternation_accepted_count", 0) or 0
+    )
+    block["readback_alternation_accepted"] = list(
+        getattr(coordinator, "readback_alternation_accepted", None) or []
+    )
     block["published_age_s"] = _published_age_s(block.get("published_at"))
     block["hold_execution"] = _hold_execution_block(coordinator)
     block["hold_between_charges"] = _hold_between_charges_block(coordinator)

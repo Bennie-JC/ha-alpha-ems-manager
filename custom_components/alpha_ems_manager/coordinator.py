@@ -4741,6 +4741,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: 5/10 minute fallback episode (``None`` = short values in use) and whether
         #: its single warning was logged.
         self._deadman_pending: tuple[float, datetime] | None = None
+        #: ``(run_id, current_minutes, previous_minutes)`` of the dead-man
+        #: alternation of the run in progress (memory only); read-back only.
+        self._deadman_run_steps: tuple[str, float, float | None] | None = None
+        #: Read-back diagnostics: dead-man alternation steps accepted as landed.
+        self._readback_alternation_accepted_count = 0
+        self._readback_alternation_accepted: deque[dict[str, Any]] = deque(maxlen=20)
         #: Whether ``_deadman_pending`` was chosen but its write has not landed.
         self._deadman_unlanded = False
         #: Diagnostics only: the last judged write (written/read-back minutes,
@@ -12884,6 +12890,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         minutes = deadman_minutes(previous, fallback=fallback)
         if now is not None:
             self._deadman_pending = None if fallback else (minutes, now)
+            run_id = self._authority_run_id()
+            old_steps = getattr(self, "_deadman_run_steps", None)
+            if fallback or run_id is None:
+                self._deadman_run_steps = None
+            elif old_steps is not None and old_steps[0] == run_id:
+                self._deadman_run_steps = (run_id, minutes, old_steps[1])
+            else:
+                self._deadman_run_steps = (run_id, minutes, None)
             if not fallback:
                 self._deadman_written_at = now
                 # Chosen is not written: the review waits for the write to land
@@ -24538,12 +24552,29 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     landed = landed and abs(got - want) < tolerance[name]
                     if not abs(got - want) < tolerance[name]:
                         failed.append(name)
+            alternation = False
+            if failed == ["duration"] and self._is_run_alternation_step(
+                expected.get("duration"), readings["duration"]
+            ):
+                # Same-run dead-man alternation: the other step of the pair this
+                # run wrote one step earlier. Nothing else is exempt.
+                failed = []
+                landed = True
+                alternation = True
             if landed and expected.get("mode") == 1:
                 # Mode 1 charges: the power read back must be negative (the sign
                 # the dispatch surface uses for charging), not merely close.
                 landed = readings["power"] is not None and readings["power"] < 0.0
                 if not landed:
                     failed.append("power")
+                    alternation = False
+            if landed and alternation and record:
+                self._record_alternation_accepted(
+                    attempt,
+                    expected.get("duration"),
+                    readings["duration"],
+                    self._authority_run_id(),
+                )
             if not landed and record:
                 self._record_readback_mismatch(
                     attempt, failed, expected, readings, tolerance
@@ -24559,6 +24590,62 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._mark_readback_retry_landed()
             return landed
         return False  # pragma: no cover - an unknown check fails closed
+
+    def _is_run_alternation_step(self, want: Any, got: Any) -> bool:
+        """Return whether ``got`` is the other step this same run wrote before."""
+        try:
+            steps = getattr(self, "_deadman_run_steps", None)
+            run_id = self._authority_run_id()
+            if steps is None or run_id is None or steps[0] != run_id:
+                return False
+            _, current, previous = steps
+            if previous is None or want is None or got is None:
+                return False
+            tol = 0.05
+            pair = DISPATCH_DEADMAN_MINUTES
+            if abs(want - current) >= tol or abs(got - previous) >= tol:
+                return False
+            want_idx = [i for i, v in enumerate(pair) if abs(want - v) < tol]
+            got_idx = [i for i, v in enumerate(pair) if abs(got - v) < tol]
+            return bool(want_idx) and bool(got_idx) and want_idx[0] != got_idx[0]
+        except Exception:  # a judgement must never break the write flow
+            return False
+
+    def _record_alternation_accepted(
+        self, attempt: int, want: Any, got: Any, run_id: str | None
+    ) -> None:
+        """Count one accepted alternation step. Passive, never raises."""
+        try:
+            records = getattr(self, "_readback_alternation_accepted", None)
+            if records is None:
+                records = self._readback_alternation_accepted = deque(maxlen=20)
+            records.append(
+                {
+                    "at": dt_util.now().isoformat(),
+                    "attempt": attempt,
+                    "expected_duration": want,
+                    "got_duration": got,
+                    "run_id": run_id,
+                }
+            )
+            self._readback_alternation_accepted_count = (
+                getattr(self, "_readback_alternation_accepted_count", 0) + 1
+            )
+        except Exception:  # a record must never break the write flow
+            _LOGGER.debug("Could not record an alternation step", exc_info=True)
+
+    @property
+    def readback_alternation_accepted_count(self) -> int:
+        """Return how many same-run dead-man alternation read-backs were accepted."""
+        return int(getattr(self, "_readback_alternation_accepted_count", 0) or 0)
+
+    @property
+    def readback_alternation_accepted(self) -> list[dict[str, Any]]:
+        """Return the newest accepted alternation records, oldest first."""
+        return [
+            dict(i)
+            for i in (getattr(self, "_readback_alternation_accepted", None) or ())
+        ]
 
     def _mark_readback_retry_landed(self) -> None:
         """Flag the attempt-1 record when attempt 2 passed. Passive, never raises."""
