@@ -76,6 +76,7 @@ from .ems_bridge import entry_options
 from .ems_decision_day_store import DecisionDayStore
 from .ems_finance_day_store import FinanceDayStore
 from .ems_flow_store import NetReturnStore
+from .ems_hold_gate_comparison_store import HoldGateComparisonStore
 from .ems_ledger_store import LedgerStore
 from .ems_price_store import PriceStore
 from .ems_purchase_value_store import PurchaseValueStore
@@ -837,6 +838,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     decision_day_store = DecisionDayStore(hass, entry.entry_id)
     await decision_day_store.async_load()
     coordinator.decision_day_store = decision_day_store
+    hold_gate_store = HoldGateComparisonStore(hass, entry.entry_id)
+    await hold_gate_store.async_load()
+    coordinator.hold_gate_comparison_store = hold_gate_store
     purchase_value_store = PurchaseValueStore(hass, entry.entry_id)
     await purchase_value_store.async_load()
     coordinator.purchase_value_store = purchase_value_store
