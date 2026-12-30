@@ -18,6 +18,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.alpha_ems_manager import sensor_provider
 from custom_components.alpha_ems_manager.const import (
     ROI_MIN_SAMPLE_DAYS,
     ROI_TRAILING_LONG_DAYS,
@@ -316,6 +317,22 @@ def test_insufficient_history_lists_incomplete_days_with_their_reason():
     ]
     # The existing sealed-day integer count keeps its name and meaning.
     assert attrs["sealed_days"] == 6
+
+
+def test_pv_payback_publishes_the_same_progress_attributes(monkeypatch):
+    # The attributes come from the generic per-device branch: PV (a device with
+    # a realised-day source) gets them too. The boiler has no source yet.
+    days = [_day(i) for i in range(2)] + [_gap_day(2, 20.0, {"measurement_gap": 20.0})]
+    monkeypatch.setitem(
+        sensor_provider._REALISED_DAY_SOURCES, "pv", lambda coordinator: tuple(days)
+    )
+    coord = _coordinator(
+        days, config={"pv_investment_eur": 9000.0, "pv_investment_date": BOUGHT}
+    )
+    attrs = payback_attributes(coord, "payback_pv", TODAY)
+    assert attrs["complete_days"] == attrs["sample_days"] == 2
+    assert attrs["needed_days"] == 30
+    assert [d["reason"] for d in attrs["incomplete_day_details"]] == ["measurement_gap"]
 
 
 def test_incomplete_day_details_are_capped_at_the_last_31_days():
