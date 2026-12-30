@@ -1415,3 +1415,124 @@ def test_payback_window_caps_at_the_trailing_window():
     block = _payback_window_block(_coordinator(days, config=BATTERY_CONFIG))
     assert block["complete_days"] == ROI_TRAILING_LONG_DAYS
     assert len(block["days"]) == ROI_TRAILING_LONG_DAYS
+
+
+# --- Payback counts across the local day change (#5112) -----------------------
+
+_AMS = ZoneInfo("Europe/Amsterdam")
+_BUSY = SimpleNamespace(
+    house_load_w=1000.0,
+    pv_w=400.0,
+    grid_import_w=300.0,
+    grid_export_w=0.0,
+    battery_charge_w=0.0,
+    battery_discharge_w=300.0,
+)
+_PRICE = (0.3, 0.1)
+
+
+def _live_coordinator(acc):
+    """A coordinator whose sealed days are read live from the accumulator."""
+    return (
+        _coordinator(config=BATTERY_CONFIG)
+        if acc is None
+        else SimpleNamespace(
+            ems_shadow=SimpleNamespace(
+                net_return=SimpleNamespace(
+                    sealed_days=acc.sealed_days,
+                    no_soc_source=False,
+                    snapshot_fields=lambda: {"net_today": None},
+                )
+            ),
+            config=SimpleNamespace(**BATTERY_CONFIG),
+        )
+    )
+
+
+def _counts(acc, today):
+    attrs = payback_attributes(_live_coordinator(acc), "payback_battery", today)
+    return (
+        attrs["sample_days"],
+        attrs["sealed_days"],
+        attrs.get("incomplete_day_details"),
+    )
+
+
+def _feed(acc, utc_start, minutes, step=10):
+    """Refreshes at fixed UTC instants, ``step`` minutes apart."""
+    at = utc_start
+    for i in range(minutes // step + 1):
+        at = utc_start + timedelta(minutes=step * i)
+        acc.add(at, _BUSY, 5.0, _PRICE, _AMS, 0.02)
+    return at
+
+
+def _day_with_gap(acc, utc_start):
+    """A complete earlier day, then a local evening with a 50 minute gap.
+
+    ``utc_start`` is 21:00Z (22:00 local); the earlier day is sealed by its own
+    midnight refresh, so the payback sensor already shows its progress counts.
+    Returns the last refresh (UTC).
+    """
+    _feed(acc, utc_start - timedelta(days=1), 150)  # crosses local midnight
+    _feed(acc, utc_start, 20)
+    gap = utc_start + timedelta(minutes=70)
+    return _feed(acc, gap, 30)
+
+
+def test_payback_counts_are_stable_at_the_first_update_after_local_midnight():
+    from datetime import UTC
+
+    acc = NetReturnAccumulator()
+    # 30-12 local evening 22:00 CET = 21:00Z, last refresh 22:50Z (23:50 local).
+    last = _day_with_gap(acc, datetime(2026, 12, 30, 21, 0, tzinfo=UTC))
+    assert last == datetime(2026, 12, 30, 22, 40, tzinfo=UTC)
+    midnight = datetime(2026, 12, 30, 23, 0, tzinfo=UTC)  # 00:00 local 31-12
+    today = date(2026, 12, 31)
+    before = _counts(acc, today)
+    # A sensor update at local midnight, before the accumulator saw the day change.
+    assert _counts(acc, today) == before
+    acc.add(midnight, _BUSY, 5.0, _PRICE, _AMS, 0.02)  # seals 30-12 (incomplete)
+    sealed = _counts(acc, today)
+    assert (sealed[0], sealed[1]) == (before[0], before[1] + 1) == (1, 2)
+    # Further updates in the new day (no sealed row of its own yet) change nothing.
+    for minutes in (10, 20, 30):
+        acc.add(midnight + timedelta(minutes=minutes), _BUSY, 5.0, _PRICE, _AMS, 0.02)
+        assert _counts(acc, today) == sealed
+    assert [d.date for d in acc.sealed_days()] == ["2026-12-29", "2026-12-30"]
+
+
+def _year_change_run(restart):
+    from datetime import UTC
+
+    acc = NetReturnAccumulator()
+    # 31-12 local evening with a gap, last refresh 22:40Z = 23:40 local.
+    last = _day_with_gap(acc, datetime(2026, 12, 31, 21, 0, tzinfo=UTC))
+    today = date(2027, 1, 1)
+    old = _counts(acc, today)
+    if restart:
+        doc = json.loads(json.dumps(acc.to_dict(last, _AMS)))
+        acc = NetReturnAccumulator()
+        assert acc.restore(doc, last, _AMS) is True
+    assert _counts(acc, today) == old
+    # First refresh of 2027 (00:00 local = 23:00Z) seals 31-12, drops the month.
+    acc.add(datetime(2026, 12, 31, 23, 0, tzinfo=UTC), _BUSY, 5.0, _PRICE, _AMS, 0.02)
+    acc.add(datetime(2026, 12, 31, 23, 10, tzinfo=UTC), _BUSY, 5.0, _PRICE, _AMS, 0.02)
+    return acc, today
+
+
+def test_payback_counts_and_reasons_survive_a_restart_across_31_12_to_1_1():
+    control, today = _year_change_run(restart=False)
+    restarted, _ = _year_change_run(restart=True)
+    assert [d.date for d in restarted.sealed_days()] == [
+        "2026-12-30",
+        "2026-12-31",
+    ]
+    sample, sealed, details = _counts(restarted, today)
+    assert (sample, sealed) == (1, 2)
+    assert details is not None and len(details) == 1
+    assert details[0]["date"] == "2026-12-31"
+    assert details[0]["reason"] == "measurement_gap"
+    # The idle hours before the evening plus the 50 minute gap, as without restart.
+    assert details[0]["incomplete_minutes"] == 1340.0
+    assert _counts(restarted, today) == _counts(control, today)
