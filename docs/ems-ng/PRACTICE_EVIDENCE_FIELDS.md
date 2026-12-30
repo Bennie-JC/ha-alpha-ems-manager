@@ -15,6 +15,7 @@ current inputs prove. Unmeasured or missing values are never success.
 | `events` | At most 50 events, oldest first. |
 | `counts_today` | Events per kind whose `at` falls on `day` (all four kinds present). |
 | `last_by_kind` | Latest `at` per kind, `null` when none. |
+| `discharge_blocks` | One summary per planned discharge/export block, see below. Additive; schema stays 1. |
 
 Each event has `kind`, `at` (ISO time) and `evidence` (measured values only).
 
@@ -76,6 +77,32 @@ A closed quarter with a charge plan (`planned_action` `charge`, or a positive
 rise of at least `PRACTICE_CHARGE_SOC_RISE_MIN_PCT` (0.5 percentage points).
 Evidence: `planned_kwh`, `soc_start_pct`, `soc_end_pct`, `soc_rise_pct`,
 `min_rise_pct`. `at` is the quarter start.
+
+## `discharge_blocks`
+Consecutive quarters (15 minutes apart by `slot_start`) with `planned_action`
+`discharge` or `export` form one block; a gap or another action ends it. Blocks
+come from the plan-execution ring (96 quarters, 24 hours), so a block cut by the
+start of the ring is reported as is. Per quarter the planned `p` and measured
+`d` are those of `planned_discharge_executed` (wrong sign `d = 0`); a quarter
+with `measured_reason` `no_samples`, `no_meter` or `low_coverage` counts its
+planned kWh and 0 executed. A block with a `pending` quarter is left out until
+it resolves. Oldest first, the newest 8 kept.
+
+Fields: `day` (Europe/Amsterdam local date of the first quarter, so a block from
+17:15 to 01:00 belongs to the day it started), `start`, `end` (UTC ISO, end is
+exclusive), `quarters`, `planned_kwh`, `executed_kwh`, `shortfall_kwh` (sum of
+`max(p - d, 0)`), `share` (`executed / planned`, `null` without planned kWh),
+`passed` (`share >= PRACTICE_DISCHARGE_MIN_SHARE`, true without planned kWh),
+`shortfall_eur_indicative` and `price_basis`.
+
+`shortfall_eur_indicative` is `sum(shortfall_q * export_price_q)` rounded to 4
+decimals, an indicative figure and not a ledger value. The export price is the
+`export_price_eur_kwh` of the persisted `quarter_history` row with the same
+`quarter_start` (UTC quarter key); the import `price` of the trace is never used.
+`price_basis` is `export_price_eur_kwh`. A quarter without a known export price
+makes the value `null` and `price_basis` `export_price_unknown`; the kWh fields
+are still reported. `counts_today`, `events` and `last_by_kind` are not affected;
+the block verdict lives only in `discharge_blocks[].passed`. Measurement only.
 
 ## Quarter history: price and grid fields
 

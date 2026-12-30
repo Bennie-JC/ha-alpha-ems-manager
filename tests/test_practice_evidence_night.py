@@ -36,6 +36,9 @@ def test_night_plan_identical_after_practice_evidence_block() -> None:
     block = practice_evidence_block(coordinator)
     after = build_and_solve(_night_problem(wear))
     assert [e["kind"] for e in block["events"]] == ["planned_discharge_shortfall"]
+    (blk,) = block["discharge_blocks"]
+    assert blk["shortfall_kwh"] == 2.16
+    assert blk["passed"] is False
     assert float(before.charge_ac_kwh.sum()) > 0.0
     assert np.array_equal(before.charge_ac_kwh, after.charge_ac_kwh)
     assert np.array_equal(before.discharge_ac_kwh, after.discharge_ac_kwh)

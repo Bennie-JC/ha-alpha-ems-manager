@@ -10,7 +10,7 @@ values are never success. Field reference: docs/ems-ng/PRACTICE_EVIDENCE_FIELDS.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 from zoneinfo import ZoneInfo
 
@@ -257,12 +257,108 @@ def _trace_events(
     return events
 
 
+#: Upper bound of ``discharge_blocks``; newest kept.
+MAX_DISCHARGE_BLOCKS: Final = 8
+_QUARTER_DELTA: Final = timedelta(minutes=15)
+_UNMEASURED_REASONS: Final = frozenset({"no_samples", "no_meter", "low_coverage"})
+PRICE_BASIS_EXPORT: Final = "export_price_eur_kwh"
+PRICE_BASIS_UNKNOWN: Final = "export_price_unknown"
+
+
+def _block_quarter(
+    trace: Mapping[str, Any], prices: Mapping[str, float | None]
+) -> dict[str, Any]:
+    """Planned/executed kWh of one discharge/export quarter."""
+    reason = trace.get("measured_reason")
+    if reason == "pending":
+        return {"pending": True}
+    planned_kwh = _num(trace.get("planned_battery_kwh"))
+    planned = 0.0 if planned_kwh is None else max(-planned_kwh, 0.0)
+    executed = 0.0
+    if not reason:
+        discharged = _discharge_kwh(trace)
+        executed = 0.0 if discharged is None else max(discharged, 0.0)
+    price = prices.get(_quarter_key(trace.get("slot_start")))
+    return {
+        "pending": False,
+        "planned": planned,
+        "executed": executed,
+        "shortfall": max(planned - executed, 0.0),
+        "price": price if isinstance(price, int | float) else None,
+    }
+
+
+def _discharge_blocks(
+    traces: Iterable[Mapping[str, Any]], export_prices: Mapping[str, float | None]
+) -> list[dict[str, Any]]:
+    """One summary per run of consecutive planned discharge/export quarters."""
+    tz = ZoneInfo(TIMEZONE)
+    rows: list[tuple[datetime, Mapping[str, Any]]] = []
+    for trace in traces:
+        try:
+            start = datetime.fromisoformat(str(trace.get("slot_start")))
+        except ValueError:
+            continue
+        if start.tzinfo is None:
+            continue
+        rows.append((start.astimezone(UTC), trace))
+    rows.sort(key=lambda r: r[0])
+    runs: list[list[tuple[datetime, Mapping[str, Any]]]] = []
+    previous: datetime | None = None
+    for start, trace in rows:
+        if trace.get("planned_action") not in (ACTION_DISCHARGE, ACTION_EXPORT):
+            previous = None
+            continue
+        if previous is None or start - previous != _QUARTER_DELTA:
+            runs.append([])
+        runs[-1].append((start, trace))
+        previous = start
+    blocks: list[dict[str, Any]] = []
+    for run in runs:
+        quarters = [_block_quarter(t, export_prices) for _, t in run]
+        if any(q["pending"] for q in quarters):
+            continue
+        planned = sum(q["planned"] for q in quarters)
+        executed = sum(q["executed"] for q in quarters)
+        shortfall = sum(q["shortfall"] for q in quarters)
+        share = None if planned <= 0 else round(executed / planned, 4)
+        known = all(q["price"] is not None for q in quarters)
+        euro = (
+            round(sum(q["shortfall"] * q["price"] for q in quarters), 4)
+            if known
+            else None
+        )
+        first, last = run[0][0], run[-1][0]
+        blocks.append(
+            {
+                "day": first.astimezone(tz).date().isoformat(),
+                "start": first.isoformat(),
+                "end": (last + _QUARTER_DELTA).isoformat(),
+                "quarters": len(run),
+                "planned_kwh": round(planned, 4),
+                "executed_kwh": round(executed, 4),
+                "shortfall_kwh": round(shortfall, 4),
+                "share": share,
+                "passed": share is None or share >= PRACTICE_DISCHARGE_MIN_SHARE,
+                "shortfall_eur_indicative": None if euro is None else euro + 0.0,
+                "price_basis": PRICE_BASIS_EXPORT if known else PRICE_BASIS_UNKNOWN,
+            }
+        )
+    return blocks[-MAX_DISCHARGE_BLOCKS:]
+
+
 def build_practice_evidence(
     inputs: Mapping[str, Any],
     now: datetime,
     traces: Iterable[Mapping[str, Any]] = (),
+    export_prices: Mapping[str, float | None] | None = None,
 ) -> dict[str, Any]:
-    """Return ``{schema, day, events, counts_today, last_by_kind}``."""
+    """Return ``{schema, day, events, counts_today, last_by_kind, discharge_blocks}``.
+
+    ``export_prices`` maps a UTC quarter key (``_quarter_key``) to the export
+    price in EUR/kWh; it only feeds the indicative euro of ``discharge_blocks``.
+    """
+    traces = list(traces)
     tz = ZoneInfo(TIMEZONE)
     day = now.astimezone(tz).date()
     reserve_events = _reserve_events(inputs, now)
@@ -292,4 +388,5 @@ def build_practice_evidence(
         "events": events,
         "counts_today": counts,
         "last_by_kind": last,
+        "discharge_blocks": _discharge_blocks(traces, export_prices or {}),
     }

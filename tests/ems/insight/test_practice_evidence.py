@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from custom_components.alpha_ems_manager.ems.insight import practice_evidence as pe
 
@@ -41,7 +41,15 @@ def _trace(**kw):
 
 def test_shape_and_empty_state():
     block = pe.build_practice_evidence({}, NOW)
-    assert set(block) == {"schema", "day", "events", "counts_today", "last_by_kind"}
+    assert set(block) == {
+        "schema",
+        "day",
+        "events",
+        "counts_today",
+        "last_by_kind",
+        "discharge_blocks",
+    }
+    assert block["discharge_blocks"] == []
     assert block["day"] == "2026-01-10"
     assert block["events"] == []
     assert set(block["counts_today"]) == set(pe.KINDS)
@@ -324,3 +332,112 @@ def test_reason_constant_matches_const():
     from custom_components.alpha_ems_manager.const import REASON_BELOW_RESERVE
 
     assert pe.REASON_BELOW_RESERVE == REASON_BELOW_RESERVE
+
+
+def _q(i, start="2026-01-10T17:00:00+00:00", **kw):
+    t0 = datetime.fromisoformat(start) + timedelta(minutes=15 * i)
+    base = {
+        "slot_start": t0.isoformat(),
+        "planned_action": "export",
+        "planned_battery_kwh": -1.0,
+        "measured_battery_kwh": -0.2,
+        "measured_reason": None,
+    }
+    base.update(kw)
+    return base
+
+
+def _price(i, value, start="2026-01-10T17:00:00+00:00"):
+    t0 = datetime.fromisoformat(start) + timedelta(minutes=15 * i)
+    return {pe._quarter_key(t0.isoformat()): value}
+
+
+def test_block_six_export_quarters_sums_and_fails():
+    block = pe.build_practice_evidence({}, NOW, [_q(i) for i in range(6)])
+    (b,) = block["discharge_blocks"]
+    assert (b["planned_kwh"], b["executed_kwh"], b["shortfall_kwh"]) == (6.0, 1.2, 4.8)
+    assert b["share"] == 0.2
+    assert b["passed"] is False
+    assert b["quarters"] == 6
+    assert b["start"] == "2026-01-10T17:00:00+00:00"
+    assert b["end"] == "2026-01-10T18:30:00+00:00"
+    assert b["shortfall_eur_indicative"] is None
+    assert b["price_basis"] == "export_price_unknown"
+
+
+def test_block_passed_when_share_reached():
+    t = [_q(i, measured_battery_kwh=-0.6) for i in range(2)]
+    (b,) = pe.build_practice_evidence({}, NOW, t)["discharge_blocks"]
+    assert b["passed"] is True
+
+
+def test_gap_and_other_action_split_blocks():
+    t = [_q(0), _q(1), _q(3), _q(4, planned_action="hold"), _q(5), _q(6)]
+    blocks = pe.build_practice_evidence({}, NOW, t)["discharge_blocks"]
+    assert [b["quarters"] for b in blocks] == [2, 1, 2]
+
+
+def test_block_euro_uses_export_price_not_import_price():
+    t = [
+        _q(0, planned_battery_kwh=-1.0, measured_battery_kwh=-0.2, price=9.0),
+        _q(1, planned_battery_kwh=-0.5, measured_battery_kwh=0.0, price=9.0),
+    ]
+    prices = {**_price(0, 0.10), **_price(1, -0.02)}
+    (b,) = pe.build_practice_evidence({}, NOW, t, prices)["discharge_blocks"]
+    assert b["shortfall_eur_indicative"] == 0.07
+    assert b["price_basis"] == "export_price_eur_kwh"
+
+
+def test_block_euro_none_when_one_price_missing():
+    t = [_q(0), _q(1)]
+    for prices in (_price(0, 0.1), {**_price(0, 0.1), **_price(1, None)}):
+        (b,) = pe.build_practice_evidence({}, NOW, t, prices)["discharge_blocks"]
+        assert b["shortfall_eur_indicative"] is None
+        assert b["price_basis"] == "export_price_unknown"
+        assert b["shortfall_kwh"] == 1.6
+
+
+def test_block_day_is_local_date_of_first_quarter_incl_dst():
+    # 17:15 CET (16:15Z) to 01:00 local; winter
+    (b,) = pe.build_practice_evidence(
+        {}, NOW, [_q(i, start="2026-01-10T16:15:00+00:00") for i in range(31)]
+    )["discharge_blocks"]
+    assert b["day"] == "2026-01-10"
+    # 23:30 local on 2026-03-28 (CET) runs over the DST change on 03-29
+    (b,) = pe.build_practice_evidence(
+        {}, NOW, [_q(i, start="2026-03-28T22:30:00+00:00") for i in range(8)]
+    )["discharge_blocks"]
+    assert b["day"] == "2026-03-28"
+    # 00:30 local on 2026-10-25 (CEST, 22:30Z the day before) belongs to the 25th
+    (b,) = pe.build_practice_evidence(
+        {}, NOW, [_q(i, start="2026-10-24T22:30:00+00:00") for i in range(2)]
+    )["discharge_blocks"]
+    assert b["day"] == "2026-10-25"
+
+
+def test_block_unmeasured_counts_zero_and_pending_block_is_left_out():
+    t = [_q(0, measured_reason="no_meter", measured_battery_kwh=None), _q(1)]
+    (b,) = pe.build_practice_evidence({}, NOW, t)["discharge_blocks"]
+    assert (b["planned_kwh"], b["executed_kwh"]) == (2.0, 0.2)
+    t.append(_q(2, measured_reason="pending", measured_battery_kwh=None))
+    assert pe.build_practice_evidence({}, NOW, t)["discharge_blocks"] == []
+
+
+def test_block_wrong_sign_is_zero_executed_and_newest_eight_kept():
+    t = []
+    for k in range(10):
+        t.append(_q(4 * k, planned_action="export", measured_battery_kwh=0.5))
+    blocks = pe.build_practice_evidence({}, NOW, t)["discharge_blocks"]
+    assert len(blocks) == 8
+    assert blocks[0]["start"] == _q(8)["slot_start"]
+    assert blocks[0]["executed_kwh"] == 0.0
+
+
+def test_blocks_do_not_change_other_keys():
+    t = [_q(i) for i in range(6)]
+    plain = pe.build_practice_evidence({}, NOW, t)
+    priced = pe.build_practice_evidence({}, NOW, t, _price(0, 0.1))
+    for key in ("schema", "day", "events", "counts_today", "last_by_kind"):
+        assert plain[key] == priced[key]
+    assert plain["counts_today"]["planned_discharge_shortfall"] == 6
+    assert len(plain["events"]) == 6

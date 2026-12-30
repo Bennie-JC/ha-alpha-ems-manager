@@ -168,6 +168,7 @@ from .ems.insight.plan_inputs import row_value
 from .ems.insight.plan_residual import build as build_plan_residual
 from .ems.insight.practice_evidence import (
     PRACTICE_RESTART_WINDOW_QUARTERS,
+    _quarter_key,
     build_practice_evidence,
 )
 from .ems.insight.reconcile_summary import reconciliation_as_dict
@@ -5088,7 +5089,18 @@ def practice_evidence_block(coordinator: Any) -> dict[str, Any]:
             traces.append(row)
     except Exception:
         traces = []
-    return build_practice_evidence(snapshot, now, traces)
+    export_prices: dict[str, float | None] = {}
+    try:
+        store = getattr(coordinator, "evidence_store", None)
+        rows = store.recent_quarter_history(QUARTER_HISTORY_LIMIT) if store else []
+        for row in rows:
+            key = _quarter_key(row.get("quarter_start"))
+            price = row.get("export_price_eur_kwh")
+            if key and isinstance(price, int | float) and not isinstance(price, bool):
+                export_prices[key] = float(price)
+    except Exception:
+        export_prices = {}
+    return build_practice_evidence(snapshot, now, traces, export_prices)
 
 
 def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
