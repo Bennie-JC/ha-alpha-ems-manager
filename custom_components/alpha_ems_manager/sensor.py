@@ -1842,14 +1842,16 @@ def _quarter_decision(coordinator: AlphaEmsCoordinator) -> QuarterDecision | Non
 def _effective_hold(
     coordinator: AlphaEmsCoordinator, decision: QuarterDecision
 ) -> str | None:
-    """Return ``hold_by_reserve`` when the read-back reserve holds the SoC."""
+    """Return ``charge_tail_running`` or ``hold_by_reserve`` (display only)."""
     writer = getattr(coordinator, "backup_reserve", None)
     readback = getattr(writer, "fresh_readback_pct", None)
     read_soc = getattr(coordinator, "read_soc_percent", None)
+    read_charge = getattr(coordinator, "read_battery_charge_kw", None)
     return effective_hold_label(
         decision.hold_reason,
         readback() if callable(readback) else None,
         read_soc() if callable(read_soc) else None,
+        battery_charge_kw=read_charge() if callable(read_charge) else None,
     )
 
 

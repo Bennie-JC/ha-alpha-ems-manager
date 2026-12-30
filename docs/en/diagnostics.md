@@ -869,6 +869,10 @@ and decision explanation sensors) also carries `effective_hold`: `hold_by_reserv
 `hold_reason` is `hold_not_executable` and the fresh register read-back of the backup
 reserve (percent) is at or above the battery SoC (percent), else `null`. It only labels
 what the reserve already does; `action` is unchanged and nothing is written.
+`effective_hold` is `charge_tail_running` instead when `hold_reason` is
+`hold_not_executable` and the battery still charges (at least 0.1 kW): the previous
+charge dispatch has not yet timed out (dead-man timer). This takes precedence over
+`hold_by_reserve`, is display only, and changes no action, dispatch or stop.
 In that case the view also carries `display_action` (`hold`) and `display_reason`
 (`hold_by_reserve`), display only; they are absent otherwise, and `action` and `reason`
 stay the frozen decision's values.

@@ -14,7 +14,7 @@ from custom_components.alpha_ems_manager.ems.execution.decision import QuarterDe
 T0 = datetime(2027, 1, 5, 2, 0, tzinfo=UTC)
 
 
-def _coordinator(readback, soc, hold_reason=HOLD_NOT_EXECUTABLE):
+def _coordinator(readback, soc, hold_reason=HOLD_NOT_EXECUTABLE, charge_kw=None):
     decision = QuarterDecision(
         T0, "hold", 0.0, "plan_hold", None, 0.0, None, hold_reason=hold_reason
     )
@@ -22,6 +22,7 @@ def _coordinator(readback, soc, hold_reason=HOLD_NOT_EXECUTABLE):
         current_quarter_decision=lambda: decision,
         backup_reserve=SimpleNamespace(fresh_readback_pct=lambda: readback),
         read_soc_percent=lambda: soc,
+        read_battery_charge_kw=lambda: charge_kw,
         decision_explanation=None,
     )
 
@@ -100,6 +101,63 @@ def test_both_sensor_sites_agree(monkeypatch):
         == _explanation(coord, monkeypatch)["effective_hold"]
         == "hold_by_reserve"
     )
+
+
+@pytest.mark.parametrize(
+    ("readback", "charge_kw", "expected"),
+    [
+        (50.0, 2.27, "charge_tail_running"),
+        (None, 2.27, "charge_tail_running"),
+        (50.0, 0.0, "hold_by_reserve"),
+        (50.0, None, "hold_by_reserve"),
+    ],
+)
+def test_charge_tail_at_both_sensor_sites(monkeypatch, readback, charge_kw, expected):
+    coord = _coordinator(readback, 50.0, charge_kw=charge_kw)
+    assert _planned(coord)["effective_hold"] == expected
+    assert _explanation(coord, monkeypatch)["effective_hold"] == expected
+
+
+def test_charge_tail_not_for_other_hold_reason(monkeypatch):
+    coord = _coordinator(50.0, 50.0, hold_reason=None, charge_kw=2.27)
+    assert _planned(coord)["effective_hold"] is None
+    assert _explanation(coord, monkeypatch)["effective_hold"] is None
+
+
+@pytest.mark.parametrize(
+    ("raw_w", "positive_is_charge", "expected"),
+    [
+        (2270.0, True, 2.27),
+        (-2270.0, False, 2.27),
+        (-2270.0, True, 0.0),
+        (2270.0, False, 0.0),
+        (0.0, True, 0.0),
+        (None, True, None),
+    ],
+)
+def test_read_battery_charge_kw_converts_watts(raw_w, positive_is_charge, expected):
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+    from custom_components.alpha_ems_manager.normalization import (
+        SIGN_BATTERY_NEGATIVE_IS_CHARGE,
+        SIGN_BATTERY_POSITIVE_IS_CHARGE,
+    )
+
+    sign = (
+        SIGN_BATTERY_POSITIVE_IS_CHARGE
+        if positive_is_charge
+        else SIGN_BATTERY_NEGATIVE_IS_CHARGE
+    )
+    coord = SimpleNamespace(
+        config=SimpleNamespace(
+            battery_power_entity="sensor.bat", battery_power_sign=sign
+        ),
+        _read_power=lambda _e: raw_w,
+    )
+    result = AlphaEmsCoordinator.read_battery_charge_kw(coord)
+    if expected is None:
+        assert result is None
+    else:
+        assert result == pytest.approx(expected)
 
 
 # (policy floor %, write floor %, read-back %, SoC %) per emergency-reserve state.
