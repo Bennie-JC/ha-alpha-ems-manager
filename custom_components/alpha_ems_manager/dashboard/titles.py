@@ -21,6 +21,7 @@ DECISION_NOT_EXECUTABLE_CODES: tuple[str, ...] = (
     "hold_not_executable",
     "charge_tail_running",
     "hold_by_reserve",
+    "hold_readback_unconfirmed",
 )
 #: Reason codes the decision card can show (``decision_reason_<code>`` titles).
 #: Codes from ``decision_benefit.py`` and ``ems/tariffs/assessment.py``, plus
@@ -88,6 +89,9 @@ TITLES: dict[str, dict[str, str]] = {
         ),
         "decision_not_executable_reason_hold_by_reserve": (
             "de reserve de batterij vasthoudt"
+        ),
+        "decision_not_executable_reason_hold_readback_unconfirmed": (
+            "de reserve nog niet is teruggelezen"
         ),
         "decision_reason_held_at_reserve": "batterij op reserve gehouden",
         "decision_reason_no_alternative": "geen alternatief om mee te vergelijken",
@@ -368,6 +372,9 @@ TITLES: dict[str, dict[str, str]] = {
         ),
         "decision_not_executable_reason_hold_by_reserve": (
             "the reserve holds the battery"
+        ),
+        "decision_not_executable_reason_hold_readback_unconfirmed": (
+            "the reserve read-back is not confirmed yet"
         ),
         "decision_reason_held_at_reserve": "battery held at the reserve",
         "decision_reason_no_alternative": "no alternative to compare with",

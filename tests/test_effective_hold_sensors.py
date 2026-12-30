@@ -256,9 +256,7 @@ def test_display_action_shown_for_a_held_reserve(monkeypatch):
     assert view["effective_hold"] == "hold_by_reserve"
 
 
-@pytest.mark.parametrize(
-    ("readback", "soc"), [(None, 45.2), (44.0, 45.2), (40.0, 50.0)]
-)
+@pytest.mark.parametrize(("readback", "soc"), [(44.0, 45.2), (40.0, 50.0)])
 def test_no_display_attributes_without_a_holding_readback(monkeypatch, readback, soc):
     monkeypatch.setattr(
         sensor_module, "_plan_limits_and_executed_floor", lambda _c: (None, None)
@@ -442,3 +440,28 @@ def test_no_writer_and_no_plan_give_none(monkeypatch):
     attrs = _explanation_attrs(coord, monkeypatch)
     assert attrs["reserve_readback_pct"] is None
     assert attrs["write_floor_pct"] is None
+
+
+@pytest.mark.parametrize(
+    ("readback", "soc", "code", "display_action"),
+    [
+        (98.0, 98.4, "hold_by_reserve", "hold"),
+        (None, 98.4, "hold_readback_unconfirmed", None),
+        (40.0, 50.0, HOLD_NOT_EXECUTABLE, None),
+    ],
+)
+def test_readback_state_picks_the_executed_reason(
+    monkeypatch, readback, soc, code, display_action
+):
+    monkeypatch.setattr(
+        sensor_module, "_plan_limits_and_executed_floor", lambda _c: (None, None)
+    )
+    coord = _frozen_hold_not_executable(readback, soc)
+    view = _display(coord)
+    assert view.get("display_action") == display_action
+    assert view["action"] == "self_consume"
+    assert view["reason"] == HOLD_NOT_EXECUTABLE
+    attrs = sensor_module._executed_display_attributes("hold", view)
+    assert attrs["executed_reason"] == code
+    if readback is None:
+        assert attrs["executed_action"] == "self_consume"
