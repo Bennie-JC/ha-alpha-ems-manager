@@ -249,6 +249,56 @@ def _headline(figure: Any, days: Any, window: Any) -> dict[str, Any]:
     }
 
 
+#: Largest ledger-versus-rows total difference (EUR) still called reconciled.
+RECONCILIATION_TOLERANCE_EUR = 0.01
+
+
+def ledger_rows_reconciliation(
+    ledger_days: Iterable[Any] | None, finance_days: Iterable[Any]
+) -> dict[str, Any]:
+    """Ledger net total against the sum of the sealed finance rows (pure).
+
+    Compares ``total_eur`` of the ledger days with ``net_result_eur`` of the
+    rows. ``status`` is ``ok`` or ``mismatch`` (difference above
+    ``RECONCILIATION_TOLERANCE_EUR`` or a day only in one source); the days
+    only in the ledger or only in the rows are named, with the EUR difference.
+    Rows labelled ``ledger_backfill`` are counted in ``backfilled_days``.
+    """
+    ledger = {
+        d.date: _num(getattr(d, "total_eur", None))
+        for d in ledger_days or ()
+        if isinstance(getattr(d, "date", None), str)
+    }
+    rows = {
+        f.date: f
+        for f in finance_days or ()
+        if isinstance(getattr(f, "date", None), str)
+    }
+    row_net = {k: _num(getattr(f, "net_result_eur", None)) for k, f in rows.items()}
+    ledger_total = sum(v for v in ledger.values() if v is not None)
+    rows_total = sum(v for v in row_net.values() if v is not None)
+    diff = ledger_total - rows_total
+    only_ledger = sorted(set(ledger) - set(rows))
+    only_rows = sorted(set(rows) - set(ledger))
+    ok = abs(diff) <= RECONCILIATION_TOLERANCE_EUR and not only_ledger
+    return {
+        "status": "ok" if ok else "mismatch",
+        "tolerance_eur": RECONCILIATION_TOLERANCE_EUR,
+        "ledger_days": len(ledger),
+        "rows_days": len(rows),
+        "ledger_total_eur": ledger_total,
+        "rows_total_eur": rows_total,
+        "difference_eur": diff,
+        "missing_rows_for_days": only_ledger,
+        "rows_without_ledger_days": only_rows,
+        "backfilled_days": sorted(
+            k
+            for k, f in rows.items()
+            if getattr(f, "data_source", None) == "ledger_backfill"
+        ),
+    }
+
+
 def savings_reconciliation(
     ledger_days: Iterable[Any] | None,
     finance_days: Iterable[FinanceDay],
@@ -277,9 +327,11 @@ def savings_reconciliation(
     ``evaluation_headline`` (``value``, ``days``, ``window``) are the figures each
     path reports today.
     """
+    ledger_days_list = list(ledger_days or ())
+    finance_list = list(finance_days or ())
     ledger: dict[str, tuple[float | None, str | None]] = {}
     ledger_src: dict[str, Any] = {}
-    for d in ledger_days or ():
+    for d in ledger_days_list:
         key = getattr(d, "date", None)
         if not isinstance(key, str):
             continue
@@ -294,7 +346,7 @@ def savings_reconciliation(
             ledger[key] = (total - plain, None)
     evaluation: dict[str, tuple[float | None, str | None]] = {}
     evaluation_src: dict[str, Any] = {}
-    for f in finance_days or ():
+    for f in finance_list:
         key = getattr(f, "date", None)
         if not isinstance(key, str):
             continue
@@ -399,4 +451,5 @@ def savings_reconciliation(
             evaluation_headline.get("window"),
         ),
         "reason": None if rows else "no date present in both sources",
+        "ledger_rows": ledger_rows_reconciliation(ledger_days_list, finance_list),
     }

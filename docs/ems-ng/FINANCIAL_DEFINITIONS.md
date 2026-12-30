@@ -15,7 +15,7 @@ never replaced by a guess or a zero.
 | Quantity | Formula | Unit | Kind |
 |---|---|---|---|
 | `savings_vs_no_battery` | import saving + export gain, versus no battery and no smart boiler (gross of wear) | EUR | realised |
-| `savings_vs_self_consumption` | total of the system (net return after wear plus the value of its change in stored energy) minus the total of plain self-consumption over the same flows (its cash after wear plus the value of its simulated change in battery content, at the same stored-energy value); sealed days without a stored baseline total are excluded and counted in the attribute `legacy_baseline_days_excluded` | EUR | realised |
+| `savings_vs_self_consumption` | total of the system (net return after wear plus the value of its change in stored energy) minus the total of plain self-consumption over the same flows (its cash after wear plus the value of its simulated change in battery content, at the same stored-energy value); sealed days without a stored baseline total are excluded and counted in the attribute `legacy_baseline_days_excluded`; the attributes `sealed_dates`, `system_total_sum_eur` and `baseline_total_sum_eur` give the summed days and both sums (value = system sum minus baseline sum) | EUR | realised |
 | `net_return_after_wear` | import saving + export gain + wear (wear is stored negative); the attributes `baseline` (`house_without_battery`) and `basis_note` name the baseline | EUR | realised |
 | `residual_value` | investment x max(0, 1 - age / life) | EUR | realised |
 | `payback_time` | (investment - cumulative net return) / mean daily net return over the last 90 sealed complete days (at least 30; below that `insufficient_history`) | days | realised |

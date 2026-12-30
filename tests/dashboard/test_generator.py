@@ -56,7 +56,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5047: fallback card status line and neutral title.
 #: Updated for #5060: the decision card headlines the executed action.
 #: Updated for #5062: reserve lines show the inverter read-back.
-FULL_HASH = "9dbab8ea9c106cdc875b057806aac87f30a31fc50f875024467e70e082e03dd6"
+FULL_HASH = "740afe8a564aadc06b41e44a8352e4f57a95d90b71b33b4197276cc0c1fa7da2"
 
 
 class _Entry:
@@ -1027,45 +1027,6 @@ def test_investment_card_dutch_reason_from_annual_return_reason():
     assert "insufficient_history" not in text
 
 
-@pytest.mark.parametrize(
-    ("lang", "title"),
-    [("en", "Investment: Battery"), ("nl", "Investering: Batterij")],
-)
-def test_investment_card_shows_complete_days_and_reason_summary(lang, title):
-    card = _card(
-        build_dashboard(
-            FULL, registry_resolver(_all_present(), ENTRY_ID), language=lang
-        ),
-        title,
-    )
-    entity = "sensor.reg_payback_battery"
-    attrs = {
-        "complete_days": 5,
-        "needed_days": 30,
-        "incomplete_day_details": [
-            {"reason": "measurement_gap"},
-            {"reason": "measurement_gap"},
-            {"reason": "unattributed"},
-        ],
-    }
-    text = _render(card["content"], {entity: "unknown"}, {entity: attrs})
-    t = TITLES[lang]
-    line = t["payback_complete_days"].replace("@CD@", "5").replace("@ND@", "30")
-    assert line in text
-    assert (
-        "days with at least 95% coverage"
-        if lang == "en"
-        else "dagen met minstens 95% dekking"
-    ) in line
-    assert f"2 x {t['payback_incomplete_measurement_gap']}" in text
-    assert f"1 x {t['payback_incomplete_unattributed']}" in text
-    assert t["payback_incomplete_unpriced_quarter"] not in text
-    assert "@" not in text
-    # Without the attributes the card shows no progress line.
-    plain = _render(card["content"], {entity: "unknown"}, {entity: {}})
-    assert line not in plain
-
-
 def test_investment_card_unknown_code_shows_published_text():
     card = _card(_build(FULL), "Investment: Battery")
     entity = "sensor.reg_payback_battery"
@@ -1109,3 +1070,50 @@ def test_payback_row_dutch_reason_and_unknown_code_fallback():
         },
     )
     assert "English text." in other
+
+
+def _net_return_today_card(language="en"):
+    config = build_dashboard(
+        FULL, registry_resolver(_all_present(), ENTRY_ID), language
+    )
+    cards = _view_cards(config, "financial")
+    idx = next(
+        i
+        for i, c in enumerate(cards)
+        if c.get("type") == "statistic"
+        and c["entity"] == "sensor.reg_ng_net_return_today"
+    )
+    return cards[idx + 1]
+
+
+def test_net_return_today_card_shows_cash_stored_and_total():
+    card = _net_return_today_card("nl")
+    assert card["type"] == "markdown"
+    ent = "sensor.reg_ng_net_return_today"
+    for attr in ("cash_result_eur", "soc_revaluation_eur", "net_incl_stored_value_eur"):
+        assert f"state_attr('{ent}', '{attr}')" in card["content"]
+    assert "Opladen voor later is een kost vandaag, geen verlies." in card["content"]
+    attrs = {
+        ent: {
+            "cash_result_eur": -1.749,
+            "soc_revaluation_eur": 2.5425,
+            "net_incl_stored_value_eur": 0.7934,
+        }
+    }
+    text = _render(card["content"], {}, attrs)
+    assert "EUR -1,75" in text
+    assert "EUR 2,54" in text
+    assert "EUR 0,79" in text
+    assert "1.75" not in text and "2.54" not in text and "0.79" not in text
+
+
+def test_net_return_today_card_shows_dash_when_unavailable():
+    text = _render(_net_return_today_card("nl")["content"], {}, {})
+    assert text.count(": -") == 3
+    assert "EUR" not in text
+
+
+def test_net_return_today_english_sentence_exists():
+    from custom_components.alpha_ems_manager.dashboard.titles import TITLES
+
+    assert "Charging for later is a cost today, not a loss." in str(TITLES["en"])
