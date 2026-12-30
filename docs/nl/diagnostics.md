@@ -234,7 +234,9 @@ start van de run; elke start van uit naar aan van de eigen dispatch telt, ook ee
 lager vermogen), `prevented` en `stop_reason` (bijvoorbeeld `quarter_decision_hold`). Een stop
 omdat het rij-, venster- of campagnedoel bereikt is, is een afronding en schrijft niets, net
 als een stop op of na het einde van de rij. Een run jonger dan 120 s houdt zijn extra records
-voor een voorkomen of uitgevoerde `quarter_expired`-stop. Eén stop schrijft één record.
+voor een voorkomen of uitgevoerde `quarter_expired`-stop. Eén stop schrijft één record. Het
+record bevat ook dezelfde vier triggervelden als `execution.last_stop` (`inhibit_reason`,
+`last_deadman_refresh_at`, `last_readback_duration_min`, `remaining_objective_kwh`).
 
 ## Is een start geweigerd? (`start_refused`-records)
 
@@ -337,6 +339,13 @@ van ons was of de stop niet te verifiëren was.
 | `applied_kw` | Het setpoint vóór de stop, of `null` |
 | `house_load_kw`, `pv_kw` | Live metingen bij de stop, of `null` als onleesbaar |
 | `limited_by` | Gesorteerde begrenzingen van het kwartier, `[]` zonder |
+| `inhibit_reason` | Wat de stop veroorzaakte: bij een `safety`-stop de inhibit van het laatste veiligheidsoordeel, bij elke andere abort-stop (`deadman_not_refreshed`, `readback_mismatch`, ...) de eigen stopreden; nooit leeg bij een abort-stop, `null` bij andere stops |
+| `last_deadman_refresh_at` | ISO-tijd van de laatste dead-man-herinschakeling, of `null` |
+| `last_readback_duration_min` | De laatste dead-man-duur die van de omvormer is teruggelezen, in minuten, of `null` |
+| `remaining_objective_kwh` | Wat het doel van het open kwartier bij de stop nog tegoed had, of `null` |
+
+De vier triggervelden worden met de stop opgeslagen en hersteld. Een stop in de laatste 90 s
+van een kwartier waarvan de run op koers ligt, telt nooit als `deadman_not_refreshed`.
 
 De stop-tick staat ook in `stage_b.physical_decisions` met `stop_reason` gelijk aan dezelfde
 reden, die nooit leeg is (`timer_expired_no_extension` voor een verlopen dead-man-timer zonder

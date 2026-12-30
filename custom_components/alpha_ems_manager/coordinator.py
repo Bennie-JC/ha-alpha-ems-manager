@@ -1215,6 +1215,21 @@ _STOP_PROGRESS_KEYS = (
     "quarter_objective_kwh",
 )
 
+#: Trigger evidence every stop entry carries (#5231); ``None`` when unknown.
+#: ``inhibit_reason`` is never empty on an abort stop.
+_STOP_TRIGGER_KEYS = (
+    "inhibit_reason",
+    "last_deadman_refresh_at",
+    "last_readback_duration_min",
+    "remaining_objective_kwh",
+)
+
+#: A stop inside this many seconds of the quarter end, on target, is not a
+#: dead-man failure (#5231).
+DEADMAN_QUARTER_END_GRACE_S = 90.0
+#: kWh margin on the pro-rata target for that on-target judgement.
+DEADMAN_ON_TARGET_NOISE_KWH = 0.02
+
 
 @dataclass(frozen=True, slots=True)
 class _PlanAuthority:
@@ -3864,6 +3879,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Set by the send site when a dispatch write did not read back after the
         # retry; read once by the next control report (#5193).
         self._readback_failed_last_send = False
+        #: Trigger evidence for an abort stop (#5231): the inhibit reason of the
+        #: last safety verdict, and when the dead-man was last re-armed.
+        self._last_verdict_inhibit: str | None = None
+        self._last_deadman_refresh_at: datetime | None = None
         #: The inverter time-schedule options. An options change reloads the entry,
         #: so building them here covers setup and every options update.
         self._schedule_options: dict[str, Any] = {
@@ -8714,7 +8733,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             restored["limited_by"] = [c for c in limited.split(",") if c]
         elif not isinstance(limited, list):
             restored["limited_by"] = []
-        for key in _STOP_PROGRESS_KEYS:
+        for key in _STOP_PROGRESS_KEYS + _STOP_TRIGGER_KEYS:
             restored.setdefault(key, None)
         return restored
 
@@ -14655,6 +14674,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "plan_id": plan_id,
                 "row_start": None if start is None else start.isoformat(),
                 "row_end": end.isoformat(),
+                **self._stop_trigger_fields(
+                    now,
+                    reason,
+                    STOP_SCOPE_ABORT
+                    if reason in EXECUTION_ABORT_STOP_REASONS
+                    else None,
+                ),
             }
         )
 
@@ -15873,6 +15899,48 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return dict.fromkeys(_STOP_PROGRESS_KEYS)
         return fields
 
+    def _stop_trigger_fields(
+        self, now: datetime, reason: str | None, scope: str | None
+    ) -> dict[str, Any]:
+        """Return the trigger evidence of a stop (#5231). Never raises.
+
+        ``inhibit_reason`` is the last safety verdict's inhibit; an abort stop
+        without one (a dead-man or read-back stop) names its own stop reason, so
+        the field is never empty on an abort stop.
+        """
+        fields: dict[str, Any] = dict.fromkeys(_STOP_TRIGGER_KEYS)
+        try:
+            inhibit = (
+                getattr(self, "_last_verdict_inhibit", None)
+                if reason == EXECUTION_STOP_SAFETY
+                else None
+            )
+            if scope == STOP_SCOPE_ABORT:
+                inhibit = inhibit or reason or EXECUTION_STOP_UNSPECIFIED
+            fields["inhibit_reason"] = None if inhibit is None else str(inhibit)
+            refreshed = getattr(self, "_last_deadman_refresh_at", None)
+            fields["last_deadman_refresh_at"] = (
+                refreshed.isoformat() if isinstance(refreshed, datetime) else None
+            )
+            check = getattr(self, "_deadman_last_check", None) or {}
+            duration = check.get("readback_duration_min")
+            fields["last_readback_duration_min"] = (
+                round(float(duration), 3)
+                if isinstance(duration, (int, float))
+                else None
+            )
+            progress = self._quarter_progress(now)
+            if progress is not None:
+                remaining = (
+                    progress.grid_remaining_kwh
+                    if self._quarter.intent == EXECUTION_INTENT_NET_EXPORT
+                    else progress.battery_remaining_kwh
+                )
+                fields["remaining_objective_kwh"] = round(float(remaining), 4)
+        except Exception:
+            _LOGGER.debug("Stop trigger fields incomplete", exc_info=True)
+        return fields
+
     @callback
     def _note_stop(
         self, now: datetime, reason: str | None, scope: str, authority: str
@@ -15902,6 +15970,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "limited_by": sorted(self._quarter_clamps),
             }
             entry.update(self._stop_progress_fields(now))
+            entry.update(self._stop_trigger_fields(now, reason, scope))
             self._last_stop = entry
             self._recent_stops.append(dict(entry))
             self._open_post_stop_peak(
@@ -19114,7 +19183,37 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.store.schedule_save()
 
     @callback
-    def _deadman_is_stale(self, snapshot: Any, run_id: str | None) -> bool:
+    def _quarter_end_on_target(self, now: datetime) -> bool:
+        """Return whether ``now`` is in the last 90 s of an on-target quarter (#5231).
+
+        On target: what the objective still owes is no more than the pro-rata share
+        of the seconds left, plus a small noise margin. Never raises.
+        """
+        try:
+            quarter = self._quarter
+            if quarter is None:
+                return False
+            left = quarter.seconds_remaining(now)
+            if left > DEADMAN_QUARTER_END_GRACE_S or left <= 0.0:
+                return False
+            progress = self._quarter_progress(now)
+            if progress is None:
+                return False
+            remaining = (
+                progress.grid_remaining_kwh
+                if quarter.intent == EXECUTION_INTENT_NET_EXPORT
+                else progress.battery_remaining_kwh
+            )
+            objective = max(0.0, float(quarter.objective_kwh()))
+            share = objective * (left / (QUARTER_MINUTES * 60.0))
+            return float(remaining) <= share + DEADMAN_ON_TARGET_NOISE_KWH
+        except Exception:
+            return False
+
+    @callback
+    def _deadman_is_stale(
+        self, snapshot: Any, run_id: str | None, now: datetime | None = None
+    ) -> bool:
         """Return whether the last re-arm failed to move the device dead-man.
 
         **A measurement, not an assumption, and that is the whole point.** The one
@@ -19141,6 +19240,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         After a restart nothing is stored, the run id does not match, and the
         answer is ``False``.
         """
+        if now is not None and self._quarter_end_on_target(now):
+            # The last 90 s of a quarter that is on target: a timer reading that
+            # looks stale here is the quarter hand-over, not a lapsed dead-man
+            # (#5231). The real timeout path outside this window is unchanged.
+            return False
         if self._deadman_review(snapshot, dt_util.utcnow()):
             # A short value was not applied: the next write is the 5/10 minute
             # fallback, so this is not a run whose timer stopped being refreshed.
@@ -19875,7 +19979,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Measured, not assumed: the last re-arm either moved the device
             # dead-man forward or it did not, and the run ends deliberately if not.
             deadman_stale=self._deadman_is_stale(
-                snapshot, None if carried is None else carried.run_id
+                snapshot, None if carried is None else carried.run_id, now
             ),
         )
         # Held so ``_stage_b_intent`` builds from the same decision this report
@@ -25572,6 +25676,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # start of it and looked fine.
                 self._sustained_deadline = self._pending_deadline
                 self._sustained_run_id = self._pending_run_id
+                self._last_deadman_refresh_at = now
                 # What this write should have made the timer end. The duration
                 # alternates 20/25 min, so the end may legitimately be earlier than
                 # the pre-write reading kept above.
@@ -26035,6 +26140,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # dispatch, an out-of-range cutoff or a would-export still abort, still
         # unsuppressably.
         inhibit = verdict.inhibit_reason
+        self._last_verdict_inhibit = inhibit
         hazard = not verdict.safe and inhibit not in (
             INHIBIT_WITHDRAWAL_REASONS + INHIBIT_NO_COMMAND_REASONS
         )

@@ -231,7 +231,10 @@ the run started; every off-to-on start of the own dispatch counts, also a restar
 power), `prevented` and `stop_reason` (for example `quarter_decision_hold`). A stop because the
 row, window or campaign target was reached is a completion and writes no record, and neither
 does a stop at or after the row's end. A run younger than 120 s keeps its extra records for a
-`quarter_expired` stop that was prevented or carried out. One stop writes one record.
+`quarter_expired` stop that was prevented or carried out. One stop writes one record. The
+record also carries the same four trigger fields as `execution.last_stop`
+(`inhibit_reason`, `last_deadman_refresh_at`, `last_readback_duration_min`,
+`remaining_objective_kwh`).
 
 ## Was a start refused? (`start_refused` records)
 
@@ -330,6 +333,13 @@ could not be verified.
 | `applied_kw` | The setpoint before the stop, or `null` |
 | `house_load_kw`, `pv_kw` | Live readings at the stop, or `null` when unreadable |
 | `limited_by` | Sorted clamps that bound the quarter, `[]` when none |
+| `inhibit_reason` | What triggered the stop: for a `safety` stop the inhibit of the last safety verdict, for any other abort stop (`deadman_not_refreshed`, `readback_mismatch`, ...) its own stop reason; never empty on an abort stop, `null` on other stops |
+| `last_deadman_refresh_at` | ISO time of the last dead-man re-arm, or `null` |
+| `last_readback_duration_min` | The last dead-man duration read back from the inverter, in minutes, or `null` |
+| `remaining_objective_kwh` | What the open quarter's objective still owed at the stop, or `null` |
+
+The four trigger fields are stored and restored with the stop. A stop in the last 90 s of a
+quarter whose run is on target is never counted as `deadman_not_refreshed`.
 
 The stop tick also appears in `stage_b.physical_decisions` with `stop_reason` set to the same
 reason, which is never empty (`timer_expired_no_extension` for a lapsed dead-man timer with no
