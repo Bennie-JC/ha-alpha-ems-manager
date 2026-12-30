@@ -2007,6 +2007,18 @@ def _provenance(items: Any) -> dict[str, Any]:
     }
 
 
+def _system_total_sum(days: Any) -> float:
+    """Sum of ``total_eur`` (``realized_eur`` when it is None) over ``days``."""
+    return math.fsum(
+        d.realized_eur if d.total_eur is None else d.total_eur for d in days
+    )
+
+
+def _baseline_total_sum(days: Any) -> float:
+    """Sum of the stored plain self-consumption total over ``days``."""
+    return math.fsum(d.self_consumption_total_eur or 0.0 for d in days)
+
+
 def realised_savings(coordinator: Any, key: str) -> Reading:
     """Realised savings in EUR over the sealed days (kind realised).
 
@@ -2052,14 +2064,14 @@ def realised_savings(coordinator: Any, key: str) -> Reading:
         math.fsum(d.export_gain_eur for d in used),
         math.fsum(d.wear_eur for d in used),
         math.fsum(d.soc_adjust_eur or 0.0 for d in used),
-        math.fsum(d.realized_eur if d.total_eur is None else d.total_eur for d in used),
+        _system_total_sum(used),
     )
     period = f"{used[0].date}/{used[-1].date}"
     if key != SAVINGS_SELF_CONSUMPTION_KEY:
         return savings_vs_baseline(net, period=period)
     # Only ``total_eur`` of the baseline is compared, so it carries the whole
     # baseline total (cash plus SoC value) in one component.
-    plain_total = math.fsum(d.self_consumption_total_eur or 0.0 for d in used)
+    plain_total = _baseline_total_sum(used)
     plain = NetReturn(plain_total, 0.0, 0.0, 0.0, plain_total)
     return savings_vs_baseline(net, plain, period=period)
 
@@ -2101,6 +2113,15 @@ def realised_savings_attributes(coordinator: Any, key: str) -> dict[str, Any]:
         days = kept
     result = realised_savings(coordinator, key)
     rate_min, rate_max = sealed_wear_rate_range(days)
+    # The summed days and both component sums, so the sensor value can be
+    # reproduced and compared with a day list over exactly the same days.
+    # ``None`` (never 0) when there is nothing to sum.
+    system_sum = _system_total_sum(days) if days else None
+    baseline_sum = (
+        _baseline_total_sum(days)
+        if days and key == SAVINGS_SELF_CONSUMPTION_KEY
+        else None
+    )
     return {
         **SAVINGS_BASIS[
             SAVINGS_SELF_CONSUMPTION_KEY
@@ -2117,6 +2138,9 @@ def realised_savings_attributes(coordinator: Any, key: str) -> dict[str, Any]:
         "sealed_days": len(days),
         "period": result.period,
         "incomplete_days": sum(1 for d in days if not d.complete),
+        "sealed_dates": [d.date for d in days],
+        "system_total_sum_eur": system_sum,
+        "baseline_total_sum_eur": baseline_sum,
     }
 
 

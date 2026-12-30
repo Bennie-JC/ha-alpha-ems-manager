@@ -398,6 +398,7 @@ from .ems.insight.plan_execution import (
     STEERING_RECOVERY_GATE,
     PlanExecutionTrace,
     UnplannedQuarter,
+    WindowLeak,
 )
 from .ems.insight.plan_inputs import build_plan_input_record, estimated_for
 from .ems.insight.recovery_label import (
@@ -5660,13 +5661,33 @@ class ShadowRunner:
         export: dict[str, Any],
         round_trip_percent: Any = None,
     ) -> HoldSettlement:
-        window = self.plan_execution.window_leak(start, end)
+        window = self._hold_leak_window(start, end)
         if not window.complete:
             settlement = with_leak(settlement, None, export, window.reason)
         else:
             settlement = with_leak(settlement, window.quarters, export)
         return self._hold_with_missed(
             settlement, start, end, export, round_trip_percent
+        )
+
+    def _hold_leak_window(self, start: str, end: str) -> Any:
+        """Leak window plus the commanded-discharge quarters of the same window.
+
+        A hold quarter that discharged although a command was written is in the
+        commanded record only (never in ``hold_leak``), so it is added here and
+        a real loss is never settled as 0. Record-only.
+        """
+        window = self.plan_execution.window_leak(start, end)
+        if not window.complete:
+            return window
+        commanded = self.plan_execution.window_commanded(start, end)
+        if not commanded.complete:
+            return WindowLeak((), 0.0, False, commanded.reason)
+        merged = dict(window.quarters)
+        for key, kwh, _price in commanded.quarters:
+            merged[key] = merged.get(key, 0.0) + kwh
+        return WindowLeak(
+            tuple(sorted(merged.items())), window.excluded_kwh, True, None
         )
 
     def _hold_with_missed(
@@ -5702,7 +5723,7 @@ class ShadowRunner:
         for record in self._hold_pending:
             settlement = record["settlement"]
             d = settlement.decision
-            window = self.plan_execution.window_leak(d.start_quarter, d.end_quarter)
+            window = self._hold_leak_window(d.start_quarter, d.end_quarter)
             if window.complete:
                 export = {
                     **record["prices"],

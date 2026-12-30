@@ -84,6 +84,10 @@ MAX_CATCHUP_SECONDS: Final = 86_400
 #: Safety sampling interval. Guarantees the accumulator advances even when the
 #: source entity is quiet. Exactly one timer is registered per config entry.
 SAFETY_SAMPLE_SECONDS: Final = 60
+#: Longest an own backup reserve write keeps the discharge-cutoff read-back pending.
+RESERVE_READBACK_PENDING_S: Final = 60
+#: Control event state: a start deferred on a read-back that is still catching up.
+START_PENDING_RESERVE_READBACK: Final = "start_pending_reserve_readback"
 
 # Tariff gate diagnostics: which quarters the last plan was based on.
 PLANNING_BASIS_CONFIRMED: Final = "confirmed"
@@ -247,6 +251,7 @@ EMS_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ems"
 STORAGE_VERSION_EMS: Final = 1
 EMS_STORE_SAVE_DELAY: Final = 30
 EV_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev_write"
+PLAN_EXECUTION_HOLD_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.plan_execution_hold"
 EV_PLAN_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev_plan"
 BOILER_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.boiler_write"
 AIRCO_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.airco_write"
@@ -5131,6 +5136,10 @@ CAP_NONE: Final = "none"
 
 #: Stop reasons added by beta.25.
 EXECUTION_STOP_MARKER_LOST: Final = "ownership_marker_lost"
+#: The dead-man timer lapsed with no extension (stale marker, nothing behind it),
+#: and the generic fallback so no recorded stop carries an empty reason.
+EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION: Final = "timer_expired_no_extension"
+EXECUTION_STOP_UNSPECIFIED: Final = "unspecified"
 EXECUTION_STOP_COHERENCE_LOST: Final = "sensor_coherence_lost"
 EXECUTION_STOP_CONFLICTING_FAMILY: Final = "conflicting_family_active"
 
@@ -5431,6 +5440,8 @@ EXECUTION_STOP_REASONS: Final = (
     # progress are not the optimiser changing its mind.
     EXECUTION_STOP_MARKER_LOST,
     EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN,
+    EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION,
+    EXECUTION_STOP_UNSPECIFIED,
 )
 
 #: Which stop reasons mean something went **wrong**, as against the optimiser
@@ -5535,6 +5546,9 @@ EXECUTION_ABORT_STOP_REASONS: Final = (
     # The battery owner left ``automatic``: a user or another writer took over.
     EXECUTION_STOP_MANUAL_TAKEOVER,
     EXECUTION_STOP_EXTERNAL_WRITER,
+    # A lapsed dead-man timer and an unreasoned stop: ``None`` already aborts.
+    EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION,
+    EXECUTION_STOP_UNSPECIFIED,
 )
 
 #: Every stop reason belongs to exactly one of the three, and the partition is

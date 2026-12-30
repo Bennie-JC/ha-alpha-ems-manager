@@ -84,6 +84,7 @@ async def test_diagnostics_report_every_documented_section(
         "dashboard",
         "control",
         "dispatch_gap_records",
+        "reserve_readback_pending",
         # Shadow record of the running quarter's export row (#4939).
         "export_row_trace",
         "reserve_decision_log",
