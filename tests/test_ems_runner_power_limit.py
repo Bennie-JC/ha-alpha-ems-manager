@@ -871,7 +871,9 @@ def test_valid_non_increasing_table_reaches_the_battery_unchanged():
 
 
 @pytest.mark.parametrize(
-    "options", [{}, {CONF_EMERGENCY_RESERVE_ENABLED: True}, ON], ids=["off", "on", "on-raised-target"]
+    "options",
+    [{}, {CONF_EMERGENCY_RESERVE_ENABLED: True}, ON],
+    ids=["off", "on", "on-raised-target"],
 )
 def test_row_cap_tables_reach_the_problem_only_with_the_option_on(options):
     """#5232 through the real call site: snapshot -> problem, option on and off."""
@@ -880,7 +882,9 @@ def test_row_cap_tables_reach_the_problem_only_with_the_option_on(options):
     snap, problem = _problem(coord)
     discharge = dict(problem.battery.discharge_row_cap_bands)
     charge = dict(problem.battery.charge_row_cap_bands)
-    assert snap.battery_discharge_row_cap_bands == problem.battery.discharge_row_cap_bands
+    assert (
+        snap.battery_discharge_row_cap_bands == problem.battery.discharge_row_cap_bands
+    )
     assert discharge[50.0] == pytest.approx(2.5)
     assert charge[50.0] == pytest.approx(3.0 * KEEP)
     assert discharge[0.0] == 5.0
