@@ -240,7 +240,7 @@ async def test_h3c_no_profit_trading_on_2027_when_the_energy_tax_is_unknown(
     build_harness, monkeypatch
 ) -> None:
     rounds, probe = await _run(
-        build_harness, monkeypatch, tax_unknown=False, real_gate=True
+        build_harness, monkeypatch, tax_unknown=True, real_gate=True
     )
 
     # The 2026 quarters keep the plan actions and dispatch of the control run.
