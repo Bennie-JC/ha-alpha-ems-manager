@@ -327,10 +327,11 @@ PURCHASE_VALUE_SOC_TOLERANCE_FRACTION: Final = 0.10
 DECISION_DAY_MIN_RETENTION_DAYS: Final = 90
 DECISION_DAY_RETENTION_DAYS: Final = 120
 #: Hard cap of the serialised document and of one serialised row. The row cap
-#: leaves room for ``MAX_HOLDS_PER_DAY`` settled holds (about 250 bytes each);
-#: the document cap keeps 120 full rows.
-DECISION_DAY_MAX_BYTES: Final = 1048576
-DECISION_DAY_MAX_ROW_BYTES: Final = 8192
+#: leaves room for ``MAX_HOLDS_PER_DAY`` settled holds (about 450 bytes each
+#: with the schema 4 fields);
+#: the document cap keeps the minimum retention of full rows.
+DECISION_DAY_MAX_BYTES: Final = 1310720
+DECISION_DAY_MAX_ROW_BYTES: Final = 12288
 # Evidence store: per-day sections of evaluation evidence, one partition per
 # month, own version. Holds no prices (PriceStore stays the only price store).
 EVIDENCE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev.{{month}}"
