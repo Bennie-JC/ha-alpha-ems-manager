@@ -829,3 +829,38 @@ async def test_ledger_backfill_never_overwrites_sealed_row(hass) -> None:  # AC-
     fb.backfill_ledger_rows(coord)
     assert store.get_row("2026-12-15") == before
     assert decode_row(before).data_source == "sealed"
+
+
+async def test_refresh_backfills_ledger_day_when_seal_pass_raises(
+    hass, mock_config_entry
+) -> None:  # 21e670f2: real call site in _async_update_data
+    """A raise in the seal pass must not skip the ledger backfill (#5269)."""
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    entry = MockConfigEntry(
+        domain=mock_config_entry.domain,
+        title=mock_config_entry.title,
+        data=mock_config_entry.data,
+        options={},
+        version=mock_config_entry.version,
+        entry_id="seal-raise-entry",
+    )
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coord = entry.runtime_data
+    day = "2026-12-16"
+    assert coord.finance_day_store.get_row(day) is None
+    ledger = (_ledger_day(1, 0.72),)  # 2026-12-16
+    assert ledger[0].date == day
+    boom = RuntimeError("seal pass failed")
+    with (
+        patch.object(coord.ems_shadow.net_return, "sealed_days", lambda: ledger),
+        patch.object(coord, "async_seal_finalizable_days", side_effect=boom),
+        pytest.raises(RuntimeError, match="seal pass failed"),
+    ):
+        await coord._async_update_data()
+    row = decode_row(coord.finance_day_store.get_row(day))
+    assert row.data_source == "ledger_backfill"
+    assert row.net_result_eur == pytest.approx(0.72)
