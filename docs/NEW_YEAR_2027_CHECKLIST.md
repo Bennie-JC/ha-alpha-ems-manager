@@ -172,7 +172,7 @@ Definitions:
 | Counters | `tests/test_netting_ytd_counters.py` | test_counters_reset_on_the_first_slot_of_a_new_local_year, test_nothing_is_netted_or_counted_from_local_2027, test_counters_survive_save_and_reload_and_flag_is_kept |
 | Counters | `tests/ems/financial_validation/test_year_change_clock_sweep.py` | test_headroom_is_zero_for_2027_quarters |
 
-### H1-H10 and I
+### H1-H11 and I
 
 | Scenario | Source file | Tests |
 | --- | --- | --- |
@@ -186,6 +186,7 @@ Definitions:
 | H8 regime difference table | `tests/ems/e2e_year_boundary/test_h6_h8_reports.py` | test_h8_two_harness_runs_regime_difference_table |
 | H9 closed period | `tests/ems/e2e_year_boundary/test_h9_closed_period_regime.py` | test_h9_closed_day_keeps_row_regime_and_aggregates, test_h9_missing_day_stays_none_in_every_aggregate |
 | H10 restarts close the year | `tests/ems/e2e_year_boundary/test_h10_restarts_close_the_year.py` | test_h10_two_restarts_in_one_run_close_the_year_without_gap, test_h10_net_return_is_continuous_over_both_restarts |
+| H11 dashboard sensors | `tests/ems/e2e_year_boundary/test_h6_h8_reports.py` | test_h11_dashboard_sensors_across_the_year_change |
 | I regime replay | `tests/test_simulation_regime_replay.py` | test_regimes_come_from_the_gate_and_the_dates_are_shifted, test_force_regime_selects_the_replayed_regimes, test_default_force_regime_equals_both, test_single_regime_run_still_asserts_both_date_sets |
 | I regime replay | `tests/ems/e2e_year_boundary/test_h6_h8_reports.py` | test_h8_two_harness_runs_regime_difference_table |
 | Finance history 31-12 to 1-1 | `tests/test_finance_year_boundary_night.py` | test_seal_across_23z_builds_month_and_year_records, test_restart_keeps_all_records, test_one_january_six_figures_and_week_split, test_year_boundary_plan_unchanged |
