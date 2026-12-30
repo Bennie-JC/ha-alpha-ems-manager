@@ -222,6 +222,12 @@ TITLES: dict[str, dict[str, str]] = {
             "geen bevestigde handelsprijs."
         ),
         "card_net_return_today": "Nettorendement vandaag",
+        "net_return_today_cash": "Kasresultaat",
+        "net_return_today_stored": "Opgeslagen waarde",
+        "net_return_today_total": "Totaal incl. opgeslagen waarde",
+        "net_return_today_sentence": (
+            "Opladen voor later is een kost vandaag, geen verlies."
+        ),
         "card_net_return_month": "Nettorendement deze maand",
         "card_battery_return_wear": "Batterijrendement en slijtage",
         "card_recovery": "Herstel en reserve",
@@ -498,6 +504,12 @@ TITLES: dict[str, dict[str, str]] = {
             "confirmed trading price."
         ),
         "card_net_return_today": "Net return today",
+        "net_return_today_cash": "Cash result",
+        "net_return_today_stored": "Stored value",
+        "net_return_today_total": "Total incl. stored value",
+        "net_return_today_sentence": (
+            "Charging for later is a cost today, not a loss."
+        ),
         "card_net_return_month": "Net return this month",
         "card_battery_return_wear": "Battery return and wear",
         "card_recovery": "Recovery and reserve",
