@@ -257,7 +257,7 @@ _INVEST_VALUE = (
     "{{ state_attr('@E@', '@REASON@') "
     "| default(state_attr('@E@', 'unavailable_reason_text'), true) "
     "| default('@NO_REASON@', true) }}"
-    "{%- else -%}{{ v }}@UNIT@{%- endif %}"
+    "{%- else -%}{{ @FORMAT@ }}{%- endif %}"
 )
 
 #: Investment cards: sensor key, title key and the profile flag the component needs.
@@ -267,24 +267,49 @@ _INVESTMENT_CARDS: tuple[tuple[str, str, str], ...] = (
     (const.SENSOR_PAYBACK_BOILER, "card_investment_boiler", "has_boiler"),
 )
 
-#: Realised rows: label key, attribute, unit (reason: ``annual_return_reason``).
+#: Realised rows: label key, attribute, kind (``eur``, ``pct`` or ``years``).
+#: Reason attribute: ``annual_return_reason``.
 _INVEST_REALISED: tuple[tuple[str, str, str], ...] = (
-    ("invest_net_saving", "realised_net_saving_eur", " EUR"),
-    ("invest_recovered", "recovered_pct", " %"),
-    ("invest_annual_return", "annual_return_pct_realised", " %"),
+    ("invest_net_saving", "realised_net_saving_eur", "eur"),
+    ("invest_recovered", "recovered_pct", "pct"),
+    ("invest_annual_return", "annual_return_pct_realised", "pct"),
 )
 
 #: Forecast rows. Reason attribute is ``forecast_reason``.
 _INVEST_FORECAST: tuple[tuple[str, str, str], ...] = (
-    ("invest_remaining", "forecast_remaining_payback_years", " @YEARS@"),
-    ("invest_annual_return", "forecast_annual_return_pct", " %"),
+    ("invest_remaining", "forecast_remaining_payback_years", "years"),
+    ("invest_annual_return", "forecast_annual_return_pct", "pct"),
 )
+
+
+def _number_expr(expr: str, decimals: int, lang: str) -> str:
+    """Jinja expression that rounds ``expr`` to ``decimals`` decimals.
+
+    A number (not a boolean) becomes ``7.5`` in English and ``7,5`` in Dutch (the
+    dot is swapped for a comma). Anything else passes through unchanged. A real 0
+    is a number. Display only.
+    """
+    text = f"'{{:.{decimals}f}}'.format({expr})"
+    if lang == "nl":
+        text += ".replace('.', ',')"
+    return f"({text} if ({expr} is number and {expr} is not boolean) else {expr})"
+
+
+def _invest_format_expr(kind: str, t: TitleLookup) -> str:
+    """Jinja expression for the value ``v`` of one investment row (display only)."""
+    lang = t("number_locale")
+    if kind == "eur":
+        return _money_expr("v", lang)
+    number = _number_expr("v", 1, lang)
+    suffix = " %" if kind == "pct" else f" {t('payback_years')}"
+    text = f"({number} ~ '{suffix}')"
+    return f"({text} if (v is number and v is not boolean) else v)"
 
 
 def _investment_card(entity: str, component: str, t: TitleLookup) -> dict[str, Any]:
     """One component: investment, then labelled realised and forecast blocks."""
 
-    def row(label: str, attr: str, unit: str, reason: str) -> str:
+    def row(label: str, attr: str, kind: str, reason: str) -> str:
         value = _fill(
             _INVEST_VALUE,
             {
@@ -292,22 +317,22 @@ def _investment_card(entity: str, component: str, t: TitleLookup) -> dict[str, A
                 "ATTR": attr,
                 "REASON": reason,
                 "NO_REASON": t("payback_no_reason"),
-                "UNIT": unit.replace("@YEARS@", t("payback_years")),
+                "FORMAT": _invest_format_expr(kind, t),
             },
         )
         return f"- {t(label)}: {value}"
 
     blocks = [
-        row("invest_total", "investment_eur", " EUR", "annual_return_reason"),
+        row("invest_total", "investment_eur", "eur", "annual_return_reason"),
         f"**{t('invest_realised')}**\n"
         + "\n".join(
-            row(lbl, attr, unit, "annual_return_reason")
-            for lbl, attr, unit in _INVEST_REALISED
+            row(lbl, attr, kind, "annual_return_reason")
+            for lbl, attr, kind in _INVEST_REALISED
         ),
         f"**{t('invest_forecast')}**\n"
         + "\n".join(
-            row(lbl, attr, unit, "forecast_reason")
-            for lbl, attr, unit in _INVEST_FORECAST
+            row(lbl, attr, kind, "forecast_reason")
+            for lbl, attr, kind in _INVEST_FORECAST
         ),
     ]
     return {
