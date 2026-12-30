@@ -5381,6 +5381,19 @@ def _assert_populated_reconciliation(block: dict) -> None:
     assert block["only_in_evaluation"] == ["2027-01-05"]
     assert block["common_days"] == 2
     assert block["common_total_difference_eur"] == 3.5
+    split = block["headline_gap_split"]
+    assert split["common_days_difference_eur"] == 3.5
+    assert split["ledger_only_eur"] == 1.0
+    assert split["evaluation_only_eur"] == 0.5
+    assert split["headline_gap_eur"] == 5.0
+    assert abs(split["headline_gap_residual_eur"] - 1.0) < 1e-9
+    assert set(block["windows"]) == {"ledger", "last_7_days", "month"}
+    assert block["windows"]["ledger"] == {
+        "window": "2026-11-30/2026-12-02",
+        "dates": ["2026-11-30", "2026-12-01", "2026-12-02"],
+    }
+    assert block["windows"]["last_7_days"]["window"] == "2027-01-05/2027-01-05"
+    assert block["windows"]["last_7_days"]["dates"] == ["2027-01-05"]
     # Sensor headline: all three ledger days carry a baseline total.
     ledger = block["ledger_headline"]
     assert ledger["days"] == 3

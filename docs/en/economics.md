@@ -288,7 +288,8 @@ Two differences are **not** captured by any field: the difference between the re
 `saving_vs_baseline_eur` (simulated `plain_self_consumption_cost_eur` baseline) and the
 row's measured `cost_without_battery_eur - actual_net_cost_eur`, and the day boundary.
 The day-boundary difference is derived from the documentation and is not verified in
-code.
+code. The sensor headline and the day list also use different windows; the
+`savings_reconciliation` block splits that gap (`headline_gap_split`, `windows`).
 
 `stored_value_eur` values the change in stored energy, `soc_end_kwh - soc_start_kwh`,
 at `stored_value_rate_eur_kwh`. `price_revaluation_eur` (the repricing of the opening
