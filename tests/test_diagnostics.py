@@ -6629,6 +6629,57 @@ def test_practice_evidence_reports_a_discharge_shortfall(monkeypatch):
     assert event["evidence"]["share"] == 0.17
 
 
+def test_practice_evidence_discharge_block_reads_export_price_from_history(
+    monkeypatch,
+):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import practice_evidence_block
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        QuarterTrace,
+    )
+
+    slot = datetime(2026, 12, 27, 18, 0, tzinfo=UTC)
+    monkeypatch.setattr(
+        diagnostics.dt_util, "utcnow", lambda: datetime(2026, 12, 27, 19, tzinfo=UTC)
+    )
+    traces = [
+        QuarterTrace(
+            slot_start=slot + timedelta(minutes=15 * i),
+            planned_battery_kwh=-1.0,
+            measured_battery_kwh=-0.2,
+            samples=15,
+            planned_action="export",
+            price=5.0,
+        )
+        for i in range(2)
+    ]
+    rows = [
+        {
+            "quarter_start": (slot + timedelta(minutes=15 * i)).isoformat(),
+            "export_price_eur_kwh": 0.10,
+        }
+        for i in range(2)
+    ]
+    store = SimpleNamespace(recent_quarter_history=lambda limit: rows)
+    coordinator = SimpleNamespace(
+        backup_reserve=None,
+        evidence_store=store,
+        ems_shadow=SimpleNamespace(plan_execution=SimpleNamespace(traces=traces)),
+    )
+    (blk,) = practice_evidence_block(coordinator)["discharge_blocks"]
+    assert blk["shortfall_kwh"] == 1.6
+    assert blk["shortfall_eur_indicative"] == 0.16
+    assert blk["price_basis"] == "export_price_eur_kwh"
+    rows[1]["export_price_eur_kwh"] = None
+    (blk,) = practice_evidence_block(coordinator)["discharge_blocks"]
+    assert blk["shortfall_eur_indicative"] is None
+    coordinator.evidence_store = None
+    (blk,) = practice_evidence_block(coordinator)["discharge_blocks"]
+    assert blk["price_basis"] == "export_price_unknown"
+
+
 async def test_ev_shadow_block_carries_the_connection_disagreement_keys(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
