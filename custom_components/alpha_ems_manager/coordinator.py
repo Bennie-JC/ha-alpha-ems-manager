@@ -3861,6 +3861,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._reserve_enforcement_tried: datetime | None = None
         #: Why the last send of the floor hold did not land (``None`` when it did).
         self._send_failure: str | None = None
+        # Set by the send site when a dispatch write did not read back after the
+        # retry; read once by the next control report (#5193).
+        self._readback_failed_last_send = False
         #: The inverter time-schedule options. An options change reloads the entry,
         #: so building them here covers setup and every options update.
         self._schedule_options: dict[str, Any] = {
@@ -25172,6 +25175,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # One refresh only. Cleared before anything can set it again, so a stale
         # true cannot make a later refresh claim a start it did not make.
         self._activation_confirmed = False
+        # Same lifetime: the report built before this send read the last one.
+        self._readback_failed_last_send = False
         authorization = report.get("authorization") or {}
         if not authorization.get("authorized"):
             return
@@ -25378,6 +25383,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # The write was sent twice and the dispatch fields still did not
                 # read back as sent: reported as not verified, never as success.
                 _mark_execution_error(report, CONTROL_REFUSE_FIELDS_NOT_VERIFIED)
+                self._readback_failed_last_send = True
                 detail = self._readback_mismatch_summary(
                     getattr(self, "_readback_mismatches", None)
                 )
@@ -26009,11 +26015,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Activity vocabulary and structurally unreachable, which is R10. Read here,
         # and only where no more specific reason already stands.
         if not stop_reason and result.get("execution_error"):
-            stop_reason = (
-                EXECUTION_STOP_READBACK_MISMATCH
-                if result.get("execution_error") == CONTROL_REFUSE_FIELDS_NOT_VERIFIED
-                else EXECUTION_STOP_EXECUTION_ERROR
-            )
+            stop_reason = EXECUTION_STOP_EXECUTION_ERROR
         # **An unsafe verdict is not automatically a hazard. beta.36.**
         #
         # This line used to read ``owned and dispatch_active and not verdict.safe``,
@@ -26039,6 +26041,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         unsafe_while_owned = owned and dispatch_active and hazard
         if unsafe_while_owned and not stop_reason:
             stop_reason = EXECUTION_STOP_SAFETY
+        # **A dispatch whose fields did not read back after the retry ends the
+        # campaign under its own name (#5193).** The send site runs after this
+        # report is built, so the failure of the previous send is read here, one
+        # refresh later. A hazard verdict keeps ``safety`` (set just above).
+        readback_failed = bool(
+            owned
+            and dispatch_active
+            and getattr(self, "_readback_failed_last_send", False)
+        )
+        if readback_failed and not stop_reason:
+            stop_reason = EXECUTION_STOP_READBACK_MISMATCH
         # **Stage A publishing nothing is a statement about the future.** It is
         # therefore a withdrawal, and while a frozen admitted plan still covers this
         # instant it is withheld and published rather than obeyed -- bounded
@@ -26090,7 +26103,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             owned
             and withheld_stop_reason is None
             and bool(
-                result.get("reset_required") or unsafe_while_owned or progress_unknown
+                result.get("reset_required")
+                or unsafe_while_owned
+                or progress_unknown
+                or readback_failed
             )
         )
         # **The mode-1 floor guard on every renewal.** An owned PV-only run whose
