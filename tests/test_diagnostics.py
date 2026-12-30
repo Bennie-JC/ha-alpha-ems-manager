@@ -6140,7 +6140,7 @@ async def test_diagnostics_report_carries_the_performance_windows(
             "backfilled_days",
             "days_short_of_min",
         }
-        assert len(window["kpis"]) == 10
+        assert len(window["kpis"]) == 11
         assert window["kpis"]["plan_execution_deviation"]["reason"] == (
             "not_recorded_per_day"
         )
