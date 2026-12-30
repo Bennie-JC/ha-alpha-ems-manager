@@ -196,6 +196,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "inverter_guards_reserve",
         "hold_value_worthy",
         "hold_value_cumulative",
+        "export_campaign_min_kwh",
         "write_budget_constraint",
         "quarter_handover_continues",
         "planned_action_follows_model",
