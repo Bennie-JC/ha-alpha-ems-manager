@@ -38,6 +38,7 @@ from ..ems.insight.daily_evaluation import read_record as read_evaluation_record
 from ..ems.insight.day_history import (
     EVALUATION_FIELDS,
     evaluation_fields,
+    fault_causes_from_sections,
     missed_split_fields,
     planned_cost_from_regret,
     rolling_missed,
@@ -306,6 +307,28 @@ def apply_missed_split(coord: Any, day: date | str) -> bool:
         return False
 
 
+def apply_fault_causes(coord: Any, day: date | str) -> bool:
+    """Complete ``fault_causes`` of a sealed row once the regret split exists.
+
+    Reads the same evidence sections the seal passes to
+    ``fault_causes_from_sections``; with pruned evidence or no computed split
+    the row stays unchanged (never raises).
+    """
+    try:
+        finance = getattr(coord, "finance_day_store", None)
+        evidence = getattr(coord, "evidence_store", None)
+        if finance is None or evidence is None:
+            return False
+        iso = day.isoformat() if isinstance(day, date) else str(day)
+        causes, reason = fault_causes_from_sections(evidence.get_day(iso))
+        if not causes:
+            return False
+        return bool(finance.complete_fault_causes(iso, causes, reason))
+    except Exception:
+        _LOGGER.debug("Fault causes of %s not completed", day, exc_info=True)
+        return False
+
+
 def apply_planned_cost(coord: Any, day: date | str, *, repair: bool = False) -> bool:
     """Store the issued plan cost of ``day`` in its row once the regret exists.
 
@@ -356,8 +379,11 @@ def complete_finance_row(coord: Any, day: date | str, *, repair: bool = False) -
             values, reasons = evaluation_fields(evaluation)
             changed = bool(finance.complete_row(iso, values, reasons))
         split = apply_missed_split(coord, iso)
+        causes = apply_fault_causes(coord, iso)
         planned = apply_planned_cost(coord, iso, repair=repair)
-        return apply_shadow_missed(coord, iso) or split or planned or changed
+        return (
+            apply_shadow_missed(coord, iso) or split or causes or planned or changed
+        )
     except Exception:
         _LOGGER.debug("Finance row of %s not completed", day, exc_info=True)
         return False

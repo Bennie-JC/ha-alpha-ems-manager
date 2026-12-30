@@ -22436,6 +22436,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             insight_missed.apply_price_coverage(self, iso)
             insight_missed.apply_shadow_missed(self, iso)
             insight_missed.apply_missed_split(self, iso)
+            insight_missed.apply_fault_causes(self, iso)
             insight_missed.apply_planned_cost(self, iso)
             finance_regime.apply_regime(self, iso)
             AlphaEmsCoordinator._rebuild_finance_periods(store, day)

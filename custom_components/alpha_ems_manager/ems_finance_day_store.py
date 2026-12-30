@@ -44,6 +44,7 @@ from .ems.insight.day_history import (
     REASON_NO_INPUT,
     REASON_SUM_CHECK_FAILED,
     SUM_CHECK_FAILED,
+    _clean_causes,
     build_month_records,
     build_year_records,
     decode_row,
@@ -535,6 +536,33 @@ class FinanceDayStore:
             reasons["planned_net_cost_eur"] = str(reason)
         else:
             return False
+        self._dirty = True
+        self.schedule_save()
+        return True
+
+    def complete_fault_causes(
+        self, day: str, causes: Mapping[str, Any] | None, reason: str = ""
+    ) -> bool:
+        """Complete ``fault_causes`` of a sealed row once the regret split exists.
+
+        An empty ``{}`` counts as absent. Non-empty finite ``causes`` are set
+        (cleaned to known codes) and ``reasons["fault_causes"]`` is removed.
+        Non-empty stored causes are never overwritten and nothing is written
+        without causes (never a 0). ``reason`` is unused: the row keeps its
+        stored reason until causes exist.
+        """
+        if self._read_only:
+            return False
+        row = self._days.get(day)
+        if row is None or row.get("fault_causes"):
+            return False
+        cleaned = _clean_causes(causes)
+        if not cleaned:
+            return False
+        row["fault_causes"] = cleaned
+        reasons = row.get("reasons")
+        if isinstance(reasons, dict):
+            reasons.pop("fault_causes", None)
         self._dirty = True
         self.schedule_save()
         return True
