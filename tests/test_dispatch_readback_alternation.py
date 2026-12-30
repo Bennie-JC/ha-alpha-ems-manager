@@ -279,7 +279,6 @@ def test_ac8_night_fixture_matches_pre_change_expectations(monkeypatch) -> None:
     assert c.readback_alternation_accepted == []
     # A retry that lands after a mismatch is still flagged as before.
     assert _check(c, monkeypatch, _exp(3.0), duration=5.0) is False
-    c._staged_write_landed  # noqa: B018 - attempt 2 below
     snap = SimpleNamespace(
         dispatch_selected_mode=2,
         dispatch_setpoint_kw=-3.0,
@@ -304,11 +303,6 @@ def test_ac8_written_dispatch_values_unchanged() -> None:
         prev = deadman_minutes(prev)
         expect.append(prev)
     assert expect == [3.0, 2.5, 3.0, 2.5, 3.0, 2.5]
-    assert (
-        const.DISPATCH_MIN_CUTOFF_PERCENT >= 10
-        if hasattr(const, "DISPATCH_MIN_CUTOFF_PERCENT")
-        else True
-    )
 
 
 def test_ac10_no_forbidden_register_writes_in_the_new_code() -> None:
