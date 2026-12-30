@@ -62,6 +62,7 @@ from ..ems.insight.regret_ladder import (
 )
 from ..ems_bridge import (
     _battery,
+    baseline_battery_spec,
     entry_options,
     settlement_assumptions,
     snapshot_from_coordinator,
@@ -388,6 +389,7 @@ def complete_finance_row(coord: Any, day: date | str, *, repair: bool = False) -
 def _decision_external(coord: Any, day: date) -> dict[str, Any]:
     """Bias, WAPE and regime of ``day`` from the stored forecast history."""
     out: dict[str, Any] = {"regime": _regime_of(day)}
+    out["battery_spec"] = baseline_battery_spec(coord, dt_util.utcnow())
     try:
         delta, flag = coord.daily_charge_counter_delta(day)
         out["battery_charged_total_kwh"] = delta

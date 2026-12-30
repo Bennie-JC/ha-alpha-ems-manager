@@ -225,6 +225,7 @@ from .ems.tariffs.rule_status import OVERRIDE
 from .ems.tariffs.rules import CONFIRMED, DUTCH_RULES, netting_active_at
 from .ems_bridge import (
     WEAR_APPLY_RAISE,
+    baseline_battery_spec,
     cpy_unavailable_reason_for,
     entry_options,
     hurdle_report,
@@ -5821,7 +5822,13 @@ def practice_evidence_block(coordinator: Any) -> dict[str, Any]:
                 export_prices[key] = float(price)
     except Exception:
         export_prices = {}
-    return build_practice_evidence(snapshot, now, traces, export_prices)
+    return build_practice_evidence(
+        snapshot,
+        now,
+        traces,
+        export_prices,
+        battery_spec=baseline_battery_spec(coordinator, now),
+    )
 
 
 def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:

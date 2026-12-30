@@ -1485,3 +1485,57 @@ def test_planned_cost_diagnosis_entry_key_set_is_pinned() -> None:
         "missing_input",
     }
     assert day["missing_input"] == "regret_record_absent"
+
+
+def _planned_execution_section() -> dict[str, Any]:
+    from datetime import UTC, datetime
+
+    t0 = datetime(2026, 3, 2, 0, 0, tzinfo=UTC)
+    quarters = {}
+    for i in range(4):
+        slot = t0 + timedelta(minutes=15 * i)
+        quarters[slot.strftime("%H:%M")] = {
+            "quarter_start": slot.isoformat(),
+            "planned_battery_kwh": {"value": -2.0, "label": "model"},
+            "measured_battery_kwh": {"value": None},
+            "soc_start_pct": 30.0 if i == 0 else None,
+        }
+    return {"quarters": quarters}
+
+
+def _capped_row(spec: Any) -> dict[str, Any]:
+    from custom_components.alpha_ems_manager.ems_runtime import missed as mod
+
+    coord = _decision_coord()
+    coord.evidence_store.days.setdefault(DAY.isoformat(), {})["execution"] = (
+        _planned_execution_section()
+    )
+    with patch.object(mod, "baseline_battery_spec", return_value=spec):
+        missed_mod.write_decision_row(coord, DAY)
+    return coord.decision_day_store.get_row(DAY.isoformat())
+
+
+def test_write_decision_row_caps_with_the_baseline_battery_spec() -> None:
+    from custom_components.alpha_ems_manager.ems.assets.battery import (
+        BatterySpec,
+        EfficiencyBand,
+    )
+
+    spec = BatterySpec(
+        capacity_kwh=10.0,
+        min_soc_frac=0.10,
+        max_soc_frac=0.95,
+        bands=(EfficiencyBand(5.0, 0.9, 0.9),),
+    )
+    row = _capped_row(spec)
+    assert row["planned_discharge_kwh"] == 1.8
+    assert row["planned_discharge_raw_kwh"] == 8.0
+    assert row["planned_over_feasible"] is True
+    assert "planned_discharge_kwh" not in row["reasons"]
+
+
+def test_write_decision_row_without_a_spec_is_cap_unknown() -> None:
+    row = _capped_row(None)
+    assert row["planned_discharge_kwh"] == row["planned_discharge_raw_kwh"] == 8.0
+    assert row["planned_over_feasible"] is None
+    assert row["reasons"]["planned_discharge_kwh"] == "cap_unknown"
