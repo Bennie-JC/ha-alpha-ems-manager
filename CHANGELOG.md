@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `hold_gate_comparison.latest_decisions` also records refused and no-write holds with `outcome` and `reason` (record only) (#5169).
+
 ## [1.0.0-beta.118]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.118.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.118.md). Publish as a full release (Latest) with `prerelease` set to false. Entries cite the issue number; where the merging PR differs and is named, it is written as PR.
