@@ -453,13 +453,6 @@ async def test_revision_within_soc_step_causes_no_stage_a_hold(
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "P-2529: a restart after stage_a_hold in the same quarter is not refused by "
-        "the cooldown; needs option start_cooldown_after_stage_a_hold_exempt"
-    ),
-)
 async def test_restart_after_stage_a_hold_is_not_refused_by_cooldown(
     hass: HomeAssistant,
     config_data: dict,
@@ -470,6 +463,7 @@ async def test_restart_after_stage_a_hold_is_not_refused_by_cooldown(
 ) -> None:
     coordinator = await _coordinator(hass, config_data, frank, monkeypatch)
     _with_option(coordinator, "start_cooldown_after_stage_a_hold_exempt")
+    assert coordinator.config.start_cooldown_after_stage_a_hold_exempt is True
     await _admitted(hass, coordinator, live_surface)
     await _started(hass, coordinator, live_surface, LATE_START)
     await _stop_run(

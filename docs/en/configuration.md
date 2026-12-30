@@ -703,6 +703,17 @@ The inverter's own 10 % discharge cutoff and the inverter registers are never ch
 
 Reserve floor, the inverter's own 10 % discharge cutoff and the inverter registers are never changed.
 
+### Restart after a plan hold without cooldown (`start_cooldown_after_stage_a_hold_exempt`)
+
+**Default: off.** Advanced options. Mode: off by default (option start_cooldown_after_stage_a_hold_exempt).
+
+| | |
+|---|---|
+| **OFF** | As before: a start after an own stop is refused with `cooldown` for up to 900 s, except after a `window_ended` stop in the next window. |
+| **ON** | A start in the same direction in the same quarter window after a stop with reason `stage_a_hold` is not refused by the cooldown. A reversal of direction, a power increase and any other stop reason stay under the cooldown. |
+
+The inverter's own 10 % discharge cutoff and the inverter registers are never changed.
+
 ### Running quarter export row (`export_running_quarter_row`)
 
 **Default: on (emergency off-switch).** Advanced options. A stored configuration without the key counts as on; an explicit off restores the beta.117 behaviour. Needs `execution_single_authority`.
