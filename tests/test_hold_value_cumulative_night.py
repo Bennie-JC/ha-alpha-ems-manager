@@ -49,7 +49,12 @@ pytestmark = requires_solver
 def _config_for(options: dict, base):
     entry = MockConfigEntry(domain=DOMAIN, data={}, options=options)
     cfg = SourceConfig.from_entry(entry)
-    assert cfg.hold_value_cumulative is DEFAULT_HOLD_VALUE_CUMULATIVE is False
+    assert DEFAULT_HOLD_VALUE_CUMULATIVE is False
+    if (
+        CONF_HOLD_VALUE_CUMULATIVE not in options
+        or not options[CONF_HOLD_VALUE_CUMULATIVE]
+    ):
+        assert cfg.hold_value_cumulative is False
     # Keep the fixture's own overrides, take only the option from the entry.
     return replace(base, hold_value_cumulative=cfg.hold_value_cumulative)
 
@@ -93,3 +98,31 @@ async def test_night_default_equals_option_absent(env) -> None:
     assert absent["record"] is None
     assert absent["holds"]
     assert absent == default
+
+
+async def test_night_recording_does_not_change_executed_holds(env, monkeypatch) -> None:
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+    from custom_components.alpha_ems_manager.ems_hold_gate_comparison_store import (
+        HoldGateComparisonStore,
+    )
+
+    base_options = {CONF_PROBE_HUB: "hub", CONF_MANAGED_BACKUP_RESERVE: True}
+    on = {**base_options, CONF_HOLD_VALUE_CUMULATIVE: True}
+
+    def _fresh_store():
+        store = HoldGateComparisonStore.__new__(HoldGateComparisonStore)
+        store._store = SimpleNamespace(async_delay_save=lambda *_a, **_k: None)
+        store.days = {}
+        return store
+
+    env.coord.hold_gate_comparison_store = recorded_store = _fresh_store()
+    recorded = await _night_run(env, on)
+    assert recorded_store.days, "the recording ran"
+    with monkeypatch.context() as m:
+        m.setattr(
+            AlphaEmsCoordinator, "_record_hold_gate_decision", lambda *a, **k: None
+        )
+        env.coord.hold_gate_comparison_store = silent_store = _fresh_store()
+        silent = await _night_run(env, on)
+    assert silent_store.days == {}
+    assert recorded["writes"] and recorded == silent

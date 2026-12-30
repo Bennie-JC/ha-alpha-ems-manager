@@ -56,7 +56,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5047: fallback card status line and neutral title.
 #: Updated for #5060: the decision card headlines the executed action.
 #: Updated for #5062: reserve lines show the inverter read-back.
-FULL_HASH = "740afe8a564aadc06b41e44a8352e4f57a95d90b71b33b4197276cc0c1fa7da2"
+FULL_HASH = "731efce030e9d902c4f27a3ee37e7b9fe70e96b1dae7b8f7464ae43a17a495d2"
 
 
 class _Entry:
@@ -960,6 +960,28 @@ def test_decision_card_hold_by_reserve_keeps_hold_headline():
     assert "Gepland" not in text
 
 
+@pytest.mark.parametrize(
+    ("language", "expected", "claim"),
+    [
+        (
+            "nl",
+            "de reserve nog niet is teruggelezen",
+            "reserve onder de huidige lading",
+        ),
+        (
+            "en",
+            "the reserve read-back is not confirmed yet",
+            "reserve is below the current charge",
+        ),
+    ],
+)
+def test_decision_card_hold_readback_unconfirmed(language, expected, claim):
+    attrs = {**_PLAN_HOLD, "executed_reason": "hold_readback_unconfirmed"}
+    text = _decision_text(attrs, language=language)
+    assert expected in text
+    assert claim not in text
+
+
 def test_decision_card_unknown_reason_code_shows_raw_code():
     text = _decision_text({**_PLAN_HOLD, "executed_reason": "brand_new_code"})
     assert "geen reden gemeld (brand_new_code)" in text
@@ -1025,6 +1047,45 @@ def test_investment_card_dutch_reason_from_annual_return_reason():
     text = _render(card["content"], {entity: "unknown"}, {entity: attrs})
     assert TITLES["nl"]["payback_reason_insufficient_history"] in text
     assert "insufficient_history" not in text
+
+
+@pytest.mark.parametrize(
+    ("lang", "title"),
+    [("en", "Investment: Battery"), ("nl", "Investering: Batterij")],
+)
+def test_investment_card_shows_complete_days_and_reason_summary(lang, title):
+    card = _card(
+        build_dashboard(
+            FULL, registry_resolver(_all_present(), ENTRY_ID), language=lang
+        ),
+        title,
+    )
+    entity = "sensor.reg_payback_battery"
+    attrs = {
+        "complete_days": 5,
+        "needed_days": 30,
+        "incomplete_day_details": [
+            {"reason": "measurement_gap"},
+            {"reason": "measurement_gap"},
+            {"reason": "unattributed"},
+        ],
+    }
+    text = _render(card["content"], {entity: "unknown"}, {entity: attrs})
+    t = TITLES[lang]
+    line = t["payback_complete_days"].replace("@CD@", "5").replace("@ND@", "30")
+    assert line in text
+    assert (
+        "days with at least 95% coverage"
+        if lang == "en"
+        else "dagen met minstens 95% dekking"
+    ) in line
+    assert f"2 x {t['payback_incomplete_measurement_gap']}" in text
+    assert f"1 x {t['payback_incomplete_unattributed']}" in text
+    assert t["payback_incomplete_unpriced_quarter"] not in text
+    assert "@" not in text
+    # Without the attributes the card shows no progress line.
+    plain = _render(card["content"], {entity: "unknown"}, {entity: {}})
+    assert line not in plain
 
 
 def test_investment_card_unknown_code_shows_published_text():

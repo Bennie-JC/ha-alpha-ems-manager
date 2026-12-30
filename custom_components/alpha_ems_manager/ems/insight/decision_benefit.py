@@ -96,9 +96,11 @@ def holding_payload(
     the plain-hold quarter values; a screening value that ignores later discharge
     capacity limits). ``benefit_cumulative_eur`` is the same run with one
     deliverable-energy budget shared over the run (the corrected value, shown
-    next to the old one). ``plan_vs_self_consumption_eur`` is the whole plan against
-    plain self-consumption, kept as its own figure. ``reasons`` appears when
-    ``benefit_eur`` is ``None``.
+    next to the old one). For the same hold quarters it is never above
+    ``benefit_eur`` (a shared budget can only lower the value) and equals it
+    when the budget does not bind. ``plan_vs_self_consumption_eur`` is the whole
+    plan against plain self-consumption, kept as its own figure. ``reasons``
+    appears when ``benefit_eur`` is ``None``.
     """
     plan_vs = benefit.benefit_eur
     # No claim on unconfirmed tariffs, same as the plan figure.

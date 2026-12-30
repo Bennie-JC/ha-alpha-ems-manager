@@ -318,6 +318,7 @@ from .const import (
     CONF_USE_PV_FORECAST,
     CONF_USER_TERMS,
     CONF_WRITE_BUDGET_CONSTRAINT,
+    CONTROL_BRANCH_REFRESH,
     CONTROL_CUTOFF_MAX_PERCENT,
     CONTROL_CUTOFF_MIN_PERCENT,
     CONTROL_EXECUTION_AVAILABLE,
@@ -797,6 +798,7 @@ from .ems.execution.write_feasibility import (
 )
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.boiler_temp_filter import BoilerTempFilter
+from .ems.forecast.device_roles import learned_base_subtract_roles
 from .ems.forecast.error_trend import ErrorTrend
 from .ems.forecast.inverter_profiles import InverterProfile
 from .ems.forecast.load import (
@@ -5259,12 +5261,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if gate_refused:
             # Only the last slot is withheld when the generic cap is not spent;
             # otherwise the budget is spent and the hold is lost.
+            _refusal = (
+                "hold_last_slot_reserved"
+                if writer.financial_hold_available
+                else "hold_budget_spent"
+            )
+            self._record_hold_gate_decision(
+                now,
+                until,
+                plan_benefit,
+                hold_window_seconds(rows, now) >= FINANCIAL_HOLD_MIN_QUARTERS * 900,
+                bool(protects),
+                False,
+                hgc.OUTCOME_REFUSED,
+                _refusal,
+            )
             writer.note_hold_skip(
-                (
-                    "hold_last_slot_reserved"
-                    if writer.financial_hold_available
-                    else "hold_budget_spent"
-                ),
+                _refusal,
                 until.isoformat(),
                 now.date().isoformat(),
                 benefit_eur=(
@@ -5297,6 +5310,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 hold_window_seconds(rows, now) >= FINANCIAL_HOLD_MIN_QUARTERS * 900,
                 bool(protects),
                 skip is None,
+                hgc.OUTCOME_WRITTEN if skip is None else hgc.OUTCOME_SKIPPED,
+                skip,
             )
             if skip is not None:
                 loss_eur = (
@@ -5325,6 +5340,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._financial_anchor = None
                 self._financial_last = None
                 return {}
+        elif not restoration and needs_write is not None:
+            # A hold already in place needs no new write: record it only.
+            self._record_hold_gate_decision(
+                now,
+                until,
+                plan_benefit,
+                hold_window_seconds(rows, now) >= FINANCIAL_HOLD_MIN_QUARTERS * 900,
+                bool(protects),
+                False,
+                hgc.OUTCOME_NO_WRITE_NEEDED,
+                None,
+            )
         # The 12 h cap counts from the start of the continuous raise, not from
         # every round, and a spent cap holds until the plan stops holding.
         anchor = getattr(self, "_financial_anchor", None)
@@ -7139,10 +7166,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         window_ok: bool,
         protects: bool,
         actual_write: bool,
+        outcome: str | None = None,
+        reason: str | None = None,
     ) -> None:
         """Record this gate decision under the old and the new value rule.
 
         Diagnostics only, never raises, records nothing with the option off.
+        A refused or no-write row repeating the newest row of the day (same
+        window, outcome and reason) is not added again and leaves
+        ``_hold_gate_open`` alone.
         """
         try:
             store = getattr(self, "hold_gate_comparison_store", None)
@@ -7162,12 +7194,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 protects=protects,
                 actual_write=actual_write,
                 window_key=until.isoformat(),
+                outcome=outcome,
+                reason=reason,
             )
             key = hgc.day_key(now, dt_util.get_default_time_zone())
             record = store.days.get(key) or hgc.new_day(key)
+            passive = outcome in (
+                hgc.OUTCOME_REFUSED,
+                hgc.OUTCOME_NO_WRITE_NEEDED,
+            )
+            if passive and hgc.is_repeat(record, decision):
+                return
             record = hgc.fold_decision(record, decision)
             store.days[key] = hgc.apply_settlements(record, self._runner_holds(key))
-            self._hold_gate_open = (key, until) if actual_write else None
+            if not passive:
+                self._hold_gate_open = (key, until) if actual_write else None
             store.days = hgc.prune_days(store.days)
             store.schedule_save()
         except Exception:  # a diagnostics record must never break the gate
@@ -13348,10 +13389,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         executes exactly the beta.26 arithmetic that was proven on the hardware.
         """
         quarter = self._quarter
+        fallback_reason = "no_quarter"
         if quarter is not None:
             progress = self._quarter_progress(now)
             live = self._live_kw()
+            fallback_reason = "no_progress" if progress is None else "no_live_kw"
             if progress is not None and live is not None:
+                fallback_reason = "no_decision"
                 house_kw, pv_kw, _grid_kw = live
                 decision = decide_for_intent(
                     intent=quarter.intent,
@@ -13367,21 +13411,36 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if decision is not None:
                     self._note_quarter_clamp(decision.limited_by)
                     self._note_grid_import_guard(decision)
-                    self._note_dispatch_diagnostics(decision, now)
+                    self._note_dispatch_diagnostics(decision, now, path="quarter")
                     return decision
         decision = self._setpoint_for(
             None if self._carried is None else self._carried.target, now
         )
-        self._note_dispatch_diagnostics(decision, now)
+        self._note_dispatch_diagnostics(
+            decision, now, path="fallback", fallback_reason=fallback_reason
+        )
         return decision
 
-    def _note_dispatch_diagnostics(self, decision: Any, now: datetime) -> None:
-        """Hand the clamp of this tick to the quarter history (diagnostics only)."""
+    def _note_dispatch_diagnostics(
+        self,
+        decision: Any,
+        now: datetime,
+        *,
+        path: str,
+        fallback_reason: str | None = None,
+    ) -> None:
+        """Hand the clamp and path of this tick to the quarter history.
+
+        Diagnostics only: the path and the reason the run-level fallback ran are
+        tick-level facts, so they are passed in rather than read off ``decision``.
+        """
         try:
             self.ems_shadow.plan_execution.note_dispatch(
                 now,
                 getattr(decision, "limited_by", None),
                 getattr(decision, "calculated_kw", None),
+                path=path,
+                fallback_reason=fallback_reason,
             )
         except Exception:
             _LOGGER.debug("dispatch clamp note failed", exc_info=True)
@@ -15108,7 +15167,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             "state": REFUSAL_QUARTER_NOT_OPENED,
                             "inhibit_reason": None,
                             "refusal": REFUSAL_QUARTER_NOT_OPENED,
-                            "branch": "refresh",
+                            "branch": CONTROL_BRANCH_REFRESH,
                             "plan_id": target.get("plan_id"),
                             "window_start": target.get("window_start"),
                             "window_end": target.get("window_end"),
@@ -17848,17 +17907,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # and the reference day, so building it per target repeated the most
         # expensive part of the refresh -- around 90 ms at a year of history --
         # for no difference in result.
-        inputs = collect_forecast_inputs(records, today)
+        subtract_roles = learned_base_subtract_roles(entry_options(self))
+        inputs = collect_forecast_inputs(records, today, subtract_roles)
         baseline_today = build_forecast(records, today, today, tz, inputs)
         forecast_tomorrow = build_forecast(records, today, tomorrow, tz, inputs)
 
         today_record = self.store.days.get(today)
         if today_record is not None:
             measured_baseline = [
-                today_record.baseline_at(index)
+                today_record.baseline_at(index, subtract_roles)
                 for index in range(today_record.interval_count)
             ]
-            baseline_so_far = today_record.baseline_total_kwh
+            baseline_so_far = today_record.baseline_total_for(subtract_roles)
             measured_so_far = today_record.measured_total_kwh
             ev_so_far = today_record.ev_total_kwh
         else:
@@ -18778,9 +18838,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         of preference as ``_claim_authority``, and deliberately the same order: the
         carried run when there is one, the admitted plan otherwise.
         """
-        if self._carried is not None:
-            return self._carried.run_id
-        plan = self._plan
+        # getattr: an object that skipped ``__init__`` must read as "no run".
+        carried = getattr(self, "_carried", None)
+        if carried is not None:
+            return carried.run_id
+        plan = getattr(self, "_plan", None)
         return None if plan is None else plan.run_id
 
     @callback
@@ -27113,6 +27175,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 confidence_percent=breakdown.percent,
                 confidence=breakdown.as_dict(),
                 ev_power_entity=self.config.ev_power_entity,
+                subtract_roles=learned_base_subtract_roles(entry_options(self)),
             )
         except Exception:
             self._log.warning(

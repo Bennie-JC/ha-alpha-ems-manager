@@ -1883,6 +1883,8 @@ CHARGE_NOT_STARTED_NO_SCHEDULE_ROW: Final = "no_schedule_row"
 #: Named refusal (#5100): a published executable grid_charge target covers now,
 #: but no quarter is open. Filed in addition to the bare advisory token.
 REFUSAL_QUARTER_NOT_OPENED: Final = "quarter_not_opened"
+#: Control-event ``branch`` value of the quarter-refresh path (persisted, unchanged).
+CONTROL_BRANCH_REFRESH: Final = "refresh"
 CHARGE_NOT_STARTED_NOTHING_TO_COMMAND: Final = "nothing_to_command"
 #: One plain-language sentence per ``charge_not_started`` reason.
 CHARGE_NOT_STARTED_EXPLANATION: Final[dict[str, str]] = {
@@ -6753,6 +6755,11 @@ CONF_REGRET_ISSUED_MIN_COVERAGE: Final = "regret_issued_min_coverage"
 DEFAULT_REGRET_ISSUED_MIN_COVERAGE: Final = 0.8
 REGRET_ISSUED_MIN_COVERAGE_MIN: Final = 0.5
 REGRET_ISSUED_MIN_COVERAGE_MAX: Final = 1.0
+#: Legacy learned-base consumers (``DayRecord.baseline_at``: forecast buckets,
+#: learner buckets, measured baseline) also subtract the ``airco`` role energy
+#: per quarter, like the EV. Off by default; with it off nothing changes.
+CONF_LEARNED_BASE_SUBTRACT_AIRCO: Final = "learned_base_subtract_airco"
+DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO: Final = False
 
 
 def clamp_regret_min_coverage(raw: object) -> float:

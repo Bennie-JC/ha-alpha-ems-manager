@@ -25,6 +25,9 @@ REASON_PENDING = "pending"
 EXECUTED_BASIS_DC = "dc"
 RING_SIZE = 96
 _PLAN_KEEP = 8
+#: ``const.DISPATCH_LIMIT_DIRECTION_GATE``; copied because this module stays
+#: free of Home Assistant imports (a test pins that the two are equal).
+_DIRECTION_GATE = "direction_gate"
 #: A sample answers the command when the battery is within this share of it.
 _RESPONSE_TOLERANCE = 0.1
 _RESPONSE_FLOOR_KW = 0.01
@@ -219,6 +222,12 @@ class QuarterTrace:
     row_battery_kwh: float | None = None
     dispatch_limit_reason: str | None = None
     dispatch_pre_clamp_kw: float | None = None
+    #: Which dispatch path ran last in the quarter (``quarter`` or ``fallback``),
+    #: why the run-level fallback was taken, and whether its direction gate
+    #: zeroed a planned export. Diagnostics only; None when unknown.
+    dispatch_path: str | None = None
+    dispatch_fallback_reason: str | None = None
+    direction_gate_on_planned_export: bool | None = None
 
     @property
     def executed_basis(self) -> str | None:
@@ -459,6 +468,11 @@ class PlanExecutionTrace:
     _hold_days: dict[date, dict[str, int]] = field(default_factory=dict)
     #: Per quarter slot: (last clamp reason, pre-clamp kW); see ``note_dispatch``.
     _dispatch: dict[datetime, tuple[str, float | None]] = field(default_factory=dict)
+    #: Per quarter slot: (dispatch path, fallback reason, direction-gate-on-
+    #: planned-export flag); see ``note_dispatch``.
+    _dispatch_path: dict[datetime, tuple[str, str | None, bool | None]] = field(
+        default_factory=dict
+    )
     #: Plan records of closed no-command quarters awaiting ``resolve``.
     _hold_pending: dict[datetime, _PlanRecord] = field(default_factory=dict)
     #: The last quarter closed without a plan; see ``take_unplanned``.
@@ -490,14 +504,41 @@ class PlanExecutionTrace:
         return unplanned
 
     def note_dispatch(
-        self, now: datetime, limited_by: str | None, pre_clamp_kw: float | None
+        self,
+        now: datetime,
+        limited_by: str | None,
+        pre_clamp_kw: float | None,
+        *,
+        path: str | None = None,
+        fallback_reason: str | None = None,
     ) -> None:
         """Remember the clamp that last bounded the setpoint in the quarter of now.
 
         A tick without a clamp (``none``) leaves an earlier clamp of the quarter
         in place. The reason is truncated and the value kept finite so a row stays
         small. Diagnostics only: nothing here reaches a setpoint or a write.
+
+        ``path`` / ``fallback_reason`` (latest tick wins) and the direction-gate
+        flag (sticky true within the quarter) are recorded before the early
+        return, so an unclamped quarter carries them too.
         """
+        slot = _floor(now)
+        if path is not None:
+            known = self._dispatch_path.get(slot)
+            flag = known[2] if known is not None else None
+            record = self._planned.get(slot)
+            if record is not None and flag is not True:
+                target = record.grid_export_target_kwh
+                flag = bool(
+                    limited_by == _DIRECTION_GATE and target is not None and target > 0
+                )
+            self._dispatch_path[slot] = (
+                str(path)[:32],
+                None if fallback_reason is None else str(fallback_reason)[:32],
+                flag,
+            )
+            for old in sorted(self._dispatch_path)[:-_PLAN_KEEP]:
+                del self._dispatch_path[old]
         if not limited_by or limited_by == "none":
             return
         value = None
@@ -649,6 +690,7 @@ class PlanExecutionTrace:
         self.last_unplanned = None
         steering, battery_held = self.steering_of(slot)
         clamp = self._dispatch.pop(slot, None)
+        path_note = self._dispatch_path.pop(slot, None)
         if planned is None and self._samples >= 1:
             self.last_unplanned = UnplannedQuarter(
                 slot, None, self._samples, REASON_PENDING, steering, battery_held
@@ -693,6 +735,11 @@ class PlanExecutionTrace:
                 row_battery_kwh=None if record is None else record.row_battery_kwh,
                 dispatch_limit_reason=None if clamp is None else clamp[0],
                 dispatch_pre_clamp_kw=None if clamp is None else clamp[1],
+                dispatch_path=None if path_note is None else path_note[0],
+                dispatch_fallback_reason=(None if path_note is None else path_note[1]),
+                direction_gate_on_planned_export=(
+                    None if path_note is None else path_note[2]
+                ),
             )
             self.traces.append(trace)
             if (

@@ -220,12 +220,17 @@ def test_no_learned_entry_in_any_retirement_table() -> None:
         assert offending_entries(entries) == [], f"{table} names learned data"
 
 
+#: A boolean switch, not learned data: it stores nothing learned (#5136).
+NOT_LEARNED_DATA_OPTIONS = frozenset({"CONF_LEARNED_BASE_SUBTRACT_AIRCO"})
+
+
 def test_no_learned_config_option_in_const() -> None:
     const = importlib.import_module(f"{PKG}.const")
     bad = [
         n
         for n in dir(const)
         if n.startswith(("CONF_", "OPT_"))
+        and n not in NOT_LEARNED_DATA_OPTIONS
         and isinstance(getattr(const, n), str)
         and getattr(const, n).startswith(LEARNED_PREFIX)
     ]

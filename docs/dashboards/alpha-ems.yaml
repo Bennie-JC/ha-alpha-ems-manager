@@ -40,7 +40,8 @@ views:
 
         {% set exe_codes = {''hold_not_executable'': ''the reserve is below the current
         charge'', ''charge_tail_running'': ''the previous charge command is still
-        running'', ''hold_by_reserve'': ''the reserve holds the battery''} -%}
+        running'', ''hold_by_reserve'': ''the reserve holds the battery'', ''hold_readback_unconfirmed'':
+        ''the reserve read-back is not confirmed yet''} -%}
 
         {% set exe_code = state_attr(''sensor.alpha_ems_decision_explanation'', ''executed_reason'')
         -%}
