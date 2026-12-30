@@ -234,7 +234,7 @@ optelling met de rest.
 
 De dagcijfers van de laatst afgesloten dag kunnen bewust in teken en grootte verschillen:
 `daily_delta_eur` is het gerealiseerde bedrag zonder SoC-herwaardering, de sensor
-`savings_vs_self_consumption` telt dezelfde opgeslagen finance-dagrijen als de dagrijen (alle bewaarde dagen, zie `dates`), en `saving_vs_baseline_eur` is
+`savings_vs_self_consumption` telt de afgesloten grootboekdagen met een baseline (`total_eur` min `self_consumption_total_eur`, dezelfde functie als `saving_vs_plain_self_consumption_eur`; `days_used`, `date_from`, `date_to` en `excluded_count` noemen de dagen), en `saving_vs_baseline_eur` is
 basiskosten min gerealiseerde kosten. Ze verschillen in SoC-herwaardering, definitie van
 de baseline en dagrand, dus vergelijk ze niet één op één.
 
@@ -331,7 +331,7 @@ De sensoren en de diagnostiek tonen meerdere besparingscijfers die verschillen *
 | Cijfer | `level` | Opgeslagen waarde | Slijtage | Periode |
 |---|---|---|---|---|
 | Sensor `savings_versus_no_battery` | `realised_cash` | nee | niet afgetrokken | bewaarde afgesloten dagen (`sealed_days`, `period`) |
-| Sensor `savings_versus_self_consumption` | `realised_incl_stored_value` | ja | inbegrepen | opgeslagen finance-dagrijen met zowel `plain_self_consumption_cost_eur` als `actual_net_cost_eur` (`dates`, `days`, `window`; het oude ledgercijfer staat in `ledger_basis_saving_eur`) |
+| Sensor `savings_versus_self_consumption` | `realised_incl_stored_value` | ja | inbegrepen | afgesloten grootboekdagen met een `self_consumption_total_eur`, via de gedeelde besparingsfunctie die ook `return_levels` gebruikt (`days_used`, `date_from`, `date_to`, `excluded_count`, `dates`, `excluded_dates`; `ledger_basis_saving_eur` is gelijk aan de sensorwaarde) |
 | Sensor `net_return_after_wear` | `after_wear` | nee | inbegrepen | bewaarde afgesloten dagen (`sealed_days`, `period`) |
 | `finance_days`-aggregaat `net_result_eur` | `realised_incl_stored_value` | ja | inbegrepen | de aggregatieperiode (week, maand, jaar, versie) |
 | `finance_days.return_levels` `realised_saving_eur` | `realised_incl_stored_value` | ja | inbegrepen (netto) | bereik `day`, `last_7_days` of `month` (`days`, `window`); `last_7_days` omvat alleen het regime van de nieuwste verzegelde dag, zie `last_7_days_by_regime` per regime |

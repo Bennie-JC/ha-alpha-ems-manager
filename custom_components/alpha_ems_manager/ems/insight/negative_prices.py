@@ -22,8 +22,12 @@ Classes (``planned_action`` as in ``plan_execution``):
   quarter (``steering == "lp"``): the ``ems_lp`` path has no executable
   curtailment. Counted as quarters, no separate EUR.
 * ``estimated_only_not_executed``: negative-import, ``price_estimated is True``,
-  ``charge`` and ``execution_gap == "not_executed"``; EUR = the forgone gain
-  ``-(planned_battery_kwh * price)``.
+  ``charge`` and ``execution_gap == "not_executed"``; kWh = the planned total
+  of those quarters capped from the SoC path (``window_energy``, so a replan
+  that re-counted energy never exceeds what the battery can move); EUR = the
+  forgone gain ``-(kWh * price)`` with the planned-weighted price of those
+  quarters. Without a battery or a start SoC both are ``None`` with reason
+  ``cap_unknown``, never the raw sum.
 
 A quarter with ``price_estimated`` ``None`` counts in
 ``unknown_estimation_quarters`` and never in the estimated-only class. A quarter
@@ -33,7 +37,11 @@ never 0.
 """
 
 from collections.abc import Iterable, Mapping
+from datetime import datetime
 from typing import Any, Final
+
+from ..assets.battery import BatterySpec
+from .window_energy import QuarterEnergy, window_energy
 
 MIN_CHARGE_KWH: Final = 0.05
 CLASSES: Final = (
@@ -47,6 +55,7 @@ REASON_NO_QUARTERS: Final = "no_qualifying_quarters"
 REASON_NOT_PRICED: Final = "not_priced"
 REASON_NO_EXECUTABLE_CURTAIL: Final = "curtail_no_executable_path"
 REASON_NO_DATA: Final = "no_quarter_data"
+REASON_CAP_UNKNOWN: Final = "cap_unknown"
 SKIP_NO_PRICE: Final = "no_price"
 SKIP_NO_GRID: Final = "no_grid"
 _DECIMALS: Final = 6
@@ -78,6 +87,7 @@ def _add(cls: dict[str, Any], kwh: float | None, eur: float | None) -> None:
 def day_negative_prices(
     quarters_history: Mapping[Any, Any] | Iterable[Any] | None,
     quarters_execution: Mapping[Any, Any] | None = None,
+    spec: BatterySpec | None = None,
 ) -> dict[str, Any]:
     """Negative-price counts and actions of one day; never raises on bad input."""
     hist_items: list[tuple[Any, Any]] = []
@@ -97,6 +107,8 @@ def day_negative_prices(
     }
     evaluated = n_import = n_export = 0
     skipped = out["skipped_quarters"]
+    #: (quarter, price) of the estimated-only quarters, capped after the loop.
+    estimated_only: list[tuple[QuarterEnergy, float]] = []
     for key, q in hist_items:
         if not isinstance(q, Mapping):
             continue
@@ -142,11 +154,22 @@ def day_negative_prices(
             gap = execution.get(key, {}).get("execution_gap") if gap is None else gap
             planned = _num(q.get("planned_battery_kwh"))
             if gap == "not_executed" and planned is not None:
-                _add(
-                    classes["estimated_only_not_executed"],
-                    planned,
-                    -(planned * price) + 0.0,
+                _add(classes["estimated_only_not_executed"], None, None)
+                estimated_only.append(
+                    (
+                        QuarterEnergy(
+                            _slot(q),
+                            planned,
+                            None,
+                            _num(q.get("soc_start_pct")),
+                            _num(q.get("soc_end_pct")),
+                        ),
+                        price,
+                    )
                 )
+    cap_unknown = _cap_estimated_only(
+        classes["estimated_only_not_executed"], estimated_only, spec
+    )
     if evaluated:
         out["negative_import_quarters"] = n_import
         out["negative_export_quarters"] = n_export
@@ -172,7 +195,42 @@ def day_negative_prices(
             cls["eur"] = None
         if cls["quarters"] and cls["eur"] is None and not cls["reason"]:
             cls["reason"] = REASON_NOT_PRICED
+        if name == "estimated_only_not_executed" and cap_unknown:
+            cls["reason"] = REASON_CAP_UNKNOWN
     return out
+
+
+def _slot(q: Mapping[str, Any]) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(q.get("quarter_start")))
+    except ValueError:
+        return None
+
+
+def _cap_estimated_only(
+    cls: dict[str, Any],
+    found: list[tuple[QuarterEnergy, float]],
+    spec: BatterySpec | None,
+) -> bool:
+    """Set kWh and EUR of the estimated-only class; True when the cap is unknown."""
+    if not found:
+        return False
+    found.sort(key=lambda f: (f[0].slot_start is None, f[0].slot_start or datetime.min))
+    result = (
+        window_energy([f[0] for f in found], spec)["charge"]
+        if spec is not None
+        else None
+    )
+    if result is None or result["cap_unknown"]:
+        return True
+    raw = result["planned_raw_kwh"]
+    kwh = result["planned_capped_kwh"]
+    price = (
+        sum(abs(f[0].planned_kwh or 0.0) * f[1] for f in found) / raw if raw else 0.0
+    )
+    cls["kwh"] = kwh
+    cls["eur"] = -(kwh * price) + 0.0
+    return False
 
 
 WINDOWS: Final = (("7d", 7), ("30d", 30))

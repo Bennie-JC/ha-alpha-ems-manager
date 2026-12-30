@@ -6465,6 +6465,7 @@ _PVF_KEYS = {
     "quarters_above_ceiling",
     "published_rows_checked",
     "planned_kwh_above_ceiling",
+    "planned_kwh_above_ceiling_raw",
     "ceiling_kwh_of_those",
     "excess_kwh",
     "measured_kwh",
@@ -7509,7 +7510,7 @@ def test_grid_charge_below_headroom_reason_is_documented(lang: str) -> None:
 
 
 def test_savings_definitions_self_consumption_describes_the_displayed_value() -> None:
-    """#5190 AC-8: days and window come from the finance rows, not the ledger."""
+    """#5199: days and window come from the shared ledger saving, not finance rows."""
     from types import SimpleNamespace
 
     from custom_components.alpha_ems_manager.diagnostics import (
@@ -7533,9 +7534,10 @@ def test_savings_definitions_self_consumption_describes_the_displayed_value() ->
     )
     block = _savings_definitions_block(coord, _finance_days_block(coord))
     entry = block["figures"]["sensor_savings_vs_self_consumption"]
-    assert entry["days"] == 2
-    assert entry["window"] == "2026-12-10/2026-12-11"
-    assert entry["value"] == 4.0
+    assert entry["days"] == 3
+    assert entry["window"] == "2026-11-30/2026-12-02"
+    # (1.0 - 0.0) + (5.0 - 1.0) + (2.0 - 1.5) over the three ledger days.
+    assert entry["value"] == pytest.approx(5.5)
 
 
 def test_diagnostics_finance_days_return_levels_use_sealed_ledger_days() -> None:

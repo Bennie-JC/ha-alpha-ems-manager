@@ -483,3 +483,50 @@ def test_no_meter_quarter_has_no_source_info() -> None:
     runner = _planned(coord)
     trace = _feed_quarter(coord, runner, 40.0)
     assert trace.source_entity_id is None and trace.last_value is None
+
+
+def test_closed_quarter_hands_the_battery_spec_to_the_trace(monkeypatch) -> None:
+    """#5198: the runner cycle sets ``battery_spec``; it caps ``daily_not_executed``."""
+    from custom_components.alpha_ems_manager.ems.assets.battery import (
+        BatterySpec,
+        EfficiencyBand,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        QuarterTrace,
+    )
+
+    spec = BatterySpec(capacity_kwh=3.0, bands=(EfficiencyBand(5.0, 0.9, 0.9),))
+    seen: list[object] = []
+
+    def fake_spec(coordinator, now):
+        seen.append(coordinator)
+        return spec
+
+    monkeypatch.setattr(ems_runner, "baseline_battery_spec", fake_spec)
+    coord = _coordinator(_real_step_solver(0.1, 0.0, 0.0))
+    runner = _planned(coord)
+    assert runner.plan_execution.battery_spec is None
+    _feed_quarter(coord, runner, 40.0)
+    assert runner.plan_execution.battery_spec is spec
+    assert seen and seen[-1] is coord
+    # A not-executed charge quarter in the ring is capped by that spec:
+    # (0.95 - 0.40) * 3 kWh / 0.9 = 1.833 kWh, not the raw 8 kWh.
+    ring = runner.plan_execution
+    day = ring._last_day
+    tz = ring._tz
+    start = SLOT.astimezone(tz).replace(hour=0, minute=0)
+    ring.traces.clear()
+    for i in range(4):
+        ring.traces.append(
+            QuarterTrace(
+                start + timedelta(minutes=15 * i),
+                2.0,
+                0.0,
+                15,
+                soc_start_pct=40.0 if i == 0 else None,
+            )
+        )
+    assert start.date() == day
+    gap = ring.summary()["daily_not_executed"]["charge"]
+    assert gap["gap_kwh"] == pytest.approx(1.8333, abs=1e-3)
+    assert gap["gap_raw_kwh"] == pytest.approx(8.0)
