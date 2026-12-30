@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import datetime as dt
 
+import pytest
+
 from custom_components.alpha_ems_manager.const import (
     ACTION_CHARGE,
     CONF_ALLOW_BATTERY_EXPORT,
@@ -89,3 +91,38 @@ async def test_h3b_discharge_dispatch_stays_continuous_across_midnight(
     await rig.advance_to(FIRST)
     records = await rig.run_rounds(ROUNDS)
     _check_campaign(records, ECONOMIC_ACTION_EXPORT, 1)
+
+
+async def test_h3b_guard_raises_when_there_is_no_campaign(build_harness) -> None:
+    """Negative test: a flat price gives no campaign, so the guard must fail.
+
+    Same window, but one flat published price from 23:00 for a whole day and a
+    half-full battery: the planner has no reason to charge or sell on 23:30 to
+    00:15, so ``_check_campaign`` has to raise instead of passing vacuously.
+    """
+    flat = {
+        (FIRST + dt.timedelta(minutes=15 * i)).astimezone(h.UTC): 0.50
+        for i in range(HORIZON)
+    }
+    rig = await build_harness(env={}, price_override=flat)
+    rig.inverter.soc = 50.0
+    await rig.advance_to(FIRST)
+    records = await rig.run_rounds(ROUNDS)
+    with pytest.raises(AssertionError):
+        _check_campaign(records, ACTION_CHARGE, -1)
+    with pytest.raises(AssertionError):
+        _check_campaign(records, ECONOMIC_ACTION_EXPORT, 1)
+
+
+def test_h3b_price_override_none_leaves_the_published_prices_unchanged() -> None:
+    """``price_override`` is opt-in: ``None`` or empty changes no published price."""
+    day = dt.date(2026, 12, 31)
+    plain = h._price_blocks(day, 4.0)
+    assert h._price_blocks(day, 4.0, None, None) == plain
+    assert h._price_blocks(day, 4.0, None, {}) == plain
+    quarter = FIRST.astimezone(h.UTC)
+    changed = h._price_blocks(day, 4.0, None, {quarter: 9.99})
+    differing = [
+        i for i, (a, b) in enumerate(zip(plain, changed, strict=True)) if a != b
+    ]
+    assert len(differing) == 1  # only the named quarter moves

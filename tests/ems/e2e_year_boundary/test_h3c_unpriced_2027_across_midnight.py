@@ -6,6 +6,17 @@ confirmed one, so the all-in price service cannot price a 2027 quarter
 price and flags the interval unconfirmed instead). Same eight rounds as H3 (23:00 on
 31-12 to 00:45 on 1-1). The 2027 quarters carry a very cheap and a very dear price,
 so a trade on a fallback price would be profitable and visible.
+
+Two runs share one price shape and one expected 2026 sequence: a control run with
+the tax known (the harness default, every step confirmed) and the run with the tax
+unknown. The control shows that the variable matters: with the tax known the cheap
+2027 quarters are charged and dispatched; with it unknown they are not.
+
+The one plan ``charge`` that remains on 2027 (00:00 and 00:15 local, market price
+-0.20 in the override) is the planner restoring the reserve floor: the battery
+sits below the 20 % reserve and the LP tops it up through the fallback price path
+(``priced_intervals_checked`` keeps the supplier price and flags the interval).
+Nothing is commanded for it, and it is small against the control's grid charge.
 """
 
 from __future__ import annotations
@@ -57,15 +68,35 @@ def _shape() -> dict[dt.datetime, float]:
     return out
 
 
-async def test_h3c_no_profit_trading_on_2027_when_the_energy_tax_is_unknown(
-    build_harness, monkeypatch
-) -> None:
-    _announce_2027_tax(monkeypatch)
-    # The harness fixture confirms every step; this test is about the real gate.
-    monkeypatch.setattr(ems_runner, "assess_tariffs", assessment.assess_tariffs)
-    monkeypatch.setattr(
-        ems_runner, "assess_tariffs_by_step", assessment.assess_tariffs_by_step
-    )
+# The 2026 rounds of the control run (tax known): the cheap 23:30 and 23:45
+# quarters are a grid charge that is dispatched (-4.2 kW, then -1.8 kW at the cap).
+CONTROL_2026 = [
+    ("23:00", "self_consume", "self_consumption", 0.0),
+    ("23:15", "self_consume", "self_consumption", 0.0),
+    ("23:30", "charge", "dispatch", -4.2),
+    ("23:45", "charge", "dispatch", -1.8),
+]
+# The same rounds with the tax unknown. They do NOT keep the control's plan: with
+# fewer than MIN_CONFIRMED_STEPS (96) confirmed 2026 quarters left, the whole
+# window is blocked for arbitrage (``test_short_prefix_blocks_the_whole_window``),
+# so 23:30 and 23:45 hold as well. Pinned as observed, reported as a finding.
+UNKNOWN_TAX_2026 = [
+    ("23:00", "hold", "self_consumption", 0.0),
+    ("23:15", "hold", "self_consumption", 0.0),
+    ("23:30", "hold", "self_consumption", 0.0),
+    ("23:45", "hold", "self_consumption", 0.0),
+]
+
+
+async def _run(build_harness, monkeypatch, *, tax_unknown: bool) -> list:
+    """Eight rounds; each item is (record, first plan quarter, series attributes)."""
+    if tax_unknown:
+        _announce_2027_tax(monkeypatch)
+        # The harness fixture confirms every step; here the real gate is wanted.
+        monkeypatch.setattr(ems_runner, "assess_tariffs", assessment.assess_tariffs)
+        monkeypatch.setattr(
+            ems_runner, "assess_tariffs_by_step", assessment.assess_tariffs_by_step
+        )
     rig = await build_harness(env={}, price_override=_shape())
     await rig.advance_to(FIRST)
     rounds = []
@@ -73,10 +104,48 @@ async def test_h3c_no_profit_trading_on_2027_when_the_energy_tax_is_unknown(
         (record,) = await rig.run_rounds(1)
         series = rig.hass.states.get("sensor.alpha_ems_lp_plan_series")
         rounds.append((record, series.attributes["quarters"][0], series.attributes))
-
     assert [r.local.strftime("%H:%M") for r, _q, _a in rounds] == [
         "23:00", "23:15", "23:30", "23:45", "00:00", "00:15", "00:30", "00:45",
     ]  # fmt: skip
+    return rounds
+
+
+def _sequence_2026(rounds) -> list:
+    return [
+        (r.local.strftime("%H:%M"), r.plan_action, r.dispatch_mode, r.dispatch_power_kw)
+        for r, _q, _a in rounds
+        if r.local.year == 2026
+    ]
+
+
+async def test_h3c_control_with_the_tax_known_trades_on_cheap_2027_quarters(
+    build_harness, monkeypatch
+) -> None:
+    rounds = await _run(build_harness, monkeypatch, tax_unknown=False)
+    assert _sequence_2026(rounds) == CONTROL_2026
+    for record, quarter, _attrs in rounds:
+        assert record.plan_available is True
+        assert quarter["benefit_reason"] != "missing_energy_tax"
+    by_time = {r.local.strftime("%H:%M"): r for r, _q, _a in rounds}
+    # The variable matters: with the tax known the cheap 2027 quarters are a grid
+    # charge that is dispatched, on a much larger power than a reserve top-up.
+    for when in ("00:00", "00:15"):
+        assert by_time[when].plan_action == ACTION_CHARGE, when
+        assert by_time[when].dispatch_mode == "dispatch", when
+        assert by_time[when].dispatch_power_kw < -1.0, when
+    for _record, quarter, _attrs in rounds:
+        if _record.local.year == 2027 and _record.plan_action == ACTION_CHARGE:
+            assert quarter["battery_kw"] >= 4.0
+
+
+async def test_h3c_no_profit_trading_on_2027_when_the_energy_tax_is_unknown(
+    build_harness, monkeypatch
+) -> None:
+    rounds = await _run(build_harness, monkeypatch, tax_unknown=True)
+
+    # The 2026 quarters differ from the control run: see UNKNOWN_TAX_2026.
+    assert _sequence_2026(rounds) == UNKNOWN_TAX_2026
+    assert _sequence_2026(rounds) != CONTROL_2026
     for record, quarter, attrs in rounds:
         where = record.local.strftime("%d-%m %H:%M")
         assert record.plan_available is True, where
@@ -86,14 +155,15 @@ async def test_h3c_no_profit_trading_on_2027_when_the_energy_tax_is_unknown(
         # No sale for profit, on either side of midnight.
         assert record.plan_action != ECONOMIC_ACTION_EXPORT, where
         assert quarter["export_kw"] == 0.0, where
-        if record.local.year == 2027:
-            # Nothing is commanded on a 2027 quarter, whatever the plan says.
-            assert record.dispatch_mode != "dispatch", where
-            assert record.dispatch_power_kw == 0.0, where
-            # A charge there is at most the top-up to the reserve, never a grid
-            # charge for profit on the very cheap 2027 price.
-            if record.plan_action == ACTION_CHARGE:
-                assert quarter["soc_pct"] <= attrs["reserve_pct"] + 1.0, where
-        else:
-            # 2026 quarters keep a plan that the dispatch follows.
+        if record.local.year == 2026:
             _check_round(record, RENEWED)
+            continue
+        # Nothing is commanded on a 2027 quarter, whatever the plan says.
+        assert record.dispatch_mode != "dispatch", where
+        assert record.dispatch_power_kw == 0.0, where
+        if record.plan_action == ACTION_CHARGE:
+            # Only the reserve top-up: it starts below the reserve, stays within a
+            # point of it and is far below the control's grid charge.
+            assert quarter["soc_start_pct"] < attrs["reserve_pct"], where
+            assert quarter["soc_pct"] <= attrs["reserve_pct"] + 1.0, where
+            assert 0.0 < quarter["battery_kw"] < 2.0, where
