@@ -66,6 +66,39 @@ python scripts/benchmark_fixed.py verify --inputs-dir /path/to/inputs
 python scripts/benchmark_fixed.py manifest-hash --manifest benchmarks/fixed-2026/manifest.json
 ```
 
+## Rebuilding the private inputs
+
+The fixed dataset is not rebuilt per release. Rebuild the private inputs only
+when they are lost, and always from Home Assistant statistics snapshots. The
+inputs are named by role, the roles of `manifest.inputs`: `raw_bundle`,
+`trimmed_bundle`, `modelled_bundle`, `joint_bundle`, `mapping`,
+`weather_knmi_de_bilt_260` and `calibration`.
+
+1. Export the statistics snapshot (long-term statistics) from Home Assistant
+   into the private input folder in scratch, outside git.
+2. Rebuild the `mapping` and the `weather_knmi_de_bilt_260` file.
+3. Build the `raw_bundle` from the snapshot with the mapping, then derive the
+   `trimmed_bundle` from it.
+4. Derive the `modelled_bundle` and the `joint_bundle` (EV column 0) from the
+   bundles above, and the `calibration` from the private installation
+   snapshot.
+5. Run `verify`; the rebuilt files must reproduce the manifest hashes:
+
+   ```
+   python scripts/benchmark_fixed.py verify --inputs-dir /scratch/inputs
+   ```
+
+The private files live only in scratch or in the agent input folder, never in
+git. Household data stays in the private input folder.
+
+`verify` is the acceptance check. A rebuild has shown that the mapping,
+weather and modelled-bundle hashes can differ while the run still matches the
+baseline. Such a run is only usable when `verify` passes. When `verify` fails,
+the run is a check run and is not appended to history.
+
+Backfilling rows for beta.117, beta.118 and beta.119 happens only after
+`verify` passes on the private inputs.
+
 ## How to run
 
 1. Fetch the archived harness tag in a fresh repository (the tag is not in the
@@ -127,7 +160,8 @@ available` is always printed.
 
 `compare` exits 1 and names the field when the regime, the manifest hash or an
 input hash differs, when a version has no row, or when a row lacks the
-strategy. `--allow-manifest-change` lifts only the manifest hash refusal and
+strategy. Rows with different manifest hashes are refused unless
+`--allow-manifest-change` is given. It lifts only the manifest hash refusal and
 the input hash refusal that follows from it; the table header then states
 `MANIFEST CHANGED: <from> -> <to>`. The regime refusal stays.
 
