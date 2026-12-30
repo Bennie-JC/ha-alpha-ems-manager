@@ -72,7 +72,7 @@ def test_every_subcommand_is_documented():
         c.split("benchmark_fixed.py", 1)[1].split()[0]
         for c in command_lines(DOC.read_text(encoding="utf-8"))
     }
-    assert {"verify", "run"} <= names
+    assert {"verify", "run", "compare"} <= names
 
 
 def test_mutation_unknown_option_is_detected():
