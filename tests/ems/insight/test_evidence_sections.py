@@ -226,6 +226,8 @@ HISTORY_FIELDS = {
     "planned_action",
     "first_planned_action",
     "plan_solve_count",
+    "lp_row_action",
+    "lp_row_kwh",
     "planned_battery_kw",
     "planned_battery_kwh",
     "price",
@@ -1126,3 +1128,12 @@ def test_history_entry_without_a_record_has_null_first_action_and_count() -> Non
     row = history_entry(_trace())
     assert row["first_planned_action"] is None
     assert row["plan_solve_count"] is None
+
+
+def test_history_entry_carries_the_lp_row_fields_real_and_default() -> None:
+    row = history_entry(_trace(lp_row_action="self_consume", lp_row_kwh=-0.4))
+    assert row["lp_row_action"] == "self_consume"
+    assert row["lp_row_kwh"] == -0.4
+    plain = history_entry(_trace())
+    assert plain["lp_row_action"] is None
+    assert plain["lp_row_kwh"] is None

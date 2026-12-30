@@ -466,3 +466,44 @@ def test_runner_passes_the_view_zone_so_daily_not_executed_uses_the_local_day():
     assert block["discharge"]["planned_quarters"] == 1
     assert block["discharge"]["not_executed_quarters"] == 1
     assert block["discharge"]["gap_kwh"] == 1.0
+
+
+def test_runner_books_the_admitted_target_and_keeps_the_lp_row_apart(monkeypatch):
+    """#5194: the plan call site reads the published execution report."""
+    coord = _coordinator(_real_step_solver(0.0, 0.0, 1.0))
+    slot = ems_runner._quarter_floor(NOW)
+    # The re-solved LP row of the quarter is a self-consume row (non-default).
+    monkeypatch.setattr(
+        ems_runner,
+        "plan_to_quarter_rows",
+        lambda *a, **k: [
+            SimpleNamespace(
+                action="self_consume", grid_export_target_kwh=0.0, battery_kwh=-0.4
+            )
+        ],
+    )
+    coord.data = {
+        "control": {
+            "execution": {
+                "state": "running",
+                "quarter": {"intent": "net_export"},
+                "admitted_plan": {
+                    "rows": [
+                        {
+                            "start": slot.isoformat(),
+                            "end": (slot + timedelta(minutes=15)).isoformat(),
+                            "battery_kwh": 0.75,
+                            "executable": True,
+                        }
+                    ]
+                },
+            }
+        }
+    }
+    _run(coord, _view())
+    record = coord.ems_shadow.plan_execution._planned[slot]
+    assert record.action == "export"
+    assert record.battery_kwh == -0.75
+    assert record.lp_row_kwh == -1.0
+    assert record.lp_row_action == "self_consume"
+    assert record.first_action == "self_consume"

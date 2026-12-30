@@ -399,6 +399,7 @@ from .ems.insight.plan_execution import (
     PlanExecutionTrace,
     UnplannedQuarter,
     WindowLeak,
+    admitted_target_for_quarter,
 )
 from .ems.insight.plan_inputs import build_plan_input_record, estimated_for
 from .ems.insight.recovery_label import (
@@ -5293,6 +5294,23 @@ class ShadowRunner:
                         # Option ``planned_action_follows_model``: the label
                         # agrees with the modelled number (#4797).
                         action = ACTION_SELF_CONSUME
+                lp_row_action: str | None = action
+                lp_row_kwh: float | None = planned_kwh
+                try:
+                    # Diagnostics only: an admitted, running target is the plan
+                    # of its quarter, not the LP row a late re-plan re-solved.
+                    admitted = admitted_target_for_quarter(
+                        (
+                            (getattr(coordinator, "data", None) or {}).get("control")
+                            or {}
+                        ).get("execution"),
+                        _quarter_floor(now),
+                    )
+                except Exception:
+                    admitted = None
+                    _LOGGER.debug("Admitted target read failed", exc_info=True)
+                if admitted is not None:
+                    action, planned_kwh = admitted
                 self.plan_execution.plan(
                     _quarter_floor(now),
                     planned_kwh,
@@ -5305,6 +5323,8 @@ class ShadowRunner:
                     tz=view.tz,
                     grid_export_target_kwh=row_export_kwh,
                     row_battery_kwh=row_battery_kwh,
+                    lp_row_action=lp_row_action,
+                    lp_row_kwh=lp_row_kwh,
                 )
             except Exception:
                 _LOGGER.debug("Plan-execution plan failed", exc_info=True)

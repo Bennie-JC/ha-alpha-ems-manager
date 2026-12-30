@@ -8749,6 +8749,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "export_refusals": [dict(r) for r in self._export_refusals.values()],
             "reserve_decisions": [dict(d) for d in self._reserve_decisions],
             "stops": [self._stop_for_storage(e) for e in self._recent_stops],
+            "completed_campaign": getattr(self, "_closed_campaign", None),
         }
 
     @staticmethod
@@ -8805,6 +8806,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._last_stop = (
                 dict(self._recent_stops[-1]) if self._recent_stops else None
             )
+            self._closed_campaign = stored["completed_campaign"]
             if stored["day"] == today.isoformat():
                 self._restored_campaign_starts = stored["campaign_starts"]
                 self._restored_starts_day = today
@@ -13052,6 +13054,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             completion_reason=stop_reason,
             terminal=self._closed_campaign,
         )
+        self._schedule_counters_save()
         if instance_id is not None:
             self._closed_instances.append(instance_id)
             del self._closed_instances[:-MAX_ABORTED_CAMPAIGNS_REMEMBERED]

@@ -1807,3 +1807,101 @@ def test_direction_gate_literal_matches_the_dispatch_constant() -> None:
     from custom_components.alpha_ems_manager.ems.insight import plan_execution
 
     assert plan_execution._DIRECTION_GATE == DISPATCH_LIMIT_DIRECTION_GATE
+
+
+def _report(
+    state: str = "running",
+    intent: str | None = "net_export",
+    start: datetime = T0,
+    executable: bool = True,
+) -> dict:
+    return {
+        "state": state,
+        "quarter": {"intent": intent},
+        "admitted_plan": {
+            "rows": [
+                {
+                    "start": start.isoformat(),
+                    "end": (start + pe.QUARTER).isoformat(),
+                    "battery_kwh": 0.99,
+                    "executable": executable,
+                }
+            ]
+        },
+    }
+
+
+def _late_replan(admitted: tuple[str, float] | None) -> tuple[_Metered, QuarterTrace]:
+    """First solve exports; the late re-plan re-solves a self-consume row."""
+    trace = _Metered()
+    trace.plan(T0, -0.99, action="export", lp_row_action="export", lp_row_kwh=-0.99)
+    kwargs = {} if admitted is None else {"action": admitted[0]}
+    trace.plan(
+        T0,
+        -0.40 if admitted is None else admitted[1],
+        **({"action": "self_consume"} if admitted is None else kwargs),
+        lp_row_action="self_consume",
+        lp_row_kwh=-0.40,
+    )
+    for m in range(15):
+        trace.sample(T0 + timedelta(minutes=m), 0.0, 3960.0, grid_import_w=0.0)
+    trace.close(T0 + timedelta(minutes=15))
+    return trace, trace.traces[-1]
+
+
+def test_replan_late_in_quarter_keeps_admitted_export_target() -> None:
+    target = pe.admitted_target_for_quarter(_report(), T0)
+    assert target == ("export", -0.99)
+    _, quarter = _late_replan(target)
+    assert quarter.planned_action == "export"
+    assert quarter.planned_battery_kwh == pytest.approx(-0.99)
+    assert quarter.lp_row_action == "self_consume"
+    assert quarter.lp_row_kwh == pytest.approx(-0.40)
+    assert quarter.first_planned_action == "export"
+    assert quarter.plan_solve_count == 2
+
+
+def test_no_admitted_target_records_lp_row() -> None:
+    for report in (
+        _report(state="idle"),
+        _report(state="armed"),
+        _report(state="stopping"),
+        _report(intent="hold"),
+        _report(executable=False),
+        _report(start=T0 + pe.QUARTER),
+        None,
+        {},
+    ):
+        assert pe.admitted_target_for_quarter(report, T0) is None
+    assert pe.admitted_target_for_quarter(_report(intent="grid_charge"), T0) == (
+        "charge",
+        0.99,
+    )
+    _, quarter = _late_replan(None)
+    assert quarter.planned_action == "self_consume"
+    assert quarter.planned_battery_kwh == pytest.approx(-0.40)
+    assert quarter.lp_row_action == "self_consume"
+    assert quarter.lp_row_kwh == pytest.approx(-0.40)
+
+
+def test_admitted_target_changes_planned_vs_measured_totals() -> None:
+    before_trace, before = _late_replan(None)
+    after_trace, after = _late_replan(pe.admitted_target_for_quarter(_report(), T0))
+    assert before.measured_battery_kwh == pytest.approx(-0.99)
+    assert after.measured_battery_kwh == pytest.approx(-0.99)
+    # before: -0.40 planned against -0.99 measured; after: -0.99 against the target
+    assert before.planned_battery_kwh == pytest.approx(-0.40)
+    assert after.planned_battery_kwh == pytest.approx(-0.99)
+    assert before.planned_action == "self_consume"
+    assert after.planned_action == "export"
+    # planned-versus-measured sums (measured minus planned) over the quarter
+    b = before_trace.summary()
+    a = after_trace.summary()
+    assert b["mean_signed_bias_kwh"] == pytest.approx(-0.59)
+    assert b["mean_abs_deviation_kwh"] == pytest.approx(0.59)
+    assert a["mean_signed_bias_kwh"] == pytest.approx(0.0)
+    assert a["mean_abs_deviation_kwh"] == pytest.approx(0.0)
+    # hold-leak evidence: neither plan is a hold, so none is booked either way
+    assert pe.hold_leak_evidence(before.planned_action, before) is None
+    assert pe.hold_leak_evidence(after.planned_action, after) is None
+    assert before.lp_row_action == after.lp_row_action == "self_consume"

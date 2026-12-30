@@ -323,6 +323,15 @@ betekent dat de markering aan staat maar het verslag niet klopt. Zie
 afgelopen opdracht met reden, doel, geleverde energie en wat er overbleef — zodat je het
 uren later nog kunt nakijken.
 
+**Hoe eindigde de laatste campagne, ook na een herstart?** `execution.completed_campaign` bevat
+het afsluitrecord van de laatste campagne (`null` als er nog geen was). Het wordt bij het sluiten
+van de campagne met de diagnostiekteller bewaard en bij de volgende start hersteld, zodat een
+herstart van Home Assistant het niet meer leegmaakt. Een bewaard record dat misvormd of te groot
+is, wordt weggegooid (`null`). `execution.completed_campaign_is_current` blijft alleen `true` als
+het record tijdens de huidige verversingscyclus is vastgelegd, dus een hersteld record meldt
+`false` tot er opnieuw een campagne sluit. Alleen diagnostiek: geen gedrag van batterij of
+omvormer verandert.
+
 **Waarom stopte de laatste uitvoering?** `execution.last_stop` bevat de laatste geverifieerde
 stop van een dispatch die van ons is (`null` vóór een stop) en `execution.recent_stops` de
 laatste tien, oudste eerst (`[]` vóór een stop). Er wordt niets vastgelegd als de dispatch niet
@@ -737,7 +746,7 @@ De `quarter_history`-rij van de evidence-store (één per afgesloten kwartier) b
 
 `quarter_history` bevat ook `field_notes` en `window_totals` (alleen diagnostiek, er verandert niets opgeslagen). `field_notes.planned_battery_kwh` zegt dat de waarde meelopend is: de eerste planrij van het plan dat op dat kwartier gold, dus niet op te tellen als één plan, en de basis is AC (de gemeten waarde is DC). `window_totals` telt de rijen met beide waarden op: `quarters`, `planned_sum_kwh`, `measured_sum_kwh`, `quarters_without_value` (rijen overgeslagen door een ontbrekende waarde) en `planned_sum_not_a_plan`, dat `true` is als de absolute geplande som boven de ingestelde batterijcapaciteit ligt, `false` eronder, en `null` met `capacity_reason` `battery_capacity_unknown` als de capaciteit ontbreekt of niet boven 0 ligt. Leeg of zonder store geeft nulsommen.
 
-De `quarter_history`-rij bevat ook `first_planned_action` en `plan_solve_count` (alleen diagnostiek): de actie van de eerste plansolve van het kwartier en het aantal solves dat voor het kwartier is vastgelegd. `planned_action` blijft de actie van de laatste solve, dus een herplanning binnen het kwartier blijkt uit een andere eerste actie of een aantal boven 1. Beide zijn `null` als het kwartier geen planrecord heeft (ook voor de rijen zonder plan). Ze voeden geen plan, holdafwijkingstelling of hold-lekbewijs.
+De `quarter_history`-rij bevat ook `first_planned_action`, `plan_solve_count`, `lp_row_action` en `lp_row_kwh` (alleen diagnostiek): de actie van de eerste plansolve van het kwartier, het aantal solves dat voor het kwartier is vastgelegd, en de actie en AC-batterij-energie van de laatste LP-rij die voor het kwartier is opgelost. Zolang een toegelaten doel voor het kwartier voorbereid is of loopt (uitvoeringsstatus `prepared` of `running`, intentie `grid_charge` of `net_export`, een uitvoerbare toegelaten rij die op de kwartierstart begint), zijn `planned_action` en `planned_battery_kwh` dat toegelaten doel (met teken: laden positief, export negatief) in plaats van de LP-rij die een late herplanning opnieuw heeft opgelost; de LP-rij staat dan alleen in `lp_row_action` en `lp_row_kwh`. Zonder toegelaten doel (idle, armed, stopping, of geen uitvoerbare rij voor het kwartier) blijft `planned_action` de actie van de laatste solve en zijn `lp_row_action` en `lp_row_kwh` gelijk aan diezelfde LP-rij. Een herplanning binnen het kwartier blijkt uit een andere eerste actie of een aantal boven 1. Alle vier zijn `null` als het kwartier geen planrecord heeft (ook voor de rijen zonder plan en rijen die zijn opgeslagen voordat deze velden bestonden). Omdat hold-lekbewijs, de holdcorrectie en de gepland-versus-gemeten-sommen `planned_action` en `planned_battery_kwh` lezen, volgen ze voor zo'n kwartier het toegelaten doel.
 
 Dezelfde rij bevat ook vier velden, alleen voor diagnose, over de dispatch van het kwartier, `null` als onbekend: `grid_export_target_kwh` en `battery_kwh` (het export-doel op de meter en de batterij-energie van de geplande uitvoerbare rij), `dispatch_limit_reason` (de `DISPATCH_LIMIT_*`-waarde die het setpoint in het kwartier het laatst begrensde, `null` als er geen begrenzing was) en `dispatch_pre_clamp_kw` (het berekende setpoint vóór die begrenzing). Ze wijzigen geen setpoint en geen schrijfactie. Rijen van vóór deze wijziging missen de sleutels en gelden als onbekend.
 
