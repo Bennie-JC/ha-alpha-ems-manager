@@ -7465,3 +7465,30 @@ def test_savings_definitions_self_consumption_describes_the_displayed_value() ->
     assert entry["days"] == 2
     assert entry["window"] == "2026-12-10/2026-12-11"
     assert entry["value"] == 4.0
+
+
+def test_diagnostics_finance_days_return_levels_use_sealed_ledger_days() -> None:
+    """The call site passes the sealed ledger days to ``return_levels``."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    ledger = [
+        SimpleNamespace(
+            date=r["date"],
+            total_eur=2.0,
+            realized_eur=2.0,
+            self_consumption_total_eur=1.5,
+            baseline_meter_basis=None,
+        )
+        for r in _FINANCE_ROWS
+    ]
+    coord = SimpleNamespace(
+        finance_day_store=_FakeFinanceStore(_FINANCE_ROWS),
+        ems_shadow=SimpleNamespace(
+            net_return=SimpleNamespace(sealed_days=lambda: ledger)
+        ),
+    )
+    day = _finance_days_block(coord)["return_levels"]["day"]
+    assert day["saving_vs_plain_self_consumption_eur"] == 0.5
+    assert day["saving_days_used"] == ["2027-01-05"]

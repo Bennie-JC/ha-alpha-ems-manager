@@ -359,8 +359,9 @@ A second card, "Month and year comparison", puts this month next to last month a
 The authoritative table is "Comparison basis" in `docs/ems-ng/FINANCIAL_DEFINITIONS.md`
 (basis of order O-0114). In short: `savings_vs_no_battery` and `cash_saving_eur` are
 gross of wear and exclude stored value; `savings_vs_self_consumption` and the
-diagnostics figures `return_levels_*_realised_saving` (plain self-consumption cost
-minus actual net cost) are net of wear and include stored value, and the
+diagnostics figures `return_levels_*_realised_saving` (per sealed ledger day
+`total_eur` minus `self_consumption_total_eur`, one shared definition in
+`ems/insight/self_consumption_saving.py`) are net of wear and include stored value, and the
 latter carries the same level `realised_incl_stored_value`. `cost_without_battery_eur` is a cash level on the AC
 load and is never subtracted from a return; `load_basis_offset_eur` is the bridge
 between the house-load and AC-load zero-lines. No new formula is introduced.

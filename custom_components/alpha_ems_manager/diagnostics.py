@@ -4088,7 +4088,12 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     block["aggregates"] = {
         by: aggregate_finance_days(decoded, by) for by in AGGREGATE_BY
     }
-    block["return_levels"] = return_levels(decoded, regime_of=regime_of)
+    ledger_days: list[Any] = []
+    with contextlib.suppress(Exception):
+        ledger_days = list(coordinator.ems_shadow.net_return.sealed_days())
+    block["return_levels"] = return_levels(
+        decoded, regime_of=regime_of, ledger_days=ledger_days
+    )
     block["six_figures"] = six_figures(decoded, regime_of, today=dt_util.now().date())
     block["utilisation"] = _utilisation_block(rows)
     block["recurring_faults"] = recurring_faults(decoded)
