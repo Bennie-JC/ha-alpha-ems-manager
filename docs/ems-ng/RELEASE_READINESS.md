@@ -29,6 +29,20 @@ runs `python scripts/programme_health.py`: `tests/ems` and the guard tests of
 run it per round; per round they run only the project's fixed check command
 and the affected tests.
 
+## Benchmark history
+
+This is not a numbered gate: the release workflow checks the release notes only
+for gates 7 to 11. Once per release candidate the manager runs
+`scripts/benchmark_fixed.py run` for the candidate and attaches the output of
+`scripts/benchmark_fixed.py compare --from <previous release> --to <candidate>
+--planner-repo <repo>`. See [BENCHMARK.md](BENCHMARK.md). A release without a
+history row needs a stated exemption with a reason in the release notes. Record
+only `pass`, `fail` or `exempt` plus the date, never figures.
+
+Wording: the benchmark figure is net energy cost including wear (EUR/yr, lower
+is better). `compare` shows the advantage versus no battery and versus
+self-consumption separately.
+
 ## Gates
 
 Each gate has a result line and a sign-off line. Fill them in outside the
