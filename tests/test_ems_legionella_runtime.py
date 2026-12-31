@@ -445,3 +445,42 @@ def test_restore_applies_learned_thresholds_from_history() -> None:
     )
     tracker = restore_legionella(SimpleNamespace(runtime_store=store))
     assert (tracker.min_c, tracker.min_peak_c) == (59.0, 60.0)
+
+
+def _feed_run(coord, states, t0, peak, first=None):
+    """One hour at ``peak`` with power through feed_legionella, then cold."""
+    for k in range(5):
+        states["sensor.tank"] = first if (k == 0 and first) else peak
+        feed_legionella(coord, t0 + timedelta(minutes=15 * k))
+    for minute in (75, 90):
+        states["sensor.tank"] = 50.0
+        feed_legionella(coord, t0 + timedelta(minutes=minute))
+
+
+def test_feed_learns_thresholds_and_gates_attribution_at_the_learned_c() -> None:
+    states = {"sensor.boiler_w": 2000}
+    opts = {CONF_BOILER_TEMPERATURE_ENTITY: "sensor.tank"}
+    coord = _coord(states, opts, _Store())
+    asked: list[float] = []
+
+    def fake_plan(c, now):
+        asked.append(states["sensor.tank"])
+        return None
+
+    with patch(
+        "custom_components.alpha_ems_manager.ems_runtime.legionella."
+        "plan_holds_legionella",
+        fake_plan,
+    ):
+        for i in range(3):
+            _feed_run(coord, states, T0 + timedelta(days=7 * i), 62.0)
+        tracker = coord.legionella_tracker
+        assert len(tracker.windows) == 3
+        assert (tracker.min_c, tracker.min_peak_c) == (59.0, 60.0)
+        assert coord.runtime_store.data["legionella"]["min_peak_c"] == 60.0
+        asked.clear()
+        _feed_run(coord, states, T0 + timedelta(days=30), 60.4, first=59.5)
+    assert len(tracker.windows) == 4  # recognised at the learned threshold
+    assert asked == [59.5]  # opens above 59 C, not above the old 60 C
+    _feed_run(coord, states, T0 + timedelta(days=40), 58.0)  # comfort heat-up
+    assert len(tracker.windows) == 4
