@@ -171,6 +171,7 @@ from .const import (
     CONF_GRID_CONNECTION_A_PER_PHASE,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_GRID_IMPORT_ENERGY_ENTITY,
+    CONF_GRID_MARGIN_SINGLE_COUNT,
     CONF_GRID_POWER_ALT_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
@@ -325,6 +326,7 @@ from .const import (
     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
+    DEFAULT_GRID_MARGIN_SINGLE_COUNT,
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_HOLD_VALUE_CUMULATIVE,
     DEFAULT_HOLD_VALUE_WORTHY,
@@ -4832,6 +4834,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_GRID_MARGIN_SINGLE_COUNT,
+                    default=bool(
+                        current(
+                            CONF_GRID_MARGIN_SINGLE_COUNT,
+                            DEFAULT_GRID_MARGIN_SINGLE_COUNT,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
                     default=bool(
                         current(
@@ -5058,6 +5069,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_HOLD_VALUE_CUMULATIVE in user_input:
                     merged[CONF_HOLD_VALUE_CUMULATIVE] = bool(
                         user_input[CONF_HOLD_VALUE_CUMULATIVE]
+                    )
+                if CONF_GRID_MARGIN_SINGLE_COUNT in user_input:
+                    merged[CONF_GRID_MARGIN_SINGLE_COUNT] = bool(
+                        user_input[CONF_GRID_MARGIN_SINGLE_COUNT]
                     )
                 if CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE in user_input:
                     merged[CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE] = bool(
