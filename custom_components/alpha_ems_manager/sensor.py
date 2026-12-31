@@ -4908,6 +4908,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         value_fn=_ng_field("net_week_eur"),
         attributes_fn=_ng_net_return_attributes("net_week"),
         last_reset_fn=_ng_last_reset("week"),
+        entity_category=EntityCategory.DIAGNOSTIC,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_NET_RETURN_YEAR,
@@ -4919,6 +4920,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         value_fn=_ng_field("net_year_eur"),
         attributes_fn=_ng_net_return_attributes("net_year"),
         last_reset_fn=_ng_last_reset("year"),
+        entity_category=EntityCategory.DIAGNOSTIC,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_START_ADVICE_TIME,

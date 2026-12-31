@@ -328,3 +328,13 @@ each entry point reads:
 
 The `days_without_regret` counter is unchanged by a skipped day, and `attribution` is not read
 by any entry point.
+
+### Skipping days with external-installation quarters
+
+Option `learning_skip_external` (advanced options page, default **off**). The learners work on
+whole days, so a day holding at least one quarter tagged `external_installation` (a restart,
+install, update or reload disturbed it) is the unit that is skipped. With the option on,
+`_advance_bias`, `_collect_flex_evidence`, the gate advance of the load challenger and the
+error-trend recording (load and PV) skip such a day. With it off nothing changes; the days are
+only counted in `bias_evidence.external_quarters`. The predicate is `is_external` in
+`ems/insight/day_history.py`. The executed plan and all inverter writes are untouched.
