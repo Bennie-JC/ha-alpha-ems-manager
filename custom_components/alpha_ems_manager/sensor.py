@@ -235,6 +235,7 @@ from .data_provider.reasons import (
     REASON_CHARGER_NO_DATA,
     REASON_DESTINATION_EXPLANATION_MISSING,
     REASON_EV_SHADOW_ONLY,
+    REASON_NO_REALISED_SOURCE,
     REASON_NOT_CONNECTED,
     REASON_NOT_PLANNED,
     REASON_SHADOW_JOINT_FAILED,
@@ -4328,6 +4329,52 @@ def _payback_description(key: str, name: str, icon: str) -> AlphaEmsSensorDescri
     )
 
 
+#: State of a payback sensor whose device has no realised-benefit source.
+PAYBACK_NOT_APPLICABLE_SHADOW = "not_applicable_shadow"
+
+
+def _payback_shadow_value(key: str) -> Callable[[AlphaEmsCoordinator], str | None]:
+    def value(coordinator: AlphaEmsCoordinator) -> str | None:
+        if payback_reading(coordinator, key).reason == REASON_NO_REALISED_SOURCE:
+            return PAYBACK_NOT_APPLICABLE_SHADOW
+        return None
+
+    return value
+
+
+def _payback_shadow_attributes(
+    key: str,
+) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
+    value_fn = _payback_shadow_value(key)
+
+    def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        attrs = payback_attributes(coordinator, key)
+        if value_fn(coordinator) is None:
+            return _with_value_reason(coordinator, key, attrs, value_fn)
+        # The state is the translated enum, so the machine reason is written
+        # explicitly (``_with_value_reason`` only writes it for a None state).
+        _write_reason(attrs, unavailable_reason(coordinator, key))
+        attrs["status"] = PAYBACK_NOT_APPLICABLE_SHADOW
+        return attrs
+
+    return attributes
+
+
+def _payback_shadow_description(
+    key: str, name: str, icon: str
+) -> AlphaEmsSensorDescription:
+    """Enum variant: the state text is the entity translation, per HA language."""
+    return AlphaEmsSensorDescription(
+        key=key,
+        name=name,
+        icon=icon,
+        device_class=SensorDeviceClass.ENUM,
+        options=[PAYBACK_NOT_APPLICABLE_SHADOW],
+        value_fn=_payback_shadow_value(key),
+        attributes_fn=_payback_shadow_attributes(key),
+    )
+
+
 #: Payback per device; created only for a device with a configured amount.
 PAYBACK_DEVICE_SENSORS: dict[str, AlphaEmsSensorDescription] = {
     "battery": _payback_description(
@@ -4344,14 +4391,31 @@ PAYBACK_DEVICE_SENSORS: dict[str, AlphaEmsSensorDescription] = {
     ),
 }
 
+#: Enum variants for the devices that can lack a realised-benefit source.
+PAYBACK_SHADOW_SENSORS: dict[str, AlphaEmsSensorDescription] = {
+    "boiler": _payback_shadow_description(
+        SENSOR_PAYBACK_BOILER, "Payback boiler", "mdi:water-boiler"
+    ),
+    "heat_pump": _payback_shadow_description(
+        SENSOR_PAYBACK_HEAT_PUMP, "Payback heat pump", "mdi:heat-pump"
+    ),
+}
+
 
 def _payback_descriptions(
     coordinator: AlphaEmsCoordinator,
 ) -> tuple[AlphaEmsSensorDescription, ...]:
-    """The per-device payback sensors of the devices with a known amount."""
+    """The per-device payback sensors of the devices with a known amount.
+
+    A device without a realised-benefit source gets the enum variant; the
+    choice is made at call time, so a source registered later switches back.
+    """
     amounts = device_investments(coordinator)
+    measured = sensor_provider.measured_return_devices()
     return tuple(
-        description
+        PAYBACK_SHADOW_SENSORS[device]
+        if device in PAYBACK_SHADOW_SENSORS and device not in measured
+        else description
         for device, description in PAYBACK_DEVICE_SENSORS.items()
         if amounts.get(device) is not None and amounts[device] > 0
     )
@@ -4371,7 +4435,7 @@ def _payback_total_possible(
         sum(
             1
             for device, description in PAYBACK_DEVICE_SENSORS.items()
-            if description in payback and device in measured
+            if description.key in {p.key for p in payback} and device in measured
         )
         >= 2
     )

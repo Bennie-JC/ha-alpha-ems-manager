@@ -2379,13 +2379,19 @@
         "name": "Payback battery"
       },
       "payback_boiler": {
-        "name": "Payback boiler"
+        "name": "Payback boiler",
+        "state": {
+          "not_applicable_shadow": "Not applicable (boiler in shadow)"
+        }
       },
       "payback_pv": {
         "name": "Payback solar panels"
       },
       "payback_heat_pump": {
-        "name": "Payback heat pump"
+        "name": "Payback heat pump",
+        "state": {
+          "not_applicable_shadow": "Not applicable (heat pump in shadow)"
+        }
       },
       "savings_vs_no_battery": {
         "name": "Savings versus no battery (gross, before wear)"
