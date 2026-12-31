@@ -60,7 +60,11 @@ def _attrs(item: Mapping) -> Mapping:
 
 
 def check_entities(states: list[dict], entity_ids: Iterable[str]) -> Check:
-    """Every integration entity exists; unknown or unavailable needs a reason."""
+    """Every enabled integration entity exists; unknown or unavailable needs a reason.
+
+    ``entity_ids`` holds only enabled registry entries: a disabled one never
+    reaches the state machine (``scenarios._registry_entity_ids`` drops it).
+    """
     wanted = sorted(set(entity_ids))
     if not wanted:
         return Check("entities_loaded", False, "no integration entities found")
