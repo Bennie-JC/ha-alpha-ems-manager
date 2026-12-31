@@ -5581,6 +5581,31 @@ async def test_diagnostics_export_carries_populated_savings_reconciliation(
     _assert_populated_reconciliation(payload["savings_reconciliation"])
 
 
+async def test_diagnostics_export_carries_runtime_savings_reconciliation(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The export shows the stored daily check: status and its figures (#5240)."""
+    coordinator = setup_integration.runtime_data
+    coordinator._savings_reconciliation = {
+        "status": "mismatch",
+        "sensor_eur": 12.07,
+        "rows_eur": 4.2,
+        "difference_eur": 7.87,
+        "dates": ["2026-12-01"],
+    }
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "savings_reconciliation"
+    ]
+    assert block["status"] == "mismatch"
+    assert block["runtime"]["difference_eur"] == 7.87
+    assert block["runtime"]["dates"] == ["2026-12-01"]
+    coordinator._savings_reconciliation = None
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "savings_reconciliation"
+    ]
+    assert block["status"] == "unavailable" and block["runtime"] is None
+
+
 def test_diagnostics_savings_reconciliation_block_degrades_and_serialises() -> None:
     """The block never raises and is JSON-serialisable, also without a ledger."""
     import json
