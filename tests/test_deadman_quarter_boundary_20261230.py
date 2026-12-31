@@ -287,7 +287,9 @@ async def test_control_report_last_90_s_off_target_still_stops(
 # Item 1: a refresh inside the vendor's re-arm latency -------------------------
 
 
-async def _report_then_lagging_timer(hass, config_data, frank, live_surface):
+async def _report_then_lagging_timer(
+    hass, config_data, frank, live_surface, *, clear_refresh_stamp=False
+):
     """Own a live charge, let a refresh re-arm it, then freeze the timer reading.
 
     The freeze is the vendor latency: the automation restarts the timer only
@@ -304,6 +306,8 @@ async def _report_then_lagging_timer(hass, config_data, frank, live_surface):
     from .test_beta24_live_charge import owned_live_charge, step_once
 
     coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    if clear_refresh_stamp:
+        coordinator._last_deadman_refresh_at = None
     # The 11:00 renewal wrote the 150 s step, as on 30-12 before 16:58:32.
     helper = hass.states.get(DISPATCH_DURATION)
     hass.states.async_set(DISPATCH_DURATION, "2.5", dict(helper.attributes))
@@ -345,6 +349,37 @@ async def test_timer_still_frozen_after_the_settle_time_stops(
         hass, coordinator, live_surface, hour=11, minute=1, second=50
     )
     assert _stop_reason(report) == EXECUTION_STOP_TIMER_NOT_REFRESHED
+
+
+async def test_real_refresh_stamp_survives_into_stop_and_gap_copies(
+    hass, config_data, source_entities, frank, live_surface
+) -> None:
+    """#5308: a real refresh sets the stamp and the later gap carries it."""
+    from .forecast_helpers import NORMAL, local
+
+    coordinator, step_once = await _report_then_lagging_timer(
+        hass, config_data, frank, live_surface, clear_refresh_stamp=True
+    )
+    refreshed_at = local(NORMAL, 11, 1)
+    # The real re-arm (duration write at 11:01) set the stamp to that refresh.
+    assert coordinator._last_deadman_refresh_at == refreshed_at
+    assert not coordinator._dispatch_gap_records
+
+    report = await step_once(
+        hass, coordinator, live_surface, hour=11, minute=1, second=50
+    )
+    assert _stop_reason(report) == EXECUTION_STOP_TIMER_NOT_REFRESHED
+    expected = refreshed_at.isoformat()
+    gap = coordinator._dispatch_gap_records[0]
+    assert gap["stop_reason"] == EXECUTION_STOP_TIMER_NOT_REFRESHED
+    assert gap["last_deadman_refresh_at"] == expected
+    for entry in (coordinator._last_stop, coordinator._recent_stops[-1]):
+        assert entry["last_deadman_refresh_at"] == expected
+
+    stored = sanitise_diagnostics_counters(coordinator._diagnostics_counters_block())
+    assert stored is not None
+    assert stored["stops"][-1]["last_deadman_refresh_at"] == expected
+    assert stored["gaps"][0]["last_deadman_refresh_at"] == expected
 
 
 # AC-7: the 15:45Z sequence through the real control report --------------------
