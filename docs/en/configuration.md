@@ -852,6 +852,17 @@ Result of the synthetic on/off replay (`scripts/benchmark_cap_rows_replay.py`, i
 
 The scalar limit did not bind because it is read once, at the SoC at planning start, and then holds for the whole horizon: a plan that starts above a band edge keeps the higher limit for quarters that fall into a lower band. The option only lowers power. The reserve floor, the inverter's own 10 % discharge cutoff and the registers are never touched.
 
+### Count the grid-charge margin once (`grid_margin_single_count`)
+
+Default off. Every AC kWh the battery charges carries the hold threshold (`battery_hold_threshold_eur_per_kwh`); a grid-charged kWh also carries the grid-charge hurdle, so its margin is counted twice.
+
+| | |
+|---|---|
+| **OFF** | The plan is as before: a grid-charged kWh carries the hurdle and the hold threshold. Nothing is added to the model. |
+| **ON** | The hold threshold is taken off per kWh of grid charging, so a grid-charged kWh carries the hurdle only. PV charging keeps the hold threshold. The model also gets two upper bounds per quarter, grid charge at most the battery charge and at most the grid import; without them the LP would be unbounded. The configured hold threshold itself is unchanged, so the hold-value gate keeps working. |
+
+A replay of 21-30 December 2026 showed no net benefit for 2027 yet (more grid charging, more wear), which is why it stays off.
+
 ### Evening hold probe (`evening_hold_probe`)
 
 **Default: off.** Advanced options. Shadow only: nothing the probe computes is ever applied.
