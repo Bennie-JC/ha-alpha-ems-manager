@@ -2011,7 +2011,7 @@ def _recovered_pct(
     """Cumulative net return as a percentage of the net investment (not clamped)."""
     if cumulative_net is None or investment is None or investment <= 0:
         return None
-    return round(cumulative_net / investment * 100.0, 1)
+    return round(cumulative_net / investment * 100.0, 2)
 
 
 def _total_recovered_pct(

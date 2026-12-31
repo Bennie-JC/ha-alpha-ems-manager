@@ -843,7 +843,7 @@ de prognosegroep hieronder. Die leest alleen de verzegelde historie en nooit de 
 |---|---|---|---|
 | `investment_eur` | gerealiseerd | Het bedrag waartegen de sensor meet; niet ingesteld is `null` | |
 | `realised_net_saving_eur` | gerealiseerd | Cumulatieve verzegelde nettobesparing na slijtage | |
-| `recovered_pct` | gerealiseerd | Terugverdiend deel van de investering | |
+| `recovered_pct` | gerealiseerd | Terugverdiend deel van de investering, afgerond op twee decimalen (de kaart toont dezelfde waarde) | |
 | `annual_return_pct_realised` | gerealiseerd | Gerealiseerde besparing per jaar als percentage van de investering, uit de getelde volledige dagen | |
 | `annual_return_reason` | gerealiseerd | Waarom het jaarrendement `null` is | `insufficient_history` (onder 30 getelde dagen), `no_realised_benefit`, `no_realised_source`, `no_investment_configured`, `battery_investment_not_configured` |
 | `forecast` | prognose | Altijd `true`; markeert de prognosegroep | |

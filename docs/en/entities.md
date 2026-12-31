@@ -859,7 +859,7 @@ the forecast group below. It only reads sealed history and never the forecast:
 |---|---|---|---|
 | `investment_eur` | realised | The amount the sensor is measured against; unset is `null` | |
 | `realised_net_saving_eur` | realised | Cumulative sealed net saving after wear | |
-| `recovered_pct` | realised | Share of the investment recovered | |
+| `recovered_pct` | realised | Share of the investment recovered, rounded to two decimals (the card shows the same value) | |
 | `annual_return_pct_realised` | realised | Realised saving per year as a percentage of the investment, from the counted complete days | |
 | `annual_return_reason` | realised | Why the annual return is `null` | `insufficient_history` (below 30 counted days), `no_realised_benefit`, `no_realised_source`, `no_investment_configured`, `battery_investment_not_configured` |
 | `forecast` | forecast | Always `true`; marks the forecast group | |

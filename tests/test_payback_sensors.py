@@ -804,8 +804,8 @@ def test_payback_reading_value_is_independent_of_the_seasonal_attribute():
 @pytest.mark.parametrize(
     ("days", "investment", "expected"),
     [
-        (1, 6000.0, 0.0),  # 1 day, cumulative 1.5 EUR -> 0.025 %
-        (MIN_DAYS, 6000.0, 0.8),  # 45 / 6000
+        (1, 6000.0, 0.03),  # 1 day, cumulative 1.5 EUR -> 0.025 %
+        (MIN_DAYS, 6000.0, 0.75),  # 45 / 6000
         (MIN_DAYS, 30.0, 150.0),  # above 100 %, not clamped
         (MIN_DAYS, 0.0, None),  # unknown / zero investment
     ],
@@ -872,7 +872,7 @@ def test_annual_return_needs_the_minimum_complete_days(count, has_number):
 def test_existing_payback_attributes_and_state_are_unchanged_by_the_roi_keys():
     coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=BATTERY_CONFIG)
     attrs = payback_attributes(coord, "payback_battery", TODAY)
-    assert attrs["recovered_pct"] == round(1.5 * MIN_DAYS / 6000.0 * 100.0, 1)
+    assert attrs["recovered_pct"] == round(1.5 * MIN_DAYS / 6000.0 * 100.0, 2)
     assert attrs["recovered"] is False
     expected = (6000.0 - 1.5 * MIN_DAYS) / 1.5 / DAYS_PER_YEAR
     assert payback_reading(coord, "payback_battery", TODAY).value == pytest.approx(

@@ -481,6 +481,16 @@ _DISPLAY_PRECISION: dict[str, int] = {
         3,
     ),
     "battery_soc": 1,
+    **dict.fromkeys(
+        (
+            "ng_net_return_today",
+            "ng_net_return_week",
+            "ng_net_return_month",
+            "ng_net_return_year",
+            "net_return_after_wear",
+        ),
+        2,
+    ),
     "economic_value": 4,
     # Display precision is deliberately separate from the state rounding
     # (PRICE_SENSOR_PRECISION).
