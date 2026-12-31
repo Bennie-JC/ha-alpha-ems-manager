@@ -168,6 +168,7 @@ from .const import (
     CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
     CONF_FINANCIAL_HOLD_HYSTERESIS,
     CONF_FINANCIAL_HOLD_SLOT_PROTECTION,
+    CONF_FINANCIAL_RAISE_MIN_BENEFIT_FLOOR,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
@@ -330,6 +331,7 @@ from .const import (
     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
     DEFAULT_FINANCIAL_HOLD_HYSTERESIS,
     DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
+    DEFAULT_FINANCIAL_RAISE_MIN_BENEFIT_FLOOR,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DEFAULT_GRID_MARGIN_SINGLE_COUNT,
@@ -1791,6 +1793,13 @@ def _economics_schema(
                 default=current(
                     CONF_FINANCIAL_HOLD_SLOT_PROTECTION,
                     DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_FINANCIAL_RAISE_MIN_BENEFIT_FLOOR,
+                default=current(
+                    CONF_FINANCIAL_RAISE_MIN_BENEFIT_FLOOR,
+                    DEFAULT_FINANCIAL_RAISE_MIN_BENEFIT_FLOOR,
                 ),
             ): selector.BooleanSelector(),
             vol.Required(
