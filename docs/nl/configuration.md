@@ -861,6 +861,17 @@ Standaard uit. Elke AC-kWh die de batterij laadt draagt de vasthouddrempel (`bat
 
 Een replay van 21-30 december 2026 liet voor 2027 nog geen nettovoordeel zien (meer netladen, meer slijtage), daarom staat de optie uit.
 
+### Rolgaten tolereren (`tolerate_role_gaps`)
+
+**Standaard in code: uit.** Geavanceerde opties. Release 1.0.0-beta.122 vraagt de installateur de optie bij de installatie **aan** te zetten, omdat het optieformulier de opgeslagen waarde bij opslaan bevriest en een gewijzigde codestandaard een installatie die het formulier al opsloeg niet bereikt. De codestandaard (`DEFAULT_TOLERATE_ROLE_GAPS`) blijft uit.
+
+| | |
+|---|---|
+| **UIT** | De basislast van een dag wordt alleen uit volledige rolmetingen opgeteld, zoals voorheen. |
+| **AAN** | Gereserveerd voor het tolereren van maximaal vier ontbrekende airco- of boilerrolkwartieren bij het optellen van de basislast van een dag. In beta.122 leest niets de optie nog, dus aanzetten verandert geen gedrag; het zet alleen de opgeslagen waarde klaar. |
+
+Terugdraaien: zet de optie weer uit wanneer de controle op dubbeltelling van de belasting na 3 geldige dagen afwijkt (Engelse zin: Switch it off again when the load double-count check deviates after 3 valid days.).
+
 ### Avondhold-meting (`evening_hold_probe`)
 
 **Standaard: uit.** Geavanceerde opties. Alleen schaduw: wat de meting berekent wordt nooit toegepast.

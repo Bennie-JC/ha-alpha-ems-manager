@@ -874,6 +874,17 @@ Default off. Every AC kWh the battery charges carries the hold threshold (`batte
 
 A replay of 21-30 December 2026 showed no net benefit for 2027 yet (more grid charging, more wear), which is why it stays off.
 
+### Tolerate role gaps (`tolerate_role_gaps`)
+
+**Default in code: off.** Advanced options. Release 1.0.0-beta.122 tells the installer to switch it **on** at install, because the options form freezes the stored value on submit and a changed code default would not reach an installation that already saved the form. The code default (`DEFAULT_TOLERATE_ROLE_GAPS`) stays off.
+
+| | |
+|---|---|
+| **OFF** | A day's base load is summed only from complete role measurements, as before. |
+| **ON** | Reserved for tolerating up to four missing airco or boiler role quarters when a day's base load is summed. In beta.122 nothing reads the option yet, so switching it on changes no behaviour; it only places the stored value. |
+
+Rollback. Switch it off again when the load double-count check deviates after 3 valid days.
+
 ### Evening hold probe (`evening_hold_probe`)
 
 **Default: off.** Advanced options. Shadow only: nothing the probe computes is ever applied.
