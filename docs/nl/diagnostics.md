@@ -41,6 +41,7 @@ AlphaESS-entiteiten ontbreken of onbereikbaar zijn — inclusief
 
 **Kijk in:** `learning` en `confidence`
 
+- De grenzen en terugvalwaarden van elke leerder staan in [Leerlimieten](learning-limits.md) (de Engelse pagina: [Learning limits](../en/learning-limits.md)).
 - `measured_valid_intervals` loopt op → je huisverbruikssensor levert bruikbare gegevens
 - `measured_coverage` hoog maar `baseline_coverage` laag → je EV-sensor is het probleem,
   niet je huisverbruikssensor

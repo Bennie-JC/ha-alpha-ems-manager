@@ -764,3 +764,19 @@ async def test_export_campaign_min_is_saved_and_reaches_the_config(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options["export_campaign_min_kwh"] == 0.3
     assert setup_integration.runtime_data.config.export_campaign_min_kwh == 0.3
+
+
+async def test_learning_skip_infeasible_plan_days_defaults_off_and_saves(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """#5200: a checkbox on the advanced page, default off, stored as a bool."""
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    schema = {str(k): k for k in result["data_schema"].schema}
+    assert schema["learning_skip_infeasible_plan_days"].default() is False
+    assert "learning_skip_infeasible_plan_days" not in setup_integration.options
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"learning_skip_infeasible_plan_days": True}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["learning_skip_infeasible_plan_days"] is True
