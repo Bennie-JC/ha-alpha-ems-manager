@@ -776,6 +776,8 @@ async def test_the_forecast_history_block_reports_the_evidence_layer(
     assert block["inventory"]["finalization_suspended"] is False
     assert block["issuance"]["duplicates_suppressed"] >= 0
     assert "predicted - actual" in block["quality"]["sign_convention"]
+    assert block["quality"]["base_basis"]["days_used"] == 0
+    assert "including flexible" in block["quality"]["rolling_label"]["en"]
     # Both horizons were kept, so both can be scored separately.
     assert set(block["quality"]["by_horizon"]) == {"0", "1"}
     assert block["quality"]["by_horizon"]["1"]["days_compared"] == 1

@@ -49,6 +49,8 @@ AlphaESS-entiteiten ontbreken of onbereikbaar zijn — inclusief
 **Kijk in:** `forecast_history` voor hoe goed de voorspellingen tot nu toe waren,
 uitgesplitst naar hoe ver vooruit ze werden gemaakt en naar tijdstip van de dag.
 
+`forecast_history.quality.rolling` (huislast min EV) is inclusief flexibele verbruikers: airco en boiler zitten in zowel de voorspelde als de gemeten kant. De sleutels en waarden zijn ongewijzigd; `forecast_history.quality.rolling_label` (`en`, `nl`) zegt dat. Ernaast geeft `forecast_history.quality.base_basis` de bias over 7 dagen op basislast-basis, met airco en boiler van beide kanten afgehaald: `bias_pct`, `days_used`, `days_excluded_no_role_samples`, `roles`, `window_days`, `basis` en `explanation` (`en`, `nl`). Dagen zonder rolmonsters worden uitgesloten en geteld, nooit met nul aangevuld; bij `days_used` 0 is het cijfer leeg en wordt er niets beweerd. Feestdagen worden als weekend getypeerd; de periode kerst-nieuwjaar wordt niet apart getypeerd, wat in die dagen extra bias kan geven. Alleen rapportage: geen voorspelling, plan of batterijgedrag gebruikt het.
+
 ---
 
 ## Zit airco-energie in de geleerde basis? (`learned_base_airco_shadow`, `load_double_count_check.airco_in_base`)

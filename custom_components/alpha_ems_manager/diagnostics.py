@@ -133,6 +133,9 @@ from .ems.forecast.load_components import (
     ComponentBias,
 )
 from .ems.forecast.load_metric import (
+    BASE_BASIS_TEXT,
+    INCLUDING_FLEXIBLE_TEXT,
+    base_basis_bias,
     build_gap_breakdown,
     build_load_forecast_metric,
     build_shadow_base_native,
@@ -1641,6 +1644,32 @@ def _load_components_report(coordinator: Any) -> dict[str, Any]:
     }
 
 
+def _base_basis_block(
+    coordinator: AlphaEmsCoordinator, recorder: Any, today: date
+) -> dict[str, Any]:
+    """7-day base-load-basis bias next to the including-flexible figure."""
+    window = 7
+    try:
+        records = {
+            r.day: r for r in storage_reader.learned_days(coordinator, before=today)
+        }
+        block = base_basis_bias(
+            recorder.scored_days(today - timedelta(days=window), today),
+            records,
+            learned_base_subtract_roles(entry_options(coordinator)),
+        )
+    except Exception:  # diagnostics never fail on a reporting-only figure
+        block = {
+            "bias_pct": None,
+            "days_used": 0,
+            "days_excluded_no_role_samples": 0,
+            "basis": BASE_BASIS_TEXT["en"],
+            "explanation": dict(BASE_BASIS_TEXT),
+        }
+    block["window_days"] = window
+    return block
+
+
 async def _forecast_history_report(
     coordinator: AlphaEmsCoordinator, today: date
 ) -> dict[str, Any]:
@@ -1742,6 +1771,7 @@ async def _forecast_history_report(
         [day for day in history.days if start <= day < today]
     )
     detail = compute_window(recorder.scored_days(start, today))
+    base_basis = _base_basis_block(coordinator, recorder, today)
     by_horizon = {
         str(horizon): compute_window(days).as_dict()
         for horizon, days in sorted(
@@ -1848,6 +1878,9 @@ async def _forecast_history_report(
                 "is not an MAE; mae_kwh_per_interval is the MAE"
             ),
             "rolling": rolling,
+            # ``rolling`` keeps its keys and values; this says what it holds.
+            "rolling_label": dict(INCLUDING_FLEXIBLE_TEXT),
+            "base_basis": base_basis,
             f"detail_{deep_window}_days": detail.as_dict(),
             "by_horizon": by_horizon,
             # The two published sensors, reported beside the figures they are
