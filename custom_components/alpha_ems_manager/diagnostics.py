@@ -4606,6 +4606,31 @@ def _import_check_quarters(sections: Any) -> dict[str, Any]:
     }
 
 
+def _import_independence(entry: dict[str, Any]) -> dict[str, Any]:
+    """Whether the day's difference is an independent check of the row import.
+
+    Independent only when at least one quarter was sampled and at least one
+    quarter has a P1 integral (``grid_net_source == p1_integral``). Otherwise
+    the row import is derived from the P1 counter and the difference is no
+    cross-check. A measurement only; it names no cause.
+    """
+    total = entry.get("quarters_total")
+    sampled = entry.get("quarters_sampled")
+    below = entry.get("quarters_below_coverage")
+    if total is None or sampled is None or below is None:
+        reason: str | None = "no_quarter_history"
+    elif sampled <= 0:
+        reason = "no_sampled_quarters"
+    elif below >= total:
+        reason = "no_p1_integral"
+    else:
+        reason = None
+    return {
+        "independent_check": reason is None,
+        "independent_check_reason": reason,
+    }
+
+
 def _import_counter_delta(
     pairs: Any, name: str, read_failed: bool
 ) -> tuple[float | None, str | None]:
@@ -4679,6 +4704,11 @@ async def _import_energy_check_block(
         except Exception:
             sections = None
         entry.update(_import_check_quarters(sections))
+        entry.update(_import_independence(entry))
+        ev_kwh = entry["ev_kwh"]
+        entry["difference_minus_ev_kwh"] = (
+            None if diff is None or ev_kwh is None else diff - ev_kwh
+        )
         row_export = _import_num(getattr(row, "export_kwh", None))
         export_delta, export_counter_reason = _import_counter_delta(
             pairs, "p1_export", read_failed
@@ -4963,6 +4993,16 @@ def _savings_reconciliation_block(
         runtime = getattr(coordinator, "_savings_reconciliation", None)
         block["runtime"] = runtime
         block["status"] = (runtime or {}).get("status", "unavailable")
+        # Why the status is what it is: the runtime reason, else the stored
+        # skip reason, else the check has not run yet.
+        if (runtime or {}).get("status") == "ok":
+            block["status_reason"] = None
+        else:
+            block["status_reason"] = (
+                (runtime or {}).get("reason")
+                or getattr(coordinator, "_savings_reconciliation_skip", None)
+                or "runtime_check_not_run"
+            )
         return block
     except Exception as err:
         return {"rows": [], "reason": f"could not be built: {type(err).__name__}"}
