@@ -354,3 +354,45 @@ async def test_hold_reserve_write_without_an_own_run_is_not_recorded(
     monkeypatch.setattr(AlphaEmsCoordinator, "_async_run_backup_reserve_step", step)
     await c._async_backup_reserve_step(t(10, 15, 5))
     assert c.live_hold_conflicts == []
+
+
+@pytest.mark.parametrize("option", [False, True], ids=["option_off", "option_on"])
+async def test_late_hold_value_above_price_flip_stops_a_running_charge(
+    hass: HomeAssistant,
+    config_data,
+    source_entities,
+    frank,
+    live_surface: LiveSurface,
+    option,
+):
+    """#5370: a charge running since the quarter start, the live decision turns
+    ``hold_value_above_price`` about 80 s in. Option on: the first tick after the
+    flip stops it (reason ``quarter_decision_hold``, row scope). Option off (the
+    default): the charge keeps running and no stop is written.
+    """
+    c, box = await setup(
+        hass, config_data, frank, live_surface, _flip(t(10, 1, 20), ("hold", 0.0))
+    )
+    c.config = replace(c.config, execution_stop_on_live_hold=option)
+    orig = c.current_quarter_decision
+
+    def decision(now=None):
+        d = orig(now)
+        if d is not None and d.action == ACTION_HOLD:
+            return replace(d, hold_reason="hold_value_above_price")
+        return d
+
+    c.current_quarter_decision = decision
+    box["targets"] = (pub(t(10, 0), t(14, 0), {t(10, 0): 2.0, t(12, 0): 2.0}),)
+    await refresh(hass, c, live_surface, t(10, 0, 5))
+    assert await tick(hass, c, live_surface, t(10, 1, 10)) == "on"
+    state = await tick(hass, c, live_surface, t(10, 1, 25))
+    if option:
+        assert state == "off"
+        [stop] = list(c._recent_stops)
+        assert stop["reason"] == "quarter_decision_hold"
+        assert stop["scope"] == "row"
+    else:
+        assert state == "on"
+        assert list(c._recent_stops) == []
+    assert c.config.execution_stop_on_live_hold is option
