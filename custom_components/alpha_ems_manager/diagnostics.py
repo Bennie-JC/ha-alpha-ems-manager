@@ -134,6 +134,7 @@ from .ems.forecast.load_components import (
     FALLBACK_NONE,
     HEATING_TOO_FEW_DAYS,
     ComponentBias,
+    error_by_driver,
 )
 from .ems.forecast.load_metric import (
     BASE_BASIS_TEXT,
@@ -1735,6 +1736,16 @@ def _base_basis_block(
     return block
 
 
+def _error_by_driver_report(coordinator: Any) -> dict[str, Any]:
+    """Load error split by driver over 7 d and 14 d (record only, never raises)."""
+    try:
+        store = getattr(coordinator, "decision_day_store", None)
+        rows = store.rows() if store is not None else []
+        return {f"{w}_days": error_by_driver(rows, w) for w in (7, 14)}
+    except Exception:
+        return {"available": False, "reason": "unreadable"}
+
+
 async def _forecast_history_report(
     coordinator: AlphaEmsCoordinator, today: date
 ) -> dict[str, Any]:
@@ -1946,6 +1957,7 @@ async def _forecast_history_report(
             # ``rolling`` keeps its keys and values; this says what it holds.
             "rolling_label": dict(INCLUDING_FLEXIBLE_TEXT),
             "base_basis": base_basis,
+            "error_by_driver": _error_by_driver_report(coordinator),
             f"detail_{deep_window}_days": detail.as_dict(),
             "by_horizon": by_horizon,
             # The two published sensors, reported beside the figures they are

@@ -860,3 +860,68 @@ def test_export_margin_stays_within_its_cap_with_a_very_wide_band() -> None:
     wide = _band([(-9.0, 9.0)] * 4)
     out = export_uncertainty_margin(wide, wide, (0.30,) * 96, 0.02)
     assert all(0.0 <= m <= 0.02 for m in out)
+
+
+# --- error_by_driver (#5127); all rows synthetic -----------------------------
+
+
+def _drv(day, err, act=10.0, **kw):
+    d = {
+        "error_kwh": err,
+        "actual_kwh": act,
+        "airco_kwh": 0.0,
+        "weekday": 1,
+        "holiday": False,
+        "absent": False,
+        "outdoor_mean_c": 20.0,
+    }
+    d.update(kw)
+    return {"date": day, "load_error_drivers": d}
+
+
+def test_error_by_driver_splits_true_and_false_and_counts_add_up() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.load_components import (
+        error_by_driver,
+    )
+
+    rows = [
+        _drv("2026-01-01", 5.0, airco_kwh=2.0),  # airco day, +50 %
+        _drv("2026-01-02", -1.0, airco_kwh=1.0),
+        _drv("2026-01-03", 1.0),
+        _drv("2026-01-04", 1.0, absent=None),  # unknown absent
+        {"date": "2026-01-05", "load_error_drivers": None},  # unscored
+        _drv("2025-12-01", 9.0),  # outside a 5 day window
+    ]
+    out = error_by_driver(rows, 5)
+    assert out["days"] == 5 and out["unscored_days"] == 1
+    airco = out["by_driver"]["airco_active"]
+    assert airco["true"] == {"days": 2, "bias_pct": 20.0, "wape_pct": 30.0}
+    assert airco["false"]["days"] == 2 and airco["false"]["bias_pct"] == 10.0
+    absent = out["by_driver"]["absent"]
+    assert absent["unknown_days"] == 1
+    for flag, g in out["by_driver"].items():
+        assert (
+            g["true"]["days"]
+            + g["false"]["days"]
+            + g["unknown_days"]
+            + out["unscored_days"]
+            == out["days"]
+        ), flag
+    assert "causal" in out["label"]
+
+
+def test_error_by_driver_flags_weekend_heating_holiday_and_empty() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.load_components import (
+        error_by_driver,
+    )
+
+    rows = [
+        _drv("2026-01-01", 1.0, weekday=6, holiday=True, outdoor_mean_c=5.0),
+        _drv("2026-01-02", 1.0, outdoor_mean_c=16.0),
+    ]
+    g = error_by_driver(rows, 7)["by_driver"]
+    assert g["weekend"]["true"]["days"] == 1
+    assert g["holiday"]["true"]["days"] == 1
+    assert g["heating_day"]["true"]["days"] == 1  # 16.0 is not below the base
+    empty = error_by_driver([], 7)
+    assert empty["days"] == 0 and empty["all"]["bias_pct"] is None
