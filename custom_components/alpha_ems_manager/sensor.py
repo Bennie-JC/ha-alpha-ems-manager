@@ -4834,6 +4834,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     AlphaEmsSensorDescription(
         key=SENSOR_NG_SOLVE_TIME,
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         name="Solve time",
         icon="mdi:timer-outline",
         native_unit_of_measurement=UnitOfTime.MILLISECONDS,
@@ -5088,6 +5089,8 @@ def _trend_sensor(quantity: str, name: str) -> AlphaEmsSensorDescription:
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
+        # Load and PV trends are technical; COP stays enabled.
+        entity_registry_enabled_default=quantity not in ("load", "pv"),
         value_fn=_trend_value(quantity),
         attributes_fn=_trend_attributes(quantity),
     )
@@ -5800,7 +5803,9 @@ def _plain_expectation_sensor(
         value_fn=value_fn,
         attributes_fn=_PLAIN_ATTRIBUTES.get(key),
         unrecorded=True,
-        entity_registry_enabled_default=key not in DUPLICATE_SENSOR_KEYS,
+        entity_registry_enabled_default=(
+            key not in DUPLICATE_SENSOR_KEYS and key not in _DIAGNOSTIC_EXPECTATION_KEYS
+        ),
     )
 
 
@@ -6513,6 +6518,7 @@ EMERGENCY_RESERVE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     AlphaEmsSensorDescription(
         key=SENSOR_EMERGENCY_WEATHER_WARNINGS,
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         translation_key=SENSOR_EMERGENCY_WEATHER_WARNINGS,
         name="Emergency weather warnings",
         icon="mdi:weather-lightning-rainy",
@@ -6526,6 +6532,7 @@ EMERGENCY_RESERVE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     AlphaEmsSensorDescription(
         key=SENSOR_EMERGENCY_INTERRUPTIONS,
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         translation_key=SENSOR_EMERGENCY_INTERRUPTIONS,
         name="Emergency grid interruptions",
         icon="mdi:transmission-tower-off",
@@ -6539,6 +6546,7 @@ EMERGENCY_RESERVE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     AlphaEmsSensorDescription(
         key=SENSOR_EMERGENCY_RESERVE_COST,
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         name="Emergency reserve cost",
         icon="mdi:cash-lock",
         device_class=SensorDeviceClass.MONETARY,
@@ -6550,6 +6558,7 @@ EMERGENCY_RESERVE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     AlphaEmsSensorDescription(
         key=SENSOR_EMERGENCY_SOURCES,
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         translation_key=SENSOR_EMERGENCY_SOURCES,
         name="Emergency sources healthy",
         icon="mdi:database-check",
@@ -6894,6 +6903,7 @@ OUTAGE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         name="Outage shadow decision",
         icon="mdi:shield-search",
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         translation_key=SENSOR_OUTAGE_SHADOW_DECISION,
         device_class=SensorDeviceClass.ENUM,
         options=[*OUTAGE_MODES, OUTAGE_NO_DECISION],
