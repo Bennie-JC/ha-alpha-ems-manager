@@ -324,8 +324,11 @@ _PAYBACK_ROW = (
 _SAVINGS_BASIS_ROW = (
     "{% set w = state_attr('@E@', '@WINDOW@') -%}"
     "{% set d = state_attr('@E@', '@DAYS@') -%}"
+    "{% set rs = state_attr('@E@', 'reconciliation_status') -%}"
     "**{{ state_attr('@E@', 'friendly_name') }}:** "
-    "{% if states('@E@') in ['unknown', 'unavailable', 'none', ''] "
+    "{% if rs in ['mismatch', 'unavailable'] -%}"
+    "@NOT_RECONCILED@ {{ state_attr('@E@', 'reconciliation_reason') or '' }}"
+    "{%- elif states('@E@') in ['unknown', 'unavailable', 'none', ''] "
     "or w in [none, ''] or d is none -%}"
     "@NO_VALUE@"
     "{%- else -%}{{ states('@E@') }} "
@@ -358,6 +361,7 @@ def _savings_basis_card(
                 "WINDOW": window,
                 "DAYS": days,
                 "NO_VALUE": t("savings_no_value"),
+                "NOT_RECONCILED": t("savings_not_reconciled"),
                 "PATTERN": pattern,
             },
         )

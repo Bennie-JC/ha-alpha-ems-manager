@@ -2089,8 +2089,11 @@ views:
       title: Net return after wear and savings
       content: '{% set w = state_attr(''sensor.alpha_ems_net_return_after_wear'',
         ''period'') -%}{% set d = state_attr(''sensor.alpha_ems_net_return_after_wear'',
-        ''sealed_days'') -%}**{{ state_attr(''sensor.alpha_ems_net_return_after_wear'',
-        ''friendly_name'') }}:** {% if states(''sensor.alpha_ems_net_return_after_wear'')
+        ''sealed_days'') -%}{% set rs = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''reconciliation_status'') -%}**{{ state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''friendly_name'') }}:** {% if rs in [''mismatch'', ''unavailable''] -%}Not
+        shown, not reconciled with the day rows: {{ state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''reconciliation_reason'') or '''' }}{%- elif states(''sensor.alpha_ems_net_return_after_wear'')
         in [''unknown'', ''unavailable'', ''none'', ''''] or w in [none, ''''] or
         d is none -%}No value or no window available{%- else -%}{{ states(''sensor.alpha_ems_net_return_after_wear'')
         }} {{ state_attr(''sensor.alpha_ems_net_return_after_wear'', ''unit_of_measurement'')
@@ -2099,18 +2102,24 @@ views:
 
         {% set w = state_attr(''sensor.alpha_ems_savings_versus_no_battery'', ''window'')
         -%}{% set d = state_attr(''sensor.alpha_ems_savings_versus_no_battery'', ''days'')
-        -%}**{{ state_attr(''sensor.alpha_ems_savings_versus_no_battery'', ''friendly_name'')
-        }}:** {% if states(''sensor.alpha_ems_savings_versus_no_battery'') in [''unknown'',
-        ''unavailable'', ''none'', ''''] or w in [none, ''''] or d is none -%}No value
-        or no window available{%- else -%}{{ states(''sensor.alpha_ems_savings_versus_no_battery'')
+        -%}{% set rs = state_attr(''sensor.alpha_ems_savings_versus_no_battery'',
+        ''reconciliation_status'') -%}**{{ state_attr(''sensor.alpha_ems_savings_versus_no_battery'',
+        ''friendly_name'') }}:** {% if rs in [''mismatch'', ''unavailable''] -%}Not
+        shown, not reconciled with the day rows: {{ state_attr(''sensor.alpha_ems_savings_versus_no_battery'',
+        ''reconciliation_reason'') or '''' }}{%- elif states(''sensor.alpha_ems_savings_versus_no_battery'')
+        in [''unknown'', ''unavailable'', ''none'', ''''] or w in [none, ''''] or
+        d is none -%}No value or no window available{%- else -%}{{ states(''sensor.alpha_ems_savings_versus_no_battery'')
         }} {{ state_attr(''sensor.alpha_ems_savings_versus_no_battery'', ''unit_of_measurement'')
         or '''' }} ({{ w }}, {{ d }} days){%- endif %}
 
 
         {% set w = state_attr(''sensor.alpha_ems_savings_versus_self_consumption'',
         ''window'') -%}{% set d = state_attr(''sensor.alpha_ems_savings_versus_self_consumption'',
-        ''days'') -%}**{{ state_attr(''sensor.alpha_ems_savings_versus_self_consumption'',
-        ''friendly_name'') }}:** {% if states(''sensor.alpha_ems_savings_versus_self_consumption'')
+        ''days'') -%}{% set rs = state_attr(''sensor.alpha_ems_savings_versus_self_consumption'',
+        ''reconciliation_status'') -%}**{{ state_attr(''sensor.alpha_ems_savings_versus_self_consumption'',
+        ''friendly_name'') }}:** {% if rs in [''mismatch'', ''unavailable''] -%}Not
+        shown, not reconciled with the day rows: {{ state_attr(''sensor.alpha_ems_savings_versus_self_consumption'',
+        ''reconciliation_reason'') or '''' }}{%- elif states(''sensor.alpha_ems_savings_versus_self_consumption'')
         in [''unknown'', ''unavailable'', ''none'', ''''] or w in [none, ''''] or
         d is none -%}No value or no window available{%- else -%}{{ states(''sensor.alpha_ems_savings_versus_self_consumption'')
         }} {{ state_attr(''sensor.alpha_ems_savings_versus_self_consumption'', ''unit_of_measurement'')

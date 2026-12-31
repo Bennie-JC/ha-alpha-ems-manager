@@ -2207,6 +2207,21 @@ def _applied_wear_rate_now(coordinator: Any) -> float | None:
         return None
 
 
+def _reconciliation_attributes(coordinator: Any) -> dict[str, Any]:
+    """Last runtime reconciliation of the self-consumption saving, as attributes."""
+    last = getattr(coordinator, "_savings_reconciliation", None)
+    if not isinstance(last, dict):
+        return {
+            "reconciliation_status": "unavailable",
+            "reconciliation_reason": "not checked yet",
+        }
+    return {
+        "reconciliation_status": last.get("status"),
+        "reconciliation_reason": last.get("reason"),
+        "reconciliation_difference_eur": last.get("difference_eur"),
+    }
+
+
 def realised_savings_attributes(coordinator: Any, key: str) -> dict[str, Any]:
     """Basis, sealed days and period of a realised savings figure."""
     days = measured_sealed_days(coordinator) or ()
@@ -2230,6 +2245,7 @@ def realised_savings_attributes(coordinator: Any, key: str) -> dict[str, Any]:
             "excluded_count": len(saving["excluded"]),
             "ledger_basis_saving_eur": result.value,
             "ledger_basis_window": result.period,
+            **_reconciliation_attributes(coordinator),
         }
     rate_min, rate_max = sealed_wear_rate_range(days)
     # The summed days and both component sums, so the sensor value can be
