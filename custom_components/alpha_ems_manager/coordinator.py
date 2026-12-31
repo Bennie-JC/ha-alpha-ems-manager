@@ -790,6 +790,7 @@ from .ems.execution.financial_reserve_target import (
     charge_ahead,
     charge_before_discharge,
     charge_row_now,
+    day_hold_planned,
     financial_reserve_target,
     grid_charge_ahead,
     hold_window_protects_charge,
@@ -5391,12 +5392,48 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Option on: a hold with a real hold value may take the last slot.
             # The daily cap, the spacing and the flash limits are not touched.
             worthy = True
+        # #5364: with slot protection on and a day-long hold planned, a raise
+        # that is only worthy because it protects a charge does not take the
+        # last plan slot; the day-long hold itself does.
+        _slot_protect = bool(
+            getattr(
+                self.config,
+                "financial_hold_slot_protection",
+                DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
+            )
+        )
+        _day_hold_planned = bool(
+            _slot_protect
+            and isinstance(plan_benefit, float)
+            and plan_benefit >= FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR
+            and day_hold_planned(
+                rows,
+                now,
+                _charge_protect_horizon_s(now),
+                FINANCIAL_LAST_SLOT_MIN_QUARTERS,
+            )
+        )
+        _meets_day_hold = bool(
+            (
+                isinstance(plan_benefit, float)
+                and plan_benefit >= FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR
+                and hold_window_seconds(rows, now)
+                >= FINANCIAL_LAST_SLOT_MIN_QUARTERS * 900
+            )
+            or (self.config.hold_value_worthy and observation["would_be_worthy"])
+        )
+        _demoted = _slot_protect and _day_hold_planned and not _meets_day_hold
         if writer is not None:
-            writer.last_slot_worthy = worthy
+            writer.last_slot_worthy = worthy and not _demoted
+            writer.slot_protection = _slot_protect
+            writer.day_hold_planned = _day_hold_planned
             writer.would_be_worthy_observation = observation
+        _allowed_kwargs = {"meets_day_hold_rule": False} if _demoted else {}
         gate_refused = bool(
             writer is not None
-            and not writer.financial_raise_allowed(worthy, now.timestamp())
+            and not writer.financial_raise_allowed(
+                worthy, now.timestamp(), **_allowed_kwargs
+            )
             and not writer.financial_restore_available(now.timestamp())
             and not restoration
             and writer.financial_target_needs_write(target, soc)
@@ -5601,6 +5638,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if writer is None:
             self._notify_if_hold_record_changed(before)
             return
+        # #5364: re-set every cycle, so a True never outlives a cycle without a plan.
+        writer.slot_protection = False
+        writer.day_hold_planned = False
         try:
             try:
                 financial = self._financial_reserve_handover(now)

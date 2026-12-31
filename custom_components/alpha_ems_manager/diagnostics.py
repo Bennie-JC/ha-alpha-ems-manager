@@ -6278,6 +6278,8 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "financial_charge_slots_reserved": FINANCIAL_CHARGE_PROTECT_WRITES,
         "financial_charge_ahead": False,
         "financial_protects_charge": False,
+        "slot_protection": False,
+        "day_hold_planned": False,
         "financial_plan_slots": FINANCIAL_MAX_WRITES_PER_DAY
         - FINANCIAL_RESTORE_RESERVED_WRITES,
         "write_log_today": [],

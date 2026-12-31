@@ -1149,3 +1149,71 @@ async def test_shadow_sites_use_the_effective_value(
         mod.write_budget_infeasible_steps(setup.coord, rows, now)
     assert seen
     assert set(seen) == {between and not protect}
+
+
+# --- #5364: the last plan slot is kept for a day-long hold ---------------------
+
+
+async def _first_hold_quarter(s, monkeypatch, *, protect, used=2, benefit=0.5):
+    """Round at the first (one-quarter) hold before a charge; a long hold follows.
+
+    ``used`` financial plan writes are already spent today. The plan benefit is
+    ``benefit`` (known, above the last-slot hurdle).
+    """
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    _wrap_options(s, financial_hold_slot_protection=protect)
+    view = _replay_view(charge_quarters=(1,), first_discharge=60, last_discharge=66)
+    _real_step_setup(s, view, [60.4], None)
+    _clean_writer(s, None)
+    s.coord.decision_explanation = SimpleNamespace(benefit_eur=benefit)
+    writer = s.coord.backup_reserve
+    writer._real.financial_today = used
+    s.hub.writes.clear()
+    with freeze_time(_ANCHOR):
+        await s.coord._async_backup_reserve_step(_ANCHOR)
+    return writer
+
+
+@pytest.mark.parametrize(
+    ("protect", "written"), [(None, False), (True, False), (False, True)]
+)
+async def test_small_protecting_raise_does_not_take_the_last_slot(
+    setup,  # noqa: F811
+    monkeypatch,
+    protect,
+    written,
+) -> None:
+    """AC-1/AC-2/AC-4 through the real step: ON (default) refuses, OFF writes."""
+    writer = await _first_hold_quarter(setup, monkeypatch, protect=protect)
+    assert (len(setup.hub.writes) == 1) is written
+    snap = writer.snapshot()
+    assert snap["slot_protection"] is (protect is not False)
+    assert snap["day_hold_planned"] is (protect is not False)
+    if not written:
+        assert "hold_last_slot_reserved" in writer._real.hold_skips_today
+
+
+async def test_no_day_hold_planned_keeps_the_last_slot_reachable(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-3: without a day-long hold in the plan the protecting raise is written."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    # the plan benefit is known but below the day-hold hurdle: nothing planned
+    writer = await _first_hold_quarter(setup, monkeypatch, protect=True, benefit=0.05)
+    assert len(setup.hub.writes) == 1
+    assert writer.snapshot()["day_hold_planned"] is False
+
+
+async def test_slot_attributes_are_reset_every_cycle(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-5: a True from an earlier cycle never survives a cycle without a plan."""
+    writer = await _first_hold_quarter(setup, monkeypatch, protect=True)
+    assert writer.day_hold_planned is True
+    setup.coord.lp_plan_view = lambda: None  # no plan this cycle
+    with freeze_time(_ANCHOR):
+        await setup.coord._async_backup_reserve_step(_ANCHOR)
+    assert writer.day_hold_planned is False
+    assert writer.slot_protection is False

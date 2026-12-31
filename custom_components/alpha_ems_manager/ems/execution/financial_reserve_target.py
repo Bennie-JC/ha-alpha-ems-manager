@@ -234,6 +234,38 @@ def hold_window_seconds(rows: Sequence[dict[str, Any]], now: datetime) -> float:
     return (window_end - begin).total_seconds()  # type: ignore[operator]
 
 
+def day_hold_planned(
+    rows: Sequence[dict[str, Any]],
+    now: datetime,
+    horizon_s: float,
+    min_quarters: int,
+) -> bool:
+    """Whether a run of at least ``min_quarters`` hold rows lies in the horizon.
+
+    Counts hold rows that cover ``now`` or start after it and before
+    ``now + horizon_s``; a run is consecutive hold rows. Pure.
+    """
+    if now.tzinfo is None or min_quarters <= 0:
+        return False
+    end = now + timedelta(seconds=horizon_s)
+    run = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        start = _instant(row.get("start"))
+        if start is None:
+            continue
+        if start + timedelta(seconds=_DEFAULT_ROW_S) <= now or start >= end:
+            continue
+        if _is_hold(row):
+            run += 1
+            if run >= min_quarters:
+                return True
+        else:
+            run = 0
+    return False
+
+
 def charge_row_now(
     rows: Sequence[dict[str, Any]], now: datetime
 ) -> tuple[float, datetime, float] | None:

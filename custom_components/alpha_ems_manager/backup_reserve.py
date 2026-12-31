@@ -598,6 +598,12 @@ class BackupReserveWriter:
         self.charge_ahead = False
         self.protects_charge = False
         self.last_slot_worthy = True
+        #: #5364: set by the coordinator every cycle. ``slot_protection`` mirrors
+        #: ``financial_hold_slot_protection``; ``day_hold_planned`` is True when
+        #: a day-long hold (value and window) is planned. Both True: the last
+        #: plan slot is kept for that hold.
+        self.slot_protection = False
+        self.day_hold_planned = False
         #: Shadow of the worthy rule with the hold value counted. An observation
         #: only: nothing reads it back into a decision or a write.
         self.would_be_worthy_observation: dict[str, Any] | None = None
@@ -1702,15 +1708,25 @@ class BackupReserveWriter:
             < _financial_plan_slots(self.charge_ahead, self.protects_charge)
         )
 
-    def financial_raise_allowed(self, worthy: bool, now_ts: float) -> bool:
+    def financial_raise_allowed(
+        self, worthy: bool, now_ts: float, meets_day_hold_rule: bool = True
+    ) -> bool:
         """Whether a financial raise passes the caps, last slot included.
 
         Like ``financial_hold_available``, but a hold that is not ``worthy``
         may not take the last plan slot. ``now_ts`` is unused for the budget
         (the interval is not part of it) and kept for call symmetry.
+
+        #5364: with ``slot_protection`` and a planned day-long hold
+        (``day_hold_planned``), a raise that is not itself a day-long hold
+        (``meets_day_hold_rule`` False) counts as not worthy for the last slot,
+        even when it protects a charge. Without a planned day-long hold the
+        result is unchanged.
         """
         if not self.financial_hold_available:
             return False
+        if self.slot_protection and self.day_hold_planned and not meets_day_hold_rule:
+            worthy = False
         if worthy:
             return True
         slots = _financial_plan_slots(self.charge_ahead, self.protects_charge)
@@ -1937,6 +1953,8 @@ class BackupReserveWriter:
             "financial_charge_slots_reserved": FINANCIAL_CHARGE_PROTECT_WRITES,
             "financial_charge_ahead": self.charge_ahead,
             "financial_protects_charge": self.protects_charge,
+            "slot_protection": self.slot_protection,
+            "day_hold_planned": self.day_hold_planned,
             "financial_plan_slots": _financial_plan_slots(
                 self.charge_ahead, self.protects_charge
             ),
