@@ -1107,6 +1107,12 @@ gebeurt: `quarters` en `kwh` voor het huidige plan (de terugtelling die niet is 
 plan overschrijft hetzelfde kwartier, dus een dag telt nooit dubbel). De teller overleeft
 een herstart en een wissel van de lastbasis en bewaart de laatste 7 dagen.
 
+## Verbruiksvoorspelling sinds installatie (`load_forecast_metric.since_install`)
+
+Altijd aanwezig in `load_forecast_metric`, alleen-lezen. Het beoordeelt de verbruiksvoorspelling over de eerste uren na een installatie, zonder voorspellingen van vóór die installatie mee te tellen. Velden: `installed_version` (de `version` uit `manifest.json`), `started_at` (UTC-start van dit proces), `quarters` (gescoorde kwartieren uitgegeven op of na `started_at`), `bias_pct` (100 x (som champion - som werkelijk) / som werkelijk; `null` als de werkelijke som 0 is), `mae_kwh` (gemiddelde absolute fout per kwartier), `mae_pct_of_mean` (die fout als percentage van het gemiddelde werkelijke kwartier) en `status`. Het werkelijke verbruik is de basislast (EV en flexibele rollen eruit), ook bij installaties met flexibele rollen. `status` is `insufficient` onder 24 kwartieren (6 uur; de cijfers worden nog getoond), `ok` vanaf 24 kwartieren en `unknown` (alle cijfers `null`) als `started_at` ontbreekt.
+
+Herstartregel: er wordt niets opgeslagen. Na elke herstart verschuift `started_at` naar de herstart en begint het venster opnieuw; een herstart in de eerste 24 uur verkort dus het gemeten venster. Lees `quarters` om dat te beoordelen. Er worden hooguit 672 kwartieren (7 dagen) bewaard.
+
 ## Welke lastbron gebruikte het plan? (`load_components.load_source`)
 
 `forecast_history.provenance.load_components.load_source` noemt de lastreeks waarop het laatste plan is gebouwd. Het veld is altijd aanwezig en alleen-lezen. De veldnamen en waarden zijn stabiel. Sleutels:

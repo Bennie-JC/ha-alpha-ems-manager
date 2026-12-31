@@ -21,6 +21,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Final
 
@@ -135,6 +136,7 @@ from .ems.forecast.load_metric import (
     build_gap_breakdown,
     build_load_forecast_metric,
     build_shadow_base_native,
+    build_since_install,
     double_count_verdict,
 )
 from .ems.forecast.load_promotion import promotion_status
@@ -1238,6 +1240,19 @@ BOILER_SETTLEMENT_DAYS = 7
 
 #: Newest quarters of ``gap_breakdown.per_quarter`` kept in the payload.
 GAP_PER_QUARTER_SHOWN = 16
+
+
+def _manifest_version(coordinator: Any) -> str | None:
+    """The ``version`` of ``manifest.json``; never raises."""
+    version = getattr(coordinator, "integration_version", None)
+    if isinstance(version, str) and version:
+        return version
+    try:
+        path = Path(__file__).with_name("manifest.json")
+        value = json.loads(path.read_text(encoding="utf-8")).get("version")
+        return str(value) if value else None
+    except Exception:  # diagnostics never fail on the version
+        return None
 
 
 def _bound_gap_per_quarter(gap: dict[str, Any]) -> dict[str, Any]:
@@ -7285,6 +7300,14 @@ async def async_get_config_entry_diagnostics(
     report["load_forecast_metric"]["shadow_base_native"] = build_shadow_base_native(
         alignment_rows
     )
+    try:
+        report["load_forecast_metric"]["since_install"] = build_since_install(
+            dict(getattr(coordinator, "_ems_since_install", None) or {}),
+            _manifest_version(coordinator),
+            getattr(coordinator, "_ems_started_at", None),
+        )
+    except Exception:  # diagnostics never fail on the since-install block
+        report["load_forecast_metric"]["since_install"] = None
     ev_block = getattr(ems_shadow, "ev_shadow_diagnostics", None)
     ev_shadow = ev_block(coordinator) if callable(ev_block) else None
     if ev_shadow is not None:
