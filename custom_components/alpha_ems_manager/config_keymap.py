@@ -209,6 +209,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "planned_action_follows_model",
         "quarter_start_same_tick",
         "serialize_control_writes",
+        "boiler_draw_lp_consistent",
         "evening_hold_probe",
         "planner_variant_shadow",
         "pv_curtail_supported",

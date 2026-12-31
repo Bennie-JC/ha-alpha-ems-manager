@@ -778,6 +778,17 @@ De eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden no
 
 De kwaliteitsteller (`baseline_valid_count`, `baseline_total_kwh`) blijft in beide standen alleen-EV. Er wordt niets naar de omvormer geschreven.
 
+### Boilertrek gelijk aan de LP (`boiler_draw_lp_consistent`)
+
+**Standaard: aan.** Geavanceerde opties. Een ontbrekende sleutel telt als aan; alleen een expliciete uit herstelt het oude gedrag.
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: de gemeten elektrische boiler-kWh per dag wordt met de referentie-COP (circa 3,7) omgerekend naar de geplande warmtetrek. Met een geleerde warmteverhouding overschat dat de elektrische trek van het plan met een factor van circa 2,7. |
+| **AAN** | Met een geleerde warmteverhouding gebruikt dezelfde omrekening de eigen kWh warmte per kWh elektriciteit van de LP, zodat de LP weer de gemeten elektrische kWh besteedt. Zonder geleerde waarde verandert er niets. Ondergrens en bovengrens van de trek blijven gelden. |
+
+`draw_basis` in de boilerdiagnostiek toont `learned_draw_kwh_el`, `planned_draw_kwh_el` en `conversion`. De afschakeling van de omvormer, de registers en de noodreserve worden nooit aangepast.
+
 ### Stuurschrijfacties serialiseren (`serialize_control_writes`)
 
 **Standaard: aan.** Geavanceerde opties. Een ontbrekende sleutel telt als aan; alleen een expliciete uit herstelt het oude gedrag.
