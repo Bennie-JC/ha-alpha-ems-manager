@@ -5540,6 +5540,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if isinstance(plan_benefit, float)
                     else _stored_hold_benefit(writer)
                 ),
+                now_iso=now.isoformat(),
             )
             self._financial_anchor = None
             self._financial_last = None
