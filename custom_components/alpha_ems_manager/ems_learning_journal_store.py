@@ -43,6 +43,7 @@ CATEGORIES = (
     "solar",
     "battery_efficiency",
     "financial",
+    "deviation",
 )
 STATUSES = ("shadow", "active", "reverted")
 #: Every field of a line; absent values are stored as ``None``.
