@@ -497,9 +497,46 @@ def _decision_external(coord: Any, day: date) -> dict[str, Any]:
                     100.0 * metrics["signed_error_kwh"] / actual, 2
                 )
             out["pv_forecast_wape_pct"] = metrics.get("wape_percent")
+            _pv_error_split(coord, day, history, out)
     except Exception:
         _LOGGER.debug("PV forecast error of %s not read", day, exc_info=True)
     return out
+
+
+def _pv_error_split(coord: Any, day: date, history: Any, out: dict[str, Any]) -> None:
+    """Day-part split and EUR weight of the PV error; record only, never raises.
+
+    Uses the pure helpers of ``pv_error_report`` on the same snapshot and outcome
+    as the percentages. A day without a comparable snapshot is left out (None).
+    """
+    from ..ems.forecast import pv_error_report as rep
+
+    snapshot = history.latest_pv_snapshot(day)
+    outcome = history.pv_outcome(day)
+    if snapshot is None or outcome is None:
+        return
+    entry = {
+        "predicted": list(snapshot.predicted),
+        "actual": list(outcome.actual),
+        "status": list(outcome.status),
+    }
+    parts: dict[str, Any] = {}
+    for bucket, stats in rep.per_day_part([entry]).items():
+        total = stats.get("actual_kwh") or 0
+        signed = stats.get("signed_error_kwh") or 0
+        wape = stats.get("wape")
+        parts[bucket] = {
+            "bias_pct": round(100.0 * signed / total, 2) if total > 0 else None,
+            "wape_pct": round(100.0 * wape, 2) if wape is not None else None,
+            "actual_kwh": round(total, 4),
+            "n": stats.get("n"),
+        }
+    if parts:
+        out["pv_error_day_parts"] = parts
+    finance = getattr(coord, "finance_day_store", None)
+    row = finance.get_row(day.isoformat()) if finance is not None else None
+    value = row.get("missed_forecast_eur") if isinstance(row, dict) else None
+    out["pv_error_eur"] = rep.missed_eur_summary([{"missed_forecast_eur": value}])
 
 
 def write_decision_row(coord: Any, day: date | str) -> bool:

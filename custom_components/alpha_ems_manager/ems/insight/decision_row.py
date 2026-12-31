@@ -115,6 +115,8 @@ FIELDS: Final = (
     "gap_counts",
     "error_register",
     "load_error_drivers",
+    "pv_error_day_parts",
+    "pv_error_eur",
 )
 #: Fields copied from the sealed finance row (row name -> finance row name).
 _FINANCE_FIELDS: Final = {
@@ -520,6 +522,34 @@ def _load_error_drivers(raw: Any) -> dict[str, Any] | None:
     return out
 
 
+_PV_PART_KEYS: Final = ("bias_pct", "wape_pct", "actual_kwh", "n")
+_PV_PARTS: Final = ("morning", "midday", "afternoon")
+_PV_EUR_KEYS: Final = ("sum_eur", "days_with_value", "days_without_value")
+
+
+def _pv_error_day_parts(raw: Any) -> dict[str, Any] | None:
+    """Per-day-part PV error (known quarter-bucket names only, rounded)."""
+    if not isinstance(raw, Mapping):
+        return None
+    out: dict[str, Any] = {}
+    for part in _PV_PARTS:
+        item = raw.get(part)
+        if isinstance(item, Mapping):
+            vals = {k: _num(item.get(k)) for k in _PV_PART_KEYS}
+            out[part] = {k: None if v is None else round(v, 4) for k, v in vals.items()}
+    return out or None
+
+
+def _pv_error_eur(raw: Any) -> dict[str, Any] | None:
+    """EUR weight of the PV forecast error (bounded keys, rounded)."""
+    if not isinstance(raw, Mapping):
+        return None
+    vals = {k: _num(raw.get(k)) for k in _PV_EUR_KEYS}
+    if all(v is None for v in vals.values()):
+        return None
+    return {k: None if v is None else round(v, 4) for k, v in vals.items()}
+
+
 def build_decision_row(
     day: str,
     sections: Mapping[str, Any] | None,
@@ -557,6 +587,13 @@ def build_decision_row(
         row["load_error_drivers"] = _load_error_drivers(ext.get("load_error_drivers"))
         if row["load_error_drivers"] is None:
             row["reasons"]["load_error_drivers"] = REASON_NO_SOURCE
+        for name, build in (
+            ("pv_error_day_parts", _pv_error_day_parts),
+            ("pv_error_eur", _pv_error_eur),
+        ):
+            row[name] = build(ext.get(name))
+            if row[name] is None:
+                row["reasons"][name] = REASON_NO_SOURCE
         _error_register(row)
         for name in _EXTERNAL_FIELDS:
             value = ext.get(name)
