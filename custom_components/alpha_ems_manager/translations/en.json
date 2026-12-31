@@ -839,6 +839,7 @@
           "inverter_guards_reserve": "Release hold if inverter guards reserve",
           "hold_value_worthy": "Hold value counts (off by default)",
           "hold_value_cumulative": "Cumulative hold value (off by default)",
+          "reserve_slot_requires_grid_charge": "Reserve slot needs grid charge (off)",
           "holiday_period_day_type": "Year-end own day type (off by default)",
           "export_campaign_min_kwh": "Minimum export campaign kWh (0 = off)",
           "write_budget_constraint": "Write budget in plan (off by default)",
@@ -908,6 +909,7 @@
           "inverter_guards_reserve": "Release the EMS reserve hold while the inverter's own backup reserve guards it (armed, fresh read-back equals the target, no mismatch, no write pending). Otherwise, or off, the hold stays.",
           "hold_value_worthy": "Let the value of holding the reserve count when deciding whether a hold may take the last raise slot of the day. The daily write budget, the 15-minute spacing and the flash limits stay as they are.",
           "hold_value_cumulative": "Count the deliverable energy once over the whole hold run, not in every quarter, for the write gate and worthy test. Old and corrected values are always shown side by side.",
+          "reserve_slot_requires_grid_charge": "Reserved for the reserve-slot rule: release the last financial reserve-write slot when the plan has no grid-fed charge. Nothing reads this option yet.",
           "holiday_period_day_type": "Forecast 24 Dec to 1 Jan (incl. 25/26 Dec, 1 Jan) from earlier year-end days. Without learned year-end history the forecast stays as it is.",
           "export_campaign_min_kwh": "Publish an export campaign only for consecutive export quarters that reach this battery AC energy. Smaller runs are skipped; 0 keeps the old behaviour.",
           "evening_hold_probe": "Shadow only: after each plan, solve the problem four more times (variants) and record the numbers in the diagnostics. Applies nothing. Four extra solves per run.",
@@ -2377,13 +2379,19 @@
         "name": "Payback battery"
       },
       "payback_boiler": {
-        "name": "Payback boiler"
+        "name": "Payback boiler",
+        "state": {
+          "not_applicable_shadow": "Not applicable (boiler in shadow)"
+        }
       },
       "payback_pv": {
         "name": "Payback solar panels"
       },
       "payback_heat_pump": {
-        "name": "Payback heat pump"
+        "name": "Payback heat pump",
+        "state": {
+          "not_applicable_shadow": "Not applicable (heat pump in shadow)"
+        }
       },
       "savings_vs_no_battery": {
         "name": "Savings versus no battery (gross, before wear)"

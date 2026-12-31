@@ -3116,6 +3116,45 @@ async def test_options_advanced_hold_value_cumulative_serialises_and_submits(
 
 
 @pytest.mark.parametrize(
+    "stored",
+    [
+        {},
+        {"reserve_slot_requires_grid_charge": None},
+        {"reserve_slot_requires_grid_charge": True},
+    ],
+)
+async def test_options_advanced_reserve_slot_serialises_and_submits(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The option defaults to False, serialises like the frontend and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(f for f in fields if f["name"] == "reserve_slot_requires_grid_charge")
+    expected = stored.get("reserve_slot_requires_grid_charge") is True
+    assert field["default"] is expected
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["reserve_slot_requires_grid_charge"] is expected
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"reserve_slot_requires_grid_charge": not expected}
+    )
+    assert setup_integration.options["reserve_slot_requires_grid_charge"] is (
+        not expected
+    )
+
+
+@pytest.mark.parametrize(
     "stored", [{}, {"holiday_period_day_type": None}, {"holiday_period_day_type": True}]
 )
 async def test_options_advanced_holiday_period_day_type_serialises_and_submits(

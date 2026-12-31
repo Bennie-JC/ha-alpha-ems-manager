@@ -43,6 +43,7 @@ async def test_diagnostics_report_every_documented_section(
     # ``ems_shadow`` is present: the setup refresh skips a round (``last_failure``).
     assert set(payload) == {
         "ems_shadow",
+        "ev_plan_inputs",
         "ev_sessions",
         "ev_shadow_exit_checks",
         "ev_switch_over",
@@ -7697,3 +7698,28 @@ async def test_quarter_history_rows_carry_the_lp_row_fields_in_the_payload(
     assert row["planned_action"] == "export"
     assert row["lp_row_action"] == "self_consume"
     assert row["lp_row_kwh"] == -0.4
+
+
+def test_diagnostics_finance_days_recurring_faults_unmapped_gaps() -> None:
+    """Decision-day gap_counts reach recurring_faults through the real block."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    class _Decisions:
+        def rows(self):
+            return [
+                {"date": "2026-12-09", "gap_counts": {"campaign_end": {"r": 3}}},
+                {"date": "2026-12-10", "gap_counts": {"early_stop": {"r": 1}}},
+            ]
+
+    block = _finance_days_block(
+        SimpleNamespace(
+            finance_day_store=_FakeFinanceStore(
+                [_finance_row("2026-12-09", "v1", 1.0)]
+            ),
+            decision_day_store=_Decisions(),
+        )
+    )
+    assert block["recurring_faults"]["unmapped_gaps"] == 3
+    assert block["recurring_faults"]["fix_register"] == []

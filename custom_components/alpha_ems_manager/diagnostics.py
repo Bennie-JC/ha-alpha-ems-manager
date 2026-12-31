@@ -34,6 +34,7 @@ from .alphaess_adapter import read_snapshot
 from .backup_reserve import (
     FINANCIAL_CHARGE_PROTECT_WRITES,
     FINANCIAL_HOLD_MIN_BENEFIT_EUR,
+    FINANCIAL_MAX_WRITES_PER_DAY,
     FINANCIAL_RESTORE_RESERVED_WRITES,
 )
 from .boiler_write import read_setpoint_c, resolve_boiler_entity
@@ -104,6 +105,7 @@ from .ems.emergency_reserve.runtime import (
 )
 from .ems.ev.const import CONF_EV_GRID_IMPORT_LIMIT_KW
 from .ems.ev.exit_checks import build_shadow_exit_checks
+from .ems.ev.input_record import summarise as ev_input_summary
 from .ems.ev.plan_compare import start_plan_summary
 from .ems.ev.switch_over import build_switch_over
 from .ems.execution.decision import QuarterDecision, effective_hold_label
@@ -4243,7 +4245,12 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     )
     block["six_figures"] = six_figures(decoded, regime_of, today=dt_util.now().date())
     block["utilisation"] = _utilisation_block(rows)
-    block["recurring_faults"] = recurring_faults(decoded)
+    gaps_by_day: dict[str, Any] = {}
+    with contextlib.suppress(Exception):
+        for drow in coordinator.decision_day_store.rows():
+            if isinstance(drow, dict) and isinstance(drow.get("gap_counts"), dict):
+                gaps_by_day[str(drow.get("date"))] = drow["gap_counts"]
+    block["recurring_faults"] = recurring_faults(decoded, gaps_by_day=gaps_by_day)
     return block
 
 
@@ -6075,6 +6082,10 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "financial_writes_remaining": 0,
         "financial_slots_reserved": FINANCIAL_RESTORE_RESERVED_WRITES,
         "financial_charge_slots_reserved": FINANCIAL_CHARGE_PROTECT_WRITES,
+        "financial_charge_ahead": False,
+        "financial_protects_charge": False,
+        "financial_plan_slots": FINANCIAL_MAX_WRITES_PER_DAY
+        - FINANCIAL_RESTORE_RESERVED_WRITES,
         "write_log_today": [],
         "financial_write_summary": {
             "low_benefit_writes": 0,
@@ -6442,7 +6453,17 @@ def _sensor_states_block(coordinator: Any) -> dict[str, Any]:
         )
     except Exception:
         descriptions = ()
+    try:
+        # Only report sensors that setup creates; a sensor that does not exist
+        # is not a fault. A bare coordinator keeps the unfiltered behaviour.
+        created: set[str] | None = {
+            d.key for d in sensor_module.created_sensor_descriptions(coordinator)
+        }
+    except Exception:
+        created = None
     for description in descriptions:
+        if created is not None and description.key not in created:
+            continue
         try:
             available = description.available_fn is None or bool(
                 description.available_fn(coordinator)
@@ -7214,6 +7235,9 @@ async def async_get_config_entry_diagnostics(
             "cop_status": _cop_status(coordinator),
         }
     report["ev_sessions"] = _ev_sessions_block(coordinator)
+    report["ev_plan_inputs"] = ev_input_summary(
+        getattr(getattr(coordinator, "ems_shadow", None), "ev_input_days", None)
+    )
     learned = getattr(coordinator, "ems_learned", None)
     gate = read_gate(learned) if isinstance(learned, LearnedState) else None
     if gate is not None:

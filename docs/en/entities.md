@@ -881,8 +881,8 @@ the forecast group below. It only reads sealed history and never the forecast:
 An amount that is not set is unknown, never zero: the values stay `null` with
 `no_investment_configured`. No solar panel price is assumed. The battery amount
 (`battery_investment_eur`) also feeds the wear cost; the solar panel, heat pump and boiler
-amounts are reporting only and change no plan. When the option `battery_investment_require_configured` is on (default off), an unset battery amount is also unknown here (`battery_investment_not_configured`) instead of the default 9,750 EUR net; the wear cost and the plan keep the default. The boiler and heat pump sensors show
-`no_realised_source` until a realised source is registered (the boiler is in shadow mode); PV
+amounts are reporting only and change no plan. When the option `battery_investment_require_configured` is on (default off), an unset battery amount is also unknown here (`battery_investment_not_configured`) instead of the default 9,750 EUR net; the wear cost and the plan keep the default. Without a realised source the boiler and heat pump sensors are enum sensors whose state is the translated
+"Not applicable (… in shadow)" text (state key `not_applicable_shadow`, shown in the Home Assistant language); they carry `status: not_applicable_shadow` and `unavailable_reason: no_realised_source` (with `unavailable_reason_text`) until a realised source is registered (the boiler is in shadow mode); PV
 shows `no_realised_benefit` only until metered days exist.
 
 Every payback sensor, the total included, also carries a separate, clearly marked forecast
