@@ -741,7 +741,7 @@ from .economic_snapshot import (
     floor_reached_index,
     start_energy_at_index,
 )
-from .ems.assets.boiler_legionella import LegionellaTracker
+from .ems.assets.boiler_legionella import LegionellaTracker, window_bounds
 from .ems.discovery.profile import InstallationProfile
 from .ems.emergency_reserve.enforcement_status import (
     BLOCK_COMMAND_FAILED,
@@ -826,7 +826,7 @@ from .ems.insight.battery_flow_meter import (
     BatteryFlowMeter,
     floor_battery_power_noise,
 )
-from .ems.insight.boiler_cost import BoilerDayCost, boiler_day_cost
+from .ems.insight.boiler_cost import BoilerDayCost, boiler_day_cost, boiler_kwh_by_kind
 from .ems.insight.boiler_settlement import settle_boiler_day
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.correction_overlay import (
@@ -1303,6 +1303,33 @@ def _boiler_day_cost(coordinator: Any, record: Any, day: date) -> BoilerDayCost:
     except Exception as err:
         _LOGGER.debug("Boiler cost of day %s unavailable: %s", day, err)
         return None, None, None
+
+
+def _boiler_day_kinds(
+    coordinator: Any, record: Any, day: date
+) -> dict[str, float] | None:
+    """Boiler kWh of one day by kind (shadow only); ``None`` without data.
+
+    Uses the quarters ``_boiler_day_cost`` counts and the legionella tracker's
+    run windows. Never raises.
+    """
+    try:
+        resolved = coordinator._prices_for_day(day, record.interval_count)
+        series = (getattr(record, "role_kwh", None) or {}).get("boiler")
+        if resolved is None or series is None:
+            return None
+        midnight = dt_util.as_utc(dt_util.start_of_local_day(day))
+        starts = [
+            midnight + timedelta(minutes=15 * i) for i in range(record.interval_count)
+        ]
+        tracker = getattr(coordinator, "legionella_tracker", None)
+        windows = window_bounds(getattr(tracker, "windows", None))
+        return boiler_kwh_by_kind(
+            series, resolved[0], record.interval_count, starts, windows
+        )
+    except Exception as err:
+        _LOGGER.debug("Boiler kinds of day %s unavailable: %s", day, err)
+        return None
 
 
 _BOILER_SETTLEMENT_WARNED: set[str] = set()
@@ -22808,6 +22835,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 boiler_cost_eur=boiler[1],
                 boiler_flat_cost_eur=boiler[2],
                 boiler_settlement=_boiler_day_settlement(self, record, day),
+                boiler_kwh_by_kind=_boiler_day_kinds(self, record, day),
                 surplus_export_missed=_surplus_export_missed_day(self, record, day),
                 flows=flows,
                 allocation=sum_allocation_day(
