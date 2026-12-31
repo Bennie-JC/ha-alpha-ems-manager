@@ -70,7 +70,11 @@ from .const import (
 from .coordinator import AlphaEmsCoordinator, SourceConfig
 from .ems.ev.const import CONF_EV_ENERGY_ADDED_ENTITY
 from .ems.ev.detect import home_battery_counter_reason, suggest_ev_entities
-from .ems.execution.room_block import apply_climate_options
+from .ems.execution.room_block import (
+    RoomBlockState,
+    apply_climate_options,
+    excluded_room_ids,
+)
 from .ems.execution.rooms import read_rooms
 from .ems.planner.fallback import FallbackReason
 from .ems.planner.restart_marker import options_hash
@@ -731,6 +735,29 @@ _MINOR_STEPS = {
 }
 
 
+def _migrate_climate_options(
+    hass: HomeAssistant, entry: AlphaEmsConfigEntry, state: RoomBlockState
+) -> None:
+    """Copy the stored climate switches into the options that lack them.
+
+    Only absent keys are written, in one update, and only when a key is
+    missing, so a second setup is a no-op. The update listener is registered
+    at the end of setup, so this write triggers no reload. The store and the
+    other options are left untouched.
+    """
+    missing: dict[str, Any] = {}
+    if CONF_CLIMATE_CENTRAL_ON not in entry.options:
+        missing[CONF_CLIMATE_CENTRAL_ON] = state.central_on
+    if CONF_CLIMATE_EXCLUDED_ROOMS not in entry.options:
+        missing[CONF_CLIMATE_EXCLUDED_ROOMS] = excluded_room_ids(
+            state, [room.id for room in read_rooms(entry.options)]
+        )
+    if missing:
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, **missing}
+        )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> bool:
     """Set up one Alpha EMS Manager instance."""
     _clear_fqp_notice(hass)
@@ -820,8 +847,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     # Manual room blocks are restored only; the EMS never lifts them.
     room_control_store = RoomControlStore(hass, entry.entry_id)
     coordinator.room_control_store = room_control_store
+    stored_room_state = await room_control_store.async_load()
+    _migrate_climate_options(hass, entry, stored_room_state)
     coordinator.room_block_state = apply_climate_options(
-        await room_control_store.async_load(),
+        stored_room_state,
         entry.options,
         [room.id for room in read_rooms(entry.options)],
     )

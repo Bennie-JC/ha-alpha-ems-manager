@@ -235,6 +235,7 @@ from .data_provider.reasons import (
     REASON_CHARGER_NO_DATA,
     REASON_DESTINATION_EXPLANATION_MISSING,
     REASON_EV_SHADOW_ONLY,
+    REASON_NO_REALISED_SOURCE,
     REASON_NOT_CONNECTED,
     REASON_NOT_PLANNED,
     REASON_SHADOW_JOINT_FAILED,
@@ -4328,6 +4329,52 @@ def _payback_description(key: str, name: str, icon: str) -> AlphaEmsSensorDescri
     )
 
 
+#: State of a payback sensor whose device has no realised-benefit source.
+PAYBACK_NOT_APPLICABLE_SHADOW = "not_applicable_shadow"
+
+
+def _payback_shadow_value(key: str) -> Callable[[AlphaEmsCoordinator], str | None]:
+    def value(coordinator: AlphaEmsCoordinator) -> str | None:
+        if payback_reading(coordinator, key).reason == REASON_NO_REALISED_SOURCE:
+            return PAYBACK_NOT_APPLICABLE_SHADOW
+        return None
+
+    return value
+
+
+def _payback_shadow_attributes(
+    key: str,
+) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
+    value_fn = _payback_shadow_value(key)
+
+    def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        attrs = payback_attributes(coordinator, key)
+        if value_fn(coordinator) is None:
+            return _with_value_reason(coordinator, key, attrs, value_fn)
+        # The state is the translated enum, so the machine reason is written
+        # explicitly (``_with_value_reason`` only writes it for a None state).
+        _write_reason(attrs, unavailable_reason(coordinator, key))
+        attrs["status"] = PAYBACK_NOT_APPLICABLE_SHADOW
+        return attrs
+
+    return attributes
+
+
+def _payback_shadow_description(
+    key: str, name: str, icon: str
+) -> AlphaEmsSensorDescription:
+    """Enum variant: the state text is the entity translation, per HA language."""
+    return AlphaEmsSensorDescription(
+        key=key,
+        name=name,
+        icon=icon,
+        device_class=SensorDeviceClass.ENUM,
+        options=[PAYBACK_NOT_APPLICABLE_SHADOW],
+        value_fn=_payback_shadow_value(key),
+        attributes_fn=_payback_shadow_attributes(key),
+    )
+
+
 #: Payback per device; created only for a device with a configured amount.
 PAYBACK_DEVICE_SENSORS: dict[str, AlphaEmsSensorDescription] = {
     "battery": _payback_description(
@@ -4344,14 +4391,31 @@ PAYBACK_DEVICE_SENSORS: dict[str, AlphaEmsSensorDescription] = {
     ),
 }
 
+#: Enum variants for the devices that can lack a realised-benefit source.
+PAYBACK_SHADOW_SENSORS: dict[str, AlphaEmsSensorDescription] = {
+    "boiler": _payback_shadow_description(
+        SENSOR_PAYBACK_BOILER, "Payback boiler", "mdi:water-boiler"
+    ),
+    "heat_pump": _payback_shadow_description(
+        SENSOR_PAYBACK_HEAT_PUMP, "Payback heat pump", "mdi:heat-pump"
+    ),
+}
+
 
 def _payback_descriptions(
     coordinator: AlphaEmsCoordinator,
 ) -> tuple[AlphaEmsSensorDescription, ...]:
-    """The per-device payback sensors of the devices with a known amount."""
+    """The per-device payback sensors of the devices with a known amount.
+
+    A device without a realised-benefit source gets the enum variant; the
+    choice is made at call time, so a source registered later switches back.
+    """
     amounts = device_investments(coordinator)
+    measured = sensor_provider.measured_return_devices()
     return tuple(
-        description
+        PAYBACK_SHADOW_SENSORS[device]
+        if device in PAYBACK_SHADOW_SENSORS and device not in measured
+        else description
         for device, description in PAYBACK_DEVICE_SENSORS.items()
         if amounts.get(device) is not None and amounts[device] > 0
     )
@@ -4371,7 +4435,7 @@ def _payback_total_possible(
         sum(
             1
             for device, description in PAYBACK_DEVICE_SENSORS.items()
-            if description in payback and device in measured
+            if description.key in {p.key for p in payback} and device in measured
         )
         >= 2
     )
@@ -6241,13 +6305,15 @@ def _backup_hours_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]
         return {}
     kwh = getattr(decision, "outage_available_kwh", None)
     hours = getattr(decision, "outage_hours", None)
+    usable = getattr(decision, "usable_reserve_hours", None)
     if kwh is None or hours is None:
-        return {"available_during_outage": None}
+        return {"available_during_outage": None, "usable_reserve_hours": usable}
     return {
+        "usable_reserve_hours": usable,
         "available_during_outage": {
             "kwh": round(kwh, 2),
             "hours": round(hours, 2),
-        }
+        },
     }
 
 
@@ -6475,13 +6541,10 @@ def _option_gated_sensor_keys() -> frozenset[str]:
     ) | {SENSOR_NG_START_ADVICE_TIME}
 
 
-async def async_setup_entry(
-    hass: HomeAssistant,
-    entry: AlphaEmsConfigEntry,
-    async_add_entities: AddEntitiesCallback,
-) -> None:
-    """Set up the Alpha EMS sensors."""
-    coordinator: AlphaEmsCoordinator = entry.runtime_data
+def created_sensor_descriptions(
+    coordinator: AlphaEmsCoordinator,
+) -> tuple[AlphaEmsSensorDescription, ...]:
+    """The sensor descriptions ``async_setup_entry`` creates for this entry."""
     options = entry_options(coordinator)
     descriptions = (
         SENSORS + EMERGENCY_RESERVE_SENSORS
@@ -6495,7 +6558,6 @@ async def async_setup_entry(
         descriptions = descriptions + EV_PLAN_SENSORS
     if ev_options(coordinator).get("ev_shadow_joint_enabled"):
         descriptions = (*descriptions, DESTINATION_SENSOR)
-    await async_load_steering_texts(hass)
     descriptions = descriptions + _trend_descriptions(options)
     payback = _payback_descriptions(coordinator)
     descriptions = descriptions + payback
@@ -6515,6 +6577,18 @@ async def async_setup_entry(
         descriptions = tuple(
             d for d in descriptions if d.key != SENSOR_NG_TARIFFS_UPDATED
         )
+    return descriptions
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: AlphaEmsConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up the Alpha EMS sensors."""
+    coordinator: AlphaEmsCoordinator = entry.runtime_data
+    await async_load_steering_texts(hass)
+    descriptions = created_sensor_descriptions(coordinator)
     created = {d.key for d in descriptions}
     remove_sensor_registry_entries(
         hass,

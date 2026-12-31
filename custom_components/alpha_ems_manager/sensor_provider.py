@@ -773,7 +773,7 @@ CLASS_FAULT = "fault"
 #: that is not listed is a fault. ``not_planned`` on an EV plan key is
 #: conditional and handled in ``classify_empty``.
 EXPECTED_EMPTY_REASONS: dict[str, frozenset[str]] = {
-    "payback": frozenset({REASON_INSUFFICIENT_HISTORY}),
+    "payback": frozenset({REASON_INSUFFICIENT_HISTORY, REASON_NO_REALISED_SOURCE}),
     "ev_plan": frozenset(
         {
             REASON_NOT_CONNECTED,

@@ -57,7 +57,8 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5060: the decision card headlines the executed action.
 #: Updated for #5062: reserve lines show the inverter read-back.
 #: Updated for #5192: the net-return card is markdown with window and days.
-FULL_HASH = "3f91a55fb9289c2d5bdbd7a45d40f2509aae72bd9b1af89decc6b5151c40087d"
+#: Updated for #5313: the payback row also takes the reason branch on status.
+FULL_HASH = "5909d194277424518b6281c581ec7b8094ed5a2be42d4382601f911b16fe888d"
 
 
 class _Entry:
@@ -1180,3 +1181,30 @@ def test_net_return_today_english_sentence_exists():
     from custom_components.alpha_ems_manager.dashboard.titles import TITLES
 
     assert "Charging for later is a cost today, not a loss." in str(TITLES["en"])
+
+
+def test_payback_row_renders_the_shadow_state_as_the_reason_text():
+    """#5313: the enum state never shows raw, a numeric state keeps 'years'."""
+    boiler = "sensor.reg_payback_boiler"
+    content = _card(_build(FULL), "Payback")["content"]
+    shadow = _render(
+        content,
+        {boiler: "not_applicable_shadow"},
+        {
+            boiler: {
+                "status": "not_applicable_shadow",
+                "unavailable_reason": "no_realised_source",
+                "unavailable_reason_text": "English fallback",
+            }
+        },
+    )
+    assert TITLES["en"]["payback_reason_no_realised_source"] in shadow
+    assert "not_applicable_shadow" not in shadow
+    numeric = _render(content, {boiler: "4.2"}, {boiler: {}})
+    assert "4.2 years" in numeric
+    unknown = _render(
+        content,
+        {boiler: "unknown"},
+        {boiler: {"unavailable_reason": "no_realised_source"}},
+    )
+    assert TITLES["en"]["payback_reason_no_realised_source"] in unknown
