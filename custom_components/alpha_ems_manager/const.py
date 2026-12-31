@@ -6791,6 +6791,8 @@ DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO: Final = False
 #: (``planned_over_feasible`` True). Off by default; with it off nothing changes.
 CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS: Final = "learning_skip_infeasible_plan_days"
 DEFAULT_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS: Final = False
+CONF_LEARNING_SKIP_EXTERNAL: Final = "learning_skip_external"
+DEFAULT_LEARNING_SKIP_EXTERNAL: Final = False
 
 
 def clamp_regret_min_coverage(raw: object) -> float:

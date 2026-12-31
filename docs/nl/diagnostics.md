@@ -94,6 +94,10 @@ Het blok `load_backtest` scoort de weerbron op opgeslagen gesloten dagen. Staat 
 - `heating_status`: status van de verwarmingsfit; de airco-terugtelling vraagt `ok`.
 - `backtest_rows`, `days_with_temperature`, `backtest_scored_quarters`, `backtest_status`, `backtest_zero_reason`: gesloten dagen, dagen met een gemiddelde temperatuur en het 28-dagenresultaat van de weerbron.
 
+## Hoeveel kwartieren werden door een herstart verstoord? (`bias_evidence.external_quarters`)
+
+`bias_evidence.external_quarters` telt de dagen (`days`, de laatste 30 gezien) en kwartieren (`quarters`) met de tag `external_installation` die de leerders en de modelfoutstatistieken tegenkwamen. `enabled` is de optie `learning_skip_external` (standaard uit); `mode` is `shadow_would_skip` als die uit staat (alleen geteld, niets overgeslagen) en `skipped` als die aan staat. Het blok stuurt niets aan.
+
 ## Waarom kocht Alpha EMS *niet*?
 
 **Kijk in:** `sensor.alpha_ems_economic_action` → `execution_blocked_reason`

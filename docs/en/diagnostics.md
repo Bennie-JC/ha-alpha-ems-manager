@@ -89,6 +89,10 @@ or more gives `verdict: in_base` (`reason: airco_in_base`), a lower share gives 
 
 ---
 
+## How many quarters were disrupted by a restart? (`bias_evidence.external_quarters`)
+
+`bias_evidence.external_quarters` counts the days (`days`, the last 30 seen) and quarters (`quarters`) tagged `external_installation` that the learners and the model-error statistics met. `enabled` is the option `learning_skip_external` (default off); `mode` is `shadow_would_skip` when it is off (only counted, nothing skipped) and `skipped` when it is on. The block steers nothing.
+
 ## Why did Alpha EMS *not* buy?
 
 **Look in:** `sensor.alpha_ems_economic_action` → `execution_blocked_reason`

@@ -791,6 +791,17 @@ The inverter's own 10 % discharge cutoff and the inverter registers are never ch
 
 The record-quality counters (`baseline_valid_count`, `baseline_total_kwh`) stay EV-only in both states. Nothing is written to the inverter.
 
+### Skip external-installation quarters (`learning_skip_external`)
+
+**Default: off** (`DEFAULT_LEARNING_SKIP_EXTERNAL = False`). Advanced options.
+
+| | |
+|---|---|
+| **OFF** | As before: every closed day is learning evidence. The `bias_evidence.external_quarters` diagnostics block only counts the days and quarters that would have been skipped. |
+| **ON** | A day holding at least one quarter tagged `external_installation` (disrupted by a restart, install, update or reload) is skipped by the learners and by the model-error statistics, and the diagnostics count it. |
+
+Only the choice of learning evidence changes. Nothing is written to the inverter and the plan is untouched. The missed EUR of such quarters stays in its own `external_installation` figure and is not part of the execution-fault total.
+
 ### Year-end period as its own day type (`holiday_period_day_type`)
 
 **Default: off** (`DEFAULT_HOLIDAY_PERIOD_DAY_TYPE = False`). Advanced options.
