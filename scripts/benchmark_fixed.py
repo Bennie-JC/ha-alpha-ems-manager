@@ -43,6 +43,7 @@ ROW_FIELDS = (
     "forecast_mae_by_horizon",
     "learning",
     "levels",
+    "corrected",
 )
 ROW_SCHEMA = 2
 # Optional, schema-versioned blocks of a row: scalar or flat dict of scalars.
@@ -70,6 +71,7 @@ SCALAR_FIELDS = (
     "manifest_version",
     "runtime_s",
     "harness_commit",
+    "corrected",
 )
 # The one list of canonical figure names. A name is a top-level figure or
 # `block.key`; `<cause>` and `<item>` are slugs [a-z][a-z0-9_]*, `<forecast>`
@@ -301,6 +303,27 @@ def validate_row(row: dict) -> None:
                 raise ValueError(f"{block}.{key} is not a known figure name")
 
 
+def read_overlay_days(path: Path | None) -> list[str]:
+    """ISO days with a usable correction in the private overlay file.
+
+    Same file as the integration (`{"entries": [{"day": ..., ...}]}`). A missing
+    path, missing or invalid file gives no days: the benchmark then reads raw
+    values. A withdrawn entry counts as overlaid (its value never counts).
+    """
+    if path is None:
+        return []
+    try:
+        entries = json.loads(Path(path).read_text(encoding="utf-8"))["entries"]
+        days = {
+            e["day"]
+            for e in entries
+            if isinstance(e, dict) and isinstance(e.get("day"), str)
+        }
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    return sorted(days)
+
+
 def build_row(
     *,
     version: str,
@@ -318,6 +341,7 @@ def build_row(
     forecast_mae_by_horizon: dict | None = None,
     learning: dict | None = None,
     levels: dict | None = None,
+    overlay_days: list | None = None,
 ) -> dict:
     """Build one history row (aggregates and hashes only).
 
@@ -338,6 +362,10 @@ def build_row(
     `row_schema` is ROW_SCHEMA. The blocks `missed_eur_by_cause`,
     `forecast_mae_by_horizon`, `learning` and `levels` are flat dicts of
     aggregates keyed per FIGURE_NAMES; a block that is not given is None.
+
+    `corrected` is True when the figures were read through the correction
+    overlay (`overlay_days`, see `read_overlay_days`), else None. Only the
+    flag is stored, never the overlay numbers.
     """
     manifest = _load(manifest_path)
     if harness_commit is None:
@@ -367,6 +395,7 @@ def build_row(
         "forecast_mae_by_horizon": forecast_mae_by_horizon or None,
         "learning": learning or None,
         "levels": levels or None,
+        "corrected": True if overlay_days else None,
     }
 
 
@@ -593,6 +622,7 @@ def run_benchmark(
     run_command=default_run_command,
     clock=time.monotonic,
     out=print,
+    overlay_path=None,
 ) -> dict:
     problems = verify_inputs(manifest_path, inputs_dir)
     if problems:
@@ -608,6 +638,7 @@ def run_benchmark(
         run_command=run_command,
         clock=clock,
         out=out,
+        overlay_path=overlay_path,
     )
 
 
@@ -623,6 +654,7 @@ def _run_after_verify(
     run_command,
     clock,
     out,
+    overlay_path=None,
 ) -> dict:
     manifest = _load(manifest_path)
     # The runners start with the harness as cwd, so every path they receive
@@ -668,6 +700,7 @@ def _run_after_verify(
         cycles={k: v[1] for k, v in results.items()},
         wear_eur={k: v[2] for k, v in results.items()},
         runtime_s=runtime,
+        overlay_days=read_overlay_days(overlay_path),
         **extra,
     )
     append_row(row, history_path, manifest_path)
@@ -986,6 +1019,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--planner-repo", type=Path, required=True)
     run.add_argument("--work-dir", type=Path, required=True)
     run.add_argument("--history", type=Path, default=DEFAULT_HISTORY)
+    run.add_argument("--overlay", type=Path, default=None)
     cmp_ = sub.add_parser("compare", help="markdown table of two versions")
     cmp_.add_argument("--from", dest="from_version", required=True)
     cmp_.add_argument("--to", dest="to_version", required=True)
@@ -1030,6 +1064,7 @@ def main(argv: list[str] | None = None) -> int:
                 run_command=default_run_command,
                 work_dir=args.work_dir,
                 history_path=args.history,
+                overlay_path=args.overlay,
             )
         except BenchmarkError as exc:
             print(f"error: {exc}")

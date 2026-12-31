@@ -308,3 +308,36 @@ def test_figure_value(fx):
     assert bf.figure_value(row, "runtime_s") == 3.0
     assert bf.figure_value(row, "missed_eur_by_cause.x") is None
     assert bf.figure_value(row, "unknown") is None
+
+
+def test_build_row_marks_corrected_only_with_overlay_days(fx):
+    plain = _row(fx[0])
+    assert plain["corrected"] is None
+    row = bf.build_row(
+        version="beta.1",
+        commit="c" * 40,
+        manifest_path=fx[0],
+        eur_per_year={"s1": 1.5},
+        cycles=10.0,
+        wear_eur=2.0,
+        runtime_s=3.0,
+        overlay_days=["2026-12-15"],
+    )
+    assert row["corrected"] is True
+    bf.validate_row(row)
+    assert {k: v for k, v in row.items() if k != "corrected"} == {
+        k: v for k, v in plain.items() if k != "corrected"
+    }
+
+
+def test_read_overlay_days_lists_days_and_never_raises(tmp_path):
+    good = tmp_path / "o.json"
+    good.write_text(
+        '{"entries": [{"day": "2026-12-16"}, {"day": "2026-12-15"}, 3]}',
+        encoding="utf-8",
+    )
+    assert bf.read_overlay_days(good) == ["2026-12-15", "2026-12-16"]
+    assert bf.read_overlay_days(None) == []
+    assert bf.read_overlay_days(tmp_path / "none.json") == []
+    good.write_text("{", encoding="utf-8")
+    assert bf.read_overlay_days(good) == []

@@ -1377,7 +1377,15 @@ def six_figures_attributes(coordinator: Any) -> dict[str, Any]:
         )
     except Exception:
         provisional = None
-    return flat_six_figures(six_figures(decoded, regime_of, today=today), provisional)
+    return flat_six_figures(
+        six_figures(
+            decoded,
+            regime_of,
+            today=today,
+            overlay=getattr(coordinator, "correction_overlay", None),
+        ),
+        provisional,
+    )
 
 
 def _config_number(coordinator: Any, name: str) -> float | None:

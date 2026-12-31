@@ -442,3 +442,16 @@ def test_run_appends_null_optional_fields(env):
     assert row["regime"] is None  # test manifest has no regime
     assert row["net_before_wear_eur_per_year"]["S3"] == 101.5 - 3.0
     assert set(row["input_hashes"]) == set(FILES)
+
+
+def test_run_marks_row_corrected_with_overlay_file(env):
+    overlay = env.tmp / "overlay.json"
+    overlay.write_text(json.dumps({"entries": [{"day": "2026-12-15"}]}))
+    row = go(env, Fake(env.tmp / "work"), overlay_path=overlay)
+    assert row["corrected"] is True
+    assert json.loads(env.history.read_text().splitlines()[-1])["corrected"] is True
+
+
+def test_run_without_overlay_leaves_row_unmarked(env):
+    row = go(env, Fake(env.tmp / "work"))
+    assert row["corrected"] is None

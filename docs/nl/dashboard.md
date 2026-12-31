@@ -253,3 +253,5 @@ Controleer het beheerde dashboard voor een release tegen een echte Home Assistan
 
 De export voor het tweede hulpmiddel komt uit een echte installatie en is privé: bewaar
 hem buiten de repository en leg hem nooit vast.
+
+De dashboardcijfers (de zes-cijferskaarten) lezen elke dag via het correctie-overlay: een gecorrigeerde dag toont de herberekende waarde, een ingetrokken waarde telt nooit mee. De ruwe records blijven ongewijzigd; de gecorrigeerde dagen staan in `finance_days.correction_overlay` van de diagnostics.

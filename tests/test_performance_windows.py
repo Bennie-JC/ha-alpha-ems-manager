@@ -1084,3 +1084,38 @@ def test_diagnostics_block_publishes_restated_kpi() -> None:
     k = block["7"]["kpis"][CURRENT]
     assert k["status"] == "known" and k["n_days"] == 4
     assert block["7"]["kpis"]["net_saving_after_wear_eur"]["status"] == "unknown"
+
+
+def test_diagnostics_block_applies_the_correction_overlay() -> None:
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.ems.insight import (
+        correction_overlay as co,
+    )
+
+    today = dt_util.now().date()
+    rows = []
+    for a in range(1, 5):
+        r = _row(a)
+        r.date = (today - timedelta(days=a)).isoformat()
+        rows.append(encode_row(r))
+    day = (today - timedelta(days=1)).isoformat()
+    overlay, _ = co.parse_entries(
+        [
+            {
+                "day": day,
+                "field": "missed_eur",
+                "corrected": 2.5,
+                "original": 0.5,
+                "basis": "calculated",
+                "reason": "synthetic",
+            }
+        ]
+    )
+    store = SimpleNamespace(rows=lambda: rows)
+    raw = _performance_windows_block(SimpleNamespace(finance_day_store=store))
+    block = _performance_windows_block(
+        SimpleNamespace(finance_day_store=store, correction_overlay=overlay)
+    )
+    assert raw["7"]["kpis"]["regret_eur_per_day"]["value"] == 0.5
+    assert block["7"]["kpis"]["regret_eur_per_day"]["value"] == 1.0  # (2.5+3*0.5)/4
