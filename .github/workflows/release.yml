@@ -2,10 +2,11 @@ name: Release
 
 # Manual release, keeping the beta version name, of a version that is already in manifest.json on main.
 # Three modes:
-#   1. Default (prerelease = false, promote_existing = false): a full release,
-#      marked Latest.
-#   2. prerelease = true: a deliberate test build, published as a GitHub
-#      pre-release and not as the latest release.
+#   1. Default (prerelease = auto, promote_existing = false): the version
+#      decides. A plain x.y.z is a full release marked Latest; a suffixed
+#      version (-alpha.N, -beta.N, -rc.N) is a GitHub pre-release, not Latest.
+#      prerelease = false with a suffixed version is refused in the preflight.
+#   2. prerelease = true: a GitHub pre-release, not the latest release.
 #   3. promote_existing = true: no tag, notes or assets are created; an
 #      existing release v<version> is only marked as a full release and Latest.
 #      Only version is used; manifest.json, the notes file and the gates are
@@ -28,10 +29,14 @@ on:
         required: true
         type: string
       prerelease:
-        description: Set to true only for a deliberate test build (GitHub pre-release, not Latest). The default false publishes a full release marked Latest.
+        description: auto follows the version suffix (-alpha.N, -beta.N, -rc.N gives a pre-release, a plain x.y.z gives a full release marked Latest). true forces a pre-release. false forces a full release and is refused for a suffixed version.
         required: false
-        type: boolean
-        default: false
+        type: choice
+        options:
+          - auto
+          - "true"
+          - "false"
+        default: auto
       promote_existing:
         description: Only promote the existing release v<version> to a full release marked Latest. No tag, notes or assets are touched. Ignores prerelease.
         required: false
@@ -78,6 +83,7 @@ jobs:
           API_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           REF: ${{ github.ref }}
+          RELEASE_PRERELEASE: ${{ inputs.prerelease }}
         run: |
           import json
           import os
@@ -109,6 +115,18 @@ jobs:
                   "version %r does not match manifest version %r"
                   % (version, manifest.get("version"))
               )
+
+          # prerelease flag guard (start)
+          flag = os.environ.get("RELEASE_PRERELEASE", "auto").strip().lower()
+          if flag not in ("auto", "true", "false"):
+              fail("unknown prerelease input %r (use auto, true or false)" % flag)
+          if re.search(r"-(alpha|beta|rc)\.\d+$", version) and flag == "false":
+              fail(
+                  "prerelease flag %r and version %r disagree: a suffixed version "
+                  "is always a pre-release (use auto or true; promote_existing "
+                  "makes a full release)" % (flag, version)
+              )
+          # prerelease flag guard (end)
 
           tag = "v" + version
           local = subprocess.run(
@@ -200,17 +218,18 @@ jobs:
         run: |
           import json
           import os
+          import re
           import sys
           import urllib.error
           import urllib.request
           from pathlib import Path
 
           version = os.environ["RELEASE_VERSION"].strip()
-          prerelease = os.environ["RELEASE_PRERELEASE"].strip().lower() == "true"
           body = Path("docs/ems-ng/RELEASE_NOTES_%s.md" % version).read_text(
               encoding="utf-8"
           )
-          is_pre = os.environ["RELEASE_PRERELEASE"].strip().lower() == "true"
+          suffixed = re.search(r"-(alpha|beta|rc)\.\d+$", version) is not None
+          is_pre = suffixed or os.environ["RELEASE_PRERELEASE"].strip().lower() == "true"
           payload = {
               "tag_name": "v" + version,
               "name": version,

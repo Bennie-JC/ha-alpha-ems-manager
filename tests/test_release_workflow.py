@@ -5,6 +5,8 @@ from __future__ import annotations
 import copy
 import json
 import re
+import textwrap
+import types
 from pathlib import Path
 
 import pytest
@@ -84,6 +86,16 @@ def _real_docs() -> dict[str, str]:
     return {name: (ROOT / name).read_text() for name in BETA_DOCS}
 
 
+GUARD_START = "# prerelease flag guard (start)"
+GUARD_END = "# prerelease flag guard (end)"
+
+
+def _guard_block(wf: dict) -> str:
+    run = _step(wf, PREFLIGHT)["run"]
+    start = run.index(GUARD_START)
+    return run[start : run.index(GUARD_END) + len(GUARD_END)]
+
+
 def check(
     wf: dict,
     text: str,
@@ -99,7 +111,11 @@ def check(
     if not (version.get("required") is True and version.get("type") == "string"):
         problems.append("version input")
     pre_in = (on.get("workflow_dispatch") or {}).get("inputs", {}).get("prerelease", {})
-    if not (pre_in.get("type") == "boolean" and pre_in.get("default") is False):
+    if not (
+        pre_in.get("type") == "choice"
+        and pre_in.get("options") == ["auto", "true", "false"]
+        and pre_in.get("default") == "auto"
+    ):
         problems.append("prerelease input")
     promote_in = (
         (on.get("workflow_dispatch") or {})
@@ -181,11 +197,18 @@ def check(
         "/releases" not in rel
         or '"prerelease": is_pre' not in rel
         or '"make_latest": "false" if is_pre else "true"' not in rel
-        or 'RELEASE_PRERELEASE"].strip().lower() == "true"' not in rel
+        or 'is_pre = suffixed or os.environ["RELEASE_PRERELEASE"]' not in rel
         or _step(wf, RELEASE_STEP)["env"].get("RELEASE_PRERELEASE")
         != "${{ inputs.prerelease }}"
     ):
         problems.append("release payload")
+    if (
+        _step(wf, PREFLIGHT)["env"].get("RELEASE_PRERELEASE")
+        != "${{ inputs.prerelease }}"
+        or GUARD_START not in pre
+        or GUARD_END not in pre
+    ):
+        problems.append("prerelease guard")
     if '"tag_name"' not in rel or "!= 201" not in rel:
         problems.append("release checks")
     # The tag HACS installs is "v" + the version the preflight matched against
@@ -316,7 +339,21 @@ MUTATIONS = {
     ),
     "prerelease input default true": lambda wf, t: wf[True]["workflow_dispatch"][
         "inputs"
-    ]["prerelease"].update(default=True),
+    ]["prerelease"].update(default="true"),
+    "suffix guard removed": lambda wf, t: _step(wf, PREFLIGHT).update(
+        run=_step(wf, PREFLIGHT)["run"]
+        .replace(GUARD_START, "# x")
+        .replace(GUARD_END, "# y")
+    ),
+    "suffix guard moved after tag": lambda wf, t: (
+        _step(wf, TAG).update(run=_step(wf, TAG)["run"] + "\n" + _guard_block(wf)),
+        _step(wf, PREFLIGHT).update(
+            run=_step(wf, PREFLIGHT)["run"].replace(_guard_block(wf), "")
+        ),
+    ),
+    "prerelease preflight env dropped": lambda wf, t: _step(wf, PREFLIGHT)["env"].pop(
+        "RELEASE_PRERELEASE"
+    ),
     "promote_existing input dropped": lambda wf, t: wf[True]["workflow_dispatch"][
         "inputs"
     ].pop("promote_existing"),
@@ -404,7 +441,9 @@ def test_creating_steps_skip_and_promote_steps_run_in_promote_mode():
 def test_default_is_full_release_and_header_no_longer_says_prerelease_default():
     wf, text = _real()
     inputs = wf[True]["workflow_dispatch"]["inputs"]
-    assert inputs["prerelease"]["default"] is False
+    assert inputs["prerelease"]["default"] == "auto"
+    assert inputs["prerelease"]["type"] == "choice"
+    assert inputs["prerelease"]["options"] == ["auto", "true", "false"]
     assert inputs["promote_existing"]["default"] is False
     assert "By default (prerelease = true)" not in text
 
@@ -472,3 +511,97 @@ def test_notes_with_gates_7_to_10_only_are_rejected():
     missing = [n for n in range(7, 12) if not re.search(pattern % n, old, re.M)]
     assert missing == [11]
     assert re.search(pattern % 11, old + "\nGate 11: evidence RUN-1", re.M)
+
+
+def test_suffix_guard_lives_in_preflight_before_tag_and_release():
+    wf, _ = _real()
+    names = _names(wf)
+    assert names.index(PREFLIGHT) < names.index(TAG) < names.index(RELEASE_STEP)
+    block = _guard_block(wf)
+    assert "disagree" in block and "-(alpha|beta|rc)" in block
+    for name in (TAG, RELEASE_STEP):
+        assert "disagree" not in _step(wf, name)["run"]
+
+
+def _run_guard(version: str, flag: str) -> str | None:
+    """Execute the preflight guard block; return the failure message or None."""
+    wf, _ = _real()
+    code = textwrap.dedent(_guard_block(wf))
+    failures: list[str] = []
+
+    def fail(message):
+        failures.append(message)
+        raise SystemExit(1)
+
+    env = {"RELEASE_PRERELEASE": flag}
+    scope = {
+        "os": types.SimpleNamespace(environ=env),
+        "re": re,
+        "fail": fail,
+        "version": version,
+    }
+    try:
+        exec(code, scope)  # noqa: S102 - our own workflow text
+    except SystemExit:
+        pass
+    return failures[0] if failures else None
+
+
+@pytest.mark.parametrize(
+    ("version", "flag", "ok"),
+    [
+        ("1.0.0-beta.5", "false", False),
+        ("1.0.0-rc.1", "false", False),
+        ("1.0.0-alpha.2", "false", False),
+        ("1.0.0-beta.5", "auto", True),
+        ("1.0.0-beta.5", "true", True),
+        ("1.0.0", "false", True),
+        ("1.0.0", "auto", True),
+        ("1.0.0", "true", True),
+        ("1.0.0", "maybe", False),
+    ],
+)
+def test_preflight_guard_decision(version, flag, ok):
+    message = _run_guard(version, flag)
+    assert (message is None) is ok
+    if message and flag == "false":
+        assert version in message and "'false'" in message
+
+
+def _run_release_flags(version, flag, tmp_path, monkeypatch) -> dict:
+    wf, _ = _real()
+    run = _step(wf, RELEASE_STEP)["run"].split("request = urllib.request.Request(")[0]
+    notes = tmp_path / "docs" / "ems-ng"
+    notes.mkdir(parents=True)
+    (notes / ("RELEASE_NOTES_%s.md" % version)).write_text("notes", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RELEASE_VERSION", version)
+    monkeypatch.setenv("RELEASE_PRERELEASE", flag)
+    monkeypatch.setenv("REPO", "r")
+    scope: dict = {}
+    exec(textwrap.dedent(run), scope)  # noqa: S102 - our own workflow text
+    return scope["payload"]
+
+
+@pytest.mark.parametrize(
+    ("version", "flag", "pre"),
+    [
+        ("1.0.0-beta.5", "auto", True),
+        ("1.0.0-beta.5", "true", True),
+        ("1.0.0", "auto", False),
+        ("1.0.0", "false", False),
+        ("1.0.0", "true", True),
+    ],
+)
+def test_release_payload_flags(version, flag, pre, tmp_path, monkeypatch):
+    payload = _run_release_flags(version, flag, tmp_path, monkeypatch)
+    assert payload["prerelease"] is pre
+    assert payload["make_latest"] == ("false" if pre else "true")
+
+
+@pytest.mark.parametrize(
+    "name", ["suffix guard removed", "suffix guard moved after tag"]
+)
+def test_suffix_guard_mutations_are_detected(name):
+    wf, text = _mutated(MUTATIONS[name])
+    assert check(wf, text) != []
