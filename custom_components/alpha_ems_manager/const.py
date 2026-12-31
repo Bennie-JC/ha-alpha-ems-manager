@@ -3623,6 +3623,11 @@ DEFAULT_DWELL_RUN_SHIFT: Final = False
 #: unchanged either way.
 CONF_FINANCIAL_HOLD_BETWEEN_CHARGES: Final = "financial_hold_between_charges"
 DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES: Final = True
+#: Clamp a financial reserve level to the live SoC at dispatch (#5361).
+#: Default ON (coordinator P0 exception to the default-off rule). Off = the
+#: level decided earlier is written as before.
+CONF_FINANCIAL_CAP_RESERVE_AT_SOC: Final = "financial_cap_reserve_at_soc"
+DEFAULT_FINANCIAL_CAP_RESERVE_AT_SOC: Final = True
 #: Named refusal when no quarter opens (#5100). Default ON, a diagnostic only:
 #: a published executable grid_charge target that covers ``now`` while no quarter
 #: is open is recorded as ``quarter_not_opened`` next to the bare advisory token.

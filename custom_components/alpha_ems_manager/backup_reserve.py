@@ -184,6 +184,40 @@ def financial_write_level(
     return min(wanted, cap), cap
 
 
+def clamp_financial_level_to_soc(
+    level: int,
+    soc_now: float | None,
+    planned_charge_target: float | None,
+    emergency: int | None,
+) -> int:
+    """Lower a financial reserve ``level`` to floor(live SoC) at dispatch (pure).
+
+    A reserve above the SoC makes the inverter grid-charge. The level stays
+    when it is not above floor(``soc_now``), when a planned charge row targets
+    at least that level (that raise protects the charge), or when ``soc_now``
+    is unknown. A lowered level never goes below ``emergency`` or the 10 %
+    inverter floor.
+    """
+    if (
+        not isinstance(soc_now, int | float)
+        or isinstance(soc_now, bool)
+        or not math.isfinite(soc_now)
+    ):
+        return level
+    cap = math.floor(soc_now)
+    if level <= cap:
+        return level
+    if (
+        isinstance(planned_charge_target, int | float)
+        and not isinstance(planned_charge_target, bool)
+        and math.isfinite(planned_charge_target)
+        and level <= planned_charge_target
+    ):
+        return level
+    floor_level = max(cap, device.BACKUP_RESERVE_MIN, emergency or 0)
+    return min(level, floor_level)
+
+
 def financial_level_needs_write(raised: int | None, target: float, soc: float) -> bool:
     """Whether ``target`` at ``soc`` needs a new or changed raise write (pure).
 
@@ -1064,6 +1098,8 @@ class BackupReserveWriter:
         battery_power_kw: float | None = None,
         grid_export_kw: float | None = None,
         ceiling_kw: float | None = None,
+        dispatch_soc_pct: float | None = None,
+        planned_charge_target: float | None = None,
     ) -> None:
         """Run one cycle. Unarmed: compute only. Armed: may write and read back.
 
@@ -1073,6 +1109,11 @@ class BackupReserveWriter:
         ``post_write_peak`` diagnostics field, as does ``grid_export_kw``
         (unsigned, >= 0). The sample cadence is the coordinator cadence, so a
         transient shorter than one cycle may be missed or under-counted.
+
+        ``dispatch_soc_pct`` (#5361) is the SoC read right before the dispatch;
+        when given, a financial level above it is lowered to floor(SoC) before
+        it is judged or written, unless ``planned_charge_target`` (the plan's
+        charge target) covers the level. ``None`` keeps the level as decided.
         """
         self._ceiling_kw = ceiling_kw
         self._fold_post_write_sample(now, battery_power_kw, grid_export_kw)
@@ -1168,6 +1209,13 @@ class BackupReserveWriter:
         target = self.target_pct
         if target is None or self.mismatch:
             return
+        if fin_wins and dispatch_soc_pct is not None:
+            clamped = clamp_financial_level_to_soc(
+                target, dispatch_soc_pct, planned_charge_target, emergency
+            )
+            if clamped != target:
+                target = self.target_pct = clamped
+                self._fin_capped = True
         reference = self._reference_level(ledger)
         if self.armed and reference is None:
             return  # no fresh read-back: read first, never write blind

@@ -255,6 +255,7 @@ from .const import (
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     CONF_FEED_IN_FEE_EUR_KWH,
+    CONF_FINANCIAL_CAP_RESERVE_AT_SOC,
     CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
@@ -394,6 +395,7 @@ from .const import (
     DEFAULT_EXPORT_CAMPAIGN_MIN_KWH,
     DEFAULT_EXPORT_RUNNING_QUARTER_ROW,
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
+    DEFAULT_FINANCIAL_CAP_RESERVE_AT_SOC,
     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_MARGIN_SINGLE_COUNT,
@@ -792,6 +794,7 @@ from .ems.execution.financial_reserve_target import (
     hold_window_seconds,
     next_hold_window,
     next_value_discharge,
+    planned_charge_target,
 )
 from .ems.execution.hold_peak_shadow import HoldPeakAggregator, HoldPeakTracker
 from .ems.execution.mid_peak_shadow import MarginTally, MidPeakTracker, margin_pct
@@ -2459,6 +2462,7 @@ class SourceConfig:
     dwell_run_shift: bool
     #: #5058: hold between two charges writes the held SoC (default on).
     financial_hold_between_charges: bool
+    financial_cap_reserve_at_soc: bool
     #: #5100: name the refusal when a published grid_charge target opens no quarter.
     named_refusal_no_open_quarter: bool
     allow_battery_export: bool
@@ -2789,6 +2793,12 @@ class SourceConfig:
                 value(
                     CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
                     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
+                )
+            ),
+            financial_cap_reserve_at_soc=bool(
+                value(
+                    CONF_FINANCIAL_CAP_RESERVE_AT_SOC,
+                    DEFAULT_FINANCIAL_CAP_RESERVE_AT_SOC,
                 )
             ),
             named_refusal_no_open_quarter=bool(
@@ -5084,6 +5094,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._read_power(self.resolved_entity("grid")),
             self.config.grid_power_sign,
         )
+        # #5361: the SoC at the moment of the dispatch, so a level decided from
+        # an earlier read (pending, restored, or before the read-back) is
+        # clamped to what the battery holds now. Option off: not passed.
+        if getattr(
+            self.config,
+            "financial_cap_reserve_at_soc",
+            DEFAULT_FINANCIAL_CAP_RESERVE_AT_SOC,
+        ):
+            financial = {
+                "dispatch_soc_pct": self._read_soc_percent(),
+                **financial,
+            }
+        else:
+            financial = {
+                k: v for k, v in financial.items() if k != "planned_charge_target"
+            }
         await writer.async_step(
             battery_power_kw=(
                 None if battery_w is None else max(0.0, -battery_w) / 1000
@@ -5529,6 +5555,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "financial_benefit_eur": handover_benefit,
             "charge_ahead": ahead,
             "protects_charge": protects,
+            "planned_charge_target": planned_charge_target(
+                rows, now, getattr(self.config, "battery_capacity_kwh", None)
+            ),
         }
 
     async def _async_backup_reserve_step(self, now: datetime) -> None:

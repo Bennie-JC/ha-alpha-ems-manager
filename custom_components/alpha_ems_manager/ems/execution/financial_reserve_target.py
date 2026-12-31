@@ -348,3 +348,41 @@ def hold_window_protects_charge(rows: Sequence[dict[str, Any]], now: datetime) -
         power = _number(rows[k].get("battery_kw"))
         return power is not None and power > HOLD_EPSILON_KW
     return False
+
+
+def planned_charge_target(
+    rows: Sequence[dict[str, Any]],
+    now: datetime,
+    battery_capacity_kwh: float | None = None,
+) -> int | None:
+    """Highest planned SoC (floored %) of a charge row that protects a raise.
+
+    Looks at charge rows that cover ``now`` or start after it and before the
+    next value discharge; their ``soc_pct`` is the SoC at the end of the row
+    (derived from ``soc_kwh`` and ``battery_capacity_kwh`` when the row has no
+    percentage). ``None`` when no such row has a known SoC.
+    """
+    if now.tzinfo is None:
+        return None
+    discharge = next_value_discharge(rows, now)
+    best: int | None = None
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        start = _instant(row.get("start"))
+        power = _number(row.get("battery_kw"))
+        soc_end = _number(row.get("soc_pct"))
+        kwh = _number(row.get("soc_kwh"))
+        if soc_end is None and kwh is not None and battery_capacity_kwh:
+            soc_end = kwh / battery_capacity_kwh * 100.0
+        if start is None or power is None or soc_end is None:
+            continue
+        if power <= HOLD_EPSILON_KW:
+            continue
+        if start + timedelta(seconds=_DEFAULT_ROW_S) <= now:
+            continue
+        if discharge is not None and start >= discharge:
+            continue
+        level = math.floor(soc_end)
+        best = level if best is None else max(best, level)
+    return best
