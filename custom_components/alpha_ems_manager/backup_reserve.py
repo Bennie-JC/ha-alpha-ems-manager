@@ -86,6 +86,8 @@ FINANCIAL_HOLD_MIN_QUARTERS: Final = 2
 # The last daily plan slot is kept for a hold that is worth it and long enough
 # (or one that protects a planned charge); an unknown benefit does not qualify.
 FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR: Final = 0.10
+# Exit threshold of the last-slot hold hysteresis (option financial_hold_hysteresis).
+FINANCIAL_LAST_SLOT_EXIT_BENEFIT_EUR: Final = 0.05
 FINANCIAL_LAST_SLOT_MIN_QUARTERS: Final = 4
 #: A planned charge cannot start with less SoC headroom than the smaller of its
 #: row energy and this figure; the raise is then kept (#3222).

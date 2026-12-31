@@ -3112,6 +3112,39 @@ async def test_options_advanced_grid_margin_single_count_serialises_and_submits(
 
 
 @pytest.mark.parametrize(
+    "stored",
+    [{}, {"financial_hold_hysteresis": False}],
+)
+async def test_options_advanced_financial_hold_hysteresis_serialises_and_submits(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The option defaults to True, serialises like the frontend and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(f for f in fields if f["name"] == "financial_hold_hysteresis")
+    expected = stored.get("financial_hold_hysteresis", True) is not False
+    assert field["default"] is expected
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["financial_hold_hysteresis"] is expected
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"financial_hold_hysteresis": not expected}
+    )
+    assert setup_integration.options["financial_hold_hysteresis"] is (not expected)
+
+
+@pytest.mark.parametrize(
     "stored", [{}, {"hold_value_cumulative": None}, {"hold_value_cumulative": True}]
 )
 async def test_options_advanced_hold_value_cumulative_serialises_and_submits(

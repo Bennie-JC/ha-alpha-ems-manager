@@ -132,3 +132,9 @@ def test_write_budget_constraint_is_an_unchanged_key() -> None:
 def test_ev_energy_correction_is_a_diagnostics_only_unchanged_key() -> None:
     assert const.CONF_EV_ENERGY_CORRECTION == "ev_energy_correction"
     assert "ev_energy_correction" in UNCHANGED_KEYS
+
+
+def test_financial_hold_hysteresis_is_an_unchanged_key() -> None:
+    assert const.CONF_FINANCIAL_HOLD_HYSTERESIS == "financial_hold_hysteresis"
+    assert "financial_hold_hysteresis" in UNCHANGED_KEYS
+    assert const.DEFAULT_FINANCIAL_HOLD_HYSTERESIS is True

@@ -166,6 +166,7 @@ from .const import (
     CONF_FEED_IN_FEE_EUR_KWH,
     CONF_FINANCIAL_CAP_RESERVE_AT_SOC,
     CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
+    CONF_FINANCIAL_HOLD_HYSTERESIS,
     CONF_FINANCIAL_HOLD_SLOT_PROTECTION,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
@@ -327,6 +328,7 @@ from .const import (
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     DEFAULT_FINANCIAL_CAP_RESERVE_AT_SOC,
     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
+    DEFAULT_FINANCIAL_HOLD_HYSTERESIS,
     DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
@@ -4852,6 +4854,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_FINANCIAL_HOLD_HYSTERESIS,
+                    default=bool(
+                        current(
+                            CONF_FINANCIAL_HOLD_HYSTERESIS,
+                            DEFAULT_FINANCIAL_HOLD_HYSTERESIS,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_GRID_MARGIN_SINGLE_COUNT,
                     default=bool(
                         current(
@@ -5087,6 +5098,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_HOLD_VALUE_CUMULATIVE in user_input:
                     merged[CONF_HOLD_VALUE_CUMULATIVE] = bool(
                         user_input[CONF_HOLD_VALUE_CUMULATIVE]
+                    )
+                if CONF_FINANCIAL_HOLD_HYSTERESIS in user_input:
+                    merged[CONF_FINANCIAL_HOLD_HYSTERESIS] = bool(
+                        user_input[CONF_FINANCIAL_HOLD_HYSTERESIS]
                     )
                 if CONF_GRID_MARGIN_SINGLE_COUNT in user_input:
                     merged[CONF_GRID_MARGIN_SINGLE_COUNT] = bool(
