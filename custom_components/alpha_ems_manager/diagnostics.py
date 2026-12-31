@@ -5075,6 +5075,8 @@ _QUARTER = timedelta(minutes=15)
 BATTERY_FLOW_REGISTER_MAX_DAYS = 31
 #: Newest entries kept in ``battery_flow_register.unrecorded_quarter_list``.
 BATTERY_FLOW_REGISTER_MAX_UNRECORDED = 48
+#: Code for an allocation entry whose ``reason`` is missing or empty.
+LEGACY_NO_REASON = "legacy_no_reason"
 
 
 def _battery_flow_register_block(
@@ -5215,7 +5217,7 @@ def _battery_flow_register_block(
                 seen[start.astimezone(UTC)] = (
                     known,
                     bool(loss_known),
-                    codes or ["unspecified"],
+                    codes or [LEGACY_NO_REASON],
                 )
             day += timedelta(days=1)
         if first is None:
