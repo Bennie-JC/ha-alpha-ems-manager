@@ -110,3 +110,17 @@ def test_exit_threshold_is_below_the_entry_threshold() -> None:
 def test_absent_option_reads_true() -> None:
     cfg = SourceConfig.from_entry(MockConfigEntry(domain=DOMAIN, data={}, options={}))
     assert cfg.financial_hold_hysteresis is True
+
+
+async def test_night_option_off_equals_old_rule(env) -> None:
+    """Option off: decisions, plan rows and writes equal the old rule.
+
+    The old rule is the code path with the option off; the fixture is a worthy
+    night, where the rule must give the same result as the default (on).
+    """
+    base_options = {CONF_PROBE_HUB: "hub", CONF_MANAGED_BACKUP_RESERVE: True}
+    off = await _night_run(env, {**base_options, CONF_FINANCIAL_HOLD_HYSTERESIS: False})
+    assert env.coord._hold_worthy_latch is None
+    on = await _night_run(env, dict(base_options))
+    assert off["writes"], "the night fixture writes the reserve"
+    assert off == on

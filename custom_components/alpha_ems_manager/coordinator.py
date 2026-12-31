@@ -116,6 +116,7 @@ from .backup_reserve import (
     FINANCIAL_CHARGE_PROTECT_HORIZON_S,
     FINANCIAL_HOLD_MIN_BENEFIT_EUR,
     FINANCIAL_HOLD_MIN_QUARTERS,
+    FINANCIAL_LAST_SLOT_EXIT_BENEFIT_EUR,
     FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
     FINANCIAL_LAST_SLOT_MIN_QUARTERS,
     FINANCIAL_MAX_RAISE_S,
@@ -802,6 +803,7 @@ from .ems.execution.financial_reserve_target import (
     planned_charge_target,
 )
 from .ems.execution.hold_peak_shadow import HoldPeakAggregator, HoldPeakTracker
+from .ems.execution.hold_worthy_latch import worthy_with_hysteresis
 from .ems.execution.mid_peak_shadow import MarginTally, MidPeakTracker, margin_pct
 from .ems.execution.room_block import RoomBlockState
 from .ems.execution.translate import (
@@ -4982,6 +4984,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Read-back diagnostics: dead-man alternation steps accepted as landed.
         self._readback_alternation_accepted_count = 0
         self._readback_alternation_accepted: deque[dict[str, Any]] = deque(maxlen=20)
+        #: #5371: window end the financial hold ``worthy`` latch belongs to.
+        self._hold_worthy_latch: datetime | None = None
+        self._hysteresis_held = False
         #: Whether ``_deadman_pending`` was chosen but its write has not landed.
         self._deadman_unlanded = False
         #: Diagnostics only: the last judged write (written/read-back minutes,
@@ -5308,6 +5313,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             self._financial_anchor = None
             self._financial_last = None
+            self._hold_worthy_latch = None
             return {}
         target, until = result
         # While a raise is in place and another charge row follows before the
@@ -5369,6 +5375,25 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and plan_benefit >= FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR
             and hold_window_seconds(rows, now) >= FINANCIAL_LAST_SLOT_MIN_QUARTERS * 900
         )
+        # #5371: hysteresis on the benefit branch (enter 0.10, stay >= 0.05 for
+        # the same window). Runs before the shadow and before the
+        # hold_value_worthy override, which does not latch.
+        self._hysteresis_held = False
+        if getattr(self.config, "financial_hold_hysteresis", False):
+            _was_worthy = worthy
+            worthy, self._hold_worthy_latch = worthy_with_hysteresis(
+                bool(protects),
+                plan_benefit,
+                hold_window_seconds(rows, now)
+                >= FINANCIAL_LAST_SLOT_MIN_QUARTERS * 900,
+                getattr(self, "_hold_worthy_latch", None),
+                until,
+                FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
+                FINANCIAL_LAST_SLOT_EXIT_BENEFIT_EUR,
+            )
+            self._hysteresis_held = bool(worthy and not _was_worthy)
+        else:
+            self._hold_worthy_latch = None
         _held_old, _held_corrected = _holding_values(self)
         _option_on = bool(getattr(self.config, "hold_value_cumulative", False))
         _held_value = _holding_value(self)
@@ -5394,6 +5419,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _held_corrected,
             _option_on,
         )
+        if getattr(self.config, "financial_hold_hysteresis", False):
+            observation["worthy"] = worthy
         if self.config.hold_value_worthy and observation["would_be_worthy"]:
             # Option on: a hold with a real hold value may take the last slot.
             # The daily cap, the spacing and the flash limits are not touched.
@@ -7447,6 +7474,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 outcome=outcome,
                 reason=reason,
             )
+            decision["hysteresis_held"] = bool(getattr(self, "_hysteresis_held", False))
             key = hgc.day_key(now, dt_util.get_default_time_zone())
             record = store.days.get(key) or hgc.new_day(key)
             passive = outcome in (
