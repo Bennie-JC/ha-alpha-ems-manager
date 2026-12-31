@@ -74,6 +74,9 @@ def _validate(raw: Any) -> dict[str, Any]:
     alignment = raw.get("load_alignment")
     if isinstance(alignment, dict):  # additive section: malformed resets, never blocks
         doc["load_alignment"] = alignment
+    since = raw.get("load_since_install")
+    if isinstance(since, dict):  # additive section: malformed resets, never blocks
+        doc["load_since_install"] = since
     raise_doc = raw.get("reserve_raise")
     if isinstance(raise_doc, dict):  # additive section: malformed resets, never blocks
         doc["reserve_raise"] = raise_doc

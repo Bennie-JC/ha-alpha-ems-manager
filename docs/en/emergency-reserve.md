@@ -134,6 +134,10 @@ All fields are on the **Emergency backup reserve** options page (menu entry *Eme
 
 Targets must not decrease from normal up to announced; otherwise the form shows an error.
 
+### Keeping a raise through an adjacent hold
+
+With the option `financial_keep_adjacent_hold` (off by default), a financial raise is not ended when the plan row covering now is not a hold but the plan holds again within the next quarter. The raise stays at its level, so no end write is spent and no 15-minute interval wait delays the next raise. The kept raise still ends at the 12-hour limit, when the SoC falls below the raised level, or when a discharge row comes first. A next hold more than one quarter away ends the raise as before. The writer gates (15 minutes apart, daily cap, last-slot rule) and the 10 % inverter cutoff are untouched.
+
 ## Sensors
 
 Eight optional sensors show the state of the feature. Entity ids below use the placeholder

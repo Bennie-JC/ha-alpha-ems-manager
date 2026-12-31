@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.121] - 2026-12-31
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.121.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.121.md). Publish as a full release (Latest) with `prerelease` false.
+
+### Fixed
+
+- Diagnostics `backup_reserve.unprotected_valuable_hold` stays inactive when a fresh reserve readback already covers the hold; the cover is judged by the floor of the SoC only, not by the target comparison (#5389, closes #5386).
+- Load forecast metric `since_install`: fixed start at 2027-01-02 local time and restart-safe state, so a restart no longer resets the window (#5393, closes #5390).
+
+### Added
+
+- Option `financial_keep_adjacent_hold` (new, OFF by default): when the plan row covering now is no longer a hold but the plan holds again within the next quarter, the financial reserve stays at the hold level. No `financial_end` is written, so there is no 15-minute interval wait before the next raise and the backup reserve does not fall back to the winter reserve in between. Writer gates (interval, daily cap, last slot, end write) are unchanged; with the option off nothing changes (#5387, #5388).
+- Rollback criteria (D-0552): on 31 Dec 2026 and 1 Jan 2027 a load forecast deviation above 20 percent is not a trigger for an automatic rollback to 119, because the holidays distort consumption. The criteria for real faults (exceptions, sensors, execution) apply from installation (D-0579, #5391, #5392). [shadow]
+
 ## [1.0.0-beta.120]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.120.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.120.md). Publish as a full release (Latest) with `prerelease` false.
@@ -14,6 +28,7 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.120.md`](docs/ems-ng/
 
 ### Added
 
+- Option `holiday_period_day_type` (default off, advanced options): 24 Dec to 1 Jan as its own forecast day type, learned from earlier year-end days; the advanced form now also stores this key as False on submit (#5297). [off by default]
 - Diagnostics: `backup_reserve.unprotected_valuable_hold` (`active`, `hold_value_eur`, `reason`, `since`) is active when a current hold worth at least EUR 0.10 was refused for lack of a write slot (`hold_budget_spent`, `hold_last_slot_reserved`, `pending_daily_cap`). Display only: no behaviour change and no notification.
 - Diagnostics: expose backup_reserve.unprotected_valuable_hold when a hold worth >= EUR 0.10 was refused for lack of a write slot (PR #5382)
 - Learning journal: record each execution or planning deviation with class, cause, EUR effect and correction reference (record only) (PR #5380) [shadow]
@@ -221,7 +236,6 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.118.md`](docs/ems-ng/
 ### Added
 
 - Option `weather_load_add_back_flex` (default off): the weather load path adds back unmodelled flex roles; built only when the P-2488 test proves a missing load (#5000). [off by default]
-- Option `holiday_period_day_type` (default off, advanced options): 24 Dec to 1 Jan as its own forecast day type, learned from earlier year-end days; the advanced form now also stores this key as False on submit (#5297). [off by default]
 - Option `hold_value_cumulative` (default off): cap the deliverable energy of a hold run cumulatively; old and corrected value side by side (#5024). [off by default]
 - Option `export_campaign_min_kwh` (default 0.0 = off): publish an export campaign only for a run of export quarters contiguous in time whose battery AC energy reaches the minimum; export rows separated by a self-consume quarter are separate runs (#5171). New key in the `advanced` options form: its default 0.0 is frozen on the installation when that form is submitted. [off by default]
 - Option `dispatch_readback_settle` (default off): optional short wait before the stage-two dispatch read-back (#5078, merged as PR #5081). [off by default]

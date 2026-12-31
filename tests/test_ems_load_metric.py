@@ -562,3 +562,18 @@ def test_since_install_zero_actual_has_no_percentages():
     block = build_since_install(_since_rows(3, actual=0.0), "v", _T0)
     assert block["bias_pct"] is None and block["mae_pct_of_mean"] is None
     assert block["mae_kwh"] == 0.3
+
+
+def test_since_install_start_is_local_midnight_as_utc():
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
+        since_install_start,
+    )
+
+    ams = since_install_start(ZoneInfo("Europe/Amsterdam"))
+    assert ams == datetime(2027, 1, 1, 23, 0, tzinfo=UTC)
+    assert ams.isoformat() == "2027-01-01T23:00:00+00:00"
+    ny = since_install_start(ZoneInfo("America/New_York"))
+    assert ny == datetime(2027, 1, 2, 5, 0, tzinfo=UTC)
+    assert ny != ams
