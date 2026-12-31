@@ -426,6 +426,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "financial_hold_between_charges",
         "financial_hold_slot_protection",
         "financial_raise_min_benefit_floor",
+        "financial_keep_adjacent_hold",
         "financial_cap_reserve_at_soc",
         "named_refusal_no_open_quarter",
         "battery_investment_eur",

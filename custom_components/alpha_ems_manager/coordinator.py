@@ -260,6 +260,7 @@ from .const import (
     CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
     CONF_FINANCIAL_HOLD_HYSTERESIS,
     CONF_FINANCIAL_HOLD_SLOT_PROTECTION,
+    CONF_FINANCIAL_KEEP_ADJACENT_HOLD,
     CONF_FINANCIAL_RAISE_MIN_BENEFIT_FLOOR,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
@@ -403,6 +404,7 @@ from .const import (
     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
     DEFAULT_FINANCIAL_HOLD_HYSTERESIS,
     DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
+    DEFAULT_FINANCIAL_KEEP_ADJACENT_HOLD,
     DEFAULT_FINANCIAL_RAISE_MIN_BENEFIT_FLOOR,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_MARGIN_SINGLE_COUNT,
@@ -2328,6 +2330,43 @@ def _financial_keep_for_charge(
     }
 
 
+def _financial_keep_for_adjacent_hold(
+    coordinator: Any, rows: list[dict[str, Any]], soc: float | None, now: datetime
+) -> dict[str, Any]:
+    """Keep the raise through a gap before an adjacent hold (#5387).
+
+    Only with the option on, a raise in place (anchor and remembered target
+    whose end is the start of the gap row, so at most one quarter ago),
+    ``floor(soc) >= target`` and a next hold window that starts within one plan
+    quarter. No end is then written and no interval wait precedes the next
+    raise. Bounded by the 12 h cap; nothing is reset.
+    """
+    if not getattr(coordinator.config, "financial_keep_adjacent_hold", False):
+        return {}
+    last = getattr(coordinator, "_financial_last", None)
+    anchor = getattr(coordinator, "_financial_anchor", None)
+    if last is None or anchor is None or soc is None:
+        return {}
+    target, last_until = last
+    cap = anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
+    if (
+        last_until + timedelta(seconds=900) <= now
+        or cap <= now
+        or math.floor(soc) < target
+    ):
+        return {}
+    window = next_hold_window(rows, now, FINANCIAL_MAX_RAISE_S)
+    if window is None or window[0] - now > timedelta(seconds=900) or window[0] >= cap:
+        return {}
+    kept_until = min(window[1], cap)
+    coordinator._financial_last = (target, kept_until)
+    return {
+        "financial_target": float(target),
+        "financial_until": time.monotonic() + (kept_until - now).total_seconds(),
+        "soc_pct": soc,
+    }
+
+
 def _financial_keep_for_low_benefit_charge(
     coordinator: Any, rows: list[dict[str, Any]], now: datetime
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -2493,6 +2532,8 @@ class SourceConfig:
     financial_hold_slot_protection: bool
     #: #5400: skip a non-protecting raise below EUR 0.10 benefit (default off).
     financial_raise_min_benefit_floor: bool
+    #: #5387: keep a raise through a gap before an adjacent hold (default off).
+    financial_keep_adjacent_hold: bool
     financial_cap_reserve_at_soc: bool
     #: #5100: name the refusal when a published grid_charge target opens no quarter.
     named_refusal_no_open_quarter: bool
@@ -2837,6 +2878,12 @@ class SourceConfig:
                 value(
                     CONF_FINANCIAL_RAISE_MIN_BENEFIT_FLOOR,
                     DEFAULT_FINANCIAL_RAISE_MIN_BENEFIT_FLOOR,
+                )
+            ),
+            financial_keep_adjacent_hold=bool(
+                value(
+                    CONF_FINANCIAL_KEEP_ADJACENT_HOLD,
+                    DEFAULT_FINANCIAL_KEEP_ADJACENT_HOLD,
                 )
             ),
             financial_cap_reserve_at_soc=bool(
@@ -4216,9 +4263,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ems_issued_challenger: dict[datetime, float] = {}
         self._ems_issued_champion: dict[datetime, float] = {}
         # Process start (UTC) and the scored (champion, actual_base) quarters
-        # since then: in memory only, for load_forecast_metric.since_install.
+        # from the fixed since-install start; the ring is restored once from the
+        # runtime store (load_forecast_metric.since_install, diagnostics only).
         self._ems_started_at: datetime = datetime.now(UTC)
         self._ems_since_install: dict[datetime, tuple[float, float]] = {}
+        self._ems_since_install_restored: bool = False
         # Same champion on the legacy basis (flex roles not subtracted): the
         # intraday correction keeps scaling on it so the LP series is unchanged.
         self._ems_issued_champion_legacy: dict[datetime, float] = {}
@@ -5303,6 +5352,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if kept:
                 return kept
             kept, withheld = _financial_keep_for_low_benefit_charge(self, rows, now)
+            if not kept:
+                kept = _financial_keep_for_adjacent_hold(self, rows, soc, now)
+                if kept:
+                    return kept
             if kept:
                 writer = getattr(self, "backup_reserve", None)
                 if writer is not None:

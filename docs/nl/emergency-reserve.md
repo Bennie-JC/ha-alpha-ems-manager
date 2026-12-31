@@ -137,6 +137,10 @@ Alle velden staan op de optiepagina **Noodreserve voor back-up** (menu-item *Noo
 
 De doelen mogen van normaal tot aangekondigd niet dalen; anders toont het formulier een fout.
 
+### Een verhoging vasthouden bij een aansluitende hold
+
+Met de optie `financial_keep_adjacent_hold` (standaard uit) wordt een financiële verhoging niet beëindigd als de planrij van nu geen hold is maar het plan binnen het volgende kwartier weer houdt. De verhoging blijft op haar niveau, zodat er geen eindwrite wordt besteed en geen wacht van 15 minuten de volgende verhoging vertraagt. De vastgehouden verhoging eindigt nog steeds bij de grens van 12 uur, als de SoC onder het verhoogde niveau zakt of als eerst een ontlaadrij komt. Een volgende hold die meer dan een kwartier weg ligt beëindigt de verhoging zoals voorheen. De writerpoorten (15 minuten tussenruimte, daggrens, laatste-slotregel) en de omvormergrens van 10 % blijven ongemoeid.
+
 ## Sensoren
 
 Acht optionele sensoren tonen de toestand van de functie. De entiteit-ids hieronder gebruiken

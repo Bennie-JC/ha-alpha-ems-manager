@@ -135,10 +135,39 @@ def _parse_iso_utc(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
+def _readback_covers_hold(
+    readback_pct: float | None,
+    soc_pct: float | None,
+) -> bool:
+    """Whether a fresh read-back already holds the battery (display only).
+
+    Only the read-back against ``floor(SoC)`` counts, never the writer's
+    ``target_pct``: with a refused hold that is the plain emergency level, so
+    a read-back at it would hide the very alarm this block exists for.
+    """
+    if (
+        isinstance(readback_pct, bool)
+        or not isinstance(readback_pct, (int, float))
+        or not math.isfinite(readback_pct)
+    ):
+        return False
+    if (
+        isinstance(soc_pct, (int, float))
+        and not isinstance(soc_pct, bool)
+        and math.isfinite(soc_pct)
+    ):
+        from .ems.execution.decision import readback_holds_soc
+
+        return readback_holds_soc(readback_pct, soc_pct)
+    return False
+
+
 def derive_unprotected_valuable_hold(
     entries: list[dict[str, Any]],
     now_iso: str | None,
     prior_since: str | None,
+    readback_pct: float | None = None,
+    soc_pct: float | None = None,
 ) -> tuple[dict[str, Any], str | None]:
     """The ``unprotected_valuable_hold`` block and the ``since`` to keep.
 
@@ -149,6 +178,11 @@ def derive_unprotected_valuable_hold(
     keeps its full loss). The largest remaining value supplies value and
     reason; values are never summed and ``valuable_windows`` counts the
     distinct window ends. Pure: no clock of its own, display only.
+
+    A fresh register read-back (``readback_pct``, None when stale or absent)
+    that already holds the battery (at or above ``floor(soc_pct)``) means the
+    hold is physically protected: the block is then inactive with reason
+    ``readback_covers_hold``.
     """
     now = _parse_iso_utc(now_iso)
     best: dict[str, Any] | None = None
@@ -186,6 +220,17 @@ def derive_unprotected_valuable_hold(
                 "active": False,
                 "hold_value_eur": None,
                 "reason": None,
+                "since": None,
+                "valuable_windows": 0,
+            },
+            None,
+        )
+    if _readback_covers_hold(readback_pct, soc_pct):
+        return (
+            {
+                "active": False,
+                "hold_value_eur": None,
+                "reason": "readback_covers_hold",
                 "since": None,
                 "valuable_windows": 0,
             },
@@ -2018,6 +2063,8 @@ class BackupReserveWriter:
             holds,
             now_iso if now_iso is not None else datetime.now(UTC).isoformat(),
             self._valuable_hold_since,
+            self.fresh_readback_pct(),
+            self._last_soc,
         )
         ref = now if now is not None else self._now
         # Clamp at 0: the read-only refresh runs between steps and stamps
