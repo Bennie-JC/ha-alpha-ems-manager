@@ -114,6 +114,7 @@ FIELDS: Final = (
     "battery_charged_total_kwh",
     "gap_counts",
     "error_register",
+    "load_error_drivers",
 )
 #: Fields copied from the sealed finance row (row name -> finance row name).
 _FINANCE_FIELDS: Final = {
@@ -487,6 +488,38 @@ def _error_register(row: dict[str, Any]) -> None:
     row["error_register"] = reg
 
 
+_DRIVER_NUMBERS: Final = (
+    "error_kwh",
+    "actual_kwh",
+    "airco_kwh",
+    "ev_kwh",
+    "boiler_kwh",
+    "deferrable_kwh",
+    "outdoor_mean_c",
+)
+_DRIVER_FLAGS: Final = ("holiday", "absent")
+
+
+def _load_error_drivers(raw: Any) -> dict[str, Any] | None:
+    """Per-day load-error drivers; an unknown part is None, named in ``reasons``."""
+    if not isinstance(raw, Mapping):
+        return None
+    out: dict[str, Any] = {name: _num(raw.get(name)) for name in _DRIVER_NUMBERS}
+    weekday = raw.get("weekday")
+    out["weekday"] = (
+        weekday if isinstance(weekday, int) and not isinstance(weekday, bool) else None
+    )
+    for name in _DRIVER_FLAGS:
+        out[name] = raw.get(name) if isinstance(raw.get(name), bool) else None
+    given = raw.get("reasons") if isinstance(raw.get("reasons"), Mapping) else {}
+    out["reasons"] = {
+        name: _reason(given.get(name) or REASON_NO_SOURCE)
+        for name in (*_DRIVER_NUMBERS, "weekday", *_DRIVER_FLAGS)
+        if out[name] is None
+    }
+    return out
+
+
 def build_decision_row(
     day: str,
     sections: Mapping[str, Any] | None,
@@ -521,6 +554,9 @@ def build_decision_row(
                 if isinstance(v, Mapping)
             }
         _unnecessary_cycles(row, secs, ext)
+        row["load_error_drivers"] = _load_error_drivers(ext.get("load_error_drivers"))
+        if row["load_error_drivers"] is None:
+            row["reasons"]["load_error_drivers"] = REASON_NO_SOURCE
         _error_register(row)
         for name in _EXTERNAL_FIELDS:
             value = ext.get(name)

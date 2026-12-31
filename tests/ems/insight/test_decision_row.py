@@ -529,3 +529,37 @@ def test_day_without_cycle_data_keeps_no_source() -> None:
         assert row["unnecessary_cycle_kwh"] is None
         assert row["reasons"]["unnecessary_cycle_kwh"] == "no_source"
         assert row["error_register"]["d"]["source"] == "no_source"
+
+
+# --- load_error_drivers (#5127) ---------------------------------------------
+
+
+def test_load_error_drivers_missing_decodes_to_none() -> None:
+    """AC-5: a stored row from before the field decodes with None."""
+    row = _full()
+    row.pop("load_error_drivers", None)
+    assert dr.decode_row(row)["load_error_drivers"] is None
+    assert "load_error_drivers" in dr.FIELDS
+
+
+def test_load_error_drivers_unknown_parts_are_none_with_reason() -> None:
+    """AC-1: unknown parts are None (never 0) with a reason."""
+    ext = {
+        **EXTERNAL,
+        "load_error_drivers": {
+            "error_kwh": 2.0,
+            "actual_kwh": 10.0,
+            "weekday": 2,
+            "holiday": False,
+            "airco_kwh": 1.5,
+        },
+    }
+    row = dr.build_decision_row("2026-03-02", _sections(), FINANCE, ext)
+    drv = row["load_error_drivers"]
+    assert drv["airco_kwh"] == 1.5 and drv["error_kwh"] == 2.0
+    assert drv["ev_kwh"] is None and drv["absent"] is None
+    assert drv["reasons"]["ev_kwh"] == drv["reasons"]["absent"] == "no_source"
+    assert "airco_kwh" not in drv["reasons"]
+    assert dr.decode_row(json.loads(json.dumps(row)))["load_error_drivers"] == drv
+    none = dr.build_decision_row("2026-03-02", _sections(), FINANCE, EXTERNAL)
+    assert none["load_error_drivers"] is None

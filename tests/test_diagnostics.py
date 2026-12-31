@@ -7411,12 +7411,13 @@ def test_decision_row_key_set_pins_the_charged_total() -> None:
     from custom_components.alpha_ems_manager.ems.insight import decision_row as dr
 
     assert dr.SCHEMA == 7
-    assert dr.FIELDS[-3:] == (
+    assert dr.FIELDS[-4:] == (
         "battery_charged_total_kwh",
         "gap_counts",
         "error_register",
+        "load_error_drivers",
     )
-    assert len(dr.FIELDS) == len(set(dr.FIELDS)) == 40
+    assert len(dr.FIELDS) == len(set(dr.FIELDS)) == 41
 
 
 def test_start_refused_gap_record_key_set_and_ring_size_are_pinned() -> None:

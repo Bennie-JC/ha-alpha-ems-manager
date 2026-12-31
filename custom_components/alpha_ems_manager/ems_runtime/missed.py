@@ -12,6 +12,7 @@ import math
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from functools import partial
+from types import SimpleNamespace
 from typing import Any
 
 from homeassistant.util import dt as dt_util
@@ -78,7 +79,9 @@ from ..ems_insight_inputs import (
 from ..metrics import window_from_summaries
 from ..pv_forecast import pv_error_metrics
 from ..storage import interval_start_utc
+from ..storage_reader import learned_days
 from .finance_regime import regime_of as finance_regime_of
+from .learned import flex_shadow_days
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -386,6 +389,72 @@ def complete_finance_row(coord: Any, day: date | str, *, repair: bool = False) -
         return False
 
 
+def _load_error_drivers(
+    coord: Any, day: date, predicted: float, actual: float
+) -> dict[str, Any]:
+    """Drivers of the day's load forecast error; record only, never raises.
+
+    Energy per role comes from the learning day record (``role_kwh`` and ``ev``),
+    the same history the airco and EV expectation sensors read. A part without a
+    source is ``None`` with a reason, never 0.
+    """
+    from ..ems.forecast.holidays import is_dutch_public_holiday
+
+    reasons: dict[str, str] = {}
+    out: dict[str, Any] = {
+        "error_kwh": round(predicted - actual, 4),
+        "actual_kwh": round(actual, 4),
+        "weekday": day.weekday(),
+        "holiday": is_dutch_public_holiday(day),
+        "reasons": reasons,
+    }
+    record = None
+    try:
+        record = next((r for r in learned_days(coord) if r.day == day), None)
+    except Exception:
+        _LOGGER.debug("Learning day of %s not read", day, exc_info=True)
+
+    def total(series: Any) -> float | None:
+        vals = [v for v in (series or ()) if isinstance(v, (int, float))]
+        return round(math.fsum(vals), 4) if vals else None
+
+    sources = {
+        "airco_kwh": lambda: record.role_kwh.get("airco"),
+        "boiler_kwh": lambda: record.role_kwh.get("boiler"),
+        "deferrable_kwh": lambda: record.role_kwh.get("deferrable"),
+        "ev_kwh": lambda: record.ev,
+    }
+    for key, pick in sources.items():
+        out[key] = total(pick()) if record is not None else None
+        if out[key] is None:
+            reasons[key] = "no_record" if record is None else "no_role_series"
+    out["absent"] = None
+    try:
+        for row in flex_shadow_days(coord):
+            if row.get("day") == day.isoformat() and isinstance(
+                row.get("absence_flag"), bool
+            ):
+                out["absent"] = row["absence_flag"]
+    except Exception:
+        _LOGGER.debug("Absence flag of %s not read", day, exc_info=True)
+    if out["absent"] is None:
+        reasons["absent"] = "no_shadow_row"
+    out["outdoor_mean_c"] = None
+    try:
+        from ..ems_runner import _day_mean_temps
+
+        if record is not None:
+            view = SimpleNamespace(
+                today=day + timedelta(days=1), tz=dt_util.DEFAULT_TIME_ZONE
+            )
+            out["outdoor_mean_c"] = _day_mean_temps(coord, [record], view).get(day)
+    except Exception:
+        _LOGGER.debug("Outdoor mean of %s not read", day, exc_info=True)
+    if out["outdoor_mean_c"] is None:
+        reasons["outdoor_mean_c"] = "no_source"
+    return out
+
+
 def _decision_external(coord: Any, day: date) -> dict[str, Any]:
     """Bias, WAPE and regime of ``day`` from the stored forecast history."""
     out: dict[str, Any] = {"regime": _regime_of(day)}
@@ -411,6 +480,10 @@ def _decision_external(coord: Any, day: date) -> dict[str, Any]:
                     2,
                 )
             out["load_forecast_wape_pct"] = window.wape_percent
+            if window.actual_kwh is not None and window.predicted_kwh is not None:
+                out["load_error_drivers"] = _load_error_drivers(
+                    coord, day, window.predicted_kwh, window.actual_kwh
+                )
     except Exception:
         _LOGGER.debug("Load forecast error of %s not read", day, exc_info=True)
     try:
