@@ -1251,3 +1251,7 @@ Het blok vergelijkt, alleen lezen, de oude hold-waarde (som van de per-kwartier-
 ## Waarom is een kleine netlading bij een bijna volle accu niet gepland?
 
 **Waarom staat een geplande netlaadkwartier als hold met `grid_charge_below_headroom`?** Met de optie `plan_rows_suppress_charge_near_full` aan (pagina *Regelmodus en toestemmingen*; Mode: off by default) maken de planreeks (`lp_series`-rijen, veld `reason`) en de gepubliceerde rijen van een grid_charge-rij van hoogstens 0,5 kWh een hold zolang de ruimte in de accu 1,0 kWh of minder is, en houden dat vol tot 1,25 kWh. Met de optie uit komt deze reden nooit voor.
+
+## Welke invoer gebruikte het EV-plan? (`ev_plan_inputs`-blok)
+
+`ev_plan_inputs.days` toont, nieuwste eerst, per plandag een record (de laatste 7 dagen, in het geheugen): `audi_soc_pct`, `plugged_in`, `wanted_soc_pct`, `available_min` en `learned_avg_kwh`. Elk heeft `value`, `source` en `reason`. Ontbrekende invoer heeft `value` null, `source` `none` en een benoemde `reason` (bijvoorbeeld `soc_unavailable`, `no_soc_entity`, `plug_state_unknown`, `no_learned_sessions` of de planreden); nooit 0. `learned_avg_kwh` (bron `ev_sessions`) is het geleerde gemiddelde dagverbruik, alleen ter vergelijking vastgelegd: het bepaalt nooit de geplande EV-lading (`learned_average_leads` is in het uitgevoerde plan altijd false). `days_recorded` telt de dagen. Alleen rapportage: geen plan-, batterij- of laadpaalgedrag gebruikt het.

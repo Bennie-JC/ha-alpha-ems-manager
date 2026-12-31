@@ -105,6 +105,7 @@ from .ems.emergency_reserve.runtime import (
 )
 from .ems.ev.const import CONF_EV_GRID_IMPORT_LIMIT_KW
 from .ems.ev.exit_checks import build_shadow_exit_checks
+from .ems.ev.input_record import summarise as ev_input_summary
 from .ems.ev.plan_compare import start_plan_summary
 from .ems.ev.switch_over import build_switch_over
 from .ems.execution.decision import QuarterDecision, effective_hold_label
@@ -7251,6 +7252,9 @@ async def async_get_config_entry_diagnostics(
             "cop_status": _cop_status(coordinator),
         }
     report["ev_sessions"] = _ev_sessions_block(coordinator)
+    report["ev_plan_inputs"] = ev_input_summary(
+        getattr(getattr(coordinator, "ems_shadow", None), "ev_input_days", None)
+    )
     learned = getattr(coordinator, "ems_learned", None)
     gate = read_gate(learned) if isinstance(learned, LearnedState) else None
     if gate is not None:
