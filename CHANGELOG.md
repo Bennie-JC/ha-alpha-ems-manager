@@ -99,6 +99,7 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.118.md`](docs/ems-ng/
 ### Added
 
 - Option `weather_load_add_back_flex` (default off): the weather load path adds back unmodelled flex roles; built only when the P-2488 test proves a missing load (#5000). [off by default]
+- Option `holiday_period_day_type` (default off, advanced options): 24 Dec to 1 Jan as its own forecast day type, learned from earlier year-end days; the advanced form now also stores this key as False on submit (#5297). [off by default]
 - Option `hold_value_cumulative` (default off): cap the deliverable energy of a hold run cumulatively; old and corrected value side by side (#5024). [off by default]
 - Option `export_campaign_min_kwh` (default 0.0 = off): publish an export campaign only for a run of export quarters contiguous in time whose battery AC energy reaches the minimum; export rows separated by a self-consume quarter are separate runs (#5171). New key in the `advanced` options form: its default 0.0 is frozen on the installation when that form is submitted. [off by default]
 - Option `dispatch_readback_settle` (default off): optional short wait before the stage-two dispatch read-back (#5078, merged as PR #5081). [off by default]
