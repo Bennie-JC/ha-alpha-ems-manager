@@ -182,16 +182,27 @@ def derive_unprotected_valuable_hold(
     A fresh register read-back (``readback_pct``, None when stale or absent)
     that already holds the battery (at or above ``floor(soc_pct)``) means the
     hold is physically protected: the block is then inactive with reason
-    ``readback_covers_hold``.
+    ``readback_covers_hold``. When nothing is active but a current entry has an
+    unknown window value (``estimated_loss_reason`` ``benefit_unknown``), the
+    block is inactive with reason ``window_value_unknown``, also when the
+    read-back covers the hold; no stored amount is ever shown for it.
     """
     now = _parse_iso_utc(now_iso)
     best: dict[str, Any] | None = None
     best_value = 0.0
     windows: set[datetime] = set()
+    unknown_window = False
     if now is not None:
         for entry in entries:
             loss = entry.get("estimated_loss_eur")
             until = _parse_iso_utc(entry.get("window_until"))
+            if (
+                entry.get("reason") in UNPROTECTED_VALUABLE_HOLD_REASONS
+                and entry.get("estimated_loss_reason") == "benefit_unknown"
+                and until is not None
+                and until > now
+            ):
+                unknown_window = True
             if (
                 entry.get("reason") not in UNPROTECTED_VALUABLE_HOLD_REASONS
                 or not isinstance(loss, (int, float))
@@ -219,7 +230,7 @@ def derive_unprotected_valuable_hold(
             {
                 "active": False,
                 "hold_value_eur": None,
-                "reason": None,
+                "reason": "window_value_unknown" if unknown_window else None,
                 "since": None,
                 "valuable_windows": 0,
             },
