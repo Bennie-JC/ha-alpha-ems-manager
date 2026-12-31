@@ -4244,7 +4244,12 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     )
     block["six_figures"] = six_figures(decoded, regime_of, today=dt_util.now().date())
     block["utilisation"] = _utilisation_block(rows)
-    block["recurring_faults"] = recurring_faults(decoded)
+    gaps_by_day: dict[str, Any] = {}
+    with contextlib.suppress(Exception):
+        for drow in coordinator.decision_day_store.rows():
+            if isinstance(drow, dict) and isinstance(drow.get("gap_counts"), dict):
+                gaps_by_day[str(drow.get("date"))] = drow["gap_counts"]
+    block["recurring_faults"] = recurring_faults(decoded, gaps_by_day=gaps_by_day)
     return block
 
 
