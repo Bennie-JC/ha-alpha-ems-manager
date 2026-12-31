@@ -250,3 +250,143 @@ def test_unclassified_reason_codes_sum_to_days_and_known_causes_unchanged() -> N
         "annualised_eur": 91.25,
         "flagged": True,
     }
+
+
+# --- fix register (#5125) ---
+
+import pytest  # noqa: E402
+
+from custom_components.alpha_ems_manager.ems.insight.recurring_faults import (  # noqa: E402
+    GAP_CAUSE_MAP,
+    fix_register_report,
+    gap_cause,
+)
+
+_FIX = [
+    {
+        "fix_id": "f1",
+        "version": "1.0.0",
+        "cause": "not_executed",
+        "start_day": "2026-12-15",
+    }
+]
+
+
+def _span(first: date, n: int, cause_days=(), cause="not_executed"):
+    from datetime import timedelta
+
+    out = []
+    for i in range(n):
+        d = first + timedelta(days=i)
+        out.append(_day(d.isoformat(), {cause: 0.3} if i in cause_days else None))
+    return out
+
+
+def _report(before_hits, after_hits, after_n=14, before_n=14):
+    days = _span(date(2026, 12, 1), before_n, before_hits) + _span(
+        date(2026, 12, 15), after_n, after_hits
+    )
+    return fix_register_report(days, register=_FIX)["fix_register"][0]
+
+
+def test_cause_before_and_absent_after_is_reduced_with_both_frequencies() -> None:
+    e = _report(before_hits=(0, 3, 6, 9), after_hits=())
+    assert e["verdict"] == "reduced"
+    assert e["before"] == {"days_with_cause": 4, "days_known": 14}
+    assert e["after"] == {"days_with_cause": 0, "days_known": 14}
+    assert e["return"] is False
+
+
+@pytest.mark.parametrize(
+    ("kind", "expected"),
+    [
+        ("charge_not_started", "not_commanded"),
+        ("start_refused", "not_commanded"),
+        ("export_not_armed", "not_commanded"),
+        ("quarter_not_opened", "not_commanded"),
+        ("early_stop", "not_executed"),
+        ("campaign_end", None),
+        ("restored_run", None),
+        ("tick_return", None),
+        ("booking_skip", None),
+    ],
+)
+def test_gap_kind_maps_to_cause_or_is_unmapped(kind, expected) -> None:
+    assert gap_cause(kind, "any_reason") == expected
+    out = fix_register_report(
+        [], gaps_by_day={"2026-12-20": {kind: {"r": 2}}}, register=[]
+    )
+    assert out["unmapped_gaps"] == (0 if expected else 2)
+
+
+def test_gap_map_only_uses_known_causes_and_override_wins() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.day_history import (
+        FAULT_CAUSES,
+    )
+
+    assert set(GAP_CAUSE_MAP.values()) <= set(FAULT_CAUSES)
+    assert (
+        gap_cause("early_stop", "x", {("early_stop", "x"): "hold_leak"}) == "hold_leak"
+    )
+    assert (
+        gap_cause("early_stop", "y", {("early_stop", "x"): "hold_leak"})
+        == "not_executed"
+    )
+
+
+def test_unmapped_gap_creates_no_cause_and_gap_days_count_as_known() -> None:
+    gaps = {f"2026-12-{d:02d}": {"early_stop": {"r": 1}} for d in range(1, 29)}
+    gaps["2026-12-20"] = {"campaign_end": {"r": 3}}
+    out = fix_register_report([], gaps_by_day=gaps, register=_FIX)
+    e = out["fix_register"][0]
+    assert out["unmapped_gaps"] == 3
+    assert e["before"]["days_with_cause"] == 14
+    assert e["after"]["days_with_cause"] == 13  # the campaign_end day is no cause
+
+
+def test_two_days_in_first_seven_after_fix_flags_return() -> None:
+    e = _report(before_hits=(0, 1, 2, 3, 4, 5), after_hits=(2, 6))
+    assert e["return"] is True
+    assert (
+        _report((0, 1, 2), after_hits=(2, 7))["return"] is False
+    )  # 2nd hit past day 7
+    assert _report((0, 1, 2), after_hits=(2,))["return"] is False
+
+
+def test_too_few_days_gives_insufficient_days_not_a_verdict() -> None:
+    e = _report(before_hits=(0, 1), after_hits=(0, 1), after_n=6)
+    assert e["verdict"] == "insufficient_days"
+    assert e["return"] is None
+    e = _report(before_hits=(0, 1), after_hits=(), before_n=6)
+    assert e["verdict"] == "insufficient_days"
+
+
+def test_output_without_register_entry_keeps_existing_keys() -> None:
+    days = [
+        _day("2026-12-09", {"not_executed": 0.4}),
+        _day("2026-12-10", {"not_executed": 0.5}),
+    ]
+    out = recurring_faults(days)
+    assert out["fix_register"] == [] and out["unmapped_gaps"] == 0
+    legacy = {
+        k: v for k, v in out.items() if k not in ("fix_register", "unmapped_gaps")
+    }
+    assert set(legacy) == {
+        "window_days",
+        "min_days",
+        "days_in_window",
+        "days_unknown",
+        "causes",
+        "reason",
+    }
+    assert legacy["causes"][0]["flagged"] is True
+
+
+def test_register_through_recurring_faults_with_gaps(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager.ems.insight import recurring_faults as rf
+
+    monkeypatch.setattr(rf, "FIX_REGISTER", tuple(_FIX))
+    gaps = {f"2026-12-{d:02d}": {"early_stop": {"r": 1}} for d in range(1, 15)}
+    gaps.update({f"2026-12-{d:02d}": {} for d in range(15, 29)})
+    out = recurring_faults([], gaps_by_day=gaps)
+    assert out["fix_register"][0]["verdict"] == "reduced"

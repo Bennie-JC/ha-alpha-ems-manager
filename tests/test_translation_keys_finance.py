@@ -108,6 +108,8 @@ EXPECTED_KEYS: tuple[str, ...] = (
     "entity.sensor.payback_battery.name",
     "entity.sensor.payback_boiler.name",
     "entity.sensor.payback_pv.name",
+    "entity.sensor.payback_boiler.state.not_applicable_shadow",
+    "entity.sensor.payback_heat_pump.state.not_applicable_shadow",
     "entity.sensor.payback_heat_pump.name",
     "entity.sensor.savings_vs_no_battery.name",
     "entity.sensor.savings_vs_self_consumption.name",

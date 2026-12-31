@@ -454,6 +454,9 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "financial_writes_remaining",
         "financial_slots_reserved",
         "financial_charge_slots_reserved",
+        "financial_charge_ahead",
+        "financial_protects_charge",
+        "financial_plan_slots",
         "write_log_today",
         "financial_write_summary",
         "financial_target",
@@ -2533,3 +2536,26 @@ def test_hold_skip_loss_is_never_a_false_zero() -> None:
         (None, "benefit_not_positive"),
         (None, "benefit_unknown"),
     ]
+
+
+@pytest.mark.parametrize("charge_ahead", [False, True])
+@pytest.mark.parametrize("protects_charge", [False, True])
+async def test_snapshot_exposes_the_effective_financial_slot_state(
+    hub, armed_constants, charge_ahead, protects_charge
+) -> None:
+    driver = Driver(_writer(hub))
+    await _fin(
+        driver, 20.0, None, charge_ahead=charge_ahead, protects_charge=protects_charge
+    )
+    snap = driver.writer.snapshot()
+    assert snap["financial_charge_ahead"] is charge_ahead
+    assert snap["financial_protects_charge"] is protects_charge
+    assert snap["financial_plan_slots"] == br._financial_plan_slots(
+        charge_ahead, protects_charge
+    )
+    held = charge_ahead and not protects_charge
+    assert snap["financial_plan_slots"] == _OLD_SLOTS - (
+        FINANCIAL_CHARGE_PROTECT_WRITES if held else 0
+    )
+    assert snap["financial_charge_slots_reserved"] == FINANCIAL_CHARGE_PROTECT_WRITES
+    assert snap["financial_slots_reserved"] == FINANCIAL_RESTORE_RESERVED_WRITES
