@@ -147,7 +147,6 @@ from .ems.forecast.load_metric import (
     build_shadow_base_native,
     build_since_install,
     double_count_verdict,
-    since_install_start,
 )
 from .ems.forecast.load_promotion import promotion_status
 from .ems.forecast.pv_cloud_shadow import cloud_shadow_block
@@ -283,7 +282,6 @@ from .ems_runtime.learned import (
     flex_shadow_block,
     load_alignment_rejections,
     load_alignment_rows,
-    restore_since_install,
 )
 from .ems_runtime.load_challenge import LoadScoreDay
 from .ems_runtime.load_models import learned_base_airco_shadow
@@ -478,9 +476,6 @@ def _hold_between_charges_block(coordinator: Any) -> dict[str, Any]:
         "option": bool(getattr(config, "financial_hold_between_charges", True)),
         "slot_protection": bool(
             getattr(config, "financial_hold_slot_protection", True)
-        ),
-        "keep_adjacent_hold": bool(
-            getattr(config, "financial_keep_adjacent_hold", False)
         ),
         "current": dict(view) if isinstance(view, dict) else None,
     }
@@ -7623,11 +7618,10 @@ async def async_get_config_entry_diagnostics(
         alignment_rows
     )
     try:
-        restore_since_install(coordinator)
         report["load_forecast_metric"]["since_install"] = build_since_install(
             dict(getattr(coordinator, "_ems_since_install", None) or {}),
             _manifest_version(coordinator),
-            since_install_start(dt_util.get_default_time_zone()),
+            getattr(coordinator, "_ems_started_at", None),
         )
     except Exception:  # diagnostics never fail on the since-install block
         report["load_forecast_metric"]["since_install"] = None

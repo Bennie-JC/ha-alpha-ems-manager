@@ -3638,12 +3638,6 @@ DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES: Final = True
 #: the behaviour of ``financial_hold_between_charges`` alone.
 CONF_FINANCIAL_HOLD_SLOT_PROTECTION: Final = "financial_hold_slot_protection"
 DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION: Final = True
-#: Keep a financial raise through a gap before an adjacent hold (#5387). When
-#: the row covering now is no longer a hold but the plan holds again within the
-#: next quarter, the raise stays at its level: no end write, so no 15 minute
-#: interval wait before the next raise. Default OFF: off is the old behaviour.
-CONF_FINANCIAL_KEEP_ADJACENT_HOLD: Final = "financial_keep_adjacent_hold"
-DEFAULT_FINANCIAL_KEEP_ADJACENT_HOLD: Final = False
 #: Clamp a financial reserve level to the live SoC at dispatch (#5361).
 #: Default ON (coordinator P0 exception to the default-off rule). Off = the
 #: level decided earlier is written as before.

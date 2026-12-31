@@ -33,15 +33,6 @@ These options are on unless you set them off; each is a P0 fix or a coordinator 
 - 10 diagnostics-level sensors are disabled by default for new installs (#5356); the sensor registry is not changed for existing installs.
 - Record-only additions: learning journal, deviation journal, day-part solar error, load error by driver, and the `backup_reserve.unprotected_valuable_hold` diagnostics. See the changelog for the full list.
 
-## Diagnostics and display changes
-
-- `grid_margin_single_count` (PR #5351): counts the grid-charge margin once. Default False (`DEFAULT_GRID_MARGIN_SINGLE_COUNT`); with the option off the plan is not changed.
-- `execution_stop_on_live_hold` (PR #5374): not a new option. It shipped in beta.114 and is unchanged, default False (`DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD`). beta.120 only adds a scenario test that a running charge is stopped within one tick when the plan turns hold.
-- Load forecast bias (PR #5325): a base-load-basis bias is published next to the current one, and the current figure is labelled 'including flexible consumers'.
-- `load_forecast_metric.since_install` (PR #5300): a new diagnostics block that judges the load forecast over the first 24 h after an install.
-- Planned power (PR #5372): the planned-power display follows the executing target through the quarter tail and while a command runs.
-- Diagnostics `sensor_states` (PR #5332): only sensors that setup actually created are reported, so three false fault entries are gone.
-
 ## Release gates 7-11
 
 These lines are checked by the release workflow (see [`RELEASE_READINESS.md`](RELEASE_READINESS.md)). The proof is synthetic, not live proof; 2027 items stay synthetic until proven on live data.

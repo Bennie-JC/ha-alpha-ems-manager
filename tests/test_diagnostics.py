@@ -7548,13 +7548,7 @@ async def test_diagnostics_show_remembered_and_held_floor_side_by_side(
     block = payload["execution"]["hold_between_charges"]
     assert block["option"] is True
     assert block["slot_protection"] is True  # #5363: the option defaults on
-    assert set(block) == {
-        "option",
-        "slot_protection",
-        "keep_adjacent_hold",
-        "current",
-    }
-    assert block["keep_adjacent_hold"] is False
+    assert set(block) == {"option", "slot_protection", "current"}
     assert block["current"]["slot_protection"] is False
     assert block["current"]["remembered_floor"] == 45
     assert block["current"]["held_floor"] == 59

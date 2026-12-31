@@ -78,11 +78,7 @@ from ..ems.forecast.inverter_profiles import (
 )
 from ..ems.forecast.load import BiasCorrectedLoadForecaster
 from ..ems.forecast.load_components import ComponentBias
-from ..ems.forecast.load_metric import (
-    REJECTION_REASONS,
-    min_quarters_for_day,
-    since_install_start,
-)
+from ..ems.forecast.load_metric import REJECTION_REASONS, min_quarters_for_day
 from ..ems.forecast.score import score
 from ..ems.forecast.thermal import DEFAULT_COP_COOLING, DEFAULT_COP_HEATING
 from ..ems.forecast.types import ForecastSeries
@@ -1682,87 +1678,22 @@ def _remember_intraday(
 SINCE_INSTALL_MAX_QUARTERS = 672
 
 
-#: Runtime store section holding the scored since-install quarters.
-SINCE_INSTALL_KEY = "load_since_install"
-
-
-def restore_since_install(coord: Any) -> dict[datetime, tuple[float, float]]:
-    """The since-install ring, restored from the runtime store once; never raises."""
-    ring = getattr(coord, "_ems_since_install", None)
-    if ring is None:
-        ring = coord._ems_since_install = {}
-    if getattr(coord, "_ems_since_install_restored", False):
-        return ring
-    coord._ems_since_install_restored = True
-    try:
-        store = getattr(coord, "runtime_store", None)
-        stored = store.get(SINCE_INSTALL_KEY) if store is not None else None
-        rows = stored.get("rows") if isinstance(stored, dict) else None
-        if not isinstance(rows, list):
-            return ring
-        restored: dict[datetime, tuple[float, float]] = {}
-        for row in rows:
-            try:
-                start_iso, champion, actual = row
-                if not isinstance(start_iso, str):
-                    continue
-                start = datetime.fromisoformat(start_iso)
-                if start.tzinfo is None:
-                    continue
-                if any(
-                    isinstance(v, bool)
-                    or not isinstance(v, (int, float))
-                    or not math.isfinite(v)
-                    for v in (champion, actual)
-                ):
-                    continue
-                restored[start.astimezone(UTC)] = (float(champion), float(actual))
-            except (TypeError, ValueError):
-                continue
-        for start, pair in restored.items():
-            ring.setdefault(start, pair)
-        while len(ring) > SINCE_INSTALL_MAX_QUARTERS:
-            del ring[min(ring)]
-    except Exception as err:
-        _LOGGER.debug("since-install restore failed (%s: %s)", type(err).__name__, err)
-    return ring
-
-
-def _persist_since_install(
-    coord: Any, ring: dict[datetime, tuple[float, float]]
-) -> None:
-    store = getattr(coord, "runtime_store", None)
-    if store is None:
-        return
-    try:
-        rows = [[s.isoformat(), c, a] for s, (c, a) in sorted(ring.items())]
-        store.set_section(SINCE_INSTALL_KEY, {"v": 1, "rows": rows})
-    except Exception as err:
-        _LOGGER.warning(
-            "EMS since-install ring could not be saved (%s: %s)",
-            type(err).__name__,
-            err,
-        )
-
-
 def _remember_since_install(coord: Any, start: datetime, actual: float) -> None:
-    """Keep ``(champion, actual_base)`` per scored quarter; never raises.
+    """Keep ``(champion, actual_base)`` per scored quarter in memory; never raises.
 
     Called ahead of the flex branch of ``teach_load`` so flex and non-flex
-    installs both fill it. Quarters before the fixed local start are ignored.
-    The ring is persisted in the runtime store; diagnostics only.
+    installs both fill it. Not persisted; read-only on the scoring state.
     """
     try:
-        ring = restore_since_install(coord)
         champion = getattr(coord, "_ems_issued_champion", {}).get(start)
         if champion is None:
             return
-        if start < since_install_start(dt_util.get_default_time_zone()):
-            return
+        ring = getattr(coord, "_ems_since_install", None)
+        if ring is None:
+            ring = coord._ems_since_install = {}
         ring[start] = (float(champion), float(actual))
         while len(ring) > SINCE_INSTALL_MAX_QUARTERS:
             del ring[min(ring)]
-        _persist_since_install(coord, ring)
     except Exception as err:
         _LOGGER.debug(
             "since-install ring update failed (%s: %s)", type(err).__name__, err

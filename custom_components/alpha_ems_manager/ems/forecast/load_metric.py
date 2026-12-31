@@ -9,7 +9,7 @@ stored and nothing feeds a control decision.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from datetime import UTC, date, datetime, timedelta, tzinfo
+from datetime import date, datetime, timedelta
 from math import isfinite
 from statistics import median
 from typing import Any
@@ -369,15 +369,6 @@ SHADOW_MAX_ROWS = 7
 
 #: Quarters (6 h) from which ``since_install`` reports ``ok``.
 SINCE_INSTALL_MIN_QUARTERS = 24
-
-#: Fixed local date (year, month, day) from which ``since_install`` counts; the
-#: holidays before it distort consumption.
-SINCE_INSTALL_START_LOCAL = (2027, 1, 2)
-
-
-def since_install_start(tz: tzinfo) -> datetime:
-    """Start of the since-install window: 00:00 local on the fixed date, in UTC."""
-    return datetime(*SINCE_INSTALL_START_LOCAL, tzinfo=tz).astimezone(UTC)
 
 
 def build_since_install(

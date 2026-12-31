@@ -18,9 +18,6 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.alpha_ems_manager.diagnostics import (
     async_get_config_entry_diagnostics,
 )
-from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
-    since_install_start,
-)
 from custom_components.alpha_ems_manager.ems.forecast.weather_fallback import (
     WeatherStatus,
 )
@@ -755,8 +752,7 @@ async def test_diagnostics_load_forecast_metric_is_wired_and_read_only(
         )
     trend_before = coordinator.forecast_error_trend.to_dict()
     runner_before = coordinator.data
-    started = since_install_start(dt_util.get_default_time_zone())
-    assert started.isoformat() == "2027-01-01T23:00:00+00:00"
+    started = coordinator._ems_started_at
     coordinator._ems_since_install = {
         started + timedelta(minutes=15 * i): (0.3, 0.2) for i in range(30)
     }
@@ -789,31 +785,6 @@ async def test_diagnostics_load_forecast_metric_is_wired_and_read_only(
     assert set(shadow) == {"days", "bias_pct", "mae_kwh_per_day", "champion"}
     assert coordinator.forecast_error_trend.to_dict() == trend_before
     assert coordinator.data is runner_before
-
-
-async def test_diagnostics_since_install_restores_from_the_runtime_store(
-    hass: HomeAssistant, setup_integration: MockConfigEntry
-) -> None:
-    from custom_components.alpha_ems_manager.ems_runtime.learned import (
-        SINCE_INSTALL_KEY,
-    )
-
-    coordinator = setup_integration.runtime_data
-    start = since_install_start(dt_util.get_default_time_zone())
-    for n, status in ((24, "ok"), (23, "insufficient")):
-        rows = [
-            [(start + timedelta(minutes=15 * i)).isoformat(), 0.3, 0.2]
-            for i in range(n)
-        ]
-        # a simulated restart: fresh ring and flag, same runtime store
-        coordinator.runtime_store.set_section(SINCE_INSTALL_KEY, {"v": 1, "rows": rows})
-        coordinator._ems_since_install = {}
-        coordinator._ems_since_install_restored = False
-        block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
-            "load_forecast_metric"
-        ]["since_install"]
-        assert (block["quarters"], block["status"]) == (n, status)
-        assert block["started_at"] == start.isoformat()
 
 
 async def test_diagnostics_load_bias_is_one_definition_in_both_blocks(

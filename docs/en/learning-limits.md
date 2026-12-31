@@ -159,11 +159,10 @@ change stay on the old basis, so the first days mix both.
   (`overlap_days`, `delta_pp`). The bases differ (`basis_differs: true`), so a non-zero
   delta is expected and is informational: no status is derived from its size.
 - `since_install` (`installed_version`, `started_at`, `quarters`, `bias_pct`, `mae_kwh`,
-  `mae_pct_of_mean`, `status`) scores only champion quarters starting at or after
-  `started_at`, the fixed start 2027-01-02 00:00 in the Home Assistant time zone, on flex
-  and non-flex installs alike. The scored quarters are stored in the runtime store and
-  survive a restart (`SINCE_INSTALL_MIN_QUARTERS` = 24 quarters, 6 h; at most 672 quarters
-  kept). Below 24
+  `mae_pct_of_mean`, `status`) scores only champion quarters issued at or after
+  `started_at`, the start of this process, on flex and non-flex installs alike. It is held
+  in memory only (`SINCE_INSTALL_MIN_QUARTERS` = 24 quarters, 6 h; at most 672 quarters
+  kept): after any restart `started_at` moves and the window starts again. Below 24
   quarters `status` is `insufficient` (the figures are still reported), from 24 it is
   `ok`, and `unknown` (figures `null`) when `started_at` is missing.
 - `gap_breakdown` makes the gap between the base-load bias and the house-load bias
