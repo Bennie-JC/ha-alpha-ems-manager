@@ -312,6 +312,7 @@ from .const import (
     CONF_PV_SOURCE_OVERRIDE,
     CONF_QUARTER_HANDOVER_CONTINUES,
     CONF_QUARTER_START_SAME_TICK,
+    CONF_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE,
     CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
     CONF_SCHEDULE_CHARGE_START,
     CONF_SCHEDULE_CHARGE_STOP,
@@ -429,6 +430,7 @@ from .const import (
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_QUARTER_HANDOVER_CONTINUES,
     DEFAULT_QUARTER_START_SAME_TICK,
+    DEFAULT_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE,
     DEFAULT_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
     DEFAULT_SERIALIZE_CONTROL_WRITES,
     DEFAULT_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
@@ -2720,6 +2722,7 @@ class SourceConfig:
     grid_margin_single_count: bool = False
     #: Reserve-slot rule needs a grid-fed charge (default off; not read yet).
     reserve_slot_requires_grid_charge: bool = False
+    release_last_slot_without_night_charge: bool = False
     #: Year-end period 24-12 to 1-1 as its own forecast day type (default off).
     holiday_period_day_type: bool = False
     #: Minimum battery AC kWh of a published export campaign (0 = off).
@@ -3074,6 +3077,12 @@ class SourceConfig:
                 value(
                     CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
                     DEFAULT_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
+                )
+            ),
+            release_last_slot_without_night_charge=bool(
+                value(
+                    CONF_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE,
+                    DEFAULT_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE,
                 )
             ),
             holiday_period_day_type=bool(

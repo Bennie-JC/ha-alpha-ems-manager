@@ -6807,6 +6807,13 @@ DEFAULT_GRID_MARGIN_SINGLE_COUNT: Final = False
 #: slot when the plan has no grid-fed charge. Off by default; nothing reads it yet.
 CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE: Final = "reserve_slot_requires_grid_charge"
 DEFAULT_RESERVE_SLOT_REQUIRES_GRID_CHARGE: Final = False
+#: Reserved for the last-slot hold rule: release the last financial reserve-write
+#: slot when no grid-fed charge lies ahead and no day-long hold is planned.
+#: Off by default.
+CONF_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE: Final = (
+    "release_last_slot_without_night_charge"
+)
+DEFAULT_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE: Final = False
 #: Smallest battery AC energy (kWh) of a run of export rows contiguous in time
 #: that is published as an export campaign. 0 = off: the leading run is
 #: published as before. Above 0 a smaller run is not published.

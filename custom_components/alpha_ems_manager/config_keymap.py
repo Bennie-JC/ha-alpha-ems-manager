@@ -213,6 +213,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "financial_hold_hysteresis",
         "grid_margin_single_count",
         "reserve_slot_requires_grid_charge",
+        "release_last_slot_without_night_charge",
         "holiday_period_day_type",
         "export_campaign_min_kwh",
         "write_budget_constraint",
