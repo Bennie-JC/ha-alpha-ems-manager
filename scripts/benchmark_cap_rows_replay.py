@@ -92,15 +92,14 @@ def main() -> int:
         for load in (0.15, 0.3, 0.5):
             off, on = execute(soc, load, False), execute(soc, load, True)
             rows.append((soc, load, off, on))
-    print(
-        "| start SoC % | load kWh/q | cost off | cost on | diff | above off | above on |"
-    )
+    print("| SoC % | load kWh/q | cost off | cost on | diff | above off | above on |")
     print("|---|---|---|---|---|---|---|")
     for soc, load, off, on in rows:
         diff = on["cost_incl_wear"] - off["cost_incl_wear"]
         print(
             f"| {soc} | {load} | {off['cost_incl_wear']:.3f} | "
-            f"{on['cost_incl_wear']:.3f} | {diff:+.3f} | {off['above']} | {on['above']} |"
+            f"{on['cost_incl_wear']:.3f} | {diff:+.3f} | "
+            f"{off['above']} | {on['above']} |"
         )
     tot = {
         k: [sum(r[i][k] for r in rows) for i in (2, 3)]
