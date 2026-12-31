@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta, tzinfo
 from typing import Any
 
@@ -45,6 +45,7 @@ from ..ems_bridge import entry_options
 from ..ems_history import base_quarter_kwh, flex_roles
 from ..storage import DayRecord, interval_start_utc
 from ..storage_reader import all_days, learned_days
+from .role_backfill_overlay import merge_overlay
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -168,15 +169,18 @@ def base_airco_day_sums(
 
 
 def learned_base_airco_shadow(
-    records: Sequence[DayRecord], today: date
+    records: Sequence[DayRecord],
+    today: date,
+    role_overlay: Mapping[tuple[str, datetime], float] | None = None,
 ) -> dict[str, Any]:
     """Learned base per day, EV-only versus without airco (read-only diagnostics).
 
     Days from ``today`` on are ignored. ``reason`` is ``no_airco_role`` when no
     record carries an airco series, ``no_valid_days`` when no day is complete.
     Never mutates a record and nothing the planner reads depends on it.
+    ``role_overlay`` (recorder back-fill) is merged into copies of the records.
     """
-    days = [r for r in records if r.day < today]
+    days = merge_overlay([r for r in records if r.day < today], role_overlay)
     per_day: list[dict[str, Any]] = []
     for record in days:
         sums = base_airco_day_sums(record)

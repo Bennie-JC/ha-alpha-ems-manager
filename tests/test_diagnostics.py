@@ -140,6 +140,9 @@ async def test_diagnostics_report_every_documented_section(
         "learned_base_airco_shadow",
         # Quarters missing a role measurement per closed day, record only.
         "role_gap_report",
+        # Recorder back-filled role quarters and the shadow heating fit (#5418).
+        "role_backfill",
+        "heating_fit_backfill_shadow",
         # Leading load-forecast metric, 7/14/30 day windows (#3657).
         "load_forecast_metric",
         # Bounded learned reserve raise in the volatile floor hold.

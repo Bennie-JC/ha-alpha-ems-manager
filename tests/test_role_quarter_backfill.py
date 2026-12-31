@@ -128,7 +128,12 @@ def test_role_sums_its_entities_and_any_gap_gives_none():
 def test_source_scan_not_wired_and_read_only():
     root = Path(rb.__file__).parents[1]
     for path in root.rglob("*.py"):
-        if path.name == "role_backfill.py":
+        # The diagnostics-only overlay (#5418) is the one allowed importer.
+        if path.name in (
+            "role_backfill.py",
+            "role_backfill_overlay.py",
+            "diagnostics.py",  # only the report key
+        ):
             continue
         assert not re.search(r"\brole_backfill\b", path.read_text()), path
     text = Path(rb.__file__).read_text()

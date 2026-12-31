@@ -89,6 +89,15 @@ or more gives `verdict: in_base` (`reason: airco_in_base`), a lower share gives 
 `no_airco_role` or `no_airco_data` (no block available). The keys `share`, `days_valid`,
 `days_needed` and `min_share` are reported. The existing alignment verdict is unchanged.
 
+`role_backfill` and `heating_fit_backfill_shadow` (diagnostics only, nothing the plan reads changes):
+at setup, in the background, the airco/boiler quarters that a restart left empty in the stored role
+series are read back from the recorder statistics. `role_backfill` lists every filled quarter
+(`role`, `start_utc`, `kwh`, `provenance: recorder_backfill`). A quarter without a complete statistic
+stays empty and is not listed. The result is an in-memory overlay that is recomputed at every setup;
+the stored series and the learned `thermal` model never receive it. Only `learned_base_airco_shadow`,
+`load_double_count_check` (through its airco block) and `heating_fit_backfill_shadow` (a second
+`fit_heating` call on the overlay-merged days, `null` without filled quarters) use it.
+
 `role_gap_report` (record only, nothing the plan reads changes) shows per closed day (today excluded,
 newest 30 days, newest last) how many quarters lack a role measurement, for `airco` and `boiler`:
 

@@ -83,6 +83,16 @@ geleerde basis zit: aandeel = `airco_kwh_per_day_mean` / `mean_kwh_per_day_ev_on
 `share`, `days_valid`, `days_needed` en `min_share` worden getoond. Het bestaande uitlijningsoordeel
 verandert niet.
 
+`role_backfill` en `heating_fit_backfill_shadow` (alleen diagnostiek, niets wat het plan leest
+verandert): bij het opstarten worden, op de achtergrond, de airco-/boilerkwartieren die een herstart
+leeg liet in de opgeslagen rolreeksen teruggelezen uit de recorderstatistieken. `role_backfill` toont
+elk aangevuld kwartier (`role`, `start_utc`, `kwh`, `provenance: recorder_backfill`). Een kwartier
+zonder volledige statistiek blijft leeg en wordt niet getoond. Het resultaat is een overlay in het
+geheugen die bij elke start opnieuw wordt berekend; de opgeslagen reeksen en het geleerde
+`thermal`-model krijgen haar nooit. Alleen `learned_base_airco_shadow`, `load_double_count_check`
+(via het airco-blok) en `heating_fit_backfill_shadow` (een tweede `fit_heating`-aanroep op de
+samengevoegde dagen, `null` zonder aangevulde kwartieren) gebruiken haar.
+
 `role_gap_report` (alleen registratie, niets wat het plan leest verandert) toont per gesloten dag
 (vandaag uitgesloten, nieuwste 30 dagen, nieuwste laatst) hoeveel kwartieren een rolmeting missen, voor
 `airco` en `boiler`:

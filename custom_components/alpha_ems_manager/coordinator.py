@@ -1036,6 +1036,7 @@ from .ems_runtime.registry_notice import (
     effective_rules,
     resolve_timeline,
 )
+from .ems_runtime.role_backfill_overlay import build_overlay
 from .ems_runtime.roles import (
     build_role_accumulators,
     pair_role_quarter,
@@ -5906,6 +5907,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.correction_overlay = overlay
         self.correction_overlay_reasons = reasons
 
+    async def _async_role_backfill_overlay(self) -> None:
+        """Fill the diagnostics overlay from the recorder; never raises."""
+        try:
+            today = dt_util.now().date()
+            self._role_backfill_overlay = await build_overlay(
+                self.hass,
+                _storage_reader.learned_days(self, before=today),
+                self._role_entities,
+                today,
+            )
+        except Exception:  # read only: setup and planning never depend on it
+            _LOGGER.debug("Role back-fill overlay failed", exc_info=True)
+
     async def async_prepare(self) -> None:
         """Load persisted history before entities are added.
 
@@ -5962,6 +5976,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         error_trend(self)  # restore the stored trend before sensors read it
         restore_bias_correction(self)  # corrections survive a restart
         restore_legionella(self)
+        self.entry.async_create_background_task(
+            self.hass,
+            self._async_role_backfill_overlay(),
+            "alpha_ems_role_backfill",
+        )
         # Background and read only: the recorder read never blocks setup.
         self.entry.async_create_background_task(
             self.hass,
@@ -6090,6 +6109,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else None
         )
         self._role_entities = role_entities(ev_options(self), self.hass)
+        # Diagnostics-only overlay of recorder back-filled role quarters; the
+        # stored series are never mutated and the plan path never reads it.
+        self._role_backfill_overlay: dict[tuple[str, datetime], float] = {}
         self._role_unmapped = unmapped_role_sources(ev_options(self), self.hass)
         if self._role_unmapped:
             _LOGGER.warning(
