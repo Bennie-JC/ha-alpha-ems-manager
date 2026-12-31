@@ -141,6 +141,8 @@ def test_ac3_lp_keys_unchanged_and_target_keys_added() -> None:
     assert active["target_intent"] == "net_export"
     assert active["target_power_kw"] == -3.9
     assert active["planned_power_kw"] == 0.0
+    # The idle report still has an admitted row that differs from the LP value.
+    assert idle.pop("display_source") == "admitted_plan"
     assert {k: v for k, v in active.items() if k not in _NEW_KEYS} == idle
 
 
@@ -170,7 +172,9 @@ def test_ac6_only_prepared_and_running_are_active(state) -> None:
     assert (s._active_target(c) is not None) is active
     if not active:
         assert s._planned_power_value(c) == 0.0
-        assert not _NEW_KEYS & s._planned_power_attributes(c).keys()
+        attrs = s._planned_power_attributes(c)
+        assert not {"target_intent", "target_power_kw"} & attrs.keys()
+        assert attrs.get("display_source") != "execution_target"
         assert s._ng_next_action_value(c) == "self_consume"
         assert s._decision_explanation(c) is c.decision_explanation
 
@@ -180,6 +184,7 @@ def test_ac7_no_target_is_the_default_display(report) -> None:
     c = _coord(report)
     assert s._planned_power_value(c) == 0.0
     attrs = s._planned_power_attributes(c)
+    attrs.pop("display_source", None)  # admitted differs: set without a target
     assert set(attrs) == {
         "planned_power_kw",
         "admitted_power_kw",
@@ -217,3 +222,52 @@ def test_ac8_memory_follows_target_and_does_not_leak() -> None:
     c.data = {"control": {"execution": _report("idle")}}
     assert s._ng_next_action_value(c) == "self_consume"
     assert c._next_action_last_intent == "self_consume"
+
+
+def _at(monkeypatch, moment) -> None:
+    monkeypatch.setattr(s.dt_util, "utcnow", lambda: moment)
+
+
+def _row_power(report, kw) -> None:
+    report["admitted_plan"]["rows"][0]["battery_kwh"] = abs(kw) / 4.0
+
+
+@pytest.mark.parametrize(
+    ("intent", "kw", "action", "word"),
+    [
+        ("grid_charge", 9.5, "charge", "charging"),
+        ("net_export", -3.9, "export", "exporting"),
+    ],
+)
+def test_running_target_beats_an_lp_hold_row(monkeypatch, intent, kw, action, word):
+    _at(monkeypatch, datetime(2026, 12, 30, 15, 50, tzinfo=UTC))
+    report = _report(EXECUTION_STATE_RUNNING, intent, applied=kw)
+    _row_power(report, kw)
+    c = _coord(report)
+    assert s._planned_power_value(c) == kw
+    assert s._ng_next_action_value(c) == action
+    assert word in s._decision_explanation(c).text_en
+
+
+@pytest.mark.parametrize(
+    ("moment", "shown"),
+    [
+        (datetime(2026, 12, 30, 15, 59, 59, tzinfo=UTC), True),
+        (T1, False),
+        (datetime(2026, 12, 30, 16, 5, tzinfo=UTC), False),
+    ],
+)
+def test_target_stays_after_an_early_stop_until_window_end(monkeypatch, moment, shown):
+    _at(monkeypatch, datetime(2026, 12, 30, 15, 50, tzinfo=UTC))
+    report = _report(EXECUTION_STATE_RUNNING, "grid_charge", applied=-9.5)
+    _row_power(report, 9.5)
+    c = _coord(report)
+    assert s._planned_power_value(c) == 9.5
+    # Early stop: the report is idle and the executing quarter is closed.
+    c.data = {
+        "control": {"execution": {"state": "idle", "stop_reason": "target_reached"}}
+    }
+    _at(monkeypatch, moment)
+    assert s._planned_power_value(c) == (9.5 if shown else 0.0)
+    assert (s._ng_next_action_value(c) == "charge") is shown
+    assert ("display_source" in s._planned_power_attributes(c)) is shown

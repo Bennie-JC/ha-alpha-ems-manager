@@ -135,8 +135,10 @@ def state_for(blockers: tuple[Blocker, ...]) -> str:
 def _executable_action(coordinator: Any) -> bool:
     """Return whether the step in progress is one that sends a command."""
     # Late import: ``sensor`` imports this module for the sensor itself.
-    from .sensor import _economic_action_value
+    from .sensor import _economic_action_value, _live_target
 
+    if _live_target(coordinator) is not None:
+        return True
     return _economic_action_value(coordinator) in _COMMAND_ACTIONS
 
 

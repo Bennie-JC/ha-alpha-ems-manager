@@ -208,7 +208,10 @@ Zolang de uitvoeringsstatus `prepared` of `running` is met een kwartierintentie
 `decision_explanation` het uitvoeringsdoel en niet de LP-kwartierrij. Kijk naar de
 attributen `display_source` (`execution_target`), `target_intent` en `target_power_kw` op
 `battery_planned_power`; de LP-rij blijft in `planned_power_kw` en `decision` staan.
-Zonder die attributen is er geen actief doel en wordt de LP-rij getoond. Alleen weergave.
+Het doel blijft ook na een vroege stop (bijvoorbeeld `target_reached`) staan tot het einde
+van dat kwartier. Wijkt het toegelaten vermogen af van de LP-waarde zonder doel, dan is
+`display_source` gelijk aan `admitted_plan`. Zonder `target_intent` is er geen actief doel
+en wordt de LP-rij getoond. Alleen weergave.
 
 ## Batterijpiek zonder eigen schrijfactie
 

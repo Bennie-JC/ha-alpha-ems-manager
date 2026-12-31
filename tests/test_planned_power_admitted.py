@@ -153,8 +153,18 @@ def test_state_and_other_attributes_do_not_follow_the_admitted_plan():
     plain = power.attributes_fn(without)
     assert shown.pop("admitted_power_kw") == 2.0
     assert plain.pop("admitted_power_kw") is None
+    # Admitted differs from the LP value: the source marker is set, nothing else.
+    assert shown.pop("display_source") == "admitted_plan"
+    assert "display_source" not in plain
     assert shown == plain
     assert shown["planned_power_kw"] == 4.0
+
+
+def test_display_source_is_absent_when_admitted_equals_planned():
+    coord = _coordinator(_admitted(_row(battery_kwh=1.0)))
+    shown = _sensor().attributes_fn(coord)
+    assert shown["admitted_power_kw"] == shown["planned_power_kw"] == 4.0
+    assert "display_source" not in shown
 
 
 def test_without_an_lp_decision_the_attribute_is_absent():

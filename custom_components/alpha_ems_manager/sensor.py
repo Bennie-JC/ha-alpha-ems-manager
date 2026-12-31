@@ -2087,6 +2087,11 @@ def _planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
         attrs["display_source"] = "execution_target"
         attrs["target_intent"] = target["intent"]
         attrs["target_power_kw"] = target["power_kw"]
+    elif (
+        attrs["admitted_power_kw"] is not None
+        and attrs["admitted_power_kw"] != attrs["planned_power_kw"]
+    ):
+        attrs["display_source"] = "admitted_plan"
     return attrs
 
 
@@ -2201,7 +2206,33 @@ def _usable_energy_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
 
 
 def _active_target(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
-    """Return the active execution target ``{intent, power_kw}``, else ``None``.
+    """Return the target to display: the running one, or the one just stopped.
+
+    While prepared or running the live target is remembered with the end of its
+    quarter. After the stop (for example ``target_reached``) the remembered target
+    stays until that ``window_end``, so the minutes left in the quarter do not fall
+    back to a newer LP ``hold`` row. At and after the end the LP value takes over.
+    Display only.
+    """
+    live = _live_target(coordinator)
+    now = dt_util.utcnow()
+    if live is not None:
+        target, end = live
+        coordinator._display_target_memory = (target, end)
+        return target
+    remembered = getattr(coordinator, "_display_target_memory", None)
+    if remembered is not None:
+        target, end = remembered
+        if now < end:
+            return target
+        coordinator._display_target_memory = None
+    return None
+
+
+def _live_target(
+    coordinator: AlphaEmsCoordinator,
+) -> tuple[dict[str, Any], datetime] | None:
+    """Return the active execution target ``{intent, power_kw}`` and quarter end.
 
     Active: execution state ``prepared`` or ``running`` and a ``grid_charge`` or
     ``net_export`` quarter intent. ``power_kw`` is signed in the plan's convention
@@ -2238,7 +2269,12 @@ def _active_target(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
         ):
             sign = 1.0 if intent == EXECUTION_INTENT_GRID_CHARGE else -1.0
             power = _round(sign * abs(float(applied)), BATTERY_KW_PRECISION)
-    return {"intent": intent, "power_kw": power}
+    end = dt_util.parse_datetime(str(quarter.get("quarter_end")))
+    if end is None and start is not None:
+        end = start + timedelta(minutes=15)
+    if end is None:
+        end = dt_util.utcnow()
+    return {"intent": intent, "power_kw": power}, end
 
 
 def _executing_view(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:

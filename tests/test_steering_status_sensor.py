@@ -278,6 +278,9 @@ _DEVICE_KEYS = {
 }
 
 
+_REAL_EXECUTABLE_ACTION = ss._executable_action
+
+
 @pytest.fixture(autouse=True)
 def _executable_step(monkeypatch):
     """The economic action needs a live coordinator; the facts only need a flag."""
@@ -674,3 +677,20 @@ async def test_sensor_attributes_count_only_blocking_items(monkeypatch) -> None:
         "battery.action_not_executable",
         "ev.control_disabled",
     }
+
+
+@pytest.mark.parametrize("state", ["prepared", "running", "idle"])
+def test_executable_action_follows_a_live_execution(monkeypatch, state):
+    from custom_components.alpha_ems_manager import sensor as sensor_module
+
+    monkeypatch.setattr(sensor_module, "_economic_action_value", lambda _c: "hold")
+    report = {
+        "state": state,
+        "quarter": {
+            "intent": "grid_charge",
+            "quarter_start": datetime(2026, 12, 30, 15, 45, tzinfo=UTC).isoformat(),
+        },
+        "power": {"applied_kw": -9.5},
+    }
+    coordinator = SimpleNamespace(data={"control": {"execution": report}})
+    assert _REAL_EXECUTABLE_ACTION(coordinator) is (state != "idle")

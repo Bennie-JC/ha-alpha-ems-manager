@@ -257,7 +257,8 @@ Toelichting:
   grootte van `power.applied_kw` met het teken van de intentie, anders blijft de LP-waarde
   staan. Op `battery_planned_power` komen de attributen `display_source`
   (`execution_target`), `target_intent` en `target_power_kw` er alleen bij zolang een doel
-  actief is; `planned_power_kw`, `decision` en `plan_source` blijven de LP-rij beschrijven,
+  actief is (na een vroege stop tot het einde van het kwartier); `display_source` is
+  `admitted_plan` als het toegelaten vermogen afwijkt van `planned_power_kw` zonder doel; `planned_power_kw`, `decision` en `plan_source` blijven de LP-rij beschrijven,
   dus dan kunnen de waarde en `planned_power_kw` verschillen. Elke andere uitvoeringsstatus
   (idle, armed, stopping, inhibited, unproven) houdt de LP-weergave. Alleen weergave; er
   wordt niets geschreven.
