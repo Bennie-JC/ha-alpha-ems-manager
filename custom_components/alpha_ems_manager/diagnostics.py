@@ -1511,8 +1511,11 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
 
     ``reason`` is exactly one of planning_off, invalid_options,
     no_temperature_signal, legionella_unreachable, no_solve_yet, solver_failed,
-    zero_rows and planned. ``boiler_dropped`` is true when the plan was solved
-    without the boiler after an infeasible LP (``boiler_dropped_reason`` is then
+    boiler_not_modelled, zero_rows and planned. ``boiler_not_modelled`` means the
+    solve was ok but the boiler is not in the plan (``rows`` is ``None``);
+    ``zero_rows`` means it is in the plan with no heating row. ``boiler_dropped``
+    is true when the plan was solved without the boiler after an infeasible LP
+    (``boiler_dropped_reason`` is then
     ``boiler_infeasible``; ``reason`` stays ``solver_failed``).
     ``dropped_devices``/``dropped_reasons`` list every device (boiler, airco, ev)
     removed by the retry ladder, empty when none. The numeric fields are
@@ -1534,6 +1537,8 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
         reason = "no_solve_yet"
     elif summary.get("solver_status") != "ok":
         reason = "solver_failed"
+    elif rows is None:
+        reason = "boiler_not_modelled"
     elif not rows:
         reason = "zero_rows"
     else:
