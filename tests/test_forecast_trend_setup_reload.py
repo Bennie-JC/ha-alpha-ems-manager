@@ -94,6 +94,7 @@ def _setup(doc: dict):
             entry_id="e", async_create_background_task=_close_background_task
         ),
         _async_load_correction_overlay=_no_overlay,
+        _async_role_backfill_overlay=_no_overlay,
         _backfill_entity_id=None,
         _backfill_blocked_reason=None,
         _seed_own_prices=lambda: None,

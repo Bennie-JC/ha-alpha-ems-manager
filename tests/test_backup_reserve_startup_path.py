@@ -1617,3 +1617,79 @@ async def test_open_outage_gate_keeps_a_restored_hold_with_a_known_soc(setup) ->
     assert w.to_dict()["financial_end_today"] == 0
     assert _budget(s) == before
     _assert_safe(s)
+
+
+async def test_a_restored_hold_that_ends_closes_the_hold_gate_window(
+    setup, freezer
+) -> None:
+    """#5409: the restored-hold end clears the comparison window; no reopen."""
+    s = setup
+    s.coord._hold_gate_open = ("2026-01-01", datetime(2099, 1, 1, tzinfo=UTC))
+    with _plan_less(s, anchor=NOW - timedelta(hours=10)):
+        await _rounds(s, freezer, [0, 15])
+        assert s.coord._hold_gate_open is not None  # renewed, still running
+        await _rounds(s, freezer, [12 * 60 + 1])
+    ends = [d for d in s.coord._reserve_decisions if d["kind"] == "financial_hold_end"]
+    assert [d["reason"] for d in ends] == ["restored_hold_ended"]
+    assert s.coord._hold_gate_open is None
+
+
+async def test_a_restored_hold_adds_no_hold_gate_decision_and_stays_closed(
+    setup, freezer
+) -> None:
+    """#5409: with the option on, restoration skips the gate sites entirely."""
+    from dataclasses import replace
+
+    from custom_components.alpha_ems_manager.ems_hold_gate_comparison_store import (
+        HoldGateComparisonStore,
+    )
+
+    s = setup
+    store = HoldGateComparisonStore.__new__(HoldGateComparisonStore)
+    store._store = None
+    store.days = {}
+    store.schedule_save = lambda: None
+    s.coord.hold_gate_comparison_store = store
+    s.coord.config = replace(s.coord.config, hold_value_cumulative=True)
+    assert s.coord._hold_gate_open is None
+    with _plan_less(s, anchor=NOW - timedelta(hours=10)):
+        await _rounds(s, freezer, [0, 15, 30])
+        assert s.coord._hold_gate_open is None  # still restored, never reopened
+        assert store.days == {}  # no decision recorded for the restored hold
+        await _rounds(s, freezer, [12 * 60 + 1])
+    ends = [d for d in s.coord._reserve_decisions if d["kind"] == "financial_hold_end"]
+    assert [d["reason"] for d in ends] == ["restored_hold_ended"]
+    assert s.coord._hold_gate_open is None
+    assert store.days == {}
+
+
+async def test_a_restored_hold_with_a_plan_skips_the_hold_gate_sites(setup) -> None:
+    """#5409: real handover with a plan on a restored hold records no decision."""
+    from dataclasses import replace
+
+    from custom_components.alpha_ems_manager.ems_hold_gate_comparison_store import (
+        HoldGateComparisonStore,
+    )
+
+    s = setup
+    store = HoldGateComparisonStore.__new__(HoldGateComparisonStore)
+    store._store = None
+    store.days = {}
+    store.schedule_save = lambda: None
+    s.coord.hold_gate_comparison_store = store
+    s.coord.config = replace(s.coord.config, hold_value_cumulative=True)
+    anchor = NOW - timedelta(hours=1)
+    s.coord.runtime_store.set_section(
+        "backup_reserve", {**_saved(s), "financial_anchor": anchor.isoformat()}
+    )
+    coord_mod._restore_backup_reserve(s.coord)
+    assert s.coord._financial_anchor_restored
+    _real_handover(s, None)
+    with (
+        patch.object(coord_mod, "lp_series_rows", lambda *a, **k: [_ROW]),
+        _patched_target(lambda *a: (float(RAISED), NOW + timedelta(hours=8))),
+    ):
+        out = s.coord._financial_reserve_handover(NOW)
+    assert out.get("financial_target") == float(RAISED)  # the hold carries on
+    assert store.days == {}
+    assert s.coord._hold_gate_open is None

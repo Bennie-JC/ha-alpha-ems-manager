@@ -15,10 +15,13 @@ from tests.test_airco_expectation import (
     SYNTHETIC_ROLES,
     TODAY,
     TOMORROW,
+    WEATHER,
     _coordinator,
     _pin_clock,  # noqa: F401  (autouse fixture: fixed clock)
     _plan_view,
     _records,
+    _stub_addback,
+    _with_heating,
 )
 from tests.test_investment_plan_unchanged import _night_problem, _wear
 
@@ -57,3 +60,29 @@ def test_value_unchanged_by_the_temperature_status(monkeypatch) -> None:
     assert TODAY.value_fn(c) == pytest.approx(47 * 0.1)
     assert TOMORROW.value_fn(c) == pytest.approx(96 * 0.1)
     assert TODAY.attributes_fn(c)["temperature_correction"] == "off"
+
+
+def test_too_few_days_night_plan_identical_and_display_only(monkeypatch) -> None:
+    """Heating fit with too few days: only the display attribute differs."""
+    _stub_addback(monkeypatch, (0.0, {}, {}))
+    wear = _wear({}).eur_per_dc_kwh
+    before = build_and_solve(_night_problem(wear))
+    c = _with_heating(
+        _coordinator(_records(20), options=WEATHER),
+        {"status": "too_few_days", "days": 13},
+    )
+    attrs = TODAY.attributes_fn(c)
+    for description in sensor_module.EXPECTATION_AIRCO_SENSORS:
+        description.value_fn(c)
+        description.attributes_fn(c)
+    after = build_and_solve(_night_problem(wear))
+    assert attrs["temperature_correction_reason"] == "heating_fit_too_few_days"
+    assert attrs["display_reason"] == "heating_fit_too_few_days"
+    assert attrs["reason"] == "no_temperature_forecast"
+    assert attrs["source"] == "history"
+    assert TODAY.value_fn(c) == pytest.approx(47 * 0.1)
+    assert np.array_equal(before.charge_ac_kwh, after.charge_ac_kwh)
+    assert np.array_equal(before.discharge_ac_kwh, after.discharge_ac_kwh)
+    assert np.array_equal(before.soc_kwh, after.soc_kwh)
+    assert before.emergency_floor_kwh == after.emergency_floor_kwh
+    assert before.physical_floor_kwh == after.physical_floor_kwh

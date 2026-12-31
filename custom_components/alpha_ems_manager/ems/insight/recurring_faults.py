@@ -58,16 +58,60 @@ UNCLASSIFIED_REASON_CODES = (
     "fault_causes_unavailable",
     "no_cause_recorded",
     "partly_attributed",
+    "charge_while_plan_hold",
 )
+CHARGE_WHILE_HOLD_MIN_KWH = 0.25
 
 
-def _unclassified_reason(day: FinanceDay) -> str:
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def charge_while_hold_quarters(sections: Any) -> int:
+    """Quarters whose latest plan action was hold and the battery charged.
+
+    Reads the stored ``quarter_history`` section (``planned_action`` and the
+    plain ``measured_battery_kwh``), falling back to the wrapped value of the
+    ``execution`` section when the plain one is unknown. Unknown or malformed
+    input counts nothing and never raises. Record only.
+    """
+    try:
+        history = sections["quarter_history"]["quarters"]
+        if not isinstance(history, dict):
+            return 0
+        execution = sections.get("execution")
+        executed = execution.get("quarters") if isinstance(execution, dict) else None
+        count = 0
+        for label, entry in history.items():
+            if not isinstance(entry, dict) or entry.get("planned_action") != "hold":
+                continue
+            kwh = _number(entry.get("measured_battery_kwh"))
+            if kwh is None and isinstance(executed, dict):
+                wrapped = executed.get(label)
+                wrapped = (
+                    wrapped.get("measured_battery_kwh")
+                    if isinstance(wrapped, dict)
+                    else None
+                )
+                kwh = (
+                    _number(wrapped.get("value")) if isinstance(wrapped, dict) else None
+                )
+            if kwh is not None and kwh >= CHARGE_WHILE_HOLD_MIN_KWH:
+                count += 1
+        return count
+    except Exception:
+        return 0
+
+
+def _unclassified_reason(day: FinanceDay, hold_charge: int = 0) -> str:
     """Why a day has an unexplained remainder (record only)."""
     if day.fault_causes:
-        return "partly_attributed"
+        return "charge_while_plan_hold" if hold_charge > 0 else "partly_attributed"
     if day.reasons.get("fault_causes"):
         return "fault_causes_unavailable"
-    return "no_cause_recorded"
+    return "charge_while_plan_hold" if hold_charge > 0 else "no_cause_recorded"
 
 
 def gap_cause(
@@ -219,22 +263,33 @@ def recurring_faults(
     reference: date | None = None,
     window_days: int = RECURRING_WINDOW_DAYS,
     gaps_by_day: dict[str, Any] | None = None,
+    hold_charge_by_day: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Per cause: days with it, mean EUR per day, annualised EUR and the flag.
 
     ``gaps_by_day`` (date -> ``gap_counts``) feeds the fix register keys.
+    ``hold_charge_by_day`` (date -> ``charge_while_hold_quarters``) only picks
+    the reason code of an unclassified day; amounts and causes never change.
 
     ``reference`` defaults to the newest sealed day; later rows are ignored.
     ``window_days`` defaults to 7 (``RECURRING_WINDOW_DAYS``).
     """
     days = list(days)
-    block = _recurring_faults(days, reference, window_days)
+    block = _recurring_faults(days, reference, window_days, hold_charge_by_day)
     block.update(fix_register_report(days, gaps_by_day, reference=reference))
     return block
 
 
+def _hold_count(mapping: dict[str, int] | None, day: FinanceDay) -> int:
+    n = (mapping or {}).get(day.date)
+    return n if isinstance(n, int) and not isinstance(n, bool) else 0
+
+
 def _recurring_faults(
-    days: list[FinanceDay], reference: date | None, window_days: int
+    days: list[FinanceDay],
+    reference: date | None,
+    window_days: int,
+    hold_charge_by_day: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     dated: dict[date, FinanceDay] = {}
     for d in days:
@@ -251,7 +306,7 @@ def _recurring_faults(
     )
     causes: list[dict[str, Any]] = []
     remainder_days = [
-        (r, _unclassified_reason(d))
+        (r, _unclassified_reason(d, _hold_count(hold_charge_by_day, d)))
         for d in window
         if d.missed_execution_eur is not None
         and (r := d.missed_execution_eur - sum(d.fault_causes.values())) > 0

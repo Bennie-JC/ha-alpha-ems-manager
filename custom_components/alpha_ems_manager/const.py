@@ -3638,6 +3638,11 @@ DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES: Final = True
 #: the behaviour of ``financial_hold_between_charges`` alone.
 CONF_FINANCIAL_HOLD_SLOT_PROTECTION: Final = "financial_hold_slot_protection"
 DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION: Final = True
+#: #5400: with this on, a financial reserve raise that does not protect a
+#: planned charge and whose known benefit is below EUR 0.10 is skipped with
+#: ``hold_below_min_benefit`` and takes no plan slot. Default off.
+CONF_FINANCIAL_RAISE_MIN_BENEFIT_FLOOR: Final = "financial_raise_min_benefit_floor"
+DEFAULT_FINANCIAL_RAISE_MIN_BENEFIT_FLOOR: Final = False
 #: Keep a financial raise through a gap before an adjacent hold (#5387). When
 #: the row covering now is no longer a hold but the plan holds again within the
 #: next quarter, the raise stays at its level: no end write, so no 15 minute
@@ -6786,6 +6791,8 @@ CONF_HOLIDAY_PERIOD_DAY_TYPE: Final = "holiday_period_day_type"
 DEFAULT_HOLIDAY_PERIOD_DAY_TYPE: Final = False
 CONF_HOLD_VALUE_CUMULATIVE: Final = "hold_value_cumulative"
 DEFAULT_HOLD_VALUE_CUMULATIVE: Final = False
+CONF_TOLERATE_ROLE_GAPS: Final = "tolerate_role_gaps"
+DEFAULT_TOLERATE_ROLE_GAPS: Final = False
 CONF_FINANCIAL_HOLD_HYSTERESIS: Final = "financial_hold_hysteresis"
 DEFAULT_FINANCIAL_HOLD_HYSTERESIS: Final = True
 #: Count the grid-charge margin once: a grid-charged kWh carries the grid-charge
