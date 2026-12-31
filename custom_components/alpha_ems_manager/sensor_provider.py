@@ -783,6 +783,9 @@ EXPECTED_EMPTY_REASONS: dict[str, frozenset[str]] = {
         }
     ),
     "airco_expected": frozenset({REASON_NO_AIRCO_HISTORY}),
+    # Boiler plan: an empty plan (``not_planned``) or planning off
+    # (``not_configured``) is normal; the other boiler reasons are faults.
+    "boiler_plan": frozenset({REASON_NOT_PLANNED, REASON_NOT_CONFIGURED}),
     "ev_expected": frozenset(
         {
             REASON_NOT_CONNECTED,
@@ -806,6 +809,8 @@ def _empty_group(key: str) -> str | None:
         return "payback"
     if key in EV_PLAN_KEYS:
         return "ev_plan"
+    if key == BOILER_PLAN_KEY:
+        return "boiler_plan"
     if key in EV_EXPECTED_KEYS:
         return "ev_expected"
     if key in AIRCO_EXPECTED_KEYS:
