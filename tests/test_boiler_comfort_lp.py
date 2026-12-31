@@ -133,3 +133,28 @@ def test_runner_passes_no_comfort_for_derived_or_invalid_values():
     assert r._boiler_comfort_target({**opts, CONF_BOILER_COMFORT_C: 50}, 40, 60) is None
     assert r._boiler_comfort_target({**opts, CONF_BOILER_COMFORT_C: 70}, 40, 60) is None
     assert r._boiler_comfort_target({**opts, CONF_BOILER_COMFORT_C: 52}, 40, 60) == 52.0
+
+
+def test_invalid_options_still_reject_min_above_max():
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.const import (
+        CONF_BOILER_PLANNING_ENABLED,
+        CONF_BOILER_TEMPERATURE_ENTITY,
+    )
+
+    opts = {
+        CONF_BOILER_PLANNING_ENABLED: True,
+        CONF_BOILER_TEMPERATURE_ENTITY: "sensor.tank",
+        CONF_BOILER_T_MIN_C: 60,
+        CONF_BOILER_T_MAX_C: 50,
+        CONF_BOILER_COMFORT_C: 55,
+    }
+    coord = SimpleNamespace(
+        hass=SimpleNamespace(
+            states=SimpleNamespace(
+                get=lambda e: SimpleNamespace(state="47.0", attributes={})
+            )
+        )
+    )
+    assert r.boiler_from_options(coord, opts, N) is None
