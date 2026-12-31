@@ -203,8 +203,11 @@ While the execution state is `prepared` or `running` with a `grid_charge` or `ne
 quarter intent, `battery_planned_power`, `next_action` and `decision_explanation` show the
 execution target, not the LP quarter row. Check the attribute `display_source`
 (`execution_target`), `target_intent` and `target_power_kw` on `battery_planned_power`; the
-LP row stays in `planned_power_kw` and `decision`. Without those attributes no target is
-active and the LP row is shown. Display only.
+LP row stays in `planned_power_kw` and `decision`. The target also stays
+after an early stop (for example `target_reached`) until the end of that quarter. When the
+admitted power differs from the LP value without a target, `display_source` is
+`admitted_plan`. Without `target_intent` no target is active and the LP row is shown.
+Display only.
 
 ## Battery peak with no own write
 

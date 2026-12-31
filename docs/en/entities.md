@@ -270,7 +270,9 @@ Notes:
   LP quarter row. The power comes from the admitted row of the quarter, else from the
   magnitude of `power.applied_kw` with the intent's sign, else the LP value stays. On
   `battery_planned_power` the attributes `display_source` (`execution_target`),
-  `target_intent` and `target_power_kw` are added only while a target is active;
+  `target_intent` and `target_power_kw` are added only while a target is active (it stays until the end of its quarter after an
+  early stop); `display_source` is `admitted_plan` when the admitted power differs from
+  `planned_power_kw` without a target;
   `planned_power_kw`, `decision` and `plan_source` keep describing the LP row, so then the
   state and `planned_power_kw` can differ. Every other execution state (idle, armed,
   stopping, inhibited, unproven) keeps the LP display. Display only; nothing is written.
