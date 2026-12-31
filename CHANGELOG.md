@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Option `financial_keep_adjacent_hold` (new, OFF by default): when the plan row covering now is no longer a hold but the plan holds again within the next quarter, the financial reserve stays at the hold level. No `financial_end` is written, so there is no 15-minute interval wait before the next raise and the backup reserve does not fall back to the winter reserve in between. Writer gates (interval, daily cap, last slot, end write) are unchanged; with the option off nothing changes (#5387).
+
 ## [1.0.0-beta.120]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.120.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.120.md). Publish as a full release (Latest) with `prerelease` false.
