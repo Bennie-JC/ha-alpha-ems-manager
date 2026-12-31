@@ -207,6 +207,7 @@ def test_fields_are_documented() -> None:  # AC-8
             "raw_charge_kwh",
             "no_record",
             "legacy_no_reason",
+            "reason_missing",
             "energy_reference_kwh",
             "energy_gap_kwh",
             "energy_coverage_ratio",
@@ -602,3 +603,21 @@ def test_missing_or_empty_reason_is_legacy_no_reason_whatever_the_figures() -> N
     assert "unspecified" not in block["loss_unrecorded_reasons"]
     assert block["loss_unrecorded_reasons"]["legacy_no_reason"] == 4
     assert block["unrecorded_reasons"]["legacy_no_reason"] == 3
+
+
+def test_night_plan_equal_with_the_reason_guard() -> None:  # AC-5
+    from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
+        merge_allocation_quarter,
+    )
+
+    before = build_and_solve(_night_problem(0.05))
+    merge_allocation_quarter(None, "10:00", {"loss_dc_kwh": None, "reason": None})
+    after = build_and_solve(_night_problem(0.05))
+    for name in (
+        "charge_ac_kwh",
+        "discharge_ac_kwh",
+        "soc_kwh",
+        "emergency_floor_kwh",
+        "physical_floor_kwh",
+    ):
+        assert np.array_equal(getattr(before, name), getattr(after, name)), name

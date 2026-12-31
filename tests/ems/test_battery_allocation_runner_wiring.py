@@ -343,3 +343,26 @@ def test_quarter_history_gives_no_independent_sample() -> None:  # AC-2
     # the trace SoC is read through the same coordinator reader as the sample
     assert 'soc_start_pct=opened["soc"]' in runner_src
     assert "read_soc() if callable(read_soc)" in runner_src
+
+
+def test_unknown_flow_with_cleared_reason_is_stored_as_reason_missing() -> None:
+    """Writer guard through the real ``_record_battery_allocation`` path."""
+    ev = FakeEvidence()
+    coord, runner = _run(ev, meter_open=False)
+    q = SLOT + timedelta(minutes=30)
+    runner._pv_first_quarter = SLOT
+    ev.days.clear()
+    runner._record_battery_allocation(
+        coord,
+        q,
+        _view().tz,
+        coord.purchase_value_store.buckets,
+        None,
+        None,
+        None,
+        reason=None,
+    )
+    _, quarters = _entries(ev)
+    rec = quarters[q.astimezone(_view().tz).strftime("%H:%M")]
+    assert rec["reason"] == "reason_missing"
+    assert rec["loss_dc_kwh"] is None

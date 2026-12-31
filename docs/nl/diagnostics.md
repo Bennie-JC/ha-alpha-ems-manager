@@ -655,6 +655,7 @@ Redencodes van de batterij-allocatierecords (`reason` van een kwartier, meerdere
 - `unknown_grid_share`: de lading is bekend maar het netaandeel niet.
 - `unknown_soc_start` / `unknown_soc_end`: er is geen SoC bekend op de start- / eindgrens van het kwartier, dus `loss_dc_kwh` is `null` (nooit 0). De grens-SoC is het eerste monster binnen 2 minuten na de grens; zonder dat wordt het dichtstbijzijnde monster aan weerszijden binnen 5 minuten (`_ALLOC_SOC_NEAREST_BOUND`) gebruikt; anders wordt de code geschreven. De oude code `unknown_soc` wordt niet meer geschreven; eerder opgeslagen records houden hem.
 - `legacy_no_reason`: alleen diagnostiek, nooit in een record geschreven. De opgeslagen regel heeft een ontbrekende of lege `reason` (een record van een oudere versie, of een record zonder reden), ongeacht de cijfers. De huidige schrijver zet altijd een reden als het verlies of de stromen onbekend zijn.
+- `reason_missing`: geschreven door de recordbewaker als een kwartier met onbekend verlies zonder `reason` in de opslag komt. Dit hoort niet voor te komen; het wijst op een schrijfpad dat zijn reden kwijtraakte.
 
 Elk record bevat ook `soc_source`: `boundary` (beide SoC-waarden zijn grensmonsters), `nearest` (minstens één is het dichtstbijzijnde monster binnen 5 minuten, dus het verlies is ruisiger) of `null` (een SoC is onbekend). Een `quarter_history`-SoC is geen bron: die wordt in dezelfde verversing gelezen als het monster van de runner en geeft geen onafhankelijk monster. Alleen registratie.
 
