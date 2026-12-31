@@ -51,6 +51,8 @@ from .ems.status.steering_blockers import (
     COMPONENT_PV,
     Blocker,
     SteeringFacts,
+    blocking,
+    informational,
     primary,
     steering_blockers,
 )
@@ -301,18 +303,22 @@ def status_report(
     """
     texts = texts or {}
     blockers = blockers_for(coordinator)
-    items = [
-        {
-            "code": b.code,
-            "component": b.component,
-            "reason": _fill(texts.get(text_key(b.reason_key), b.reason_key), b),
-            "step": texts.get(text_key(b.step_key), b.step_key),
-        }
-        for b in blockers
-    ]
+
+    def items(chosen: tuple[Blocker, ...]) -> list[dict[str, str]]:
+        return [
+            {
+                "code": b.code,
+                "component": b.component,
+                "reason": _fill(texts.get(text_key(b.reason_key), b.reason_key), b),
+                "step": texts.get(text_key(b.step_key), b.step_key),
+            }
+            for b in chosen
+        ]
+
     return {
         "state": state_for(blockers),
-        "blockers": items,
+        "blockers": items(blocking(blockers)),
+        "informational": items(informational(blockers)),
         "devices": device_report(coordinator, texts),
     }
 

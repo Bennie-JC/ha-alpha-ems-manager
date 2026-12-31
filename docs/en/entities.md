@@ -403,8 +403,12 @@ allowed at all right now?". So `export` beside `inhibited` is not a contradictio
 not steering (for example `battery_mode_not_active`), or `steering` when nothing blocks.
 
 **Attributes:** `reason` and `next_step` (the primary blocker, in your language),
-`blocker_count`, and `blockers`: every blocker, primary first, each with `code`,
-`component`, `reason` and the concrete `step` that resolves it. The same list is in
+`blocker_count`, and `blockers`: every blocking blocker, primary first, each with
+`code`, `component`, `reason` and the concrete `step` that resolves it. Only blockers
+that really prevent steering count. `informational` lists, in the same shape, what
+is only a fact: a device switched off by option, a device in shadow or an approval
+track, or a plan step that needs no battery command. These never change the state or
+`blocker_count`, so a quiet plan shows `steering` and 0. The same lists are in
 the diagnostics download under `steering`. With the default options the first step is
 usually "Set the Control Mode entity to Live". Texts are loaded when the integration
 starts, so a language change shows after a reload.

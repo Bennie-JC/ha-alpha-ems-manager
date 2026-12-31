@@ -37,6 +37,22 @@ COMPONENTS = (
     COMPONENT_OUTAGE,
 )
 
+SEVERITY_BLOCKING = "blocking"
+SEVERITY_INFO = "info"
+#: Codes that only say a device is off by option or in an approval track, or that
+#: the plan step needs no command. They are not a fault of a quiet plan.
+_INFO_NAMES = frozenset(
+    {
+        "action_not_executable",
+        "control_disabled",
+        "shadow",
+        "shadow_forced",
+        "no_shadow_export",
+        "simulation_not_approved",
+        "shadow_period",
+    }
+)
+
 _PREFIX = "steering.blocker."
 STEP_NOT_AVAILABLE = "steering.step.not_available_in_release"
 
@@ -130,6 +146,8 @@ class Blocker:
     step_key: str
     #: Values for the ``{name}`` placeholders in the reason text.
     params: tuple[tuple[str, int | str], ...] = ()
+    #: ``blocking`` counts for the state and the count; ``info`` is shown only.
+    severity: str = SEVERITY_BLOCKING
 
 
 def _b(component: str, name: str, step: str | None = None) -> Blocker:
@@ -139,6 +157,7 @@ def _b(component: str, name: str, step: str | None = None) -> Blocker:
         component=component,
         reason_key=base,
         step_key=step if step is not None else f"steering.step.{component}.{name}",
+        severity=SEVERITY_INFO if name in _INFO_NAMES else SEVERITY_BLOCKING,
     )
 
 
@@ -259,5 +278,16 @@ def steering_blockers(facts: SteeringFacts) -> tuple[Blocker, ...]:
 
 
 def primary(blockers: tuple[Blocker, ...]) -> Blocker | None:
-    """Return the deepest blocker (the first), or None when nothing blocks."""
-    return blockers[0] if blockers else None
+    """Return the deepest blocking blocker, or None when nothing blocks."""
+    real = blocking(blockers)
+    return real[0] if real else None
+
+
+def blocking(blockers: tuple[Blocker, ...]) -> tuple[Blocker, ...]:
+    """Return only the blockers that really keep control from steering."""
+    return tuple(b for b in blockers if b.severity == SEVERITY_BLOCKING)
+
+
+def informational(blockers: tuple[Blocker, ...]) -> tuple[Blocker, ...]:
+    """Return the items that are shown but do not count as a blocker."""
+    return tuple(b for b in blockers if b.severity == SEVERITY_INFO)
