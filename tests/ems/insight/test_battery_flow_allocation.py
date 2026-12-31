@@ -260,3 +260,66 @@ def test_soc_source_is_nearest_when_either_boundary_is_nearest():  # AC-1
         soc_end_source="nearest",
     )
     assert near["soc_source"] == "nearest" and near["loss_dc_kwh"] is not None
+
+
+@pytest.mark.parametrize("charge", [None, 0.0, 2.0])
+@pytest.mark.parametrize("share", [None, 0.25, 1.5])
+@pytest.mark.parametrize("discharge", [None, 1.0, 50.0])
+@pytest.mark.parametrize("export", [None, 0.4])
+@pytest.mark.parametrize("prices", [(None, None), (0.3, 0.05)])
+@pytest.mark.parametrize("soc", [(None, None), (2.0, None), (None, 3.0), (2.0, 3.0)])
+@pytest.mark.parametrize("state", [BucketState(), _state()])
+def test_unknown_loss_or_flows_always_carry_a_reason(
+    charge, share, discharge, export, prices, soc, state
+):
+    rec = _rec(
+        charge_dc_kwh=charge,
+        grid_share=share,
+        discharge_dc_kwh=discharge,
+        export_kwh=export,
+        import_price=prices[0],
+        export_price=prices[1],
+        soc_start_kwh=soc[0],
+        soc_end_kwh=soc[1],
+        pre_state=state,
+    )
+    if rec["loss_dc_kwh"] is None:
+        assert rec["reason"], rec
+    if all(
+        rec[k] is None
+        for k in (
+            "grid_charge_kwh",
+            "pv_charge_kwh",
+            "battery_to_grid_kwh",
+            "battery_to_house_kwh",
+        )
+    ):
+        assert rec["reason"], rec
+
+
+def test_record_figures_are_unchanged_for_fixed_inputs():  # AC-6
+    # Captured on the code before the legacy_no_reason change.
+    assert _rec() == {
+        "schema": "battery_flow_allocation_v1",
+        "quarter_start": "2026-06-01T10:00:00+00:00",
+        "label": "estimated",
+        "charge_ac_kwh": None,
+        "charge_ac_reason": "ac_charge_not_metered",
+        "charge_dc_kwh": 2.0,
+        "grid_charge_kwh": 0.5,
+        "pv_charge_kwh": 1.5,
+        "discharge_dc_kwh": 1.0,
+        "discharge_from_grid_kwh": 0.4,
+        "discharge_from_pv_kwh": 0.6,
+        "battery_to_grid_kwh": 0.4,
+        "battery_to_house_kwh": 0.6,
+        "export_kwh": 0.4,
+        "import_price_eur_kwh": 0.3,
+        "export_price_eur_kwh": 0.05,
+        "soc_start_kwh": 2.0,
+        "soc_end_kwh": 3.0,
+        "loss_dc_kwh": 0.0,
+        "soc_source": "boundary",
+        "regime": "netting",
+        "reason": None,
+    }

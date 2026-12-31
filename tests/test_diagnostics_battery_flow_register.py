@@ -206,7 +206,7 @@ def test_fields_are_documented() -> None:  # AC-8
             "quarter_start",
             "raw_charge_kwh",
             "no_record",
-            "unspecified",
+            "legacy_no_reason",
             "energy_reference_kwh",
             "energy_gap_kwh",
             "energy_coverage_ratio",
@@ -311,7 +311,7 @@ def test_unrecorded_reasons_split_codes_and_count_missing_quarters() -> None:  #
     assert block["unrecorded_reasons"] == {
         "unknown_flow": 2,
         "no_meter_coverage": 1,
-        "unspecified": 1,
+        "legacy_no_reason": 1,
         "no_record": 4,
     }
     assert block["quarters_unrecorded"] == 7
@@ -320,7 +320,7 @@ def test_unrecorded_reasons_split_codes_and_count_missing_quarters() -> None:  #
     )
     # every quarter but the first has an unknown loss
     assert block["loss_unrecorded_reasons"]["no_record"] == 4
-    assert block["loss_unrecorded_reasons"]["unspecified"] == 2  # 10:00 + 10:45
+    assert block["loss_unrecorded_reasons"]["legacy_no_reason"] == 2  # 10:00 + 10:45
 
 
 def test_energy_coverage_with_a_gap_and_unknown_reference() -> None:  # AC-2
@@ -558,7 +558,7 @@ def test_unrecorded_quarter_list_names_gaps_with_reasons_and_raw_charge() -> Non
     }
     assert rows[1]["flows_recorded"] is True
     assert rows[1]["loss_recorded"] is False
-    assert rows[1]["reasons"] == ["unspecified"]
+    assert rows[1]["reasons"] == ["legacy_no_reason"]
     assert rows[1]["raw_charge_kwh"] == 1.5
     assert rows[2]["reasons"] == ["no_record"]
     assert rows[2]["flows_recorded"] is False
@@ -585,3 +585,20 @@ def test_unrecorded_quarter_list_default_without_quarters() -> None:
     for block in (_block({}), _battery_flow_register_block(SimpleNamespace(), NOW)):
         assert block["unrecorded_quarter_list"] == []
         assert block["unrecorded_quarter_list_truncated"] is False
+
+
+def test_missing_or_empty_reason_is_legacy_no_reason_whatever_the_figures() -> None:
+    empty = _entry(None, None, None, None)
+    data = {
+        "2027-03-12": {
+            "10:00": {**empty, "reason": ""},
+            "10:15": {**empty, "reason": " , "},
+            "10:30": {**empty},
+            "10:45": _lentry(None),
+        }
+    }
+    block = _block(data)
+    assert "unspecified" not in block["unrecorded_reasons"]
+    assert "unspecified" not in block["loss_unrecorded_reasons"]
+    assert block["loss_unrecorded_reasons"]["legacy_no_reason"] == 4
+    assert block["unrecorded_reasons"]["legacy_no_reason"] == 3
