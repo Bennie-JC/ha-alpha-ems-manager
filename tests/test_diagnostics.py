@@ -776,6 +776,8 @@ async def test_the_forecast_history_block_reports_the_evidence_layer(
     assert block["inventory"]["finalization_suspended"] is False
     assert block["issuance"]["duplicates_suppressed"] >= 0
     assert "predicted - actual" in block["quality"]["sign_convention"]
+    assert block["quality"]["base_basis"]["days_used"] == 0
+    assert "including flexible" in block["quality"]["rolling_label"]["en"]
     # Both horizons were kept, so both can be scored separately.
     assert set(block["quality"]["by_horizon"]) == {"0", "1"}
     assert block["quality"]["by_horizon"]["1"]["days_compared"] == 1
@@ -784,6 +786,65 @@ async def test_the_forecast_history_block_reports_the_evidence_layer(
     assert block["matching"]["excluded_day_flags"] == {}
     assert block["storage"]["writes_suspended"] is False
     assert block["storage"]["partitions"]
+
+
+async def test_base_basis_bias_is_wired_through_diagnostics_with_role_history(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Populated airco history reaches ``base_basis`` and changes no forecast."""
+    from datetime import timedelta
+
+    from .forecast_helpers import (
+        NORMAL,
+        frozen,
+        history_before,
+        local,
+        refresh_at,
+        reseed,
+        seed,
+    )
+    from .synthetic import flat_day
+
+    def with_airco(records):
+        for record in records.values():
+            record.role_kwh["airco"] = [0.05] * record.interval_count
+        return records
+
+    coordinator = setup_integration.runtime_data
+    tomorrow = NORMAL + timedelta(days=1)
+    seed(coordinator, with_airco(history_before(NORMAL)))
+    await refresh_at(coordinator, local(NORMAL, 23, 50))
+    reseed(coordinator, with_airco(history_before(tomorrow)))
+    await refresh_at(coordinator, local(tomorrow, 0, 5))
+    reseed(
+        coordinator,
+        with_airco(
+            {**history_before(tomorrow), tomorrow: flat_day(tomorrow, 9.6)},
+        ),
+    )
+    await refresh_at(coordinator, local(tomorrow + timedelta(days=1), 0, 5))
+
+    def evidence():
+        return {
+            day: [
+                (s.predicted, s.baseline_definition)
+                for s in coordinator.history.snapshots(day)
+            ]
+            for day in coordinator.history.days
+        }
+
+    before = evidence()
+    assert before
+    with frozen(local(tomorrow + timedelta(days=1), 9, 0)):
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    base_basis = payload["forecast_history"]["quality"]["base_basis"]
+
+    assert base_basis["days_used"] > 0
+    assert base_basis["days_excluded_no_role_samples"] == 0
+    assert base_basis["roles"] == ["airco", "boiler"]
+    assert base_basis["bias_pct"] is not None
+    # Reporting only: the forecast and its baseline definition are untouched.
+    assert evidence() == before
 
 
 async def test_the_forecast_history_block_survives_an_unreadable_index(

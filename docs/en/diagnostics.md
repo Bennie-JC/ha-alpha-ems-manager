@@ -57,6 +57,8 @@ The `load_backtest` block scores the weather source on stored closed days. When 
 **Also look in:** `forecast_history` for how good the forecasts have been so far, broken
 down by how far ahead they were made and by time of day.
 
+`forecast_history.quality.rolling` (house load minus EV) includes the flexible consumers: airco and boiler are inside both the forecast and the measured side. Its keys and values are unchanged; `forecast_history.quality.rolling_label` (`en`, `nl`) says so. Next to it, `forecast_history.quality.base_basis` gives the 7-day bias on the base-load basis, with airco and boiler taken out of both sides: `bias_pct`, `days_used`, `days_excluded_no_role_samples`, `roles`, `window_days`, `basis` and `explanation` (`en`, `nl`). Days without role samples are excluded and counted, never filled with zero; with `days_used` 0 the figure is empty and no claim is made. Public holidays are typed as weekend; the Christmas-New Year period is not typed separately, which can show up as extra bias in those days. Reporting only: no forecast, plan or battery behaviour uses it.
+
 ---
 
 ## Is airco energy inside the learned base? (`learned_base_airco_shadow`, `load_double_count_check.airco_in_base`)
