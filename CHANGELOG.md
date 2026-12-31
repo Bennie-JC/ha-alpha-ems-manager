@@ -7,10 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.121] - 2026-12-31
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.121.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.121.md). Publish as a full release (Latest) with `prerelease` false.
+
+### Fixed
+
+- Diagnostics `backup_reserve.unprotected_valuable_hold` stays inactive when a fresh reserve readback already covers the hold; the cover is judged by the floor of the SoC only, not by the target comparison (#5389, closes #5386).
+- Load forecast metric `since_install`: fixed start at 2027-01-02 local time and restart-safe state, so a restart no longer resets the window (#5393, closes #5390).
+
 ### Added
 
-- Option `financial_keep_adjacent_hold` (new, OFF by default): when the plan row covering now is no longer a hold but the plan holds again within the next quarter, the financial reserve stays at the hold level. No `financial_end` is written, so there is no 15-minute interval wait before the next raise and the backup reserve does not fall back to the winter reserve in between. Writer gates (interval, daily cap, last slot, end write) are unchanged; with the option off nothing changes (#5387).
-- Rollback criteria (D-0552): on 31 Dec 2026 and 1 Jan 2027 a load forecast deviation above 20 percent is not a trigger for an automatic rollback to 119, because the holidays distort consumption. The criteria for real faults (exceptions, sensors, execution) apply from installation.
+- Option `financial_keep_adjacent_hold` (new, OFF by default): when the plan row covering now is no longer a hold but the plan holds again within the next quarter, the financial reserve stays at the hold level. No `financial_end` is written, so there is no 15-minute interval wait before the next raise and the backup reserve does not fall back to the winter reserve in between. Writer gates (interval, daily cap, last slot, end write) are unchanged; with the option off nothing changes (#5387, #5388).
+- Rollback criteria (D-0552): on 31 Dec 2026 and 1 Jan 2027 a load forecast deviation above 20 percent is not a trigger for an automatic rollback to 119, because the holidays distort consumption. The criteria for real faults (exceptions, sensors, execution) apply from installation (D-0579, #5391, #5392). [shadow]
 
 ## [1.0.0-beta.120]
 
