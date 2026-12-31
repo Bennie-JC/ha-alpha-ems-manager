@@ -1261,10 +1261,12 @@ Het `sensor_states`-blok somt elke sensor van deze integratie op waarvan de stat
 | EV-plansensoren | `not_planned` | `expected_empty` zolang de EV niet is aangesloten of de EV-regelfase `shadow` is, anders `fault` |
 | `ng_destination_explanation` | `shadow_joint_pending`, `recognition_not_ok`, `no_ev_spec` | `expected_empty` |
 | `ng_destination_explanation` | `destination_explanation_missing`, `shadow_joint_failed` | `fault` |
-| Boilerplan en elke andere sensor | elke code, of geen code | `fault` |
+| Boilerplansensor (`expected_boiler`) | `not_planned`, `not_configured` | `expected_empty` |
+| Boilerplansensor | `invalid_options`, `no_temperature_signal`, `legionella_unreachable`, elke andere code, of geen code | `fault` |
+| Elke andere sensor (ook `boiler_legionella_next`) | elke code, of geen code | `fault` |
 | Elke sensor | status `unavailable` | `fault` |
 
-Een code die niet in de lijst staat is een `fault`. De drie `input_button.alphaess_helper_*`-knoppen zijn geen sensoren van deze integratie en staan er niet in.
+Een code die niet in de lijst staat is een `fault`. Een boilerplansensor met een mislukte statuslezing meldt ook `not_planned` en valt dus onder `expected_empty`; de leesfout wordt elders gelogd en de boiler blijft in shadow. De drie `input_button.alphaess_helper_*`-knoppen zijn geen sensoren van deze integratie en staan er niet in.
 
 Heeft een terugverdiensensor geen waarde door te weinig historie, dan blijft de status onbekend (een numerieke sensor met eenheid kan geen tekst tonen) en heeft hij `history_status: insufficient_history`, `history_days_collected` (de getelde volledige dagen, gelijk aan `sample_days`) en `history_days_needed` (het minimum, gelijk aan `needed_days`). Dezelfde attributen staan er als alleen `payback_seasonal_reason` gelijk is aan `insufficient_history`. Een terugverdiensensor met een getal heeft ze niet. Dezelfde status voegt `complete_days` (gelijk aan `sample_days`) en `incomplete_day_details` toe: maximaal de laatste 31 verzegelde dagen met ontbrekende minuten, elk `{date, incomplete_minutes, reason, counts_for_payback}`. `reason` is de hoofdoorzaak (`measurement_gap`, `before_first_refresh`, `unpriced_quarter` of `unattributed`) en `counts_for_payback` is voor elke genoemde dag onwaar. De beleggingskaart toont "x van 30 volledige dagen" en het aantal per oorzaak (alleen weergave).
 
