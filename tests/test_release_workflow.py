@@ -572,9 +572,7 @@ def _run_release_flags(version, flag, tmp_path, monkeypatch) -> dict:
     run = _step(wf, RELEASE_STEP)["run"].split("request = urllib.request.Request(")[0]
     notes = tmp_path / "docs" / "ems-ng"
     notes.mkdir(parents=True)
-    (notes / "RELEASE_NOTES_{}.md".format(version)).write_text(
-        "notes", encoding="utf-8"
-    )
+    (notes / f"RELEASE_NOTES_{version}.md").write_text("notes", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("RELEASE_VERSION", version)
     monkeypatch.setenv("RELEASE_PRERELEASE", flag)
