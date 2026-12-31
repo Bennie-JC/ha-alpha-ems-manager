@@ -191,6 +191,42 @@ def test_balance_tolerance_boundary():
     assert _run(EnergyBalanceCheck(), balance=over)[0].severity == "problem"
 
 
+def test_residual_within_metering_band_is_ok_with_reason():
+    # 3 % of a 2.0 kWh quarter is 0.06 kWh: above the flat 0.05, inside the band.
+    snap = BalanceSnapshot(total=(2.0,), components={"ev": (2.0 + 0.055,)})
+    (r,) = _run(EnergyBalanceCheck(), balance=snap)
+    assert r.severity == "ok"
+    assert r.fix_key == "health.balance_ok"
+    assert r.params["reason"] == "metering_tolerance"
+    assert r.params["residual_kwh"] == 0.055
+    assert r.params["band_kwh"] == 0.06
+    assert r.params["residual_kwh"] <= r.params["band_kwh"]
+
+
+def test_residual_above_band_stays_open():
+    snap = BalanceSnapshot(total=(2.0,), components={"ev": (2.0 + 0.07,)})
+    (r,) = _run(EnergyBalanceCheck(), balance=snap)
+    assert r.severity == "problem"
+    assert r.fix_key == "health.balance_open"
+    assert r.params["residual_kwh"] == 0.07
+    assert "reason" not in r.params
+
+
+def test_residual_at_flat_tolerance_has_no_reason():
+    snap = BalanceSnapshot(total=(1.0,), components={"ev": (1.0 + 0.04,)})
+    (r,) = _run(EnergyBalanceCheck(), balance=snap)
+    assert r.fix_key == "health.balance_ok"
+    assert r.params == {}
+
+
+def test_band_uses_the_quarter_of_the_worst_residual():
+    # The big quarter is balanced; the small one carries the residual, so the
+    # band is 0.05 (flat) and not 3 % of the big quarter.
+    snap = BalanceSnapshot(total=(10.0, 1.0), components={"ev": (10.0, 1.0 + 0.06)})
+    (r,) = _run(EnergyBalanceCheck(), balance=snap)
+    assert r.fix_key == "health.balance_open"
+
+
 def test_length_mismatch_is_a_problem_and_no_input_is_silent():
     bad = BalanceSnapshot(total=(1.0, 2.0), components={"ev": (1.0,)})
     assert (

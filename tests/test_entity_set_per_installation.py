@@ -38,7 +38,7 @@ from .conftest import (
     TEST_TIMEZONE,
 )
 
-PLATFORMS = ("sensor", "binary_sensor", "select", "switch", "time")
+PLATFORMS = ("sensor", "binary_sensor", "select", "switch")
 
 #: Source entities the ``mock_config_entry`` fixture already carries in its data.
 _PV_BATTERY = {
@@ -131,9 +131,7 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
         },
         "switch": {
             "ev_charge_now": (None, None, None),
-            "climate_auto": (None, None, None),
         },
-        "time": {"ev_departure_time": (None, None, None)},
     },
     "pv_battery": {
         "binary_sensor": {
@@ -201,9 +199,7 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
         },
         "switch": {
             "ev_charge_now": (None, None, None),
-            "climate_auto": (None, None, None),
         },
-        "time": {"ev_departure_time": (None, None, None)},
     },
     "full": {
         "binary_sensor": {
@@ -285,9 +281,7 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
         },
         "switch": {
             "ev_charge_now": (None, None, None),
-            "climate_auto": (None, None, None),
         },
-        "time": {"ev_departure_time": (None, None, None)},
     },
 }
 

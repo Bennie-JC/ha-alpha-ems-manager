@@ -843,7 +843,7 @@
           "holiday_period_day_type": "Year-end own day type (off by default)",
           "export_campaign_min_kwh": "Minimum export campaign kWh (0 = off)",
           "write_budget_constraint": "Write budget in plan (off by default)",
-          "planner_cap_rows_on_achievable_power": "Cap rows on achievable power (off)",
+          "planner_cap_rows_on_achievable_power": "Cap rows on achievable power (on)",
           "quarter_handover_continues": "Quarter hand-over (on by default)",
           "planned_action_follows_model": "Planned action follows the model",
           "quarter_start_same_tick": "Quarter start same tick (off by default)",
@@ -915,7 +915,7 @@
           "export_campaign_min_kwh": "Publish an export campaign only for consecutive export quarters that reach this battery AC energy. Smaller runs are skipped; 0 keeps the old behaviour.",
           "evening_hold_probe": "Shadow only: after each plan, solve the problem four more times (variants) and record the numbers in the diagnostics. Applies nothing. Four extra solves per run.",
           "planner_variant_shadow": "Shadow only: after each plan, solve once per registered variant and record numbers in the diagnostics. Applies nothing. One extra solve per variant.",
-          "planner_cap_rows_on_achievable_power": "Off by default. Cap each planned row on the learned power of the SoC the quarter starts at. Reserve and cutoff stay.",
+          "planner_cap_rows_on_achievable_power": "On by default. Cap each planned row on the learned power of the SoC the quarter starts at. Reserve and cutoff stay.",
           "write_budget_constraint": "Forbid holds the daily write budget cannot carry out and plan once more (2 solves at most). Reserve floor and inverter cutoff stay.",
           "planned_action_follows_model": "Off by default. A hold that the plan view models as self-consumption with a discharge is recorded as self_consume instead of hold, so the label matches the planned number.",
           "quarter_handover_continues": "When a discharge row ends and the next row also discharges, keep running instead of a quarter_expired stop. Anything else still stops. On by default; off restores the old stop. Inverter cutoff stays.",
@@ -1912,12 +1912,6 @@
     "switch": {
       "ev_charge_now": {
         "name": "EV charge now"
-      },
-      "climate_auto": {
-        "name": "Automatic climate control"
-      },
-      "room_auto": {
-        "name": "{room} auto control"
       }
     },
     "select": {
@@ -2551,6 +2545,9 @@
       "emergency_backup_hours": {
         "name": "Emergency backup duration",
         "state_attributes": {
+          "usable_reserve_hours": {
+            "name": "Usable reserve hours"
+          },
           "available_during_outage": {
             "name": "Available during outage"
           }
@@ -2596,11 +2593,6 @@
             "name": "Reason"
           }
         }
-      }
-    },
-    "time": {
-      "ev_departure_time": {
-        "name": "EV departure time"
       }
     }
   },

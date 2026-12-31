@@ -343,7 +343,13 @@ def _assert_downgrade_safe(
     assert (entry.version, entry.minor_version) == (2, CONFIG_ENTRY_MINOR_VERSION)
     # The control select writes the single control mode once at startup, and a
     # fresh entry maps to ``off`` (never toward ``active``). Nothing else moves.
-    assert dict(entry.options) == {**options_before, CONF_CONTROL_MODE: "off"}
+    # The climate options are filled from the (empty) room store by setup (#5303).
+    assert dict(entry.options) == {
+        **options_before,
+        CONF_CONTROL_MODE: "off",
+        "climate_central_on": True,
+        "climate_excluded_rooms": [],
+    }
     assert json.dumps(storage[ems_key], sort_keys=True) == raw_before
 
 

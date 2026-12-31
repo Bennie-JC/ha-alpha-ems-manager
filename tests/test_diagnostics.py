@@ -43,6 +43,7 @@ async def test_diagnostics_report_every_documented_section(
     # ``ems_shadow`` is present: the setup refresh skips a round (``last_failure``).
     assert set(payload) == {
         "ems_shadow",
+        "ev_plan_inputs",
         "ev_sessions",
         "ev_shadow_exit_checks",
         "ev_switch_over",
@@ -1908,6 +1909,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     section = on["emergency_reserve"]
     assert section["level"] == "announced"
     assert section["percent"] == 100.0 and section["kwh"] == 10.0
+    assert section["usable_reserve_hours"] is None
     assert section["backup_hours"] == 5.5 and section["cost_eur"] == 0.42
     assert section["next_change_percent"] == 30.0
     assert section["next_change_status"] == "scheduled"
