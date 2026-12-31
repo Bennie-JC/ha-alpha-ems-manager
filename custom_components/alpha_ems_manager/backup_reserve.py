@@ -748,6 +748,9 @@ class BackupReserveWriter:
         self.charge_ahead = False
         self.protects_charge = False
         self.last_slot_worthy = True
+        #: ``release_last_slot_without_night_charge`` changed the last-slot
+        #: verdict this evaluation (set by the coordinator every cycle).
+        self.last_slot_released_no_night_charge: bool = False
         #: #5364: set by the coordinator every cycle. ``slot_protection`` mirrors
         #: ``financial_hold_slot_protection``; ``day_hold_planned`` is True when
         #: a day-long hold (value and window) is planned. Both True: the last

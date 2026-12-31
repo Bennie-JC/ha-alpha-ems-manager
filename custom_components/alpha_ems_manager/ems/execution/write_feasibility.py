@@ -33,6 +33,7 @@ from ...backup_reserve import (
 )
 from .financial_reserve_target import (
     HOLD_EPSILON_KW,
+    _grid_fed_charge,
     _instant,
     _is_hold,
     _is_value_discharge,
@@ -103,6 +104,11 @@ class AssessConfig:
     #: ``financial_hold_between_charges`` (#5058): a hold window of at least two
     #: quarters writes the held SoC instead of keeping the remembered level.
     hold_between_charges: bool = True
+    #: ``release_last_slot_without_night_charge``: a not-worthy hold may take the
+    #: last slot when no grid-fed charge lies ahead and no day hold is planned.
+    release_last_slot_without_night_charge: bool = False
+    #: A day-long hold is planned (slot protection); keeps the last slot back.
+    day_hold_planned: bool = False
 
 
 @dataclass(frozen=True)
@@ -298,10 +304,16 @@ def assess(
         gate_benefit = _gate_benefit(hold, bool(config.hold_value_worthy))
         slots = financial_plan_slots(ahead, protects)
         available = used + reasserts < rules.raise_cap_per_day and used < slots
+        # Release: ``charges`` holds grid-fed rows only when the option is on.
+        release = bool(
+            config.release_last_slot_without_night_charge
+            and not ahead
+            and not config.day_hold_planned
+        )
         reason: str | None = None
         if not available:
             reason = REASON_BUDGET_SPENT
-        elif not worthy and used >= slots - 1:
+        elif not worthy and used >= slots - 1 and not release:
             reason = REASON_LAST_SLOT_RESERVED
         elif gate_benefit is not None and gate_benefit < rules.min_benefit_eur:
             reason = REASON_BELOW_MIN_BENEFIT
@@ -401,6 +413,7 @@ def holds_from_rows(
     hold_value_eur: float | None,
     capacity_kwh: float | None = None,
     discharge_efficiency: float | None = None,
+    grid_fed_only: bool = False,
 ) -> tuple[list[PlannedHold], list[float]]:
     """Hold windows and charge starts of the plan from ``now`` to ``day_end``.
 
@@ -410,6 +423,8 @@ def holds_from_rows(
     from ``soc_start_kwh`` and ``capacity_kwh`` (``lp_series_rows`` called
     without limits has no percentage); neither known: ``soc_pct`` stays None.
     ``lost_value_eur`` per hold is a shadow estimate, see ``_lost_value_eur``.
+    ``grid_fed_only`` keeps only grid-fed charge rows in ``charges`` (a row with
+    unknown import, load or PV still counts as grid-fed).
     """
     starts = [_instant(r.get("start")) if isinstance(r, dict) else None for r in rows]
     items = [(s, r) for s, r in zip(starts, rows, strict=True) if s is not None]
@@ -427,7 +442,12 @@ def holds_from_rows(
         start, row = items[i]
         row_end = items[i + 1][0] if i + 1 < len(items) else None
         power = _number(row.get("battery_kw"))
-        if power is not None and power > HOLD_EPSILON_KW and now < start <= day_end:
+        if (
+            power is not None
+            and power > HOLD_EPSILON_KW
+            and now < start <= day_end
+            and (not grid_fed_only or _grid_fed_charge(row, power))
+        ):
             charges.append(start.timestamp())
         if _is_hold(row) and (row_end is None or row_end > now):
             j = i

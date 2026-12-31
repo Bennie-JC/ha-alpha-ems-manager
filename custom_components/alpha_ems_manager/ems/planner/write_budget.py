@@ -81,7 +81,13 @@ def infeasible_steps(
     cannot move the hold one quarter.
     """
     holds, charges = holds_from_rows(
-        rows, now, day_end, benefit_eur, hold_value_eur, capacity_kwh
+        rows,
+        now,
+        day_end,
+        benefit_eur,
+        hold_value_eur,
+        capacity_kwh,
+        grid_fed_only=config.release_last_slot_without_night_charge,
     )
     result = assess(holds, charges, writes_used_today, config)
     bad = {v.start_ts for v in result.infeasible}
