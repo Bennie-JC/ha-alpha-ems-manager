@@ -43,6 +43,7 @@ RUNTIME_LEARNING_KEYS = (
     "reserve_raise",
     "backup_reserve",
     "legionella",
+    "load_since_install",
 )
 
 

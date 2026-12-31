@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from types import SimpleNamespace
 from typing import ClassVar
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -94,6 +95,7 @@ from custom_components.alpha_ems_manager.ems_history import (  # noqa: E402
 
 _TZ = UTC
 _D0 = datetime(2026, 3, 2, tzinfo=UTC)
+_S0 = datetime(2027, 2, 1, tzinfo=UTC)  # after the fixed since-install start
 
 
 def _gate_coord(*, champion=2.0, challenger_kwh=1.0, attrs=True, state=None):
@@ -241,20 +243,20 @@ def _flex_coord():
 def test_since_install_ring_is_filled_on_the_flex_path():
     coord = _flex_coord()
     with patch.object(learned, "flex_roles", return_value=frozenset({"airco"})):
-        _quarter(coord, _D0, champion=0.3, actual=0.2, role_kwh={"airco": 0.0})
-    assert coord._ems_since_install == {_D0: (0.3, 0.2)}
+        _quarter(coord, _S0, champion=0.3, actual=0.2, role_kwh={"airco": 0.0})
+    assert coord._ems_since_install == {_S0: (0.3, 0.2)}
 
 
 def test_since_install_ring_is_filled_on_the_non_flex_path():
     coord = _gate_coord()
-    _quarter(coord, _D0, champion=0.3, actual=0.2)
-    assert coord._ems_since_install == {_D0: (0.3, 0.2)}
+    _quarter(coord, _S0, champion=0.3, actual=0.2)
+    assert coord._ems_since_install == {_S0: (0.3, 0.2)}
 
 
 def test_since_install_ring_skips_quarters_without_champion():
     coord = _gate_coord()
-    coord._ems_issued_load[_D0] = 1.0
-    result = SimpleNamespace(start_utc=_D0, energy_kwh=1.0)
+    coord._ems_issued_load[_S0] = 1.0
+    result = SimpleNamespace(start_utc=_S0, energy_kwh=1.0)
     learned.teach_load(coord, result, None, False, _TZ)
     assert not getattr(coord, "_ems_since_install", {})
 
@@ -262,11 +264,11 @@ def test_since_install_ring_skips_quarters_without_champion():
 def test_since_install_ring_is_capped_and_drops_the_oldest():
     coord = _gate_coord()
     for q in range(learned.SINCE_INSTALL_MAX_QUARTERS + 5):
-        _quarter(coord, _D0 + timedelta(minutes=15 * q))
+        _quarter(coord, _S0 + timedelta(minutes=15 * q))
     ring = coord._ems_since_install
     assert len(ring) == learned.SINCE_INSTALL_MAX_QUARTERS
-    assert _D0 not in ring
-    assert _D0 + timedelta(minutes=15 * 5) in ring
+    assert _S0 not in ring
+    assert _S0 + timedelta(minutes=15 * 5) in ring
 
 
 def _load_learner_correction(coord, when):
@@ -1452,3 +1454,88 @@ def test_load_day_close_tags_every_recorded_id_with_the_champion_basis(
     for fid, per_day in tags.items():
         assert per_day == {day: learned.CHAMPION_BASIS_TAG}, fid
     assert learned.CHAMPION_BASIS_TAG == "flex_v2"
+
+
+def test_since_install_floor_is_local_midnight_of_2027_01_02():
+    tz = ZoneInfo("Europe/Amsterdam")
+    before = datetime(2027, 1, 1, 22, 45, tzinfo=UTC)  # 23:45 local
+    at = datetime(2027, 1, 1, 23, 0, tzinfo=UTC)  # 00:00 local
+    coord = _gate_coord()
+    with patch.object(learned.dt_util, "get_default_time_zone", return_value=tz):
+        _quarter(coord, before)
+        assert not coord._ems_since_install
+        _quarter(coord, at)
+    assert list(coord._ems_since_install) == [at]
+
+
+def test_since_install_floor_holds_on_the_flex_path():
+    tz = ZoneInfo("Europe/Amsterdam")
+    coord = _flex_coord()
+    with (
+        patch.object(learned.dt_util, "get_default_time_zone", return_value=tz),
+        patch.object(learned, "flex_roles", return_value=frozenset({"airco"})),
+    ):
+        _quarter(coord, datetime(2027, 1, 1, 22, 45, tzinfo=UTC), role_kwh={"airco": 0})
+        _quarter(coord, datetime(2027, 1, 1, 23, 0, tzinfo=UTC), role_kwh={"airco": 0})
+    assert list(coord._ems_since_install) == [datetime(2027, 1, 1, 23, 0, tzinfo=UTC)]
+
+
+def test_since_install_ring_survives_a_restart_through_remember():
+    store = _FakeRuntimeStore()
+    first = _gate_coord()
+    first.runtime_store = store
+    for q in range(3):
+        _quarter(first, _S0 + timedelta(minutes=15 * q), champion=0.3, actual=0.2)
+    assert store.doc[learned.SINCE_INSTALL_KEY]["v"] == 1
+    second = _gate_coord()
+    second.runtime_store = store
+    _quarter(second, _S0 + timedelta(minutes=45), champion=0.3, actual=0.2)
+    assert len(second._ems_since_install) == 4
+    assert second._ems_since_install_restored is True
+
+
+def test_restore_since_install_runs_once():
+    store = _FakeRuntimeStore(
+        {learned.SINCE_INSTALL_KEY: {"v": 1, "rows": [[_S0.isoformat(), 0.3, 0.2]]}}
+    )
+    coord = SimpleNamespace(runtime_store=store)
+    assert learned.restore_since_install(coord) == {_S0: (0.3, 0.2)}
+    store.doc[learned.SINCE_INSTALL_KEY] = {"v": 1, "rows": []}
+    coord._ems_since_install.clear()
+    assert learned.restore_since_install(coord) == {}
+
+
+@pytest.mark.parametrize(
+    "section",
+    [
+        None,
+        "junk",
+        {"v": 1},
+        {"v": 1, "rows": "x"},
+        {"v": 1, "rows": [None, 5, [1], ["bad", 1, 2]]},
+    ],
+)
+def test_restore_since_install_tolerates_a_bad_section(section):
+    coord = SimpleNamespace(
+        runtime_store=_FakeRuntimeStore({"load_since_install": section})
+    )
+    assert learned.restore_since_install(coord) == {}
+
+
+def test_restore_since_install_filters_malformed_rows():
+    good = _S0.isoformat()
+    rows = [
+        [good, 0.3, 0.2],
+        [good, True, 0.2],
+        [(_S0 + timedelta(minutes=15)).isoformat(), float("nan"), 0.2],
+        [(_S0 + timedelta(minutes=30)).isoformat(), 0.3, "x"],
+        ["2027-02-01T00:00:00", 0.3, 0.2],
+        [(_S0 + timedelta(minutes=45)).isoformat(), 0.4, 0.1],
+    ]
+    coord = SimpleNamespace(
+        runtime_store=_FakeRuntimeStore({"load_since_install": {"v": 1, "rows": rows}})
+    )
+    assert learned.restore_since_install(coord) == {
+        _S0: (0.3, 0.2),
+        _S0 + timedelta(minutes=45): (0.4, 0.1),
+    }
