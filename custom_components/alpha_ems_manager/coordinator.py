@@ -260,6 +260,7 @@ from .const import (
     CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
     CONF_FINANCIAL_HOLD_HYSTERESIS,
     CONF_FINANCIAL_HOLD_SLOT_PROTECTION,
+    CONF_FINANCIAL_KEEP_ADJACENT_HOLD,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CONNECTION_A_PER_PHASE,
@@ -402,6 +403,7 @@ from .const import (
     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
     DEFAULT_FINANCIAL_HOLD_HYSTERESIS,
     DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
+    DEFAULT_FINANCIAL_KEEP_ADJACENT_HOLD,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_MARGIN_SINGLE_COUNT,
     DEFAULT_GRID_POWER_SIGN,
@@ -2326,6 +2328,43 @@ def _financial_keep_for_charge(
     }
 
 
+def _financial_keep_for_adjacent_hold(
+    coordinator: Any, rows: list[dict[str, Any]], soc: float | None, now: datetime
+) -> dict[str, Any]:
+    """Keep the raise through a gap before an adjacent hold (#5387).
+
+    Only with the option on, a raise in place (anchor and remembered target
+    whose end is the start of the gap row, so at most one quarter ago),
+    ``floor(soc) >= target`` and a next hold window that starts within one plan
+    quarter. No end is then written and no interval wait precedes the next
+    raise. Bounded by the 12 h cap; nothing is reset.
+    """
+    if not getattr(coordinator.config, "financial_keep_adjacent_hold", False):
+        return {}
+    last = getattr(coordinator, "_financial_last", None)
+    anchor = getattr(coordinator, "_financial_anchor", None)
+    if last is None or anchor is None or soc is None:
+        return {}
+    target, last_until = last
+    cap = anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
+    if (
+        last_until + timedelta(seconds=900) <= now
+        or cap <= now
+        or math.floor(soc) < target
+    ):
+        return {}
+    window = next_hold_window(rows, now, FINANCIAL_MAX_RAISE_S)
+    if window is None or window[0] - now > timedelta(seconds=900) or window[0] >= cap:
+        return {}
+    kept_until = min(window[1], cap)
+    coordinator._financial_last = (target, kept_until)
+    return {
+        "financial_target": float(target),
+        "financial_until": time.monotonic() + (kept_until - now).total_seconds(),
+        "soc_pct": soc,
+    }
+
+
 def _financial_keep_for_low_benefit_charge(
     coordinator: Any, rows: list[dict[str, Any]], now: datetime
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -2489,6 +2528,8 @@ class SourceConfig:
     #: #5058: hold between two charges writes the held SoC (default on).
     financial_hold_between_charges: bool
     financial_hold_slot_protection: bool
+    #: #5387: keep a raise through a gap before an adjacent hold (default off).
+    financial_keep_adjacent_hold: bool
     financial_cap_reserve_at_soc: bool
     #: #5100: name the refusal when a published grid_charge target opens no quarter.
     named_refusal_no_open_quarter: bool
@@ -2827,6 +2868,12 @@ class SourceConfig:
                 value(
                     CONF_FINANCIAL_HOLD_SLOT_PROTECTION,
                     DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
+                )
+            ),
+            financial_keep_adjacent_hold=bool(
+                value(
+                    CONF_FINANCIAL_KEEP_ADJACENT_HOLD,
+                    DEFAULT_FINANCIAL_KEEP_ADJACENT_HOLD,
                 )
             ),
             financial_cap_reserve_at_soc=bool(
@@ -5293,6 +5340,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if kept:
                 return kept
             kept, withheld = _financial_keep_for_low_benefit_charge(self, rows, now)
+            if not kept:
+                kept = _financial_keep_for_adjacent_hold(self, rows, soc, now)
+                if kept:
+                    return kept
             if kept:
                 writer = getattr(self, "backup_reserve", None)
                 if writer is not None:

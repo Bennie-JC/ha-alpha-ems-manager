@@ -477,6 +477,9 @@ def _hold_between_charges_block(coordinator: Any) -> dict[str, Any]:
         "slot_protection": bool(
             getattr(config, "financial_hold_slot_protection", True)
         ),
+        "keep_adjacent_hold": bool(
+            getattr(config, "financial_keep_adjacent_hold", False)
+        ),
         "current": dict(view) if isinstance(view, dict) else None,
     }
 
