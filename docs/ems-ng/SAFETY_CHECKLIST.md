@@ -45,6 +45,9 @@ __init__.py::async_remove_entry::async_remove storage runs only when the user re
 ems_hold_gate_comparison_store.py::HoldGateComparisonStore.schedule_save::async_delay_save storage saves the old-against-new hold-gate day records in our own store; diagnostics only, no actuator effect
 ems_hold_gate_comparison_store.py::HoldGateComparisonStore.async_flush::async_save storage writes the hold-gate day records on unload and stop; diagnostics only, no actuator effect
 ems_hold_gate_comparison_store.py::HoldGateComparisonStore.async_remove::async_remove storage deletes our own hold-gate day records on entry removal; no actuator effect
+ems_runtime/boiler_plan_error.py::BoilerPlanErrorStore.schedule_save::async_delay_save storage saves the bounded boiler plan-error day records in our own store; shadow, no reader, no actuator effect
+ems_runtime/boiler_plan_error.py::BoilerPlanErrorStore.async_flush::async_save storage writes the boiler plan-error day records on unload and stop; shadow, no actuator effect
+ems_runtime/boiler_plan_error.py::BoilerPlanErrorStore.async_remove::async_remove storage deletes our own boiler plan-error day records on entry removal; no actuator effect
 ems_runtime/dashboard_sync.py::LovelaceBackend.async_save::async_save storage saves the generated dashboard config into the integration's own "alpha-ems" Lovelace dashboard, only when the live config is empty or still hashes to the stored hash; never touches another dashboard; no actuator effect
 ems_runtime/dashboard_sync.py::_save_config_and_hash::async_save storage saves the hash and integration version of the dashboard config we last wrote in our own store; no actuator effect
 ems_runtime/dashboard_sync.py::async_rebuild_dashboard::async_save storage saves the live dashboard config, its version and a timestamp into the backup store of this entry before a confirmed rebuild writes anything; only the last backup is kept; no actuator effect
