@@ -268,6 +268,83 @@ def test_post_restart_checks_record_the_six_names_and_collection_errors(
     assert not by_name["entities_loaded"].ok and not by_name["plan_steering"].ok
 
 
+_ENABLED = "sensor.test_ems_actual_load_so_far"
+_DEFAULT_OFF = "sensor.test_ems_economic_value"  # disabled by default (#5314)
+_MIGRATED = "sensor.test_ems_measured_load_so_far"  # disabled by the migration
+_USER_OFF = "sensor.test_ems_solve_time"
+
+
+def _row(entity_id, disabled_by=None, platform=seed.DOMAIN):
+    return {"entity_id": entity_id, "platform": platform, "disabled_by": disabled_by}
+
+
+def _registry_rows():
+    return [
+        _row(_ENABLED),
+        _row(_DEFAULT_OFF, "integration"),
+        _row(_MIGRATED, "integration"),
+        _row(_USER_OFF, "user"),
+        _row("sensor.other", platform="other"),
+    ]
+
+
+def test_registry_entity_ids_skip_disabled_entries_and_other_platforms():
+    class WS:
+        def command(self, message):
+            assert message == {"type": "config/entity_registry/list"}
+            return _registry_rows()
+
+    assert scenarios._registry_entity_ids(WS()) == [_ENABLED]
+
+
+def _entities_check(monkeypatch, tmp_path, states):
+    """Run post_restart_checks with a fake core; return the entities_loaded check."""
+
+    class WS:
+        def command(self, message):
+            if message["type"] == "config/entity_registry/list":
+                return _registry_rows()
+            if message["type"] == "repairs/list_issues":
+                return {"issues": []}
+            return []
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(scenarios.lovelace, "connect", lambda *a: WS())
+    monkeypatch.setattr(scenarios.drive, "set_control_mode", lambda *a: None)
+    monkeypatch.setattr(
+        scenarios.drive, "drive", lambda *a, **k: {"reached": True, "nudges": 0}
+    )
+    monkeypatch.setattr(scenarios.drive, "states", lambda *a: states)
+    monkeypatch.setattr(scenarios.token, "api_get", lambda *a: [])
+    (tmp_path / "home-assistant.log").write_text("")
+    result = RestartResult("warm", "1", "1")
+    scenarios.post_restart_checks(
+        result, _Session(tmp_path), "warm", argparse.Namespace()
+    )
+    return {c.name: c for c in result.checks}["entities_loaded"]
+
+
+def test_entities_loaded_does_not_require_disabled_registry_entries(
+    tmp_path, monkeypatch
+):
+    """Default-off and migrated-off sensors never reach the state machine."""
+    check = _entities_check(monkeypatch, tmp_path, [_state(_ENABLED, "1.2")])
+    assert check.ok, check.detail
+    assert check.detail == "1 entities readable"
+
+
+def test_entities_loaded_still_fails_when_an_enabled_entity_is_missing(
+    tmp_path, monkeypatch
+):
+    check = _entities_check(
+        monkeypatch, tmp_path, [_state(_DEFAULT_OFF, "1"), _state(_MIGRATED, "2")]
+    )
+    assert not check.ok
+    assert check.detail == f"{_ENABLED}: missing from the state machine"
+
+
 def test_dashboard_check_expects_what_the_seeded_options_create() -> None:
     from scripts.restart_cycle import dashboard_check
 

@@ -56,9 +56,17 @@ def _open_flow(session, path: str, body: dict) -> dict:
 
 
 def _registry_entity_ids(ws) -> list[str]:
+    """The domain's enabled registry entries: the ones the state machine must hold.
+
+    A disabled entry (``disabled_by`` set: created disabled by default, or
+    disabled by a registry migration such as #5314's) never gets a state, so it
+    is not expected there.
+    """
     rows = ws.command({"type": "config/entity_registry/list"})  # the result list
     return [
-        row["entity_id"] for row in rows or [] if row.get("platform") == seed.DOMAIN
+        row["entity_id"]
+        for row in rows or []
+        if row.get("platform") == seed.DOMAIN and not row.get("disabled_by")
     ]
 
 
