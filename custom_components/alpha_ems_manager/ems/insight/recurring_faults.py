@@ -15,6 +15,8 @@ never a zero. A day with no causes and no reason simply has no fault.
 ``missed_execution_eur`` that the stored ``fault_causes`` do not explain. It is
 counted only when positive and only when ``missed_execution_eur`` is known. It
 is local to this block; ``FAULT_CAUSES`` and the stored causes are unchanged.
+Its entry carries ``reason_codes`` (code -> days, from
+``UNCLASSIFIED_REASON_CODES``) saying why those days are unclassified.
 """
 
 from __future__ import annotations
@@ -29,6 +31,20 @@ RECURRING_MIN_DAYS = 2
 RECURRING_WINDOW_DAYS = 7
 DAYS_PER_YEAR = 365
 UNCLASSIFIED_CAUSE = "unclassified"
+UNCLASSIFIED_REASON_CODES = (
+    "fault_causes_unavailable",
+    "no_cause_recorded",
+    "partly_attributed",
+)
+
+
+def _unclassified_reason(day: FinanceDay) -> str:
+    """Why a day has an unexplained remainder (record only)."""
+    if day.fault_causes:
+        return "partly_attributed"
+    if day.reasons.get("fault_causes"):
+        return "fault_causes_unavailable"
+    return "no_cause_recorded"
 
 
 def _date(day: FinanceDay) -> date | None:
@@ -77,12 +93,13 @@ def recurring_faults(
         1 for d in window if not d.fault_causes and d.reasons.get("fault_causes")
     )
     causes: list[dict[str, Any]] = []
-    remainders = [
-        r
+    remainder_days = [
+        (r, _unclassified_reason(d))
         for d in window
         if d.missed_execution_eur is not None
         and (r := d.missed_execution_eur - sum(d.fault_causes.values())) > 0
     ]
+    remainders = [r for r, _ in remainder_days]
     for code, values in [
         *(
             (
@@ -100,16 +117,21 @@ def recurring_faults(
         if not values:
             continue
         mean = sum(values) / len(values)
-        causes.append(
-            {
-                "cause": code,
-                "days_with_cause": len(values),
-                "total_eur": round(sum(values), 2),
-                "mean_eur_per_day": round(mean, 2),
-                "annualised_eur": round(mean * DAYS_PER_YEAR, 2),
-                "flagged": len(values) >= RECURRING_MIN_DAYS,
+        entry: dict[str, Any] = {
+            "cause": code,
+            "days_with_cause": len(values),
+            "total_eur": round(sum(values), 2),
+            "mean_eur_per_day": round(mean, 2),
+            "annualised_eur": round(mean * DAYS_PER_YEAR, 2),
+            "flagged": len(values) >= RECURRING_MIN_DAYS,
+        }
+        if code == UNCLASSIFIED_CAUSE:
+            entry["reason_codes"] = {
+                c: n
+                for c in UNCLASSIFIED_REASON_CODES
+                if (n := sum(1 for _, rc in remainder_days if rc == c))
             }
-        )
+        causes.append(entry)
     return _block(
         None if causes else "no fault cause in the window",
         window_days,

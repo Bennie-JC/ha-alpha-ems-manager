@@ -22,9 +22,22 @@ def test_battery_plan_equal_before_and_after_unclassified_faults() -> None:
         )
         for n in (27, 28, 29)
     ]
+    days += [
+        FinanceDay(
+            date="2026-12-30",
+            missed_execution_eur=0.5,
+            reasons={"fault_causes": "split_unavailable"},
+        ),
+        FinanceDay(date="2026-12-31", missed_execution_eur=0.5),
+    ]
     snapshot = [(d.missed_execution_eur, dict(d.fault_causes)) for d in days]
     out = recurring_faults(days)
-    assert any(c["cause"] == "unclassified" for c in out["causes"])
+    unclassified = next(c for c in out["causes"] if c["cause"] == "unclassified")
+    assert unclassified["reason_codes"] == {
+        "fault_causes_unavailable": 1,
+        "no_cause_recorded": 1,
+        "partly_attributed": 3,
+    }
     assert [(d.missed_execution_eur, d.fault_causes) for d in days] == snapshot
     after = build_and_solve(_night_problem(0.05))
     assert float(before.charge_ac_kwh.sum()) > 0.0
