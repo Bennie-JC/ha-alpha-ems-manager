@@ -1381,10 +1381,24 @@ async def test_sealed_row_carries_the_battery_standby(sealable) -> None:
     assert row["battery_standby_eur"] > 0
 
 
-async def test_sealed_row_net_discharging_standby_is_negative(sealable) -> None:
+async def test_sealed_row_net_discharging_standby_is_clamped(sealable) -> None:
+    """A negative net is clamped to 0.0 with its EUR; the raw net is kept."""
     row = await _seal_with_standby(sealable, [(0.1, 0.4, False, 0.30)])
-    assert row["battery_standby_kwh"] == pytest.approx(-0.3)
-    assert row["battery_standby_eur"] == pytest.approx(-0.09)
+    assert row["battery_standby_kwh"] == 0.0
+    assert row["battery_standby_eur"] == 0.0
+    assert row["battery_standby_negative_net_kwh"] == pytest.approx(-0.3)
+    assert row["battery_standby_unknown_quarters"] == 0
+    assert row["battery_standby_unknown_reason"] is None
+
+
+async def test_sealed_row_carries_unknown_standby_quarters(sealable) -> None:
+    """A command-free quarter without a discharge figure is unknown, not 0."""
+    row = await _seal_with_standby(
+        sealable, [(0.43, 0.0, False, 0.30), (0.0, None, False, 0.30)]
+    )
+    assert row["battery_standby_kwh"] == pytest.approx(0.43)
+    assert row["battery_standby_unknown_quarters"] == 1
+    assert row["battery_standby_unknown_reason"] == "no_flow_data"
 
 
 @pytest.mark.parametrize(

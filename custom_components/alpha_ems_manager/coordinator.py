@@ -1605,42 +1605,120 @@ def _day_meter_basis(
     return kwh, meter_basis_eur(kwh, price), METER_BASIS_SOURCE_COUNTERS, None
 
 
-def _day_battery_standby(sections: Any) -> tuple[float | None, float | None]:
-    """Day ``(kwh, eur)`` of the raw battery energy of command-free quarters.
+#: Reason of a command-free quarter whose battery flow is not known.
+STANDBY_UNKNOWN_NO_FLOW_DATA = "no_flow_data"
+_STANDBY_REGISTER_FIELDS = (
+    "grid_charge_kwh",
+    "pv_charge_kwh",
+    "battery_to_grid_kwh",
+    "battery_to_house_kwh",
+)
 
-    Reads the day's ``quarter_history`` section. Only quarters with raw charge
-    and discharge and ``raw_battery_command`` False contribute; ``kwh`` is the
-    net charge minus discharge, ``eur`` the same per quarter at its own price
-    (positive = cost). ``None`` (never 0) when no quarter contributes; ``eur``
-    is ``None`` when any contributing quarter has no price (no partial euro).
-    Information only; never raises.
+
+def _standby_num(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _day_battery_standby_fields(sections: Any) -> dict[str, Any]:
+    """Day battery standby figures of the command-free quarters.
+
+    Reads the day's ``quarter_history`` section. A quarter with
+    ``raw_battery_command`` False contributes only when its raw charge and
+    discharge are finite and not negative and the day's ``battery_allocation``
+    section (the flow register) does not mark it without flow (no known figure
+    in its entry, or no entry while the section has others). Every other
+    command-free quarter is ``unknown`` and never enters the sum; the gap is
+    the raw charge not registered by the flow register, ``None`` when unknown.
+
+    ``battery_standby_kwh`` is the net charge minus discharge, never negative:
+    a negative net is clamped to ``0.0`` (and ``eur`` with it) and the raw value
+    is kept in ``battery_standby_negative_net_kwh``. ``None`` (never 0) when no
+    quarter contributes; ``eur`` is ``None`` when any contributing quarter has
+    no price. Information only; never raises.
     """
+    out: dict[str, Any] = {
+        "battery_standby_kwh": None,
+        "battery_standby_eur": None,
+        "battery_standby_negative_net_kwh": None,
+        "battery_standby_unknown_quarters": None,
+        "battery_standby_unknown_kwh": None,
+        "battery_standby_unknown_reason": None,
+    }
     history = sections.get("quarter_history") if isinstance(sections, dict) else None
     quarters = history.get("quarters") if isinstance(history, dict) else None
     if not isinstance(quarters, dict):
-        return None, None
-
-    def _num(value: Any) -> float | None:
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            return None
-        return float(value) if math.isfinite(value) else None
+        return out
+    allocation = sections.get("battery_allocation")
+    registered = allocation.get("quarters") if isinstance(allocation, dict) else None
+    if not isinstance(registered, dict) or not registered:
+        registered = None
 
     kwh: float | None = None
     eur: float | None = 0.0
-    for entry in quarters.values():
+    unknown = 0
+    gap: float | None = None
+    for key, entry in quarters.items():
         if not isinstance(entry, dict) or entry.get("raw_battery_command") is not False:
             continue
-        charge = _num(entry.get("raw_battery_charge_kwh"))
-        discharge = _num(entry.get("raw_battery_discharge_kwh"))
-        if charge is None or discharge is None:
+        charge = _standby_num(entry.get("raw_battery_charge_kwh"))
+        discharge = _standby_num(entry.get("raw_battery_discharge_kwh"))
+        no_flow = False
+        booked = 0.0
+        if registered is not None:
+            reg = registered.get(key)
+            known = [
+                v
+                for v in (
+                    _standby_num(reg.get(n)) if isinstance(reg, dict) else None
+                    for n in _STANDBY_REGISTER_FIELDS
+                )
+                if v is not None and v >= 0
+            ]
+            no_flow = not known
+            booked = sum(
+                v
+                for v in (
+                    _standby_num(reg.get(n)) if isinstance(reg, dict) else None
+                    for n in ("grid_charge_kwh", "pv_charge_kwh")
+                )
+                if v is not None and v >= 0
+            )
+        if (
+            no_flow
+            or charge is None
+            or discharge is None
+            or charge < 0
+            or discharge < 0
+        ):
+            unknown += 1
+            if charge is not None and charge >= 0:
+                gap = (gap or 0.0) + max(charge - booked, 0.0)
             continue
         net = charge - discharge
         kwh = net if kwh is None else kwh + net
-        price = _num(entry.get("price"))
+        price = _standby_num(entry.get("price"))
         eur = None if price is None or eur is None else eur + net * price
+    out["battery_standby_unknown_quarters"] = unknown
+    if unknown:
+        out["battery_standby_unknown_reason"] = STANDBY_UNKNOWN_NO_FLOW_DATA
+        out["battery_standby_unknown_kwh"] = None if gap is None else round(gap, 4)
     if kwh is None:
-        return None, None
-    return kwh, eur
+        return out
+    if kwh < 0:
+        out["battery_standby_negative_net_kwh"] = kwh
+        kwh = 0.0
+        eur = None if eur is None else 0.0
+    out["battery_standby_kwh"] = kwh
+    out["battery_standby_eur"] = eur
+    return out
+
+
+def _day_battery_standby(sections: Any) -> tuple[float | None, float | None]:
+    """Day ``(kwh, eur)`` of the battery standby; see the fields function."""
+    fields = _day_battery_standby_fields(sections)
+    return fields["battery_standby_kwh"], fields["battery_standby_eur"]
 
 
 def _cycle_fields_for_day(coordinator: Any, iso: str) -> dict[str, Any] | None:
@@ -23088,7 +23166,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 sections, counter_pairs
             )
             p1_values, p1_reasons = p1_day_deltas(counter_pairs)
-            standby_kwh, standby_eur = _day_battery_standby(sections)
+            standby = _day_battery_standby_fields(sections)
             fault_causes, fault_reason = fault_causes_from_sections(sections)
             boiler = _boiler_day_cost(self, record, day)
             ref_cost, ref_reason = self._no_solar_no_battery_cost(record, day, limits)
@@ -23123,8 +23201,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 p1_import_delta_kwh=p1_values["p1_import_delta_kwh"],
                 p1_export_delta_kwh=p1_values["p1_export_delta_kwh"],
                 p1_delta_reasons=p1_reasons,
-                battery_standby_kwh=standby_kwh,
-                battery_standby_eur=standby_eur,
+                **standby,
                 fault_causes=fault_causes,
                 fault_causes_reason=fault_reason,
                 plan_cost_reason=plan_cost_reason,
