@@ -1596,3 +1596,53 @@ def test_write_decision_row_without_wear_records_no_wear() -> None:
     row = _cycle_row(None)
     assert row["unnecessary_cycle_kwh"] is None
     assert row["reasons"]["unnecessary_cycle_kwh"] == "no_wear"
+
+
+def _pv_history(predicted: list, actual: list, status: list) -> Any:
+    snap = SimpleNamespace(predicted=tuple(predicted))
+    out = SimpleNamespace(
+        actual=tuple(actual),
+        status=tuple(status),
+        scored_indices=tuple(i for i, s in enumerate(status) if s == "valid"),
+        flags=(),
+        status_counts=lambda: {},
+    )
+    return SimpleNamespace(
+        latest_pv_snapshot=lambda day: snap,
+        pv_outcome=lambda day: out,
+        row=lambda day: None,
+    )
+
+
+def test_decision_external_adds_pv_day_parts_and_eur_weight() -> None:
+    """AC-1: split and EUR weight come from the same snapshot and outcome."""
+    n = 96
+    pred = [1.0] * n
+    act = [0.5] * n
+    coord = _decision_coord()
+    coord.history = _pv_history(pred, act, ["valid"] * n)
+    ext = missed_mod._decision_external(coord, DAY)
+    assert ext["pv_forecast_bias_pct"] == 100.0
+    parts = ext["pv_error_day_parts"]
+    assert set(parts) == {"morning", "midday", "afternoon"}
+    assert parts["midday"]["bias_pct"] == 100.0
+    assert "pv_error_eur" in ext
+    _run(coord)
+    row = coord.decision_day_store.get_row(DAY.isoformat())
+    assert row["pv_forecast_bias_pct"] == 100.0
+    assert row["pv_error_day_parts"]["morning"]["bias_pct"] == 100.0
+    assert row["pv_error_eur"]["days_with_value"] in (0, 1)
+
+
+def test_decision_external_without_snapshot_has_no_pv_split() -> None:
+    """AC-2: no snapshot leaves the new fields None with no_source."""
+    coord = _decision_coord()
+    coord.history = SimpleNamespace(
+        latest_pv_snapshot=lambda day: None,
+        pv_outcome=lambda day: None,
+        row=lambda day: None,
+    )
+    _run(coord)
+    row = coord.decision_day_store.get_row(DAY.isoformat())
+    for name in ("pv_error_day_parts", "pv_error_eur"):
+        assert row[name] is None and row["reasons"][name] == "no_source"

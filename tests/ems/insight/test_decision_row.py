@@ -563,3 +563,44 @@ def test_load_error_drivers_unknown_parts_are_none_with_reason() -> None:
     assert dr.decode_row(json.loads(json.dumps(row)))["load_error_drivers"] == drv
     none = dr.build_decision_row("2026-03-02", _sections(), FINANCE, EXTERNAL)
     assert none["load_error_drivers"] is None
+
+
+# --- pv_error_day_parts / pv_error_eur (#5129) -------------------------------
+
+_PV_PARTS = {
+    "morning": {"bias_pct": 5.0, "wape_pct": 12.5, "actual_kwh": 1.2, "n": 8},
+    "midday": {"bias_pct": -3.0, "wape_pct": 9.0, "actual_kwh": 4.0, "n": 16},
+}
+_PV_EUR = {"sum_eur": 0.31, "days_with_value": 1, "days_without_value": 0}
+
+
+def test_pv_error_fields_round_trip_with_bounded_keys() -> None:
+    """AC-1: day parts and EUR weight are stored, junk keys are dropped."""
+    ext = {
+        **EXTERNAL,
+        "pv_error_day_parts": {**_PV_PARTS, "night": {"n": 1}},
+        "pv_error_eur": {**_PV_EUR, "junk": 1},
+    }
+    row = dr.build_decision_row("2026-03-02", _sections(), FINANCE, ext)
+    assert set(row["pv_error_day_parts"]) == {"morning", "midday"}
+    assert row["pv_error_day_parts"]["morning"] == _PV_PARTS["morning"]
+    assert row["pv_error_eur"] == _PV_EUR
+    assert "pv_error_day_parts" not in row["reasons"]
+    assert dr.decode_row(json.loads(json.dumps(row)))["pv_error_eur"] == _PV_EUR
+
+
+def test_pv_error_fields_without_source_are_none_with_reason() -> None:
+    """AC-2: no snapshot gives None with no_source."""
+    row = dr.build_decision_row("2026-03-02", _sections(), FINANCE, EXTERNAL)
+    for name in ("pv_error_day_parts", "pv_error_eur"):
+        assert row[name] is None
+        assert row["reasons"][name] == "no_source"
+
+
+def test_pv_error_fields_missing_in_old_row_decode_to_none() -> None:
+    """AC-3: a row from before the change decodes with None."""
+    row = _full()
+    row.pop("pv_error_day_parts", None)
+    row.pop("pv_error_eur", None)
+    out = dr.decode_row(row)
+    assert out["pv_error_day_parts"] is None and out["pv_error_eur"] is None
