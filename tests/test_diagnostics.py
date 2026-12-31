@@ -43,6 +43,7 @@ async def test_diagnostics_report_every_documented_section(
     # ``ems_shadow`` is present: the setup refresh skips a round (``last_failure``).
     assert set(payload) == {
         "ems_shadow",
+        "ev_plan_inputs",
         "ev_sessions",
         "ev_shadow_exit_checks",
         "ev_switch_over",
@@ -867,6 +868,8 @@ LOAD_COMPONENT_KEYS = {
     "fallback_reason",
     "load_source",
     "weather_addback_shadow_kwh_per_day",
+    "weather_addback_shadow_by_role_kwh_per_day",
+    "deferrable_expectation",
     "addback_skipped_immature",
     "mean_forecast_kw_next_24h",
     "base_profile",
@@ -1908,6 +1911,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     section = on["emergency_reserve"]
     assert section["level"] == "announced"
     assert section["percent"] == 100.0 and section["kwh"] == 10.0
+    assert section["usable_reserve_hours"] is None
     assert section["backup_hours"] == 5.5 and section["cost_eur"] == 0.42
     assert section["next_change_percent"] == 30.0
     assert section["next_change_status"] == "scheduled"
@@ -7697,6 +7701,67 @@ async def test_quarter_history_rows_carry_the_lp_row_fields_in_the_payload(
     assert row["planned_action"] == "export"
     assert row["lp_row_action"] == "self_consume"
     assert row["lp_row_kwh"] == -0.4
+
+
+async def test_weather_addback_shadow_by_role_and_deferrable_line(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-2/AC-3: new per-role key beside the unchanged combined key."""
+    coordinator = setup_integration.runtime_data
+    coordinator._ems_weather_addback_shadow = {"2026-12-29": 4.8}
+    coordinator._ems_weather_addback_shadow_by_role = {
+        "airco": {"2026-12-29": 3.0},
+        "deferrable": {"2026-12-29": 1.8},
+    }
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["forecast_history"]["provenance"]["load_components"]
+
+    assert block["weather_addback_shadow_kwh_per_day"] == {"2026-12-29": 4.8}
+    by_role = block["weather_addback_shadow_by_role_kwh_per_day"]
+    assert by_role == {"airco": {"2026-12-29": 3.0}, "deferrable": {"2026-12-29": 1.8}}
+    assert sum(r["2026-12-29"] for r in by_role.values()) == pytest.approx(4.8)
+    line = block["deferrable_expectation"]
+    assert set(line) == {"today_kwh", "tomorrow_kwh", "sample_days"}
+
+
+async def test_deferrable_expectation_line_carries_values_from_history(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, monkeypatch
+) -> None:
+    """AC-3: numeric values from real deferrable history on a fixed clock."""
+    from datetime import datetime
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager import diagnostics as diag
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    tz = dt_util.get_default_time_zone()
+    now = datetime(2026, 12, 30, 12, 0, tzinfo=tz)
+    days = [
+        DayRecord(
+            day=now.date() - timedelta(days=n),
+            tz_key="Europe/Amsterdam",
+            interval_count=96,
+            measured=[0.2] * 96,
+            ev=[None] * 96,
+            ev_expected=[False] * 96,
+            role_kwh={"deferrable": [0.1] * 96},
+        )
+        for n in (1, 2, 3)
+    ]
+    monkeypatch.setattr(diag.dt_util, "now", lambda *a, **k: now)
+    monkeypatch.setattr(
+        diag.storage_reader, "learned_days", lambda coordinator, before=None: days
+    )
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    line = payload["forecast_history"]["provenance"]["load_components"][
+        "deferrable_expectation"
+    ]
+
+    # 47 quarters left today (12:15 to midnight), 96 tomorrow, 0.1 kWh each.
+    assert line == {"today_kwh": 4.7, "tomorrow_kwh": 9.6, "sample_days": 3}
 
 
 def test_diagnostics_finance_days_recurring_faults_unmapped_gaps() -> None:

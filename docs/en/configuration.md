@@ -841,7 +841,9 @@ The option only removes holds. The emergency reserve floor, the inverter's own 1
 
 ### Cap plan rows on achievable power (`planner_cap_rows_on_achievable_power`)
 
-**Default: off.** Advanced options. Turning the default on is a separate decision, taken from the on/off benchmark.
+**Default: on** (since the #5234 replay). Advanced options.
+
+Result of the synthetic on/off replay (`scripts/benchmark_cap_rows_replay.py`, invented evening like 30-12, 24 quarters, discharge band 7 kW at 50-70 % SoC, wear 0.05 EUR per DC kWh, plan executed open loop against the true band; 15 cases, aggregate only): rows above the band 30 off versus 0 on (2 of 24 quarters per case); summed net cost including wear: off -26.955, on -35.920 (difference -8.965, lower is better), wear 16.960 off versus 18.120 on, energy moved 334.7 kWh off versus 357.2 kWh on. The net result with the cap on is not worse, so the default is on. Limits: synthetic data, one band shape, open-loop execution.
 
 | | |
 |---|---|

@@ -843,7 +843,7 @@
           "holiday_period_day_type": "Jaarwisseling dagtype (standaard uit)",
           "export_campaign_min_kwh": "Min. exportcampagne kWh (0 = uit)",
           "write_budget_constraint": "Schrijfbudget in plan (standaard uit)",
-          "planner_cap_rows_on_achievable_power": "Rijen op haalbaar vermogen (uit)",
+          "planner_cap_rows_on_achievable_power": "Rijen op haalbaar vermogen (aan)",
           "quarter_handover_continues": "Kwartieroverdracht (standaard aan)",
           "planned_action_follows_model": "Geplande actie volgt het model",
           "quarter_start_same_tick": "Kwartierstart direct (standaard uit)",
@@ -854,6 +854,7 @@
           "regret_gap_tolerant_issued": "Regret: planhiaten toestaan (uit)",
           "regret_issued_min_coverage": "Regret: minimale plandekking",
           "learned_base_subtract_airco": "Basislast zonder airco (uit)",
+          "learning_skip_infeasible_plan_days": "Sla onhaalbare plandagen over (uit)",
           "daily_house_load_entity": "Dagelijks huisverbruik (validatie)",
           "grid_import_energy_entity": "Cumulatieve afnamemeter (optioneel)",
           "grid_export_energy_entity": "Cumulatieve teruglevermeter (optioneel)",
@@ -914,7 +915,7 @@
           "export_campaign_min_kwh": "Publiceer een exportcampagne alleen voor aaneengesloten exportkwartieren die deze batterij-AC-energie halen. Kleinere reeksen vervallen; 0 behoudt het oude gedrag.",
           "evening_hold_probe": "Alleen schaduw: los na elk plan het probleem nog vier keer op (varianten) en leg de getallen vast in de diagnostiek. Past niets toe. Vier extra berekeningen per run.",
           "planner_variant_shadow": "Alleen schaduw: los na elk plan één keer per variant op en leg getallen vast in de diagnostiek. Past niets toe. Eén extra berekening per variant.",
-          "planner_cap_rows_on_achievable_power": "Standaard uit. Begrens elke planrij op het geleerde vermogen van de start-SoC. Reserve en afschakeling blijven.",
+          "planner_cap_rows_on_achievable_power": "Standaard aan. Begrens elke planrij op het geleerde vermogen van de start-SoC. Reserve en afschakeling blijven.",
           "write_budget_constraint": "Verbied holds die het dagbudget niet haalt en plan opnieuw (hooguit 2 berekeningen). Reservevloer en omvormergrens blijven.",
           "planned_action_follows_model": "Standaard uit. Een hold die de planweergave als eigen verbruik met ontlading modelleert, wordt als self_consume vastgelegd in plaats van hold, zodat het label bij het geplande getal past.",
           "quarter_handover_continues": "Eindigt een ontlaadrij en ontlaadt de volgende ook, dan loopt de run door zonder quarter_expired-stop. Anders stopt hij nog. Standaard aan; uit herstelt de oude stop. Omvormer-afsluiting blijft.",
@@ -924,6 +925,7 @@
           "regret_gap_tolerant_issued": "Alleen rapportage. Speel het opgeslagen uitgegeven plan voor de dagregret af met ontbrekende kwartieren als 0 kWh zodra genoeg kwartieren zijn opgeslagen. Wijzigt het live plan nooit.",
           "regret_issued_min_coverage": "Aandeel van de 96 kwartieren dat opgeslagen moet zijn (0,5-1,0, standaard 0,8).",
           "learned_base_subtract_airco": "Trek de airco-submeterenergie af van de geleerde basislast, zoals bij de EV, zodra een airco-rol is ingesteld. Standaard uit: de geleerde basis bevat dan nog de airco. Wijzigt de basislijndefinitie.",
+          "learning_skip_infeasible_plan_days": "Indien aan slaat het leerbewijs een dag over waarvan het opgeslagen plan onhaalbaar was (planned_over_feasible). Uit: elke gesloten dag telt. Plan en omvormerschrijfacties blijven ongewijzigd.",
           "daily_house_load_entity": "Optioneel cumulatief dagtotaal in kWh, alleen als controle aan het eind van de dag.",
           "grid_import_energy_entity": "Een totaalteller voor afgenomen energie van de meter zelf, in kWh. Optioneel en alleen-lezen; wordt alleen gebruikt voor de jaarlijkse saldering. Heeft geen invloed op planning, handel of aansturing.",
           "grid_export_energy_entity": "Een totale teruggeleverde-energieteller van de meter, in kWh. Optioneel; alleen gebruikt om gerapporteerde export te controleren. Beïnvloedt planning, handel of besturing nooit.",
@@ -1910,12 +1912,6 @@
     "switch": {
       "ev_charge_now": {
         "name": "EV nu laden"
-      },
-      "climate_auto": {
-        "name": "Automatische klimaatregeling"
-      },
-      "room_auto": {
-        "name": "{room} automatisch"
       }
     },
     "select": {
@@ -2370,7 +2366,7 @@
         "name": "Batterijrendement"
       },
       "net_return_after_wear": {
-        "name": "Netto opbrengst na slijtage"
+        "name": "Nettorendement na slijtage"
       },
       "payback_total": {
         "name": "Terugverdientijd totaal"
@@ -2426,16 +2422,16 @@
         "name": "Oplostijd"
       },
       "ng_net_return_today": {
-        "name": "Netto opbrengst vandaag"
+        "name": "Nettorendement vandaag"
       },
       "ng_net_return_month": {
-        "name": "Netto opbrengst deze maand"
+        "name": "Nettorendement deze maand"
       },
       "ng_net_return_week": {
-        "name": "Netto opbrengst deze week"
+        "name": "Nettorendement deze week"
       },
       "ng_net_return_year": {
-        "name": "Netto opbrengst dit jaar"
+        "name": "Nettorendement dit jaar"
       },
       "ng_start_advice_time": {
         "name": "Startadvies"
@@ -2549,6 +2545,9 @@
       "emergency_backup_hours": {
         "name": "Noodstroomduur",
         "state_attributes": {
+          "usable_reserve_hours": {
+            "name": "Bruikbare reserve-uren"
+          },
           "available_during_outage": {
             "name": "Beschikbaar tijdens storing"
           }
@@ -2594,11 +2593,6 @@
             "name": "Reden"
           }
         }
-      }
-    },
-    "time": {
-      "ev_departure_time": {
-        "name": "EV vertrektijd"
       }
     }
   },

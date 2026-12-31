@@ -128,7 +128,10 @@ from .ems_store import (
     PlanExecutionHoldStore,
     RoomControlStore,
 )
-from .entity_cleanup import remove_sensor_registry_entries
+from .entity_cleanup import (
+    remove_retired_config_entities,
+    remove_sensor_registry_entries,
+)
 from .history_store import ForecastHistoryStore
 from .log_capture import attach_handler as attach_log_handler
 from .log_capture import detach_handler as detach_log_handler
@@ -936,6 +939,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     # Also covers an options change: the update listener reloads the entry.
     run_health(coordinator)
 
+    # The climate switches and the EV departure time are options now: drop their
+    # registry entries before the platforms are set up.
+    remove_retired_config_entities(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await remove_retired_sensor_entries(hass, entry.entry_id)
     sync_deprecation_issues(hass, entry.entry_id)

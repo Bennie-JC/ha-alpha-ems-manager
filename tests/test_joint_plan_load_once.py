@@ -200,3 +200,60 @@ def test_deferrable_is_added_back_once_on_the_learned_path():
 def test_weather_path_deferrable_is_in_the_series_with_the_option_on():
     coord = _coord("deferrable", extra=_ADD_BACK_ON)
     assert _weather_kwh_per_day(coord) == pytest.approx(HOUSE * DAY)
+
+
+# --- bias factor and per-role shadow ----------------------------------------
+
+
+def test_bias_factor_scales_the_load_series_exactly_once(monkeypatch):
+    """AC-1: the LP load series carries the bias factor once, via the real callers.
+
+    Goes through ``_load_series`` and ``snapshot_from_refresh`` (the call sites
+    of ``_bias_scaled``) with a non-default factor and compares with the
+    unscaled series.
+    """
+    from custom_components.alpha_ems_manager.ems_runtime import learned
+
+    calls: list[str] = []
+    factor = [1.5]
+
+    class _State:
+        def effective(self, quantity, today):
+            calls.append(quantity)
+            return factor[-1], "learned", None
+
+    coord = _wcoord(promoted=False)
+    view = _view()
+    legacy = ems_runner.snapshot_from_refresh(_coord(), NOW, view).load_forecast
+    unscaled, source = ems_runner._load_series_unscaled(coord, NOW, view, legacy)
+    assert source == ems_runner.LOAD_SOURCE_LEARNED
+    monkeypatch.setattr(learned, "restore_bias_correction", lambda c: _State())
+    scaled, scaled_source = ems_runner._load_series(coord, NOW, view, legacy)
+    assert scaled_source == ems_runner.LOAD_SOURCE_LEARNED
+    assert calls == ["load"]
+    for got, raw in ((scaled.p10, unscaled.p10), (scaled.p50, unscaled.p50)):
+        assert list(got) == pytest.approx([v * 1.5 for v in raw])
+    assert list(scaled.p90) == pytest.approx([v * 1.5 for v in unscaled.p90])
+    calls.clear()
+    snapshot = ems_runner.snapshot_from_refresh(coord, NOW, view)
+    assert calls.count("load") == 1
+    factor.append(1.0)  # same coordinator, neutral factor: the unscaled series
+    flat = ems_runner.snapshot_from_refresh(coord, NOW, view).load_forecast
+    assert list(snapshot.load_forecast.p50) == pytest.approx(
+        [v * 1.5 for v in flat.p50]
+    )
+
+
+@pytest.mark.parametrize("role", ["airco", "deferrable"])
+def test_shadow_by_role_sums_to_the_combined_shadow(role):
+    """AC-2: the per-role shadow adds up to the existing per-day shadow."""
+    coord = _coord(role, extra=_ADD_BACK_ON)
+    _weather_kwh_per_day(coord)
+    by_role = coord._ems_weather_addback_shadow_by_role
+    assert set(by_role) == {"airco", "deferrable"}
+    other = "deferrable" if role == "airco" else "airco"
+    assert sum(by_role[other].values()) == 0.0
+    assert max(by_role[role].values()) == pytest.approx(ROLE * DAY)
+    combined = coord._ems_weather_addback_shadow
+    for day, total in combined.items():
+        assert sum(r[day] for r in by_role.values()) == pytest.approx(total)

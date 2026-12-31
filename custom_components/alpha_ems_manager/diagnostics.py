@@ -103,8 +103,10 @@ from .ems.emergency_reserve.runtime import (
     resolve_normal_reserve,
     targets_from_options,
 )
+from .ems.energy.airco_expectation import day_quarter_starts, expected_airco_kwh
 from .ems.ev.const import CONF_EV_GRID_IMPORT_LIMIT_KW
 from .ems.ev.exit_checks import build_shadow_exit_checks
+from .ems.ev.input_record import summarise as ev_input_summary
 from .ems.ev.plan_compare import start_plan_summary
 from .ems.ev.switch_over import build_switch_over
 from .ems.execution.decision import QuarterDecision, effective_hold_label
@@ -159,6 +161,7 @@ from .ems.insight.battery_inventory_buckets import (
     VALUATION_INVENTORY_AVERAGE_COST,
     VALUATION_STORED_VALUE_RATE,
 )
+from .ems.insight.boiler_cost import BOILER_KINDS
 from .ems.insight.boiler_exit_checks import build_boiler_shadow_exit_checks
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.climate_settlement import settle_room_window
@@ -243,7 +246,7 @@ from .ems_evidence_store import (
     PLAN_INPUTS_MAX_PER_DAY,
     PLAN_INPUTS_RETENTION_DAYS,
 )
-from .ems_history import base_quarter_kwh, flex_roles
+from .ems_history import base_quarter_kwh, flex_roles, role_quarter_means
 from .ems_plan_view import advice_action, charge_ceiling_report, lp_series_rows
 from .ems_price_service import RefreshStatus
 from .ems_purchase_value_store import purchase_value_view
@@ -1302,6 +1305,18 @@ def _boiler_settlement_day(iso: Any, item: Any) -> dict[str, Any]:
     }
 
 
+def _boiler_kwh_by_kind_day(raw: Any) -> dict[str, float | None] | None:
+    """Stored measured boiler kWh by kind of one day; ``None`` for old days."""
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, float | None] = {}
+    for kind in BOILER_KINDS:
+        value = raw.get(kind)
+        ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+        out[kind] = round(value, 4) if ok and math.isfinite(value) else None
+    return out
+
+
 def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
     """Planned against measured boiler energy and cost, last 7 stored days.
 
@@ -1342,7 +1357,11 @@ def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
         for iso in days:
             row = store.get_row(iso) or {}
             item = row.get("boiler_settlement")
-            per_day.append(_boiler_settlement_day(iso, item))
+            day_entry = _boiler_settlement_day(iso, item)
+            day_entry["kwh_by_kind"] = _boiler_kwh_by_kind_day(
+                row.get("boiler_kwh_by_kind")
+            )
+            per_day.append(day_entry)
             if isinstance(item, dict) and item.get("coverage") is not None:
                 covered.append(item)
             elif isinstance(item, dict) and isinstance(item.get("reason"), str):
@@ -1533,6 +1552,46 @@ def _addback_shadow_report(coordinator: Any) -> dict[str, float]:
     return {str(k): float(v) for k, v in value.items()}
 
 
+def _addback_shadow_report_by_role(coordinator: Any) -> dict[str, dict[str, float]]:
+    """Per-role, per-day shadow add-back (airco, deferrable); empty before a run."""
+    value = getattr(coordinator, "_ems_weather_addback_shadow_by_role", None)
+    if not isinstance(value, dict):
+        return {}
+    return {
+        str(role): {str(d): float(v) for d, v in days.items()}
+        for role, days in value.items()
+        if isinstance(days, dict)
+    }
+
+
+def _deferrable_expectation_report(coordinator: Any) -> dict[str, Any]:
+    """Expected deferrable kWh today (rest) and tomorrow from the day history.
+
+    Same history source as the expected airco sensor (the per-slot mean of the
+    role over the learned days); display only, never raises.
+    """
+    out: dict[str, Any] = {"today_kwh": None, "tomorrow_kwh": None, "sample_days": 0}
+    try:
+        tz = dt_util.get_default_time_zone()
+        days = storage_reader.learned_days(coordinator)
+        out["sample_days"] = len({r.day for r in days})
+        means = role_quarter_means(days, "deferrable")
+        if not any(v > 0.0 for v in means):
+            return out
+        starts, today_n, tomorrow_n = day_quarter_starts(dt_util.now(), tz)
+        per_quarter = []
+        for start in starts:
+            local = start.astimezone(tz)
+            per_quarter.append(means[local.hour * 4 + local.minute // 15])
+        out["today_kwh"] = round(expected_airco_kwh(per_quarter, 0, today_n), 3)
+        out["tomorrow_kwh"] = round(
+            expected_airco_kwh(per_quarter, today_n, tomorrow_n), 3
+        )
+    except Exception:
+        pass
+    return out
+
+
 def _load_source_report(coordinator: Any, fallback: Any) -> dict[str, Any]:
     """The load source the last plan used; read-only, never raises."""
     source = getattr(getattr(coordinator, "ems_shadow", None), "load_source", None)
@@ -1625,6 +1684,11 @@ def _load_components_report(coordinator: Any) -> dict[str, Any]:
         # unmodelled airco/deferrable roles (computed whether or not the
         # ``weather_load_add_back_flex`` option is on).
         "weather_addback_shadow_kwh_per_day": _addback_shadow_report(coordinator),
+        # Same shadow split per role ({role: {day: kWh}}); sums to the key above.
+        "weather_addback_shadow_by_role_kwh_per_day": _addback_shadow_report_by_role(
+            coordinator
+        ),
+        "deferrable_expectation": _deferrable_expectation_report(coordinator),
         # Flex add-back skipped on immature learner buckets: this plan, then a
         # persistent per-day counter (distinct quarters, kWh not added).
         "addback_skipped_immature": {
@@ -5114,8 +5178,11 @@ _QUARTER = timedelta(minutes=15)
 BATTERY_FLOW_REGISTER_MAX_DAYS = 31
 #: Newest entries kept in ``battery_flow_register.unrecorded_quarter_list``.
 BATTERY_FLOW_REGISTER_MAX_UNRECORDED = 48
-#: Code for an allocation entry whose ``reason`` is missing or empty.
-LEGACY_NO_REASON = "legacy_no_reason"
+#: Reader codes for an entry without a stored reason (a stored reason always wins):
+#: ``legacy_record`` when it has neither a ``schema`` nor a ``loss_dc_kwh`` key,
+#: else ``unspecified`` (current format; should not occur, a regression signal).
+LEGACY_RECORD = "legacy_record"
+UNSPECIFIED_REASON = "unspecified"
 
 
 def _battery_flow_register_block(
@@ -5253,11 +5320,10 @@ def _battery_flow_register_block(
                     if isinstance(raw_reason, str)
                     else []
                 )
-                seen[start.astimezone(UTC)] = (
-                    known,
-                    bool(loss_known),
-                    codes or [LEGACY_NO_REASON],
-                )
+                if not codes:
+                    legacy = "schema" not in entry and "loss_dc_kwh" not in entry
+                    codes = [LEGACY_RECORD if legacy else UNSPECIFIED_REASON]
+                seen[start.astimezone(UTC)] = (known, bool(loss_known), codes)
             day += timedelta(days=1)
         if first is None:
             block["reason"] = "no_quarters"
@@ -7234,6 +7300,9 @@ async def async_get_config_entry_diagnostics(
             "cop_status": _cop_status(coordinator),
         }
     report["ev_sessions"] = _ev_sessions_block(coordinator)
+    report["ev_plan_inputs"] = ev_input_summary(
+        getattr(getattr(coordinator, "ems_shadow", None), "ev_input_days", None)
+    )
     learned = getattr(coordinator, "ems_learned", None)
     gate = read_gate(learned) if isinstance(learned, LearnedState) else None
     if gate is not None:

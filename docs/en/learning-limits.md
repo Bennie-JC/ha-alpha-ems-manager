@@ -310,3 +310,21 @@ quarter, per day part (morning, midday, afternoon via `bucket_of`) and per weath
 quarters are scored. The output holds aggregates only, hides groups of fewer than 3 days (`n<3`),
 rejects entity-id-like strings, records the sha256 of the input, and `--out` refuses a path inside
 a git tree.
+
+### Skipping days whose stored plan was infeasible
+
+Option `learning_skip_infeasible_plan_days` (advanced options page, default **off**). With it
+on, a learner entry point that reads the stored regret split of a day skips that day when the
+decision-day row of the same date has `planned_over_feasible` true. A missing row, a row of
+schema below 6 or a flag that is not exactly true never excludes a day; stored rows are not
+recomputed. Only the choice of learning evidence changes: the executed plan and all inverter
+writes are untouched. `tests/test_learning_infeasible_plan_gate.py` pins which day-record keys
+each entry point reads:
+
+- `_advance_bias` (`ems_runtime/learned.py`): reads `regret`. Gated.
+- `_collect_flex_evidence` (`ems_runtime/learned.py`): reads `regret`. Gated.
+- `flex_shadow.promotion_status` (`ems/forecast/flex_shadow.py`): reads none of the day-record keys (only the shadow rows). Not gated.
+- `load_promotion.promotion_status` (`ems/forecast/load_promotion.py`): reads none of the day-record keys (only the champion and challenger scores). Not gated.
+
+The `days_without_regret` counter is unchanged by a skipped day, and `attribution` is not read
+by any entry point.

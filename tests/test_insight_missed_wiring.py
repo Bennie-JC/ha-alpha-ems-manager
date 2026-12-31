@@ -1106,6 +1106,15 @@ def test_a_missing_source_leaves_the_field_none_with_a_reason() -> None:
     assert row["minutes_below_reserve"] is None
 
 
+def test_day_close_keeps_the_accumulated_minutes_below_reserve() -> None:
+    coord = _decision_coord()
+    coord.decision_day_store.add_minutes_below_reserve(DAY.isoformat(), 25.0)
+    _run(coord)
+    row = coord.decision_day_store.get_row(DAY.isoformat())
+    assert row["minutes_below_reserve"] == 25.0
+    assert "minutes_below_reserve" not in row["reasons"]
+
+
 def test_closing_a_day_twice_keeps_one_row_and_filled_fields() -> None:
     coord = _decision_coord()
     _run(coord)

@@ -277,8 +277,15 @@ def test_coordinator_without_ev_configured_does_not_crash() -> None:
 @pytest.mark.parametrize(
     ("kwh", "hours", "expected"),
     [
-        (4.5, 4.5, {"available_during_outage": {"kwh": 4.5, "hours": 4.5}}),
-        (None, None, {"available_during_outage": None}),
+        (
+            4.5,
+            4.5,
+            {
+                "available_during_outage": {"kwh": 4.5, "hours": 4.5},
+                "usable_reserve_hours": None,
+            },
+        ),
+        (None, None, {"available_during_outage": None, "usable_reserve_hours": None}),
     ],
 )
 def test_backup_hours_outage_attribute_needs_a_critical_load(
@@ -289,6 +296,13 @@ def test_backup_hours_outage_attribute_needs_a_critical_load(
     )
     sensor = _sensor(SENSOR_EMERGENCY_BACKUP_HOURS, decision)
     assert sensor.extra_state_attributes == expected
+
+
+def test_backup_hours_sensor_exposes_usable_reserve_hours() -> None:
+    decision = dataclasses.replace(_decision(), usable_reserve_hours=9.3)
+    sensor = _sensor(SENSOR_EMERGENCY_BACKUP_HOURS, decision)
+    assert sensor.native_value == 12.5
+    assert sensor.extra_state_attributes["usable_reserve_hours"] == 9.3
 
 
 def test_dispatch_mode_and_reserve_guard_are_read_only_attributes() -> None:

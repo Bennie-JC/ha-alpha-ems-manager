@@ -408,13 +408,22 @@ _EV_SOURCE_SUFFIX = (
 #: reason text, then a fixed line). The card never computes or substitutes an amount.
 _INVEST_VALUE = (
     "{% set v = state_attr('@E@', '@ATTR@') -%}"
-    "{% if v is none -%}"
+    "{% if v is none -%}-"
+    "{%- else -%}{{ @FORMAT@ }}{%- endif %}"
+)
+
+#: The reason sentence, shown once per card when any row has no value: the
+#: realised reason first, then the forecast reason, the generic reason code, the
+#: sensor's own reason text and a fixed line.
+_INVEST_REASON_LINE = (
+    "{% if @ANY_NONE@ -%}"
     "{% set rt = {@REASON_MAP@} -%}"
-    "{{ rt.get(state_attr('@E@', '@REASON@')) "
+    "{{ rt.get(state_attr('@E@', 'annual_return_reason')) "
+    "| default(rt.get(state_attr('@E@', 'forecast_reason')), true) "
     "| default(rt.get(state_attr('@E@', 'unavailable_reason')), true) "
     "| default(state_attr('@E@', 'unavailable_reason_text'), true) "
     "| default('@NO_REASON@', true) }}"
-    "{%- else -%}{{ @FORMAT@ }}{%- endif %}"
+    "{%- endif %}"
 )
 
 #: Reason keys of ``incomplete_day_details``, in display order.
@@ -452,7 +461,7 @@ _INVESTMENT_CARDS: tuple[tuple[str, str, str], ...] = (
 #: Reason attribute: ``annual_return_reason``.
 _INVEST_REALISED: tuple[tuple[str, str, str], ...] = (
     ("invest_net_saving", "realised_net_saving_eur", "eur"),
-    ("invest_recovered", "recovered_pct", "pct"),
+    ("invest_recovered", "recovered_pct", "pct2"),
     ("invest_annual_return", "annual_return_pct_realised", "pct"),
 )
 
@@ -481,8 +490,9 @@ def _invest_format_expr(kind: str, t: TitleLookup) -> str:
     lang = t("number_locale")
     if kind == "eur":
         return _money_expr("v", lang)
-    number = _number_expr("v", 1, lang)
-    suffix = " %" if kind == "pct" else f" {t('payback_years')}"
+    # ``recovered_pct`` is published with two decimals: show it the same way.
+    number = _number_expr("v", 2 if kind == "pct2" else 1, lang)
+    suffix = " %" if kind in ("pct", "pct2") else f" {t('payback_years')}"
     text = f"({number} ~ '{suffix}')"
     return f"({text} if (v is number and v is not boolean) else v)"
 
@@ -490,19 +500,33 @@ def _invest_format_expr(kind: str, t: TitleLookup) -> str:
 def _investment_card(entity: str, component: str, t: TitleLookup) -> dict[str, Any]:
     """One component: investment, then labelled realised and forecast blocks."""
 
-    def row(label: str, attr: str, kind: str, reason: str) -> str:
+    def row(label: str, attr: str, kind: str) -> str:
         value = _fill(
             _INVEST_VALUE,
             {
                 "E": entity,
                 "ATTR": attr,
-                "REASON": reason,
-                "NO_REASON": t("payback_no_reason"),
-                "REASON_MAP": _payback_reason_map(t),
                 "FORMAT": _invest_format_expr(kind, t),
             },
         )
         return f"- {t(label)}: {value}"
+
+    attrs = (
+        ["investment_eur"]
+        + [a for _l, a, _k in _INVEST_REALISED]
+        + [a for _l, a, _k in _INVEST_FORECAST]
+    )
+    reason_line = _fill(
+        _INVEST_REASON_LINE,
+        {
+            "E": entity,
+            "ANY_NONE": " or ".join(
+                f"state_attr('{entity}', '{a}') is none" for a in attrs
+            ),
+            "NO_REASON": t("payback_no_reason"),
+            "REASON_MAP": _payback_reason_map(t),
+        },
+    )
 
     labels = ", ".join(
         f"'{c}': '{t('payback_incomplete_' + c)}'" for c in _INCOMPLETE_REASON_CODES
@@ -516,19 +540,14 @@ def _investment_card(entity: str, component: str, t: TitleLookup) -> dict[str, A
         _COMPLETE_DAYS_LINE, {"LINE": line, "LABELS": labels, "E": entity}
     )
     blocks = [
-        row("invest_total", "investment_eur", "eur", "annual_return_reason"),
+        row("invest_total", "investment_eur", "eur"),
         f"**{t('invest_realised')}**\n"
-        + "\n".join(
-            row(lbl, attr, kind, "annual_return_reason")
-            for lbl, attr, kind in _INVEST_REALISED
-        )
+        + "\n".join(row(lbl, attr, kind) for lbl, attr, kind in _INVEST_REALISED)
         + "\n"
         + days_line,
         f"**{t('invest_forecast')}**\n"
-        + "\n".join(
-            row(lbl, attr, kind, "forecast_reason")
-            for lbl, attr, kind in _INVEST_FORECAST
-        ),
+        + "\n".join(row(lbl, attr, kind) for lbl, attr, kind in _INVEST_FORECAST),
+        reason_line,
     ]
     return {
         "type": "markdown",

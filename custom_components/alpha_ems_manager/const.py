@@ -22,7 +22,7 @@ DEFAULT_INSTANCE_NAME: Final = "Alpha EMS"
 # ``select`` joins ``sensor`` in Phase 4. It is the integration's first
 # writable entity, and it writes only to this integration's own runtime
 # state -- never to a battery.
-PLATFORMS: Final = ["sensor", "select", "binary_sensor", "switch", "number", "time"]
+PLATFORMS: Final = ["sensor", "select", "binary_sensor", "switch", "number"]
 
 # --- Learning resolution ------------------------------------------------------
 
@@ -6784,6 +6784,11 @@ REGRET_ISSUED_MIN_COVERAGE_MAX: Final = 1.0
 #: per quarter, like the EV. Off by default; with it off nothing changes.
 CONF_LEARNED_BASE_SUBTRACT_AIRCO: Final = "learned_base_subtract_airco"
 DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO: Final = False
+#: Learner entry points that read the stored regret split skip a day whose
+#: decision-day row says the stored plan was infeasible
+#: (``planned_over_feasible`` True). Off by default; with it off nothing changes.
+CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS: Final = "learning_skip_infeasible_plan_days"
+DEFAULT_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS: Final = False
 
 
 def clamp_regret_min_coverage(raw: object) -> float:
@@ -6802,11 +6807,12 @@ def clamp_regret_min_coverage(raw: object) -> float:
 CONF_WRITE_BUDGET_CONSTRAINT: Final = "write_budget_constraint"
 DEFAULT_WRITE_BUDGET_CONSTRAINT: Final = False
 #: Cap every planned battery row on the learned achievable-power band of the
-#: quarter's expected SoC (#5232). Default off: the plan is identical to before.
+#: quarter's expected SoC (#5232). Default on (#5234 benchmark); off restores
+#: the earlier plan.
 CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER: Final = (
     "planner_cap_rows_on_achievable_power"
 )
-DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER: Final = False
+DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER: Final = True
 #: Quarter hand-over: an ended discharge row whose successor row continues in the
 #: same direction does not stop the dispatch with ``quarter_expired``. On by
 #: default (D-0509): an absent key reads as on, an explicit False stays off.
