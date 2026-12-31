@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.ems.insight import hold_gate_comparison as hgc
@@ -123,3 +126,37 @@ async def test_sampler_saves_only_after_folding_into_todays_row(env) -> None:  #
     reloaded = _store(_MemStore(store._store.data))
     await reloaded.async_load()
     assert reloaded.days[day]["last_sample_ts"] == at.isoformat()
+
+
+async def test_unload_of_a_real_entry_stores_decision_and_sample_without_waiting(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, hass_storage: dict
+) -> None:
+    coord = setup_integration.runtime_data
+    coord.config = replace(coord.config, hold_value_cumulative=True)
+    coord.decision_explanation = SimpleNamespace(benefit_eur=None)
+    coord.holding_benefit = {"benefit_eur": 1.35, "benefit_cumulative_eur": 0.01}
+    store = coord.hold_gate_comparison_store
+    key = KEY.replace(ENTRY, setup_integration.entry_id)
+    now = dt_util.now().replace(microsecond=0)
+    # A decision just recorded through the real gate hook: its 60 s save is pending.
+    coord._record_hold_gate_decision(
+        now, now + timedelta(hours=1), 1.0, True, True, True
+    )
+    # A sample folded through the real sampler after that decision.
+    sample_at = now + timedelta(seconds=5)
+    coord._step_hold_gate_comparison(sample_at, 800.0, 42.0, 50.0)
+    day = hgc.day_key(now, dt_util.get_default_time_zone())
+    assert store.days[day]["decisions"] == 1
+    assert key not in hass_storage
+
+    # Unload with no waiting: no time is advanced, so no delayed save can fire.
+    assert await hass.config_entries.async_unload(setup_integration.entry_id)
+
+    stored = hass_storage[key]["data"]["days"][day]
+    assert stored["decisions"] == 1
+    assert stored["min_soc_pct"] == 42.0
+    assert stored["last_sample_ts"] == sample_at.isoformat()
+    reloaded = HoldGateComparisonStore(hass, setup_integration.entry_id)
+    await reloaded.async_load()
+    assert reloaded.days[day]["decisions"] == 1
+    assert reloaded.days[day]["last_sample_ts"] == sample_at.isoformat()
