@@ -160,6 +160,7 @@ from .ems.insight.battery_inventory_buckets import (
     VALUATION_INVENTORY_AVERAGE_COST,
     VALUATION_STORED_VALUE_RATE,
 )
+from .ems.insight.boiler_cost import BOILER_KINDS
 from .ems.insight.boiler_exit_checks import build_boiler_shadow_exit_checks
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.climate_settlement import settle_room_window
@@ -1303,6 +1304,18 @@ def _boiler_settlement_day(iso: Any, item: Any) -> dict[str, Any]:
     }
 
 
+def _boiler_kwh_by_kind_day(raw: Any) -> dict[str, float | None] | None:
+    """Stored measured boiler kWh by kind of one day; ``None`` for old days."""
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, float | None] = {}
+    for kind in BOILER_KINDS:
+        value = raw.get(kind)
+        ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+        out[kind] = round(value, 4) if ok and math.isfinite(value) else None
+    return out
+
+
 def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
     """Planned against measured boiler energy and cost, last 7 stored days.
 
@@ -1343,7 +1356,11 @@ def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
         for iso in days:
             row = store.get_row(iso) or {}
             item = row.get("boiler_settlement")
-            per_day.append(_boiler_settlement_day(iso, item))
+            day_entry = _boiler_settlement_day(iso, item)
+            day_entry["kwh_by_kind"] = _boiler_kwh_by_kind_day(
+                row.get("boiler_kwh_by_kind")
+            )
+            per_day.append(day_entry)
             if isinstance(item, dict) and item.get("coverage") is not None:
                 covered.append(item)
             elif isinstance(item, dict) and isinstance(item.get("reason"), str):
