@@ -419,7 +419,7 @@ of de accugrootte niet bekend is.
 
 **Verwacht airco-verbruik vandaag en morgen.** `expected_airco_today` en `expected_airco_tomorrow` (kWh, alleen weergave; niets voedt het live plan) bestaan wanneer de rol `airco` is ingesteld in de optie apparaatrollen of airco-planning aan staat, en werken ook met airco-sturing en airco-planning uit. Vandaag telt de kwartieren vanaf de volgende kwartiergrens tot middernacht, morgen de hele lokale dag (92, 96 of 100 kwartieren). Zit de airco in het plan, dan is de waarde die plancomponent (`source: plan`, nooit plan plus historie). Anders komt de waarde uit de gemeten airco-historie van de laatste 14 afgesloten dagen: `source: history` met het vlakke kwartiergemiddelde, of `source: history_temperature` wanneer een verwarmingshelling, een temperatuurverwachting en geleerde daggemiddelde temperaturen het schalen. Het attribuut `reason` is `insufficient_history` (minder dan 14 dagen, met `sample_days`), `no_temperature_forecast` (vlak gemiddelde, geen bruikbare temperatuurcorrectie) of `no_airco_history` (geen gemeten airco-energie: de status is onbekend en `unavailable_reason` is `no_airco_history`). Een falende weerlaag laat de vlakke historiewaarde staan. Elke sensor die een waarde toont (ook met `insufficient_history`) heeft ook `temperature_correction` (`on` of `off`) en `temperature_correction_reason`, die leeg is zolang het `on` is en anders een van `no_weather_entity` (geen weerentiteit ingesteld), `heating_fit_too_few_days` (de verwarmingsfit heeft minder dan 14 bruikbare dagen; `temperature_days` en `temperature_days_required` tonen dan het huidige en het benodigde aantal), `heating_fit_no_slope` (geen verwarmingshelling gevonden) of `no_forecast_available` (de temperatuurverwachting mislukte of is leeg). Deze attributen ontbreken zolang de status onbekend is (`no_airco_history`). Ze beschrijven alleen de situatie: de waarde en het live plan veranderen er niet door.
 
-**Niet aangesloten.** Zolang er geen auto is aangesloten, dragen de zes EV-sensoren hierboven ook `status: not_connected` en een vertaalde `status_text` ("Niet aangesloten"), en `ng_destination_explanation` toont die tekst als status. Levert de lader geen bruikbare gegevens (EV-planweergave met reden `input_problem`), dan dragen de lege sensoren de reden `charger_no_data` (een storing, geen verwachte leegte), `status: no_data` en de tekst "Lader levert geen gegevens". `sensor.alpha_ems_ev_connection_status` (enum: `connected`, `not_connected`, `no_data`) toont dezelfde status op één plek; de sensor bestaat met EV-planning en een EV-lader, en de EV-kaarten op het dashboard tonen `status_text` bij een lege waarde.
+**Niet aangesloten.** Zolang er geen auto is aangesloten, dragen de zes EV-sensoren hierboven ook `status: not_connected` en een vertaalde `status_text` ("Niet aangesloten"), en `ng_destination_explanation` (standaard uitgeschakeld, #5314; `ev_status` en `ev_connection_status` blijven ingeschakeld omdat het dashboard ze leest) toont die tekst als status. Levert de lader geen bruikbare gegevens (EV-planweergave met reden `input_problem`), dan dragen de lege sensoren de reden `charger_no_data` (een storing, geen verwachte leegte), `status: no_data` en de tekst "Lader levert geen gegevens". `sensor.alpha_ems_ev_connection_status` (enum: `connected`, `not_connected`, `no_data`) toont dezelfde status op één plek; de sensor bestaat met EV-planning en een EV-lader, en de EV-kaarten op het dashboard tonen `status_text` bij een lege waarde.
 
 `sensor.alpha_ems_ev_decision_reason` — enum
 
@@ -519,6 +519,8 @@ De volgende wekelijkse legionellarun: de laatste run plus 7 dagen. Aangemaakt bi
 Het verbruik van het hele huis dat vandaag tot nu toe is gemeten, **inclusief EV** (attribuut
 `includes_ev: true`; `base_kwh` en `ev_kwh` geven de verdeling). De EV zit al in de
 huismeter en wordt nooit opgeteld.
+
+**Standaard uitgeschakeld (#5314).** Deze sensor dubbelt `actual_load_so_far`, die ingeschakeld blijft; schakel hem in het entiteitenregister in als je hem nog nodig hebt.
 
 `sensor.alpha_ems_actual_load_so_far` ("Basisverbruik tot nu toe") — kWh
 
@@ -743,6 +745,8 @@ Voor een Lovelace-voorbeeld om te kopiëren, zie [Dashboardvoorbeeld](dashboard.
 ### Economic Value
 
 `sensor.alpha_ems_economic_value` — **EUR**
+
+**Standaard uitgeschakeld (#5314).** Hij dubbelt `net_return_after_wear`, die ingeschakeld blijft; de diagnostics-sleutel `economic_value` is ongewijzigd.
 
 De gerealiseerde nettowaarde van het LP-grootboek: de som van de afgesloten dagen sinds de
 boekhoudstart, hetzelfde cijfer dat `battery_return` deelt door je netto-investering (zie

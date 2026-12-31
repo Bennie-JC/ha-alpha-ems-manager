@@ -1212,7 +1212,7 @@ De top-level sleutel `export_row_trace` is een schaduwrecord (het wijzigt nooit 
 
 ## Is een lege sensor verwacht of een storing? (`sensor_states`-blok)
 
-Het `sensor_states`-blok somt elke sensor van deze integratie op waarvan de status onbekend (`None`) of niet beschikbaar is. Het is alleen-lezen: het verandert geen sensor en geen gedrag. `sensors` koppelt de sensorsleutel aan `reason` (dezelfde code als het platte attribuut `unavailable_reason` van de sensor, of `null` zonder code) en `classification`. `counts` bevat het aantal vermeldingen per klasse (`expected_empty` en `fault`). Het blok bevat alleen sensorsleutels, redencodes en klassen: geen entiteits-id's en geen waarden.
+Het `sensor_states`-blok somt elke sensor van deze integratie op waarvan de status onbekend (`None`) of niet beschikbaar is. Het is alleen-lezen: het verandert geen sensor en geen gedrag. `sensors` koppelt de sensorsleutel aan `reason` (dezelfde code als het platte attribuut `unavailable_reason` van de sensor, of `null` zonder code) en `classification`. `counts` bevat het aantal vermeldingen per klasse (`expected_empty` en `fault`). Het blok bevat alleen sensorsleutels, redencodes en klassen: geen entiteits-id's en geen waarden. Sleutels van de standaard uitgeschakelde dubbele sensoren (`measured_load_so_far`, `economic_value`, `ng_destination_explanation`, #5314) worden overgeslagen, zodat een uitgeschakelde entiteit nooit wordt gemeld (de `ng_destination_explanation`-rijen hieronder blijven ter referentie).
 
 | Sensoren | Redencode | Klasse |
 |---|---|---|

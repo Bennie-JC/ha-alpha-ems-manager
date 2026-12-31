@@ -82,6 +82,10 @@ from .ems_finance_day_store import FinanceDayStore
 from .ems_flow_store import NetReturnStore
 from .ems_hold_gate_comparison_store import HoldGateComparisonStore
 from .ems_ledger_store import LedgerStore
+from .ems_migration_marker_store import (
+    DUPLICATE_SENSORS_MARKER,
+    MigrationMarkerStore,
+)
 from .ems_price_store import PriceStore
 from .ems_purchase_value_store import PurchaseValueStore
 from .ems_restart_marker_store import (
@@ -124,7 +128,10 @@ from .ems_store import (
     PlanExecutionHoldStore,
     RoomControlStore,
 )
-from .entity_cleanup import remove_sensor_registry_entries
+from .entity_cleanup import (
+    disable_duplicate_sensor_entries,
+    remove_sensor_registry_entries,
+)
 from .history_store import ForecastHistoryStore
 from .log_capture import attach_handler as attach_log_handler
 from .log_capture import detach_handler as detach_log_handler
@@ -731,6 +738,23 @@ _MINOR_STEPS = {
 }
 
 
+async def _async_disable_duplicate_sensors(
+    hass: HomeAssistant, entry: AlphaEmsConfigEntry
+) -> None:
+    """One-off: disable the duplicate sensors' registry entries (#5314).
+
+    Runs before the sensor platform loads, once per entry; the marker keeps a
+    sensor the user re-enabled afterwards enabled.
+    """
+    from .sensor import DUPLICATE_SENSOR_KEYS
+
+    store = MigrationMarkerStore(hass, entry.entry_id)
+    if await store.async_is_done(DUPLICATE_SENSORS_MARKER):
+        return
+    disable_duplicate_sensor_entries(hass, entry, DUPLICATE_SENSOR_KEYS)
+    await store.async_mark_done(DUPLICATE_SENSORS_MARKER)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> bool:
     """Set up one Alpha EMS Manager instance."""
     _clear_fqp_notice(hass)
@@ -907,6 +931,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     # Also covers an options change: the update listener reloads the entry.
     run_health(coordinator)
 
+    await _async_disable_duplicate_sensors(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await remove_retired_sensor_entries(hass, entry.entry_id)
     sync_deprecation_issues(hass, entry.entry_id)
@@ -1144,6 +1169,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await PriceStore(hass, entry.entry_id).async_remove()
     # Unload persists the unload reason here, so removal must delete it too.
     await RestartMarkerStore(hass, entry.entry_id).async_remove()
+    await MigrationMarkerStore(hass, entry.entry_id).async_remove()
     # Only our record of the dashboard; the dashboard itself stays (it is the
     # user's).
     await dashboard_store(hass, entry.entry_id).async_remove()

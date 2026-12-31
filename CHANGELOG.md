@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Duplicate sensors are disabled by default (`entity_registry_enabled_default=False`) and, on existing installations, once through the entity registry (`disabled_by=integration`, only when the entry is enabled; a user-disabled entry is untouched and nothing is removed): `sensor.alpha_ems_measured_load_so_far` (use `actual_load_so_far`), `sensor.alpha_ems_economic_value` (use `net_return_after_wear`; the diagnostics `economic_value` key is unchanged) and `sensor.alpha_ems_ng_destination_explanation` (use the EV status sensors). The outage trio and both EV status sensors stay enabled because the dashboard reads them. The one-off marker lives in a new store; `sensor_states` skips these keys (#5314).
+
 ### Fixed
 
 - Mode: P0 fix. The boiler plan no longer overestimates its electric draw by about 2.7x: with a learned heat rate the measured electric kWh per day is converted to thermal draw with the LP's own factor instead of the reference COP. New option `boiler_draw_lp_consistent` in the `advanced` options form, defaults to ON (off restores the old conversion); `draw_basis` shows `learned_draw_kwh_el`, `planned_draw_kwh_el` and `conversion` (#5298).

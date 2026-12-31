@@ -1241,7 +1241,7 @@ The top-level `export_row_trace` key is a shadow record (it never changes a publ
 
 ## Is an empty sensor expected or a fault? (`sensor_states` block)
 
-The `sensor_states` block lists every sensor of this integration whose state is unknown (`None`) or unavailable. It is read-only: it changes no sensor and no behaviour. `sensors` maps the sensor key to `reason` (the same code as the flat `unavailable_reason` attribute of the sensor, or `null` without one) and `classification`. `counts` holds the number of entries per class (`expected_empty` and `fault`). The block holds only sensor keys, reason codes and classes: no entity ids and no values.
+The `sensor_states` block lists every sensor of this integration whose state is unknown (`None`) or unavailable. It is read-only: it changes no sensor and no behaviour. `sensors` maps the sensor key to `reason` (the same code as the flat `unavailable_reason` attribute of the sensor, or `null` without one) and `classification`. `counts` holds the number of entries per class (`expected_empty` and `fault`). The block holds only sensor keys, reason codes and classes: no entity ids and no values. Keys of the duplicate sensors disabled by default (`measured_load_so_far`, `economic_value`, `ng_destination_explanation`, #5314) are skipped, so a disabled entity is never reported (the `ng_destination_explanation` rows below stay for reference).
 
 | Sensors | Reason code | Class |
 |---|---|---|

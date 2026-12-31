@@ -429,7 +429,7 @@ SoC or the battery size is not known.
 
 **Expected airco consumption today and tomorrow.** `expected_airco_today` and `expected_airco_tomorrow` (kWh, display only; nothing feeds the live plan) exist when the `airco` role is set in the device roles option or airco planning is on, and work with airco steering and airco planning switched off. Today covers the quarters from the next quarter boundary to midnight, tomorrow the whole local day (92, 96 or 100 quarters). With the airco in the plan the value is that plan component (`source: plan`, never plan plus history). Otherwise it comes from the measured airco history of the last 14 finalised days: `source: history` with the flat quarter mean, or `source: history_temperature` when a heating slope, a temperature forecast and learned day temperatures scale it. The attribute `reason` is `insufficient_history` (fewer than 14 days, with `sample_days`), `no_temperature_forecast` (flat mean, no temperature scaling: no usable temperature correction) or `no_airco_history` (no measured airco energy: the state is unknown and `unavailable_reason` is `no_airco_history`). A failing weather layer leaves the flat history value. Every sensor that shows a value (also with `insufficient_history`) also carries `temperature_correction` (`on` or `off`) and `temperature_correction_reason`, which is empty while it is `on` and otherwise one of `no_weather_entity` (no weather entity is set), `heating_fit_too_few_days` (the heating fit has fewer than 14 usable days; `temperature_days` and `temperature_days_required` then show the current and the needed number), `heating_fit_no_slope` (no heating slope was found) or `no_forecast_available` (the temperature forecast failed or is empty). These attributes are absent while the state is unknown (`no_airco_history`). They only describe the situation: the value and the live plan are not changed by them.
 
-**Not connected.** While no car is connected, the six EV sensors above also carry `status: not_connected` and a translated `status_text` ("Not connected"; nl "Niet aangesloten"), and `ng_destination_explanation` shows that text as its state. When the charger delivers no usable data (EV plan view reason `input_problem`) the empty sensors carry the reason `charger_no_data` (a fault, not an expected empty), `status: no_data` and the text "Charger delivers no data". `sensor.alpha_ems_ev_connection_status` (enum: `connected`, `not_connected`, `no_data`) shows the same status in one place; it exists with EV planning and an EV charger, and the dashboard EV cards show `status_text` for an empty value.
+**Not connected.** While no car is connected, the six EV sensors above also carry `status: not_connected` and a translated `status_text` ("Not connected"; nl "Niet aangesloten"), and `ng_destination_explanation` (disabled by default, #5314; `ev_status` and `ev_connection_status` stay enabled because the dashboard reads them) shows that text as its state. When the charger delivers no usable data (EV plan view reason `input_problem`) the empty sensors carry the reason `charger_no_data` (a fault, not an expected empty), `status: no_data` and the text "Charger delivers no data". `sensor.alpha_ems_ev_connection_status` (enum: `connected`, `not_connected`, `no_data`) shows the same status in one place; it exists with EV planning and an EV charger, and the dashboard EV cards show `status_text` for an empty value.
 
 `sensor.alpha_ems_ev_decision_reason` — enum
 
@@ -527,6 +527,8 @@ The next weekly legionella run: the last run plus 7 days. Created with any boile
 The whole-house consumption measured so far today, **EV included** (attribute
 `includes_ev: true`; `base_kwh` and `ev_kwh` give the split). The EV is part of the house
 meter and is never added on top.
+
+**Disabled by default (#5314).** This sensor duplicates `actual_load_so_far`, which stays enabled; enable it in the entity registry if you still need it.
 
 `sensor.alpha_ems_actual_load_so_far` ("Base load so far") — kWh
 
@@ -762,6 +764,8 @@ For a copy-paste Lovelace example, see [Dashboard example](dashboard.md).
 ### Economic Value
 
 `sensor.alpha_ems_economic_value` — **EUR**
+
+**Disabled by default (#5314).** It duplicates `net_return_after_wear`, which stays enabled; the diagnostics `economic_value` key is unchanged.
 
 The realised net value of the LP ledger: the sum of the closed days since the accounting
 start, the same figure `battery_return` divides by your net investment (see

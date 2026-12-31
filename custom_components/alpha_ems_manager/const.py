@@ -274,6 +274,8 @@ PLAN_SNAPSHOT_MAX_AGE_MINUTES: Final = 30
 #: Last-good-plan marker (no plan data, no owner data) of one config entry.
 RESTART_MARKER_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.restart_marker"
 RESTART_MARKER_STORAGE_VERSION: Final = 1
+MIGRATION_MARKER_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.migration_marker"
+MIGRATION_MARKER_STORAGE_VERSION: Final = 1
 LEDGER_KEEP_WEEKS: Final = 30
 LEDGER_STORE_DATA_KEY: Final = f"{DOMAIN}_ledger_store"
 RELOAD_TOKEN_DATA_KEY: Final = f"{DOMAIN}_reload_token"

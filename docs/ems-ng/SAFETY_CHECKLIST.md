@@ -72,6 +72,8 @@ ems_restart_marker_store.py::RestartMarkerStore.async_save_plan::async_save stor
 ems_restart_marker_store.py::RestartMarkerStore.async_save_recovery::async_save storage writes the recovery start, reload count and the stamped ok streak with its time (timestamps and counters only, no plan data; a stamp younger than LP_STALE_MINUTES restores at most RECOVERY_CYCLES - 1 after a restart, the gate guards stay live); no actuator effect
 ems_restart_marker_store.py::async_save_reload_reason::async_save storage writes or clears the last unload reason record (reason text and timestamp only) in the restart marker document; no actuator effect
 ems_restart_marker_store.py::RestartMarkerStore.async_remove::async_remove storage deletes our own restart marker document on entry removal; no actuator effect
+ems_migration_marker_store.py::MigrationMarkerStore.async_mark_done::async_save storage writes the one-off migration done flag (a boolean per migration name, no owner data); no actuator effect
+ems_migration_marker_store.py::MigrationMarkerStore.async_remove::async_remove storage deletes our own migration marker document on entry removal; no actuator effect
 ems_runner.py::ShadowRunner._persist_ev_plan::async_save storage hands the EV side plan to our own EV plan store; no actuator effect, the charger is not called
 ems_runner.py::ShadowRunner._persist_ev_write::async_save storage hands the last written EV limit to our own EV write-state store; no actuator effect, the charger is not called
 ems_store.py::EvPlanStore.async_remove::async_remove storage method sharing the name; deletes our own EV plan store on entry removal
@@ -156,7 +158,7 @@ weather_source.py::_get_forecasts::async_call service read-only query action wit
 -->
 
 `ems/`, `ems_runtime/` and `ems_runner.py` have no `service` site, except the read-only `calendar.get_events` query in `ems/emergency_reserve/sources/calendar.py`. A `Store` import is allowed
-only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`, `ems_flow_store.py`, `ems_price_store.py`, `ems_evidence_store.py`, `ems_quarter_store.py`, `ems_runtime_store.py`, `ems_restart_marker_store.py`, `ems_shadow_log_store.py` and `storage_migration.py`.
+only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`, `ems_flow_store.py`, `ems_price_store.py`, `ems_evidence_store.py`, `ems_quarter_store.py`, `ems_runtime_store.py`, `ems_restart_marker_store.py`, `ems_migration_marker_store.py`, `ems_shadow_log_store.py` and `storage_migration.py`.
 
 ## 2. Default-off flags
 

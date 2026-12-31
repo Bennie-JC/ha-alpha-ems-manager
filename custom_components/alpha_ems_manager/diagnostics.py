@@ -6410,6 +6410,8 @@ def _sensor_states_block(coordinator: Any) -> dict[str, Any]:
     except Exception:
         descriptions = ()
     for description in descriptions:
+        if description.key in sensor_module.DUPLICATE_SENSOR_KEYS:
+            continue
         try:
             available = description.available_fn is None or bool(
                 description.available_fn(coordinator)
