@@ -867,6 +867,8 @@ LOAD_COMPONENT_KEYS = {
     "fallback_reason",
     "load_source",
     "weather_addback_shadow_kwh_per_day",
+    "weather_addback_shadow_by_role_kwh_per_day",
+    "deferrable_expectation",
     "addback_skipped_immature",
     "mean_forecast_kw_next_24h",
     "base_profile",
@@ -7697,3 +7699,25 @@ async def test_quarter_history_rows_carry_the_lp_row_fields_in_the_payload(
     assert row["planned_action"] == "export"
     assert row["lp_row_action"] == "self_consume"
     assert row["lp_row_kwh"] == -0.4
+
+
+async def test_weather_addback_shadow_by_role_and_deferrable_line(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-2/AC-3: new per-role key beside the unchanged combined key."""
+    coordinator = setup_integration.runtime_data
+    coordinator._ems_weather_addback_shadow = {"2026-12-29": 4.8}
+    coordinator._ems_weather_addback_shadow_by_role = {
+        "airco": {"2026-12-29": 3.0},
+        "deferrable": {"2026-12-29": 1.8},
+    }
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["forecast_history"]["provenance"]["load_components"]
+
+    assert block["weather_addback_shadow_kwh_per_day"] == {"2026-12-29": 4.8}
+    by_role = block["weather_addback_shadow_by_role_kwh_per_day"]
+    assert by_role == {"airco": {"2026-12-29": 3.0}, "deferrable": {"2026-12-29": 1.8}}
+    assert sum(r["2026-12-29"] for r in by_role.values()) == pytest.approx(4.8)
+    line = block["deferrable_expectation"]
+    assert set(line) == {"today_kwh", "tomorrow_kwh", "sample_days"}

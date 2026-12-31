@@ -200,3 +200,46 @@ def test_deferrable_is_added_back_once_on_the_learned_path():
 def test_weather_path_deferrable_is_in_the_series_with_the_option_on():
     coord = _coord("deferrable", extra=_ADD_BACK_ON)
     assert _weather_kwh_per_day(coord) == pytest.approx(HOUSE * DAY)
+
+
+# --- bias factor and per-role shadow ----------------------------------------
+
+
+def test_bias_factor_scales_the_series_exactly_once(monkeypatch):
+    """AC-1: ``_bias_scaled`` multiplies each element by the factor once."""
+    from custom_components.alpha_ems_manager.ems_runtime import learned
+
+    calls: list[tuple[str, object]] = []
+
+    class _State:
+        def effective(self, quantity, today):
+            calls.append((quantity, today))
+            return 1.5, "learned", None
+
+    monkeypatch.setattr(learned, "restore_bias_correction", lambda c: _State())
+    coord = _coord()
+    series = ems_runner.snapshot_from_refresh(coord, NOW, _view()).load_forecast
+    picked = (series, ems_runner.LOAD_SOURCE_LEARNED)
+    scaled, source = ems_runner._bias_scaled(
+        SimpleNamespace(), "pv", picked, ems_runner.LOAD_SOURCE_LEARNED, _view()
+    )
+    assert source == ems_runner.LOAD_SOURCE_LEARNED
+    assert len(calls) == 1
+    assert list(scaled.p50) == pytest.approx([v * 1.5 for v in series.p50])
+    assert list(scaled.p10) == pytest.approx([v * 1.5 for v in series.p10])
+    assert list(scaled.p90) == pytest.approx([v * 1.5 for v in series.p90])
+
+
+@pytest.mark.parametrize("role", ["airco", "deferrable"])
+def test_shadow_by_role_sums_to_the_combined_shadow(role):
+    """AC-2: the per-role shadow adds up to the existing per-day shadow."""
+    coord = _coord(role, extra=_ADD_BACK_ON)
+    _weather_kwh_per_day(coord)
+    by_role = coord._ems_weather_addback_shadow_by_role
+    assert set(by_role) == {"airco", "deferrable"}
+    other = "deferrable" if role == "airco" else "airco"
+    assert sum(by_role[other].values()) == 0.0
+    assert max(by_role[role].values()) == pytest.approx(ROLE * DAY)
+    combined = coord._ems_weather_addback_shadow
+    for day, total in combined.items():
+        assert sum(r[day] for r in by_role.values()) == pytest.approx(total)

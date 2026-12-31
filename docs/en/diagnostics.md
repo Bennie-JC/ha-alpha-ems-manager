@@ -1157,6 +1157,8 @@ The planner sensors' `source` and `plan_source` name the planner (`lp`), not the
 
 Next to it, `load_components.weather_addback_shadow_kwh_per_day` maps each local day (ISO date) to the kWh the weather load would add back for the measured but unmodelled airco and deferrable roles. It is always computed in shadow, whether or not the `weather_load_add_back_flex` option (off by default) is on. It is an empty object before the first weather-load run.
 
+Next to that, `load_components.weather_addback_shadow_by_role_kwh_per_day` splits the same shadow per role as `{role: {day: kWh}}` for `airco` and `deferrable`; per day the roles sum to `weather_addback_shadow_kwh_per_day`, which keeps its shape. It is an empty object before the first run. `load_components.deferrable_expectation` gives the expected deferrable kWh for the rest of today and for tomorrow (`today_kwh`, `tomorrow_kwh`, `null` without deferrable history) and the number of learned days (`sample_days`), from the same history mean as the expected airco sensor. It is display only and not part of any total.
+
 ## What is not in diagnostics
 
 No credentials (redacted in the `entry` block), no full learning history, and no price series. The `price` block carries
