@@ -206,3 +206,47 @@ def test_only_unclassified_with_unknown_days_has_no_reason() -> None:
     assert out["days_unknown"] == 1
     assert out["reason"] is None
     assert [c["cause"] for c in out["causes"]] == ["unclassified"]
+
+
+def test_unclassified_reason_codes_one_day_per_code() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.recurring_faults import (
+        UNCLASSIFIED_REASON_CODES,
+    )
+
+    for day, code in (
+        (
+            _day("2026-12-10", reason="split_unavailable", missed=0.6),
+            "fault_causes_unavailable",
+        ),
+        (_day("2026-12-10", missed=0.6), "no_cause_recorded"),
+        (_day("2026-12-10", {"hold_leak": 0.2}, missed=0.6), "partly_attributed"),
+    ):
+        entry = _one(recurring_faults([day]), "unclassified")
+        assert entry["reason_codes"] == {code: 1}
+        assert code in UNCLASSIFIED_REASON_CODES
+
+
+def test_unclassified_reason_codes_sum_to_days_and_known_causes_unchanged() -> None:
+    days = [
+        _day("2026-12-08", reason="split_unavailable", missed=0.6),
+        _day("2026-12-09", missed=0.4),
+        _day("2026-12-10", missed=0.5),
+        _day("2026-12-11", {"hold_leak": 0.2}, missed=0.6),
+        _day("2026-12-12", {"hold_leak": 0.3}, missed=0.3),
+    ]
+    out = recurring_faults(days)
+    entry = _one(out, "unclassified")
+    assert entry["reason_codes"] == {
+        "fault_causes_unavailable": 1,
+        "no_cause_recorded": 2,
+        "partly_attributed": 1,
+    }
+    assert sum(entry["reason_codes"].values()) == entry["days_with_cause"]
+    assert _one(out, "hold_leak") == {
+        "cause": "hold_leak",
+        "days_with_cause": 2,
+        "total_eur": 0.5,
+        "mean_eur_per_day": 0.25,
+        "annualised_eur": 91.25,
+        "flagged": True,
+    }
