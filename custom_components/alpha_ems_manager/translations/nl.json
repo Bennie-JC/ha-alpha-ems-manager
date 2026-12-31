@@ -2541,6 +2541,9 @@
       "emergency_backup_hours": {
         "name": "Noodstroomduur",
         "state_attributes": {
+          "usable_reserve_hours": {
+            "name": "Bruikbare reserve-uren"
+          },
           "available_during_outage": {
             "name": "Beschikbaar tijdens storing"
           }

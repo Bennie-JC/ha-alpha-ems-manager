@@ -6241,13 +6241,15 @@ def _backup_hours_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]
         return {}
     kwh = getattr(decision, "outage_available_kwh", None)
     hours = getattr(decision, "outage_hours", None)
+    usable = getattr(decision, "usable_reserve_hours", None)
     if kwh is None or hours is None:
-        return {"available_during_outage": None}
+        return {"available_during_outage": None, "usable_reserve_hours": usable}
     return {
+        "usable_reserve_hours": usable,
         "available_during_outage": {
             "kwh": round(kwh, 2),
             "hours": round(hours, 2),
-        }
+        },
     }
 
 

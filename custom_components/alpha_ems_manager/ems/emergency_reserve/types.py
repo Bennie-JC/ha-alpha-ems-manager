@@ -177,3 +177,5 @@ class ReserveDecision:
     #: Diagnostics detail of the season decision (weather source, threshold,
     #: window months, per-step change points); ``None`` when not recorded.
     season_detail: Mapping[str, Any] | None = None
+    #: Hours the reserve delivers above the owner protection floor.
+    usable_reserve_hours: float | None = None

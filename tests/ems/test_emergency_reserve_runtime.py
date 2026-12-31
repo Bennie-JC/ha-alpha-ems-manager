@@ -23,6 +23,9 @@ from custom_components.alpha_ems_manager.const import (
     RESERVE_EMERGENCY,
 )
 from custom_components.alpha_ems_manager.ems.emergency_reserve import runtime as rt
+from custom_components.alpha_ems_manager.ems.emergency_reserve.duration import (
+    expected_backup_load_kw,
+)
 from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
     Interruption,
     RiskLevel,
@@ -287,6 +290,13 @@ async def test_calendar_interruption_raises_the_floor_and_fills_the_decision(
         decision.current_reserve_frac * 10.0, abs=1e-3
     )
     assert decision.backup_hours is not None
+    load_kw = expected_backup_load_kw(
+        out.problem.load_kwh, 60.0 * out.problem.step_h, None
+    )
+    assert load_kw
+    assert decision.backup_hours == round(decision.current_reserve_kwh / load_kw, 1)
+    assert decision.usable_reserve_hours is not None
+    assert decision.usable_reserve_hours < decision.backup_hours
     assert decision.next_change_at is not None
     assert decision.next_change_frac is not None
     assert decision.sources[0].status is SourceStatus.OK
@@ -601,6 +611,7 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
         "unavailable_sources",
         "kwh",
         "backup_hours",
+        "usable_reserve_hours",
         "cost_eur",
         "next_change_at",
         "next_change_percent",
