@@ -95,6 +95,7 @@ ems_runner.py::ShadowRunner._persist_boiler_write::async_save storage hands the 
 ems_runner.py::ShadowRunner._persist_airco_write::async_save storage hands the last written airco setpoint to our own airco write-state store; no actuator effect, the airco is not called
 switch.py::_RoomControlSwitch._set::async_save storage persists the owner's room switch state in our own room control store; no actuator effect
 switch.py::_RoomControlSwitch._set::async_update_entry config writes the owner's per-room climate switch state into the entry options (options only); no actuator effect
+__init__.py::_migrate_climate_options::async_update_entry config one-off setup copy of the stored climate switches into absent options keys; touches options only, no actuator effect
 ems_runner.py::ShadowRunner._persist_room_control::async_save storage hands the room block state, after a manual airco change was observed, to our own room control store; no actuator effect, the airco is not called
 ems_store.py::BoilerWriteStore.async_remove::async_remove storage method sharing the name; deletes our own boiler write-state store on entry removal
 ems_store.py::BoilerWriteStore.async_save::async_save storage writes our own last-written boiler setpoint store; restoring it never writes to the boiler
