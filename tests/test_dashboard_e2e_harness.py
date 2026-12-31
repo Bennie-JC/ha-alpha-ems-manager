@@ -601,10 +601,9 @@ def test_solcast_stub_reads_the_shift_from_its_entry() -> None:
     assert row["pv_estimate"] == stub.synthetic_pv_kw(14.75) > 0
 
 
-def test_confirmed_seed_chooses_no_supplier_and_blocked_leaves_it_to_migration() -> (
-    None
-):
-    assert seed.entry_options("confirmed")["supplier_id"] == ""
+def test_confirmed_seed_chooses_a_supplier_and_blocked_leaves_it_to_migration() -> None:
+    # A supplier profile is needed from the netting end on (see the seed test below).
+    assert seed.entry_options("confirmed")["supplier_id"] == "frank-energie"
     assert "supplier_id" not in seed.entry_options("blocked")
 
 
@@ -1330,3 +1329,64 @@ def test_seed_options_follow_the_reserve_guard_choice():
     assert "inverter_guards_reserve" not in base
     with pytest.raises(ValueError, match="unknown reserve guard"):
         seed.entry_options("confirmed", reserve_guard="nope")
+
+
+def _gated(*reasons: str) -> dict:
+    found = _explanation(None)
+    found["attributes"]["gate_reasons"] = list(reasons)
+    return found
+
+
+def test_drive_fails_fast_when_the_tariff_gate_never_lets_go(monkeypatch) -> None:
+    fake = _FakeHA([[_gated("no_supplier_profile")]])
+    result, slept = _drive(monkeypatch, fake, "confirmed")
+    assert result["reached"] is False
+    assert result["gate_reasons"] == ["no_supplier_profile"]
+    assert result["nudges"] == drive.STUCK_NUDGES
+    assert slept == [drive.NUDGE_INTERVAL_S] * drive.STUCK_NUDGES
+
+
+def test_drive_keeps_going_when_the_gate_reasons_change_or_clear(monkeypatch) -> None:
+    fake = _FakeHA(
+        [
+            [_gated("a")],
+            [_gated("b")],
+            [_gated("a")],
+            [_gated()],
+            [_gated("a")],
+            [_explanation(0.03)],
+        ]
+    )
+    result, _ = _drive(monkeypatch, fake, "confirmed")
+    assert result["reached"] is True and result["nudges"] == 5
+
+
+def test_drive_blocked_scenario_never_gives_up_on_gate_reasons(monkeypatch) -> None:
+    blocked = {"entity_id": "sensor.test_ems_decision_reason", "state": BLOCKED}
+    fake = _FakeHA([[_gated("no_supplier_profile")]] * 6 + [[blocked]])
+    result, _ = _drive(monkeypatch, fake, "blocked")
+    assert result["reached"] is True and result["nudges"] == 6
+
+
+def test_confirmed_seed_names_a_supplier_and_confirms_its_2026_profile() -> None:
+    """After the netting end a quarter without a supplier profile is blocked
+    (``no_supplier_profile``): the seed must carry one, or "confirmed" is
+    unreachable from 31 December on."""
+    from scripts.dashboard_e2e import seed
+
+    options = seed.entry_options("confirmed")
+    assert options["supplier_id"] and options["contract_id"]
+    (confirmation,) = options["user_terms"]["confirmations"]
+    registry = json.loads(seed.REGISTRY_FILE.read_text(encoding="utf-8"))
+    profile = next(
+        p
+        for p in registry["profiles"]
+        if (p["supplier_id"], p["contract_id"], p["valid_from"])
+        == (seed.CONFIRMED_SUPPLIER_ID, seed.CONFIRMED_CONTRACT_ID, "2026-01-01")
+    )
+    assert confirmation["version"] == profile["version"]
+    assert set(confirmation["components"]) == {
+        c["kind"] for c in profile["components"] if not c["confirmed"]
+    }
+    assert "user_terms" not in seed.entry_options("blocked")
+    assert "supplier_id" not in seed.entry_options("blocked")

@@ -43,6 +43,11 @@ DRIVE_TIMEOUT_S = 600.0
 #: ``charge_write_mid_quarter`` it is the next boundary after the takeover, one
 #: further quarter at the latest (re-anchoring), so the same bound covers it.
 WRITE_DRIVE_TIMEOUT_S = 1500.0
+#: A scenario that needs confirmed tariffs gives up when the tariff gate keeps
+#: naming the same block reasons for this many nudges in a row: the seed cannot
+#: reach it, and waiting for the job timeout only hides that. (The ``blocked``
+#: scenario wants the block, so it never gives up this way.)
+STUCK_NUDGES = 4
 
 
 def _post(base_url: str, access: str, path: str, body: dict) -> Any:
@@ -124,10 +129,34 @@ def drive(
     start = clock()
     set_control_mode(base_url, access, control_mode(scenario))
     nudges = 0
+    stuck_on: list[str] = []
+    stuck_for = 0
     while True:
         found = states(base_url, access)
         if expect.plan_reached(scenario, found):
             return {"reached": True, "nudges": nudges, "seconds": clock() - start}
+        reasons = [] if scenario == "blocked" else expect.gate_reasons(found)
+        stuck_for = stuck_for + 1 if reasons and reasons == stuck_on else 0
+        stuck_on = reasons
+        if stuck_for >= STUCK_NUDGES:
+            print(
+                json.dumps(
+                    {
+                        "step": "drive",
+                        "scenario": scenario,
+                        "error": "unreachable: the tariff gate blocks the plan",
+                        "gate_reasons": reasons,
+                    }
+                ),
+                file=sys.stderr,
+                flush=True,
+            )
+            return {
+                "reached": False,
+                "nudges": nudges,
+                "seconds": clock() - start,
+                "gate_reasons": reasons,
+            }
         if clock() - start >= timeout_s:
             return {"reached": False, "nudges": nudges, "seconds": clock() - start}
         print(
