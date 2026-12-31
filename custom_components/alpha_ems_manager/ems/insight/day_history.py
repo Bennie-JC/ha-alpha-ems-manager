@@ -209,6 +209,10 @@ EXTRA_FIELDS = (
     # already inside the P1-basis ``cash_saving_eur``, never subtracted again.
     "battery_standby_kwh",
     "battery_standby_eur",
+    "battery_standby_negative_net_kwh",
+    "battery_standby_unknown_quarters",
+    "battery_standby_unknown_kwh",
+    "battery_standby_unknown_reason",
     "sum_check",
     "sum_check_diff_eur",
     # Price coverage of the evaluation, written when the day is closed.
@@ -285,9 +289,11 @@ TEXT_EXTRA_FIELDS = (
     "coverage",
     "meter_basis_source",
     "meter_basis_day_reason",
+    "battery_standby_unknown_reason",
 )
 COUNT_EXTRA_FIELDS = (
     "priced_quarters",
+    "battery_standby_unknown_quarters",
     "expected_quarters",
     "cycle_count",
     "tax_year",
@@ -305,6 +311,10 @@ REASON_REGRET_NOT_STORED = "regret_not_stored"
 REASON_ISSUED_STEP_MISSING = "issued_step_missing"
 #: Extras that carry no ``no_input`` reason when absent (a ``None`` is simply old).
 _NO_REASON_EXTRAS = (
+    "battery_standby_negative_net_kwh",  # information only, None is normal
+    "battery_standby_unknown_quarters",
+    "battery_standby_unknown_kwh",
+    "battery_standby_unknown_reason",
     *ALLOCATION_FIELDS,  # the reasons are set from the ``allocation`` keyword
     ALLOCATION_COUNT_FIELD,
     LOSS_MEASURED_FIELD,
@@ -329,6 +339,10 @@ _NO_REASON_EXTRAS = (
     "p1_export_delta_kwh",
     "battery_standby_kwh",
     "battery_standby_eur",
+    "battery_standby_negative_net_kwh",
+    "battery_standby_unknown_quarters",
+    "battery_standby_unknown_kwh",
+    "battery_standby_unknown_reason",
     "boiler_kwh",
     "boiler_cost_eur",
     "boiler_flat_cost_eur",
@@ -414,6 +428,13 @@ class FinanceDay:
     #: no sum; ``None`` without raw values or the row is old.
     battery_standby_kwh: float | None = None
     battery_standby_eur: float | None = None
+    #: Standby net is never negative: a negative net is clamped to 0.0 and the
+    #: raw value kept here. Quarters without battery flow data are not in the
+    #: sum: their count, the gap (kWh, ``None`` when unknown) and a reason.
+    battery_standby_negative_net_kwh: float | None = None
+    battery_standby_unknown_quarters: int | None = None
+    battery_standby_unknown_kwh: float | None = None
+    battery_standby_unknown_reason: str | None = None
     #: Modelled inverter conversion loss at the import price; information only.
     conversion_loss_eur: float | None = None
     #: Cost of the whole AC load bought from the grid with no solar and no
@@ -987,6 +1008,10 @@ def build_day_row(
     p1_delta_reasons: Mapping[str, str] | None = None,
     battery_standby_kwh: float | None = None,
     battery_standby_eur: float | None = None,
+    battery_standby_negative_net_kwh: float | None = None,
+    battery_standby_unknown_quarters: int | None = None,
+    battery_standby_unknown_kwh: float | None = None,
+    battery_standby_unknown_reason: str | None = None,
     conversion_loss_eur: float | None = None,
     cash_saving_eur: float | None = None,
     stored_value_eur: float | None = None,
@@ -1093,6 +1118,15 @@ def build_day_row(
         "p1_export_delta_kwh": _finite(p1_export_delta_kwh),
         "battery_standby_kwh": _finite(battery_standby_kwh),
         "battery_standby_eur": _finite(battery_standby_eur),
+        "battery_standby_negative_net_kwh": _finite(battery_standby_negative_net_kwh),
+        "battery_standby_unknown_quarters": (
+            battery_standby_unknown_quarters
+            if isinstance(battery_standby_unknown_quarters, int)
+            and not isinstance(battery_standby_unknown_quarters, bool)
+            else None
+        ),
+        "battery_standby_unknown_kwh": _finite(battery_standby_unknown_kwh),
+        "battery_standby_unknown_reason": battery_standby_unknown_reason or None,
         "boiler_kwh": _finite(boiler_kwh),
         "boiler_cost_eur": _finite(boiler_cost_eur),
         "boiler_flat_cost_eur": _finite(boiler_flat_cost_eur),

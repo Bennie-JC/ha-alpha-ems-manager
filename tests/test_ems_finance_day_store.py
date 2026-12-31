@@ -99,6 +99,10 @@ async def test_battery_standby_survives_restart_and_is_a_late_field(
         **_row("2026-06-01", 1),
         "battery_standby_kwh": 0.02,
         "battery_standby_eur": 0.006,
+        "battery_standby_negative_net_kwh": -0.5,
+        "battery_standby_unknown_quarters": 48,
+        "battery_standby_unknown_kwh": 2.37,
+        "battery_standby_unknown_reason": "no_flow_data",
     }
     assert store.put_row("2026-06-01", row)
     await store.async_flush()
@@ -107,6 +111,17 @@ async def test_battery_standby_survives_restart_and_is_a_late_field(
     assert got["battery_standby_eur"] == 0.006
     assert "battery_standby_kwh" in _LATE_FIELDS
     assert "battery_standby_eur" in _LATE_FIELDS
+    assert got["battery_standby_negative_net_kwh"] == -0.5
+    assert got["battery_standby_unknown_quarters"] == 48
+    assert got["battery_standby_unknown_kwh"] == 2.37
+    assert got["battery_standby_unknown_reason"] == "no_flow_data"
+    for name in (
+        "battery_standby_negative_net_kwh",
+        "battery_standby_unknown_quarters",
+        "battery_standby_unknown_kwh",
+        "battery_standby_unknown_reason",
+    ):
+        assert name in _LATE_FIELDS
 
 
 async def test_finance_rows_survive_schema_upgrade(

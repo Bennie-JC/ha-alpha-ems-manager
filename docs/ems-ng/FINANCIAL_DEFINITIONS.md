@@ -227,6 +227,12 @@ with an EMS command contribute nothing. It is information only: already inside t
 `net_result_eur`. `battery_standby_kwh` is `None` (never 0) without raw values;
 `battery_standby_eur` is `None` when any contributing quarter has no price; old rows decode both
 as `None`.
+Clamp: `battery_standby_kwh` is never negative. A negative net is clamped to `0.0` (EUR with it)
+and the raw net is kept in `battery_standby_negative_net_kwh`. A command-free quarter without
+battery flow data (charge or discharge missing or not finite, or no figure in the flow register) is
+unknown and not in the sum: `battery_standby_unknown_quarters` counts them,
+`battery_standby_unknown_kwh` is the raw charge the register did not book (`None` when unknown),
+`battery_standby_unknown_reason` is `no_flow_data`. Information only; no plan input.
 Boiler energy and cost: `boiler_kwh` is the measured boiler sub-meter energy of the day
 (sum of the boiler role quarters). `boiler_cost_eur` is REALISED: the sum of each
 quarter's kWh times that quarter's all-in import price. `boiler_flat_cost_eur` is a
