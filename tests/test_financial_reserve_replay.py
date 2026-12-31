@@ -826,10 +826,29 @@ class _WithHoldBetweenCharges:
         return getattr(self._inner, name)
 
 
+class _WithOptions:
+    """The real config with some option attributes overridden (#5363)."""
+
+    def __init__(self, inner, **flags) -> None:
+        self._inner = inner
+        for name, value in flags.items():
+            setattr(self, name, value)
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
 def _wrap_option(s, flag: bool | None) -> None:
     """Set the option on the step's config; ``None`` keeps the stored default."""
     if flag is not None:
         s.coord.config = _WithHoldBetweenCharges(s.coord.config, flag)
+
+
+def _wrap_options(s, **flags) -> None:
+    """Override several options on the step's config (``None`` values skipped)."""
+    flags = {k: v for k, v in flags.items() if v is not None}
+    if flags:
+        s.coord.config = _WithOptions(s.coord.config, **flags)
 
 
 def _levels(s) -> list[int]:
@@ -872,7 +891,9 @@ async def test_option_on_writes_held_soc_between_charges(
 ) -> None:
     """Option on (the default): each hold window between charges writes floor(SoC)."""
     monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
-    out = await _replay(setup, None)  # option left at its default
+    # #5363: slot protection (default on) suspends this write; opt out explicitly.
+    _wrap_options(setup, financial_hold_slot_protection=False)
+    out = await _replay(setup, None)  # hold option left at its default
     # SoC 60.4 -> 68.4 -> 76.4 -> 84.4 over the three charges
     assert _levels(setup) == [60, 68, 76, 84]
     assert [out["held"][i] for i in (2, 3, 4)] == [68, 68, 68]
@@ -886,7 +907,11 @@ async def test_option_default_equals_explicit_on(
     monkeypatch,
 ) -> None:
     monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
-    _wrap_option(setup, True)
+    _wrap_options(
+        setup,
+        financial_hold_between_charges=True,
+        financial_hold_slot_protection=False,
+    )
     await _replay(setup, None)
     assert _levels(setup) == [60, 68, 76, 84]
 
@@ -1029,8 +1054,98 @@ async def test_practice_night_hold_writes_59_not_45(
     The default (and an explicit on) hands 59 to the writer; off keeps 45.
     """
     monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    # #5363: this is the #5058 behaviour, so slot protection is off here.
+    _wrap_options(setup, financial_hold_slot_protection=False)
     await _two_charge_night(setup, flag, ((0, 45.4, _BENEFIT), (2, 59.6, _BENEFIT)))
     assert _levels(setup) == expected
     view = setup.coord._financial_hold_between_charges_view
     assert view["remembered_floor"] == 45
     assert view["held_floor"] == 59
+
+
+# --- #5363: slot protection keeps the remembered level through a charge block ---
+
+
+@pytest.mark.parametrize(
+    ("between", "protect", "expected"),
+    [
+        (True, None, [60, 84]),  # AC-2: protection defaults ON (also when absent)
+        (True, True, [60, 84]),  # AC-2: explicit ON
+        (True, False, [60, 68, 76, 84]),  # AC-3: the #5058 writes, exactly as before
+        (False, False, [60, 84]),  # AC-3: hold option off
+        (False, True, [60, 84]),
+    ],
+)
+async def test_slot_protection_night_fixture_writes(
+    setup,  # noqa: F811
+    monkeypatch,
+    between,
+    protect,
+    expected,
+) -> None:
+    """AC-2/AC-3/AC-6: night fixture (charge, hold x3, charge, hold x2, charge, holds).
+
+    With protection OFF the reserve writes equal the stored pre-change lists, so
+    this is also the OFF comparison test (the default-ON run is the first row).
+    """
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    _wrap_options(
+        setup,
+        financial_hold_between_charges=between,
+        financial_hold_slot_protection=protect,
+    )
+    out = await _replay(setup, None)
+    assert _levels(setup) == expected
+    if expected == [60, 84]:
+        assert [out["held"][i] for i in (2, 3, 4, 6, 7)] == [60] * 5  # no 68 or 76
+        # the replay crosses local midnight, so the daily counter is not a proof
+        assert len(_levels(setup)) == 2
+    view = setup.coord._financial_hold_between_charges_view
+    if between and view is not None:
+        assert view["slot_protection"] is (protect is not False)
+
+
+@pytest.mark.parametrize("between", [True, False])
+@pytest.mark.parametrize("protect", [True, False])
+def test_hold_between_charges_effective_helper(between, protect) -> None:
+    """AC-4: the helper is the option AND NOT the protection."""
+    cfg = SimpleNamespace(
+        financial_hold_between_charges=between, financial_hold_slot_protection=protect
+    )
+    assert mod._hold_between_charges_effective(cfg) is (between and not protect)
+    # absent attributes fall back to the defaults: hold on, protection on
+    assert mod._hold_between_charges_effective(SimpleNamespace()) is False
+
+
+@pytest.mark.parametrize("between", [True, False])
+@pytest.mark.parametrize("protect", [True, False])
+async def test_shadow_sites_use_the_effective_value(
+    setup,  # noqa: F811
+    monkeypatch,
+    between,
+    protect,
+) -> None:
+    """AC-4: both shadow sites pass the helper result into ``AssessConfig``."""
+    seen: list[bool] = []
+    real = mod.AssessConfig
+
+    def _spy(**kwargs):
+        seen.append(kwargs["hold_between_charges"])
+        return real(**kwargs)
+
+    monkeypatch.setattr(mod, "AssessConfig", _spy)
+    _wrap_options(
+        setup,
+        financial_hold_between_charges=between,
+        financial_hold_slot_protection=protect,
+    )
+    view = _replay_view()
+    _real_step_setup(setup, view, [60.4], None)
+    _clean_writer(setup, None)
+    now = _ANCHOR
+    rows = lp_series_rows(view, None, True)
+    with freeze_time(now):
+        mod._shadow_write_feasibility(setup.coord, rows, now)
+        mod.write_budget_infeasible_steps(setup.coord, rows, now)
+    assert seen
+    assert set(seen) == {between and not protect}

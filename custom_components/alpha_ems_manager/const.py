@@ -3623,6 +3623,14 @@ DEFAULT_DWELL_RUN_SHIFT: Final = False
 #: unchanged either way.
 CONF_FINANCIAL_HOLD_BETWEEN_CHARGES: Final = "financial_hold_between_charges"
 DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES: Final = True
+#: Slot protection during a charge block (#5363). Default ON (coordinator P0
+#: exception to the default-off rule, order O-0155). With it on, the hold between
+#: charges (``financial_hold_between_charges``) does not write the held SoC at
+#: every step: the remembered level is kept and the reserve is written once,
+#: after the last charge, so a plan slot stays free for a day-long hold. Off =
+#: the behaviour of ``financial_hold_between_charges`` alone.
+CONF_FINANCIAL_HOLD_SLOT_PROTECTION: Final = "financial_hold_slot_protection"
+DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION: Final = True
 #: Clamp a financial reserve level to the live SoC at dispatch (#5361).
 #: Default ON (coordinator P0 exception to the default-off rule). Off = the
 #: level decided earlier is written as before.

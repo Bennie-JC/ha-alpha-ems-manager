@@ -257,6 +257,7 @@ from .const import (
     CONF_FEED_IN_FEE_EUR_KWH,
     CONF_FINANCIAL_CAP_RESERVE_AT_SOC,
     CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
+    CONF_FINANCIAL_HOLD_SLOT_PROTECTION,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CONNECTION_A_PER_PHASE,
@@ -397,6 +398,7 @@ from .const import (
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     DEFAULT_FINANCIAL_CAP_RESERVE_AT_SOC,
     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
+    DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_MARGIN_SINGLE_COUNT,
     DEFAULT_GRID_POWER_SIGN,
@@ -2035,6 +2037,28 @@ def _active_raise(coordinator: Any) -> ActiveRaise | None:
     )
 
 
+def _hold_between_charges_effective(config: Any) -> bool:
+    """Whether the held SoC is written between two charges (#5058, #5363).
+
+    ``financial_hold_between_charges`` and not ``financial_hold_slot_protection``:
+    slot protection (default on) keeps the remembered level through a charge
+    block, so the live handover and both shadow predictions use this one value.
+    """
+    return bool(
+        getattr(
+            config,
+            "financial_hold_between_charges",
+            DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
+        )
+    ) and not bool(
+        getattr(
+            config,
+            "financial_hold_slot_protection",
+            DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
+        )
+    )
+
+
 def write_budget_infeasible_steps(
     coordinator: Any, rows: list[dict[str, Any]], now: datetime
 ) -> frozenset[int]:
@@ -2065,13 +2089,7 @@ def write_budget_infeasible_steps(
             reasserts_used_today=reasserts,
             now_ts=now.timestamp(),
             active_raise=_active_raise(coordinator),
-            hold_between_charges=bool(
-                getattr(
-                    coordinator.config,
-                    "financial_hold_between_charges",
-                    DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
-                )
-            ),
+            hold_between_charges=_hold_between_charges_effective(coordinator.config),
         ),
         getattr(coordinator.config, "battery_capacity_kwh", None),
     )
@@ -2119,13 +2137,7 @@ def _shadow_write_feasibility(
                 reasserts_used_today=reasserts,
                 now_ts=now.timestamp(),
                 active_raise=_active_raise(self),
-                hold_between_charges=bool(
-                    getattr(
-                        self.config,
-                        "financial_hold_between_charges",
-                        DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
-                    )
-                ),
+                hold_between_charges=_hold_between_charges_effective(self.config),
             ),
         )
         self.write_feasibility_shadow = result.to_dict()
@@ -2462,6 +2474,7 @@ class SourceConfig:
     dwell_run_shift: bool
     #: #5058: hold between two charges writes the held SoC (default on).
     financial_hold_between_charges: bool
+    financial_hold_slot_protection: bool
     financial_cap_reserve_at_soc: bool
     #: #5100: name the refusal when a published grid_charge target opens no quarter.
     named_refusal_no_open_quarter: bool
@@ -2793,6 +2806,12 @@ class SourceConfig:
                 value(
                     CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
                     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
+                )
+            ),
+            financial_hold_slot_protection=bool(
+                value(
+                    CONF_FINANCIAL_HOLD_SLOT_PROTECTION,
+                    DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
                 )
             ),
             financial_cap_reserve_at_soc=bool(
@@ -5307,14 +5326,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
                 )
             )
+            _protect = bool(
+                getattr(
+                    self.config,
+                    "financial_hold_slot_protection",
+                    DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
+                )
+            )
             _hold_held = bool(
-                _hold_option
+                _hold_between_charges_effective(self.config)
                 and hold_window_seconds(rows, now) >= 2 * 900
                 and math.floor(soc) > remembered[0]
             )
             self._financial_hold_between_charges_view = {
                 "at": now.isoformat(),
                 "option": _hold_option,
+                "slot_protection": _protect,
                 "remembered_floor": int(remembered[0]),
                 "held_floor": int(target),
                 "written_floor": int(target) if _hold_held else int(remembered[0]),

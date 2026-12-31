@@ -423,6 +423,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "allow_battery_export",
         "dwell_run_shift",
         "financial_hold_between_charges",
+        "financial_hold_slot_protection",
         "financial_cap_reserve_at_soc",
         "named_refusal_no_open_quarter",
         "battery_investment_eur",
