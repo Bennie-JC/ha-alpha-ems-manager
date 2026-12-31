@@ -63,3 +63,8 @@ class HoldGateComparisonStore:
     def schedule_save(self) -> None:
         """Save soon (delayed, so a burst of samples is one write)."""
         self._store.async_delay_save(self._data, HOLD_GATE_COMPARISON_SAVE_DELAY)
+
+    async def async_flush(self) -> None:
+        """Write the current days now (stop and unload)."""
+        # ``async_save`` cancels the pending delayed write before writing.
+        await self._store.async_save(self._data())
