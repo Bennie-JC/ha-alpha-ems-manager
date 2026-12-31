@@ -423,14 +423,17 @@ def _restarted_writer(used: int, benefit=2.34):
 @pytest.mark.parametrize(
     ("used", "reason"), [(2, "hold_last_slot_reserved"), (3, "hold_budget_spent")]
 )
-def test_restart_loss_uses_the_persisted_benefit(used, reason, monkeypatch) -> None:
-    # AC-2, AC-5: new needs-write hold, empty explanation, 2 or 3 plan slots used.
+def test_restart_refusal_ignores_the_persisted_benefit(
+    used, reason, monkeypatch
+) -> None:
+    # #5420: a refused window never takes the old persisted benefit (2.34).
     writer = _restarted_writer(used)
     assert writer.financial_target_needs_write(55, 55.5)
     _, run = _skip_coord(writer, None, monkeypatch)
     assert run(START) == {}
     entry = writer.snapshot()["financial_write_summary"]["unprotected_holds"][0]
-    assert (entry["reason"], entry["estimated_loss_eur"]) == (reason, 2.34)
+    assert (entry["reason"], entry["estimated_loss_eur"]) == (reason, None)
+    assert entry["estimated_loss_reason"] == "benefit_unknown"
 
 
 @requires_solver

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Diagnostics only: `unprotected_valuable_hold` no longer shows an old stored hold benefit for a hold refused for lack of a write slot. The `unprotected_holds` entry carries the plan benefit of the refused window, or `benefit_unknown` when there is none, and the block then reports inactive with the new reason `window_value_unknown`. No reserve write, decision or settlement changes.
 - Hold-gate comparison (diagnostics only, option `hold_value_cumulative`): `hold_discharge_above_leak` no longer counts discharge after the financial reserve ended. The comparison window closes when a financial hold ends, discharge at a released reserve goes to the new `discharge_kwh_gap`, and the flag judges the largest single hold (`discharge_kwh_hold_peak`) instead of the day sum. New fields: `discharge_kwh_gap`, `discharge_kwh_hold_peak`, `hold_level_pct`. No register write and no change to decisions.
 
 ### Changed
