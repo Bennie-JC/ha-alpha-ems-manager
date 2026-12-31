@@ -2183,6 +2183,32 @@ def _hold_between_charges_effective(config: Any) -> bool:
     )
 
 
+def _release_option(config: Any) -> bool:
+    """``release_last_slot_without_night_charge`` (default off)."""
+    return bool(getattr(config, "release_last_slot_without_night_charge", False))
+
+
+def _day_hold_for_release(
+    config: Any, rows: list[dict[str, Any]], now: datetime, plan_benefit: Any
+) -> bool:
+    """A day-long hold is planned (same rule as the live gate); only when the
+    release option is on, else False so the option-off path is untouched."""
+    if not _release_option(config):
+        return False
+    return bool(
+        getattr(
+            config,
+            "financial_hold_slot_protection",
+            DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
+        )
+        and isinstance(plan_benefit, float)
+        and plan_benefit >= FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR
+        and day_hold_planned(
+            rows, now, _charge_protect_horizon_s(now), FINANCIAL_LAST_SLOT_MIN_QUARTERS
+        )
+    )
+
+
 def write_budget_infeasible_steps(
     coordinator: Any, rows: list[dict[str, Any]], now: datetime
 ) -> frozenset[int]:
@@ -2214,6 +2240,10 @@ def write_budget_infeasible_steps(
             now_ts=now.timestamp(),
             active_raise=_active_raise(coordinator),
             hold_between_charges=_hold_between_charges_effective(coordinator.config),
+            release_last_slot_without_night_charge=_release_option(coordinator.config),
+            day_hold_planned=_day_hold_for_release(
+                coordinator.config, rows, now, plan_benefit
+            ),
         ),
         getattr(coordinator.config, "battery_capacity_kwh", None),
     )
@@ -2248,6 +2278,7 @@ def _shadow_write_feasibility(
             _holding_value(self),
             getattr(self.config, "battery_capacity_kwh", None),
             discharge_efficiency=_shadow_discharge_efficiency(self.config),
+            grid_fed_only=_release_option(self.config),
         )
         used, reasserts, age = writer.write_counters(now.date().isoformat())
         result = assess(
@@ -2262,6 +2293,10 @@ def _shadow_write_feasibility(
                 now_ts=now.timestamp(),
                 active_raise=_active_raise(self),
                 hold_between_charges=_hold_between_charges_effective(self.config),
+                release_last_slot_without_night_charge=_release_option(self.config),
+                day_hold_planned=_day_hold_for_release(
+                    self.config, rows, now, plan_benefit
+                ),
             ),
         )
         self.write_feasibility_shadow = result.to_dict()
@@ -5654,8 +5689,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or (self.config.hold_value_worthy and observation["would_be_worthy"])
         )
         _demoted = _slot_protect and _day_hold_planned and not _meets_day_hold
+        _base_worthy = worthy and not _demoted
+        # Release the last slot when no grid-fed charge lies ahead and no day
+        # hold is planned; never when demoted.
+        _release = bool(
+            _release_option(self.config)
+            and not _demoted
+            and not _day_hold_planned
+            and not grid_charge_ahead(rows, now, _charge_protect_horizon_s(now))
+        )
         if writer is not None:
-            writer.last_slot_worthy = worthy and not _demoted
+            writer.last_slot_worthy = _base_worthy or _release
+            writer.last_slot_released_no_night_charge = _release and not _base_worthy
             writer.slot_protection = _slot_protect
             writer.day_hold_planned = _day_hold_planned
             writer.would_be_worthy_observation = observation
@@ -5663,7 +5708,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         gate_refused = bool(
             writer is not None
             and not writer.financial_raise_allowed(
-                worthy, now.timestamp(), **_allowed_kwargs
+                worthy or _release, now.timestamp(), **_allowed_kwargs
             )
             and not writer.financial_restore_available(now.timestamp())
             and not restoration

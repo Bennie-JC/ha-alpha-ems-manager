@@ -350,6 +350,69 @@ def test_last_slot_is_reserved_for_a_worthy_hold(benefit, refused, monkeypatch) 
         assert "hold_last_slot_reserved" not in writer._real.hold_skips_today
 
 
+def _release_run(monkeypatch, option, grid_ahead, day_hold, demoted_meets=None):
+    writer = BackupReserveWriter()
+    writer._real.financial_today = 2  # the third plan slot is the last
+    problem = _problem(_PREFER_KEEP, soc0=5.0, load=1.0)
+    view = build_plan_view(solve_plan(problem), problem, START)
+    cfg = {
+        "control_execution_enabled": True,
+        "hold_value_worthy": False,
+        "allow_grid_charging": True,
+        "financial_hold_slot_protection": True,
+    }
+    if option is not None:
+        cfg["release_last_slot_without_night_charge"] = option
+    coord = SimpleNamespace(
+        control_mode=CONTROL_MODE_ACTIVE,
+        _record_hold_gate_decision=lambda *a, **k: None,
+        config=SimpleNamespace(**cfg),
+        _outage_gate_open=lambda: False,
+        lp_plan_view=lambda: view,
+        _read_soc_percent=lambda: 55.5,
+        _reserve_percent_now=lambda: 20.0,
+        backup_reserve=writer,
+        decision_explanation=SimpleNamespace(benefit_eur=0.1 if day_hold else 0.05),
+        _financial_anchor=START,
+        _financial_last=(55.0, START),
+    )
+    monkeypatch.setattr(
+        mod, "hold_window_seconds", lambda rows, now: 2700 if day_hold else 3600
+    )
+    monkeypatch.setattr(mod, "hold_window_protects_charge", lambda rows, now: False)
+    monkeypatch.setattr(mod, "charge_ahead", lambda *a, **k: False)
+    monkeypatch.setattr(mod, "grid_charge_ahead", lambda *a, **k: grid_ahead)
+    monkeypatch.setattr(mod, "day_hold_planned", lambda *a, **k: day_hold)
+    out = mod.AlphaEmsCoordinator._financial_reserve_handover.__get__(coord)(START)
+    return out, writer
+
+
+@requires_solver
+@pytest.mark.parametrize(
+    ("option", "grid_ahead", "day_hold", "released"),
+    [
+        (None, False, False, False),  # option absent
+        (False, False, False, False),  # option off: identical to now
+        (True, False, False, True),  # AC-3: nothing ahead, release
+        (True, True, False, False),  # AC-4: grid-fed charge (or unknown row)
+        (True, False, True, False),  # AC-5: day hold planned, hold demoted
+    ],
+)
+def test_release_last_slot_without_night_charge_gate(
+    option, grid_ahead, day_hold, released, monkeypatch
+) -> None:
+    out, writer = _release_run(monkeypatch, option, grid_ahead, day_hold)
+    assert writer.last_slot_released_no_night_charge is released
+    assert writer.last_slot_worthy is released
+    skips = writer._real.hold_skips_today
+    if released:
+        assert "hold_last_slot_reserved" not in skips
+        assert out.get("financial_target") == 55.0
+    else:
+        assert skips == {"hold_last_slot_reserved": 1}
+        assert out == {}
+
+
 @requires_solver
 def test_a_spent_budget_lists_the_lost_hold_with_its_benefit(monkeypatch) -> None:
     writer = BackupReserveWriter()

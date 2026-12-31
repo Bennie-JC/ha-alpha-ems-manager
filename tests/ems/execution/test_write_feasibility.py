@@ -87,6 +87,62 @@ def test_last_slot_needs_a_worthy_hold() -> None:
     assert _reasons([protecting], CHARGE, used=2) == [None]
 
 
+def _charge_row(kw, import_kw=None, load=None, pv=None):
+    row = {
+        "start": (START + timedelta(hours=20)).isoformat(),
+        "action": "charge",
+        "battery_kw": kw,
+    }
+    if import_kw is not None:
+        row.update(import_kw=import_kw, house_load_kw=load, pv_kw=pv)
+    return row
+
+
+def _release_reasons(rows, option=True, day_hold=False):
+    """Verdict of a not-worthy hold (3 quarters) on the last plan slot."""
+    _h, charges = holds_from_rows(
+        rows, START, START + timedelta(hours=24), 0.5, None, grid_fed_only=option
+    )
+    cfg = AssessConfig(
+        now_ts=T0,
+        release_last_slot_without_night_charge=option,
+        day_hold_planned=day_hold,
+    )
+    # A charge ahead leaves two plan slots, else three: the last one is next.
+    used = 1 if charges else 2
+    out = assess([_hold(benefit=0.5, quarters=3)], charges, used, cfg)
+    return [v.reason for v in out.verdicts]
+
+
+def test_release_option_off_keeps_the_last_slot_back() -> None:
+    assert _release_reasons([], option=False) == [wf.REASON_LAST_SLOT_RESERVED]
+    assert _reasons([_hold(quarters=3)], used=2) == [wf.REASON_LAST_SLOT_RESERVED]
+
+
+def test_release_on_without_a_charge_releases_the_last_slot() -> None:
+    assert _release_reasons([]) == [None]
+
+
+def test_release_on_grid_fed_charge_keeps_the_slot() -> None:
+    rows = [_charge_row(5.0, import_kw=5.0, load=0.5, pv=0.0)]
+    assert _release_reasons(rows) == [wf.REASON_LAST_SLOT_RESERVED]
+
+
+def test_release_on_unknown_row_keeps_the_slot() -> None:
+    assert _release_reasons([_charge_row(5.0)]) == [wf.REASON_LAST_SLOT_RESERVED]
+
+
+def test_release_on_pv_fed_charge_releases() -> None:
+    rows = [_charge_row(5.0, import_kw=0.0, load=0.5, pv=6.0)]
+    assert _release_reasons(rows) == [None]
+    # Option off: the same PV-fed charge still counts as a charge ahead.
+    assert _release_reasons(rows, option=False) == [wf.REASON_LAST_SLOT_RESERVED]
+
+
+def test_release_on_day_hold_planned_keeps_the_slot() -> None:
+    assert _release_reasons([], day_hold=True) == [wf.REASON_LAST_SLOT_RESERVED]
+
+
 def test_last_slot_hold_value_path_needs_the_option() -> None:
     h = _hold(benefit=0.05, value=0.15)
     assert _reasons([h], used=2) == [wf.REASON_LAST_SLOT_RESERVED]

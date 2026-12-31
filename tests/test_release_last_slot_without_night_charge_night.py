@@ -1,8 +1,10 @@
 """The option release_last_slot_without_night_charge (off by default) changes nothing.
 
-No behaviour reads the option yet (also with True). One synthetic night: the
-optimizer plan, a writer replay and the financial slot count are equal with the
-option absent, with the default and with an explicit False.
+With the option absent, at its default or False the behaviour is unchanged. One
+synthetic night: the optimizer plan, a writer replay, the financial slot count
+and the coordinator's last-slot verdict (through the real handover, with and
+without a grid-fed charge ahead) are equal, and the writer attribute
+``last_slot_released_no_night_charge`` stays False.
 """
 
 from __future__ import annotations
@@ -25,7 +27,9 @@ from custom_components.alpha_ems_manager.const import (
 from custom_components.alpha_ems_manager.coordinator import SourceConfig
 from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
 
+from .ems.integration.conftest import requires_solver
 from .test_backup_reserve_writer import Driver, FakeHub, _fin
+from .test_financial_reserve_handover import _release_run
 from .test_investment_plan_unchanged import _night_problem
 
 
@@ -51,6 +55,7 @@ async def _night(options: dict) -> tuple:
         driver.t += 3700.0
         await _fin(driver, 20.0, target)
     snap = driver.writer.snapshot()
+    assert driver.writer.last_slot_released_no_night_charge is False
     slots = [_financial_plan_slots(a, p) for a in (False, True) for p in (False, True)]
     return config, plan, list(hub.writes), snap["write_log_today"], slots
 
@@ -76,8 +81,32 @@ async def test_night_plan_reserve_and_writes_equal_to_absent(variant: str) -> No
     assert slots == base_slots
 
 
+@requires_solver
+@pytest.mark.parametrize("grid_ahead", [False, True])
+def test_night_handover_verdict_equal_to_absent(grid_ahead, monkeypatch) -> None:
+    """Absent, default and False give the same handover, reserve and verdict."""
+    results = []
+    for variant in ("absent", "default", "explicit_false"):
+        option = {"absent": None, "default": DEFAULT_VALUE, "explicit_false": False}[
+            variant
+        ]
+        out, writer = _release_run(monkeypatch, option, grid_ahead, False)
+        results.append(
+            (
+                out,
+                writer.last_slot_worthy,
+                writer.last_slot_released_no_night_charge,
+                dict(writer._real.hold_skips_today),
+                writer.snapshot()["write_log_today"],
+            )
+        )
+    assert results[0] == results[1] == results[2]
+    assert results[0][2] is False
+    assert results[0][3] == {"hold_last_slot_reserved": 1}
+
+
 async def test_night_plan_equal_with_option_true() -> None:
-    """Nothing reads the option yet: True still gives the same plan and writes."""
+    """The option does not touch the optimizer plan or a plain writer replay."""
     base_cfg, base, base_writes, base_log, base_slots = await _night({})
     cfg, plan, writes, log, slots = await _night({CONF_KEY: True})
     assert cfg.release_last_slot_without_night_charge is True
