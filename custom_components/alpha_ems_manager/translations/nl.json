@@ -2377,13 +2377,19 @@
         "name": "Terugverdientijd batterij"
       },
       "payback_boiler": {
-        "name": "Terugverdientijd boiler"
+        "name": "Terugverdientijd boiler",
+        "state": {
+          "not_applicable_shadow": "Niet van toepassing (boiler in schaduwmodus)"
+        }
       },
       "payback_pv": {
         "name": "Terugverdientijd zonnepanelen"
       },
       "payback_heat_pump": {
-        "name": "Terugverdientijd warmtepomp"
+        "name": "Terugverdientijd warmtepomp",
+        "state": {
+          "not_applicable_shadow": "Niet van toepassing (warmtepomp in schaduwmodus)"
+        }
       },
       "savings_vs_no_battery": {
         "name": "Besparing ten opzichte van geen batterij (bruto, vóór slijtage)"

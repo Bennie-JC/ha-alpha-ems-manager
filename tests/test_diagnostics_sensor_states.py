@@ -36,7 +36,7 @@ def _coord(*, connected=False, stage="live"):
     [
         ("payback_battery", "insufficient_history", "expected_empty"),
         ("payback_battery", "battery_investment_not_configured", "fault"),
-        ("payback_boiler", "no_realised_source", "fault"),
+        ("payback_boiler", "no_realised_source", "expected_empty"),
         ("payback_total", "no_investment_configured", "fault"),
         (EV_KEY, "not_connected", "expected_empty"),
         (EV_KEY, "ev_shadow_only", "expected_empty"),

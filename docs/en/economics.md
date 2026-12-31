@@ -496,7 +496,7 @@ Both groups are reporting only. See [Sensors and entities](entities.md) for the 
 
 An amount that is not set means unknown, never zero, and no solar panel price is assumed. Only
 the battery amount feeds the wear cost; the other amounts are reporting only. The boiler and heat pump
-sensors show `no_realised_source` until a realised source is registered (the boiler is in
+sensors show the translated state "Not applicable (… in shadow)" (`not_applicable_shadow`, with `status` and `unavailable_reason: no_realised_source` as attributes) until a realised source is registered (the boiler is in
 shadow mode); PV shows `no_realised_benefit` only until metered days exist.
 
 ## Two boundaries not to confuse
