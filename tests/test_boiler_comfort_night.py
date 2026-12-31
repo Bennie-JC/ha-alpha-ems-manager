@@ -68,3 +68,30 @@ def test_night_plan_identical_with_comfort_option_absent_or_derived() -> None:
     assert np.array_equal(before.soc_kwh, after.soc_kwh)
     assert before.emergency_floor_kwh == after.emergency_floor_kwh
     assert before.physical_floor_kwh == after.physical_floor_kwh
+
+
+async def test_night_plan_identical_for_a_migrated_entry(hass) -> None:
+    """Mode: shadow. A 2.17 entry migrated to 2.18 plans the same night."""
+    from custom_components.alpha_ems_manager import async_migrate_entry
+    from custom_components.alpha_ems_manager.const import (
+        CONF_BOILER_COMFORT_C,
+        CONFIG_ENTRY_MINOR_VERSION,
+        DOMAIN,
+    )
+
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=2, minor_version=17, data={}, options={}
+    )
+    entry.add_to_hass(hass)
+    wear = _wear({}).eur_per_dc_kwh
+    before = build_and_solve(_night_problem(wear))
+    assert await async_migrate_entry(hass, entry) is True
+    assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION
+    assert CONF_BOILER_COMFORT_C in entry.options
+    after = build_and_solve(_night_problem(wear))
+    assert float(before.charge_ac_kwh.sum()) > 0.0
+    assert np.array_equal(before.charge_ac_kwh, after.charge_ac_kwh)
+    assert np.array_equal(before.discharge_ac_kwh, after.discharge_ac_kwh)
+    assert np.array_equal(before.soc_kwh, after.soc_kwh)
+    assert before.emergency_floor_kwh == after.emergency_floor_kwh
+    assert before.physical_floor_kwh == after.physical_floor_kwh

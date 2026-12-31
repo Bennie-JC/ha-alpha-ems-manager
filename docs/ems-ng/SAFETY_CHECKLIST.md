@@ -39,6 +39,7 @@ __init__.py::_migrate_2_13_to_2_14::async_update_entry config one-off options an
 __init__.py::_migrate_2_14_to_2_15::async_update_entry config one-off options migration at setup; maps the legacy airco_devices list to a rooms option, idempotent, bumps the minor version
 __init__.py::_migrate_2_15_to_2_16::async_update_entry config one-off options migration at setup; drops the retired ev_charge_limit key, touches options only, idempotent, bumps the minor version
 __init__.py::_migrate_2_16_to_2_17::async_update_entry config one-off options migration at setup; adds inverter_ac_max_kw and inverter_model with setdefault only, deletes nothing, touches options only, idempotent, bumps the minor version
+__init__.py::_migrate_2_17_to_2_18::async_update_entry config one-off options migration at setup; adds boiler_comfort_c with setdefault only (derived midpoint, shadow: nothing reads it), deletes nothing, touches options only, idempotent, bumps the minor version
 config_flow.py::AlphaEmsOptionsFlow.async_step_outage_priorities::async_save storage saves the user's outage priorities in our own outage store; no actuator effect
 __init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
 ems_hold_gate_comparison_store.py::HoldGateComparisonStore.schedule_save::async_delay_save storage saves the old-against-new hold-gate day records in our own store; diagnostics only, no actuator effect

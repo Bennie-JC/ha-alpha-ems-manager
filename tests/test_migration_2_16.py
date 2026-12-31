@@ -74,9 +74,9 @@ async def test_entry_without_the_key_is_otherwise_unchanged(
 async def test_newer_minor_version_is_left_untouched(hass: HomeAssistant) -> None:
     """AC-4: a downgrade keeps the entry exactly as it is."""
     options = {"ev_charge_limit": 0.8}
-    entry = _entry(hass, options, minor=18)
+    entry = _entry(hass, options, minor=19)
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 18
+    assert entry.minor_version == 19
     assert dict(entry.options) == options
 
 

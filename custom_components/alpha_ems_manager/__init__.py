@@ -38,6 +38,7 @@ from .boiler_sources import mapped_role_boiler_sources
 from .boiler_write import async_send_base_setpoint
 from .const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    CONF_BOILER_COMFORT_C,
     CONF_BOILER_ENERGY_ENTITY,
     CONF_BOILER_POWER_ENTITY,
     CONF_CLIMATE_CENTRAL_ON,
@@ -68,6 +69,7 @@ from .const import (
     STEERING_EMS_LP,
 )
 from .coordinator import AlphaEmsCoordinator, SourceConfig
+from .ems.assets.boiler_comfort import resolve_boiler_comfort
 from .ems.ev.const import CONF_EV_ENERGY_ADDED_ENTITY
 from .ems.ev.detect import home_battery_counter_reason, suggest_ev_entities
 from .ems.execution.room_block import (
@@ -723,6 +725,18 @@ def _migrate_2_16_to_2_17(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> No
     hass.config_entries.async_update_entry(entry, options=options, minor_version=17)
 
 
+def _migrate_2_17_to_2_18(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Add ``boiler_comfort_c`` (derived default) when missing.
+
+    The value is the midpoint of the configured boiler band, also for an entry
+    without a boiler (the default band applies). A stored value is kept; data
+    and every other option stay untouched. Shadow: no consumer reads it yet.
+    """
+    options = dict(entry.options)
+    options.setdefault(CONF_BOILER_COMFORT_C, resolve_boiler_comfort(options).comfort_c)
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=18)
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
 _MINOR_STEPS = {
     (2, 1): _migrate_2_1_to_2_2,
@@ -741,6 +755,7 @@ _MINOR_STEPS = {
     (2, 14): _migrate_2_14_to_2_15,
     (2, 15): _migrate_2_15_to_2_16,
     (2, 16): _migrate_2_16_to_2_17,
+    (2, 17): _migrate_2_17_to_2_18,
 }
 
 

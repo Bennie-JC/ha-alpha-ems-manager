@@ -265,6 +265,8 @@ async def _assert_intact(
         # Added by the 2.16 -> 2.17 step.
         "inverter_ac_max_kw",
         "inverter_model",
+        # Added by the 2.17 -> 2.18 step.
+        "boiler_comfort_c",
         # The single control mode, written once at startup as ``off``.
         CONF_CONTROL_MODE,
         *map_permit_options({}),
