@@ -42,6 +42,7 @@ from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSerie
 from custom_components.alpha_ems_manager.ems.outage.store import OutageConfigStore
 from custom_components.alpha_ems_manager.ems.reserve_model import rounded_cutoff_percent
 from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
+from custom_components.alpha_ems_manager.ems_decision_day_store import DecisionDayStore
 from custom_components.alpha_ems_manager.ems_flow_store import NetReturnStore
 from custom_components.alpha_ems_manager.ems_ledger_store import LedgerStore
 from custom_components.alpha_ems_manager.ems_price_store import PriceStore
@@ -197,8 +198,15 @@ def test_seed_covers_every_learned_store() -> None:
         f".q.{learned_seed.MONTH}",
         f".learning.{learned_seed.MONTH}",
         ".learned",
+        ".decision_days",
     ):
         assert f"{DOMAIN}.E{suffix}" in keys, suffix
+    # The journal store is new: a previous release has no document for it.
+    assert f"{DOMAIN}.E.learning_journal" not in keys
+    assert (
+        "component_bias"
+        in learned_seed.learned_documents("E")[f"{DOMAIN}.E.ems"]["data"]
+    )
     assert "alpha_ems_manager.net_return.E" in keys
 
 
@@ -267,6 +275,14 @@ async def _resave_net_return(hass: HomeAssistant, entry_id: str) -> None:
     await store.async_flush()
 
 
+async def _resave_decision_days(hass: HomeAssistant, entry_id: str) -> None:
+    store = DecisionDayStore(hass, entry_id)
+    await store.async_load()
+    # Touch the seeded row (adds a field), so the real saver rewrites it.
+    assert store.add_minutes_below_reserve(learned_seed.DAY, 0.0)
+    await store.async_flush()
+
+
 #: Seeded store key suffix -> the real production load-and-save pair.
 RESAVE: dict[str, Callable[[HomeAssistant, str], Awaitable[None]]] = {
     ".ems": _resave_ems,
@@ -278,6 +294,7 @@ RESAVE: dict[str, Callable[[HomeAssistant, str], Awaitable[None]]] = {
     ".forecast_index": _resave_forecast,
     f".forecast.{learned_seed.MONTH}": _resave_forecast,
     f".q.{learned_seed.MONTH}": _resave_quarters,
+    ".decision_days": _resave_decision_days,
 }
 NET_RETURN_SUFFIX = f"{DOMAIN}.net_return."
 
@@ -374,6 +391,56 @@ async def test_seeded_learned_data_survives_upgrade_and_restart(
         assert dict(entry.options).get(key) == value, key
 
     await _assert_reserve_decision(reserve, dict(entry.options), monkeypatch)
+
+
+async def test_decision_row_bias_and_journal_survive_upgrade(
+    hass: HomeAssistant, hass_storage, config_data, source_entities
+) -> None:
+    """Schema-4 row, component bias and the new journal store after a restart."""
+    from custom_components.alpha_ems_manager.const import (
+        LEARNING_JOURNAL_STORAGE_KEY,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.decision_row import (
+        decode_row,
+    )
+
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
+    entry = uf.beta64_entry(hass, {**config_data})
+    seeds = learned_seed.seed_learned(hass_storage, entry.entry_id)
+    before = {k: copy.deepcopy(v["data"]) for k, v in seeds.items()}
+    journal_key = LEARNING_JOURNAL_STORAGE_KEY.format(entry_id=entry.entry_id)
+    assert journal_key not in hass_storage
+
+    assert await async_migrate_entry(hass, entry) is True
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await _flush(hass, entry)
+    assert await hass.config_entries.async_setup(entry.entry_id)  # the restart
+    coord = entry.runtime_data
+
+    # Bias evidence is restored into the live model, not only kept on disk.
+    ems_key = f"{DOMAIN}.{entry.entry_id}.ems"
+    assert (
+        hass_storage[ems_key]["data"]["component_bias"]
+        == before[ems_key]["component_bias"]
+    )
+    assert coord._ems_component_bias.correction("base") == 1.5
+
+    # The schema-4 row decodes with its values; the newer fields stay None.
+    row = decode_row(coord.decision_day_store.get_row(learned_seed.DAY))
+    assert row["cycles"] == 2.0 and row["reasons"] == {"a": "b"}
+    assert row["gap_counts"] is None and row["error_register"] is None
+
+    # The journal store starts empty and writable.
+    assert coord.learning_journal_store.lines() == []
+    assert not coord.learning_journal_store.read_only
+    await _flush(hass, entry)
+    # Created without touching another store: every seeded document is equal.
+    assert all(
+        not missing_or_changed(before[key], hass_storage[key]["data"]) for key in seeds
+    )
+    assert hass_storage.get(journal_key, {"data": {"lines": []}})["data"] == {
+        "lines": []
+    }
 
 
 T0 = datetime(2026, 8, 19, 0, 0, tzinfo=UTC)
