@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0-beta.122]
 
-Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.122.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.122.md). Publish as a full release (Latest) with `prerelease` false.
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.122.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.122.md). Publish as a pre-release (`prerelease` true, not Latest).
 
 ### Added
 
