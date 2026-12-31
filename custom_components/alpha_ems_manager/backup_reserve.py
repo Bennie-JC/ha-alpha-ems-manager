@@ -1887,6 +1887,11 @@ class BackupReserveWriter:
             "financial_writes_remaining": self.financial_writes_remaining,
             "financial_slots_reserved": FINANCIAL_RESTORE_RESERVED_WRITES,
             "financial_charge_slots_reserved": FINANCIAL_CHARGE_PROTECT_WRITES,
+            "financial_charge_ahead": self.charge_ahead,
+            "financial_protects_charge": self.protects_charge,
+            "financial_plan_slots": _financial_plan_slots(
+                self.charge_ahead, self.protects_charge
+            ),
             "write_log_today": [dict(e) for e in self._real.write_log],
             "financial_write_summary": {
                 "low_benefit_writes": self._real.low_benefit_writes_today,

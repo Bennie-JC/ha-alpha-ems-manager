@@ -1,4 +1,4 @@
-"""Night fixture: the option planner_cap_rows_on_achievable_power is off by default.
+"""Night fixture: option planner_cap_rows_on_achievable_power (on by default, #5234).
 
 Invented data. The same night Problem gives the same battery rows and reserve
 whether the row-cap fields are absent or at their default, and the runner adds
@@ -63,8 +63,8 @@ def _rows(plan):
     ]
 
 
-def test_option_default_is_off() -> None:
-    assert DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER is False
+def test_option_default_is_on_since_the_5234_benchmark() -> None:
+    assert DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER is True
     assert CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER == (
         "planner_cap_rows_on_achievable_power"
     )
@@ -72,7 +72,7 @@ def test_option_default_is_off() -> None:
         SourceConfig.__dataclass_fields__[
             "planner_cap_rows_on_achievable_power"
         ].default
-        is False
+        is True
     )
 
 
@@ -84,14 +84,12 @@ def test_night_plan_identical_with_row_cap_fields_absent_or_default() -> None:
     assert min(s.soc_kwh for s in a.steps) == min(s.soc_kwh for s in b.steps)
 
 
-def test_night_snapshot_gets_no_cap_tables_with_the_default_option() -> None:
+def test_night_snapshot_gets_no_cap_tables_with_the_option_off() -> None:
     cfg = SimpleNamespace(
         battery_max_charge_kw=5.0,
         battery_max_discharge_kw=5.0,
         battery_capacity_kwh=10.0,
-        planner_cap_rows_on_achievable_power=(
-            DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER
-        ),
+        planner_cap_rows_on_achievable_power=False,
     )
     coord = SimpleNamespace(achievable_power=AchievablePowerState(), config=cfg)
     assert ems_runner._row_cap_fields(coord, cfg, NOW) == {}

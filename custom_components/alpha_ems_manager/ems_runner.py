@@ -4444,6 +4444,8 @@ class ShadowRunner:
     suspended: bool = False
     ev_source: str | None = None
     _ev_target_source: str | None = None
+    #: Per-day record of the inputs the EV plan used (diagnostics only).
+    ev_input_days: dict[str, Any] = field(default_factory=dict)
     _ev_car_limit_pct: float | None = None
     _ev_planned_target_pct: float | None = None
     #: Shadow record of the last cycle with EV planning on; ``None`` otherwise.
@@ -9087,6 +9089,7 @@ class ShadowRunner:
         self._ev_planned_target_pct = getattr(ev, "planned_target_pct", None)
         self._ev_spec = ev.spec
         self._ev_soc = _soc_fraction(options, state)[0] if state is not None else None
+        self._record_ev_inputs(coordinator, options, state, ev, now)
         self._ev_soc_age_min = (
             state.soc_age_min
             if state is not None and self._ev_soc is not None
@@ -9420,6 +9423,56 @@ class ShadowRunner:
             )
         except Exception:
             return None
+
+    def _record_ev_inputs(
+        self, coordinator: Any, options: Any, state: Any, ev: Any, now: datetime
+    ) -> None:
+        """Record this day's EV plan inputs for diagnostics; never raises, no effect."""
+        try:
+            from .ems.ev import input_record as ir
+            from .ems.planner import ev_inputs as evi
+
+            spec = ev.spec
+            soc = evi._soc_fraction(options, state)[0] if state is not None else None
+            wanted_source = ev.target_source
+            wanted_reason = None
+            if state is not None and spec is not None:
+                _t, wanted_source, wanted_reason = evi.resolve_target_soc(
+                    options, state
+                )
+            learned = self._learned_ev_kwh(coordinator, now)
+            sessions = getattr(coordinator, "ev_sessions", None)
+            record = ir.build_ev_input_record(
+                soc_pct=None if soc is None else soc * 100.0,
+                soc_source=(
+                    evi.soc_source_of(options, state) if state is not None else None
+                ),
+                soc_reason=(
+                    evi.soc_reason_of(options, state) if state is not None else None
+                ),
+                soc_configured=bool(options.get(ev_c.CONF_EV_SOC_ENTITY)),
+                plugged_in=None if state is None else state.connected,
+                plug_source=(
+                    None
+                    if state is None
+                    else (getattr(state, "connected_source", None) or "charger")
+                ),
+                wanted_soc_pct=ev.planned_target_pct,
+                wanted_source=wanted_source,
+                wanted_reason=wanted_reason,
+                available_min=(
+                    None
+                    if spec is None
+                    else spec.departure_step * spec.step_hours * 60.0
+                ),
+                available_source=ir.SOURCE_PLAN,
+                plan_reason=ev.reason,
+                learned_avg_kwh=learned if learned > 0.0 and sessions else None,
+            )
+            self.ev_input_days[now.date().isoformat()] = record
+            ir.keep_recent(self.ev_input_days, now.date())
+        except Exception:
+            _LOGGER.debug("EV input record failed", exc_info=True)
 
     @staticmethod
     def _learned_ev_kwh(coordinator: Any, now: datetime) -> float:

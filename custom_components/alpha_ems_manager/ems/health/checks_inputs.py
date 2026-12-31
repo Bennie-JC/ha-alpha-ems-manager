@@ -10,6 +10,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
+from ...const import BALANCE_METERING_TOLERANCE
 from ..energy.load_flow import assert_sums, separate
 from .types import (
     BALANCE_TOLERANCE_KWH,
@@ -177,6 +178,15 @@ class EnergyBalanceCheck:
             residual = assert_sums(flow, float("inf"))
         except ValueError:
             return [_result(self.check_id, SEVERITY_PROBLEM, "health.balance_invalid")]
+        # Quarter total that goes with the worst residual: it sizes the band.
+        worst_total = 0.0
+        for i, total in enumerate(flow.total):
+            base, res = flow.base[i], flow.residual[i]
+            parts = [c[i] for c in flow.components.values()]
+            if total is None or base is None or res is None or None in parts:
+                continue
+            if abs(base + sum(parts) + res - total) >= residual:  # type: ignore[arg-type]
+                worst_total = abs(total)
         # separate() leaves a quarter without base when the flows exceed the
         # total (a flow counted twice); assert_sums skips those, so surface them.
         for i, base in enumerate(flow.base):
@@ -184,14 +194,29 @@ class EnergyBalanceCheck:
             total = flow.total[i]
             if base is None and total is not None and None not in parts:
                 excess = sum(parts) - total  # type: ignore[arg-type]
-                residual = max(residual, excess)
-        if residual > BALANCE_TOLERANCE_KWH:
+                if excess > residual:
+                    residual, worst_total = excess, abs(total)
+        # A residual inside the metering band (P1 meter bias scales with the
+        # energy metered) is no problem; a flow counted twice is far above it.
+        band = max(BALANCE_TOLERANCE_KWH, BALANCE_METERING_TOLERANCE * worst_total)
+        if residual > band:
             return [
                 _result(
                     self.check_id,
                     SEVERITY_PROBLEM,
                     "health.balance_open",
                     residual_kwh=round(residual, 3),
+                )
+            ]
+        if residual > BALANCE_TOLERANCE_KWH:
+            return [
+                _result(
+                    self.check_id,
+                    SEVERITY_OK,
+                    "health.balance_ok",
+                    reason="metering_tolerance",
+                    residual_kwh=round(residual, 3),
+                    band_kwh=round(band, 3),
                 )
             ]
         return [_result(self.check_id, SEVERITY_OK, "health.balance_ok")]
