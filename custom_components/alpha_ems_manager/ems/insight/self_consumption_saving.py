@@ -69,3 +69,67 @@ def savings_vs_self_consumption(days: Iterable[Any] | None) -> dict[str, Any]:
         "excluded": excluded,
         "reason": reason,
     }
+
+
+RECON_OK = "ok"
+RECON_MISMATCH = "mismatch"
+RECON_UNAVAILABLE = "unavailable"
+#: Tolerance (EUR) between the sensor figure and the day-row sum of one day set.
+RECON_TOLERANCE_EUR = 0.01
+
+
+def reconcile_savings(
+    sensor_value: Any,
+    rows: Iterable[Any] | None,
+    window: Iterable[str] | None,
+    tolerance_eur: float = RECON_TOLERANCE_EUR,
+) -> dict[str, Any]:
+    """Compare the sensor figure with the finance-day rows over one day set (pure).
+
+    ``window`` is the day set the sensor sums. The row figure is
+    ``plain_self_consumption_cost_eur`` minus ``actual_net_cost_eur`` of each row
+    of that set, summed. ``status`` is ``ok`` (difference within ``tolerance_eur``),
+    ``mismatch`` (above it) or ``unavailable`` (no sensor value, no day, or a day
+    without a usable row; ``reason`` says which, never a zero). Display only.
+    """
+    dates = sorted({d for d in (window or ()) if isinstance(d, str)})
+    sensor = _num(sensor_value)
+    result: dict[str, Any] = {
+        "status": RECON_UNAVAILABLE,
+        "sensor_eur": None if sensor is None else round(sensor, 6),
+        "rows_eur": None,
+        "difference_eur": None,
+        "dates": dates,
+        "days": len(dates),
+        "tolerance_eur": tolerance_eur,
+        "reason": None,
+    }
+    if sensor is None:
+        result["reason"] = "no sensor value"
+        return result
+    if not dates:
+        result["reason"] = "no day set"
+        return result
+    by_date: dict[str, float] = {}
+    for r in rows or ():
+        date_ = getattr(r, "date", None)
+        plain = _num(getattr(r, "plain_self_consumption_cost_eur", None))
+        real = _num(getattr(r, "actual_net_cost_eur", None))
+        if isinstance(date_, str) and plain is not None and real is not None:
+            by_date[date_] = plain - real
+    missing = [d for d in dates if d not in by_date]
+    if missing:
+        result["reason"] = "no finance-day row figure for " + ", ".join(missing)
+        return result
+    total = math.fsum(by_date[d] for d in dates)
+    diff = sensor - total
+    result["rows_eur"] = round(total, 6)
+    result["difference_eur"] = round(diff, 6)
+    ok = abs(diff) <= tolerance_eur
+    result["status"] = RECON_OK if ok else RECON_MISMATCH
+    if not ok:
+        result["reason"] = (
+            f"sensor {sensor:.2f} EUR differs from day rows {total:.2f} EUR "
+            f"over {len(dates)} days"
+        )
+    return result

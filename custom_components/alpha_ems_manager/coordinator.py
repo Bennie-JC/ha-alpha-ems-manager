@@ -4787,6 +4787,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_seal_count: int | None = None
         self._last_seal_gap_days: list[dict[str, Any]] = []
         self._last_seal_blocked_reason: str | None = None
+        #: Last runtime reconciliation of the self-consumption saving (display
+        #: only) and the day it ran on.
+        self._savings_reconciliation: dict[str, Any] | None = None
+        self._savings_reconciliation_day: str | None = None
         #: Memo for :meth:`unsealed_day_reasons`, on the same terms. beta.51.
         self._unsealed_reasons_cache: tuple[Any, dict[str, Any]] | None = None
         #: The finished campaign, latched. **Not consumed on read**: the surfaces
@@ -22619,7 +22623,42 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         backfill_ledger_rows(self)
         self._last_seal_count = sealed
         self._last_seal_gap_days = gap_days[-7:]
+        reconcile = getattr(self, "_reconcile_savings_daily", None)
+        if reconcile is not None:  # bare test rigs have no reconciliation
+            reconcile(today)
         return sealed
+
+    def _reconcile_savings_daily(self, today: date) -> None:
+        """Once per day after the seal pass: sensor figure against day rows.
+
+        Display only; stores the result for diagnostics and the sensor
+        attributes. Never raises.
+        """
+        iso = today.isoformat()
+        if getattr(self, "_savings_reconciliation_day", None) == iso:
+            return
+        try:
+            from .ems.insight.self_consumption_saving import reconcile_savings
+            from .sensor_provider import (
+                SAVINGS_SELF_CONSUMPTION_KEY,
+                finance_day_rows,
+                realised_savings,
+                realised_savings_attributes,
+            )
+
+            rows = finance_day_rows(self)
+            if rows is None:
+                return
+            attrs = realised_savings_attributes(self, SAVINGS_SELF_CONSUMPTION_KEY)
+            value = realised_savings(self, SAVINGS_SELF_CONSUMPTION_KEY).value
+            result = reconcile_savings(value, rows, attrs.get("dates"))
+            result["checked_on"] = iso
+            self._savings_reconciliation = result
+            self._savings_reconciliation_day = iso
+            if result["status"] == "mismatch":
+                _LOGGER.warning("Savings reconciliation: %s", result["reason"])
+        except Exception as err:
+            _LOGGER.debug("Savings reconciliation skipped: %s", err)
 
     def _feed_cycle_detector(self, moment: datetime, power: float | None) -> None:
         """Feed the cycle detector with the sample ``_sample`` already took.

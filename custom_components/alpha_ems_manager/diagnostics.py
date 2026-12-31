@@ -4854,13 +4854,18 @@ def _savings_reconciliation_block(
             "window": week.get("window"),
         }
         month = (finance_days.get("return_levels") or {}).get("month") or {}
-        return savings_reconciliation(
+        block = savings_reconciliation(
             ledger,
             decoded,
             ledger_headline,
             evaluation_headline,
             {"last_7_days": week.get("window"), "month": month.get("window")},
         )
+        # The daily runtime check of the sensor figure against the day rows.
+        runtime = getattr(coordinator, "_savings_reconciliation", None)
+        block["runtime"] = runtime
+        block["status"] = (runtime or {}).get("status", "unavailable")
+        return block
     except Exception as err:
         return {"rows": [], "reason": f"could not be built: {type(err).__name__}"}
 
