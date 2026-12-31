@@ -144,11 +144,16 @@ def derive_unprotected_valuable_hold(
 
     Active when a current entry (``window_until`` after ``now_iso``) has a
     reason in ``UNPROTECTED_VALUABLE_HOLD_REASONS`` and a loss of at least
-    ``UNPROTECTED_VALUABLE_HOLD_MIN_EUR``. The largest current loss supplies
-    value and reason. Pure: no clock of its own, display only.
+    ``UNPROTECTED_VALUABLE_HOLD_MIN_EUR`` once scaled by the remaining share of
+    its window (``noted_at`` to ``window_until``; an entry without ``noted_at``
+    keeps its full loss). The largest remaining value supplies value and
+    reason; values are never summed and ``valuable_windows`` counts the
+    distinct window ends. Pure: no clock of its own, display only.
     """
     now = _parse_iso_utc(now_iso)
     best: dict[str, Any] | None = None
+    best_value = 0.0
+    windows: set[datetime] = set()
     if now is not None:
         for entry in entries:
             loss = entry.get("estimated_loss_eur")
@@ -158,24 +163,41 @@ def derive_unprotected_valuable_hold(
                 or not isinstance(loss, (int, float))
                 or isinstance(loss, bool)
                 or not math.isfinite(loss)
-                or loss < UNPROTECTED_VALUABLE_HOLD_MIN_EUR
                 or until is None
                 or until <= now
             ):
                 continue
-            if best is None or loss > best["estimated_loss_eur"]:
+            value = float(loss)
+            noted = _parse_iso_utc(entry.get("noted_at"))
+            if noted is not None and noted < until:
+                share = (until - now) / (until - noted)
+                value = round(value * min(max(share, 0.0), 1.0), 4)
+            else:
+                value = round(value, 4)
+            if value < UNPROTECTED_VALUABLE_HOLD_MIN_EUR:
+                continue
+            windows.add(until)
+            if best is None or value > best_value:
                 best = entry
+                best_value = value
     if best is None:
         return (
-            {"active": False, "hold_value_eur": None, "reason": None, "since": None},
+            {
+                "active": False,
+                "hold_value_eur": None,
+                "reason": None,
+                "since": None,
+                "valuable_windows": 0,
+            },
             None,
         )
     return (
         {
             "active": True,
-            "hold_value_eur": best["estimated_loss_eur"],
+            "hold_value_eur": best_value,
             "reason": best["reason"],
             "since": prior_since,
+            "valuable_windows": len(windows),
         },
         prior_since,
     )
@@ -1753,6 +1775,7 @@ class BackupReserveWriter:
                 "window_until": window,
                 "estimated_loss_eur": loss,
                 "estimated_loss_reason": loss_reason,
+                **({"noted_at": now_iso} if now_iso is not None else {}),
             }
         )
         del self._unprotected_holds[:-UNPROTECTED_HOLDS_MAX]

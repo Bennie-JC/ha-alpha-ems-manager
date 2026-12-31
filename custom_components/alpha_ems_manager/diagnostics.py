@@ -6345,6 +6345,7 @@ def _backup_reserve_snapshot(writer: Any, now_iso: str | None = None) -> dict[st
             "hold_value_eur": None,
             "reason": None,
             "since": None,
+            "valuable_windows": 0,
         },
         "last_hold_benefit": None,
         "financial_target": None,
