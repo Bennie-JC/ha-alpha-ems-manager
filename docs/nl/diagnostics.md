@@ -1143,6 +1143,8 @@ De `source` en `plan_source` van de plannersensoren noemen de planner (`lp`), ni
 
 Daarnaast koppelt `load_components.weather_addback_shadow_kwh_per_day` elke lokale dag (ISO-datum) aan de kWh die het weerverbruik zou terugtellen voor de gemeten maar niet gemodelleerde airco- en uitstelbare rollen. Dit wordt altijd in de schaduw berekend, ook als de optie `weather_load_add_back_flex` (standaard uit) uit staat. Vóór de eerste weerverbruiksrun is het een leeg object.
 
+Daarnaast splitst `load_components.weather_addback_shadow_by_role_kwh_per_day` dezelfde schaduw per rol als `{rol: {dag: kWh}}` voor `airco` en `deferrable`; per dag tellen de rollen op tot `weather_addback_shadow_kwh_per_day`, dat zijn vorm behoudt. Vóór de eerste run is het een leeg object. `load_components.deferrable_expectation` geeft de verwachte uitstelbare kWh voor de rest van vandaag en voor morgen (`today_kwh`, `tomorrow_kwh`, `null` zonder uitstelbare historie) en het aantal geleerde dagen (`sample_days`), uit hetzelfde historiegemiddelde als de verwachte-airco-sensor. Alleen ter weergave en geen onderdeel van een totaal.
+
 ## Wat er níet in de diagnostiek staat
 
 Geen inloggegevens (geredigeerd in het `entry`-blok), geen volledige leergeschiedenis, en geen prijsreeksen. Het `price`-blok

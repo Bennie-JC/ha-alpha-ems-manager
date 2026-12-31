@@ -144,3 +144,44 @@ def test_template_attributes_are_exposed_by_the_sensors() -> None:
         "prices_estimated_from",
     }
     assert {a for e, a in used if e == COST} == {"tomorrow_eur", "horizon_eur"}
+
+
+def test_card_total_never_sums_the_ev_or_airco_history_lines() -> None:
+    """AC-4: the EV/airco history sensors are separate lines, not part of a total.
+
+    The card reads only the totals and cost sensors; giving the per-role history
+    sensors large values must not move any rendered total, and summing them
+    into the house line would change the output.
+    """
+    content = _card()["content"]
+    history = {
+        f"sensor.{key}": "7.0"
+        for key in (
+            const.SENSOR_EXPECTED_EV_TODAY,
+            const.SENSOR_EXPECTED_EV_TOMORROW,
+            const.SENSOR_EXPECTED_AIRCO_TODAY,
+            const.SENSOR_EXPECTED_AIRCO_TOMORROW,
+        )
+    }
+    for entity in history:
+        assert entity not in content
+    quantities = ("pv", "house", "charge", "discharge", "import", "export")
+    pt = {
+        p: {q: 1.25 + i for i, q in enumerate(quantities)}
+        for p in ("rest_of_today", "tomorrow", "horizon")
+    }
+    attrs = {(TOTALS, "plan_totals"): pt, (COST, "tomorrow_eur"): 1.0}
+
+    def render(extra: dict[str, str]) -> str:
+        return (
+            Environment()
+            .from_string(content)
+            .render(
+                state_attr=lambda entity, name: attrs.get((entity, name)),
+                states=lambda entity: extra.get(entity, "1.5"),
+            )
+        )
+
+    plain = render({})
+    assert render(history) == plain
+    assert "| House (kWh) | 2.2 | 2.2 | 2.2 |" in plain

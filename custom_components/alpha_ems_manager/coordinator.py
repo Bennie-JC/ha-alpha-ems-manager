@@ -4164,6 +4164,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ems_issued_components: dict[datetime, tuple[float, float, float]] = {}
         # Shadow weather add-back kWh per local day (diagnostics only).
         self._ems_weather_addback_shadow: dict[str, float] = {}
+        self._ems_weather_addback_shadow_by_role: dict[str, dict[str, float]] = {}
         self._ems_load_fallback: str = "none"
         # Per-component bias of the composed load; neutral after a restart.
         self._ems_component_bias = ComponentBias()

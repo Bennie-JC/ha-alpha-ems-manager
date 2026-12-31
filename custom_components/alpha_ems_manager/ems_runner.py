@@ -2839,6 +2839,17 @@ def _weather_add_back(
             day = (series.start + i * _STEP).astimezone(view.tz).date().isoformat()
             per_day[day] = round(per_day.get(day, 0.0) + value, 4)
         coordinator._ems_weather_addback_shadow = per_day
+        by_role: dict[str, dict[str, float]] = {}
+        for role in sorted(_WEATHER_ADD_BACK_ROLES):
+            role_added = _add_back(
+                coordinator, series, flex & frozenset({role}), view.tz
+            )
+            role_days: dict[str, float] = {}
+            for i, (a, b) in enumerate(zip(role_added.p50, series.p50, strict=True)):
+                day = (series.start + i * _STEP).astimezone(view.tz).date().isoformat()
+                role_days[day] = round(role_days.get(day, 0.0) + (a - b), 4)
+            by_role[role] = role_days
+        coordinator._ems_weather_addback_shadow_by_role = by_role
     except Exception as err:
         _LOGGER.debug("Weather add-back shadow not computed (%s)", err)
         return series, components
