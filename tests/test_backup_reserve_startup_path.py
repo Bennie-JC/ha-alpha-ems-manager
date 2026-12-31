@@ -1617,3 +1617,18 @@ async def test_open_outage_gate_keeps_a_restored_hold_with_a_known_soc(setup) ->
     assert w.to_dict()["financial_end_today"] == 0
     assert _budget(s) == before
     _assert_safe(s)
+
+
+async def test_a_restored_hold_that_ends_closes_the_hold_gate_window(
+    setup, freezer
+) -> None:
+    """#5409: the restored-hold end clears the comparison window; no reopen."""
+    s = setup
+    s.coord._hold_gate_open = ("2026-01-01", datetime(2099, 1, 1, tzinfo=UTC))
+    with _plan_less(s, anchor=NOW - timedelta(hours=10)):
+        await _rounds(s, freezer, [0, 15])
+        assert s.coord._hold_gate_open is not None  # renewed, still running
+        await _rounds(s, freezer, [12 * 60 + 1])
+    ends = [d for d in s.coord._reserve_decisions if d["kind"] == "financial_hold_end"]
+    assert [d["reason"] for d in ends] == ["restored_hold_ended"]
+    assert s.coord._hold_gate_open is None

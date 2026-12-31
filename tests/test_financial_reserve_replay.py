@@ -1411,3 +1411,33 @@ async def test_floor_on_does_not_stop_a_charge_protecting_raise(
     assert writer.protects_charge is True
     assert len(setup.hub.writes) == 1
     assert "hold_below_min_benefit" not in writer._real.hold_skips_today
+
+
+# --- #5409: the hold-gate comparison window closes with the financial hold ----
+
+_OPEN_WINDOW = ("2026-01-01", datetime(2099, 1, 1, tzinfo=UTC))
+
+
+async def test_15h_planned_end_closes_the_hold_gate_window(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    s.coord._hold_gate_open = _OPEN_WINDOW
+    out = await _replay_15h(s, _RESTART_MINUTES)
+    assert out["end_steps"] == [_FIRST_DISCHARGE]
+    assert s.coord._hold_gate_open is None
+
+
+async def test_15h_refused_cap_refresh_closes_the_hold_gate_window(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    monkeypatch.setattr(mod, "next_value_discharge", lambda *a, **k: None)
+    s = setup
+    s.coord._hold_gate_open = _OPEN_WINDOW
+    await _replay_15h(s, _RESTART_MINUTES[:2], steps=_REFRESH_STEP + 1)
+    assert [d["reason"] for d in _hold_ends(s)] == ["cap_refresh_refused"]
+    assert s.coord._hold_gate_open is None
