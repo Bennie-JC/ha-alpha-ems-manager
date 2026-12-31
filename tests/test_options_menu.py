@@ -678,7 +678,7 @@ async def test_supplier_choice_continues_to_the_terms_step(
     assert result["step_id"] == "supplier_terms"
 
 
-async def test_ev_page_defaults_and_saves_match_the_entities(
+async def test_ev_page_defaults_and_saves_match_the_options(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,
     full_profile: InstallationProfile,
@@ -720,31 +720,3 @@ async def test_ev_page_defaults_and_saves_match_the_entities(
         for k in (CONF_EV_TARGET_SOC, CONF_EV_DEPARTURE_TIME)
     }
     assert from_flow == {CONF_EV_TARGET_SOC: 0.85, CONF_EV_DEPARTURE_TIME: "07:30:00"}
-
-    # Move both away, then write the same inputs through the entities.
-    hass.config_entries.async_update_entry(
-        setup_integration,
-        options={
-            **setup_integration.options,
-            CONF_EV_TARGET_SOC: 0.7,
-            CONF_EV_DEPARTURE_TIME: "05:00:00",
-        },
-    )
-    await hass.async_block_till_done()
-    hass.config_entries.async_update_entry(
-        setup_integration,
-        options={**setup_integration.options, CONF_EV_TARGET_SOC: 0.85},
-    )
-    await hass.async_block_till_done()
-    await hass.services.async_call(
-        "time",
-        "set_value",
-        {"entity_id": "time.alpha_ems_ev_departure_time", "time": "07:30:00"},
-        blocking=True,
-    )
-    await hass.async_block_till_done()
-    from_entities = {
-        k: setup_integration.options[k]
-        for k in (CONF_EV_TARGET_SOC, CONF_EV_DEPARTURE_TIME)
-    }
-    assert from_entities == from_flow

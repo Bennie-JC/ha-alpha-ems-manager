@@ -37,6 +37,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, timedelta
+from itertools import pairwise
 from typing import Any
 
 from .error_trend import (
@@ -59,6 +60,14 @@ ABSENCE_TEST_DAYS = 2
 ABSENCE_MIN_BASELINE_ROWS = 5
 ABSENCE_RELATIVE_MAX = 0.85
 ABSENCE_RELATIVE_RELEASE = 0.93
+# Outlier rule and change point (shadow only, untuned). Ratios are actual / LP
+# base load per day; the baseline is the median of the earlier days in the window.
+OUTLIER_BASELINE_DAYS = 14
+OUTLIER_MIN_BASELINE_DAYS = 3
+OUTLIER_LOW_FACTOR = 0.5
+OUTLIER_HIGH_FACTOR = 2.0
+CHANGE_POINT_DAYS = 3
+CHANGE_POINT_MIN_DEVIATION = 0.2
 PROMOTION_MIN_DAYS = 7
 PROMOTION_MAX_ABS_BIAS_PCT = 10.0
 PROMOTION_MIN_WAPE_GAIN_PP = 5.0
@@ -456,6 +465,155 @@ def live_vs_shadow(
     }
 
 
+def _median(values: list[float]) -> float:
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[mid]
+    return (ordered[mid - 1] + ordered[mid]) / 2
+
+
+def _baseline_ratio(
+    history: Iterable[tuple[date, float]], before: date
+) -> float | None:
+    """Median day ratio of the window before ``before``; None if too few days."""
+    first = before - timedelta(days=OUTLIER_BASELINE_DAYS)
+    values = [r for d, r in history if first <= d < before]
+    if len(values) < OUTLIER_MIN_BASELINE_DAYS:
+        return None
+    base = _median(values)
+    return base if base > 0 else None
+
+
+def is_outlier_day(
+    ratio: float | None, history: Iterable[tuple[date, float]], day: date
+) -> bool:
+    """True when one day's actual/LP ratio is far off the median of earlier days.
+
+    ``history`` holds (day, ratio) pairs; only days before ``day`` count. Needs
+    ``OUTLIER_MIN_BASELINE_DAYS`` earlier days, else False. Pure, never raises.
+    """
+    try:
+        if ratio is None:
+            return False
+        base = _baseline_ratio(history, day)
+        if base is None:
+            return False
+        rel = ratio / base
+        return rel < OUTLIER_LOW_FACTOR or rel > OUTLIER_HIGH_FACTOR
+    except Exception:
+        return False
+
+
+def change_point(history: Iterable[tuple[date, float]]) -> bool:
+    """True when the newest ``CHANGE_POINT_DAYS`` days form a real level change.
+
+    The days must be consecutive calendar days, all deviating from the median of
+    the earlier days by at least ``CHANGE_POINT_MIN_DEVIATION`` in the same
+    direction. ``history`` is chronological and ends with the day under test.
+    Pure, never raises.
+    """
+    try:
+        pairs = sorted(history, key=lambda p: p[0])
+        if len(pairs) < CHANGE_POINT_DAYS + OUTLIER_MIN_BASELINE_DAYS:
+            return False
+        tail = pairs[-CHANGE_POINT_DAYS:]
+        for (a, _), (b, _) in pairwise(tail):
+            if (b - a).days != 1:
+                return False
+        base = _baseline_ratio(pairs[:-CHANGE_POINT_DAYS], tail[0][0])
+        if base is None:
+            return False
+        rel = [r / base - 1.0 for _, r in tail]
+        up = all(x >= CHANGE_POINT_MIN_DEVIATION for x in rel)
+        down = all(x <= -CHANGE_POINT_MIN_DEVIATION for x in rel)
+        return up or down
+    except Exception:
+        return False
+
+
+def _rule_factor(
+    prior_rows: list[Mapping[str, Any]], day: date, window_days: int, adopt: bool
+) -> float:
+    """Ratio factor with the rule: outlier days left out unless a change is adopted."""
+    rows = (
+        prior_rows if adopt else [r for r in prior_rows if r.get("outlier") is not True]
+    )
+    return ratio_shadow_factor(rows, day, window_days=window_days)
+
+
+def outlier_rule_fields(
+    prior_rows: list[Mapping[str, Any]], day: date, lp_base: float, actual: float
+) -> dict[str, Any]:
+    """Shadow decision of the outlier rule and change point for one closed day."""
+    history = []
+    for r in prior_rows:
+        d = _parse_day(r.get("day"))
+        ratio = _day_ratio(r)
+        if d is not None and d < day and ratio is not None:
+            history.append((d, ratio))
+    own = actual / lp_base if lp_base > 0 else None
+    raw_outlier = is_outlier_day(own, history, day)
+    changed = own is not None and change_point([*history, (day, own)])
+    outlier = raw_outlier and not changed
+    # On a real change the recent days are adopted at the fast window.
+    window_7d = SHADOW_FAST_WINDOW_DAYS if changed else SHADOW_RATIO_WINDOW_DAYS
+
+    def err(factor: float) -> float:
+        return round(abs(factor * lp_base - actual), 4)
+
+    return {
+        "outlier": outlier,
+        "change_point": changed,
+        "would_adopt": not outlier,
+        "err_24h_without_rule_kwh": err(ratio_shadow_factor(prior_rows, day, 1)),
+        "err_24h_with_rule_kwh": err(_rule_factor(prior_rows, day, 1, changed)),
+        "err_7d_without_rule_kwh": err(ratio_shadow_factor(prior_rows, day)),
+        "err_7d_with_rule_kwh": err(_rule_factor(prior_rows, day, window_7d, changed)),
+    }
+
+
+def outlier_rule_summary(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """Read-only report of the rule; flagged outlier days are left out of the means."""
+    keys = ("24h", "7d")
+    days = [r for r in rows if isinstance(r, Mapping) and "outlier" in r]
+    kept = [r for r in days if r.get("outlier") is not True]
+    out: dict[str, Any] = {
+        "days_with_rule": len(days),
+        "outlier_days": len(days) - len(kept),
+        "change_point_days": sum(1 for r in days if r.get("change_point") is True),
+        "evaluated_days": len(kept),
+        "days": [
+            {
+                k: r.get(k)
+                for k in (
+                    "day",
+                    "outlier",
+                    "would_adopt",
+                    "change_point",
+                    *(
+                        f"err_{h}_{w}_rule_kwh"
+                        for h in keys
+                        for w in ("without", "with")
+                    ),
+                )
+            }
+            for r in days
+        ],
+    }
+    for h in keys:
+        for w in ("without", "with"):
+            vals = [
+                v
+                for r in kept
+                if (v := _number(r.get(f"err_{h}_{w}_rule_kwh"))) is not None
+            ]
+            out[f"mean_err_{h}_{w}_rule_kwh"] = (
+                round(sum(vals) / len(vals), 4) if vals else None
+            )
+    return out
+
+
 def shadow_day_row(
     alignment_row: Mapping[str, Any],
     evidence_rows: Iterable[Mapping[str, Any]],
@@ -518,6 +676,7 @@ def shadow_day_row(
             "absence_flag": absent,
             "absence_days": absent_days,
             "absence_ratio": absent_ratio,
+            **outlier_rule_fields(prior_rows, day, lp_base, actual),
         }
         attribution = alignment_row.get("attribution")
         if isinstance(attribution, Mapping):

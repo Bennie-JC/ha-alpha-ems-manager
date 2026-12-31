@@ -152,3 +152,64 @@ def test_discharge_equal_to_stock_is_not_short():
     r = _settle(add_grid(BucketState(), 5.0, 0.20), standby_kw=0.0)
     assert r.purchase_cost_eur == pytest.approx(1.0)
     assert r.net_yield_eur is not None
+
+
+# --- unnecessary-cycle flag (all inputs synthetic) ---------------------------
+from datetime import UTC, datetime, timedelta  # noqa: E402
+
+_T0 = datetime(2026, 3, 2, 0, 0, tzinfo=UTC)
+
+
+def _path(values):
+    """Synthetic price path: one quarter per value from midnight UTC."""
+    return [
+        ((_T0 + timedelta(minutes=15 * i)).isoformat(), v) for i, v in enumerate(values)
+    ]
+
+
+def _cyc(charged=2.0, discharged=2.0, start=_T0):
+    return {
+        "start": start.isoformat(),
+        "end": (start + timedelta(hours=3)).isoformat(),
+        "charged_kwh": charged,
+        "discharged_kwh": discharged,
+    }
+
+
+def test_profitable_later_sale_is_not_flagged() -> None:
+    prices = _path([0.10] * 4 + [0.40] * 4)  # sold at 0.40 > 0.10 + margin + wear
+    res, why = cs.flag_unnecessary_cycles([_cyc()], prices, 0.02)
+    assert why is None and res.count == 0 and res.kwh == 0 and res.eur == 0
+
+
+def test_no_profitable_discharge_is_flagged_with_kwh_and_eur() -> None:
+    prices = _path([0.10] * 8)  # flat: nothing above 0.10 + margin + wear
+    res, why = cs.flag_unnecessary_cycles([_cyc(charged=2.0)], prices, 0.02)
+    assert why is None and res.count == 1 and res.kwh == 2.0
+    assert res.eur == pytest.approx(2.0 * 0.02)
+    assert res.reasons == (cs.UNNECESSARY_NO_PROFIT,)
+
+
+def test_price_beyond_the_window_does_not_save_the_cycle() -> None:
+    late = [0.10] * int(cs.UNNECESSARY_WINDOW_HOURS * 4 + 4) + [0.90]
+    res, _ = cs.flag_unnecessary_cycles([_cyc()], _path(late), 0.02)
+    assert res.count == 1
+
+
+def test_profitable_but_mostly_unsold_flags_the_remainder() -> None:
+    prices = _path([0.10] * 4 + [0.40] * 4)
+    res, _ = cs.flag_unnecessary_cycles([_cyc(4.0, 1.0)], prices, 0.02)
+    assert res.count == 1 and res.kwh == 3.0 and res.eur == 0
+    assert res.reasons == (cs.UNNECESSARY_INVENTORY,)
+
+
+def test_missing_inputs_are_never_flagged() -> None:
+    assert cs.flag_unnecessary_cycles([], _path([0.1]), 0.02) == (
+        None,
+        cs.UNNECESSARY_NO_CYCLES,
+    )
+    assert cs.flag_unnecessary_cycles([_cyc()], _path([0.1]), None)[0] is None
+    res, _ = cs.flag_unnecessary_cycles([_cyc(charged=None)], _path([0.1] * 8), 0.02)
+    assert res.count == 0 and res.skipped == 1
+    res, _ = cs.flag_unnecessary_cycles([_cyc()], [], 0.02)
+    assert res.count == 0 and res.skipped == 1

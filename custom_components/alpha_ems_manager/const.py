@@ -22,7 +22,7 @@ DEFAULT_INSTANCE_NAME: Final = "Alpha EMS"
 # ``select`` joins ``sensor`` in Phase 4. It is the integration's first
 # writable entity, and it writes only to this integration's own runtime
 # state -- never to a battery.
-PLATFORMS: Final = ["sensor", "select", "binary_sensor", "switch", "number", "time"]
+PLATFORMS: Final = ["sensor", "select", "binary_sensor", "switch", "number"]
 
 # --- Learning resolution ------------------------------------------------------
 
@@ -84,6 +84,10 @@ MAX_CATCHUP_SECONDS: Final = 86_400
 #: Safety sampling interval. Guarantees the accumulator advances even when the
 #: source entity is quiet. Exactly one timer is registered per config entry.
 SAFETY_SAMPLE_SECONDS: Final = 60
+#: Longest an own backup reserve write keeps the discharge-cutoff read-back pending.
+RESERVE_READBACK_PENDING_S: Final = 60
+#: Control event state: a start deferred on a read-back that is still catching up.
+START_PENDING_RESERVE_READBACK: Final = "start_pending_reserve_readback"
 
 # Tariff gate diagnostics: which quarters the last plan was based on.
 PLANNING_BASIS_CONFIRMED: Final = "confirmed"
@@ -247,6 +251,7 @@ EMS_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ems"
 STORAGE_VERSION_EMS: Final = 1
 EMS_STORE_SAVE_DELAY: Final = 30
 EV_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev_write"
+PLAN_EXECUTION_HOLD_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.plan_execution_hold"
 EV_PLAN_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev_plan"
 BOILER_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.boiler_write"
 AIRCO_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.airco_write"
@@ -269,6 +274,8 @@ PLAN_SNAPSHOT_MAX_AGE_MINUTES: Final = 30
 #: Last-good-plan marker (no plan data, no owner data) of one config entry.
 RESTART_MARKER_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.restart_marker"
 RESTART_MARKER_STORAGE_VERSION: Final = 1
+MIGRATION_MARKER_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.migration_marker"
+MIGRATION_MARKER_STORAGE_VERSION: Final = 1
 LEDGER_KEEP_WEEKS: Final = 30
 LEDGER_STORE_DATA_KEY: Final = f"{DOMAIN}_ledger_store"
 RELOAD_TOKEN_DATA_KEY: Final = f"{DOMAIN}_reload_token"
@@ -332,6 +339,13 @@ DECISION_DAY_RETENTION_DAYS: Final = 120
 #: the document cap keeps the minimum retention of full rows.
 DECISION_DAY_MAX_BYTES: Final = 1310720
 DECISION_DAY_MAX_ROW_BYTES: Final = 12288
+# Learning journal: bounded lines of what was learned (record only).
+LEARNING_JOURNAL_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.learning_journal"
+LEARNING_JOURNAL_STORAGE_VERSION: Final = 1
+LEARNING_JOURNAL_SAVE_DELAY: Final = 30
+LEARNING_JOURNAL_MAX_LINES: Final = 500
+LEARNING_JOURNAL_MAX_BYTES: Final = 262144
+LEARNING_JOURNAL_MAX_LINE_BYTES: Final = 2048
 # Evidence store: per-day sections of evaluation evidence, one partition per
 # month, own version. Holds no prices (PriceStore stays the only price store).
 EVIDENCE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev.{{month}}"
@@ -400,6 +414,8 @@ MIN_OBSERVATIONS_PER_WINDOW: Final = 2
 
 DAY_TYPE_WEEKDAY: Final = "weekday"
 DAY_TYPE_WEEKEND: Final = "weekend"
+#: Year-end period 24-12 to 1-1 as its own day type (option, off by default).
+DAY_TYPE_HOLIDAY_PERIOD: Final = "holiday_period"
 
 #: Minimum number of valid days of a given day type before the day-type split is
 #: trusted. Below this the model falls back to all-day statistics, which keeps a
@@ -1498,6 +1514,12 @@ DEFAULT_AIRCO_CONTROL_ENABLED: Final = False
 #: Climate rooms: a list of dicts (see ``ems/execution/rooms.py``). Empty means
 #: the airco units come from ``airco_devices`` (one synthetic room per unit).
 CONF_ROOMS: Final = "rooms"
+#: Central switch for automatic climate control (owner option).
+CONF_CLIMATE_CENTRAL_ON: Final = "climate_central_on"
+DEFAULT_CLIMATE_CENTRAL_ON: Final = True
+#: Room ids left out of automatic climate control (owner option).
+CONF_CLIMATE_EXCLUDED_ROOMS: Final = "climate_excluded_rooms"
+DEFAULT_CLIMATE_EXCLUDED_ROOMS: Final[list[str]] = []
 #: Minutes a manual change blocks automatic control of its room.
 CONF_ROOM_OVERRIDE_MINUTES: Final = "room_override_minutes"
 DEFAULT_ROOM_OVERRIDE_MINUTES: Final = 120
@@ -3608,6 +3630,19 @@ DEFAULT_DWELL_RUN_SHIFT: Final = False
 #: unchanged either way.
 CONF_FINANCIAL_HOLD_BETWEEN_CHARGES: Final = "financial_hold_between_charges"
 DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES: Final = True
+#: Slot protection during a charge block (#5363). Default ON (coordinator P0
+#: exception to the default-off rule, order O-0155). With it on, the hold between
+#: charges (``financial_hold_between_charges``) does not write the held SoC at
+#: every step: the remembered level is kept and the reserve is written once,
+#: after the last charge, so a plan slot stays free for a day-long hold. Off =
+#: the behaviour of ``financial_hold_between_charges`` alone.
+CONF_FINANCIAL_HOLD_SLOT_PROTECTION: Final = "financial_hold_slot_protection"
+DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION: Final = True
+#: Clamp a financial reserve level to the live SoC at dispatch (#5361).
+#: Default ON (coordinator P0 exception to the default-off rule). Off = the
+#: level decided earlier is written as before.
+CONF_FINANCIAL_CAP_RESERVE_AT_SOC: Final = "financial_cap_reserve_at_soc"
+DEFAULT_FINANCIAL_CAP_RESERVE_AT_SOC: Final = True
 #: Named refusal when no quarter opens (#5100). Default ON, a diagnostic only:
 #: a published executable grid_charge target that covers ``now`` while no quarter
 #: is open is recorded as ``quarter_not_opened`` next to the bare advisory token.
@@ -3747,6 +3782,7 @@ NG_ACTION_OPTIONS: Final = (
     "curtail",
     "self_consume",
     "native",
+    "export",
 )
 NG_STRATEGY_OPTIONS: Final = ("lp", "dp", "native", "off")
 NG_FALLBACK_REASON_OPTIONS: Final = (
@@ -5133,6 +5169,10 @@ CAP_NONE: Final = "none"
 
 #: Stop reasons added by beta.25.
 EXECUTION_STOP_MARKER_LOST: Final = "ownership_marker_lost"
+#: The dead-man timer lapsed with no extension (stale marker, nothing behind it),
+#: and the generic fallback so no recorded stop carries an empty reason.
+EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION: Final = "timer_expired_no_extension"
+EXECUTION_STOP_UNSPECIFIED: Final = "unspecified"
 EXECUTION_STOP_COHERENCE_LOST: Final = "sensor_coherence_lost"
 EXECUTION_STOP_CONFLICTING_FAMILY: Final = "conflicting_family_active"
 
@@ -5327,6 +5367,7 @@ EXECUTION_STOP_SWITCHED_TO_SHADOW: Final = "user_switched_to_shadow"
 EXECUTION_STOP_SWITCHED_OFF: Final = "user_switched_off"
 EXECUTION_STOP_OWNERSHIP_CONFLICT: Final = "ownership_conflict"
 EXECUTION_STOP_EXECUTION_ERROR: Final = "execution_error"
+EXECUTION_STOP_READBACK_MISMATCH: Final = "readback_mismatch"
 #: The approved grid energy for this run has all been bought.
 EXECUTION_STOP_GRID_CEILING: Final = "grid_energy_ceiling"
 #: A sustaining re-arm did not demonstrably advance the device dead-man.
@@ -5425,6 +5466,7 @@ EXECUTION_STOP_REASONS: Final = (
     EXECUTION_STOP_SWITCHED_OFF,
     EXECUTION_STOP_OWNERSHIP_CONFLICT,
     EXECUTION_STOP_EXECUTION_ERROR,
+    EXECUTION_STOP_READBACK_MISMATCH,
     # **beta.32: two reasons the controller has always produced and no vocabulary
     # ever admitted.** Both are assigned in ``_build_control_report``; neither was
     # in this tuple, so both fell through the Activity map to the fallback and
@@ -5433,6 +5475,8 @@ EXECUTION_STOP_REASONS: Final = (
     # progress are not the optimiser changing its mind.
     EXECUTION_STOP_MARKER_LOST,
     EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN,
+    EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION,
+    EXECUTION_STOP_UNSPECIFIED,
 )
 
 #: Which stop reasons mean something went **wrong**, as against the optimiser
@@ -5444,6 +5488,7 @@ EXECUTION_STOP_REASONS: Final = (
 #: and Activity can render a decision it did not make.
 EXECUTION_FAILED_STOP_REASONS: Final = (
     EXECUTION_STOP_EXECUTION_ERROR,
+    EXECUTION_STOP_READBACK_MISMATCH,
     EXECUTION_STOP_TIMER_NOT_REFRESHED,
     EXECUTION_STOP_MARKER_LOST,
     EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN,
@@ -5526,6 +5571,7 @@ EXECUTION_ABORT_STOP_REASONS: Final = (
     EXECUTION_STOP_MARKER_LOST,
     EXECUTION_STOP_TIMER_NOT_REFRESHED,
     EXECUTION_STOP_EXECUTION_ERROR,
+    EXECUTION_STOP_READBACK_MISMATCH,
     EXECUTION_STOP_SWITCHED_OFF,
     EXECUTION_STOP_SWITCHED_TO_SHADOW,
     EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN,
@@ -5537,6 +5583,9 @@ EXECUTION_ABORT_STOP_REASONS: Final = (
     # The battery owner left ``automatic``: a user or another writer took over.
     EXECUTION_STOP_MANUAL_TAKEOVER,
     EXECUTION_STOP_EXTERNAL_WRITER,
+    # A lapsed dead-man timer and an unreasoned stop: ``None`` already aborts.
+    EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION,
+    EXECUTION_STOP_UNSPECIFIED,
 )
 
 #: Every stop reason belongs to exactly one of the three, and the partition is
@@ -6727,8 +6776,26 @@ DEFAULT_HOLD_VALUE_WORTHY: Final = False
 #: per quarter) for the write gate and the worthy test, and record the "no
 #: benefit" display reason only when the hold is really not written. Off by
 #: default; the old and the corrected value are always shown side by side.
+CONF_HOLIDAY_PERIOD_DAY_TYPE: Final = "holiday_period_day_type"
+DEFAULT_HOLIDAY_PERIOD_DAY_TYPE: Final = False
 CONF_HOLD_VALUE_CUMULATIVE: Final = "hold_value_cumulative"
 DEFAULT_HOLD_VALUE_CUMULATIVE: Final = False
+CONF_FINANCIAL_HOLD_HYSTERESIS: Final = "financial_hold_hysteresis"
+DEFAULT_FINANCIAL_HOLD_HYSTERESIS: Final = True
+#: Count the grid-charge margin once: a grid-charged kWh carries the grid-charge
+#: hurdle only, not also the hold threshold (PV charging keeps the threshold).
+#: Off by default.
+CONF_GRID_MARGIN_SINGLE_COUNT: Final = "grid_margin_single_count"
+DEFAULT_GRID_MARGIN_SINGLE_COUNT: Final = False
+#: Reserved for the reserve-slot rule: release the last financial reserve-write
+#: slot when the plan has no grid-fed charge. Off by default; nothing reads it yet.
+CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE: Final = "reserve_slot_requires_grid_charge"
+DEFAULT_RESERVE_SLOT_REQUIRES_GRID_CHARGE: Final = False
+#: Smallest battery AC energy (kWh) of a run of export rows contiguous in time
+#: that is published as an export campaign. 0 = off: the leading run is
+#: published as before. Above 0 a smaller run is not published.
+CONF_EXPORT_CAMPAIGN_MIN_KWH: Final = "export_campaign_min_kwh"
+DEFAULT_EXPORT_CAMPAIGN_MIN_KWH: Final = 0.0
 #: Plan with the write budget: after the first solve the hold quarters the
 #: writer could not carry out are forbidden and the LP is solved once more
 #: (at most 2 solves). Off by default; never switched on by a migration.
@@ -6746,6 +6813,13 @@ REGRET_ISSUED_MIN_COVERAGE_MAX: Final = 1.0
 #: per quarter, like the EV. Off by default; with it off nothing changes.
 CONF_LEARNED_BASE_SUBTRACT_AIRCO: Final = "learned_base_subtract_airco"
 DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO: Final = False
+#: Learner entry points that read the stored regret split skip a day whose
+#: decision-day row says the stored plan was infeasible
+#: (``planned_over_feasible`` True). Off by default; with it off nothing changes.
+CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS: Final = "learning_skip_infeasible_plan_days"
+DEFAULT_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS: Final = False
+CONF_LEARNING_SKIP_EXTERNAL: Final = "learning_skip_external"
+DEFAULT_LEARNING_SKIP_EXTERNAL: Final = False
 
 
 def clamp_regret_min_coverage(raw: object) -> float:
@@ -6763,6 +6837,13 @@ def clamp_regret_min_coverage(raw: object) -> float:
 
 CONF_WRITE_BUDGET_CONSTRAINT: Final = "write_budget_constraint"
 DEFAULT_WRITE_BUDGET_CONSTRAINT: Final = False
+#: Cap every planned battery row on the learned achievable-power band of the
+#: quarter's expected SoC (#5232). Default on (#5234 benchmark); off restores
+#: the earlier plan.
+CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER: Final = (
+    "planner_cap_rows_on_achievable_power"
+)
+DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER: Final = True
 #: Quarter hand-over: an ended discharge row whose successor row continues in the
 #: same direction does not stop the dispatch with ``quarter_expired``. On by
 #: default (D-0509): an absent key reads as on, an explicit False stays off.
@@ -6785,6 +6866,12 @@ DEFAULT_QUARTER_START_SAME_TICK: Final = False
 #: reads as on, an explicit False stays off.
 CONF_SERIALIZE_CONTROL_WRITES: Final = "serialize_control_writes"
 DEFAULT_SERIALIZE_CONTROL_WRITES: Final = True
+#: Boiler plan draw: convert the measured electric kWh per day to thermal energy
+#: with the LP's own learned factor instead of the reference heating COP, so the
+#: plan no longer overestimates the electric draw (coordinator decision O-0155,
+#: P0 fix, on by default; off restores the reference-COP conversion).
+CONF_BOILER_DRAW_LP_CONSISTENT: Final = "boiler_draw_lp_consistent"
+DEFAULT_BOILER_DRAW_LP_CONSISTENT: Final = True
 #: Shadow probe: re-solve the LP in four variants after each run (never applied).
 CONF_EVENING_HOLD_PROBE: Final = "evening_hold_probe"
 DEFAULT_EVENING_HOLD_PROBE: Final = False

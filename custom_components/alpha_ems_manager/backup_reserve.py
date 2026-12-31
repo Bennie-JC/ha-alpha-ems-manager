@@ -86,6 +86,8 @@ FINANCIAL_HOLD_MIN_QUARTERS: Final = 2
 # The last daily plan slot is kept for a hold that is worth it and long enough
 # (or one that protects a planned charge); an unknown benefit does not qualify.
 FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR: Final = 0.10
+# Exit threshold of the last-slot hold hysteresis (option financial_hold_hysteresis).
+FINANCIAL_LAST_SLOT_EXIT_BENEFIT_EUR: Final = 0.05
 FINANCIAL_LAST_SLOT_MIN_QUARTERS: Final = 4
 #: A planned charge cannot start with less SoC headroom than the smaller of its
 #: row energy and this figure; the raise is then kept (#3222).
@@ -110,6 +112,75 @@ WRITE_SOURCE_BY_KIND: Final = {
 RAISE_MAX_WRITES_PER_DAY: Final = 6
 #: Detail entries of lost holds kept per day in the diagnostics summary.
 UNPROTECTED_HOLDS_MAX: Final = 10
+#: Diagnostics only (D-0314): a hold worth at least this much that was refused
+#: for lack of a write slot is reported as ``unprotected_valuable_hold``.
+UNPROTECTED_VALUABLE_HOLD_MIN_EUR: Final = 0.10
+#: Skip reasons that mean "no write slot left". ``pending_interval`` is a short
+#: wait of a write that will happen, and the by-value skips are the EMS's own
+#: choice: neither counts.
+UNPROTECTED_VALUABLE_HOLD_REASONS: Final = (
+    "hold_budget_spent",
+    "hold_last_slot_reserved",
+    "pending_daily_cap",  # REASON_PENDING_DAILY_CAP, defined further down
+)
+
+
+def _parse_iso_utc(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def derive_unprotected_valuable_hold(
+    entries: list[dict[str, Any]],
+    now_iso: str | None,
+    prior_since: str | None,
+) -> tuple[dict[str, Any], str | None]:
+    """The ``unprotected_valuable_hold`` block and the ``since`` to keep.
+
+    Active when a current entry (``window_until`` after ``now_iso``) has a
+    reason in ``UNPROTECTED_VALUABLE_HOLD_REASONS`` and a loss of at least
+    ``UNPROTECTED_VALUABLE_HOLD_MIN_EUR``. The largest current loss supplies
+    value and reason. Pure: no clock of its own, display only.
+    """
+    now = _parse_iso_utc(now_iso)
+    best: dict[str, Any] | None = None
+    if now is not None:
+        for entry in entries:
+            loss = entry.get("estimated_loss_eur")
+            until = _parse_iso_utc(entry.get("window_until"))
+            if (
+                entry.get("reason") not in UNPROTECTED_VALUABLE_HOLD_REASONS
+                or not isinstance(loss, (int, float))
+                or isinstance(loss, bool)
+                or not math.isfinite(loss)
+                or loss < UNPROTECTED_VALUABLE_HOLD_MIN_EUR
+                or until is None
+                or until <= now
+            ):
+                continue
+            if best is None or loss > best["estimated_loss_eur"]:
+                best = entry
+    if best is None:
+        return (
+            {"active": False, "hold_value_eur": None, "reason": None, "since": None},
+            None,
+        )
+    return (
+        {
+            "active": True,
+            "hold_value_eur": best["estimated_loss_eur"],
+            "reason": best["reason"],
+            "since": prior_since,
+        },
+        prior_since,
+    )
+
+
 #: Longest per-day write log published in diagnostics (oldest dropped first).
 WRITE_LOG_MAX: Final = 12
 #: A read-back older than two probe rounds is stale.
@@ -182,6 +253,40 @@ def financial_write_level(
     if cap is None:
         return None
     return min(wanted, cap), cap
+
+
+def clamp_financial_level_to_soc(
+    level: int,
+    soc_now: float | None,
+    planned_charge_target: float | None,
+    emergency: int | None,
+) -> int:
+    """Lower a financial reserve ``level`` to floor(live SoC) at dispatch (pure).
+
+    A reserve above the SoC makes the inverter grid-charge. The level stays
+    when it is not above floor(``soc_now``), when a planned charge row targets
+    at least that level (that raise protects the charge), or when ``soc_now``
+    is unknown. A lowered level never goes below ``emergency`` or the 10 %
+    inverter floor.
+    """
+    if (
+        not isinstance(soc_now, int | float)
+        or isinstance(soc_now, bool)
+        or not math.isfinite(soc_now)
+    ):
+        return level
+    cap = math.floor(soc_now)
+    if level <= cap:
+        return level
+    if (
+        isinstance(planned_charge_target, int | float)
+        and not isinstance(planned_charge_target, bool)
+        and math.isfinite(planned_charge_target)
+        and level <= planned_charge_target
+    ):
+        return level
+    floor_level = max(cap, device.BACKUP_RESERVE_MIN, emergency or 0)
+    return min(level, floor_level)
 
 
 def financial_level_needs_write(raised: int | None, target: float, soc: float) -> bool:
@@ -504,6 +609,7 @@ class BackupReserveWriter:
         self._counted_day: str = ""
         #: Today's lost holds (memory only): reason, window end, estimated loss.
         self._unprotected_holds: list[dict[str, Any]] = []
+        self._valuable_hold_since: str | None = None
         #: A skip was counted and not stored yet (the runner persists and clears).
         self.skips_unsaved: bool = False
         #: Last known hold benefit: ``{target, benefit_eur, at}`` (persisted).
@@ -564,6 +670,12 @@ class BackupReserveWriter:
         self.charge_ahead = False
         self.protects_charge = False
         self.last_slot_worthy = True
+        #: #5364: set by the coordinator every cycle. ``slot_protection`` mirrors
+        #: ``financial_hold_slot_protection``; ``day_hold_planned`` is True when
+        #: a day-long hold (value and window) is planned. Both True: the last
+        #: plan slot is kept for that hold.
+        self.slot_protection = False
+        self.day_hold_planned = False
         #: Shadow of the worthy rule with the hold value counted. An observation
         #: only: nothing reads it back into a decision or a write.
         self.would_be_worthy_observation: dict[str, Any] | None = None
@@ -1064,6 +1176,8 @@ class BackupReserveWriter:
         battery_power_kw: float | None = None,
         grid_export_kw: float | None = None,
         ceiling_kw: float | None = None,
+        dispatch_soc_pct: float | None = None,
+        planned_charge_target: float | None = None,
     ) -> None:
         """Run one cycle. Unarmed: compute only. Armed: may write and read back.
 
@@ -1073,6 +1187,11 @@ class BackupReserveWriter:
         ``post_write_peak`` diagnostics field, as does ``grid_export_kw``
         (unsigned, >= 0). The sample cadence is the coordinator cadence, so a
         transient shorter than one cycle may be missed or under-counted.
+
+        ``dispatch_soc_pct`` (#5361) is the SoC read right before the dispatch;
+        when given, a financial level above it is lowered to floor(SoC) before
+        it is judged or written, unless ``planned_charge_target`` (the plan's
+        charge target) covers the level. ``None`` keeps the level as decided.
         """
         self._ceiling_kw = ceiling_kw
         self._fold_post_write_sample(now, battery_power_kw, grid_export_kw)
@@ -1168,6 +1287,13 @@ class BackupReserveWriter:
         target = self.target_pct
         if target is None or self.mismatch:
             return
+        if fin_wins and dispatch_soc_pct is not None:
+            clamped = clamp_financial_level_to_soc(
+                target, dispatch_soc_pct, planned_charge_target, emergency
+            )
+            if clamped != target:
+                target = self.target_pct = clamped
+                self._fin_capped = True
         reference = self._reference_level(ledger)
         if self.armed and reference is None:
             return  # no fresh read-back: read first, never write blind
@@ -1203,7 +1329,11 @@ class BackupReserveWriter:
                 KIND_FINANCIAL_REASSERT,
             ):
                 self.note_hold_skip(
-                    held, self._financial_until_iso(), day, self._write_benefit_eur
+                    held,
+                    self._financial_until_iso(),
+                    day,
+                    self._write_benefit_eur,
+                    now_iso=now_iso,
                 )
             self.last_decision_reason = f"{DECISION_HELD_BACK}:{held}"
             self.pending_pct = target
@@ -1587,6 +1717,7 @@ class BackupReserveWriter:
         window: str | None,
         day: str,
         benefit_eur: float | None = None,
+        now_iso: str | None = None,
     ) -> None:
         """Count a skipped hold raise once per ``(reason, window)`` today.
 
@@ -1598,23 +1729,44 @@ class BackupReserveWriter:
             self._counted_day = day
             self._counted_skips.clear()
             self._unprotected_holds = []
+            self._valuable_hold_since = None
         key = (reason, window)
         if key in self._counted_skips:
             return
         self._counted_skips.add(key)
+        loss: float | None = None
+        loss_reason: str | None = "benefit_unknown"
+        if (
+            isinstance(benefit_eur, (int, float))
+            and not isinstance(benefit_eur, bool)
+            and math.isfinite(benefit_eur)
+        ):
+            if benefit_eur > 0:
+                # Four decimals: a small loss must not round to a false 0.
+                loss = round(float(benefit_eur), 4)
+                loss_reason = None
+            else:
+                loss_reason = "benefit_not_positive"
         self._unprotected_holds.append(
             {
                 "reason": reason,
                 "window_until": window,
-                "estimated_loss_eur": (
-                    round(float(benefit_eur), 2)
-                    if isinstance(benefit_eur, (int, float))
-                    and not isinstance(benefit_eur, bool)
-                    else None
-                ),
+                "estimated_loss_eur": loss,
+                "estimated_loss_reason": loss_reason,
             }
         )
         del self._unprotected_holds[:-UNPROTECTED_HOLDS_MAX]
+        if now_iso is not None:
+            # Display only: the start of the current unprotected valuable hold.
+            _, kept = derive_unprotected_valuable_hold(
+                self._unprotected_holds[:-1], now_iso, self._valuable_hold_since
+            )
+            self._valuable_hold_since = kept
+            _, current = derive_unprotected_valuable_hold(
+                self._unprotected_holds, now_iso, now_iso
+            )
+            if self._valuable_hold_since is None:
+                self._valuable_hold_since = current
         self.skips_unsaved = True
         skips = self._real.hold_skips_today
         skips[reason] = skips.get(reason, 0) + 1
@@ -1645,15 +1797,25 @@ class BackupReserveWriter:
             < _financial_plan_slots(self.charge_ahead, self.protects_charge)
         )
 
-    def financial_raise_allowed(self, worthy: bool, now_ts: float) -> bool:
+    def financial_raise_allowed(
+        self, worthy: bool, now_ts: float, meets_day_hold_rule: bool = True
+    ) -> bool:
         """Whether a financial raise passes the caps, last slot included.
 
         Like ``financial_hold_available``, but a hold that is not ``worthy``
         may not take the last plan slot. ``now_ts`` is unused for the budget
         (the interval is not part of it) and kept for call symmetry.
+
+        #5364: with ``slot_protection`` and a planned day-long hold
+        (``day_hold_planned``), a raise that is not itself a day-long hold
+        (``meets_day_hold_rule`` False) counts as not worthy for the last slot,
+        even when it protects a charge. Without a planned day-long hold the
+        result is unchanged.
         """
         if not self.financial_hold_available:
             return False
+        if self.slot_protection and self.day_hold_planned and not meets_day_hold_rule:
+            worthy = False
         if worthy:
             return True
         slots = _financial_plan_slots(self.charge_ahead, self.protects_charge)
@@ -1820,8 +1982,20 @@ class BackupReserveWriter:
             "seconds_above_ceiling": round(self._ppw_above_s, 3),
         }
 
-    def snapshot(self, now: float | None = None) -> dict[str, Any]:
+    def snapshot(
+        self, now: float | None = None, now_iso: str | None = None
+    ) -> dict[str, Any]:
         """The ``backup_reserve`` diagnostics block (no entity ids, no secrets)."""
+        holds = (
+            [dict(e) for e in self._unprotected_holds]
+            if self._counted_day == self._real.day
+            else []
+        )
+        valuable, self._valuable_hold_since = derive_unprotected_valuable_hold(
+            holds,
+            now_iso if now_iso is not None else datetime.now(UTC).isoformat(),
+            self._valuable_hold_since,
+        )
         ref = now if now is not None else self._now
         # Clamp at 0: the read-only refresh runs between steps and stamps
         # ``_readback_at`` later than the last step's ``_now``. The inverter
@@ -1878,16 +2052,20 @@ class BackupReserveWriter:
             "financial_writes_remaining": self.financial_writes_remaining,
             "financial_slots_reserved": FINANCIAL_RESTORE_RESERVED_WRITES,
             "financial_charge_slots_reserved": FINANCIAL_CHARGE_PROTECT_WRITES,
+            "financial_charge_ahead": self.charge_ahead,
+            "financial_protects_charge": self.protects_charge,
+            "slot_protection": self.slot_protection,
+            "day_hold_planned": self.day_hold_planned,
+            "financial_plan_slots": _financial_plan_slots(
+                self.charge_ahead, self.protects_charge
+            ),
             "write_log_today": [dict(e) for e in self._real.write_log],
             "financial_write_summary": {
                 "low_benefit_writes": self._real.low_benefit_writes_today,
                 "hold_skips": dict(self._real.hold_skips_today),
-                "unprotected_holds": (
-                    [dict(e) for e in self._unprotected_holds]
-                    if self._counted_day == self._real.day
-                    else []
-                ),
+                "unprotected_holds": holds,
             },
+            "unprotected_valuable_hold": valuable,
             "last_hold_benefit": (
                 dict(self.last_hold_benefit)
                 if self.last_hold_benefit is not None

@@ -17,6 +17,7 @@ from custom_components.alpha_ems_manager import async_remove_entry
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.ems.insight import day_history
 from custom_components.alpha_ems_manager.ems_finance_day_store import FinanceDayStore
+from custom_components.alpha_ems_manager.ems_runtime import missed as missed_mod
 
 ENTRY = "entry1"
 KEY = f"alpha_ems_manager.{ENTRY}.finance_days"
@@ -618,6 +619,7 @@ async def test_shutdown_flushes_finance_despite_failures() -> None:
         evidence_store=SimpleNamespace(async_flush=AsyncMock(side_effect=OSError)),
         history=SimpleNamespace(async_save_now=AsyncMock(side_effect=order.append)),
         finance_day_store=finance,
+        plan_execution_hold_store=None,
     )
     await AlphaEmsCoordinator.async_shutdown_store(coord)
     assert order[0] == "finance"
@@ -2340,3 +2342,342 @@ async def test_export_revenue_reason_survives_put_row(hass: HomeAssistant) -> No
     assert got is not None
     assert got["export_revenue_eur"] is None
     assert got["reasons"]["export_revenue_eur"] == "no_prices"
+
+
+def _sealed_without_split(store: FinanceDayStore, day: date) -> Any:
+    """Seal ``day`` while the regret split is still missing (``{}`` + reason)."""
+    fake = _fake_coordinator(day, store)
+    AlphaEmsCoordinator._seal_finance_row(fake, day, None, None)
+    row = store.get_row(day.isoformat())
+    assert row["fault_causes"] == {}
+    assert row["reasons"]["fault_causes"] == "split_unavailable"
+    return fake
+
+
+def _add_split(coord: Any, day: date) -> None:
+    sections = coord.evidence_store.get_day(day.isoformat())
+    sections["regret"].update(
+        {
+            "split": "computed",
+            "quarters": {"10:00": {"execution": 0.5}, "10:15": {"execution": -0.2}},
+        }
+    )
+    sections["execution"] = {
+        "quarters": {
+            "10:00": {"execution_gap": "not_commanded"},
+            "10:15": {"execution_gap": "hold_leak"},
+            "10:30": {"execution_gap": None},
+        }
+    }
+
+
+async def test_ac1_sealed_row_gets_fault_causes_once_the_split_exists(
+    hass: HomeAssistant,
+) -> None:
+    day = date(2026, 6, 3)
+    store = await _restart(hass)
+    coord = _sealed_without_split(store, day)
+    _add_split(coord, day)
+    assert missed_mod.apply_fault_causes(coord, day) is True
+    row = store.get_row("2026-06-03")
+    assert row["fault_causes"] == {"not_commanded": 0.5, "hold_leak": -0.2}
+    assert "fault_causes" not in row["reasons"]
+
+
+async def test_ac2_non_empty_causes_are_never_overwritten(
+    hass: HomeAssistant,
+) -> None:
+    day = date(2026, 6, 3)
+    store = await _restart(hass)
+    coord = _sealed_without_split(store, day)
+    store._days["2026-06-03"]["fault_causes"] = {"not_executed": 1.0}
+    _add_split(coord, day)
+    assert missed_mod.apply_fault_causes(coord, day) is False
+    assert store.get_row("2026-06-03")["fault_causes"] == {"not_executed": 1.0}
+    assert store.complete_fault_causes("2026-06-03", {"hold_leak": 9.0}) is False
+
+
+async def test_ac3_unavailable_split_leaves_the_row_unchanged(
+    hass: HomeAssistant,
+) -> None:
+    day = date(2026, 6, 3)
+    store = await _restart(hass)
+    coord = _sealed_without_split(store, day)
+    before = copy.deepcopy(store.get_row("2026-06-03"))
+    assert missed_mod.apply_fault_causes(coord, day) is False
+    coord.evidence_store = SimpleNamespace(get_day=lambda d: None)  # pruned
+    assert missed_mod.apply_fault_causes(coord, day) is False
+    assert store.get_row("2026-06-03") == before
+    assert before["reasons"]["fault_causes"] == "split_unavailable"
+    assert store.complete_fault_causes("2026-06-03", {}, "split_unavailable") is False
+
+
+async def test_ac4_a_day_without_gap_codes_leaves_the_row_unchanged(
+    hass: HomeAssistant,
+) -> None:
+    day = date(2026, 6, 3)
+    store = await _restart(hass)
+    coord = _sealed_without_split(store, day)
+    sections = coord.evidence_store.get_day(day.isoformat())
+    sections["regret"].update({"split": "computed", "quarters": {}})
+    sections["execution"] = {"quarters": {"10:00": {"execution_gap": None}}}
+    before = copy.deepcopy(store.get_row("2026-06-03"))
+    assert missed_mod.apply_fault_causes(coord, day) is False
+    assert store.get_row("2026-06-03") == before
+
+
+async def test_ac5_both_orders_seal_before_regret_and_regret_before_seal(
+    hass: HomeAssistant,
+) -> None:
+    # Seal first, regret later: the repair pass completes the row.
+    day = date(2026, 6, 3)
+    store = await _restart(hass)
+    coord = _sealed_without_split(store, day)
+    _add_split(coord, day)
+    assert missed_mod.complete_finance_row(coord, day) is True
+    assert store.get_row("2026-06-03")["fault_causes"] == {
+        "not_commanded": 0.5,
+        "hold_leak": -0.2,
+    }
+    assert "fault_causes" not in store.get_row("2026-06-03")["reasons"]
+
+    # Regret first, seal later: the seal path itself writes the causes.
+    other = date(2026, 6, 4)
+    fake = _fake_coordinator(other, store)
+    _add_split(fake, other)
+    AlphaEmsCoordinator._seal_finance_row(fake, other, None, None)
+    row = store.get_row("2026-06-04")
+    assert row["fault_causes"] == {"not_commanded": 0.5, "hold_leak": -0.2}
+    assert "fault_causes" not in row["reasons"]
+
+
+async def test_seal_path_calls_apply_fault_causes_after_the_split(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    """The seal path reaches ``apply_fault_causes`` (call-site pin)."""
+    calls: list[str] = []
+    real = missed_mod.apply_fault_causes
+    monkeypatch.setattr(
+        missed_mod,
+        "apply_fault_causes",
+        lambda c, d: (calls.append(d), real(c, d))[1],
+    )
+    day = date(2026, 6, 5)
+    store = await _restart(hass)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(day, store), day, None, None
+    )
+    assert calls == ["2026-06-05"]
+
+
+async def test_ac6_completed_causes_survive_save_and_load(
+    hass: HomeAssistant,
+) -> None:
+    day = date(2026, 6, 3)
+    store = await _restart(hass)
+    coord = _sealed_without_split(store, day)
+    _add_split(coord, day)
+    assert missed_mod.apply_fault_causes(coord, day)
+    # Unknown codes and non-finite values never get in.
+    assert store.complete_fault_causes("2026-06-03", {"bogus": 1.0}) is False
+    await store.async_flush()
+    again = await _restart(hass)
+    row = again.get_row("2026-06-03")
+    assert row["fault_causes"] == {"not_commanded": 0.5, "hold_leak": -0.2}
+    assert "fault_causes" not in row["reasons"]
+
+
+async def test_complete_fault_causes_guards(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    assert store.complete_fault_causes("2026-06-09", {"hold_leak": 1.0}) is False
+    store.put_row("2026-06-01", _row("2026-06-01"))
+    store._days["2026-06-01"]["fault_causes"] = {}
+    store._days["2026-06-01"]["reasons"] = {"fault_causes": "split_unavailable"}
+    assert (
+        store.complete_fault_causes("2026-06-01", {"hold_leak": float("nan")}) is False
+    )
+    store._read_only = True
+    assert store.complete_fault_causes("2026-06-01", {"hold_leak": 1.0}) is False
+    store._read_only = False
+    assert store.complete_fault_causes("2026-06-01", {"hold_leak": 1.0}) is True
+    assert store.get_row("2026-06-01")["fault_causes"] == {"hold_leak": 1.0}
+
+
+def _overlay_entries():
+    from custom_components.alpha_ems_manager.ems.insight import correction_overlay
+
+    overlay, _ = correction_overlay.parse_entries(
+        [
+            {
+                "day": "2026-06-01",
+                "field": "demo_field",
+                "corrected": 1.0,
+                "original": 2.0,
+                "basis": "calculated",
+                "reason": "synthetic",
+            }
+        ]
+    )
+    return overlay
+
+
+async def test_overlay_is_stored_apart_and_rows_stay_raw(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = await _restart(hass)
+    assert store.put_row("2026-06-01", _row("2026-06-01", 1))
+    raw_before = copy.deepcopy(store.get_row("2026-06-01"))
+    assert store.set_overlay(_overlay_entries())
+    await store.async_flush()
+    doc = hass_storage[KEY]["data"]
+    assert doc["overlay"][0]["field"] == "demo_field"
+    assert "demo_field" not in doc["days"]["2026-06-01"]
+    again = await _restart(hass)
+    assert again.overlay == _overlay_entries()
+    assert again.get_row("2026-06-01") == raw_before
+
+
+async def test_document_without_overlay_key_upgrades_with_rows_unchanged(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    row = _row("2026-06-01", 1)
+    hass_storage[KEY] = {
+        "version": 3,
+        "minor_version": 1,
+        "key": KEY,
+        "data": {"days": {"2026-06-01": copy.deepcopy(row)}},
+    }
+    store = await _restart(hass)
+    assert store.overlay == {} and not store.read_only
+    assert store.get_row("2026-06-01") == row
+    store.set_overlay(_overlay_entries())
+    await store.async_flush()
+    assert hass_storage[KEY]["data"]["days"]["2026-06-01"] == row
+
+
+async def test_unusable_overlay_key_is_ignored(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[KEY] = {
+        "version": 3,
+        "minor_version": 1,
+        "key": KEY,
+        "data": {"days": {}, "overlay": "garbage"},
+    }
+    store = await _restart(hass)
+    assert store.overlay == {} and not store.read_only
+
+
+async def test_shutdown_persists_loaded_overlay_through_finance_store() -> None:
+    finance = SimpleNamespace(
+        async_flush=AsyncMock(), set_overlay=MagicMock(return_value=True)
+    )
+    overlay = _overlay_entries()
+    coord = SimpleNamespace(
+        _cancel_arm_observation=MagicMock(),
+        _capture_open_integration=MagicMock(),
+        store=SimpleNamespace(async_save_now=AsyncMock()),
+        runtime_store=SimpleNamespace(async_flush=AsyncMock()),
+        evidence_store=SimpleNamespace(async_flush=AsyncMock()),
+        history=SimpleNamespace(async_save_now=AsyncMock()),
+        finance_day_store=finance,
+        plan_execution_hold_store=None,
+        correction_overlay=overlay,
+    )
+    await AlphaEmsCoordinator.async_shutdown_store(coord)
+    finance.set_overlay.assert_called_once_with(overlay)
+    finance.async_flush.assert_awaited_once()
+    # An empty overlay (no file) never overwrites a stored one.
+    finance.set_overlay.reset_mock()
+    coord.correction_overlay = {}
+    await AlphaEmsCoordinator.async_shutdown_store(coord)
+    finance.set_overlay.assert_not_called()
+
+
+async def test_setup_loads_overlay_in_background_missing_file_one_reason(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    await hass.async_block_till_done()
+    coordinator = setup_integration.runtime_data
+    assert coordinator.correction_overlay == {}
+    assert coordinator.correction_overlay_reasons == ["overlay_file_missing"]
+
+
+async def test_seal_row_boiler_kwh_by_kind_through_the_seal(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    """The seal stores the split from the tracker's windows; old days load None."""
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager import coordinator as mod
+    from custom_components.alpha_ems_manager.diagnostics import _boiler_settlement_7d
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    start = dt_util.as_utc(dt_util.start_of_local_day(day))
+    kwh = [0.0] * 96
+    kwh[0], kwh[1] = 0.125, 0.5  # heat pump, element-level power
+    kwh[8] = 0.5  # element-level power inside the legionella window
+    record = SimpleNamespace(interval_count=96, role_kwh={"boiler": kwh})
+    coord = _fake_coordinator_with_prices(day, store, [0.2] * 96)
+    coord.legionella_tracker = SimpleNamespace(
+        windows=[
+            {
+                "start": (start + timedelta(minutes=120)).isoformat(),
+                "end": (start + timedelta(minutes=135)).isoformat(),
+            }
+        ]
+    )
+    AlphaEmsCoordinator._seal_finance_row(coord, day, record, None)
+    row = store.get_row("2026-06-01")
+    kinds = row["boiler_kwh_by_kind"]
+    assert kinds["legionella"] == pytest.approx(0.5)
+    assert kinds["heat_pump"] == pytest.approx(0.125)
+    assert kinds["element"] == pytest.approx(0.5)
+    assert sum(kinds.values()) == pytest.approx(row["boiler_kwh"])
+    block = _boiler_settlement_7d(SimpleNamespace(finance_day_store=store))
+    assert block["days"][-1]["kwh_by_kind"]["legionella"] == pytest.approx(0.5)
+
+    # A day sealed without a boiler series stores None, and diagnostics shows None.
+    other = date(2026, 6, 2)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(other, store), other, None, None
+    )
+    assert store.get_row("2026-06-02")["boiler_kwh_by_kind"] is None
+    block = _boiler_settlement_7d(SimpleNamespace(finance_day_store=store))
+    assert block["days"][-1]["kwh_by_kind"] is None
+
+
+async def test_seal_row_records_deviation_in_learning_journal(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    """The real seal call site writes one deviation line, once per sealed day."""
+    from functools import partial
+
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    lines: list[dict[str, Any]] = []
+
+    def append_line(category: str, item: str, **kw: Any) -> bool:
+        lines.append({"category": category, "item": item, **kw})
+        return True
+
+    coord = _fake_coordinator(day, store)
+    coord.learning_journal_store = SimpleNamespace(
+        lines=lambda: list(lines), append_line=append_line
+    )
+    coord.decision_day_store = SimpleNamespace(
+        get_row=lambda d: {"gap_counts": {"early_stop": 2}}
+    )
+    coord._journal_deviations = partial(AlphaEmsCoordinator._journal_deviations, coord)
+    AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+    AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+    assert [(x["category"], x["item"]) for x in lines] == [
+        ("deviation", "2026-06-01:early_stop:not_executed")
+    ]
+    assert lines[0]["new_value"]["class"] == "execution_error"
+    assert lines[0]["status"] == "shadow"

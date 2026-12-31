@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from custom_components.alpha_ems_manager.dashboard import generator as gen
@@ -75,6 +77,9 @@ def test_section_mapping_and_explanations(lang: str) -> None:
     # One table of seven period columns per section, no shared total row.
     for section in (realised, theoretical):
         header = next(ln for ln in section.splitlines() if ln.startswith("| |"))
+        # The since-start header carries the first data day as a template; its
+        # filters ("| string", "| length") are not column separators.
+        header = re.sub(r"\{[{%].*?[}%]\}", "", header)
         assert header.count("|") == len(SCOPES) + 2
 
 

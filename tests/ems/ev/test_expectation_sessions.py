@@ -157,3 +157,88 @@ def test_window_zero_available_skipped_in_fraction():
     r = _run(s)
     assert r.mean_used_fraction == pytest.approx(0.5)
     assert r.window_samples == len(base)
+
+
+# --- #5205: low-confidence variant from LEARN_MIN_SESSIONS sessions ----------
+
+
+def _few(n):
+    return [_s(TODAY - timedelta(days=3 + 7 * i), 12.0, hour=7 + i) for i in range(n)]
+
+
+@pytest.mark.parametrize("n", [0, 1, 2])
+def test_ac5_low_confidence_below_three_is_zero_too_few(n):
+    r = ex.session_expectation_low_confidence(_few(n), TODAY + timedelta(days=1), TODAY)
+    assert r.kwh == 0.0 and r.reason == ex.REASON_FEW_SESSIONS
+
+
+@pytest.mark.parametrize(("n", "pct"), [(3, 12), (4, 17), (5, 21)])
+def test_ac2_ac3_low_confidence_reason_and_confidence(n, pct):
+    # _few() sessions all start on a Sunday; TODAY + 4 days is a Sunday too.
+    r = ex.session_expectation_low_confidence(_few(n), TODAY + timedelta(days=4), TODAY)
+    assert r.reason == ex.REASON_FEW_SESSIONS_LOW_CONFIDENCE
+    assert ex.LOW_CONFIDENCE_FULL_SESSIONS == 24
+    assert r.confidence_percent == pct == round(100 * n / 24)
+    assert r.kwh > 0.0
+
+
+@pytest.mark.parametrize("n", [6, 10])
+def test_ac3_low_confidence_from_six_equals_session_expectation(n):
+    day = TODAY + timedelta(days=1)
+    s = _few(n)
+    assert ex.session_expectation_low_confidence(s, day, TODAY) == (
+        ex.session_expectation(s, day, TODAY)
+    )
+    assert ex.session_expectation(s, day, TODAY).confidence_percent == round(
+        100 * min(1, n / 24)
+    )
+
+
+def test_ac3_confidence_joins_existing_value_at_six():
+    assert round(100 * 5 / 24) < round(100 * min(1, ex.MIN_SESSIONS / 24)) == 25
+
+
+def test_ac7_session_expectation_unchanged_with_four_sessions():
+    r = ex.session_expectation(_few(4), TODAY + timedelta(days=1), TODAY)
+    assert r.kwh == 0.0 and r.reason == ex.REASON_FEW_SESSIONS
+    assert ex.MIN_SESSIONS == 6
+
+
+def test_ac7_learned_ev_kwh_unchanged_with_four_sessions():
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
+
+    c = SimpleNamespace(ev_sessions=_few(4))
+    now = datetime(2026, 6, 10, 12, 0)
+    assert ShadowRunner._learned_ev_kwh(c, now) == 0.0
+
+
+def test_ac4_day_parts_sum_to_state_from_start_hour_weights():
+    sessions = [
+        _s(TODAY - timedelta(days=3 + 7 * i), 12.0, hour=h)
+        for i, h in enumerate((2, 8, 20, 21))
+    ]
+    day = TODAY + timedelta(days=4)  # a Sunday, like the sessions
+    r = ex.session_expectation_low_confidence(sessions, day, TODAY)
+    parts = ex.day_part_kwh(r.kwh, r.start_hour_weights)
+    assert list(parts) == ["night", "morning", "afternoon", "evening"]
+    assert r.kwh > 0.0
+    assert parts["afternoon"] == 0.0
+    assert parts["evening"] == pytest.approx(2 * parts["night"], abs=1e-3)
+    assert sum(parts.values()) == pytest.approx(round(r.kwh, 2), abs=0.01)
+
+
+def test_day_part_kwh_unusable_weights_give_none():
+    assert ex.day_part_kwh(5.0, ()) is None
+    assert ex.day_part_kwh(5.0, (0.0,) * 24) is None
+
+
+def test_ac6_todays_session_never_feeds_tomorrow():
+    sessions = [*_few(3), _s(TODAY, 30.0)]
+    tomorrow = TODAY + timedelta(days=1)
+    assert ex.sessions_in_window(sessions, tomorrow, TODAY) == 3
+    assert ex.sessions_in_window(sessions, TODAY, TODAY) == 3
+    only_today = [_s(TODAY, 30.0)] * 3
+    r = ex.session_expectation_low_confidence(only_today, tomorrow, TODAY)
+    assert r.kwh == 0.0 and r.reason == ex.REASON_FEW_SESSIONS

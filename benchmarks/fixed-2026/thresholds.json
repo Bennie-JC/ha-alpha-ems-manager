@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "status": "proposed",
+  "note": "Starting values proposed, owner decision pending. A deterioration (in the direction of scripts/benchmark_trend.py FIGURE_DIRECTION) of more than max_deterioration, in the unit of the figure, blocks unless the release notes hold 'Benchmark: <figure> accepted <reason>'.",
+  "thresholds": {
+    "eur_per_year": {
+      "max_deterioration": 50,
+      "status": "proposed"
+    },
+    "cycles": {
+      "max_deterioration": 30,
+      "status": "proposed"
+    },
+    "wear_eur": {
+      "max_deterioration": 20,
+      "status": "proposed"
+    },
+    "net_before_wear_eur_per_year": {
+      "max_deterioration": 50,
+      "status": "proposed"
+    },
+    "dc_kwh_charged": {
+      "max_deterioration": 500,
+      "status": "proposed"
+    },
+    "dc_kwh_discharged": {
+      "max_deterioration": 500,
+      "status": "proposed"
+    },
+    "runtime_s": {
+      "max_deterioration": 60,
+      "status": "proposed"
+    },
+    "missed_eur_by_cause.<cause>": {
+      "max_deterioration": 20,
+      "status": "proposed"
+    },
+    "forecast_mae_by_horizon.<forecast>_<lead_bucket>_mae": {
+      "max_deterioration": 0.1,
+      "status": "proposed"
+    },
+    "learning.<item>_effect_eur": {
+      "max_deterioration": 20,
+      "status": "proposed"
+    },
+    "learning.<item>_degradation": {
+      "max_deterioration": 0.05,
+      "status": "proposed"
+    },
+    "levels.theoretical_eur_per_year": {
+      "max_deterioration": 50,
+      "status": "proposed"
+    },
+    "levels.simulated_eur_per_year": {
+      "max_deterioration": 50,
+      "status": "proposed"
+    },
+    "levels.realised_eur_per_year": {
+      "max_deterioration": 50,
+      "status": "proposed"
+    },
+    "levels.gap_theoretical_simulated_eur": {
+      "max_deterioration": 25,
+      "status": "proposed"
+    },
+    "levels.gap_simulated_realised_eur": {
+      "max_deterioration": 25,
+      "status": "proposed"
+    }
+  }
+}

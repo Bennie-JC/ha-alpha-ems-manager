@@ -36,6 +36,7 @@ def test_windows_match_hand_calculation():
         "wape_pct": None,
         "days": 1,
         "span_days": 1,
+        "days_excluded_other_basis": 0,
     }  # latest day only
     # 7 d: (1*10 + 3*30) / 40 = 2.5 ; bias (10*10 - 10*30) / 40 = -5
     assert s["7d"]["mae"] == pytest.approx(2.5)
@@ -117,6 +118,7 @@ def test_score_is_used_as_given_not_recomputed():
         "wape_pct": None,
         "days": 1,
         "span_days": 1,
+        "days_excluded_other_basis": 0,
     }
 
 
@@ -456,3 +458,113 @@ def test_flex_note_is_exact_and_factor_stays_one():
     plain = BiasCorrectionState().diagnostics(date(2026, 1, 1))
     assert plain["load"]["reason"] == "below_minimum_evidence"
     assert "note" not in plain["load"]
+
+
+# --- basis tag per day (P-2635) ---------------------------------------------
+
+
+def _mixed(basis_new="flex_v2"):
+    """3 legacy days (bias +50) then 4 tagged days (bias -10), ending at NOW."""
+    t = ErrorTrend()
+    for back in range(6, 3, -1):
+        t.record("load", "a", NOW - timedelta(days=back), fs(2.0, 50.0, n=10))
+    for back in range(3, -1, -1):
+        t.record(
+            "load", "a", NOW - timedelta(days=back), fs(1.0, -10.0, n=10), basis_new
+        )
+    return t
+
+
+def test_tag_is_stored_per_day_and_untagged_reads_as_legacy():
+    t = ErrorTrend()
+    t.record("load", "a", NOW, fs(1.0), basis="flex_v2")
+    t.record("load", "a", NOW - timedelta(days=1), fs(1.0))
+    assert t.to_dict()["basis"] == {"load": {"a": {"2026-03-18": "flex_v2"}}}
+    # newest day is flex_v2, so the untagged (legacy) day is excluded
+    assert t.summary(NOW)["quantities"]["load"]["a"]["7d"]["days"] == 1
+    assert (
+        t.summary(NOW)["quantities"]["load"]["a"]["7d"]["days_excluded_other_basis"]
+        == 1
+    )
+
+
+def test_payload_without_basis_loads_as_legacy_with_v1():
+    t = ErrorTrend()
+    t.record("load", "a", NOW, fs(1.0))
+    raw = t.to_dict()
+    assert raw["v"] == 1 and "basis" not in raw
+    back = ErrorTrend.from_dict(json.loads(json.dumps(raw)))
+    view = back.summary(NOW)["quantities"]["load"]["a"]["7d"]
+    assert view["days"] == 1 and view["days_excluded_other_basis"] == 0
+    back.record("load", "a", NOW + timedelta(days=1), fs(1.0), basis="x")
+    assert (
+        back.summary(NOW + timedelta(days=1))["quantities"]["load"]["a"]["7d"][
+            "days_excluded_other_basis"
+        ]
+        == 1
+    )
+
+
+def test_previous_reader_gate_ignores_basis_key_and_windows_match():
+    t = _mixed()
+    raw = json.loads(json.dumps(t.to_dict()))
+    assert raw["v"] == 1 and "basis" in raw
+    stripped = {k: v for k, v in raw.items() if k != "basis"}
+    old = ErrorTrend.from_dict(stripped)  # the unchanged v == 1 gate
+    assert old.to_dict()["data"] == raw["data"]  # days and weeks intact
+    # without the tags every day is legacy: windows pool all seven days
+    assert old.summary(NOW)["quantities"]["load"]["a"]["7d"]["days"] == 7
+    assert (
+        old.summary(NOW)["quantities"]["load"]["a"]["weekly"]
+        == t.summary(NOW)["quantities"]["load"]["a"]["weekly"]
+    )
+
+
+def test_seven_day_view_uses_only_the_current_basis():
+    s = _mixed().summary(NOW)["quantities"]["load"]["a"]
+    only = ErrorTrend()
+    for back in range(3, -1, -1):
+        only.record("load", "a", NOW - timedelta(days=back), fs(1.0, -10.0, n=10))
+    ref = only.summary(NOW)["quantities"]["load"]["a"]["7d"]
+    assert s["7d"]["mae"] == pytest.approx(ref["mae"])
+    assert s["7d"]["bias_pct"] == pytest.approx(ref["bias_pct"]) == -10.0
+    assert s["7d"]["n"] == ref["n"] == 40
+    assert s["7d"]["days"] == 4 and s["7d"]["days_excluded_other_basis"] == 3
+    assert s["30d"]["days_excluded_other_basis"] == 3
+    assert s["24h"]["days_excluded_other_basis"] == 0
+
+
+def test_round_trip_keeps_tags_and_malformed_basis_keeps_data():
+    t = _mixed()
+    raw = json.loads(json.dumps(t.to_dict()))
+    assert ErrorTrend.from_dict(raw).to_dict() == t.to_dict()
+    for bad in (
+        "junk",
+        {"load": {"a": {"2026-03-18": 5}}},
+        {"load": {"a": {"not-a-day": "x"}}},
+        {"load": {"a": 7}},
+    ):
+        broken = {**raw, "basis": bad}
+        back = ErrorTrend.from_dict(broken)
+        assert back.to_dict()["data"] == raw["data"]
+        assert "basis" not in back.to_dict()
+
+
+def test_weekly_list_is_the_same_with_and_without_tags():
+    tagged = _mixed().summary(NOW)["quantities"]["load"]["a"]["weekly"]
+    plain = ErrorTrend()
+    for back in range(6, 3, -1):
+        plain.record("load", "a", NOW - timedelta(days=back), fs(2.0, 50.0, n=10))
+    for back in range(3, -1, -1):
+        plain.record("load", "a", NOW - timedelta(days=back), fs(1.0, -10.0, n=10))
+    assert tagged == plain.summary(NOW)["quantities"]["load"]["a"]["weekly"]
+
+
+def test_tags_are_pruned_with_their_days():
+    t = ErrorTrend()
+    for back in range(MAX_DAYS + 5):
+        t.record("load", "a", NOW - timedelta(days=back), fs(1.0), basis="b")
+    assert len(t.to_dict()["basis"]["load"]["a"]) == MAX_DAYS
+    assert set(t.to_dict()["basis"]["load"]["a"]) == set(
+        t.to_dict()["data"]["load"]["a"]["days"]
+    )

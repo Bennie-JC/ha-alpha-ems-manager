@@ -23,6 +23,7 @@ from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
     ev_discharge_quarters,
     execution_entry,
     history_entry,
+    merge_allocation_quarter,
     merge_quarter,
     missing_history_rows,
     no_plan_history_entry,
@@ -226,6 +227,8 @@ HISTORY_FIELDS = {
     "planned_action",
     "first_planned_action",
     "plan_solve_count",
+    "lp_row_action",
+    "lp_row_kwh",
     "planned_battery_kw",
     "planned_battery_kwh",
     "price",
@@ -1126,3 +1129,83 @@ def test_history_entry_without_a_record_has_null_first_action_and_count() -> Non
     row = history_entry(_trace())
     assert row["first_planned_action"] is None
     assert row["plan_solve_count"] is None
+
+
+def test_history_entry_carries_the_lp_row_fields_real_and_default() -> None:
+    row = history_entry(_trace(lp_row_action="self_consume", lp_row_kwh=-0.4))
+    assert row["lp_row_action"] == "self_consume"
+    assert row["lp_row_kwh"] == -0.4
+    plain = history_entry(_trace())
+    assert plain["lp_row_action"] is None
+    assert plain["lp_row_kwh"] is None
+
+
+def _alloc(reason, grid=None):
+    return {
+        "grid_charge_kwh": grid,
+        "pv_charge_kwh": None,
+        "battery_to_grid_kwh": None,
+        "battery_to_house_kwh": None,
+        "reason": reason,
+    }
+
+
+def test_merge_allocation_new_record_replaces_reasonless_legacy_entry() -> None:
+    existing = {"quarters": {"10:00": _alloc(None)}}
+    merged = merge_allocation_quarter(existing, "10:00", _alloc("unknown_flow"))
+    assert merged["quarters"]["10:00"]["reason"] == "unknown_flow"
+
+
+def test_merge_allocation_never_drops_a_reason() -> None:
+    cases = [
+        (_alloc("a", grid=1.0), _alloc("b")),  # figures kept, reason-only ignored
+        (_alloc("a"), _alloc("b")),
+        (_alloc("a"), _alloc("b", grid=2.0)),
+        (_alloc(None), _alloc("b")),
+    ]
+    for old, new in cases:
+        merged = merge_allocation_quarter({"quarters": {"10:00": old}}, "10:00", new)
+        if old["reason"] or new["reason"]:
+            assert merged["quarters"]["10:00"]["reason"], (old, new)
+    kept = merge_allocation_quarter(
+        {"quarters": {"10:00": _alloc("a", grid=1.0)}}, "10:00", _alloc("b")
+    )
+    assert kept["quarters"]["10:00"]["reason"] == "a"
+
+
+def _loss_entry(loss, reason, grid=None):
+    return {**_alloc(reason, grid=grid), "loss_dc_kwh": loss}
+
+
+def test_ensure_reason_adds_reason_missing_when_loss_and_reason_unknown() -> None:
+    from custom_components.alpha_ems_manager.ems.insight import (
+        battery_flow_allocation as bfa,
+    )
+
+    REASON_MISSING, ensure_reason = bfa.REASON_MISSING, bfa.ensure_reason
+
+    bare = _loss_entry(None, None)
+    assert ensure_reason(bare)["reason"] == REASON_MISSING == "reason_missing"
+    assert bare["reason"] is None  # input is not mutated
+    assert ensure_reason(_loss_entry(None, "  "))["reason"] == "reason_missing"
+    assert ensure_reason(_loss_entry(float("nan"), ""))["reason"] == "reason_missing"
+    no_key = {"grid_charge_kwh": 1.0}  # pre-loss record: left to the reader
+    assert ensure_reason(no_key) is no_key
+    for same in (_loss_entry(0.2, None), _loss_entry(None, "unknown_flow")):
+        assert ensure_reason(same) is same
+
+
+def test_merge_allocation_never_stores_unknown_loss_without_reason() -> None:
+    for entry in (
+        _loss_entry(None, None, grid=1.0),  # metered record, reason lost
+        _loss_entry(None, "", grid=None),  # reason-only / charge_only record
+        {**_alloc(None), "loss_dc_kwh": None},  # unknown_flow, reason cleared
+    ):
+        stored = merge_allocation_quarter(None, "10:00", entry)["quarters"]["10:00"]
+        assert stored["reason"] == "reason_missing", entry
+    # a reasonless reason-only record still never replaces a figured record
+    figured = _loss_entry(0.1, None, grid=1.0)
+    kept = merge_allocation_quarter(
+        {"quarters": {"10:00": figured}}, "10:00", _loss_entry(None, None)
+    )
+    assert kept["quarters"]["10:00"] == figured

@@ -64,30 +64,39 @@ def hold_run_value_cumulative_eur(problem: Problem, plan: PlanResult) -> float |
     order and not an LP re-solve); each takes ``min(import_kwh, remaining)``.
     A quarter earns ``d * spread`` clamped at 0.
 
+    Each quarter is also capped by its own deliverable energy (the same cap
+    ``hold_value_eur`` uses, from its own END-of-step SoC and floor), so a run
+    whose SoC falls or whose floor rises after the first quarter cannot gain
+    energy from the first quarter's larger budget. Relation (pinned in
+    ``tests/ems/optimizer/test_hold_value.py``): for the same hold quarters the
+    corrected value is never above the old sum, ``cumulative <= sum of
+    hold_value_eur``, and equal when the shared budget is not binding.
+
     ``None`` under the same conditions as ``hold_value_eur`` (no plain hold, or
     no later step for any hold quarter).
     """
-    quarters: list[tuple[float, float]] = []  # (spread, import_kwh)
+    quarters: list[tuple[float, float]] = []  # (spread, own cap in kWh)
     budget: float | None = None
     for k, step in enumerate(plan.steps):
         if hold_value_eur(problem, plan, k) is None:
             continue
         later = [*problem.import_price[k + 1 :], *problem.export_price[k + 1 :]]
         spread = max(later) - problem.import_price[k]
-        quarters.append((spread, step.import_kwh))
+        b = problem.battery
+        frac = b.min_soc_frac
+        if problem.emergency_floor_frac is not None:
+            frac = max(frac, problem.emergency_floor_frac[k])
+        floor_kwh = b.capacity_kwh * frac
+        own_cap = max(0.0, step.soc_kwh - floor_kwh) * b.nominal_efficiencies()[1]
+        quarters.append((spread, min(step.import_kwh, own_cap)))
         if budget is None:
-            b = problem.battery
-            frac = b.min_soc_frac
-            if problem.emergency_floor_frac is not None:
-                frac = max(frac, problem.emergency_floor_frac[k])
-            floor_kwh = b.capacity_kwh * frac
-            budget = max(0.0, step.soc_kwh - floor_kwh) * b.nominal_efficiencies()[1]
+            budget = own_cap
     if budget is None:
         return None
     remaining = budget
     total = 0.0
-    for spread, import_kwh in sorted(quarters, key=lambda q: q[0], reverse=True):
-        d = min(import_kwh, remaining)
+    for spread, cap_kwh in sorted(quarters, key=lambda q: q[0], reverse=True):
+        d = min(cap_kwh, remaining)
         total += max(0.0, d * spread)
         remaining -= d
     return total

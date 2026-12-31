@@ -25,6 +25,7 @@ from .const import (
     CONF_USER_TERMS,
     DEFAULT_EV_CONTROL_STAGE,
     EV_CONTROL_STAGE_SHADOW,
+    FINANCE_DAY_RETENTION_DAYS,
     PAYBACK_DAY_MINUTES,
     PAYBACK_MIN_DAY_COVERAGE,
     ROI_MIN_SAMPLE_DAYS,
@@ -92,6 +93,7 @@ from .data_provider.reasons import (
     REASON_SUPPLIER_UNRESOLVED,
     REASON_TARIFFS_UNCONFIRMED,
     REASON_TOO_FEW_SAMPLES,
+    REASON_TOO_FEW_SESSIONS,
     REASON_TREND_BIAS_MISSING,
 )
 from .data_provider.types import Kind, Reading, reading
@@ -121,6 +123,7 @@ from .ems.insight.returns import (
     savings_vs_baseline,
     summarize,
 )
+from .ems.insight.self_consumption_saving import savings_vs_self_consumption
 from .ems.outage.const import CONF_OUTAGE_ENABLED
 from .ems_runtime.tariff_applied import last_applied
 from .ems_runtime.tariff_auto_confirm import has_confirmation
@@ -421,6 +424,10 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     REASON_PATTERN_UNRELIABLE: (
         "The charging history is too short or too irregular to expect a value."
     ),
+    REASON_TOO_FEW_SESSIONS: (
+        "No car is connected and fewer than 3 charge sessions are stored, "
+        "so there are too few sessions to expect a value."
+    ),
     REASON_FIRST_DAY_IN_PROGRESS: (
         "The first day is still in progress, so there is no complete value yet."
     ),
@@ -497,6 +504,12 @@ SAVINGS_BASIS: dict[str, dict[str, Any]] = {
         "stored_value_included": True,
     },
 }
+#: Evaluation definition of the self-consumption saving (a sensor attribute).
+SAVINGS_SELF_CONSUMPTION_DEFINITION = (
+    "sum over the sealed ledger days that carry self_consumption_total_eur of "
+    "total_eur - self_consumption_total_eur (the saving_vs_plain_self_consumption "
+    "definition of return_levels)"
+)
 REALISED_SAVINGS_KEYS = frozenset(
     {SAVINGS_NO_BATTERY_KEY, SAVINGS_SELF_CONSUMPTION_KEY}
 )
@@ -760,7 +773,7 @@ CLASS_FAULT = "fault"
 #: that is not listed is a fault. ``not_planned`` on an EV plan key is
 #: conditional and handled in ``classify_empty``.
 EXPECTED_EMPTY_REASONS: dict[str, frozenset[str]] = {
-    "payback": frozenset({REASON_INSUFFICIENT_HISTORY}),
+    "payback": frozenset({REASON_INSUFFICIENT_HISTORY, REASON_NO_REALISED_SOURCE}),
     "ev_plan": frozenset(
         {
             REASON_NOT_CONNECTED,
@@ -771,7 +784,12 @@ EXPECTED_EMPTY_REASONS: dict[str, frozenset[str]] = {
     ),
     "airco_expected": frozenset({REASON_NO_AIRCO_HISTORY}),
     "ev_expected": frozenset(
-        {REASON_NOT_CONNECTED, REASON_EV_SHADOW_ONLY, REASON_PATTERN_UNRELIABLE}
+        {
+            REASON_NOT_CONNECTED,
+            REASON_EV_SHADOW_ONLY,
+            REASON_PATTERN_UNRELIABLE,
+            REASON_TOO_FEW_SESSIONS,
+        }
     ),
     "destination": frozenset(
         {
@@ -1056,7 +1074,9 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
         return reason_payload(reading.reason) if reading.reason else None
     if key in EV_EXPECTED_KEYS:
         if ev_not_connected(coordinator):
-            return reason_payload(REASON_NOT_CONNECTED)
+            # The sensor asks the stored sessions first, so an empty value
+            # without a car means there are too few of them.
+            return reason_payload(REASON_TOO_FEW_SESSIONS)
         if ev_no_data(coordinator):
             return reason_payload(REASON_CHARGER_NO_DATA)
         return reason_payload(REASON_PATTERN_UNRELIABLE)
@@ -1200,14 +1220,44 @@ SIX_FIGURE_TODAY_REASON = (
 )
 
 
+#: Regimes in calendar order (oldest first); an unknown regime sorts last.
+_SIX_FIGURE_REGIME_ORDER = ("netting_2026", "post_netting_2027")
+
+
+def _scope_regime(six: dict[str, Any], scope: str) -> str | None:
+    """Regime whose block fills the unprefixed keys of ``scope``.
+
+    The only regime of the scope's own ``by_regime``; with several (lifetime
+    across the year boundary) the latest in calendar order.
+    """
+    regimes = list((six.get(scope) or {}).get("by_regime") or {})
+    if not regimes:
+        return None
+    return max(
+        regimes,
+        key=lambda r: (
+            _SIX_FIGURE_REGIME_ORDER.index(r)
+            if r in _SIX_FIGURE_REGIME_ORDER
+            else len(_SIX_FIGURE_REGIME_ORDER),
+            r,
+        ),
+    )
+
+
 def flat_six_figures(
     six: dict[str, Any], provisional: Mapping[str, Any] | None = None
 ) -> dict[str, Any]:
     """Flatten ``six_figures`` output to ``<scope>_<figure>`` attributes.
 
-    The unprefixed keys take the block of the regime of the first scope that
-    holds a sealed day. Each scope also publishes every regime it covers under
-    ``<scope>_<regime>_<figure>`` and lists them in ``<scope>_regimes``.
+    The unprefixed keys of each scope take the block of that scope's own regime
+    (``<scope>_regime``, see ``_scope_regime``), so a period that lies in an
+    older regime (``last_year`` on 1-1) keeps its value. ``six_figures_regime``
+    stays the regime of the first scope that holds a sealed day. Each scope
+    also publishes every regime it covers under ``<scope>_<regime>_<figure>``
+    and lists them in ``<scope>_regimes``.
+    ``<scope>_<figure>_days_used`` is the number of sealed days the figure
+    summed, ``<scope>_days_total`` the sealed days of the scope's own regime
+    block and ``lifetime_first_day`` the first sealed day with data.
     A figure without a value gets a sibling ``<scope>_<figure>_reason`` and a
     closed ``..._reason_code`` next to it (same condition).
     ``cells`` lists one flat row per scope and figure (value, source, kind and
@@ -1226,13 +1276,19 @@ def flat_six_figures(
     regime = next(iter(regimes), None)
     attrs: dict[str, Any] = {"six_figures_regime": regime}
     for scope in SIX_FIGURE_SCOPES:
-        block = ((six.get(scope) or {}).get("by_regime") or {}).get(regime) or {}
+        scope_regime = _scope_regime(six, scope)
+        attrs[f"{scope}_regime"] = scope_regime
+        block = ((six.get(scope) or {}).get("by_regime") or {}).get(scope_regime) or {}
         scope_reason = (six.get(scope) or {}).get("reason") or (
             "no sealed day of the current regime in this period"
         )
+        attrs[f"{scope}_days_total"] = block.get("days")
         for name in SIX_FIGURE_NAMES:
             figure = block.get(name)
             key = f"{scope}_{name}"
+            attrs[f"{key}_days_used"] = (
+                figure.get("days_used") if isinstance(figure, dict) else None
+            )
             if not isinstance(figure, dict):
                 attrs[key] = None
                 attrs[f"{key}_reason"] = scope_reason
@@ -1252,6 +1308,14 @@ def flat_six_figures(
                 attrs[f"{key}_reason_code"] = reason_code(
                     fig_reason, name, SIX_FIGURE_NAMES, scope_level=False
                 )
+    lifetime = six.get("lifetime") or {}
+    attrs["lifetime_first_day"] = lifetime.get("from")
+    if attrs["lifetime_first_day"] is None:
+        first_reason = lifetime.get("reason") or "no sealed day yet"
+        attrs["lifetime_first_day_reason"] = first_reason
+        attrs["lifetime_first_day_reason_code"] = reason_code(
+            first_reason, "lifetime_first_day", SIX_FIGURE_NAMES, scope_level=True
+        )
     for scope in SIX_FIGURE_SCOPES:
         # Per-regime values of the period: realised and theoretical regimes are
         # kept apart and never summed into one cross-regime total.
@@ -1313,7 +1377,15 @@ def six_figures_attributes(coordinator: Any) -> dict[str, Any]:
         )
     except Exception:
         provisional = None
-    return flat_six_figures(six_figures(decoded, regime_of, today=today), provisional)
+    return flat_six_figures(
+        six_figures(
+            decoded,
+            regime_of,
+            today=today,
+            overlay=getattr(coordinator, "correction_overlay", None),
+        ),
+        provisional,
+    )
 
 
 def _config_number(coordinator: Any, name: str) -> float | None:
@@ -1947,7 +2019,7 @@ def _recovered_pct(
     """Cumulative net return as a percentage of the net investment (not clamped)."""
     if cumulative_net is None or investment is None or investment <= 0:
         return None
-    return round(cumulative_net / investment * 100.0, 1)
+    return round(cumulative_net / investment * 100.0, 2)
 
 
 def _total_recovered_pct(
@@ -2007,8 +2079,20 @@ def _provenance(items: Any) -> dict[str, Any]:
     }
 
 
-def realised_savings(coordinator: Any, key: str) -> Reading:
-    """Realised savings in EUR over the sealed days (kind realised).
+def _system_total_sum(days: Any) -> float:
+    """Sum of ``total_eur`` (``realized_eur`` when it is None) over ``days``."""
+    return math.fsum(
+        d.realized_eur if d.total_eur is None else d.total_eur for d in days
+    )
+
+
+def _baseline_total_sum(days: Any) -> float:
+    """Sum of the stored plain self-consumption total over ``days``."""
+    return math.fsum(d.self_consumption_total_eur or 0.0 for d in days)
+
+
+def _ledger_savings(coordinator: Any, key: str) -> Reading:
+    """Realised savings in EUR over the sealed ledger days (kind realised).
 
     ``savings_vs_no_battery``: import saving plus export gain versus no battery
     and no smart boiler. ``savings_vs_self_consumption``: realised return after
@@ -2047,21 +2131,53 @@ def realised_savings(coordinator: Any, key: str) -> Reading:
         else:
             code = _no_sealed_day_reason(coordinator)
         return reading(quantity, Kind.REALISED, None, "EUR", reason=code)
+    if key == SAVINGS_SELF_CONSUMPTION_KEY:
+        # The one shared definition (also behind ``return_levels``): the stored
+        # total minus the stored baseline total, over the days that carry it.
+        saving = savings_vs_self_consumption(used)
+        return savings_vs_baseline(
+            NetReturn(0.0, 0.0, 0.0, 0.0, saving["eur"]),
+            NetReturn(0.0, 0.0, 0.0, 0.0, 0.0),
+            period=f"{saving['date_from']}/{saving['date_to']}",
+        )
     net = NetReturn(
         math.fsum(d.import_saving_eur for d in used),
         math.fsum(d.export_gain_eur for d in used),
         math.fsum(d.wear_eur for d in used),
         math.fsum(d.soc_adjust_eur or 0.0 for d in used),
-        math.fsum(d.realized_eur if d.total_eur is None else d.total_eur for d in used),
+        _system_total_sum(used),
     )
-    period = f"{used[0].date}/{used[-1].date}"
-    if key != SAVINGS_SELF_CONSUMPTION_KEY:
-        return savings_vs_baseline(net, period=period)
-    # Only ``total_eur`` of the baseline is compared, so it carries the whole
-    # baseline total (cash plus SoC value) in one component.
-    plain_total = math.fsum(d.self_consumption_total_eur or 0.0 for d in used)
-    plain = NetReturn(plain_total, 0.0, 0.0, 0.0, plain_total)
-    return savings_vs_baseline(net, plain, period=period)
+    return savings_vs_baseline(net, period=f"{used[0].date}/{used[-1].date}")
+
+
+def ledger_basis_saving(coordinator: Any) -> Reading:
+    """Self-consumption saving over the sealed ledger days (the old sensor figure)."""
+    return _ledger_savings(coordinator, SAVINGS_SELF_CONSUMPTION_KEY)
+
+
+def finance_day_rows(coordinator: Any) -> list[Any] | None:
+    """Decoded stored finance-day rows (retained window); ``None`` if unreadable."""
+    from .ems.insight.day_history import decode_row
+
+    store = getattr(coordinator, "finance_day_store", None)
+    if store is None:
+        return None
+    try:
+        rows = store.rows()[-FINANCE_DAY_RETENTION_DAYS:]
+    except Exception:
+        return None
+    return [d for d in map(decode_row, rows) if d is not None]
+
+
+def realised_savings(coordinator: Any, key: str) -> Reading:
+    """Realised savings in EUR (kind realised); never raises, never a zero.
+
+    ``savings_vs_no_battery``: import saving plus export gain.
+    ``savings_vs_self_consumption``: ``ems.insight.self_consumption_saving.
+    savings_vs_self_consumption`` over the sealed ledger days, the same figure
+    ``return_levels`` shows for the same days.
+    """
+    return _ledger_savings(coordinator, key)
 
 
 def sealed_wear_rate_range(days: Any) -> tuple[float | None, float | None]:
@@ -2091,23 +2207,63 @@ def _applied_wear_rate_now(coordinator: Any) -> float | None:
         return None
 
 
+def _reconciliation_attributes(coordinator: Any) -> dict[str, Any]:
+    """Last runtime reconciliation of the self-consumption saving, as attributes."""
+    last = getattr(coordinator, "_savings_reconciliation", None)
+    if not isinstance(last, dict):
+        return {
+            "reconciliation_status": "unavailable",
+            "reconciliation_reason": "not checked yet",
+        }
+    return {
+        "reconciliation_status": last.get("status"),
+        "reconciliation_reason": last.get("reason"),
+        "reconciliation_difference_eur": last.get("difference_eur"),
+    }
+
+
 def realised_savings_attributes(coordinator: Any, key: str) -> dict[str, Any]:
     """Basis, sealed days and period of a realised savings figure."""
     days = measured_sealed_days(coordinator) or ()
+    all_days = days
     legacy = 0
     if key == SAVINGS_SELF_CONSUMPTION_KEY:
         kept = tuple(d for d in days if d.self_consumption_total_eur is not None)
         legacy = len(days) - len(kept)
         days = kept
     result = realised_savings(coordinator, key)
+    extra: dict[str, Any] = {}
+    if key == SAVINGS_SELF_CONSUMPTION_KEY:
+        saving = savings_vs_self_consumption(all_days)
+        extra = {
+            "definition": SAVINGS_SELF_CONSUMPTION_DEFINITION,
+            "dates": saving["dates_used"],
+            "days_used": saving["days_used"],
+            "date_from": saving["date_from"],
+            "date_to": saving["date_to"],
+            "excluded_dates": saving["excluded"],
+            "excluded_count": len(saving["excluded"]),
+            "ledger_basis_saving_eur": result.value,
+            "ledger_basis_window": result.period,
+            **_reconciliation_attributes(coordinator),
+        }
     rate_min, rate_max = sealed_wear_rate_range(days)
+    # The summed days and both component sums, so the sensor value can be
+    # reproduced and compared with a day list over exactly the same days.
+    # ``None`` (never 0) when there is nothing to sum.
+    system_sum = _system_total_sum(days) if days else None
+    baseline_sum = (
+        _baseline_total_sum(days)
+        if days and key == SAVINGS_SELF_CONSUMPTION_KEY
+        else None
+    )
     return {
         **SAVINGS_BASIS[
             SAVINGS_SELF_CONSUMPTION_KEY
             if key == SAVINGS_SELF_CONSUMPTION_KEY
             else SAVINGS_NO_BATTERY_KEY
         ],
-        "days": len(days),
+        "days": len(extra["dates"]) if extra else len(days),
         "window": result.period,
         "wear_rate_applied_now_eur_per_dc_kwh": _applied_wear_rate_now(coordinator),
         "wear_rate_min_eur_per_dc_kwh": rate_min,
@@ -2117,6 +2273,10 @@ def realised_savings_attributes(coordinator: Any, key: str) -> dict[str, Any]:
         "sealed_days": len(days),
         "period": result.period,
         "incomplete_days": sum(1 for d in days if not d.complete),
+        "sealed_dates": [d.date for d in days],
+        "system_total_sum_eur": system_sum,
+        "baseline_total_sum_eur": baseline_sum,
+        **extra,
     }
 
 

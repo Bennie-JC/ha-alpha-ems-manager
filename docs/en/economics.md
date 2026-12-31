@@ -226,7 +226,7 @@ rest.
 
 The daily figures of the last closed day can differ in sign and size on purpose:
 `daily_delta_eur` is the realised amount without the SoC revaluation, the
-`savings_vs_self_consumption` sensor has its own `basis`, and `saving_vs_baseline_eur` is
+`savings_vs_self_consumption` sensor sums the sealed ledger days that carry a baseline (`total_eur` minus `self_consumption_total_eur`, the same function as `saving_vs_plain_self_consumption_eur`; its `days_used`, `date_from`, `date_to` and `excluded_count` name the days), and `saving_vs_baseline_eur` is
 baseline cost minus realised cost. They differ in the SoC revaluation, the baseline
 definition and the day boundary, so do not compare them one to one.
 
@@ -288,7 +288,8 @@ Two differences are **not** captured by any field: the difference between the re
 `saving_vs_baseline_eur` (simulated `plain_self_consumption_cost_eur` baseline) and the
 row's measured `cost_without_battery_eur - actual_net_cost_eur`, and the day boundary.
 The day-boundary difference is derived from the documentation and is not verified in
-code.
+code. The sensor headline and the day list also use different windows; the
+`savings_reconciliation` block splits that gap (`headline_gap_split`, `windows`).
 
 `stored_value_eur` values the change in stored energy, `soc_end_kwh - soc_start_kwh`,
 at `stored_value_rate_eur_kwh`. `price_revaluation_eur` (the repricing of the opening
@@ -321,7 +322,7 @@ The sensors and diagnostics show several savings figures that differ **by defini
 | Figure | `level` | Stored value | Wear | Window |
 |---|---|---|---|---|
 | Sensor `savings_versus_no_battery` | `realised_cash` | no | not subtracted | sealed days kept (`sealed_days`, `period`) |
-| Sensor `savings_versus_self_consumption` | `realised_incl_stored_value` | yes | included | sealed days that carry a baseline total (`sealed_days`, `period`) |
+| Sensor `savings_versus_self_consumption` | `realised_incl_stored_value` | yes | included | sealed ledger days with a `self_consumption_total_eur`, via the shared saving function also used by `return_levels` (`days_used`, `date_from`, `date_to`, `excluded_count`, `dates`, `excluded_dates`; `ledger_basis_saving_eur` equals the sensor value) |
 | Sensor `net_return_after_wear` | `after_wear` | no | included | sealed days kept (`sealed_days`, `period`) |
 | `finance_days` aggregate `net_result_eur` | `realised_incl_stored_value` | yes | included | the aggregate period (week, month, year, version) |
 | `finance_days.return_levels` `realised_saving_eur` | `realised_incl_stored_value` | yes | included (net) | scope `day`, `last_7_days` or `month` (`days`, `window`); `last_7_days` covers only the regime of the newest sealed day, see `last_7_days_by_regime` for each regime |
@@ -358,8 +359,9 @@ A second card, "Month and year comparison", puts this month next to last month a
 The authoritative table is "Comparison basis" in `docs/ems-ng/FINANCIAL_DEFINITIONS.md`
 (basis of order O-0114). In short: `savings_vs_no_battery` and `cash_saving_eur` are
 gross of wear and exclude stored value; `savings_vs_self_consumption` and the
-diagnostics figures `return_levels_*_realised_saving` (plain self-consumption cost
-minus actual net cost) are net of wear and include stored value, and the
+diagnostics figures `return_levels_*_realised_saving` (per sealed ledger day
+`total_eur` minus `self_consumption_total_eur`, one shared definition in
+`ems/insight/self_consumption_saving.py`) are net of wear and include stored value, and the
 latter carries the same level `realised_incl_stored_value`. `cost_without_battery_eur` is a cash level on the AC
 load and is never subtracted from a return; `load_basis_offset_eur` is the bridge
 between the house-load and AC-load zero-lines. No new formula is introduced.
@@ -494,7 +496,7 @@ Both groups are reporting only. See [Sensors and entities](entities.md) for the 
 
 An amount that is not set means unknown, never zero, and no solar panel price is assumed. Only
 the battery amount feeds the wear cost; the other amounts are reporting only. The boiler and heat pump
-sensors show `no_realised_source` until a realised source is registered (the boiler is in
+sensors show the translated state "Not applicable (… in shadow)" (`not_applicable_shadow`, with `status` and `unavailable_reason: no_realised_source` as attributes) until a realised source is registered (the boiler is in
 shadow mode); PV shows `no_realised_benefit` only until metered days exist.
 
 ## Two boundaries not to confuse

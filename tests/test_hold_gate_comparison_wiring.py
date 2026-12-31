@@ -9,7 +9,7 @@ path. Synthetic numbers only.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 from custom_components.alpha_ems_manager import diagnostics
@@ -197,3 +197,86 @@ async def test_restart_reads_the_same_figures_from_diagnostics(env) -> None:
     assert block["recent_days"][-1]["settled_old_eur"] is not None
     assert block["recent_days"][-1]["flags"]["new_rule_worse"] is True
     assert block["latest_decisions"][-1]["old_value_eur"] == 1.35
+
+
+async def test_refused_hold_is_recorded_once_with_its_reason(env) -> None:
+    store = _setup(env, old=1.35, new=0.15)
+    env.coord.decision_explanation = SimpleNamespace(benefit_eur=0.0)
+    _fresh_writer(env, financial_today=2)
+    await _step(env)
+    rec = _today(store)
+    assert len(rec["recent"]) == 1 and rec["decisions"] == 1
+    d = rec["recent"][0]
+    assert d["outcome"] == "refused"
+    assert d["reason"] in ("hold_last_slot_reserved", "hold_budget_spent")
+    assert d["driver"] == "none" and not env.writes
+    assert getattr(env.coord, "_hold_gate_open", None) is None
+    # The same decision again (next nudge) adds no row.
+    for _ in range(3):
+        env.coord._record_hold_gate_decision(
+            START,
+            datetime.fromisoformat(d["window"]),
+            None,
+            True,
+            False,
+            False,
+            "refused",
+            d["reason"],
+        )
+    assert len(_today(store)["recent"]) == 1
+    block = diagnostics._hold_gate_comparison_block(env.coord)
+    assert block["latest_decisions"][-1]["outcome"] == "refused"
+
+
+async def test_refused_row_follows_a_changed_reason(env) -> None:
+    store = _setup(env, old=1.35, new=0.15)
+    until = START + timedelta(hours=2)
+    for reason in ("hold_budget_spent", "hold_budget_spent", "hold_last_slot_reserved"):
+        env.coord._record_hold_gate_decision(
+            START, until, None, True, False, False, "refused", reason
+        )
+    reasons = [r["reason"] for r in _today(store)["recent"]]
+    assert reasons == ["hold_budget_spent", "hold_last_slot_reserved"]
+
+
+async def test_skipped_hold_carries_outcome_and_reason(env) -> None:
+    store = _setup(env, old=1.35, new=0.01)
+    await _step(env)
+    rows = _today(store)["recent"]
+    assert len(rows) == 1  # call count of the skip branch unchanged
+    assert rows[0]["outcome"] == "skipped"
+    assert rows[0]["reason"] in (
+        "hold_too_short",
+        "hold_below_min_benefit",
+        "hold_benefit_unknown",
+    )
+
+
+async def test_written_hold_keeps_driver_and_outcome(env) -> None:
+    store = _setup(env, old=1.35, new=0.15)
+    await _step(env)
+    d = _today(store)["recent"][-1]
+    assert (d["outcome"], d["reason"], d["driver"]) == ("written", None, "old")
+
+
+async def test_hold_in_place_records_no_write_needed(env) -> None:
+    store = _setup(env, old=1.35, new=0.15)
+    await _step(env)  # writes the raise
+    assert env.writes
+    env.hub.value = env.writes[-1]["value"]
+    writes = len(env.writes)
+    await _step(env, START + timedelta(minutes=1))
+    assert len(env.writes) == writes
+    rows = _today(store)["recent"]
+    assert rows[-1]["outcome"] == "no_write_needed" and rows[-1]["reason"] is None
+    assert rows[-1]["driver"] == "none"
+    await _step(env, START + timedelta(minutes=2))
+    assert len(_today(store)["recent"]) == len(rows)  # deduplicated
+
+
+async def test_option_off_records_no_refused_row(env) -> None:
+    store = _setup(env, option=False)
+    env.coord.decision_explanation = SimpleNamespace(benefit_eur=0.0)
+    _fresh_writer(env, financial_today=2)
+    await _step(env)
+    assert store.days == {}

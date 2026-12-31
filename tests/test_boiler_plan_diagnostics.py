@@ -242,6 +242,7 @@ def test_settlement_7d_days_lists_every_window_day_with_reason() -> None:
         "coverage": 1.0,
         "reason": None,
         "components": None,
+        "kwh_by_kind": None,
     }
     for day, reason in ((d2, "no_coverage"), (d3, "not_settled")):
         assert day["reason"] == reason

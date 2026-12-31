@@ -243,11 +243,20 @@ class BatteryPlan:
     def coverage_hours(self) -> float | None:
         """Return how long the usable energy covers the predicted demand.
 
+        See :meth:`coverage_hours_for`; this uses :attr:`usable_energy_kwh`.
+        """
+        if self.state is None:
+            return None
+        return self.coverage_hours_for(self.usable_energy_kwh)
+
+    def coverage_hours_for(self, usable_kwh: float | None) -> float | None:
+        """Return how long ``usable_kwh`` covers the predicted demand.
+
         ``None`` when there is no forecast to divide by, which is why this is an
         attribute of ``Usable Battery Energy`` rather than an entity of its own:
         the kilowatt-hours survive a withheld forecast and the hours do not.
         """
-        if self.state is None or self.candidate is None:
+        if usable_kwh is None or self.state is None or self.candidate is None:
             return None
         intervals = self.candidate.intervals_with_demand
         if not intervals:
@@ -260,7 +269,7 @@ class BatteryPlan:
         mean_power = demand / (intervals * INTERVAL_HOURS)
         if mean_power <= 0.0:
             return None
-        return self.usable_energy_kwh / mean_power
+        return usable_kwh / mean_power
 
     @property
     def what_if(self) -> dict[str, Any] | None:

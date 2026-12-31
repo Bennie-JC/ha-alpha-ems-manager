@@ -61,6 +61,7 @@ from homeassistant.helpers.storage import Store
 
 from .const import (
     BALANCE_SAMPLE_WINDOW,
+    DAY_TYPE_HOLIDAY_PERIOD,
     DAY_TYPE_WEEKDAY,
     DAY_TYPE_WEEKEND,
     MAX_CAMPAIGN_LIFECYCLE_REMEMBERED,
@@ -94,14 +95,24 @@ _TEMP_PRECISION = 1
 _QUARTER = timedelta(minutes=QUARTER_MINUTES)
 
 
-def day_type_of(day: date) -> str:
+def is_holiday_period(day: date) -> bool:
+    """Return True for 24-12 to 31-12 and 1-1 (the year-end period)."""
+    return (day.month == 12 and day.day >= 24) or (day.month == 1 and day.day == 1)
+
+
+def day_type_of(day: date, holiday_period: bool = False) -> str:
     """Return the day type of ``day``.
+
+    With ``holiday_period`` (default off) the year-end period 24-12 to 1-1 is
+    its own type and wins over weekend and public holiday.
 
     Monday-Friday and Saturday-Sunday are the two buckets; Dutch public
     holidays count as weekend days. A full day-of-week
     model needs far more history than a household installation accumulates in
     its first season, and overfits badly before then.
     """
+    if holiday_period and is_holiday_period(day):
+        return DAY_TYPE_HOLIDAY_PERIOD
     if day.weekday() >= 5 or is_dutch_public_holiday(day):
         return DAY_TYPE_WEEKEND
     return DAY_TYPE_WEEKDAY
@@ -459,6 +470,10 @@ class DayRecord:
     def day_type(self) -> str:
         """Return ``weekday`` or ``weekend``."""
         return day_type_of(self.day)
+
+    def day_type_with(self, holiday_period: bool) -> str:
+        """Return the day type, with the optional year-end period type."""
+        return day_type_of(self.day, holiday_period)
 
     def local_slot(self, index: int) -> int:
         """Return the behavioural wall-clock slot of a chronological interval."""
@@ -1248,6 +1263,53 @@ def sanitise_day_charge_counters(value: Any) -> dict[str, float]:
     return dict(sorted(out.items())[-MAX_DAY_CHARGE_COUNTERS:])
 
 
+MAX_COMPLETED_CAMPAIGN_KEYS: Final = 80
+MAX_COMPLETED_CAMPAIGN_ROWS: Final = 200
+MAX_COMPLETED_CAMPAIGN_TEXT: Final = 2000
+
+
+def sanitise_completed_campaign(value: Any) -> dict[str, Any] | None:
+    """Return the stored closing record of the last campaign, or ``None``.
+
+    Flat scalars plus the one list of flat scalar rows the record carries,
+    bounded. A record that is not a dict, has no ``ended_at`` text, has too many
+    keys, a too long text or a non-scalar value is dropped whole: a partial
+    closing record would read as a different outcome than the one that was filed.
+    """
+    if not isinstance(value, dict) or len(value) > MAX_COMPLETED_CAMPAIGN_KEYS:
+        return None
+    if not isinstance(value.get("ended_at"), str):
+        return None
+
+    def scalar(item: Any) -> bool:
+        if isinstance(item, str):
+            return len(item) <= MAX_COMPLETED_CAMPAIGN_TEXT
+        if isinstance(item, float):
+            return math.isfinite(item)
+        return item is None or isinstance(item, (bool, int))
+
+    kept: dict[str, Any] = {}
+    for key, item in value.items():
+        if not isinstance(key, str):
+            return None
+        if isinstance(item, list):
+            if len(item) > MAX_COMPLETED_CAMPAIGN_ROWS:
+                return None
+            rows = []
+            for row in item:
+                if not isinstance(row, dict) or not all(
+                    isinstance(k, str) and scalar(v) for k, v in row.items()
+                ):
+                    return None
+                rows.append(dict(row))
+            kept[key] = rows
+        elif scalar(item):
+            kept[key] = item
+        else:
+            return None
+    return kept
+
+
 def sanitise_diagnostics_counters(value: Any) -> dict[str, Any] | None:
     """Validate a stored diagnostics counters block; corrupt or missing is ``None``."""
     if not isinstance(value, dict):
@@ -1274,6 +1336,9 @@ def sanitise_diagnostics_counters(value: Any) -> dict[str, Any] | None:
         "reserve_decisions": sanitise_reserve_decisions(value.get("reserve_decisions")),
         "export_refusals": _sanitise_record_tail(value.get("export_refusals")),
         "stops": _sanitise_record_tail(value.get("stops")),
+        "completed_campaign": sanitise_completed_campaign(
+            value.get("completed_campaign")
+        ),
     }
 
 

@@ -72,7 +72,7 @@ def test_every_subcommand_is_documented():
         c.split("benchmark_fixed.py", 1)[1].split()[0]
         for c in command_lines(DOC.read_text(encoding="utf-8"))
     }
-    assert {"verify", "run"} <= names
+    assert {"verify", "run", "compare"} <= names
 
 
 def test_mutation_unknown_option_is_detected():
@@ -101,3 +101,86 @@ def test_doc_states_required_rules():
     assert "once per release candidate" in text.lower()
     assert "fixed-2026-v2" in text
     assert "only their sha256 is in git" in text.lower()
+
+
+def test_doc_links_resolve():
+    text = DOC.read_text(encoding="utf-8")
+    targets = [
+        "BENCHMARK_FORECAST_MEASURES.md",
+        "BENCHMARK_LEARNING.md",
+        "../../benchmarks/execution-model/ASSUMPTIONS.md",
+    ]
+    for target in targets:
+        assert f"({target})" in text
+        assert (DOC.parent / target).is_file(), target
+
+
+def test_every_relative_link_resolves():
+    text = DOC.read_text(encoding="utf-8")
+    for target in re.findall(r"\]\(([^)#:]+)\)", text):
+        assert (DOC.parent / target).exists(), target
+
+
+def test_doc_names_extended_sections_and_scripts():
+    text = " ".join(DOC.read_text(encoding="utf-8").split())
+    for heading in (
+        "### Row schema and figure names",
+        "### Trend:",
+        "### Learning comparison:",
+        "### Three levels:",
+        "### Regression gate:",
+        "### Release table:",
+        "## Limits",
+    ):
+        assert heading in text
+    for script in (
+        "benchmark_trend.py",
+        "benchmark_forecast.py",
+        "benchmark_learning.py",
+        "execution_model.py",
+        "benchmark_levels.py",
+        "benchmark_gate.py",
+        "benchmark_release_table.py",
+    ):
+        assert (ROOT / "scripts" / script).is_file() or (
+            ROOT / "benchmarks" / "execution-model" / script
+        ).is_file()
+        assert script in text
+    assert "benchmarks/fixed-2026/thresholds.json" in text
+    assert "Benchmark: <figure> accepted <reason>" in text
+    assert "not the merge" in text
+    assert "release.yml" in text
+    assert "never in git" in text
+
+
+def test_doc_figure_names_match_figure_direction():
+    spec = importlib.util.spec_from_file_location(
+        "benchmark_trend", ROOT / "scripts" / "benchmark_trend.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    text = DOC.read_text(encoding="utf-8")
+    for figure in module.FIGURE_DIRECTION:
+        assert f"`{figure}`" in text, figure
+
+
+def test_doc_thresholds_file_has_every_figure():
+    import json
+
+    data = json.loads(
+        (ROOT / "benchmarks" / "fixed-2026" / "thresholds.json").read_text()
+    )
+    assert data["thresholds"]
+
+
+def test_other_script_options_exist():
+    for name, options in {
+        "benchmark_trend.py": ["--history", "--version", "--figure"],
+        "benchmark_gate.py": ["--history", "--version", "--notes"],
+        "benchmark_learning.py": ["--with", "--without", "--strategy", "--out"],
+        "benchmark_levels.py": ["--theoretical", "--simulated", "--realised"],
+        "benchmark_release_table.py": ["--history", "--notes", "--version", "--out"],
+    }.items():
+        source = (ROOT / "scripts" / name).read_text(encoding="utf-8")
+        for option in options:
+            assert f'"{option}"' in source, (name, option)

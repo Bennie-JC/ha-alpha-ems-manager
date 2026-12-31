@@ -82,3 +82,30 @@ def test_the_unarmed_shape_has_the_readback_difference_keys() -> None:
     block = backup_reserve_block(None)
     assert block["readback_target_differs"] is False
     assert block["readback_target_differs_since_s"] is None
+
+
+def test_the_unarmed_block_has_the_same_keys_as_the_writer_snapshot() -> None:
+    from custom_components.alpha_ems_manager.backup_reserve import (
+        FINANCIAL_MAX_WRITES_PER_DAY,
+        FINANCIAL_RESTORE_RESERVED_WRITES,
+        BackupReserveWriter,
+    )
+
+    block = backup_reserve_block(None)
+    assert block["financial_charge_ahead"] is False
+    assert block["financial_protects_charge"] is False
+    assert block["slot_protection"] is False
+    assert block["day_hold_planned"] is False
+    assert block["financial_plan_slots"] == (
+        FINANCIAL_MAX_WRITES_PER_DAY - FINANCIAL_RESTORE_RESERVED_WRITES
+    )
+    snap = BackupReserveWriter().snapshot()
+    for key in (
+        "financial_charge_ahead",
+        "financial_protects_charge",
+        "slot_protection",
+        "day_hold_planned",
+        "financial_plan_slots",
+    ):
+        assert key in snap
+        assert block[key] == snap[key]

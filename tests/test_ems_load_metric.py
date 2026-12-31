@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import copy
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -16,7 +16,9 @@ from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
     LOAD_BIAS_DEFINITION_NAME,
     LOAD_BIAS_DEFINITION_TEXT,
     LOAD_METRIC_MIN_DAYS,
+    SINCE_INSTALL_MIN_QUARTERS,
     build_load_forecast_metric,
+    build_since_install,
     double_count_verdict,
     pooled_bias_pct,
 )
@@ -507,3 +509,56 @@ def test_without_airco_block_existing_keys_are_unchanged() -> None:
         if key != "airco_in_base":
             assert plain[key] == with_block[key]
     assert plain["verdict"] == "consistent" and plain["days_valid"] == 3
+
+
+_T0 = datetime(2026, 3, 1, tzinfo=UTC)
+
+
+def _since_rows(n, start=_T0, champion=0.30, actual=0.20):
+    return {start + timedelta(minutes=15 * i): (champion, actual) for i in range(n)}
+
+
+def test_since_install_keys_and_synthetic_figures():
+    block = build_since_install(_since_rows(30), "1.2.3", _T0)
+    assert set(block) == {
+        "installed_version",
+        "started_at",
+        "quarters",
+        "bias_pct",
+        "mae_kwh",
+        "mae_pct_of_mean",
+        "status",
+    }
+    assert block["installed_version"] == "1.2.3"
+    assert block["quarters"] == 30
+    assert block["bias_pct"] == 50.0
+    assert block["mae_kwh"] == 0.10
+    assert block["mae_pct_of_mean"] == 50.0
+    assert block["status"] == "ok"
+
+
+def test_since_install_ignores_rows_before_started_at():
+    rows = _since_rows(10, _T0 - timedelta(hours=3)) | _since_rows(30)
+    assert build_since_install(rows, "v", _T0)["quarters"] == 30
+
+
+def test_since_install_threshold():
+    assert SINCE_INSTALL_MIN_QUARTERS == 24
+    assert build_since_install(_since_rows(23), "v", _T0)["status"] == "insufficient"
+    assert build_since_install(_since_rows(24), "v", _T0)["status"] == "ok"
+    assert build_since_install(_since_rows(23), "v", _T0)["bias_pct"] == 50.0
+
+
+def test_since_install_without_started_at_is_unknown():
+    block = build_since_install(_since_rows(30), "v", None)
+    assert block["status"] == "unknown"
+    assert all(
+        block[k] is None
+        for k in ("started_at", "quarters", "bias_pct", "mae_kwh", "mae_pct_of_mean")
+    )
+
+
+def test_since_install_zero_actual_has_no_percentages():
+    block = build_since_install(_since_rows(3, actual=0.0), "v", _T0)
+    assert block["bias_pct"] is None and block["mae_pct_of_mean"] is None
+    assert block["mae_kwh"] == 0.3

@@ -64,6 +64,8 @@ BENEFIT_FIELDS = (
 #: Text fields of the v3 row: where the figures came from and how complete they are.
 DATA_SOURCE_SEALED = "sealed"
 DATA_SOURCE_RECONSTRUCTED = "reconstructed"
+#: Row written from the net-return ledger because no sealed row existed.
+DATA_SOURCE_LEDGER_BACKFILL = "ledger_backfill"
 #: Extra fields that ``aggregate()`` also sums (None when no day has a value).
 AGGREGATE_EXTRA_FIELDS = (
     "cash_saving_eur",
@@ -234,6 +236,7 @@ EXTRA_FIELDS = (
     # Planned against measured boiler kWh and EUR of the day (dict, see
     # ``boiler_settlement``); information only, in no sum.
     "boiler_settlement",
+    "boiler_kwh_by_kind",
     # Measured surplus export a connected car or short-supplied boiler could
     # have absorbed (dict, see ``surplus_export_missed``); information only.
     "surplus_export_missed",
@@ -265,6 +268,7 @@ DICT_EXTRA_FIELDS = (
     "shadow_missed",
     "cycle_carry",
     "boiler_settlement",
+    "boiler_kwh_by_kind",
     "surplus_export_missed",
 )
 #: Extra fields that hold a flag (decoded as a bool, else ``None``).
@@ -329,6 +333,7 @@ _NO_REASON_EXTRAS = (
     "boiler_cost_eur",
     "boiler_flat_cost_eur",
     "boiler_settlement",
+    "boiler_kwh_by_kind",
     "surplus_export_missed",
     *DISCHARGE_FIELDS,
     *FLOW_FIELDS,
@@ -472,6 +477,8 @@ class FinanceDay:
     boiler_flat_cost_eur: float | None = None
     #: Planned against measured boiler kWh and EUR (``boiler_settlement``).
     boiler_settlement: dict[str, Any] | None = None
+    #: Measured boiler kWh by kind (``boiler_kwh_by_kind``); sums to ``boiler_kwh``.
+    boiler_kwh_by_kind: dict[str, Any] | None = None
     #: Surplus export a car or boiler could have used (``surplus_export_missed``).
     surplus_export_missed: dict[str, Any] | None = None
     #: Value of the DC discharge at the import prices it displaced, its wear
@@ -537,14 +544,27 @@ def _finite(value: Any) -> float | None:
     return float(value) if math.isfinite(value) else None
 
 
-#: Fixed fault cause codes of ``execution_gap`` (evidence_sections).
+#: Cause of a quarter disrupted by a restart, install, update or reload. Record
+#: only: its EUR is kept apart from the execution faults; no control path reads it.
+EXTERNAL_INSTALLATION = "external_installation"
+#: Fixed fault cause codes of ``execution_gap`` (evidence_sections) plus
+#: ``external_installation`` (the ``external_installation`` flag of a quarter).
 FAULT_CAUSES = (
     "not_commanded",
     "not_executed",
     "discharged_instead",
     "hold_leak",
+    EXTERNAL_INSTALLATION,
 )
 REASON_SPLIT_UNAVAILABLE = "split_unavailable"
+
+
+def is_external(quarter: Any) -> bool:
+    """Whether a stored quarter entry carries the ``external_installation`` tag.
+
+    Pure; only the exact flag ``True`` counts, anything else is False.
+    """
+    return isinstance(quarter, Mapping) and quarter.get(EXTERNAL_INSTALLATION) is True
 
 
 def _clean_causes(raw: Any) -> dict[str, float]:
@@ -565,7 +585,8 @@ def fault_causes_from_sections(
     """Execution cost per fault cause from the stored evidence of a day.
 
     For each quarter label whose ``execution`` entry carries an
-    ``execution_gap`` code, the quarter's execution value of the regret
+    ``execution_gap`` code (or the ``external_installation`` flag, which wins
+    over the gap code), the quarter's execution value of the regret
     ladder split (``regret.quarters[label].execution``) is added to that code,
     WITH its sign. The result is therefore not required to equal the day
     execution component: quarters without a gap code count in the day
@@ -591,6 +612,9 @@ def fault_causes_from_sections(
     causes: dict[str, float] = {}
     for label, entry in exec_quarters.items():
         code = entry.get("execution_gap") if isinstance(entry, Mapping) else None
+        if isinstance(entry, Mapping) and entry.get(EXTERNAL_INSTALLATION) is True:
+            # A disrupted quarter replaces its gap code, whatever it was.
+            code = EXTERNAL_INSTALLATION
         if code not in FAULT_CAUSES:
             continue
         quarter = ladder_quarters.get(label)
@@ -974,6 +998,7 @@ def build_day_row(
     boiler_cost_eur: float | None = None,
     boiler_flat_cost_eur: float | None = None,
     boiler_settlement: Mapping[str, Any] | None = None,
+    boiler_kwh_by_kind: Mapping[str, Any] | None = None,
     surplus_export_missed: Mapping[str, Any] | None = None,
     flows: Mapping[str, float | None] | None = None,
     cycle_fields: Mapping[str, Any] | None = None,
@@ -1072,6 +1097,9 @@ def build_day_row(
         "boiler_cost_eur": _finite(boiler_cost_eur),
         "boiler_flat_cost_eur": _finite(boiler_flat_cost_eur),
         "boiler_settlement": dict(boiler_settlement) if boiler_settlement else None,
+        "boiler_kwh_by_kind": (
+            dict(boiler_kwh_by_kind) if boiler_kwh_by_kind else None
+        ),
         "surplus_export_missed": (
             dict(surplus_export_missed) if surplus_export_missed else None
         ),

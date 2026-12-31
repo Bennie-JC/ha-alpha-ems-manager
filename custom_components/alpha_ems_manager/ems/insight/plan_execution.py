@@ -1,6 +1,8 @@
 """Plan-versus-execution record per quarter (pure, no HA imports).
 
-Compares the planned battery AC energy of a quarter with the energy the
+Compares the planned battery AC energy of a quarter (the LP's inverter-side
+``charge_ac_kwh`` / ``discharge_ac_kwh``, carried by ``RowSpec.battery_kwh``) with the
+DC energy the
 ``BatteryFlowMeter`` measured for that quarter (the instant samples here only
 count samples, grid power and SoC; they never give battery power or energy).
 Sign convention: charge positive.
@@ -8,6 +10,7 @@ Sign convention: charge positive.
 
 from __future__ import annotations
 
+import contextlib
 import math
 from collections import deque
 from collections.abc import Callable, Iterable
@@ -15,6 +18,9 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from statistics import median
 from typing import Any
+
+from ..assets.battery import BatterySpec
+from .window_energy import QuarterEnergy, window_energy
 
 QUARTER = timedelta(minutes=15)
 #: ``measured_reason`` of a closed quarter that awaits ``resolve``.
@@ -32,6 +38,8 @@ _RESPONSE_TOLERANCE = 0.1
 _RESPONSE_FLOOR_KW = 0.01
 #: Days of hold-divergence counters kept (the oldest day is dropped).
 HOLD_DAYS_KEEP = 7
+#: Version of the persisted hold-leak payload (``export_leaks``).
+HOLD_LEAK_STORE_VERSION = 1
 #: ... and ended more than this above the write floor.
 HOLD_LEAK_RESERVE_MARGIN_PCT = 1.0
 #: A no-command quarter diverges when the battery energy differs by more than this.
@@ -41,6 +49,8 @@ NOT_EXECUTED_MIN_PLANNED_KWH = 0.1
 #: ... and is not executed when the measured energy in the planned direction is
 #: below this fraction of the planned energy.
 NOT_EXECUTED_FRACTION = 0.5
+#: ``gap_reason`` when the SoC path (or the battery) needed for the cap is unknown.
+REASON_CAP_UNKNOWN = "cap_unknown"
 #: A hold quarter leaks when the battery lost more than this energy (kWh).
 HOLD_LEAK_KWH_THRESHOLD = HOLD_BATTERY_THRESHOLD_KWH
 #: A no-command quarter diverges when the grid import differs by more than this.
@@ -54,6 +64,12 @@ HOLD_BATTERY_POWER_THRESHOLD_KW = 0.1
 #: insight stays free of imports from the rest of the package).
 _ACTION_SELF_CONSUME = "self_consume"
 ACTION_HOLD = "hold"
+#: Actions of an admitted target (same values as ems.execution.translate).
+_ACTION_CHARGE = "charge"
+_ACTION_EXPORT = "export"
+#: Execution states in which the admitted target is the running quarter's plan
+#: (values of const.EXECUTION_STATE_PREPARED / _RUNNING).
+_ADMITTED_STATES = ("prepared", "running")
 #: Booked as ``planned_action`` while the LP does not steer the battery (own
 #: mode, recovery or first-action gate): the plan is shadow only, the native
 #: mode decides. Such quarters are never counted as planned holds.
@@ -110,6 +126,46 @@ class WindowLeak:
     reason: str | None
 
 
+def admitted_target_for_quarter(
+    execution_report: Any, quarter_start: datetime
+) -> tuple[str, float] | None:
+    """Return the admitted target ``(action, signed AC kWh)`` of a quarter.
+
+    Only while the published execution report is prepared or running, its
+    quarter intent is ``grid_charge`` or ``net_export`` and its admitted plan
+    holds an executable row starting at ``quarter_start``. Rows carry unsigned
+    magnitudes: charge is positive, export negative. None otherwise.
+    """
+    if not isinstance(execution_report, dict):
+        return None
+    if execution_report.get("state") not in _ADMITTED_STATES:
+        return None
+    quarter = execution_report.get("quarter")
+    intent = quarter.get("intent") if isinstance(quarter, dict) else None
+    if intent == "grid_charge":
+        action, sign = _ACTION_CHARGE, 1.0
+    elif intent == "net_export":
+        action, sign = _ACTION_EXPORT, -1.0
+    else:
+        return None
+    admitted = execution_report.get("admitted_plan")
+    rows = admitted.get("rows") if isinstance(admitted, dict) else None
+    for row in rows or ():
+        if not isinstance(row, dict) or row.get("executable") is not True:
+            continue
+        try:
+            start = datetime.fromisoformat(str(row.get("start")))
+            energy = float(row["battery_kwh"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if start.tzinfo is None:
+            continue
+        if start == quarter_start:
+            # Adding zero turns an exported ``-0.0`` into ``0.0``.
+            return action, sign * abs(energy) + 0.0
+    return None
+
+
 @dataclass(frozen=True)
 class _PlanRecord:
     """What was planned for one quarter."""
@@ -130,11 +186,15 @@ class _PlanRecord:
     #: recorded for it (diagnostics only).
     first_action: str | None = None
     solve_count: int = 1
+    #: The re-solved LP row's action and AC energy, kept apart from the admitted
+    #: target that may be booked as ``action`` / ``battery_kwh`` (diagnostics only).
+    lp_row_action: str | None = None
+    lp_row_kwh: float | None = None
 
 
 @dataclass(frozen=True)
 class QuarterTrace:
-    """One closed quarter: planned battery AC energy versus measured energy.
+    """One closed quarter: planned battery AC energy versus measured DC energy.
 
     The measured side (``measured_battery_kwh``) is DC energy at the battery
     terminals; ``executed_basis`` names that basis.
@@ -165,6 +225,9 @@ class QuarterTrace:
     #: Action of the first solve of the quarter and the number of solves.
     first_planned_action: str | None = None
     plan_solve_count: int | None = None
+    #: The last LP solve's row for the quarter; None on rows stored before.
+    lp_row_action: str | None = None
+    lp_row_kwh: float | None = None
     #: Where the measured battery values come from (``integrated``: the flow
     #: meter's quarter); None when they are not measured.
     measured_source: str | None = None
@@ -335,22 +398,41 @@ def planned_vs_ceiling(
     ceiling_kw: Callable[[QuarterTrace, str], float | None],
     day: date,
     tz: tzinfo,
+    published: Iterable[QuarterTrace] = (),
+    spec: BatterySpec | None = None,
 ) -> dict[str, Any]:
     """Planned battery energy against the power ceiling, per quarter of ``day``.
+
+    ``published`` are the rows of the currently published plan (as traces without
+    a measurement, ``soc_start_pct`` the expected start SoC); a row whose slot is
+    not a closed trace of ``day`` counts like one (``quarters_above_ceiling`` is
+    the rows of the closed quarters and of the published plan above the band).
 
     ``ceiling_kw(trace, direction)`` gives the ceiling in kW for the quarter
     (direction ``charge`` or ``discharge``) or None when unknown. A quarter is
     listed when its planned energy exceeds ceiling x 0.25 h. Hold leak energy
     comes from ``hold_leak_kwh``. Pure and read only.
+
+    ``planned_kwh_above_ceiling`` is the window total of those quarters capped
+    from the SoC path (``window_energy``; ``spec`` is the battery); the plain
+    sum stays in ``planned_kwh_above_ceiling_raw``. Without ``spec`` the capped
+    value equals the raw sum.
     """
     rows: list[dict[str, Any]] = []
+    above: list[QuarterEnergy] = []
     quarters = 0
     planned_total = ceiling_total = excess_total = measured_total = 0.0
     leak_total = excluded_total = 0.0
-    for trace in traces:
-        if trace.slot_start.astimezone(tz).date() != day:
-            continue
-        quarters += 1
+    closed = [t for t in traces if t.slot_start.astimezone(tz).date() == day]
+    seen = {t.slot_start for t in closed}
+    ahead = [
+        t
+        for t in published
+        if t.slot_start not in seen and t.slot_start.astimezone(tz).date() == day
+    ]
+    published_checked = len(ahead)
+    for trace in [*closed, *ahead]:
+        quarters += trace.slot_start in seen
         planned = trace.planned_battery_kwh
         measured = trace.measured_battery_kwh
         direction = "charge" if planned > 0 else "discharge"
@@ -367,6 +449,15 @@ def planned_vs_ceiling(
         if excess <= 0:
             continue
         planned_total += abs(planned)
+        above.append(
+            QuarterEnergy(
+                trace.slot_start,
+                planned,
+                measured,
+                trace.soc_start_pct,
+                trace.soc_end_pct,
+            )
+        )
         ceiling_total += ceiling_kwh
         excess_total += excess
         rows.append(
@@ -379,10 +470,19 @@ def planned_vs_ceiling(
                 "measured_kwh": None if measured is None else round(abs(measured), 3),
             }
         )
+    capped_total = planned_total
+    if spec is not None and above:
+        above.sort(key=lambda e: e.slot_start)
+        result = window_energy(above, spec)
+        capped_total = sum(
+            result[k]["planned_capped_kwh"] for k in ("charge", "discharge")
+        )
     return {
         "quarters_observed": quarters,
         "quarters_above_ceiling": len(rows),
-        "planned_kwh_above_ceiling": round(planned_total, 3),
+        "published_rows_checked": published_checked,
+        "planned_kwh_above_ceiling": round(capped_total, 3),
+        "planned_kwh_above_ceiling_raw": round(planned_total, 3),
         "ceiling_kwh_of_those": round(ceiling_total, 3),
         "excess_kwh": round(excess_total, 3),
         "measured_kwh": round(measured_total, 3),
@@ -393,27 +493,31 @@ def planned_vs_ceiling(
 
 
 def daily_not_executed(
-    traces: Iterable[QuarterTrace], day: date, tz: tzinfo
+    traces: Iterable[QuarterTrace],
+    day: date,
+    tz: tzinfo,
+    spec: BatterySpec | None = None,
 ) -> dict[str, Any]:
     """Planned-but-not-executed quarters of one local day, per direction.
 
     A quarter with ``measured_battery_kwh`` None is ``no_data``, never not
     executed; a quarter planned below ``NOT_EXECUTED_MIN_PLANNED_KWH`` counts
-    nowhere. ``gap_kwh`` sums the planned energy minus the measured energy in
-    the planned direction over the not-executed quarters.
+    nowhere. ``gap_kwh`` is the planned total of the not-executed quarters,
+    capped from the SoC path (``window_energy``), minus their measured energy in
+    the planned direction (DC as is), floored at 0. Without a known cap (no
+    ``spec`` or no SoC) it is None with ``gap_reason`` ``cap_unknown`` and never
+    falls back to the raw sum; ``gap_raw_kwh`` keeps the raw difference.
     """
     out: dict[str, Any] = {
         "day": day.isoformat(),
-        "charge": {"planned_quarters": 0, "not_executed_quarters": 0, "gap_kwh": 0.0},
-        "discharge": {
-            "planned_quarters": 0,
-            "not_executed_quarters": 0,
-            "gap_kwh": 0.0,
-        },
+        "charge": _blank_gap(),
+        "discharge": _blank_gap(),
         "no_data_quarters": 0,
         "min_planned_kwh": NOT_EXECUTED_MIN_PLANNED_KWH,
         "fraction": NOT_EXECUTED_FRACTION,
     }
+    missed: dict[bool, list[QuarterEnergy]] = {True: [], False: []}
+    done_sum = {True: 0.0, False: 0.0}
     for trace in traces:
         if trace.slot_start.astimezone(tz).date() != day:
             continue
@@ -429,8 +533,41 @@ def daily_not_executed(
         bucket["planned_quarters"] += 1
         if done < NOT_EXECUTED_FRACTION * planned:
             bucket["not_executed_quarters"] += 1
-            bucket["gap_kwh"] = round(bucket["gap_kwh"] + planned - done, 4)
+            bucket["gap_raw_kwh"] = round(bucket["gap_raw_kwh"] + planned - done, 4)
+            missed[sign > 0].append(
+                QuarterEnergy(
+                    trace.slot_start,
+                    trace.planned_battery_kwh,
+                    trace.measured_battery_kwh,
+                    trace.soc_start_pct,
+                    trace.soc_end_pct,
+                )
+            )
+            done_sum[sign > 0] += done
+    for charge, name in ((True, "charge"), (False, "discharge")):
+        bucket = out[name]
+        quarters = sorted(missed[charge], key=lambda e: e.slot_start)
+        if not quarters:
+            continue
+        info = window_energy(quarters, spec)[name] if spec is not None else None
+        if info is None or info["cap_unknown"]:
+            bucket["gap_kwh"] = None
+            bucket["gap_reason"] = REASON_CAP_UNKNOWN
+            continue
+        bucket["gap_kwh"] = round(
+            max(info["planned_capped_kwh"] - done_sum[charge], 0.0), 4
+        )
     return out
+
+
+def _blank_gap() -> dict[str, Any]:
+    return {
+        "planned_quarters": 0,
+        "not_executed_quarters": 0,
+        "gap_kwh": 0.0,
+        "gap_raw_kwh": 0.0,
+        "gap_reason": None,
+    }
 
 
 @dataclass
@@ -452,10 +589,16 @@ class PlanExecutionTrace:
     #: Local day and zone of the latest plan call (for ``daily_not_executed``).
     _last_day: date | None = None
     _tz: tzinfo = UTC
+    #: Battery of the latest quarter (set by the runner); caps window totals.
+    battery_spec: BatterySpec | None = None
     #: Per quarter: (sum, count) of healthy EV charger power readings in kW.
     _ev_power: dict[datetime, tuple[float, int]] = field(default_factory=dict)
     #: Per local day: flagged hold-leak quarters (in memory only).
     _hold_leaks: dict[date, list[dict[str, Any]]] = field(default_factory=dict)
+    #: Called after a leak quarter was added (the coordinator schedules a save).
+    on_leak_added: Callable[[], None] | None = field(
+        default=None, repr=False, compare=False
+    )
     _hold_commanded: dict[date, list[dict[str, Any]]] = field(default_factory=dict)
     #: Per local day: counters of quarters without a battery command.
     _hold_days: dict[date, dict[str, int]] = field(default_factory=dict)
@@ -569,6 +712,8 @@ class PlanExecutionTrace:
         tz: tzinfo | None = None,
         grid_export_target_kwh: float | None = None,
         row_battery_kwh: float | None = None,
+        lp_row_action: str | None = None,
+        lp_row_kwh: float | None = None,
     ) -> None:
         """Record (or replace) the plan of a quarter.
 
@@ -594,8 +739,12 @@ class PlanExecutionTrace:
             None if hold_value_eur_kwh is None else float(hold_value_eur_kwh),
             None if grid_export_target_kwh is None else float(grid_export_target_kwh),
             None if row_battery_kwh is None else float(row_battery_kwh),
-            action if previous is None else previous.first_action,
+            (lp_row_action if lp_row_action is not None else action)
+            if previous is None
+            else previous.first_action,
             1 if previous is None else previous.solve_count + 1,
+            lp_row_action,
+            None if lp_row_kwh is None else float(lp_row_kwh),
         )
         for old in sorted(self._planned)[:-_PLAN_KEEP]:
             if old != self._slot:
@@ -711,6 +860,8 @@ class PlanExecutionTrace:
                 command_written=command is not None,
                 first_planned_action=None if record is None else record.first_action,
                 plan_solve_count=None if record is None else record.solve_count,
+                lp_row_action=None if record is None else record.lp_row_action,
+                lp_row_kwh=None if record is None else record.lp_row_kwh,
                 measured_reason=REASON_PENDING,
                 steering=steering,
                 battery_held=battery_held,
@@ -910,6 +1061,52 @@ class PlanExecutionTrace:
         del quarters[:-96]
         for old in sorted(self._hold_leaks)[:-HOLD_DAYS_KEEP]:
             del self._hold_leaks[old]
+        if self.on_leak_added is not None:
+            # Record-only: a failed save must never touch the trace.
+            with contextlib.suppress(Exception):
+                self.on_leak_added()
+
+    def export_leaks(self) -> dict[str, Any]:
+        """JSON-safe payload of the flagged leak quarters (ISO date keys)."""
+        return {
+            "version": HOLD_LEAK_STORE_VERSION,
+            "leaks": {
+                d.isoformat(): [dict(q) for q in qs]
+                for d, qs in sorted(self._hold_leaks.items())
+            },
+        }
+
+    def restore_leaks(self, data: Any) -> None:
+        """Load a payload of ``export_leaks``; malformed parts are dropped."""
+        if not isinstance(data, dict) or data.get("version") != HOLD_LEAK_STORE_VERSION:
+            return
+        leaks = data.get("leaks")
+        if not isinstance(leaks, dict):
+            return
+        restored: dict[date, list[dict[str, Any]]] = {}
+        for key, quarters in leaks.items():
+            try:
+                day = date.fromisoformat(key)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(quarters, list):
+                continue
+            good = [
+                dict(q)
+                for q in quarters
+                if isinstance(q, dict)
+                and isinstance(q.get("quarter_start"), str)
+                and all(
+                    isinstance(q.get(f), (int, float)) and q.get(f) is not True
+                    for f in ("kwh_lost", "kwh_excluded")
+                )
+                and "adjustment" in q
+            ]
+            if good:
+                restored[day] = good[-96:]
+        for old in sorted(restored)[:-HOLD_DAYS_KEEP]:
+            del restored[old]
+        self._hold_leaks = restored
 
     def hold_leak(self) -> dict[str, Any]:
         """Per-day flagged hold-leak quarters; see QUARTER_WATCH_FIELDS."""
@@ -1045,7 +1242,9 @@ class PlanExecutionTrace:
         """``daily_not_executed`` of the day of the latest plan; None before any."""
         if self._last_day is None:
             return None
-        return daily_not_executed(self.traces, self._last_day, self._tz)
+        return daily_not_executed(
+            self.traces, self._last_day, self._tz, self.battery_spec
+        )
 
     def summary(self) -> dict[str, Any]:
         """Aggregates over the ring; numbers only."""
@@ -1068,6 +1267,8 @@ class PlanExecutionTrace:
         ]
         return {
             "quarters": len(self.traces),
+            # Per-quarter means: never multiply them into a window total.
+            "mean_basis": "per_quarter",
             "mean_abs_deviation_kwh": sum(abs(d) for d in measured) / n if n else 0.0,
             "mean_signed_bias_kwh": sum(measured) / n if n else 0.0,
             "unmeasured_quarters": len(self.traces) - n,

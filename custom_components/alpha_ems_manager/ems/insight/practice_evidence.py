@@ -14,12 +14,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 from zoneinfo import ZoneInfo
 
+from ..assets.battery import BatterySpec
 from ..execution.translate import (
     ACTION_CHARGE,
     ACTION_DISCHARGE,
     ACTION_EXPORT,
     ACTION_HOLD,
 )
+from .window_energy import QuarterEnergy, window_energy
 
 SCHEMA: Final = 1
 TIMEZONE: Final = "Europe/Amsterdam"
@@ -309,8 +311,33 @@ def _block_quarter(
     }
 
 
+def _block_planned(
+    run: list[tuple[datetime, Mapping[str, Any]]], spec: Any
+) -> tuple[float, float, bool | None, bool]:
+    """``(capped, raw, over_feasible, cap_unknown)`` planned discharge of a block."""
+    energy = [
+        QuarterEnergy(
+            start,
+            _num(t.get("planned_battery_kwh")),
+            None,
+            _num(t.get("soc_start_pct")),
+            _num(t.get("soc_end_pct")),
+        )
+        for start, t in run
+    ]
+    raw = sum(max(-e.planned_kwh, 0.0) for e in energy if e.planned_kwh is not None)
+    if not isinstance(spec, BatterySpec):
+        return raw, raw, None, True
+    d = window_energy(energy, spec)["discharge"]
+    if d["cap_unknown"]:
+        return raw, raw, None, True
+    return d["planned_capped_kwh"], d["planned_raw_kwh"], d["over_feasible"], False
+
+
 def _discharge_blocks(
-    traces: Iterable[Mapping[str, Any]], export_prices: Mapping[str, float | None]
+    traces: Iterable[Mapping[str, Any]],
+    export_prices: Mapping[str, float | None],
+    spec: Any = None,
 ) -> list[dict[str, Any]]:
     """One summary per run of consecutive planned discharge/export quarters."""
     tz = ZoneInfo(TIMEZONE)
@@ -339,13 +366,18 @@ def _discharge_blocks(
         quarters = [_block_quarter(t, export_prices) for _, t in run]
         if any(q["pending"] for q in quarters):
             continue
-        planned = sum(q["planned"] for q in quarters)
+        planned, planned_raw, over, cap_unknown = _block_planned(run, spec)
         executed = sum(q["executed"] for q in quarters)
         shortfall = sum(q["shortfall"] for q in quarters)
+        scale = 1.0
+        if planned < planned_raw:
+            capped_shortfall = max(planned - executed, 0.0)
+            scale = capped_shortfall / shortfall if shortfall > 0 else 0.0
+            shortfall = capped_shortfall
         ratio = None if planned <= 0 else round(executed / planned, 4)
         known = all(q["price"] is not None for q in quarters)
         euro = (
-            round(sum(q["shortfall"] * q["price"] for q in quarters), 4)
+            round(scale * sum(q["shortfall"] * q["price"] for q in quarters), 4)
             if known
             else None
         )
@@ -357,6 +389,9 @@ def _discharge_blocks(
                 "end": (last + _QUARTER_DELTA).isoformat(),
                 "quarters": len(run),
                 "planned_kwh": round(planned, 4),
+                "planned_raw_kwh": round(planned_raw, 4),
+                "planned_over_feasible": over,
+                "planned_cap_unknown": cap_unknown,
                 "executed_kwh": round(executed, 4),
                 "shortfall_kwh": round(shortfall, 4),
                 "ratio": ratio,
@@ -374,11 +409,14 @@ def build_practice_evidence(
     now: datetime,
     traces: Iterable[Mapping[str, Any]] = (),
     export_prices: Mapping[str, float | None] | None = None,
+    battery_spec: Any = None,
 ) -> dict[str, Any]:
     """Return ``{schema, day, events, counts_today, last_by_kind, discharge_blocks}``.
 
     ``export_prices`` maps a UTC quarter key (``_quarter_key``) to the export
     price in EUR/kWh; it only feeds the indicative euro of ``discharge_blocks``.
+    ``battery_spec`` caps each block's planned kWh from its SoC path; without it
+    (or without SoC) the raw sum is kept and the block says ``planned_cap_unknown``.
     """
     traces = list(traces)
     tz = ZoneInfo(TIMEZONE)
@@ -410,5 +448,7 @@ def build_practice_evidence(
         "events": events,
         "counts_today": counts,
         "last_by_kind": last,
-        "discharge_blocks": _discharge_blocks(traces, export_prices or {}),
+        "discharge_blocks": _discharge_blocks(
+            traces, export_prices or {}, battery_spec
+        ),
     }

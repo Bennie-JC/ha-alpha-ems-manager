@@ -131,11 +131,10 @@ per off-to-on write cycle, also for the automatic plan in the `live` stage), see
 
 ---
 
-## Departure time entity and the target
+## Departure time option and the target
 
-`time.alpha_ems_ev_departure_time` shows and sets the same option as the EV options form
-(`ev_departure_time`). A change from the entity is written through the options update, so the
-form shows the new value and the entry reloads once to apply it. There is no number entity for
+The default departure time is the option `ev_departure_time` in the EV options form; the
+former entity `time.alpha_ems_ev_departure_time` was removed, so set it there. There is no number entity for
 the target any more: the car's own charge limit is the only limit, and `ev_target_soc` is only
 the fallback target in the options form.
 
@@ -275,7 +274,7 @@ sent (see [Diagnostics](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc
 `power_cap_source`, `power_cap_w`, `window_source`, `need_kwh_per_pct`, `connected_source`, `connection_mismatch_s`, `source_disagreement`, `connection_disagreement_s`, `connection_disagreement_flag`, `expected_cost_eur`, `registered_kwh_today`, `counter_delta_kwh_today` and `counter_delta_reason`.
 The steering status shows the blocker `ev.shadow` when the charger is permitted but the gate is closed.
 
-Unknown EV plan sensors name the reason in `unavailable_reason` (`not_connected`, `not_planned`, `ev_shadow_only`); with `not_connected` they also carry `applicable: false` and `not_applicable_reason: ev_not_connected`; see [Sensors and entities](entities.md#ev-sensors).
+Unknown EV plan sensors name the reason in `unavailable_reason` (`not_connected`, `not_planned`, `ev_shadow_only`); with `not_connected` they also carry `applicable: false` and `not_applicable_reason: ev_not_connected`; see [Sensors and entities](entities.md#ev-sensors). Without a car, `expected_ev_today` and `expected_ev_tomorrow` fall back on the stored charge sessions when the weekday pattern is unreliable: from 3 sessions they show a low-confidence kWh (`source: sessions`, `reason` `few_sessions_low_confidence` or, from 6 sessions, `session_pattern`, plus `sessions_used`, `confidence_percent` and the day-part split `day_parts_kwh`); with fewer than 3 sessions they stay unknown with the reason `too_few_sessions`. This is display only: the shadow plan keeps its own session rule.
 
 ## Switching from shadow to live: order and fallback
 

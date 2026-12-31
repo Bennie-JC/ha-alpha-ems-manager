@@ -56,7 +56,9 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5047: fallback card status line and neutral title.
 #: Updated for #5060: the decision card headlines the executed action.
 #: Updated for #5062: reserve lines show the inverter read-back.
-FULL_HASH = "16499ea63e4905bfe3824932d3cd682f14af94791d5073612b037396d75372fa"
+#: Updated for #5192: the net-return card is markdown with window and days.
+#: Updated for #5313: the payback row also takes the reason branch on status.
+FULL_HASH = "1b324fc8629a657cb6415d0285825ccee4d6c6f4fe88cbf05f7e624d1adace56"
 
 
 class _Entry:
@@ -369,7 +371,8 @@ def test_payback_card_has_no_total_row_without_the_total_entity():
 
 def test_net_return_and_savings_card_present():
     card = _card(_build(FULL), "Net return after wear and savings")
-    assert len(card["entities"]) == 3
+    assert card["type"] == "markdown"
+    assert len(card["content"].split("\n\n")) == 3
 
 
 # --- devices view (grouped by area) -----------------------------------------
@@ -630,7 +633,7 @@ def test_investment_card_labelled_realised_and_forecast_blocks():
     realised, forecast = text.split("**Forecast**")
     assert "**Realised**" in realised
     assert "Total investment: € 9,000.00" in text
-    for expected in ("Net saving: € 1,234.50", "Paid back: 13.7 %"):
+    for expected in ("Net saving: € 1,234.50", "Paid back: 13.70 %"):
         assert expected in realised
     assert "Annual return: 6.1 %" in realised
     assert "Remaining payback time: 7.2 years" in forecast
@@ -654,14 +657,16 @@ def test_investment_card_shows_sensor_reason_never_its_own_amount():
     }
     text = _render(card["content"], {entity: "unknown"}, {entity: attrs})
     en = TITLES["en"]
-    assert text.count(en["payback_reason_no_investment_configured"]) == 4
-    assert text.count(en["payback_reason_insufficient_history"]) == 2
+    # The reason sentence is shown once per card, the rows show a dash.
+    assert text.count(en["payback_reason_no_investment_configured"]) == 1
+    assert en["payback_reason_insufficient_history"] not in text
+    assert text.count(": -") == 6
     assert "no_investment_configured" not in text
     assert "EUR" not in text
     assert "11000" not in text
     # No reason at all: a fixed line, never blank, never an amount.
     bare = _render(card["content"], {entity: "unknown"}, {})
-    assert bare.count("Cannot be computed (no reason reported)") == 6
+    assert bare.count("Cannot be computed (no reason reported)") == 1
     assert "EUR" not in bare
 
 
@@ -673,7 +678,7 @@ def test_investment_card_zero_is_a_value_not_a_missing_one():
         {entity: "5"},
         {entity: {"recovered_pct": 0, "realised_net_saving_eur": 0.0}},
     )
-    assert "Paid back: 0.0 %" in text
+    assert "Paid back: 0.00 %" in text
     assert "Net saving: € 0.00" in text
 
 
@@ -701,7 +706,8 @@ def test_investment_card_dutch_formats_euro_percent_and_years():
     )
     assert "€ 9.750,00" in text
     assert "€ 14,80" in text
-    assert text.count("0,2 %") == 2
+    assert "Terugverdiend: 0,17 %" in text
+    assert text.count("0,2 %") == 1
     assert "7,5 jaar" in text
     assert "0,0 %" in text
 
@@ -718,8 +724,20 @@ def test_investment_card_english_formats_euro_percent_and_years():
     )
     assert "€ 9,750.00" in text
     assert "€ 14.80" in text
-    assert "Paid back: 0.2 %" in text
+    assert "Paid back: 0.20 %" in text
     assert "7.5 years" in text
+
+
+def test_investment_card_percentage_equals_the_recovered_pct_attribute():
+    """AC-1: the card text and the sensor attribute show the same 0.15."""
+    from custom_components.alpha_ems_manager.sensor_provider import _recovered_pct
+
+    pct = _recovered_pct(14.8, 9750.0)
+    assert pct == 0.15
+    en = _invest_text("en", {"investment_eur": 9750.0, "recovered_pct": pct})
+    nl = _invest_text("nl", {"investment_eur": 9750.0, "recovered_pct": pct})
+    assert "Paid back: 0.15 %" in en
+    assert "Terugverdiend: 0,15 %" in nl
 
 
 def test_investment_card_non_numbers_pass_through_unformatted():
@@ -1131,3 +1149,77 @@ def test_payback_row_dutch_reason_and_unknown_code_fallback():
         },
     )
     assert "English text." in other
+
+
+def _net_return_today_card(language="en"):
+    config = build_dashboard(
+        FULL, registry_resolver(_all_present(), ENTRY_ID), language
+    )
+    cards = _view_cards(config, "financial")
+    idx = next(
+        i
+        for i, c in enumerate(cards)
+        if c.get("type") == "statistic"
+        and c["entity"] == "sensor.reg_ng_net_return_today"
+    )
+    return cards[idx + 1]
+
+
+def test_net_return_today_card_shows_cash_stored_and_total():
+    card = _net_return_today_card("nl")
+    assert card["type"] == "markdown"
+    ent = "sensor.reg_ng_net_return_today"
+    for attr in ("cash_result_eur", "soc_revaluation_eur", "net_incl_stored_value_eur"):
+        assert f"state_attr('{ent}', '{attr}')" in card["content"]
+    assert "Opladen voor later is een kost vandaag, geen verlies." in card["content"]
+    attrs = {
+        ent: {
+            "cash_result_eur": -1.749,
+            "soc_revaluation_eur": 2.5425,
+            "net_incl_stored_value_eur": 0.7934,
+        }
+    }
+    text = _render(card["content"], {}, attrs)
+    assert "EUR -1,75" in text
+    assert "EUR 2,54" in text
+    assert "EUR 0,79" in text
+    assert "1.75" not in text and "2.54" not in text and "0.79" not in text
+
+
+def test_net_return_today_card_shows_dash_when_unavailable():
+    text = _render(_net_return_today_card("nl")["content"], {}, {})
+    assert text.count(": -") == 3
+    assert "EUR" not in text
+
+
+def test_net_return_today_english_sentence_exists():
+    from custom_components.alpha_ems_manager.dashboard.titles import TITLES
+
+    assert "Charging for later is a cost today, not a loss." in str(TITLES["en"])
+
+
+def test_payback_row_renders_the_shadow_state_as_the_reason_text():
+    """#5313: the enum state never shows raw, a numeric state keeps 'years'."""
+    boiler = "sensor.reg_payback_boiler"
+    content = _card(_build(FULL), "Payback")["content"]
+    shadow = _render(
+        content,
+        {boiler: "not_applicable_shadow"},
+        {
+            boiler: {
+                "status": "not_applicable_shadow",
+                "unavailable_reason": "no_realised_source",
+                "unavailable_reason_text": "English fallback",
+            }
+        },
+    )
+    assert TITLES["en"]["payback_reason_no_realised_source"] in shadow
+    assert "not_applicable_shadow" not in shadow
+    numeric = _render(content, {boiler: "4.2"}, {boiler: {}})
+    assert "4.2 years" in numeric
+    unknown = _render(
+        content,
+        {boiler: "unknown"},
+        {boiler: {"unavailable_reason": "no_realised_source"}},
+    )
+    assert TITLES["en"]["payback_reason_no_realised_source"] in unknown

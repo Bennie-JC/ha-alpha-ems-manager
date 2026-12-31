@@ -259,3 +259,169 @@ def test_tomorrow_covers_the_whole_dst_day(now, quarters, monkeypatch) -> None:
         r.day -= timedelta(days=NOW.date().toordinal() - now.date().toordinal())
     c = _coordinator(records)
     assert TOMORROW.value_fn(c) == pytest.approx(quarters * 0.1)
+
+
+# --- temperature correction status (#5204) -------------------------------
+
+WEATHER = {"device_roles": SYNTHETIC_ROLES, "weather_entity": "weather.synthetic"}
+
+
+def _with_heating(c, heating):
+    c.ems_learned = SimpleNamespace(thermal={"heating": heating})
+    return c
+
+
+def _stub_addback(monkeypatch, result):
+    monkeypatch.setattr(sensor_module, "_add_back_temperatures", lambda *a, **k: result)
+
+
+def _temp_attrs(c):
+    return {
+        k: v for k, v in TODAY.attributes_fn(c).items() if k.startswith("temperature_")
+    }
+
+
+def test_no_weather_entity_is_reported(monkeypatch) -> None:
+    _stub_addback(monkeypatch, (0.0, {}, {}))
+    c = _coordinator(_records(20), options={"device_roles": SYNTHETIC_ROLES})
+    assert _temp_attrs(c) == {
+        "temperature_correction": "off",
+        "temperature_correction_reason": "no_weather_entity",
+    }
+    assert TODAY.attributes_fn(c)["reason"] == "no_temperature_forecast"
+
+
+def test_too_few_days_shows_days_and_required(monkeypatch) -> None:
+    _stub_addback(monkeypatch, (0.0, {}, {}))
+    heating = {"status": "too_few_days", "days": 13}
+    c = _with_heating(_coordinator(_records(20), options=WEATHER), heating)
+    for sensor in (TODAY, TOMORROW):
+        attrs = sensor.attributes_fn(c)
+        assert attrs["temperature_correction"] == "off"
+        assert attrs["temperature_correction_reason"] == "heating_fit_too_few_days"
+        assert attrs["temperature_days"] == 13
+        assert attrs["temperature_days_required"] == 14
+        assert attrs["reason"] == "no_temperature_forecast"
+        assert attrs["source"] == "history"
+    assert TOMORROW.value_fn(c) == pytest.approx(9.6)  # flat value kept
+
+
+def test_no_slope_is_reported(monkeypatch) -> None:
+    _stub_addback(monkeypatch, (0.0, {}, {}))
+    c = _with_heating(
+        _coordinator(_records(20), options=WEATHER),
+        {"status": "no_slope", "days": 20},
+    )
+    attrs = _temp_attrs(c)
+    assert attrs["temperature_correction_reason"] == "heating_fit_no_slope"
+    assert "temperature_days" not in attrs
+
+
+def test_zero_slope_with_ok_fit_is_no_slope(monkeypatch) -> None:
+    _stub_addback(monkeypatch, (0.0, {}, {}))
+    c = _with_heating(
+        _coordinator(_records(20), options=WEATHER), {"status": "ok", "days": 20}
+    )
+    assert _temp_attrs(c)["temperature_correction_reason"] == "heating_fit_no_slope"
+
+
+@pytest.mark.parametrize("forecast", [{}, None])
+def test_empty_forecast_keeps_the_flat_value(monkeypatch, forecast) -> None:
+    _stub_addback(monkeypatch, (0.0, {}, {}))
+    c = _with_heating(
+        _coordinator(_records(20), options=WEATHER), {"status": "ok", "days": 20}
+    )
+    if forecast is None:  # fit ok and slope found, but no forecast came back
+        _stub_addback(monkeypatch, (2.0, {NOW.date(): 5.0}, {}))
+    assert _temp_attrs(c)["temperature_correction"] == "off"
+    if forecast is None:
+        assert _temp_attrs(c)["temperature_correction_reason"] == (
+            "no_forecast_available"
+        )
+    assert TOMORROW.value_fn(c) == pytest.approx(9.6)
+
+
+def test_missing_thermal_data_is_tolerated(monkeypatch) -> None:
+    _stub_addback(monkeypatch, (0.0, {}, {}))
+    c = _coordinator(_records(20), options=WEATHER)  # no ems_learned at all
+    assert _temp_attrs(c) == {
+        "temperature_correction": "off",
+        "temperature_correction_reason": "no_forecast_available",
+    }
+
+
+def test_usable_forecast_and_slope_is_on_with_unchanged_value(monkeypatch) -> None:
+    records = _records(20)
+    temps = {r.day: 10.0 for r in records}
+    forecast = {NOW.date(): 0.0, NOW.date() + timedelta(days=1): 15.0}
+    _stub_addback(monkeypatch, (2.0, temps, forecast))
+    c = _with_heating(
+        _coordinator(records, options=WEATHER), {"status": "ok", "days": 20}
+    )
+    attrs = TOMORROW.attributes_fn(c)
+    assert attrs["temperature_correction"] == "on"
+    assert attrs["temperature_correction_reason"] is None
+    assert "temperature_days" not in attrs
+    assert attrs["source"] == "history_temperature"
+    mild = airco_temperature_factor(96 * 0.1, 2.0, 15.0, 10.0)
+    assert TOMORROW.value_fn(c) == pytest.approx(96 * 0.1 * mild)
+
+
+def test_insufficient_history_still_gets_the_status(monkeypatch) -> None:
+    _stub_addback(monkeypatch, (0.0, {}, {}))
+    c = _with_heating(
+        _coordinator(_records(5), options=WEATHER),
+        {"status": "too_few_days", "days": 5},
+    )
+    attrs = TOMORROW.attributes_fn(c)
+    assert attrs["reason"] == "insufficient_history"
+    assert attrs["temperature_correction"] == "off"
+    assert attrs["temperature_correction_reason"] == "heating_fit_too_few_days"
+
+
+def test_unknown_state_paths_have_no_status_attributes(monkeypatch) -> None:
+    c = _coordinator(_records(20, quarter_kwh=0.0))
+    assert _temp_attrs(c) == {}
+
+    def boom(*a, **k):
+        raise RuntimeError("weather down")
+
+    monkeypatch.setattr(sensor_module, "_add_back_temperatures", boom)
+    c = _coordinator(_records(20), options=WEATHER)
+    assert TODAY.value_fn(c) is None
+    assert _temp_attrs(c) == {}
+
+
+def test_status_function_never_raises(monkeypatch) -> None:
+    def boom(*a, **k):
+        raise RuntimeError("options unreadable")
+
+    monkeypatch.setattr(sensor_module, "entry_options", boom)
+    c = SimpleNamespace()
+    assert sensor_module._airco_temperature_status(c, 0.0, {}, {}) == {}
+
+
+def test_profiled_means_identical_before_and_after_the_status(monkeypatch) -> None:
+    records = _records(20)
+    local_days = [NOW.date()] * 4
+    slots = [0, 1, 2, 3]
+
+    def means():
+        return sensor_module.profiled_role_means(
+            records,
+            "airco",
+            local_days,
+            slots,
+            day_temps={},
+            forecast_temps={},
+            slope=0.0,
+        )
+
+    before = means()
+    _stub_addback(monkeypatch, (0.0, {}, {}))
+    c = _with_heating(
+        _coordinator(records, options=WEATHER), {"status": "too_few_days", "days": 13}
+    )
+    TODAY.attributes_fn(c)
+    TOMORROW.attributes_fn(c)
+    assert means() == before

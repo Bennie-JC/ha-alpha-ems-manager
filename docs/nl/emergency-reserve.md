@@ -62,8 +62,12 @@ alleen via de beheerde schrijver. Noodstroom- en herstelwrites gebruiken het bep
 (30, 40, 60, 80 of 100 %, verhoogd tot de ontlaadgrens van je omvormer als die hoger is).
 Financiële hold-writes gebruiken `floor(min(doel, SoC))`, dus waarden zoals 72, 92, 98 of 99 %
 zijn **bedoeld**: de reserve wordt naar beneden afgerond zodat die nooit boven de laadtoestand
-ligt en de omvormer nooit van het net laat laden. Er wordt nooit een waarde onder 10 %
-geschreven. De schrijver doet maximaal 6 writes per dag (de teller overleeft herstarts), minstens
+ligt en de omvormer nooit van het net laat laden. Met de optie `financial_cap_reserve_at_soc`
+(standaard aan) wordt het niveau op het moment van schrijven nogmaals begrensd op `floor(SoC)`
+met de SoC van dat moment, zodat een wachtende of herstelde verhoging die bij een hogere SoC
+is bepaald nooit boven de accu staat; een geplande laadrij die dat niveau als doel heeft
+behoudt haar beschermschrijfactie en het niveau komt nooit onder het noodniveau. Er wordt
+nooit een waarde onder 10 % geschreven. De schrijver doet maximaal 6 writes per dag (de teller overleeft herstarts), minstens
 15 minuten uit elkaar; financiële planwrites en herbevestigingen blijven samen binnen die grens.
 
 ### Zonder back-up
@@ -143,7 +147,7 @@ de plaatsaanduiding `sensor.<device>_<key>`; zie
 |---|---|
 | `emergency_reserve_percent` | Huidige reserve, % |
 | `emergency_reserve_kwh` | Huidige reserve, kWh |
-| `emergency_backup_hours` | Hoe lang de reserve de kritieke belasting kan voeden |
+| `emergency_backup_hours` | Uren dat de energie in de reserve (`emergency_reserve_kwh`) de verwachte belasting voedt, ongeacht de huidige lading. Attribuut `usable_reserve_hours` telt alleen het deel boven de 10 % beschermingsgrens van de eigenaar |
 | `emergency_reserve_reason` | Risiconiveau en reden (attributen: niveau, redencode, venster, tijd en reden van de volgende wijziging) |
 | `emergency_weather_warnings` | Aantal actieve waarschuwingen (attributen noemen ze) |
 | `emergency_interruptions` | Aantal bekende onderbrekingen (attributen noemen ze) |

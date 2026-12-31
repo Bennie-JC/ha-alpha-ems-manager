@@ -604,3 +604,36 @@ async def test_the_step_set_never_writes_forbidden_registers(
         assert register not in blob
     cutoffs = {step.value for step in sent if step.entity_id == DISPATCH_CUTOFF_SOC}
     assert cutoffs == {40}
+
+
+async def test_mode_mismatch_still_fails_readback(hass, monkeypatch) -> None:
+    """#5193: widening the duration exemption never accepts a wrong mode."""
+    coord, real = await _landed_rig(hass, monkeypatch, _steps())
+    _patch_snapshot(monkeypatch, real, dispatch_selected_mode=99)
+    for attempt in (1, 2):
+        assert not coord._staged_write_landed(
+            const.EXECUTION_VERIFY_DISPATCH_FIELDS, _steps(), attempt=attempt
+        )
+    assert [e["fields"] for e in coord.readback_mismatches] == [["mode"], ["mode"]]
+
+
+@pytest.mark.parametrize("power", [-1.0, 3.0])
+async def test_power_mismatch_still_fails_readback(hass, monkeypatch, power) -> None:
+    """Wrong magnitude and wrong sign both still fail, also after the retry."""
+    coord, real = await _landed_rig(hass, monkeypatch, _steps())
+    _patch_snapshot(monkeypatch, real, dispatch_setpoint_kw=power)
+    for attempt in (1, 2):
+        assert not coord._staged_write_landed(
+            const.EXECUTION_VERIFY_DISPATCH_FIELDS, _steps(), attempt=attempt
+        )
+    assert coord.readback_mismatches[-1]["fields"] == ["power"]
+
+
+async def test_cutoff_mismatch_still_fails_readback(hass, monkeypatch) -> None:
+    coord, real = await _landed_rig(hass, monkeypatch, _steps())
+    _patch_snapshot(monkeypatch, real, dispatch_cutoff_percent=45.0)
+    for attempt in (1, 2):
+        assert not coord._staged_write_landed(
+            const.EXECUTION_VERIFY_DISPATCH_FIELDS, _steps(), attempt=attempt
+        )
+    assert coord.readback_mismatches[-1]["fields"] == ["cutoff"]

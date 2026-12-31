@@ -9,6 +9,7 @@ own end time and a permanent block only through ``clear`` (an owner action).
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -88,6 +89,33 @@ def set_auto_included(
 def set_central(state: RoomBlockState, on: bool) -> RoomBlockState:
     """Set the central switch for all automatic climate control."""
     return replace(state, central_on=on)
+
+
+def excluded_room_ids(state: RoomBlockState, room_ids: Iterable[str]) -> list[str]:
+    """Ids in ``room_ids`` that are not included in automatic control."""
+    return [
+        rid
+        for rid in room_ids
+        if (room := state.rooms.get(rid)) is not None and not room.auto_included
+    ]
+
+
+def apply_climate_options(
+    state: RoomBlockState, options: Mapping[str, Any], room_ids: Iterable[str]
+) -> RoomBlockState:
+    """Overlay the climate options on ``state`` for the rooms in ``room_ids``.
+
+    An absent key leaves the stored value. Other rooms and the manual blocks
+    (permanent off, override) are not touched.
+    """
+    if "climate_central_on" in options:
+        state = set_central(state, bool(options["climate_central_on"]))
+    if "climate_excluded_rooms" in options:
+        raw = options["climate_excluded_rooms"]
+        excluded = set(raw) if isinstance(raw, (list, tuple, set)) else set()
+        for rid in room_ids:
+            state = set_auto_included(state, rid, rid not in excluded)
+    return state
 
 
 def clear(state: RoomBlockState, room_id: str) -> RoomBlockState:

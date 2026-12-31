@@ -7,6 +7,141 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.120]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.120.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.120.md). Publish as a full release (Latest) with `prerelease` false.
+
+
+### Added
+
+- Diagnostics: `backup_reserve.unprotected_valuable_hold` (`active`, `hold_value_eur`, `reason`, `since`) is active when a current hold worth at least EUR 0.10 was refused for lack of a write slot (`hold_budget_spent`, `hold_last_slot_reserved`, `pending_daily_cap`). Display only: no behaviour change and no notification.
+- Diagnostics: expose backup_reserve.unprotected_valuable_hold when a hold worth >= EUR 0.10 was refused for lack of a write slot (PR #5382)
+- Learning journal: record each execution or planning deviation with class, cause, EUR effect and correction reference (record only) (PR #5380) [shadow]
+- Regression test: learned data survives an upgrade (learned days, bias evidence, decision rows, journal) (PR #5379)
+- Learning journal store and diagnostics block: what was learned, error before/after, would the strategy change (PR #5378)
+- Solar forecast error: add day-part split and EUR weight to the decision-day row (PR #5377)
+- Outlier rule and adoption speed for learned load, proven in shadow (PR #5376)
+- Hysteresis on the financial hold last-slot gate: enter at EUR 0.10, leave below EUR 0.05 (PR #5375)
+- Scenario test: a running charge is stopped within one tick when the plan turns hold (execution_stop_on_live_hold) (PR #5374) [shadow]
+- Add option financial_hold_hysteresis (default on) and its wiring (PR #5373)
+- Keep the planned-power display on the executing target through the quarter tail and while a command runs (PR #5372)
+- Usable battery energy: measure above the operational floor (reserve readback), expose both floors (PR #5367) [shadow]
+- Use the correction overlay in dashboard, performance windows, benchmark and learning (PR #5359)
+- Runtime reconciliation of the self-consumption saving: flag a mismatch in diagnostics and show only reconciled amounts with their period (PR #5353)
+- Test: every charge/discharge quarter of a synthetic day ends with a booking or a reason (PR #5358)
+- Load forecast error by driver (airco, presence, outdoor temperature, weekday, holiday), shared with O-0151 (PR #5357)
+- Disable 10 diagnostics-level sensors by default for new installs (PR #5356)
+- Battery flow register: explain the energy-weighted gap per quarter with an exact identity (PR #5352) [shadow]
+- Count the grid-charge margin once (default off) (PR #5351)
+- Set entity_category DIAGNOSTIC on ng_net_return_week and ng_net_return_year (keep enabled) (PR #5355)
+- Add a parity test: one window energy and one self-consumption saving across sensor, day records, return levels and learning gate (PR #5348)
+- Guard test: learners and KPIs read only reconciled data (window-energy helper and shared saving function) (PR #5347)
+- Grid-fed charge only holds the last reserve slot (PR #5342)
+- Close O-0151 double-counting gaps: one-time bias scaling test, per-role weather add-back shadow (new key), deferrable line, EV/airco lines not summed (PR #5339)
+- Finance display polish (#5273) (PR #5345)
+- Learners skip days whose stored plan was infeasible (option, default off), with a trace of what each learner reads (PR #5337)
+- Set diagnostic category on 14 internal status sensors (PR #5343)
+- Chore: remove duplicate climate and EV departure CONFIG entities (PR #5346)
+- Battery flow register: close the `unspecified` loss-gap hole with a writer guard and explicit legacy labelling (PR #5330) [shadow]
+- Early-stopped holds: register planned vs actual end and missed EUR; fill minutes_below_reserve from the write floor (PR #5335)
+- Energy-balance health check: tolerance band and reason field instead of a warning (PR #5344)
+- Boiler: keep heat-pump, element and legionella energy apart in the finance day record and diagnostics (PR #5340)
+- EV charging: register actual Audi SoC, plug state, target SoC and available time; learned daily use must never lead (guard test) (PR #5341)
+- Give payback_boiler and payback_heat_pump an explicit 'not applicable (device in shadow)' state (PR #5336)
+- Diagnostics sensor_states: report only sensors that setup actually created (no false fault entries) (PR #5332)
+- Expose the effective financial plan-slot state (charge_ahead, protects_charge, effective slots) in the backup_reserve diagnostics (PR #5331)
+- Add the option reserve_slot_requires_grid_charge (default OFF), plumbing only (PR #5328)
+- Migrate the stored climate switch values into the new options on upgrade (PR #5327)
+- Diagnostics: publish a base-load-basis load-forecast bias next to the current one and label the current figure 'including flexible consumers' (PR #5325)
+- Dashboard six-figure table: show the day set per cell and name the real first data day (PR #5326)
+- Make the climate automation switches an option: new options, options-flow step and runtime overlay (PR #5324)
+- Six-figure sensor: publish days used per figure and the real first data day (PR #5323)
+- Deadman gap test must assert last_deadman_refresh_at survives the gap scenario (PR #5319)
+- Give every 'unclassified' fault share an explicit reason code (PR #5318)
+- Battery flow allocation: prove a reason is always set when loss is unknown, and label reasonless legacy records explicitly (PR #5317) [shadow]
+- Add load_forecast_metric.since_install diagnostics block for the first 24 h after install (PR #5300)
+- Add a synthetic 14-day regression test for load champion bias and MAE (PR #5299)
+- Battery flow register diagnostics: bounded list of quarters without booking or without loss and reason (PR #5295) [shadow]
+- Mark the base per day in the load error trend so a window never mixes two bases (PR #5294)
+- Switch the savings_vs_self_consumption sensor to the shared saving function and expose its day set (PR #5293)
+- Use the window-energy helper in plan_execution (planned_vs_ceiling, daily_not_executed) and negative_prices (PR #5289) [shadow]
+- Dashboard six-figure table: 'Vorig jaar' and 'Sinds start' keep showing 2026 with a regime marker (PR #5292)
+- Champion subtracts flex roles on the baseline basis (PR #5291)
+- Finance day record missing for a sealed day: find the cause and backfill from the ledger or show the gap (PR #5286)
+- EV expectation without a connected car: per-day-part expectation from stored sessions, with sessions used (PR #5290)
+- KPI windows: second 7-day KPI restated on current assumptions (tuple already stored per day) (PR #5288)
+- Mark quarters disrupted by a restart, install or update with fault cause 'external_installation' (PR #5287)
+- Battery flow register diagnostics: per-local-day split (grid kWh, solar kWh, coverage, loss coverage) (PR #5281) [shadow]
+- Six-figure sensor: pick the regime per period so 2026 stays published after 1 January (PR #5280)
+- Cap rows on achievable power per expected SoC (PR #5279)
+- Flag unnecessary cycles in decision-day row (schema 7) (PR #5278)
+- Correction overlay for recalculated day values (PR #5274)
+- State why airco temperature correction is off (PR #5263)
+- Use the window-energy helper in the stored decision-day record and practice evidence, and mark the basis (schema 6) (PR #5261)
+- Keep the plan in force at each window start in the plan publication log so planned versus executed can be compared over a window (PR #5260)
+- H3b: year-boundary harness proves charge and discharge dispatch stay continuous across midnight (PR #5252)
+- Label quarter_history planned_battery_kwh as rolling per quarter, add window totals and fix the AC/DC wording (PR #5258) [shadow]
+- End-to-end test: a planned net_export row is carried through dispatch write and read-back over a full window (PR #5259)
+- Benchmark: document the extended benchmark in BENCHMARK.md (final issue) (PR #5257)
+- Complete fault_causes of a sealed finance day once the regret split exists (PR #5256)
+- Benchmark: release result table for the director (core figure, previous, this, difference, threshold, status) (PR #5255)
+- Benchmark: self-learning effect per learned item, compare result sets with each item switched off (PR #5254)
+- Benchmark: release-PR guard test that applies the regression gate (no workflow change) (PR #5253)
+- Benchmark: threshold file and pure regression function for the core figures (PR #5250)
+- Benchmark: forecast error per horizon for load, PV, airco, EV charger and prices (inventory first) (PR #5251)
+- Benchmark: three-level table (theoretical, simulated, realised) with the gaps between levels (PR #5249)
+- Benchmark: execution model for the simulated level (reserve per regime, configured floor, replan cadence, dispatch limits) (PR #5247) [shadow]
+- Benchmark: pure comparison with the previous version and trend over versions (PR #5246)
+- Benchmark: extend the history row with the core figures (missed EUR per cause, forecast and learning slots) and define the figure names (PR #5237)
+- Release readiness: benchmark history step and documented rebuild of the private benchmark inputs (PR #5235)
+- Dashboard: show the window and day count of every savings figure on the net-return card (PR #5225)
+- One shared function for 'savings versus self-consumption' over sealed ledger days, used by return_levels (PR #5224)
+- Year-boundary set: add H3, plan and dispatch continuity across midnight on the harness (PR #5212)
+- Make the savings-versus-self-consumption sensor use the same finance-day rows and basis as the day rows (PR #5211)
+- Add one pure window-energy helper: planned vs executed battery kWh per window, capped per direction from the SoC path, basis named (PR #5203) [shadow]
+- Add stored baseline components per day to savings_reconciliation rows so the day gap can be attributed (PR #5202)
+- Resolve #5153 (PR #5180)
+- Split the headline gap between sensor and day list into window and per-day parts in savings_reconciliation (PR #5184)
+- Pin the relation between the old and the corrected (cumulative) hold value, then fix the code or the docstring (PR #5183)
+- Every recorded execution stop carries a non-empty stop_reason (timer expiry without extension) (PR #5178) [shadow]
+- Expose the sealed dates and both component sums on the savings-vs-self-consumption sensor attributes (PR #5179)
+- Dashboard card 'Nettorendement vandaag': show cash, stored value and total with the sentence that charging for later is a cost today (PR #5173)
+- Persist hold-leak evidence so it survives a restart (record-only) (PR #5162)
+
+### Changed
+
+- Mode: P0 fix (default on by coordinator decision). New option `financial_hold_hysteresis` (advanced options) and constant `FINANCIAL_LAST_SLOT_EXIT_BENEFIT_EUR` = 0.05; nothing reads them for behaviour yet. `financial_hold_hysteresis` defaults to True in the `advanced` form, so submitting that form freezes it as True in the options (note it in the release default-change notes).
+- Mode: off by default (option `learning_skip_external`, advanced options; #5243). With it on, learners and model-error statistics skip a day holding a quarter tagged `external_installation`; off only counts the days in `bias_evidence.external_quarters`. No `DEFAULT_*` changes; the option is new and defaults to off (note it in the release default-change notes).
+- Duplicate sensors are disabled by default (`entity_registry_enabled_default=False`) and, on existing installations, once through the entity registry (`disabled_by=integration`, only when the entry is enabled; a user-disabled entry is untouched and nothing is removed): `sensor.alpha_ems_measured_load_so_far` (use `actual_load_so_far`), `sensor.alpha_ems_economic_value` (use `net_return_after_wear`; the diagnostics `economic_value` key is unchanged) and `sensor.alpha_ems_ng_destination_explanation` (use the EV status sensors). The outage trio and both EV status sensors stay enabled because the dashboard reads them. The one-off marker lives in a new store; `sensor_states` skips these keys (#5314).
+
+### Fixed
+
+- Mode: P0 fix (#5364). With `financial_hold_slot_protection` on (default, see #5363) the last financial plan slot is kept for a day-long hold: when a hold window of at least 4 quarters and a plan benefit of at least EUR 0.10 are planned, a raise that is worthy only because it protects a charge no longer takes that slot. Without a planned day-long hold, or with the option off, nothing changes. New diagnostics keys `slot_protection` and `day_hold_planned` in the backup reserve block.
+- Mode: P0 fix (#5363). New option `financial_hold_slot_protection` (economics options form, next to `financial_hold_between_charges`; default ON, a coordinator P0 exception to the default-off rule). With it on, a financial reserve raise is no longer trailed with the SoC in steps during a charge block: the remembered level is kept and the reserve is written once after the last charge, so a daily plan slot stays free for a day-long hold. The live handover and both write-feasibility shadow predictions use the same effective value. `execution.hold_between_charges.slot_protection` is new. The default is ON, but an installation that stores the key (the economics form freezes it on submit) keeps its stored value; a later change of the default will not apply there. Off = the #5058 behaviour. [P0 fix]
+- Mode: P0 fix (#5361). New option `financial_cap_reserve_at_soc` (economics options form, next to `financial_hold_between_charges`; default ON, a coordinator P0 exception to the default-off rule). A financial backup reserve level above floor(SoC) is lowered to floor(SoC) with the SoC read at the moment of the register write, also for a pending or restored raise, unless a planned charge row targets that level; never below the emergency level or 10 %. The default is ON, but an installation that already stores the key (for example after submitting the options form) keeps its stored value; set it explicitly there. Off = old behaviour.
+- Mode: P0 fix. The boiler plan no longer overestimates its electric draw by about 2.7x: with a learned heat rate the measured electric kWh per day is converted to thermal draw with the LP's own factor instead of the reference COP. New option `boiler_draw_lp_consistent` in the `advanced` options form, defaults to ON (off restores the old conversion); `draw_basis` shows `learned_draw_kwh_el`, `planned_draw_kwh_el` and `conversion` (#5298).
+- Default change (#5234, coordinator scope decision): option `planner_cap_rows_on_achievable_power` (advanced options) now defaults to ON. Synthetic on/off replay (`scripts/benchmark_cap_rows_replay.py`): net cost including wear -26.955 EUR off versus -35.920 EUR on over 15 cases, rows above the band 30 versus 0; not worse with the cap on. Switching the option off restores the earlier plan.
+- Option `planner_cap_rows_on_achievable_power` (advanced options; default ON since #5234, see above). With it on, every planned charge and discharge row is capped on the learned achievable-power band of the SoC the quarter is expected to start at (re-solve with a lowered per-step bound; the excess moves or lapses), and `planned_vs_feasible.quarters_above_ceiling` also counts the rows of the published plan above the band (new `published_rows_checked`). With the option off the plan is identical.
+- Mode: shadow. `execution.completed_campaign` (the closing record of the last campaign) is stored with the diagnostics counters and restored after a Home Assistant restart; a malformed or oversized stored record is dropped, and `completed_campaign_is_current` stays false for a restored record (diagnostics only) (#5233). [shadow]
+- Mode: P0 fix (with #5193). A dead-man timer that looks stale in the last 90 s of an on-target quarter no longer stops a running campaign with `deadman_not_refreshed`, and neither does a timer reading taken less than 45 s after a dead-man write (the vendor restarts the timer asynchronously, so a refresh within seconds of a 150 to 180 s re-arm can still read the previous end); the real timeout still does. Every abort stop now stores `inhibit_reason`, `last_deadman_refresh_at`, `last_readback_duration_min` and `remaining_objective_kwh` in `execution.last_stop`, `execution.recent_stops` and its `early_stop` gap record, also after a restart. [P0 fix]
+- Mode: P0 fix. A dispatch read-back of either dead-man duration (3 or 2.5 min) counts as landed, also on the first write of a run, so a duration-only mismatch no longer stops a running campaign; a real read-back failure of mode, power, cutoff or reserve stops with the new reason `readback_mismatch` instead of `safety` (#5193).
+- While an execution target is active (`prepared` or `running`, `grid_charge` or `net_export`), planned battery power, next action and decision explanation show that target instead of the LP quarter row; `display_source`, `target_intent` and `target_power_kw` are added then (display only) (#5186). [shadow]
+- Skipped-hold entries report `estimated_loss_eur` in four decimals and `null` with `estimated_loss_reason` instead of a false 0 (display/diagnostics only) (#5172).
+- Mode: shadow. `quarter_history` books the admitted `prepared`/`running` target as `planned_action` and `planned_battery_kwh` instead of a late re-solved LP row; the LP row is in new `lp_row_action` and `lp_row_kwh` (record only; derived hold-leak and planned-versus-measured totals follow the target) (#5194). [shadow]
+- Docs name where `quarter_history`, `quarter_decision`, `economic_action` and the skip report intentionally differ (#5172).
+- `hold_gate_comparison.latest_decisions` also records refused and no-write holds with `outcome` and `reason` (record only) (#5169).
+- Fixed benchmark gate: compare a shadow correction with and without it (script-side, injected results) (PR #5383)
+- Fix steering_status: a quiet plan shows no false blockers, with a plain-language reason per blocker (PR #5350)
+- Fix emergency_backup_hours: hours the emergency reserve holds the expected house load (PR #5334)
+- Fix register and recurrence counter: link a fix version to a fault cause and flag its return (PR #5333)
+- Stop false deadman_not_refreshed and safety abort stops mid-campaign, and record the trigger of every abort stop (PR #5248)
+- Fixed benchmark: list changed planner files between two versions and flag files the benchmark does not exercise (PR #5229)
+- Fixed benchmark: `compare` subcommand with a markdown table for two versions (PR #5223)
+- Fixed benchmark: record per-strategy net-before-wear, DC throughput, monthly net, regime and input hashes in each history row (PR #5210)
+- Finance totals: the ledger total and the sealed day rows must cover the same days (missing row 16-12), with a reconciliation flag above EUR 0.01 (PR #5177)
+- Hold settlement: a commanded hold that still discharged must be settled with its leak kWh, never as 0 (PR #5174)
+- Do not refuse an export start on a stale discharge-cutoff read-back right after the EMS's own reserve write (PR #5168)
+
 ## [1.0.0-beta.119]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.119.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.119.md). Publish as a full release (Latest) with `prerelease` set to false. Entries cite the issue number; where the merging PR differs and is named, it is written as PR.
@@ -86,7 +221,9 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.118.md`](docs/ems-ng/
 ### Added
 
 - Option `weather_load_add_back_flex` (default off): the weather load path adds back unmodelled flex roles; built only when the P-2488 test proves a missing load (#5000). [off by default]
+- Option `holiday_period_day_type` (default off, advanced options): 24 Dec to 1 Jan as its own forecast day type, learned from earlier year-end days; the advanced form now also stores this key as False on submit (#5297). [off by default]
 - Option `hold_value_cumulative` (default off): cap the deliverable energy of a hold run cumulatively; old and corrected value side by side (#5024). [off by default]
+- Option `export_campaign_min_kwh` (default 0.0 = off): publish an export campaign only for a run of export quarters contiguous in time whose battery AC energy reaches the minimum; export rows separated by a self-consume quarter are separate runs (#5171). New key in the `advanced` options form: its default 0.0 is frozen on the installation when that form is submitted. [off by default]
 - Option `dispatch_readback_settle` (default off): optional short wait before the stage-two dispatch read-back (#5078, merged as PR #5081). [off by default]
 - New airco expected-consumption sensors (rest of today, tomorrow), independent of airco planning and steering (#5001).
 - EV expected kWh today/tomorrow publish a history forecast without a car, with a source kind (plan, user set or history) shown on the dashboard (#4999). [shadow]

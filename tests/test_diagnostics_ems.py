@@ -53,6 +53,7 @@ CLOSED = {
     "current",
     "learned",
     "default",
+    "per_quarter",
 }
 
 
@@ -195,6 +196,7 @@ def test_plan_execution_block_has_eight_keys_and_hold_divergence() -> None:
     block = _ran_runner(1).diagnostics()["plan_execution"]
     assert set(block) == {
         "quarters",
+        "mean_basis",
         "mean_abs_deviation_kwh",
         "mean_signed_bias_kwh",
         "unmeasured_quarters",
@@ -219,6 +221,7 @@ def test_plan_execution_block_has_eight_keys_and_hold_divergence() -> None:
         "kwh_threshold": 0.1,
         "reserve_margin_pct": 1.0,
     }
+    assert block.pop("mean_basis") == "per_quarter"
     hold = block.pop("hold_divergence")
     assert all(v is None or isinstance(v, (int, float)) for v in block.values())
     assert set(hold) == {
@@ -749,10 +752,25 @@ async def test_diagnostics_load_forecast_metric_is_wired_and_read_only(
         )
     trend_before = coordinator.forecast_error_trend.to_dict()
     runner_before = coordinator.data
+    started = coordinator._ems_started_at
+    coordinator._ems_since_install = {
+        started + timedelta(minutes=15 * i): (0.3, 0.2) for i in range(30)
+    }
 
     block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
         "load_forecast_metric"
     ]
+    since = block["since_install"]
+    assert since["quarters"] == 30
+    assert (since["bias_pct"], since["mae_kwh"], since["status"]) == (50.0, 0.1, "ok")
+    assert since["started_at"] == started.isoformat()
+    manifest = (
+        Path(__file__).parents[1]
+        / "custom_components"
+        / "alpha_ems_manager"
+        / "manifest.json"
+    )
+    assert since["installed_version"] == json.loads(manifest.read_text())["version"]
     w = block["windows"]["7"]
     assert (w["bias_pct"], w["wape_pct"], w["status"]) == (2.5, 16.25, "known")
     assert w["base_load_bias_pct"] == 4.0

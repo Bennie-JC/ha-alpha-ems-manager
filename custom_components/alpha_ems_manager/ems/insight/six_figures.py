@@ -47,6 +47,7 @@ from collections.abc import Callable, Sequence
 from datetime import date
 from typing import Any
 
+from .correction_overlay import Overlay, overlay_finance_day
 from .day_history import FinanceDay
 from .return_levels import regime_for_day
 
@@ -229,6 +230,7 @@ def six_figures(
     days: Sequence[FinanceDay],
     regime_of: Callable[[date], str],
     today: date | None = None,
+    overlay: Overlay | None = None,
 ) -> dict[str, Any]:
     """Return the scopes, each with one block per regime.
 
@@ -241,11 +243,14 @@ def six_figures(
     ``regime_of`` is required: the
     caller passes ``ems_runtime.missed.regime_of`` (insight modules import
     nothing outside the insight package).
+
+    ``overlay`` is the correction overlay: the dashboard figures read each day
+    through it (a withdrawn field never counts); raw rows are untouched.
     """
     dated: list[tuple[date, FinanceDay]] = []
     for d in days:
         try:
-            dated.append((date.fromisoformat(d.date), d))
+            dated.append((date.fromisoformat(d.date), overlay_finance_day(d, overlay)))
         except (TypeError, ValueError):
             continue
     names = (

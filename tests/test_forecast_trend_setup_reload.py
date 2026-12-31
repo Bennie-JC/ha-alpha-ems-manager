@@ -64,6 +64,10 @@ def _stored(n: int) -> dict:
     return trend.to_dict()
 
 
+async def _no_overlay() -> None:
+    return None
+
+
 def _close_background_task(hass, coro, name):
     coro.close()
 
@@ -82,10 +86,14 @@ def _setup(doc: dict):
         history=_Async(),
         runtime_store=_RuntimeStore(doc),
         evidence_store=_Async(),
-        hass=None,
+        # The overlay file is loaded through the hass background task (setup).
+        hass=SimpleNamespace(
+            async_create_background_task=lambda coro, name: coro.close()
+        ),
         entry=SimpleNamespace(
             entry_id="e", async_create_background_task=_close_background_task
         ),
+        _async_load_correction_overlay=_no_overlay,
         _backfill_entity_id=None,
         _backfill_blocked_reason=None,
         _seed_own_prices=lambda: None,

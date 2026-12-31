@@ -3084,6 +3084,67 @@ async def test_options_advanced_hold_value_worthy_serialises_and_submits(
 
 
 @pytest.mark.parametrize(
+    "stored",
+    [{}, {"grid_margin_single_count": None}, {"grid_margin_single_count": True}],
+)
+async def test_options_advanced_grid_margin_single_count_serialises_and_submits(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The option defaults to False, serialises like the frontend and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(f for f in fields if f["name"] == "grid_margin_single_count")
+    expected = stored.get("grid_margin_single_count") is True
+    assert field["default"] is expected
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["grid_margin_single_count"] is expected
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [{}, {"financial_hold_hysteresis": False}],
+)
+async def test_options_advanced_financial_hold_hysteresis_serialises_and_submits(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The option defaults to True, serialises like the frontend and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(f for f in fields if f["name"] == "financial_hold_hysteresis")
+    expected = stored.get("financial_hold_hysteresis", True) is not False
+    assert field["default"] is expected
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["financial_hold_hysteresis"] is expected
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"financial_hold_hysteresis": not expected}
+    )
+    assert setup_integration.options["financial_hold_hysteresis"] is (not expected)
+
+
+@pytest.mark.parametrize(
     "stored", [{}, {"hold_value_cumulative": None}, {"hold_value_cumulative": True}]
 )
 async def test_options_advanced_hold_value_cumulative_serialises_and_submits(
@@ -3113,6 +3174,77 @@ async def test_options_advanced_hold_value_cumulative_serialises_and_submits(
         result["flow_id"], {"hold_value_cumulative": not expected}
     )
     assert setup_integration.options["hold_value_cumulative"] is (not expected)
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {},
+        {"reserve_slot_requires_grid_charge": None},
+        {"reserve_slot_requires_grid_charge": True},
+    ],
+)
+async def test_options_advanced_reserve_slot_serialises_and_submits(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The option defaults to False, serialises like the frontend and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(f for f in fields if f["name"] == "reserve_slot_requires_grid_charge")
+    expected = stored.get("reserve_slot_requires_grid_charge") is True
+    assert field["default"] is expected
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["reserve_slot_requires_grid_charge"] is expected
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"reserve_slot_requires_grid_charge": not expected}
+    )
+    assert setup_integration.options["reserve_slot_requires_grid_charge"] is (
+        not expected
+    )
+
+
+@pytest.mark.parametrize(
+    "stored", [{}, {"holiday_period_day_type": None}, {"holiday_period_day_type": True}]
+)
+async def test_options_advanced_holiday_period_day_type_serialises_and_submits(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The option defaults to False, serialises like the frontend and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(f for f in fields if f["name"] == "holiday_period_day_type")
+    expected = stored.get("holiday_period_day_type") is True
+    assert field["default"] is expected
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["holiday_period_day_type"] is expected
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"holiday_period_day_type": not expected}
+    )
+    assert setup_integration.options["holiday_period_day_type"] is (not expected)
 
 
 @pytest.mark.parametrize(
@@ -3153,6 +3285,54 @@ async def test_options_advanced_write_budget_constraint_serialises_and_submits(
         result["flow_id"], {"write_budget_constraint": not expected}
     )
     assert setup_integration.options["write_budget_constraint"] is (not expected)
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {},
+        {"planner_cap_rows_on_achievable_power": None},
+        {"planner_cap_rows_on_achievable_power": True},
+    ],
+)
+async def test_options_advanced_planner_cap_option_serialises_and_submits(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """Default off, serialises like the frontend (no vol.UNDEFINED) and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    from custom_components.alpha_ems_manager.const import (
+        DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
+    )
+
+    assert DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER is True
+    # A fresh entry has the option on (new default, #5234).
+    assert setup_integration.options.get("planner_cap_rows_on_achievable_power", True)
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(
+        f for f in fields if f["name"] == "planner_cap_rows_on_achievable_power"
+    )
+    expected = stored.get("planner_cap_rows_on_achievable_power", True) is True
+    assert field["default"] is expected
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["planner_cap_rows_on_achievable_power"] is expected
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"planner_cap_rows_on_achievable_power": not expected}
+    )
+    assert setup_integration.options["planner_cap_rows_on_achievable_power"] is (
+        not expected
+    )
 
 
 @pytest.mark.parametrize(
@@ -3911,3 +4091,100 @@ async def test_options_economics_hold_between_charges_stored_false_reads_back(
     result = await hass.config_entries.options.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options["financial_hold_between_charges"] is False
+
+
+@pytest.mark.parametrize("stored", [{}, {"financial_cap_reserve_at_soc": True}])
+async def test_options_economics_cap_reserve_at_soc_defaults_on(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """#5361: the option serialises, defaults to on (also when absent), submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    options = {**setup_integration.options}
+    options.pop("financial_cap_reserve_at_soc", None)
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**options, **stored}
+    )
+    assert SourceConfig.from_entry(setup_integration).financial_cap_reserve_at_soc
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(f for f in fields if f["name"] == "financial_cap_reserve_at_soc")
+    assert field["default"] is True
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["financial_cap_reserve_at_soc"] is True
+
+
+async def test_options_economics_cap_reserve_at_soc_stored_false_reads_back(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A stored False reaches the coordinator config and survives a submit."""
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "financial_cap_reserve_at_soc": False},
+    )
+    assert (
+        SourceConfig.from_entry(setup_integration).financial_cap_reserve_at_soc is False
+    )
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["financial_cap_reserve_at_soc"] is False
+
+
+@pytest.mark.parametrize("stored", [{}, {"financial_hold_slot_protection": True}])
+async def test_options_economics_hold_slot_protection_defaults_on(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """#5363: the option serialises, defaults to on (also when absent), submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    options = {**setup_integration.options}
+    options.pop("financial_hold_slot_protection", None)
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**options, **stored}
+    )
+    assert SourceConfig.from_entry(setup_integration).financial_hold_slot_protection
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(f for f in fields if f["name"] == "financial_hold_slot_protection")
+    assert field["default"] is True
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["financial_hold_slot_protection"] is True
+
+
+async def test_options_economics_hold_slot_protection_stored_false_reads_back(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A stored False reaches the coordinator config and survives a submit."""
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "financial_hold_slot_protection": False},
+    )
+    assert (
+        SourceConfig.from_entry(setup_integration).financial_hold_slot_protection
+        is False
+    )
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["financial_hold_slot_protection"] is False

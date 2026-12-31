@@ -27,18 +27,60 @@ DOMAIN = "alpha_ems_manager"
 #: The working-tree integration that gets copied into the temp config dir.
 INTEGRATION_SOURCE = ROOT / "custom_components" / DOMAIN
 ENTRY_TITLE = "Test EMS"
+#: Supplier of the confirmed scenarios: the bundled Frank Energie dynamic profile.
+#: From the first day after the netting end a plan quarter without a resolved
+#: supplier profile is blocked (``no_supplier_profile``), so "confirmed" cannot
+#: rest on the plain options alone: the planning horizon crosses 1 January 2027
+#: from 31 December on, and every day after it. The 2027 profile is confirmed by
+#: the catalogue; the user confirms the 2026 profile (``confirmed_user_terms``).
+CONFIRMED_SUPPLIER_ID = "frank-energie"
+CONFIRMED_CONTRACT_ID = "dynamic"
+REGISTRY_FILE = (
+    ROOT / "custom_components" / DOMAIN / "ems" / "tariffs" / "data" / "registry.json"
+)
+
 #: Tariff options that make the tariffs confirmed: the user's own energy tax, a
-#: rules date in the past (so import and export differ) and no supplier chosen
-#: (``""`` is "off"; without the key the 2.3 -> 2.4 migration maps the seeded
-#: Frank entry onto the bundled supplier profile, whose terms stay unconfirmed
-#: until a user confirms them). The blocked scenario leaves every tariff option
-#: unset. Invented values.
+#: rules date in the past (so import and export differ) and the supplier above.
+#: The ``blocked`` scenario leaves every tariff option unset. Invented values.
 CONFIRMED_TARIFF_OPTIONS = {
     "tariff_rules_from": "2020-01-01",
     "energy_tax_eur_kwh": 0.1,
     "export_tax_refund_eur_kwh": 0.0,
-    "supplier_id": "",
+    "supplier_id": CONFIRMED_SUPPLIER_ID,
+    "contract_id": CONFIRMED_CONTRACT_ID,
 }
+
+
+def confirmed_user_terms(registry_file: Path = REGISTRY_FILE) -> dict[str, Any]:
+    """The user's confirmation of every unconfirmed component of the 2026 profile.
+
+    Read from the bundled catalogue (a JSON file: importing the integration would
+    need Home Assistant), so a catalogue update cannot leave the seed unconfirmed.
+    """
+    registry = json.loads(registry_file.read_text(encoding="utf-8"))
+    for profile in registry["profiles"]:
+        if (
+            profile["supplier_id"] == CONFIRMED_SUPPLIER_ID
+            and profile["contract_id"] == CONFIRMED_CONTRACT_ID
+            and profile["valid_from"] <= "2026-06-01" < (profile["valid_to"] or "9999")
+        ):
+            comps = profile["components"]
+            return {
+                "confirmations": [
+                    {
+                        "version": profile["version"],
+                        "valid_from": profile["valid_from"],
+                        "components": sorted(
+                            {c["kind"] for c in comps if not c["confirmed"]}
+                        ),
+                        "conditions": sorted(
+                            {c["condition"] for c in comps if c.get("condition")}
+                        ),
+                    }
+                ]
+            }
+    raise ValueError("no 2026 profile of the confirmed supplier in the catalogue")
+
 
 #: Synthetic ids only: a pin test asserts every id starts with ``sensor.test_``.
 SOURCE_ENTITY_IDS = tuple(row[0] for row in fixture.SOURCE_STATES)
@@ -403,6 +445,7 @@ def _scenario_options(scenario: str) -> dict[str, Any]:
             **fixture.BETA58_OPTIONS_FIXTURE,
             **PLAN_OPTIONS,
             **CONFIRMED_TARIFF_OPTIONS,
+            "user_terms": confirmed_user_terms(),
         }
     if scenario in WRITE_SCENARIOS:
         # Confirmed tariffs so the plan is real; execution is enabled here, in the

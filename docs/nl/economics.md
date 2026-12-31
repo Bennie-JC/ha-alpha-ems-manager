@@ -234,7 +234,7 @@ optelling met de rest.
 
 De dagcijfers van de laatst afgesloten dag kunnen bewust in teken en grootte verschillen:
 `daily_delta_eur` is het gerealiseerde bedrag zonder SoC-herwaardering, de sensor
-`savings_vs_self_consumption` heeft een eigen `basis`, en `saving_vs_baseline_eur` is
+`savings_vs_self_consumption` telt de afgesloten grootboekdagen met een baseline (`total_eur` min `self_consumption_total_eur`, dezelfde functie als `saving_vs_plain_self_consumption_eur`; `days_used`, `date_from`, `date_to` en `excluded_count` noemen de dagen), en `saving_vs_baseline_eur` is
 basiskosten min gerealiseerde kosten. Ze verschillen in SoC-herwaardering, definitie van
 de baseline en dagrand, dus vergelijk ze niet één op één.
 
@@ -331,7 +331,7 @@ De sensoren en de diagnostiek tonen meerdere besparingscijfers die verschillen *
 | Cijfer | `level` | Opgeslagen waarde | Slijtage | Periode |
 |---|---|---|---|---|
 | Sensor `savings_versus_no_battery` | `realised_cash` | nee | niet afgetrokken | bewaarde afgesloten dagen (`sealed_days`, `period`) |
-| Sensor `savings_versus_self_consumption` | `realised_incl_stored_value` | ja | inbegrepen | afgesloten dagen met een basistotaal (`sealed_days`, `period`) |
+| Sensor `savings_versus_self_consumption` | `realised_incl_stored_value` | ja | inbegrepen | afgesloten grootboekdagen met een `self_consumption_total_eur`, via de gedeelde besparingsfunctie die ook `return_levels` gebruikt (`days_used`, `date_from`, `date_to`, `excluded_count`, `dates`, `excluded_dates`; `ledger_basis_saving_eur` is gelijk aan de sensorwaarde) |
 | Sensor `net_return_after_wear` | `after_wear` | nee | inbegrepen | bewaarde afgesloten dagen (`sealed_days`, `period`) |
 | `finance_days`-aggregaat `net_result_eur` | `realised_incl_stored_value` | ja | inbegrepen | de aggregatieperiode (week, maand, jaar, versie) |
 | `finance_days.return_levels` `realised_saving_eur` | `realised_incl_stored_value` | ja | inbegrepen (netto) | bereik `day`, `last_7_days` of `month` (`days`, `window`); `last_7_days` omvat alleen het regime van de nieuwste verzegelde dag, zie `last_7_days_by_regime` per regime |
@@ -494,7 +494,7 @@ gemiddelde van de laatste 30 volledige dagen. Redencodes: `insufficient_history`
 
 Een bedrag dat niet is ingesteld is onbekend, nooit nul, en er wordt geen prijs voor zonnepanelen
 aangenomen. Alleen het batterijbedrag voedt de slijtagekosten; de andere bedragen zijn alleen
-rapportage. De boiler- en warmtepompsensoren tonen `no_realised_source` totdat er een gerealiseerde bron
+rapportage. De boiler- en warmtepompsensoren tonen de vertaalde status "Niet van toepassing (… in schaduwmodus)" (`not_applicable_shadow`, met `status` en `unavailable_reason: no_realised_source` als attributen) totdat er een gerealiseerde bron
 is geregistreerd (de boiler draait in schaduwmodus); PV toont `no_realised_benefit` alleen
 totdat er gemeten dagen zijn.
 

@@ -433,10 +433,236 @@ async def test_missed_hold_is_stored_from_the_commanded_record(
     _round(runner, coord, inputs, outcome, Action.HOLD, T0)
     _round(runner, coord, inputs, outcome, Action.DISCHARGE, T1)
     (hold,) = store.get_row(DAY)["holds"]
-    assert hold["leak_kwh"] == 0.0
+    # A commanded quarter that discharged is settled with its kWh, never as 0.
+    assert hold["leak_kwh"] == pytest.approx(0.3)
+    assert hold["leak_eur_indicative"] == pytest.approx(0.3 * 0.10, abs=1e-5)
     assert hold["missed_hold_kwh"] == pytest.approx(0.3)
     # recharge price = export of the end quarter (0.30), round trip 81 %.
     assert hold["missed_hold_eur_indicative"] == pytest.approx(
         0.3 * (0.30 - 0.20 * 0.81), abs=1e-5
     )
     assert hold["missed_hold_reason"] is None
+
+
+# --- #5165: a commanded hold that discharged is never settled as 0 ------------
+
+_KWHS = (-0.392, -0.521, -0.466, -0.331, -0.269, -0.264)
+_SOCS = (59.6, 57.6, 55.6, 53.6, 51.6, 50.6, 49.6)
+
+
+def _commanded_window(runner, kwhs=_KWHS, *, skip=None):
+    """Six planned-hold quarters closed on time with a written 0.0 kW command."""
+    from custom_components.alpha_ems_manager.ems.insight import plan_execution as pe
+
+    trace = pe.PlanExecutionTrace()
+    runner.plan_execution = trace
+    for i, kwh in enumerate(kwhs):
+        slot = T0 + i * pe.QUARTER
+        trace.plan(slot, 0.0, no_command=False, action="hold", price=0.2)
+        trace.command(slot + timedelta(seconds=118), 0.0)
+        for at, pct in ((slot, _SOCS[i]), (slot + pe.QUARTER, _SOCS[i + 1])):
+            trace.sample(
+                at, 0.0, 1000.0, soc_pct=pct, reserve_pct=40.0, hold_active=False
+            )
+        trace.close(slot + pe.QUARTER, _SOCS[i + 1])
+        if i != skip:
+            trace.resolve(slot, -1.6, kwh, "integrated", None, 1.0, 1.6)
+    return T0, T0 + len(kwhs) * pe.QUARTER
+
+
+def _settle_window(runner, start, end):
+    from custom_components.alpha_ems_manager.ems.insight.hold_settlement import (
+        HoldDecision,
+        HoldSettlement,
+    )
+
+    decision = HoldDecision(start.isoformat(), end.isoformat(), 59.6, 49.6, 4.0)
+    export = {(start + timedelta(minutes=15 * i)).isoformat(): 0.1 for i in range(7)}
+    return runner._hold_with_leak(
+        HoldSettlement(decision, None, None, None),
+        start.isoformat(),
+        end.isoformat(),
+        export,
+        81.0,
+    )
+
+
+async def test_commanded_hold_window_is_settled_with_its_leak_kwh(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    store = DecisionDayStore(hass, "c5165a")
+    await store.async_load()
+    runner, *_ = _rig(monkeypatch, store)
+    start, end = _commanded_window(runner)
+    got = _settle_window(runner, start, end)
+    assert got.missed_hold_kwh == pytest.approx(2.243, abs=0.001)
+    assert got.leak_kwh == pytest.approx(2.243, abs=0.001)
+    assert got.leak_eur_indicative == pytest.approx(2.243 * 0.1, abs=0.001)
+    assert got.leak_reason is None
+    assert not runner.plan_execution._hold_leaks  # no double count
+
+
+async def test_commanded_window_with_an_unmeasured_quarter_is_never_zero(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    store = DecisionDayStore(hass, "c5165b")
+    await store.async_load()
+    runner, *_ = _rig(monkeypatch, store)
+    start, end = _commanded_window(runner, skip=2)
+    got = _settle_window(runner, start, end)
+    assert got.leak_kwh is None and got.leak_reason is not None
+    assert got.missed_hold_kwh is None
+
+
+async def test_commanded_quarters_below_the_threshold_count_nothing(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    store = DecisionDayStore(hass, "c5165c")
+    await store.async_load()
+    runner, *_ = _rig(monkeypatch, store)
+    start, end = _commanded_window(runner, kwhs=(-0.05,) * 6)
+    got = _settle_window(runner, start, end)
+    assert got.leak_kwh == 0.0 and got.missed_hold_kwh == 0.0
+
+
+async def _real_store(hass):
+    store = DecisionDayStore(hass, "e9")
+    await store.async_load()
+    return store
+
+
+def _planned_rig(monkeypatch, store, *, priced_planned_end=True):
+    runner, coord, inputs, outcome = _rig(monkeypatch, store)
+    rows = [(T0, "m", 0.2, 0.10), (T1, "m", 0.2, 0.30)]
+    if priced_planned_end:
+        rows.append((T0 + timedelta(hours=2), "m", 0.2, 0.60))
+    coord.priced_quarters = lambda: rows
+    return runner, coord, inputs, outcome
+
+
+async def test_early_stopped_hold_stores_planned_and_actual_end_and_missed_eur(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    store = await _real_store(hass)
+    runner, coord, inputs, outcome = _planned_rig(monkeypatch, store)
+    _round(runner, coord, inputs, outcome, Action.HOLD, T0)
+    _round(runner, coord, inputs, outcome, Action.DISCHARGE, T1)
+    (hold,) = store.get_row(DAY)["holds"]
+    # Plan rows 1..7 hold, step 8 discharges: the run ends two hours after T0.
+    assert hold["planned_end"] == (T0 + timedelta(hours=2)).isoformat()
+    assert hold["actual_end"] == T1.isoformat()
+    assert hold["early_end_reason"] is None
+    expected = 4 * (0.60 * 0.9 - 0.018) - 4 * (0.30 * 0.9 - 0.018)
+    assert hold["early_end_missed_eur"] == pytest.approx(expected, abs=1e-5)
+
+
+async def test_early_stopped_hold_without_planned_end_price_keeps_the_reason(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    store = await _real_store(hass)
+    runner, coord, inputs, outcome = _planned_rig(
+        monkeypatch, store, priced_planned_end=False
+    )
+    _round(runner, coord, inputs, outcome, Action.HOLD, T0)
+    _round(runner, coord, inputs, outcome, Action.DISCHARGE, T1)
+    (hold,) = store.get_row(DAY)["holds"]
+    assert hold["early_end_missed_eur"] is None
+    assert hold["early_end_reason"] == "no_end_price"
+
+
+def test_planned_hold_end_of_rows() -> None:
+    row = lambda i, a: SimpleNamespace(  # noqa: E731
+        action=a,
+        start=T0 + timedelta(minutes=15 * i),
+        end=T0 + timedelta(minutes=15 * (i + 1)),
+    )
+    end = ShadowRunner._planned_hold_end
+    assert (
+        end([row(0, "hold"), row(1, "hold"), row(2, "discharge")])
+        == (T0 + timedelta(minutes=30)).isoformat()
+    )
+    assert (
+        end([row(0, "hold"), row(1, "hold")])
+        == (T0 + timedelta(minutes=30)).isoformat()
+    )
+    assert end([row(0, "discharge"), row(1, "hold")]) is None
+    assert end([]) is None
+
+
+async def test_a_hold_whose_plan_rows_fail_has_no_planned_end(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    store = await _real_store(hass)
+    runner, coord, _inputs, outcome = _planned_rig(monkeypatch, store)
+
+    def boom(*a, **k):
+        raise ValueError
+
+    monkeypatch.setattr(ems_runner, "plan_to_quarter_rows", boom)
+    assert runner._hold_capture_planned_end(coord, outcome.plan, T0) is None
+
+
+def _floor_plan(effective, write_floor):
+    return SimpleNamespace(
+        reserve=SimpleNamespace(
+            effective_min_soc_percent=effective, write_floor_percent=write_floor
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("effective", "write_floor", "expected"),
+    [
+        (30.0, 10.0, 0.0),  # emergency reserve off: floor is the cutoff
+        (45.0, 10.0, 0.0),  # on, not raised: effective policy minimum is ignored
+        (15.0, 40.0, 25.0),  # on, raised: the write floor binds (10 + 15 capped)
+    ],
+)
+async def test_minutes_below_reserve_counts_against_the_write_floor(
+    hass: HomeAssistant, monkeypatch, effective, write_floor, expected
+) -> None:
+    store = await _real_store(hass)
+    runner, coord, inputs, outcome = _rig(monkeypatch, store)
+    coord.current_soc_percent = 30.0
+    coord.data = {"battery_plan": _floor_plan(effective, write_floor)}
+    # Rounds 10 and 40 minutes apart: the second step is capped at 15 minutes.
+    for minutes in (0, 10, 50):
+        _round(
+            runner,
+            coord,
+            inputs,
+            outcome,
+            Action.SELF_CONSUME,
+            T0 + timedelta(minutes=minutes),
+        )
+    assert store.get_row(DAY)["minutes_below_reserve"] == expected
+
+
+async def test_minutes_below_reserve_stays_unset_without_soc_or_floor(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    store = await _real_store(hass)
+    runner, coord, inputs, outcome = _rig(monkeypatch, store)
+    coord.data = {"battery_plan": _floor_plan(20.0, 40.0)}  # no SoC read
+    for minutes in (0, 10):
+        _round(
+            runner,
+            coord,
+            inputs,
+            outcome,
+            Action.SELF_CONSUME,
+            T0 + timedelta(minutes=minutes),
+        )
+    coord.current_soc_percent = 30.0
+    coord.data = {}  # no plan, so no floor
+    for minutes in (20, 30):
+        _round(
+            runner,
+            coord,
+            inputs,
+            outcome,
+            Action.SELF_CONSUME,
+            T0 + timedelta(minutes=minutes),
+        )
+    row = store.get_row(DAY)
+    assert row is None or "minutes_below_reserve" not in row

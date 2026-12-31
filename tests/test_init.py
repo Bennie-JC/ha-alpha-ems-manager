@@ -101,7 +101,26 @@ async def test_setup_loads_a_verified_marker_and_writes_nothing(
         await setup_at(hass, freezer, mock_config_entry, START)
         coordinator = mock_config_entry.runtime_data
         assert coordinator.storage_marker == marker
-    assert not [k for k in saved if "migration" in k or "quarter" in k]
+    # The marker of the duplicate-sensor migration (#5314) is a different store.
+    assert not [
+        k
+        for k in saved
+        if ("migration" in k and not k.endswith(".migration_marker")) or "quarter" in k
+    ]
+
+
+def _assert_state_iff_enabled(hass: HomeAssistant, entity_id: str) -> None:
+    """An enabled sensor has a state; a disabled one stays in the registry only.
+
+    Duplicate and technical sensors are disabled by default (#5314, the 10
+    technical sensors): they are registered, but publish no state.
+    """
+    entry = er.async_get(hass).async_get(entity_id)
+    assert entry is not None, entity_id
+    if entry.disabled_by is not None:
+        assert hass.states.get(entity_id) is None, entity_id
+    else:
+        assert hass.states.get(entity_id) is not None, entity_id
 
 
 async def test_setup_loads_and_creates_the_sensors(
@@ -110,7 +129,7 @@ async def test_setup_loads_and_creates_the_sensors(
     """A configured entry loads and publishes its sensors."""
     assert setup_integration.state is ConfigEntryState.LOADED
     for entity_id in SENSORS:
-        assert hass.states.get(entity_id) is not None
+        _assert_state_iff_enabled(hass, entity_id)
 
 
 async def test_setup_sets_the_discovery_installation_profile(
@@ -226,7 +245,7 @@ async def test_an_unavailable_source_does_not_break_setup(
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
     for entity_id in SENSORS:
-        assert hass.states.get(entity_id) is not None
+        _assert_state_iff_enabled(hass, entity_id)
 
 
 async def test_an_unavailable_source_learns_nothing_rather_than_zero(

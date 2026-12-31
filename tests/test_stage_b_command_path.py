@@ -777,3 +777,130 @@ async def test_the_write_guard_reaches_the_locked_send_call_site(
     assert len(seen) == 1
     expected = coordinator.control_write_guard if option else None
     assert seen[0][1] is expected
+
+
+# ===========================================================================
+# #5193. a read-back failure ends the campaign under its own reason
+# ===========================================================================
+
+
+async def test_readback_failure_stops_campaign_with_readback_mismatch(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface,
+) -> None:
+    """The send site's "fields did not read back" verdict stops the owned run.
+
+    The stop-reason selection runs before the send site, so the verdict of one
+    refresh's send is read by the next refresh's report. Driven through the real
+    refresh of an owned live charge, with the flag the send site sets.
+    """
+    from custom_components.alpha_ems_manager.const import (
+        EXECUTION_STOP_READBACK_MISMATCH,
+    )
+
+    from .test_beta24_live_charge import (
+        assert_full_charge_reset,
+        owned_live_charge,
+        step_once,
+    )
+
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    coordinator._readback_failed_last_send = True
+    report = await step_once(hass, coordinator, live_surface)
+
+    assert_full_charge_reset(
+        hass, live_surface, report, reason=EXECUTION_STOP_READBACK_MISMATCH
+    )
+    assert coordinator.store.execution_record is None
+
+
+async def test_no_readback_failure_keeps_the_run_going(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface,
+) -> None:
+    """Counter-case: without the flag the same refresh does not reset the run."""
+    from .test_beta24_live_charge import owned_live_charge, step_once
+
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    assert coordinator._readback_failed_last_send is False
+    report = await step_once(hass, coordinator, live_surface)
+    boundary = (report.get("execution") or {}).get("write_boundary") or {}
+    assert boundary.get("source") != "stage_b_reset", boundary
+
+
+async def test_hazard_verdict_still_reports_safety(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface,
+    monkeypatch,
+) -> None:
+    """A hazard verdict wins over a pending read-back failure: still ``safety``."""
+    from custom_components.alpha_ems_manager import coordinator as module
+    from custom_components.alpha_ems_manager.const import EXECUTION_STOP_SAFETY
+    from custom_components.alpha_ems_manager.safety import SafetyVerdict
+
+    from .test_beta24_live_charge import (
+        assert_full_charge_reset,
+        owned_live_charge,
+        step_once,
+    )
+
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    coordinator._readback_failed_last_send = True
+    monkeypatch.setattr(
+        module,
+        "evaluate",
+        lambda intent, context: SafetyVerdict(False, "battery_power_stale", ()),
+    )
+    report = await step_once(hass, coordinator, live_surface)
+    assert_full_charge_reset(hass, live_surface, report, reason=EXECUTION_STOP_SAFETY)
+
+
+async def test_failed_send_sets_the_readback_flag_and_a_clean_send_clears_it(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    frank,
+    writes: list,
+) -> None:
+    """The send site sets the flag on the double-failed read-back, clears it next."""
+    from custom_components.alpha_ems_manager.const import (
+        EXECUTION_VERIFY_DISPATCH_FIELDS,
+    )
+
+    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_ACTIVE)
+    await sweep(coordinator, CAMPAIGN[:2])
+    commands = coordinator._pending_commands
+    coordinator._pending_stage_one = ()
+    coordinator._pending_stage_two = tuple(commands)
+    coordinator._pending_verify = None
+    coordinator._pending_verify_stage_two = EXECUTION_VERIFY_DISPATCH_FIELDS
+    coordinator._pending_is_reset = False
+    report = {
+        "authorization": {"authorized": True},
+        "commands_planned": len(commands),
+        "execution": {"power": {}, "result": {}},
+    }
+    await coordinator._async_dispatch(report, dt_util.now())
+    assert coordinator._readback_failed_last_send is True
+    await coordinator._async_dispatch(None, dt_util.now())  # no-op: flag kept
+    assert coordinator._readback_failed_last_send is True
+    await coordinator._async_dispatch(
+        {"authorization": {"authorized": False}}, dt_util.now()
+    )
+    assert coordinator._readback_failed_last_send is False
+
+
+@pytest.fixture
+def live_surface(hass: HomeAssistant, control_surface: None):
+    """Return a control surface that responds to writes (#5193 stop tests)."""
+    from .test_beta24_live_charge import LiveSurface
+
+    return LiveSurface(hass)

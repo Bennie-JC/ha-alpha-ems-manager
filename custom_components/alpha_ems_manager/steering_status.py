@@ -51,6 +51,8 @@ from .ems.status.steering_blockers import (
     COMPONENT_PV,
     Blocker,
     SteeringFacts,
+    blocking,
+    informational,
     primary,
     steering_blockers,
 )
@@ -133,8 +135,10 @@ def state_for(blockers: tuple[Blocker, ...]) -> str:
 def _executable_action(coordinator: Any) -> bool:
     """Return whether the step in progress is one that sends a command."""
     # Late import: ``sensor`` imports this module for the sensor itself.
-    from .sensor import _economic_action_value
+    from .sensor import _economic_action_value, _live_target
 
+    if _live_target(coordinator) is not None:
+        return True
     return _economic_action_value(coordinator) in _COMMAND_ACTIONS
 
 
@@ -301,18 +305,22 @@ def status_report(
     """
     texts = texts or {}
     blockers = blockers_for(coordinator)
-    items = [
-        {
-            "code": b.code,
-            "component": b.component,
-            "reason": _fill(texts.get(text_key(b.reason_key), b.reason_key), b),
-            "step": texts.get(text_key(b.step_key), b.step_key),
-        }
-        for b in blockers
-    ]
+
+    def items(chosen: tuple[Blocker, ...]) -> list[dict[str, str]]:
+        return [
+            {
+                "code": b.code,
+                "component": b.component,
+                "reason": _fill(texts.get(text_key(b.reason_key), b.reason_key), b),
+                "step": texts.get(text_key(b.step_key), b.step_key),
+            }
+            for b in chosen
+        ]
+
     return {
         "state": state_for(blockers),
-        "blockers": items,
+        "blockers": items(blocking(blockers)),
+        "informational": items(informational(blockers)),
         "devices": device_report(coordinator, texts),
     }
 

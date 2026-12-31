@@ -49,3 +49,26 @@ def test_night_plan_identical_with_first_action_recorder_running() -> None:
     assert before.emergency_floor_kwh == after.emergency_floor_kwh
     assert before.physical_floor_kwh == after.physical_floor_kwh
     assert service.mock_calls == []
+
+
+def test_night_plan_identical_with_admitted_target_recorded() -> None:
+    """Mode: shadow. Booking the admitted target changes no battery row (#5194)."""
+    before = _plan()
+    trace = PlanExecutionTrace()
+    trace.plan(T0, -0.99, action="export", lp_row_action="export", lp_row_kwh=-0.99)
+    trace.plan(
+        T0, -0.99, action="export", lp_row_action="self_consume", lp_row_kwh=-0.4
+    )
+    for m in range(15):
+        trace.sample(T0 + timedelta(minutes=m), 0.0, 3960.0)
+    trace.close(T0 + timedelta(minutes=15))
+    row = history_entry(trace.traces[-1])
+    after = _plan()
+    assert row["planned_action"] == "export"
+    assert row["lp_row_action"] == "self_consume"
+    assert row["lp_row_kwh"] == -0.4
+    assert np.array_equal(before.charge_ac_kwh, after.charge_ac_kwh)
+    assert np.array_equal(before.discharge_ac_kwh, after.discharge_ac_kwh)
+    assert np.array_equal(before.soc_kwh, after.soc_kwh)
+    assert before.emergency_floor_kwh == after.emergency_floor_kwh
+    assert before.physical_floor_kwh == after.physical_floor_kwh

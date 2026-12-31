@@ -22,6 +22,10 @@ import pytest
 from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager import coordinator as coordinator_module
+from custom_components.alpha_ems_manager.alphaess_device import (
+    DISPATCH_ENABLE,
+    DISPATCH_POWER,
+)
 from custom_components.alpha_ems_manager.const import DISPATCH_LIMIT_DYNAMIC_RESERVE
 from custom_components.alpha_ems_manager.coordinator import (
     AlphaEmsCoordinator as Coordinator,
@@ -246,10 +250,12 @@ LONG_PLAN = {(19, 15): 1.75, (19, 30): 1.2925}
 LATER_ROW = {(19, 45): 0.9}
 
 
-async def _evening_long_window(hass, config_data, frank, surface):
+async def _evening_long_window(hass, config_data, frank, surface, *, option=None):
     """The evening shape with a campaign window of about 23 h (option left at default)."""
     c, box = await setup(hass, config_data, frank, surface, None)
     c.config = replace(c.config, execution_single_authority=True)
+    if option is not None:
+        c.config = replace(c.config, export_running_quarter_row=option)
     window_end = t(18, 15) + timedelta(days=1)
     first_running = t(19, 15)
     assert window_end - first_running == timedelta(hours=23)
@@ -315,3 +321,107 @@ async def test_long_window_command_follows_the_plan_row_not_the_rolling_figure(
     assert target["window_start"] == t(18, 0).isoformat()
     window_end = t(18, 15) + timedelta(days=1)
     assert target["window_end"] == window_end.isoformat()
+
+
+#: Every quarter of the window whose export row is walked (refresh, then the tick).
+WINDOW_KEYS = [(18, 15), (18, 30), (18, 45), (19, 0), (19, 15), (19, 30), (19, 45)]
+#: The planned grid export per quarter in kWh: the 29-12 evening shape, then the 23 h shape.
+EVENING_ROWS = dict(TARGETS)
+LONG_ROWS = LONG_PLAN | LATER_ROW
+
+
+async def _carry_window(hass, c, surface, keys):
+    """Drive each quarter in ``keys`` and record what was decided, written and read back.
+
+    Per quarter: the executed quarter (row), the decision of the real quarter path
+    (command), the new writes to the dispatch power helper (written value) and the
+    helper's state afterwards (read-back), with the stops seen so far.
+    """
+    seen = {}
+    with spies() as (fallback, gate, intent):
+        for key in keys:
+            _idle(c)
+            before = len(surface.steps_of(DISPATCH_POWER))
+            await refresh(hass, c, surface, t(*key, 5))
+            await tick(hass, c, surface, t(*key, 70))
+            writes = [x.data["value"] for x in surface.steps_of(DISPATCH_POWER)][
+                before:
+            ]
+            seen[key] = {
+                "quarter": c._quarter,
+                "decision": intent[-1][1] if intent else None,
+                "written": writes,
+                "read_back": hass.states.get(DISPATCH_POWER).state,
+                "stop_reason": c._pending_stop_reason,
+                "turn_offs": [
+                    x
+                    for x in surface.calls
+                    if x.data["entity_id"] == DISPATCH_ENABLE
+                    and x.service == "turn_off"
+                ],
+            }
+    return seen, fallback, gate
+
+
+def _assert_row_carried(seen, rows):
+    """AC-1 / AC-2: row == command == written == read back, and no stop, per quarter."""
+    for key, kwh in rows.items():
+        got = seen[key]
+        quarter = got["quarter"]
+        assert quarter is not None and quarter.intent == "net_export", key
+        # The admitted row: planned grid export kWh over the quarter's 0.25 h.
+        assert quarter.initial_desired_grid_kw == pytest.approx(-kwh / 0.25, abs=0.2), (
+            key
+        )
+        decision = got["decision"]
+        assert decision is not None and decision.applied_kw > 0, key  # a discharge
+        # The command is written to the inverter ...
+        assert got["written"], f"{key}: nothing was written to the dispatch power"
+        assert float(got["written"][-1]) == pytest.approx(decision.applied_kw), key
+        # ... and the helper reads back exactly what was written.
+        assert float(got["read_back"]) == pytest.approx(float(got["written"][-1])), key
+        assert got["stop_reason"] is None, key
+        assert got["turn_offs"] == [], key
+
+
+@pytest.mark.parametrize(
+    ("shape", "rows"),
+    [("evening", EVENING_ROWS), ("long_window", LONG_ROWS)],
+)
+async def test_admitted_export_row_is_written_and_read_back_over_the_window(
+    shape, rows, hass: HomeAssistant, config_data, source_entities, frank, live_surface
+):
+    """AC-1 / AC-2: each quarter of the window writes the row's command and reads it back.
+
+    The evening shape is the 29-12 replay (four quarters); the long window is the 23 h
+    campaign. The real refresh, the real tick and the real surface write; the
+    surface answers the write in the state machine, which is the read-back.
+    """
+    set_absorbing_snapshot(hass)
+    if shape == "evening":
+        c = await _evening(hass, config_data, frank, live_surface)
+    else:
+        c = await _evening_long_window(hass, config_data, frank, live_surface)
+    assert c.config.export_running_quarter_row is True
+    seen, fallback, gate = await _carry_window(hass, c, live_surface, list(rows))
+    _nothing_entered_the_fallback(fallback, gate)
+    _assert_row_carried(seen, rows)
+
+
+async def test_option_off_fails_the_carried_row_checks(
+    hass: HomeAssistant, config_data, source_entities, frank, live_surface
+):
+    """AC-3 counter-proof: the same checks fail when the running-quarter row is OFF.
+
+    Evening shape only: its quarters sit in the frozen schedule, so only the
+    running-quarter refresh makes them executable. The 23 h campaign publishes its
+    rows with the plan (observed: they are written with the option OFF too), so the
+    option is not what carries that shape.
+    """
+    set_absorbing_snapshot(hass)
+    c = await _evening(hass, config_data, frank, live_surface, option=False)
+    seen, _fallback, _gate = await _carry_window(
+        hass, c, live_surface, list(EVENING_ROWS)
+    )
+    with pytest.raises(AssertionError):
+        _assert_row_carried(seen, EVENING_ROWS)

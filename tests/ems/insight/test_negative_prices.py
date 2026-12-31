@@ -5,6 +5,10 @@ import json
 import pytest
 
 from custom_components.alpha_ems_manager.const import DECISION_DAY_MAX_BYTES
+from custom_components.alpha_ems_manager.ems.assets.battery import (
+    BatterySpec,
+    EfficiencyBand,
+)
 from custom_components.alpha_ems_manager.ems.insight import decision_row as dr
 from custom_components.alpha_ems_manager.ems.insight import negative_prices as np_
 
@@ -24,9 +28,9 @@ def _q(**kw):
     return {**base, **kw}
 
 
-def _run(quarters, execution=None):
+def _run(quarters, execution=None, spec=None):
     return np_.day_negative_prices(
-        {f"q{i}": q for i, q in enumerate(quarters)}, execution or {}
+        {f"q{i}": q for i, q in enumerate(quarters)}, execution or {}, spec
     )
 
 
@@ -107,7 +111,12 @@ def test_exported_at_negative_price_and_curtailment() -> None:
 
 
 def test_estimated_only_not_executed_and_unknown_estimation() -> None:
-    charge = {"planned_action": "charge", "price": -0.1, "planned_battery_kwh": 2.0}
+    charge = {
+        "planned_action": "charge",
+        "price": -0.1,
+        "planned_battery_kwh": 2.0,
+        "soc_start_pct": 50.0,
+    }
     quarters = [
         _q(**charge, price_estimated=True),
         _q(**charge, price_estimated=None),
@@ -120,7 +129,7 @@ def test_estimated_only_not_executed_and_unknown_estimation() -> None:
         "q2": {"execution_gap": "not_executed"},
         "q3": {"execution_gap": None},
     }
-    out = _run(quarters, execution)
+    out = _run(quarters, execution, _SPEC)
     cls = out["classes"]["estimated_only_not_executed"]
     assert cls["quarters"] == 1 and cls["eur"] == pytest.approx(0.2)
     assert out["unknown_estimation_quarters"] == 1
@@ -156,7 +165,7 @@ def test_decision_row_carries_the_fields_and_stays_small() -> None:
         for i in range(96)
     }
     row = dr.build_decision_row("2026-03-02", _sections(quarters))
-    assert row["schema"] == dr.SCHEMA == 5
+    assert row["schema"] == dr.SCHEMA == 7
     assert row["negative_import_quarters"] == 96
     assert row["negative_price_actions"]["charged_from_grid"]["quarters"] == 96
     assert row["reasons"]["negative_price_held"] == "no_qualifying_quarters"
@@ -214,3 +223,60 @@ def test_old_rows_without_the_mean_key_fall_back_to_grid_net_kwh() -> None:
     old = _q(export_price_eur_kwh=-0.05, grid_net_kwh=-2.0)
     assert "grid_net_sample_mean_kwh" not in old
     assert _run([old])["classes"]["exported_at_negative_price"]["kwh"] == 2.0
+
+
+_SPEC = BatterySpec(
+    capacity_kwh=10.0,
+    min_soc_frac=0.10,
+    max_soc_frac=0.95,
+    bands=(EfficiencyBand(5.0, 0.9, 0.9),),
+)
+
+
+def _estimated_day(soc=80.0):
+    quarters = [
+        _q(
+            price=-0.10,
+            planned_action="charge",
+            price_estimated=True,
+            planned_battery_kwh=2.0,
+            quarter_start=f"2026-01-01T00:{15 * i:02d}:00",
+            soc_start_pct=soc if i == 0 else None,
+        )
+        for i in range(4)
+    ]
+    return quarters, {f"q{i}": {"execution_gap": "not_executed"} for i in range(4)}
+
+
+def test_estimated_only_not_executed_is_capped_by_the_soc_path() -> None:  # AC-3
+    quarters, execution = _estimated_day()
+    cls = _run(quarters, execution, _SPEC)["classes"]["estimated_only_not_executed"]
+    assert cls["quarters"] == 4
+    assert cls["kwh"] == pytest.approx(1.666667)
+    assert cls["eur"] == pytest.approx(0.166667)
+    assert cls["reason"] is None
+
+
+def test_estimated_only_not_executed_unknown_cap_is_none_not_raw() -> None:  # AC-3
+    quarters, execution = _estimated_day(soc=None)
+    for spec in (_SPEC, None):
+        out = _run(quarters, execution, spec)
+        cls = out["classes"]["estimated_only_not_executed"]
+        assert cls["quarters"] == 4
+        assert cls["kwh"] is None and cls["eur"] is None
+        assert cls["reason"] == "cap_unknown"
+
+
+def test_decision_row_caps_estimated_only_through_the_battery_spec() -> None:  # AC-3
+    quarters, execution = _estimated_day()
+    sections = _sections({f"q{i}": q for i, q in enumerate(quarters)}, execution)
+    row = dr.build_decision_row("2026-03-02", sections, None, {"battery_spec": _SPEC})
+    cls = row["negative_price_actions"]["estimated_only_not_executed"]
+    assert cls["kwh"] == pytest.approx(1.666667)
+    assert cls["eur"] == pytest.approx(0.166667)
+    bare = dr.build_decision_row("2026-03-02", sections)
+    cls = bare["negative_price_actions"]["estimated_only_not_executed"]
+    assert cls["kwh"] is None and cls["eur"] is None
+    assert bare["reasons"]["negative_price_estimated_only_not_executed"] == (
+        "cap_unknown"
+    )

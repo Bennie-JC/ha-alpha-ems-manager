@@ -185,6 +185,15 @@ SIM_ALLOWED_KEYS = strategy_sim.ALLOWED_KEYS | frozenset(
         "delta_eur",
         "eur",
         "eur_post_netting_2027",
+        # Shadow outlier rule of ``flex_shadow`` day rows: flags, and error pairs
+        # in kWh.
+        "change_point",
+        "outlier",
+        "would_adopt",
+        "err_24h_with_rule_kwh",
+        "err_24h_without_rule_kwh",
+        "err_7d_with_rule_kwh",
+        "err_7d_without_rule_kwh",
         "explanation",
         "hour",
         "hourly_rows",

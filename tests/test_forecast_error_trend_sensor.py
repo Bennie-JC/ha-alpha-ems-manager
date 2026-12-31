@@ -46,6 +46,15 @@ def test_two_stored_days_show_days_2_in_7d_and_30d() -> None:
         assert fc[key]["span_days"] == 2
         assert fc[key]["samples"] == 192
         assert fc[key]["mae_kwh"] == 1.0  # existing keys unchanged
+        assert fc[key]["days_excluded_other_basis"] == 0
+        assert set(fc[key]) == {
+            "mae_kwh",
+            "bias_pct",
+            "samples",
+            "days",
+            "span_days",
+            "days_excluded_other_basis",
+        }
 
 
 @freeze_time("2026-03-18 12:00:00+00:00")
@@ -54,3 +63,15 @@ def test_ten_stored_days_show_7_and_10() -> None:
     assert fc["7d"]["days"] == 7
     assert fc["30d"]["days"] == 10
     assert fc["24h"]["days"] == 1
+
+
+@freeze_time("2026-03-18 12:00:00+00:00")
+def test_other_basis_days_are_counted_in_the_window_attributes() -> None:
+    sensor = _sensor(0)
+    today = dt_util.now().date()
+    trend = sensor.coordinator.forecast_error_trend
+    score = ForecastScore(1.0, 2.0, 0.0, 0.0, 0.0, 1.0, 96)
+    trend.record("load", "a", today - timedelta(days=2), score)
+    trend.record("load", "a", today, score, basis="flex_v2")
+    fc = sensor.extra_state_attributes["forecasters"]["a"]
+    assert fc["7d"]["days"] == 1 and fc["7d"]["days_excluded_other_basis"] == 1

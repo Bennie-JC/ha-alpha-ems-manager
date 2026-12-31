@@ -1106,6 +1106,15 @@ def test_a_missing_source_leaves_the_field_none_with_a_reason() -> None:
     assert row["minutes_below_reserve"] is None
 
 
+def test_day_close_keeps_the_accumulated_minutes_below_reserve() -> None:
+    coord = _decision_coord()
+    coord.decision_day_store.add_minutes_below_reserve(DAY.isoformat(), 25.0)
+    _run(coord)
+    row = coord.decision_day_store.get_row(DAY.isoformat())
+    assert row["minutes_below_reserve"] == 25.0
+    assert "minutes_below_reserve" not in row["reasons"]
+
+
 def test_closing_a_day_twice_keeps_one_row_and_filled_fields() -> None:
     coord = _decision_coord()
     _run(coord)
@@ -1485,3 +1494,155 @@ def test_planned_cost_diagnosis_entry_key_set_is_pinned() -> None:
         "missing_input",
     }
     assert day["missing_input"] == "regret_record_absent"
+
+
+def _planned_execution_section() -> dict[str, Any]:
+    from datetime import UTC, datetime
+
+    t0 = datetime(2026, 3, 2, 0, 0, tzinfo=UTC)
+    quarters = {}
+    for i in range(4):
+        slot = t0 + timedelta(minutes=15 * i)
+        quarters[slot.strftime("%H:%M")] = {
+            "quarter_start": slot.isoformat(),
+            "planned_battery_kwh": {"value": -2.0, "label": "model"},
+            "measured_battery_kwh": {"value": None},
+            "soc_start_pct": 30.0 if i == 0 else None,
+        }
+    return {"quarters": quarters}
+
+
+def _capped_row(spec: Any) -> dict[str, Any]:
+    from custom_components.alpha_ems_manager.ems_runtime import missed as mod
+
+    coord = _decision_coord()
+    coord.evidence_store.days.setdefault(DAY.isoformat(), {})["execution"] = (
+        _planned_execution_section()
+    )
+    with patch.object(mod, "baseline_battery_spec", return_value=spec):
+        missed_mod.write_decision_row(coord, DAY)
+    return coord.decision_day_store.get_row(DAY.isoformat())
+
+
+def test_write_decision_row_caps_with_the_baseline_battery_spec() -> None:
+    from custom_components.alpha_ems_manager.ems.assets.battery import (
+        BatterySpec,
+        EfficiencyBand,
+    )
+
+    spec = BatterySpec(
+        capacity_kwh=10.0,
+        min_soc_frac=0.10,
+        max_soc_frac=0.95,
+        bands=(EfficiencyBand(5.0, 0.9, 0.9),),
+    )
+    row = _capped_row(spec)
+    assert row["planned_discharge_kwh"] == 1.8
+    assert row["planned_discharge_raw_kwh"] == 8.0
+    assert row["planned_over_feasible"] is True
+    assert "planned_discharge_kwh" not in row["reasons"]
+
+
+def test_write_decision_row_without_a_spec_is_cap_unknown() -> None:
+    row = _capped_row(None)
+    assert row["planned_discharge_kwh"] == row["planned_discharge_raw_kwh"] == 8.0
+    assert row["planned_over_feasible"] is None
+    assert row["reasons"]["planned_discharge_kwh"] == "cap_unknown"
+
+
+def _cycle_row(wear: float | None) -> dict[str, Any]:
+    """A decision row written through ``write_decision_row`` with one cycle."""
+    coord = _decision_coord()
+    day = DAY.isoformat()
+    quarters = {
+        f"q{i}": {
+            "quarter_start": f"{day}T{i // 4:02d}:{i % 4 * 15:02d}:00+00:00",
+            "price": 0.10,  # synthetic flat prices: no profitable discharge
+        }
+        for i in range(8)
+    }
+    coord.evidence_store.days.setdefault(DAY.isoformat(), {})["quarter_history"] = {
+        "quarters": quarters
+    }
+    cycle = {  # synthetic cycle
+        "start": f"{DAY.isoformat()}T00:00:00+00:00",
+        "end": f"{DAY.isoformat()}T03:00:00+00:00",
+        "charged_kwh": 3.0,
+        "discharged_kwh": 3.0,
+    }
+    finance = {"cycle_details": [cycle]}
+    with (
+        patch.object(coord.finance_day_store, "get_row", return_value=finance),
+        patch.object(
+            missed_mod,
+            "settlement_assumptions",
+            return_value={"wear_eur_per_dc_kwh": wear},
+        ),
+    ):
+        missed_mod.write_decision_row(coord, DAY)
+    return coord.decision_day_store.get_row(DAY.isoformat())
+
+
+def test_write_decision_row_passes_cycles_and_wear_to_the_row() -> None:
+    row = _cycle_row(0.03)
+    assert row["unnecessary_cycle_count"] == 1
+    assert row["unnecessary_cycle_kwh"] == 3.0
+    assert row["unnecessary_cycle_eur"] == pytest.approx(0.09)  # wear 0.03 x 3 kWh
+    assert row["error_register"]["d"]["source"] == "cycle_settlements"
+    assert row["error_register"]["d"]["count"] == 1
+
+
+def test_write_decision_row_without_wear_records_no_wear() -> None:
+    row = _cycle_row(None)
+    assert row["unnecessary_cycle_kwh"] is None
+    assert row["reasons"]["unnecessary_cycle_kwh"] == "no_wear"
+
+
+def _pv_history(predicted: list, actual: list, status: list) -> Any:
+    snap = SimpleNamespace(predicted=tuple(predicted))
+    out = SimpleNamespace(
+        actual=tuple(actual),
+        status=tuple(status),
+        scored_indices=tuple(i for i, s in enumerate(status) if s == "valid"),
+        flags=(),
+        status_counts=lambda: {},
+    )
+    return SimpleNamespace(
+        latest_pv_snapshot=lambda day: snap,
+        pv_outcome=lambda day: out,
+        row=lambda day: None,
+    )
+
+
+def test_decision_external_adds_pv_day_parts_and_eur_weight() -> None:
+    """AC-1: split and EUR weight come from the same snapshot and outcome."""
+    n = 96
+    pred = [1.0] * n
+    act = [0.5] * n
+    coord = _decision_coord()
+    coord.history = _pv_history(pred, act, ["valid"] * n)
+    ext = missed_mod._decision_external(coord, DAY)
+    assert ext["pv_forecast_bias_pct"] == 100.0
+    parts = ext["pv_error_day_parts"]
+    assert set(parts) == {"morning", "midday", "afternoon"}
+    assert parts["midday"]["bias_pct"] == 100.0
+    assert "pv_error_eur" in ext
+    _run(coord)
+    row = coord.decision_day_store.get_row(DAY.isoformat())
+    assert row["pv_forecast_bias_pct"] == 100.0
+    assert row["pv_error_day_parts"]["morning"]["bias_pct"] == 100.0
+    assert row["pv_error_eur"]["days_with_value"] in (0, 1)
+
+
+def test_decision_external_without_snapshot_has_no_pv_split() -> None:
+    """AC-2: no snapshot leaves the new fields None with no_source."""
+    coord = _decision_coord()
+    coord.history = SimpleNamespace(
+        latest_pv_snapshot=lambda day: None,
+        pv_outcome=lambda day: None,
+        row=lambda day: None,
+    )
+    _run(coord)
+    row = coord.decision_day_store.get_row(DAY.isoformat())
+    for name in ("pv_error_day_parts", "pv_error_eur"):
+        assert row[name] is None and row["reasons"][name] == "no_source"

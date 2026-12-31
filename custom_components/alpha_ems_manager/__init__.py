@@ -40,6 +40,8 @@ from .const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BOILER_ENERGY_ENTITY,
     CONF_BOILER_POWER_ENTITY,
+    CONF_CLIMATE_CENTRAL_ON,
+    CONF_CLIMATE_EXCLUDED_ROOMS,
     CONF_CONTRACT_ID,
     CONF_CONTROL_MODE,
     CONF_EV_ENERGY_CORRECTION,
@@ -68,6 +70,12 @@ from .const import (
 from .coordinator import AlphaEmsCoordinator, SourceConfig
 from .ems.ev.const import CONF_EV_ENERGY_ADDED_ENTITY
 from .ems.ev.detect import home_battery_counter_reason, suggest_ev_entities
+from .ems.execution.room_block import (
+    RoomBlockState,
+    apply_climate_options,
+    excluded_room_ids,
+)
+from .ems.execution.rooms import read_rooms
 from .ems.planner.fallback import FallbackReason
 from .ems.planner.restart_marker import options_hash
 from .ems.tariffs.netting_period import resolve_period_start
@@ -77,7 +85,12 @@ from .ems_decision_day_store import DecisionDayStore
 from .ems_finance_day_store import FinanceDayStore
 from .ems_flow_store import NetReturnStore
 from .ems_hold_gate_comparison_store import HoldGateComparisonStore
+from .ems_learning_journal_store import LearningJournalStore
 from .ems_ledger_store import LedgerStore
+from .ems_migration_marker_store import (
+    DUPLICATE_SENSORS_MARKER,
+    MigrationMarkerStore,
+)
 from .ems_price_store import PriceStore
 from .ems_purchase_value_store import PurchaseValueStore
 from .ems_restart_marker_store import (
@@ -117,9 +130,14 @@ from .ems_store import (
     EvPlanStore,
     EvWriteStore,
     OutageApprovalStore,
+    PlanExecutionHoldStore,
     RoomControlStore,
 )
-from .entity_cleanup import remove_sensor_registry_entries
+from .entity_cleanup import (
+    disable_duplicate_sensor_entries,
+    remove_retired_config_entities,
+    remove_sensor_registry_entries,
+)
 from .history_store import ForecastHistoryStore
 from .log_capture import attach_handler as attach_log_handler
 from .log_capture import detach_handler as detach_log_handler
@@ -726,6 +744,46 @@ _MINOR_STEPS = {
 }
 
 
+async def _async_disable_duplicate_sensors(
+    hass: HomeAssistant, entry: AlphaEmsConfigEntry
+) -> None:
+    """One-off: disable the duplicate sensors' registry entries (#5314).
+
+    Runs before the sensor platform loads, once per entry; the marker keeps a
+    sensor the user re-enabled afterwards enabled.
+    """
+    from .sensor import DUPLICATE_SENSOR_KEYS
+
+    store = MigrationMarkerStore(hass, entry.entry_id)
+    if await store.async_is_done(DUPLICATE_SENSORS_MARKER):
+        return
+    disable_duplicate_sensor_entries(hass, entry, DUPLICATE_SENSOR_KEYS)
+    await store.async_mark_done(DUPLICATE_SENSORS_MARKER)
+
+
+def _migrate_climate_options(
+    hass: HomeAssistant, entry: AlphaEmsConfigEntry, state: RoomBlockState
+) -> None:
+    """Copy the stored climate switches into the options that lack them.
+
+    Only absent keys are written, in one update, and only when a key is
+    missing, so a second setup is a no-op. The update listener is registered
+    at the end of setup, so this write triggers no reload. The store and the
+    other options are left untouched.
+    """
+    missing: dict[str, Any] = {}
+    if CONF_CLIMATE_CENTRAL_ON not in entry.options:
+        missing[CONF_CLIMATE_CENTRAL_ON] = state.central_on
+    if CONF_CLIMATE_EXCLUDED_ROOMS not in entry.options:
+        missing[CONF_CLIMATE_EXCLUDED_ROOMS] = excluded_room_ids(
+            state, [room.id for room in read_rooms(entry.options)]
+        )
+    if missing:
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, **missing}
+        )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> bool:
     """Set up one Alpha EMS Manager instance."""
     _clear_fqp_notice(hass)
@@ -785,6 +843,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
         await ev_write_store.async_load(), dt_util.utcnow()
     )
 
+    # Flagged hold-leak quarters survive a restart (record-only evidence).
+    hold_store = PlanExecutionHoldStore(hass, entry.entry_id)
+    coordinator.plan_execution_hold_store = hold_store
+    coordinator.ems_shadow.plan_execution.restore_leaks(await hold_store.async_load())
+    coordinator.ems_shadow.plan_execution.on_leak_added = (
+        coordinator.schedule_hold_leak_save
+    )
+
     # The EV side plan is only loaded here; restore_ev_plan keeps the dict.
     ev_plan_store = EvPlanStore(hass, entry.entry_id)
     coordinator.ev_plan_store = ev_plan_store
@@ -807,7 +873,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     # Manual room blocks are restored only; the EMS never lifts them.
     room_control_store = RoomControlStore(hass, entry.entry_id)
     coordinator.room_control_store = room_control_store
-    coordinator.room_block_state = await room_control_store.async_load()
+    stored_room_state = await room_control_store.async_load()
+    _migrate_climate_options(hass, entry, stored_room_state)
+    coordinator.room_block_state = apply_climate_options(
+        stored_room_state,
+        entry.options,
+        [room.id for room in read_rooms(entry.options)],
+    )
 
     # The weekly shadow ledger has its own file; a missing or unreadable file
     # starts an empty ledger.
@@ -838,6 +910,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     decision_day_store = DecisionDayStore(hass, entry.entry_id)
     await decision_day_store.async_load()
     coordinator.decision_day_store = decision_day_store
+    learning_journal_store = LearningJournalStore(hass, entry.entry_id)
+    await learning_journal_store.async_load()
+    coordinator.learning_journal_store = learning_journal_store
     hold_gate_store = HoldGateComparisonStore(hass, entry.entry_id)
     await hold_gate_store.async_load()
     coordinator.hold_gate_comparison_store = hold_gate_store
@@ -890,6 +965,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     # Also covers an options change: the update listener reloads the entry.
     run_health(coordinator)
 
+    await _async_disable_duplicate_sensors(hass, entry)
+    # The climate switches and the EV departure time are options now: drop their
+    # registry entries before the platforms are set up.
+    remove_retired_config_entities(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await remove_retired_sensor_entries(hass, entry.entry_id)
     sync_deprecation_issues(hass, entry.entry_id)
@@ -1111,6 +1190,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await LearningStore(hass, entry.entry_id).async_remove()
     await EmsLearnedStore(hass, entry.entry_id).async_remove()
     await EvWriteStore(hass, entry.entry_id).async_remove()
+    await PlanExecutionHoldStore(hass, entry.entry_id).async_remove()
     await EvPlanStore(hass, entry.entry_id).async_remove()
     await OutageApprovalStore(hass, entry.entry_id).async_remove()
     await BoilerWriteStore(hass, entry.entry_id).async_remove()
@@ -1122,10 +1202,12 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await FinanceDayStore(hass, entry.entry_id).async_remove()
     await ShadowLogStore(hass, entry.entry_id).async_remove()
     await DecisionDayStore(hass, entry.entry_id).async_remove()
+    await LearningJournalStore(hass, entry.entry_id).async_remove()
     await PurchaseValueStore(hass, entry.entry_id).async_remove()
     await PriceStore(hass, entry.entry_id).async_remove()
     # Unload persists the unload reason here, so removal must delete it too.
     await RestartMarkerStore(hass, entry.entry_id).async_remove()
+    await MigrationMarkerStore(hass, entry.entry_id).async_remove()
     # Only our record of the dashboard; the dashboard itself stays (it is the
     # user's).
     await dashboard_store(hass, entry.entry_id).async_remove()
@@ -1137,25 +1219,34 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await history.async_remove()
 
 
-def _without_mode(options: Mapping[str, Any]) -> dict[str, Any]:
-    """Return ``options`` without the ``control_mode`` key."""
-    return {k: v for k, v in options.items() if k != CONF_CONTROL_MODE}
+_LIVE_OPTION_KEYS = (
+    CONF_CONTROL_MODE,
+    CONF_CLIMATE_CENTRAL_ON,
+    CONF_CLIMATE_EXCLUDED_ROOMS,
+    # Provenance record only: it changes together with the key it stamps.
+    "value_origin",
+)
+
+
+def _without_live_keys(options: Mapping[str, Any]) -> dict[str, Any]:
+    """Return ``options`` without the keys that are applied in place."""
+    return {k: v for k, v in options.items() if k not in _LIVE_OPTION_KEYS}
 
 
 def _reload_unless_mode_only(
     initial: Mapping[str, Any], initial_data: Mapping[str, Any] | None = None
 ):
-    """Return an update listener that skips a reload for a mode-only change.
+    """Return an update listener that skips a reload for a live-key change.
 
-    The ``control_mode`` select mirrors the option and writes it live; the new
-    mode is applied in place, so reloading the entry would only drop state. Any
+    ``control_mode`` and the two climate options are applied in place by their
+    writers, so reloading the entry would only drop state. Any
     other change reloads, including a change of the entry data (a reconfigure).
     """
-    seen = (_without_mode(initial), dict(initial_data or {}))
+    seen = (_without_live_keys(initial), dict(initial_data or {}))
 
     async def _listener(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
         nonlocal seen
-        current = (_without_mode(entry.options), dict(entry.data))
+        current = (_without_live_keys(entry.options), dict(entry.data))
         if current == seen:
             return
         keys = changed_keys(seen, current)

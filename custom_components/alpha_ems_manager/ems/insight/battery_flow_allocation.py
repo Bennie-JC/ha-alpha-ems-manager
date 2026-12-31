@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import math
 from datetime import date, datetime
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from ..tariffs.netting_period import NETTING_END
@@ -52,6 +53,8 @@ REASON_UNKNOWN_FLOW = "unknown_flow"
 REASON_CATCHUP_WINDOW = "catchup_window_exceeded"
 REASON_SOC_UNVERIFIED = "soc_unverified"
 REASON_NOT_FED = "not_fed"
+#: Writer guard: a record with unknown loss and no reason gets this code.
+REASON_MISSING = "reason_missing"
 
 _REGISTER_FIELDS = (
     "grid_charge_kwh",
@@ -66,6 +69,27 @@ def is_reason_only(entry: object) -> bool:
     return isinstance(entry, dict) and all(
         entry.get(name) is None for name in _REGISTER_FIELDS
     )
+
+
+def ensure_reason(entry: dict[str, Any]) -> dict[str, Any]:
+    """Return ``entry`` with a reason when its loss is unknown and none is set.
+
+    A record with a finite ``loss_dc_kwh``, a non-empty ``reason`` or no
+    ``loss_dc_kwh`` key at all (a pre-loss record; the reader labels it) is
+    returned unchanged; otherwise a copy with ``reason = reason_missing`` is returned.
+    """
+    if "loss_dc_kwh" not in entry:
+        return entry
+    loss = entry["loss_dc_kwh"]
+    known = (
+        isinstance(loss, (int, float))
+        and not isinstance(loss, bool)
+        and math.isfinite(loss)
+    )
+    reason = entry.get("reason")
+    if known or (isinstance(reason, str) and reason.strip()):
+        return entry
+    return {**entry, "reason": REASON_MISSING}
 
 
 _TZ = ZoneInfo("Europe/Amsterdam")

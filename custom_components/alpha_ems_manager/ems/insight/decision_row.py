@@ -19,7 +19,10 @@ bridge key list was not supplied, so these names stand until it is:
 * minutes below reserve -> ``minutes_below_reserve``
 * lowest SoC -> ``lowest_soc_pct`` (minimum ``soc_end_pct`` of ``quarter_history``)
 * missed euros -> ``missed_eur`` (finance row name); unnecessary euros ->
-  ``unnecessary_eur`` (no stored field supports it: ``None`` / ``no_source``)
+  ``unnecessary_eur`` (no stored field supports it: ``None`` / ``no_source``);
+  cycles flagged as unnecessary by ``cycle_settlement.flag_unnecessary_cycles`` ->
+  ``unnecessary_cycle_count`` / ``_kwh`` / ``_eur`` (record only; ``no_source`` on a
+  day without cycle data)
 * cycles, wear, net result -> ``cycles``, ``wear_eur``, ``net_result_eur``
 * load / PV bias and WAPE -> ``load_forecast_bias_pct``, ``load_forecast_wape_pct``,
   ``pv_forecast_bias_pct``, ``pv_forecast_wape_pct``
@@ -44,16 +47,20 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any, Final
 
+from ..assets.battery import BatterySpec
+from .cycle_settlement import flag_unnecessary_cycles
 from .evidence_sections import SECTION_EXECUTION, SECTION_QUARTER_HISTORY
 from .findings import SECTION_FINDINGS
 from .hold_settlement import decode_settlement, encode_settlement
 from .negative_prices import day_negative_prices
 from .regret_attribution import CATEGORIES, SECTION_ATTRIBUTION, SPLIT_COMPUTED
 from .utilisation import day_utilisation
+from .window_energy import QuarterEnergy, window_energy
 
-SCHEMA: Final = 5
+SCHEMA: Final = 7
 MAX_REASON_CHARS: Final = 48
 #: Settled holds kept per day; the oldest is dropped first.
 MAX_HOLDS_PER_DAY: Final = 24
@@ -62,6 +69,9 @@ REASON_NO_SOURCE: Final = "no_source"
 REASON_NO_PLAN: Final = "no_plan"
 REASON_NO_MEASUREMENT: Final = "no_measurement"
 REASON_UNMEASURED = "unmeasured_quarters"
+REASON_CAP_UNKNOWN: Final = "cap_unknown"
+#: ``planned_basis``: the planned value is the first row of whichever plan applied.
+PLANNED_BASIS_ROLLING: Final = "rolling_first_row"
 
 FIELDS: Final = (
     "date",
@@ -71,10 +81,17 @@ FIELDS: Final = (
     "planned_discharge_kwh",
     "executed_discharge_kwh",
     "deviation_quarters",
+    "planned_charge_raw_kwh",
+    "planned_discharge_raw_kwh",
+    "planned_basis",
+    "planned_over_feasible",
     "minutes_below_reserve",
     "lowest_soc_pct",
     "missed_eur",
     "unnecessary_eur",
+    "unnecessary_cycle_count",
+    "unnecessary_cycle_kwh",
+    "unnecessary_cycle_eur",
     "cycles",
     "wear_eur",
     "net_result_eur",
@@ -97,6 +114,9 @@ FIELDS: Final = (
     "battery_charged_total_kwh",
     "gap_counts",
     "error_register",
+    "load_error_drivers",
+    "pv_error_day_parts",
+    "pv_error_eur",
 )
 #: Fields copied from the sealed finance row (row name -> finance row name).
 _FINANCE_FIELDS: Final = {
@@ -163,7 +183,59 @@ def _blank() -> dict[str, Any]:
     return row
 
 
-def _execution_fields(row: dict[str, Any], section: Any) -> None:
+def _slot(q: Mapping[str, Any]) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(q.get("quarter_start")))
+    except ValueError:
+        return None
+
+
+def _planned_fields(
+    row: dict[str, Any], quarters: list[Mapping[str, Any]], spec: Any
+) -> None:
+    """Planned totals from the window-energy helper (capped, raw kept)."""
+    reasons = row["reasons"]
+    energy = [
+        QuarterEnergy(
+            _slot(q),
+            _cell(q, "planned_battery_kwh"),
+            _cell(q, "measured_battery_kwh"),
+            _num(q.get("soc_start_pct")),
+            _num(q.get("soc_end_pct")),
+        )
+        for q in quarters
+    ]
+    energy.sort(key=lambda e: (e.slot_start is None, e.slot_start or datetime.min))
+    row["planned_basis"] = PLANNED_BASIS_ROLLING
+    if not isinstance(spec, BatterySpec):
+        planned = [e.planned_kwh for e in energy if e.planned_kwh is not None]
+        for key, charge in (("charge", True), ("discharge", False)):
+            value = _kwh(planned, charge=charge)
+            row[f"planned_{key}_kwh"] = row[f"planned_{key}_raw_kwh"] = value
+        reasons["planned_charge_kwh"] = reasons["planned_discharge_kwh"] = (
+            REASON_CAP_UNKNOWN
+        )
+        return
+    result = window_energy(energy, spec)
+    unknown = False
+    flags: list[bool | None] = []
+    for key in ("charge", "discharge"):
+        d = result[key]
+        row[f"planned_{key}_raw_kwh"] = round(d["planned_raw_kwh"], _DECIMALS)
+        row[f"planned_{key}_kwh"] = round(d["planned_capped_kwh"], _DECIMALS)
+        unknown = unknown or d["cap_unknown"]
+        flags.append(d["over_feasible"])
+    if unknown:
+        reasons["planned_charge_kwh"] = reasons["planned_discharge_kwh"] = (
+            REASON_CAP_UNKNOWN
+        )
+    if True in flags:
+        row["planned_over_feasible"] = True
+    elif not unknown and False in flags:
+        row["planned_over_feasible"] = False
+
+
+def _execution_fields(row: dict[str, Any], section: Any, spec: Any = None) -> None:
     reasons = row["reasons"]
     quarters = _quarters(section)
     names = (
@@ -184,8 +256,7 @@ def _execution_fields(row: dict[str, Any], section: Any) -> None:
         v for q in quarters if (v := _cell(q, "measured_battery_kwh")) is not None
     ]
     if planned:
-        row["planned_charge_kwh"] = _kwh(planned, charge=True)
-        row["planned_discharge_kwh"] = _kwh(planned, charge=False)
+        _planned_fields(row, quarters, spec)
     else:
         reasons["planned_charge_kwh"] = reasons["planned_discharge_kwh"] = (
             REASON_NO_PLAN
@@ -270,7 +341,9 @@ def _signals(row: dict[str, Any], section: Any) -> None:
     row["signals"] = dict(sorted(counts.items()))
 
 
-def _negative_prices(row: dict[str, Any], secs: Mapping[str, Any]) -> None:
+def _negative_prices(
+    row: dict[str, Any], secs: Mapping[str, Any], spec: Any = None
+) -> None:
     """Negative-price quarters and the EMS actions in them (see negative_prices)."""
     reasons = row["reasons"]
     history = secs.get(SECTION_QUARTER_HISTORY)
@@ -281,7 +354,9 @@ def _negative_prices(row: dict[str, Any], secs: Mapping[str, Any]) -> None:
         for name in _NEGATIVE_FIELDS:
             reasons[name] = REASON_NO_SOURCE
         return
-    found = day_negative_prices(hist, exe)
+    found = day_negative_prices(
+        hist, exe, spec if isinstance(spec, BatterySpec) else None
+    )
     if found["reason"]:
         for name in _NEGATIVE_FIELDS:
             reasons[name] = _reason(found["reason"])
@@ -354,6 +429,48 @@ def _regret_entry(row: Mapping[str, Any], names: tuple[str, ...]) -> dict[str, A
     return _entry(count, round(math.fsum(known), _DECIMALS), "regret_attribution")
 
 
+def _unnecessary_cycles(
+    row: dict[str, Any], secs: Mapping[str, Any], ext: Mapping[str, Any]
+) -> None:
+    """Flag unnecessary cycles from the finance row's cycles (record only)."""
+    reasons = row["reasons"]
+    names = (
+        "unnecessary_cycle_count",
+        "unnecessary_cycle_kwh",
+        "unnecessary_cycle_eur",
+    )
+    history = secs.get(SECTION_QUARTER_HISTORY)
+    quarters = history.get("quarters") if isinstance(history, Mapping) else None
+    cycles = ext.get("cycle_details")
+    if (
+        not isinstance(quarters, Mapping)
+        or not isinstance(cycles, (list, tuple))
+        or not cycles
+    ):
+        for name in names:
+            reasons[name] = REASON_NO_SOURCE
+        return
+    prices = [
+        (q.get("quarter_start"), _num(q.get("price")))
+        for q in quarters.values()
+        if isinstance(q, Mapping)
+    ]
+    result, why = flag_unnecessary_cycles(
+        cycles, prices, _num(ext.get("cycle_wear_eur_per_dc_kwh"))
+    )
+    if result is None:
+        for name in names:
+            reasons[name] = _reason(why or REASON_NO_SOURCE)
+        return
+    row["unnecessary_cycle_count"] = result.count
+    row["unnecessary_cycle_kwh"] = result.kwh
+    row["unnecessary_cycle_eur"] = result.eur
+    if result.reasons:
+        reasons["unnecessary_cycle"] = _reason(",".join(result.reasons))
+    if result.skipped:
+        reasons["unnecessary_cycle_skipped"] = str(result.skipped)
+
+
 def _error_register(row: dict[str, Any]) -> None:
     """The error register a-f from the row's own sources (record only)."""
     totals = _gap_totals(row.get("gap_counts"))
@@ -363,10 +480,74 @@ def _error_register(row: dict[str, Any]) -> None:
         reg["b"] = _entry(totals[1], None, "gap_counts")
     reg["c"] = _regret_entry(row, _REGRET_C)
     unnecessary = _num(row.get("unnecessary_eur"))
+    cycle_count = row.get("unnecessary_cycle_count")
+    cycle_eur = _num(row.get("unnecessary_cycle_eur"))
     if unnecessary is not None:
         reg["d"] = _entry(None, unnecessary, "unnecessary_eur")
+    elif isinstance(cycle_count, int) and cycle_eur is not None:
+        reg["d"] = _entry(cycle_count, cycle_eur, "cycle_settlements")
     reg["e"] = _regret_entry(row, _REGRET_E)
     row["error_register"] = reg
+
+
+_DRIVER_NUMBERS: Final = (
+    "error_kwh",
+    "actual_kwh",
+    "airco_kwh",
+    "ev_kwh",
+    "boiler_kwh",
+    "deferrable_kwh",
+    "outdoor_mean_c",
+)
+_DRIVER_FLAGS: Final = ("holiday", "absent")
+
+
+def _load_error_drivers(raw: Any) -> dict[str, Any] | None:
+    """Per-day load-error drivers; an unknown part is None, named in ``reasons``."""
+    if not isinstance(raw, Mapping):
+        return None
+    out: dict[str, Any] = {name: _num(raw.get(name)) for name in _DRIVER_NUMBERS}
+    weekday = raw.get("weekday")
+    out["weekday"] = (
+        weekday if isinstance(weekday, int) and not isinstance(weekday, bool) else None
+    )
+    for name in _DRIVER_FLAGS:
+        out[name] = raw.get(name) if isinstance(raw.get(name), bool) else None
+    given = raw.get("reasons") if isinstance(raw.get("reasons"), Mapping) else {}
+    out["reasons"] = {
+        name: _reason(given.get(name) or REASON_NO_SOURCE)
+        for name in (*_DRIVER_NUMBERS, "weekday", *_DRIVER_FLAGS)
+        if out[name] is None
+    }
+    return out
+
+
+_PV_PART_KEYS: Final = ("bias_pct", "wape_pct", "actual_kwh", "n")
+_PV_PARTS: Final = ("morning", "midday", "afternoon")
+_PV_EUR_KEYS: Final = ("sum_eur", "days_with_value", "days_without_value")
+
+
+def _pv_error_day_parts(raw: Any) -> dict[str, Any] | None:
+    """Per-day-part PV error (known quarter-bucket names only, rounded)."""
+    if not isinstance(raw, Mapping):
+        return None
+    out: dict[str, Any] = {}
+    for part in _PV_PARTS:
+        item = raw.get(part)
+        if isinstance(item, Mapping):
+            vals = {k: _num(item.get(k)) for k in _PV_PART_KEYS}
+            out[part] = {k: None if v is None else round(v, 4) for k, v in vals.items()}
+    return out or None
+
+
+def _pv_error_eur(raw: Any) -> dict[str, Any] | None:
+    """EUR weight of the PV forecast error (bounded keys, rounded)."""
+    if not isinstance(raw, Mapping):
+        return None
+    vals = {k: _num(raw.get(k)) for k in _PV_EUR_KEYS}
+    if all(v is None for v in vals.values()):
+        return None
+    return {k: None if v is None else round(v, 4) for k, v in vals.items()}
 
 
 def build_decision_row(
@@ -386,12 +567,13 @@ def build_decision_row(
     row["date"] = str(day)
     secs = sections if isinstance(sections, Mapping) else {}
     try:
-        _execution_fields(row, secs.get(SECTION_EXECUTION))
+        ext_in = external if isinstance(external, Mapping) else {}
+        _execution_fields(row, secs.get(SECTION_EXECUTION), ext_in.get("battery_spec"))
         _lowest_soc(row, secs.get(SECTION_QUARTER_HISTORY))
         _finance_fields(row, finance_row)
         _attribution(row, secs.get(SECTION_ATTRIBUTION))
         _signals(row, secs.get(SECTION_FINDINGS))
-        _negative_prices(row, secs)
+        _negative_prices(row, secs, ext_in.get("battery_spec"))
         _charged_total(row, external)
         ext = external if isinstance(external, Mapping) else {}
         gaps = ext.get("gap_counts")
@@ -401,6 +583,17 @@ def build_decision_row(
                 for k, v in gaps.items()
                 if isinstance(v, Mapping)
             }
+        _unnecessary_cycles(row, secs, ext)
+        row["load_error_drivers"] = _load_error_drivers(ext.get("load_error_drivers"))
+        if row["load_error_drivers"] is None:
+            row["reasons"]["load_error_drivers"] = REASON_NO_SOURCE
+        for name, build in (
+            ("pv_error_day_parts", _pv_error_day_parts),
+            ("pv_error_eur", _pv_error_eur),
+        ):
+            row[name] = build(ext.get(name))
+            if row[name] is None:
+                row["reasons"][name] = REASON_NO_SOURCE
         _error_register(row)
         for name in _EXTERNAL_FIELDS:
             value = ext.get(name)

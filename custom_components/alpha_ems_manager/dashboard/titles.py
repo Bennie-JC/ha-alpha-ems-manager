@@ -226,6 +226,12 @@ TITLES: dict[str, dict[str, str]] = {
             "geen bevestigde handelsprijs."
         ),
         "card_net_return_today": "Nettorendement vandaag",
+        "net_return_today_cash": "Kasresultaat",
+        "net_return_today_stored": "Opgeslagen waarde",
+        "net_return_today_total": "Totaal incl. opgeslagen waarde",
+        "net_return_today_sentence": (
+            "Opladen voor later is een kost vandaag, geen verlies."
+        ),
         "card_net_return_month": "Nettorendement deze maand",
         "card_battery_return_wear": "Batterijrendement en slijtage",
         "card_recovery": "Herstel en reserve",
@@ -251,6 +257,13 @@ TITLES: dict[str, dict[str, str]] = {
         "six_period_last_year": "Vorig jaar",
         "six_period_lifetime": "Sinds start",
         "six_not_final": "(voorlopig)",
+        "six_days_of": "{n} van {m} dagen",
+        "six_regime_netting_2026": "salderen 2026",
+        "six_regime_post_netting_2027": "na salderen",
+        "six_regime_note": (
+            "Vorige maand, vorig jaar en sinds start tonen de waarde van één "
+            "regime, met het regime tussen haakjes; regimes worden nooit opgeteld."
+        ),
         "six_reason_not_sealed_yet": (
             "Vandaag: nog niet afgesloten, geen waarde geraden"
         ),
@@ -297,6 +310,9 @@ TITLES: dict[str, dict[str, str]] = {
         "invest_recovered": "Terugverdiend",
         "invest_annual_return": "Jaarlijks rendement",
         "invest_remaining": "Resterende terugverdientijd",
+        "savings_window_days": "{window}, {days} dagen",
+        "savings_no_value": "Geen waarde of geen venster beschikbaar",
+        "savings_not_reconciled": "Niet getoond, niet afgestemd met de dagrijen:",
         "payback_no_reason": "Niet te berekenen (geen reden gemeld)",
         "payback_reason_no_investment_configured": "Er is geen investeringsbedrag ingesteld, dus er is geen rendement om te tonen.",  # noqa: E501
         "payback_reason_no_realised_benefit": "Er is nog geen voordeel gerealiseerd, dus er is geen terugverdientijd om te tonen.",  # noqa: E501
@@ -510,6 +526,12 @@ TITLES: dict[str, dict[str, str]] = {
             "confirmed trading price."
         ),
         "card_net_return_today": "Net return today",
+        "net_return_today_cash": "Cash result",
+        "net_return_today_stored": "Stored value",
+        "net_return_today_total": "Total incl. stored value",
+        "net_return_today_sentence": (
+            "Charging for later is a cost today, not a loss."
+        ),
         "card_net_return_month": "Net return this month",
         "card_battery_return_wear": "Battery return and wear",
         "card_recovery": "Recovery and reserve",
@@ -535,6 +557,13 @@ TITLES: dict[str, dict[str, str]] = {
         "six_period_last_year": "Last year",
         "six_period_lifetime": "Since start",
         "six_not_final": "(provisional)",
+        "six_days_of": "{n} of {m} days",
+        "six_regime_netting_2026": "netting 2026",
+        "six_regime_post_netting_2027": "post-netting",
+        "six_regime_note": (
+            "Last month, last year and since start show the value of one regime, "
+            "with the regime in brackets; regimes are never summed."
+        ),
         "six_reason_not_sealed_yet": "Today: not sealed yet, no value guessed",
         "six_reason_no_sealed_day": "No sealed day in this period",
         "six_reason_no_value": "No value available",
@@ -578,6 +607,9 @@ TITLES: dict[str, dict[str, str]] = {
         "invest_recovered": "Paid back",
         "invest_annual_return": "Annual return",
         "invest_remaining": "Remaining payback time",
+        "savings_window_days": "{window}, {days} days",
+        "savings_no_value": "No value or no window available",
+        "savings_not_reconciled": "Not shown, not reconciled with the day rows:",
         "payback_no_reason": "Cannot be computed (no reason reported)",
         "payback_reason_no_investment_configured": "No investment amount is configured, so there is no return to show.",  # noqa: E501
         "payback_reason_no_realised_benefit": "No benefit has been realised yet, so there is no payback to show.",  # noqa: E501

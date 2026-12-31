@@ -898,3 +898,21 @@ def _no_real_clock_timers(request: pytest.FixtureRequest, monkeypatch) -> None:
     if request.node.get_closest_marker("real_clock_timers"):
         return
     _drop_real_clock_timers(monkeypatch)
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Hand xdist's ``load`` scheduler its work one test at a time.
+
+    xdist gives each worker an opening batch of ``collected // workers // 4``
+    tests. On a wide selection (every test file a release line changed: over
+    8000 tests) that batch is hundreds of tests, and the year-boundary e2e
+    tests, which take minutes each, end up queued behind one another on one
+    worker while the others idle. ``.github/workflows/ci.yml`` measured the same
+    effect and passes ``--maxschedchunk=1``; this makes a plain ``pytest -n N``
+    do it too. Only the order work is handed out in changes: no test, selection
+    or assertion moves. An explicit ``--maxschedchunk`` on the command line wins.
+    """
+    if getattr(config.option, "maxschedchunk", None) is None and hasattr(
+        config.option, "maxschedchunk"
+    ):
+        config.option.maxschedchunk = 1

@@ -41,6 +41,7 @@ from custom_components.alpha_ems_manager.sensor_provider import (
     SAVINGS_NO_BATTERY_KEY,
     SAVINGS_SELF_CONSUMPTION_KEY,
     UNAVAILABLE_REASONS,
+    ledger_basis_saving,
     realised_savings,
     sealed_wear_rate_range,
     unavailable_reason,
@@ -73,9 +74,27 @@ def _day(date, imp, exp, wear, sc=None, complete=True, soc_adjust=0.0, sc_total=
     )  # fmt: skip
 
 
-def _coordinator(days, *, plan=None, no_soc=False):
+class _Store:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def rows(self):
+        return list(self._rows)
+
+
+def _row(date, base, real):
+    return {
+        "date": date,
+        "plain_self_consumption_cost_eur": base,
+        "actual_net_cost_eur": real,
+    }
+
+
+def _coordinator(days, *, plan=None, no_soc=False, rows=None):
     accumulator = SimpleNamespace(sealed_days=lambda: tuple(days), no_soc_source=no_soc)
+    extra = {} if rows is None else {"finance_day_store": _Store(rows)}
     return SimpleNamespace(
+        **extra,
         ems_shadow=SimpleNamespace(net_return=accumulator, last_plan_view=plan),
         lp_plan_view=lambda: plan,
     )
@@ -178,7 +197,7 @@ def test_savings_values_by_hand():
     assert no_battery.kind is Kind.REALISED
     assert no_battery.value == pytest.approx(6.5)
     assert no_battery.period == "2026-03-01/2026-03-02"
-    plain = realised_savings(coord, SAVINGS_SELF_CONSUMPTION_KEY)
+    plain = ledger_basis_saving(coord)
     # (3.5 + 2.25) system after wear, minus 3.0 plain self-consumption.
     assert plain.value == pytest.approx(5.75 - 3.0)
     assert plain.basis == "self_consumption"
@@ -188,7 +207,7 @@ def test_savings_compare_totals_a_day_that_keeps_more_energy_is_not_negative():
     # System kept 7 kWh more: +2.1 EUR of SoC value on its side, and the
     # baseline total is its cash minus the same value of its drain.
     day = _day("2026-03-01", 3.0, 1.0, -0.5, sc=3.0, soc_adjust=2.1, sc_total=0.9)
-    result = realised_savings(_coordinator([day]), SAVINGS_SELF_CONSUMPTION_KEY)
+    result = ledger_basis_saving(_coordinator([day]))
     assert result.value == pytest.approx((3.5 + 2.1) - 0.9)
 
 
@@ -199,7 +218,7 @@ def test_legacy_days_without_a_total_are_excluded_and_counted():
         _day("2026-03-03", 2.0, 0.5, -0.25, sc=1.0, sc_total=None),
     ]
     coord = _coordinator(days)
-    result = realised_savings(coord, SAVINGS_SELF_CONSUMPTION_KEY)
+    result = ledger_basis_saving(coord)
     assert result.value == pytest.approx((2.25 + 0.5) - 0.8)
     attrs = SENSOR_BY_KEY[SAVINGS_SELF_CONSUMPTION_KEY].attributes_fn(coord)
     assert attrs["legacy_baseline_days_excluded"] == 2
@@ -208,12 +227,44 @@ def test_legacy_days_without_a_total_are_excluded_and_counted():
     assert other["legacy_baseline_days_excluded"] == 0
 
 
+def test_sealed_dates_and_component_sums_reproduce_the_sensor_value():
+    legacy = _day("2026-03-01", 3.0, 1.0, -0.5, sc=2.0, sc_total=None)
+    no_total = replace(
+        _day("2026-03-02", 2.0, 0.5, -0.25, sc=1.0, soc_adjust=0.5, sc_total=0.8),
+        total_eur=None,
+    )
+    full = _day("2026-03-03", 1.0, 0.5, -0.25, sc=0.5, sc_total=0.5)
+    coord = _coordinator([legacy, no_total, full])
+    attrs = SENSOR_BY_KEY[SAVINGS_SELF_CONSUMPTION_KEY].attributes_fn(coord)
+    assert attrs["sealed_dates"] == ["2026-03-02", "2026-03-03"]
+    # realized_eur stands in for the None total: 2.25 + 1.25.
+    assert attrs["system_total_sum_eur"] == pytest.approx(2.25 + 1.25)
+    assert attrs["baseline_total_sum_eur"] == pytest.approx(1.3)
+    value = ledger_basis_saving(coord).value
+    assert attrs["system_total_sum_eur"] - attrs["baseline_total_sum_eur"] == (
+        pytest.approx(value, abs=1e-9)
+    )
+    assert attrs["legacy_baseline_days_excluded"] == 1
+    other = SENSOR_BY_KEY[SAVINGS_NO_BATTERY_KEY].attributes_fn(coord)
+    assert other["baseline_total_sum_eur"] is None
+    assert other["sealed_dates"] == ["2026-03-01", "2026-03-02", "2026-03-03"]
+
+
+def test_sealed_dates_empty_and_sums_none_without_a_ledger():
+    coord = SimpleNamespace(ems_shadow=None)
+    for key in (SAVINGS_SELF_CONSUMPTION_KEY, SAVINGS_NO_BATTERY_KEY):
+        attrs = SENSOR_BY_KEY[key].attributes_fn(coord)
+        assert attrs["sealed_dates"] == []
+        assert attrs["system_total_sum_eur"] is None
+        assert attrs["baseline_total_sum_eur"] is None
+
+
 def test_self_consumption_counts_only_days_with_a_baseline_on_both_sides():
     days = [
         _day("2026-03-01", 3.0, 1.0, -0.5, sc=None),
         _day("2026-03-02", 2.0, 0.5, -0.25, sc=1.0),
     ]
-    plain = realised_savings(_coordinator(days), SAVINGS_SELF_CONSUMPTION_KEY)
+    plain = ledger_basis_saving(_coordinator(days))
     assert plain.value == pytest.approx((2.0 + 0.5 - 0.25) - 1.0)
 
 
@@ -234,7 +285,8 @@ def test_output_is_the_same_with_and_without_a_plan(key):
 @pytest.mark.parametrize("sealed", [0, 1, 3])
 def test_no_history_gives_none_with_a_reason_and_history_gives_a_value(key, sealed):
     days = [_day(f"2026-03-0{i + 1}", 1.0, 0.5, -0.1, sc=0.5) for i in range(sealed)]
-    coord = _coordinator(days)
+    rows = [_row(d.date, 0.5, -0.1) for d in days]
+    coord = _coordinator(days, rows=rows)
     result = realised_savings(coord, key)
     sensor = SENSOR_BY_KEY[key]
     attrs = sensor.attributes_fn(coord)
@@ -249,24 +301,26 @@ def test_no_history_gives_none_with_a_reason_and_history_gives_a_value(key, seal
         assert sensor.value_fn(coord) is not None
         assert attrs["unavailable_reason"] is None
         assert attrs["sealed_days"] == sealed
+        assert attrs["days"] == sealed
         assert attrs["period"] == result.period
         assert attrs["basis"] == result.basis
 
 
 def test_sealed_days_without_any_baseline_explain_themselves():
     coord = _coordinator([_day("2026-03-01", 1.0, 0.5, -0.1, sc=None)])
-    plain = realised_savings(coord, SAVINGS_SELF_CONSUMPTION_KEY)
+    plain = ledger_basis_saving(coord)
     assert plain.value is None
     assert plain.reason == REASON_NO_SELF_CONSUMPTION_BASELINE
     # The other figure does not depend on the baseline.
     assert realised_savings(coord, SAVINGS_NO_BATTERY_KEY).value is not None
+    # The displayed figure uses the same ledger days: the same reason code.
     assert unavailable_reason(coord, SAVINGS_SELF_CONSUMPTION_KEY)["code"] == (
         REASON_NO_SELF_CONSUMPTION_BASELINE
     )
 
 
 def _self_consumption_reason(days):
-    result = realised_savings(_coordinator(days), SAVINGS_SELF_CONSUMPTION_KEY)
+    result = ledger_basis_saving(_coordinator(days))
     assert result.value is None
     return result.reason
 
@@ -472,7 +526,7 @@ def test_net_return_after_wear_names_the_baseline_and_keeps_the_basis():
 
 def test_savings_sensors_expose_baseline_level_wear_and_stored_value():
     days = [_day("2026-03-01", 1.0, 0.5, -0.1, sc=0.5)]
-    coordinator = _coordinator(days)
+    coordinator = _coordinator(days, rows=[_row("2026-03-01", 0.5, -0.1)])
     no_bat = SENSOR_BY_KEY[SAVINGS_NO_BATTERY_KEY].attributes_fn(coordinator)
     own = SENSOR_BY_KEY[SAVINGS_SELF_CONSUMPTION_KEY].attributes_fn(coordinator)
     assert (no_bat["baseline"], no_bat["level"]) == ("no_battery", "realised_cash")
@@ -507,12 +561,13 @@ def test_self_consumption_figure_and_last_7_days_differ_through_days_not_baselin
     ]
     coord = _coordinator(ledger)
     attrs = SENSOR_BY_KEY[SAVINGS_SELF_CONSUMPTION_KEY].attributes_fn(coord)
-    assert attrs["days"] == 7
-    assert attrs["window"] == "2026-03-04/2026-03-10"
+    assert attrs["sealed_days"] == 7
     assert attrs["legacy_baseline_days_excluded"] == 3
     # Each kept day: (2.0 + 0.5 - 0.25) system minus 1.0 plain = 1.25.
-    value = realised_savings(coord, SAVINGS_SELF_CONSUMPTION_KEY).value
+    value = ledger_basis_saving(coord).value
     assert value == pytest.approx(7 * 1.25)
+    assert attrs["ledger_basis_window"] == "2026-03-04/2026-03-10"
+    assert attrs["ledger_basis_saving_eur"] == pytest.approx(value)
 
     rows = [
         FinanceDay(
@@ -532,3 +587,81 @@ def test_self_consumption_figure_and_last_7_days_differ_through_days_not_baselin
     assert scope["saving_vs_plain_self_consumption_eur"] == pytest.approx(6 * 1.25)
     # Same window text, same per-day saving, different days: the totals differ.
     assert value != pytest.approx(scope["saving_vs_plain_self_consumption_eur"])
+
+
+# --- the displayed figure is the shared saving function (#5199) --------------
+
+
+def test_sensor_is_the_shared_saving_over_the_ledger_days_and_names_them():
+    # 7 days with a baseline total, 3 legacy days without one.
+    dates = [f"2026-03-{n:02d}" for n in range(1, 11)]
+    ledger = [
+        _day(d, 2.0, 0.5, -0.25, sc=1.0, sc_total=None if i < 3 else 1.0)
+        for i, d in enumerate(dates)
+    ]
+    coord = _coordinator(ledger)
+    result = realised_savings(coord, SAVINGS_SELF_CONSUMPTION_KEY)
+    assert result.value == pytest.approx(7 * 1.25)
+    assert result.period == "2026-03-04/2026-03-10"
+    assert result.basis == "self_consumption"
+    attrs = SENSOR_BY_KEY[SAVINGS_SELF_CONSUMPTION_KEY].attributes_fn(coord)
+    assert attrs["days_used"] == 7
+    assert attrs["date_from"] == "2026-03-04"
+    assert attrs["date_to"] == "2026-03-10"
+    assert attrs["dates"] == dates[3:]
+    assert attrs["excluded_count"] == 3
+    assert [e["date"] for e in attrs["excluded_dates"]] == dates[:3]
+    assert attrs["window"] == attrs["ledger_basis_window"] == result.period
+    assert "total_eur" in attrs["definition"]
+
+
+def test_sensor_equals_return_levels_over_the_same_dates():
+    from custom_components.alpha_ems_manager.ems.insight.day_history import (
+        FinanceDay,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.return_levels import (
+        return_levels,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.self_consumption_saving import (  # noqa: E501
+        savings_vs_self_consumption,
+    )
+
+    # P-2588 AC-1 fixture: 7 days of 2.0 - 1.5, three days without baseline.
+    ledger = [
+        _day(
+            f"2026-12-{n:02d}", 2.0, 0.0, 0.0, sc=1.5, sc_total=1.5 if n <= 7 else None
+        )
+        for n in range(1, 11)
+    ]
+    coord = _coordinator(ledger)
+    value = realised_savings(coord, SAVINGS_SELF_CONSUMPTION_KEY).value
+    assert value == savings_vs_self_consumption(ledger)["eur"] == 3.5
+    days = [
+        FinanceDay(date=d.date, cash_saving_eur=0.0, actual_net_cost_eur=0.0)
+        for d in ledger
+    ]
+    scope = return_levels(days, ledger_days=ledger)["month"]
+    assert value == pytest.approx(scope["saving_vs_plain_self_consumption_eur"])
+
+
+def test_no_baseline_day_keeps_the_reason_codes():
+    legacy = _coordinator([_day("2026-03-01", 1.0, 0.5, -0.1, sc=0.5, sc_total=None)])
+    result = realised_savings(legacy, SAVINGS_SELF_CONSUMPTION_KEY)
+    assert result.value is None
+    assert result.reason == REASON_LEGACY_BASELINE_PENDING
+    none = _coordinator([_day("2026-03-01", 1.0, 0.5, -0.1, sc=None)])
+    assert realised_savings(none, SAVINGS_SELF_CONSUMPTION_KEY).reason == (
+        REASON_NO_SELF_CONSUMPTION_BASELINE
+    )
+    attrs = SENSOR_BY_KEY[SAVINGS_SELF_CONSUMPTION_KEY].attributes_fn(none)
+    assert attrs["days_used"] == 0 and attrs["date_from"] is None
+    assert attrs["excluded_count"] == 1
+
+
+def test_no_battery_saving_ignores_finance_rows():
+    days = [_day("2026-03-01", 3.0, 1.0, -0.5, sc=2.0)]
+    with_rows = _coordinator(days, rows=[_row("2026-03-09", -1.0, -2.0)])
+    without = _coordinator(days)
+    assert realised_savings(with_rows, SAVINGS_NO_BATTERY_KEY) == realised_savings(
+        without, SAVINGS_NO_BATTERY_KEY
+    )

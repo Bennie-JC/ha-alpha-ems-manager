@@ -46,6 +46,7 @@ from ..forecast.load_metric import (
     pooled_bias_pct,
     window_stats,
 )
+from .correction_overlay import Overlay, overlay_finance_day
 from .day_history import BACKFILL_PREFIX, FinanceDay
 from .hold_settlement import decode_settlement
 from .recurring_faults import recurring_faults
@@ -382,6 +383,81 @@ def _window(
     return block
 
 
+RESTATED_KPI = "net_saving_after_wear_eur_current"
+
+
+def _restated_net_kpi(in_window: dict[date, FinanceDay]) -> dict[str, Any]:
+    """Net saving after wear restated on the newest day's assumptions (estimate).
+
+    The reference tuple and wear rate are those of the newest day with a
+    complete tuple. A day with another ``wear_cpy_known`` but the same
+    ``efficiency_source`` is restated linearly in the wear rate:
+    ``net + wear - wear * ref_rate / day_rate``. A day with another
+    ``efficiency_source`` booked different flows and stays excluded. Stored
+    values are never altered; pure and read-only.
+    """
+    ref_day = next(
+        (
+            in_window[d]
+            for d in sorted(in_window, reverse=True)
+            if _assumptions(in_window[d]) is not None
+        ),
+        None,
+    )
+    if ref_day is None:
+        return _unknown("no_reference_day") | {"estimate": True}
+    reference = _assumptions(ref_day) or ()
+    ref_rate = ref_day.wear_rate_eur_per_dc_kwh
+    info: dict[str, Any] = {
+        "estimate": True,
+        "tuple": dict(zip(ASSUMPTION_FIELDS, reference, strict=True)),
+        "wear_rate_eur_per_dc_kwh": ref_rate,
+        "restated_days": 0,
+        "excluded": [],
+    }
+    if not isinstance(ref_rate, (int, float)) or ref_rate <= 0:
+        return _unknown("no_reference_wear_rate") | info
+    values: list[float] = []
+    excluded: dict[str, int] = {}
+    restated = 0
+
+    def skip(reason: str) -> None:
+        excluded[reason] = excluded.get(reason, 0) + 1
+
+    for d in sorted(in_window):
+        r = in_window[d]
+        tup = _assumptions(r)
+        if tup is None:
+            field = next(
+                f
+                for f in ASSUMPTION_FIELDS
+                if _comparable(f, getattr(r, f, None)) is None
+            )
+            skip(f"missing_{field}")
+            continue
+        net, wear = r.net_result_eur, r.wear_eur
+        if net is None or wear is None:
+            skip("missing_net_result_eur" if net is None else "missing_wear_eur")
+            continue
+        if tup == reference:
+            values.append(net)
+            continue
+        if tup[0] != reference[0]:
+            skip("efficiency_source_not_restatable")
+            continue
+        rate = r.wear_rate_eur_per_dc_kwh
+        if not isinstance(rate, (int, float)) or rate <= 0:
+            skip("missing_wear_rate_eur_per_dc_kwh")
+            continue
+        values.append(net + wear - wear * ref_rate / rate)
+        restated += 1
+    info["restated_days"] = restated
+    info["excluded"] = [[k, excluded[k]] for k in sorted(excluded)]
+    if len(values) < PERFORMANCE_MIN_DAYS:
+        return _unknown("insufficient_days_with_value", len(values)) | info
+    return _kpi(round(sum(values), 4), len(values), None) | info
+
+
 def _exclusion_diagnostics(
     in_window: dict[date, FinanceDay],
     reference: tuple[Any, ...] | None,
@@ -455,6 +531,7 @@ def _finance_window(
     }
     block["backfilled_days"] = sum(1 for r in kept.values() if _is_backfilled(r))
     block.update(_exclusion_diagnostics(in_window, reference, kept.values()))
+    restated = _restated_net_kpi(in_window)
     fc = _forecast_error_kpis(trend, first, last, history_days)
     fc["plan_execution_deviation"] = _unknown("not_recorded_per_day")
     if len(kept) < PERFORMANCE_MIN_DAYS:
@@ -465,6 +542,7 @@ def _finance_window(
         block["kpis"] = {k: _unknown(reason, len(kept)) for k in FINANCE_KPIS} | {
             k: fc[k] for k in FORECAST_KPIS
         }
+        block["kpis"][RESTATED_KPI] = restated
         return block
     days = [kept[d] for d in sorted(kept)]
     missed = [d.missed_eur for d in days if d.missed_eur is not None]
@@ -500,6 +578,7 @@ def _finance_window(
     block["kpis"] = {k: kpis[k] for k in FINANCE_KPIS} | {
         k: fc[k] for k in FORECAST_KPIS
     }
+    block["kpis"][RESTATED_KPI] = restated
     return block
 
 
@@ -571,6 +650,7 @@ def build_performance_windows(
     prices: Mapping[datetime, float] | None = None,
     tz: tzinfo | None = None,
     history_days: Mapping[date, Mapping[str, Any]] | None = None,
+    overlay: Overlay | None = None,
 ) -> dict[str, Any]:
     """Per window 7/14/30: coverage, exclusions, the ten KPIs and settled holds.
 
@@ -587,11 +667,14 @@ def build_performance_windows(
     ``history_days`` are the forecast-history summaries by day; the load KPIs
     use them with the shared definition (``LOAD_BIAS_DEFINITION_NAME``), and
     without them they are ``unknown`` with ``not_recorded``.
+
+    ``overlay`` is the correction overlay: each day is read through it (a
+    withdrawn field is unavailable and never counts); raw rows are untouched.
     """
     rows: dict[date, FinanceDay] = {}
     for d in finance_days:
         try:
-            rows[date.fromisoformat(d.date)] = d
+            rows[date.fromisoformat(d.date)] = overlay_finance_day(d, overlay)
         except (TypeError, ValueError, AttributeError):
             continue
     decision_rows = list(decision_rows or ())
