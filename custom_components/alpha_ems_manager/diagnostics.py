@@ -6452,7 +6452,17 @@ def _sensor_states_block(coordinator: Any) -> dict[str, Any]:
         )
     except Exception:
         descriptions = ()
+    try:
+        # Only report sensors that setup creates; a sensor that does not exist
+        # is not a fault. A bare coordinator keeps the unfiltered behaviour.
+        created: set[str] | None = {
+            d.key for d in sensor_module.created_sensor_descriptions(coordinator)
+        }
+    except Exception:
+        created = None
     for description in descriptions:
+        if created is not None and description.key not in created:
+            continue
         try:
             available = description.available_fn is None or bool(
                 description.available_fn(coordinator)

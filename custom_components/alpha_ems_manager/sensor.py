@@ -6475,13 +6475,10 @@ def _option_gated_sensor_keys() -> frozenset[str]:
     ) | {SENSOR_NG_START_ADVICE_TIME}
 
 
-async def async_setup_entry(
-    hass: HomeAssistant,
-    entry: AlphaEmsConfigEntry,
-    async_add_entities: AddEntitiesCallback,
-) -> None:
-    """Set up the Alpha EMS sensors."""
-    coordinator: AlphaEmsCoordinator = entry.runtime_data
+def created_sensor_descriptions(
+    coordinator: AlphaEmsCoordinator,
+) -> tuple[AlphaEmsSensorDescription, ...]:
+    """The sensor descriptions ``async_setup_entry`` creates for this entry."""
     options = entry_options(coordinator)
     descriptions = (
         SENSORS + EMERGENCY_RESERVE_SENSORS
@@ -6495,7 +6492,6 @@ async def async_setup_entry(
         descriptions = descriptions + EV_PLAN_SENSORS
     if ev_options(coordinator).get("ev_shadow_joint_enabled"):
         descriptions = (*descriptions, DESTINATION_SENSOR)
-    await async_load_steering_texts(hass)
     descriptions = descriptions + _trend_descriptions(options)
     payback = _payback_descriptions(coordinator)
     descriptions = descriptions + payback
@@ -6515,6 +6511,18 @@ async def async_setup_entry(
         descriptions = tuple(
             d for d in descriptions if d.key != SENSOR_NG_TARIFFS_UPDATED
         )
+    return descriptions
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: AlphaEmsConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up the Alpha EMS sensors."""
+    coordinator: AlphaEmsCoordinator = entry.runtime_data
+    await async_load_steering_texts(hass)
+    descriptions = created_sensor_descriptions(coordinator)
     created = {d.key for d in descriptions}
     remove_sensor_registry_entries(
         hass,
