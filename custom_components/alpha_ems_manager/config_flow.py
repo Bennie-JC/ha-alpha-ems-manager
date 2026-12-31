@@ -95,6 +95,8 @@ from .const import (
     CONF_BOILER_TEMPERATURE_ENTITY,
     CONF_BOILER_VOLUME_L,
     CONF_CALENDAR_LIFE_YEARS,
+    CONF_CLIMATE_CENTRAL_ON,
+    CONF_CLIMATE_EXCLUDED_ROOMS,
     CONF_CONTRACT_ID,
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
@@ -476,7 +478,12 @@ from .ems.ev.const import (
     EV_DEPARTURE_DAY_KEYS,
 )
 from .ems.ev.detect import is_home_battery_counter
-from .ems.execution.room_block import RoomBlockState, set_auto_included, set_central
+from .ems.execution.room_block import (
+    RoomBlockState,
+    excluded_room_ids,
+    set_auto_included,
+    set_central,
+)
 from .ems.execution.rooms import read_rooms, validate_room
 from .ems.outage.const import (
     CONF_OUTAGE_AREAS,
@@ -4537,10 +4544,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Edit the central climate switch and the rooms in automatic control.
 
-        The values live in the room block state, not in the options. Saving
-        updates the running coordinator through the helpers the switches use,
-        persists through the room control store and refreshes the switches. It
-        never changes the control mode or a permit.
+        The values are the options ``climate_central_on`` and
+        ``climate_excluded_rooms``. Saving writes them, updates the running
+        coordinator in place, persists the room control store and refreshes the
+        switches. It never changes the control mode or a permit.
         """
         runtime = getattr(self.config_entry, "runtime_data", None)
         rooms = read_rooms(self.config_entry.options)
@@ -4568,18 +4575,25 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 ),
             }
         )
-        if user_input is not None and runtime is not None:
+        if user_input is not None:
             chosen = set(user_input.get("auto_rooms", auto_default))
-            new_state = set_central(runtime.room_block_state, user_input["central_on"])
+            central_on = bool(user_input["central_on"])
+            new_state = set_central(state, central_on)
             for rid in labels:
                 new_state = set_auto_included(new_state, rid, rid in chosen)
-            runtime.room_block_state = new_state
-            store = runtime.room_control_store
-            if store is not None:
-                await store.async_save(new_state)
-            runtime.async_update_listeners()
+            if runtime is not None:
+                runtime.room_block_state = new_state
+                store = runtime.room_control_store
+                if store is not None:
+                    await store.async_save(new_state)
+                runtime.async_update_listeners()
             return self.async_create_entry(
-                title="", data=dict(self.config_entry.options)
+                title="",
+                data={
+                    **self.config_entry.options,
+                    CONF_CLIMATE_CENTRAL_ON: central_on,
+                    CONF_CLIMATE_EXCLUDED_ROOMS: excluded_room_ids(new_state, labels),
+                },
             )
         return self.async_show_form(
             step_id="climate_automation",

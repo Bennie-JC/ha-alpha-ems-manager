@@ -40,6 +40,8 @@ from .const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BOILER_ENERGY_ENTITY,
     CONF_BOILER_POWER_ENTITY,
+    CONF_CLIMATE_CENTRAL_ON,
+    CONF_CLIMATE_EXCLUDED_ROOMS,
     CONF_CONTRACT_ID,
     CONF_CONTROL_MODE,
     CONF_EV_ENERGY_CORRECTION,
@@ -68,6 +70,8 @@ from .const import (
 from .coordinator import AlphaEmsCoordinator, SourceConfig
 from .ems.ev.const import CONF_EV_ENERGY_ADDED_ENTITY
 from .ems.ev.detect import home_battery_counter_reason, suggest_ev_entities
+from .ems.execution.room_block import apply_climate_options
+from .ems.execution.rooms import read_rooms
 from .ems.planner.fallback import FallbackReason
 from .ems.planner.restart_marker import options_hash
 from .ems.tariffs.netting_period import resolve_period_start
@@ -816,7 +820,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     # Manual room blocks are restored only; the EMS never lifts them.
     room_control_store = RoomControlStore(hass, entry.entry_id)
     coordinator.room_control_store = room_control_store
-    coordinator.room_block_state = await room_control_store.async_load()
+    coordinator.room_block_state = apply_climate_options(
+        await room_control_store.async_load(),
+        entry.options,
+        [room.id for room in read_rooms(entry.options)],
+    )
 
     # The weekly shadow ledger has its own file; a missing or unreadable file
     # starts an empty ledger.
@@ -1147,25 +1155,34 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await history.async_remove()
 
 
-def _without_mode(options: Mapping[str, Any]) -> dict[str, Any]:
-    """Return ``options`` without the ``control_mode`` key."""
-    return {k: v for k, v in options.items() if k != CONF_CONTROL_MODE}
+_LIVE_OPTION_KEYS = (
+    CONF_CONTROL_MODE,
+    CONF_CLIMATE_CENTRAL_ON,
+    CONF_CLIMATE_EXCLUDED_ROOMS,
+    # Provenance record only: it changes together with the key it stamps.
+    "value_origin",
+)
+
+
+def _without_live_keys(options: Mapping[str, Any]) -> dict[str, Any]:
+    """Return ``options`` without the keys that are applied in place."""
+    return {k: v for k, v in options.items() if k not in _LIVE_OPTION_KEYS}
 
 
 def _reload_unless_mode_only(
     initial: Mapping[str, Any], initial_data: Mapping[str, Any] | None = None
 ):
-    """Return an update listener that skips a reload for a mode-only change.
+    """Return an update listener that skips a reload for a live-key change.
 
-    The ``control_mode`` select mirrors the option and writes it live; the new
-    mode is applied in place, so reloading the entry would only drop state. Any
+    ``control_mode`` and the two climate options are applied in place by their
+    writers, so reloading the entry would only drop state. Any
     other change reloads, including a change of the entry data (a reconfigure).
     """
-    seen = (_without_mode(initial), dict(initial_data or {}))
+    seen = (_without_live_keys(initial), dict(initial_data or {}))
 
     async def _listener(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
         nonlocal seen
-        current = (_without_mode(entry.options), dict(entry.data))
+        current = (_without_live_keys(entry.options), dict(entry.data))
         if current == seen:
             return
         keys = changed_keys(seen, current)

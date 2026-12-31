@@ -26,9 +26,14 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import AlphaEmsConfigEntry
-from .const import DOMAIN, NAME
+from .const import CONF_CLIMATE_CENTRAL_ON, CONF_CLIMATE_EXCLUDED_ROOMS, DOMAIN, NAME
 from .coordinator import AlphaEmsCoordinator
-from .ems.execution.room_block import RoomBlockState, set_auto_included, set_central
+from .ems.execution.room_block import (
+    RoomBlockState,
+    excluded_room_ids,
+    set_auto_included,
+    set_central,
+)
 from .ems.execution.rooms import read_rooms
 from .entity_cleanup import remove_switch_registry_entries
 from .room_labels import room_label
@@ -176,6 +181,16 @@ class _RoomControlSwitch(CoordinatorEntity[AlphaEmsCoordinator], SwitchEntity):
         store = self.coordinator.room_control_store
         if store is not None:
             await store.async_save(state)
+        entry = self.coordinator.entry
+        room_ids = [room.id for room in read_rooms(entry.options)]
+        self.hass.config_entries.async_update_entry(
+            entry,
+            options={
+                **entry.options,
+                CONF_CLIMATE_CENTRAL_ON: state.central_on,
+                CONF_CLIMATE_EXCLUDED_ROOMS: excluded_room_ids(state, room_ids),
+            },
+        )
         self.async_write_ha_state()
 
     async def async_turn_on(self, **kwargs: Any) -> None:
