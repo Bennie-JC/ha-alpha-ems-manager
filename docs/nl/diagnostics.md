@@ -109,6 +109,22 @@ samengevoegde dagen, `null` zonder aangevulde kwartieren) gebruiken haar.
   `household_missing_quarters` 0 is) en `missing_quarters_histogram` (ontbrekende rolkwartieren van de
   dag, de grootste van de twee rollen, naar het aantal dagen).
 
+`tolerant_shadow` (alleen schaduw en weergave; niets wat het plan, de leerder of `LearnedState` leest
+verandert) bestaat alleen met de optie `tolerate_role_gaps` aan; met de optie uit is de sleutel `null`. Het
+toont hoe de geleerde dagen eruit zouden zien als tot 4 ontbrekende airco-/boilerrolkwartieren per dag werden
+getolereerd (elk aangevuld met het gemiddelde van de naaste buren), naast de live waarden:
+
+- `extra_valid_days`: dagen die live ongeldig zijn maar met tolerantie geldig (`day`,
+  `filled_role_quarters`). Een dag met meer dan 4 ontbrekende rolkwartieren staat in geen van beide.
+- `heating_fit_live` en `heating_fit_tolerant`: `status` en `days` van `fit_heating` op de live dagen en
+  op de tolerante dagen (een tweede aanroep alleen voor diagnostiek op een lokale lijst; de opgeslagen
+  `thermal`-fit verandert nooit). `too_few_days` betekent minder dan 14 dagen met een temperatuur.
+- `learned_base_airco_live_days_valid` en `learned_base_airco_tolerant` (de sleutels van
+  `learned_base_airco_shadow`, berekend met tolerantie) en `double_count_tolerant`, het oordeel van
+  `load_double_count_check` op dezelfde uitlijnrijen met dat tolerante airco-blok. Het oordeel kan
+  `unknown` blijven: dagen afgewezen als `no_actual` worden door tolerantie niet hersteld.
+- `max_missing_role_quarters`: de tolerantie (4).
+
 ---
 
 ## Waarom is de weer-backtest leeg? (`load_backtest.weather_diagnosis`)

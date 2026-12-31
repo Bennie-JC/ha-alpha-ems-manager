@@ -37,9 +37,11 @@ from ..ems.forecast.cop_learn import CopSample
 from ..ems.forecast.device_demand import learn_device_demand
 from ..ems.forecast.device_roles import resolve_device_roles
 from ..ems.forecast.indoor_obs import IndoorBuffer
+from ..ems.forecast.load_components import fit_heating
+from ..ems.forecast.load_metric import double_count_verdict
 from ..ems.forecast.rc_fit import fit_rc
 from ..ems.forecast.signature_features import daily_rows
-from ..ems.forecast.signature_roles import LoadDay, learn_load_models
+from ..ems.forecast.signature_roles import BaseDay, LoadDay, learn_load_models
 from ..ems.forecast.weather_obs import ObsBuffer
 from ..ems_bridge import entry_options
 from ..ems_history import base_quarter_kwh, flex_roles
@@ -211,6 +213,112 @@ def learned_base_airco_shadow(
         "airco_kwh_per_day_mean": mean("airco"),
         "per_day": per_day,
         "reason": reason,
+    }
+
+
+def _tolerant_airco_block(records: Sequence[DayRecord], today: date) -> dict[str, Any]:
+    """``learned_base_airco_shadow`` keys, with days tolerating up to 4 airco gaps."""
+    days = [r for r in records if r.day < today]
+    per_day: list[dict[str, Any]] = []
+    for record in days:
+        tolerant = tolerant_day_sums(record, frozenset({"airco"}))
+        if tolerant is None or tolerant.airco_kwh is None:
+            continue
+        ev_only = 0.0
+        for i in range(record.interval_count):
+            value = quarter_base_kwh(
+                record.measured[i], record.ev[i], record.ev_expected[i], None, ()
+            )
+            if value is None:
+                break
+            ev_only += value
+        else:
+            per_day.append(
+                {
+                    "day": record.day.isoformat(),
+                    "ev_only": round(ev_only, 4),
+                    "without_airco": round(tolerant.base_kwh, 4),
+                    "airco": round(tolerant.airco_kwh, 4),
+                }
+            )
+    n = len(per_day)
+
+    def mean(key: str) -> float | None:
+        return round(sum(d[key] for d in per_day) / n, 4) if n else None
+
+    reason = None
+    if not any("airco" in r.role_kwh for r in days):
+        reason = "no_airco_role"
+    elif not n:
+        reason = "no_valid_days"
+    return {
+        "days_valid": n,
+        "days_requested": len(days),
+        "mean_kwh_per_day_ev_only": mean("ev_only"),
+        "mean_kwh_per_day_without_airco": mean("without_airco"),
+        "airco_kwh_per_day_mean": mean("airco"),
+        "per_day": per_day,
+        "reason": reason,
+    }
+
+
+def tolerant_shadow(
+    records: Sequence[DayRecord],
+    flex: frozenset[str],
+    today: date,
+    *,
+    obs: ObsBuffer,
+    now: datetime,
+    tz: tzinfo,
+    alignment_rows: Sequence[Mapping[str, Any]],
+    rejections: Sequence[Mapping[str, Any]] | None,
+    live_airco_block: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """What day validity, heating fit and double-count would be with tolerance.
+
+    Shadow and display only (option ``tolerate_role_gaps`` on): works on local
+    copies, assigns nothing to the learner, ``LearnedState`` or the plan input
+    and never mutates a record. Live values are echoed next to the tolerant ones.
+    """
+    closed = [r for r in records if r.day < today]
+    extra: list[dict[str, Any]] = []
+    live_days = load_days(closed, obs, now, tz, flex)
+    by_day = {r.day: r for r in closed}
+    tolerant_days: list[BaseDay] = []
+    for day in live_days:
+        base = day.base_kwh
+        if base is None:
+            tolerant = tolerant_day_sums(by_day[day.row.day], flex)
+            if tolerant is not None:
+                base = tolerant.base_kwh
+                extra.append(
+                    {
+                        "day": day.row.day.isoformat(),
+                        "filled_role_quarters": tolerant.filled_role_quarters,
+                    }
+                )
+        tolerant_days.append(BaseDay(day.row, base))
+    live_fit = fit_heating([BaseDay(d.row, d.base_kwh) for d in live_days])
+    tolerant_fit = fit_heating(tolerant_days)
+    airco_block = _tolerant_airco_block(closed, today)
+    return {
+        "max_missing_role_quarters": MAX_MISSING_ROLE_QUARTERS,
+        "extra_valid_days": extra,
+        "heating_fit_live": {
+            "status": live_fit.get("status"),
+            "days": live_fit.get("days"),
+        },
+        "heating_fit_tolerant": {
+            "status": tolerant_fit.get("status"),
+            "days": tolerant_fit.get("days"),
+        },
+        "learned_base_airco_live_days_valid": (live_airco_block or {}).get(
+            "days_valid"
+        ),
+        "learned_base_airco_tolerant": airco_block,
+        "double_count_tolerant": double_count_verdict(
+            alignment_rows, rejections=rejections, airco_block=airco_block
+        ),
     }
 
 

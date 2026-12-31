@@ -130,3 +130,13 @@ def test_helper_is_unwired() -> None:
         if "tolerant_day_sums" in p.read_text(encoding="utf-8")
     }
     assert hits == {"ems_runtime/load_models.py"}
+
+
+def test_tolerant_shadow_has_diagnostics_as_single_caller() -> None:
+    root = Path(__file__).parent.parent / "custom_components" / "alpha_ems_manager"
+    hits = {
+        p.relative_to(root).as_posix()
+        for p in root.rglob("*.py")
+        if "tolerant_shadow(" in p.read_text(encoding="utf-8")
+    }
+    assert hits == {"diagnostics.py", "ems_runtime/load_models.py"}
