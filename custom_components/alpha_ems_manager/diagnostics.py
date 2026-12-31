@@ -295,6 +295,7 @@ from .ems_runtime.load_models import (
     learned_base_airco_shadow,
     load_days,
     role_gap_report,
+    tolerant_shadow,
 )
 from .ems_runtime.missed import regime_of
 from .ems_runtime.price_options import resolve_price_options
@@ -5117,6 +5118,32 @@ def _heating_fit_backfill_shadow(
         return None
 
 
+def _tolerant_shadow_block(
+    coordinator: Any,
+    today: date,
+    alignment_rows: list[Any],
+    airco_block: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """``tolerant_shadow`` only with ``tolerate_role_gaps`` on; else ``None``."""
+    config = getattr(coordinator, "config", None)
+    if getattr(config, "tolerate_role_gaps", False) is not True:
+        return None
+    try:
+        return tolerant_shadow(
+            storage_reader.learned_days(coordinator, before=today),
+            flex_roles(resolve_device_roles(entry_options(coordinator))),
+            today,
+            obs=ObsBuffer.from_state(_obs_state(coordinator)),
+            now=dt_util.utcnow(),
+            tz=dt_util.get_default_time_zone(),
+            alignment_rows=alignment_rows,
+            rejections=load_alignment_rejections(coordinator),
+            live_airco_block=airco_block,
+        )
+    except Exception:  # diagnostics never fail on the shadow figure
+        return None
+
+
 def _history_summaries(coordinator: Any) -> dict[Any, Any]:
     """Forecast-history summaries by day (rows with a summary only)."""
     history_rows = getattr(getattr(coordinator, "history", None), "days", None)
@@ -7656,6 +7683,9 @@ async def async_get_config_entry_diagnostics(
     except Exception:  # diagnostics never fail on the record-only gap report
         gap_block = None
     report["role_gap_report"] = gap_block
+    report["tolerant_shadow"] = _tolerant_shadow_block(
+        coordinator, today_date, alignment_rows, airco_block
+    )
     report["load_double_count_check"] = double_count_verdict(
         alignment_rows,
         rejections=load_alignment_rejections(coordinator),

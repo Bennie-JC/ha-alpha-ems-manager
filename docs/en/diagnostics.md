@@ -113,6 +113,22 @@ newest 30 days, newest last) how many quarters lack a role measurement, for `air
   `household_missing_quarters` is 0) and `missing_quarters_histogram` (missing role quarters of the
   day, the larger of the two roles, mapped to the number of days).
 
+`tolerant_shadow` (shadow and display only; nothing the plan, the learner or `LearnedState` reads changes)
+exists only with the option `tolerate_role_gaps` on; with it off the key is `null`. It shows what the learned
+days would be if up to 4 missing airco/boiler role quarters per day were tolerated (each filled with the mean of
+its nearest neighbours), next to the live values:
+
+- `extra_valid_days`: days that are invalid live but valid with tolerance (`day`, `filled_role_quarters`).
+  A day missing more than 4 role quarters is in neither list.
+- `heating_fit_live` and `heating_fit_tolerant`: `status` and `days` of `fit_heating` on the live days
+  and on the tolerant days (a second, diagnostics-only call on a local list; the stored `thermal` fit never
+  changes). `too_few_days` means fewer than 14 days with a temperature.
+- `learned_base_airco_live_days_valid` and `learned_base_airco_tolerant` (the keys of
+  `learned_base_airco_shadow`, computed with tolerance) and `double_count_tolerant`, the
+  `load_double_count_check` verdict from the same alignment rows with that tolerant airco block. The verdict can
+  stay `unknown`: days rejected as `no_actual` are not fixed by tolerance.
+- `max_missing_role_quarters`: the tolerance (4).
+
 ---
 
 ## How many quarters were disrupted by a restart? (`bias_evidence.external_quarters`)

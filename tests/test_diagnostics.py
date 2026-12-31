@@ -140,6 +140,7 @@ async def test_diagnostics_report_every_documented_section(
         "learned_base_airco_shadow",
         # Quarters missing a role measurement per closed day, record only.
         "role_gap_report",
+        "tolerant_shadow",
         # Recorder back-filled role quarters and the shadow heating fit (#5418).
         "role_backfill",
         "heating_fit_backfill_shadow",
