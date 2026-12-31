@@ -52,4 +52,5 @@ INSIGHT_ENTITIES = frozenset(
 # 47 -> 48 with the always-present EV status sensor (#3952, PR #3985); it
 # shows ``not_configured`` while EV planning is off, like the decision reason.
 # 48 -> 47: the EV target SoC number is removed (#4264).
-LEGACY_ENTITY_COUNT = 47
+# 47 -> 45 without the climate switch and departure time config entities (#5304).
+LEGACY_ENTITY_COUNT = 45
