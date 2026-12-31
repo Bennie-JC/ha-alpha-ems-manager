@@ -5029,6 +5029,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: only) and the day it ran on.
         self._savings_reconciliation: dict[str, Any] | None = None
         self._savings_reconciliation_day: str | None = None
+        self._savings_reconciliation_skip: str | None = None
         #: Memo for :meth:`unsealed_day_reasons`, on the same terms. beta.51.
         self._unsealed_reasons_cache: tuple[Any, dict[str, Any]] | None = None
         #: The finished campaign, latched. **Not consumed on read**: the surfaces
@@ -23032,6 +23033,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             rows = finance_day_rows(self)
             if rows is None:
+                self._savings_reconciliation_skip = "no_finance_day_rows"
                 return
             attrs = realised_savings_attributes(self, SAVINGS_SELF_CONSUMPTION_KEY)
             value = realised_savings(self, SAVINGS_SELF_CONSUMPTION_KEY).value
@@ -23039,9 +23041,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             result["checked_on"] = iso
             self._savings_reconciliation = result
             self._savings_reconciliation_day = iso
+            self._savings_reconciliation_skip = None
             if result["status"] == "mismatch":
                 _LOGGER.warning("Savings reconciliation: %s", result["reason"])
         except Exception as err:
+            self._savings_reconciliation_skip = f"check_failed:{type(err).__name__}"
             _LOGGER.debug("Savings reconciliation skipped: %s", err)
 
     def _feed_cycle_detector(self, moment: datetime, power: float | None) -> None:

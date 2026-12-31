@@ -4993,6 +4993,16 @@ def _savings_reconciliation_block(
         runtime = getattr(coordinator, "_savings_reconciliation", None)
         block["runtime"] = runtime
         block["status"] = (runtime or {}).get("status", "unavailable")
+        # Why the status is what it is: the runtime reason, else the stored
+        # skip reason, else the check has not run yet.
+        if (runtime or {}).get("status") == "ok":
+            block["status_reason"] = None
+        else:
+            block["status_reason"] = (
+                (runtime or {}).get("reason")
+                or getattr(coordinator, "_savings_reconciliation_skip", None)
+                or "runtime_check_not_run"
+            )
         return block
     except Exception as err:
         return {"rows": [], "reason": f"could not be built: {type(err).__name__}"}

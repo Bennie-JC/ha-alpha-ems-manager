@@ -130,3 +130,32 @@ def test_card_template_shows_amount_only_when_reconciled():
     assert "Not shown, not reconciled" in content
     # The amount branch is the elif/else after the reconciliation branch.
     assert content.index("reconciliation_reason") < content.index("states('sensor.x')")
+
+
+def test_skip_reason_no_finance_day_rows_then_cleared_on_success(monkeypatch):
+    import custom_components.alpha_ems_manager.sensor_provider as sp
+
+    coord = _runtime_coord([_row("2026-12-01", 3.0, 1.0), _row("2026-12-02", 3.0, 1.0)])
+    coord._savings_reconciliation_skip = None
+    monkeypatch.setattr(sp, "finance_day_rows", lambda _c: None)
+    _seal_pass(coord, date(2026, 12, 3))
+    assert coord._savings_reconciliation_skip == "no_finance_day_rows"
+    assert coord._savings_reconciliation is None
+    monkeypatch.undo()
+    _seal_pass(coord, date(2026, 12, 3))
+    assert coord._savings_reconciliation["status"] == "ok"
+    assert coord._savings_reconciliation_skip is None
+
+
+def test_skip_reason_check_failed_stores_type_name_only(monkeypatch):
+    import custom_components.alpha_ems_manager.sensor_provider as sp
+
+    coord = _runtime_coord([])
+    coord._savings_reconciliation_skip = None
+
+    def boom(_c):
+        raise ValueError("secret detail")
+
+    monkeypatch.setattr(sp, "finance_day_rows", boom)
+    _seal_pass(coord, date(2026, 12, 3))
+    assert coord._savings_reconciliation_skip == "check_failed:ValueError"
