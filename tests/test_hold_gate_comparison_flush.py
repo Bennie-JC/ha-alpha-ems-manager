@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -16,7 +16,7 @@ from custom_components.alpha_ems_manager.ems_hold_gate_comparison_store import (
 )
 
 from .ems.integration.conftest import requires_solver
-from .test_hold_gate_comparison_wiring import _setup
+from .test_hold_gate_comparison_wiring import _MemStore, _setup, _store
 from .test_hold_not_executed import START, _step, env  # noqa: F401
 
 ENTRY = "entry1"
@@ -24,21 +24,49 @@ KEY = f"alpha_ems_manager.{ENTRY}.hold_gate_comparison"
 DAY = "2026-03-01"
 
 
-async def test_flush_writes_unsaved_changes_without_waiting(
+def _decision(now: datetime) -> dict[str, Any]:
+    return hgc.make_decision(
+        now,
+        plan_benefit=1.0,
+        value_old=1.35,
+        value_new=0.01,
+        threshold=0.02,
+        worthy_threshold=0.01,
+        window_ok=True,
+        protects=True,
+        actual_write=True,
+        window_key="w1",
+    )
+
+
+async def test_flush_writes_decision_and_later_sample_without_waiting(
     hass: HomeAssistant, hass_storage: dict[str, Any]
 ) -> None:
+    now = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
     store = HoldGateComparisonStore(hass, ENTRY)
     await store.async_load()
-    store.days[DAY] = hgc.new_day(DAY)
+    # A decision recorded just now: its delayed save (60 s) is still pending.
+    store.days[DAY] = hgc.fold_decision(hgc.new_day(DAY), _decision(now))
     store.schedule_save()
-    # A sample folded after the last write and never scheduled.
-    store.days[DAY]["marker_sample"] = True
     assert KEY not in hass_storage
+    # A sample folded after the last write, never scheduled.
+    sample_at = now + timedelta(seconds=5)
+    store.days[DAY] = hgc.fold_sample(
+        store.days[DAY], sample_at, 800.0, 42.0, 50.0, True
+    )
+    assert KEY not in hass_storage
+
     await store.async_flush()
-    assert DAY in hass_storage[KEY]["data"]["days"]
+
+    stored = hass_storage[KEY]["data"]["days"][DAY]
+    assert stored["decisions"] == 1
+    assert stored["min_soc_pct"] == 42.0
+    assert stored["last_sample_ts"] == sample_at.isoformat()
     reloaded = HoldGateComparisonStore(hass, ENTRY)
     await reloaded.async_load()
-    assert DAY in reloaded.days
+    assert reloaded.days[DAY]["decisions"] == 1
+    assert reloaded.days[DAY]["min_soc_pct"] == 42.0
+    assert reloaded.days[DAY]["last_sample_ts"] == sample_at.isoformat()
 
 
 async def test_flush_with_nothing_recorded_is_harmless(
@@ -87,3 +115,11 @@ async def test_sampler_saves_only_after_folding_into_todays_row(env) -> None:  #
     saves = store._store.saves
     coord._step_hold_gate_comparison(START + timedelta(seconds=1), 800.0, 55.5, 50.0)
     assert store._store.saves == saves + 1
+    # The saved document holds the folded sample, and a reload reads it back.
+    at = START + timedelta(seconds=1)
+    day = next(iter(store.days))
+    assert store._store.data["days"][day]["last_sample_ts"] == at.isoformat()
+    assert store._store.data["days"][day]["min_soc_pct"] == 55.5
+    reloaded = _store(_MemStore(store._store.data))
+    await reloaded.async_load()
+    assert reloaded.days[day]["last_sample_ts"] == at.isoformat()
