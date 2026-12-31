@@ -1217,3 +1217,93 @@ async def test_slot_attributes_are_reset_every_cycle(
         await setup.coord._async_backup_reserve_step(_ANCHOR)
     assert writer.day_hold_planned is False
     assert writer.slot_protection is False
+
+
+# --- #5365: scenario of 31-12 (reserve steps 50-71-73, then a EUR 0.52 hold) ---
+
+_SCENARIO_ANCHOR = datetime(2026, 12, 30, 0, 0, tzinfo=UTC)
+#: Charge quarters 2, 5 and 8; two hold quarters between the charges, then a long
+#: hold (quarters 9 to 59) up to the afternoon discharge. Live SoC per quarter
+#: (synthetic): the reserve steps are 50, 71 and 73 %, the last charge ends at 80.
+_SCENARIO_SOC = {
+    0: 50.4,
+    1: 50.4,
+    3: 71.2,
+    4: 71.2,
+    6: 73.3,
+    7: 73.3,
+    9: 80.4,
+    10: 80.4,
+    12: 80.4,
+}
+_DAY_HOLD_BENEFIT_EUR = 0.52
+
+
+async def _scenario_31_12(s, monkeypatch, protect, hold_between=True):
+    """Run the scenario through the real coordinator step; return per-quarter facts."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    _wrap_options(
+        s,
+        financial_hold_slot_protection=protect,
+        financial_hold_between_charges=hold_between,
+    )
+    soc = [50.4]
+    view = _replay_view(_SCENARIO_ANCHOR, charge_quarters=(2, 5, 8))
+    _real_step_setup(s, view, soc, None)
+    _clean_writer(s, None)
+    s.coord._financial_anchor = None
+    s.coord._financial_last = None
+    s.hub.writes.clear()
+    s.coord.decision_explanation = SimpleNamespace(
+        action="hold", benefit_eur=_DAY_HOLD_BENEFIT_EUR
+    )
+    writer = s.coord.backup_reserve
+    facts: dict[int, dict] = {}
+    for quarter, live_soc in _SCENARIO_SOC.items():
+        soc[0] = live_soc
+        now = _SCENARIO_ANCHOR + timedelta(minutes=15 * quarter + 1)
+        with freeze_time(now):
+            await s.coord._async_backup_reserve_step(now)
+        facts[quarter] = {
+            "raised": writer.financial_raised_level,
+            "available": writer.financial_hold_available,
+            "record": s.coord._hold_not_executed_record,
+            "financial_today": writer._real.financial_today,
+            "skips": dict(writer._real.hold_skips_today),
+        }
+    return facts
+
+
+@pytest.mark.parametrize("protect", [None, True])
+async def test_scenario_on_executes_the_day_hold_in_two_writes(
+    setup,  # noqa: F811
+    monkeypatch,
+    protect,
+) -> None:
+    """AC-1/AC-2/AC-4: default (None) and explicit ON give the same outcome."""
+    facts = await _scenario_31_12(setup, monkeypatch, protect)
+    assert _levels(setup) == [50, 80]  # block start, then the final hold target
+    assert facts[7]["financial_today"] == 1 and facts[7]["available"] is True
+    assert facts[9]["financial_today"] == 2
+    assert facts[9]["available"] is True  # a plan slot is still free
+    for quarter in (9, 10, 12):  # the hold is in place and executed
+        assert facts[quarter]["raised"] == 80
+        assert facts[quarter]["record"] is None
+        assert facts[quarter]["skips"] == {}
+
+
+async def test_scenario_off_refuses_the_day_hold_with_hold_budget_spent(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-3: option explicitly OFF is the 31-12 outcome: 50-71-73 spend the slots."""
+    facts = await _scenario_31_12(setup, monkeypatch, False)
+    # The stepwise writes of the old behaviour (the later release and re-raise
+    # writes come from the restore slot and are not part of this pin).
+    assert _levels(setup)[:3] == [50, 71, 73]
+    assert facts[6]["financial_today"] == 3
+    assert facts[9]["available"] is False
+    assert facts[9]["skips"] == {"hold_budget_spent": 1}
+    assert facts[9]["record"] is not None
+    assert facts[9]["record"].reason == mod.HOLD_NOT_EXECUTED_NO_BENEFIT
+    assert facts[9]["raised"] is None  # refused: the raise is released, not held
