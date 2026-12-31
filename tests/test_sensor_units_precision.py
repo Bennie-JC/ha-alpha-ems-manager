@@ -81,6 +81,11 @@ def test_outage_savings_is_a_power_in_watts() -> None:
         ("export_price", 3),
         ("expected_pv", 2),
         ("emergency_reserve_percent", 0),
+        ("ng_net_return_today", 2),
+        ("ng_net_return_week", 2),
+        ("ng_net_return_month", 2),
+        ("ng_net_return_year", 2),
+        ("net_return_after_wear", 2),
     ],
 )
 def test_display_precision_matches_the_rounding(key: str, digits: int) -> None:

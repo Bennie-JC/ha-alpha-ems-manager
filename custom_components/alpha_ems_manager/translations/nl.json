@@ -2370,7 +2370,7 @@
         "name": "Batterijrendement"
       },
       "net_return_after_wear": {
-        "name": "Netto opbrengst na slijtage"
+        "name": "Nettorendement na slijtage"
       },
       "payback_total": {
         "name": "Terugverdientijd totaal"
@@ -2426,16 +2426,16 @@
         "name": "Oplostijd"
       },
       "ng_net_return_today": {
-        "name": "Netto opbrengst vandaag"
+        "name": "Nettorendement vandaag"
       },
       "ng_net_return_month": {
-        "name": "Netto opbrengst deze maand"
+        "name": "Nettorendement deze maand"
       },
       "ng_net_return_week": {
-        "name": "Netto opbrengst deze week"
+        "name": "Nettorendement deze week"
       },
       "ng_net_return_year": {
-        "name": "Netto opbrengst dit jaar"
+        "name": "Nettorendement dit jaar"
       },
       "ng_start_advice_time": {
         "name": "Startadvies"
