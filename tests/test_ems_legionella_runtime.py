@@ -412,3 +412,36 @@ def test_setup_schedules_the_backfill_and_returns_while_the_read_is_pending() ->
 
     coord = asyncio.run(_go())
     assert coord.legionella_tracker.last_cycle is not None
+
+
+def test_backfill_uses_learned_peak_threshold_else_constants() -> None:
+    def row(mean, peak):
+        return {"start": NOW, "mean": mean, "max": peak}
+
+    assert windows_from_hourly_rows([row(57.0, 59.8)]) == []
+    assert windows_from_hourly_rows([row(57.0, 59.8)], None) == []
+    assert len(windows_from_hourly_rows([row(57.0, 59.8)], 59.5)) == 1
+    assert windows_from_hourly_rows([row(56.0, 59.8)], 59.5) == []  # mean <= 56.5
+    assert windows_from_hourly_rows([row(57.0, 59.0)], 59.5) == []
+
+
+def test_restore_applies_learned_thresholds_from_history() -> None:
+    from custom_components.alpha_ems_manager.ems_runtime.legionella import (
+        restore_legionella,
+    )
+
+    windows = [
+        {
+            "start": f"2026-12-0{d}T03:00:00+00:00",
+            "end": f"2026-12-0{d}T04:00:00+00:00",
+            "peak_c": 62.0,
+        }
+        for d in (1, 2, 3)
+    ]
+    store = _Store()
+    store.set_section(
+        "legionella",
+        {"last_cycle": windows[-1]["start"], "peak_c": 62.0, "windows": windows},
+    )
+    tracker = restore_legionella(SimpleNamespace(runtime_store=store))
+    assert (tracker.min_c, tracker.min_peak_c) == (59.0, 60.0)

@@ -365,3 +365,85 @@ def test_plan_holds_legionella_none_without_plan(monkeypatch) -> None:
     assert lg.plan_holds_legionella(coord, now) is False
     monkeypatch.setattr(lg, "_legionella_due_steps", lambda *a: range(4, 8))
     assert lg.plan_holds_legionella(coord, now) is True
+
+
+# --- learned run thresholds (defaults equal the old 60/61 C constants) ---
+
+
+def _series(tracker, t0, peak, comfort=False):
+    """45 min at ``peak`` with power, then 15 min cold; True when a run closed."""
+    from datetime import timedelta as td
+
+    for minute in range(0, 46, 5):
+        tracker.observe(t0 + td(minutes=minute), peak, 2000.0, None)
+    closed = False
+    for minute in range(50, 66, 5):
+        closed = tracker.observe(t0 + td(minutes=minute), 45.0, 0.0, None)
+    return closed
+
+
+def _history_tracker(peaks):
+    from custom_components.alpha_ems_manager.ems.assets.boiler_legionella import (
+        LegionellaTracker,
+    )
+
+    tracker = LegionellaTracker()
+    for i, peak in enumerate(peaks):
+        assert _series(tracker, datetime(2026, 11, 1 + i * 7, 3, tzinfo=UTC), peak)
+    return tracker
+
+
+def test_default_tracker_keeps_old_behaviour_and_state_shape() -> None:
+    from custom_components.alpha_ems_manager.ems.assets.boiler_legionella import (
+        LegionellaTracker,
+    )
+
+    tracker = LegionellaTracker()
+    assert not _series(tracker, datetime(2026, 12, 1, 3, tzinfo=UTC), 60.9)
+    assert _series(tracker, datetime(2026, 12, 2, 3, tzinfo=UTC), 61.0)
+    assert set(tracker.to_dict()) == {"last_cycle", "peak_c", "windows"}
+    assert not _series(tracker, datetime(2026, 12, 3, 3, tzinfo=UTC), 60.0)
+
+
+def test_old_stored_state_loads_unchanged() -> None:
+    from custom_components.alpha_ems_manager.ems.assets.boiler_legionella import (
+        LegionellaTracker,
+    )
+
+    old = _history_tracker([62.0]).to_dict()
+    loaded = LegionellaTracker.from_dict(old)
+    assert (loaded.min_c, loaded.min_peak_c) == (None, None)
+    assert loaded.to_dict() == old
+
+
+def test_learned_lower_peak_is_recognised_comfort_heatup_is_not() -> None:
+    from custom_components.alpha_ems_manager.ems.assets.boiler_legionella import (
+        LegionellaTracker,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime.legionella import (
+        apply_learned_thresholds,
+    )
+
+    tracker = _history_tracker([61.5, 61.5, 61.5])
+    apply_learned_thresholds(tracker)
+    assert (tracker.min_c, tracker.min_peak_c) == (58.5, 59.5)
+    assert _series(tracker, datetime(2026, 12, 20, 3, tzinfo=UTC), 60.0)  # < 61
+    assert not _series(tracker, datetime(2026, 12, 21, 3, tzinfo=UTC), 55.0)
+    assert not _series(tracker, datetime(2026, 12, 22, 3, tzinfo=UTC), 58.0)
+    restored = LegionellaTracker.from_dict(tracker.to_dict())
+    assert (restored.min_c, restored.min_peak_c) == (58.5, 59.5)
+
+
+def test_derivation_needs_history_and_is_clamped() -> None:
+    from custom_components.alpha_ems_manager.ems_runtime.legionella import (
+        derive_thresholds,
+    )
+
+    def w(*peaks):
+        return [{"peak_c": p} for p in peaks]
+
+    assert derive_thresholds(w(65, 65)) is None
+    assert derive_thresholds([]) is None
+    assert derive_thresholds(w(70, 70, 70)) == (60.0, 61.0)  # never above defaults
+    assert derive_thresholds(w(58, 58, 58)) == (57.0, 58.0)  # floor
+    assert derive_thresholds(w(65, "x", None, 65, 65)) == (60.0, 61.0)

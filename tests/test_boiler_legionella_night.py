@@ -61,3 +61,32 @@ def test_night_plan_identical_with_and_without_the_legionella_deadline() -> None
     assert (res_a.status, res_a.detail) == (res_b.status, res_b.detail)
     assert res_b.status == SKIPPED
     assert writes_a == writes_b == 0
+
+
+def test_night_plan_unchanged_with_default_legionella_thresholds() -> None:
+    """Mode: off by default (defaults equal today's behaviour).
+
+    The tracker only reads tank samples; with default thresholds (and with a
+    learned lower threshold) the executed night plan and writes are identical.
+    """
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.assets.boiler_legionella import (
+        LegionellaTracker,
+    )
+
+    coord = _coord({"sensor.tank": "45.0"})
+    base = _plan_and_writes(coord)
+    tracker = LegionellaTracker()
+    t0 = datetime(2026, 12, 1, 3, tzinfo=UTC)
+    for minute in range(0, 50, 5):
+        tracker.observe(t0 + timedelta(minutes=minute), 62.0, 2000.0, None)
+    for minute in (55, 65):
+        tracker.observe(t0 + timedelta(minutes=minute), 45.0, 0.0, None)
+    assert tracker.to_dict()["peak_c"] == 62.0
+    after = _plan_and_writes(coord)
+    assert np.array_equal(base[0].charge_ac_kwh, after[0].charge_ac_kwh)
+    assert np.array_equal(base[0].discharge_ac_kwh, after[0].discharge_ac_kwh)
+    assert np.array_equal(base[0].soc_kwh, after[0].soc_kwh)
+    assert base[0].emergency_floor_kwh == after[0].emergency_floor_kwh
+    assert (base[1].status, base[2]) == (after[1].status, after[2])
