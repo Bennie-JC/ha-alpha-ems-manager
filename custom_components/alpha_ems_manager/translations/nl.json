@@ -1910,12 +1910,6 @@
     "switch": {
       "ev_charge_now": {
         "name": "EV nu laden"
-      },
-      "climate_auto": {
-        "name": "Automatische klimaatregeling"
-      },
-      "room_auto": {
-        "name": "{room} automatisch"
       }
     },
     "select": {
@@ -2594,11 +2588,6 @@
             "name": "Reden"
           }
         }
-      }
-    },
-    "time": {
-      "ev_departure_time": {
-        "name": "EV vertrektijd"
       }
     }
   },

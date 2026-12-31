@@ -1910,12 +1910,6 @@
     "switch": {
       "ev_charge_now": {
         "name": "EV charge now"
-      },
-      "climate_auto": {
-        "name": "Automatic climate control"
-      },
-      "room_auto": {
-        "name": "{room} auto control"
       }
     },
     "select": {
@@ -2594,11 +2588,6 @@
             "name": "Reason"
           }
         }
-      }
-    },
-    "time": {
-      "ev_departure_time": {
-        "name": "EV departure time"
       }
     }
   },
