@@ -828,7 +828,9 @@ De optie haalt alleen holds weg. De noodreservevloer, de eigen 10 %-afschakeling
 
 ### Planrijen begrenzen op haalbaar vermogen (`planner_cap_rows_on_achievable_power`)
 
-**Standaard: uit.** Geavanceerde opties. De standaard aanzetten is een aparte beslissing, genomen op basis van de aan/uit-benchmark.
+**Standaard: aan** (sinds de #5234-replay). Geavanceerde opties.
+
+Uitkomst van de synthetische aan/uit-replay (`scripts/benchmark_cap_rows_replay.py`, verzonnen avond zoals 30-12, 24 kwartieren, ontlaadband 7 kW bij 50-70 % SoC, slijtage 0,05 EUR per DC-kWh, plan open-loop uitgevoerd tegen de ware band; 15 gevallen, alleen totalen): rijen boven de band 30 uit tegenover 0 aan (2 van 24 kwartieren per geval); opgetelde nettokosten incl. slijtage uit -26,955, aan -35,920 (verschil -8,965, lager is beter), slijtage 16,960 uit tegenover 18,120 aan, verplaatste energie 334,7 kWh uit tegenover 357,2 kWh aan. Het netto resultaat met de begrenzing aan is niet slechter, dus de standaard is aan. Beperkingen: synthetische data, één bandvorm, open-loop uitvoering.
 
 | | |
 |---|---|

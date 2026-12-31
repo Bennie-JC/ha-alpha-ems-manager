@@ -309,7 +309,8 @@ def _value_map(t: TitleLookup) -> str:
 #: publishes while the payback cannot be computed (never a bare unknown).
 _PAYBACK_ROW = (
     "{% set rt = {@REASON_MAP@} -%}"
-    "**@LABEL@:** {% if states('@E@') in ['unknown', 'unavailable', 'none', ''] -%}"
+    "**@LABEL@:** {% if states('@E@') in ['unknown', 'unavailable', 'none', ''] "
+    "or state_attr('@E@', 'status') == 'not_applicable_shadow' -%}"
     "{{ rt.get(state_attr('@E@', 'unavailable_reason')) "
     "| default(state_attr('@E@', 'unavailable_reason_text'), true) "
     "| default(state_attr('@E@', 'unavailable_reason'), true) "
