@@ -120,7 +120,7 @@ jobs:
           flag = os.environ.get("RELEASE_PRERELEASE", "auto").strip().lower()
           if flag not in ("auto", "true", "false"):
               fail("unknown prerelease input %r (use auto, true or false)" % flag)
-          if re.search(r"-(alpha|beta|rc)\.\d+$", version) and flag == "false":
+          if re.search(r"-(alpha|beta|rc)\.\d+(\.\d+)*$", version) and flag == "false":
               fail(
                   "prerelease flag %r and version %r disagree: a suffixed version "
                   "is always a pre-release (use auto or true; promote_existing "
@@ -228,7 +228,7 @@ jobs:
           body = Path("docs/ems-ng/RELEASE_NOTES_%s.md" % version).read_text(
               encoding="utf-8"
           )
-          suffixed = re.search(r"-(alpha|beta|rc)\.\d+$", version) is not None
+          suffixed = re.search(r"-(alpha|beta|rc)\.\d+(\.\d+)*$", version) is not None
           is_pre = suffixed or os.environ["RELEASE_PRERELEASE"].strip().lower() == "true"
           payload = {
               "tag_name": "v" + version,

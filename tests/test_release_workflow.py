@@ -551,6 +551,8 @@ def _run_guard(version: str, flag: str) -> str | None:
     [
         ("1.0.0-beta.5", "false", False),
         ("1.0.0-rc.1", "false", False),
+        ("1.0.0-beta.81.1", "false", False),
+        ("1.0.0-beta.81.1", "auto", True),
         ("1.0.0-alpha.2", "false", False),
         ("1.0.0-beta.5", "auto", True),
         ("1.0.0-beta.5", "true", True),
@@ -587,6 +589,7 @@ def _run_release_flags(version, flag, tmp_path, monkeypatch) -> dict:
     [
         ("1.0.0-beta.5", "auto", True),
         ("1.0.0-beta.5", "true", True),
+        ("1.0.0-beta.81.1", "auto", True),
         ("1.0.0", "auto", False),
         ("1.0.0", "false", False),
         ("1.0.0", "true", True),
