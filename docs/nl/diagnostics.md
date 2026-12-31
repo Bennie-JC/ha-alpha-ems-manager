@@ -396,6 +396,8 @@ zon + netinkoop + ontlading  ≈  huisverbruik + lading + teruglevering
 | `source_time_skew_seconds` | Zit dit tegen de 90 seconden aan, dan polt één bron veel langzamer |
 | `load_transition_failures` | Mislukte controles vlak na een sprong in het huisverbruik (meer dan 150 W sinds de vorige controle): meterverschil, hier geteld en niet meegeteld voor de waarschuwing. Een grof verschil telt wel mee. Ze staan onder `load_transition` in `failed_samples_by_regime` |
 
+De gezondheidscontrole `energy_balance` (los van de live-steekproefcontrole hierboven) vergelijkt per kwartier het huishoudtotaal met de stromen. Een verschil boven 0,05 kWh maar binnen 3 % van het totaal van dat kwartier geldt als OK met `reason: metering_tolerance`, `residual_kwh` en `band_kwh`, omdat een P1-meter een paar procent anders meet dan de omvormer. Een groter verschil, of een dubbel getelde stroom, blijft `health.balance_open`.
+
 **Een omgekeerd teken valt meteen op:** het verschil is dan tien tot twintig keer de
 toegestane marge. Een matige overschrijding wijst eerder op verschillende meetgrenzen in
 je installatie dan op een fout van jou.
