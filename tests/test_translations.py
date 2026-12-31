@@ -207,6 +207,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "planned_action_follows_model",
         "quarter_start_same_tick",
         "serialize_control_writes",
+        "boiler_draw_lp_consistent",
         "evening_hold_probe",
         "planner_variant_shadow",
         "regret_gap_tolerant_issued",

@@ -791,6 +791,17 @@ The inverter's own 10 % discharge cutoff and the inverter registers are never ch
 
 The record-quality counters (`baseline_valid_count`, `baseline_total_kwh`) stay EV-only in both states. Nothing is written to the inverter.
 
+### Boiler draw matches the LP (`boiler_draw_lp_consistent`)
+
+**Default: on.** Advanced options. A missing key counts as on; only an explicit off restores the old behaviour.
+
+| | |
+|---|---|
+| **OFF** | As before: the measured electric boiler kWh per day is turned into the planned thermal draw with the reference heating COP (about 3.7). With a learned heat rate this overestimates the electric draw of the plan by a factor of about 2.7. |
+| **ON** | With a learned heat rate the same conversion uses the LP's own thermal kWh per electric kWh, so the LP spends the measured electric kWh again. Without a learned rate nothing changes. Floor and cap of the draw still apply. |
+
+`draw_basis` in the boiler diagnostics shows `learned_draw_kwh_el`, `planned_draw_kwh_el` and `conversion`. The inverter cutoff, registers and emergency reserve are never touched.
+
 ### Serialize control writes (`serialize_control_writes`)
 
 **Default: on.** Advanced options. A missing key counts as on; only an explicit off restores the old behaviour.
