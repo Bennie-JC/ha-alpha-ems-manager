@@ -75,6 +75,9 @@ USABLE_ENERGY_ATTRIBUTES = {
     "stored_energy_kwh",
     "resolved_floor_percent",
     "rounded_write_floor_percent",
+    "policy_floor_percent",
+    "operational_floor_percent",
+    "operational_floor_source",
     "effective_min_soc_percent",
     "reserve_source",
     "usable_above_resolved_floor_kwh",
@@ -894,3 +897,76 @@ async def test_usable_above_resolved_floor_is_none_without_a_plan_state(
     assert real["usable_above_resolved_floor_kwh"] == round(
         plan.state.deliverable_energy_kwh, 2
     )
+
+
+def _operational_floor_coordinator(readback, soc: float = 72.0):
+    """Real ``BatteryState`` (22.8 kWh pack): policy floor 40, rounded 41."""
+    from custom_components.alpha_ems_manager.battery import BatteryLimits, BatteryState
+
+    limits = BatteryLimits(
+        capacity_kwh=22.8,
+        max_charge_kw=5.0,
+        max_discharge_kw=5.0,
+        max_soc_percent=100.0,
+        charge_efficiency=0.95,
+        discharge_efficiency=0.95,
+    )
+    reserve = SimpleNamespace(
+        write_floor_percent=40.0,
+        effective_min_soc_percent=40.0,
+        rounded_write_floor_percent=41,
+        configured_min_soc_percent=10.0,
+        source="min_soc",
+    )
+    state = BatteryState(
+        energy_kwh=limits.energy_for_soc(soc), limits=limits, reserve=reserve
+    )
+
+    class Plan(SimpleNamespace):
+        def coverage_hours_for(self, usable):
+            return None if usable is None else usable / 0.5
+
+    plan = Plan(
+        reserve=reserve,
+        state=state,
+        inputs=SimpleNamespace(capacity_kwh=22.8),
+        usable_energy_kwh=state.deliverable_dischargeable_kwh,
+        coverage_hours=state.deliverable_dischargeable_kwh / 0.5,
+    )
+    writer = SimpleNamespace(fresh_readback_pct=lambda: readback)
+    return SimpleNamespace(data={"battery_plan": plan}, backup_reserve=writer), state
+
+
+@pytest.mark.parametrize(
+    ("readback", "floor", "source", "soc"),
+    [
+        (71.0, 71.0, "readback", 72.0),  # AC-1/2: above 71 %, ~0.2 kWh
+        (None, 41.0, "policy", 72.0),  # AC-3: no / stale read-back
+        (30.0, 41.0, "policy", 72.0),  # AC-4: below policy never lowers
+        (71.0, 71.0, "readback", 60.0),  # SoC below the read-back: 0.0
+    ],
+)
+def test_usable_energy_is_measured_above_the_operational_floor(
+    readback, floor, source, soc
+) -> None:
+    from custom_components.alpha_ems_manager.sensor import (
+        _usable_energy_attributes,
+        _usable_energy_value,
+    )
+
+    coordinator, state = _operational_floor_coordinator(readback, soc)
+    expected = max(0.0, state.energy_kwh - 22.8 * floor / 100.0) * 0.95
+    attrs = _usable_energy_attributes(coordinator)
+    assert _usable_energy_value(coordinator) == round(expected, 2)
+    assert attrs["coverage_hours"] == round(expected / 0.5, 2)
+    assert attrs["operational_floor_percent"] == floor
+    assert attrs["operational_floor_source"] == source
+    assert attrs["policy_floor_percent"] == 41
+    assert attrs["rounded_write_floor_percent"] == 41
+    assert attrs["resolved_floor_percent"] == 40.0
+    if readback == 71.0 and soc == 72.0:
+        assert 0.15 < _usable_energy_value(coordinator) < 0.25
+    if source == "policy":
+        # Unchanged from the plan's own published figure.
+        plan = coordinator.data["battery_plan"]
+        assert _usable_energy_value(coordinator) == round(plan.usable_energy_kwh, 2)
