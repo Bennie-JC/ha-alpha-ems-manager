@@ -177,6 +177,7 @@ from .const import (
     CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_HOLD_VALUE_CUMULATIVE,
     CONF_HOLD_VALUE_WORTHY,
+    CONF_HOLIDAY_PERIOD_DAY_TYPE,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_INVERTER_AC_MAX_KW,
@@ -322,6 +323,7 @@ from .const import (
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_HOLD_VALUE_CUMULATIVE,
     DEFAULT_HOLD_VALUE_WORTHY,
+    DEFAULT_HOLIDAY_PERIOD_DAY_TYPE,
     DEFAULT_HORIZON_EXTENDED_ENABLED,
     DEFAULT_INSTANCE_NAME,
     DEFAULT_INVERTER_AC_MAX_KW,
@@ -4810,6 +4812,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_HOLIDAY_PERIOD_DAY_TYPE,
+                    default=bool(
+                        current(
+                            CONF_HOLIDAY_PERIOD_DAY_TYPE,
+                            DEFAULT_HOLIDAY_PERIOD_DAY_TYPE,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_EXPORT_CAMPAIGN_MIN_KWH,
                     default=export_campaign_min(
                         current(
@@ -5000,6 +5011,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_HOLD_VALUE_CUMULATIVE in user_input:
                     merged[CONF_HOLD_VALUE_CUMULATIVE] = bool(
                         user_input[CONF_HOLD_VALUE_CUMULATIVE]
+                    )
+                if CONF_HOLIDAY_PERIOD_DAY_TYPE in user_input:
+                    merged[CONF_HOLIDAY_PERIOD_DAY_TYPE] = bool(
+                        user_input[CONF_HOLIDAY_PERIOD_DAY_TYPE]
                     )
                 if CONF_EXPORT_CAMPAIGN_MIN_KWH in user_input:
                     merged[CONF_EXPORT_CAMPAIGN_MIN_KWH] = export_campaign_min(

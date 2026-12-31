@@ -85,6 +85,7 @@ async def test_advanced_page_has_only_optional_fields(
         "inverter_guards_reserve",
         "hold_value_worthy",
         "hold_value_cumulative",
+        "holiday_period_day_type",
         "export_campaign_min_kwh",
         "write_budget_constraint",
         "planner_cap_rows_on_achievable_power",

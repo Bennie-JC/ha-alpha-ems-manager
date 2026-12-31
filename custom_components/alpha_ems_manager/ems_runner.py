@@ -2504,6 +2504,7 @@ def _profiled_means(
             day_temps=day_temps,
             forecast_temps=forecast_temps,
             slope=slope,
+            holiday_period=_holiday_period_on(coordinator),
         )
         for role in sorted(roles)
     }
@@ -2581,6 +2582,12 @@ def _base_spread(coordinator: Any, view: RefreshView, flex: frozenset[str]) -> A
         return None
 
 
+def _holiday_period_on(coordinator: Any) -> bool:
+    """Return True when the year-end period day type option is on (default off)."""
+    cfg = getattr(coordinator, "config", None)
+    return getattr(cfg, "holiday_period_day_type", False) is True
+
+
 def _base_profile(
     coordinator: Any,
     view: RefreshView,
@@ -2598,7 +2605,8 @@ def _base_profile(
     back from the forecast temperature. Days without a temperature are kept
     as they are.
     """
-    day_type = day_type_of(target or view.today)
+    holiday_period = _holiday_period_on(coordinator)
+    day_type = day_type_of(target or view.today, holiday_period)
     records = [
         r
         for r in learned_days(coordinator, before=view.today)
@@ -2621,8 +2629,14 @@ def _base_profile(
                 record.measured[i], record.ev[i], record.ev_expected[i], roles, flex
             )
             if value is not None:
-                per_slot[i].append((age, record.day_type, max(0.0, value - heat)))
-    typed = sum(1 for r in records if r.day_type == day_type)
+                per_slot[i].append(
+                    (
+                        age,
+                        record.day_type_with(holiday_period),
+                        max(0.0, value - heat),
+                    )
+                )
+    typed = sum(1 for r in records if r.day_type_with(holiday_period) == day_type)
     pooled = typed < MIN_DAYS_FOR_DAY_TYPE
     out = []
     for observations in per_slot:

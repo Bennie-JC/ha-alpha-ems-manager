@@ -269,6 +269,7 @@ from .const import (
     CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_HOLD_VALUE_CUMULATIVE,
     CONF_HOLD_VALUE_WORTHY,
+    CONF_HOLIDAY_PERIOD_DAY_TYPE,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_INVERTER_AC_MAX_KW,
     CONF_INVERTER_GRID_EXPORT_ENERGY_ENTITY,
@@ -396,6 +397,7 @@ from .const import (
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_HOLD_VALUE_CUMULATIVE,
     DEFAULT_HOLD_VALUE_WORTHY,
+    DEFAULT_HOLIDAY_PERIOD_DAY_TYPE,
     DEFAULT_INVERTER_AC_MAX_KW,
     DEFAULT_INVERTER_GUARDS_RESERVE,
     DEFAULT_INVERTER_MODEL,
@@ -2519,6 +2521,8 @@ class SourceConfig:
     hold_value_worthy: bool = False
     #: Cumulative hold run value drives the gate and worthy test (default off).
     hold_value_cumulative: bool = False
+    #: Year-end period 24-12 to 1-1 as its own forecast day type (default off).
+    holiday_period_day_type: bool = False
     #: Minimum battery AC kWh of a published export campaign (0 = off).
     export_campaign_min_kwh: float = DEFAULT_EXPORT_CAMPAIGN_MIN_KWH
     #: Forbid the holds the write budget cannot carry out in the LP (default off).
@@ -2833,6 +2837,9 @@ class SourceConfig:
             ),
             hold_value_cumulative=bool(
                 value(CONF_HOLD_VALUE_CUMULATIVE, DEFAULT_HOLD_VALUE_CUMULATIVE)
+            ),
+            holiday_period_day_type=bool(
+                value(CONF_HOLIDAY_PERIOD_DAY_TYPE, DEFAULT_HOLIDAY_PERIOD_DAY_TYPE)
             ),
             export_campaign_min_kwh=export_campaign_min(
                 value(CONF_EXPORT_CAMPAIGN_MIN_KWH, DEFAULT_EXPORT_CAMPAIGN_MIN_KWH)
@@ -18051,9 +18058,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # expensive part of the refresh -- around 90 ms at a year of history --
         # for no difference in result.
         subtract_roles = learned_base_subtract_roles(entry_options(self))
-        inputs = collect_forecast_inputs(records, today, subtract_roles)
-        baseline_today = build_forecast(records, today, today, tz, inputs)
-        forecast_tomorrow = build_forecast(records, today, tomorrow, tz, inputs)
+        holiday_period = bool(self.config.holiday_period_day_type)
+        inputs = collect_forecast_inputs(records, today, subtract_roles, holiday_period)
+        baseline_today = build_forecast(
+            records, today, today, tz, inputs, holiday_period
+        )
+        forecast_tomorrow = build_forecast(
+            records, today, tomorrow, tz, inputs, holiday_period
+        )
 
         today_record = self.store.days.get(today)
         if today_record is not None:
