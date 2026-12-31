@@ -120,6 +120,7 @@ def test_ac5_lp_path_does_not_reference_flex_shadow():
     assert "flex_shadow" not in ast.get_source_segment(runner, fn)
     allowed = {
         Path("ems_runtime/learned.py"),
+        Path("ems_runtime/missed.py"),  # reads flex_shadow_days only
         Path("diagnostics.py"),
         Path("ems/forecast/flex_shadow.py"),
     }
