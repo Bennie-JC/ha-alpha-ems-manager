@@ -465,7 +465,11 @@ def test_runner_passes_the_view_zone_so_daily_not_executed_uses_the_local_day():
     assert block["day"] == slot.astimezone(_view().tz).date().isoformat()
     assert block["discharge"]["planned_quarters"] == 1
     assert block["discharge"]["not_executed_quarters"] == 1
-    assert block["discharge"]["gap_kwh"] == 1.0
+    # The totals are capped with the SoC path (#5198): this rig feeds no SoC, so
+    # the capped gap is unknown, never the raw sum, which still counts the quarter.
+    assert block["discharge"]["gap_kwh"] is None
+    assert block["discharge"]["gap_reason"] == "cap_unknown"
+    assert block["discharge"]["gap_raw_kwh"] == 1.0
 
 
 def test_runner_books_the_admitted_target_and_keeps_the_lp_row_apart(monkeypatch):

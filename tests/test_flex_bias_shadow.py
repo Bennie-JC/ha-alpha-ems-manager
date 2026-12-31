@@ -581,6 +581,8 @@ def test_block_key_set_is_pinned() -> None:
         "live_vs_shadow",
         "attribution",
         "sign_convention",
+        # The shadow outlier rule summary (c921d8b8), record only.
+        "outlier_rule",
     }
     assert set(block["promotion"]["indicative_eur"]) == {
         "label",

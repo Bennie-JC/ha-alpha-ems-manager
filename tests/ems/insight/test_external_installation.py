@@ -149,6 +149,9 @@ def test_ac4_no_control_path_reads_the_cause() -> None:
             readers.append(path.relative_to(ROOT).as_posix())
     allowed = {
         "ems/insight/day_history.py",
+        # Maps the cause to its class for the deviation journal (insight record,
+        # no control path).
+        "ems/insight/deviation_journal.py",
         "ems_runner.py",
         "reload_reason.py",
     }
