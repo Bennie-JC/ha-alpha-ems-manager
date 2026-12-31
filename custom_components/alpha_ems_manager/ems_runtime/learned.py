@@ -65,6 +65,7 @@ from ..ems.forecast.flex_shadow import (
     flagged_days_summary,
     indicative_eur_block,
     live_vs_shadow,
+    outlier_rule_summary,
     promotion_status,
     shadow_day_row,
     shadow_gate,
@@ -875,6 +876,7 @@ def flex_shadow_block(
         "promotion_intraday": promotion_status(rows, prefix="intraday_"),
         "promotion_robust": promotion_status(rows, prefix="robust_"),
         "flagged_days": flagged_days_summary(rows),
+        "outlier_rule": outlier_rule_summary(rows),
         "live_vs_shadow": live_vs_shadow(rows),
         "attribution": attribution_summary(rows),
         "sign_convention": (

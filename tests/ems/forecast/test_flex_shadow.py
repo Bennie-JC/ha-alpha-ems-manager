@@ -16,6 +16,12 @@ from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
     BIAS_MIN_EVIDENCE_DAYS,
     BIAS_TTL_DAYS,
 )
+from custom_components.alpha_ems_manager.ems.forecast.flex_shadow import (
+    change_point,
+    is_outlier_day,
+    outlier_rule_summary,
+    shadow_day_row,
+)
 
 START = date(2026, 1, 1)
 PKG = Path(fs.__file__).resolve().parents[2]
@@ -114,6 +120,7 @@ def test_ac5_lp_path_does_not_reference_flex_shadow():
     assert "flex_shadow" not in ast.get_source_segment(runner, fn)
     allowed = {
         Path("ems_runtime/learned.py"),
+        Path("ems_runtime/missed.py"),  # reads flex_shadow_days only
         Path("diagnostics.py"),
         Path("ems/forecast/flex_shadow.py"),
     }
@@ -984,3 +991,81 @@ def test_indicative_eur_block_price_based_keeps_existing_keys_and_values():
     assert out["days"][2]["saving_eur_price_based"] is None
     assert out["price_based_label"] == "indicative, price-weighted"
     assert out["total_saving_eur_price_based"] == pytest.approx(1.5)
+
+
+# --- outlier rule and change point (#5128, shadow only) ---
+
+
+_D0 = date(2027, 1, 1)
+
+
+def _hist(ratios):
+    return [(_D0 + timedelta(days=i), r) for i, r in enumerate(ratios)]
+
+
+def _series(actuals):
+    """Run shadow_day_row over consecutive days, lp_base 10 kWh, feeding rows back."""
+    rows = []
+    for i, actual in enumerate(actuals):
+        day = (_D0 + timedelta(days=i)).isoformat()
+        row = shadow_day_row(
+            {
+                "day": day,
+                "lp_load_kwh": 10.0,
+                "addback_kwh": 0.0,
+                "actual_base_kwh": actual,
+            },
+            [],
+            rows,
+        )
+        rows.append(row)
+    return rows
+
+
+def test_single_empty_day_is_outlier_and_not_adopted():
+    rows = _series([9.0] * 8 + [0.5])
+    last = rows[-1]
+    assert last["outlier"] is True
+    assert last["would_adopt"] is False
+    assert last["change_point"] is False
+    assert all(r["outlier"] is False for r in rows[:-1])
+    # the rule keeps the empty day out of the next day's factor
+    nxt = _series([9.0] * 8 + [0.5, 9.0])[-1]
+    assert nxt["err_7d_with_rule_kwh"] < nxt["err_7d_without_rule_kwh"]
+    assert nxt["err_24h_with_rule_kwh"] < nxt["err_24h_without_rule_kwh"]
+
+
+def test_three_consecutive_deviating_days_are_a_change_adopted_sooner():
+    rows = _series([9.0] * 8 + [4.0, 4.0, 4.0, 4.0])
+    assert rows[-4]["outlier"] is True  # first deviating day looks like an outlier
+    assert rows[-2]["change_point"] is True  # third deviating day
+    assert rows[-2]["outlier"] is False
+    assert rows[-2]["would_adopt"] is True
+    last = rows[-1]
+    assert last["change_point"] is True
+    assert last["err_7d_with_rule_kwh"] < last["err_7d_without_rule_kwh"]
+
+
+def test_pure_rules_edge_cases():
+    base = [0.9] * 5
+    day = _D0 + timedelta(days=5)
+    assert is_outlier_day(0.05, _hist(base), day) is True
+    assert is_outlier_day(0.85, _hist(base), day) is False
+    assert is_outlier_day(None, _hist(base), day) is False
+    assert is_outlier_day(0.05, _hist([0.9, 0.9]), day) is False  # too little data
+    assert change_point(_hist([*base, 0.5, 0.5, 0.5])) is True
+    assert change_point(_hist([*base, 0.5, 0.5])) is False
+    assert change_point(_hist([*base, 0.5, 0.9, 0.5])) is False
+    assert change_point(_hist([*base, 0.5, 1.3, 0.5])) is False  # mixed direction
+    gap = _hist([*base, 0.5, 0.5, 0.5])
+    gap[-1] = (gap[-1][0] + timedelta(days=1), 0.5)
+    assert change_point(gap) is False  # not consecutive days
+
+
+def test_summary_excludes_outlier_days_from_means():
+    summary = outlier_rule_summary(_series([9.0] * 8 + [0.5]))
+    assert summary["outlier_days"] == 1
+    assert summary["evaluated_days"] == 8
+    assert summary["days"][-1]["outlier"] is True
+    assert summary["mean_err_7d_with_rule_kwh"] is not None
+    assert outlier_rule_summary([])["mean_err_24h_with_rule_kwh"] is None
