@@ -1586,6 +1586,8 @@ CONF_BOILER_POWER_MAX_KW: Final = "boiler_power_max_kw"
 CONF_BOILER_VOLUME_L: Final = "boiler_volume_l"
 CONF_BOILER_T_MIN_C: Final = "boiler_t_min_c"
 CONF_BOILER_T_MAX_C: Final = "boiler_t_max_c"
+#: Normal boiler target between min and max; absent means derived from both.
+CONF_BOILER_COMFORT_C: Final = "boiler_comfort_c"
 CONF_BOILER_TEMPERATURE_ENTITY: Final = "boiler_temperature_entity"
 DEFAULT_BOILER_PLANNING_ENABLED: Final = False
 DEFAULT_BOILER_POWER_MAX_KW: Final = 2.0
