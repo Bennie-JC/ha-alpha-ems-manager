@@ -1909,6 +1909,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     section = on["emergency_reserve"]
     assert section["level"] == "announced"
     assert section["percent"] == 100.0 and section["kwh"] == 10.0
+    assert section["usable_reserve_hours"] is None
     assert section["backup_hours"] == 5.5 and section["cost_eur"] == 0.42
     assert section["next_change_percent"] == 30.0
     assert section["next_change_status"] == "scheduled"

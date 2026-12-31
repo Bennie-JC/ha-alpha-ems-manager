@@ -2549,6 +2549,9 @@
       "emergency_backup_hours": {
         "name": "Emergency backup duration",
         "state_attributes": {
+          "usable_reserve_hours": {
+            "name": "Usable reserve hours"
+          },
           "available_during_outage": {
             "name": "Available during outage"
           }

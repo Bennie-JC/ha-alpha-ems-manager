@@ -139,7 +139,7 @@ Eight optional sensors show the state of the feature. Entity ids below use the p
 |---|---|
 | `emergency_reserve_percent` | Current reserve, % |
 | `emergency_reserve_kwh` | Current reserve, kWh |
-| `emergency_backup_hours` | How long the reserve can power the critical load |
+| `emergency_backup_hours` | Hours the energy held in the reserve (`emergency_reserve_kwh`) carries the expected load, whatever the current charge. Attribute `usable_reserve_hours` counts only the part above the 10 % owner protection floor |
 | `emergency_reserve_reason` | Risk level and reason (attributes: level, reason code, window, next change time and reason) |
 | `emergency_weather_warnings` | Number of active warnings (attributes list them) |
 | `emergency_interruptions` | Number of known interruptions (attributes list them) |
