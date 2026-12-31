@@ -112,22 +112,18 @@ def test_comfort_validation():
         _load(50.0, comfort_penalty_eur_per_c=2000.0)
     with pytest.raises(ValueError, match="must"):
         BoilerBufferLoad(
-            **{
-                **dict(
-                    steps=2,
-                    step_hours=0.25,
-                    power_max_kw=1.0,
-                    volume_l=100.0,
-                    start_temp_c=50.0,
-                    loss_per_step=0.0,
-                    t_amb_c=(20.0,) * 2,
-                    draw_kwh_th=(0.0,) * 2,
-                    legionella_min_c=60.0,
-                    legionella_by_step=None,
-                ),
-                "t_min_c": 60.0,
-                "t_max_c": 50.0,
-            }
+            steps=2,
+            step_hours=0.25,
+            power_max_kw=1.0,
+            volume_l=100.0,
+            start_temp_c=50.0,
+            loss_per_step=0.0,
+            t_amb_c=(20.0,) * 2,
+            draw_kwh_th=(0.0,) * 2,
+            legionella_min_c=60.0,
+            legionella_by_step=None,
+            t_min_c=60.0,
+            t_max_c=50.0,
         )
 
 
