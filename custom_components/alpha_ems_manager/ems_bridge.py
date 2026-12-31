@@ -1321,6 +1321,12 @@ def _boiler_load(boiler: BoilerInputs | None, steps: int) -> BoilerBufferLoad | 
         if boiler.above_band_factor is None
         else {"above_band_factor": boiler.above_band_factor}
     )
+    # A deadline beyond the problem horizon is no constraint (same rule as
+    # ``legionella_by_step()``); element steps past the horizon are irrelevant.
+    by = boiler.legionella_by_step
+    if by is not None and by > steps:
+        by = None
+    element_steps = frozenset(i for i in boiler.element_steps if i < steps)
     try:
         return BoilerBufferLoad(
             steps=steps,
@@ -1334,14 +1340,14 @@ def _boiler_load(boiler: BoilerInputs | None, steps: int) -> BoilerBufferLoad | 
             t_amb_c=tuple(boiler.t_amb_c[:steps]),
             draw_kwh_th=tuple(boiler.draw_kwh_th[:steps]),
             legionella_min_c=boiler.legionella_min_c,
-            legionella_by_step=boiler.legionella_by_step,
+            legionella_by_step=by,
             power_max_kw_by_step=(
                 None
                 if boiler.power_max_kw_by_step is None
                 else tuple(boiler.power_max_kw_by_step[:steps])
             ),
             heat_kwh_el_per_k=boiler.heat_kwh_el_per_k,
-            element_steps=boiler.element_steps,
+            element_steps=element_steps,
             **extra,
         )
     except ValueError:
@@ -1479,6 +1485,13 @@ def snapshot_devices(
         if failed is not None:
             failed.append("boiler")
         boiler = None
+    if (
+        boiler is None
+        and snap.boiler is not None
+        and failed is not None
+        and "boiler" not in failed
+    ):
+        failed.append("boiler")
     if boiler is not None:
         devices.append(JointDevice("boiler", boiler))
     return devices
