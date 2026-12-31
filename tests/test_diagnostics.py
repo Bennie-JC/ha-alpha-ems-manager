@@ -138,6 +138,8 @@ async def test_diagnostics_report_every_documented_section(
         "load_double_count_check",
         # Learned base with and without airco, read-only shadow (#5135).
         "learned_base_airco_shadow",
+        # Quarters missing a role measurement per closed day, record only.
+        "role_gap_report",
         # Leading load-forecast metric, 7/14/30 day windows (#3657).
         "load_forecast_metric",
         # Bounded learned reserve raise in the volatile floor hold.

@@ -89,6 +89,21 @@ or more gives `verdict: in_base` (`reason: airco_in_base`), a lower share gives 
 `no_airco_role` or `no_airco_data` (no block available). The keys `share`, `days_valid`,
 `days_needed` and `min_share` are reported. The existing alignment verdict is unchanged.
 
+`role_gap_report` (record only, nothing the plan reads changes) shows per closed day (today excluded,
+newest 30 days, newest last) how many quarters lack a role measurement, for `airco` and `boiler`:
+
+- `per_day`: `day`, `interval_count`, `household_missing_quarters` (quarters where the house reading
+  itself is missing), `base_valid` (the same rule as the learned base: false when any quarter lacks a
+  reading) and `roles.<airco|boiler>` with `missing_quarters`, `reason`, `first_missing_slot` and
+  `last_missing_slot` (quarter index of the day, `null` without a gap).
+- `reason`, derived from the stored record only: `role_absent` (no series for the role that day, so
+  it was not recorded), `quarters_not_recorded` (series present with at least one empty quarter) or
+  `none`. A restart is never named as a reason: compare the first and last missing slot with a known
+  restart time by hand.
+- Summary: `days_total`, `days_base_invalid`, `days_invalid_by_role_gaps_only` (invalid while
+  `household_missing_quarters` is 0) and `missing_quarters_histogram` (missing role quarters of the
+  day, the larger of the two roles, mapped to the number of days).
+
 ---
 
 ## How many quarters were disrupted by a restart? (`bias_evidence.external_quarters`)

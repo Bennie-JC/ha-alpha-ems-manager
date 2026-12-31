@@ -83,6 +83,22 @@ geleerde basis zit: aandeel = `airco_kwh_per_day_mean` / `mean_kwh_per_day_ev_on
 `share`, `days_valid`, `days_needed` en `min_share` worden getoond. Het bestaande uitlijningsoordeel
 verandert niet.
 
+`role_gap_report` (alleen registratie, niets wat het plan leest verandert) toont per gesloten dag
+(vandaag uitgesloten, nieuwste 30 dagen, nieuwste laatst) hoeveel kwartieren een rolmeting missen, voor
+`airco` en `boiler`:
+
+- `per_day`: `day`, `interval_count`, `household_missing_quarters` (kwartieren waarin de
+  huismeting zelf ontbreekt), `base_valid` (dezelfde regel als de geleerde basis: onwaar zodra een
+  kwartier een meting mist) en `roles.<airco|boiler>` met `missing_quarters`, `reason`,
+  `first_missing_slot` en `last_missing_slot` (kwartierindex van de dag, `null` zonder gat).
+- `reason`, alleen afgeleid uit het opgeslagen record: `role_absent` (die dag geen reeks voor de rol,
+  dus niet vastgelegd), `quarters_not_recorded` (reeks aanwezig met minstens één leeg kwartier) of
+  `none`. Een herstart wordt nooit als reden genoemd: vergelijk het eerste en laatste ontbrekende slot
+  met een bekende herstarttijd met de hand.
+- Samenvatting: `days_total`, `days_base_invalid`, `days_invalid_by_role_gaps_only` (ongeldig terwijl
+  `household_missing_quarters` 0 is) en `missing_quarters_histogram` (ontbrekende rolkwartieren van de
+  dag, de grootste van de twee rollen, naar het aantal dagen).
+
 ---
 
 ## Waarom is de weer-backtest leeg? (`load_backtest.weather_diagnosis`)

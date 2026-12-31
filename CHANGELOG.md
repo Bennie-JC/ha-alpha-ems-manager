@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Diagnostics: new record-only block `role_gap_report` with, per closed day (newest 30), the quarters missing an airco or boiler measurement, a deterministic reason (`role_absent`, `quarters_not_recorded`, `none`), first and last missing slot, household gaps and `base_valid`. Mode: shadow (diagnostics only; nothing in the plan or execution path reads it)
+
 ### Fixed
 
 - Hold-gate comparison (diagnostics only, option `hold_value_cumulative`): `hold_discharge_above_leak` no longer counts discharge after the financial reserve ended. The comparison window closes when a financial hold ends, discharge at a released reserve goes to the new `discharge_kwh_gap`, and the flag judges the largest single hold (`discharge_kwh_hold_peak`) instead of the day sum. New fields: `discharge_kwh_gap`, `discharge_kwh_hold_peak`, `hold_level_pct`. No register write and no change to decisions.

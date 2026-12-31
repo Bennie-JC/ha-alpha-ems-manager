@@ -289,7 +289,7 @@ from .ems_runtime.learned import (
     restore_since_install,
 )
 from .ems_runtime.load_challenge import LoadScoreDay
-from .ems_runtime.load_models import learned_base_airco_shadow
+from .ems_runtime.load_models import learned_base_airco_shadow, role_gap_report
 from .ems_runtime.missed import regime_of
 from .ems_runtime.price_options import resolve_price_options
 from .ems_runtime.registry_notice import (
@@ -7608,6 +7608,15 @@ async def async_get_config_entry_diagnostics(
     except Exception:  # diagnostics never fail on the shadow figure
         airco_block = None
     report["learned_base_airco_shadow"] = airco_block
+    try:
+        gap_block: dict[str, Any] | None = role_gap_report(
+            storage_reader.learned_days(coordinator, before=today_date),
+            flex_roles(resolve_device_roles(entry_options(coordinator))),
+            today_date,
+        )
+    except Exception:  # diagnostics never fail on the record-only gap report
+        gap_block = None
+    report["role_gap_report"] = gap_block
     report["load_double_count_check"] = double_count_verdict(
         alignment_rows,
         rejections=load_alignment_rejections(coordinator),
