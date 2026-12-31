@@ -34,6 +34,7 @@ from .alphaess_adapter import read_snapshot
 from .backup_reserve import (
     FINANCIAL_CHARGE_PROTECT_WRITES,
     FINANCIAL_HOLD_MIN_BENEFIT_EUR,
+    FINANCIAL_MAX_WRITES_PER_DAY,
     FINANCIAL_RESTORE_RESERVED_WRITES,
 )
 from .boiler_write import read_setpoint_c, resolve_boiler_entity
@@ -6080,6 +6081,10 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "financial_writes_remaining": 0,
         "financial_slots_reserved": FINANCIAL_RESTORE_RESERVED_WRITES,
         "financial_charge_slots_reserved": FINANCIAL_CHARGE_PROTECT_WRITES,
+        "financial_charge_ahead": False,
+        "financial_protects_charge": False,
+        "financial_plan_slots": FINANCIAL_MAX_WRITES_PER_DAY
+        - FINANCIAL_RESTORE_RESERVED_WRITES,
         "write_log_today": [],
         "financial_write_summary": {
             "low_benefit_writes": 0,

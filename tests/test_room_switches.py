@@ -592,3 +592,128 @@ async def test_options_step_save_does_not_reload_the_entry(
         await hass.async_block_till_done()
         assert reload_mock.call_count == 0
         assert mock_config_entry.options["climate_excluded_rooms"] == ["bedroom"]
+
+
+# -- #5303: migrate the stored climate switches into the options ---------------
+
+
+def _stored(central: bool = True, excluded=()) -> RoomBlockState:
+    state = set_central(RoomBlockState(), central)
+    for rid in excluded:
+        state = set_auto_included(state, rid, False)
+    return state
+
+
+async def _migrate_setup(hass, entry, hass_storage, state, options):
+    from unittest.mock import patch
+
+    _seed(hass_storage, entry, state)
+    if entry.entry_id not in {e.entry_id for e in hass.config_entries.async_entries()}:
+        entry.add_to_hass(hass)
+    else:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "rooms": ROOMS, **options}
+    )
+    with patch("custom_components.alpha_ems_manager.async_reload_entry") as reload_mock:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    return reload_mock
+
+
+async def test_migration_copies_the_store_into_absent_options(
+    hass, mock_config_entry, source_entities, hass_storage
+):
+    reload_mock = await _migrate_setup(
+        hass,
+        mock_config_entry,
+        hass_storage,
+        _stored(False, ["bedroom", "gone"]),
+        {},
+    )
+    opts = mock_config_entry.options
+    assert opts["climate_central_on"] is False
+    # "gone" has no room any more and is dropped.
+    assert opts["climate_excluded_rooms"] == ["bedroom"]
+    assert reload_mock.call_count == 0
+    assert hass.states.get(CENTRAL).state == "off"
+    assert hass.states.get(BEDROOM).state == "off"
+
+
+async def test_migration_never_overwrites_present_keys(
+    hass, mock_config_entry, source_entities, hass_storage
+):
+    await _migrate_setup(
+        hass,
+        mock_config_entry,
+        hass_storage,
+        _stored(False, ["bedroom"]),
+        {"climate_central_on": True},
+    )
+    opts = mock_config_entry.options
+    assert opts["climate_central_on"] is True
+    assert opts["climate_excluded_rooms"] == ["bedroom"]
+
+    await _migrate_setup(
+        hass,
+        mock_config_entry,
+        hass_storage,
+        _stored(False, ["bedroom"]),
+        {"climate_central_on": True, "climate_excluded_rooms": ["living"]},
+    )
+    assert mock_config_entry.options["climate_excluded_rooms"] == ["living"]
+
+
+async def test_migration_with_an_empty_store_writes_defaults(
+    hass, mock_config_entry, source_entities, hass_storage
+):
+    from unittest.mock import patch
+
+    written: list[tuple[dict, dict]] = []
+    real = hass.config_entries.async_update_entry
+
+    def _spy(entry, **kwargs):
+        if "options" in kwargs:
+            written.append((dict(entry.options), dict(kwargs["options"])))
+        return real(entry, **kwargs)
+
+    with patch.object(hass.config_entries, "async_update_entry", side_effect=_spy):
+        await _migrate_setup(
+            hass, mock_config_entry, hass_storage, RoomBlockState(), {}
+        )
+    opts = mock_config_entry.options
+    assert opts["climate_central_on"] is True
+    assert opts["climate_excluded_rooms"] == []
+    (old, new) = next(w for w in written if "climate_central_on" in w[1])
+    # Only the two climate keys were added; every other option is unchanged.
+    assert {k: v for k, v in new.items() if k in old} == old
+    assert set(new) - set(old) == {"climate_central_on", "climate_excluded_rooms"}
+
+
+async def test_second_setup_writes_nothing_and_reloads_nothing(
+    hass, mock_config_entry, source_entities, hass_storage
+):
+    from unittest.mock import patch
+
+    await _migrate_setup(
+        hass, mock_config_entry, hass_storage, _stored(False, ["bedroom"]), {}
+    )
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    with (
+        patch("custom_components.alpha_ems_manager.async_reload_entry") as reload_mock,
+        patch.object(
+            hass.config_entries,
+            "async_update_entry",
+            wraps=hass.config_entries.async_update_entry,
+        ) as update_mock,
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert reload_mock.call_count == 0
+    migrated = [
+        c
+        for c in update_mock.call_args_list
+        if "climate_central_on" in (c.kwargs.get("options") or {})
+    ]
+    assert migrated == []
+    assert mock_config_entry.options["climate_excluded_rooms"] == ["bedroom"]
