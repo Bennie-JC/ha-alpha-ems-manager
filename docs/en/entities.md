@@ -36,7 +36,9 @@ are not converted.
 they read `unknown`, not `unavailable` — you only see `unavailable` when the integration
 itself is not loaded.
 
-**Diagnostic category.** These 14 internal status sensors are in the Diagnostic category, so Home Assistant lists them in the Diagnostic section of the device page: `battery_owner`, `campaign_starts_today`, `control_state`, `ng_plan_horizon`, `ng_plan_net_cost`, `ng_solve_time`, `ng_active_strategy`, `ng_fallback_reason`, `emergency_weather_warnings`, `emergency_interruptions`, `emergency_reserve_cost`, `emergency_sources`, `measured_load_so_far`, `expected_remaining_load`. Nothing is removed, renamed or disabled, and states and attributes are unchanged. A category you set yourself in the entity registry is kept.
+**Diagnostic category.** These 14 internal status sensors are in the Diagnostic category, so Home Assistant lists them in the Diagnostic section of the device page: `battery_owner`, `campaign_starts_today`, `control_state`, `ng_plan_horizon`, `ng_plan_net_cost`, `ng_solve_time`, `ng_active_strategy`, `ng_fallback_reason`, `emergency_weather_warnings`, `emergency_interruptions`, `emergency_reserve_cost`, `emergency_sources`, `measured_load_so_far`, `expected_remaining_load`. Nothing is removed or renamed, and states and attributes are unchanged. A category you set yourself in the entity registry is kept.
+
+**Disabled by default on new installs (#5322).** Ten of these technical sensors are created disabled on a new install: `emergency_weather_warnings`, `emergency_interruptions`, `emergency_reserve_cost`, `emergency_sources`, `measured_load_so_far`, `expected_remaining_load`, `ng_solve_time`, `forecast_error_trend_load`, `forecast_error_trend_pv` and `outage_shadow_decision`. Existing installs keep them enabled (Home Assistant applies the default only when an entity is first created), and nothing reads their states, so the dashboard, monitoring and diagnostics are unaffected. To see one, open Settings > Devices & services > Alpha EMS > entities, turn on "show disabled entities", select the sensor and enable it.
 
 ---
 
@@ -479,6 +481,8 @@ LP plan and the learned models. No sensor or dashboard card recomputes it.
 
 **Load-flow invariant.** `expected_house_load_today` (whole day) = `measured_load_so_far`
 (measured, EV included) + `expected_remaining_load` (plan from now to midnight).
+On new installs `measured_load_so_far` and `expected_remaining_load` are disabled by default
+(#5322); enable them in the entity registry to see the invariant live.
 
 **House load definitions.** Three sensors describe the house load and carry the same
 scope attributes (`covers`, `includes`, `excludes`, `flexible_kwh`; the two total sensors
@@ -547,6 +551,8 @@ installation gets the entity id `sensor.alpha_ems_base_load_so_far`.
 What the plan still expects from now to midnight; never negative.
 `sensor.alpha_ems_expected_house_load_today` equals `measured_load_so_far` plus
 `expected_remaining_load`.
+
+Disabled by default on new installs (#5322), like `measured_load_so_far`; enable it in the entity registry to see it.
 
 `sensor.alpha_ems_expected_net_import` and `sensor.alpha_ems_expected_net_export` — kWh
 

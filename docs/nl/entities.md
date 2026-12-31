@@ -31,7 +31,9 @@ je dashboard, dan maak je die zelf in de kaart.
 aan gegevens worden ze `unknown`, niet `unavailable` — `unavailable` zie je alleen als de
 integratie zelf niet geladen is.
 
-**Categorie Diagnostisch.** Deze 14 interne statussensoren staan in de categorie Diagnostisch, dus Home Assistant toont ze in het onderdeel Diagnostisch van de apparaatpagina: `battery_owner`, `campaign_starts_today`, `control_state`, `ng_plan_horizon`, `ng_plan_net_cost`, `ng_solve_time`, `ng_active_strategy`, `ng_fallback_reason`, `emergency_weather_warnings`, `emergency_interruptions`, `emergency_reserve_cost`, `emergency_sources`, `measured_load_so_far`, `expected_remaining_load`. Er wordt niets verwijderd, hernoemd of uitgezet, en standen en attributen blijven gelijk. Een categorie die je zelf in het entiteitenregister instelt, blijft behouden.
+**Categorie Diagnostisch.** Deze 14 interne statussensoren staan in de categorie Diagnostisch, dus Home Assistant toont ze in het onderdeel Diagnostisch van de apparaatpagina: `battery_owner`, `campaign_starts_today`, `control_state`, `ng_plan_horizon`, `ng_plan_net_cost`, `ng_solve_time`, `ng_active_strategy`, `ng_fallback_reason`, `emergency_weather_warnings`, `emergency_interruptions`, `emergency_reserve_cost`, `emergency_sources`, `measured_load_so_far`, `expected_remaining_load`. Er wordt niets verwijderd of hernoemd, en standen en attributen blijven gelijk. Een categorie die je zelf in het entiteitenregister instelt, blijft behouden.
+
+**Standaard uitgeschakeld bij nieuwe installaties (#5322).** Tien van deze technische sensoren worden bij een nieuwe installatie uitgeschakeld aangemaakt: `emergency_weather_warnings`, `emergency_interruptions`, `emergency_reserve_cost`, `emergency_sources`, `measured_load_so_far`, `expected_remaining_load`, `ng_solve_time`, `forecast_error_trend_load`, `forecast_error_trend_pv` en `outage_shadow_decision`. Bestaande installaties houden ze ingeschakeld (Home Assistant past de standaardwaarde alleen toe als een entiteit voor het eerst wordt aangemaakt), en niets leest hun standen, dus dashboard, bewaking en diagnostics merken er niets van. Om er een te zien: Instellingen > Apparaten en diensten > Alpha EMS > entiteiten, zet "uitgeschakelde entiteiten tonen" aan, kies de sensor en schakel hem in.
 
 ---
 
@@ -471,6 +473,8 @@ LP-plan en de geleerde modellen. Geen sensor of dashboardkaart rekent die opnieu
 
 **Stroominvariant.** `expected_house_load_today` (hele dag) = `measured_load_so_far`
 (gemeten, inclusief EV) + `expected_remaining_load` (plan van nu tot middernacht).
+Bij nieuwe installaties staan `measured_load_so_far` en `expected_remaining_load` standaard uitgeschakeld
+(#5322); schakel ze in het entiteitenregister in om de invariant live te zien.
 
 **Definities van het huisverbruik.** Drie sensoren beschrijven het huisverbruik en hebben
 dezelfde scope-attributen (`covers`, `includes`, `excludes`, `flexible_kwh`; de twee
@@ -540,6 +544,8 @@ installatie krijgt de entiteit-id `sensor.alpha_ems_base_load_so_far`.
 Wat het plan van nu tot middernacht nog aan verbruik verwacht; nooit negatief.
 `sensor.alpha_ems_expected_house_load_today` is gelijk aan `measured_load_so_far` plus
 `expected_remaining_load`.
+
+Bij nieuwe installaties standaard uitgeschakeld (#5322), net als `measured_load_so_far`; schakel hem in het entiteitenregister in om hem te zien.
 
 `sensor.alpha_ems_expected_net_import` en `sensor.alpha_ems_expected_net_export` — kWh
 

@@ -762,6 +762,7 @@ def _runner_explanation(reserve, source):
     runner = SimpleNamespace(
         tariff_assessment=TariffAssessment(True),
         _emergency=SimpleNamespace(reserve_source=source),
+        _track_floor_minutes=lambda *_a, **_k: None,
     )
     ems_runner.ShadowRunner._set_decision_explanation(
         runner,
@@ -807,6 +808,8 @@ def _explained(
     runner = SimpleNamespace(
         tariff_assessment=TariffAssessment(confirmed),
         _emergency=SimpleNamespace(reserve_source=None),
+        _track_floor_minutes=lambda *_a, **_k: None,
+        _hold_capture_planned_end=lambda *_a, **_k: None,
     )
     ems_runner.ShadowRunner._set_decision_explanation(
         runner,
