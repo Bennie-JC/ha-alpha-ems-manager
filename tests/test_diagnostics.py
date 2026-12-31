@@ -5320,8 +5320,8 @@ def _qh_zero_totals() -> dict:
         "planned_sum_kwh": 0.0,
         "measured_sum_kwh": 0.0,
         "quarters_without_value": 0,
-        "planned_sum_not_a_plan": None,
-        "capacity_reason": "battery_capacity_unknown",
+        "planned_sum_not_a_plan": True,
+        "planned_sum_basis": "rolling_first_rows",
     }
 
 
@@ -5381,7 +5381,7 @@ def _qh_rows() -> list:
     ]
 
 
-def test_quarter_history_window_totals_flag_against_capacity() -> None:
+def test_quarter_history_window_totals_above_capacity_is_not_a_plan() -> None:
     above = _qh_totals(_qh_rows(), 22.8)
     assert above == {
         "quarters": 2,
@@ -5389,19 +5389,32 @@ def test_quarter_history_window_totals_flag_against_capacity() -> None:
         "measured_sum_kwh": -7.0,
         "quarters_without_value": 2,
         "planned_sum_not_a_plan": True,
-        "capacity_reason": None,
+        "planned_sum_basis": "rolling_first_rows",
     }
-    below = _qh_totals(_qh_rows(), 40.0)
-    assert below["planned_sum_not_a_plan"] is False
-    assert below["capacity_reason"] is None
 
 
-def test_quarter_history_window_totals_capacity_unknown() -> None:
+def test_quarter_history_window_totals_below_capacity_is_still_not_a_plan() -> None:
+    rows = [{"planned_battery_kwh": -5.2, "measured_battery_kwh": 0.45}]
+    below = _qh_totals(rows, 40.0)
+    assert below["planned_sum_not_a_plan"] is True
+    assert below["planned_sum_basis"] == "rolling_first_rows"
+    assert below["planned_sum_kwh"] == -5.2
+    assert below["measured_sum_kwh"] == 0.45
+    assert below["quarters"] == 1
+    assert below["quarters_without_value"] == 0
+    assert "capacity_reason" not in below
+
+
+def test_quarter_history_window_totals_unknown_capacity_is_not_a_plan() -> None:
     for capacity in (None, 0, -5.0, "x"):
         totals = _qh_totals(_qh_rows(), capacity)
-        assert totals["planned_sum_not_a_plan"] is None
-        assert totals["capacity_reason"] == "battery_capacity_unknown"
+        assert totals["planned_sum_not_a_plan"] is True
+        assert totals["planned_sum_basis"] == "rolling_first_rows"
+        assert "capacity_reason" not in totals
         assert totals["planned_sum_kwh"] == -30.0
+        assert totals["measured_sum_kwh"] == -7.0
+        assert totals["quarters"] == 2
+        assert totals["quarters_without_value"] == 2
 
 
 def _finance_row(day: str, version: str, cost: float) -> dict:

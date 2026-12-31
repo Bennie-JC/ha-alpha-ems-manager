@@ -571,10 +571,8 @@ _QUARTER_HISTORY_FIELD_NOTES: Final = {
 }
 
 
-def _quarter_window_totals(
-    coordinator: Any, quarters: list[dict[str, Any]]
-) -> dict[str, Any]:
-    """Sum the stored rows and flag whether the planned sum can be one plan."""
+def _quarter_window_totals(quarters: list[dict[str, Any]]) -> dict[str, Any]:
+    """Sum the stored rows; the planned sum is never a plan (rolling first rows)."""
     planned = measured = 0.0
     counted = missing = 0
     for row in quarters:
@@ -588,26 +586,13 @@ def _quarter_window_totals(
         planned += float(p)
         measured += float(m)
         counted += 1
-    capacity = getattr(
-        getattr(coordinator, "config", None), "battery_capacity_kwh", None
-    )
-    flag: bool | None = None
-    reason: str | None = None
-    if (
-        isinstance(capacity, bool)
-        or not isinstance(capacity, (int, float))
-        or not capacity > 0
-    ):
-        reason = "battery_capacity_unknown"
-    else:
-        flag = abs(planned) > float(capacity)
     return {
         "quarters": counted,
         "planned_sum_kwh": round(planned, 3),
         "measured_sum_kwh": round(measured, 3),
         "quarters_without_value": missing,
-        "planned_sum_not_a_plan": flag,
-        "capacity_reason": reason,
+        "planned_sum_not_a_plan": True,
+        "planned_sum_basis": "rolling_first_rows",
     }
 
 
@@ -629,7 +614,7 @@ def _quarter_history_block(coordinator: Any) -> dict[str, Any]:
         "limit": QUARTER_HISTORY_LIMIT,
         "battery_discharge_during_ev_quarters": len(ev_discharge),
         "field_notes": dict(_QUARTER_HISTORY_FIELD_NOTES),
-        "window_totals": _quarter_window_totals(coordinator, quarters),
+        "window_totals": _quarter_window_totals(quarters),
     }
 
 
