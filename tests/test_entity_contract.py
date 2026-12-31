@@ -347,27 +347,6 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": None,
         "icon": None,
     },
-    # #3880: the EV departure time (new platform).
-    "time.alpha_ems_ev_departure_time": {
-        "unique_id_suffix": "ev_departure_time",
-        "entity_category": "config",
-        "name": "Alpha EMS EV departure time",
-        "unit": None,
-        "device_class": None,
-        "state_class": None,
-        "icon": None,
-    },
-    # #3932: the central automatic climate control switch (static; the per-room
-    # auto switches are dynamic and stay out of the contract).
-    "switch.alpha_ems_automatic_climate_control": {
-        "unique_id_suffix": "climate_auto",
-        "entity_category": "config",
-        "name": "Alpha EMS Automatic climate control",
-        "unit": None,
-        "device_class": None,
-        "state_class": None,
-        "icon": None,
-    },
 }
 
 
@@ -425,8 +404,9 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # default battery payback sensor (#2818), 57 -> 60 with the EV target SoC
     # number, the departure time (#3880) and the central climate switch (#3932),
     # 60 -> 61 with the EV status sensor (#3952), 61 -> 60 without the EV target
-    # number (#4264), 60 -> 62 with the net return week and year sensors (#4876).
-    assert len(created) == 62
+    # number (#4264), 60 -> 62 with the net return week and year sensors (#4876),
+    # 62 -> 60 without the climate switch and departure time config entities (#5304).
+    assert len(created) == 60
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
@@ -529,8 +509,6 @@ PHASE_EIGHT_ENTITIES = {
     "sensor.alpha_ems_battery_owner",
     "sensor.alpha_ems_campaign_starts_today",  # #780
     "switch.alpha_ems_ev_charge_now",  # #1009
-    "switch.alpha_ems_automatic_climate_control",  # #3932
-    "time.alpha_ems_ev_departure_time",  # #3880
     "sensor.alpha_ems_ev_decision_reason",  # #1007
     "sensor.alpha_ems_ev_status",  # #3952
     *BETA_THIRTY_SEVEN_ENTITIES,
@@ -649,13 +627,12 @@ def test_no_binary_sensors_or_other_platforms(hass: HomeAssistant) -> None:
     # third platform appearing still fails. The control mode has to be a runtime
     # control rather than a configuration field -- a user stopping the
     # integration should not have to open a dialog to do it.
-    # ``time`` holds the EV departure time (#3880); ``number`` has no entity left.
+    # ``time`` and ``number`` have no entity left (#4264, #5304).
     assert domains == {
         "sensor",
         "select",
         "binary_sensor",
         "switch",
-        "time",
     }
 
 
@@ -919,18 +896,20 @@ def test_ng_registry_metadata(hass: HomeAssistant, key: str) -> None:
     assert state.attributes.get("state_class") == expected["state_class"]
 
 
-async def test_moved_entities_are_configuration_and_controls_are_not(
+async def test_only_control_mode_and_charge_now_are_controls_and_no_config_entities(
     hass: HomeAssistant,
 ) -> None:
-    """#4036: only Control Mode and EV charge now stay without a category."""
+    """#5304: Control Mode and EV charge now stay controls; no CONFIG entity remains."""
     registry = er.async_get(hass)
-    for entity_id in (
-        "switch.alpha_ems_automatic_climate_control",
-        "time.alpha_ems_ev_departure_time",
-    ):
-        assert registry.async_get(entity_id).entity_category == "config", entity_id
     for entity_id in (
         "select.alpha_ems_control_mode",
         "switch.alpha_ems_ev_charge_now",
     ):
         assert registry.async_get(entity_id).entity_category is None, entity_id
+    entry_id = next(iter(hass.config_entries.async_entries(DOMAIN))).entry_id
+    config = [
+        e.entity_id
+        for e in er.async_entries_for_config_entry(registry, entry_id)
+        if e.entity_category == "config"
+    ]
+    assert config == []

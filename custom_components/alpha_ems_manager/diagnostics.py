@@ -105,6 +105,7 @@ from .ems.emergency_reserve.runtime import (
 )
 from .ems.ev.const import CONF_EV_GRID_IMPORT_LIMIT_KW
 from .ems.ev.exit_checks import build_shadow_exit_checks
+from .ems.ev.input_record import summarise as ev_input_summary
 from .ems.ev.plan_compare import start_plan_summary
 from .ems.ev.switch_over import build_switch_over
 from .ems.execution.decision import QuarterDecision, effective_hold_label
@@ -159,6 +160,7 @@ from .ems.insight.battery_inventory_buckets import (
     VALUATION_INVENTORY_AVERAGE_COST,
     VALUATION_STORED_VALUE_RATE,
 )
+from .ems.insight.boiler_cost import BOILER_KINDS
 from .ems.insight.boiler_exit_checks import build_boiler_shadow_exit_checks
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.climate_settlement import settle_room_window
@@ -1302,6 +1304,18 @@ def _boiler_settlement_day(iso: Any, item: Any) -> dict[str, Any]:
     }
 
 
+def _boiler_kwh_by_kind_day(raw: Any) -> dict[str, float | None] | None:
+    """Stored measured boiler kWh by kind of one day; ``None`` for old days."""
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, float | None] = {}
+    for kind in BOILER_KINDS:
+        value = raw.get(kind)
+        ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+        out[kind] = round(value, 4) if ok and math.isfinite(value) else None
+    return out
+
+
 def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
     """Planned against measured boiler energy and cost, last 7 stored days.
 
@@ -1342,7 +1356,11 @@ def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
         for iso in days:
             row = store.get_row(iso) or {}
             item = row.get("boiler_settlement")
-            per_day.append(_boiler_settlement_day(iso, item))
+            day_entry = _boiler_settlement_day(iso, item)
+            day_entry["kwh_by_kind"] = _boiler_kwh_by_kind_day(
+                row.get("boiler_kwh_by_kind")
+            )
+            per_day.append(day_entry)
             if isinstance(item, dict) and item.get("coverage") is not None:
                 covered.append(item)
             elif isinstance(item, dict) and isinstance(item.get("reason"), str):
@@ -5114,8 +5132,11 @@ _QUARTER = timedelta(minutes=15)
 BATTERY_FLOW_REGISTER_MAX_DAYS = 31
 #: Newest entries kept in ``battery_flow_register.unrecorded_quarter_list``.
 BATTERY_FLOW_REGISTER_MAX_UNRECORDED = 48
-#: Code for an allocation entry whose ``reason`` is missing or empty.
-LEGACY_NO_REASON = "legacy_no_reason"
+#: Reader codes for an entry without a stored reason (a stored reason always wins):
+#: ``legacy_record`` when it has neither a ``schema`` nor a ``loss_dc_kwh`` key,
+#: else ``unspecified`` (current format; should not occur, a regression signal).
+LEGACY_RECORD = "legacy_record"
+UNSPECIFIED_REASON = "unspecified"
 
 
 def _battery_flow_register_block(
@@ -5253,11 +5274,10 @@ def _battery_flow_register_block(
                     if isinstance(raw_reason, str)
                     else []
                 )
-                seen[start.astimezone(UTC)] = (
-                    known,
-                    bool(loss_known),
-                    codes or [LEGACY_NO_REASON],
-                )
+                if not codes:
+                    legacy = "schema" not in entry and "loss_dc_kwh" not in entry
+                    codes = [LEGACY_RECORD if legacy else UNSPECIFIED_REASON]
+                seen[start.astimezone(UTC)] = (known, bool(loss_known), codes)
             day += timedelta(days=1)
         if first is None:
             block["reason"] = "no_quarters"
@@ -7234,6 +7254,9 @@ async def async_get_config_entry_diagnostics(
             "cop_status": _cop_status(coordinator),
         }
     report["ev_sessions"] = _ev_sessions_block(coordinator)
+    report["ev_plan_inputs"] = ev_input_summary(
+        getattr(getattr(coordinator, "ems_shadow", None), "ev_input_days", None)
+    )
     learned = getattr(coordinator, "ems_learned", None)
     gate = read_gate(learned) if isinstance(learned, LearnedState) else None
     if gate is not None:

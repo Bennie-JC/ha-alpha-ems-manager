@@ -3246,11 +3246,9 @@ async def test_options_advanced_planner_cap_option_serialises_and_submits(
         DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
     )
 
-    assert DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER is False
-    # A fresh entry has the option off (nothing switched it on).
-    assert not setup_integration.options.get(
-        "planner_cap_rows_on_achievable_power", False
-    )
+    assert DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER is True
+    # A fresh entry has the option on (new default, #5234).
+    assert setup_integration.options.get("planner_cap_rows_on_achievable_power", True)
     hass.config_entries.async_update_entry(
         setup_integration, options={**setup_integration.options, **stored}
     )
@@ -3262,7 +3260,7 @@ async def test_options_advanced_planner_cap_option_serialises_and_submits(
     field = next(
         f for f in fields if f["name"] == "planner_cap_rows_on_achievable_power"
     )
-    expected = stored.get("planner_cap_rows_on_achievable_power") is True
+    expected = stored.get("planner_cap_rows_on_achievable_power", True) is True
     assert field["default"] is expected
     result = await hass.config_entries.options.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY

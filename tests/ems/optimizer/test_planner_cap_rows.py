@@ -160,3 +160,21 @@ def test_runner_builds_tables_with_the_option_on_and_the_band_applies() -> None:
     # table always has every band, at least the configured limit.
     assert set(table) == {0.0, 50.0, 70.0, 80.0, 90.0, 95.0}
     assert all(0 < kw <= 10.0 for kw in table.values())
+
+
+def test_5234_replay_cap_on_is_not_worse_than_off() -> None:
+    # Benchmark evidence behind the default flip: scripts/benchmark_cap_rows_replay.py.
+    import importlib.util
+    from pathlib import Path
+
+    path = (
+        Path(__file__).resolve().parents[3] / "scripts" / "benchmark_cap_rows_replay.py"
+    )
+    spec = importlib.util.spec_from_file_location("bench_cap_replay", path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    for soc in (55, 69, 85):
+        off, on = mod.execute(soc, 0.3, False), mod.execute(soc, 0.3, True)
+        assert off["above"] > 0 and on["above"] == 0
+        assert on["cost_incl_wear"] <= off["cost_incl_wear"] + 1e-9

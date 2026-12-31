@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **55 sensors, two binary sensors, one select, one time and two switches** — 61 in total, plus up to three optional expectation sensors, the tariffs updated sensor (only when your contract can ever get an automatically confirmed period), the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning) and the destination explanation sensor (only with the EV shadow joint solve option).
+**In one sentence:** Alpha EMS creates **55 sensors, two binary sensors, one select and one switch** — 59 in total, plus up to three optional expectation sensors, the tariffs updated sensor (only when your contract can ever get an automatically confirmed period), the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning) and the destination explanation sensor (only with the EV shadow joint solve option).
 
-<!-- entity-count: 61 -->
+<!-- entity-count: 59 -->
 
 ## Why this matters
 
@@ -677,19 +677,6 @@ for its sources and attributes.
 
 ---
 
-## EV departure time
-
-`time.alpha_ems_ev_departure_time` — the default EV departure time.
-
-It mirrors the option of the same name (`ev_departure_time`) and writes
-through the options update, so the options form shows the new value and the entry reloads
-once. They are not part of the sensor count above. The target is refused when it would
-break the form's rule (minimum SoC <= target <= charge limit). Both are configuration
-entities (entity category `config`), so they are not on the controls card; the EV options page
-edits the same two values.
-
----
-
 ## EV charge-now switch
 
 `switch.alpha_ems_ev_charge_now` — turns on a manual "charge now"
@@ -709,20 +696,21 @@ authorization at the deadline) or `status_unavailable`.
 
 ---
 
-## Climate auto switches
+## Removed configuration entities
 
-`switch.alpha_ems_automatic_climate_control` is the central switch for automatic climate
-control; off blocks every room. Each configured room also gets an auto switch
-(`switch.alpha_ems_<room>_auto_control`, unique id `<entry_id>_room_auto_<room_id>`); off
-excludes that room, and turning it on lifts the exclusion again. Both are stored and kept
-across restarts, and manual use of the airco stays possible. They have no effect on the
-battery, boiler or EV plan. A room that is removed in the options loses its switch after the
-reload. Only the central switch is part of the fixed entity set; the room switches depend on
-the configured rooms. All of them are configuration entities (entity category `config`), not
-controls. The options menu has a Climate automation page with the same values: a central
-switch and a multi-select of the rooms in automatic control. Saving it updates the running
-state, the stored state and the switches together; it never enables live airco control. A room
-without a name is shown by the friendly name of its airco, else by its room id.
+The settings that used to be duplicated as configuration entities live only in the options
+now, so these entities no longer exist and their registry entries are removed on the next
+start:
+
+| Removed entity | Unique id | Where the setting lives now |
+| --- | --- | --- |
+| `switch.alpha_ems_automatic_climate_control` | `<entry_id>_climate_auto` | Options, Climate automation page (`climate_central_on`) |
+| `switch.alpha_ems_<room>_auto_control` (one per airco) | `<entry_id>_room_auto_<room_id>` | Options, Climate automation page (`climate_excluded_rooms`) |
+| `time.alpha_ems_ev_departure_time` | `<entry_id>_ev_departure_time` | Options, EV page (`ev_departure_time`) |
+
+Update dashboards and automations that used them. The Climate automation page saves the
+running state and the stored state together and never enables live airco control. A manual
+block and the observer are not affected.
 
 ---
 
@@ -906,8 +894,8 @@ raised.
 
 ## Control
 
-The controls are Control Mode and the EV charge-now switch. The climate switches, the EV target
-state of charge and the EV departure time are configuration.
+The controls are Control Mode and the EV charge-now switch. The climate settings, the EV target
+state of charge and the EV departure time are options (see *Removed configuration entities*).
 
 ### Control Mode
 
