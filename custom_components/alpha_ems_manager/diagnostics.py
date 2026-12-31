@@ -4231,7 +4231,8 @@ def _planned_cost_diagnosis(
     is then a possible reason). ``missing_input`` names the missing input of a day
     without a value (``None`` otherwise), ``issued_failure_reason`` the stored
     failure reason of the issued step (``None`` when none) and ``previous_reason``
-    the reason kept by the repair pass, when present. Read-only; changes no stored figure.
+    the reason kept by the repair pass, when present.
+    Read-only; changes no stored figure.
     """
     per_day: list[dict[str, Any]] = []
     counts: dict[str, int] = {}
