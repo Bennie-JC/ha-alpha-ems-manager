@@ -37,7 +37,7 @@ OPTIONS = {"control_horizon_minutes": 35, "custom": [1, 2]}
 
 
 def _opts(entry):
-    """Options without the backup marker and the add-only 2.9 and 2.17 keys."""
+    """Options without the backup marker and the add-only 2.9, 2.17 and 2.18 keys."""
     return {
         k: v
         for k, v in entry.options.items()
@@ -48,6 +48,7 @@ def _opts(entry):
             "ev_control_stage",
             "inverter_ac_max_kw",
             "inverter_model",
+            "boiler_comfort_c",
         )
         and not k.startswith("permit_")
     }
@@ -79,7 +80,7 @@ def _entry(hass, *, version=2, minor=1, data=None, options=None):
 
 def test_versions_are_declared() -> None:
     assert CONFIG_ENTRY_VERSION == 2
-    assert CONFIG_ENTRY_MINOR_VERSION == 17
+    assert CONFIG_ENTRY_MINOR_VERSION == 18
     # A constant bump without a migration step (or a step without a bump) fails.
     assert max(minor for _, minor in _MINOR_STEPS) + 1 == CONFIG_ENTRY_MINOR_VERSION
     assert AlphaEmsConfigFlow.VERSION == 2
