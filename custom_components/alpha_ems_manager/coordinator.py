@@ -4253,9 +4253,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ems_issued_challenger: dict[datetime, float] = {}
         self._ems_issued_champion: dict[datetime, float] = {}
         # Process start (UTC) and the scored (champion, actual_base) quarters
-        # since then: in memory only, for load_forecast_metric.since_install.
+        # from the fixed since-install start; the ring is restored once from the
+        # runtime store (load_forecast_metric.since_install, diagnostics only).
         self._ems_started_at: datetime = datetime.now(UTC)
         self._ems_since_install: dict[datetime, tuple[float, float]] = {}
+        self._ems_since_install_restored: bool = False
         # Same champion on the legacy basis (flex roles not subtracted): the
         # intraday correction keeps scaling on it so the LP series is unchanged.
         self._ems_issued_champion_legacy: dict[datetime, float] = {}
