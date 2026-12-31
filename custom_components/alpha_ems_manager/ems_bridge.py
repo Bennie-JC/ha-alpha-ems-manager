@@ -188,6 +188,8 @@ class BoilerInputs:
     above_band_factor: float | None = None
     # Steps heated by the resistive element (efficiency 1.0); empty = none.
     element_steps: frozenset[int] = frozenset()
+    # Explicit comfort target; ``None`` (also the derived default) = plain band.
+    t_comfort_c: float | None = None
 
 
 @dataclass(frozen=True)
@@ -1321,6 +1323,8 @@ def _boiler_load(boiler: BoilerInputs | None, steps: int) -> BoilerBufferLoad | 
         if boiler.above_band_factor is None
         else {"above_band_factor": boiler.above_band_factor}
     )
+    if boiler.t_comfort_c is not None:
+        extra = {**extra, "t_comfort_c": boiler.t_comfort_c}
     # A deadline beyond the problem horizon is no constraint (same rule as
     # ``legionella_by_step()``); element steps past the horizon are irrelevant.
     by = boiler.legionella_by_step

@@ -134,3 +134,33 @@ async def test_night_plan_identical_after_a_boiler_form_submit(
     assert np.array_equal(before.soc_kwh, after.soc_kwh)
     assert before.emergency_floor_kwh == after.emergency_floor_kwh
     assert before.physical_floor_kwh == after.physical_floor_kwh
+
+
+def test_night_plan_identical_with_explicit_comfort_boiler_load() -> None:
+    """Mode: shadow. The boiler comfort LP (#5455) never enters the night plan."""
+    from custom_components.alpha_ems_manager.ems.assets import BoilerBufferLoad
+
+    wear = _wear({}).eur_per_dc_kwh
+    before = build_and_solve(_night_problem(wear))
+    load = BoilerBufferLoad(
+        steps=4,
+        step_hours=0.25,
+        power_max_kw=2.0,
+        volume_l=200.0,
+        t_min_c=40.0,
+        t_max_c=60.0,
+        start_temp_c=50.0,
+        loss_per_step=0.004,
+        t_amb_c=(20.0,) * 4,
+        draw_kwh_th=(0.0,) * 4,
+        legionella_min_c=60.0,
+        legionella_by_step=None,
+        t_comfort_c=52.0,
+    )
+    assert load.t_comfort_c == 52.0
+    after = build_and_solve(_night_problem(wear))
+    assert float(before.charge_ac_kwh.sum()) > 0.0
+    assert np.array_equal(before.charge_ac_kwh, after.charge_ac_kwh)
+    assert np.array_equal(before.discharge_ac_kwh, after.discharge_ac_kwh)
+    assert np.array_equal(before.soc_kwh, after.soc_kwh)
+    assert before.emergency_floor_kwh == after.emergency_floor_kwh
