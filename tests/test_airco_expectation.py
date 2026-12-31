@@ -288,7 +288,40 @@ def test_no_weather_entity_is_reported(monkeypatch) -> None:
         "temperature_correction": "off",
         "temperature_correction_reason": "no_weather_entity",
     }
-    assert TODAY.attributes_fn(c)["reason"] == "no_temperature_forecast"
+    attrs = TODAY.attributes_fn(c)
+    assert attrs["reason"] == "no_temperature_forecast"
+    assert attrs["display_reason"] == "no_temperature_forecast"
+
+
+def test_failed_forecast_keeps_no_temperature_forecast_displayed(monkeypatch) -> None:
+    _stub_addback(monkeypatch, (2.0, {NOW.date(): 5.0}, {}))
+    c = _with_heating(
+        _coordinator(_records(20), options=WEATHER), {"status": "ok", "days": 20}
+    )
+    attrs = TODAY.attributes_fn(c)
+    assert attrs["temperature_correction_reason"] == "no_forecast_available"
+    assert attrs["reason"] == "no_temperature_forecast"
+    assert attrs["display_reason"] == "no_temperature_forecast"
+
+
+def test_no_slope_displays_the_heating_fit_reason(monkeypatch) -> None:
+    _stub_addback(monkeypatch, (0.0, {}, {}))
+    c = _with_heating(
+        _coordinator(_records(20), options=WEATHER),
+        {"status": "no_slope", "days": 20},
+    )
+    attrs = TODAY.attributes_fn(c)
+    assert attrs["reason"] == "no_temperature_forecast"
+    assert attrs["display_reason"] == "heating_fit_no_slope"
+
+
+def test_insufficient_history_display_reason_equals_reason(monkeypatch) -> None:
+    _stub_addback(monkeypatch, (0.0, {}, {}))
+    c = _with_heating(
+        _coordinator(_records(5), options=WEATHER),
+        {"status": "too_few_days", "days": 5},
+    )
+    assert TODAY.attributes_fn(c)["display_reason"] == "insufficient_history"
 
 
 def test_too_few_days_shows_days_and_required(monkeypatch) -> None:
@@ -302,6 +335,7 @@ def test_too_few_days_shows_days_and_required(monkeypatch) -> None:
         assert attrs["temperature_days"] == 13
         assert attrs["temperature_days_required"] == 14
         assert attrs["reason"] == "no_temperature_forecast"
+        assert attrs["display_reason"] == "heating_fit_too_few_days"
         assert attrs["source"] == "history"
     assert TOMORROW.value_fn(c) == pytest.approx(9.6)  # flat value kept
 
