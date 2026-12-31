@@ -13,6 +13,7 @@ from typing import Any
 
 from custom_components.alpha_ems_manager import storage_migration as sm
 from custom_components.alpha_ems_manager.const import (
+    DECISION_DAY_STORAGE_KEY,
     EMS_STORAGE_KEY,
     FORECAST_INDEX_KEY_TEMPLATE,
     FORECAST_MONTH_KEY_TEMPLATE,
@@ -59,6 +60,13 @@ def learned_documents(entry_id: str) -> dict[str, dict[str, Any]]:
             },
             "pv": {"scale": 0.9, "samples": 40},
             "battery": {"round_trip": 0.9, "samples": 30},
+            # Bias evidence: 96 invented ``[actual, forecast]`` quarters per
+            # component, enough to leave the neutral band.
+            "component_bias": {
+                "base": [[1.5, 1.0]] * 96,
+                "heating": [[0.5, 0.5]] * 96,
+                "boiler": [[1.25, 1.0]] * 96,
+            },
             load_models.DEVICE_DEMAND_KEY: {
                 "heat_pump": {
                     "kwh_per_day": 8.0,
@@ -160,6 +168,22 @@ def learned_documents(entry_id: str) -> dict[str, dict[str, Any]]:
         {"days": {DAY: {"load_kwh": [0.5, 1.0]}}},
     )
     add(sm.LEARNED_CARRY_KEY.format(**k), 1, {"carried": {"load_bias": 0.5}})
+    # A schema-4 decision-day row of a previous release: no gap_counts, no
+    # error_register. Invented values.
+    add(
+        DECISION_DAY_STORAGE_KEY.format(**k),
+        1,
+        {
+            "days": {
+                DAY: {
+                    "date": DAY,
+                    "schema": 4,
+                    "cycles": 2.0,
+                    "reasons": {"a": "b"},
+                }
+            }
+        },
+    )
     return docs
 
 
