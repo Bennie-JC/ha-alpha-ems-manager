@@ -214,10 +214,11 @@ class LegionellaTracker:
     below 60 C for longer than ``LEGIONELLA_CLOSE_GRACE`` (time below 60 C is
     not counted). It counts only with a peak of at least 61 C (``min_peak_c``;
     both thresholds default to these values and may be learned lower), some
-    sample with power above zero and at least 30 min above 60 C. ``last_cycle`` is the run
-    start. Only the last cycle, its peak and the window list (each window with an
-    optional ``planned_by_ems``, absent when unknown) persist; an
-    open run is forgotten on restart. Nothing is written to a device.
+    sample with power above zero and at least 30 min above 60 C. ``last_cycle``
+    is the run start. Only the last cycle, its peak, the window list (each
+    window with an optional ``planned_by_ems``, absent when unknown) and, when
+    set, the thresholds persist; an open run is forgotten on restart. Nothing
+    is written to a device.
     """
 
     def __init__(

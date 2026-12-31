@@ -81,7 +81,7 @@ def test_night_plan_unchanged_with_default_legionella_thresholds() -> None:
     t0 = datetime(2026, 12, 1, 3, tzinfo=UTC)
     for minute in range(0, 50, 5):
         tracker.observe(t0 + timedelta(minutes=minute), 62.0, 2000.0, None)
-    for minute in (55, 65):
+    for minute in (55, 70):
         tracker.observe(t0 + timedelta(minutes=minute), 45.0, 0.0, None)
     assert tracker.to_dict()["peak_c"] == 62.0
     after = _plan_and_writes(coord)
