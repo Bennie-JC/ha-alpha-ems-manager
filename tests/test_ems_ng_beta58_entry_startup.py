@@ -274,6 +274,11 @@ async def _assert_intact(
     ids = _entity_ids(hass, entry)
     assert set(BETA58_ENTITY_IDS) <= set(ids)
     for entity_id in BETA58_ENTITY_IDS:
+        if entity_id == "sensor.test_ems_economic_value":
+            # Disabled by default as a duplicate (#5314): kept in the registry
+            # (asserted above), without a state.
+            assert hass.states.get(entity_id) is None
+            continue
         assert hass.states.get(entity_id) is not None
 
     # The learned data in memory equals the planted data.
