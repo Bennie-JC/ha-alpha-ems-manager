@@ -142,6 +142,9 @@ REPAIRABLE_PLANNED_COST_REASONS = (
     "no_issued_plan",
     "issued_coverage_below_min",
 )
+# Reasons (``None`` = no reason stored) that ``complete_planned_cost`` replaces
+# without the repair pass; a row open only on these is completed at startup.
+OPEN_PLANNED_COST_REASONS = (None, "no_input", "regret_not_stored")
 PLANNED_COST_PREVIOUS_KEY = "planned_net_cost_eur_previous"
 
 
@@ -559,9 +562,7 @@ class FinanceDayStore:
             row["planned_net_cost_eur"] = float(value)
             reasons.pop("planned_net_cost_eur", None)
         elif reason and reasons.get("planned_net_cost_eur") in (
-            None,
-            "no_input",
-            "regret_not_stored",
+            *OPEN_PLANNED_COST_REASONS,
             *(REPAIRABLE_PLANNED_COST_REASONS if repair else ()),
         ):
             if reasons.get("planned_net_cost_eur") == reason:
