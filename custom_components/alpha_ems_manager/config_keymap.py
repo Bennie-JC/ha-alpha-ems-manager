@@ -208,6 +208,8 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "write_budget_constraint",
         "planner_cap_rows_on_achievable_power",
         "quarter_handover_continues",
+        "climate_central_on",
+        "climate_excluded_rooms",
         "planned_action_follows_model",
         "quarter_start_same_tick",
         "serialize_control_writes",
