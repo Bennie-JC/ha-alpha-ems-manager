@@ -72,3 +72,18 @@ def test_battery_plan_equal_before_and_after_fix_register() -> None:
     assert np.array_equal(before.charge_ac_kwh, after.charge_ac_kwh)
     assert np.array_equal(before.discharge_ac_kwh, after.discharge_ac_kwh)
     assert np.array_equal(before.soc_kwh, after.soc_kwh)
+
+
+def test_battery_plan_equal_with_charge_while_plan_hold_days() -> None:
+    before = build_and_solve(_night_problem(0.05))
+    days = [
+        FinanceDay(date=f"2026-12-{n:02d}", missed_execution_eur=0.9) for n in (29, 30)
+    ]
+    out = recurring_faults(days, hold_charge_by_day={"2026-12-29": 1, "2026-12-30": 2})
+    unclassified = next(c for c in out["causes"] if c["cause"] == "unclassified")
+    assert unclassified["reason_codes"] == {"charge_while_plan_hold": 2}
+    after = build_and_solve(_night_problem(0.05))
+    assert np.array_equal(before.charge_ac_kwh, after.charge_ac_kwh)
+    assert np.array_equal(before.discharge_ac_kwh, after.discharge_ac_kwh)
+    assert np.array_equal(before.soc_kwh, after.soc_kwh)
+    assert before.emergency_floor_kwh == after.emergency_floor_kwh

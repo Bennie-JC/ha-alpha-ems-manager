@@ -5814,6 +5814,53 @@ def test_diagnostics_finance_days_recurring_faults() -> None:
     assert empty["recurring_faults"]["reason"]
 
 
+def test_diagnostics_finance_days_hold_charge_from_evidence_store() -> None:
+    """The evidence store feeds the reason code; a raising store keeps the old one."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    rows = [
+        {**_finance_row(d, "v1", 1.0), "missed_execution_eur": 0.9}
+        for d in ("2026-12-09", "2026-12-10")
+    ]
+    sections = {
+        "quarter_history": {
+            "quarters": {
+                "04:30": {"planned_action": "hold", "measured_battery_kwh": 0.51}
+            }
+        }
+    }
+
+    class _Evidence:
+        def __init__(self, fail=False):
+            self.fail = fail
+            self.calls = []
+
+        def get_day(self, day):
+            self.calls.append(day)
+            if self.fail:
+                raise RuntimeError("boom")
+            return sections if day == "2026-12-10" else None
+
+    def codes(evidence):
+        block = _finance_days_block(
+            SimpleNamespace(
+                finance_day_store=_FakeFinanceStore(rows), evidence_store=evidence
+            )
+        )
+        return next(
+            c
+            for c in block["recurring_faults"]["causes"]
+            if c["cause"] == "unclassified"
+        )["reason_codes"]
+
+    ev = _Evidence()
+    assert codes(ev) == {"charge_while_plan_hold": 1, "no_cause_recorded": 1}
+    assert set(ev.calls) == {"2026-12-09", "2026-12-10"}
+    assert codes(_Evidence(fail=True)) == {"no_cause_recorded": 2}
+
+
 def test_diagnostics_finance_days_lists_the_day_flow_fields() -> None:
     """The stored day flows pass through the finance_days rows verbatim."""
     from types import SimpleNamespace
