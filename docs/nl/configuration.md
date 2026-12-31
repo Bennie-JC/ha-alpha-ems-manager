@@ -789,6 +789,17 @@ Eerlijke beperking: een terugkijkvenster met minder dan `MIN_OBSERVATIONS_PER_WI
 
 De kwaliteitsteller (`baseline_valid_count`, `baseline_total_kwh`) blijft in beide standen alleen-EV. Er wordt niets naar de omvormer geschreven.
 
+### Externe-installatiekwartieren overslaan (`learning_skip_external`)
+
+**Standaard: uit** (`DEFAULT_LEARNING_SKIP_EXTERNAL = False`). Geavanceerde opties.
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: elke gesloten dag is leerbewijs. Het diagnostiekblok `bias_evidence.external_quarters` telt alleen de dagen en kwartieren die overgeslagen zouden zijn. |
+| **AAN** | Een dag met minstens één kwartier met de tag `external_installation` (verstoord door een herstart, installatie, update of herlaad) wordt door de leerders en de modelfoutstatistieken overgeslagen, en de diagnostiek telt hem. |
+
+Alleen de keuze van het leerbewijs verandert. Er wordt niets naar de omvormer geschreven en het plan blijft ongewijzigd. De gemiste EUR van zulke kwartieren blijft in een eigen `external_installation`-cijfer en zit niet in het totaal van uitvoeringsfouten.
+
 ### Boilertrek gelijk aan de LP (`boiler_draw_lp_consistent`)
 
 **Standaard: aan.** Geavanceerde opties. Een ontbrekende sleutel telt als aan; alleen een expliciete uit herstelt het oude gedrag.

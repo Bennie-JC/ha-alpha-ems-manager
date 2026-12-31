@@ -559,6 +559,14 @@ FAULT_CAUSES = (
 REASON_SPLIT_UNAVAILABLE = "split_unavailable"
 
 
+def is_external(quarter: Any) -> bool:
+    """Whether a stored quarter entry carries the ``external_installation`` tag.
+
+    Pure; only the exact flag ``True`` counts, anything else is False.
+    """
+    return isinstance(quarter, Mapping) and quarter.get(EXTERNAL_INSTALLATION) is True
+
+
 def _clean_causes(raw: Any) -> dict[str, float]:
     """Only known cause codes with finite values; anything else is dropped."""
     if not isinstance(raw, Mapping):
