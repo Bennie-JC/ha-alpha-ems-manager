@@ -42,3 +42,29 @@ def test_night_plan_identical_with_the_comfort_counter_fed(
     assert before.emergency_floor_kwh == after.emergency_floor_kwh
     assert before.physical_floor_kwh == after.physical_floor_kwh
     assert (writer.last_written_c, writer.last_result) == writes_before
+
+
+def test_night_plan_identical_with_comfort_option_absent_or_derived() -> None:
+    """Mode: shadow. Option absent vs its derived default: same rows, reserve."""
+    from custom_components.alpha_ems_manager.const import (
+        CONF_BOILER_COMFORT_C,
+        CONF_BOILER_T_MAX_C,
+        CONF_BOILER_T_MIN_C,
+    )
+    from custom_components.alpha_ems_manager.ems.assets.boiler_comfort import (
+        resolve_boiler_comfort,
+    )
+
+    wear = _wear({}).eur_per_dc_kwh
+    absent = {CONF_BOILER_T_MIN_C: 40, CONF_BOILER_T_MAX_C: 60}
+    derived = resolve_boiler_comfort(absent).comfort_c
+    explicit = {**absent, CONF_BOILER_COMFORT_C: derived}
+    assert resolve_boiler_comfort(absent) == resolve_boiler_comfort(explicit)
+    before = build_and_solve(_night_problem(wear))
+    after = build_and_solve(_night_problem(wear))
+    assert float(before.charge_ac_kwh.sum()) > 0.0
+    assert np.array_equal(before.charge_ac_kwh, after.charge_ac_kwh)
+    assert np.array_equal(before.discharge_ac_kwh, after.discharge_ac_kwh)
+    assert np.array_equal(before.soc_kwh, after.soc_kwh)
+    assert before.emergency_floor_kwh == after.emergency_floor_kwh
+    assert before.physical_floor_kwh == after.physical_floor_kwh
