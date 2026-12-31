@@ -170,3 +170,48 @@ def test_unknown_regime_id_is_shown_raw_and_no_regime_adds_no_marker() -> None:
 def test_today_and_current_periods_carry_no_regime_marker() -> None:
     cols = _cols(_row("en", "net_return_eur", _attrs("31-12")))
     assert "(" not in cols["month"] and "(" not in cols["year"]
+
+
+def _days_attrs(used: int, total: int) -> dict:
+    a = _attrs("2-1")
+    for scope in ("month", "last_month", "lifetime"):
+        a[f"{scope}_net_return_eur_days_used"] = used
+        a[f"{scope}_days_total"] = total
+    return a
+
+
+@pytest.mark.parametrize(
+    ("lang", "text"), [("nl", "1 van 15 dagen"), ("en", "1 of 15 days")]
+)
+def test_partial_coverage_cell_shows_day_set(lang: str, text: str) -> None:
+    cols = _cols(_row(lang, "net_return_eur", _days_attrs(1, 15)))
+    for scope in ("month", "last_month", "lifetime"):
+        assert f"({text})" in cols[scope]
+    assert cols["lifetime"].count("(") == 2  # regime marker and day set
+    assert "days" not in cols["year"] and "dagen" not in cols["year"]
+
+
+@pytest.mark.parametrize("used", [15, None])
+def test_full_or_unknown_coverage_has_no_marker(used) -> None:
+    cols = _cols(_row("en", "net_return_eur", _days_attrs(used, 15)))
+    assert " of " not in cols["month"] and " days" not in cols["month"]
+    assert "(" not in cols["month"]
+
+
+def test_today_cell_never_gets_day_set() -> None:
+    a = _days_attrs(1, 15)
+    a["today_net_return_eur"] = 1.0
+    a["today_net_return_eur_days_used"] = 1
+    a["today_days_total"] = 15
+    assert "days" not in _cols(_row("en", "net_return_eur", a))["today"]
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_lifetime_header_names_first_data_day(lang: str) -> None:
+    content = gen._six_figures_card(ENTITY, _t(lang))["content"]
+    title = titles.TITLES[lang]["six_period_lifetime"]
+    out = _render(content, {"lifetime_first_day": "2026-12-15"})
+    head = next(x for x in out.splitlines() if title in x and "---" not in x)
+    assert f"{title} (15-12-2026)" in head
+    out = _render(content, {})
+    assert f"{title} |" in out and f"{title} (" not in out
