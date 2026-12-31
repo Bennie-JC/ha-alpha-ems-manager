@@ -1535,6 +1535,32 @@ def _remember_intraday(
     store[start] = (actual, forecast)
 
 
+#: Quarters kept for ``load_forecast_metric.since_install`` (7 days).
+SINCE_INSTALL_MAX_QUARTERS = 672
+
+
+def _remember_since_install(coord: Any, start: datetime, actual: float) -> None:
+    """Keep ``(champion, actual_base)`` per scored quarter in memory; never raises.
+
+    Called ahead of the flex branch of ``teach_load`` so flex and non-flex
+    installs both fill it. Not persisted; read-only on the scoring state.
+    """
+    try:
+        champion = getattr(coord, "_ems_issued_champion", {}).get(start)
+        if champion is None:
+            return
+        ring = getattr(coord, "_ems_since_install", None)
+        if ring is None:
+            ring = coord._ems_since_install = {}
+        ring[start] = (float(champion), float(actual))
+        while len(ring) > SINCE_INSTALL_MAX_QUARTERS:
+            del ring[min(ring)]
+    except Exception as err:
+        _LOGGER.debug(
+            "since-install ring update failed (%s: %s)", type(err).__name__, err
+        )
+
+
 def teach_load(
     coord: Any,
     result: Any,
@@ -1576,6 +1602,7 @@ def teach_load(
             "EMS load learner update failed (%s: %s)", type(err).__name__, err
         )
         return
+    _remember_since_install(coord, result.start_utc, actual)
     try:
         if flex:
             # Base-load champion into the trend only: no gate, no bias.

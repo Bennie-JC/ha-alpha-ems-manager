@@ -9,7 +9,7 @@ stored and nothing feeds a control decision.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from math import isfinite
 from statistics import median
 from typing import Any
@@ -366,6 +366,55 @@ def _num(value: Any) -> float | None:
 
 
 SHADOW_MAX_ROWS = 7
+
+#: Quarters (6 h) from which ``since_install`` reports ``ok``.
+SINCE_INSTALL_MIN_QUARTERS = 24
+
+
+def build_since_install(
+    rows: Mapping[Any, tuple[float, float]] | None,
+    installed_version: str | None,
+    started_at: Any,
+) -> dict[str, Any]:
+    """Champion figures of the quarters issued at or after ``started_at``.
+
+    ``rows`` maps a quarter start (UTC) to ``(champion, actual_base)``.
+    """
+    out: dict[str, Any] = {
+        "installed_version": installed_version,
+        "started_at": None,
+        "quarters": None,
+        "bias_pct": None,
+        "mae_kwh": None,
+        "mae_pct_of_mean": None,
+        "status": "unknown",
+    }
+    if not isinstance(started_at, datetime):
+        return out
+    out["started_at"] = started_at.isoformat()
+    pairs = []
+    for start, pair in (rows or {}).items():
+        try:
+            if start < started_at:
+                continue
+            champion, actual = _num(pair[0]), _num(pair[1])
+        except (TypeError, IndexError, KeyError):
+            continue
+        if champion is not None and actual is not None:
+            pairs.append((champion, actual))
+    n = len(pairs)
+    out["quarters"] = n
+    out["status"] = "ok" if n >= SINCE_INSTALL_MIN_QUARTERS else "insufficient"
+    if n:
+        actual_sum = sum(a for _, a in pairs)
+        mae = sum(abs(c - a) for c, a in pairs) / n
+        out["mae_kwh"] = round(mae, 4)
+        if actual_sum > 0:
+            out["bias_pct"] = round(
+                100 * (sum(c for c, _ in pairs) - actual_sum) / actual_sum, 2
+            )
+            out["mae_pct_of_mean"] = round(100 * mae / (actual_sum / n), 2)
+    return out
 
 
 def _series_figures(pairs: list[tuple[float, float]]) -> dict[str, Any]:

@@ -104,6 +104,7 @@ from .const import (
     DEFAULT_AIRCO_POWER_MAX_KW,
     DEFAULT_ALLOW_GRID_CHARGING,
     DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+    DEFAULT_BOILER_DRAW_LP_CONSISTENT,
     DEFAULT_BOILER_POWER_MAX_KW,
     DEFAULT_BOILER_T_MAX_C,
     DEFAULT_BOILER_T_MIN_C,
@@ -768,6 +769,83 @@ def _measured_boiler_day_kwh(coordinator: Any, now: datetime) -> list[float]:
         return []
 
 
+@dataclass(frozen=True)
+class BoilerDrawDetail:
+    """Thermal draw with its basis and the electric figure it came from."""
+
+    draw_th: float
+    source: str
+    days: int
+    #: Measured/learned electric kWh per day, ``None`` for the ``default`` source.
+    kwh_el: float | None
+    #: ``lp_consistent`` or ``reference_cop``.
+    conversion: str
+    #: Thermal kWh per electric kWh used for the conversion.
+    factor: float
+    #: Standing loss of the tank (kWh thermal per day) taken off the draw.
+    loss_th_day: float = 0.0
+
+
+def _boiler_lp_thermal_factor(coordinator: Any, volume: float) -> float | None:
+    """Thermal kWh per electric kWh the LP uses, ``None`` without a learned rate.
+
+    Same formula as ``ems/assets/boiler_buffer.py``: ``volume * WATER_KWH_PER_L_K
+    / heat_kwh_el_per_k``.
+    """
+    rate = _learned_boiler_thermal(coordinator)[0]
+    if rate is None or rate <= 0 or volume <= 0:
+        return None
+    return (volume * WATER_KWH_PER_L_K) / rate
+
+
+def _boiler_draw_detail(
+    coordinator: Any,
+    t_min: float,
+    t_max: float,
+    volume: float,
+    now: datetime | None = None,
+) -> BoilerDrawDetail:
+    """Thermal draw per day with its basis (see ``_boiler_draw_estimate``)."""
+    learned = getattr(getattr(coordinator, "ems_learned", None), "extra", None)
+    entry = learned.get("device_demand") if isinstance(learned, dict) else None
+    boiler = entry.get("boiler") if isinstance(entry, dict) else None
+    boiler = boiler if isinstance(boiler, dict) else {}
+    config = getattr(coordinator, "config", None)
+    resolved = resolve_device_demand(
+        "boiler",
+        getattr(config, "boiler_kwh_day_override", None),
+        boiler.get("kwh_per_day"),
+        boiler.get("confidence"),
+    )
+    kwh_el, source, days = resolved.value, resolved.source, 0
+    cop_ref = cop_heating(BOILER_AMBIENT_C, DEFAULT_COP_HEATING)
+    if source not in (SOURCE_OVERRIDE, SOURCE_LEARNED):
+        measured = _measured_boiler_day_kwh(coordinator, now or dt_util.utcnow())
+        if not measured:
+            return BoilerDrawDetail(
+                BOILER_DAILY_DRAW_KWH_TH, "default", 0, None, "reference_cop", cop_ref
+            )
+        kwh_el, source, days = statistics.median(measured), "median", len(measured)
+    factor, conversion = cop_ref, "reference_cop"
+    if getattr(config, "boiler_draw_lp_consistent", DEFAULT_BOILER_DRAW_LP_CONSISTENT):
+        lp_factor = _boiler_lp_thermal_factor(coordinator, volume)
+        if lp_factor is not None:
+            factor, conversion = lp_factor, "lp_consistent"
+    t_ref = (t_min + t_max) / 2
+    loss_th_day = (
+        BOILER_LOSS_PER_STEP
+        * (t_ref - BOILER_AMBIENT_C)
+        * volume
+        * WATER_KWH_PER_L_K
+        * 96
+    )
+    draw = max(
+        BOILER_DRAW_TH_FLOOR_KWH,
+        min(BOILER_DRAW_TH_CAP_KWH, kwh_el * factor - loss_th_day),
+    )
+    return BoilerDrawDetail(draw, source, days, kwh_el, conversion, factor, loss_th_day)
+
+
 def _boiler_draw_estimate(
     coordinator: Any,
     t_min: float,
@@ -780,41 +858,17 @@ def _boiler_draw_estimate(
     Source ``override`` or ``learned`` (a confident demand), else ``median``
     (median of the complete boiler-role days, any count above zero, so also
     below 7 days), else ``default`` (the fixed constant, no day available).
-    The electric kWh per day is turned into thermal energy with the reference
-    heating COP, minus the standing loss of the tank at the mean setpoint, and
-    clamped to the floor and cap. The floor keeps the tank from running cold;
-    ``t_min`` stays a hard constraint in the LP.
+    The electric kWh per day is turned into thermal energy, minus the standing
+    loss of the tank at the mean setpoint, and clamped to the floor and cap.
+    With option ``boiler_draw_lp_consistent`` (default on) and a learned heat
+    rate the factor is the LP's own thermal kWh per electric kWh, so the LP
+    spends ``(draw + loss) / factor`` = the measured electric kWh again; else
+    the reference heating COP is used. A clamp by floor or cap breaks that
+    equality. The floor keeps the tank from running cold; ``t_min`` stays a
+    hard constraint in the LP.
     """
-    learned = getattr(getattr(coordinator, "ems_learned", None), "extra", None)
-    entry = learned.get("device_demand") if isinstance(learned, dict) else None
-    boiler = entry.get("boiler") if isinstance(entry, dict) else None
-    boiler = boiler if isinstance(boiler, dict) else {}
-    resolved = resolve_device_demand(
-        "boiler",
-        getattr(getattr(coordinator, "config", None), "boiler_kwh_day_override", None),
-        boiler.get("kwh_per_day"),
-        boiler.get("confidence"),
-    )
-    kwh_el, source, days = resolved.value, resolved.source, 0
-    if source not in (SOURCE_OVERRIDE, SOURCE_LEARNED):
-        measured = _measured_boiler_day_kwh(coordinator, now or dt_util.utcnow())
-        if not measured:
-            return BOILER_DAILY_DRAW_KWH_TH, "default", 0
-        kwh_el, source, days = statistics.median(measured), "median", len(measured)
-    cop_ref = cop_heating(BOILER_AMBIENT_C, DEFAULT_COP_HEATING)
-    t_ref = (t_min + t_max) / 2
-    loss_th_day = (
-        BOILER_LOSS_PER_STEP
-        * (t_ref - BOILER_AMBIENT_C)
-        * volume
-        * WATER_KWH_PER_L_K
-        * 96
-    )
-    draw = max(
-        BOILER_DRAW_TH_FLOOR_KWH,
-        min(BOILER_DRAW_TH_CAP_KWH, kwh_el * cop_ref - loss_th_day),
-    )
-    return draw, source, days
+    detail = _boiler_draw_detail(coordinator, t_min, t_max, volume, now)
+    return detail.draw_th, detail.source, detail.days
 
 
 def _boiler_daily_draw_th(
@@ -1064,11 +1118,19 @@ def _boiler_build(
         now = dt_util.utcnow()
     # Per-step thermal draw: the daily draw plus the run's extra energy on the
     # due day. The reachability check sees the same draw as the LP.
-    daily_draw, draw_basis, draw_days = _boiler_draw_estimate(
-        coordinator, t_min, t_max, volume, now
-    )
+    detail = _boiler_draw_detail(coordinator, t_min, t_max, volume, now)
+    daily_draw = detail.draw_th
     profile = _boiler_draw_profile(coordinator, daily_draw, now)
-    _last_draw_summary.update(basis=draw_basis, basis_days=draw_days)
+    _last_draw_summary.update(
+        basis=detail.source,
+        basis_days=detail.days,
+        learned_draw_kwh_el=(
+            None if detail.kwh_el is None else round(detail.kwh_el, 3)
+        ),
+        conversion=detail.conversion,
+        conversion_factor=detail.factor,
+        conversion_loss_th_day=detail.loss_th_day,
+    )
     slot0 = _local_slot(now)
     full = [
         profile.draw[(slot0 + i) % len(profile.draw)]
@@ -4812,9 +4874,18 @@ class ShadowRunner:
         confident = basis.get("basis") in (SOURCE_OVERRIDE, SOURCE_LEARNED) or (
             basis.get("basis") == "median" and basis.get("basis_days", 0) >= 7
         )
+        daily_th = sum(inputs.draw_kwh_th[:96])
+        factor = basis.pop("conversion_factor", None)
+        loss_th = basis.pop("conversion_loss_th_day", 0.0)
+        planned_el = (
+            round((daily_th + loss_th) / factor, 3)
+            if isinstance(factor, (int, float)) and factor > 0
+            else None
+        )
         parts["draw_basis"] = basis | {
             "confident": confident,
-            "daily_draw_kwh_th": round(sum(inputs.draw_kwh_th[:96]), 3),
+            "daily_draw_kwh_th": round(daily_th, 3),
+            "planned_draw_kwh_el": planned_el,
         }
         day = now.astimezone(dt_util.DEFAULT_TIME_ZONE).date().isoformat()
         store = self._boiler_decomposition_by_day

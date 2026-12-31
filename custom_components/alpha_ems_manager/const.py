@@ -6819,6 +6819,12 @@ DEFAULT_QUARTER_START_SAME_TICK: Final = False
 #: reads as on, an explicit False stays off.
 CONF_SERIALIZE_CONTROL_WRITES: Final = "serialize_control_writes"
 DEFAULT_SERIALIZE_CONTROL_WRITES: Final = True
+#: Boiler plan draw: convert the measured electric kWh per day to thermal energy
+#: with the LP's own learned factor instead of the reference heating COP, so the
+#: plan no longer overestimates the electric draw (coordinator decision O-0155,
+#: P0 fix, on by default; off restores the reference-COP conversion).
+CONF_BOILER_DRAW_LP_CONSISTENT: Final = "boiler_draw_lp_consistent"
+DEFAULT_BOILER_DRAW_LP_CONSISTENT: Final = True
 #: Shadow probe: re-solve the LP in four variants after each run (never applied).
 CONF_EVENING_HOLD_PROBE: Final = "evening_hold_probe"
 DEFAULT_EVENING_HOLD_PROBE: Final = False

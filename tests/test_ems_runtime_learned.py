@@ -230,6 +230,45 @@ def test_record_issued_champion_also_records_under_flexible_roles():
     assert coord._ems_issued_champion[_D0] == pytest.approx(expected)
 
 
+def _flex_coord():
+    coord = _gate_coord()
+    coord.forecast_error_trend = ErrorTrend()
+    coord.runtime_store = _FakeRuntimeStore()
+    coord.entry = SimpleNamespace(data={}, options={})
+    return coord
+
+
+def test_since_install_ring_is_filled_on_the_flex_path():
+    coord = _flex_coord()
+    with patch.object(learned, "flex_roles", return_value=frozenset({"airco"})):
+        _quarter(coord, _D0, champion=0.3, actual=0.2, role_kwh={"airco": 0.0})
+    assert coord._ems_since_install == {_D0: (0.3, 0.2)}
+
+
+def test_since_install_ring_is_filled_on_the_non_flex_path():
+    coord = _gate_coord()
+    _quarter(coord, _D0, champion=0.3, actual=0.2)
+    assert coord._ems_since_install == {_D0: (0.3, 0.2)}
+
+
+def test_since_install_ring_skips_quarters_without_champion():
+    coord = _gate_coord()
+    coord._ems_issued_load[_D0] = 1.0
+    result = SimpleNamespace(start_utc=_D0, energy_kwh=1.0)
+    learned.teach_load(coord, result, None, False, _TZ)
+    assert not getattr(coord, "_ems_since_install", {})
+
+
+def test_since_install_ring_is_capped_and_drops_the_oldest():
+    coord = _gate_coord()
+    for q in range(learned.SINCE_INSTALL_MAX_QUARTERS + 5):
+        _quarter(coord, _D0 + timedelta(minutes=15 * q))
+    ring = coord._ems_since_install
+    assert len(ring) == learned.SINCE_INSTALL_MAX_QUARTERS
+    assert _D0 not in ring
+    assert _D0 + timedelta(minutes=15 * 5) in ring
+
+
 def _load_learner_correction(coord, when):
     return learned._load_learner(coord).correction_for(when)
 

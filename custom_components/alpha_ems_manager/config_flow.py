@@ -82,6 +82,7 @@ from .const import (
     CONF_BATTERY_WARRANTY_CYCLES,
     CONF_BATTERY_WEAR_BASIS,
     CONF_BOILER_DEVICE,
+    CONF_BOILER_DRAW_LP_CONSISTENT,
     CONF_BOILER_ENERGY_ENTITY,
     CONF_BOILER_INVESTMENT_EUR,
     CONF_BOILER_KWH_DAY_OVERRIDE,
@@ -267,6 +268,7 @@ from .const import (
     DEFAULT_BATTERY_HOLD_THRESHOLD_EUR_PER_KWH,
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
     DEFAULT_BATTERY_POWER_SIGN,
+    DEFAULT_BOILER_DRAW_LP_CONSISTENT,
     DEFAULT_BOILER_PLANNING_ENABLED,
     DEFAULT_BOILER_POWER_MAX_KW,
     DEFAULT_BOILER_RELEASE_ON_GATE_CLOSE,
@@ -4889,6 +4891,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_BOILER_DRAW_LP_CONSISTENT,
+                    default=bool(
+                        current(
+                            CONF_BOILER_DRAW_LP_CONSISTENT,
+                            DEFAULT_BOILER_DRAW_LP_CONSISTENT,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_EVENING_HOLD_PROBE,
                     default=bool(
                         current(CONF_EVENING_HOLD_PROBE, DEFAULT_EVENING_HOLD_PROBE)
@@ -5032,6 +5043,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_SERIALIZE_CONTROL_WRITES in user_input:
                     merged[CONF_SERIALIZE_CONTROL_WRITES] = bool(
                         user_input[CONF_SERIALIZE_CONTROL_WRITES]
+                    )
+                if CONF_BOILER_DRAW_LP_CONSISTENT in user_input:
+                    merged[CONF_BOILER_DRAW_LP_CONSISTENT] = bool(
+                        user_input[CONF_BOILER_DRAW_LP_CONSISTENT]
                     )
                 if CONF_EVENING_HOLD_PROBE in user_input:
                     merged[CONF_EVENING_HOLD_PROBE] = bool(
