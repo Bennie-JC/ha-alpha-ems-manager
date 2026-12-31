@@ -1184,7 +1184,8 @@ def _boiler_build(
         None
         if hp_kw is None and power == configured_power
         else tuple(
-            power if hp_kw is None else min(power, hp_kw) for _ in range(horizon_steps)
+            power if hp_kw is None or i in due_steps else min(power, hp_kw)
+            for i in range(horizon_steps)
         )
     )
     return BOILER_STATE_ACTIVE, BoilerInputs(

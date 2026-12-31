@@ -183,7 +183,7 @@ class BoilerBufferLoad:
                 raise ValueError("t_comfort_c must be within [t_min_c, t_max_c]")
             if not 0 < self.comfort_penalty_eur_per_c < self.slack_penalty_eur_per_c:
                 raise ValueError("comfort penalty must be > 0 and < the floor penalty")
-        if self.legionella_by_step is not None and self.legionella_min_c > self.t_max_c:
+        if self.legionella_min_c > self.t_max_c:
             raise ValueError("legionella_min_c must be <= t_max_c")
         by = self.power_max_kw_by_step
         if by is not None:

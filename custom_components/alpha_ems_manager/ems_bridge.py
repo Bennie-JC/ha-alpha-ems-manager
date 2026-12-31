@@ -1348,7 +1348,12 @@ def _boiler_load(boiler: BoilerInputs | None, steps: int) -> BoilerBufferLoad | 
             loss_per_step=boiler.loss_per_step,
             t_amb_c=tuple(boiler.t_amb_c[:steps]),
             draw_kwh_th=tuple(boiler.draw_kwh_th[:steps]),
-            legionella_min_c=boiler.legionella_min_c,
+            # No legionella step: the bound is inert, but must stay within t_max.
+            legionella_min_c=(
+                boiler.legionella_min_c
+                if by is not None
+                else min(boiler.legionella_min_c, boiler.t_max_c)
+            ),
             legionella_by_step=by,
             power_max_kw_by_step=(
                 None
