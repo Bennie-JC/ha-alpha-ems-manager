@@ -534,7 +534,14 @@ def test_double_count_diagnostics_are_read_only_by_diagnostics_and_metric() -> N
         or "load_double_count_check" in p.read_text()
         or "double_count_verdict" in p.read_text()
     }
-    assert readers == {"diagnostics.py", "ems/forecast/load_metric.py"}
+    # The two ems_runtime modules are diagnostics-only: the role back-fill
+    # overlay and the tolerant shadow block feed the verdict into diagnostics.
+    assert readers == {
+        "diagnostics.py",
+        "ems/forecast/load_metric.py",
+        "ems_runtime/load_models.py",
+        "ems_runtime/role_backfill_overlay.py",
+    }
 
 
 def _skip_quarters(coord, indices) -> None:

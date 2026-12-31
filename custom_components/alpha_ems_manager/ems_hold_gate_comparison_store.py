@@ -68,3 +68,8 @@ class HoldGateComparisonStore:
         """Write the current days now (stop and unload)."""
         # ``async_save`` cancels the pending delayed write before writing.
         await self._store.async_save(self._data())
+
+    async def async_remove(self) -> None:
+        """Delete the stored file and drop the days (entry removal)."""
+        self.days = {}
+        await self._store.async_remove()
