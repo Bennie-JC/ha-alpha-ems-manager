@@ -18,6 +18,8 @@ from homeassistant.util import dt as dt_util
 from ..battery_history import samples_from_records, select_consistent_days
 from ..const import (
     CONF_EMERGENCY_CRITICAL_LOAD_KW,
+    CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
+    DEFAULT_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
     EMS_STORE_DATA_KEY,
     MAX_BATTERY_POWER_KW,
     SOURCE_OVERRIDE_ALTERNATIVE,
@@ -617,6 +619,34 @@ def bias_evidence_block(coord: Any, *, flex: bool) -> dict[str, Any]:
     return block
 
 
+def plan_infeasible_day_skipped(coord: Any, day: date) -> bool:
+    """Whether the learners must skip ``day``: its stored plan was infeasible.
+
+    Only with ``learning_skip_infeasible_plan_days`` on (default off). Reads the
+    decision-day row of ``day``; a missing row, a row of schema below 6 or a
+    flag that is not exactly True never excludes the day. Never raises.
+    """
+    try:
+        if not bool(
+            entry_options(coord).get(
+                CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
+                DEFAULT_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
+            )
+        ):
+            return False
+        store = getattr(coord, "decision_day_store", None)
+        row = None if store is None else store.get_row(day.isoformat())
+        if not isinstance(row, Mapping):
+            return False
+        schema = row.get("schema")
+        if isinstance(schema, bool) or not isinstance(schema, int) or schema < 6:
+            return False
+        return row.get("planned_over_feasible") is True
+    except Exception as err:
+        _LOGGER.debug("EMS infeasible-plan gate unreadable (%s)", err)
+        return False
+
+
 def _collect_flex_evidence(coord: Any, day: date) -> None:
     """Record the evidence row of one closed flex-route day; never raises.
 
@@ -627,6 +657,8 @@ def _collect_flex_evidence(coord: Any, day: date) -> None:
         rows = bias_evidence_days(coord)
         key = day.isoformat()
         if any(r.get("day") == key for r in rows):
+            return
+        if plan_infeasible_day_skipped(coord, day):
             return
         evidence = getattr(coord, "evidence_store", None)
         record = None if evidence is None else evidence.get_day(key)
@@ -789,7 +821,9 @@ def _advance_bias(coord: Any, completed: date, quantities: tuple[str, ...]) -> N
     try:
         evidence = getattr(coord, "evidence_store", None)
         record = None if evidence is None else evidence.get_day(day.isoformat())
-        eligible = forecast_day_eligible((record or {}).get("regret"))
+        eligible = forecast_day_eligible(
+            (record or {}).get("regret")
+        ) and not plan_infeasible_day_skipped(coord, day)
     except Exception as err:
         _LOGGER.debug("EMS bias gate unreadable (%s)", err)
     update_bias_correction(coord, day, eligible, quantities)

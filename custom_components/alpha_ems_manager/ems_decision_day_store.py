@@ -215,6 +215,31 @@ class DecisionDayStore:
         merged["gap_counts"] = counts
         return self._commit(day, merged)
 
+    def add_minutes_below_reserve(self, day: str, minutes: float) -> bool:
+        """Add ``minutes`` (>= 0) below the write floor to ISO ``day``'s total.
+
+        ``0`` still creates the total, so a day with a SoC read that never fell
+        below the floor reads 0 and not "no source". A day without a row gets a
+        stub with ``date``, ``schema`` and ``minutes_below_reserve``; the
+        close-of-day row only fills ``None`` fields, so the total is kept.
+        """
+        date.fromisoformat(day)
+        if self._read_only:
+            return False
+        existing = self._days.get(day)
+        if existing is None:
+            if day < self._cutoff(day):
+                return False
+            merged: dict[str, Any] = {"date": day, "schema": ROW_SCHEMA}
+        else:
+            merged = dict(existing)
+        previous = merged.get("minutes_below_reserve")
+        base = float(previous) if isinstance(previous, (int, float)) else 0.0
+        merged["minutes_below_reserve"] = round(base + max(0.0, float(minutes)), 2)
+        if merged == existing:
+            return True
+        return self._commit(day, merged)
+
     def _commit(self, day: str, merged: dict[str, Any]) -> bool:
         if _size(merged) > DECISION_DAY_MAX_ROW_BYTES:
             self._refused += 1

@@ -843,7 +843,7 @@
           "holiday_period_day_type": "Year-end own day type (off by default)",
           "export_campaign_min_kwh": "Minimum export campaign kWh (0 = off)",
           "write_budget_constraint": "Write budget in plan (off by default)",
-          "planner_cap_rows_on_achievable_power": "Cap rows on achievable power (off)",
+          "planner_cap_rows_on_achievable_power": "Cap rows on achievable power (on)",
           "quarter_handover_continues": "Quarter hand-over (on by default)",
           "planned_action_follows_model": "Planned action follows the model",
           "quarter_start_same_tick": "Quarter start same tick (off by default)",
@@ -854,6 +854,7 @@
           "regret_gap_tolerant_issued": "Regret: allow plan gaps (default off)",
           "regret_issued_min_coverage": "Regret: minimum plan coverage",
           "learned_base_subtract_airco": "Base load without airco (off)",
+          "learning_skip_infeasible_plan_days": "Skip infeasible-plan days (off)",
           "daily_house_load_entity": "Daily house load (validation, optional)",
           "grid_import_energy_entity": "Cumulative grid import counter",
           "grid_export_energy_entity": "Cumulative grid export counter",
@@ -914,7 +915,7 @@
           "export_campaign_min_kwh": "Publish an export campaign only for consecutive export quarters that reach this battery AC energy. Smaller runs are skipped; 0 keeps the old behaviour.",
           "evening_hold_probe": "Shadow only: after each plan, solve the problem four more times (variants) and record the numbers in the diagnostics. Applies nothing. Four extra solves per run.",
           "planner_variant_shadow": "Shadow only: after each plan, solve once per registered variant and record numbers in the diagnostics. Applies nothing. One extra solve per variant.",
-          "planner_cap_rows_on_achievable_power": "Off by default. Cap each planned row on the learned power of the SoC the quarter starts at. Reserve and cutoff stay.",
+          "planner_cap_rows_on_achievable_power": "On by default. Cap each planned row on the learned power of the SoC the quarter starts at. Reserve and cutoff stay.",
           "write_budget_constraint": "Forbid holds the daily write budget cannot carry out and plan once more (2 solves at most). Reserve floor and inverter cutoff stay.",
           "planned_action_follows_model": "Off by default. A hold that the plan view models as self-consumption with a discharge is recorded as self_consume instead of hold, so the label matches the planned number.",
           "quarter_handover_continues": "When a discharge row ends and the next row also discharges, keep running instead of a quarter_expired stop. Anything else still stops. On by default; off restores the old stop. Inverter cutoff stays.",
@@ -924,6 +925,7 @@
           "regret_gap_tolerant_issued": "Report only. Replay the stored issued plan for the day regret with missing quarters held at 0 kWh when enough quarters are stored. Never changes the live plan.",
           "regret_issued_min_coverage": "Share of the 96 quarters that must be stored (0.5-1.0, default 0.8).",
           "learned_base_subtract_airco": "Subtract the airco sub-meter energy from the learned base load, like the EV, once an airco role is set. Off by default: the learned base then still includes the airco. Changes the baseline definition.",
+          "learning_skip_infeasible_plan_days": "When on, learning evidence skips a day whose stored plan was infeasible (planned_over_feasible). Off: every closed day counts. Plan and inverter writes are untouched.",
           "daily_house_load_entity": "Optional cumulative daily total in kWh, used only as an end-of-day cross-check.",
           "grid_import_energy_entity": "A total imported energy counter from the meter itself, in kWh. Optional and read-only; it is used only for the annual netting position. It never influences planning, trading or control.",
           "grid_export_energy_entity": "A total exported energy counter from the meter, in kWh. Optional; only used to audit reported export. It never influences planning, trading or control.",
@@ -1910,12 +1912,6 @@
     "switch": {
       "ev_charge_now": {
         "name": "EV charge now"
-      },
-      "climate_auto": {
-        "name": "Automatic climate control"
-      },
-      "room_auto": {
-        "name": "{room} auto control"
       }
     },
     "select": {
@@ -2549,6 +2545,9 @@
       "emergency_backup_hours": {
         "name": "Emergency backup duration",
         "state_attributes": {
+          "usable_reserve_hours": {
+            "name": "Usable reserve hours"
+          },
           "available_during_outage": {
             "name": "Available during outage"
           }
@@ -2594,11 +2593,6 @@
             "name": "Reason"
           }
         }
-      }
-    },
-    "time": {
-      "ev_departure_time": {
-        "name": "EV departure time"
       }
     }
   },
