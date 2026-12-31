@@ -1054,7 +1054,7 @@ Key `planner_variant_shadow` (option "Planner variants", `planner_variant_shadow
 
 Option `hold_value_cumulative` (advanced options, off by default): the hold run value counted the energy the battery can deliver again in every flat hold quarter. With the option on, `what_if.holding.benefit_cumulative_eur` (one deliverable-energy budget `(SoC - floor) x discharge efficiency` shared over the run, spent on the highest price spread first) drives the write gate and the worthy test, and `hold_not_executed_no_benefit` is recorded only when the hold is really not written. `what_if.holding.benefit_eur` stays the old value. `hold_value_eur_old`, `hold_value_eur_corrected` and `option_on` are always shown, in both option states, in the `hold_value_shadow` block and in the would-be-worthy observation.
 
-Option `reserve_slot_requires_grid_charge` (advanced options, off by default): reserved for the reserve-slot rule that releases the last financial reserve-write slot when the plan has no grid-fed charge. Nothing reads it yet, so the `backup_reserve` block and every write stay as they are.
+Option `reserve_slot_requires_grid_charge` (advanced options, off by default): releases the last financial reserve-write slot when the plan has no grid-fed charge ahead. With the option off nothing changes. With it on, `financial_charge_ahead` follows grid-fed charge rows only (a row counts as grid-fed when `min(battery_kw, import_kw - max(0, house_load_kw - pv_kw))` is above the hold epsilon; a row with an unknown import, load or PV value still counts), and `financial_plan_slots` rises by one when only PV-fed charge is planned.
 
 ## What would the last-slot rule say with the hold value? (`hold_value_shadow` block)
 

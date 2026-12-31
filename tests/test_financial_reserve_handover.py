@@ -26,6 +26,7 @@ from custom_components.alpha_ems_manager.backup_reserve import (
     FINANCIAL_SMALL_DROP_PCT,
     RAISE_MAX_WRITES_PER_DAY,
     BackupReserveWriter,
+    _financial_plan_slots,
 )
 from custom_components.alpha_ems_manager.backup_reserve import (
     MIN_WRITE_INTERVAL_S as MIN_WRITE_INTERVAL_S,
@@ -2453,3 +2454,114 @@ def test_the_midnight_boundary_holds_on_a_dst_change_day(
     assert writer.charge_ahead is False
     writer, _ = _midnight_flags(monkeypatch, now, midnight_utc + timedelta(minutes=15))
     assert writer.charge_ahead is False
+
+
+# --- option reserve_slot_requires_grid_charge (#5310) ------------------------
+
+
+def _fed_rows(kind: str, protects: bool):
+    """A hold, then (a hold window ending at / a discharge before) one charge row."""
+    specs = (
+        [(0, "hold", 0.0), (15, "hold", 0.0), (30, "charge", 3.0)]
+        if protects
+        else [(0, "hold", 0.0), (15, "discharge", -3.0), (30, "charge", 3.0)]
+    )
+    rows = _rows(*specs)
+    for row in rows:
+        row["house_load_kw"] = 1.0
+        row["pv_kw"] = 0.0
+        row["import_kw"] = 0.0
+        if row["battery_kw"] > 0:
+            if kind == "grid":
+                row["import_kw"] = 4.0  # covers house 1.0 + charge 3.0
+            elif kind == "pv":
+                row["pv_kw"] = 4.0  # PV covers house and charge
+                row["import_kw"] = 0.0
+    if kind == "none":
+        for row in rows:
+            row["battery_kw"] = 0.0 if row["action"] == "charge" else row["battery_kw"]
+            row["action"] = "hold" if row["battery_kw"] == 0.0 else row["action"]
+    return rows
+
+
+def _option_run(monkeypatch, option, kind, protects):
+    h = _Handover(monkeypatch, soc=55.5, rows=_fed_rows(kind, protects))
+    h.coord.config.reserve_slot_requires_grid_charge = option
+    writer = BackupReserveWriter()
+    h.coord.backup_reserve = writer
+    h.coord.decision_explanation = SimpleNamespace(benefit_eur=1.0)
+    monkeypatch.setattr(mod, "hold_window_seconds", lambda rows, now: 3600)
+    writer._real.day = START.date().isoformat()
+    writer._real.financial_today = 2
+    out = h.run(START)
+    out.pop("financial_until", None)  # monotonic clock, differs per call
+    return writer, out
+
+
+@pytest.mark.parametrize("protects", [False, True])
+@pytest.mark.parametrize("kind", ["none", "pv", "grid"])
+def test_ac2_option_off_equals_old_rule(monkeypatch, kind, protects) -> None:
+    """AC-2: absent attribute, explicit False and the old rule agree."""
+    results = []
+    for option in ("absent", False):
+        h = _Handover(monkeypatch, soc=55.5, rows=_fed_rows(kind, protects))
+        if option is not False:
+            assert not hasattr(h.coord.config, "reserve_slot_requires_grid_charge")
+        else:
+            h.coord.config.reserve_slot_requires_grid_charge = False
+        writer = BackupReserveWriter()
+        h.coord.backup_reserve = writer
+        h.coord.decision_explanation = SimpleNamespace(benefit_eur=1.0)
+        monkeypatch.setattr(mod, "hold_window_seconds", lambda rows, now: 3600)
+        writer._real.day = START.date().isoformat()
+        writer._real.financial_today = 2
+        out = h.run(START)
+        out.pop("financial_until", None)  # monotonic clock
+        results.append(
+            (
+                writer.charge_ahead,
+                writer.protects_charge,
+                _financial_plan_slots(writer.charge_ahead, writer.protects_charge),
+                out,
+            )
+        )
+    assert results[0] == results[1]
+    old = mod.charge_ahead(_fed_rows(kind, protects), START, 86400.0)
+    assert results[0][0] is (kind != "none")
+    assert old is (kind != "none")
+
+
+def test_ac3_on_pv_fed_charge_gains_a_slot_and_hold_not_refused(monkeypatch) -> None:
+    off_w, off_out = _option_run(monkeypatch, False, "pv", False)
+    on_w, on_out = _option_run(monkeypatch, True, "pv", False)
+    assert off_w.charge_ahead is True and on_w.charge_ahead is False
+    assert (
+        _financial_plan_slots(on_w.charge_ahead, on_w.protects_charge)
+        == _financial_plan_slots(off_w.charge_ahead, off_w.protects_charge) + 1
+    )
+    assert off_out == {}  # refused: the last slot is held back
+    assert on_out["financial_target"] == 55.0
+    assert on_out["charge_ahead"] is False
+
+
+def test_ac4_on_grid_fed_charge_keeps_the_slot_held_back(monkeypatch) -> None:
+    off_w, off_out = _option_run(monkeypatch, False, "grid", False)
+    on_w, on_out = _option_run(monkeypatch, True, "grid", False)
+    assert on_w.charge_ahead is True
+    assert _financial_plan_slots(
+        on_w.charge_ahead, on_w.protects_charge
+    ) == _financial_plan_slots(off_w.charge_ahead, off_w.protects_charge)
+    assert on_out == off_out == {}
+
+
+def test_ac5_on_hold_window_ending_at_grid_charge_may_use_the_slots(
+    monkeypatch,
+) -> None:
+    off_w, off_out = _option_run(monkeypatch, False, "grid", True)
+    on_w, on_out = _option_run(monkeypatch, True, "grid", True)
+    assert on_w.protects_charge is True
+    assert _financial_plan_slots(
+        on_w.charge_ahead, on_w.protects_charge
+    ) == _financial_plan_slots(off_w.charge_ahead, off_w.protects_charge)
+    assert on_out == off_out
+    assert on_out["financial_target"] == 55.0
