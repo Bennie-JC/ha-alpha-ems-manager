@@ -1255,6 +1255,9 @@ def flat_six_figures(
     stays the regime of the first scope that holds a sealed day. Each scope
     also publishes every regime it covers under ``<scope>_<regime>_<figure>``
     and lists them in ``<scope>_regimes``.
+    ``<scope>_<figure>_days_used`` is the number of sealed days the figure
+    summed, ``<scope>_days_total`` the sealed days of the scope's own regime
+    block and ``lifetime_first_day`` the first sealed day with data.
     A figure without a value gets a sibling ``<scope>_<figure>_reason`` and a
     closed ``..._reason_code`` next to it (same condition).
     ``cells`` lists one flat row per scope and figure (value, source, kind and
@@ -1279,9 +1282,13 @@ def flat_six_figures(
         scope_reason = (six.get(scope) or {}).get("reason") or (
             "no sealed day of the current regime in this period"
         )
+        attrs[f"{scope}_days_total"] = block.get("days")
         for name in SIX_FIGURE_NAMES:
             figure = block.get(name)
             key = f"{scope}_{name}"
+            attrs[f"{key}_days_used"] = (
+                figure.get("days_used") if isinstance(figure, dict) else None
+            )
             if not isinstance(figure, dict):
                 attrs[key] = None
                 attrs[f"{key}_reason"] = scope_reason
@@ -1301,6 +1308,14 @@ def flat_six_figures(
                 attrs[f"{key}_reason_code"] = reason_code(
                     fig_reason, name, SIX_FIGURE_NAMES, scope_level=False
                 )
+    lifetime = six.get("lifetime") or {}
+    attrs["lifetime_first_day"] = lifetime.get("from")
+    if attrs["lifetime_first_day"] is None:
+        first_reason = lifetime.get("reason") or "no sealed day yet"
+        attrs["lifetime_first_day_reason"] = first_reason
+        attrs["lifetime_first_day_reason_code"] = reason_code(
+            first_reason, "lifetime_first_day", SIX_FIGURE_NAMES, scope_level=True
+        )
     for scope in SIX_FIGURE_SCOPES:
         # Per-regime values of the period: realised and theoretical regimes are
         # kept apart and never summed into one cross-regime total.
