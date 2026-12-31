@@ -1,23 +1,29 @@
-"""Night fixture (#5244, Mode: shadow): overlay absent vs present, same battery plan.
+"""Night fixture (#5244, Mode: shadow): the overlay never reaches the battery plan.
 
-The overlay is read by reports and learning evidence only; the executed
-battery plan (charge/discharge/hold rows, end SoC, reserve) never reads it.
+Two checks. (1) Real learner path: with the learner option off, a coordinator
+that holds a correction overlay (withdrawing the infeasible-plan flag of every
+day) learns exactly what a coordinator without one learns, the night plan is
+the same, and only the shadow trace differs. (2) Guard: no planner, optimizer
+or execution module imports the overlay.
 """
 
 from __future__ import annotations
 
-from datetime import date
+from pathlib import Path
 
-from custom_components.alpha_ems_manager.ems.insight.performance_windows import (
-    build_performance_windows,
-)
+from custom_components.alpha_ems_manager.ems.insight import correction_overlay as co
 from custom_components.alpha_ems_manager.ems.optimizer import Problem, solve_plan
+from custom_components.alpha_ems_manager.ems_runtime import learned as learned_mod
 from tests.ems.optimizer.test_natural_hold import INV, _battery
-from tests.test_correction_overlay_consumers import (
-    _corr,
-    _overlay,
-    _rows,
+from tests.test_bias_evidence_flex import (
+    DAY,
+    _all_regret,
+    _flex_coord,
+    _run_days,
 )
+from tests.test_learning_infeasible_plan_gate import _flagged
+
+ROOT = Path(__file__).resolve().parents[1] / "custom_components/alpha_ems_manager"
 
 
 def _night() -> Problem:
@@ -45,10 +51,52 @@ def _plan_rows(plan):
     )
 
 
-def test_night_plan_same_with_overlay_absent_and_present() -> None:
-    before = _plan_rows(solve_plan(_night()))
-    today = date(2026, 6, 20)
-    build_performance_windows(_rows(), today)
-    ov = _overlay(_corr("2026-06-19", 9.0))
-    build_performance_windows(_rows(), today, overlay=ov)
-    assert _plan_rows(solve_plan(_night())) == before
+def _overlay_for(days: int):
+    from datetime import timedelta
+
+    entries = [
+        {
+            "day": (DAY + timedelta(days=i)).isoformat(),
+            "field": "planned_over_feasible",
+            "corrected": None,
+            "original": 1.0,
+            "basis": "withdrawn",
+            "reason": "synthetic",
+        }
+        for i in range(days)
+    ]
+    overlay, skipped = co.parse_entries(entries)
+    assert skipped == 0
+    return overlay
+
+
+def test_night_plan_and_learned_state_same_without_and_with_overlay() -> None:
+    absent = _flex_coord(_all_regret(8))
+    present = _flex_coord(_all_regret(8))
+    for coord in (absent, present):
+        _flagged(coord, 8, True, False)  # option off, stored plans flagged infeasible
+    present.correction_overlay = _overlay_for(8)
+    plans = []
+    for coord in (absent, present):
+        _run_days(coord, 4)
+        plans.append(_plan_rows(solve_plan(_night())))
+    assert plans[0] == plans[1]
+    assert learned_mod.bias_evidence_days(absent) == learned_mod.bias_evidence_days(
+        present
+    )
+    assert absent.ems_learned.load == present.ems_learned.load
+    # the overlay really reached the learner path: only the shadow trace differs
+    assert getattr(absent, "learner_overlay_trace", {}) == {}
+    assert present.learner_overlay_trace
+
+
+def test_no_planner_optimizer_or_execution_module_imports_the_overlay() -> None:
+    guarded = [
+        *(ROOT / "ems" / "optimizer").rglob("*.py"),
+        ROOT / "execution.py",
+        ROOT / "dispatch.py",
+        ROOT / "ems_runner.py",
+    ]
+    assert len(guarded) > 3
+    for path in guarded:
+        assert "correction_overlay" not in path.read_text(encoding="utf-8"), path
