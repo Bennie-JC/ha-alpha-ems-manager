@@ -508,3 +508,117 @@ def build_gap_breakdown(
         },
         "delta_pct_points": delta,
     }
+
+
+#: Flexible roles taken out of both sides of the base-basis bias.
+BASE_BASIS_ROLES = ("airco", "boiler")
+#: Prior days whose same-quarter role energy gives the expected role energy.
+BASE_BASIS_EXPECTATION_DAYS = 14
+
+BASE_BASIS_TEXT = {
+    "en": (
+        "Load-forecast bias on the base-load basis: the airco and boiler "
+        "energy is taken out of the measured side (measured role samples) and "
+        "out of the forecast side (the mean of the same quarter over up to "
+        f"{BASE_BASIS_EXPECTATION_DAYS} earlier days). Days without role "
+        "samples are excluded and counted, never filled with zero. Reporting "
+        "only; no forecast or plan uses it."
+    ),
+    "nl": (
+        "Bias van de belastingvoorspelling op basislast-basis: de "
+        "airco- en boilerenergie is van de gemeten kant afgehaald (gemeten "
+        "rolmonsters) en van de voorspelde kant (het gemiddelde van hetzelfde "
+        f"kwartier over maximaal {BASE_BASIS_EXPECTATION_DAYS} eerdere dagen). "
+        "Dagen zonder rolmonsters worden uitgesloten en geteld, nooit met nul "
+        "aangevuld. Alleen rapportage; geen voorspelling of plan gebruikt het."
+    ),
+}
+INCLUDING_FLEXIBLE_TEXT = {
+    "en": (
+        "including flexible consumers: house load minus EV, with airco and "
+        "boiler still inside both the forecast and the measured side"
+    ),
+    "nl": (
+        "inclusief flexibele verbruikers: huislast min EV, met airco en "
+        "boiler nog in zowel de voorspelde als de gemeten kant"
+    ),
+}
+
+
+def _role_sample(record: Any, role: str, index: int) -> float | None:
+    series = record.role_kwh.get(role)
+    if series is None or not 0 <= index < len(series):
+        return None
+    return series[index]
+
+
+def base_basis_bias(
+    scored: Iterable[Any],
+    records: Mapping[date, Any],
+    already_subtracted: Iterable[str] = (),
+) -> dict[str, Any]:
+    """Bias with airco and boiler removed from forecast and measured side.
+
+    ``scored`` are ``ScoredDay`` rows, ``records`` the learning ``DayRecord``
+    by day. Measured side: actual minus the day's role samples. Forecast side:
+    predicted minus the mean of that role's same quarter over earlier days
+    that have a sample. A day is excluded (and counted) when it has no role
+    series or no quarter keeps a sample on both sides; nothing is zero-filled.
+    Roles the baseline already subtracts are not removed a second time.
+    """
+    skip = set(already_subtracted)
+    roles = tuple(r for r in BASE_BASIS_ROLES if r not in skip)
+    predicted_sum = actual_sum = 0.0
+    used = excluded = 0
+    for day in scored:
+        record = records.get(day.target_day)
+        day_roles = (
+            tuple(r for r in roles if record is not None and record.role_kwh.get(r))
+            if record is not None
+            else ()
+        )
+        prior = [
+            records[d]
+            for d in sorted(records, reverse=True)
+            if d < day.target_day
+            and (day.target_day - d).days <= BASE_BASIS_EXPECTATION_DAYS
+        ]
+        pred = act = 0.0
+        quarters = 0
+        for index, predicted, actual, _ in day.scored:
+            removed_actual = removed_pred = 0.0
+            ok = bool(day_roles)
+            for role in day_roles:
+                sample = _role_sample(record, role, index)
+                history = [
+                    s
+                    for s in (_role_sample(p, role, index) for p in prior)
+                    if s is not None
+                ]
+                if sample is None or not history:
+                    ok = False
+                    break
+                removed_actual += sample
+                removed_pred += sum(history) / len(history)
+            if not ok:
+                continue
+            pred += max(predicted - removed_pred, 0.0)
+            act += max(actual - removed_actual, 0.0)
+            quarters += 1
+        if not quarters:
+            excluded += 1
+            continue
+        used += 1
+        predicted_sum += pred
+        actual_sum += act
+    bias = None
+    if used and actual_sum > 0:
+        bias = round(100.0 * (predicted_sum - actual_sum) / actual_sum, 2)
+    return {
+        "bias_pct": bias,
+        "days_used": used,
+        "days_excluded_no_role_samples": excluded,
+        "roles": list(roles),
+        "basis": BASE_BASIS_TEXT["en"],
+        "explanation": dict(BASE_BASIS_TEXT),
+    }
