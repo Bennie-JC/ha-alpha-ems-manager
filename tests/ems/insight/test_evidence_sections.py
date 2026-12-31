@@ -23,6 +23,7 @@ from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
     ev_discharge_quarters,
     execution_entry,
     history_entry,
+    merge_allocation_quarter,
     merge_quarter,
     missing_history_rows,
     no_plan_history_entry,
@@ -1137,3 +1138,36 @@ def test_history_entry_carries_the_lp_row_fields_real_and_default() -> None:
     plain = history_entry(_trace())
     assert plain["lp_row_action"] is None
     assert plain["lp_row_kwh"] is None
+
+
+def _alloc(reason, grid=None):
+    return {
+        "grid_charge_kwh": grid,
+        "pv_charge_kwh": None,
+        "battery_to_grid_kwh": None,
+        "battery_to_house_kwh": None,
+        "reason": reason,
+    }
+
+
+def test_merge_allocation_new_record_replaces_reasonless_legacy_entry() -> None:
+    existing = {"quarters": {"10:00": _alloc(None)}}
+    merged = merge_allocation_quarter(existing, "10:00", _alloc("unknown_flow"))
+    assert merged["quarters"]["10:00"]["reason"] == "unknown_flow"
+
+
+def test_merge_allocation_never_drops_a_reason() -> None:
+    cases = [
+        (_alloc("a", grid=1.0), _alloc("b")),  # figures kept, reason-only ignored
+        (_alloc("a"), _alloc("b")),
+        (_alloc("a"), _alloc("b", grid=2.0)),
+        (_alloc(None), _alloc("b")),
+    ]
+    for old, new in cases:
+        merged = merge_allocation_quarter({"quarters": {"10:00": old}}, "10:00", new)
+        if old["reason"] or new["reason"]:
+            assert merged["quarters"]["10:00"]["reason"], (old, new)
+    kept = merge_allocation_quarter(
+        {"quarters": {"10:00": _alloc("a", grid=1.0)}}, "10:00", _alloc("b")
+    )
+    assert kept["quarters"]["10:00"]["reason"] == "a"
