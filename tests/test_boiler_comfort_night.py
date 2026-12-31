@@ -45,7 +45,7 @@ def test_night_plan_identical_with_the_comfort_counter_fed(
 
 
 def test_night_plan_identical_with_comfort_option_absent_or_derived() -> None:
-    """Mode: shadow. Option absent vs its derived default: same rows, reserve."""
+    """Mode: shadow. Option boiler_comfort_c absent vs derived: same rows, reserve."""
     from custom_components.alpha_ems_manager.const import (
         CONF_BOILER_COMFORT_C,
         CONF_BOILER_T_MAX_C,
