@@ -388,6 +388,8 @@ solar + grid import + discharge  ≈  house load + charge + grid export
 | `source_time_skew_seconds` | Near 90 seconds means one source polls far more slowly |
 | `load_transition_failures` | Failed checks right after a house-load step (more than 150 W since the previous check): meter skew, counted here and not towards the warning. A gross residual still counts. They show under `load_transition` in `failed_samples_by_regime` |
 
+The health check `energy_balance` (separate from the live sample check above) compares the household total with its flows per quarter. A residual above 0.05 kWh but within 3 % of that quarter's total is reported as OK with `reason: metering_tolerance`, `residual_kwh` and `band_kwh`, because a P1 meter reads a few percent differently from the inverter. A larger residual, or a flow counted twice, stays `health.balance_open`.
+
 **An inverted sign is unmissable:** the residual is then ten to twenty times its allowance.
 A moderate overshoot points more at different measurement boundaries in your installation
 than at a mistake you made.
