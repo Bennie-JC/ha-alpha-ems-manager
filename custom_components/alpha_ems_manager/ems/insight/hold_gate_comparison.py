@@ -27,6 +27,10 @@ WORSE_MARGIN_EUR: Final = 0.10
 #: SoC at or below this is the owner's protection level (never lowered).
 SOC_PROTECTION_PCT: Final = 10.0
 MAX_DECISIONS_PER_DAY: Final = 96
+#: A readback this far (pp) below the written hold level counts as released.
+HOLD_LEVEL_TOLERANCE_PP: Final = 1.0
+#: The readback may lag the write: this long after the decision it is not judged.
+HOLD_READBACK_GRACE_S: Final = 60.0
 MAX_DAYS: Final = 60
 
 DRIVER_OLD: Final = "old"
@@ -86,6 +90,7 @@ def make_decision(
     window_key: str,
     outcome: str | None = None,
     reason: str | None = None,
+    hold_level_pct: float | None = None,
 ) -> dict[str, Any]:
     """One hold-gate decision under both rules.
 
@@ -120,6 +125,8 @@ def make_decision(
         "outcome": outcome or (OUTCOME_WRITTEN if actual_write else OUTCOME_SKIPPED),
         "reason": reason,
         "reserve_readback_pct": None,
+        "hold_level_pct": _num(hold_level_pct),
+        "discharge_kwh": 0.0,
         "discharge_w_max": None,
         "soc_pct_min": None,
         "samples": 0,
@@ -137,6 +144,8 @@ def new_day(day: str) -> dict[str, Any]:
         "settled_holds": 0,
         "unsettled_holds": 0,
         "discharge_kwh_hold": 0.0,
+        "discharge_kwh_gap": 0.0,
+        "discharge_kwh_hold_peak": 0.0,
         "min_soc_pct": None,
         "below_reserve_minutes": 0,
         "last_below_minute": None,
@@ -240,6 +249,26 @@ def is_repeat(record: Mapping[str, Any], decision: Mapping[str, Any]) -> bool:
     return all(last.get(k) == decision.get(k) for k in ("window", "outcome", "reason"))
 
 
+def _released(
+    decision: Mapping[str, Any], reserve: float | None, now: datetime
+) -> bool:
+    """Whether the reserve readback shows the hold's raise already released.
+
+    Unknown readback or hold level, and the first ``HOLD_READBACK_GRACE_S`` of
+    a hold (the readback may lag the write), count as still holding.
+    """
+    level = _num(decision.get("hold_level_pct"))
+    if level is None or reserve is None:
+        return False
+    if reserve >= level - HOLD_LEVEL_TOLERANCE_PP:
+        return False
+    try:
+        age = (now - datetime.fromisoformat(str(decision.get("ts")))).total_seconds()
+    except (TypeError, ValueError):
+        return False
+    return age > HOLD_READBACK_GRACE_S
+
+
 def fold_sample(
     record: dict[str, Any],
     now: datetime,
@@ -268,15 +297,6 @@ def fold_sample(
             if out.get("last_below_minute") != minute:
                 out["last_below_minute"] = minute
                 out["below_reserve_minutes"] = int(out["below_reserve_minutes"]) + 1
-    if holding and power is not None and previous:
-        try:
-            gap = (now - datetime.fromisoformat(previous)).total_seconds()
-        except (TypeError, ValueError):
-            gap = None
-        if gap is not None and 0 < gap <= 10 and power > 0:
-            out["discharge_kwh_hold"] = round(
-                float(out["discharge_kwh_hold"]) + power * gap / 3_600_000.0, 9
-            )
     index = next(
         (
             i
@@ -285,8 +305,28 @@ def fold_sample(
         ),
         None,
     )
-    if holding and index is not None:
-        latest = dict(out["recent"][index])
+    latest = dict(out["recent"][index]) if holding and index is not None else None
+    if holding and power is not None and previous:
+        try:
+            gap = (now - datetime.fromisoformat(previous)).total_seconds()
+        except (TypeError, ValueError):
+            gap = None
+        if gap is not None and 0 < gap <= 10 and power > 0 and latest is not None:
+            kwh = power * gap / 3_600_000.0
+            if _released(latest, reserve, now):
+                out["discharge_kwh_gap"] = round(
+                    float(out.get("discharge_kwh_gap") or 0.0) + kwh, 9
+                )
+            else:
+                out["discharge_kwh_hold"] = round(
+                    float(out["discharge_kwh_hold"]) + kwh, 9
+                )
+                mine = round(float(_num(latest.get("discharge_kwh")) or 0.0) + kwh, 9)
+                latest["discharge_kwh"] = mine
+                peak = _num(out.get("discharge_kwh_hold_peak"))
+                if out.get("discharge_kwh_hold_peak") is not None:
+                    out["discharge_kwh_hold_peak"] = max(peak or 0.0, mine)
+    if latest is not None and index is not None:
         latest["samples"] = int(latest.get("samples") or 0) + 1
         if reserve is not None:
             latest["reserve_readback_pct"] = reserve
@@ -306,7 +346,11 @@ def evaluate_flags(record: Mapping[str, Any]) -> dict[str, bool | None]:
     have_samples = record.get("last_sample_ts") is not None
     old = _num(record.get("settled_old_eur"))
     new = _num(record.get("settled_new_eur"))
-    kwh = _num(record.get("discharge_kwh_hold"))
+    # Judged per hold: the largest single hold, not the day sum. Records stored
+    # before the peak existed fall back to the day sum.
+    kwh = _num(record.get("discharge_kwh_hold_peak"))
+    if kwh is None:
+        kwh = _num(record.get("discharge_kwh_hold"))
     minutes = record.get("below_reserve_minutes")
     return {
         "below_reserve": (int(minutes) > 0)
@@ -356,6 +400,13 @@ def decode_day(raw: Any, day: str | None = None) -> dict[str, Any] | None:
     ):
         out[name] = int(_num(out[name]) or 0)
     out["discharge_kwh_hold"] = _num(out["discharge_kwh_hold"]) or 0.0
+    out["discharge_kwh_gap"] = _num(out["discharge_kwh_gap"]) or 0.0
+    # Old records have no peak: None keeps the day-sum fallback in the flag.
+    out["discharge_kwh_hold_peak"] = (
+        _num(raw.get("discharge_kwh_hold_peak"))
+        if "discharge_kwh_hold_peak" in raw
+        else None
+    )
     for name in ("settled_old_eur", "settled_new_eur"):
         out[name] = _num(out[name])
     return out

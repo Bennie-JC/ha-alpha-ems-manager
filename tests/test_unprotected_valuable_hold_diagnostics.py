@@ -25,12 +25,18 @@ from .test_backup_reserve_writer import (
 )
 from .test_financial_reserve_handover import _restarted_writer, _skip_coord
 
-KEYS = {"active", "hold_value_eur", "reason", "since"}
+KEYS = {"active", "hold_value_eur", "reason", "since", "valuable_windows"}
 NOW = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
 NOW_ISO = NOW.isoformat()
 LATER = (NOW + timedelta(hours=2)).isoformat()
 EARLIER = (NOW - timedelta(hours=1)).isoformat()
-INACTIVE = {"active": False, "hold_value_eur": None, "reason": None, "since": None}
+INACTIVE = {
+    "active": False,
+    "hold_value_eur": None,
+    "reason": None,
+    "since": None,
+    "valuable_windows": 0,
+}
 
 
 def _block(writer, now_iso=NOW_ISO):
@@ -83,6 +89,8 @@ def test_only_no_slot_reasons_of_at_least_ten_cent_are_active(
     if active:
         assert (block["reason"], block["hold_value_eur"]) == (reason, loss)
         assert block["since"] == NOW_ISO
+    elif loss is None and reason == "hold_budget_spent":
+        assert block == {**INACTIVE, "reason": "window_value_unknown"}
     else:
         assert block == INACTIVE
 
@@ -115,11 +123,15 @@ def test_unparsable_window_is_never_active() -> None:
 def test_coordinator_refusal_reaches_the_diagnostics_output(
     used, reason, benefit, live, monkeypatch
 ) -> None:
-    # The last-slot row takes its figure from the persisted benefit (no live one).
+    # Without a live plan benefit the persisted one is never used (#5420).
     writer = _restarted_writer(used, benefit=benefit)
     _, run = _skip_coord(writer, live, monkeypatch)
     assert run(START) == {}
     block = _block(writer, START.isoformat())
+    if live is None:
+        assert block["active"] is False and block["hold_value_eur"] is None
+        assert block["reason"] == "window_value_unknown"
+        return
     assert block["active"] is True
     assert (block["reason"], block["hold_value_eur"]) == (reason, benefit)
     assert block["since"] == START.isoformat()
@@ -220,8 +232,94 @@ def test_existing_summary_is_unchanged_by_the_new_field() -> None:
             "window_until": LATER,
             "estimated_loss_eur": 0.5,
             "estimated_loss_reason": None,
+            "noted_at": NOW_ISO,
         }
     ]
+
+
+# -- remaining share of the window (#5397) ------------------------------------
+
+NOTED = "2026-12-31T11:45:00+00:00"
+UNTIL = "2026-12-31T14:45:00+00:00"
+
+
+def _entry(loss=0.62, noted=NOTED, until=UNTIL, reason="hold_budget_spent"):
+    entry = {
+        "reason": reason,
+        "window_until": until,
+        "estimated_loss_eur": loss,
+        "estimated_loss_reason": None,
+    }
+    if noted is not None:
+        entry["noted_at"] = noted
+    return entry
+
+
+@pytest.mark.parametrize(
+    ("now", "value"),
+    [
+        ("2026-12-31T11:45:00+00:00", 0.62),
+        ("2026-12-31T12:45:00+00:00", 0.4133),
+        ("2026-12-31T14:15:00+00:00", 0.1033),
+    ],
+)
+def test_value_shrinks_with_the_remaining_window(now, value) -> None:
+    block, _ = derive_unprotected_valuable_hold([_entry()], now, None)
+    assert block["active"] is True
+    assert block["hold_value_eur"] == value
+    assert block["valuable_windows"] == 1
+
+
+@pytest.mark.parametrize(
+    "now", ["2026-12-31T14:30:00+00:00", "2026-12-31T14:45:00+00:00"]
+)
+def test_value_below_the_minimum_is_inactive(now) -> None:
+    block, since = derive_unprotected_valuable_hold([_entry()], now, "x")
+    assert block == INACTIVE
+    assert since is None
+
+
+def test_four_entries_report_the_largest_once() -> None:
+    entries = [
+        _entry(reason="hold_budget_spent"),
+        _entry(reason="hold_last_slot_reserved"),
+        _entry(reason="pending_daily_cap"),
+        _entry(reason="hold_budget_spent", until="2026-12-31T15:45:00+00:00"),
+    ]
+    now = "2026-12-31T12:45:00+00:00"
+    block, _ = derive_unprotected_valuable_hold(entries, now, None)
+    # Fourth entry: 180 of 240 min left -> 0.465, not summed with the rest.
+    assert block["hold_value_eur"] == 0.465
+    assert block["valuable_windows"] == 2
+    same = derive_unprotected_valuable_hold(entries[:3], now, None)[0]
+    assert same["hold_value_eur"] == 0.4133
+    assert same["valuable_windows"] == 1
+
+
+def test_entry_without_noted_at_keeps_its_full_loss() -> None:
+    now = "2026-12-31T14:30:00+00:00"
+    block, _ = derive_unprotected_valuable_hold([_entry(noted=None)], now, None)
+    assert block["hold_value_eur"] == 0.62
+    block, _ = derive_unprotected_valuable_hold([_entry(noted=UNTIL)], now, None)
+    assert block["hold_value_eur"] == 0.62
+
+
+def test_note_hold_skip_stores_noted_at_only_with_now_iso() -> None:
+    writer = BackupReserveWriter()
+    writer.note_hold_skip("hold_budget_spent", UNTIL, "2026-12-31", 0.62, now_iso=NOTED)
+    writer.note_hold_skip("hold_too_short", UNTIL, "2026-12-31", 0.62)
+    entries = writer.snapshot()["financial_write_summary"]["unprotected_holds"]
+    assert entries[0]["noted_at"] == NOTED
+    assert "noted_at" not in entries[1]
+
+
+def test_block_through_writer_snapshot_shrinks() -> None:
+    writer = BackupReserveWriter()
+    writer.note_hold_skip("hold_budget_spent", UNTIL, "2026-12-31", 0.62, now_iso=NOTED)
+    block = _block(writer, "2026-12-31T12:45:00+00:00")
+    assert block["hold_value_eur"] == 0.4133
+    assert block["valuable_windows"] == 1
+    assert _block(writer, "2026-12-31T14:30:00+00:00") == INACTIVE
 
 
 # -- #5386: a fresh read-back that already holds the battery ----------------------
@@ -242,6 +340,7 @@ COVERED = {
     "hold_value_eur": None,
     "reason": "readback_covers_hold",
     "since": None,
+    "valuable_windows": 0,
 }
 ENTRY = [
     {
@@ -310,3 +409,56 @@ async def test_readback_at_the_emergency_level_keeps_the_alarm() -> None:
     block = _block(writer, datetime.fromtimestamp(clk.t, UTC).isoformat())
     assert block["active"] is True
     assert block["reason"] == "hold_budget_spent"
+
+
+def _uentry(loss, loss_reason=None, until=LATER, reason="hold_budget_spent"):
+    return {
+        "reason": reason,
+        "window_until": until,
+        "estimated_loss_eur": loss,
+        "estimated_loss_reason": loss_reason,
+    }
+
+
+UNKNOWN = _uentry(None, "benefit_unknown")
+WINDOW_UNKNOWN = {**INACTIVE, "reason": "window_value_unknown"}
+
+
+def test_sub_threshold_entry_plus_unknown_entry_is_window_value_unknown() -> None:
+    block, since = derive_unprotected_valuable_hold(
+        [_uentry(0.04), UNKNOWN], NOW_ISO, None
+    )
+    assert block == WINDOW_UNKNOWN and since is None
+
+
+def test_valuable_entry_plus_unknown_entry_stays_active() -> None:
+    block, _ = derive_unprotected_valuable_hold([_uentry(0.10), UNKNOWN], NOW_ISO, None)
+    assert block["active"] is True and block["hold_value_eur"] == 0.10
+
+
+def test_covering_readback_does_not_hide_unknown_window() -> None:
+    block, _ = derive_unprotected_valuable_hold(
+        [UNKNOWN], NOW_ISO, None, readback_pct=90.0, soc_pct=50.0
+    )
+    assert block == WINDOW_UNKNOWN
+
+
+def test_expired_unknown_entry_gives_the_empty_block() -> None:
+    block, _ = derive_unprotected_valuable_hold(
+        [_uentry(None, "benefit_unknown", until=EARLIER)], NOW_ISO, None
+    )
+    assert block == INACTIVE
+
+
+def test_not_positive_entry_is_not_unknown() -> None:
+    block, _ = derive_unprotected_valuable_hold(
+        [_uentry(None, "benefit_not_positive")], NOW_ISO, None
+    )
+    assert block == INACTIVE
+
+
+def test_active_entry_with_covering_readback_still_covered() -> None:
+    block, _ = derive_unprotected_valuable_hold(
+        [_uentry(0.5), UNKNOWN], NOW_ISO, None, readback_pct=90.0, soc_pct=50.0
+    )
+    assert block["reason"] == "readback_covers_hold" and block["active"] is False

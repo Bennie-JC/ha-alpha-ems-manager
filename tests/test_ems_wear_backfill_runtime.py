@@ -261,6 +261,7 @@ def test_startup_wiring_schedules_the_backfill() -> None:
                 async_create_background_task=lambda h, c, n: scheduled.append((c, n)),
             ),
             _async_load_correction_overlay=lambda: asyncio.sleep(0),
+            _async_role_backfill_overlay=lambda: asyncio.sleep(0),
             _backfill_entity_id=None,
             _backfill_blocked_reason=None,
             _seed_own_prices=lambda: None,

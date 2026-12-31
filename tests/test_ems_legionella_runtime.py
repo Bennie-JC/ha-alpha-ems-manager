@@ -376,6 +376,7 @@ def test_setup_schedules_the_backfill_and_returns_while_the_read_is_pending() ->
             _restore_floor_hold=lambda now: None,
             _restore_diagnostics_counters=lambda: None,
             _async_load_correction_overlay=lambda: asyncio.sleep(0),
+            _async_role_backfill_overlay=lambda: asyncio.sleep(0),
             _start_register_probe=lambda: None,
             _ev_session_store=SimpleNamespace(
                 async_load_state=_no_ev_sessions,

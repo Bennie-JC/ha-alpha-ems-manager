@@ -390,3 +390,84 @@ def test_register_through_recurring_faults_with_gaps(monkeypatch) -> None:
     gaps.update({f"2026-12-{d:02d}": {} for d in range(15, 29)})
     out = recurring_faults([], gaps_by_day=gaps)
     assert out["fix_register"][0]["verdict"] == "reduced"
+
+
+# --- charge_while_plan_hold (record only) ---
+
+
+def _hold_sections(plan="hold", plain=0.51, executed=None):
+    sections = {
+        "quarter_history": {
+            "quarters": {
+                "04:30": {"planned_action": plan, "measured_battery_kwh": plain}
+            }
+        }
+    }
+    if executed is not None:
+        sections["execution"] = {
+            "quarters": {"04:30": {"measured_battery_kwh": executed}}
+        }
+    return sections
+
+
+def _codes(day, sections, **kw):
+    from custom_components.alpha_ems_manager.ems.insight.recurring_faults import (
+        charge_while_hold_quarters,
+    )
+
+    n = charge_while_hold_quarters(sections)
+    out = recurring_faults([day], hold_charge_by_day={day.date: n}, **kw)
+    return _one(out, "unclassified")["reason_codes"], out
+
+
+def test_charge_while_plan_hold_code_and_totals_unchanged() -> None:
+    day = _day("2026-12-10", missed=0.9)
+    codes, out = _codes(day, _hold_sections())
+    assert codes == {"charge_while_plan_hold": 1}
+    base = _one(recurring_faults([day]), "unclassified")
+    assert _one(out, "unclassified")["total_eur"] == base["total_eur"] == 0.9
+    for key in ("days_with_cause", "annualised_eur", "flagged"):
+        assert _one(out, "unclassified")[key] == base[key]
+    partly = _day("2026-12-10", {"hold_leak": 0.2}, missed=0.9)
+    assert _codes(partly, _hold_sections())[0] == {"charge_while_plan_hold": 1}
+
+
+def test_charge_while_plan_hold_not_counted_cases() -> None:
+    nc = {"value": None, "label": "x", "reason": "no data"}
+    for sections in (
+        _hold_sections("self_consume", 0.51),
+        _hold_sections("hold", 0.1),
+        _hold_sections("hold", None, nc),
+        _hold_sections("hold", None, {"value": True, "label": "x"}),
+        _hold_sections("hold", True),
+        {},
+        None,
+        {"quarter_history": "bad"},
+    ):
+        day = _day("2026-12-10", missed=0.9)
+        assert _codes(day, sections)[0] == {"no_cause_recorded": 1}
+
+
+def test_charge_while_plan_hold_execution_fallback_counts() -> None:
+    day = _day("2026-12-10", missed=0.9)
+    sections = _hold_sections("hold", None, {"value": 0.51, "label": "x"})
+    assert _codes(day, sections)[0] == {"charge_while_plan_hold": 1}
+
+
+def test_charge_while_plan_hold_keeps_fault_causes_unavailable() -> None:
+    day = _day("2026-12-10", reason="split_unavailable", missed=0.9)
+    assert _codes(day, _hold_sections())[0] == {"fault_causes_unavailable": 1}
+
+
+def _strip(o):
+    return [{k: v for k, v in c.items() if k != "reason_codes"} for c in o["causes"]]
+
+
+def test_hold_charge_mapping_never_changes_causes() -> None:
+    days = [
+        _day("2026-12-09", {"hold_leak": 0.2}, missed=0.9),
+        _day("2026-12-10", missed=0.9),
+    ]
+    plain = recurring_faults(days)
+    fed = recurring_faults(days, hold_charge_by_day={"2026-12-10": 2, "2026-12-09": 1})
+    assert _strip(plain) == _strip(fed)

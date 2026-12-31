@@ -261,6 +261,7 @@ from .const import (
     CONF_FINANCIAL_HOLD_HYSTERESIS,
     CONF_FINANCIAL_HOLD_SLOT_PROTECTION,
     CONF_FINANCIAL_KEEP_ADJACENT_HOLD,
+    CONF_FINANCIAL_RAISE_MIN_BENEFIT_FLOOR,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CONNECTION_A_PER_PHASE,
@@ -326,6 +327,7 @@ from .const import (
     CONF_TARIFF_RULES_FROM,
     CONF_TAX_REDUCTION_EUR_YEAR,
     CONF_TAX_REDUCTION_FROM,
+    CONF_TOLERATE_ROLE_GAPS,
     CONF_USE_PV_FORECAST,
     CONF_USER_TERMS,
     CONF_WRITE_BUDGET_CONSTRAINT,
@@ -404,6 +406,7 @@ from .const import (
     DEFAULT_FINANCIAL_HOLD_HYSTERESIS,
     DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
     DEFAULT_FINANCIAL_KEEP_ADJACENT_HOLD,
+    DEFAULT_FINANCIAL_RAISE_MIN_BENEFIT_FLOOR,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_MARGIN_SINGLE_COUNT,
     DEFAULT_GRID_POWER_SIGN,
@@ -430,6 +433,7 @@ from .const import (
     DEFAULT_SERIALIZE_CONTROL_WRITES,
     DEFAULT_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
     DEFAULT_STEERING,
+    DEFAULT_TOLERATE_ROLE_GAPS,
     DEFAULT_WRITE_BUDGET_CONSTRAINT,
     DISPATCH_LIMIT_GRID_IMPORT_LIMIT,
     DISPATCH_LIMIT_LOAD_ABOVE_FORECAST_PAUSED,
@@ -1034,6 +1038,7 @@ from .ems_runtime.registry_notice import (
     effective_rules,
     resolve_timeline,
 )
+from .ems_runtime.role_backfill_overlay import build_overlay
 from .ems_runtime.roles import (
     build_role_accumulators,
     pair_role_quarter,
@@ -1602,42 +1607,120 @@ def _day_meter_basis(
     return kwh, meter_basis_eur(kwh, price), METER_BASIS_SOURCE_COUNTERS, None
 
 
-def _day_battery_standby(sections: Any) -> tuple[float | None, float | None]:
-    """Day ``(kwh, eur)`` of the raw battery energy of command-free quarters.
+#: Reason of a command-free quarter whose battery flow is not known.
+STANDBY_UNKNOWN_NO_FLOW_DATA = "no_flow_data"
+_STANDBY_REGISTER_FIELDS = (
+    "grid_charge_kwh",
+    "pv_charge_kwh",
+    "battery_to_grid_kwh",
+    "battery_to_house_kwh",
+)
 
-    Reads the day's ``quarter_history`` section. Only quarters with raw charge
-    and discharge and ``raw_battery_command`` False contribute; ``kwh`` is the
-    net charge minus discharge, ``eur`` the same per quarter at its own price
-    (positive = cost). ``None`` (never 0) when no quarter contributes; ``eur``
-    is ``None`` when any contributing quarter has no price (no partial euro).
-    Information only; never raises.
+
+def _standby_num(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _day_battery_standby_fields(sections: Any) -> dict[str, Any]:
+    """Day battery standby figures of the command-free quarters.
+
+    Reads the day's ``quarter_history`` section. A quarter with
+    ``raw_battery_command`` False contributes only when its raw charge and
+    discharge are finite and not negative and the day's ``battery_allocation``
+    section (the flow register) does not mark it without flow (no known figure
+    in its entry, or no entry while the section has others). Every other
+    command-free quarter is ``unknown`` and never enters the sum; the gap is
+    the raw charge not registered by the flow register, ``None`` when unknown.
+
+    ``battery_standby_kwh`` is the net charge minus discharge, never negative:
+    a negative net is clamped to ``0.0`` (and ``eur`` with it) and the raw value
+    is kept in ``battery_standby_negative_net_kwh``. ``None`` (never 0) when no
+    quarter contributes; ``eur`` is ``None`` when any contributing quarter has
+    no price. Information only; never raises.
     """
+    out: dict[str, Any] = {
+        "battery_standby_kwh": None,
+        "battery_standby_eur": None,
+        "battery_standby_negative_net_kwh": None,
+        "battery_standby_unknown_quarters": None,
+        "battery_standby_unknown_kwh": None,
+        "battery_standby_unknown_reason": None,
+    }
     history = sections.get("quarter_history") if isinstance(sections, dict) else None
     quarters = history.get("quarters") if isinstance(history, dict) else None
     if not isinstance(quarters, dict):
-        return None, None
-
-    def _num(value: Any) -> float | None:
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            return None
-        return float(value) if math.isfinite(value) else None
+        return out
+    allocation = sections.get("battery_allocation")
+    registered = allocation.get("quarters") if isinstance(allocation, dict) else None
+    if not isinstance(registered, dict) or not registered:
+        registered = None
 
     kwh: float | None = None
     eur: float | None = 0.0
-    for entry in quarters.values():
+    unknown = 0
+    gap: float | None = None
+    for key, entry in quarters.items():
         if not isinstance(entry, dict) or entry.get("raw_battery_command") is not False:
             continue
-        charge = _num(entry.get("raw_battery_charge_kwh"))
-        discharge = _num(entry.get("raw_battery_discharge_kwh"))
-        if charge is None or discharge is None:
+        charge = _standby_num(entry.get("raw_battery_charge_kwh"))
+        discharge = _standby_num(entry.get("raw_battery_discharge_kwh"))
+        no_flow = False
+        booked = 0.0
+        if registered is not None:
+            reg = registered.get(key)
+            known = [
+                v
+                for v in (
+                    _standby_num(reg.get(n)) if isinstance(reg, dict) else None
+                    for n in _STANDBY_REGISTER_FIELDS
+                )
+                if v is not None and v >= 0
+            ]
+            no_flow = not known
+            booked = sum(
+                v
+                for v in (
+                    _standby_num(reg.get(n)) if isinstance(reg, dict) else None
+                    for n in ("grid_charge_kwh", "pv_charge_kwh")
+                )
+                if v is not None and v >= 0
+            )
+        if (
+            no_flow
+            or charge is None
+            or discharge is None
+            or charge < 0
+            or discharge < 0
+        ):
+            unknown += 1
+            if charge is not None and charge >= 0:
+                gap = (gap or 0.0) + max(charge - booked, 0.0)
             continue
         net = charge - discharge
         kwh = net if kwh is None else kwh + net
-        price = _num(entry.get("price"))
+        price = _standby_num(entry.get("price"))
         eur = None if price is None or eur is None else eur + net * price
+    out["battery_standby_unknown_quarters"] = unknown
+    if unknown:
+        out["battery_standby_unknown_reason"] = STANDBY_UNKNOWN_NO_FLOW_DATA
+        out["battery_standby_unknown_kwh"] = None if gap is None else round(gap, 4)
     if kwh is None:
-        return None, None
-    return kwh, eur
+        return out
+    if kwh < 0:
+        out["battery_standby_negative_net_kwh"] = kwh
+        kwh = 0.0
+        eur = None if eur is None else 0.0
+    out["battery_standby_kwh"] = kwh
+    out["battery_standby_eur"] = eur
+    return out
+
+
+def _day_battery_standby(sections: Any) -> tuple[float | None, float | None]:
+    """Day ``(kwh, eur)`` of the battery standby; see the fields function."""
+    fields = _day_battery_standby_fields(sections)
+    return fields["battery_standby_kwh"], fields["battery_standby_eur"]
 
 
 def _cycle_fields_for_day(coordinator: Any, iso: str) -> dict[str, Any] | None:
@@ -2193,6 +2276,9 @@ def _note_financial_hold_end(
     written to the inverter and no new diagnostics key is added: the entry goes
     into the existing reserve decision log.
     """
+    # Diagnostics window of the hold-gate comparison closes with the hold, also
+    # when the log below cannot be written.
+    coordinator._hold_gate_open = None
     note = getattr(coordinator, "_note_reserve_decision", None)
     if note is None:
         return
@@ -2528,6 +2614,8 @@ class SourceConfig:
     #: #5058: hold between two charges writes the held SoC (default on).
     financial_hold_between_charges: bool
     financial_hold_slot_protection: bool
+    #: #5400: skip a non-protecting raise below EUR 0.10 benefit (default off).
+    financial_raise_min_benefit_floor: bool
     #: #5387: keep a raise through a gap before an adjacent hold (default off).
     financial_keep_adjacent_hold: bool
     financial_cap_reserve_at_soc: bool
@@ -2625,6 +2713,8 @@ class SourceConfig:
     hold_value_worthy: bool = False
     #: Cumulative hold run value drives the gate and worthy test (default off).
     hold_value_cumulative: bool = False
+    #: Tolerate role gaps (default off; nothing reads it yet).
+    tolerate_role_gaps: bool = False
     financial_hold_hysteresis: bool = True
     #: Count the grid-charge margin once in the LP (default off).
     grid_margin_single_count: bool = False
@@ -2870,6 +2960,12 @@ class SourceConfig:
                     DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
                 )
             ),
+            financial_raise_min_benefit_floor=bool(
+                value(
+                    CONF_FINANCIAL_RAISE_MIN_BENEFIT_FLOOR,
+                    DEFAULT_FINANCIAL_RAISE_MIN_BENEFIT_FLOOR,
+                )
+            ),
             financial_keep_adjacent_hold=bool(
                 value(
                     CONF_FINANCIAL_KEEP_ADJACENT_HOLD,
@@ -2964,6 +3060,9 @@ class SourceConfig:
             ),
             hold_value_cumulative=bool(
                 value(CONF_HOLD_VALUE_CUMULATIVE, DEFAULT_HOLD_VALUE_CUMULATIVE)
+            ),
+            tolerate_role_gaps=bool(
+                value(CONF_TOLERATE_ROLE_GAPS, DEFAULT_TOLERATE_ROLE_GAPS)
             ),
             financial_hold_hysteresis=bool(
                 value(CONF_FINANCIAL_HOLD_HYSTERESIS, DEFAULT_FINANCIAL_HOLD_HYSTERESIS)
@@ -4841,6 +4940,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Shadow hold-peak tracker (2 kW, margin <= 5 pp) and its hour/day
         #: aggregates (diagnostics only).
         self._hold_peak = HoldPeakTracker()
+        #: Open hold-gate window ``(day key, until)`` for the comparison samples.
+        self._hold_gate_open: tuple[str, datetime] | None = None
         self._hold_peak_agg = HoldPeakAggregator()
         self._hold_peaks: list[dict[str, Any]] = []
         #: Shadow gap record (``execution.stop_hold_gap``): the open one and the
@@ -5583,16 +5684,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 False,
                 hgc.OUTCOME_REFUSED,
                 _refusal,
+                hold_level_pct=float(target),
             )
             writer.note_hold_skip(
                 _refusal,
                 until.isoformat(),
                 now.date().isoformat(),
-                benefit_eur=(
-                    plan_benefit
-                    if isinstance(plan_benefit, float)
-                    else _stored_hold_benefit(writer)
-                ),
+                # The refused window's own plan benefit only: an old stored
+                # hold benefit would be shown for the wrong window.
+                benefit_eur=plan_benefit if isinstance(plan_benefit, float) else None,
                 now_iso=now.isoformat(),
             )
             self._financial_anchor = None
@@ -5605,7 +5705,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not restoration and needs_write is not None and needs_write(target, soc):
             benefit = _hold_gate_benefit(self, bool(self.config.hold_value_worthy))
             skip: str | None = None
-            if benefit is not None and benefit < FINANCIAL_HOLD_MIN_BENEFIT_EUR:
+            _hurdle = (
+                FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR
+                if getattr(self.config, "financial_raise_min_benefit_floor", False)
+                and not protects
+                else FINANCIAL_HOLD_MIN_BENEFIT_EUR
+            )
+            if benefit is not None and benefit < _hurdle:
                 skip = "hold_below_min_benefit"
             elif hold_window_seconds(rows, now) < FINANCIAL_HOLD_MIN_QUARTERS * 900:
                 skip = "hold_too_short"
@@ -5621,6 +5727,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 skip is None,
                 hgc.OUTCOME_WRITTEN if skip is None else hgc.OUTCOME_SKIPPED,
                 skip,
+                hold_level_pct=float(target),
             )
             if skip is not None:
                 loss_eur = (
@@ -5660,6 +5767,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 False,
                 hgc.OUTCOME_NO_WRITE_NEEDED,
                 None,
+                hold_level_pct=float(target),
             )
         # The 12 h cap counts from the start of the continuous raise, not from
         # every round, and a spent cap holds until the plan stops holding.
@@ -5884,6 +5992,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.correction_overlay = overlay
         self.correction_overlay_reasons = reasons
 
+    async def _async_role_backfill_overlay(self) -> None:
+        """Fill the diagnostics overlay from the recorder; never raises."""
+        try:
+            today = dt_util.now().date()
+            self._role_backfill_overlay = await build_overlay(
+                self.hass,
+                _storage_reader.learned_days(self, before=today),
+                self._role_entities,
+                today,
+            )
+        except Exception:  # read only: setup and planning never depend on it
+            _LOGGER.debug("Role back-fill overlay failed", exc_info=True)
+
     async def async_prepare(self) -> None:
         """Load persisted history before entities are added.
 
@@ -5940,6 +6061,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         error_trend(self)  # restore the stored trend before sensors read it
         restore_bias_correction(self)  # corrections survive a restart
         restore_legionella(self)
+        self.entry.async_create_background_task(
+            self.hass,
+            self._async_role_backfill_overlay(),
+            "alpha_ems_role_backfill",
+        )
         # Background and read only: the recorder read never blocks setup.
         self.entry.async_create_background_task(
             self.hass,
@@ -6068,6 +6194,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else None
         )
         self._role_entities = role_entities(ev_options(self), self.hass)
+        # Diagnostics-only overlay of recorder back-filled role quarters; the
+        # stored series are never mutated and the plan path never reads it.
+        self._role_backfill_overlay: dict[tuple[str, datetime], float] = {}
         self._role_unmapped = unmapped_role_sources(ev_options(self), self.hass)
         if self._role_unmapped:
             _LOGGER.warning(
@@ -6545,6 +6674,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await journal_store.async_flush()
             except Exception:
                 _LOGGER.exception("Learning journal could not be flushed to disk")
+        hold_gate_store = getattr(self, "hold_gate_comparison_store", None)
+        if hold_gate_store is not None:
+            try:
+                await hold_gate_store.async_flush()
+            except Exception:
+                _LOGGER.exception("Hold gate comparison could not be flushed to disk")
         try:
             await self.history.async_save_now()
         except Exception:
@@ -7515,6 +7650,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         actual_write: bool,
         outcome: str | None = None,
         reason: str | None = None,
+        hold_level_pct: float | None = None,
     ) -> None:
         """Record this gate decision under the old and the new value rule.
 
@@ -7543,6 +7679,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 window_key=until.isoformat(),
                 outcome=outcome,
                 reason=reason,
+                hold_level_pct=hold_level_pct,
             )
             decision["hysteresis_held"] = bool(getattr(self, "_hysteresis_held", False))
             key = hgc.day_key(now, dt_util.get_default_time_zone())
@@ -7592,6 +7729,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._hold_gate_settled_at = minute
                 record = hgc.apply_settlements(record, self._runner_holds(key))
             store.days[key] = record
+            store.schedule_save()  # coalesced by async_delay_save: one write per 60 s
         except Exception:  # a diagnostics record must never break the tick
             _LOGGER.debug("hold gate comparison sample failed", exc_info=True)
 
@@ -23042,7 +23180,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 sections, counter_pairs
             )
             p1_values, p1_reasons = p1_day_deltas(counter_pairs)
-            standby_kwh, standby_eur = _day_battery_standby(sections)
+            standby = _day_battery_standby_fields(sections)
             fault_causes, fault_reason = fault_causes_from_sections(sections)
             boiler = _boiler_day_cost(self, record, day)
             ref_cost, ref_reason = self._no_solar_no_battery_cost(record, day, limits)
@@ -23077,8 +23215,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 p1_import_delta_kwh=p1_values["p1_import_delta_kwh"],
                 p1_export_delta_kwh=p1_values["p1_export_delta_kwh"],
                 p1_delta_reasons=p1_reasons,
-                battery_standby_kwh=standby_kwh,
-                battery_standby_eur=standby_eur,
+                **standby,
                 fault_causes=fault_causes,
                 fault_causes_reason=fault_reason,
                 plan_cost_reason=plan_cost_reason,

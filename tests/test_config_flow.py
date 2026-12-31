@@ -3177,6 +3177,38 @@ async def test_options_advanced_hold_value_cumulative_serialises_and_submits(
 
 
 @pytest.mark.parametrize(
+    "stored", [{}, {"tolerate_role_gaps": None}, {"tolerate_role_gaps": True}]
+)
+async def test_options_advanced_tolerate_role_gaps_serialises_and_submits(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The option defaults to False, serialises like the frontend and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(f for f in fields if f["name"] == "tolerate_role_gaps")
+    expected = stored.get("tolerate_role_gaps") is True
+    assert field["default"] is expected
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["tolerate_role_gaps"] is expected
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"tolerate_role_gaps": not expected}
+    )
+    assert setup_integration.options["tolerate_role_gaps"] is (not expected)
+
+
+@pytest.mark.parametrize(
     "stored",
     [
         {},
@@ -4188,6 +4220,61 @@ async def test_options_economics_hold_slot_protection_stored_false_reads_back(
     result = await hass.config_entries.options.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options["financial_hold_slot_protection"] is False
+
+
+@pytest.mark.parametrize("stored", [{}, {"financial_raise_min_benefit_floor": False}])
+async def test_options_economics_raise_min_benefit_floor_defaults_off(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """#5400: the option serialises, defaults to off (also when absent), submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    options = {**setup_integration.options}
+    options.pop("financial_raise_min_benefit_floor", None)
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**options, **stored}
+    )
+    assert (
+        SourceConfig.from_entry(setup_integration).financial_raise_min_benefit_floor
+        is False
+    )
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(f for f in fields if f["name"] == "financial_raise_min_benefit_floor")
+    assert field["default"] is False
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["financial_raise_min_benefit_floor"] is False
+
+
+async def test_options_economics_raise_min_benefit_floor_stored_true_reads_back(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A stored True reaches the coordinator config and survives a submit."""
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "financial_raise_min_benefit_floor": True,
+        },
+    )
+    assert (
+        SourceConfig.from_entry(setup_integration).financial_raise_min_benefit_floor
+        is True
+    )
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["financial_raise_min_benefit_floor"] is True
 
 
 @pytest.mark.parametrize("stored", [{}, {"financial_keep_adjacent_hold": False}])

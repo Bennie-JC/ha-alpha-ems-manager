@@ -4856,7 +4856,9 @@ class ShadowRunner:
                 step_h = float(inputs.problem.step_h)
                 anchor = _quarter_floor(now)
                 used = [k for k, v in enumerate(kw or ()) if float(v) > 1e-9]
-                summary["rows"] = len(used)
+                # Boiler not in the plan: keep rows None, not 0 (#5443).
+                if "boiler_buffer" in loads:
+                    summary["rows"] = len(used)
                 if used:
                     summary["first_quarter"] = (
                         anchor + timedelta(hours=step_h * used[0])

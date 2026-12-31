@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta, tzinfo
 from typing import Any
 
@@ -37,14 +37,17 @@ from ..ems.forecast.cop_learn import CopSample
 from ..ems.forecast.device_demand import learn_device_demand
 from ..ems.forecast.device_roles import resolve_device_roles
 from ..ems.forecast.indoor_obs import IndoorBuffer
+from ..ems.forecast.load_components import fit_heating
+from ..ems.forecast.load_metric import double_count_verdict
 from ..ems.forecast.rc_fit import fit_rc
 from ..ems.forecast.signature_features import daily_rows
-from ..ems.forecast.signature_roles import LoadDay, learn_load_models
+from ..ems.forecast.signature_roles import BaseDay, LoadDay, learn_load_models
 from ..ems.forecast.weather_obs import ObsBuffer
 from ..ems_bridge import entry_options
 from ..ems_history import base_quarter_kwh, flex_roles
 from ..storage import DayRecord, interval_start_utc
 from ..storage_reader import all_days, learned_days
+from .role_backfill_overlay import merge_overlay
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -65,6 +68,77 @@ def _day_sums(
             sample = roles["airco"]
             airco = None if sample is None else airco + sample
     return base, airco
+
+
+MAX_MISSING_ROLE_QUARTERS = 4
+
+
+@dataclasses.dataclass(frozen=True)
+class TolerantDay:
+    """Base and airco kWh of a day, with the role quarters that were filled."""
+
+    base_kwh: float
+    airco_kwh: float | None
+    filled_role_quarters: int
+
+
+def _filled_series(series: Sequence[float | None], count: int) -> list[float] | None:
+    """The role series with each gap set to the mean of its nearest neighbours."""
+    values = [series[i] if i < len(series) else None for i in range(count)]
+    if all(v is None for v in values):
+        return None
+    out: list[float] = []
+    for i, value in enumerate(values):
+        if value is not None:
+            out.append(value)
+            continue
+        before = [values[j] for j in range(i - 1, -1, -1) if values[j] is not None]
+        after = [values[j] for j in range(i + 1, count) if values[j] is not None]
+        near = before[:1] + after[:1]
+        out.append(sum(near) / len(near))  # type: ignore[arg-type]
+    return out
+
+
+def tolerant_day_sums(
+    record: DayRecord,
+    flex: frozenset[str],
+    max_missing: int = MAX_MISSING_ROLE_QUARTERS,
+) -> TolerantDay | None:
+    """Base and airco kWh of one day, tolerating up to ``max_missing`` gaps.
+
+    One role quarter is one role in one quarter, counted over all roles in
+    ``flex``. A gap takes the mean of the nearest present previous and next
+    quarter of that role (one neighbour at the day edge). ``None`` when a role
+    has no series, more role quarters are missing, or a household reading is
+    missing. Unwired: no live code calls this yet.
+    """
+    count = record.interval_count
+    series: dict[str, list[float]] = {}
+    missing = 0
+    for role in sorted(flex):
+        raw = record.role_kwh.get(role)
+        if raw is None:
+            return None
+        missing += sum(1 for i in range(count) if _sample(record, role, i) is None)
+        if missing > max_missing:
+            return None
+        filled = _filled_series(raw, count)
+        if filled is None:
+            return None
+        series[role] = filled
+    base = 0.0
+    airco: float | None = 0.0 if "airco" in flex else None
+    for i in range(count):
+        roles: dict[str, float | None] = {r: series[r][i] for r in flex}
+        value = base_quarter_kwh(
+            record.measured[i], record.ev[i], record.ev_expected[i], roles, flex
+        )
+        if value is None:
+            return None
+        base += value
+        if airco is not None:
+            airco += series["airco"][i]
+    return TolerantDay(base, airco, missing)
 
 
 def base_airco_day_sums(
@@ -97,15 +171,18 @@ def base_airco_day_sums(
 
 
 def learned_base_airco_shadow(
-    records: Sequence[DayRecord], today: date
+    records: Sequence[DayRecord],
+    today: date,
+    role_overlay: Mapping[tuple[str, datetime], float] | None = None,
 ) -> dict[str, Any]:
     """Learned base per day, EV-only versus without airco (read-only diagnostics).
 
     Days from ``today`` on are ignored. ``reason`` is ``no_airco_role`` when no
     record carries an airco series, ``no_valid_days`` when no day is complete.
     Never mutates a record and nothing the planner reads depends on it.
+    ``role_overlay`` (recorder back-fill) is merged into copies of the records.
     """
-    days = [r for r in records if r.day < today]
+    days = merge_overlay([r for r in records if r.day < today], role_overlay)
     per_day: list[dict[str, Any]] = []
     for record in days:
         sums = base_airco_day_sums(record)
@@ -136,6 +213,178 @@ def learned_base_airco_shadow(
         "airco_kwh_per_day_mean": mean("airco"),
         "per_day": per_day,
         "reason": reason,
+    }
+
+
+def _tolerant_airco_block(records: Sequence[DayRecord], today: date) -> dict[str, Any]:
+    """``learned_base_airco_shadow`` keys, with days tolerating up to 4 airco gaps."""
+    days = [r for r in records if r.day < today]
+    per_day: list[dict[str, Any]] = []
+    for record in days:
+        tolerant = tolerant_day_sums(record, frozenset({"airco"}))
+        if tolerant is None or tolerant.airco_kwh is None:
+            continue
+        ev_only = 0.0
+        for i in range(record.interval_count):
+            value = quarter_base_kwh(
+                record.measured[i], record.ev[i], record.ev_expected[i], None, ()
+            )
+            if value is None:
+                break
+            ev_only += value
+        else:
+            per_day.append(
+                {
+                    "day": record.day.isoformat(),
+                    "ev_only": round(ev_only, 4),
+                    "without_airco": round(tolerant.base_kwh, 4),
+                    "airco": round(tolerant.airco_kwh, 4),
+                }
+            )
+    n = len(per_day)
+
+    def mean(key: str) -> float | None:
+        return round(sum(d[key] for d in per_day) / n, 4) if n else None
+
+    reason = None
+    if not any("airco" in r.role_kwh for r in days):
+        reason = "no_airco_role"
+    elif not n:
+        reason = "no_valid_days"
+    return {
+        "days_valid": n,
+        "days_requested": len(days),
+        "mean_kwh_per_day_ev_only": mean("ev_only"),
+        "mean_kwh_per_day_without_airco": mean("without_airco"),
+        "airco_kwh_per_day_mean": mean("airco"),
+        "per_day": per_day,
+        "reason": reason,
+    }
+
+
+def tolerant_shadow(
+    records: Sequence[DayRecord],
+    flex: frozenset[str],
+    today: date,
+    *,
+    obs: ObsBuffer,
+    now: datetime,
+    tz: tzinfo,
+    alignment_rows: Sequence[Mapping[str, Any]],
+    rejections: Sequence[Mapping[str, Any]] | None,
+    live_airco_block: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """What day validity, heating fit and double-count would be with tolerance.
+
+    Shadow and display only (option ``tolerate_role_gaps`` on): works on local
+    copies, assigns nothing to the learner, ``LearnedState`` or the plan input
+    and never mutates a record. Live values are echoed next to the tolerant ones.
+    """
+    closed = [r for r in records if r.day < today]
+    extra: list[dict[str, Any]] = []
+    live_days = load_days(closed, obs, now, tz, flex)
+    by_day = {r.day: r for r in closed}
+    tolerant_days: list[BaseDay] = []
+    for day in live_days:
+        base = day.base_kwh
+        if base is None:
+            tolerant = tolerant_day_sums(by_day[day.row.day], flex)
+            if tolerant is not None:
+                base = tolerant.base_kwh
+                extra.append(
+                    {
+                        "day": day.row.day.isoformat(),
+                        "filled_role_quarters": tolerant.filled_role_quarters,
+                    }
+                )
+        tolerant_days.append(BaseDay(day.row, base))
+    live_fit = fit_heating([BaseDay(d.row, d.base_kwh) for d in live_days])
+    tolerant_fit = fit_heating(tolerant_days)
+    airco_block = _tolerant_airco_block(closed, today)
+    return {
+        "max_missing_role_quarters": MAX_MISSING_ROLE_QUARTERS,
+        "extra_valid_days": extra,
+        "heating_fit_live": {
+            "status": live_fit.get("status"),
+            "days": live_fit.get("days"),
+        },
+        "heating_fit_tolerant": {
+            "status": tolerant_fit.get("status"),
+            "days": tolerant_fit.get("days"),
+        },
+        "learned_base_airco_live_days_valid": (live_airco_block or {}).get(
+            "days_valid"
+        ),
+        "learned_base_airco_tolerant": airco_block,
+        "double_count_tolerant": double_count_verdict(
+            alignment_rows, rejections=rejections, airco_block=airco_block
+        ),
+    }
+
+
+ROLE_GAP_ROLES = ("airco", "boiler")
+ROLE_GAP_MAX_DAYS = 30
+
+
+def role_gap_report(
+    records: Sequence[DayRecord], flex: frozenset[str], today: date
+) -> dict[str, Any]:
+    """Per closed day: quarters lacking a role measurement (read-only diagnostics).
+
+    Today and later days are ignored; the newest 30 days are kept, newest last.
+    ``reason`` comes from the stored record alone: ``role_absent`` (no series that
+    day), ``quarters_not_recorded`` (series with a ``None`` quarter) or ``none``.
+    ``base_valid`` reuses ``_day_sums`` so it cannot disagree with the live rule.
+    Never mutates a record and nothing the planner reads depends on it.
+    """
+    days = sorted((r for r in records if r.day < today), key=lambda r: r.day)
+    per_day: list[dict[str, Any]] = []
+    for record in days[-ROLE_GAP_MAX_DAYS:]:
+        roles: dict[str, dict[str, Any]] = {}
+        for role in ROLE_GAP_ROLES:
+            missing = [
+                i
+                for i in range(record.interval_count)
+                if _sample(record, role, i) is None
+            ]
+            if role not in record.role_kwh:
+                reason = "role_absent"
+            elif missing:
+                reason = "quarters_not_recorded"
+            else:
+                reason = "none"
+            roles[role] = {
+                "missing_quarters": len(missing),
+                "reason": reason,
+                "first_missing_slot": missing[0] if missing else None,
+                "last_missing_slot": missing[-1] if missing else None,
+            }
+        household = sum(
+            1 for v in record.measured[: record.interval_count] if v is None
+        )
+        per_day.append(
+            {
+                "day": record.day.isoformat(),
+                "interval_count": record.interval_count,
+                "household_missing_quarters": household,
+                "base_valid": _day_sums(record, flex)[0] is not None,
+                "roles": roles,
+            }
+        )
+    histogram: dict[int, int] = {}
+    for entry in per_day:
+        key = max(r["missing_quarters"] for r in entry["roles"].values())
+        histogram[key] = histogram.get(key, 0) + 1
+    return {
+        "days_total": len(per_day),
+        "days_base_invalid": sum(1 for d in per_day if not d["base_valid"]),
+        "days_invalid_by_role_gaps_only": sum(
+            1
+            for d in per_day
+            if not d["base_valid"] and d["household_missing_quarters"] == 0
+        ),
+        "missing_quarters_histogram": {str(k): histogram[k] for k in sorted(histogram)},
+        "per_day": per_day,
     }
 
 

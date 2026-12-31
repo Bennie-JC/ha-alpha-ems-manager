@@ -91,3 +91,47 @@ def test_the_validation_document_names_both_commands_and_existing_paths():
         assert (ROOT / rel).is_file(), rel
     assert text.count("- Result: pass / fail") == 2
     assert text.count("- Date:") == 2
+
+
+KEY = "tolerate_role_gaps"
+ROLLBACK = (
+    "Switch it off again when the load double-count check deviates after 3 valid days."
+)
+NOTES_122 = ROOT / "docs" / "ems-ng" / "RELEASE_NOTES_1.0.0-beta.122.md"
+CONST = PACKAGE / "const.py"
+
+
+def test_the_tolerance_option_key_is_the_code_key_and_defaults_to_false():
+    const = CONST.read_text(encoding="utf-8")
+    assert f'CONF_TOLERATE_ROLE_GAPS: Final = "{KEY}"' in const
+    assert "DEFAULT_TOLERATE_ROLE_GAPS: Final = False" in const
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ROOT / "docs" / "en" / "configuration.md",
+        NOTES_122,
+    ],
+)
+def test_the_rollback_sentence_sits_with_the_key(path):
+    text = path.read_text(encoding="utf-8")
+    assert KEY in text
+    assert ROLLBACK in text
+
+
+def test_the_dutch_configuration_page_names_the_key_and_the_rollback():
+    text = (ROOT / "docs" / "nl" / "configuration.md").read_text(encoding="utf-8")
+    assert KEY in text
+    assert ROLLBACK in text
+
+
+def test_the_122_notes_have_the_install_step_and_no_placeholders():
+    text = NOTES_122.read_text(encoding="utf-8")
+    assert "Switch it ON at install of 1.0.0-beta.122" in text
+    assert "hands the coordinator the option key" in text
+    assert "freezes the default of every field" in text
+    assert not re.search(r"<[A-Za-z]+>|TODO-", text)
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    unreleased = changelog.split("## [1.0.0-beta.121]")[0]
+    assert not re.search(r"<[A-Za-z]+>|TODO-", unreleased)

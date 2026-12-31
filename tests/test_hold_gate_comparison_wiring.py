@@ -12,6 +12,8 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
+import pytest
+
 from custom_components.alpha_ems_manager import diagnostics
 from custom_components.alpha_ems_manager.ems.insight import hold_gate_comparison as hgc
 from custom_components.alpha_ems_manager.ems.insight.hold_settlement import (
@@ -280,3 +282,152 @@ async def test_option_off_records_no_refused_row(env) -> None:
     _fresh_writer(env, financial_today=2)
     await _step(env)
     assert store.days == {}
+
+
+# --- the window closes with the financial hold (#5409) ----------------------
+
+from custom_components.alpha_ems_manager import coordinator as coord_mod  # noqa: E402
+
+LEVEL = 60
+
+
+async def _open_window(env):
+    """Write one hold through the real gate (option on) and return its store."""
+    store = _setup(env, old=1.35, new=0.15)
+    await _step(env)
+    assert env.writes
+    assert env.coord._hold_gate_open is not None
+    return store
+
+
+async def test_window_is_initialised_closed(env) -> None:
+    assert env.coord._hold_gate_open is None
+
+
+async def test_gate_site_records_the_written_hold_level(env) -> None:
+    store = await _open_window(env)
+    d = _today(store)["recent"][-1]
+    assert d["hold_level_pct"] == float(env.coord._financial_last[0])
+    assert d["discharge_kwh"] == 0.0
+
+
+async def test_end_helper_clears_before_the_early_return() -> None:
+    # No ``_note_reserve_decision``: the helper returns early, after the clear.
+    coord = SimpleNamespace(_hold_gate_open=("2026-03-01", START))
+    coord_mod._note_financial_hold_end(coord, "plan_lost", None, START)
+    assert coord._hold_gate_open is None
+
+
+async def test_reassert_through_a_gate_site_reopens_the_window(env) -> None:
+    await _open_window(env)
+    coord_mod._note_financial_hold_end(env.coord, "plan_lost", None, START)
+    assert env.coord._hold_gate_open is None
+    env.coord._record_hold_gate_decision(
+        START, START + timedelta(hours=1), None, True, False, True, "written", None
+    )
+    assert env.coord._hold_gate_open is not None
+
+
+async def _night_fixture(env, *, clear: bool, monkeypatch):
+    """One synthetic night: a written hold, its end, then 1 s samples.
+
+    ``clear=False`` replays the run before the fix (the end leaves the window
+    open). Returns what must not change: decisions, writes and settlements.
+    """
+    if not clear:
+        real = coord_mod._note_financial_hold_end
+
+        def _keep_open(c, *a, **k):
+            opened = c._hold_gate_open
+            real(c, *a, **k)
+            c._hold_gate_open = opened
+
+        monkeypatch.setattr(coord_mod, "_note_financial_hold_end", _keep_open)
+    store = await _open_window(env)
+    coord = env.coord
+    _runner_hold(env)
+    level = float(coord._financial_last[0])
+    coord._note_reserve_decision = lambda *a, **k: None
+    until = coord._hold_gate_open[1]
+    coord_mod._note_financial_hold_end(coord, "plan_lost", None, START, level)
+    base = START + timedelta(minutes=5)
+    for i in range(11):  # hold still raised
+        coord._step_hold_gate_comparison(
+            base + timedelta(seconds=i), 900.0, 50.0, level
+        )
+    gap = base + timedelta(minutes=20)
+    assert gap < until
+    for i in range(11):  # reserve released to 40 %
+        coord._step_hold_gate_comparison(gap + timedelta(seconds=i), 900.0, 50.0, 40.0)
+    rec = _today(store)
+    return {
+        "writes": list(env.writes),
+        "decisions": rec["recent"][0]["window"],
+        "count": rec["decisions"],
+        "differing": rec["differing"],
+        "settled": (rec["settled_old_eur"], rec["settled_new_eur"]),
+        "hold": rec["discharge_kwh_hold"],
+        "gap": rec["discharge_kwh_gap"],
+        "flag": hgc.evaluate_flags(rec)["hold_discharge_above_leak"],
+    }
+
+
+async def test_hold_end_clear_changes_only_the_discharge_figures(
+    env, monkeypatch
+) -> None:
+    before = await _night_fixture(env, clear=False, monkeypatch=monkeypatch)
+    monkeypatch.undo()
+    after_env = env
+    after_env.writes.clear()
+    after_env.coord._hold_gate_open = None
+    after = await _night_fixture(after_env, clear=True, monkeypatch=monkeypatch)
+    for key in ("writes", "decisions", "count", "differing", "settled"):
+        assert before[key] == after[key], key
+    # Without the clear the open window still folds the samples; with it none.
+    assert before["hold"] > after["hold"] == 0.0
+    assert before["gap"] > after["gap"] == 0.0
+    assert after["flag"] is not True
+
+
+def _refused_with_stored(env, plan_benefit):
+    """The real refusal branch, with an old stored hold benefit of 0.62."""
+    _setup(env, old=1.35, new=0.15)
+    env.coord.decision_explanation = SimpleNamespace(benefit_eur=plan_benefit)
+    _fresh_writer(env, financial_today=2)
+    writer = env.coord.backup_reserve
+    writer.last_hold_benefit = {"target": 81, "benefit_eur": 0.62, "at": "t"}
+    return writer
+
+
+async def _refusal_snapshot(env, plan_benefit):
+    writer = _refused_with_stored(env, plan_benefit)
+    await _step(env)
+    snap = writer.snapshot(now_iso=START.isoformat())
+    entries = snap["financial_write_summary"]["unprotected_holds"]
+    assert len(entries) == 1
+    assert entries[0]["reason"] in ("hold_last_slot_reserved", "hold_budget_spent")
+    return snap["unprotected_valuable_hold"], entries[0]
+
+
+async def test_refused_window_shows_its_own_benefit_not_the_stored_one(env) -> None:
+    block, entry = await _refusal_snapshot(env, 0.04)
+    assert entry["estimated_loss_eur"] == 0.04
+    assert block["active"] is False
+    assert block["hold_value_eur"] is None and block["reason"] is None
+
+
+async def test_refused_window_without_plan_benefit_is_unknown(env) -> None:
+    block, entry = await _refusal_snapshot(env, None)
+    assert entry["estimated_loss_eur"] is None
+    assert entry["estimated_loss_reason"] == "benefit_unknown"
+    assert block["active"] is False and block["hold_value_eur"] is None
+    assert block["reason"] == "window_value_unknown"
+    assert "0.62" not in repr((block, entry))
+
+
+@pytest.mark.parametrize("benefit", [0.0, -0.1])
+async def test_refused_window_with_non_positive_benefit(env, benefit) -> None:
+    block, entry = await _refusal_snapshot(env, benefit)
+    assert entry["estimated_loss_reason"] == "benefit_not_positive"
+    assert entry["estimated_loss_eur"] is None
+    assert block["active"] is False and block["reason"] is None

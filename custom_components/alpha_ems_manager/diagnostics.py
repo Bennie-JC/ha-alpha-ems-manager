@@ -137,6 +137,7 @@ from .ems.forecast.load_components import (
     HEATING_TOO_FEW_DAYS,
     ComponentBias,
     error_by_driver,
+    fit_heating,
 )
 from .ems.forecast.load_metric import (
     BASE_BASIS_TEXT,
@@ -155,6 +156,7 @@ from .ems.forecast.pv_site_shadow import (
     day_part_kwh as site_day_part_kwh,
 )
 from .ems.forecast.pv_site_shadow import site_rows_block, site_split_verdict
+from .ems.forecast.signature_roles import BaseDay
 from .ems.forecast.state import LearnedState
 from .ems.forecast.weather_obs import ObsBuffer, obs_summary
 from .ems.insight import hold_gate_comparison as hgc
@@ -198,7 +200,10 @@ from .ems.insight.practice_evidence import (
     build_practice_evidence,
 )
 from .ems.insight.reconcile_summary import reconciliation_as_dict
-from .ems.insight.recurring_faults import recurring_faults
+from .ems.insight.recurring_faults import (
+    charge_while_hold_quarters,
+    recurring_faults,
+)
 from .ems.insight.regret_attribution import SECTION_ATTRIBUTION
 from .ems.insight.report import insight_report
 from .ems.insight.reserve_raise import ReserveRaiseState
@@ -286,7 +291,12 @@ from .ems_runtime.learned import (
     restore_since_install,
 )
 from .ems_runtime.load_challenge import LoadScoreDay
-from .ems_runtime.load_models import learned_base_airco_shadow
+from .ems_runtime.load_models import (
+    learned_base_airco_shadow,
+    load_days,
+    role_gap_report,
+    tolerant_shadow,
+)
 from .ems_runtime.missed import regime_of
 from .ems_runtime.price_options import resolve_price_options
 from .ems_runtime.registry_notice import (
@@ -296,6 +306,7 @@ from .ems_runtime.registry_notice import (
     registry_health,
     resolve_timeline,
 )
+from .ems_runtime.role_backfill_overlay import merge_overlay, overlay_diagnostics
 from .forecast import REASON_NOT_BUILT, DayForecast
 from .forecast_history import (
     LIFECYCLE_PENDING,
@@ -1500,8 +1511,11 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
 
     ``reason`` is exactly one of planning_off, invalid_options,
     no_temperature_signal, legionella_unreachable, no_solve_yet, solver_failed,
-    zero_rows and planned. ``boiler_dropped`` is true when the plan was solved
-    without the boiler after an infeasible LP (``boiler_dropped_reason`` is then
+    boiler_not_modelled, zero_rows and planned. ``boiler_not_modelled`` means the
+    solve was ok but the boiler is not in the plan (``rows`` is ``None``);
+    ``zero_rows`` means it is in the plan with no heating row. ``boiler_dropped``
+    is true when the plan was solved without the boiler after an infeasible LP
+    (``boiler_dropped_reason`` is then
     ``boiler_infeasible``; ``reason`` stays ``solver_failed``).
     ``dropped_devices``/``dropped_reasons`` list every device (boiler, airco, ev)
     removed by the retry ladder, empty when none. The numeric fields are
@@ -1523,6 +1537,8 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
         reason = "no_solve_yet"
     elif summary.get("solver_status") != "ok":
         reason = "solver_failed"
+    elif rows is None:
+        reason = "boiler_not_modelled"
     elif not rows:
         reason = "zero_rows"
     else:
@@ -4347,7 +4363,16 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
         for drow in coordinator.decision_day_store.rows():
             if isinstance(drow, dict) and isinstance(drow.get("gap_counts"), dict):
                 gaps_by_day[str(drow.get("date"))] = drow["gap_counts"]
-    block["recurring_faults"] = recurring_faults(decoded, gaps_by_day=gaps_by_day)
+    hold_charge_by_day: dict[str, int] = {}
+    with contextlib.suppress(Exception):
+        evidence = coordinator.evidence_store
+        for d in decoded:
+            n = charge_while_hold_quarters(evidence.get_day(d.date))
+            if n:
+                hold_charge_by_day[d.date] = n
+    block["recurring_faults"] = recurring_faults(
+        decoded, gaps_by_day=gaps_by_day, hold_charge_by_day=hold_charge_by_day
+    )
     return block
 
 
@@ -5073,6 +5098,55 @@ def _cycle_settlements_block(coordinator: Any) -> dict[str, Any]:
     if not cycles:
         block["reason"] = "no cycles stored yet"
     return block
+
+
+def _heating_fit_backfill_shadow(
+    coordinator: Any, overlay: dict[Any, float], today: date
+) -> dict[str, Any] | None:
+    """Second, diagnostics-only ``fit_heating`` call on overlay-merged days.
+
+    The persisted ``thermal`` fit never sees the overlay; this figure is only
+    reported next to it. ``None`` without back-filled quarters or on any error.
+    """
+    if not overlay:
+        return None
+    try:
+        tz = dt_util.get_default_time_zone()
+        flex = flex_roles(resolve_device_roles(entry_options(coordinator)))
+        records = merge_overlay(
+            storage_reader.learned_days(coordinator, before=today), overlay
+        )
+        obs = ObsBuffer.from_state(_obs_state(coordinator))
+        days = load_days(records, obs, dt_util.utcnow(), tz, flex)
+        return fit_heating([BaseDay(d.row, d.base_kwh) for d in days])
+    except Exception:  # diagnostics never fail on the shadow figure
+        return None
+
+
+def _tolerant_shadow_block(
+    coordinator: Any,
+    today: date,
+    alignment_rows: list[Any],
+    airco_block: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """``tolerant_shadow`` only with ``tolerate_role_gaps`` on; else ``None``."""
+    config = getattr(coordinator, "config", None)
+    if getattr(config, "tolerate_role_gaps", False) is not True:
+        return None
+    try:
+        return tolerant_shadow(
+            storage_reader.learned_days(coordinator, before=today),
+            flex_roles(resolve_device_roles(entry_options(coordinator))),
+            today,
+            obs=ObsBuffer.from_state(_obs_state(coordinator)),
+            now=dt_util.utcnow(),
+            tz=dt_util.get_default_time_zone(),
+            alignment_rows=alignment_rows,
+            rejections=load_alignment_rejections(coordinator),
+            live_airco_block=airco_block,
+        )
+    except Exception:  # diagnostics never fail on the shadow figure
+        return None
 
 
 def _history_summaries(coordinator: Any) -> dict[Any, Any]:
@@ -6350,6 +6424,7 @@ def _backup_reserve_snapshot(writer: Any, now_iso: str | None = None) -> dict[st
             "hold_value_eur": None,
             "reason": None,
             "since": None,
+            "valuable_windows": 0,
         },
         "last_hold_benefit": None,
         "financial_target": None,
@@ -7581,6 +7656,13 @@ async def async_get_config_entry_diagnostics(
         flex=bool(flex_roles(resolve_device_roles(entry_options(coordinator)))),
         forecast_load_eur=_forecast_load_eur_by_day(coordinator),
     )
+    role_overlay = getattr(coordinator, "_role_backfill_overlay", None)
+    if not isinstance(role_overlay, dict):
+        role_overlay = {}
+    report["role_backfill"] = overlay_diagnostics(role_overlay)
+    report["heating_fit_backfill_shadow"] = _heating_fit_backfill_shadow(
+        coordinator, role_overlay, today_date
+    )
     alignment_rows = load_alignment_rows(coordinator)
     report["load_forecast_alignment"] = [
         {k: v for k, v in row.items() if k != "base_quarters"}
@@ -7590,11 +7672,25 @@ async def async_get_config_entry_diagnostics(
     ]
     try:
         airco_block: dict[str, Any] | None = learned_base_airco_shadow(
-            storage_reader.learned_days(coordinator, before=today_date), today_date
+            storage_reader.learned_days(coordinator, before=today_date),
+            today_date,
+            role_overlay,
         )
     except Exception:  # diagnostics never fail on the shadow figure
         airco_block = None
     report["learned_base_airco_shadow"] = airco_block
+    try:
+        gap_block: dict[str, Any] | None = role_gap_report(
+            storage_reader.learned_days(coordinator, before=today_date),
+            flex_roles(resolve_device_roles(entry_options(coordinator))),
+            today_date,
+        )
+    except Exception:  # diagnostics never fail on the record-only gap report
+        gap_block = None
+    report["role_gap_report"] = gap_block
+    report["tolerant_shadow"] = _tolerant_shadow_block(
+        coordinator, today_date, alignment_rows, airco_block
+    )
     report["load_double_count_check"] = double_count_verdict(
         alignment_rows,
         rejections=load_alignment_rejections(coordinator),

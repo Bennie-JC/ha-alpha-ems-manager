@@ -102,14 +102,32 @@ def test_active_plan_with_rows_is_planned_through_the_real_solve() -> None:
     json.dumps(block)
 
 
-def test_plan_without_boiler_row_is_zero_rows_with_none_numbers() -> None:
-    for boiler in (None, [0.0] * 96):
-        coord = _coord(SIGNAL, boiler=boiler)
-        _solve(coord)
-        block = _boiler_plan_report(coord)
-        assert block["reason"] == "zero_rows"
-        assert block["solver_status"] == "ok"
-        assert all(block[k] is None for k in NUMERIC)
+def test_boiler_in_plan_with_no_row_is_zero_rows_with_none_numbers() -> None:
+    coord = _coord(SIGNAL, boiler=[0.0] * 96)
+    _solve(coord)
+    assert coord.ems_shadow.last_boiler_plan_summary()["rows"] == 0
+    block = _boiler_plan_report(coord)
+    assert block["reason"] == "zero_rows"
+    assert block["solver_status"] == "ok"
+    assert all(block[k] is None for k in NUMERIC)
+
+
+def test_boiler_missing_from_plan_is_boiler_not_modelled() -> None:
+    coord = _coord(SIGNAL, boiler=None)
+    _solve(coord)
+    assert coord.ems_shadow.last_boiler_plan_summary()["rows"] is None
+    block = _boiler_plan_report(coord)
+    assert block["reason"] == "boiler_not_modelled"
+    assert block["solver_status"] == "ok"
+    assert all(block[k] is None for k in NUMERIC)
+    json.dumps(block)
+
+
+def test_blocked_state_wins_over_boiler_not_modelled() -> None:
+    coord = _coord(SIGNAL, boiler=None)
+    _solve(coord)
+    coord.entry.options = {}
+    assert _boiler_plan_report(coord)["reason"] == "planning_off"
 
 
 def test_failed_solve_is_solver_failed_with_none_numbers() -> None:

@@ -180,9 +180,9 @@ def test_flag_hold_discharge_boundary() -> None:
     rec = m.new_day("d")
     rec["last_sample_ts"] = T0.isoformat()
     rec["min_soc_pct"] = 50.0
-    rec["discharge_kwh_hold"] = HOLD_LEAK_KWH_THRESHOLD
+    rec["discharge_kwh_hold_peak"] = HOLD_LEAK_KWH_THRESHOLD
     assert m.evaluate_flags(rec)["hold_discharge_above_leak"] is False
-    rec["discharge_kwh_hold"] = HOLD_LEAK_KWH_THRESHOLD + 0.001
+    rec["discharge_kwh_hold_peak"] = HOLD_LEAK_KWH_THRESHOLD + 0.001
     assert m.evaluate_flags(rec)["hold_discharge_above_leak"] is True
 
 
@@ -281,3 +281,105 @@ def test_samples_skip_refused_and_no_write_rows() -> None:
     out = m.fold_sample(rec, T0, 500.0, 50.0, 40.0, True)
     assert out["recent"][0]["samples"] == 1
     assert out["recent"][1]["samples"] == 0
+
+
+# --- per-hold judging and the released-reserve gap bucket (#5409) -----------
+
+
+def _open_day(level=73.0, now=T0):
+    d = m.make_decision(
+        now,
+        plan_benefit=None,
+        value_old=1.0,
+        value_new=1.0,
+        threshold=0.02,
+        worthy_threshold=0.10,
+        window_ok=True,
+        protects=False,
+        actual_write=True,
+        window_key="w1",
+        hold_level_pct=level,
+    )
+    return m.fold_decision(m.new_day("2026-03-01"), d)
+
+
+def _feed(rec, start, seconds, reserve, watts=900.0, holding=True):
+    """1 s samples from ``start``; the first one only sets the sample clock."""
+    for i in range(seconds + 1):
+        rec = m.fold_sample(
+            rec, start + timedelta(seconds=i), watts, 50.0, reserve, holding
+        )
+    return rec
+
+
+def test_released_reserve_after_grace_goes_to_gap_bucket() -> None:
+    rec = _open_day()
+    late = T0 + timedelta(seconds=120)
+    rec = _feed(rec, late, 10, 40.0, watts=3_600_000.0 / 10 * 0.25 / 1.0)
+    assert rec["discharge_kwh_hold"] == 0.0
+    assert rec["recent"][-1]["discharge_kwh"] == 0.0
+    assert rec["discharge_kwh_hold_peak"] == 0.0
+    assert rec["discharge_kwh_gap"] == pytest.approx(0.25)
+
+
+def test_readback_within_tolerance_unknown_or_in_grace_counts_as_hold() -> None:
+    late = T0 + timedelta(seconds=120)
+    near = _feed(_open_day(), late, 10, 72.5)
+    unknown = _feed(_open_day(), late, 10, None)
+    early = _feed(_open_day(), T0 + timedelta(seconds=5), 10, 40.0)
+    for rec in (near, unknown, early):
+        assert rec["discharge_kwh_hold"] > 0
+        assert rec["discharge_kwh_gap"] == 0.0
+        assert rec["recent"][-1]["discharge_kwh"] == rec["discharge_kwh_hold"]
+        assert rec["discharge_kwh_hold_peak"] == rec["discharge_kwh_hold"]
+
+
+def test_decision_without_hold_level_counts_as_hold() -> None:
+    rec = m.fold_decision(m.new_day("2026-03-01"), _decision())
+    rec = _feed(rec, T0 + timedelta(seconds=300), 10, 40.0)
+    assert rec["discharge_kwh_hold"] > 0 and rec["discharge_kwh_gap"] == 0.0
+
+
+def _hold_with(kwh_each: list[float]):
+    """One day with a hold per entry, each discharging ``kwh_each`` kWh."""
+    rec = m.new_day("2026-03-01")
+    t = T0
+    for i, kwh in enumerate(kwh_each):
+        d = _decision(window=f"w{i}", now=t)
+        d["hold_level_pct"] = 73.0
+        rec = m.fold_decision(rec, d)
+        watts = kwh * 3_600_000.0 / 10
+        rec = _feed(rec, t, 10, 73.0, watts=watts)
+        t += timedelta(hours=1)
+    return rec
+
+
+def test_leak_flag_is_judged_per_hold_not_on_the_day_sum() -> None:
+    two = _hold_with([0.06, 0.06])
+    assert two["discharge_kwh_hold"] == pytest.approx(0.12)
+    assert m.evaluate_flags(two)["hold_discharge_above_leak"] is False
+    one = _hold_with([0.15])
+    assert m.evaluate_flags(one)["hold_discharge_above_leak"] is True
+
+
+def test_peak_survives_trimming_of_recent() -> None:
+    rec = _hold_with([0.15])
+    for i in range(m.MAX_DECISIONS_PER_DAY + 5):
+        rec = m.fold_decision(rec, _decision(window=f"x{i}"))
+    assert len(rec["recent"]) == m.MAX_DECISIONS_PER_DAY
+    assert rec["discharge_kwh_hold_peak"] == pytest.approx(0.15)
+    assert m.evaluate_flags(rec)["hold_discharge_above_leak"] is True
+
+
+def test_old_record_decodes_with_defaults_and_falls_back_to_day_sum() -> None:
+    old = m.new_day("2026-03-01")
+    del old["discharge_kwh_gap"], old["discharge_kwh_hold_peak"]
+    old["discharge_kwh_hold"] = 0.2
+    old["last_sample_ts"] = T0.isoformat()
+    day = m.decode_day(json.loads(json.dumps(old)))
+    assert day["discharge_kwh_gap"] == 0.0
+    assert day["discharge_kwh_hold_peak"] is None
+    assert m.evaluate_flags(day)["hold_discharge_above_leak"] is True
+    assert m.SCHEMA_VERSION == 1
+    again = m.decode_day(m.encode_day(m.new_day("2026-03-02")))
+    assert again["discharge_kwh_hold_peak"] == 0.0
