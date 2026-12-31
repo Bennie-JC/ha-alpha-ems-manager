@@ -461,6 +461,7 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "financial_plan_slots",
         "write_log_today",
         "financial_write_summary",
+        "unprotected_valuable_hold",
         "financial_target",
         "financial_target_capped",
         "financial_until",
