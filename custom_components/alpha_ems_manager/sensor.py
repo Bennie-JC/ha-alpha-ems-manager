@@ -6046,9 +6046,6 @@ def _airco_history_expectation(
             day_temps=day_temps,
             forecast_temps=forecast_temps,
             slope=slope,
-            holiday_period=bool(
-                getattr(coordinator.config, "holiday_period_day_type", False)
-            ),
         )
         first, count = (0, today_n) if day_offset == 0 else (today_n, tomorrow_n)
         kwh = expected_airco_kwh(means, first, count)

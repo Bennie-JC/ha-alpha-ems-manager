@@ -883,9 +883,19 @@ def _flex_slot_means(
     days = [loc.date() for loc in local]
     slots = [loc.hour * 4 + loc.minute // 15 for loc in local]
     history = learned_days(coord)
+    holiday_period = (
+        getattr(getattr(coord, "config", None), "holiday_period_day_type", False)
+        is True
+    )
     return {
         role: dict(
-            zip(ordered, profiled_role_means(history, role, days, slots), strict=True)
+            zip(
+                ordered,
+                profiled_role_means(
+                    history, role, days, slots, holiday_period=holiday_period
+                ),
+                strict=True,
+            )
         )
         for role in sorted(flex)
     }

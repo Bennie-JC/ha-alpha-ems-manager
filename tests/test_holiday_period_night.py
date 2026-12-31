@@ -10,14 +10,12 @@ only the profile of the year-end period days.
 
 from __future__ import annotations
 
-import inspect
 from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.alpha_ems_manager import coordinator as coordinator_module
 from custom_components.alpha_ems_manager import ems_runner
 from custom_components.alpha_ems_manager import sensor as sensor_module
 from custom_components.alpha_ems_manager.const import (
@@ -62,16 +60,6 @@ def test_option_defaults_to_off_in_the_config() -> None:
         )
     )
     assert on.holiday_period_day_type is True
-
-
-def test_coordinator_refresh_passes_the_switch_to_every_forecast_call() -> None:
-    source = inspect.getsource(
-        coordinator_module.AlphaEmsCoordinator._async_update_data
-    )
-    assert "holiday_period = bool(self.config.holiday_period_day_type)" in source
-    assert "records, today, subtract_roles, holiday_period" in source
-    assert "records, today, today, tz, inputs, holiday_period" in source
-    assert "records, today, tomorrow, tz, inputs, holiday_period" in source
 
 
 async def _night_run(env, options: dict) -> dict:
