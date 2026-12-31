@@ -1028,13 +1028,44 @@ def build_parser() -> argparse.ArgumentParser:
     cmp_.add_argument("--history", type=Path, default=DEFAULT_HISTORY)
     cmp_.add_argument("--output", type=Path, default=None)
     cmp_.add_argument("--planner-repo", type=Path, default=None)
+    gate = sub.add_parser(
+        "gate", help="compare per-day net EUR with and without a correction"
+    )
+    gate.add_argument("--baseline", type=Path, required=True)
+    gate.add_argument("--corrected", type=Path, required=True)
+    gate.add_argument("--label", required=True)
+    gate.add_argument("--output", type=Path, default=None)
     return parser
+
+
+def _load_gate_module() -> Any:
+    import importlib.util
+
+    path = Path(__file__).resolve().with_name("benchmark_shadow_gate.py")
+    spec = importlib.util.spec_from_file_location("benchmark_shadow_gate", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "manifest-hash":
         print(manifest_hash(args.manifest))
+        return 0
+    if args.command == "gate":
+        gate = _load_gate_module()
+        try:
+            line = gate.evaluate_gate(
+                gate.load_results(args.baseline),
+                gate.load_results(args.corrected),
+                label=args.label,
+            )
+        except gate.GateError as exc:
+            print(f"error: {exc}")
+            return 1
+        gate.append_gate_line(line, args.output or gate.DEFAULT_GATE_HISTORY)
+        print(json.dumps(line, sort_keys=True))
         return 0
     if args.command == "compare":
         try:
