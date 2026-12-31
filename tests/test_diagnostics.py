@@ -5519,7 +5519,11 @@ def _assert_populated_reconciliation(block: dict) -> None:
     # Ledger: total_eur - self_consumption_total_eur; evaluation: plain - actual.
     assert (first["ledger_saving_eur"], first["evaluation_saving_eur"]) == (4.0, 0.5)
     assert first["difference_eur"] == 3.5
-    assert set(first["terms"]) == {"ledger_soc_adjust_eur", "load_basis_offset_eur"}
+    assert set(first["terms"]) == {
+        "ledger_soc_adjust_eur",
+        "load_basis_offset_eur",
+        "baseline_soc_value_eur",
+    }
     assert "explained_eur" in first and "unexplained_eur" in first
     assert "common_total_explained_eur" in block
     assert (second["ledger_saving_eur"], second["evaluation_saving_eur"]) == (0.5, 0.5)
