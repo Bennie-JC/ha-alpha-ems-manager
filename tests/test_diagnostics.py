@@ -8090,3 +8090,32 @@ def test_issued_plan_state_error_states_give_none_not_zero() -> None:
         _issued_state({}, "2026-06-01")["state"],
         _issued_state({"2026-06-01": {}}, "2026-06-01")["state"],
     ] == ["evidence_store_unavailable", "no_evidence_day", "no_plans_section"]
+
+
+async def test_diagnostics_savings_reconciliation_status_reason(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """status_reason explains an unavailable status and is None for ok."""
+    coordinator = setup_integration.runtime_data
+
+    async def block():
+        return (await async_get_config_entry_diagnostics(hass, setup_integration))[
+            "savings_reconciliation"
+        ]
+
+    coordinator._savings_reconciliation = None
+    coordinator._savings_reconciliation_skip = None
+    b = await block()
+    assert b["status"] == "unavailable"
+    assert b["status_reason"] == "runtime_check_not_run"
+    coordinator._savings_reconciliation_skip = "no_finance_day_rows"
+    assert (await block())["status_reason"] == "no_finance_day_rows"
+    coordinator._savings_reconciliation_skip = "check_failed:ValueError"
+    assert (await block())["status_reason"] == "check_failed:ValueError"
+    coordinator._savings_reconciliation_skip = None
+    coordinator._savings_reconciliation = {"status": "ok", "reason": "within"}
+    b = await block()
+    assert b["status"] == "ok" and b["status_reason"] is None
+    coordinator._savings_reconciliation = {"status": "unavailable", "reason": "no day"}
+    assert (await block())["status_reason"] == "no day"
+    coordinator._savings_reconciliation = None
