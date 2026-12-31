@@ -124,13 +124,16 @@ from .const import (
     EXECUTION_STOP_QUARTER_EXPIRED,
     EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN,
     EXECUTION_STOP_QUARTER_TARGET_REACHED,
+    EXECUTION_STOP_READBACK_MISMATCH,
     EXECUTION_STOP_SAFETY,
     EXECUTION_STOP_STAGE_A_HOLD,
     EXECUTION_STOP_STALE_PLAN,
     EXECUTION_STOP_SWITCHED_OFF,
     EXECUTION_STOP_SWITCHED_TO_SHADOW,
     EXECUTION_STOP_TARGET_REACHED,
+    EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION,
     EXECUTION_STOP_TIMER_NOT_REFRESHED,
+    EXECUTION_STOP_UNSPECIFIED,
     EXECUTION_STOP_WINDOW_ENDED,
     MAX_ECONOMIC_RUNS_TRACKED,
     OUTCOME_CANCELED,
@@ -193,6 +196,8 @@ _CATEGORY_DIRECTIONS = {
 #: no snake_case. A reader is told what happened to their battery, not which
 #: branch fired -- the branch is in diagnostics, where it belongs.
 _CANCEL_REASONS: dict[str, str] = {
+    EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION: "Timer Expired Without Extension",
+    EXECUTION_STOP_UNSPECIFIED: "Stop Reason Not Recorded",
     EXECUTION_STOP_BATTERY_CEILING: "Battery Limit Reached",
     EXECUTION_STOP_PLAN_REPLACED: "Plan Replaced",
     EXECUTION_STOP_WINDOW_ENDED: "Window Expired",
@@ -268,6 +273,7 @@ _STOPPED_REASONS: frozenset[str] = frozenset(
 #: changing its mind, and an error is something that needs looking at.
 _ERROR_REASONS: dict[str, str] = {
     EXECUTION_STOP_EXECUTION_ERROR: "Command Failed",
+    EXECUTION_STOP_READBACK_MISMATCH: "Read-Back Mismatch",
     EXECUTION_STOP_TIMER_NOT_REFRESHED: "Timer Not Refreshed",
     EXECUTION_STOP_DEADMAN_NOT_SHORT: "Short Timer Not Confirmed",
     # **Two reasons the controller has always produced and no map ever named.**

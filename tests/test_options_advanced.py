@@ -85,16 +85,25 @@ async def test_advanced_page_has_only_optional_fields(
         "inverter_guards_reserve",
         "hold_value_worthy",
         "hold_value_cumulative",
+        "financial_hold_hysteresis",
+        "grid_margin_single_count",
+        "reserve_slot_requires_grid_charge",
+        "holiday_period_day_type",
+        "export_campaign_min_kwh",
         "write_budget_constraint",
+        "planner_cap_rows_on_achievable_power",
         "quarter_handover_continues",
         "planned_action_follows_model",
         "quarter_start_same_tick",
         "serialize_control_writes",
+        "boiler_draw_lp_consistent",
         "evening_hold_probe",
         "planner_variant_shadow",
         "regret_gap_tolerant_issued",
         "regret_issued_min_coverage",
         "learned_base_subtract_airco",
+        "learning_skip_infeasible_plan_days",
+        "learning_skip_external",
     }
     assert all(type(marker).__name__ == "Optional" for marker in schema)
 
@@ -722,3 +731,73 @@ async def test_planned_action_follows_model_defaults_off_and_is_stored(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options["planned_action_follows_model"] is True
     assert setup_integration.runtime_data.config.planned_action_follows_model is True
+
+
+async def test_export_campaign_min_default_equals_runtime_default(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """#5171: the frozen form default is the runtime default (off)."""
+    from custom_components.alpha_ems_manager.const import (
+        CONF_EXPORT_CAMPAIGN_MIN_KWH,
+        DEFAULT_EXPORT_CAMPAIGN_MIN_KWH,
+    )
+
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    marker = {str(k): k for k in result["data_schema"].schema}[
+        CONF_EXPORT_CAMPAIGN_MIN_KWH
+    ]
+    assert marker.default() == DEFAULT_EXPORT_CAMPAIGN_MIN_KWH == 0.0
+    json_dumps(
+        voluptuous_serialize.convert(
+            result["data_schema"], custom_serializer=cv.custom_serializer
+        )
+    )
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    await hass.async_block_till_done()
+    assert setup_integration.options[CONF_EXPORT_CAMPAIGN_MIN_KWH] == 0.0
+    assert setup_integration.runtime_data.config.export_campaign_min_kwh == 0.0
+
+
+async def test_export_campaign_min_is_saved_and_reaches_the_config(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"export_campaign_min_kwh": 0.3}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["export_campaign_min_kwh"] == 0.3
+    assert setup_integration.runtime_data.config.export_campaign_min_kwh == 0.3
+
+
+async def test_learning_skip_infeasible_plan_days_defaults_off_and_saves(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """#5200: a checkbox on the advanced page, default off, stored as a bool."""
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    schema = {str(k): k for k in result["data_schema"].schema}
+    assert schema["learning_skip_infeasible_plan_days"].default() is False
+    assert "learning_skip_infeasible_plan_days" not in setup_integration.options
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"learning_skip_infeasible_plan_days": True}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["learning_skip_infeasible_plan_days"] is True
+
+
+async def test_learning_skip_external_defaults_off_and_saves(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """#5243: a checkbox on the advanced page, default off, stored as a bool."""
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    schema = {str(k): k for k in result["data_schema"].schema}
+    assert schema["learning_skip_external"].default() is False
+    assert "learning_skip_external" not in setup_integration.options
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"learning_skip_external": True}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["learning_skip_external"] is True

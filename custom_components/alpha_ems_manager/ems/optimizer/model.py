@@ -22,7 +22,7 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from ..assets.battery import BatterySpec
+from ..assets.battery import BatterySpec, row_cap_kw
 from ..assets.load import LoadModule
 from ..assets.pv import InverterSpec
 from ..emergency_reserve.shortfall import (  # noqa: F401 (re-export)
@@ -167,6 +167,13 @@ class Problem:
     # with ``hurdle_eur_kwh`` on grid-charged kWh (the hurdle covers the buying
     # cost, this covers every stored kWh). 0.0 adds nothing.
     hold_threshold_eur_kwh: float = 0.0
+    # True: count the grid-charge margin once. The hold threshold is taken off
+    # per kWh of ``grid_charge`` again (a grid-charged kWh carries the grid
+    # hurdle only; PV charging keeps the threshold) and ``grid_charge`` gets the
+    # per-step upper bounds ``<= charge_ac`` and ``<= import`` (without them its
+    # net cost hurdle - hold is negative and the LP is unbounded). False adds
+    # no row, column or objective term.
+    grid_margin_single_count: bool = False
     # Minimum expected net benefit (EUR) of one planned grid-charge run; read by
     # the bridge's ``solve_joint_gated`` only, never by the LP. 0.0 is off.
     min_charge_net_benefit_eur: float = 0.0
@@ -806,6 +813,8 @@ def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.n
     margin[index["grid_charge"]] = problem.hurdle_eur_kwh
     hold_threshold = np.zeros(total)
     hold_threshold[index["charge_ac"]] = problem.hold_threshold_eur_kwh
+    if problem.grid_margin_single_count:
+        hold_threshold[index["grid_charge"]] -= problem.hold_threshold_eur_kwh
     terminal = np.zeros(total)
     if problem.terminal is not None:
         terminal[index["terminal"]] = -1.0
@@ -904,6 +913,21 @@ def _per_load_costs(
         + float(terms["terminal"] @ x)
     )
     return out
+
+
+def _add_single_count_bounds(h, idx: dict, t: int, ccols: list) -> None:
+    """``grid_charge <= charge_ac`` and ``grid_charge <= import`` for step t.
+
+    Only added with ``Problem.grid_margin_single_count``: the objective patch
+    gives ``grid_charge`` a negative net cost, so it needs upper bounds. The
+    import bound keeps PV-charged energy from being booked as grid charging.
+    """
+    import highspy
+
+    inf = highspy.kHighsInf
+    g = int(idx["grid_charge"][t])
+    h.addRow(-inf, 0.0, 1 + len(ccols), [g, *ccols], [1.0] + [-1.0] * len(ccols))
+    h.addRow(-inf, 0.0, 2, [g, int(idx["import"][t])], [1.0, -1.0])
 
 
 def _add_phase_rows(h, problem: Problem, idx: dict, load_coeffs: list) -> None:
@@ -1172,7 +1196,96 @@ def _add_exclusive_rows(
     return cols_bin, list(steps)
 
 
+_ROW_CAP_ROUNDS = 6
+_ROW_CAP_TOL_KWH = 1e-6
+
+
+def _row_cap_violations(
+    problem: Problem, raw: RawSolution
+) -> dict[int, tuple[float | None, float | None]]:
+    """Per step the ``(charge, discharge)`` AC kWh cap its expected SoC implies.
+
+    Only steps whose planned flow exceeds the cap of the band of the SoC the step
+    starts at (``problem.soc0_kwh`` or the previous step's end SoC) are listed.
+    """
+    b, dt = problem.battery, problem.step_h
+    out: dict[int, tuple[float | None, float | None]] = {}
+    for t in range(problem.steps):
+        start = problem.soc0_kwh if t == 0 else float(raw.soc_kwh[t - 1])
+        pct = 100.0 * start / b.capacity_kwh
+        caps: list[float | None] = []
+        for bands, flow in (
+            (b.charge_row_cap_bands, raw.charge_ac_kwh),
+            (b.discharge_row_cap_bands, raw.discharge_ac_kwh),
+        ):
+            kw = row_cap_kw(bands, pct) if bands else None
+            cap = None if kw is None else kw * dt
+            caps.append(
+                cap if cap is not None and flow[t] > cap + _ROW_CAP_TOL_KWH else None
+            )
+        if caps[0] is not None or caps[1] is not None:
+            out[t] = (caps[0], caps[1])
+    return out
+
+
+def _tighten(
+    bounds: dict[int, StepFlowBounds],
+    t: int,
+    charge: float | None,
+    discharge: float | None,
+) -> None:
+    """Lower the upper bound of step ``t`` to the given caps (never raises it)."""
+    old = bounds.get(t) or StepFlowBounds()
+    merged: list[tuple[float, float] | None] = []
+    for rng, cap in ((old.charge_ac_kwh, charge), (old.discharge_ac_kwh, discharge)):
+        if cap is None:
+            merged.append(rng)
+        elif rng is None:
+            merged.append((0.0, cap))
+        else:
+            hi = min(rng[1], cap)
+            merged.append((min(rng[0], hi), hi))
+    bounds[t] = StepFlowBounds(merged[0], merged[1])
+
+
 def build_and_solve(
+    problem: Problem,
+    *,
+    time_limit_s: float | None = None,
+    step_bounds: Mapping[int, StepFlowBounds] = {},
+    _zeroed: frozenset[tuple[str, int]] = frozenset(),
+) -> RawSolution:
+    """Solve the problem, with optional per-row power caps on the expected SoC.
+
+    Without ``charge_row_cap_bands`` / ``discharge_row_cap_bands`` on the battery
+    this is exactly ``_build_and_solve_base``. With them the plan is re-solved
+    (``_ROW_CAP_ROUNDS`` rounds at most) with the per-step energy bound lowered on
+    every step whose flow exceeds the cap of the band of its expected start SoC;
+    energy above the cap moves to another quarter or lapses. A re-solve that
+    fails keeps the last feasible plan.
+    """
+    kw = {"time_limit_s": time_limit_s, "_zeroed": _zeroed}
+    raw = _build_and_solve_base(problem, step_bounds=step_bounds, **kw)
+    b = problem.battery
+    if not (b.charge_row_cap_bands or b.discharge_row_cap_bands):
+        return raw
+    bounds = dict(step_bounds)
+    for _ in range(_ROW_CAP_ROUNDS):
+        found = _row_cap_violations(problem, raw)
+        if not found:
+            break
+        for t, (c, d) in found.items():
+            _tighten(bounds, t, c, d)
+        try:
+            raw = _build_and_solve_base(problem, step_bounds=bounds, **kw)
+        except SolveTimeout:
+            raise
+        except SolveError:
+            break
+    return raw
+
+
+def _build_and_solve_base(
     problem: Problem,
     *,
     time_limit_s: float | None = None,
@@ -1453,10 +1566,18 @@ def _solve_once(
                 dcols,
                 [1.0] * len(dcols),
             )
-        if problem.hurdle_eur_kwh > 0 or not step_grid_ok[t] or flagged[t] or recovery:
+        if (
+            problem.hurdle_eur_kwh > 0
+            or problem.grid_margin_single_count
+            or not step_grid_ok[t]
+            or flagged[t]
+            or recovery
+        ):
             # grid_charge >= charge_ac - pv_used (the part PV does not cover)
             cols = [int(idx["grid_charge"][t]), int(idx["pv_used"][t]), *ccols]
             h.addRow(0.0, inf, len(cols), cols, [1.0, 1.0] + [-1.0] * len(ccols))
+        if problem.grid_margin_single_count:
+            _add_single_count_bounds(h, idx, t, ccols)
         if _blocked(problem, t) or problem.battery_export_blocked:
             # export <= pv_used: only PV surplus leaves the house
             h.addRow(

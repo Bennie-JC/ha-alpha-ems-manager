@@ -12,6 +12,7 @@ import math
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from functools import partial
+from types import SimpleNamespace
 from typing import Any
 
 from homeassistant.util import dt as dt_util
@@ -38,6 +39,7 @@ from ..ems.insight.daily_evaluation import read_record as read_evaluation_record
 from ..ems.insight.day_history import (
     EVALUATION_FIELDS,
     evaluation_fields,
+    fault_causes_from_sections,
     missed_split_fields,
     planned_cost_from_regret,
     rolling_missed,
@@ -61,6 +63,7 @@ from ..ems.insight.regret_ladder import (
 )
 from ..ems_bridge import (
     _battery,
+    baseline_battery_spec,
     entry_options,
     settlement_assumptions,
     snapshot_from_coordinator,
@@ -76,7 +79,9 @@ from ..ems_insight_inputs import (
 from ..metrics import window_from_summaries
 from ..pv_forecast import pv_error_metrics
 from ..storage import interval_start_utc
+from ..storage_reader import learned_days
 from .finance_regime import regime_of as finance_regime_of
+from .learned import flex_shadow_days
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -306,6 +311,26 @@ def apply_missed_split(coord: Any, day: date | str) -> bool:
         return False
 
 
+def apply_fault_causes(coord: Any, day: date | str) -> bool:
+    """Complete ``fault_causes`` of the sealed row of ``day`` (never raises).
+
+    A row sealed before the regret split exists keeps ``{}`` with the reason
+    ``split_unavailable``. Once the stored sections give causes they are set and
+    the reason dropped; with the split still unavailable the row stays as it is.
+    """
+    try:
+        finance = getattr(coord, "finance_day_store", None)
+        evidence = getattr(coord, "evidence_store", None)
+        if finance is None or evidence is None:
+            return False
+        iso = day.isoformat() if isinstance(day, date) else str(day)
+        causes, reason = fault_causes_from_sections(evidence.get_day(iso))
+        return bool(finance.complete_fault_causes(iso, causes, reason))
+    except Exception:
+        _LOGGER.debug("Fault causes of %s not stored", day, exc_info=True)
+        return False
+
+
 def apply_planned_cost(coord: Any, day: date | str, *, repair: bool = False) -> bool:
     """Store the issued plan cost of ``day`` in its row once the regret exists.
 
@@ -356,16 +381,84 @@ def complete_finance_row(coord: Any, day: date | str, *, repair: bool = False) -
             values, reasons = evaluation_fields(evaluation)
             changed = bool(finance.complete_row(iso, values, reasons))
         split = apply_missed_split(coord, iso)
+        causes = apply_fault_causes(coord, iso)
         planned = apply_planned_cost(coord, iso, repair=repair)
-        return apply_shadow_missed(coord, iso) or split or planned or changed
+        return apply_shadow_missed(coord, iso) or split or causes or planned or changed
     except Exception:
         _LOGGER.debug("Finance row of %s not completed", day, exc_info=True)
         return False
 
 
+def _load_error_drivers(
+    coord: Any, day: date, predicted: float, actual: float
+) -> dict[str, Any]:
+    """Drivers of the day's load forecast error; record only, never raises.
+
+    Energy per role comes from the learning day record (``role_kwh`` and ``ev``),
+    the same history the airco and EV expectation sensors read. A part without a
+    source is ``None`` with a reason, never 0.
+    """
+    from ..ems.forecast.holidays import is_dutch_public_holiday
+
+    reasons: dict[str, str] = {}
+    out: dict[str, Any] = {
+        "error_kwh": round(predicted - actual, 4),
+        "actual_kwh": round(actual, 4),
+        "weekday": day.weekday(),
+        "holiday": is_dutch_public_holiday(day),
+        "reasons": reasons,
+    }
+    record = None
+    try:
+        record = next((r for r in learned_days(coord) if r.day == day), None)
+    except Exception:
+        _LOGGER.debug("Learning day of %s not read", day, exc_info=True)
+
+    def total(series: Any) -> float | None:
+        vals = [v for v in (series or ()) if isinstance(v, (int, float))]
+        return round(math.fsum(vals), 4) if vals else None
+
+    sources = {
+        "airco_kwh": lambda: record.role_kwh.get("airco"),
+        "boiler_kwh": lambda: record.role_kwh.get("boiler"),
+        "deferrable_kwh": lambda: record.role_kwh.get("deferrable"),
+        "ev_kwh": lambda: record.ev,
+    }
+    for key, pick in sources.items():
+        out[key] = total(pick()) if record is not None else None
+        if out[key] is None:
+            reasons[key] = "no_record" if record is None else "no_role_series"
+    out["absent"] = None
+    try:
+        for row in flex_shadow_days(coord):
+            if row.get("day") == day.isoformat() and isinstance(
+                row.get("absence_flag"), bool
+            ):
+                out["absent"] = row["absence_flag"]
+    except Exception:
+        _LOGGER.debug("Absence flag of %s not read", day, exc_info=True)
+    if out["absent"] is None:
+        reasons["absent"] = "no_shadow_row"
+    out["outdoor_mean_c"] = None
+    try:
+        from ..ems_runner import _day_mean_temps
+
+        if record is not None:
+            view = SimpleNamespace(
+                today=day + timedelta(days=1), tz=dt_util.DEFAULT_TIME_ZONE
+            )
+            out["outdoor_mean_c"] = _day_mean_temps(coord, [record], view).get(day)
+    except Exception:
+        _LOGGER.debug("Outdoor mean of %s not read", day, exc_info=True)
+    if out["outdoor_mean_c"] is None:
+        reasons["outdoor_mean_c"] = "no_source"
+    return out
+
+
 def _decision_external(coord: Any, day: date) -> dict[str, Any]:
     """Bias, WAPE and regime of ``day`` from the stored forecast history."""
     out: dict[str, Any] = {"regime": _regime_of(day)}
+    out["battery_spec"] = baseline_battery_spec(coord, dt_util.utcnow())
     try:
         delta, flag = coord.daily_charge_counter_delta(day)
         out["battery_charged_total_kwh"] = delta
@@ -387,6 +480,10 @@ def _decision_external(coord: Any, day: date) -> dict[str, Any]:
                     2,
                 )
             out["load_forecast_wape_pct"] = window.wape_percent
+            if window.actual_kwh is not None and window.predicted_kwh is not None:
+                out["load_error_drivers"] = _load_error_drivers(
+                    coord, day, window.predicted_kwh, window.actual_kwh
+                )
     except Exception:
         _LOGGER.debug("Load forecast error of %s not read", day, exc_info=True)
     try:
@@ -400,9 +497,46 @@ def _decision_external(coord: Any, day: date) -> dict[str, Any]:
                     100.0 * metrics["signed_error_kwh"] / actual, 2
                 )
             out["pv_forecast_wape_pct"] = metrics.get("wape_percent")
+            _pv_error_split(coord, day, history, out)
     except Exception:
         _LOGGER.debug("PV forecast error of %s not read", day, exc_info=True)
     return out
+
+
+def _pv_error_split(coord: Any, day: date, history: Any, out: dict[str, Any]) -> None:
+    """Day-part split and EUR weight of the PV error; record only, never raises.
+
+    Uses the pure helpers of ``pv_error_report`` on the same snapshot and outcome
+    as the percentages. A day without a comparable snapshot is left out (None).
+    """
+    from ..ems.forecast import pv_error_report as rep
+
+    snapshot = history.latest_pv_snapshot(day)
+    outcome = history.pv_outcome(day)
+    if snapshot is None or outcome is None:
+        return
+    entry = {
+        "predicted": list(snapshot.predicted),
+        "actual": list(outcome.actual),
+        "status": list(outcome.status),
+    }
+    parts: dict[str, Any] = {}
+    for bucket, stats in rep.per_day_part([entry]).items():
+        total = stats.get("actual_kwh") or 0
+        signed = stats.get("signed_error_kwh") or 0
+        wape = stats.get("wape")
+        parts[bucket] = {
+            "bias_pct": round(100.0 * signed / total, 2) if total > 0 else None,
+            "wape_pct": round(100.0 * wape, 2) if wape is not None else None,
+            "actual_kwh": round(total, 4),
+            "n": stats.get("n"),
+        }
+    if parts:
+        out["pv_error_day_parts"] = parts
+    finance = getattr(coord, "finance_day_store", None)
+    row = finance.get_row(day.isoformat()) if finance is not None else None
+    value = row.get("missed_forecast_eur") if isinstance(row, dict) else None
+    out["pv_error_eur"] = rep.missed_eur_summary([{"missed_forecast_eur": value}])
 
 
 def write_decision_row(coord: Any, day: date | str) -> bool:
@@ -425,6 +559,14 @@ def write_decision_row(coord: Any, day: date | str) -> bool:
         stored = store.get_row(iso) or {}
         if isinstance(stored.get("gap_counts"), dict):
             external["gap_counts"] = stored["gap_counts"]  # stored count only
+        if isinstance(stored.get("minutes_below_reserve"), (int, float)):
+            external["minutes_below_reserve"] = stored["minutes_below_reserve"]
+        cycles = finance_row.get("cycle_details") if finance_row else None
+        if isinstance(cycles, list):
+            external["cycle_details"] = cycles
+            external["cycle_wear_eur_per_dc_kwh"] = settlement_assumptions(coord).get(
+                "wear_eur_per_dc_kwh"
+            )
         row = build_decision_row(iso, sections, finance_row, external)
         return bool(store.put_row(iso, row))
     except Exception:

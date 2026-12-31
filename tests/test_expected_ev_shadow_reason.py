@@ -184,11 +184,11 @@ def test_not_connected_view_gives_unknown_with_reason(key):
     coordinator = _plan_coordinator(_NOT_CONNECTED)
     description = _description(key)
     assert description.value_fn(coordinator) is None
-    assert sensor_provider.unavailable_reason(coordinator, key)["code"] == (
-        "not_connected"
-    )
+    day_sensor = key in ("expected_ev_today", "expected_ev_tomorrow")
+    expected = "too_few_sessions" if day_sensor else "not_connected"
+    assert sensor_provider.unavailable_reason(coordinator, key)["code"] == expected
     attrs = description.attributes_fn(coordinator)
-    assert attrs["unavailable_reason"] == "not_connected"
+    assert attrs["unavailable_reason"] == expected
     assert "source" not in attrs
     assert attrs["applicable"] is False
     assert attrs["not_applicable_reason"] == "ev_not_connected"

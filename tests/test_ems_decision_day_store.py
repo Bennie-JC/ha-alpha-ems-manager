@@ -232,7 +232,7 @@ async def test_old_rows_decode_unchanged_with_holds_none(
     # decode re-stamps the current schema; the new utilisation keys read None
     assert {k: v for k, v in decoded.items() if k != "holds" and v is not None} == {
         **old,
-        "schema": 5,
+        "schema": 7,
     }
     assert decoded["utilisation_ratio"] is None
 
@@ -309,3 +309,16 @@ async def test_schema_4_document_restores_with_gap_counts_none(
     got = decode_row(store.get_row("2026-03-01"))
     assert got["gap_counts"] is None and got["error_register"] is None
     assert got["reasons"] == {"a": "b"}
+
+
+async def test_minutes_below_reserve_accumulates_on_a_stub_row(hass) -> None:
+    store = DecisionDayStore(hass, "e1")
+    await store.async_load()
+    day = date.today().isoformat()
+    assert store.add_minutes_below_reserve(day, 0.0)
+    assert store.get_row(day)["minutes_below_reserve"] == 0.0
+    assert store.add_minutes_below_reserve(day, 10.0)
+    assert store.add_minutes_below_reserve(day, 5.5)
+    assert store.add_minutes_below_reserve(day, -3.0)  # never subtracts
+    row = store.get_row(day)
+    assert row["minutes_below_reserve"] == 15.5 and row["date"] == day

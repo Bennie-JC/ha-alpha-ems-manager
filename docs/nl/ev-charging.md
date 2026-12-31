@@ -134,11 +134,10 @@ in de `live`-fase), zie *Wachten op autorisatie* hieronder. Voor het automatisch
 
 ---
 
-## Vertrektijdentiteit en het doel
+## Vertrektijdoptie en het doel
 
-`time.alpha_ems_ev_departure_time` toont en wijzigt dezelfde optie als het EV-optieformulier
-(`ev_departure_time`). Een wijziging via de entiteit wordt via de optie-update geschreven, dus
-het formulier toont de nieuwe waarde en de entry herlaadt eenmaal om hem toe te passen. Er is
+De standaard vertrektijd is de optie `ev_departure_time` in het EV-optieformulier; de
+voormalige entiteit `time.alpha_ems_ev_departure_time` is verwijderd, dus stel hem daar in. Er is
 geen number-entiteit voor het doel meer: de eigen laadlimiet van de auto is de enige limiet en
 `ev_target_soc` is alleen het terugvaldoel in het optieformulier.
 
@@ -282,7 +281,7 @@ De sturingsstatus toont de blokkade `ev.shadow` als de lader toestemming heeft m
 
 ---
 
-Onbekende EV-plansensoren noemen de reden in `unavailable_reason` (`not_connected`, `not_planned`, `ev_shadow_only`); bij `not_connected` dragen ze ook `applicable: false` en `not_applicable_reason: ev_not_connected`; zie [Sensoren en entiteiten](entities.md#ev-sensoren).
+Onbekende EV-plansensoren noemen de reden in `unavailable_reason` (`not_connected`, `not_planned`, `ev_shadow_only`); bij `not_connected` dragen ze ook `applicable: false` en `not_applicable_reason: ev_not_connected`; zie [Sensoren en entiteiten](entities.md#ev-sensoren). Zonder auto vallen `expected_ev_today` en `expected_ev_tomorrow` terug op de opgeslagen laadsessies als het weekdagpatroon onbetrouwbaar is: vanaf 3 sessies tonen ze een kWh met lage zekerheid (`source: sessions`, `reason` `few_sessions_low_confidence` of, vanaf 6 sessies, `session_pattern`, plus `sessions_used`, `confidence_percent` en de dagdeelverdeling `day_parts_kwh`); met minder dan 3 sessies blijven ze onbekend met de reden `too_few_sessions`. Dit is alleen weergave: het schaduwplan houdt zijn eigen sessieregel.
 
 ## Van shadow naar live: volgorde en terugval
 

@@ -117,19 +117,38 @@ def test_ac3_fallback_pair_never_exempt(monkeypatch) -> None:
     assert c.readback_alternation_accepted_count == 0
 
 
-def test_ac3_value_no_earlier_step_wrote(monkeypatch) -> None:
+def test_first_write_without_previous_step_accepts_other_pair_value(
+    monkeypatch,
+) -> None:
+    """#5193: no previous step in the run (15:58 shape), both directions land."""
     c = _coord()
-    first = _steps(c, 1)[0]  # only 3.0 was written; 2.5 never
-    assert first == 3.0
-    assert _check(c, monkeypatch, _exp(first), duration=2.5) is False
-    assert c.readback_alternation_accepted_count == 0
+    first = _steps(c, 1)[0]
+    assert first == 3.0 and c._deadman_run_steps[2] is None
+    assert _check(c, monkeypatch, _exp(3.0), duration=2.5) is True
+    assert _check(c, monkeypatch, _exp(2.5), duration=3.0) is True
+    assert c._send_failure is None
+    assert c.readback_mismatch_counts == {}
+    assert c.readback_alternation_accepted_count == 2
+
+
+def test_lagging_readback_accepts_pair_value(monkeypatch) -> None:
+    c = _coord()
+    _steps(c, 3)
+    assert _check(c, monkeypatch, _exp(3.0), duration=2.5) is True
+
+
+@pytest.mark.parametrize("got", [1.0, 4.0])
+@pytest.mark.parametrize("want", [3.0, 2.5])
+def test_duration_outside_pair_still_mismatches(monkeypatch, want, got) -> None:
+    c = _coord()
+    assert _check(c, monkeypatch, _exp(want), duration=got) is False
+    assert c.readback_mismatch_counts == {"duration": 1}
 
 
 def test_ac4_run_identity(monkeypatch) -> None:
     c = _coord("A")
     _steps(c, 1)  # run A wrote 3.0
     c._carried = None  # run A ended
-    assert _check(c, monkeypatch, _exp(2.5), duration=3.0) is False
     assert (
         c._deadman_minutes(SimpleNamespace(dispatch_duration_minutes=3.0), NOW) == 2.5
     )
@@ -137,21 +156,16 @@ def test_ac4_run_identity(monkeypatch) -> None:
     c._carried = SimpleNamespace(run_id="B")
     b1 = c._deadman_minutes(SimpleNamespace(dispatch_duration_minutes=3.0), NOW)
     assert b1 == 2.5  # B's first step, previous is A's value
-    assert _check(c, monkeypatch, _exp(b1), duration=3.0) is False
     b2 = c._deadman_minutes(SimpleNamespace(dispatch_duration_minutes=b1), NOW)
     # B's second step: only one B step is known to be the "previous"
     assert _check(c, monkeypatch, _exp(b2), duration=b1) is True
-    assert c.readback_alternation_accepted_count == 1
-    c._carried = SimpleNamespace(run_id="C")
-    assert _check(c, monkeypatch, _exp(b2), duration=b1) is False
     assert c.readback_alternation_accepted_count == 1
 
 
 def test_ac4_none_run_id_and_fallback(monkeypatch) -> None:
     c = _coord("A")
-    first, second = _two_steps(c)
+    _first, _second = _two_steps(c)
     c._carried = None
-    assert _check(c, monkeypatch, _exp(second), duration=first) is False
     c = _coord("A")
     _two_steps(c)
     c._deadman_fallback_since = NOW

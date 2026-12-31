@@ -20,6 +20,7 @@ import logging
 import math
 from dataclasses import dataclass
 from itertools import pairwise
+from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -124,6 +125,31 @@ def _concave_ceiling_lines(
     return tuple(lines)
 
 
+def _valid_row_cap_bands(raw: Any) -> tuple[tuple[float, float], ...]:
+    """Sorted ``(start %, kW)`` rows; an invalid table becomes ``()``."""
+    try:
+        rows = tuple((float(s), float(kw)) for s, kw in raw)
+    except (TypeError, ValueError):
+        return ()
+    if not rows or any(
+        not (math.isfinite(s) and math.isfinite(kw)) or kw < 0 or s < 0
+        for s, kw in rows
+    ):
+        return ()
+    return tuple(sorted(rows))
+
+
+def row_cap_kw(
+    bands: tuple[tuple[float, float], ...], soc_percent: float
+) -> float | None:
+    """kW cap of the last band starting at or below ``soc_percent``, else ``None``."""
+    cap: float | None = None
+    for start, kw in bands:
+        if start <= soc_percent + 1e-9:
+            cap = kw
+    return cap
+
+
 @dataclass(frozen=True)
 class BatterySpec:
     """Battery description. The capacity has no default: it is always resolved.
@@ -142,6 +168,11 @@ class BatterySpec:
     # Optional SoC-dependent charge ceiling, ``(band start %, kW)``. An invalid
     # table is replaced by () in ``__post_init__``; the scalar limit still holds.
     charge_ceiling_bands: tuple[tuple[float, float], ...] = ()
+    # Optional per-row caps ``(band start %, kW)`` per direction, read by the
+    # solver against the SoC each quarter is expected to start at (#5232). Unlike
+    # the concave charge ceiling they may be non-monotone. Empty: no row cap.
+    charge_row_cap_bands: tuple[tuple[float, float], ...] = ()
+    discharge_row_cap_bands: tuple[tuple[float, float], ...] = ()
 
     def __post_init__(self) -> None:
         for name in (
@@ -185,6 +216,8 @@ class BatterySpec:
             prev = band
         if self.bands[-1].upper_kw < max(self.max_charge_kw, self.max_discharge_kw):
             raise ValueError("the last band must cover both power limits")
+        for name in ("charge_row_cap_bands", "discharge_row_cap_bands"):
+            object.__setattr__(self, name, _valid_row_cap_bands(getattr(self, name)))
         object.__setattr__(
             self,
             "charge_ceiling_bands",

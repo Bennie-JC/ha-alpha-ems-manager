@@ -82,6 +82,7 @@ from .const import (
     CONF_BATTERY_WARRANTY_CYCLES,
     CONF_BATTERY_WEAR_BASIS,
     CONF_BOILER_DEVICE,
+    CONF_BOILER_DRAW_LP_CONSISTENT,
     CONF_BOILER_ENERGY_ENTITY,
     CONF_BOILER_INVESTMENT_EUR,
     CONF_BOILER_KWH_DAY_OVERRIDE,
@@ -94,6 +95,8 @@ from .const import (
     CONF_BOILER_TEMPERATURE_ENTITY,
     CONF_BOILER_VOLUME_L,
     CONF_CALENDAR_LIFE_YEARS,
+    CONF_CLIMATE_CENTRAL_ON,
+    CONF_CLIMATE_EXCLUDED_ROOMS,
     CONF_CONTRACT_ID,
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
@@ -155,18 +158,23 @@ from .const import (
     CONF_EXECUTION_SINGLE_AUTHORITY,
     CONF_EXECUTION_STOP_ON_LIVE_HOLD,
     CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
+    CONF_EXPORT_CAMPAIGN_MIN_KWH,
     CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_RUNNING_QUARTER_ROW,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     CONF_FEED_IN_FEE_EUR_KWH,
+    CONF_FINANCIAL_CAP_RESERVE_AT_SOC,
     CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
+    CONF_FINANCIAL_HOLD_HYSTERESIS,
+    CONF_FINANCIAL_HOLD_SLOT_PROTECTION,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     CONF_GRID_CONNECTION_A_PER_PHASE,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_GRID_IMPORT_ENERGY_ENTITY,
+    CONF_GRID_MARGIN_SINGLE_COUNT,
     CONF_GRID_POWER_ALT_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
@@ -175,6 +183,7 @@ from .const import (
     CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_HOLD_VALUE_CUMULATIVE,
     CONF_HOLD_VALUE_WORTHY,
+    CONF_HOLIDAY_PERIOD_DAY_TYPE,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_INVERTER_AC_MAX_KW,
@@ -183,6 +192,8 @@ from .const import (
     CONF_INVERTER_GUARDS_RESERVE,
     CONF_INVERTER_MODEL,
     CONF_LEARNED_BASE_SUBTRACT_AIRCO,
+    CONF_LEARNING_SKIP_EXTERNAL,
+    CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
     CONF_MANAGED_BACKUP_RESERVE,
     CONF_MARGINAL_WEAR_FLOOR,
     CONF_MAX_EXPORT_KW,
@@ -207,6 +218,7 @@ from .const import (
     CONF_PLAN_QUARTER_START_SOC_ANCHOR,
     CONF_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
     CONF_PLANNED_ACTION_FOLLOWS_MODEL,
+    CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
     CONF_PLANNER_VARIANT_SHADOW,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PROBE_HUB,
@@ -222,6 +234,7 @@ from .const import (
     CONF_REGISTRY_REMOTE_UPDATE,
     CONF_REGRET_GAP_TOLERANT_ISSUED,
     CONF_REGRET_ISSUED_MIN_COVERAGE,
+    CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
     CONF_ROOM_OVERRIDE_MINUTES,
     CONF_ROOMS,
     CONF_SCHEDULE_CHARGE_START,
@@ -264,6 +277,7 @@ from .const import (
     DEFAULT_BATTERY_HOLD_THRESHOLD_EUR_PER_KWH,
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
     DEFAULT_BATTERY_POWER_SIGN,
+    DEFAULT_BOILER_DRAW_LP_CONSISTENT,
     DEFAULT_BOILER_PLANNING_ENABLED,
     DEFAULT_BOILER_POWER_MAX_KW,
     DEFAULT_BOILER_RELEASE_ON_GATE_CLOSE,
@@ -308,21 +322,29 @@ from .const import (
     DEFAULT_EXECUTION_SINGLE_AUTHORITY,
     DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD,
     DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
+    DEFAULT_EXPORT_CAMPAIGN_MIN_KWH,
     DEFAULT_EXPORT_FLOOR_EUR_KWH,
     DEFAULT_EXPORT_RUNNING_QUARTER_ROW,
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
+    DEFAULT_FINANCIAL_CAP_RESERVE_AT_SOC,
     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
+    DEFAULT_FINANCIAL_HOLD_HYSTERESIS,
+    DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
+    DEFAULT_GRID_MARGIN_SINGLE_COUNT,
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_HOLD_VALUE_CUMULATIVE,
     DEFAULT_HOLD_VALUE_WORTHY,
+    DEFAULT_HOLIDAY_PERIOD_DAY_TYPE,
     DEFAULT_HORIZON_EXTENDED_ENABLED,
     DEFAULT_INSTANCE_NAME,
     DEFAULT_INVERTER_AC_MAX_KW,
     DEFAULT_INVERTER_GUARDS_RESERVE,
     DEFAULT_INVERTER_MODEL,
     DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO,
+    DEFAULT_LEARNING_SKIP_EXTERNAL,
+    DEFAULT_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
     DEFAULT_MANAGED_BACKUP_RESERVE,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
@@ -333,6 +355,7 @@ from .const import (
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
     DEFAULT_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
     DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL,
+    DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
     DEFAULT_PLANNER_VARIANT_SHADOW,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_PROBE_HUB,
@@ -342,6 +365,7 @@ from .const import (
     DEFAULT_QUARTER_START_SAME_TICK,
     DEFAULT_REGISTRY_REMOTE_UPDATE,
     DEFAULT_REGRET_GAP_TOLERANT_ISSUED,
+    DEFAULT_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
     DEFAULT_ROOM_AWAY_C,
     DEFAULT_ROOM_COMFORT_C,
     DEFAULT_ROOM_MODE,
@@ -468,7 +492,12 @@ from .ems.ev.const import (
     EV_DEPARTURE_DAY_KEYS,
 )
 from .ems.ev.detect import is_home_battery_counter
-from .ems.execution.room_block import RoomBlockState, set_auto_included, set_central
+from .ems.execution.room_block import (
+    RoomBlockState,
+    excluded_room_ids,
+    set_auto_included,
+    set_central,
+)
 from .ems.execution.rooms import read_rooms, validate_room
 from .ems.outage.const import (
     CONF_OUTAGE_AREAS,
@@ -514,6 +543,7 @@ from .ems.tariffs.registry import Profile, Registry, next_profile_after, profile
 from .ems.tariffs.rule_status import OVERRIDE, tariff_rule_statuses
 from .ems.tariffs.rules import CONFIRMED
 from .ems.tariffs.terms import ProfileConfirmation, UserTerms, unconfirmed_kinds
+from .ems_runner import export_campaign_min
 from .ems_runtime.dashboard_sync import async_rebuild_dashboard
 from .ems_runtime.device_functions import with_confirmed
 from .ems_runtime.outage_failsafe import async_clear_failsafe
@@ -1754,6 +1784,20 @@ def _economics_schema(
                 default=current(
                     CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
                     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_FINANCIAL_HOLD_SLOT_PROTECTION,
+                default=current(
+                    CONF_FINANCIAL_HOLD_SLOT_PROTECTION,
+                    DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_FINANCIAL_CAP_RESERVE_AT_SOC,
+                default=current(
+                    CONF_FINANCIAL_CAP_RESERVE_AT_SOC,
+                    DEFAULT_FINANCIAL_CAP_RESERVE_AT_SOC,
                 ),
             ): selector.BooleanSelector(),
             vol.Required(
@@ -4528,10 +4572,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Edit the central climate switch and the rooms in automatic control.
 
-        The values live in the room block state, not in the options. Saving
-        updates the running coordinator through the helpers the switches use,
-        persists through the room control store and refreshes the switches. It
-        never changes the control mode or a permit.
+        The values are the options ``climate_central_on`` and
+        ``climate_excluded_rooms``. Saving writes them, updates the running
+        coordinator in place, persists the room control store and refreshes the
+        switches. It never changes the control mode or a permit.
         """
         runtime = getattr(self.config_entry, "runtime_data", None)
         rooms = read_rooms(self.config_entry.options)
@@ -4559,18 +4603,25 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 ),
             }
         )
-        if user_input is not None and runtime is not None:
+        if user_input is not None:
             chosen = set(user_input.get("auto_rooms", auto_default))
-            new_state = set_central(runtime.room_block_state, user_input["central_on"])
+            central_on = bool(user_input["central_on"])
+            new_state = set_central(state, central_on)
             for rid in labels:
                 new_state = set_auto_included(new_state, rid, rid in chosen)
-            runtime.room_block_state = new_state
-            store = runtime.room_control_store
-            if store is not None:
-                await store.async_save(new_state)
-            runtime.async_update_listeners()
+            if runtime is not None:
+                runtime.room_block_state = new_state
+                store = runtime.room_control_store
+                if store is not None:
+                    await store.async_save(new_state)
+                runtime.async_update_listeners()
             return self.async_create_entry(
-                title="", data=dict(self.config_entry.options)
+                title="",
+                data={
+                    **self.config_entry.options,
+                    CONF_CLIMATE_CENTRAL_ON: central_on,
+                    CONF_CLIMATE_EXCLUDED_ROOMS: excluded_room_ids(new_state, labels),
+                },
             )
         return self.async_show_form(
             step_id="climate_automation",
@@ -4803,11 +4854,73 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_FINANCIAL_HOLD_HYSTERESIS,
+                    default=bool(
+                        current(
+                            CONF_FINANCIAL_HOLD_HYSTERESIS,
+                            DEFAULT_FINANCIAL_HOLD_HYSTERESIS,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_GRID_MARGIN_SINGLE_COUNT,
+                    default=bool(
+                        current(
+                            CONF_GRID_MARGIN_SINGLE_COUNT,
+                            DEFAULT_GRID_MARGIN_SINGLE_COUNT,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
+                    default=bool(
+                        current(
+                            CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
+                            DEFAULT_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_HOLIDAY_PERIOD_DAY_TYPE,
+                    default=bool(
+                        current(
+                            CONF_HOLIDAY_PERIOD_DAY_TYPE,
+                            DEFAULT_HOLIDAY_PERIOD_DAY_TYPE,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_EXPORT_CAMPAIGN_MIN_KWH,
+                    default=export_campaign_min(
+                        current(
+                            CONF_EXPORT_CAMPAIGN_MIN_KWH,
+                            DEFAULT_EXPORT_CAMPAIGN_MIN_KWH,
+                        )
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0,
+                        max=100,
+                        step=0.01,
+                        unit_of_measurement="kWh",
+                        mode=selector.NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Optional(
                     CONF_WRITE_BUDGET_CONSTRAINT,
                     default=bool(
                         current(
                             CONF_WRITE_BUDGET_CONSTRAINT,
                             DEFAULT_WRITE_BUDGET_CONSTRAINT,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
+                    default=bool(
+                        current(
+                            CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
+                            DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
                         )
                     ),
                 ): selector.BooleanSelector(),
@@ -4843,6 +4956,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         current(
                             CONF_SERIALIZE_CONTROL_WRITES,
                             DEFAULT_SERIALIZE_CONTROL_WRITES,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_BOILER_DRAW_LP_CONSISTENT,
+                    default=bool(
+                        current(
+                            CONF_BOILER_DRAW_LP_CONSISTENT,
+                            DEFAULT_BOILER_DRAW_LP_CONSISTENT,
                         )
                     ),
                 ): selector.BooleanSelector(),
@@ -4895,6 +5017,24 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         current(
                             CONF_LEARNED_BASE_SUBTRACT_AIRCO,
                             DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
+                    default=bool(
+                        current(
+                            CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
+                            DEFAULT_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_LEARNING_SKIP_EXTERNAL,
+                    default=bool(
+                        current(
+                            CONF_LEARNING_SKIP_EXTERNAL,
+                            DEFAULT_LEARNING_SKIP_EXTERNAL,
                         )
                     ),
                 ): selector.BooleanSelector(),
@@ -4959,9 +5099,33 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     merged[CONF_HOLD_VALUE_CUMULATIVE] = bool(
                         user_input[CONF_HOLD_VALUE_CUMULATIVE]
                     )
+                if CONF_FINANCIAL_HOLD_HYSTERESIS in user_input:
+                    merged[CONF_FINANCIAL_HOLD_HYSTERESIS] = bool(
+                        user_input[CONF_FINANCIAL_HOLD_HYSTERESIS]
+                    )
+                if CONF_GRID_MARGIN_SINGLE_COUNT in user_input:
+                    merged[CONF_GRID_MARGIN_SINGLE_COUNT] = bool(
+                        user_input[CONF_GRID_MARGIN_SINGLE_COUNT]
+                    )
+                if CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE in user_input:
+                    merged[CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE] = bool(
+                        user_input[CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE]
+                    )
+                if CONF_HOLIDAY_PERIOD_DAY_TYPE in user_input:
+                    merged[CONF_HOLIDAY_PERIOD_DAY_TYPE] = bool(
+                        user_input[CONF_HOLIDAY_PERIOD_DAY_TYPE]
+                    )
+                if CONF_EXPORT_CAMPAIGN_MIN_KWH in user_input:
+                    merged[CONF_EXPORT_CAMPAIGN_MIN_KWH] = export_campaign_min(
+                        user_input[CONF_EXPORT_CAMPAIGN_MIN_KWH]
+                    )
                 if CONF_WRITE_BUDGET_CONSTRAINT in user_input:
                     merged[CONF_WRITE_BUDGET_CONSTRAINT] = bool(
                         user_input[CONF_WRITE_BUDGET_CONSTRAINT]
+                    )
+                if CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER in user_input:
+                    merged[CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER] = bool(
+                        user_input[CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER]
                     )
                 if CONF_QUARTER_HANDOVER_CONTINUES in user_input:
                     merged[CONF_QUARTER_HANDOVER_CONTINUES] = bool(
@@ -4978,6 +5142,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_SERIALIZE_CONTROL_WRITES in user_input:
                     merged[CONF_SERIALIZE_CONTROL_WRITES] = bool(
                         user_input[CONF_SERIALIZE_CONTROL_WRITES]
+                    )
+                if CONF_BOILER_DRAW_LP_CONSISTENT in user_input:
+                    merged[CONF_BOILER_DRAW_LP_CONSISTENT] = bool(
+                        user_input[CONF_BOILER_DRAW_LP_CONSISTENT]
                     )
                 if CONF_EVENING_HOLD_PROBE in user_input:
                     merged[CONF_EVENING_HOLD_PROBE] = bool(
@@ -4998,6 +5166,14 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_LEARNED_BASE_SUBTRACT_AIRCO in user_input:
                     merged[CONF_LEARNED_BASE_SUBTRACT_AIRCO] = bool(
                         user_input[CONF_LEARNED_BASE_SUBTRACT_AIRCO]
+                    )
+                if CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS in user_input:
+                    merged[CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS] = bool(
+                        user_input[CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS]
+                    )
+                if CONF_LEARNING_SKIP_EXTERNAL in user_input:
+                    merged[CONF_LEARNING_SKIP_EXTERNAL] = bool(
+                        user_input[CONF_LEARNING_SKIP_EXTERNAL]
                     )
                 if CONF_PRICE_RETENTION_DAYS in user_input:
                     merged[CONF_PRICE_RETENTION_DAYS] = int(

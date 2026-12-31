@@ -69,6 +69,8 @@ def _wired(state: str, hub: FakeHub, live):
     coord.ems_live = live.ems_live
     coord.ems_shadow = live.ems_shadow
     coord._reserve_percent_now = AlphaEmsCoordinator._reserve_percent_now.__get__(coord)
+    # #5361: the step reads the live SoC at dispatch; none known here.
+    coord._read_soc_percent = lambda: None
     return coord, writer
 
 

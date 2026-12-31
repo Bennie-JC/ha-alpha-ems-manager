@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **55 sensors, two binary sensors, one select, one time and two switches** — 61 in total, plus up to three optional expectation sensors, the tariffs updated sensor (only when your contract can ever get an automatically confirmed period), the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning) and the destination explanation sensor (only with the EV shadow joint solve option).
+**In one sentence:** Alpha EMS creates **55 sensors, two binary sensors, one select and one switch** — 59 in total, plus up to three optional expectation sensors, the tariffs updated sensor (only when your contract can ever get an automatically confirmed period), the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning) and the destination explanation sensor (only with the EV shadow joint solve option).
 
-<!-- entity-count: 61 -->
+<!-- entity-count: 59 -->
 
 ## Why this matters
 
@@ -32,9 +32,13 @@ where Home Assistant renders a state. You can rename any entity in the UI.
 unit is your Home Assistant currency (the same rule as the price sensors). The values
 are not converted.
 
-**3. Everything is a primary entity.** There are no diagnostic entities. And with no data
+**3. Nearly everything is a primary entity** (the exceptions are listed below). And with no data
 they read `unknown`, not `unavailable` — you only see `unavailable` when the integration
 itself is not loaded.
+
+**Diagnostic category.** These 14 internal status sensors are in the Diagnostic category, so Home Assistant lists them in the Diagnostic section of the device page: `battery_owner`, `campaign_starts_today`, `control_state`, `ng_plan_horizon`, `ng_plan_net_cost`, `ng_solve_time`, `ng_active_strategy`, `ng_fallback_reason`, `emergency_weather_warnings`, `emergency_interruptions`, `emergency_reserve_cost`, `emergency_sources`, `measured_load_so_far`, `expected_remaining_load`. Nothing is removed or renamed, and states and attributes are unchanged. A category you set yourself in the entity registry is kept.
+
+**Disabled by default on new installs (#5322).** Ten of these technical sensors are created disabled on a new install: `emergency_weather_warnings`, `emergency_interruptions`, `emergency_reserve_cost`, `emergency_sources`, `measured_load_so_far`, `expected_remaining_load`, `ng_solve_time`, `forecast_error_trend_load`, `forecast_error_trend_pv` and `outage_shadow_decision`. Existing installs keep them enabled (Home Assistant applies the default only when an entity is first created), and nothing reads their states, so the dashboard, monitoring and diagnostics are unaffected. To see one, open Settings > Devices & services > Alpha EMS > entities, turn on "show disabled entities", select the sensor and enable it.
 
 ---
 
@@ -191,9 +195,18 @@ before that rounding step. `rounded_write_floor_percent` is that rounded floor,
 the level the state is measured above; it matches `deliverable_energy_ac_kwh` in the
 diagnostics.
 
+When the inverter's reserve read-back is fresh and higher than that policy floor,
+the value and `coverage_hours` are measured above the read-back instead: the
+**operational floor** the inverter really stops at. A stale read-back is ignored
+and a read-back below the policy floor never lowers the floor.
+`operational_floor_percent` is the floor in use, `operational_floor_source` is
+`readback` or `policy`, and `policy_floor_percent` is the rounded write floor.
+Display only: planning and execution are unchanged.
+
 **Attributes:** `battery_soc_percent`, `capacity_kwh`, `stored_energy_kwh`,
 `resolved_floor_percent` (the floor the plan and the writer use),
-`rounded_write_floor_percent` (the rounded floor the state uses), `effective_min_soc_percent`, `reserve_source`,
+`rounded_write_floor_percent` (the rounded floor of the policy), `policy_floor_percent`,
+`operational_floor_percent`, `operational_floor_source`, `effective_min_soc_percent`, `reserve_source`,
 `usable_above_resolved_floor_kwh`, `coverage_hours`, `basis`.
 
 ⚠️ **This is an upper bound.** It applies a single efficiency figure and does not model
@@ -222,7 +235,7 @@ The former `dp`, `dp_plan` and `dp_ledger` values are retired in beta.60.
 | `economic_value` | `plan_source`, `basis` (`lp` / `lp_ledger`), `realised_export_value_eur`, `realised_self_consumption_value_eur`, `realised_energy_value_eur` | LP ledger |
 | `battery_roi` (entity `battery_return`) | `plan_source`, `basis` (`lp` / `lp_ledger`), `lp_sealed_days`, `lp_incomplete_days`, `daily_delta_eur` | LP ledger, sealed days only |
 | `minimum_soc_forecast` | `plan_source`, `basis` (`lp` / `lp_plan`), `reason`, `minutes_until` | LP plan; `reason` is the plan's reserve-floor reason |
-| `lp_plan_series` | `plan_source`, `basis` (`lp` / `lp_plan`), `quarters`, `step_minutes`, `reserve_pct` (plan reserve floor, `null` without a plan), `not_executed_today` (planned-but-not-executed quarters and kWh gap of today, `null` without trace data; see `plan_execution.daily_not_executed`), `plan_vs_executed` (today's closed quarters: aligned `quarter_start`, `planned_kwh`, `executed_kwh` lists, at most 96, `executed_kwh` `null` without a measurement; never recorded; `null` without trace data), `battery_kw_sign`, `series_quantities` (what `battery_kw` battery AC power, `pv_kw`, `house_load_kw`, `import_kw` and `export_kw` net grid import and export mean) | LP plan, whole horizon |
+| `lp_plan_series` | `plan_source`, `basis` (`lp` / `lp_plan`), `quarters`, `step_minutes`, `reserve_pct` (plan reserve floor, `null` without a plan), `not_executed_today` (planned-but-not-executed quarters and kWh gap of today per direction: `gap_kwh` is the planned total capped from the SoC path minus the measured energy, floored at 0, or `null` with `gap_reason` `cap_unknown` when the cap is unknown; `gap_raw_kwh` keeps the uncapped difference; `null` without trace data; see `plan_execution.daily_not_executed`), `plan_vs_executed` (today's closed quarters: aligned `quarter_start`, `planned_kwh`, `executed_kwh` lists, at most 96, `executed_kwh` `null` without a measurement; never recorded; `null` without trace data), `battery_kw_sign`, `series_quantities` (what `battery_kw` battery AC power, `pv_kw`, `house_load_kw`, `import_kw` and `export_kw` net grid import and export mean) | LP plan, whole horizon |
 | `expected_house_load_today` | `plan_source`, `basis` (`lp` / `lp_plan`), `lp_house_load_kw`, `lp_house_load_total_kwh` | LP plan load series |
 | `expected_house_load_tomorrow` | `plan_source`, `basis` (`lp` / `lp_plan`), `lp_house_load_kw`, `lp_house_load_total_kwh` | LP plan load series |
 
@@ -250,6 +263,19 @@ Notes:
   quarter boundary. When a plan is resumed partway through a quarter, that row holds only
   the energy for the time left, so the figure is lower than the power for the rest of the
   quarter. The attribute is absent without an LP decision for the quarter.
+- **Active execution target wins on the display.** While `execution.state` is `prepared`
+  or `running` and the quarter intent is `grid_charge` or `net_export`, the state of
+  `battery_planned_power`, `next_action` and `decision_explanation` show that target
+  (direction and signed battery power, charge positive and export negative) instead of the
+  LP quarter row. The power comes from the admitted row of the quarter, else from the
+  magnitude of `power.applied_kw` with the intent's sign, else the LP value stays. On
+  `battery_planned_power` the attributes `display_source` (`execution_target`),
+  `target_intent` and `target_power_kw` are added only while a target is active (it stays until the end of its quarter after an
+  early stop); `display_source` is `admitted_plan` when the admitted power differs from
+  `planned_power_kw` without a target;
+  `planned_power_kw`, `decision` and `plan_source` keep describing the LP row, so then the
+  state and `planned_power_kw` can differ. Every other execution state (idle, armed,
+  stopping, inhibited, unproven) keeps the LP display. Display only; nothing is written.
 - **`battery_kw` sign.** In the `quarters` of `lp_plan_series`, `battery_kw` is positive
   when the battery charges and negative when it discharges. It is the AC energy of the
   step (charge minus discharge, kWh) divided by the step length in hours. The same
@@ -390,8 +416,12 @@ allowed at all right now?". So `export` beside `inhibited` is not a contradictio
 not steering (for example `battery_mode_not_active`), or `steering` when nothing blocks.
 
 **Attributes:** `reason` and `next_step` (the primary blocker, in your language),
-`blocker_count`, and `blockers`: every blocker, primary first, each with `code`,
-`component`, `reason` and the concrete `step` that resolves it. The same list is in
+`blocker_count`, and `blockers`: every blocking blocker, primary first, each with
+`code`, `component`, `reason` and the concrete `step` that resolves it. Only blockers
+that really prevent steering count. `informational` lists, in the same shape, what
+is only a fact: a device switched off by option, a device in shadow or an approval
+track, or a plan step that needs no battery command. These never change the state or
+`blocker_count`, so a quiet plan shows `steering` and 0. The same lists are in
 the diagnostics download under `steering`. With the default options the first step is
 usually "Set the Control Mode entity to Live". Texts are loaded when the integration
 starts, so a language change shows after a reload.
@@ -412,13 +442,13 @@ energy of that block) and `planned_total_kwh` (grid energy of the plan until dep
 The state of charge the plan reaches at departure. It is unknown, not 0, when the car's
 SoC or the battery size is not known.
 
-**Unknown reasons.** The four EV plan sensors (`ev_charge_plan`, `ev_expected_cost`, `ev_expected_soc_at_departure` and `expected_ev_need`) stay unknown, never 0, and name why in the attribute `unavailable_reason`: `not_connected` (no car is connected, so there is no EV plan), `not_planned` (a car is connected but nothing is planned for this period) or `ev_shadow_only` (EV runs in the shadow stage and a shadow total above 0 exists, so the live plan holds no EV need; the attribute `shadow_planned_kwh` carries it). `not_configured` means no EV charger is set up. While the reason is `not_connected`, these four sensors, and `expected_ev_today` and `expected_ev_tomorrow` when they are empty, also carry `applicable: false` and `not_applicable_reason: ev_not_connected`; the state stays unknown and the attributes are absent while a car is connected.
+**Unknown reasons.** The four EV plan sensors (`ev_charge_plan`, `ev_expected_cost`, `ev_expected_soc_at_departure` and `expected_ev_need`) stay unknown, never 0, and name why in the attribute `unavailable_reason`: `not_connected` (no car is connected, so there is no EV plan), `not_planned` (a car is connected but nothing is planned for this period) or `ev_shadow_only` (EV runs in the shadow stage and a shadow total above 0 exists, so the live plan holds no EV need; the attribute `shadow_planned_kwh` carries it). `not_configured` means no EV charger is set up. While the reason is `not_connected`, these four sensors, and `expected_ev_today` and `expected_ev_tomorrow` when they are empty (reason `too_few_sessions`: no car and fewer than 3 stored sessions), also carry `applicable: false` and `not_applicable_reason: ev_not_connected`; the state stays unknown and the attributes are absent while a car is connected.
 
-**Expected EV charging today and tomorrow.** `expected_ev_today` and `expected_ev_tomorrow` (display only; nothing feeds the live plan) carry the attribute `source_kind` next to `source`, `reason` and `reliability_percent`: `plan` (planned by the EMS), `user_set` (the plan was made with a user override of the charge target) or `history` (a forecast from the learned charging pattern of the same weekday). With a car connected the value comes from the plan. Without a car a stale plan is ignored: a reliable pattern still publishes its kWh with `source: pattern`, `source_kind: history` and `reason: reliable_pattern` (no `applicable: false`); only an unreliable pattern leaves the sensor unknown with the reason `not_connected` (or `charger_no_data`) and no `source_kind`. The dashboard card shows the source kind as text after the value.
+**Expected EV charging today and tomorrow.** `expected_ev_today` and `expected_ev_tomorrow` (display only; nothing feeds the live plan) carry the attribute `source_kind` next to `source`, `reason` and `reliability_percent`: `plan` (planned by the EMS), `user_set` (the plan was made with a user override of the charge target) or `history` (a forecast from the learned charging pattern of the same weekday). With a car connected the value comes from the plan. Without a car a stale plan is ignored: a reliable pattern still publishes its kWh with `source: pattern`, `source_kind: history` and `reason: reliable_pattern` (no `applicable: false`); when the pattern is unreliable, the stored charge sessions answer (low confidence): with at least 3 sessions the sensors show a kWh with `source: sessions`, `source_kind: history`, `reason` `few_sessions_low_confidence` (3 to 5 sessions) or `session_pattern` (6 or more), `sessions_used`, `confidence_percent` (`round(100 * sessions / 24)` for 3 to 5 sessions, so 12, 17 and 21) and `day_parts_kwh` (night 00-06, morning 06-12, afternoon 12-18, evening 18-24, built from the start hours of the sessions; the parts add up to the state within rounding), and no `applicable: false`. Only sessions that started before both the day and today count. With fewer than 3 sessions the sensor stays unknown with the reason `too_few_sessions` (text "too few sessions") and `sessions_used`, never an invented kWh; with a charger without data it is `charger_no_data`. The dashboard card shows the source kind as text after the value.
 
-**Expected airco consumption today and tomorrow.** `expected_airco_today` and `expected_airco_tomorrow` (kWh, display only; nothing feeds the live plan) exist when the `airco` role is set in the device roles option or airco planning is on, and work with airco steering and airco planning switched off. Today covers the quarters from the next quarter boundary to midnight, tomorrow the whole local day (92, 96 or 100 quarters). With the airco in the plan the value is that plan component (`source: plan`, never plan plus history). Otherwise it comes from the measured airco history of the last 14 finalised days: `source: history` with the flat quarter mean, or `source: history_temperature` when a heating slope, a temperature forecast and learned day temperatures scale it. The attribute `reason` is `insufficient_history` (fewer than 14 days, with `sample_days`), `no_temperature_forecast` (flat mean, no temperature scaling) or `no_airco_history` (no measured airco energy: the state is unknown and `unavailable_reason` is `no_airco_history`). A failing weather layer leaves the flat history value.
+**Expected airco consumption today and tomorrow.** `expected_airco_today` and `expected_airco_tomorrow` (kWh, display only; nothing feeds the live plan) exist when the `airco` role is set in the device roles option or airco planning is on, and work with airco steering and airco planning switched off. Today covers the quarters from the next quarter boundary to midnight, tomorrow the whole local day (92, 96 or 100 quarters). With the airco in the plan the value is that plan component (`source: plan`, never plan plus history). Otherwise it comes from the measured airco history of the last 14 finalised days: `source: history` with the flat quarter mean, or `source: history_temperature` when a heating slope, a temperature forecast and learned day temperatures scale it. The attribute `reason` is `insufficient_history` (fewer than 14 days, with `sample_days`), `no_temperature_forecast` (flat mean, no temperature scaling: no usable temperature correction) or `no_airco_history` (no measured airco energy: the state is unknown and `unavailable_reason` is `no_airco_history`). A failing weather layer leaves the flat history value. Every sensor that shows a value (also with `insufficient_history`) also carries `temperature_correction` (`on` or `off`) and `temperature_correction_reason`, which is empty while it is `on` and otherwise one of `no_weather_entity` (no weather entity is set), `heating_fit_too_few_days` (the heating fit has fewer than 14 usable days; `temperature_days` and `temperature_days_required` then show the current and the needed number), `heating_fit_no_slope` (no heating slope was found) or `no_forecast_available` (the temperature forecast failed or is empty). These attributes are absent while the state is unknown (`no_airco_history`). They only describe the situation: the value and the live plan are not changed by them.
 
-**Not connected.** While no car is connected, the six EV sensors above also carry `status: not_connected` and a translated `status_text` ("Not connected"; nl "Niet aangesloten"), and `ng_destination_explanation` shows that text as its state. When the charger delivers no usable data (EV plan view reason `input_problem`) the empty sensors carry the reason `charger_no_data` (a fault, not an expected empty), `status: no_data` and the text "Charger delivers no data". `sensor.alpha_ems_ev_connection_status` (enum: `connected`, `not_connected`, `no_data`) shows the same status in one place; it exists with EV planning and an EV charger, and the dashboard EV cards show `status_text` for an empty value.
+**Not connected.** While no car is connected, the six EV sensors above also carry `status: not_connected` and a translated `status_text` ("Not connected"; nl "Niet aangesloten"), and `ng_destination_explanation` (disabled by default, #5314; `ev_status` and `ev_connection_status` stay enabled because the dashboard reads them) shows that text as its state. When the charger delivers no usable data (EV plan view reason `input_problem`) the empty sensors carry the reason `charger_no_data` (a fault, not an expected empty), `status: no_data` and the text "Charger delivers no data". `sensor.alpha_ems_ev_connection_status` (enum: `connected`, `not_connected`, `no_data`) shows the same status in one place; it exists with EV planning and an EV charger, and the dashboard EV cards show `status_text` for an empty value.
 
 `sensor.alpha_ems_ev_decision_reason` — enum
 
@@ -462,6 +492,8 @@ LP plan and the learned models. No sensor or dashboard card recomputes it.
 
 **Load-flow invariant.** `expected_house_load_today` (whole day) = `measured_load_so_far`
 (measured, EV included) + `expected_remaining_load` (plan from now to midnight).
+On new installs `measured_load_so_far` and `expected_remaining_load` are disabled by default
+(#5322); enable them in the entity registry to see the invariant live.
 
 **House load definitions.** Three sensors describe the house load and carry the same
 scope attributes (`covers`, `includes`, `excludes`, `flexible_kwh`; the two total sensors
@@ -505,7 +537,7 @@ The PV energy the plan expects for the rest of today, summed from the same activ
 
 Only created when airco/heat pump planning or boiler planning is set up. The EV need sensor needs an EV charger and EV planning (it is not created while EV planning is off). The same holds for `sensor.alpha_ems_expected_ev_charging_today` and `sensor.alpha_ems_expected_ev_charging_tomorrow`: they are not created while EV planning is off, and the generated dashboard then shows no EV expectation cards. While boiler planning is on but the boiler cannot be planned, the expected boiler sensor says why in its `unavailable_reason`: `invalid_options`, `no_temperature_signal` or `legionella_unreachable` (otherwise `not_planned`). The dashboard shows its plan card only when boiler planning is on. The expected boiler sensor also carries `plan_rows` (per heat-up today and tomorrow: `day`, `start`, `end`, `from_c`, `to_c`, `kwh`, `price_eur_kwh`, `reason` of `sun`, `cheap_hour` or `legionella`; the temperatures are modelled from the current reading) and `actual_kwh_today` (boiler energy measured today; empty without a boiler device role).
 
-**Pattern reliability.** `sensor.alpha_ems_expected_ev_charging_today` and `sensor.alpha_ems_expected_ev_charging_tomorrow` are unknown with `unavailable_reason` `pattern_unreliable` until the learned weekday pattern is reliable: at least 6 charging days of the same weekday within the last 56 days, with a spread of at most 0.35.
+**Pattern reliability.** `sensor.alpha_ems_expected_ev_charging_today` and `sensor.alpha_ems_expected_ev_charging_tomorrow` use the learned weekday pattern once it is reliable (otherwise, without a car, the stored sessions answer from 3 sessions, see above; with a car connected they stay unknown with `unavailable_reason` `pattern_unreliable`): at least 6 charging days of the same weekday within the last 56 days, with a spread of at most 0.35.
 
 `sensor.alpha_ems_boiler_legionella_next` — timestamp
 
@@ -516,6 +548,8 @@ The next weekly legionella run: the last run plus 7 days. Created with any boile
 The whole-house consumption measured so far today, **EV included** (attribute
 `includes_ev: true`; `base_kwh` and `ev_kwh` give the split). The EV is part of the house
 meter and is never added on top.
+
+**Disabled by default (#5314).** This sensor duplicates `actual_load_so_far`, which stays enabled; enable it in the entity registry if you still need it.
 
 `sensor.alpha_ems_actual_load_so_far` ("Base load so far") — kWh
 
@@ -528,6 +562,8 @@ installation gets the entity id `sensor.alpha_ems_base_load_so_far`.
 What the plan still expects from now to midnight; never negative.
 `sensor.alpha_ems_expected_house_load_today` equals `measured_load_so_far` plus
 `expected_remaining_load`.
+
+Disabled by default on new installs (#5322), like `measured_load_so_far`; enable it in the entity registry to see it.
 
 `sensor.alpha_ems_expected_net_import` and `sensor.alpha_ems_expected_net_export` — kWh
 
@@ -664,19 +700,6 @@ for its sources and attributes.
 
 ---
 
-## EV departure time
-
-`time.alpha_ems_ev_departure_time` — the default EV departure time.
-
-It mirrors the option of the same name (`ev_departure_time`) and writes
-through the options update, so the options form shows the new value and the entry reloads
-once. They are not part of the sensor count above. The target is refused when it would
-break the form's rule (minimum SoC <= target <= charge limit). Both are configuration
-entities (entity category `config`), so they are not on the controls card; the EV options page
-edits the same two values.
-
----
-
 ## EV charge-now switch
 
 `switch.alpha_ems_ev_charge_now` — turns on a manual "charge now"
@@ -696,20 +719,21 @@ authorization at the deadline) or `status_unavailable`.
 
 ---
 
-## Climate auto switches
+## Removed configuration entities
 
-`switch.alpha_ems_automatic_climate_control` is the central switch for automatic climate
-control; off blocks every room. Each configured room also gets an auto switch
-(`switch.alpha_ems_<room>_auto_control`, unique id `<entry_id>_room_auto_<room_id>`); off
-excludes that room, and turning it on lifts the exclusion again. Both are stored and kept
-across restarts, and manual use of the airco stays possible. They have no effect on the
-battery, boiler or EV plan. A room that is removed in the options loses its switch after the
-reload. Only the central switch is part of the fixed entity set; the room switches depend on
-the configured rooms. All of them are configuration entities (entity category `config`), not
-controls. The options menu has a Climate automation page with the same values: a central
-switch and a multi-select of the rooms in automatic control. Saving it updates the running
-state, the stored state and the switches together; it never enables live airco control. A room
-without a name is shown by the friendly name of its airco, else by its room id.
+The settings that used to be duplicated as configuration entities live only in the options
+now, so these entities no longer exist and their registry entries are removed on the next
+start:
+
+| Removed entity | Unique id | Where the setting lives now |
+| --- | --- | --- |
+| `switch.alpha_ems_automatic_climate_control` | `<entry_id>_climate_auto` | Options, Climate automation page (`climate_central_on`) |
+| `switch.alpha_ems_<room>_auto_control` (one per airco) | `<entry_id>_room_auto_<room_id>` | Options, Climate automation page (`climate_excluded_rooms`) |
+| `time.alpha_ems_ev_departure_time` | `<entry_id>_ev_departure_time` | Options, EV page (`ev_departure_time`) |
+
+Update dashboards and automations that used them. The Climate automation page saves the
+running state and the stored state together and never enables live airco control. A manual
+block and the observer are not affected.
 
 ---
 
@@ -720,7 +744,7 @@ latest insight snapshot and are `unknown` until one exists; an unknown value is 
 
 | Sensor | Entity | Unit | Notes |
 |---|---|---|---|
-| Next action | `sensor.alpha_ems_next_action` | — | `charge`, `discharge`, `hold`, `curtail` |
+| Next action | `sensor.alpha_ems_next_action` | — | `charge`, `discharge`, `hold`, `curtail`, `export` (an executing net-export target) |
 | Decision reason | `sensor.alpha_ems_decision_reason` | — | reason key; attributes `binding` and the explanation parameters |
 | Decision explanation | `sensor.alpha_ems_decision_explanation` | — | one sentence (NL or EN, per the Home Assistant language, at most 255 characters) on what the plan does now, with the estimated euro benefit versus leaving the battery idle; shows no euro amount on unconfirmed tariffs. A hold names exactly one euro amount (the multi-day net figure when that trade-off applies, else the holding benefit) and one alternative (`discharge_now`, "discharging now"); `benefit_eur`, `alternative`, `alternative_cost_eur` and `reasons` (without `no_alternative`) show that same amount and alternative (display only; the plan and the write gates read other values). A planned hold that is not executed names no amount, the alternative `self_consume` and `benefit_eur` `null`. The state and `text_en`/`text_nl` are a short form of whole sentences (at most 255 characters); `text_full_en` and `text_full_nl` hold the complete explanation, including notes the short form dropped (display only). Attributes: `action`, `benefit_eur`, `alternative`, `estimate`, `tariffs_confirmed`, `reasons`, `chosen_cost_eur`, `alternative_cost_eur`, `text_en`, `text_nl`, `text_full_en`, `text_full_nl`, `held_at_reserve`, `executed_action`, `executed_reason`, `planned_action`, `plan_differs` (display only: what the quarter decision really does versus the plan's `action`, which stays unchanged), `purchase_value` (what the battery content originally cost, display only; `null` figures with a `reason` when unknown, see `purchase_value` in the diagnostics). While the battery sits at the emergency reserve, this sensor, the next action and the next planned action report `hold` instead of a discharge (`held_at_reserve` is true). When execution refused a planned charge (a tiny top-up while the reserve is met, or a buy without financial reason), the next action and this sensor report `hold`, the economic action reports `idle` and the decision reason names the refusal; the raw plan row stays in the attributes `lp_row_action` and `planned_top_up_kwh`. A planned hold that is not executed (the write gate refused it, or it is worth nothing and protects no charge) is shown as `self_consume` over its whole window, in the `lp_plan_series` rows too, with the reason `hold_not_executed_no_benefit` ("holding earns nothing, the battery covers the house"); a worthy hold that is written stays `hold`. The decision shown in the `decision` attribute and in the diagnostics `quarter_decision` reads `self_consume` with the same reason; execution still reads the frozen decision. The `decision` attribute also carries `floor_pct` (the rounded write floor in percent, what the inverter stops at) and `floor_basis` (`rounded_write_floor`): `below_reserve` compares the SoC with that floor, so it can show at a SoC above the policy reserve (display only). The diagnostics section `battery_plan.lp_intent` keeps the original LP action in the additive key `lp_intent_raw` While the live selector is in a restart-recovery gate (`lp_gate_pending`, `lp_recovering`, `recovery_timeout`) and the reserve read-back is missing or stale, the next action shows the last known intent (else the LP row action, else `native`) instead of `native`, with `recovery` true and `recovery_reason` set; both are `false`/`null` otherwise. The next action also carries `readback_age_s` (age of the reserve read-back in seconds, `null` when unknown). Display only. |
 | Destination explanation | `sensor.alpha_ems_destination_explanation` | — | the chosen destination of the next kWh (`battery`, `boiler`, `ev` or `export`) from the EV shadow joint solve; only created with the EV shadow joint solve option, and unknown (never 0) with `unavailable_reason` and `unavailable_reason_text` attributes unless the shadow result is `ok`. Attributes: `reason_en`, `reason_nl`, `runner_up`, a value per kWh for each alternative (the boiler value is the newest finance day's unsteered boiler cost per kWh, and `null` without boiler planning or a qualifying day) and the shadow plan totals; every field is listed in `docs/ems-ng/DESTINATION_EXPLANATION_FIELDS.md`. Adds no notification |
@@ -733,11 +757,11 @@ latest insight snapshot and are `unknown` until one exists; an unknown value is 
 | Fallback reason | `sensor.alpha_ems_fallback_reason` | — | `unknown` when there is no fallback |
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | total, resets at local midnight |
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | total, resets on the first of the month at local midnight; attributes `wear_basis` (`sealed_per_day+current_rate_open_days`: each sealed day keeps its stored wear, only open days use the current wear rate), `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated): the figure is the saving against a house without a battery, not a cash balance, and `soc_adjust_eur` / `soc_revaluation_eur` are a theoretical stored-energy value |
-| Net return this week | `sensor.alpha_ems_net_return_this_week` | EUR | total, resets on Monday at local midnight; the realised cash (no stored-energy revaluation, same definition as the month sensor) of the sealed days of the week plus today; attributes `incomplete_minutes`, `soc_revaluation_eur`, `wear_basis` (`sealed_per_day+open_day_cash`), `baseline` (`house_without_battery`) and `basis` (`sealed_days+open_day`) |
-| Net return this year | `sensor.alpha_ems_net_return_this_year` | EUR | total, resets on 1 January at local midnight; the realised cash of the sealed days of the year plus today, same attributes as the week sensor; sealed days older than the retention limit are not available, so the figure then covers fewer days |
+| Net return this week | `sensor.alpha_ems_net_return_this_week` | EUR | total, resets on Monday at local midnight; the realised cash (no stored-energy revaluation, same definition as the month sensor) of the sealed days of the week plus today; attributes `incomplete_minutes`, `soc_revaluation_eur`, `wear_basis` (`sealed_per_day+open_day_cash`), `baseline` (`house_without_battery`) and `basis` (`sealed_days+open_day`); diagnostic category, enabled by default |
+| Net return this year | `sensor.alpha_ems_net_return_this_year` | EUR | total, resets on 1 January at local midnight; the realised cash of the sealed days of the year plus today, same attributes as the week sensor; sealed days older than the retention limit are not available, so the figure then covers fewer days; diagnostic category, enabled by default |
 | Start advice | `sensor.alpha_ems_start_advice` | timestamp | the advised start of a flexible load; attributes `end`, `cost_eur`, `saving_eur`; unavailable without advice; created only when a device has the deferrable role |
 | Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | throughput divided by twice the configured nominal capacity (the plan only as fallback); a proxy, not a battery-health measure |
-| Forecast error trend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-day MAE of the active forecaster; attributes hold 24 h / 7 d / 30 d MAE and bias, the weekly trend (max 12 weeks) and sample counts; unknown with too little data. The load and COP sensors stay unknown with `unavailable_reason` `no_challenger_forecast` until a challenger forecast is issued (`comparison_disabled` when the comparison is off by design); the PV sensor stays unknown with `no_pv_forecast_issued` until a PV forecast is issued |
+| Forecast error trend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-day MAE of the active forecaster; attributes hold 24 h / 7 d / 30 d MAE and bias, the weekly trend (max 12 weeks) and sample counts; unknown with too little data. Each day is stored with a basis tag (untagged older days count as `legacy`) and the 24 h / 7 d / 30 d windows use only days on the current basis (the tag of the newest stored day); `days_excluded_other_basis` counts the days left out of a window. The weekly list is not filtered: week buckets carry no basis, so it keeps all bases. The load and COP sensors stay unknown with `unavailable_reason` `no_challenger_forecast` until a challenger forecast is issued (`comparison_disabled` when the comparison is off by design); the PV sensor stays unknown with `no_pv_forecast_issued` until a PV forecast is issued |
 
 The two net-return sensors carry the components as attributes: `import_saving_eur`,
 `export_gain_eur`, `wear_eur`, `soc_adjust_eur`, `total_eur`, plus `discharge_dc_kwh` (the DC discharge behind `wear_eur`), `throughput_dc_kwh` and `wear_basis_note` (cost per cycle assumes an equal charge/discharge split).
@@ -751,6 +775,8 @@ For a copy-paste Lovelace example, see [Dashboard example](dashboard.md).
 ### Economic Value
 
 `sensor.alpha_ems_economic_value` — **EUR**
+
+**Disabled by default (#5314).** It duplicates `net_return_after_wear`, which stays enabled; the diagnostics `economic_value` key is unchanged.
 
 The realised net value of the LP ledger: the sum of the closed days since the accounting
 start, the same figure `battery_return` divides by your net investment (see
@@ -812,7 +838,7 @@ say which days were counted, which were not, and why.
 
 Import saving plus export gain compared with no battery and no smart boiler, before wear.
 Realised figure over the sealed days kept; see
-[Financial definitions](../ems-ng/FINANCIAL_DEFINITIONS.md). Attribute `level` is `realised_cash`, next to `sealed_days` and `period` (also shown as `days` and `window`). The comparison basis is named by `baseline` (`no_battery`), `wear_included` (`false`) and `stored_value_included` (`false`).
+[Financial definitions](../ems-ng/FINANCIAL_DEFINITIONS.md). Attribute `level` is `realised_cash`, next to `sealed_days` and `period` (also shown as `days` and `window`), plus `sealed_dates` (the ISO dates actually summed), `system_total_sum_eur` and `baseline_total_sum_eur` (the two sums over those days; the sensor value is their difference; the baseline sum is `null` for the no-battery sensor, and both sums are `null` without sealed days). The comparison basis is named by `baseline` (`no_battery`), `wear_included` (`false`) and `stored_value_included` (`false`).
 
 `sensor.alpha_ems_savings_versus_self_consumption` — **EUR**
 
@@ -858,7 +884,7 @@ the forecast group below. It only reads sealed history and never the forecast:
 |---|---|---|---|
 | `investment_eur` | realised | The amount the sensor is measured against; unset is `null` | |
 | `realised_net_saving_eur` | realised | Cumulative sealed net saving after wear | |
-| `recovered_pct` | realised | Share of the investment recovered | |
+| `recovered_pct` | realised | Share of the investment recovered, rounded to two decimals (the card shows the same value) | |
 | `annual_return_pct_realised` | realised | Realised saving per year as a percentage of the investment, from the counted complete days | |
 | `annual_return_reason` | realised | Why the annual return is `null` | `insufficient_history` (below 30 counted days), `no_realised_benefit`, `no_realised_source`, `no_investment_configured`, `battery_investment_not_configured` |
 | `forecast` | forecast | Always `true`; marks the forecast group | |
@@ -870,8 +896,8 @@ the forecast group below. It only reads sealed history and never the forecast:
 An amount that is not set is unknown, never zero: the values stay `null` with
 `no_investment_configured`. No solar panel price is assumed. The battery amount
 (`battery_investment_eur`) also feeds the wear cost; the solar panel, heat pump and boiler
-amounts are reporting only and change no plan. When the option `battery_investment_require_configured` is on (default off), an unset battery amount is also unknown here (`battery_investment_not_configured`) instead of the default 9,750 EUR net; the wear cost and the plan keep the default. The boiler and heat pump sensors show
-`no_realised_source` until a realised source is registered (the boiler is in shadow mode); PV
+amounts are reporting only and change no plan. When the option `battery_investment_require_configured` is on (default off), an unset battery amount is also unknown here (`battery_investment_not_configured`) instead of the default 9,750 EUR net; the wear cost and the plan keep the default. Without a realised source the boiler and heat pump sensors are enum sensors whose state is the translated
+"Not applicable (… in shadow)" text (state key `not_applicable_shadow`, shown in the Home Assistant language); they carry `status: not_applicable_shadow` and `unavailable_reason: no_realised_source` (with `unavailable_reason_text`) until a realised source is registered (the boiler is in shadow mode); PV
 shows `no_realised_benefit` only until metered days exist.
 
 Every payback sensor, the total included, also carries a separate, clearly marked forecast
@@ -893,8 +919,8 @@ raised.
 
 ## Control
 
-The controls are Control Mode and the EV charge-now switch. The climate switches, the EV target
-state of charge and the EV departure time are configuration.
+The controls are Control Mode and the EV charge-now switch. The climate settings, the EV target
+state of charge and the EV departure time are options (see *Removed configuration entities*).
 
 ### Control Mode
 

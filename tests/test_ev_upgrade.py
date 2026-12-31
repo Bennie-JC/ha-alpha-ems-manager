@@ -53,7 +53,6 @@ DASHBOARD_EV_SUFFIXES = {
     "ev_decision_reason",
     "ev_status",
     "ev_charge_now",
-    "ev_departure_time",
 }
 
 
@@ -98,6 +97,9 @@ async def test_setup_changes_neither_data_nor_options(
     # ``off``; nothing else in the options changes.
     options = dict(stored.options)
     assert options.pop(CONF_CONTROL_MODE) == CONTROL_MODE_OFF
+    # Setup fills the two climate options from the room store (#5303).
+    assert options.pop("climate_central_on") is True
+    assert options.pop("climate_excluded_rooms") == []
     assert options == before_options
 
 
@@ -130,6 +132,9 @@ async def test_an_older_minor_adds_only_the_steering_key(
     # The 2.16 -> 2.17 step adds the inverter AC limit and display model.
     assert options.pop("inverter_ac_max_kw") == 10.0
     assert options.pop("inverter_model") == "SMILE-G3-T10"
+    # Setup fills the two climate options from the room store (#5303).
+    assert options.pop("climate_central_on") is True
+    assert options.pop("climate_excluded_rooms") == []
     permits = {k: options.pop(k) for k in list(options) if k.startswith("permit_")}
     assert permits
     assert not any(permits.values())
@@ -189,21 +194,11 @@ async def test_the_ev_stays_off_without_entities_or_service_calls(
     for entity_id, unique_id in _ours(hass, stored).items():
         if _is_ev(unique_id):
             expected = "off" if entity_id.startswith("switch.") else "unknown"
-            if entity_id.startswith(("number.", "time.")):
-                # The EV target and departure time entities show the stored
-                # option (#3880), not "unknown".
-                assert hass.states.get(entity_id).state not in (
-                    "unavailable",
-                    "unknown",
-                )
-                continue
             if unique_id.endswith("ev_decision_reason"):
                 expected = "disabled"
             if unique_id.endswith("ev_status"):
                 # Never unknown on an install without an EV (#3952).
                 expected = "not_configured"
-            if unique_id.endswith("ev_departure_time"):
-                expected = "07:00:00"  # the default departure time
             assert hass.states.get(entity_id).state == expected
     assert not [c for c in calls if _is_ev(c)]
     assert stored.state.name == "LOADED"
@@ -245,7 +240,12 @@ async def test_ev_options_set_then_cleared_keep_the_unrelated_keys(
     # ``control_mode`` is recorded by the select on setup (#1751) and
     # ``value_origin`` by the EV page for the EV keys it wrote; neither is
     # an unrelated key being changed.
-    ignored = EV_KEYS | {CONF_CONTROL_MODE, "value_origin"}
+    ignored = EV_KEYS | {
+        CONF_CONTROL_MODE,
+        "value_origin",
+        "climate_central_on",
+        "climate_excluded_rooms",
+    }
     unrelated = {k: v for k, v in stored.options.items() if k not in ignored}
     assert unrelated == OPTIONS
     assert stored.options[CONF_CONTROL_MODE] == CONTROL_MODE_OFF

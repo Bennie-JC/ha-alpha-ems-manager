@@ -43,6 +43,7 @@ async def test_diagnostics_report_every_documented_section(
     # ``ems_shadow`` is present: the setup refresh skips a round (``last_failure``).
     assert set(payload) == {
         "ems_shadow",
+        "ev_plan_inputs",
         "ev_sessions",
         "ev_shadow_exit_checks",
         "ev_switch_over",
@@ -84,6 +85,7 @@ async def test_diagnostics_report_every_documented_section(
         "dashboard",
         "control",
         "dispatch_gap_records",
+        "reserve_readback_pending",
         # Shadow record of the running quarter's export row (#4939).
         "export_row_trace",
         "reserve_decision_log",
@@ -168,6 +170,8 @@ async def test_diagnostics_report_every_documented_section(
         "cycle_settlements",
         # Compact decision rows of the newest closed days (O-0125).
         "decision_days",
+        # Learning journal lines and counts (record only).
+        "learning_journal",
         # Settled hold decisions of the stored decision rows (display only).
         "hold_settlements",
         # Battery purchase-value inventory, sunk cost, display only.
@@ -775,6 +779,8 @@ async def test_the_forecast_history_block_reports_the_evidence_layer(
     assert block["inventory"]["finalization_suspended"] is False
     assert block["issuance"]["duplicates_suppressed"] >= 0
     assert "predicted - actual" in block["quality"]["sign_convention"]
+    assert block["quality"]["base_basis"]["days_used"] == 0
+    assert "including flexible" in block["quality"]["rolling_label"]["en"]
     # Both horizons were kept, so both can be scored separately.
     assert set(block["quality"]["by_horizon"]) == {"0", "1"}
     assert block["quality"]["by_horizon"]["1"]["days_compared"] == 1
@@ -783,6 +789,65 @@ async def test_the_forecast_history_block_reports_the_evidence_layer(
     assert block["matching"]["excluded_day_flags"] == {}
     assert block["storage"]["writes_suspended"] is False
     assert block["storage"]["partitions"]
+
+
+async def test_base_basis_bias_is_wired_through_diagnostics_with_role_history(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Populated airco history reaches ``base_basis`` and changes no forecast."""
+    from datetime import timedelta
+
+    from .forecast_helpers import (
+        NORMAL,
+        frozen,
+        history_before,
+        local,
+        refresh_at,
+        reseed,
+        seed,
+    )
+    from .synthetic import flat_day
+
+    def with_airco(records):
+        for record in records.values():
+            record.role_kwh["airco"] = [0.05] * record.interval_count
+        return records
+
+    coordinator = setup_integration.runtime_data
+    tomorrow = NORMAL + timedelta(days=1)
+    seed(coordinator, with_airco(history_before(NORMAL)))
+    await refresh_at(coordinator, local(NORMAL, 23, 50))
+    reseed(coordinator, with_airco(history_before(tomorrow)))
+    await refresh_at(coordinator, local(tomorrow, 0, 5))
+    reseed(
+        coordinator,
+        with_airco(
+            {**history_before(tomorrow), tomorrow: flat_day(tomorrow, 9.6)},
+        ),
+    )
+    await refresh_at(coordinator, local(tomorrow + timedelta(days=1), 0, 5))
+
+    def evidence():
+        return {
+            day: [
+                (s.predicted, s.baseline_definition)
+                for s in coordinator.history.snapshots(day)
+            ]
+            for day in coordinator.history.days
+        }
+
+    before = evidence()
+    assert before
+    with frozen(local(tomorrow + timedelta(days=1), 9, 0)):
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    base_basis = payload["forecast_history"]["quality"]["base_basis"]
+
+    assert base_basis["days_used"] > 0
+    assert base_basis["days_excluded_no_role_samples"] == 0
+    assert base_basis["roles"] == ["airco", "boiler"]
+    assert base_basis["bias_pct"] is not None
+    # Reporting only: the forecast and its baseline definition are untouched.
+    assert evidence() == before
 
 
 async def test_the_forecast_history_block_survives_an_unreadable_index(
@@ -805,6 +870,8 @@ LOAD_COMPONENT_KEYS = {
     "fallback_reason",
     "load_source",
     "weather_addback_shadow_kwh_per_day",
+    "weather_addback_shadow_by_role_kwh_per_day",
+    "deferrable_expectation",
     "addback_skipped_immature",
     "mean_forecast_kw_next_24h",
     "base_profile",
@@ -1091,6 +1158,9 @@ async def test_flex_bias_shadow_block_carries_gate_and_is_never_applied(
         assert block[key]["reason"] == "collecting_days"
         assert block[key]["criterion_met"] is False
     assert block["flagged_days"] == {"count": 0, "fast_better": 0, "days": []}
+    rule = block["outlier_rule"]
+    assert rule["days_with_rule"] == 0
+    assert rule["mean_err_7d_with_rule_kwh"] is None
     assert "promotion" not in payload.get("bias_correction", {})
 
 
@@ -1846,6 +1916,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     section = on["emergency_reserve"]
     assert section["level"] == "announced"
     assert section["percent"] == 100.0 and section["kwh"] == 10.0
+    assert section["usable_reserve_hours"] is None
     assert section["backup_hours"] == 5.5 and section["cost_eur"] == 0.42
     assert section["next_change_percent"] == 30.0
     assert section["next_change_status"] == "scheduled"
@@ -5204,6 +5275,7 @@ async def test_the_store_round_trips_the_block(
         "export_refusals": [],
         "reserve_decisions": [],
         "stops": [],
+        "completed_campaign": None,
     }
     store = LearningStore(hass, "entry-counters")
     store.diagnostics_counters = dict(block)
@@ -5223,11 +5295,28 @@ def test_the_physical_tick_requests_one_counters_save_and_no_event_save() -> Non
     tick = inspect.getsource(AlphaEmsCoordinator._async_correct_setpoint)
     assert tick.count("self._schedule_counters_save()") == 1
     source = inspect.getsource(AlphaEmsCoordinator)
-    # tick + restore + the reserve decision log (#3257)
-    assert source.count("self._schedule_counters_save()") == 3
+    # tick + restore + the reserve decision log (#3257) + the campaign close (#5233)
+    assert source.count("self._schedule_counters_save()") == 4
     helper = inspect.getsource(AlphaEmsCoordinator._schedule_counters_save)
     assert helper.count("schedule_save()") == 1
     assert "async_save" not in helper and "async_delay_save" not in helper
+
+
+_QH_NOTE = (
+    "rolling_first_row_per_quarter; do_not_sum_across_quarters; "
+    "basis ac (measured_battery_kwh is dc)"
+)
+
+
+def _qh_zero_totals() -> dict:
+    return {
+        "quarters": 0,
+        "planned_sum_kwh": 0.0,
+        "measured_sum_kwh": 0.0,
+        "quarters_without_value": 0,
+        "planned_sum_not_a_plan": None,
+        "capacity_reason": "battery_capacity_unknown",
+    }
 
 
 def test_quarter_history_block_shape_with_and_without_a_store() -> None:
@@ -5237,15 +5326,23 @@ def test_quarter_history_block_shape_with_and_without_a_store() -> None:
 
     rows = [{"quarter_start": "2030-01-01T10:00:00+00:00"}]
     store = SimpleNamespace(recent_quarter_history=lambda limit: rows[:limit])
-    assert _quarter_history_block(SimpleNamespace(evidence_store=store)) == {
+    block = _quarter_history_block(SimpleNamespace(evidence_store=store))
+    assert block == {
         "quarters": rows,
         "limit": 96,
         "battery_discharge_during_ev_quarters": 0,
+        "field_notes": {"planned_battery_kwh": _QH_NOTE},
+        "window_totals": {
+            **_qh_zero_totals(),
+            "quarters_without_value": 1,
+        },
     }
     empty = {
         "quarters": [],
         "limit": 96,
         "battery_discharge_during_ev_quarters": 0,
+        "field_notes": {"planned_battery_kwh": _QH_NOTE},
+        "window_totals": _qh_zero_totals(),
     }
     assert _quarter_history_block(SimpleNamespace(evidence_store=None)) == empty
     assert _quarter_history_block(SimpleNamespace()) == empty
@@ -5255,6 +5352,50 @@ def test_quarter_history_block_shape_with_and_without_a_store() -> None:
 
     broken = SimpleNamespace(recent_quarter_history=boom)
     assert _quarter_history_block(SimpleNamespace(evidence_store=broken)) == empty
+
+
+def _qh_totals(rows: list, capacity) -> dict:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _quarter_history_block
+
+    coordinator = SimpleNamespace(
+        evidence_store=SimpleNamespace(recent_quarter_history=lambda limit: rows),
+        config=SimpleNamespace(battery_capacity_kwh=capacity),
+    )
+    return _quarter_history_block(coordinator)["window_totals"]
+
+
+def _qh_rows() -> list:
+    return [
+        {"planned_battery_kwh": -10.0, "measured_battery_kwh": -3.0},
+        {"planned_battery_kwh": -20.0, "measured_battery_kwh": -4.0},
+        {"planned_battery_kwh": None, "measured_battery_kwh": -1.0},
+        {"planned_battery_kwh": -5.0, "measured_battery_kwh": None},
+    ]
+
+
+def test_quarter_history_window_totals_flag_against_capacity() -> None:
+    above = _qh_totals(_qh_rows(), 22.8)
+    assert above == {
+        "quarters": 2,
+        "planned_sum_kwh": -30.0,
+        "measured_sum_kwh": -7.0,
+        "quarters_without_value": 2,
+        "planned_sum_not_a_plan": True,
+        "capacity_reason": None,
+    }
+    below = _qh_totals(_qh_rows(), 40.0)
+    assert below["planned_sum_not_a_plan"] is False
+    assert below["capacity_reason"] is None
+
+
+def test_quarter_history_window_totals_capacity_unknown() -> None:
+    for capacity in (None, 0, -5.0, "x"):
+        totals = _qh_totals(_qh_rows(), capacity)
+        assert totals["planned_sum_not_a_plan"] is None
+        assert totals["capacity_reason"] == "battery_capacity_unknown"
+        assert totals["planned_sum_kwh"] == -30.0
 
 
 def _finance_row(day: str, version: str, cost: float) -> dict:
@@ -5329,6 +5470,7 @@ def test_diagnostics_finance_days_rows() -> None:
         "baseline_meter_basis_by_day",
         "return_levels",
         "six_figures",
+        "correction_overlay",
         "utilisation",
         "recurring_faults",
         "planned_cost_by_day",
@@ -5380,6 +5522,19 @@ def _assert_populated_reconciliation(block: dict) -> None:
     assert block["only_in_evaluation"] == ["2027-01-05"]
     assert block["common_days"] == 2
     assert block["common_total_difference_eur"] == 3.5
+    split = block["headline_gap_split"]
+    assert split["common_days_difference_eur"] == 3.5
+    assert split["ledger_only_eur"] == 1.0
+    assert split["evaluation_only_eur"] == 0.5
+    assert split["headline_gap_eur"] == 5.0
+    assert abs(split["headline_gap_residual_eur"] - 1.0) < 1e-9
+    assert set(block["windows"]) == {"ledger", "last_7_days", "month"}
+    assert block["windows"]["ledger"] == {
+        "window": "2026-11-30/2026-12-02",
+        "dates": ["2026-11-30", "2026-12-01", "2026-12-02"],
+    }
+    assert block["windows"]["last_7_days"]["window"] == "2027-01-05/2027-01-05"
+    assert block["windows"]["last_7_days"]["dates"] == ["2027-01-05"]
     # Sensor headline: all three ledger days carry a baseline total.
     ledger = block["ledger_headline"]
     assert ledger["days"] == 3
@@ -5390,6 +5545,11 @@ def _assert_populated_reconciliation(block: dict) -> None:
     assert evaluation["days"] == 1
     assert evaluation["window"] == "2027-01-05/2027-01-05"
     assert evaluation["value_eur"] == 0.5
+    # Ledger total against the sum of the sealed rows (AC-2): 11-30 has a ledger
+    # day but no row, so the block flags a mismatch and names it.
+    flag = block["ledger_rows"]
+    assert flag["status"] == "mismatch"
+    assert flag["missing_rows_for_days"] == ["2026-11-30"]
 
 
 def test_diagnostics_savings_reconciliation_block_populated() -> None:
@@ -5425,6 +5585,31 @@ async def test_diagnostics_export_carries_populated_savings_reconciliation(
     )
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     _assert_populated_reconciliation(payload["savings_reconciliation"])
+
+
+async def test_diagnostics_export_carries_runtime_savings_reconciliation(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The export shows the stored daily check: status and its figures (#5240)."""
+    coordinator = setup_integration.runtime_data
+    coordinator._savings_reconciliation = {
+        "status": "mismatch",
+        "sensor_eur": 12.07,
+        "rows_eur": 4.2,
+        "difference_eur": 7.87,
+        "dates": ["2026-12-01"],
+    }
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "savings_reconciliation"
+    ]
+    assert block["status"] == "mismatch"
+    assert block["runtime"]["difference_eur"] == 7.87
+    assert block["runtime"]["dates"] == ["2026-12-01"]
+    coordinator._savings_reconciliation = None
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "savings_reconciliation"
+    ]
+    assert block["status"] == "unavailable" and block["runtime"] is None
 
 
 def test_diagnostics_savings_reconciliation_block_degrades_and_serialises() -> None:
@@ -5676,6 +5861,7 @@ def test_diagnostics_finance_days_lists_the_new_row_fields() -> None:
         "baseline_meter_basis_by_day",
         "return_levels",
         "six_figures",
+        "correction_overlay",
         "utilisation",
         "recurring_faults",
         "planned_cost_by_day",
@@ -5805,6 +5991,7 @@ def test_diagnostics_finance_days_sealed_unchanged_by_unsealed_detail() -> None:
         "baseline_meter_basis_by_day",
         "return_levels",
         "six_figures",
+        "correction_overlay",
         "utilisation",
         "recurring_faults",
         "planned_cost_by_day",
@@ -6051,7 +6238,7 @@ async def test_diagnostics_report_carries_the_performance_windows(
             "backfilled_days",
             "days_short_of_min",
         }
-        assert len(window["kpis"]) == 10
+        assert len(window["kpis"]) == 11
         assert window["kpis"]["plan_execution_deviation"]["reason"] == (
             "not_recorded_per_day"
         )
@@ -6374,7 +6561,9 @@ _PVF_KEYS = {
     "day",
     "quarters_observed",
     "quarters_above_ceiling",
+    "published_rows_checked",
     "planned_kwh_above_ceiling",
+    "planned_kwh_above_ceiling_raw",
     "ceiling_kwh_of_those",
     "excess_kwh",
     "measured_kwh",
@@ -6448,6 +6637,7 @@ def test_planned_vs_feasible_passes_twelve_skips_through_and_resets() -> None:
         "reason": "hold_below_min_benefit",
         "window_until": "w2",
         "estimated_loss_eur": 2.5,
+        "estimated_loss_reason": None,
     }
     json.dumps(block)
     writer._real.roll("d1")
@@ -6679,6 +6869,7 @@ async def test_flex_bias_shadow_indicative_eur_in_diagnostics(
         "promotion_intraday",
         "promotion_robust",
         "flagged_days",
+        "outlier_rule",
         "live_vs_shadow",
         "attribution",
         "sign_convention",
@@ -7253,13 +7444,16 @@ async def test_evening_hold_probe_reaches_the_diagnostics_payload(
 def test_decision_row_key_set_pins_the_charged_total() -> None:
     from custom_components.alpha_ems_manager.ems.insight import decision_row as dr
 
-    assert dr.SCHEMA == 5
-    assert dr.FIELDS[-3:] == (
+    assert dr.SCHEMA == 7
+    assert dr.FIELDS[-6:] == (
         "battery_charged_total_kwh",
         "gap_counts",
         "error_register",
+        "load_error_drivers",
+        "pv_error_day_parts",
+        "pv_error_eur",
     )
-    assert len(dr.FIELDS) == len(set(dr.FIELDS)) == 33
+    assert len(dr.FIELDS) == len(set(dr.FIELDS)) == 43
 
 
 def test_start_refused_gap_record_key_set_and_ring_size_are_pinned() -> None:
@@ -7344,6 +7538,7 @@ async def test_diagnostics_show_remembered_and_held_floor_side_by_side(
     coord._financial_hold_between_charges_view = {
         "at": "2026-12-30T00:16:00+00:00",
         "option": True,
+        "slot_protection": False,
         "remembered_floor": 45,
         "held_floor": 59,
         "written_floor": 59,
@@ -7352,6 +7547,9 @@ async def test_diagnostics_show_remembered_and_held_floor_side_by_side(
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     block = payload["execution"]["hold_between_charges"]
     assert block["option"] is True
+    assert block["slot_protection"] is True  # #5363: the option defaults on
+    assert set(block) == {"option", "slot_protection", "current"}
+    assert block["current"]["slot_protection"] is False
     assert block["current"]["remembered_floor"] == 45
     assert block["current"]["held_floor"] == 59
 
@@ -7415,3 +7613,299 @@ def test_grid_charge_below_headroom_reason_is_documented(lang: str) -> None:
     assert "plan_rows_suppress_charge_near_full" in (
         root / "configuration.md"
     ).read_text(encoding="utf-8")
+
+
+def test_savings_definitions_self_consumption_describes_the_displayed_value() -> None:
+    """#5199: days and window come from the shared ledger saving, not finance rows."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _finance_days_block,
+        _savings_definitions_block,
+    )
+
+    ledger = SimpleNamespace(sealed_days=lambda: _LEDGER_DAYS, no_soc_source=False)
+    rows = [
+        {
+            "date": d,
+            "plain_self_consumption_cost_eur": -1.0,
+            "actual_net_cost_eur": -3.0,
+        }
+        for d in ("2026-12-10", "2026-12-11")
+    ]
+    coord = SimpleNamespace(
+        finance_day_store=_FakeFinanceStore(rows),
+        ems_shadow=SimpleNamespace(net_return=ledger, last_plan_view=None),
+        lp_plan_view=lambda: None,
+    )
+    block = _savings_definitions_block(coord, _finance_days_block(coord))
+    entry = block["figures"]["sensor_savings_vs_self_consumption"]
+    assert entry["days"] == 3
+    assert entry["window"] == "2026-11-30/2026-12-02"
+    # (1.0 - 0.0) + (5.0 - 1.0) + (2.0 - 1.5) over the three ledger days.
+    assert entry["value"] == pytest.approx(5.5)
+
+
+def test_diagnostics_finance_days_return_levels_use_sealed_ledger_days() -> None:
+    """The call site passes the sealed ledger days to ``return_levels``."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    ledger = [
+        SimpleNamespace(
+            date=r["date"],
+            total_eur=2.0,
+            realized_eur=2.0,
+            self_consumption_total_eur=1.5,
+            baseline_meter_basis=None,
+        )
+        for r in _FINANCE_ROWS
+    ]
+    coord = SimpleNamespace(
+        finance_day_store=_FakeFinanceStore(_FINANCE_ROWS),
+        ems_shadow=SimpleNamespace(
+            net_return=SimpleNamespace(sealed_days=lambda: ledger)
+        ),
+    )
+    day = _finance_days_block(coord)["return_levels"]["day"]
+    assert day["saving_vs_plain_self_consumption_eur"] == 0.5
+    assert day["saving_days_used"] == ["2027-01-05"]
+
+
+def test_practice_evidence_block_passes_the_battery_spec_on(monkeypatch):
+    """The diagnostics caller hands the baseline battery spec to the builder."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from custom_components.alpha_ems_manager import diagnostics
+    from custom_components.alpha_ems_manager.diagnostics import practice_evidence_block
+
+    sentinel = object()
+    coordinator = SimpleNamespace(
+        backup_reserve=None,
+        ems_shadow=SimpleNamespace(non_steerable_source=None, plan_execution=None),
+    )
+    with (
+        patch.object(diagnostics, "baseline_battery_spec", return_value=sentinel),
+        patch.object(diagnostics, "build_practice_evidence", return_value={}) as build,
+    ):
+        practice_evidence_block(coordinator)
+    assert build.call_args.kwargs["battery_spec"] is sentinel
+
+
+async def test_quarter_history_rows_carry_the_lp_row_fields_in_the_payload(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """#5194: ``lp_row_action`` / ``lp_row_kwh`` reach the diagnostics payload."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
+        history_entry,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        QuarterTrace,
+    )
+
+    coordinator = setup_integration.runtime_data
+    day = dt_util.now().date().isoformat()
+    trace = QuarterTrace(
+        slot_start=datetime(2030, 1, 1, 15, 45, tzinfo=UTC),
+        planned_battery_kwh=-0.99,
+        measured_battery_kwh=-0.99,
+        samples=15,
+        planned_action="export",
+        lp_row_action="self_consume",
+        lp_row_kwh=-0.4,
+    )
+    assert coordinator.evidence_store.merge_section(
+        day, "quarter_history", {"quarters": {"15:45": history_entry(trace)}}
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    def _find(node: Any) -> dict[str, Any] | None:
+        if isinstance(node, dict):
+            quarters = node.get("quarters")
+            if isinstance(quarters, list) and any(
+                isinstance(q, dict) and q.get("lp_row_action") for q in quarters
+            ):
+                return node
+            for value in node.values():
+                found = _find(value)
+                if found is not None:
+                    return found
+        return None
+
+    block = _find(payload)
+    assert block is not None
+    (row,) = [q for q in block["quarters"] if q.get("lp_row_action")]
+    assert row["planned_action"] == "export"
+    assert row["lp_row_action"] == "self_consume"
+    assert row["lp_row_kwh"] == -0.4
+
+
+async def test_weather_addback_shadow_by_role_and_deferrable_line(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-2/AC-3: new per-role key beside the unchanged combined key."""
+    coordinator = setup_integration.runtime_data
+    coordinator._ems_weather_addback_shadow = {"2026-12-29": 4.8}
+    coordinator._ems_weather_addback_shadow_by_role = {
+        "airco": {"2026-12-29": 3.0},
+        "deferrable": {"2026-12-29": 1.8},
+    }
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["forecast_history"]["provenance"]["load_components"]
+
+    assert block["weather_addback_shadow_kwh_per_day"] == {"2026-12-29": 4.8}
+    by_role = block["weather_addback_shadow_by_role_kwh_per_day"]
+    assert by_role == {"airco": {"2026-12-29": 3.0}, "deferrable": {"2026-12-29": 1.8}}
+    assert sum(r["2026-12-29"] for r in by_role.values()) == pytest.approx(4.8)
+    line = block["deferrable_expectation"]
+    assert set(line) == {"today_kwh", "tomorrow_kwh", "sample_days"}
+
+
+async def test_deferrable_expectation_line_carries_values_from_history(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, monkeypatch
+) -> None:
+    """AC-3: numeric values from real deferrable history on a fixed clock."""
+    from datetime import datetime
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager import diagnostics as diag
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    tz = dt_util.get_default_time_zone()
+    now = datetime(2026, 12, 30, 12, 0, tzinfo=tz)
+    days = [
+        DayRecord(
+            day=now.date() - timedelta(days=n),
+            tz_key="Europe/Amsterdam",
+            interval_count=96,
+            measured=[0.2] * 96,
+            ev=[None] * 96,
+            ev_expected=[False] * 96,
+            role_kwh={"deferrable": [0.1] * 96},
+        )
+        for n in (1, 2, 3)
+    ]
+    monkeypatch.setattr(diag.dt_util, "now", lambda *a, **k: now)
+    monkeypatch.setattr(
+        diag.storage_reader, "learned_days", lambda coordinator, before=None: days
+    )
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    line = payload["forecast_history"]["provenance"]["load_components"][
+        "deferrable_expectation"
+    ]
+
+    # 47 quarters left today (12:15 to midnight), 96 tomorrow, 0.1 kWh each.
+    assert line == {"today_kwh": 4.7, "tomorrow_kwh": 9.6, "sample_days": 3}
+
+
+def test_diagnostics_finance_days_recurring_faults_unmapped_gaps() -> None:
+    """Decision-day gap_counts reach recurring_faults through the real block."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    class _Decisions:
+        def rows(self):
+            return [
+                {"date": "2026-12-09", "gap_counts": {"campaign_end": {"r": 3}}},
+                {"date": "2026-12-10", "gap_counts": {"early_stop": {"r": 1}}},
+            ]
+
+    block = _finance_days_block(
+        SimpleNamespace(
+            finance_day_store=_FakeFinanceStore(
+                [_finance_row("2026-12-09", "v1", 1.0)]
+            ),
+            decision_day_store=_Decisions(),
+        )
+    )
+    assert block["recurring_faults"]["unmapped_gaps"] == 3
+    assert block["recurring_faults"]["fix_register"] == []
+
+
+async def test_diagnostics_publish_the_load_error_split_by_driver(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """#5127: the real report carries ``quality.error_by_driver`` with values."""
+    coordinator = setup_integration.runtime_data
+
+    def row(day: str, err: float, airco: float) -> dict:
+        return {
+            "date": day,
+            "load_error_drivers": {
+                "error_kwh": err,
+                "actual_kwh": 10.0,
+                "airco_kwh": airco,
+                "weekday": 1,
+                "holiday": False,
+                "absent": False,
+                "outdoor_mean_c": 20.0,
+            },
+        }
+
+    rows = [row("2026-03-01", 4.0, 2.0), row("2026-03-02", -1.0, 0.0)]
+    coordinator.decision_day_store = SimpleNamespace(rows=lambda: rows)
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["forecast_history"]["quality"]["error_by_driver"]
+    assert set(block) == {"7_days", "14_days"}
+    airco = block["7_days"]["by_driver"]["airco_active"]
+    assert airco["true"] == {"days": 1, "bias_pct": 40.0, "wape_pct": 40.0}
+    assert airco["false"]["bias_pct"] == -10.0
+    assert block["14_days"]["days"] == 2
+    assert "causal" in block["7_days"]["label"]
+
+
+async def test_flex_bias_shadow_outlier_rule_per_day_with_and_without(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Diagnostics shows outlier, would_adopt and both errors per day (#5128)."""
+    from unittest.mock import patch
+
+    coordinator = setup_integration.runtime_data
+    coordinator.flex_bias_shadow_rows = [
+        {
+            "day": f"2027-01-{d:02d}",
+            "lp_base_kwh": 10.0,
+            "actual_base_kwh": 9.0,
+            "outlier": False,
+            "change_point": False,
+            "would_adopt": True,
+            "err_24h_without_rule_kwh": 0.1,
+            "err_24h_with_rule_kwh": 0.1,
+            "err_7d_without_rule_kwh": 0.2,
+            "err_7d_with_rule_kwh": 0.2,
+        }
+        for d in range(1, 8)
+    ] + [
+        {
+            "day": "2027-01-08",
+            "outlier": True,
+            "change_point": False,
+            "would_adopt": False,
+            "err_24h_without_rule_kwh": 3.0,
+            "err_24h_with_rule_kwh": 1.0,
+            "err_7d_without_rule_kwh": 2.0,
+            "err_7d_with_rule_kwh": 0.5,
+        }
+    ]
+    with patch.object(
+        diagnostics_module,
+        "entry_options",
+        return_value={const.CONF_DEVICE_ROLES: {"sensor.synthetic_boiler": "boiler"}},
+    ):
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    rule = payload["flex_bias_shadow"]["outlier_rule"]
+    assert rule["outlier_days"] == 1
+    assert rule["evaluated_days"] == 7
+    assert rule["mean_err_7d_without_rule_kwh"] == 0.2
+    flagged = rule["days"][-1]
+    assert flagged["outlier"] is True and flagged["would_adopt"] is False
+    assert flagged["err_7d_without_rule_kwh"] == 2.0
+    assert flagged["err_7d_with_rule_kwh"] == 0.5

@@ -39,12 +39,14 @@ STORE_MODULES = {
     "ems_evidence_store.py",
     "ems_quarter_store.py",
     "ems_decision_day_store.py",
+    "ems_learning_journal_store.py",
     "ems_hold_gate_comparison_store.py",
     "ems_finance_day_store.py",
     "ems_shadow_log_store.py",
     "ems_purchase_value_store.py",
     "ems_runtime_store.py",
     "ems_restart_marker_store.py",
+    "ems_migration_marker_store.py",
     "dashboard_sync.py",
     "storage_migration.py",
 }
@@ -334,3 +336,16 @@ def test_a_debouncer_call_is_not_a_service_site_but_a_real_service_call_is(
         ("mod.py::C.b::async_call", "service"),
         ("mod.py::C.c::async_call", "service"),
     }
+
+
+def test_overlay_save_goes_through_the_listed_finance_save_site():
+    """The correction overlay adds no new save call: it reuses schedule_save."""
+    text = (ROOT / "docs/ems-ng/SAFETY_CHECKLIST.md").read_text()
+    assert (
+        "ems_finance_day_store.py::FinanceDayStore.schedule_save::async_delay_save"
+        in text
+    )
+    source = (PACKAGE / "ems_finance_day_store.py").read_text()
+    body = source.split("def set_overlay", 1)[1].split("    @property", 1)[0]
+    assert "self.schedule_save()" in body
+    assert "async_save" not in body and "async_delay_save" not in body

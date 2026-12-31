@@ -411,6 +411,7 @@ async def test_the_entity_set_is_unchanged(
     await hass.config_entries.async_reload(setup_integration.entry_id)
     await drive(setup_integration.runtime_data)
 
+    # Entities disabled by default (#5314, #5322) have no state on a new install.
     ours = sorted(
         entity_id
         for entity_id in hass.states.async_entity_ids()
@@ -432,7 +433,6 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_decision_explanation",  # #1190
         "sensor.alpha_ems_decision_reason",
         "sensor.alpha_ems_economic_action",
-        "sensor.alpha_ems_economic_value",
         "sensor.alpha_ems_equivalent_cycles_today",  # #247
         "sensor.alpha_ems_ev_decision_reason",  # #1007
         "sensor.alpha_ems_ev_status",  # #3952
@@ -445,16 +445,13 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_expected_net_export",  # #1018
         "sensor.alpha_ems_expected_net_import",  # #1018
         "sensor.alpha_ems_expected_pv",  # #1017
-        "sensor.alpha_ems_expected_remaining_load",  # #1018
         "sensor.alpha_ems_export_price",  # #551
         "sensor.alpha_ems_fallback_reason",
         "sensor.alpha_ems_forecast_reliability",  # #1018
         "sensor.alpha_ems_grid_power",  # #553
         "sensor.alpha_ems_house_load_power",  # #553
         "sensor.alpha_ems_import_price",  # #551
-        "sensor.alpha_ems_load_forecast_error_trend",
         "sensor.alpha_ems_lp_plan_series",  # #530
-        "sensor.alpha_ems_measured_load_so_far",  # #1176
         "sensor.alpha_ems_minimum_soc_forecast",  # #529
         "sensor.alpha_ems_net_return_after_wear",  # #1814
         "sensor.alpha_ems_net_return_this_month",
@@ -467,11 +464,9 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_plan_horizon",
         "sensor.alpha_ems_plan_net_cost",
         "sensor.alpha_ems_planned_battery_power",
-        "sensor.alpha_ems_pv_forecast_error_trend",
         "sensor.alpha_ems_savings_versus_no_battery",  # #1811
         "sensor.alpha_ems_savings_versus_self_consumption",  # #1811
         "sensor.alpha_ems_solar_power",  # #553
-        "sensor.alpha_ems_solve_time",
         "sensor.alpha_ems_steering_status",  # #1119
         "sensor.alpha_ems_system_status",
         "sensor.alpha_ems_usable_battery_energy",

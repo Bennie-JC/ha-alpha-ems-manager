@@ -309,13 +309,73 @@ def _value_map(t: TitleLookup) -> str:
 #: publishes while the payback cannot be computed (never a bare unknown).
 _PAYBACK_ROW = (
     "{% set rt = {@REASON_MAP@} -%}"
-    "**@LABEL@:** {% if states('@E@') in ['unknown', 'unavailable', 'none', ''] -%}"
+    "**@LABEL@:** {% if states('@E@') in ['unknown', 'unavailable', 'none', ''] "
+    "or state_attr('@E@', 'status') == 'not_applicable_shadow' -%}"
     "{{ rt.get(state_attr('@E@', 'unavailable_reason')) "
     "| default(state_attr('@E@', 'unavailable_reason_text'), true) "
     "| default(state_attr('@E@', 'unavailable_reason'), true) "
     "| default('@NO_REASON@', true) }}"
     "{%- else -%}{{ states('@E@') }} @YEARS@{%- endif %}"
 )
+
+#: One figure line of the net-return card: friendly name, value with unit and the
+#: basis (window and day count) from the entity attributes; a missing state or
+#: attribute shows the no-value text.
+_SAVINGS_BASIS_ROW = (
+    "{% set w = state_attr('@E@', '@WINDOW@') -%}"
+    "{% set d = state_attr('@E@', '@DAYS@') -%}"
+    "{% set rs = state_attr('@E@', 'reconciliation_status') -%}"
+    "**{{ state_attr('@E@', 'friendly_name') }}:** "
+    "{% if rs in ['mismatch', 'unavailable'] -%}"
+    "@NOT_RECONCILED@ {{ state_attr('@E@', 'reconciliation_reason') or '' }}"
+    "{%- elif states('@E@') in ['unknown', 'unavailable', 'none', ''] "
+    "or w in [none, ''] or d is none -%}"
+    "@NO_VALUE@"
+    "{%- else -%}{{ states('@E@') }} "
+    "{{ state_attr('@E@', 'unit_of_measurement') or '' }} "
+    "(@PATTERN@){%- endif %}"
+)
+
+#: Net-return card figures: sensor key, window attribute and day-count attribute.
+_SAVINGS_BASIS_FIGURES: tuple[tuple[str, str, str], ...] = (
+    (const.SENSOR_NET_RETURN_AFTER_WEAR, "period", "sealed_days"),
+    (const.SENSOR_SAVINGS_VS_NO_BATTERY, "window", "days"),
+    (const.SENSOR_SAVINGS_VS_SELF_CONSUMPTION, "window", "days"),
+)
+
+
+def _savings_basis_card(
+    e: Callable[[str], str | None], t: TitleLookup
+) -> dict[str, Any] | None:
+    """Markdown card: every savings figure with its window and day count."""
+    pattern = (
+        t("savings_window_days")
+        .replace("{window}", "{{ w }}")
+        .replace("{days}", "{{ d }}")
+    )
+    rows = [
+        _fill(
+            _SAVINGS_BASIS_ROW,
+            {
+                "E": entity,
+                "WINDOW": window,
+                "DAYS": days,
+                "NO_VALUE": t("savings_no_value"),
+                "NOT_RECONCILED": t("savings_not_reconciled"),
+                "PATTERN": pattern,
+            },
+        )
+        for key, window, days in _SAVINGS_BASIS_FIGURES
+        if (entity := e(key)) is not None
+    ]
+    if not rows:
+        return None
+    return {
+        "type": "markdown",
+        "title": t("card_net_return_savings"),
+        "content": "\n\n".join(rows),
+    }
+
 
 #: Payback rows: sensor key, label key and the profile flag the device needs
 #: (``None`` for the total).
@@ -352,13 +412,22 @@ _EV_SOURCE_SUFFIX = (
 #: reason text, then a fixed line). The card never computes or substitutes an amount.
 _INVEST_VALUE = (
     "{% set v = state_attr('@E@', '@ATTR@') -%}"
-    "{% if v is none -%}"
+    "{% if v is none -%}-"
+    "{%- else -%}{{ @FORMAT@ }}{%- endif %}"
+)
+
+#: The reason sentence, shown once per card when any row has no value: the
+#: realised reason first, then the forecast reason, the generic reason code, the
+#: sensor's own reason text and a fixed line.
+_INVEST_REASON_LINE = (
+    "{% if @ANY_NONE@ -%}"
     "{% set rt = {@REASON_MAP@} -%}"
-    "{{ rt.get(state_attr('@E@', '@REASON@')) "
+    "{{ rt.get(state_attr('@E@', 'annual_return_reason')) "
+    "| default(rt.get(state_attr('@E@', 'forecast_reason')), true) "
     "| default(rt.get(state_attr('@E@', 'unavailable_reason')), true) "
     "| default(state_attr('@E@', 'unavailable_reason_text'), true) "
     "| default('@NO_REASON@', true) }}"
-    "{%- else -%}{{ @FORMAT@ }}{%- endif %}"
+    "{%- endif %}"
 )
 
 #: Reason keys of ``incomplete_day_details``, in display order.
@@ -396,7 +465,7 @@ _INVESTMENT_CARDS: tuple[tuple[str, str, str], ...] = (
 #: Reason attribute: ``annual_return_reason``.
 _INVEST_REALISED: tuple[tuple[str, str, str], ...] = (
     ("invest_net_saving", "realised_net_saving_eur", "eur"),
-    ("invest_recovered", "recovered_pct", "pct"),
+    ("invest_recovered", "recovered_pct", "pct2"),
     ("invest_annual_return", "annual_return_pct_realised", "pct"),
 )
 
@@ -425,8 +494,9 @@ def _invest_format_expr(kind: str, t: TitleLookup) -> str:
     lang = t("number_locale")
     if kind == "eur":
         return _money_expr("v", lang)
-    number = _number_expr("v", 1, lang)
-    suffix = " %" if kind == "pct" else f" {t('payback_years')}"
+    # ``recovered_pct`` is published with two decimals: show it the same way.
+    number = _number_expr("v", 2 if kind == "pct2" else 1, lang)
+    suffix = " %" if kind in ("pct", "pct2") else f" {t('payback_years')}"
     text = f"({number} ~ '{suffix}')"
     return f"({text} if (v is number and v is not boolean) else v)"
 
@@ -434,19 +504,33 @@ def _invest_format_expr(kind: str, t: TitleLookup) -> str:
 def _investment_card(entity: str, component: str, t: TitleLookup) -> dict[str, Any]:
     """One component: investment, then labelled realised and forecast blocks."""
 
-    def row(label: str, attr: str, kind: str, reason: str) -> str:
+    def row(label: str, attr: str, kind: str) -> str:
         value = _fill(
             _INVEST_VALUE,
             {
                 "E": entity,
                 "ATTR": attr,
-                "REASON": reason,
-                "NO_REASON": t("payback_no_reason"),
-                "REASON_MAP": _payback_reason_map(t),
                 "FORMAT": _invest_format_expr(kind, t),
             },
         )
         return f"- {t(label)}: {value}"
+
+    attrs = (
+        ["investment_eur"]
+        + [a for _l, a, _k in _INVEST_REALISED]
+        + [a for _l, a, _k in _INVEST_FORECAST]
+    )
+    reason_line = _fill(
+        _INVEST_REASON_LINE,
+        {
+            "E": entity,
+            "ANY_NONE": " or ".join(
+                f"state_attr('{entity}', '{a}') is none" for a in attrs
+            ),
+            "NO_REASON": t("payback_no_reason"),
+            "REASON_MAP": _payback_reason_map(t),
+        },
+    )
 
     labels = ", ".join(
         f"'{c}': '{t('payback_incomplete_' + c)}'" for c in _INCOMPLETE_REASON_CODES
@@ -460,19 +544,14 @@ def _investment_card(entity: str, component: str, t: TitleLookup) -> dict[str, A
         _COMPLETE_DAYS_LINE, {"LINE": line, "LABELS": labels, "E": entity}
     )
     blocks = [
-        row("invest_total", "investment_eur", "eur", "annual_return_reason"),
+        row("invest_total", "investment_eur", "eur"),
         f"**{t('invest_realised')}**\n"
-        + "\n".join(
-            row(lbl, attr, kind, "annual_return_reason")
-            for lbl, attr, kind in _INVEST_REALISED
-        )
+        + "\n".join(row(lbl, attr, kind) for lbl, attr, kind in _INVEST_REALISED)
         + "\n"
         + days_line,
         f"**{t('invest_forecast')}**\n"
-        + "\n".join(
-            row(lbl, attr, kind, "forecast_reason")
-            for lbl, attr, kind in _INVEST_FORECAST
-        ),
+        + "\n".join(row(lbl, attr, kind) for lbl, attr, kind in _INVEST_FORECAST),
+        reason_line,
     ]
     return {
         "type": "markdown",
@@ -531,27 +610,56 @@ def _money_expr(expr: str, lang: str) -> str:
 
 #: Short cell for a missing value (en dash); the legend names the reason.
 _DASH = "\u2013"
+#: Periods whose regime can differ from today's: their cells carry a regime marker.
+_SIX_REGIME_SCOPES: frozenset[str] = frozenset({"last_month", "last_year", "lifetime"})
+#: Regime ids published in ``<scope>_regime`` (see ``sensor_provider``).
+_SIX_REGIME_IDS: tuple[str, ...] = ("netting_2026", "post_netting_2027")
 
 
-def _six_cell_templates(lang: str) -> tuple[str, str]:
-    """The (period, today) cell templates for one language.
+def _six_cell_templates(lang: str) -> tuple[str, str, str]:
+    """The (period, today, regime period) cell templates for one language.
 
     One cell: the attribute (a real 0 or 0.0 included), else an en dash. Only None
     falls back, so no ``default(.., true)``. A number is shown as euros
     (``_money_expr``). A today value is followed by a short marker (``@NF@``).
     The cause of a missing value is not in the cell: the legend under the table
-    (``_six_legend``) explains it from the ``_reason_code`` attributes.
+    (``_six_legend``) explains it from the ``_reason_code`` attributes. The
+    regime period cell (``_SIX_REGIME_SCOPES``) adds ``(<marker>)`` from
+    ``<scope>_regime`` after a value. A period cell (not today) whose figure covers
+    fewer days than the period (``<scope>_<figure>_days_used`` below
+    ``<scope>_days_total``) adds ``(<n> of <m> days)`` (``@DAYS@``); full coverage
+    or a missing count adds nothing.
     """
     money = _money_expr("v", lang)
+    days = (
+        "{% set du = state_attr('@E@', '@SCOPE@_@FIGURE@_days_used') %}"
+        "{% set dt = state_attr('@E@', '@SCOPE@_days_total') %}"
+    )
+    days_part = (
+        " ~ (' (' ~ '@DAYS@'.replace('{n}', du|string).replace('{m}', dt|string)"
+        " ~ ')' if (du is number and dt is number and du < dt) else '')"
+    )
     value = (
         "{% set v = state_attr('@E@', '@SCOPE@_@FIGURE@') %}"
-        f"{{{{ {money} if v is not none else '{_DASH}' }}}}"
+        + days
+        + f"{{{{ ({money}{days_part}) if v is not none else '{_DASH}' }}}}"
+    )
+    # last_month, last_year and lifetime may lie in an older regime than today:
+    # the short regime marker follows a value (never a dash, never a sum).
+    regime = (
+        "{% set v = state_attr('@E@', '@SCOPE@_@FIGURE@') %}"
+        "{% set rg = state_attr('@E@', '@SCOPE@_regime') %}"
+        "{% set rn = {@REGIMES@} %}"
+        + days
+        + f"{{{{ ({money} ~ (' (' ~ rn.get(rg, rg) ~ ')' if rg else '')"
+        f"{days_part})"
+        f" if v is not none else '{_DASH}' }}}}"
     )
     today = (
         "{% set v = state_attr('@E@', 'today_@FIGURE@') %}"
         f"{{{{ ({money} ~ ' @NF@') if v is not none else '{_DASH}' }}}}"
     )
-    return value, today
+    return value, today, regime
 
 
 _RESERVE_STATUS_TEMPLATE = """\
@@ -789,11 +897,25 @@ def _six_legend(
     return "".join(parts)
 
 
+def _six_head(entity: str, scope: str, title: str) -> str:
+    """Column header; the lifetime one names the first data day (``dd-mm-yyyy``)."""
+    if scope != "lifetime":
+        return title
+    return (
+        f"{{% set fd = state_attr('{entity}', 'lifetime_first_day') | string %}}"
+        f"{title}"
+        "{% if fd | length == 10 %} ({{ fd[8:10] ~ '-' ~ fd[5:7] ~ '-' ~ fd[0:4] }})"
+        "{% endif %}"
+    )
+
+
 def _six_section(
     entity: str, t: TitleLookup, heading: str, explain: str, figures: tuple[str, ...]
 ) -> str:
     """One labelled section: heading, one-line explanation, one table."""
-    head = " | ".join(["", *(t(key) for _, key in _SIX_FIGURE_SCOPES)])
+    head = " | ".join(
+        ["", *(_six_head(entity, scope, t(key)) for scope, key in _SIX_FIGURE_SCOPES)]
+    )
     lines = [
         f"**{t(heading)}**",
         f"_{t(explain)}_",
@@ -801,10 +923,16 @@ def _six_section(
         "|" + "---|" * (len(_SIX_FIGURE_SCOPES) + 1),
     ]
     cell_templates = _six_cell_templates(t("number_locale"))
+    regimes = ", ".join(f"'{r}': '{t(f'six_regime_{r}')}'" for r in _SIX_REGIME_IDS)
     for figure in figures:
         cells = []
         for scope, _key in _SIX_FIGURE_SCOPES:
-            template = cell_templates[1 if scope == "today" else 0]
+            if scope == "today":
+                template = cell_templates[1]
+            elif scope in _SIX_REGIME_SCOPES:
+                template = cell_templates[2]
+            else:
+                template = cell_templates[0]
             cells.append(
                 _fill(
                     template,
@@ -813,11 +941,14 @@ def _six_section(
                         "SCOPE": scope,
                         "FIGURE": figure,
                         "NF": t("six_not_final"),
+                        "DAYS": t("six_days_of"),
+                        "REGIMES": regimes,
                     },
                 )
             )
         lines.append(f"| {t(f'six_{figure}')} | " + " | ".join(cells) + " |")
     lines.append(_six_legend(entity, t, figures))
+    lines.append(f"\n_{t('six_regime_note')}_")
     return "\n".join(lines)
 
 
@@ -1398,6 +1529,30 @@ def _gauge(entity: str | None, name: str, maximum: int) -> dict[str, Any] | None
     }
 
 
+def _eur_line(entity: str, attr: str, label: str) -> str:
+    """One ``label: EUR x,xx`` line; a dash while the attribute is missing."""
+    return (
+        f"{{% set v = state_attr('{entity}', '{attr}') %}}"
+        f"{label}: {{{{ 'EUR ' ~ ('%.2f' | format(v | float(0))"
+        f" | replace('.', ',')) if v is number else '-' }}}}"
+    )
+
+
+def _net_return_today_card(entity: str | None, t: TitleLookup) -> dict[str, Any] | None:
+    """Cash result, stored value and total of today, with the cost sentence."""
+    if entity is None:
+        return None
+    lines = [
+        _eur_line(entity, "cash_result_eur", t("net_return_today_cash")),
+        _eur_line(entity, "soc_revaluation_eur", t("net_return_today_stored")),
+        _eur_line(entity, "net_incl_stored_value_eur", t("net_return_today_total")),
+    ]
+    return {
+        "type": "markdown",
+        "content": "\n\n".join([*lines, t("net_return_today_sentence")]),
+    }
+
+
 def _statistic(
     entity: str | None, name: str, period: str, stat_type: str
 ) -> dict[str, Any] | None:
@@ -1714,6 +1869,7 @@ def build_dashboard(
             "day",
             "change",
         ),
+        _net_return_today_card(e(const.SENSOR_NG_NET_RETURN_TODAY), t),
         _statistic(
             e(const.SENSOR_NG_NET_RETURN_MONTH),
             t("card_net_return_month"),
@@ -1753,16 +1909,7 @@ def build_dashboard(
         financial.append(_six_figures_card(six_entity, t))
         financial.append(_comparison_card(six_entity, t))
     if profile.has_battery:
-        financial.append(
-            _entities(
-                keys(
-                    const.SENSOR_NET_RETURN_AFTER_WEAR,
-                    const.SENSOR_SAVINGS_VS_NO_BATTERY,
-                    const.SENSOR_SAVINGS_VS_SELF_CONSUMPTION,
-                ),
-                t("card_net_return_savings"),
-            )
-        )
+        financial.append(_savings_basis_card(e, t))
         financial.append(
             _entities(
                 keys(

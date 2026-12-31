@@ -31,6 +31,11 @@ from .const import (
     FINANCE_DAY_STORAGE_KEY,
     FINANCE_DAY_STORAGE_VERSION,
 )
+from .ems.insight.correction_overlay import (
+    Overlay,
+    overlay_to_list,
+    parse_entries,
+)
 from .ems.insight.day_history import (
     BACKFILL_PREFIX,
     BENEFIT_FIELDS,
@@ -44,6 +49,7 @@ from .ems.insight.day_history import (
     REASON_NO_INPUT,
     REASON_SUM_CHECK_FAILED,
     SUM_CHECK_FAILED,
+    _clean_causes,
     build_month_records,
     build_year_records,
     decode_row,
@@ -115,6 +121,7 @@ _LATE_FIELDS = (
     "boiler_cost_eur",
     "boiler_flat_cost_eur",
     "boiler_settlement",
+    "boiler_kwh_by_kind",
     *FLOW_FIELDS,
     *IDLE_RESIDUAL_FIELDS,
 )
@@ -184,6 +191,23 @@ class FinanceDayStore:
         self._months: dict[str, dict[str, Any]] = {}
         self._years: dict[str, dict[str, Any]] = {}
         self._backfill: dict[str, Any] | None = None
+        self._overlay: Overlay = {}
+
+    @property
+    def overlay(self) -> Overlay:
+        """The stored correction overlay (separate from the raw rows)."""
+        return dict(self._overlay)
+
+    def set_overlay(self, overlay: Overlay) -> bool:
+        """Keep the correction overlay; rows are never touched. False when refused."""
+        if self._read_only:
+            return False
+        new = dict(overlay)
+        if new != self._overlay:
+            self._overlay = new
+            self._dirty = True
+            self.schedule_save()
+        return True
 
     @property
     def backfill(self) -> dict[str, Any] | None:
@@ -237,6 +261,7 @@ class FinanceDayStore:
         self._months = {}
         self._years = {}
         self._backfill = None
+        self._overlay = {}
         self._dirty = False
         self._read_only = False
         try:
@@ -284,6 +309,11 @@ class FinanceDayStore:
                 self._backfill = {"first": first, "last": last}
             except (KeyError, ValueError):
                 self._backfill = None  # unusable marker: never run
+        # Additive ``overlay`` key (same document, no version bump): a list of
+        # correction entries kept apart from the rows; unusable entries are dropped.
+        stored = raw.get("overlay")
+        if isinstance(stored, list):
+            self._overlay, _skipped = parse_entries(stored)
         periods = raw.get("periods")
         if isinstance(periods, dict):
             months, years = periods.get("months"), periods.get("years")
@@ -535,6 +565,36 @@ class FinanceDayStore:
             reasons["planned_net_cost_eur"] = str(reason)
         else:
             return False
+        self._dirty = True
+        self.schedule_save()
+        return True
+
+    def complete_fault_causes(
+        self,
+        day: str,
+        causes: Mapping[str, Any] | None,
+        reason: str = "",
+    ) -> bool:
+        """Complete ``fault_causes`` of an existing row once the regret split exists.
+
+        An empty ``{}`` counts as absent. Non-empty ``causes`` (known codes with
+        finite values, via ``_clean_causes``) are set and ``reasons["fault_causes"]``
+        is removed. Non-empty stored causes, an unknown day, a read-only store and
+        empty causes (split still unavailable, or a day without gaps) leave the row
+        untouched; nothing is ever fabricated as 0. ``reason`` is not stored.
+        """
+        if self._read_only:
+            return False
+        row = self._days.get(day)
+        if row is None or _clean_causes(row.get("fault_causes")):
+            return False
+        cleaned = _clean_causes(causes)
+        if not cleaned:
+            return False
+        row["fault_causes"] = cleaned
+        reasons = row.get("reasons")
+        if isinstance(reasons, dict):
+            reasons.pop("fault_causes", None)
         self._dirty = True
         self.schedule_save()
         return True
@@ -932,6 +992,8 @@ class FinanceDayStore:
             data["periods"] = {"months": self._months, "years": self._years}
         if self._backfill is not None:
             data["backfill"] = self._backfill
+        if self._overlay:
+            data["overlay"] = overlay_to_list(self._overlay)
         return data
 
     async def async_flush(self) -> None:
@@ -946,5 +1008,6 @@ class FinanceDayStore:
         self._months = {}
         self._years = {}
         self._backfill = None
+        self._overlay = {}
         self._dirty = False
         await self._store.async_remove()

@@ -530,7 +530,7 @@ technical settings, which now live on **Advanced**.
 | `supplier_terms` | Confirm your supplier terms | `confirm_profile`, `confirmed_conditions`, `confirm_*` and `override_*` per component |
 | `supplier_terms_next` | Confirm your next supplier terms | The same fields (`confirm_profile`, `confirmed_conditions`, `confirm_*`, `override_*`) for the upcoming profile, so it is confirmed before its start date; each purchase markup and fixed fee override has an incl. VAT switch (also on the supplier terms step) |
 | `supplier_advanced` | Statutory values - override only (menu entry: Supplier: statutory values) | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update`, `clear_energy_tax_eur_kwh`, `clear_export_tax_refund_eur_kwh`, `clear_export_floor_eur_kwh`, `clear_feed_in_fee_eur_kwh` (tick and save to clear the stored value; leaving a field empty keeps it) |
-| `economics` | Trading and battery economics (menu entry: Supplier: trading and economics) | `max_export_kw`, `grid_connection_a_per_phase`, `grid_phase_power_entity_l1`, `grid_phase_power_entity_l2`, `grid_phase_power_entity_l3`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur`, `battery_investment_require_configured` (show an unset battery investment as unknown in the finance figures instead of 11,000 / 1,250 euro, default off; no effect on the plan), `battery_residual_value_percent`, `battery_expected_life_cycles` (technical life, wear divisor, default 10000; wins over the legacy `battery_warranty_cycles`), `battery_warranty_cycles`, `calendar_life_years` (calendar life, default 15), `marginal_wear_floor` (lowest marginal wear factor, default 0.25), `battery_wear_basis` (wear basis: current (default), marginal or throughput-bound), `dwell_run_shift` (let a cut charge run start a quarter earlier, default off), `financial_hold_between_charges`, `named_refusal_no_open_quarter` (write the held SoC in a hold of at least two quarters between two charges instead of keeping the remembered reserve level, default on; off keeps the remembered level), `clear_max_export_kw`, `clear_grid_connection_a_per_phase`, `clear_battery_investment_eur`, `clear_battery_subsidy_eur`, `clear_other_one_time_credit_eur`, `clear_battery_investment_date`, `clear_boiler_investment_eur`, `clear_pv_investment_eur`, `clear_heat_pump_investment_eur` (tick and save to clear the stored value; leaving a field empty keeps it), `clear_grid_phase_power_entity_l1`, `clear_grid_phase_power_entity_l2`, `clear_grid_phase_power_entity_l3` |
+| `economics` | Trading and battery economics (menu entry: Supplier: trading and economics) | `max_export_kw`, `grid_connection_a_per_phase`, `grid_phase_power_entity_l1`, `grid_phase_power_entity_l2`, `grid_phase_power_entity_l3`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur`, `battery_investment_require_configured` (show an unset battery investment as unknown in the finance figures instead of 11,000 / 1,250 euro, default off; no effect on the plan), `battery_residual_value_percent`, `battery_expected_life_cycles` (technical life, wear divisor, default 10000; wins over the legacy `battery_warranty_cycles`), `battery_warranty_cycles`, `calendar_life_years` (calendar life, default 15), `marginal_wear_floor` (lowest marginal wear factor, default 0.25), `battery_wear_basis` (wear basis: current (default), marginal or throughput-bound), `dwell_run_shift` (let a cut charge run start a quarter earlier, default off), `financial_hold_between_charges`, `named_refusal_no_open_quarter` (write the held SoC in a hold of at least two quarters between two charges instead of keeping the remembered reserve level, default on; off keeps the remembered level), `financial_hold_slot_protection` (default on: during a charge block the remembered reserve level is kept and the reserve is written once after the last charge, so a plan slot stays free for a day-long hold; off restores the stepwise write of `financial_hold_between_charges`), `financial_cap_reserve_at_soc` (lower a financial reserve level to the live SoC at the moment it is written, default on; off writes the level decided earlier), `clear_max_export_kw`, `clear_grid_connection_a_per_phase`, `clear_battery_investment_eur`, `clear_battery_subsidy_eur`, `clear_other_one_time_credit_eur`, `clear_battery_investment_date`, `clear_boiler_investment_eur`, `clear_pv_investment_eur`, `clear_heat_pump_investment_eur` (tick and save to clear the stored value; leaving a field empty keeps it), `clear_grid_phase_power_entity_l1`, `clear_grid_phase_power_entity_l2`, `clear_grid_phase_power_entity_l3` |
 | `advanced` | Advanced: learned values (menu entry: Advanced: learned and overrides) | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, `netting_ytd_balance_kwh`, plus the source and override fields of the control and sensor settings |
 
 **You confirm** your contract data on `supplier` and `supplier_terms`. **Automatic** are the
@@ -692,6 +692,17 @@ not needed for that.
 
 The inverter's own 10 % discharge cutoff and the inverter registers are never changed.
 
+### Minimum export campaign energy (`export_campaign_min_kwh`)
+
+**Default: 0 (off).** Advanced options, in kWh of battery AC energy. A stored configuration without the key counts as 0. Submitting the advanced form stores the default 0.0 in the options.
+
+| | |
+|---|---|
+| **0 (OFF)** | As before: the export campaign runs from the first export quarter to the last executable export quarter, so self-consume quarters in between stay inside it. |
+| **Above 0** | Export quarters are split into runs that are contiguous in time (a quarter of another action ends a run). The first run whose battery AC energy reaches the minimum is published; smaller runs are not published, so no reserve release and no export start follows. When no run reaches the minimum, no export campaign is published. |
+
+A too high minimum also suppresses small, economic exports. Only the published export target changes: the reserve floor, the inverter's own 10 % discharge cutoff and the inverter registers are never changed.
+
 ### Open a row for a published grid charge (`open_row_for_published_grid_charge`)
 
 **Default: off.** Advanced options. Mode: off by default (option open_row_for_published_grid_charge).
@@ -780,6 +791,39 @@ The inverter's own 10 % discharge cutoff and the inverter registers are never ch
 
 The record-quality counters (`baseline_valid_count`, `baseline_total_kwh`) stay EV-only in both states. Nothing is written to the inverter.
 
+### Skip external-installation quarters (`learning_skip_external`)
+
+**Default: off** (`DEFAULT_LEARNING_SKIP_EXTERNAL = False`). Advanced options.
+
+| | |
+|---|---|
+| **OFF** | As before: every closed day is learning evidence. The `bias_evidence.external_quarters` diagnostics block only counts the days and quarters that would have been skipped. |
+| **ON** | A day holding at least one quarter tagged `external_installation` (disrupted by a restart, install, update or reload) is skipped by the learners and by the model-error statistics, and the diagnostics count it. |
+
+Only the choice of learning evidence changes. Nothing is written to the inverter and the plan is untouched. The missed EUR of such quarters stays in its own `external_installation` figure and is not part of the execution-fault total.
+
+### Year-end period as its own day type (`holiday_period_day_type`)
+
+**Default: off** (`DEFAULT_HOLIDAY_PERIOD_DAY_TYPE = False`). Advanced options.
+
+| | |
+|---|---|
+| **OFF** | As before: 25/26 December and 1 January count as weekend days, 24 and 27 to 31 December as ordinary weekdays. `baseline_definition` and the forecast fingerprint are unchanged. |
+| **ON** | 24, 25, 26, 27, 28, 29, 30 and 31 December and 1 January form their own day type `holiday_period`, which wins over weekend and public holiday. A target day in that period is predicted from earlier days of the same type, and history days of those dates are typed the same way. `day_type_reason` keeps the holiday name for 25/26 December and 1 January and reports `holiday_period` for the other days. |
+
+Honest limit: a look-back window with fewer than `MIN_OBSERVATIONS_PER_WINDOW` (2) observations of the type is dropped and falls back to all days, and with fewer than `MIN_DAYS_FOR_DAY_TYPE` (2) learned days of the type all days are pooled. Until a year-end period has been learned the result equals today's forecast. The type is derived from the date; nothing new is stored. Nothing is written to the inverter.
+
+### Boiler draw matches the LP (`boiler_draw_lp_consistent`)
+
+**Default: on.** Advanced options. A missing key counts as on; only an explicit off restores the old behaviour.
+
+| | |
+|---|---|
+| **OFF** | As before: the measured electric boiler kWh per day is turned into the planned thermal draw with the reference heating COP (about 3.7). With a learned heat rate this overestimates the electric draw of the plan by a factor of about 2.7. |
+| **ON** | With a learned heat rate the same conversion uses the LP's own thermal kWh per electric kWh, so the LP spends the measured electric kWh again. Without a learned rate nothing changes. Floor and cap of the draw still apply. |
+
+`draw_basis` in the boiler diagnostics shows `learned_draw_kwh_el`, `planned_draw_kwh_el` and `conversion`. The inverter cutoff, registers and emergency reserve are never touched.
+
 ### Serialize control writes (`serialize_control_writes`)
 
 **Default: on.** Advanced options. A missing key counts as on; only an explicit off restores the old behaviour.
@@ -805,6 +849,30 @@ The inverter's own 10 % discharge cutoff and the inverter registers are never ch
 With the option on, the plan's discharge power limit also gets the same 5 % margin that charge already has (the limit is multiplied by 0.95, on top of any learned limit). Design choice: margin only, there is no discharge SoC band table. With the option off the discharge limit is unchanged.
 
 The option only removes holds. The emergency reserve floor, the inverter's own 10 % discharge cutoff and the inverter registers are never changed. The two costs are shown in `write_feasibility.lp_constraint` of the diagnostics.
+
+### Cap plan rows on achievable power (`planner_cap_rows_on_achievable_power`)
+
+**Default: on** (since the #5234 replay). Advanced options.
+
+Result of the synthetic on/off replay (`scripts/benchmark_cap_rows_replay.py`, invented evening like 30-12, 24 quarters, discharge band 7 kW at 50-70 % SoC, wear 0.05 EUR per DC kWh, plan executed open loop against the true band; 15 cases, aggregate only): rows above the band 30 off versus 0 on (2 of 24 quarters per case); summed net cost including wear: off -26.955, on -35.920 (difference -8.965, lower is better), wear 16.960 off versus 18.120 on, energy moved 334.7 kWh off versus 357.2 kWh on. The net result with the cap on is not worse, so the default is on. Limits: synthetic data, one band shape, open-loop execution.
+
+| | |
+|---|---|
+| **OFF** | The plan is as before: one learned limit read at the SoC at planning start bounds every quarter. |
+| **ON** | Every planned charge and discharge row is capped on the learned limit (`min(configured, guard-approved learned)`) of the band of the SoC that quarter is expected to start at, per direction (7 kW means at most 1.75 kWh per quarter). The plan is solved again with the lowered bound on the rows above their cap (6 rounds at most); energy above the cap moves to another quarter or lapses. A failed re-solve keeps the previous plan. |
+
+The scalar limit did not bind because it is read once, at the SoC at planning start, and then holds for the whole horizon: a plan that starts above a band edge keeps the higher limit for quarters that fall into a lower band. The option only lowers power. The reserve floor, the inverter's own 10 % discharge cutoff and the registers are never touched.
+
+### Count the grid-charge margin once (`grid_margin_single_count`)
+
+Default off. Every AC kWh the battery charges carries the hold threshold (`battery_hold_threshold_eur_per_kwh`); a grid-charged kWh also carries the grid-charge hurdle, so its margin is counted twice.
+
+| | |
+|---|---|
+| **OFF** | The plan is as before: a grid-charged kWh carries the hurdle and the hold threshold. Nothing is added to the model. |
+| **ON** | The hold threshold is taken off per kWh of grid charging, so a grid-charged kWh carries the hurdle only. PV charging keeps the hold threshold. The model also gets two upper bounds per quarter, grid charge at most the battery charge and at most the grid import; without them the LP would be unbounded. The configured hold threshold itself is unchanged, so the hold-value gate keeps working. |
+
+A replay of 21-30 December 2026 showed no net benefit for 2027 yet (more grid charging, more wear), which is why it stays off.
 
 ### Evening hold probe (`evening_hold_probe`)
 

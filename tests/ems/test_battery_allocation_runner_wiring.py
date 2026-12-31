@@ -343,3 +343,213 @@ def test_quarter_history_gives_no_independent_sample() -> None:  # AC-2
     # the trace SoC is read through the same coordinator reader as the sample
     assert 'soc_start_pct=opened["soc"]' in runner_src
     assert "read_soc() if callable(read_soc)" in runner_src
+
+
+def test_unknown_flow_with_cleared_reason_is_stored_as_reason_missing() -> None:
+    """Writer guard through the real ``_record_battery_allocation`` path."""
+    ev = FakeEvidence()
+    coord, runner = _run(ev, meter_open=False)
+    q = SLOT + timedelta(minutes=30)
+    runner._pv_first_quarter = SLOT
+    ev.days.clear()
+    runner._record_battery_allocation(
+        coord,
+        q,
+        _view().tz,
+        coord.purchase_value_store.buckets,
+        None,
+        None,
+        None,
+        reason=None,
+    )
+    _, quarters = _entries(ev)
+    rec = quarters[q.astimezone(_view().tz).strftime("%H:%M")]
+    assert rec["reason"] == "reason_missing"
+    assert rec["loss_dc_kwh"] is None
+
+
+# --- Registration invariant on one synthetic day (P-2627) --------------------
+
+
+def _quarter_key(quarter) -> str:
+    return quarter.astimezone(_view().tz).strftime("%H:%M")
+
+
+def _synthetic_day(ev, break_reason: bool = False):
+    """Write six quarters of one synthetic day through the real writer paths.
+
+    10:00 metered and fed, 10:15 unmetered (``unknown_flow``), 10:30 skipped
+    with a metered charge (``charge_only``), 10:45 metered with an unknown
+    grid share, 11:00 skipped without a meter (reason only), 11:15 metered
+    charge-only again. ``break_reason`` adds a 11:30 quarter written with a
+    cleared reason (what the P-2625 guard has to catch).
+    """
+    coord, runner = _run(ev, export_w=2000.0)
+    tz = _view().tz
+    meter = coord.battery_flow_meter
+    pre = coord.purchase_value_store.buckets
+    step = timedelta(minutes=15)
+    for index in (2, 3, 5):  # meter quarters 10:30, 10:45 and 11:15
+        for minute in range(16):
+            meter.add_sample(SLOT + index * step + timedelta(minutes=minute), 3000.0)
+    meter.add_sample(SLOT + 6 * step, 0.0)
+    # 10:15 unmetered quarter: default reason ``unknown_flow``
+    runner._record_battery_allocation(coord, SLOT + step, tz, pre, None, None, None)
+    # 10:30 skipped quarter the meter still holds: charge only
+    runner._record_skipped(
+        coord, SLOT + 2 * step, SLOT + 2 * step, tz, "skipped", meter
+    )
+    # 10:45 metered quarter whose grid share is unknown
+    runner._record_battery_allocation(
+        coord,
+        SLOT + 3 * step,
+        tz,
+        pre,
+        meter.closed_quarter((SLOT + 3 * step).astimezone(UTC)),
+        None,
+        None,
+    )
+    # 11:00 skipped quarter without any meter data: reason only
+    runner._record_skipped(coord, SLOT + 4 * step, SLOT + 4 * step, tz, "skipped", None)
+    # 11:15 catch-up of a metered quarter
+    runner._record_skipped(
+        coord, SLOT + 5 * step, SLOT + 5 * step, tz, "catch_up", meter
+    )
+    if break_reason:
+        runner._record_battery_allocation(
+            coord, SLOT + 6 * step, tz, pre, None, None, None, reason=None
+        )
+    return coord
+
+
+def _invariant_violations(quarters: dict) -> list[str]:
+    """Quarters with neither a booking nor a usable reason code."""
+    bad = []
+    for key, rec in quarters.items():
+        booked = rec.get("grid_charge_kwh") is not None or (
+            rec.get("pv_charge_kwh") is not None
+        )
+        reason = rec.get("reason")
+        has_reason = (
+            isinstance(reason, str)
+            and bool(reason.strip())
+            and reason != "reason_missing"
+        )
+        if not (booked or has_reason):
+            bad.append(key)
+    return bad
+
+
+def _register_block(ev, quarters):
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _battery_flow_register_block,
+    )
+
+    day, _ = _entries(ev)
+    # raw battery charge reference per quarter: 10:30 is overbooked (0.5 < 0.75
+    # booked) and the booked 11:15 quarter has no reference (unreferenced)
+    refs = [1.5, 0.4, 0.5, 0.2, 0.3]
+    keys = sorted(quarters)
+    history = {
+        key: {"raw_battery_charge_kwh": ref}
+        for key, ref in zip(keys, refs, strict=False)
+    }
+    ev.days[day]["quarter_history"] = {"quarters": history}
+    local = SLOT.astimezone(_view().tz)
+    now = local.replace(hour=11, minute=37, second=0, microsecond=0)
+    return _battery_flow_register_block(SimpleNamespace(evidence_store=ev), now)
+
+
+def test_synthetic_day_every_quarter_has_a_booking_or_a_reason() -> None:  # AC-1
+    ev = FakeEvidence()
+    _synthetic_day(ev)
+    _, quarters = _entries(ev)
+    assert sorted(quarters) == ["10:00", "10:15", "10:30", "10:45", "11:00", "11:15"]
+    assert _invariant_violations(quarters) == []
+    assert quarters["10:00"]["grid_charge_kwh"] is not None
+    assert quarters["10:15"]["reason"] == "unknown_flow"
+    assert quarters["10:30"]["grid_charge_kwh"] is not None
+    assert quarters["10:30"]["reason"].startswith("skipped")
+    unknown_share = quarters["10:45"]
+    assert unknown_share["charge_dc_kwh"] is not None
+    assert unknown_share["grid_charge_kwh"] is None
+    assert unknown_share["pv_charge_kwh"] is None
+    assert "unknown_grid_share" in unknown_share["reason"].split(",")
+    assert quarters["11:00"]["reason"] == "skipped"
+    assert quarters["11:15"]["grid_charge_kwh"] is not None
+    for rec in quarters.values():
+        assert rec["reason"] != "reason_missing"
+
+
+def test_synthetic_day_register_has_no_unspecified_or_missing_reasons() -> None:  # AC-2
+    ev = FakeEvidence()
+    _synthetic_day(ev)
+    _, quarters = _entries(ev)
+    block = _register_block(ev, quarters)
+    assert block["quarters_expected"] == 6
+    assert block["quarters_recorded"] == 3
+    for name in ("unrecorded_reasons", "loss_unrecorded_reasons"):
+        assert "unspecified" not in block[name]
+        assert "reason_missing" not in block[name]
+        assert "no_record" not in block[name]
+    # the explicit reason codes of the day do show up
+    assert block["loss_unrecorded_reasons"].get("unknown_flow") == 1
+    assert block["unrecorded_reasons"].get("unknown_grid_share") == 1
+
+
+def test_synthetic_day_energy_gap_identity_holds() -> None:  # AC-3
+    ev = FakeEvidence()
+    _synthetic_day(ev)
+    _, quarters = _entries(ev)
+    block = _register_block(ev, quarters)
+    assert block["energy_gap_kwh"] is not None
+    assert block["energy_gap_quarters"], "the day must produce listed gap rows"
+    assert block["energy_overbooked_kwh"] > 0, "the day must hold an overbooked quarter"
+    assert block["energy_gap_unreferenced_kwh"] == pytest.approx(-0.75)
+    explained = (
+        sum(row["gap_kwh"] for row in block["energy_gap_quarters"])
+        + block["energy_gap_other_kwh"]
+        - block["energy_overbooked_kwh"]
+        + block["energy_gap_unreferenced_kwh"]
+    )
+    assert explained == pytest.approx(block["energy_gap_kwh"], abs=2e-4)
+    reasons = {row["reason"] for row in block["energy_gap_quarters"]}
+    assert "unexplained" not in reasons
+
+
+def test_invariant_check_fails_when_the_reason_guard_is_removed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:  # AC-4
+    from custom_components.alpha_ems_manager.ems import insight
+
+    # with the real guard the cleared-reason quarter is stored as reason_missing,
+    # which the invariant rejects as well (it is a hole, not a reason)
+    guarded = FakeEvidence()
+    _synthetic_day(guarded, break_reason=True)
+    _, quarters = _entries(guarded)
+    assert quarters["11:30"]["reason"] == "reason_missing"
+    assert _invariant_violations(quarters) == ["11:30"]
+
+    # without the guard the same record is stored with no reason at all and the
+    # register block reports it as ``unspecified``
+    monkeypatch.setattr(insight.evidence_sections, "ensure_reason", lambda entry: entry)
+    bare = FakeEvidence()
+    _synthetic_day(bare, break_reason=True)
+    _, quarters = _entries(bare)
+    assert not quarters["11:30"]["reason"]
+    assert _invariant_violations(quarters) == ["11:30"]
+    local = SLOT.astimezone(_view().tz)
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _battery_flow_register_block,
+    )
+
+    block = _battery_flow_register_block(
+        SimpleNamespace(evidence_store=bare),
+        local.replace(hour=11, minute=52, second=0, microsecond=0),
+    )
+    assert block["loss_unrecorded_reasons"].get("unspecified") == 1
+    assert block["unrecorded_reasons"].get("unspecified") == 1

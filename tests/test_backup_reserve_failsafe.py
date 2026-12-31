@@ -397,6 +397,8 @@ def _coordinator(writer):
         _season_reserve_percent=lambda now: 40.0,
         _outage_gate_open=lambda: False,
         _canonical_battery_power_w=lambda: None,
+        # #5361: the step reads the live SoC at dispatch; none known here.
+        _read_soc_percent=lambda: None,
         # The step reads the grid export (#4599) and flags a failed release.
         _read_power=lambda entity: None,
         resolved_entity=lambda key: None,

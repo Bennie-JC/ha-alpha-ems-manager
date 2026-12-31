@@ -1,0 +1,224 @@
+"""``backup_reserve.unprotected_valuable_hold``: display-only diagnostics field."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from custom_components.alpha_ems_manager import diagnostics as diag
+from custom_components.alpha_ems_manager.backup_reserve import (
+    BackupReserveWriter,
+    derive_unprotected_valuable_hold,
+)
+
+from .ems.integration.conftest import requires_solver
+from .ems.test_hold_quarter_end_to_end import START
+from .test_backup_reserve_writer import (
+    MIN_WRITE_INTERVAL_S,
+    PLAN_CAP,
+    FakeHub,
+    _Clock,
+    _iso_step,
+    _raise_and_unload,
+    _writer,
+)
+from .test_financial_reserve_handover import _restarted_writer, _skip_coord
+
+KEYS = {"active", "hold_value_eur", "reason", "since"}
+NOW = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
+NOW_ISO = NOW.isoformat()
+LATER = (NOW + timedelta(hours=2)).isoformat()
+EARLIER = (NOW - timedelta(hours=1)).isoformat()
+INACTIVE = {"active": False, "hold_value_eur": None, "reason": None, "since": None}
+
+
+def _block(writer, now_iso=NOW_ISO):
+    return diag.backup_reserve_block(writer, now_iso)["unprotected_valuable_hold"]
+
+
+def _skip(writer, reason, loss, window=LATER, now_iso=NOW_ISO):
+    writer.note_hold_skip(reason, window, "2026-12-19", loss, now_iso=now_iso)
+
+
+# -- AC-1: always present ----------------------------------------------------
+
+
+@pytest.mark.parametrize("writer", [None, object()])
+def test_missing_or_unarmed_writer_has_the_inactive_shape(writer) -> None:
+    block = diag.backup_reserve_block(writer, NOW_ISO)["unprotected_valuable_hold"]
+    assert set(block) == KEYS
+    assert block == INACTIVE
+
+
+def test_a_fresh_writer_has_the_inactive_shape() -> None:
+    assert _block(BackupReserveWriter()) == INACTIVE
+
+
+# -- AC-2: reasons and threshold ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("reason", "loss", "active"),
+    [
+        ("hold_budget_spent", 0.5, True),
+        ("hold_last_slot_reserved", 0.5, True),
+        ("pending_daily_cap", 0.5, True),
+        ("pending_interval", 0.5, False),
+        ("hold_below_min_benefit", 0.5, False),
+        ("hold_too_short", 0.5, False),
+        ("hold_benefit_unknown", 0.5, False),
+        ("hold_budget_spent", 0.09, False),
+        ("hold_budget_spent", 0.10, True),
+        ("hold_budget_spent", None, False),
+    ],
+)
+def test_only_no_slot_reasons_of_at_least_ten_cent_are_active(
+    reason, loss, active
+) -> None:
+    writer = BackupReserveWriter()
+    _skip(writer, reason, loss)
+    block = _block(writer)
+    assert block["active"] is active
+    if active:
+        assert (block["reason"], block["hold_value_eur"]) == (reason, loss)
+        assert block["since"] == NOW_ISO
+    else:
+        assert block == INACTIVE
+
+
+def test_the_largest_current_loss_supplies_value_and_reason() -> None:
+    writer = BackupReserveWriter()
+    _skip(writer, "hold_budget_spent", 0.2, window=LATER)
+    _skip(writer, "pending_daily_cap", 0.7, window=LATER)
+    _skip(writer, "hold_last_slot_reserved", 0.4, window=EARLIER)  # not current
+    block = _block(writer)
+    assert (block["reason"], block["hold_value_eur"]) == ("pending_daily_cap", 0.7)
+
+
+def test_unparsable_window_is_never_active() -> None:
+    entries = [
+        {
+            "reason": "hold_budget_spent",
+            "window_until": "garbage",
+            "estimated_loss_eur": 1.0,
+        }
+    ]
+    assert derive_unprotected_valuable_hold(entries, NOW_ISO, None)[0] == INACTIVE
+
+
+@requires_solver
+@pytest.mark.parametrize(
+    ("used", "reason", "benefit", "live"),
+    [(2, "hold_last_slot_reserved", 2.34, None), (3, "hold_budget_spent", 0.12, 0.12)],
+)
+def test_coordinator_refusal_reaches_the_diagnostics_output(
+    used, reason, benefit, live, monkeypatch
+) -> None:
+    # The last-slot row takes its figure from the persisted benefit (no live one).
+    writer = _restarted_writer(used, benefit=benefit)
+    _, run = _skip_coord(writer, live, monkeypatch)
+    assert run(START) == {}
+    block = _block(writer, START.isoformat())
+    assert block["active"] is True
+    assert (block["reason"], block["hold_value_eur"]) == (reason, benefit)
+    assert block["since"] == START.isoformat()
+
+
+async def test_pending_daily_cap_through_the_writers_own_call() -> None:
+    hub = FakeHub()
+    writer, clk = _writer(hub), _Clock()
+    for level in (60.0, 62.0, 64.0):
+        await _iso_step(writer, clk, level)
+        clk.t += MIN_WRITE_INTERVAL_S
+        writer._clear_released()
+        writer.drop_financial()
+        await _iso_step(writer, clk, None)
+        clk.t += MIN_WRITE_INTERVAL_S
+        writer._clear_released()
+    assert writer._real.financial_today == PLAN_CAP
+    await _iso_step(writer, clk, 68.0, benefit=0.12)
+    assert writer.last_decision_reason == "held_back:pending_daily_cap"
+    now_iso = datetime.fromtimestamp(clk.t, UTC).isoformat()
+    block = _block(writer, now_iso)
+    assert block["active"] is True
+    assert (block["reason"], block["hold_value_eur"]) == ("pending_daily_cap", 0.12)
+    assert block["since"] == now_iso
+
+
+async def test_pending_interval_through_the_writers_own_call_is_inactive() -> None:
+    hub = FakeHub()
+    writer, clk = await _raise_and_unload(hub)
+    clk.t += MIN_WRITE_INTERVAL_S - 60.0  # inside the write interval
+    await _iso_step(writer, clk, 60.0, benefit=0.12)
+    assert writer.last_decision_reason == "held_back:pending_interval"
+    holds = writer.snapshot()["financial_write_summary"]["unprotected_holds"]
+    assert [e["reason"] for e in holds] == ["pending_interval"]
+    now_iso = datetime.fromtimestamp(clk.t, UTC).isoformat()
+    assert _block(writer, now_iso) == INACTIVE
+
+
+# -- AC-3 / AC-4: current window and since ------------------------------------
+
+
+def test_an_ended_window_on_the_same_day_is_inactive() -> None:
+    writer = BackupReserveWriter()
+    _skip(writer, "hold_budget_spent", 0.5, window=EARLIER)
+    assert _block(writer) == INACTIVE
+
+
+def test_since_is_stable_and_resets_when_the_window_ends() -> None:
+    writer = BackupReserveWriter()
+    _skip(writer, "hold_budget_spent", 0.5)
+    first = _block(writer, (NOW + timedelta(minutes=5)).isoformat())
+    second = _block(writer, (NOW + timedelta(minutes=5)).isoformat())
+    assert first == second
+    assert first["since"] == NOW_ISO
+    after = (NOW + timedelta(hours=3)).isoformat()
+    assert _block(writer, after) == INACTIVE
+    assert writer._valuable_hold_since is None
+    # A new refusal later starts a new ``since``.
+    _skip(
+        writer,
+        "pending_daily_cap",
+        0.5,
+        window=(NOW + timedelta(hours=6)).isoformat(),
+        now_iso=after,
+    )
+    assert _block(writer, after)["since"] == after
+
+
+def test_since_stays_null_without_now_iso() -> None:
+    writer = BackupReserveWriter()
+    writer.note_hold_skip("hold_budget_spent", LATER, "2026-12-19", 0.5)
+    block = _block(writer)
+    assert block["active"] is True
+    assert block["since"] is None
+
+
+def test_day_roll_resets_the_field() -> None:
+    writer = BackupReserveWriter()
+    _skip(writer, "hold_budget_spent", 0.5)
+    assert _block(writer)["active"] is True
+    writer.note_hold_skip("hold_too_short", LATER, "2026-12-20", 1.0, now_iso=LATER)
+    assert _block(writer) == INACTIVE
+    assert writer._valuable_hold_since is None
+
+
+# -- AC-5: no behaviour change ----------------------------------------------------
+
+
+def test_existing_summary_is_unchanged_by_the_new_field() -> None:
+    writer = BackupReserveWriter()
+    _skip(writer, "hold_budget_spent", 0.5)
+    summary = writer.snapshot(now_iso=NOW_ISO)["financial_write_summary"]
+    assert set(summary) == {"low_benefit_writes", "hold_skips", "unprotected_holds"}
+    assert summary["hold_skips"] == {"hold_budget_spent": 1}
+    assert summary["unprotected_holds"] == [
+        {
+            "reason": "hold_budget_spent",
+            "window_until": LATER,
+            "estimated_loss_eur": 0.5,
+            "estimated_loss_reason": None,
+        }
+    ]

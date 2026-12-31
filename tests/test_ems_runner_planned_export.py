@@ -217,3 +217,86 @@ def test_export_row_trace_never_changes_the_published_target():
     ems_runner.export_row_trace(rows, rows[0].start, modelled, 1.0)
     assert rows == snapshot
     assert ems_runner.lp_export_target(rows, rows[0].start, 1.0, modelled) == before
+
+
+# --- export_campaign_min_kwh: runs adjacent in time (#5171) -----------------
+
+
+def _kxrow(i: int, kwh: float, action: str = "export"):
+    from custom_components.alpha_ems_manager.ems.execution.translate import RowSpec
+
+    start = D_NOW.replace(minute=0, second=0, microsecond=0) + Q * i
+    return RowSpec(
+        start, start + Q, action, kwh, 0.0, kwh if action == "export" else 0.0, 0.0, 0.0
+    )
+
+
+def _shape_1345() -> list:
+    """The 13:45Z shape: one 0.029 kWh row, self-consume quarters, a later run."""
+    small = [_kxrow(0, 0.029)]
+    gap = [_kxrow(i, 0.0, "self_consume") for i in range(1, 9)]
+    later = [_kxrow(i, 1.0) for i in range(9, 13)]
+    return small + gap + later
+
+
+def test_min_zero_keeps_the_merged_campaign():
+    rows = _shape_1345()
+    target = ems_runner.lp_export_target(rows, rows[0].start, 1.0)
+    assert target is not None
+    assert target["window_start"] == rows[0].start.isoformat()
+    assert target["window_end"] == rows[-1].end.isoformat()
+    assert (
+        ems_runner.lp_export_target(rows, rows[0].start, 1.0, min_campaign_kwh=0.0)
+        == target
+    )
+
+
+def test_min_publishes_only_the_later_run():
+    rows = _shape_1345()
+    target = ems_runner.lp_export_target(rows, rows[0].start, 1.0, min_campaign_kwh=0.3)
+    assert target is not None
+    assert target["window_start"] == rows[9].start.isoformat()
+    assert target["window_end"] == rows[12].end.isoformat()
+    assert target["battery_target_kwh"] == pytest.approx(4.0)
+    assert all(
+        q["start"] >= rows[9].start.isoformat() for q in target["quarter_schedule"]
+    )
+
+
+def test_min_above_every_run_publishes_nothing():
+    rows = _shape_1345()
+    assert (
+        ems_runner.lp_export_target(rows, rows[0].start, 1.0, min_campaign_kwh=10.0)
+        is None
+    )
+    only_small = [_kxrow(0, 0.029), _kxrow(1, 0.0, "self_consume")]
+    assert (
+        ems_runner.lp_export_target(
+            only_small, only_small[0].start, 1.0, min_campaign_kwh=0.3
+        )
+        is None
+    )
+
+
+def test_min_splits_export_rows_around_a_self_consume_row():
+    rows = [_kxrow(0, 0.2), _kxrow(1, 0.0, "self_consume"), _kxrow(2, 0.2)]
+    # Each run alone is below 0.3; merged they would be 0.4 and pass.
+    assert ems_runner.lp_export_target(rows, rows[0].start, 1.0) is not None
+    assert (
+        ems_runner.lp_export_target(rows, rows[0].start, 1.0, min_campaign_kwh=0.3)
+        is None
+    )
+    adjacent = [_kxrow(0, 0.2), _kxrow(1, 0.2)]
+    target = ems_runner.lp_export_target(
+        adjacent, adjacent[0].start, 1.0, min_campaign_kwh=0.3
+    )
+    assert target is not None and target["battery_target_kwh"] == pytest.approx(0.4)
+
+
+@pytest.mark.parametrize("raw", [None, "x", -1, float("nan"), float("inf"), 0, "0"])
+def test_export_campaign_min_cleans_unusable_values_to_off(raw):
+    assert ems_runner.export_campaign_min(raw) == 0.0
+
+
+def test_export_campaign_min_keeps_a_positive_value():
+    assert ems_runner.export_campaign_min("0.3") == pytest.approx(0.3)

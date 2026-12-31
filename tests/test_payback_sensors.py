@@ -18,7 +18,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.alpha_ems_manager import sensor_provider
+from custom_components.alpha_ems_manager import sensor, sensor_provider
 from custom_components.alpha_ems_manager.const import (
     ROI_MIN_SAMPLE_DAYS,
     ROI_TRAILING_LONG_DAYS,
@@ -804,8 +804,8 @@ def test_payback_reading_value_is_independent_of_the_seasonal_attribute():
 @pytest.mark.parametrize(
     ("days", "investment", "expected"),
     [
-        (1, 6000.0, 0.0),  # 1 day, cumulative 1.5 EUR -> 0.025 %
-        (MIN_DAYS, 6000.0, 0.8),  # 45 / 6000
+        (1, 6000.0, 0.03),  # 1 day, cumulative 1.5 EUR -> 0.025 %
+        (MIN_DAYS, 6000.0, 0.75),  # 45 / 6000
         (MIN_DAYS, 30.0, 150.0),  # above 100 %, not clamped
         (MIN_DAYS, 0.0, None),  # unknown / zero investment
     ],
@@ -872,7 +872,7 @@ def test_annual_return_needs_the_minimum_complete_days(count, has_number):
 def test_existing_payback_attributes_and_state_are_unchanged_by_the_roi_keys():
     coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=BATTERY_CONFIG)
     attrs = payback_attributes(coord, "payback_battery", TODAY)
-    assert attrs["recovered_pct"] == round(1.5 * MIN_DAYS / 6000.0 * 100.0, 1)
+    assert attrs["recovered_pct"] == round(1.5 * MIN_DAYS / 6000.0 * 100.0, 2)
     assert attrs["recovered"] is False
     expected = (6000.0 - 1.5 * MIN_DAYS) / 1.5 / DAYS_PER_YEAR
     assert payback_reading(coord, "payback_battery", TODAY).value == pytest.approx(
@@ -1654,3 +1654,102 @@ def test_year_boundary_gap_day_keeps_counts_and_coverage_stable():
     # Same result with only the 2027 days left in the ledger window.
     shorter = _coordinator(days[1:], config=BATTERY_CONFIG)
     assert sensor_provider._incomplete_day_details(shorter, "battery") == details
+
+
+# --- 'Not applicable (device in shadow)' state (#5313) -----------------------
+
+
+def _shadow_coordinator():
+    return _coordinator(
+        [_day(0)],
+        config={
+            **NO_BATTERY_AMOUNT,
+            "boiler_investment_eur": 800.0,
+            "heat_pump_investment_eur": 5000.0,
+        },
+    )
+
+
+def test_payback_boiler_and_heat_pump_are_enum_without_a_source():
+    from homeassistant.components.sensor import SensorDeviceClass
+
+    coordinator = _shadow_coordinator()
+    descriptions = {d.key: d for d in _payback_descriptions(coordinator)}
+    for key in ("payback_boiler", "payback_heat_pump"):
+        description = descriptions[key]
+        assert description.device_class == SensorDeviceClass.ENUM
+        assert description.native_unit_of_measurement is None
+        assert description.options == ["not_applicable_shadow"]
+        # Real payback_reading output carries the reason.
+        assert payback_reading(coordinator, key).reason == "no_realised_source"
+        assert description.value_fn(coordinator) == "not_applicable_shadow"
+        attrs = description.attributes_fn(coordinator)
+        assert attrs["unavailable_reason"] == "no_realised_source"
+        assert attrs["unavailable_reason_text"]
+        assert attrs["status"] == "not_applicable_shadow"
+
+
+def test_payback_translations_carry_the_shadow_state_in_en_and_nl():
+    texts = {}
+    for language in ("en", "nl"):
+        tree = json.loads(
+            (TRANSLATIONS / "translations" / f"{language}.json").read_text()
+        )
+        for key in ("payback_boiler", "payback_heat_pump"):
+            texts[language, key] = tree["entity"]["sensor"][key]["state"][
+                "not_applicable_shadow"
+            ]
+    for key in ("payback_boiler", "payback_heat_pump"):
+        assert texts["en", key] and texts["nl", key]
+        assert texts["en", key] != texts["nl", key]
+
+
+def test_payback_descriptions_switch_variant_on_the_measured_devices(monkeypatch):
+    monkeypatch.setattr(
+        sensor_provider,
+        "measured_return_devices",
+        lambda: frozenset({"battery", "pv", "boiler"}),
+    )
+    coordinator = _coordinator(
+        [_day(0)],
+        config={
+            **BATTERY_CONFIG,
+            "boiler_investment_eur": 800.0,
+            "pv_investment_eur": 1.0,
+            "heat_pump_investment_eur": 1.0,
+        },
+    )
+    by_key = {d.key: d for d in _payback_descriptions(coordinator)}
+    for key in ("payback_battery", "payback_pv", "payback_boiler"):
+        assert by_key[key].native_unit_of_measurement == "y"
+        assert by_key[key].device_class is None
+    # Heat pump has no source: the enum variant.
+    assert by_key["payback_heat_pump"].native_unit_of_measurement is None
+    assert by_key["payback_heat_pump"].options == ["not_applicable_shadow"]
+    # Total unchanged: two measured devices with an amount.
+    assert sensor._payback_total_possible(tuple(by_key.values())) is True
+    monkeypatch.setattr(
+        sensor_provider, "measured_return_devices", lambda: frozenset({"battery"})
+    )
+    shadow = _payback_descriptions(coordinator)
+    assert sensor._payback_total_possible(shadow) is False
+    # Battery and PV never get the enum variant, even without a source.
+    by_key = {d.key: d for d in shadow}
+    assert by_key["payback_pv"].native_unit_of_measurement == "y"
+    assert by_key["payback_battery"].native_unit_of_measurement == "y"
+
+
+def test_a_payback_device_with_a_source_keeps_the_unknown_reason_path(monkeypatch):
+    monkeypatch.setattr(
+        sensor_provider,
+        "measured_return_devices",
+        lambda: frozenset({"battery", "boiler"}),
+    )
+    coordinator = _coordinator(
+        [], config={**BATTERY_CONFIG, "boiler_investment_eur": 8.0}
+    )
+    description = next(
+        d for d in _payback_descriptions(coordinator) if d.key == "payback_boiler"
+    )
+    assert description.value_fn(coordinator) is None
+    assert "status" not in description.attributes_fn(coordinator)

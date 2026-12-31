@@ -26,6 +26,9 @@ from custom_components.alpha_ems_manager.ems.insight.day_history import (
     FinanceDay,
     encode_row,
 )
+from custom_components.alpha_ems_manager.ems.insight.day_history import (
+    decode_row as decode_finance_row,
+)
 from custom_components.alpha_ems_manager.ems.insight.performance_windows import (
     build_performance_windows,
 )
@@ -725,7 +728,9 @@ def test_finance_kpis_unchanged_by_decision_rows() -> None:
     )
     for size in ("7", "14", "30"):
         assert plain[size]["kpis"] == with_holds[size]["kpis"]
-        assert set(plain[size]["kpis"]) == FINANCE | NEW
+        assert set(plain[size]["kpis"]) == FINANCE | NEW | {
+            "net_saving_after_wear_eur_current"
+        }
 
 
 def test_diagnostics_block_carries_settled_holds_from_decision_store() -> None:
@@ -844,7 +849,7 @@ def test_ev_sessions_known_with_three_compared() -> None:
 def test_build_windows_carries_ev_sessions_next_to_kpis() -> None:
     out = build_performance_windows([], TODAY)
     for w in out.values():
-        assert len(w["kpis"]) == 10
+        assert len(w["kpis"]) == 11
         assert w["ev_sessions"]["sessions"] == 0
     sessions = [_ev(TODAY - timedelta(days=d)) for d in (1, 2, 3)]
     out = build_performance_windows([], TODAY, ev_sessions=sessions, prices={})
@@ -960,3 +965,157 @@ def test_unresolved_days_form_their_own_tuple() -> None:
     w = build_performance_windows(_rows(4, efficiency_source="unresolved"), TODAY)["7"]
     assert w["days_with_data"] == 4
     assert w["reason_detail"] is None
+
+
+# --- net_saving_after_wear_eur_current (issue #5120) ---------------------------
+
+CURRENT = "net_saving_after_wear_eur_current"
+
+
+def test_restated_kpi_covers_two_wear_bases_and_names_tuple_and_rate() -> None:
+    # Newest 4 days: cpy known, rate 0.04. Older 3 days: cpy unknown, rate 0.02.
+    rows = [
+        _row(a, wear_rate_eur_per_dc_kwh=0.04, net_result_eur=1.0) for a in (1, 2, 3, 4)
+    ]
+    rows += [
+        _row(
+            a,
+            wear_cpy_known=False,
+            wear_rate_eur_per_dc_kwh=0.02,
+            net_result_eur=1.0,
+            wear_eur=0.2,
+        )
+        for a in (5, 6, 7)
+    ]
+    out = build_performance_windows(rows, TODAY)["7"]
+    # AC-1: original KPI keeps only the reference-tuple days.
+    assert out["days_with_data"] == 4
+    assert out["kpis"]["net_saving_after_wear_eur"]["value"] == 4.0
+    k = out["kpis"][CURRENT]
+    # restated: 1.0 + 0.2 - 0.2 * 0.04 / 0.02 = 0.8 each
+    assert k["value"] == pytest.approx(4.0 + 3 * 0.8)
+    assert k["n_days"] == 7 and k["status"] == "known"
+    assert k["restated_days"] == 3 and k["excluded"] == []
+    assert k["tuple"] == {"efficiency_source": "measured", "wear_cpy_known": True}
+    assert k["wear_rate_eur_per_dc_kwh"] == 0.04
+    assert k["estimate"] is True
+
+
+def test_restated_kpi_excludes_other_source_and_missing_rate_with_reason() -> None:
+    rows = [_row(a) for a in (1, 2, 3)]
+    rows.append(_row(4, efficiency_source="default"))
+    rows.append(_row(5, efficiency_source="default"))
+    rows.append(_row(6, wear_cpy_known=False, wear_rate_eur_per_dc_kwh=None))
+    rows.append(_row(7, wear_cpy_known=False, wear_rate_eur_per_dc_kwh=0.0))
+    k = build_performance_windows(rows, TODAY)["7"]["kpis"][CURRENT]
+    assert k["value"] == 3.0 and k["n_days"] == 3 and k["restated_days"] == 0
+    assert k["excluded"] == [
+        ["efficiency_source_not_restatable", 2],
+        ["missing_wear_rate_eur_per_dc_kwh", 2],
+    ]
+
+
+def test_restated_kpi_names_missing_inputs_and_needs_min_days() -> None:
+    rows = [_row(1), _row(2), _row(3, efficiency_source=None)]
+    rows.append(_row(4, net_result_eur=None))
+    rows.append(_row(5, wear_eur=None))
+    rows.append(_row(6, wear_cpy_known=None))
+    k = build_performance_windows(rows, TODAY)["7"]["kpis"][CURRENT]
+    assert k["status"] == "unknown" and k["reason"] == "insufficient_days_with_value"
+    assert k["n_days"] == 2
+    assert k["excluded"] == [
+        ["missing_efficiency_source", 1],
+        ["missing_net_result_eur", 1],
+        ["missing_wear_cpy_known", 1],
+        ["missing_wear_eur", 1],
+    ]
+
+
+def test_restated_kpi_without_reference_or_rate_is_unknown() -> None:
+    assert build_performance_windows([], TODAY)["7"]["kpis"][CURRENT]["reason"] == (
+        "no_reference_day"
+    )
+    rows = _rows(4, wear_rate_eur_per_dc_kwh=None)
+    k = build_performance_windows(rows, TODAY)["7"]["kpis"][CURRENT]
+    assert k["reason"] == "no_reference_wear_rate" and k["value"] is None
+
+
+def test_restated_kpi_works_when_original_kpi_is_short_of_min_days() -> None:
+    # Only 1 day on the reference tuple: original KPIs unknown, restated known.
+    rows = [_row(1, wear_rate_eur_per_dc_kwh=0.04)]
+    rows += [_row(a, wear_cpy_known=False) for a in (2, 3)]
+    out = build_performance_windows(rows, TODAY)["7"]
+    assert out["kpis"]["net_saving_after_wear_eur"]["status"] == "unknown"
+    assert out["kpis"][CURRENT]["status"] == "known"
+    assert out["kpis"][CURRENT]["n_days"] == 3
+
+
+def test_restated_kpi_is_identical_for_rows_from_before_the_change() -> None:
+    # Old stored rows lack the newer keys; decode, then restate as usual.
+    rows = [_row(a, wear_rate_eur_per_dc_kwh=0.04) for a in (1, 2)]
+    rows += [_row(3, wear_cpy_known=False, wear_rate_eur_per_dc_kwh=0.02)]
+    direct = build_performance_windows(rows, TODAY)["7"]["kpis"][CURRENT]
+    stored = []
+    for r in rows:
+        data = dict(encode_row(r))
+        for key in ("missed_execution_eur", "stored_value_rate_eur_kwh"):
+            data.pop(key, None)
+        stored.append(data)
+    decoded = [decode_finance_row(d) for d in stored]
+    old = build_performance_windows([d for d in decoded if d is not None], TODAY)["7"][
+        "kpis"
+    ][CURRENT]
+    assert old["value"] == direct["value"] == pytest.approx(2.0 + 0.8)
+    assert old["restated_days"] == 1
+
+
+def test_diagnostics_block_publishes_restated_kpi() -> None:
+    from homeassistant.util import dt as dt_util
+
+    today = dt_util.now().date()
+    rows = []
+    for a in range(1, 5):
+        r = _row(a, wear_cpy_known=a % 2 == 0)
+        r.date = (today - timedelta(days=a)).isoformat()
+        rows.append(encode_row(r))
+    block = _performance_windows_block(
+        SimpleNamespace(finance_day_store=SimpleNamespace(rows=lambda: rows))
+    )
+    k = block["7"]["kpis"][CURRENT]
+    assert k["status"] == "known" and k["n_days"] == 4
+    assert block["7"]["kpis"]["net_saving_after_wear_eur"]["status"] == "unknown"
+
+
+def test_diagnostics_block_applies_the_correction_overlay() -> None:
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.ems.insight import (
+        correction_overlay as co,
+    )
+
+    today = dt_util.now().date()
+    rows = []
+    for a in range(1, 5):
+        r = _row(a)
+        r.date = (today - timedelta(days=a)).isoformat()
+        rows.append(encode_row(r))
+    day = (today - timedelta(days=1)).isoformat()
+    overlay, _ = co.parse_entries(
+        [
+            {
+                "day": day,
+                "field": "missed_eur",
+                "corrected": 2.5,
+                "original": 0.5,
+                "basis": "calculated",
+                "reason": "synthetic",
+            }
+        ]
+    )
+    store = SimpleNamespace(rows=lambda: rows)
+    raw = _performance_windows_block(SimpleNamespace(finance_day_store=store))
+    block = _performance_windows_block(
+        SimpleNamespace(finance_day_store=store, correction_overlay=overlay)
+    )
+    assert raw["7"]["kpis"]["regret_eur_per_day"]["value"] == 0.5
+    assert block["7"]["kpis"]["regret_eur_per_day"]["value"] == 1.0  # (2.5+3*0.5)/4

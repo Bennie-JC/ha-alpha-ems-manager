@@ -134,6 +134,13 @@ def explanation_entity(states: list[dict]) -> dict | None:
     return None
 
 
+def gate_reasons(states: list[dict]) -> list[str]:
+    """The tariff gate's block reasons on the explanation sensor (empty: none)."""
+    entity = explanation_entity(states)
+    reasons = None if entity is None else entity["attributes"].get("gate_reasons")
+    return sorted(str(r) for r in reasons) if isinstance(reasons, list) else []
+
+
 def benefit_eur(states: list[dict]) -> float | None:
     """The explanation's euro benefit when it is a number, else ``None``."""
     entity = explanation_entity(states)

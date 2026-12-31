@@ -112,16 +112,33 @@ def _flows(day, load, pv, starts, soc0):
     return out, soc
 
 
+def _figures(row) -> dict[str, float]:
+    """Six-figures values of one day row, from its raw fields.
+
+    The harness ledger does not seal the cash-saving based figures, and the
+    ``ems_extra_eur`` inputs are back-filled one round after the seal, so only
+    the figures with stable inputs at the seal round are compared.
+    """
+    return {
+        "solar_benefit_eur": row.cost_no_solar_no_battery_eur
+        - row.cost_without_battery_eur,
+        "feed_in_revenue_eur": row.export_revenue_eur,
+    }
+
+
 # ---------------------------------------------------------------- H6: day reports
 async def test_h6_day_reports_exist_once_and_aggregate_once(harness):
     c = harness.coordinator
     store = c.finance_day_store
     seen: dict[str, list[str]] = {}
+    sensor: dict[str, dict] = {}
     # Quarter-by-quarter: the 31-12 report must not exist before it is sealed
     # (23:45 round), appears at the 00:00 round and is never rewritten or doubled.
     for _ in range(h.ROUNDS + 2):
         record = (await harness.run_rounds(1))[0]
         seen[record.local.strftime("%d-%m %H:%M")] = list(store.days())
+        if record.local.strftime("%d-%m %H:%M") == "02-01 00:00":
+            sensor = harness.six_figures()["attributes"]
     assert seen["31-12 23:45"] == []
     assert seen["01-01 00:00"] == [NYE.isoformat()]
     assert seen["01-01 00:15"] == [NYE.isoformat()]
@@ -157,6 +174,22 @@ async def test_h6_day_reports_exist_once_and_aggregate_once(harness):
         assert math.fsum(v[field] for v in by_week.values()) == pytest.approx(total)
         assert math.fsum(v[field] for v in by_year.values()) == pytest.approx(total)
         assert math.fsum(v[field] for v in by_month.values()) == pytest.approx(total)
+    # Sensor level (AC-4): what the dashboard shows at 2-1 00:00 holds the year
+    # as 2027 only (the 1-1 row) and last year as 2026 only (the 31-12 row).
+    by_year = aggregate(rows, "year")
+    for scope, year, row in (
+        ("year", "2027", rows[1]),
+        (f"last_year_{REGIME_NETTING}", "2026", rows[0]),
+    ):
+        assert by_year[year]["days"] == 1
+        assert sensor[f"{scope}_feed_in_revenue_eur"] == pytest.approx(
+            by_year[year]["export_revenue_eur"]
+        ), scope
+        assert sensor[f"{scope}_solar_benefit_eur"] == pytest.approx(
+            _figures(row)["solar_benefit_eur"]
+        ), scope
+    assert sensor["year_regimes"] == [REGIME_POST_NETTING]
+    assert sensor["last_year_regimes"] == [REGIME_NETTING]
     # The same two rows fed twice would double the aggregate: the guard is real.
     assert aggregate(rows + rows, "year")["2026"]["days"] == 2
 
@@ -165,6 +198,57 @@ async def test_h6_day_reports_exist_once_and_aggregate_once(harness):
     daily = [r.cost_without_battery_eur - r.actual_net_cost_eur for r in rows]
     cumulative = [math.fsum(daily[: i + 1]) for i in range(2)]
     assert cumulative[1] - cumulative[0] == pytest.approx(daily[1])
+
+
+# ------------------------------------------------------ H11: dashboard sensors
+async def test_h11_dashboard_sensors_across_the_year_change(harness):
+    store = harness.coordinator.finance_day_store
+    shots: dict[str, dict] = {}
+    for _ in range(h.ROUNDS + 2):
+        record = (await harness.run_rounds(1))[0]
+        stamp = record.local.strftime("%d-%m %H:%M")
+        if stamp in ("31-12 23:45", "01-01 00:00", "01-01 00:15", "02-01 00:00"):
+            shots[stamp] = harness.six_figures()["attributes"]
+    assert list(shots) == ["31-12 23:45", "01-01 00:00", "01-01 00:15", "02-01 00:00"]
+    rows = [decode_row(r) for r in store.rows()]
+    nye, new_year = rows
+    want_nye = _figures(nye)
+
+    # Before the seal nothing is published for yesterday either.
+    before = shots["31-12 23:45"]
+    assert before["yesterday_solar_benefit_eur"] is None
+    assert before["yesterday_solar_benefit_eur_reason"]
+
+    # After the seal, 1-1: yesterday is the 31-12 row, today's scopes are empty.
+    for stamp in ("01-01 00:00", "01-01 00:15"):
+        attrs = shots[stamp]
+        assert attrs["six_figures_regime"] == REGIME_NETTING
+        for fig, value in want_nye.items():
+            assert attrs[f"yesterday_{fig}"] == pytest.approx(value), (stamp, fig)
+        for scope in ("day", "month", "year"):
+            for fig in want_nye:
+                assert attrs[f"{scope}_{fig}"] is None, (stamp, scope, fig)
+                assert attrs[f"{scope}_{fig}_reason"], (stamp, scope, fig)
+
+    # 2-1 00:00: year is 2027 (the 1-1 row only), last year is 2026 (31-12 only).
+    attrs = shots["02-01 00:00"]
+    assert attrs["six_figures_regime"] == REGIME_POST_NETTING
+    want_ny = _figures(new_year)
+    for fig, value in want_ny.items():
+        assert attrs[f"year_{fig}"] == pytest.approx(value), fig
+        assert attrs[f"yesterday_{fig}"] == pytest.approx(value), fig
+        assert attrs[f"last_year_{REGIME_NETTING}_{fig}"] == pytest.approx(
+            want_nye[fig]
+        ), fig
+        # Each scope fills its unprefixed keys from its own regime (the scope
+        # regime fix of 1 January): last year is 2026 only, so its unprefixed
+        # value is the 2026 value and ``last_year_regime`` names that regime. It
+        # is never a sum over both regimes.
+        assert attrs[f"last_year_{fig}"] == pytest.approx(want_nye[fig]), fig
+    assert attrs["last_year_regime"] == REGIME_NETTING
+    assert attrs["year_regime"] == REGIME_POST_NETTING
+    assert attrs["year_regimes"] == [REGIME_POST_NETTING]
+    assert attrs["last_year_regimes"] == [REGIME_NETTING]
 
 
 def test_h6_saving_is_continuous_across_midnight():

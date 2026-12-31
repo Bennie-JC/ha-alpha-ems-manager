@@ -353,3 +353,105 @@ def test_relative_inputs_dir_and_planner_repo_are_resolved(env, monkeypatch):
     assert runs[3][0][runs[3][0].index("--bundle") + 1] == str(inputs / "joint.csv")
     for _argv, _cwd, e in runs:
         assert e["BENCH_CALIBRATION"] == str(inputs / "cal.json")
+
+
+# --- per-strategy extra row fields -------------------------------------------
+
+
+def _write_results(path, totals):
+    path.write_text(
+        json.dumps({"calibration_sha256": CAL_SHA, "annual": {"totals": totals}})
+    )
+    return path
+
+
+S3 = {
+    "total_cost_eur": 837.2302,
+    "cycles": 300.0,
+    "wear_eur": 154.27,
+    "dc_kwh_charged": 1000.0,
+    "dc_kwh_discharged": 900.0,
+    "net_eur_by_month": {"2026-01": 70.0, "2026-02": 60.0},
+}
+S0 = {"total_cost_eur": 1215.14, "cycles": 0.0, "wear_eur": 0.0}
+
+
+def _row_from(env, tmp_path, totals):
+    p = _write_results(tmp_path / "r.json", totals)
+    res = bf.read_results(p, CAL_SHA)
+    opt = bf.read_optional(p, CAL_SHA)
+    return bf.build_row(
+        version="b",
+        commit="c",
+        manifest_path=env.mpath,
+        eur_per_year={k: v[0] for k, v in res.items()},
+        cycles={k: v[1] for k, v in res.items()},
+        wear_eur={k: v[2] for k, v in res.items()},
+        runtime_s=1.0,
+        **{key: {k: opt[k][key] for k in res} for key in bf.OPTIONAL_KEYS},
+    )
+
+
+def test_net_before_wear_subtraction_and_sign(env, tmp_path):
+    row = _row_from(env, tmp_path, {"S3": S3, "S0": S0})
+    nbw = row["net_before_wear_eur_per_year"]
+    assert nbw["S3"] == pytest.approx(682.9602)
+    assert nbw["S0"] == pytest.approx(1215.14)
+    for s in nbw:
+        assert nbw[s] == row["eur_per_year"][s] - row["wear_eur"][s]
+    # sign: the no-battery cost is the highest, the planner is lower
+    assert row["eur_per_year"]["S0"] > row["eur_per_year"]["S3"]
+    assert set(row["dc_kwh_charged"]) == set(row["eur_per_year"])
+    assert row["net_eur_by_month"]["S3"] == S3["net_eur_by_month"]
+    assert row["dc_kwh_charged"]["S0"] is None  # emitted for S3 only
+    assert row["dc_kwh_charged"]["S3"] == 1000.0
+    assert row["dc_kwh_discharged"]["S3"] == 900.0
+
+
+def test_fields_null_as_a_whole_when_not_emitted(env, tmp_path):
+    row = _row_from(env, tmp_path, {"S3": dict(S0), "S0": S0})
+    for key in bf.OPTIONAL_KEYS:
+        assert row[key] is None
+    assert row["net_before_wear_eur_per_year"] is not None
+
+
+def test_regime_and_input_hashes_from_manifest(env, tmp_path):
+    manifest = json.loads(env.mpath.read_text())
+    manifest["regime"] = "regime one"
+    env.mpath.write_text(json.dumps(manifest))
+    row = _row_from(env, tmp_path, {"S3": S3})
+    assert row["regime"] == "regime one"
+    assert row["input_hashes"] == {r: _sha(d) for r, (_n, d) in FILES.items()}
+    manifest["regime"] = "regime two"
+    env.mpath.write_text(json.dumps(manifest))
+    assert _row_from(env, tmp_path, {"S3": S3})["regime"] == "regime two"
+
+
+def test_old_row_loads_and_stale_hash_refused(env):
+    old = {"version": "x", "manifest_hash": bf.manifest_hash(env.mpath)}
+    bf.append_row(old, env.history, env.mpath)
+    assert json.loads(env.history.read_text())["version"] == "x"
+    with pytest.raises(ValueError, match="manifest_hash"):
+        bf.append_row(dict(old, manifest_hash="0" * 64), env.history, env.mpath)
+
+
+def test_run_appends_null_optional_fields(env):
+    row = go(env, Fake(env.tmp / "work"))
+    for key in bf.OPTIONAL_KEYS:
+        assert row[key] is None
+    assert row["regime"] is None  # test manifest has no regime
+    assert row["net_before_wear_eur_per_year"]["S3"] == 101.5 - 3.0
+    assert set(row["input_hashes"]) == set(FILES)
+
+
+def test_run_marks_row_corrected_with_overlay_file(env):
+    overlay = env.tmp / "overlay.json"
+    overlay.write_text(json.dumps({"entries": [{"day": "2026-12-15"}]}))
+    row = go(env, Fake(env.tmp / "work"), overlay_path=overlay)
+    assert row["corrected"] is True
+    assert json.loads(env.history.read_text().splitlines()[-1])["corrected"] is True
+
+
+def test_run_without_overlay_leaves_row_unmarked(env):
+    row = go(env, Fake(env.tmp / "work"))
+    assert row["corrected"] is None

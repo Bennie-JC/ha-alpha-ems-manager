@@ -23,6 +23,9 @@ from custom_components.alpha_ems_manager.const import (
     RESERVE_EMERGENCY,
 )
 from custom_components.alpha_ems_manager.ems.emergency_reserve import runtime as rt
+from custom_components.alpha_ems_manager.ems.emergency_reserve.duration import (
+    expected_backup_load_kw,
+)
 from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
     Interruption,
     RiskLevel,
@@ -264,6 +267,27 @@ async def test_reserve_off_recovery_is_capped_by_max_soc():
     assert p.recovery_grid_charge_kwh <= cap * p.battery.max_soc_frac - p.soc0_kwh
 
 
+async def test_backup_hours_same_reserve_at_two_soc_values_gives_same_hours(
+    monkeypatch,
+):
+    # AC-2: the same reserve at 40.4 % and 80 % SoC reports the same hours,
+    # through the real runtime, and differs from the old energy-above-floor
+    # formula (which depends on the SoC).
+    _use(monkeypatch, _Source(_planned()))
+    decisions = []
+    for soc_kwh in (4.04, 8.0):
+        coord = _coord(ON)
+        await rt.EmergencyReserveRuntime().async_prepare(
+            coord, ON, NOW, _inputs(load_forecast=_fc(0.2), soc_kwh=soc_kwh)
+        )
+        decisions.append(coord.emergency_reserve)
+    low, high = decisions
+    assert low.current_reserve_kwh == pytest.approx(high.current_reserve_kwh)
+    assert low.backup_hours is not None and low.backup_hours > 0
+    assert low.backup_hours == high.backup_hours
+    assert low.usable_reserve_hours == high.usable_reserve_hours
+
+
 async def test_calendar_interruption_raises_the_floor_and_fills_the_decision(
     monkeypatch,
 ):
@@ -287,6 +311,13 @@ async def test_calendar_interruption_raises_the_floor_and_fills_the_decision(
         decision.current_reserve_frac * 10.0, abs=1e-3
     )
     assert decision.backup_hours is not None
+    load_kw = expected_backup_load_kw(
+        out.problem.load_kwh, 60.0 * out.problem.step_h, None
+    )
+    assert load_kw
+    assert decision.backup_hours == round(decision.current_reserve_kwh / load_kw, 1)
+    assert decision.usable_reserve_hours is not None
+    assert decision.usable_reserve_hours < decision.backup_hours
     assert decision.next_change_at is not None
     assert decision.next_change_frac is not None
     assert decision.sources[0].status is SourceStatus.OK
@@ -601,6 +632,7 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
         "unavailable_sources",
         "kwh",
         "backup_hours",
+        "usable_reserve_hours",
         "cost_eur",
         "next_change_at",
         "next_change_percent",

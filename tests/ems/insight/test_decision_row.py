@@ -3,8 +3,15 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
+
+import pytest
 
 from custom_components.alpha_ems_manager.const import DECISION_DAY_MAX_ROW_BYTES
+from custom_components.alpha_ems_manager.ems.assets.battery import (
+    BatterySpec,
+    EfficiencyBand,
+)
 from custom_components.alpha_ems_manager.ems.insight import decision_row as dr
 from custom_components.alpha_ems_manager.ems.insight.regret_attribution import (
     CATEGORIES,
@@ -91,7 +98,7 @@ def _full():
 def test_field_set_and_schema() -> None:
     row = _full()
     assert tuple(row) == dr.FIELDS
-    assert row["schema"] == dr.SCHEMA == 5
+    assert row["schema"] == dr.SCHEMA == 7
     assert row["date"] == "2026-03-02"
     assert row["missed_eur"] == 0.7 and row["tariff"] == "dynamic"
     assert row["regime"] == "post_netting" and row["minutes_below_reserve"] == 15
@@ -149,6 +156,10 @@ def test_empty_sources_give_none_with_reason_never_zero() -> None:
             "holds",
             "gap_counts",
             "error_register",
+            "planned_charge_raw_kwh",
+            "planned_discharge_raw_kwh",
+            "planned_basis",
+            "planned_over_feasible",
         ):
             continue
         assert row[name] is None, name
@@ -319,7 +330,7 @@ def test_schema_3_row_decodes_with_the_charged_total_null() -> None:
     old = {k: v for k, v in _full().items() if k != "battery_charged_total_kwh"}
     old["schema"] = 3
     got = dr.decode_row(old)
-    assert got["schema"] == 5 and got["battery_charged_total_kwh"] is None
+    assert got["schema"] == 7 and got["battery_charged_total_kwh"] is None
 
 
 def test_gap_counts_and_error_register_a_to_f() -> None:
@@ -371,6 +382,225 @@ def test_schema_4_row_decodes_with_the_new_fields_none_and_reasons_untouched() -
     }
     old["schema"] = 4
     got = dr.decode_row(old)
-    assert got["schema"] == 5
+    assert got["schema"] == 7
     assert got["gap_counts"] is None and got["error_register"] is None
     assert got["reasons"] == old["reasons"]
+
+
+def test_schema_5_row_decodes_with_the_planned_fields_none_and_old_values_kept() -> (
+    None
+):
+    old = {
+        k: v
+        for k, v in _full().items()
+        if k
+        not in (
+            "planned_charge_raw_kwh",
+            "planned_discharge_raw_kwh",
+            "planned_basis",
+            "planned_over_feasible",
+        )
+    }
+    old["schema"] = 5
+    got = dr.decode_row(old)
+    assert got["schema"] == 7
+    for name in (
+        "planned_charge_raw_kwh",
+        "planned_discharge_raw_kwh",
+        "planned_basis",
+        "planned_over_feasible",
+    ):
+        assert got[name] is None
+    assert got["planned_charge_kwh"] == old["planned_charge_kwh"]
+    assert got["planned_discharge_kwh"] == old["planned_discharge_kwh"]
+
+
+# --- planned totals through the window-energy helper (schema 6) ---
+
+_T0 = datetime(2026, 3, 2, 0, 0, tzinfo=UTC)
+
+
+def _spec() -> BatterySpec:
+    return BatterySpec(
+        capacity_kwh=10.0,
+        min_soc_frac=0.10,
+        max_soc_frac=0.95,
+        bands=(EfficiencyBand(5.0, 0.9, 0.9),),
+    )
+
+
+def _day(plans, socs=None):
+    """Execution section from ``plans`` (kWh) with the start SoC per quarter."""
+    quarters = {}
+    for i, planned in enumerate(plans):
+        slot = _T0 + timedelta(minutes=15 * i)
+        entry = _q(planned, None)
+        entry["quarter_start"] = slot.isoformat()
+        if socs is not None and socs[i] is not None:
+            entry["soc_start_pct"] = socs[i]
+        quarters[slot.strftime("%H:%M")] = entry
+    return {"execution": {"quarters": quarters}}
+
+
+INFEASIBLE = ([-2.0] * 4, [30.0, None, None, None])
+CYCLE = ([-3.0, 3.0, 3.0, -3.0], [50.0, 16.7, 43.7, 70.7])
+
+
+def test_infeasible_day_is_capped_and_raw_is_kept() -> None:
+    row = dr.build_decision_row(
+        "2026-03-02", _day(*INFEASIBLE), None, {"battery_spec": _spec()}
+    )
+    assert row["planned_discharge_kwh"] == 1.8
+    assert row["planned_discharge_raw_kwh"] == 8.0
+    assert row["planned_over_feasible"] is True
+    assert row["planned_basis"] == "rolling_first_row"
+    assert "planned_discharge_kwh" not in row["reasons"]
+
+
+def test_multi_cycle_feasible_day_is_not_capped() -> None:
+    row = dr.build_decision_row(
+        "2026-03-02", _day(*CYCLE), None, {"battery_spec": _spec()}
+    )
+    assert row["planned_charge_kwh"] == row["planned_charge_raw_kwh"] == 6.0
+    assert row["planned_discharge_kwh"] == row["planned_discharge_raw_kwh"] == 6.0
+    assert row["planned_over_feasible"] is False
+
+
+def test_without_soc_or_spec_the_raw_sum_is_kept_and_flagged() -> None:
+    no_soc = dr.build_decision_row(
+        "2026-03-02", _day(INFEASIBLE[0]), None, {"battery_spec": _spec()}
+    )
+    no_spec = dr.build_decision_row("2026-03-02", _day(*INFEASIBLE), None, {})
+    for row in (no_soc, no_spec):
+        assert row["planned_discharge_kwh"] == row["planned_discharge_raw_kwh"] == 8.0
+        assert row["planned_over_feasible"] is None
+        assert row["reasons"]["planned_discharge_kwh"] == dr.REASON_CAP_UNKNOWN
+
+
+def _cycle_sections(prices):
+    quarters = {
+        f"q{i}": {
+            "quarter_start": f"2026-03-02T{i // 4:02d}:{i % 4 * 15:02d}:00+00:00",
+            "price": p,
+        }
+        for i, p in enumerate(prices)
+    }
+    return {**_sections(), dr.SECTION_QUARTER_HISTORY: {"quarters": quarters}}
+
+
+_CYCLE = {
+    "start": "2026-03-02T00:00:00+00:00",
+    "end": "2026-03-02T03:00:00+00:00",
+    "charged_kwh": 2.0,
+    "discharged_kwh": 2.0,
+}
+
+
+def test_unnecessary_cycle_fields_and_error_register_d() -> None:
+    ext = {**EXTERNAL, "cycle_details": [_CYCLE], "cycle_wear_eur_per_dc_kwh": 0.02}
+    row = dr.build_decision_row("2026-03-02", _cycle_sections([0.10] * 8), FINANCE, ext)
+    assert row["unnecessary_cycle_count"] == 1
+    assert row["unnecessary_cycle_kwh"] == 2.0
+    assert row["unnecessary_cycle_eur"] == pytest.approx(0.04)
+    assert row["reasons"]["unnecessary_cycle"] == "no_profitable_discharge"
+    assert row["error_register"]["d"] == {
+        "count": 1,
+        "eur": row["unnecessary_cycle_eur"],
+        "source": "cycle_settlements",
+    }
+    assert row["unnecessary_eur"] is None  # the old field stays no_source
+    assert row["reasons"]["unnecessary_eur"] == "no_source"
+
+
+def test_unnecessary_cycle_profitable_day_registers_zero_count() -> None:
+    ext = {**EXTERNAL, "cycle_details": [_CYCLE], "cycle_wear_eur_per_dc_kwh": 0.02}
+    row = dr.build_decision_row(
+        "2026-03-02", _cycle_sections([0.10] * 4 + [0.40] * 4), FINANCE, ext
+    )
+    assert row["unnecessary_cycle_count"] == 0
+    assert row["error_register"]["d"]["count"] == 0
+
+
+def test_day_without_cycle_data_keeps_no_source() -> None:
+    for ext in (EXTERNAL, {**EXTERNAL, "cycle_details": []}):
+        row = dr.build_decision_row(
+            "2026-03-02", _cycle_sections([0.1] * 8), FINANCE, ext
+        )
+        assert row["unnecessary_cycle_kwh"] is None
+        assert row["reasons"]["unnecessary_cycle_kwh"] == "no_source"
+        assert row["error_register"]["d"]["source"] == "no_source"
+
+
+# --- load_error_drivers (#5127) ---------------------------------------------
+
+
+def test_load_error_drivers_missing_decodes_to_none() -> None:
+    """AC-5: a stored row from before the field decodes with None."""
+    row = _full()
+    row.pop("load_error_drivers", None)
+    assert dr.decode_row(row)["load_error_drivers"] is None
+    assert "load_error_drivers" in dr.FIELDS
+
+
+def test_load_error_drivers_unknown_parts_are_none_with_reason() -> None:
+    """AC-1: unknown parts are None (never 0) with a reason."""
+    ext = {
+        **EXTERNAL,
+        "load_error_drivers": {
+            "error_kwh": 2.0,
+            "actual_kwh": 10.0,
+            "weekday": 2,
+            "holiday": False,
+            "airco_kwh": 1.5,
+        },
+    }
+    row = dr.build_decision_row("2026-03-02", _sections(), FINANCE, ext)
+    drv = row["load_error_drivers"]
+    assert drv["airco_kwh"] == 1.5 and drv["error_kwh"] == 2.0
+    assert drv["ev_kwh"] is None and drv["absent"] is None
+    assert drv["reasons"]["ev_kwh"] == drv["reasons"]["absent"] == "no_source"
+    assert "airco_kwh" not in drv["reasons"]
+    assert dr.decode_row(json.loads(json.dumps(row)))["load_error_drivers"] == drv
+    none = dr.build_decision_row("2026-03-02", _sections(), FINANCE, EXTERNAL)
+    assert none["load_error_drivers"] is None
+
+
+# --- pv_error_day_parts / pv_error_eur (#5129) -------------------------------
+
+_PV_PARTS = {
+    "morning": {"bias_pct": 5.0, "wape_pct": 12.5, "actual_kwh": 1.2, "n": 8},
+    "midday": {"bias_pct": -3.0, "wape_pct": 9.0, "actual_kwh": 4.0, "n": 16},
+}
+_PV_EUR = {"sum_eur": 0.31, "days_with_value": 1, "days_without_value": 0}
+
+
+def test_pv_error_fields_round_trip_with_bounded_keys() -> None:
+    """AC-1: day parts and EUR weight are stored, junk keys are dropped."""
+    ext = {
+        **EXTERNAL,
+        "pv_error_day_parts": {**_PV_PARTS, "night": {"n": 1}},
+        "pv_error_eur": {**_PV_EUR, "junk": 1},
+    }
+    row = dr.build_decision_row("2026-03-02", _sections(), FINANCE, ext)
+    assert set(row["pv_error_day_parts"]) == {"morning", "midday"}
+    assert row["pv_error_day_parts"]["morning"] == _PV_PARTS["morning"]
+    assert row["pv_error_eur"] == _PV_EUR
+    assert "pv_error_day_parts" not in row["reasons"]
+    assert dr.decode_row(json.loads(json.dumps(row)))["pv_error_eur"] == _PV_EUR
+
+
+def test_pv_error_fields_without_source_are_none_with_reason() -> None:
+    """AC-2: no snapshot gives None with no_source."""
+    row = dr.build_decision_row("2026-03-02", _sections(), FINANCE, EXTERNAL)
+    for name in ("pv_error_day_parts", "pv_error_eur"):
+        assert row[name] is None
+        assert row["reasons"][name] == "no_source"
+
+
+def test_pv_error_fields_missing_in_old_row_decode_to_none() -> None:
+    """AC-3: a row from before the change decodes with None."""
+    row = _full()
+    row.pop("pv_error_day_parts", None)
+    row.pop("pv_error_eur", None)
+    out = dr.decode_row(row)
+    assert out["pv_error_day_parts"] is None and out["pv_error_eur"] is None

@@ -26,6 +26,7 @@ from tests.test_managed_reserve_floor_loop import _Hub
 REG = device.BACKUP_RESERVE_WRITE_REGISTER
 WINTER = datetime(2027, 1, 5, 10, 0, tzinfo=UTC)
 SUMMER = datetime(2027, 7, 5, 10, 0, tzinfo=UTC)
+LIVE_SOC: dict[str, float] = {}
 
 
 def _raise(level: float, soc: float | None = None, seconds: float = 3600.0):
@@ -55,6 +56,12 @@ def _wire(entry, hub: _Hub, monkeypatch, *, resolved: float | None, when=WINTER)
         )
     )
     coord._outage_gate_open = lambda: False
+    # #5361 caps a raise at the live SoC at dispatch (the fixture battery sits at
+    # 55 %). The scenarios here state their SoC in the handover, so the live read
+    # follows ``LIVE_SOC`` (default: full, so the cap does not bite).
+    LIVE_SOC.clear()
+    LIVE_SOC["pct"] = 100.0
+    coord._read_soc_percent = lambda: LIVE_SOC["pct"]
     monkeypatch.setattr(coord_mod.dt_util, "now", lambda *a, **k: when)
     return coord
 
@@ -154,6 +161,7 @@ async def test_the_financial_level_is_the_soc_rounded_down(
     hub = _Hub(40)
     coord = _wire(setup_integration, hub, monkeypatch, resolved=40.0)
     coord._financial_reserve_handover = _raise(98.0, soc=97.6)
+    LIVE_SOC["pct"] = 97.6
     await _step(coord)
     assert hub.writes == [(REG, 97)]
 
@@ -164,8 +172,10 @@ async def test_a_held_level_follows_the_soc_down_never_above_it(
     hub = _Hub(40)
     coord = _wire(setup_integration, hub, monkeypatch, resolved=40.0)
     coord._financial_reserve_handover = _raise(98.0, soc=98.4)
+    LIVE_SOC["pct"] = 98.4
     await _step(coord)
     coord._financial_reserve_handover = _raise(98.0, soc=97.6)
+    LIVE_SOC["pct"] = 97.6
     await _step(coord)
     assert hub.writes[0][1] == 98
     assert all(level <= 98 for _, level in hub.writes)

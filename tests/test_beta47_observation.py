@@ -686,6 +686,8 @@ def _shutdown_rig(save_now) -> _Rig:
     rig = _Rig()
     rig.c._capture_open_integration = lambda now: None
     rig.c.store = SimpleNamespace(async_save_now=save_now)
+    # ``__init__`` always sets it; a rig built with ``__new__`` must too.
+    rig.c.plan_execution_hold_store = None
     return rig
 
 

@@ -18,6 +18,10 @@ from homeassistant.util import dt as dt_util
 from ..battery_history import samples_from_records, select_consistent_days
 from ..const import (
     CONF_EMERGENCY_CRITICAL_LOAD_KW,
+    CONF_LEARNING_SKIP_EXTERNAL,
+    CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
+    DEFAULT_LEARNING_SKIP_EXTERNAL,
+    DEFAULT_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
     EMS_STORE_DATA_KEY,
     MAX_BATTERY_POWER_KW,
     SOURCE_OVERRIDE_ALTERNATIVE,
@@ -41,7 +45,10 @@ from ..ems.forecast.battery_learn import (
     merge_windowed,
 )
 from ..ems.forecast.cop_learn import fit_cop, gate_cop
-from ..ems.forecast.device_roles import resolve_device_roles
+from ..ems.forecast.device_roles import (
+    learned_base_subtract_roles,
+    resolve_device_roles,
+)
 from ..ems.forecast.efficiency_resolve import next_last_trusted
 from ..ems.forecast.error_trend import (
     BIAS_EVIDENCE_RETENTION,
@@ -58,6 +65,7 @@ from ..ems.forecast.flex_shadow import (
     flagged_days_summary,
     indicative_eur_block,
     live_vs_shadow,
+    outlier_rule_summary,
     promotion_status,
     shadow_day_row,
     shadow_gate,
@@ -76,11 +84,13 @@ from ..ems.forecast.thermal import DEFAULT_COP_COOLING, DEFAULT_COP_HEATING
 from ..ems.forecast.types import ForecastSeries
 from ..ems.forecast.weather_errors import learn_error_table
 from ..ems.forecast.weather_obs import ObsBuffer
+from ..ems.insight.correction_overlay import effective_row
 from ..ems.insight.counter_side import (
     SOURCE_COUNTERS,
     ac_round_trip,
     classify_counter_side,
 )
+from ..ems.insight.day_history import is_external
 from ..ems_bridge import entry_options
 from ..ems_history import (
     ALIGNMENT_BUFFER_CAP,
@@ -92,6 +102,7 @@ from ..ems_history import (
     ensure_load_basis,
     flex_roles,
     load_basis,
+    profiled_role_means,
     remember_issued,
     role_quarter_means,
     teach_pv_quarter_closed,
@@ -606,11 +617,132 @@ def bias_evidence_block(coord: Any, *, flex: bool) -> dict[str, Any]:
         "sign_convention": BIAS_SIGN_CONVENTION,
         "days": [dict(r) for r in rows],
         "applied": False,
+        "external_quarters": external_skip_block(coord),
     }
     if flex:
         block["status"] = "not_applied_by_design"
         block["route_note"] = "not applied by design (flex route)"
     return block
+
+
+def _trace_learner_overlay(coord: Any, day: date, overlay: Any) -> None:
+    """Shadow trace: the overlaid fields a learner would read for ``day``.
+
+    Used with the option off; the learners keep reading the raw rows.
+    """
+    fields = sorted(f for (d, f) in overlay or () if d == day.isoformat())
+    trace = getattr(coord, "learner_overlay_trace", None)
+    if not isinstance(trace, dict):
+        trace = {}
+        coord.learner_overlay_trace = trace
+    if fields:
+        trace[day.isoformat()] = fields
+    else:
+        trace.pop(day.isoformat(), None)
+
+
+def plan_infeasible_day_skipped(coord: Any, day: date) -> bool:
+    """Whether the learners must skip ``day``: its stored plan was infeasible.
+
+    Only with ``learning_skip_infeasible_plan_days`` on (default off). Reads the
+    decision-day row of ``day`` through the correction overlay (a withdrawn flag
+    never excludes the day); a missing row, a row of schema below 6 or a flag
+    that is not exactly True never excludes the day. With the option off the
+    learners are unchanged and ``coord.learner_overlay_trace`` lists the
+    overlaid days (what would change). Never raises.
+    """
+    try:
+        overlay = getattr(coord, "correction_overlay", None)
+        if not bool(
+            entry_options(coord).get(
+                CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
+                DEFAULT_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
+            )
+        ):
+            _trace_learner_overlay(coord, day, overlay)
+            return False
+        store = getattr(coord, "decision_day_store", None)
+        row = None if store is None else store.get_row(day.isoformat())
+        if not isinstance(row, Mapping):
+            return False
+        row = effective_row(day.isoformat(), row, overlay)
+        schema = row.get("schema")
+        if isinstance(schema, bool) or not isinstance(schema, int) or schema < 6:
+            return False
+        return row.get("planned_over_feasible") is True
+    except Exception as err:
+        _LOGGER.debug("EMS infeasible-plan gate unreadable (%s)", err)
+        return False
+
+
+EXTERNAL_COUNT_RETENTION = 30
+
+
+def external_quarter_count(coord: Any, day: date) -> int:
+    """Number of tagged quarters in the stored execution of ``day``.
+
+    Reads ``evidence_store`` (section ``execution``); never raises, 0 when unknown.
+    """
+    try:
+        store = getattr(coord, "evidence_store", None)
+        record = None if store is None else store.get_day(day.isoformat())
+        section = record.get("execution") if isinstance(record, Mapping) else None
+        quarters = section.get("quarters") if isinstance(section, Mapping) else None
+        if not isinstance(quarters, Mapping):
+            return 0
+        return sum(1 for q in quarters.values() if is_external(q))
+    except Exception as err:
+        _LOGGER.debug("EMS external-quarter count unreadable (%s)", err)
+        return 0
+
+
+def external_day_skipped(coord: Any, day: date) -> bool:
+    """Whether the learners and error statistics must skip ``day``.
+
+    The learners work on whole days, so a day holding at least one tagged quarter
+    is the unit that is skipped. True only with ``learning_skip_external`` on
+    (default off). With the option off the day is only counted as one that would
+    have been skipped (``external_skip_block``); nothing else changes. Never raises.
+    """
+    try:
+        count = external_quarter_count(coord, day)
+        if count <= 0:
+            return False
+        on = bool(
+            entry_options(coord).get(
+                CONF_LEARNING_SKIP_EXTERNAL, DEFAULT_LEARNING_SKIP_EXTERNAL
+            )
+        )
+        days = getattr(coord, "learning_external_days", None)
+        if not isinstance(days, dict):
+            days = coord.learning_external_days = {}
+        days[day.isoformat()] = count
+        for key in sorted(days)[:-EXTERNAL_COUNT_RETENTION]:
+            del days[key]
+        return on
+    except Exception as err:
+        _LOGGER.debug("EMS external-quarter gate unreadable (%s)", err)
+        return False
+
+
+def external_skip_block(coord: Any) -> dict[str, Any]:
+    """Diagnostics: days and quarters skipped (option on) or that would be (off)."""
+    try:
+        on = bool(
+            entry_options(coord).get(
+                CONF_LEARNING_SKIP_EXTERNAL, DEFAULT_LEARNING_SKIP_EXTERNAL
+            )
+        )
+    except Exception:
+        on = False
+    days = getattr(coord, "learning_external_days", None)
+    days = days if isinstance(days, dict) else {}
+    return {
+        "enabled": on,
+        "mode": "skipped" if on else "shadow_would_skip",
+        "days": len(days),
+        "quarters": sum(int(v) for v in days.values()),
+    }
 
 
 def _collect_flex_evidence(coord: Any, day: date) -> None:
@@ -623,6 +755,8 @@ def _collect_flex_evidence(coord: Any, day: date) -> None:
         rows = bias_evidence_days(coord)
         key = day.isoformat()
         if any(r.get("day") == key for r in rows):
+            return
+        if plan_infeasible_day_skipped(coord, day) or external_day_skipped(coord, day):
             return
         evidence = getattr(coord, "evidence_store", None)
         record = None if evidence is None else evidence.get_day(key)
@@ -742,6 +876,7 @@ def flex_shadow_block(
         "promotion_intraday": promotion_status(rows, prefix="intraday_"),
         "promotion_robust": promotion_status(rows, prefix="robust_"),
         "flagged_days": flagged_days_summary(rows),
+        "outlier_rule": outlier_rule_summary(rows),
         "live_vs_shadow": live_vs_shadow(rows),
         "attribution": attribution_summary(rows),
         "sign_convention": (
@@ -785,7 +920,9 @@ def _advance_bias(coord: Any, completed: date, quantities: tuple[str, ...]) -> N
     try:
         evidence = getattr(coord, "evidence_store", None)
         record = None if evidence is None else evidence.get_day(day.isoformat())
-        eligible = forecast_day_eligible((record or {}).get("regret"))
+        eligible = forecast_day_eligible((record or {}).get("regret")) and not (
+            plan_infeasible_day_skipped(coord, day) or external_day_skipped(coord, day)
+        )
     except Exception as err:
         _LOGGER.debug("EMS bias gate unreadable (%s)", err)
     update_bias_correction(coord, day, eligible, quantities)
@@ -798,6 +935,11 @@ def _load_learner(coord: Any) -> BiasCorrectedLoadForecaster:
             state, FixedSeriesForecaster(None)
         )
     return BiasCorrectedLoadForecaster(FixedSeriesForecaster(None))
+
+
+#: Basis of the champion values written from now on (flex roles subtracted on
+#: the legacy-baseline basis: no double airco, typed boiler mean).
+CHAMPION_BASIS_TAG = "flex_v2"
 
 
 def record_issued_champion(coord: Any, issued: Mapping[Any, float], tz: tzinfo) -> None:
@@ -818,7 +960,7 @@ def record_issued_champion(coord: Any, issued: Mapping[Any, float], tz: tzinfo) 
             return
         learner = _load_learner(coord)
         try:
-            flex_means = _flex_slot_means(coord)
+            flex_means = _flex_slot_means(coord, list(issued), tz)
         except Exception as err:
             # Keep recording (old basis) rather than lose the champion.
             _LOGGER.warning(
@@ -841,7 +983,7 @@ def record_issued_champion(coord: Any, issued: Mapping[Any, float], tz: tzinfo) 
             [
                 (
                     key,
-                    _base_part(value, key.astimezone(tz), flex_means)
+                    _base_part(value, key, flex_means)
                     * learner.correction_for(key.astimezone(tz)),
                 )
                 for key, value in issued.items()
@@ -854,21 +996,51 @@ def record_issued_champion(coord: Any, issued: Mapping[Any, float], tz: tzinfo) 
     _record_shadow_base_native(coord, issued, tz)
 
 
-def _flex_slot_means(coord: Any) -> dict[str, Any]:
-    """Quarter-of-day means per classified flexible role; empty without roles."""
-    flex = flex_roles(resolve_device_roles(entry_options(coord)))
+def _flex_slot_means(
+    coord: Any, keys: Iterable[datetime], tz: tzinfo
+) -> dict[str, dict[datetime, float]]:
+    """Per flexible role the mean to subtract per issued quarter; empty without.
+
+    Roles the legacy baseline already removed (``learned_base_subtract_roles``)
+    are left out. The mean is the one the plan add-back uses
+    (``profiled_role_means``: typed boiler mean by day type, flat otherwise;
+    airco flat, no temperature factor).
+    """
+    options = entry_options(coord)
+    flex = frozenset(flex_roles(resolve_device_roles(options)))
+    flex -= set(learned_base_subtract_roles(options))
     if not flex:
         return {}
-    days = learned_days(coord)
-    return {role: role_quarter_means(days, role) for role in sorted(flex)}
+    ordered = list(keys)
+    local = [k.astimezone(tz) for k in ordered]
+    days = [loc.date() for loc in local]
+    slots = [loc.hour * 4 + loc.minute // 15 for loc in local]
+    history = learned_days(coord)
+    holiday_period = (
+        getattr(getattr(coord, "config", None), "holiday_period_day_type", False)
+        is True
+    )
+    return {
+        role: dict(
+            zip(
+                ordered,
+                profiled_role_means(
+                    history, role, days, slots, holiday_period=holiday_period
+                ),
+                strict=True,
+            )
+        )
+        for role in sorted(flex)
+    }
 
 
-def _base_part(value: float, local: datetime, means: Mapping[str, Any]) -> float:
+def _base_part(
+    value: float, key: datetime, means: Mapping[str, Mapping[datetime, float]]
+) -> float:
     """``value`` minus the flexible role means of its quarter, floored at 0."""
     if not means:
         return value
-    slot = local.hour * 4 + local.minute // 15
-    return max(0.0, float(value) - sum(series[slot] for series in means.values()))
+    return max(0.0, float(value) - sum(series[key] for series in means.values()))
 
 
 def _record_shadow_base_native(
@@ -1369,10 +1541,16 @@ def _add_trend_quarter(
         if acc is not None and acc.day < day:
             completed = True
             try:
-                if acc.split or split:
-                    recorded = record_trend_split(error_trend(coord), acc)
+                if external_day_skipped(coord, acc.day):
+                    recorded = False
+                elif acc.split or split:
+                    recorded = record_trend_split(
+                        error_trend(coord), acc, basis=CHAMPION_BASIS_TAG
+                    )
                 else:
-                    recorded = record_champion_trend(error_trend(coord), acc)
+                    recorded = record_champion_trend(
+                        error_trend(coord), acc, basis=CHAMPION_BASIS_TAG
+                    )
                 if recorded:
                     coord.forecast_error_trend.set_active("load", LOAD_CHAMPION_ID)
                     persist_error_trend(coord)
@@ -1417,10 +1595,14 @@ def _score_quarter(
     completed = False
     if acc is None or acc.day != day:
         if acc is not None and acc.day < day:
-            learned = advance_gate(learned, acc)
+            skip_external = external_day_skipped(coord, acc.day)
+            if not skip_external:
+                learned = advance_gate(learned, acc)
             completed = True
             try:
-                if record_trend(error_trend(coord), acc):
+                if not skip_external and record_trend(
+                    error_trend(coord), acc, basis=CHAMPION_BASIS_TAG
+                ):
                     coord.forecast_error_trend.set_active("load", LOAD_CHAMPION_ID)
                     persist_error_trend(coord)
                 _advance_bias(coord, acc.day, ("load",))
@@ -1492,6 +1674,32 @@ def _remember_intraday(
     store[start] = (actual, forecast)
 
 
+#: Quarters kept for ``load_forecast_metric.since_install`` (7 days).
+SINCE_INSTALL_MAX_QUARTERS = 672
+
+
+def _remember_since_install(coord: Any, start: datetime, actual: float) -> None:
+    """Keep ``(champion, actual_base)`` per scored quarter in memory; never raises.
+
+    Called ahead of the flex branch of ``teach_load`` so flex and non-flex
+    installs both fill it. Not persisted; read-only on the scoring state.
+    """
+    try:
+        champion = getattr(coord, "_ems_issued_champion", {}).get(start)
+        if champion is None:
+            return
+        ring = getattr(coord, "_ems_since_install", None)
+        if ring is None:
+            ring = coord._ems_since_install = {}
+        ring[start] = (float(champion), float(actual))
+        while len(ring) > SINCE_INSTALL_MAX_QUARTERS:
+            del ring[min(ring)]
+    except Exception as err:
+        _LOGGER.debug(
+            "since-install ring update failed (%s: %s)", type(err).__name__, err
+        )
+
+
 def teach_load(
     coord: Any,
     result: Any,
@@ -1533,6 +1741,7 @@ def teach_load(
             "EMS load learner update failed (%s: %s)", type(err).__name__, err
         )
         return
+    _remember_since_install(coord, result.start_utc, actual)
     try:
         if flex:
             # Base-load champion into the trend only: no gate, no bias.
@@ -1567,6 +1776,8 @@ def _record_pv_trend(coord: Any, closed: list[tuple[Any, list[float], list[float
         trend = error_trend(coord)
         recorded = False
         for day, actual, forecast in closed:
+            if external_day_skipped(coord, day):
+                continue
             point = tuple(forecast)
             series = ForecastSeries(_EPOCH, _EPOCH, 15, point, point, point)
             recorded |= trend.record("pv", PV_CORRECTION_ID, day, score(series, actual))

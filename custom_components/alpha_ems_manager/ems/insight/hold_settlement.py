@@ -64,6 +64,9 @@ REASON_NO_END_PRICE: Final = "no_end_price"
 REASON_NO_EFFICIENCY: Final = "no_efficiency"
 REASON_NO_WEAR: Final = "no_wear"
 REASON_NO_LEAK_PRICE: Final = "no_price"
+#: Early-end counterfactual reasons (``early_end_reason``).
+REASON_NOT_EARLY: Final = "not_early"
+REASON_NO_PLANNED_END: Final = "no_planned_end"
 #: Why no physical cap was applied (the settlement is then uncapped).
 CAP_NO_WINDOW: Final = "cap_no_window"
 CAP_NO_LOAD: Final = "cap_no_load"
@@ -91,6 +94,10 @@ FIELDS: Final = (
     "missed_hold_kwh",
     "missed_hold_eur_indicative",
     "missed_hold_reason",
+    "planned_end",
+    "actual_end",
+    "early_end_missed_eur",
+    "early_end_reason",
 )
 _DECIMALS: Final = 6
 
@@ -104,6 +111,9 @@ class HoldDecision:
     soc_start_pct: float | None
     soc_end_pct: float | None
     hold_kwh: float | None
+    #: End quarter of the contiguous HOLD run of the issued plan (record only);
+    #: ``None`` when the plan rows were unavailable or the record is older.
+    planned_end: str | None = None
 
 
 @dataclass(frozen=True)
@@ -129,6 +139,11 @@ class HoldSettlement:
     missed_hold_kwh: float | None = None
     missed_hold_eur_indicative: float | None = None
     missed_hold_reason: str | None = None
+    #: Estimate of the EUR missed by ending early: the settlement as if the hold
+    #: had run to ``decision.planned_end``, minus ``settlement_eur`` (same prices,
+    #: wear, efficiency and cap). 0.0 with ``not_early``; ``None`` with a reason.
+    early_end_missed_eur: float | None = None
+    early_end_reason: str | None = None
 
 
 def _num(value: Any) -> float | None:
@@ -189,6 +204,45 @@ def settle_hold(
         round(counter, _DECIMALS),
         round(realised - counter, _DECIMALS),
         settled_kwh=settled,
+    )
+
+
+def with_early_end(
+    settlement: HoldSettlement,
+    quarter_prices: Mapping[str, float],
+    wear_eur_per_dc_kwh: float | None,
+    round_trip_efficiency_percent: float | None,
+) -> HoldSettlement:
+    """``settlement`` with the early-end counterfactual (an estimate, record only).
+
+    The counterfactual re-settles the same hold with ``end_quarter`` moved to
+    ``planned_end`` and the volume capped at the settlement's ``settled_kwh``.
+    """
+    d = settlement.decision
+    if not isinstance(d.planned_end, str):
+        return replace(settlement, early_end_reason=REASON_NO_PLANNED_END)
+    if d.planned_end <= d.end_quarter:
+        return replace(
+            settlement, early_end_missed_eur=0.0, early_end_reason=REASON_NOT_EARLY
+        )
+    if settlement.settlement_eur is None:
+        return replace(
+            settlement, early_end_reason=(settlement.reason or REASON_NO_END_PRICE)
+        )
+    later = settle_hold(
+        replace(d, end_quarter=d.planned_end),
+        quarter_prices,
+        wear_eur_per_dc_kwh,
+        round_trip_efficiency_percent,
+        max_dischargeable_kwh=settlement.settled_kwh,
+    )
+    if later.settlement_eur is None:
+        return replace(settlement, early_end_reason=later.reason)
+    return replace(
+        settlement,
+        early_end_missed_eur=round(
+            later.settlement_eur - settlement.settlement_eur, _DECIMALS
+        ),
     )
 
 
@@ -374,6 +428,14 @@ def encode_settlement(settlement: HoldSettlement) -> dict[str, Any]:
             if settlement.missed_hold_reason is None
             else settlement.missed_hold_reason[:MAX_REASON_CHARS]
         ),
+        "planned_end": d.planned_end,
+        "actual_end": d.end_quarter,
+        "early_end_missed_eur": settlement.early_end_missed_eur,
+        "early_end_reason": (
+            None
+            if settlement.early_end_reason is None
+            else settlement.early_end_reason[:MAX_REASON_CHARS]
+        ),
     }
 
 
@@ -402,7 +464,9 @@ def decode_settlement(raw: Any) -> HoldSettlement | None:
         _num(raw.get("soc_start_pct")),
         _num(raw.get("soc_end_pct")),
         _num(raw.get("hold_kwh")),
+        raw.get("planned_end") if isinstance(raw.get("planned_end"), str) else None,
     )
+    early_reason = raw.get("early_end_reason")
     return HoldSettlement(
         decision,
         _num(raw.get("realised_eur")),
@@ -417,4 +481,6 @@ def decode_settlement(raw: Any) -> HoldSettlement | None:
         _num(raw.get("missed_hold_kwh")) if has_missed else None,
         _num(raw.get("missed_hold_eur_indicative")) if has_missed else None,
         missed_reason[:MAX_REASON_CHARS] if isinstance(missed_reason, str) else None,
+        _num(raw.get("early_end_missed_eur")),
+        early_reason[:MAX_REASON_CHARS] if isinstance(early_reason, str) else None,
     )

@@ -630,3 +630,29 @@ def test_base_quarter_idx_keeps_gaps() -> None:
     assert 0 not in idx and 10 not in idx and 11 not in idx
     assert idx == [i for i in range(96) if i not in {0, 10, 11}]
     assert len(idx) == len(row["base_quarters"])
+
+
+def test_champion_matches_actual_base_when_legacy_is_base_plus_role_means() -> None:
+    """AC-5: legacy = base + exact boiler mean -> champion ~ actual_base."""
+    coord = _prepared(True)
+    _refresh(coord)
+    start = _midnight(DAY)
+    issued = {start + timedelta(minutes=15 * i): 0.4 for i in range(96)}  # 0.3 + 0.1
+    with pytest.MonkeyPatch.context() as mp:
+        # isolate the basis from the learner's bucket scaling
+        mp.setattr(
+            learned_mod.BiasCorrectedLoadForecaster,
+            "correction_for",
+            lambda self, when: 1.0,
+        )
+        learned_mod.record_issued_champion(coord, issued, TZ)
+    for key, value in issued.items():
+        coord._ems_issued_load[key] = value
+        result = SimpleNamespace(start_utc=key, energy_kwh=0.4)
+        learned_mod.teach_load(coord, result, None, False, TZ, ROLE)
+    _close(coord, DAY)
+    (row,) = learned_mod.load_alignment_rows(coord)
+    assert row["actual_base_kwh"] == pytest.approx(96 * 0.3)
+    assert abs(row["champion_kwh"] - row["actual_base_kwh"]) <= (
+        0.02 * row["actual_base_kwh"]
+    )

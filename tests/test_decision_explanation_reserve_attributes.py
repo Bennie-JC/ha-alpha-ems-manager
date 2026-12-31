@@ -60,6 +60,9 @@ def _explain(case, reserve_level):
     runner = SimpleNamespace(
         tariff_assessment=TariffAssessment(True),
         _emergency=SimpleNamespace(reserve_source="configured"),
+        # The decision explanation also records the minutes below the floor.
+        _track_floor_minutes=lambda *a, **k: None,
+        _hold_capture_planned_end=lambda *a, **k: None,
     )
     ems_runner.ShadowRunner._set_decision_explanation(
         runner,

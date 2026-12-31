@@ -604,3 +604,263 @@ async def test_ev_repair_session_over_midnight(hass) -> None:  # AC-9
     assert await _ev_run(_ev_coord(store), stats) == 1
     assert store.get_row(day1)["ev_kwh"] == pytest.approx(20.0)
     assert store.get_row(day2)["ev_kwh"] == 20.0
+
+
+# --- ledger backfill (rows and ledger cover the same days) -------------------
+
+LEDGER_NETS = [1.0 + 0.05 * i for i in range(15)]
+
+
+def _ledger_day(i: int, net: float) -> SimpleNamespace:
+    return SimpleNamespace(
+        date=f"2026-12-{15 + i:02d}",
+        import_saving_eur=net + 0.5,
+        export_gain_eur=0.25,
+        wear_eur=-0.1,
+        soc_adjust_eur=-0.75 - 0.0,
+        total_eur=net,
+        soc_start_kwh=3.0,
+        soc_end_kwh=4.0,
+        stored_value_rate_eur_kwh=0.2,
+        wear_rate_eur_per_dc_kwh=0.05,
+    )
+
+
+def _ledger_coord(store, skip=("2026-12-16",)):
+    from custom_components.alpha_ems_manager.ems.insight.day_history import (
+        FinanceDay,
+        encode_row,
+    )
+
+    days = [_ledger_day(i, n) for i, n in enumerate(LEDGER_NETS)]
+    for d in days:
+        if d.date not in skip:
+            store.put_row(
+                d.date,
+                encode_row(
+                    FinanceDay(
+                        date=d.date, net_result_eur=d.total_eur, data_source="sealed"
+                    )
+                ),
+            )
+    net = SimpleNamespace(sealed_days=lambda: days)
+    return SimpleNamespace(
+        finance_day_store=store, ems_shadow=SimpleNamespace(net_return=net)
+    ), days
+
+
+async def test_ledger_backfill_fills_missing_day(hass) -> None:  # AC-1, AC-3
+    from custom_components.alpha_ems_manager.ems.insight.six_figures import (
+        six_figures,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime.finance_regime import (
+        regime_of,
+    )
+
+    store = await _store(hass)
+    coord, days = _ledger_coord(store)
+    assert len(store.days()) == 14
+    assert fb.backfill_ledger_rows(coord) == 1
+    assert len(store.days()) == 15
+    row = decode_row(store.get_row("2026-12-16"))
+    assert row.data_source == "ledger_backfill"
+    assert row.net_result_eur == pytest.approx(LEDGER_NETS[1])
+    rows = [decode_row(r) for r in store.rows()]
+    assert sum(r.net_result_eur for r in rows) == pytest.approx(
+        sum(d.total_eur for d in days), abs=0.01
+    )
+    lifetime = six_figures(rows, regime_of)["lifetime"]
+    assert lifetime is not None
+    # idempotent, and a measured row is never overwritten
+    assert fb.backfill_ledger_rows(coord) == 0
+    assert decode_row(store.get_row("2026-12-15")).data_source == "sealed"
+
+
+async def test_ledger_backfill_without_ledger_is_noop(hass) -> None:
+    store = await _store(hass)
+    assert fb.backfill_ledger_rows(SimpleNamespace(finance_day_store=store)) == 0
+    assert fb.backfill_ledger_rows(SimpleNamespace(finance_day_store=None)) == 0
+
+
+def _day_shaped_ledger():
+    """Ledger shaped like the 30-12 snapshot: 15 days, 14.805 net, 16-12 extra."""
+    per_day = 14.088 / 14
+    days = []
+    for i in range(15):
+        date_iso = f"2026-12-{15 + i:02d}"
+        net = 0.717 if date_iso == "2026-12-16" else per_day
+        days.append(
+            SimpleNamespace(
+                date=date_iso,
+                import_saving_eur=net + 0.1 - 0.25,
+                export_gain_eur=0.25,
+                wear_eur=-0.1,
+                soc_adjust_eur=0.0,
+                total_eur=net,
+            )
+        )
+    return days
+
+
+async def test_backfill_ledger_net_equals_six_figures_net(hass) -> None:  # AC-3
+    from custom_components.alpha_ems_manager.ems.insight.day_history import (
+        FinanceDay,
+        encode_row,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.six_figures import (
+        six_figures,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime.finance_regime import (
+        regime_of,
+    )
+
+    days = _day_shaped_ledger()
+    ledger_net = sum(d.import_saving_eur + d.export_gain_eur + d.wear_eur for d in days)
+    assert ledger_net == pytest.approx(14.805, abs=1e-9)
+    store = await _store(hass)
+    for d in days:
+        if d.date != "2026-12-16":
+            row = FinanceDay(
+                date=d.date,
+                cash_saving_eur=d.import_saving_eur + d.export_gain_eur,
+                wear_eur=-d.wear_eur,
+                net_result_eur=d.total_eur,
+                data_source="sealed",
+            )
+            store.put_row(d.date, encode_row(row))
+    coord = SimpleNamespace(
+        finance_day_store=store,
+        ems_shadow=SimpleNamespace(
+            net_return=SimpleNamespace(sealed_days=lambda: days)
+        ),
+    )
+
+    def _six_net():
+        rows = [decode_row(r) for r in store.rows()]
+        block = six_figures(rows, regime_of)["lifetime"]
+        return rows, sum(
+            b["net_return_eur"]["value"] for b in block["by_regime"].values()
+        )
+
+    rows, before = _six_net()
+    assert len(rows) == 14 and before == pytest.approx(14.088, abs=1e-6)
+    assert fb.backfill_ledger_rows(coord) == 1
+    rows, after = _six_net()
+    assert len(rows) == 15
+    assert after == pytest.approx(ledger_net, abs=0.01)
+    assert after == pytest.approx(14.805, abs=0.01)
+
+
+def _seal_self(coord, store_days=None):
+    """A coordinator stand-in for ``async_seal_finalizable_days``."""
+    return SimpleNamespace(
+        finance_day_store=coord.finance_day_store,
+        ems_shadow=coord.ems_shadow,
+        store=SimpleNamespace(days={}, schedule_save=lambda: None),
+        history=SimpleNamespace(),
+        _seal_candidates=lambda today, limit: [],
+    )
+
+
+async def test_seal_pass_backfills_on_normal_exit(hass) -> None:  # 21e670f2
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    store = await _store(hass)
+    coord, _days = _ledger_coord(store)
+    me = _seal_self(coord)
+    plan = SimpleNamespace(state=None)
+    assert (
+        await AlphaEmsCoordinator.async_seal_finalizable_days(
+            me, plan, date(2026, 12, 30)
+        )
+        == 0
+    )
+    row = decode_row(store.get_row("2026-12-16"))
+    assert row.data_source == "ledger_backfill"
+
+
+async def test_seal_pass_backfills_on_no_plan_exit(hass) -> None:  # 21e670f2
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    store = await _store(hass)
+    coord, _days = _ledger_coord(store)
+    me = _seal_self(coord)
+    assert (
+        await AlphaEmsCoordinator.async_seal_finalizable_days(
+            me, None, date(2026, 12, 30)
+        )
+        == 0
+    )
+    assert decode_row(store.get_row("2026-12-16")).data_source == "ledger_backfill"
+
+
+async def test_startup_backfill_path_writes_ledger_rows(hass) -> None:
+    """``async_backfill_finance_days`` (the setup task) also backfills."""
+    store = await _store(hass)
+    coord, _days = _ledger_coord(store)
+    coord.hass = _Hass(recorder=False)
+    coord.entry = SimpleNamespace(data={}, options={})
+    written = await _in_loop(coord, _Recorder({}))
+    assert written == 1
+    assert decode_row(store.get_row("2026-12-16")).data_source == "ledger_backfill"
+
+
+async def test_ledger_backfill_malformed_day_does_not_stop_later_days(hass) -> None:
+    """Guard (#5269): one bad ledger day used to abort the whole backfill."""
+    store = await _store(hass)
+    coord, days = _ledger_coord(store, skip=("2026-12-16", "2026-12-18"))
+    bad = SimpleNamespace(date="2026-12-15", total_eur=1.0)  # no cash fields
+    assert store.get_row("2026-12-15") is not None
+    broken = SimpleNamespace(date="2026-12-14", total_eur=1.0)
+    coord.ems_shadow = SimpleNamespace(
+        net_return=SimpleNamespace(sealed_days=lambda: [broken, bad, *days])
+    )
+    assert fb.backfill_ledger_rows(coord) == 2
+    for iso in ("2026-12-16", "2026-12-18"):
+        assert decode_row(store.get_row(iso)).data_source == "ledger_backfill"
+    assert store.get_row("2026-12-14") is None
+
+
+async def test_ledger_backfill_never_overwrites_sealed_row(hass) -> None:  # AC-4
+    store = await _store(hass)
+    coord, days = _ledger_coord(store)
+    before = store.get_row("2026-12-15")
+    days[0].total_eur = 99.0
+    fb.backfill_ledger_rows(coord)
+    assert store.get_row("2026-12-15") == before
+    assert decode_row(before).data_source == "sealed"
+
+
+async def test_refresh_backfills_ledger_day_when_seal_pass_raises(
+    hass, mock_config_entry
+) -> None:  # 21e670f2: real call site in _async_update_data
+    """A raise in the seal pass must not skip the ledger backfill (#5269)."""
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    entry = MockConfigEntry(
+        domain=mock_config_entry.domain,
+        title=mock_config_entry.title,
+        data=mock_config_entry.data,
+        options={},
+        version=mock_config_entry.version,
+        entry_id="seal-raise-entry",
+    )
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coord = entry.runtime_data
+    day = "2026-12-16"
+    assert coord.finance_day_store.get_row(day) is None
+    ledger = (_ledger_day(1, 0.72),)  # 2026-12-16
+    assert ledger[0].date == day
+    boom = RuntimeError("seal pass failed")
+    with (
+        patch.object(coord.ems_shadow.net_return, "sealed_days", lambda: ledger),
+        patch.object(coord, "async_seal_finalizable_days", side_effect=boom),
+        pytest.raises(RuntimeError, match="seal pass failed"),
+    ):
+        await coord._async_update_data()
+    row = decode_row(coord.finance_day_store.get_row(day))
+    assert row.data_source == "ledger_backfill"
+    assert row.net_result_eur == pytest.approx(0.72)

@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **55 sensoren, twee binaire sensoren, één keuze-entiteit, één tijd en twee schakelaars** aan — samen 61 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning) en de bestemmingstoelichting-sensor (alleen met de optie EV-schaduw gezamenlijk)).
+**In één zin:** Alpha EMS maakt **55 sensoren, twee binaire sensoren, één keuze-entiteit en één schakelaar** aan — samen 59 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning) en de bestemmingstoelichting-sensor (alleen met de optie EV-schaduw gezamenlijk)).
 
-<!-- entity-count: 61 -->
+<!-- entity-count: 59 -->
 
 ## Waarom dit belangrijk is
 
@@ -27,9 +27,13 @@ namen worden niet vertaald, omdat Home Assistant de entiteit-ID uit de vertaalde
 afleidt en je anders bij elke taalwissel andere ID's zou krijgen. Wil je nette labels op
 je dashboard, dan maak je die zelf in de kaart.
 
-**3. Alles is een gewone entiteit.** Er zijn geen diagnostische entiteiten. En bij gebrek
+**3. Bijna alles is een gewone entiteit** (de uitzonderingen staan hieronder). En bij gebrek
 aan gegevens worden ze `unknown`, niet `unavailable` — `unavailable` zie je alleen als de
 integratie zelf niet geladen is.
+
+**Categorie Diagnostisch.** Deze 14 interne statussensoren staan in de categorie Diagnostisch, dus Home Assistant toont ze in het onderdeel Diagnostisch van de apparaatpagina: `battery_owner`, `campaign_starts_today`, `control_state`, `ng_plan_horizon`, `ng_plan_net_cost`, `ng_solve_time`, `ng_active_strategy`, `ng_fallback_reason`, `emergency_weather_warnings`, `emergency_interruptions`, `emergency_reserve_cost`, `emergency_sources`, `measured_load_so_far`, `expected_remaining_load`. Er wordt niets verwijderd of hernoemd, en standen en attributen blijven gelijk. Een categorie die je zelf in het entiteitenregister instelt, blijft behouden.
+
+**Standaard uitgeschakeld bij nieuwe installaties (#5322).** Tien van deze technische sensoren worden bij een nieuwe installatie uitgeschakeld aangemaakt: `emergency_weather_warnings`, `emergency_interruptions`, `emergency_reserve_cost`, `emergency_sources`, `measured_load_so_far`, `expected_remaining_load`, `ng_solve_time`, `forecast_error_trend_load`, `forecast_error_trend_pv` en `outage_shadow_decision`. Bestaande installaties houden ze ingeschakeld (Home Assistant past de standaardwaarde alleen toe als een entiteit voor het eerst wordt aangemaakt), en niets leest hun standen, dus dashboard, bewaking en diagnostics merken er niets van. Om er een te zien: Instellingen > Apparaten en diensten > Alpha EMS > entiteiten, zet "uitgeschakelde entiteiten tonen" aan, kies de sensor en schakel hem in.
 
 ---
 
@@ -176,9 +180,18 @@ afrondingsstap. `rounded_write_floor_percent` is die afgeronde vloer, het niveau
 waarboven de waarde wordt gemeten; die komt overeen met `deliverable_energy_ac_kwh` in de
 diagnostics.
 
+Als de reserve-terugmelding van de omvormer vers is en hoger dan die beleidsvloer,
+worden de waarde en `coverage_hours` daarboven gemeten: de **operationele vloer**
+waarop de omvormer echt stopt. Een verouderde terugmelding wordt genegeerd en een
+terugmelding onder de beleidsvloer verlaagt de vloer nooit.
+`operational_floor_percent` is de gebruikte vloer, `operational_floor_source` is
+`readback` of `policy`, en `policy_floor_percent` is de afgeronde schrijfvloer.
+Alleen weergave: planning en uitvoering blijven ongewijzigd.
+
 **Attributen:** `battery_soc_percent`, `capacity_kwh`, `stored_energy_kwh`,
 `resolved_floor_percent` (de vloer die plan en schrijver gebruiken),
-`rounded_write_floor_percent` (de afgeronde vloer die de waarde gebruikt), `effective_min_soc_percent`, `reserve_source`,
+`rounded_write_floor_percent` (de afgeronde vloer van het beleid), `policy_floor_percent`,
+`operational_floor_percent`, `operational_floor_source`, `effective_min_soc_percent`, `reserve_source`,
 `usable_above_resolved_floor_kwh`, `coverage_hours`, `basis`.
 
 ⚠️ **Dit is een bovengrens.** Er wordt één rendementsgetal gebruikt en het eigen
@@ -207,7 +220,7 @@ De vroegere waarden `dp`, `dp_plan` en `dp_ledger` zijn in beta.60 vervallen.
 | `economic_value` | `plan_source`, `basis` (`lp` / `lp_ledger`), `realised_export_value_eur`, `realised_self_consumption_value_eur`, `realised_energy_value_eur` | LP-grootboek |
 | `battery_roi` (entiteit `battery_return`) | `plan_source`, `basis` (`lp` / `lp_ledger`), `lp_sealed_days`, `lp_incomplete_days`, `daily_delta_eur` | LP-grootboek, alleen afgesloten dagen |
 | `minimum_soc_forecast` | `plan_source`, `basis` (`lp` / `lp_plan`), `reason`, `minutes_until` | LP-plan; `reason` is de reden voor de reservegrens van het plan |
-| `lp_plan_series` | `plan_source`, `basis` (`lp` / `lp_plan`), `quarters`, `step_minutes`, `reserve_pct` (reservevloer van het plan, `null` zonder plan), `not_executed_today` (geplande maar niet uitgevoerde kwartieren en kWh-verschil van vandaag, `null` zonder tracegegevens; zie `plan_execution.daily_not_executed`), `plan_vs_executed` (afgesloten kwartieren van vandaag: gelijke lijsten `quarter_start`, `planned_kwh`, `executed_kwh`, maximaal 96, `executed_kwh` `null` zonder meting; nooit opgeslagen; `null` zonder tracegegevens), `battery_kw_sign`, `series_quantities` (wat `battery_kw` batterijvermogen AC, `pv_kw`, `house_load_kw`, `import_kw` en `export_kw` netto netimport en netexport betekenen) | LP-plan, hele horizon |
+| `lp_plan_series` | `plan_source`, `basis` (`lp` / `lp_plan`), `quarters`, `step_minutes`, `reserve_pct` (reservevloer van het plan, `null` zonder plan), `not_executed_today` (geplande maar niet uitgevoerde kwartieren en kWh-verschil van vandaag per richting: `gap_kwh` is het geplande totaal, begrensd vanuit het SoC-pad, min de gemeten energie en niet onder 0, of `null` met `gap_reason` `cap_unknown` als de grens onbekend is; `gap_raw_kwh` houdt het onbegrensde verschil; `null` zonder tracegegevens; zie `plan_execution.daily_not_executed`), `plan_vs_executed` (afgesloten kwartieren van vandaag: gelijke lijsten `quarter_start`, `planned_kwh`, `executed_kwh`, maximaal 96, `executed_kwh` `null` zonder meting; nooit opgeslagen; `null` zonder tracegegevens), `battery_kw_sign`, `series_quantities` (wat `battery_kw` batterijvermogen AC, `pv_kw`, `house_load_kw`, `import_kw` en `export_kw` netto netimport en netexport betekenen) | LP-plan, hele horizon |
 | `expected_house_load_today` | `plan_source`, `basis` (`lp` / `lp_plan`), `lp_house_load_kw`, `lp_house_load_total_kwh` | LP-plan, verbruiksreeks |
 | `expected_house_load_tomorrow` | `plan_source`, `basis` (`lp` / `lp_plan`), `lp_house_load_kw`, `lp_house_load_total_kwh` | LP-plan, verbruiksreeks |
 
@@ -236,6 +249,19 @@ Toelichting:
   plan halverwege een kwartier hervat, dan bevat die rij alleen de energie voor de
   resterende tijd; het getal is dan lager dan het vermogen voor de rest van het kwartier.
   Zonder LP-beslissing voor het kwartier ontbreekt het attribuut.
+- **Actief uitvoeringsdoel gaat voor op de weergave.** Zolang `execution.state` `prepared`
+  of `running` is en de kwartierintentie `grid_charge` of `net_export`, tonen de waarde van
+  `battery_planned_power`, `next_action` en `decision_explanation` dat doel (richting en
+  batterijvermogen met teken, laden positief en export negatief) in plaats van de
+  LP-kwartierrij. Het vermogen komt uit de toegelaten rij van het kwartier, anders uit de
+  grootte van `power.applied_kw` met het teken van de intentie, anders blijft de LP-waarde
+  staan. Op `battery_planned_power` komen de attributen `display_source`
+  (`execution_target`), `target_intent` en `target_power_kw` er alleen bij zolang een doel
+  actief is (na een vroege stop tot het einde van het kwartier); `display_source` is
+  `admitted_plan` als het toegelaten vermogen afwijkt van `planned_power_kw` zonder doel; `planned_power_kw`, `decision` en `plan_source` blijven de LP-rij beschrijven,
+  dus dan kunnen de waarde en `planned_power_kw` verschillen. Elke andere uitvoeringsstatus
+  (idle, armed, stopping, inhibited, unproven) houdt de LP-weergave. Alleen weergave; er
+  wordt niets geschreven.
 - **Teken van `battery_kw`.** In de `quarters` van `lp_plan_series` is `battery_kw`
   positief als de batterij laadt en negatief als ze ontlaadt. Het is de AC-energie van de
   stap (laden min ontladen, kWh) gedeeld door de staplengte in uren. Dezelfde afspraak
@@ -379,8 +405,13 @@ besturing niet stuurt (bijvoorbeeld `battery_mode_not_active`), of `steering` al
 blokkeert.
 
 **Attributen:** `reason` en `next_step` (de voornaamste blokkade, in jouw taal),
-`blocker_count` en `blockers`: alle blokkades, de voornaamste eerst, elk met `code`,
-`component`, `reason` en de concrete `step` die het oplost. Dezelfde lijst staat in de
+`blocker_count` en `blockers`: alle echte blokkades, de voornaamste eerst, elk met
+`code`, `component`, `reason` en de concrete `step` die het oplost. Alleen blokkades
+die het sturen echt tegenhouden tellen mee. `informational` toont in dezelfde vorm wat
+alleen een feit is: een apparaat dat via een optie uit staat, een apparaat in shadow
+of in een goedkeuringstraject, of een planstap die geen batterijcommando vraagt. Deze
+veranderen de status en `blocker_count` nooit, dus een rustig plan toont `steering` en
+0. Dezelfde lijsten staan in de
 diagnose-download onder `steering`. Met de standaardopties is de eerste stap meestal
 "Zet de entiteit Control Mode op Live". De teksten worden bij het starten van de
 integratie geladen, dus een taalwissel zie je na een herstart van de integratie.
@@ -401,13 +432,13 @@ Wanneer het volgende geplande laadblok begint. **Attributen:** `next_start`, `ne
 De laadtoestand die het plan bij vertrek bereikt. Onbekend, niet 0, als de SoC van de auto
 of de accugrootte niet bekend is.
 
-**Onbekend-redenen.** De vier EV-plansensoren (`ev_charge_plan`, `ev_expected_cost`, `ev_expected_soc_at_departure` en `expected_ev_need`) blijven onbekend, nooit 0, en noemen de reden in het attribuut `unavailable_reason`: `not_connected` (er is geen auto verbonden, dus geen EV-plan), `not_planned` (er is een auto verbonden maar voor deze periode is niets gepland) of `ev_shadow_only` (EV draait in de schaduwfase en er is een schaduwtotaal boven 0, dus het live plan bevat geen EV-behoefte; het attribuut `shadow_planned_kwh` bevat dat totaal). `not_configured` betekent dat er geen EV-lader is ingesteld. Zolang de reden `not_connected` is, dragen deze vier sensoren, en `expected_ev_today` en `expected_ev_tomorrow` wanneer ze leeg zijn, ook `applicable: false` en `not_applicable_reason: ev_not_connected`; de status blijft onbekend en de attributen ontbreken zolang er een auto verbonden is.
+**Onbekend-redenen.** De vier EV-plansensoren (`ev_charge_plan`, `ev_expected_cost`, `ev_expected_soc_at_departure` en `expected_ev_need`) blijven onbekend, nooit 0, en noemen de reden in het attribuut `unavailable_reason`: `not_connected` (er is geen auto verbonden, dus geen EV-plan), `not_planned` (er is een auto verbonden maar voor deze periode is niets gepland) of `ev_shadow_only` (EV draait in de schaduwfase en er is een schaduwtotaal boven 0, dus het live plan bevat geen EV-behoefte; het attribuut `shadow_planned_kwh` bevat dat totaal). `not_configured` betekent dat er geen EV-lader is ingesteld. Zolang de reden `not_connected` is, dragen deze vier sensoren, en `expected_ev_today` en `expected_ev_tomorrow` wanneer ze leeg zijn (reden `too_few_sessions`: geen auto en minder dan 3 opgeslagen sessies), ook `applicable: false` en `not_applicable_reason: ev_not_connected`; de status blijft onbekend en de attributen ontbreken zolang er een auto verbonden is.
 
-**Verwachte EV-lading vandaag en morgen.** `expected_ev_today` en `expected_ev_tomorrow` (alleen weergave; niets voedt het live plan) dragen naast `source`, `reason` en `reliability_percent` het attribuut `source_kind`: `plan` (gepland door de EMS), `user_set` (het plan is gemaakt met een handmatige overschrijving van het laaddoel) of `history` (een prognose uit het geleerde laadpatroon van dezelfde weekdag). Met een verbonden auto komt de waarde uit het plan. Zonder auto wordt een verouderd plan genegeerd: een betrouwbaar patroon publiceert nog steeds zijn kWh met `source: pattern`, `source_kind: history` en `reason: reliable_pattern` (geen `applicable: false`); alleen een onbetrouwbaar patroon laat de sensor onbekend met de reden `not_connected` (of `charger_no_data`) en zonder `source_kind`. De dashboardkaart toont de bron als tekst achter de waarde.
+**Verwachte EV-lading vandaag en morgen.** `expected_ev_today` en `expected_ev_tomorrow` (alleen weergave; niets voedt het live plan) dragen naast `source`, `reason` en `reliability_percent` het attribuut `source_kind`: `plan` (gepland door de EMS), `user_set` (het plan is gemaakt met een handmatige overschrijving van het laaddoel) of `history` (een prognose uit het geleerde laadpatroon van dezelfde weekdag). Met een verbonden auto komt de waarde uit het plan. Zonder auto wordt een verouderd plan genegeerd: een betrouwbaar patroon publiceert nog steeds zijn kWh met `source: pattern`, `source_kind: history` en `reason: reliable_pattern` (geen `applicable: false`); is het patroon onbetrouwbaar, dan antwoorden de opgeslagen laadsessies (lage zekerheid): met minstens 3 sessies tonen de sensoren een kWh met `source: sessions`, `source_kind: history`, `reason` `few_sessions_low_confidence` (3 tot 5 sessies) of `session_pattern` (6 of meer), `sessions_used`, `confidence_percent` (`round(100 * sessies / 24)` bij 3 tot 5 sessies, dus 12, 17 en 21) en `day_parts_kwh` (nacht 00-06, ochtend 06-12, middag 12-18, avond 18-24, opgebouwd uit de starturen van de sessies; de delen tellen binnen afronding op tot de status), en geen `applicable: false`. Alleen sessies die vóór zowel de dag als vandaag begonnen tellen mee. Met minder dan 3 sessies blijft de sensor onbekend met de reden `too_few_sessions` (tekst "te weinig sessies") en `sessions_used`, nooit een verzonnen kWh; bij een lader zonder gegevens is het `charger_no_data`. De dashboardkaart toont de bron als tekst achter de waarde.
 
-**Verwacht airco-verbruik vandaag en morgen.** `expected_airco_today` en `expected_airco_tomorrow` (kWh, alleen weergave; niets voedt het live plan) bestaan wanneer de rol `airco` is ingesteld in de optie apparaatrollen of airco-planning aan staat, en werken ook met airco-sturing en airco-planning uit. Vandaag telt de kwartieren vanaf de volgende kwartiergrens tot middernacht, morgen de hele lokale dag (92, 96 of 100 kwartieren). Zit de airco in het plan, dan is de waarde die plancomponent (`source: plan`, nooit plan plus historie). Anders komt de waarde uit de gemeten airco-historie van de laatste 14 afgesloten dagen: `source: history` met het vlakke kwartiergemiddelde, of `source: history_temperature` wanneer een verwarmingshelling, een temperatuurverwachting en geleerde daggemiddelde temperaturen het schalen. Het attribuut `reason` is `insufficient_history` (minder dan 14 dagen, met `sample_days`), `no_temperature_forecast` (vlak gemiddelde, geen temperatuurschaling) of `no_airco_history` (geen gemeten airco-energie: de status is onbekend en `unavailable_reason` is `no_airco_history`). Een falende weerlaag laat de vlakke historiewaarde staan.
+**Verwacht airco-verbruik vandaag en morgen.** `expected_airco_today` en `expected_airco_tomorrow` (kWh, alleen weergave; niets voedt het live plan) bestaan wanneer de rol `airco` is ingesteld in de optie apparaatrollen of airco-planning aan staat, en werken ook met airco-sturing en airco-planning uit. Vandaag telt de kwartieren vanaf de volgende kwartiergrens tot middernacht, morgen de hele lokale dag (92, 96 of 100 kwartieren). Zit de airco in het plan, dan is de waarde die plancomponent (`source: plan`, nooit plan plus historie). Anders komt de waarde uit de gemeten airco-historie van de laatste 14 afgesloten dagen: `source: history` met het vlakke kwartiergemiddelde, of `source: history_temperature` wanneer een verwarmingshelling, een temperatuurverwachting en geleerde daggemiddelde temperaturen het schalen. Het attribuut `reason` is `insufficient_history` (minder dan 14 dagen, met `sample_days`), `no_temperature_forecast` (vlak gemiddelde, geen bruikbare temperatuurcorrectie) of `no_airco_history` (geen gemeten airco-energie: de status is onbekend en `unavailable_reason` is `no_airco_history`). Een falende weerlaag laat de vlakke historiewaarde staan. Elke sensor die een waarde toont (ook met `insufficient_history`) heeft ook `temperature_correction` (`on` of `off`) en `temperature_correction_reason`, die leeg is zolang het `on` is en anders een van `no_weather_entity` (geen weerentiteit ingesteld), `heating_fit_too_few_days` (de verwarmingsfit heeft minder dan 14 bruikbare dagen; `temperature_days` en `temperature_days_required` tonen dan het huidige en het benodigde aantal), `heating_fit_no_slope` (geen verwarmingshelling gevonden) of `no_forecast_available` (de temperatuurverwachting mislukte of is leeg). Deze attributen ontbreken zolang de status onbekend is (`no_airco_history`). Ze beschrijven alleen de situatie: de waarde en het live plan veranderen er niet door.
 
-**Niet aangesloten.** Zolang er geen auto is aangesloten, dragen de zes EV-sensoren hierboven ook `status: not_connected` en een vertaalde `status_text` ("Niet aangesloten"), en `ng_destination_explanation` toont die tekst als status. Levert de lader geen bruikbare gegevens (EV-planweergave met reden `input_problem`), dan dragen de lege sensoren de reden `charger_no_data` (een storing, geen verwachte leegte), `status: no_data` en de tekst "Lader levert geen gegevens". `sensor.alpha_ems_ev_connection_status` (enum: `connected`, `not_connected`, `no_data`) toont dezelfde status op één plek; de sensor bestaat met EV-planning en een EV-lader, en de EV-kaarten op het dashboard tonen `status_text` bij een lege waarde.
+**Niet aangesloten.** Zolang er geen auto is aangesloten, dragen de zes EV-sensoren hierboven ook `status: not_connected` en een vertaalde `status_text` ("Niet aangesloten"), en `ng_destination_explanation` (standaard uitgeschakeld, #5314; `ev_status` en `ev_connection_status` blijven ingeschakeld omdat het dashboard ze leest) toont die tekst als status. Levert de lader geen bruikbare gegevens (EV-planweergave met reden `input_problem`), dan dragen de lege sensoren de reden `charger_no_data` (een storing, geen verwachte leegte), `status: no_data` en de tekst "Lader levert geen gegevens". `sensor.alpha_ems_ev_connection_status` (enum: `connected`, `not_connected`, `no_data`) toont dezelfde status op één plek; de sensor bestaat met EV-planning en een EV-lader, en de EV-kaarten op het dashboard tonen `status_text` bij een lege waarde.
 
 `sensor.alpha_ems_ev_decision_reason` — enum
 
@@ -452,6 +483,8 @@ LP-plan en de geleerde modellen. Geen sensor of dashboardkaart rekent die opnieu
 
 **Stroominvariant.** `expected_house_load_today` (hele dag) = `measured_load_so_far`
 (gemeten, inclusief EV) + `expected_remaining_load` (plan van nu tot middernacht).
+Bij nieuwe installaties staan `measured_load_so_far` en `expected_remaining_load` standaard uitgeschakeld
+(#5322); schakel ze in het entiteitenregister in om de invariant live te zien.
 
 **Definities van het huisverbruik.** Drie sensoren beschrijven het huisverbruik en hebben
 dezelfde scope-attributen (`covers`, `includes`, `excludes`, `flexible_kwh`; de twee
@@ -496,7 +529,7 @@ De PV-energie die het plan verwacht voor de rest van vandaag, opgeteld uit dezel
 
 Alleen aangemaakt als airco-/warmtepompplanning of boilerplanning is ingesteld. De EV-behoeftesensor vraagt een EV-lader en EV-planning (bij uitgeschakelde EV-planning wordt hij niet aangemaakt). Hetzelfde geldt voor `sensor.alpha_ems_expected_ev_charging_today` en `sensor.alpha_ems_expected_ev_charging_tomorrow`: ze worden bij uitgeschakelde EV-planning niet aangemaakt en het gegenereerde dashboard toont dan geen EV-verwachtingskaarten. Staat boilerplanning aan maar kan de boiler niet worden gepland, dan geeft de verwachte-boilersensor de reden in `unavailable_reason`: `invalid_options`, `no_temperature_signal` of `legionella_unreachable` (anders `not_planned`). Het dashboard toont de plankaart alleen als boilerplanning aan staat. De verwachte-boilersensor heeft ook `plan_rows` (per opwarmronde vandaag en morgen: `day`, `start`, `end`, `from_c`, `to_c`, `kwh`, `price_eur_kwh`, `reason` met `sun`, `cheap_hour` of `legionella`; de temperaturen zijn gemodelleerd vanaf de huidige meting) en `actual_kwh_today` (vandaag gemeten boilerenergie; leeg zonder boilerapparaatrol).
 
-**Betrouwbaarheid van het patroon.** `sensor.alpha_ems_expected_ev_charging_today` en `sensor.alpha_ems_expected_ev_charging_tomorrow` zijn onbekend met `unavailable_reason` `pattern_unreliable` tot het geleerde weekdagpatroon betrouwbaar is: minimaal 6 laaddagen van dezelfde weekdag binnen de laatste 56 dagen, met een spreiding van hoogstens 0,35.
+**Betrouwbaarheid van het patroon.** `sensor.alpha_ems_expected_ev_charging_today` en `sensor.alpha_ems_expected_ev_charging_tomorrow` gebruiken het geleerde weekdagpatroon zodra dat betrouwbaar is (anders antwoorden zonder auto de opgeslagen sessies vanaf 3 sessies, zie hierboven; met een verbonden auto blijven ze onbekend met `unavailable_reason` `pattern_unreliable`): minimaal 6 laaddagen van dezelfde weekdag binnen de laatste 56 dagen, met een spreiding van hoogstens 0,35.
 
 `sensor.alpha_ems_boiler_legionella_next` — tijdstip
 
@@ -507,6 +540,8 @@ De volgende wekelijkse legionellarun: de laatste run plus 7 dagen. Aangemaakt bi
 Het verbruik van het hele huis dat vandaag tot nu toe is gemeten, **inclusief EV** (attribuut
 `includes_ev: true`; `base_kwh` en `ev_kwh` geven de verdeling). De EV zit al in de
 huismeter en wordt nooit opgeteld.
+
+**Standaard uitgeschakeld (#5314).** Deze sensor dubbelt `actual_load_so_far`, die ingeschakeld blijft; schakel hem in het entiteitenregister in als je hem nog nodig hebt.
 
 `sensor.alpha_ems_actual_load_so_far` ("Basisverbruik tot nu toe") — kWh
 
@@ -519,6 +554,8 @@ installatie krijgt de entiteit-id `sensor.alpha_ems_base_load_so_far`.
 Wat het plan van nu tot middernacht nog aan verbruik verwacht; nooit negatief.
 `sensor.alpha_ems_expected_house_load_today` is gelijk aan `measured_load_so_far` plus
 `expected_remaining_load`.
+
+Bij nieuwe installaties standaard uitgeschakeld (#5322), net als `measured_load_so_far`; schakel hem in het entiteitenregister in om hem te zien.
 
 `sensor.alpha_ems_expected_net_import` en `sensor.alpha_ems_expected_net_export` — kWh
 
@@ -646,18 +683,6 @@ voor de bronnen en attributen.
 
 ---
 
-## EV-vertrektijd
-
-`time.alpha_ems_ev_departure_time` — de standaard EV-vertrektijd.
-
-Hij spiegelt de optie met dezelfde naam (`ev_departure_time`) en
-schrijft via de optie-update, dus het optieformulier toont de nieuwe waarde en de entry
-herlaadt eenmaal. Ze zitten niet in het aantal sensoren hierboven. Het doel wordt geweigerd
-als het de regel van het formulier breekt (minimum-SoC <= doel <= laadlimiet). Beide zijn configuratie-entiteiten (entiteitscategorie
-`config`); de EV-optiepagina bewerkt dezelfde twee waarden.
-
----
-
 ## EV nu laden (schakelaar)
 
 `switch.alpha_ems_ev_charge_now` — zet een handmatige "nu laden" aan
@@ -673,22 +698,21 @@ schrijft pas als de kabel verbonden is.
 
 ---
 
-## Klimaat-automaatschakelaars
+## Verwijderde configuratie-entiteiten
 
-`switch.alpha_ems_automatic_climate_control` is de centrale schakelaar voor automatische
-klimaatregeling; uit blokkeert elke ruimte. Elke ingestelde ruimte krijgt ook een eigen
-automaatschakelaar (`switch.alpha_ems_<ruimte>_auto_control`, uniek id
-`<entry_id>_room_auto_<room_id>`); uit sluit die ruimte uit en aan heft de uitsluiting weer op.
-Beide worden opgeslagen en blijven na een herstart bewaard, en handmatig gebruik van de airco
-blijft mogelijk. Ze hebben geen effect op het plan voor batterij, boiler of EV. Een ruimte die
-in de opties wordt verwijderd, verliest na het herladen zijn schakelaar. Alleen de centrale
-schakelaar hoort bij de vaste entiteitenset; de ruimteschakelaars hangen af van de ingestelde
-ruimtes. Alle zijn configuratie-entiteiten (entiteitscategorie `config`), geen bediening. Het
-opties-menu heeft een pagina Klimaatautomatisering met dezelfde waarden: een centrale
-schakelaar en een meerkeuzelijst van de ruimtes in automatische regeling. Opslaan werkt de
-lopende status, de opgeslagen status en de schakelaars samen bij en zet nooit live
-airco-regeling aan. Een ruimte zonder naam toont de vriendelijke naam van de airco, anders het
-ruimte-id.
+De instellingen die als configuratie-entiteit dubbel bestonden, staan nu alleen nog in de
+opties. Deze entiteiten bestaan dus niet meer en hun registervermeldingen worden bij de
+volgende start verwijderd:
+
+| Verwijderde entiteit | Uniek id | Waar de instelling nu staat |
+| --- | --- | --- |
+| `switch.alpha_ems_automatic_climate_control` | `<entry_id>_climate_auto` | Opties, pagina Klimaatautomatisering (`climate_central_on`) |
+| `switch.alpha_ems_<ruimte>_auto_control` (één per airco) | `<entry_id>_room_auto_<room_id>` | Opties, pagina Klimaatautomatisering (`climate_excluded_rooms`) |
+| `time.alpha_ems_ev_departure_time` | `<entry_id>_ev_departure_time` | Opties, EV-pagina (`ev_departure_time`) |
+
+Pas dashboards en automatiseringen aan die ze gebruikten. De pagina Klimaatautomatisering
+werkt de lopende en de opgeslagen status samen bij en zet nooit live airco-regeling aan. Een
+handmatige blokkade en de waarnemer blijven ongemoeid.
 
 ---
 
@@ -700,7 +724,7 @@ nooit `0`.
 
 | Sensor | Entiteit | Eenheid | Toelichting |
 |---|---|---|---|
-| Next action | `sensor.alpha_ems_next_action` | — | `charge`, `discharge`, `hold`, `curtail` |
+| Next action | `sensor.alpha_ems_next_action` | — | `charge`, `discharge`, `hold`, `curtail`, `export` (an executing net-export target) |
 | Decision reason | `sensor.alpha_ems_decision_reason` | — | redensleutel; attributen `binding` en de uitlegparameters |
 | Decision explanation | `sensor.alpha_ems_decision_explanation` | — | één zin (NL of EN, volgens de Home Assistant-taal, maximaal 255 tekens) over wat het plan nu doet, met het geschatte eurovoordeel ten opzichte van de batterij ongebruikt laten; toont geen eurobedrag bij onbevestigde tarieven. Een hold noemt precies één eurobedrag (het meerdaagse nettobedrag als die afweging geldt, anders het vasthoudvoordeel) en één alternatief (`discharge_now`, "nu ontladen"); `benefit_eur`, `alternative`, `alternative_cost_eur` en `reasons` (zonder `no_alternative`) tonen datzelfde bedrag en alternatief (alleen weergave; het plan en de schrijfpoorten lezen andere waarden). Een geplande hold die niet wordt uitgevoerd noemt geen bedrag, het alternatief `self_consume` en `benefit_eur` `null`. De state en `text_en`/`text_nl` zijn een korte vorm van hele zinnen (maximaal 255 tekens); `text_full_en` en `text_full_nl` bevatten de volledige uitleg, inclusief notities die de korte vorm liet vallen (alleen weergave). Attributen: `action`, `benefit_eur`, `alternative`, `estimate`, `tariffs_confirmed`, `reasons`, `chosen_cost_eur`, `alternative_cost_eur`, `text_en`, `text_nl`, `text_full_en`, `text_full_nl`, `held_at_reserve`, `executed_action`, `executed_reason`, `planned_action`, `plan_differs` (alleen weergave: wat de kwartierbeslissing echt doet tegenover de `action` van het plan, die ongewijzigd blijft), `purchase_value` (wat de batterij-inhoud oorspronkelijk kostte, alleen weergave; `null`-cijfers met een `reason` als onbekend, zie `purchase_value` in de diagnostics). Zolang de batterij op de noodreserve staat, melden deze sensor, de volgende actie en de volgende geplande actie `hold` in plaats van ontladen (`held_at_reserve` is dan waar). Als de uitvoering een geplande lading weigerde (een kleine bijlading terwijl de reserve op peil is, of inkopen zonder financiële reden), melden de volgende actie en deze sensor `hold`, de economische actie `idle` en noemt de beslisreden de weigering; de ruwe planrij blijft zichtbaar in de attributen `lp_row_action` en `planned_top_up_kwh`. Een geplande hold die niet wordt uitgevoerd (de schrijfpoort weigerde hem, of hij levert niets op en beschermt geen lading) wordt over het hele venster als `self_consume` getoond, ook in de rijen van `lp_plan_series`, met de reden `hold_not_executed_no_benefit` ("vasthouden levert niets op; de batterij dekt het huis"); een waardevolle hold die wordt geschreven blijft `hold`. Het besluit in het attribuut `decision` en in de diagnostics `quarter_decision` toont `self_consume` met dezelfde reden; de uitvoering leest nog steeds het bevroren besluit. Het attribuut `decision` heeft ook `floor_pct` (de afgeronde schrijfvloer in procenten, waar de omvormer stopt) en `floor_basis` (`rounded_write_floor`): `below_reserve` vergelijkt de SoC met die vloer en kan dus boven de beleidsreserve verschijnen (alleen weergave). De diagnostics-sectie `battery_plan.lp_intent` bewaart de oorspronkelijke LP-actie in de extra sleutel `lp_intent_raw` Zolang de live-selector in een herstelpoort na een herstart zit (`lp_gate_pending`, `lp_recovering`, `recovery_timeout`) en de reserve-uitlezing ontbreekt of verouderd is, toont de volgende actie de laatst bekende intentie (anders de LP-rijactie, anders `native`) in plaats van `native`, met `recovery` waar en `recovery_reason` gevuld; anders zijn die `false`/`null`. De volgende actie heeft ook `readback_age_s` (leeftijd van de reserve-uitlezing in seconden, `null` als onbekend). Alleen weergave. |
 | Destination explanation | `sensor.alpha_ems_destination_explanation` | — | de gekozen bestemming van de volgende kWh (`battery`, `boiler`, `ev` of `export`) uit de EV-schaduwberekening; alleen aangemaakt met de optie EV-schaduw gezamenlijk, en onbekend (nooit 0) met de attributen `unavailable_reason` en `unavailable_reason_text` tenzij het schaduwresultaat `ok` is. Attributen: `reason_en`, `reason_nl`, `runner_up`, een waarde per kWh voor elk alternatief (de boilerwaarde is de ongestuurde boilerkosten per kWh van de nieuwste financiële dag, en `null` zonder boilerplanning of een geschikte dag) en de totalen van het schaduwplan; alle velden staan in `docs/ems-ng/DESTINATION_EXPLANATION_FIELDS.md`. Geeft geen melding |
@@ -713,11 +737,11 @@ nooit `0`.
 | Fallback reason | `sensor.alpha_ems_fallback_reason` | — | `unknown` als er geen terugval is |
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | totaal, reset om lokale middernacht |
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | totaal, reset op de eerste van de maand om lokale middernacht; attributes `wear_basis` (`sealed_per_day+current_rate_open_days`: each sealed day keeps its stored wear, only open days use the current wear rate), `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated): the figure is the saving against a house without a battery, not a cash balance, and `soc_adjust_eur` / `soc_revaluation_eur` are a theoretical stored-energy value |
-| Net return this week | `sensor.alpha_ems_net_return_this_week` | EUR | totaal, reset op maandag om lokale middernacht; het gerealiseerde geld (zonder herwaardering van opgeslagen energie, zelfde definitie als de maandsensor) van de afgesloten dagen van de week plus vandaag; attributen `incomplete_minutes`, `soc_revaluation_eur`, `wear_basis` (`sealed_per_day+open_day_cash`), `baseline` (`house_without_battery`) en `basis` (`sealed_days+open_day`) |
-| Net return this year | `sensor.alpha_ems_net_return_this_year` | EUR | totaal, reset op 1 januari om lokale middernacht; het gerealiseerde geld van de afgesloten dagen van het jaar plus vandaag, dezelfde attributen als de weeksensor; afgesloten dagen ouder dan de bewaartermijn zijn niet beschikbaar, de waarde dekt dan minder dagen |
+| Net return this week | `sensor.alpha_ems_net_return_this_week` | EUR | totaal, reset op maandag om lokale middernacht; het gerealiseerde geld (zonder herwaardering van opgeslagen energie, zelfde definitie als de maandsensor) van de afgesloten dagen van de week plus vandaag; attributen `incomplete_minutes`, `soc_revaluation_eur`, `wear_basis` (`sealed_per_day+open_day_cash`), `baseline` (`house_without_battery`) en `basis` (`sealed_days+open_day`); categorie diagnostisch, standaard ingeschakeld |
+| Net return this year | `sensor.alpha_ems_net_return_this_year` | EUR | totaal, reset op 1 januari om lokale middernacht; het gerealiseerde geld van de afgesloten dagen van het jaar plus vandaag, dezelfde attributen als de weeksensor; afgesloten dagen ouder dan de bewaartermijn zijn niet beschikbaar, de waarde dekt dan minder dagen; categorie diagnostisch, standaard ingeschakeld |
 | Start advice | `sensor.alpha_ems_start_advice` | tijdstip | het geadviseerde starttijdstip van een flexibele last; attributen `end`, `cost_eur`, `saving_eur`; niet beschikbaar zonder advies; alleen aangemaakt als een apparaat de rol uitstelbaar heeft |
 | Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | doorvoer gedeeld door tweemaal de geconfigureerde nominale capaciteit (het plan alleen als terugval); een benadering, geen maat voor batterijgezondheid |
-| Forecastfouttrend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-daagse MAE van de actieve voorspeller; attributen bevatten MAE en bias over 24 u / 7 d / 30 d, de weektrend (max 12 weken) en aantallen; onbekend bij te weinig data. De load- en COP-sensor blijven onbekend met `unavailable_reason` `no_challenger_forecast` tot er een challenger-voorspelling is uitgegeven (`comparison_disabled` als de vergelijking bewust uit staat); de PV-sensor blijft onbekend met `no_pv_forecast_issued` tot er een PV-voorspelling is uitgegeven |
+| Forecastfouttrend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-daagse MAE van de actieve voorspeller; attributen bevatten MAE en bias over 24 u / 7 d / 30 d, de weektrend (max 12 weken) en aantallen; onbekend bij te weinig data. Elke dag wordt met een basislabel opgeslagen (oudere dagen zonder label tellen als `legacy`) en de vensters 24 u / 7 d / 30 d gebruiken alleen dagen op de huidige basis (het label van de nieuwste opgeslagen dag); `days_excluded_other_basis` telt de dagen die uit een venster zijn gelaten. De weeklijst wordt niet gefilterd: weekemmers hebben geen basis, dus ze bevat alle bases. De load- en COP-sensor blijven onbekend met `unavailable_reason` `no_challenger_forecast` tot er een challenger-voorspelling is uitgegeven (`comparison_disabled` als de vergelijking bewust uit staat); de PV-sensor blijft onbekend met `no_pv_forecast_issued` tot er een PV-voorspelling is uitgegeven |
 
 De twee netto-rendementsensoren hebben de componenten als attributen: `import_saving_eur`,
 `export_gain_eur`, `wear_eur`, `soc_adjust_eur`, `total_eur`, plus `discharge_dc_kwh` (de DC-ontlading achter `wear_eur`), `throughput_dc_kwh` en `wear_basis_note` (kosten per cyclus gaan uit van een gelijke verdeling tussen laden en ontladen).
@@ -731,6 +755,8 @@ Voor een Lovelace-voorbeeld om te kopiëren, zie [Dashboardvoorbeeld](dashboard.
 ### Economic Value
 
 `sensor.alpha_ems_economic_value` — **EUR**
+
+**Standaard uitgeschakeld (#5314).** Hij dubbelt `net_return_after_wear`, die ingeschakeld blijft; de diagnostics-sleutel `economic_value` is ongewijzigd.
 
 De gerealiseerde nettowaarde van het LP-grootboek: de som van de afgesloten dagen sinds de
 boekhoudstart, hetzelfde cijfer dat `battery_return` deelt door je netto-investering (zie
@@ -793,7 +819,7 @@ vertellen welke dagen zijn meegeteld en welke nog niet, en waarom.
 
 Importbesparing plus exportopbrengst ten opzichte van geen batterij en geen slimme boiler,
 vóór slijtage. Gerealiseerde waarde over de bewaarde afgesloten dagen; zie
-[Financiële definities](../ems-ng/FINANCIAL_DEFINITIONS.md). Attribuut `level` is `realised_cash`, naast `sealed_days` en `period` (ook als `days` en `window`). De vergelijkingsbasis staat in `baseline` (`no_battery`), `wear_included` (`false`) en `stored_value_included` (`false`).
+[Financiële definities](../ems-ng/FINANCIAL_DEFINITIONS.md). Attribuut `level` is `realised_cash`, naast `sealed_days` en `period` (ook als `days` en `window`), plus `sealed_dates` (de ISO-datums die echt zijn opgeteld), `system_total_sum_eur` en `baseline_total_sum_eur` (de twee sommen over die dagen; de sensorwaarde is hun verschil; de basissom is `null` bij de sensor zonder batterij en beide sommen zijn `null` zonder opgeslagen dagen). De vergelijkingsbasis staat in `baseline` (`no_battery`), `wear_included` (`false`) en `stored_value_included` (`false`).
 
 `sensor.alpha_ems_savings_versus_self_consumption` — **EUR**
 
@@ -842,7 +868,7 @@ de prognosegroep hieronder. Die leest alleen de verzegelde historie en nooit de 
 |---|---|---|---|
 | `investment_eur` | gerealiseerd | Het bedrag waartegen de sensor meet; niet ingesteld is `null` | |
 | `realised_net_saving_eur` | gerealiseerd | Cumulatieve verzegelde nettobesparing na slijtage | |
-| `recovered_pct` | gerealiseerd | Terugverdiend deel van de investering | |
+| `recovered_pct` | gerealiseerd | Terugverdiend deel van de investering, afgerond op twee decimalen (de kaart toont dezelfde waarde) | |
 | `annual_return_pct_realised` | gerealiseerd | Gerealiseerde besparing per jaar als percentage van de investering, uit de getelde volledige dagen | |
 | `annual_return_reason` | gerealiseerd | Waarom het jaarrendement `null` is | `insufficient_history` (onder 30 getelde dagen), `no_realised_benefit`, `no_realised_source`, `no_investment_configured`, `battery_investment_not_configured` |
 | `forecast` | prognose | Altijd `true`; markeert de prognosegroep | |
@@ -854,8 +880,8 @@ de prognosegroep hieronder. Die leest alleen de verzegelde historie en nooit de 
 Een bedrag dat niet is ingesteld is onbekend, nooit nul: de waarden blijven `null` met
 `no_investment_configured`. Er wordt geen prijs voor zonnepanelen aangenomen. Het
 batterijbedrag (`battery_investment_eur`) voedt ook de slijtagekosten; de bedragen voor
-zonnepanelen, warmtepomp en boiler zijn alleen rapportage en veranderen geen plan. Staat de optie `battery_investment_require_configured` aan (standaard uit), dan is een niet ingesteld batterijbedrag hier ook onbekend (`battery_investment_not_configured`) in plaats van de standaard 9.750 EUR netto; slijtagekosten en plan houden de standaard. De boiler- en
-warmtepompsensoren tonen `no_realised_source` totdat er een gerealiseerde bron is geregistreerd
+zonnepanelen, warmtepomp en boiler zijn alleen rapportage en veranderen geen plan. Staat de optie `battery_investment_require_configured` aan (standaard uit), dan is een niet ingesteld batterijbedrag hier ook onbekend (`battery_investment_not_configured`) in plaats van de standaard 9.750 EUR netto; slijtagekosten en plan houden de standaard. Zonder gerealiseerde bron zijn de boiler- en
+warmtepompsensoren enum-sensoren met als status de vertaalde tekst "Niet van toepassing (… in schaduwmodus)" (statussleutel `not_applicable_shadow`, in de taal van Home Assistant); ze dragen `status: not_applicable_shadow` en `unavailable_reason: no_realised_source` (met `unavailable_reason_text`) totdat er een gerealiseerde bron is geregistreerd
 (de boiler draait in schaduwmodus); PV toont `no_realised_benefit` alleen totdat er gemeten dagen zijn.
 
 Elke terugverdientijd-sensor, ook het totaal, heeft daarnaast een aparte, duidelijk gemarkeerde
@@ -877,8 +903,8 @@ verwijderd; er komt geen reparatiemelding.
 
 ## Bediening
 
-De bediening bestaat uit de regelmodus en de EV-nu-laden-schakelaar. De klimaatschakelaars, het
-EV-doelladingsniveau en de EV-vertrektijd horen bij de configuratie.
+De bediening bestaat uit de regelmodus en de EV-nu-laden-schakelaar. De klimaatinstellingen, het
+EV-doelladingsniveau en de EV-vertrektijd zijn opties (zie *Verwijderde configuratie-entiteiten*).
 
 ### Control Mode
 

@@ -454,8 +454,14 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "financial_writes_remaining",
         "financial_slots_reserved",
         "financial_charge_slots_reserved",
+        "financial_charge_ahead",
+        "financial_protects_charge",
+        "slot_protection",
+        "day_hold_planned",
+        "financial_plan_slots",
         "write_log_today",
         "financial_write_summary",
+        "unprotected_valuable_hold",
         "financial_target",
         "financial_target_capped",
         "financial_until",
@@ -1412,6 +1418,7 @@ def test_unprotected_holds_are_capped_deduped_and_reset_with_the_day() -> None:
         "reason": "hold_too_short",
         "window_until": "w11",
         "estimated_loss_eur": None,
+        "estimated_loss_reason": "benefit_unknown",
     }
     assert writer._real.hold_skips_today["hold_budget_spent"] == 12
     writer._real.roll("d1")
@@ -2422,6 +2429,38 @@ def test_a_protecting_raise_keeps_the_last_slot_open() -> None:
     assert writer.financial_raise_allowed(True, 0.0) is True
 
 
+# -- #5364: the last plan slot is kept for a day-long hold --------------------
+
+
+def test_slot_protection_refuses_small_raise_then_allows_the_day_hold() -> None:
+    """AC-1: 2 of 3 slots used, a day-long hold planned, a small raise asks."""
+    writer = _slot_writer(2, ahead=True, protects=True)
+    writer.slot_protection = True
+    writer.day_hold_planned = True
+    assert writer.financial_raise_allowed(True, 0.0, meets_day_hold_rule=False) is False
+    assert writer.financial_raise_allowed(True, 0.0, meets_day_hold_rule=True) is True
+    assert writer.financial_raise_allowed(True, 0.0) is True  # default keeps callers
+
+
+def test_slot_protection_off_keeps_the_old_result_and_snapshot() -> None:
+    """AC-2: option off (attributes False), the small raise takes the last slot."""
+    writer = _slot_writer(2, ahead=True, protects=True)
+    before = writer.snapshot()
+    assert writer.financial_raise_allowed(True, 0.0, meets_day_hold_rule=False) is True
+    assert writer.snapshot() == before
+    assert before["slot_protection"] is False
+    assert before["day_hold_planned"] is False
+    writer.slot_protection = True  # option on, but no day-long hold planned
+    assert writer.financial_raise_allowed(True, 0.0, meets_day_hold_rule=False) is True
+
+
+def test_slot_protection_does_not_touch_the_earlier_slots() -> None:
+    writer = _slot_writer(1, ahead=True, protects=True)
+    writer.slot_protection = True
+    writer.day_hold_planned = True
+    assert writer.financial_raise_allowed(False, 0.0, meets_day_hold_rule=False) is True
+
+
 def test_a_spent_generic_cap_refuses_even_a_worthy_hold() -> None:
     writer = _slot_writer(3)
     assert writer.financial_raise_allowed(True, 0.0) is False
@@ -2517,3 +2556,41 @@ def test_financial_hold_level_floors_to_whole_soc_percent(
     """
     assert effective_reserve(None, 100.0, soc) == expected
     assert effective_reserve(30, 100.0, soc) == expected
+
+
+def test_hold_skip_loss_is_never_a_false_zero() -> None:
+    writer = BackupReserveWriter()
+    writer.note_hold_skip("hold_too_short", "a", "d0", 0.0107)
+    writer.note_hold_skip("hold_too_short", "b", "d0", 0.0)
+    writer.note_hold_skip("hold_too_short", "c", "d0", -0.2)
+    writer.note_hold_skip("hold_too_short", "d", "d0", float("nan"))
+    entries = writer.snapshot()["financial_write_summary"]["unprotected_holds"]
+    assert [(e["estimated_loss_eur"], e["estimated_loss_reason"]) for e in entries] == [
+        (0.0107, None),
+        (None, "benefit_not_positive"),
+        (None, "benefit_not_positive"),
+        (None, "benefit_unknown"),
+    ]
+
+
+@pytest.mark.parametrize("charge_ahead", [False, True])
+@pytest.mark.parametrize("protects_charge", [False, True])
+async def test_snapshot_exposes_the_effective_financial_slot_state(
+    hub, armed_constants, charge_ahead, protects_charge
+) -> None:
+    driver = Driver(_writer(hub))
+    await _fin(
+        driver, 20.0, None, charge_ahead=charge_ahead, protects_charge=protects_charge
+    )
+    snap = driver.writer.snapshot()
+    assert snap["financial_charge_ahead"] is charge_ahead
+    assert snap["financial_protects_charge"] is protects_charge
+    assert snap["financial_plan_slots"] == br._financial_plan_slots(
+        charge_ahead, protects_charge
+    )
+    held = charge_ahead and not protects_charge
+    assert snap["financial_plan_slots"] == _OLD_SLOTS - (
+        FINANCIAL_CHARGE_PROTECT_WRITES if held else 0
+    )
+    assert snap["financial_charge_slots_reserved"] == FINANCIAL_CHARGE_PROTECT_WRITES
+    assert snap["financial_slots_reserved"] == FINANCIAL_RESTORE_RESERVED_WRITES

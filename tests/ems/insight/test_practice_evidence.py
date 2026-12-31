@@ -524,3 +524,64 @@ def test_blocks_do_not_change_other_keys():
         assert plain[key] == priced[key]
     assert plain["counts_today"]["planned_discharge_partial"] == 6
     assert len(plain["events"]) == 6
+
+
+def _spec():
+    from custom_components.alpha_ems_manager.ems.assets.battery import (
+        BatterySpec,
+        EfficiencyBand,
+    )
+
+    return BatterySpec(
+        capacity_kwh=10.0,
+        min_soc_frac=0.10,
+        max_soc_frac=0.95,
+        bands=(EfficiencyBand(5.0, 0.9, 0.9),),
+    )
+
+
+def _planned_run(plans, socs):
+    out = []
+    for i, (planned, soc) in enumerate(zip(plans, socs, strict=True)):
+        out.append(
+            _trace(
+                slot_start=f"2026-01-10T{11 + i // 4:02d}:{15 * (i % 4):02d}:00+00:00",
+                planned_action="discharge" if planned < 0 else "charge",
+                planned_battery_kwh=planned,
+                measured_battery_kwh=None,
+                measured_reason="no_samples",
+                soc_start_pct=soc,
+            )
+        )
+    return out
+
+
+def test_block_planned_is_capped_on_the_infeasible_fixture():
+    traces = _planned_run([-2.0] * 4, [30.0, None, None, None])
+    (b,) = pe.build_practice_evidence({}, NOW, traces, None, _spec())[
+        "discharge_blocks"
+    ]
+    assert b["planned_kwh"] == 1.8 and b["planned_raw_kwh"] == 8.0
+    assert b["planned_over_feasible"] is True and b["planned_cap_unknown"] is False
+    assert b["shortfall_kwh"] == 1.8
+
+
+def test_block_is_not_capped_on_a_feasible_run():
+    traces = _planned_run([-1.0] * 4, [60.0, None, None, None])
+    (b,) = pe.build_practice_evidence({}, NOW, traces, None, _spec())[
+        "discharge_blocks"
+    ]
+    assert b["planned_kwh"] == b["planned_raw_kwh"] == 4.0
+    assert b["planned_over_feasible"] is False
+
+
+def test_block_keeps_the_raw_value_without_spec_or_soc():
+    traces = _planned_run([-2.0] * 4, [30.0, None, None, None])
+    (b,) = pe.build_practice_evidence({}, NOW, traces)["discharge_blocks"]
+    assert b["planned_kwh"] == b["planned_raw_kwh"] == 8.0
+    assert b["planned_over_feasible"] is None and b["planned_cap_unknown"] is True
+    no_soc = _planned_run([-2.0] * 4, [None] * 4)
+    (b,) = pe.build_practice_evidence({}, NOW, no_soc, None, _spec())[
+        "discharge_blocks"
+    ]
+    assert b["planned_kwh"] == 8.0 and b["planned_cap_unknown"] is True

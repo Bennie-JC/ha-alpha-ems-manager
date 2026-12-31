@@ -314,6 +314,8 @@
           "allow_battery_export": "Allow selling from the battery",
           "dwell_run_shift": "Shift short charge runs earlier",
           "financial_hold_between_charges": "Hold between charges: write held SoC",
+          "financial_hold_slot_protection": "Keep reserve slots during charge block",
+          "financial_cap_reserve_at_soc": "Cap reserve at the live SoC",
           "named_refusal_no_open_quarter": "Name the refusal when no quarter opens",
           "battery_investment_eur": "Battery investment (gross)",
           "battery_subsidy_eur": "Subsidy received",
@@ -352,6 +354,8 @@
           "allow_battery_export": "Lets the plan sell stored energy to the grid. Off by default. It only sells if the price beats its value to your home.",
           "dwell_run_shift": "A cut charge run may start a quarter earlier to keep its energy. Costs a quarter of earlier charging. Default off.",
           "financial_hold_between_charges": "Write the held SoC during a hold between two charges, not the remembered level. Gates still apply. Default on.",
+          "financial_hold_slot_protection": "Do not trail the SoC with reserve writes between charges; keep slots for a day-long hold. Default on.",
+          "financial_cap_reserve_at_soc": "Lower a financial reserve level to the live SoC when it is written. Default on.",
           "named_refusal_no_open_quarter": "Records quarter_not_opened when a planned grid charge opens no quarter. Diagnostic only. Default on.",
           "battery_investment_eur": "Battery cost in euros before subsidy. Optional. Feeds the wear cost, not the dispatch directly.",
           "battery_subsidy_eur": "Subsidy received, in euros. Subtracted from the investment. Feeds the wear cost, not the dispatch.",
@@ -839,16 +843,25 @@
           "inverter_guards_reserve": "Release hold if inverter guards reserve",
           "hold_value_worthy": "Hold value counts (off by default)",
           "hold_value_cumulative": "Cumulative hold value (off by default)",
+          "financial_hold_hysteresis": "Hold hysteresis (on by default)",
+          "grid_margin_single_count": "Grid margin counted once (off)",
+          "reserve_slot_requires_grid_charge": "Reserve slot needs grid charge (off)",
+          "holiday_period_day_type": "Year-end own day type (off by default)",
+          "export_campaign_min_kwh": "Minimum export campaign kWh (0 = off)",
           "write_budget_constraint": "Write budget in plan (off by default)",
+          "planner_cap_rows_on_achievable_power": "Cap rows on achievable power (on)",
           "quarter_handover_continues": "Quarter hand-over (on by default)",
           "planned_action_follows_model": "Planned action follows the model",
           "quarter_start_same_tick": "Quarter start same tick (off by default)",
           "serialize_control_writes": "Serialize writes (on by default)",
+          "boiler_draw_lp_consistent": "Boiler draw matches LP (on by default)",
           "evening_hold_probe": "Evening hold probe (shadow, off)",
           "planner_variant_shadow": "Planner variants (shadow, off)",
           "regret_gap_tolerant_issued": "Regret: allow plan gaps (default off)",
           "regret_issued_min_coverage": "Regret: minimum plan coverage",
           "learned_base_subtract_airco": "Base load without airco (off)",
+          "learning_skip_infeasible_plan_days": "Skip infeasible-plan days (off)",
+          "learning_skip_external": "Skip external-install quarters (off)",
           "daily_house_load_entity": "Daily house load (validation, optional)",
           "grid_import_energy_entity": "Cumulative grid import counter",
           "grid_export_energy_entity": "Cumulative grid export counter",
@@ -904,16 +917,25 @@
           "inverter_guards_reserve": "Release the EMS reserve hold while the inverter's own backup reserve guards it (armed, fresh read-back equals the target, no mismatch, no write pending). Otherwise, or off, the hold stays.",
           "hold_value_worthy": "Let the value of holding the reserve count when deciding whether a hold may take the last raise slot of the day. The daily write budget, the 15-minute spacing and the flash limits stay as they are.",
           "hold_value_cumulative": "Count the deliverable energy once over the whole hold run, not in every quarter, for the write gate and worthy test. Old and corrected values are always shown side by side.",
+          "financial_hold_hysteresis": "Use a lower exit threshold for the last-slot financial hold, so the hold does not flap around the entry threshold and burn the daily write budget.",
+          "grid_margin_single_count": "Count the grid-charge margin once: a grid-charged kWh carries the grid-charge hurdle only, not also the hold threshold. PV charging keeps the hold threshold. Off keeps the plan exactly as before.",
+          "reserve_slot_requires_grid_charge": "Reserved for the reserve-slot rule: release the last financial reserve-write slot when the plan has no grid-fed charge. Nothing reads this option yet.",
+          "holiday_period_day_type": "Forecast 24 Dec to 1 Jan (incl. 25/26 Dec, 1 Jan) from earlier year-end days. Without learned year-end history the forecast stays as it is.",
+          "export_campaign_min_kwh": "Publish an export campaign only for consecutive export quarters that reach this battery AC energy. Smaller runs are skipped; 0 keeps the old behaviour.",
           "evening_hold_probe": "Shadow only: after each plan, solve the problem four more times (variants) and record the numbers in the diagnostics. Applies nothing. Four extra solves per run.",
           "planner_variant_shadow": "Shadow only: after each plan, solve once per registered variant and record numbers in the diagnostics. Applies nothing. One extra solve per variant.",
+          "planner_cap_rows_on_achievable_power": "On by default. Cap each planned row on the learned power of the SoC the quarter starts at. Reserve and cutoff stay.",
           "write_budget_constraint": "Forbid holds the daily write budget cannot carry out and plan once more (2 solves at most). Reserve floor and inverter cutoff stay.",
           "planned_action_follows_model": "Off by default. A hold that the plan view models as self-consumption with a discharge is recorded as self_consume instead of hold, so the label matches the planned number.",
           "quarter_handover_continues": "When a discharge row ends and the next row also discharges, keep running instead of a quarter_expired stop. Anything else still stops. On by default; off restores the old stop. Inverter cutoff stays.",
           "quarter_start_same_tick": "When a quarter starts and the frozen schedule already holds its row, act on it in the boundary tick instead of waiting for the boundary refresh (about 30 s). Off by default. Inverter cutoff stays.",
           "serialize_control_writes": "Hold back and count a write to a helper while the automation its earlier write started still runs, instead of retriggering it (skipped_overlapping_writes). Inverter cutoff stays.",
+          "boiler_draw_lp_consistent": "Turns measured boiler kWh into the planned draw with the LP's learned heat rate, so the plan stops overestimating. Off restores the reference COP. Inverter cutoff stays.",
           "regret_gap_tolerant_issued": "Report only. Replay the stored issued plan for the day regret with missing quarters held at 0 kWh when enough quarters are stored. Never changes the live plan.",
           "regret_issued_min_coverage": "Share of the 96 quarters that must be stored (0.5-1.0, default 0.8).",
           "learned_base_subtract_airco": "Subtract the airco sub-meter energy from the learned base load, like the EV, once an airco role is set. Off by default: the learned base then still includes the airco. Changes the baseline definition.",
+          "learning_skip_infeasible_plan_days": "When on, learning evidence skips a day whose stored plan was infeasible (planned_over_feasible). Off: every closed day counts. Plan and inverter writes are untouched.",
+          "learning_skip_external": "When on, learners and error statistics skip a day with a restart/install quarter (external_installation). Off: only counted in diagnostics. Plan and writes untouched.",
           "daily_house_load_entity": "Optional cumulative daily total in kWh, used only as an end-of-day cross-check.",
           "grid_import_energy_entity": "A total imported energy counter from the meter itself, in kWh. Optional and read-only; it is used only for the annual netting position. It never influences planning, trading or control.",
           "grid_export_energy_entity": "A total exported energy counter from the meter, in kWh. Optional; only used to audit reported export. It never influences planning, trading or control.",
@@ -1373,6 +1395,7 @@
         "no_period_applied": "No supplier period has been applied yet, so there is no update time to show.",
         "no_airco_history": "No measured airco energy is available yet, so there is no airco expectation.",
         "pattern_unreliable": "The charging history is too short or too irregular to expect a value.",
+        "too_few_sessions": "No car is connected and fewer than 3 charge sessions are stored, so there are too few sessions to expect a value.",
         "first_day_in_progress": "The first day is still in progress, so there is no complete value yet.",
         "sealing_pending": "Finalised days exist, but the net return has not sealed one yet; the next day is sealed after the next day change.",
         "no_challenger_forecast": "No weather-based comparison forecast has been issued yet (the weather model is not ready), so no day can be scored.",
@@ -1899,12 +1922,6 @@
     "switch": {
       "ev_charge_now": {
         "name": "EV charge now"
-      },
-      "climate_auto": {
-        "name": "Automatic climate control"
-      },
-      "room_auto": {
-        "name": "{room} auto control"
       }
     },
     "select": {
@@ -2087,7 +2104,8 @@
           "hold": "Hold",
           "curtail": "Curtail",
           "self_consume": "Self-consume",
-          "native": "Inverter own mode"
+          "native": "Inverter own mode",
+          "export": "Export"
         },
         "state_attributes": {
           "held_at_reserve": {
@@ -2367,13 +2385,19 @@
         "name": "Payback battery"
       },
       "payback_boiler": {
-        "name": "Payback boiler"
+        "name": "Payback boiler",
+        "state": {
+          "not_applicable_shadow": "Not applicable (boiler in shadow)"
+        }
       },
       "payback_pv": {
         "name": "Payback solar panels"
       },
       "payback_heat_pump": {
-        "name": "Payback heat pump"
+        "name": "Payback heat pump",
+        "state": {
+          "not_applicable_shadow": "Not applicable (heat pump in shadow)"
+        }
       },
       "savings_vs_no_battery": {
         "name": "Savings versus no battery (gross, before wear)"
@@ -2531,6 +2555,9 @@
       "emergency_backup_hours": {
         "name": "Emergency backup duration",
         "state_attributes": {
+          "usable_reserve_hours": {
+            "name": "Usable reserve hours"
+          },
           "available_during_outage": {
             "name": "Available during outage"
           }
@@ -2576,11 +2603,6 @@
             "name": "Reason"
           }
         }
-      }
-    },
-    "time": {
-      "ev_departure_time": {
-        "name": "EV departure time"
       }
     }
   },

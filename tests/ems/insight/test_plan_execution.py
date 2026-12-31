@@ -8,6 +8,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from custom_components.alpha_ems_manager.const import MIN_QUARTER_COVERAGE
+from custom_components.alpha_ems_manager.ems.assets.battery import (
+    BatterySpec,
+    EfficiencyBand,
+)
 from custom_components.alpha_ems_manager.ems.insight.battery_flow_meter import (
     BatteryFlowMeter,
     MeasuredQuarter,
@@ -283,6 +287,7 @@ def test_signed_bias_and_summary_keys() -> None:
     summary = trace.summary()
     assert set(summary) == {
         "quarters",
+        "mean_basis",
         "mean_abs_deviation_kwh",
         "mean_signed_bias_kwh",
         "unmeasured_quarters",
@@ -1223,6 +1228,24 @@ def test_planned_vs_ceiling_reports_the_quarter_above_the_ceiling() -> None:
     assert out["measured_kwh"] == 1.7
 
 
+def test_planned_vs_ceiling_counts_published_rows_above_the_band() -> None:
+    # AC-3 (#5232): published rows count like closed ones; a capped plan gives 0.
+    published = [_q(4, -2.0, None, soc=69.2), _q(5, -1.0, None, soc=60.0)]
+    uncapped = pe.planned_vs_ceiling([], lambda _t, _d: 4.0, T0.date(), UTC, published)
+    assert uncapped["quarters_above_ceiling"] == 1
+    assert uncapped["published_rows_checked"] == 2
+    assert uncapped["quarters_observed"] == 0
+    capped = [_q(4, -1.0, None, soc=69.2), _q(5, -1.0, None, soc=60.0)]
+    ok = pe.planned_vs_ceiling([], lambda _t, _d: 4.0, T0.date(), UTC, capped)
+    assert ok["quarters_above_ceiling"] == 0
+    # A published row of a quarter that is already a closed trace counts once.
+    both = pe.planned_vs_ceiling(
+        [_q(4, -2.0, -1.0)], lambda _t, _d: 4.0, T0.date(), UTC, published
+    )
+    assert both["quarters_above_ceiling"] == 1
+    assert both["published_rows_checked"] == 1
+
+
 def test_planned_vs_ceiling_below_the_ceiling_has_no_rows() -> None:
     out = _pvc([_q(0, 1.0), _q(1, -0.5)])
     assert out["quarters_above_ceiling"] == 0
@@ -1363,12 +1386,21 @@ def test_window_leak_unresolved_and_unmeasured_are_never_zero() -> None:
         assert pending.window_leak(*bad).reason == "window_unresolved"
 
 
+_SPEC = BatterySpec(
+    capacity_kwh=10.0,
+    min_soc_frac=0.10,
+    max_soc_frac=0.95,
+    bands=(EfficiencyBand(5.0, 0.9, 0.9),),
+)
+
+
 def _nq(minutes: int, planned: float, measured: float | None) -> QuarterTrace:
     return QuarterTrace(
         slot_start=T0 + timedelta(minutes=15 * minutes),
         planned_battery_kwh=planned,
         measured_battery_kwh=measured,
         samples=15,
+        soc_start_pct=50.0,
     )
 
 
@@ -1379,29 +1411,33 @@ def test_daily_not_executed_splits_directions_and_gaps() -> None:
         _nq(2, -0.8, 0.0),  # discharge, not executed, gap 0.8
         _nq(3, -0.8, -0.7),  # discharge, executed
     ]
-    out = daily_not_executed(traces, T0.date(), UTC)
+    out = daily_not_executed(traces, T0.date(), UTC, _SPEC)
     assert out["charge"] == {
         "planned_quarters": 2,
         "not_executed_quarters": 1,
         "gap_kwh": 0.9,
+        "gap_raw_kwh": 0.9,
+        "gap_reason": None,
     }
     assert out["discharge"] == {
         "planned_quarters": 2,
         "not_executed_quarters": 1,
         "gap_kwh": 0.8,
+        "gap_raw_kwh": 0.8,
+        "gap_reason": None,
     }
     assert out["no_data_quarters"] == 0
 
 
 def test_daily_not_executed_opposite_direction_counts_full_gap() -> None:
-    out = daily_not_executed([_nq(0, 1.0, -0.5)], T0.date(), UTC)
+    out = daily_not_executed([_nq(0, 1.0, -0.5)], T0.date(), UTC, _SPEC)
     assert out["charge"]["not_executed_quarters"] == 1
     assert out["charge"]["gap_kwh"] == 1.0
 
 
 def test_daily_not_executed_fully_executed_day_is_zero() -> None:
     traces = [_nq(0, 1.0, 1.0), _nq(1, -0.5, -0.5)]
-    out = daily_not_executed(traces, T0.date(), UTC)
+    out = daily_not_executed(traces, T0.date(), UTC, _SPEC)
     for key in ("charge", "discharge"):
         assert out[key]["not_executed_quarters"] == 0
         assert out[key]["gap_kwh"] == 0.0
@@ -1415,7 +1451,7 @@ def test_daily_not_executed_no_data_and_tiny_plans_and_other_days() -> None:
         _nq(3, 1.0, 0.0),
         _nq(24 * 4, 1.0, 0.0),  # next day
     ]
-    out = daily_not_executed(traces, T0.date(), UTC)
+    out = daily_not_executed(traces, T0.date(), UTC, _SPEC)
     assert out["no_data_quarters"] == 1
     assert out["charge"]["planned_quarters"] == 1
     assert out["charge"]["not_executed_quarters"] == 1
@@ -1425,7 +1461,10 @@ def test_daily_not_executed_no_data_and_tiny_plans_and_other_days() -> None:
 def test_daily_not_executed_threshold_boundaries() -> None:
     # exactly the minimum counts; exactly the fraction is executed
     out = daily_not_executed(
-        [_nq(0, NOT_EXECUTED_MIN_PLANNED_KWH, 0.0), _nq(1, 1.0, 0.5)], T0.date(), UTC
+        [_nq(0, NOT_EXECUTED_MIN_PLANNED_KWH, 0.0), _nq(1, 1.0, 0.5)],
+        T0.date(),
+        UTC,
+        _SPEC,
     )
     assert out["charge"]["planned_quarters"] == 2
     assert out["charge"]["not_executed_quarters"] == 1
@@ -1658,6 +1697,91 @@ def test_quarter_without_record_has_no_first_action_or_count() -> None:
         assert trace.traces[-1].plan_solve_count is None
 
 
+# -- hold-leak persistence (record-only) -------------------------------------
+
+
+def _persist_trace():
+    trace = _leak()
+    _leak(trace=trace, slot=T0 + timedelta(minutes=15))
+    return trace
+
+
+def _json_round(payload):
+    import json
+
+    return json.loads(json.dumps(payload))
+
+
+def test_leaks_round_trip_through_json_keeps_date_keys() -> None:  # AC-1
+    from datetime import date
+
+    trace = _persist_trace()
+    fresh = PlanExecutionTrace()
+    fresh.restore_leaks(_json_round(trace.export_leaks()))
+    assert fresh.hold_leak() == trace.hold_leak()
+    assert all(type(k) is date for k in fresh._hold_leaks)
+    # The trace ring is not persisted; the measured quarters are given back to
+    # it here as a restarted tracker would see them again.
+    window = (T0.isoformat(), (T0 + 2 * pe.QUARTER).isoformat())
+    for slot in (T0, T0 + pe.QUARTER):
+        fresh.traces.append(_wl_trace(slot))
+        trace.traces.append(_wl_trace(slot))
+    assert fresh.window_leak(*window) == trace.window_leak(*window)  # AC-4
+    assert fresh.window_leak(*window).quarters
+
+
+def test_restore_leaks_ignores_malformed_payloads() -> None:  # AC-2
+    good = _persist_trace().export_leaks()
+    day = T0.date().isoformat()
+    bad = [
+        None,
+        [],
+        "x",
+        {"version": 2, "leaks": good["leaks"]},
+        {"version": 1, "leaks": []},
+        {"version": 1, "leaks": {"not-a-date": good["leaks"][day]}},
+        {"version": 1, "leaks": {day: "nope"}},
+        {"version": 1, "leaks": {day: [1, {"kwh_lost": "x"}, {}]}},
+        {"version": 1, "leaks": {5: []}},
+    ]
+    for payload in bad:
+        fresh = PlanExecutionTrace()
+        fresh.restore_leaks(payload)
+        assert fresh.hold_leak()["days"] == {}
+
+
+def test_restore_leaks_keeps_at_most_hold_days_keep_days() -> None:  # AC-2
+    from datetime import date
+
+    quarter = _persist_trace().export_leaks()["leaks"][T0.date().isoformat()][0]
+    leaks = {
+        date(2030, 2, 1 + i).isoformat(): [dict(quarter)]
+        for i in range(pe.HOLD_DAYS_KEEP + 3)
+    }
+    fresh = PlanExecutionTrace()
+    fresh.restore_leaks({"version": 1, "leaks": leaks})
+    days = sorted(fresh.hold_leak()["days"])
+    assert len(days) == pe.HOLD_DAYS_KEEP
+    assert days[-1] == sorted(leaks)[-1]
+
+
+def test_a_save_is_scheduled_only_when_a_leak_quarter_is_added() -> None:  # AC-5
+    calls: list[int] = []
+    trace = PlanExecutionTrace()
+    trace.on_leak_added = lambda: calls.append(1)
+    _leak(trace=trace, action="hold", soc=(69.0, 69.0), kwh=0.0)  # no loss: no flag
+    assert calls == []
+    _leak(trace=trace, slot=T0 + timedelta(minutes=15))
+    assert calls == [1]
+
+    def boom():
+        raise RuntimeError("save failed")
+
+    trace.on_leak_added = boom
+    _leak(trace=trace, slot=T0 + timedelta(minutes=30))  # never raises
+    assert _flagged(trace) == 2
+
+
 # --- issue #5148: dispatch path recording (diagnostics only)
 def _close_with(note, *, export_kwh=1.0, planned=True):
     trace = PlanExecutionTrace()
@@ -1722,3 +1846,177 @@ def test_direction_gate_literal_matches_the_dispatch_constant() -> None:
     from custom_components.alpha_ems_manager.ems.insight import plan_execution
 
     assert plan_execution._DIRECTION_GATE == DISPATCH_LIMIT_DIRECTION_GATE
+
+
+def _report(
+    state: str = "running",
+    intent: str | None = "net_export",
+    start: datetime = T0,
+    executable: bool = True,
+) -> dict:
+    return {
+        "state": state,
+        "quarter": {"intent": intent},
+        "admitted_plan": {
+            "rows": [
+                {
+                    "start": start.isoformat(),
+                    "end": (start + pe.QUARTER).isoformat(),
+                    "battery_kwh": 0.99,
+                    "executable": executable,
+                }
+            ]
+        },
+    }
+
+
+def _late_replan(admitted: tuple[str, float] | None) -> tuple[_Metered, QuarterTrace]:
+    """First solve exports; the late re-plan re-solves a self-consume row."""
+    trace = _Metered()
+    trace.plan(T0, -0.99, action="export", lp_row_action="export", lp_row_kwh=-0.99)
+    kwargs = {} if admitted is None else {"action": admitted[0]}
+    trace.plan(
+        T0,
+        -0.40 if admitted is None else admitted[1],
+        **({"action": "self_consume"} if admitted is None else kwargs),
+        lp_row_action="self_consume",
+        lp_row_kwh=-0.40,
+    )
+    for m in range(15):
+        trace.sample(T0 + timedelta(minutes=m), 0.0, 3960.0, grid_import_w=0.0)
+    trace.close(T0 + timedelta(minutes=15))
+    return trace, trace.traces[-1]
+
+
+def test_replan_late_in_quarter_keeps_admitted_export_target() -> None:
+    target = pe.admitted_target_for_quarter(_report(), T0)
+    assert target == ("export", -0.99)
+    _, quarter = _late_replan(target)
+    assert quarter.planned_action == "export"
+    assert quarter.planned_battery_kwh == pytest.approx(-0.99)
+    assert quarter.lp_row_action == "self_consume"
+    assert quarter.lp_row_kwh == pytest.approx(-0.40)
+    assert quarter.first_planned_action == "export"
+    assert quarter.plan_solve_count == 2
+
+
+def test_no_admitted_target_records_lp_row() -> None:
+    for report in (
+        _report(state="idle"),
+        _report(state="armed"),
+        _report(state="stopping"),
+        _report(intent="hold"),
+        _report(executable=False),
+        _report(start=T0 + pe.QUARTER),
+        None,
+        {},
+    ):
+        assert pe.admitted_target_for_quarter(report, T0) is None
+    assert pe.admitted_target_for_quarter(_report(intent="grid_charge"), T0) == (
+        "charge",
+        0.99,
+    )
+    _, quarter = _late_replan(None)
+    assert quarter.planned_action == "self_consume"
+    assert quarter.planned_battery_kwh == pytest.approx(-0.40)
+    assert quarter.lp_row_action == "self_consume"
+    assert quarter.lp_row_kwh == pytest.approx(-0.40)
+
+
+def test_admitted_target_changes_planned_vs_measured_totals() -> None:
+    before_trace, before = _late_replan(None)
+    after_trace, after = _late_replan(pe.admitted_target_for_quarter(_report(), T0))
+    assert before.measured_battery_kwh == pytest.approx(-0.99)
+    assert after.measured_battery_kwh == pytest.approx(-0.99)
+    # before: -0.40 planned against -0.99 measured; after: -0.99 against the target
+    assert before.planned_battery_kwh == pytest.approx(-0.40)
+    assert after.planned_battery_kwh == pytest.approx(-0.99)
+    assert before.planned_action == "self_consume"
+    assert after.planned_action == "export"
+    # planned-versus-measured sums (measured minus planned) over the quarter
+    b = before_trace.summary()
+    a = after_trace.summary()
+    assert b["mean_signed_bias_kwh"] == pytest.approx(-0.59)
+    assert b["mean_abs_deviation_kwh"] == pytest.approx(0.59)
+    assert a["mean_signed_bias_kwh"] == pytest.approx(0.0)
+    assert a["mean_abs_deviation_kwh"] == pytest.approx(0.0)
+    # hold-leak evidence: neither plan is a hold, so none is booked either way
+    assert pe.hold_leak_evidence(before.planned_action, before) is None
+    assert pe.hold_leak_evidence(after.planned_action, after) is None
+    assert before.lp_row_action == after.lp_row_action == "self_consume"
+
+
+def _swing(
+    measured: float | None = 0.0, soc: float | None = 30.0
+) -> list[QuarterTrace]:
+    """P-2584 AC-1 fixture: four discharge quarters of -2.0 kWh from 30 % SoC."""
+    return [
+        replace(_nq(i, -2.0, measured), soc_start_pct=soc if i == 0 else None)
+        for i in range(4)
+    ]
+
+
+def _cycle(measured: float) -> list[QuarterTrace]:
+    """P-2584 AC-2 fixture (discharge, charge, charge, discharge), feasible."""
+    plan = [(-3.0, 50.0), (3.0, 16.7), (3.0, 43.7), (-3.0, 70.7)]
+    return [
+        replace(_nq(i, p, measured * (1 if p > 0 else -1)), soc_start_pct=soc)
+        for i, (p, soc) in enumerate(plan)
+    ]
+
+
+def test_not_executed_gap_is_capped_to_the_feasible_maximum() -> None:  # AC-1
+    out = daily_not_executed(_swing(), T0.date(), UTC, _SPEC)
+    assert out["discharge"]["gap_kwh"] == pytest.approx(1.8)
+    assert out["discharge"]["gap_raw_kwh"] == pytest.approx(8.0)
+    assert out["discharge"]["gap_reason"] is None
+
+
+def test_not_executed_gap_without_soc_or_battery_is_unknown() -> None:  # AC-2
+    for spec, soc in ((_SPEC, None), (None, 30.0)):
+        out = daily_not_executed(_swing(soc=soc), T0.date(), UTC, spec)
+        assert out["discharge"]["gap_kwh"] is None
+        assert out["discharge"]["gap_reason"] == "cap_unknown"
+        assert out["discharge"]["gap_raw_kwh"] == pytest.approx(8.0)
+        assert out["charge"]["gap_kwh"] == 0.0  # nothing not executed there
+
+
+def test_not_executed_gap_of_a_feasible_multi_cycle_day_is_unchanged() -> None:  # AC-4
+    out = daily_not_executed(_cycle(0.0), T0.date(), UTC, _SPEC)
+    for key in ("charge", "discharge"):
+        assert out[key]["gap_kwh"] == pytest.approx(6.0)
+        assert out[key]["gap_raw_kwh"] == pytest.approx(6.0)
+
+
+def test_summary_daily_not_executed_uses_the_runner_battery_spec() -> None:  # AC-1
+    trace = PlanExecutionTrace()
+    trace.battery_spec = _SPEC
+    trace._last_day, trace._tz = T0.date(), UTC
+    trace.traces.extend(_swing())
+    summary = trace.summary()
+    assert summary["daily_not_executed"]["discharge"]["gap_kwh"] == pytest.approx(1.8)
+    trace.battery_spec = None
+    assert trace.summary()["daily_not_executed"]["discharge"]["gap_kwh"] is None
+
+
+def test_summary_means_name_their_per_quarter_basis() -> None:  # AC-5
+    trace = PlanExecutionTrace()
+    trace.traces.extend([_nq(0, 1.0, 0.5), _nq(1, 1.0, 1.5)])
+    summary = trace.summary()
+    assert summary["mean_basis"] == "per_quarter"
+    assert summary["mean_abs_deviation_kwh"] == pytest.approx(0.5)
+    assert summary["mean_signed_bias_kwh"] == pytest.approx(0.0)
+
+
+def test_planned_vs_ceiling_caps_the_window_total_and_keeps_raw() -> None:  # AC-6
+    traces = [
+        replace(_nq(i, -2.0, 0.0), soc_start_pct=30.0 if i == 0 else None)
+        for i in range(4)
+    ]
+    ceil = lambda _t, _d: 4.0  # 1.0 kWh per quarter  # noqa: E731
+    out = pe.planned_vs_ceiling(traces, ceil, T0.date(), UTC, spec=_SPEC)
+    assert out["planned_kwh_above_ceiling_raw"] == pytest.approx(8.0)
+    assert out["planned_kwh_above_ceiling"] == pytest.approx(1.8)
+    assert out["excess_kwh"] == pytest.approx(4.0)  # per-quarter figures unchanged
+    nospec = pe.planned_vs_ceiling(traces, ceil, T0.date(), UTC)
+    assert nospec["planned_kwh_above_ceiling"] == pytest.approx(8.0)

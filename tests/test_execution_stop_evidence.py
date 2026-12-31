@@ -55,6 +55,11 @@ STOP_KEYS = {
     "battery_remaining_kwh",
     "grid_remaining_kwh",
     "quarter_objective_kwh",
+    # Trigger evidence every stop entry carries (#5231), ``None`` when unknown.
+    "inhibit_reason",
+    "last_deadman_refresh_at",
+    "last_readback_duration_min",
+    "remaining_objective_kwh",
 }
 #: With ``execution_stop_wait_dispatch_inactive`` on (default since D-0497) the
 #: two-phase stop adds ``cleanup_reason`` (docs/en/diagnostics.md).

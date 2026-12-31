@@ -361,14 +361,19 @@ def cycle(hass: HomeAssistant, hass_storage: dict, mock_config_entry, source_ent
 
 
 async def _real_setup(hass: HomeAssistant, c: Any) -> AlphaEmsCoordinator:
-    if c.entry.disabled_by is not None:
-        # Re-enabling an entry sets it up itself.
-        await hass.config_entries.async_set_disabled_by(c.entry.entry_id, None)
-    else:
-        assert await hass.config_entries.async_setup(c.entry.entry_id)
-    await hass.async_block_till_done()
+    # #5361 caps a raise at the live SoC at dispatch; the fixture battery sits at
+    # 55 %, so the live read is pinned to the 90 % the handovers here state, also
+    # for the refresh that runs inside the setup itself.
+    with patch.object(AlphaEmsCoordinator, "_read_soc_percent", lambda self: 90.0):
+        if c.entry.disabled_by is not None:
+            # Re-enabling an entry sets it up itself.
+            await hass.config_entries.async_set_disabled_by(c.entry.entry_id, None)
+        else:
+            assert await hass.config_entries.async_setup(c.entry.entry_id)
+        await hass.async_block_till_done()
     coord = c.entry.runtime_data
     coord.backup_reserve._settle_s = 0
+    coord._read_soc_percent = lambda: 90.0
     return coord
 
 

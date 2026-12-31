@@ -177,6 +177,8 @@ def test_decision_explanation_head_row_reads_the_option(monkeypatch):
     runner = SimpleNamespace(
         tariff_assessment=TariffAssessment(True),
         _emergency=SimpleNamespace(reserve_source=None),
+        _track_floor_minutes=lambda *a, **k: None,
+        _hold_capture_planned_end=lambda *a, **k: None,
     )
     ems_runner.ShadowRunner._set_decision_explanation(
         runner,

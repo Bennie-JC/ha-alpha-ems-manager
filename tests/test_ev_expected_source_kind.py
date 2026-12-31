@@ -95,12 +95,14 @@ def test_connected_reliable_pattern_is_history_too():
     assert EV_DAY["expected_ev_tomorrow"].attributes_fn(c)["source_kind"] == "history"
 
 
-def test_no_car_unreliable_pattern_is_empty_with_not_connected():
+def test_no_car_unreliable_pattern_is_empty_with_too_few_sessions():
     c = _coordinator(reason="not_connected")
     sensor = EV_DAY["expected_ev_tomorrow"]
     assert sensor.value_fn(c) is None
     attrs = sensor.attributes_fn(c)
-    assert attrs["unavailable_reason"] == "not_connected"
+    assert attrs["unavailable_reason"] == "too_few_sessions"
+    assert "too few sessions" in attrs["unavailable_reason_text"]
+    assert attrs["sessions_used"] == 0
     assert "source_kind" not in attrs
 
 
@@ -118,3 +120,121 @@ def test_stale_plan_without_a_car_never_yields_plan(target_source):
 def test_no_value_has_no_source_kind():
     c = _coordinator()
     assert "source_kind" not in EV_DAY["expected_ev_today"].attributes_fn(c)
+
+
+# --- #5205: no car, unreliable pattern, stored sessions ----------------------
+
+
+def _sessions(n, today=None):
+    today = today or NOW.date()
+    from custom_components.alpha_ems_manager.ems.ev.sessions import (
+        ChargeSession,
+        season_key,
+    )
+
+    out = []
+    for i in range(n):
+        d = today - timedelta(days=2 + 3 * i)
+        start = datetime(d.year, d.month, d.day, 6 + 4 * (i % 3))
+        out.append(
+            ChargeSession(start, d.weekday(), start.hour, 10.0, 7.0, season_key(start))
+        )
+    return out
+
+
+@pytest.mark.parametrize("key", ["expected_ev_today", "expected_ev_tomorrow"])
+@pytest.mark.parametrize(("n", "pct"), [(3, 12), (4, 17), (5, 21)])
+def test_ac1_ac2_no_car_sessions_give_low_confidence_value(key, n, pct):
+    c = _coordinator(reason="not_connected")
+    c.ev_sessions = _sessions(n)
+    sensor = EV_DAY[key]
+    value = sensor.value_fn(c)
+    assert isinstance(value, float) and value >= 0.0
+    attrs = sensor.attributes_fn(c)
+    assert attrs["source"] == "sessions"
+    assert attrs["source_kind"] == "history"
+    assert attrs["reason"] == "few_sessions_low_confidence"
+    assert attrs["sessions_used"] == n
+    assert attrs["confidence_percent"] == pct
+    assert attrs["unavailable_reason"] is None
+    assert "applicable" not in attrs  # AC-8: not marked while a value is shown
+    parts = attrs["day_parts_kwh"]
+    assert set(parts) == {"night", "morning", "afternoon", "evening"}
+    assert sum(parts.values()) == pytest.approx(value, abs=0.01)
+
+
+def test_ac1_ac2_tomorrow_value_is_positive_and_reason_from_six():
+    c = _coordinator(reason="not_connected")
+    c.ev_sessions = _sessions(8)
+    sensor = EV_DAY["expected_ev_tomorrow"]
+    attrs = sensor.attributes_fn(c)
+    assert attrs["reason"] == "session_pattern"
+    assert attrs["confidence_percent"] == 33
+    assert attrs["sessions_used"] == 8
+
+
+def test_ac5_no_car_two_sessions_stay_unknown():
+    c = _coordinator(reason="not_connected")
+    c.ev_sessions = _sessions(2)
+    sensor = EV_DAY["expected_ev_tomorrow"]
+    assert sensor.value_fn(c) is None
+    attrs = sensor.attributes_fn(c)
+    assert attrs["unavailable_reason"] == "too_few_sessions"
+    assert attrs["reason"] == "too_few_sessions"
+    assert attrs["sessions_used"] == 2
+    assert "too few sessions" in attrs["unavailable_reason_text"]
+    assert "not connected" not in attrs["unavailable_reason_text"].lower()
+    assert attrs["applicable"] is False
+
+
+def test_ac6_no_car_reliable_pattern_beats_sessions():
+    c = _coordinator(reason="not_connected", days=_pattern_days())
+    c.ev_sessions = _sessions(4)
+    attrs = EV_DAY["expected_ev_tomorrow"].attributes_fn(c)
+    assert EV_DAY["expected_ev_tomorrow"].value_fn(c) == pytest.approx(10.0)
+    assert attrs["source"] == "pattern"
+    assert "sessions_used" not in attrs
+
+
+def test_ac6_connected_plan_beats_sessions():
+    c = _coordinator(plan=_plan(1))
+    c.ev_sessions = _sessions(4)
+    assert EV_DAY["expected_ev_tomorrow"].value_fn(c) == pytest.approx(8.0)
+    assert EV_DAY["expected_ev_tomorrow"].attributes_fn(c)["source"] == "plan"
+
+
+def test_ac6_connected_unreliable_pattern_ignores_sessions():
+    c = _coordinator()
+    c.ev_sessions = _sessions(4)
+    assert EV_DAY["expected_ev_tomorrow"].value_fn(c) is None
+
+
+def test_ac6_todays_session_never_feeds_tomorrow_in_sensor():
+    c = _coordinator(reason="not_connected")
+    c.ev_sessions = [
+        *_sessions(2),
+        *_sessions(1, today=NOW.date() + timedelta(days=2)),
+    ]
+    sensor = EV_DAY["expected_ev_tomorrow"]
+    assert sensor.value_fn(c) is None
+    assert sensor.attributes_fn(c)["sessions_used"] == 2
+
+
+def test_ac1_tomorrow_value_is_positive_for_a_charging_weekday():
+    from custom_components.alpha_ems_manager.ems.ev.sessions import (
+        ChargeSession,
+        season_key,
+    )
+
+    tomorrow = NOW.date() + timedelta(days=1)
+    c = _coordinator(reason="not_connected")
+    c.ev_sessions = []
+    for i in range(4):
+        d = tomorrow - timedelta(days=7 * (i + 1))
+        start = datetime(d.year, d.month, d.day, 19)
+        c.ev_sessions.append(
+            ChargeSession(start, d.weekday(), 19, 10.0, 7.0, season_key(start))
+        )
+    assert EV_DAY["expected_ev_tomorrow"].value_fn(c) > 0.0
+    parts = EV_DAY["expected_ev_tomorrow"].attributes_fn(c)["day_parts_kwh"]
+    assert parts["evening"] > 0.0 and parts["night"] == 0.0

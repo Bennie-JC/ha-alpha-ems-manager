@@ -107,3 +107,23 @@ def test_shadow_difference_is_recorded_with_the_option_off_and_on() -> None:
         shadow = coord._ems_weather_addback_shadow
         assert sum(shadow.values()) > 0.0
         assert max(shadow.values()) == pytest.approx(ROLE * DAY)
+
+
+@pytest.mark.parametrize("role", ["airco", "deferrable"])
+def test_by_role_shadow_filled_while_series_and_night_plan_stay_unchanged(
+    role,
+) -> None:
+    """Mode: shadow. The per-role shadow is filled; the executed plan is not."""
+    coord, series = _series(role)
+    by_role = coord._ems_weather_addback_shadow_by_role
+    assert max(by_role[role].values()) == pytest.approx(ROLE * DAY)
+    assert sum(by_role["airco" if role == "deferrable" else "deferrable"].values()) == 0
+    assert list(series.p50[:DAY]) == pytest.approx([PRE_CHANGE_QUARTER] * DAY)
+    baseline = build_and_solve(_night_problem(_wear({}).eur_per_dc_kwh))
+    plan, load = _night_plan(series)
+    assert load == pytest.approx([1.0] * 6)
+    assert np.array_equal(plan.charge_ac_kwh, baseline.charge_ac_kwh)
+    assert np.array_equal(plan.discharge_ac_kwh, baseline.discharge_ac_kwh)
+    assert np.array_equal(plan.soc_kwh, baseline.soc_kwh)
+    assert plan.emergency_floor_kwh == baseline.emergency_floor_kwh
+    assert plan.physical_floor_kwh == baseline.physical_floor_kwh

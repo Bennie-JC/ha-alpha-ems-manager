@@ -75,6 +75,11 @@ def charge_band_starts() -> list[float]:
     return [lo for lo, _ in pairwise(CHARGE_BAND_EDGES)]
 
 
+def band_starts() -> list[float]:
+    """Lower SoC edge (percent) of every discharge band, ascending."""
+    return [lo for lo, _ in pairwise(BAND_EDGES)]
+
+
 def is_high_soc_charge_key(key: str | None) -> bool:
     """Whether ``key`` is a charge band starting at or above 90 %."""
     if not key or not key.startswith("charge_"):

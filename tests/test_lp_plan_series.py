@@ -1578,14 +1578,23 @@ def test_not_executed_today_reads_the_trace_ring(monkeypatch):
     now = datetime(2030, 1, 10, 12, 0, tzinfo=UTC)
     monkeypatch.setattr(sensor_module.dt_util, "now", lambda: now)
     traces = [
-        QuarterTrace(now - timedelta(minutes=15 * i), 1.0, 0.0, 15) for i in (1, 2)
+        QuarterTrace(now - timedelta(minutes=15 * i), 1.0, 0.0, 15, soc_start_pct=50.0)
+        for i in (1, 2)
     ]
+    spec = BatterySpec(capacity_kwh=10.0, bands=(EfficiencyBand(5.0, 0.9, 0.9),))
     coord = fake_coordinator(make_view(8))
-    coord.ems_shadow = SimpleNamespace(plan_execution=SimpleNamespace(traces=traces))
+    coord.ems_shadow = SimpleNamespace(
+        plan_execution=SimpleNamespace(traces=traces, battery_spec=spec)
+    )
     block = description().attributes_fn(coord)["not_executed_today"]
     assert block["day"] == "2030-01-10"
     assert block["charge"]["not_executed_quarters"] == 2
     assert block["charge"]["gap_kwh"] == 2.0
+    # No battery known: the cap is unknown, never the raw sum.
+    coord.ems_shadow = SimpleNamespace(plan_execution=SimpleNamespace(traces=traces))
+    block = description().attributes_fn(coord)["not_executed_today"]
+    assert block["charge"]["gap_kwh"] is None
+    assert block["charge"]["gap_reason"] == "cap_unknown"
 
 
 def _pve_coord(monkeypatch, traces):

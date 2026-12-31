@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
-from .battery_flow_allocation import is_reason_only
+from .battery_flow_allocation import ensure_reason, is_reason_only
 from .meter_basis import meter_basis_eur
 from .plan_execution import (
     ACTION_HOLD,
@@ -296,6 +296,8 @@ def history_entry(
         "planned_action": trace.planned_action,
         "first_planned_action": trace.first_planned_action,
         "plan_solve_count": trace.plan_solve_count,
+        "lp_row_action": trace.lp_row_action,
+        "lp_row_kwh": trace.lp_row_kwh,
         "planned_battery_kw": None if planned is None else planned / _QUARTER_H,
         "planned_battery_kwh": planned,
         "price": trace.price,
@@ -358,7 +360,9 @@ def merge_allocation_quarter(
 
     A reason-only record (all four register fields None) never replaces an
     entry that has register figures; a real record replaces a reason-only one.
+    A record with unknown loss and no reason is stored with ``reason_missing``.
     """
+    entry = ensure_reason(entry)
     old = ((existing or {}).get("quarters") or {}).get(key)
     if old is not None and is_reason_only(entry) and not is_reason_only(old):
         return merge_quarter(existing, key, old)
@@ -396,6 +400,8 @@ def no_trace_history_entry(
         "planned_action": None,
         "first_planned_action": None,
         "plan_solve_count": None,
+        "lp_row_action": None,
+        "lp_row_kwh": None,
         "planned_battery_kw": None,
         "planned_battery_kwh": None,
         "price": None,

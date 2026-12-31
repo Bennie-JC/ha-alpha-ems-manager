@@ -328,3 +328,73 @@ def test_ac2_shape_of_the_29_12_run_with_generic_numbers() -> None:
     corrected = hold_run_value_cumulative_eur(problem, plan)
     assert corrected <= 0.20
     assert _old_sum(problem, plan) > 1.0
+
+
+def _falling_soc_run():
+    # SoC falls over the run (discharge between holds): the first quarter's
+    # budget (4.0 - 1.0) * 0.9 = 2.7 kWh exceeds later own caps. Before the fix
+    # corrected (1.0 * 0.2 * 3) exceeded old (cap 0.9 kWh in the later ones).
+    problem = _problem([0.20, 0.20, 0.20, 0.40])
+    plan = _plan(
+        [
+            _step(0, imp=1.0, soc=4.0),
+            _step(1, imp=1.0, soc=1.5),
+            _step(2, imp=1.0, soc=1.5),
+            _step(3, imp=0.0, soc=1.5, dis=1.0),
+        ]
+    )
+    return problem, plan
+
+
+def _rising_floor_run():
+    problem = _problem([0.20, 0.20, 0.40], floor=[0.1, 0.4, 0.4])
+    plan = _plan([_step(0), _step(1), _step(2, imp=0.0, dis=1.0)])
+    return problem, plan
+
+
+def _flat_run():
+    problem = _problem([0.20] * 6 + [0.40])
+    plan = _plan([_step(i) for i in range(6)] + [_step(6, imp=0.0, dis=1.0)])
+    return problem, plan
+
+
+def _mixed_spread_run():
+    problem = _problem([0.30, 0.10, 0.25, 0.40])
+    plan = _plan(
+        [
+            _step(0, imp=0.9, soc=2.0),
+            _step(1, imp=0.9, soc=1.6),
+            _step(2, imp=0.5, soc=2.0),
+            _step(3, imp=0.0, soc=2.0, dis=1.0),
+        ]
+    )
+    return problem, plan
+
+
+@pytest.mark.parametrize(
+    "build",
+    [_falling_soc_run, _rising_floor_run, _flat_run, _mixed_spread_run],
+)
+def test_corrected_never_exceeds_old_for_the_same_quarters(build) -> None:
+    problem, plan = build()
+    corrected = hold_run_value_cumulative_eur(problem, plan)
+    old = _old_sum(problem, plan)
+    assert corrected is not None
+    assert corrected <= old + 1e-9
+
+
+def test_corrected_equals_old_when_nothing_binds() -> None:
+    problem = _problem([0.20, 0.20, 0.35])
+    plan = _plan([_step(0, imp=0.5), _step(1, imp=0.5), _step(2, imp=0.0, dis=1.0)])
+    assert hold_run_value_cumulative_eur(problem, plan) == pytest.approx(
+        _old_sum(problem, plan)
+    )
+
+
+def test_falling_soc_run_was_corrected_above_old_cause_is_budget_basis() -> None:
+    problem, plan = _falling_soc_run()
+    # Old: 1.0*0.2 + 0.9*0.2 (own cap (1.5-1)*0.9=0.45 -> 0.45*0.2 twice).
+    assert _old_sum(problem, plan) == pytest.approx(0.2 * 1.0 + 2 * 0.45 * 0.2)
+    assert hold_run_value_cumulative_eur(problem, plan) == pytest.approx(
+        0.2 * 1.0 + 2 * 0.45 * 0.2
+    )

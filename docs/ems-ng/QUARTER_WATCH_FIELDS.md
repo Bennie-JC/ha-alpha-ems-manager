@@ -108,13 +108,15 @@ separate and unchanged.
 | --- | --- | --- |
 | `quarters` | list | The rows below. |
 | `limit` | rows | The bound on `quarters` (96). |
+| `field_notes` | object | `planned_battery_kwh`: rolling per quarter, do not sum, basis ac. |
+| `window_totals` | object | `quarters`, `planned_sum_kwh`, `measured_sum_kwh`, `quarters_without_value`, `planned_sum_not_a_plan` (null with `capacity_reason` when the capacity is unknown). |
 | `quarters[].quarter_start` | ISO UTC | Start of the quarter. |
 | `quarters[].planned_action` | text | The plan row's action; null when not supplied. |
 | `quarters[].planned_battery_kw` | kW | `planned_battery_kwh / 0.25`, charge positive. |
-| `quarters[].planned_battery_kwh` | kWh | Planned battery AC energy of the quarter, charge positive. |
+| `quarters[].planned_battery_kwh` | kWh | Planned battery AC energy of the quarter (LP `charge_ac_kwh` / `discharge_ac_kwh` via `translate.py:_row`), charge positive. It is the first plan row of the plan in force at that quarter: a rolling value, never sum it across quarters. |
 | `quarters[].price` | EUR/kWh | Import price used for the quarter; null when unknown. |
 | `quarters[].measured_battery_kw` | kW | Battery power of the quarter from `BatteryFlowMeter` (net energy / 0.25), charge positive; null when unmeasured. Never an instant-sample mean and never held forward. |
-| `quarters[].measured_battery_kwh` | kWh | Measured battery AC energy (charge minus discharge) from `BatteryFlowMeter`; null when unmeasured. |
+| `quarters[].measured_battery_kwh` | kWh | Measured battery DC energy at the battery terminals (charge minus discharge) from `BatteryFlowMeter`; null when unmeasured. |
 | `quarters[].measured_source` | text | `counter` when both optional battery energy counters are configured and give a valid delta between the quarter boundaries (preferred); `integrated` when the values are the flow meter's integrated quarter; null when unmeasured. |
 | `quarters[].counter_reason` | text | Why a configured counter delta was not used and the integrated value was taken instead: `counter_reset` (negative delta) or `counter_missing` (a counter unavailable or no boundary reading); null otherwise and when no counters are configured. |
 | `quarters[].measured_reason` | text | Why the measured values are null: `no_meter` (no flow meter), `no_samples` (the meter still holds no closed quarter `MAX_SAMPLE_GAP_SECONDS` after the quarter end) or `low_coverage` (coverage below `MIN_QUARTER_COVERAGE`, for example after a gap over 300 s); null when measured. |

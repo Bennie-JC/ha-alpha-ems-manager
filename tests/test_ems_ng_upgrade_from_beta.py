@@ -217,6 +217,11 @@ async def test_full_setup_keeps_entities_and_learned_data(
                 "time",
             )
         )
+        if registry.async_get(entity_id).disabled_by is not None:
+            # Disabled by default (duplicate sensors #5314, technical sensors):
+            # kept in the registry (asserted above), without a state.
+            assert hass.states.get(entity_id) is None
+            continue
         assert hass.states.get(entity_id) is not None
     ours = {
         e.unique_id
@@ -343,7 +348,13 @@ def _assert_downgrade_safe(
     assert (entry.version, entry.minor_version) == (2, CONFIG_ENTRY_MINOR_VERSION)
     # The control select writes the single control mode once at startup, and a
     # fresh entry maps to ``off`` (never toward ``active``). Nothing else moves.
-    assert dict(entry.options) == {**options_before, CONF_CONTROL_MODE: "off"}
+    # The climate options are filled from the (empty) room store by setup (#5303).
+    assert dict(entry.options) == {
+        **options_before,
+        CONF_CONTROL_MODE: "off",
+        "climate_central_on": True,
+        "climate_excluded_rooms": [],
+    }
     assert json.dumps(storage[ems_key], sort_keys=True) == raw_before
 
 

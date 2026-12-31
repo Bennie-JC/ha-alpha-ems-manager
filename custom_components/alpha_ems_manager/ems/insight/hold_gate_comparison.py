@@ -33,6 +33,13 @@ DRIVER_OLD: Final = "old"
 DRIVER_NEW: Final = "new"
 DRIVER_NONE: Final = "none"
 
+OUTCOME_WRITTEN: Final = "written"
+OUTCOME_REFUSED: Final = "refused"
+OUTCOME_SKIPPED: Final = "skipped"
+OUTCOME_NO_WRITE_NEEDED: Final = "no_write_needed"
+#: Rows of these outcomes are not an opened hold: samples never fill them.
+_NOT_OPENED: Final = (OUTCOME_REFUSED, OUTCOME_NO_WRITE_NEEDED)
+
 
 def _num(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
@@ -77,8 +84,14 @@ def make_decision(
     protects: bool,
     actual_write: bool,
     window_key: str,
+    outcome: str | None = None,
+    reason: str | None = None,
 ) -> dict[str, Any]:
     """One hold-gate decision under both rules.
+
+    ``outcome`` is ``written``, ``refused``, ``skipped`` or ``no_write_needed``
+    (``None`` derives ``written``/``skipped`` from ``actual_write``); ``reason``
+    is the gate's skip or refusal code, else ``None``.
 
     ``driver`` names the rule that drove the actual write: ``none`` when nothing
     was written, ``old`` when the old rule would have written too, ``new`` when
@@ -104,6 +117,8 @@ def make_decision(
         "new": new,
         "differs": old["write"] != new["write"] or old["worthy"] != new["worthy"],
         "driver": driver,
+        "outcome": outcome or (OUTCOME_WRITTEN if actual_write else OUTCOME_SKIPPED),
+        "reason": reason,
         "reserve_readback_pct": None,
         "discharge_w_max": None,
         "soc_pct_min": None,
@@ -213,6 +228,18 @@ def fold_decision(record: dict[str, Any], decision: dict[str, Any]) -> dict[str,
     return out
 
 
+def is_repeat(record: Mapping[str, Any], decision: Mapping[str, Any]) -> bool:
+    """Whether the newest row of ``record`` already holds this decision.
+
+    Same window, outcome and reason: a refresh cycle adds no second row.
+    """
+    recent = record.get("recent")
+    if not recent or not isinstance(recent[-1], Mapping):
+        return False
+    last = recent[-1]
+    return all(last.get(k) == decision.get(k) for k in ("window", "outcome", "reason"))
+
+
 def fold_sample(
     record: dict[str, Any],
     now: datetime,
@@ -250,8 +277,16 @@ def fold_sample(
             out["discharge_kwh_hold"] = round(
                 float(out["discharge_kwh_hold"]) + power * gap / 3_600_000.0, 9
             )
-    if holding and out["recent"]:
-        latest = dict(out["recent"][-1])
+    index = next(
+        (
+            i
+            for i in range(len(out["recent"]) - 1, -1, -1)
+            if out["recent"][i].get("outcome") not in _NOT_OPENED
+        ),
+        None,
+    )
+    if holding and index is not None:
+        latest = dict(out["recent"][index])
         latest["samples"] = int(latest.get("samples") or 0) + 1
         if reserve is not None:
             latest["reserve_readback_pct"] = reserve
@@ -261,7 +296,7 @@ def fold_sample(
         if soc is not None:
             low = _num(latest.get("soc_pct_min"))
             latest["soc_pct_min"] = soc if low is None else min(low, soc)
-        out["recent"][-1] = latest
+        out["recent"][index] = latest
     return out
 
 

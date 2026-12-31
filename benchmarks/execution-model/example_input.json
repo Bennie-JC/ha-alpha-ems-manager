@@ -1,0 +1,14 @@
+{
+  "_comment": "Generic synthetic example. Real installation values are read from a private path outside git.",
+  "capacity_kwh": 10.0,
+  "max_charge_kw": 4.0,
+  "max_discharge_kw": 4.0,
+  "start_soc_pct": 90.0,
+  "floor_pct": 5.0,
+  "inverter_cutoff_pct": 5.0,
+  "regime_levels": [30, 40, 60, 80, 100],
+  "regime": 30,
+  "replan_every_quarters": 1,
+  "cooldown_quarters": 1,
+  "round_trip_efficiency": 0.9
+}

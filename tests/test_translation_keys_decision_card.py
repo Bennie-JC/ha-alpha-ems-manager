@@ -85,6 +85,7 @@ EXPECTED_KEYS = (
     "entity.sensor.ng_next_action.name",
     "entity.sensor.ng_next_action.state.charge",
     "entity.sensor.ng_next_action.state.discharge",
+    "entity.sensor.ng_next_action.state.export",
     "entity.sensor.ng_next_action.state.hold",
     "entity.sensor.ng_next_action.state.native",
     "entity.sensor.ng_next_action.state.curtail",

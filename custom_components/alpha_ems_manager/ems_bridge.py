@@ -229,6 +229,11 @@ class BridgeSnapshot:
     # Guard-approved charge ceilings per SoC band as (band start %, kW), margin
     # applied; empty when none is approved. Read by the planner side only.
     battery_charge_ceiling_bands: tuple[tuple[float, float], ...] = ()
+    # Per-row caps ``(band start %, kW)`` per direction on the learned band of the
+    # SoC a quarter is expected to start at; empty unless the option
+    # ``planner_cap_rows_on_achievable_power`` is on (#5232).
+    battery_charge_row_cap_bands: tuple[tuple[float, float], ...] = ()
+    battery_discharge_row_cap_bands: tuple[tuple[float, float], ...] = ()
     # Final per-quarter prices (EUR/kWh), the first one starting at prices_start.
     # When both are given they replace ``market_prices`` + ``tariff``: the
     # integration already holds the finished import and export prices.
@@ -346,6 +351,9 @@ class BridgeSnapshot:
     # EUR per AC kWh stored for later; reaches ``Problem.hold_threshold_eur_kwh``.
     # 0.0 here (fixtures, fakes); the live option defaults to 0.02 in const.py.
     battery_hold_threshold_eur_per_kwh: float = 0.0
+    # True: a grid-charged kWh carries the grid hurdle only, not also the hold
+    # threshold; reaches ``Problem.grid_margin_single_count``. Default off.
+    grid_margin_single_count: bool = False
     # Cap of the forecast-uncertainty export margin (EUR per exported AC kWh);
     # 0 disables it. Only ever part of ``Problem.export_margin_eur_kwh``.
     export_uncertainty_cap_eur_per_kwh: float = 0.0
@@ -558,6 +566,8 @@ def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
             bands=(EfficiencyBand(max(chg, dis), eta, eta),),
             standby_kw=standby_kw,
             charge_ceiling_bands=snap.battery_charge_ceiling_bands,
+            charge_row_cap_bands=snap.battery_charge_row_cap_bands,
+            discharge_row_cap_bands=snap.battery_discharge_row_cap_bands,
         )
     except ValueError:
         return None
@@ -1186,6 +1196,7 @@ def _make_problem(
         ),
         export_margin_eur_kwh=_step_export_margin(snap, steps, export_margin),
         hold_threshold_eur_kwh=_non_negative(snap.battery_hold_threshold_eur_per_kwh),
+        grid_margin_single_count=snap.grid_margin_single_count is True,
         allow_grid_charging=snap.allow_grid_charging,
         block_arbitrage=block_all,
         block_arbitrage_steps=block_steps,
@@ -1812,7 +1823,8 @@ def hold_run_value_eur(problem: Problem, plan: PlanResult) -> float | None:
     """Sum of ``hold_value_eur`` over the plain-hold quarters of ``plan``.
 
     The deliverable-energy cap is applied per quarter, so a long flat run counts
-    the same energy again in every quarter: this is the old (overstated) value.
+    the same energy again in every quarter: this is the old (overstated) value;
+    the corrected one is never above it.
     ``hold_run_value_cumulative_eur`` is the corrected one. ``None`` when no
     quarter has a value (no plain hold, or no later step).
     """
@@ -2178,6 +2190,7 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
             DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
         ),
         battery_hold_threshold_eur_per_kwh=c("battery_hold_threshold_eur_per_kwh", 0.0),
+        grid_margin_single_count=c("grid_margin_single_count", False) is True,
         export_uncertainty_cap_eur_per_kwh=c("export_uncertainty_cap_eur_per_kwh", 0.0),
         plan_quarter_start_soc_anchor=c("plan_quarter_start_soc_anchor", False) is True,
         quarter_start_soc_kwh=_quarter_start_soc_kwh(

@@ -55,7 +55,6 @@ airco_write.py::async_write_airco_setpoint::async_call service the only airco wr
 outage_write.py::HassServiceActuator._execute::async_call service generic outage actuator; applies only gate-approved actions (ApprovedAction) through a fixed switch, climate, number or select service table, one call per action, never retried; a failure or timeout is logged and returned as a failed result with an error code
 coordinator.py::AlphaEmsCoordinator._async_store_site_selection::async_update_entry config stores the chosen site in options; no actuator effect
 coordinator.py::AlphaEmsCoordinator.set_control_mode::async_update_entry config mirrors the selected control mode into the control_mode option; a mode change never turns on outage automatic control
-time.py::AlphaEmsEvDepartureTime.async_set_value::async_update_entry config stores the EV departure time in options; touches the ev_departure_time option only, no actuator effect
 coordinator.py::AlphaEmsCoordinator._fire_lifecycle::async_fire event campaign lifecycle event on the bus; informational only
 ems_runtime/learned.py::persist_learned::async_save storage hands the learned state to our own learned-state store (delayed save); no actuator effect
 ems_runtime/learned.py::learn_battery::async_save storage schedules a delayed write of the learned battery estimate in our own learned-state store; no actuator effect
@@ -72,12 +71,18 @@ ems_restart_marker_store.py::RestartMarkerStore.async_save_plan::async_save stor
 ems_restart_marker_store.py::RestartMarkerStore.async_save_recovery::async_save storage writes the recovery start, reload count and the stamped ok streak with its time (timestamps and counters only, no plan data; a stamp younger than LP_STALE_MINUTES restores at most RECOVERY_CYCLES - 1 after a restart, the gate guards stay live); no actuator effect
 ems_restart_marker_store.py::async_save_reload_reason::async_save storage writes or clears the last unload reason record (reason text and timestamp only) in the restart marker document; no actuator effect
 ems_restart_marker_store.py::RestartMarkerStore.async_remove::async_remove storage deletes our own restart marker document on entry removal; no actuator effect
+ems_migration_marker_store.py::MigrationMarkerStore.async_mark_done::async_save storage writes the one-off migration done flag (a boolean per migration name, no owner data); no actuator effect
+ems_migration_marker_store.py::MigrationMarkerStore.async_remove::async_remove storage deletes our own migration marker document on entry removal; no actuator effect
 ems_runner.py::ShadowRunner._persist_ev_plan::async_save storage hands the EV side plan to our own EV plan store; no actuator effect, the charger is not called
 ems_runner.py::ShadowRunner._persist_ev_write::async_save storage hands the last written EV limit to our own EV write-state store; no actuator effect, the charger is not called
 ems_store.py::EvPlanStore.async_remove::async_remove storage method sharing the name; deletes our own EV plan store on entry removal
 ems_store.py::EvPlanStore.async_save::async_save storage writes our own EV side plan store; restoring it never writes to the charger
 ems_store.py::EvWriteStore.async_remove::async_remove storage method sharing the name; deletes our own EV write-state store on entry removal
 ems_store.py::EvWriteStore.async_save::async_save storage writes our own last-written EV limit store; restoring it never writes to the charger
+ems_store.py::PlanExecutionHoldStore.async_remove::async_remove storage method sharing the name; deletes our own hold-leak evidence store on entry removal
+ems_store.py::PlanExecutionHoldStore.async_save::async_save storage writes our own hold-leak evidence store (record-only); never an actuator write
+ems_store.py::PlanExecutionHoldStore.schedule_save::async_delay_save storage delayed write of our own hold-leak evidence store; record-only, no actuator effect
+coordinator.py::AlphaEmsCoordinator.async_shutdown_store::async_save storage flushes the hold-leak evidence store on unload through the store method; record-only, no actuator effect
 ems_store.py::EvSessionStore.async_save_sessions::async_save storage writes our own learned EV charge session store; no actuator effect
 ems_store.py::OutageApprovalStore.async_save::async_save storage writes our own outage approval flag store; no actuator effect
 ems_store.py::OutageApprovalStore.async_remove::async_remove storage method sharing the name; deletes our own outage approval flag store on entry removal
@@ -87,7 +92,8 @@ ems_runtime/outage_failsafe.py::async_clear_failsafe::async_save storage clears 
 ems_runtime/outage_shadow.py::async_save_evidence::async_save storage writes only the shadow evidence keys (days, cycle count, safety hit count) of our own outage flag store; no actuator effect
 ems_runner.py::ShadowRunner._persist_boiler_write::async_save storage hands the last written boiler setpoint to our own boiler write-state store; no actuator effect, the boiler is not called
 ems_runner.py::ShadowRunner._persist_airco_write::async_save storage hands the last written airco setpoint to our own airco write-state store; no actuator effect, the airco is not called
-switch.py::_RoomControlSwitch._set::async_save storage persists the owner's room switch state in our own room control store; no actuator effect
+__init__.py::_migrate_climate_options::async_update_entry config one-off setup copy of the stored climate switches into absent options keys; touches options only, no actuator effect
+entity_cleanup.py::remove_retired_config_entities::async_remove storage idempotent registry cleanup at setup; removes only the retired climate switch and EV departure time CONFIG entries (exact unique id or room_auto_ prefix) of this config entry; no actuator effect
 ems_runner.py::ShadowRunner._persist_room_control::async_save storage hands the room block state, after a manual airco change was observed, to our own room control store; no actuator effect, the airco is not called
 ems_store.py::BoilerWriteStore.async_remove::async_remove storage method sharing the name; deletes our own boiler write-state store on entry removal
 ems_store.py::BoilerWriteStore.async_save::async_save storage writes our own last-written boiler setpoint store; restoring it never writes to the boiler
@@ -120,6 +126,9 @@ ems_quarter_store.py::EmsQuarterStore.schedule_save::async_delay_save storage de
 ems_decision_day_store.py::DecisionDayStore.async_flush::async_save storage writes our own compact decision rows on stop and unload; no actuator effect
 ems_decision_day_store.py::DecisionDayStore.async_remove::async_remove storage deletes our own decision day document on entry removal
 ems_decision_day_store.py::DecisionDayStore.schedule_save::async_delay_save storage delayed write of our own compact decision rows; no actuator effect
+ems_learning_journal_store.py::LearningJournalStore.async_flush::async_save storage writes our own learning journal lines on stop and unload; no actuator effect
+ems_learning_journal_store.py::LearningJournalStore.async_remove::async_remove storage deletes our own learning journal document on entry removal
+ems_learning_journal_store.py::LearningJournalStore.schedule_save::async_delay_save storage delayed write of our own learning journal lines; no actuator effect
 ems_purchase_value_store.py::PurchaseValueStore.async_flush::async_save storage writes our own battery purchase-value inventory on stop and unload; sunk cost, display only, no actuator effect
 ems_purchase_value_store.py::PurchaseValueStore.async_remove::async_remove storage deletes our own purchase-value document on entry removal
 ems_purchase_value_store.py::PurchaseValueStore.schedule_save::async_delay_save storage delayed write of our own battery purchase-value inventory; no actuator effect
@@ -152,7 +161,7 @@ weather_source.py::_get_forecasts::async_call service read-only query action wit
 -->
 
 `ems/`, `ems_runtime/` and `ems_runner.py` have no `service` site, except the read-only `calendar.get_events` query in `ems/emergency_reserve/sources/calendar.py`. A `Store` import is allowed
-only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`, `ems_flow_store.py`, `ems_price_store.py`, `ems_evidence_store.py`, `ems_quarter_store.py`, `ems_runtime_store.py`, `ems_restart_marker_store.py`, `ems_shadow_log_store.py` and `storage_migration.py`.
+only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`, `ems_flow_store.py`, `ems_price_store.py`, `ems_evidence_store.py`, `ems_quarter_store.py`, `ems_runtime_store.py`, `ems_restart_marker_store.py`, `ems_migration_marker_store.py`, `ems_shadow_log_store.py` and `storage_migration.py`.
 
 ## 2. Default-off flags
 

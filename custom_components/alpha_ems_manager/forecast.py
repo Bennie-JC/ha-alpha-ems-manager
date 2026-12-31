@@ -58,6 +58,7 @@ from .storage import (
     DayRecord,
     day_type_of,
     expected_quarters_for,
+    is_holiday_period,
     local_slot_for_index,
     utc_midnight,
 )
@@ -70,6 +71,8 @@ _Observation = tuple[int, str, float]
 # usually correct, but "unknown" on its own does not say which safeguard fired.
 
 #: No completed day has been recorded yet.
+#: Day-type reason of a year-end period day that is not a public holiday.
+REASON_HOLIDAY_PERIOD = "holiday_period"
 REASON_NO_HISTORY = "no_history"
 #: History exists, but no behavioural slot reached MIN_OBSERVATIONS_PER_WINDOW --
 #: the usual cause is a single prior day, since a window needs at least two.
@@ -210,6 +213,7 @@ def collect_forecast_inputs(
     records: list[DayRecord],
     reference: date,
     subtract_roles: Collection[str] = (),
+    holiday_period: bool = False,
 ) -> ForecastInputs:
     """Prepare the shared history behind every forecast issued at ``reference``.
 
@@ -230,7 +234,9 @@ def collect_forecast_inputs(
     ]
     return ForecastInputs(
         usable=usable,
-        buckets=_collect_observations(usable, reference, subtract_roles),
+        buckets=_collect_observations(
+            usable, reference, subtract_roles, holiday_period
+        ),
     )
 
 
@@ -238,6 +244,7 @@ def _collect_observations(
     records: list[DayRecord],
     reference: date,
     subtract_roles: Collection[str] = (),
+    holiday_period: bool = False,
 ) -> dict[int, list[_Observation]]:
     """Bucket every valid baseline interval by its behavioural wall-clock slot.
 
@@ -258,7 +265,7 @@ def _collect_observations(
         age = (reference - record.day).days
         if age < 1:
             continue
-        day_type = record.day_type
+        day_type = record.day_type_with(holiday_period)
         tz = record.tz
         midnight = utc_midnight(record.day, tz)
         for index in range(record.interval_count):
@@ -287,8 +294,10 @@ def _mean(
     return sum(values) / len(values)
 
 
-def _day_type_reason(target: date) -> str:
+def _day_type_reason(target: date, holiday_period: bool = False) -> str:
     """Name why ``target`` got its day type (holiday name on a weekday)."""
+    if holiday_period and is_holiday_period(target):
+        return holiday_name_of(target) or REASON_HOLIDAY_PERIOD
     if target.weekday() >= 5:
         return "weekend"
     return holiday_name_of(target) or "weekday"
@@ -300,6 +309,7 @@ def build_forecast(
     target: date,
     tz: Any,
     inputs: ForecastInputs | None = None,
+    holiday_period: bool = False,
 ) -> DayForecast:
     """Build a baseline forecast for ``target`` from learned history.
 
@@ -311,12 +321,12 @@ def build_forecast(
     day prepare the shared history once; when omitted it is derived from
     ``records``, so a single call needs to know nothing about it.
     """
-    day_type = day_type_of(target)
+    day_type = day_type_of(target, holiday_period)
     interval_count = expected_quarters_for(target, tz)
     forecast = DayForecast(
         day=target,
         day_type=day_type,
-        day_type_reason=_day_type_reason(target),
+        day_type_reason=_day_type_reason(target, holiday_period),
         interval_count=interval_count,
         intervals=[None] * interval_count,
         filled=[False] * interval_count,
@@ -333,13 +343,15 @@ def build_forecast(
     # support. ``collect_forecast_inputs`` drops such days, so an unusable day
     # takes part in nothing at all.
     if inputs is None:
-        inputs = collect_forecast_inputs(records, reference)
+        inputs = collect_forecast_inputs(records, reference, (), holiday_period)
     usable = inputs.usable
     if not usable:
         forecast.unavailable_reason = REASON_NO_HISTORY
         return forecast
 
-    same_type = [record for record in usable if record.day_type == day_type]
+    same_type = [
+        record for record in usable if record.day_type_with(holiday_period) == day_type
+    ]
     # With only a day or two of a given type in hand, the weekday/weekend split
     # describes one particular Saturday rather than weekends in general.
     #

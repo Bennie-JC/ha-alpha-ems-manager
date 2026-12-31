@@ -134,8 +134,9 @@ font; every name exists in its file.
 Definitions:
 
 - H = the harness scenarios in `tests/ems/e2e_year_boundary/` (one proof per
-  H number, source file per row below). H3 has no test in that directory (the
-  numbering skips it): it is a gap, with no mapping invented. H10 closes the year
+  H number, source file per row below). H3 is defined by
+  `test_h3_plan_continuity_across_midnight.py`: plan and dispatch stay continuous
+  across midnight (no earlier definition is traceable). H10 closes the year
   with both restarts in one run.
 - I = the regime replay in `tools/simulation/scenarios/regime_replay.py`, tested
   in `tests/test_simulation_regime_replay.py` and by the H8 regime table test.
@@ -172,13 +173,15 @@ Definitions:
 | Counters | `tests/test_netting_ytd_counters.py` | test_counters_reset_on_the_first_slot_of_a_new_local_year, test_nothing_is_netted_or_counted_from_local_2027, test_counters_survive_save_and_reload_and_flag_is_kept |
 | Counters | `tests/ems/financial_validation/test_year_change_clock_sweep.py` | test_headroom_is_zero_for_2027_quarters |
 
-### H1-H10 and I
+### H1-H11 and I
 
 | Scenario | Source file | Tests |
 | --- | --- | --- |
 | H1 regime switch | `tests/ems/e2e_year_boundary/test_h1_h2_regime.py` | test_h1_regime_switches_at_the_quarter_starting_midnight_nl, test_h1_plan_at_2330_prices_each_side_with_its_own_year_rules |
 | H2 all-in value table | `tests/ems/e2e_year_boundary/test_h1_h2_regime.py` | test_h2_all_in_import_and_export_value_table, test_h2_table_fails_when_the_boundary_moves_one_quarter |
-| H3 | none | Gap: no test in the directory carries H3; no mapping is claimed |
+| H3 plan and dispatch continuity | `tests/ems/e2e_year_boundary/test_h3_plan_continuity_across_midnight.py` | test_h3_plan_and_dispatch_stay_continuous_across_midnight |
+| H3b charge and discharge dispatch continuity | `tests/ems/e2e_year_boundary/test_h3b_charge_discharge_across_midnight.py` | test_h3b_charge_dispatch_stays_continuous_across_midnight, test_h3b_discharge_dispatch_stays_continuous_across_midnight |
+| H3c unpriced 2027 quarters | `tests/ems/e2e_year_boundary/test_h3c_unpriced_2027_across_midnight.py` | test_h3c_no_profit_trading_on_2027_when_the_energy_tax_is_unknown, test_h3c_control_with_the_tax_known_plans_a_charge_on_cheap_2027, test_h3c_published_prices_swallows_the_unknown_tax_and_adds_nothing, test_h3c_extend_prices_swallows_the_unknown_tax_and_adds_nothing |
 | H4 restarts | `tests/ems/e2e_year_boundary/test_h4_h5_h7_resilience.py` | test_h4_restart_at_2355_keeps_plan_intent_and_reserve, test_h4_restart_at_0005_restores_state_and_plans_on_2027_prices |
 | H5 late prices | `tests/ems/e2e_year_boundary/test_h4_h5_h7_resilience.py` | test_h5_late_1_1_prices_hold_a_safe_plan_then_replan |
 | H6 day reports and saving | `tests/ems/e2e_year_boundary/test_h6_h8_reports.py` | test_h6_day_reports_exist_once_and_aggregate_once, test_h6_saving_is_continuous_across_midnight |
@@ -186,6 +189,7 @@ Definitions:
 | H8 regime difference table | `tests/ems/e2e_year_boundary/test_h6_h8_reports.py` | test_h8_two_harness_runs_regime_difference_table |
 | H9 closed period | `tests/ems/e2e_year_boundary/test_h9_closed_period_regime.py` | test_h9_closed_day_keeps_row_regime_and_aggregates, test_h9_missing_day_stays_none_in_every_aggregate |
 | H10 restarts close the year | `tests/ems/e2e_year_boundary/test_h10_restarts_close_the_year.py` | test_h10_two_restarts_in_one_run_close_the_year_without_gap, test_h10_net_return_is_continuous_over_both_restarts |
+| H11 dashboard sensors | `tests/ems/e2e_year_boundary/test_h6_h8_reports.py` | test_h11_dashboard_sensors_across_the_year_change |
 | I regime replay | `tests/test_simulation_regime_replay.py` | test_regimes_come_from_the_gate_and_the_dates_are_shifted, test_force_regime_selects_the_replayed_regimes, test_default_force_regime_equals_both, test_single_regime_run_still_asserts_both_date_sets |
 | I regime replay | `tests/ems/e2e_year_boundary/test_h6_h8_reports.py` | test_h8_two_harness_runs_regime_difference_table |
 | Finance history 31-12 to 1-1 | `tests/test_finance_year_boundary_night.py` | test_seal_across_23z_builds_month_and_year_records, test_restart_keeps_all_records, test_one_january_six_figures_and_week_split, test_year_boundary_plan_unchanged |

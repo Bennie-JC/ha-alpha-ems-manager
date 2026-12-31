@@ -1565,6 +1565,8 @@ async def test_sealing_adds_boiler_fields_and_changes_no_other_field(
         "boiler_cost_eur",
         "boiler_flat_cost_eur",
         "boiler_settlement",
+        # The kWh split by device kind (``boiler_kwh_by_kind``) is a boiler field.
+        "boiler_kwh_by_kind",
     }
     strip = lambda r: {  # noqa: E731
         k: (

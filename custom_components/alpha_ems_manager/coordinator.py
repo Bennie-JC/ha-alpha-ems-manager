@@ -116,6 +116,7 @@ from .backup_reserve import (
     FINANCIAL_CHARGE_PROTECT_HORIZON_S,
     FINANCIAL_HOLD_MIN_BENEFIT_EUR,
     FINANCIAL_HOLD_MIN_QUARTERS,
+    FINANCIAL_LAST_SLOT_EXIT_BENEFIT_EUR,
     FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
     FINANCIAL_LAST_SLOT_MIN_QUARTERS,
     FINANCIAL_MAX_RAISE_S,
@@ -214,6 +215,7 @@ from .const import (
     CONF_BATTERY_WARRANTY_CYCLES,
     CONF_BATTERY_WEAR_BASIS,
     CONF_BOILER_DEVICE,
+    CONF_BOILER_DRAW_LP_CONSISTENT,
     CONF_BOILER_FORECAST_ENABLED,
     CONF_BOILER_INVESTMENT_EUR,
     CONF_BOILER_KWH_DAY_OVERRIDE,
@@ -248,17 +250,22 @@ from .const import (
     CONF_EXECUTION_SINGLE_AUTHORITY,
     CONF_EXECUTION_STOP_ON_LIVE_HOLD,
     CONF_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
+    CONF_EXPORT_CAMPAIGN_MIN_KWH,
     CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_RUNNING_QUARTER_ROW,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     CONF_FEED_IN_FEE_EUR_KWH,
+    CONF_FINANCIAL_CAP_RESERVE_AT_SOC,
     CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
+    CONF_FINANCIAL_HOLD_HYSTERESIS,
+    CONF_FINANCIAL_HOLD_SLOT_PROTECTION,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CONNECTION_A_PER_PHASE,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_GRID_IMPORT_ENERGY_ENTITY,
+    CONF_GRID_MARGIN_SINGLE_COUNT,
     CONF_GRID_POWER_ALT_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
@@ -267,6 +274,7 @@ from .const import (
     CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_HOLD_VALUE_CUMULATIVE,
     CONF_HOLD_VALUE_WORTHY,
+    CONF_HOLIDAY_PERIOD_DAY_TYPE,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_INVERTER_AC_MAX_KW,
     CONF_INVERTER_GRID_EXPORT_ENERGY_ENTITY,
@@ -290,6 +298,7 @@ from .const import (
     CONF_PLAN_QUARTER_START_SOC_ANCHOR,
     CONF_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
     CONF_PLANNED_ACTION_FOLLOWS_MODEL,
+    CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
     CONF_PLANNER_VARIANT_SHADOW,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PROBE_HUB,
@@ -301,6 +310,7 @@ from .const import (
     CONF_PV_SOURCE_OVERRIDE,
     CONF_QUARTER_HANDOVER_CONTINUES,
     CONF_QUARTER_START_SAME_TICK,
+    CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
     CONF_SCHEDULE_CHARGE_START,
     CONF_SCHEDULE_CHARGE_STOP,
     CONF_SCHEDULE_DISCHARGE_START,
@@ -362,6 +372,7 @@ from .const import (
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_BATTERY_WARRANTY_CYCLES,
     DEFAULT_BATTERY_WEAR_BASIS,
+    DEFAULT_BOILER_DRAW_LP_CONSISTENT,
     DEFAULT_BOILER_POWER_MAX_KW,
     DEFAULT_BOILER_T_MIN_C,
     DEFAULT_CALENDAR_LIFE_YEARS,
@@ -384,13 +395,19 @@ from .const import (
     DEFAULT_EXECUTION_SINGLE_AUTHORITY,
     DEFAULT_EXECUTION_STOP_ON_LIVE_HOLD,
     DEFAULT_EXECUTION_STOP_WAIT_DISPATCH_INACTIVE,
+    DEFAULT_EXPORT_CAMPAIGN_MIN_KWH,
     DEFAULT_EXPORT_RUNNING_QUARTER_ROW,
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
+    DEFAULT_FINANCIAL_CAP_RESERVE_AT_SOC,
     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
+    DEFAULT_FINANCIAL_HOLD_HYSTERESIS,
+    DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
+    DEFAULT_GRID_MARGIN_SINGLE_COUNT,
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_HOLD_VALUE_CUMULATIVE,
     DEFAULT_HOLD_VALUE_WORTHY,
+    DEFAULT_HOLIDAY_PERIOD_DAY_TYPE,
     DEFAULT_INVERTER_AC_MAX_KW,
     DEFAULT_INVERTER_GUARDS_RESERVE,
     DEFAULT_INVERTER_MODEL,
@@ -402,10 +419,12 @@ from .const import (
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
     DEFAULT_PLAN_ROWS_SUPPRESS_CHARGE_NEAR_FULL,
     DEFAULT_PLANNED_ACTION_FOLLOWS_MODEL,
+    DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
     DEFAULT_PLANNER_VARIANT_SHADOW,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_QUARTER_HANDOVER_CONTINUES,
     DEFAULT_QUARTER_START_SAME_TICK,
+    DEFAULT_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
     DEFAULT_SERIALIZE_CONTROL_WRITES,
     DEFAULT_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
     DEFAULT_STEERING,
@@ -447,10 +466,13 @@ from .const import (
     EXECUTION_STOP_QUARTER_EXPIRED,
     EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN,
     EXECUTION_STOP_QUARTER_TARGET_REACHED,
+    EXECUTION_STOP_READBACK_MISMATCH,
     EXECUTION_STOP_SAFETY,
     EXECUTION_STOP_SWITCHED_OFF,
     EXECUTION_STOP_TARGET_REACHED,
+    EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION,
     EXECUTION_STOP_TIMER_NOT_REFRESHED,
+    EXECUTION_STOP_UNSPECIFIED,
     EXECUTION_STOP_WINDOW_ENDED,
     EXECUTION_VERIFY_DISPATCH_FIELDS,
     EXECUTION_VERIFY_DISPATCH_INACTIVE,
@@ -635,6 +657,7 @@ from .const import (
     REFUSAL_QUARTER_NOT_OPENED,
     REFUSE_MODE_NOT_ACTIVE,
     RESERVE_DECISION_LOG_MAX,
+    RESERVE_READBACK_PENDING_S,
     RETENTION_GATE_NO_PV,
     ROI_MIN_SAMPLE_DAYS,
     ROI_PAYBACK_UNAVAILABLE_INSUFFICIENT_HISTORY,
@@ -661,6 +684,7 @@ from .const import (
     SOC_STEP_PERCENT,
     SOURCE_OVERRIDE_AUTO,
     SOURCE_OVERRIDES,
+    START_PENDING_RESERVE_READBACK,
     START_REFUSAL_CUTOFF_BELOW_INVERTER,
     START_REFUSAL_NO_SETPOINT,
     START_REFUSAL_SIGN_MISMATCH,
@@ -726,7 +750,7 @@ from .economic_snapshot import (
     floor_reached_index,
     start_energy_at_index,
 )
-from .ems.assets.boiler_legionella import LegionellaTracker
+from .ems.assets.boiler_legionella import LegionellaTracker, window_bounds
 from .ems.discovery.profile import InstallationProfile
 from .ems.emergency_reserve.enforcement_status import (
     BLOCK_COMMAND_FAILED,
@@ -769,13 +793,17 @@ from .ems.execution.financial_reserve_target import (
     charge_ahead,
     charge_before_discharge,
     charge_row_now,
+    day_hold_planned,
     financial_reserve_target,
+    grid_charge_ahead,
     hold_window_protects_charge,
     hold_window_seconds,
     next_hold_window,
     next_value_discharge,
+    planned_charge_target,
 )
 from .ems.execution.hold_peak_shadow import HoldPeakAggregator, HoldPeakTracker
+from .ems.execution.hold_worthy_latch import worthy_with_hysteresis
 from .ems.execution.mid_peak_shadow import MarginTally, MidPeakTracker, margin_pct
 from .ems.execution.room_block import RoomBlockState
 from .ems.execution.translate import (
@@ -811,9 +839,14 @@ from .ems.insight.battery_flow_meter import (
     BatteryFlowMeter,
     floor_battery_power_noise,
 )
-from .ems.insight.boiler_cost import BoilerDayCost, boiler_day_cost
+from .ems.insight.boiler_cost import BoilerDayCost, boiler_day_cost, boiler_kwh_by_kind
 from .ems.insight.boiler_settlement import settle_boiler_day
 from .ems.insight.capacity_trend import CapacityTrendState
+from .ems.insight.correction_overlay import (
+    OVERLAY_FILE_NAME,
+    REASON_FILE_INVALID,
+    load_overlay_file,
+)
 from .ems.insight.counter_side import CounterWindow, QuarterCounterDelta
 from .ems.insight.cycle_detection import (
     CycleState,
@@ -831,6 +864,15 @@ from .ems.insight.day_history import (
     fault_causes_from_sections,
     planned_cost_from_regret,
     sum_allocation_day,
+)
+from .ems.insight.day_history import (
+    decode_row as decode_finance_row,
+)
+from .ems.insight.deviation_journal import (
+    deviation_entries,
+)
+from .ems.insight.deviation_journal import (
+    record_entries as record_deviations,
 )
 from .ems.insight.hold_value_shadow import worthy_shadow
 from .ems.insight.meter_basis import (
@@ -923,6 +965,7 @@ from .ems_runner import (
     _planner_power_limits,
     boiler_effective_power_kw,
     ev_options,
+    export_campaign_min,
     observed_indoor_c,
     observed_outdoor_c,
 )
@@ -961,7 +1004,11 @@ from .ems_runtime import (
     quality as insight_quality,
 )
 from .ems_runtime.device_functions import DeviceFunction
-from .ems_runtime.finance_backfill import day_counter_pairs, p1_day_deltas
+from .ems_runtime.finance_backfill import (
+    backfill_ledger_rows,
+    day_counter_pairs,
+    p1_day_deltas,
+)
 from .ems_runtime.health_collect import run_health
 from .ems_runtime.learned import (
     SourceResolution,
@@ -1004,6 +1051,7 @@ from .ems_store import (
     EvPlanStore,
     EvSessionStore,
     EvWriteStore,
+    PlanExecutionHoldStore,
     RoomControlStore,
 )
 from .energy_balance import (
@@ -1202,6 +1250,21 @@ _STOP_PROGRESS_KEYS = (
     "quarter_objective_kwh",
 )
 
+#: Trigger evidence every stop entry carries (#5231); ``None`` when unknown.
+#: ``inhibit_reason`` is never empty on an abort stop.
+_STOP_TRIGGER_KEYS = (
+    "inhibit_reason",
+    "last_deadman_refresh_at",
+    "last_readback_duration_min",
+    "remaining_objective_kwh",
+)
+
+#: A stop inside this many seconds of the quarter end, on target, is not a
+#: dead-man failure (#5231).
+DEADMAN_QUARTER_END_GRACE_S = 90.0
+#: kWh margin on the pro-rata target for that on-target judgement.
+DEADMAN_ON_TARGET_NOISE_KWH = 0.02
+
 
 @dataclass(frozen=True, slots=True)
 class _PlanAuthority:
@@ -1262,6 +1325,33 @@ def _boiler_day_cost(coordinator: Any, record: Any, day: date) -> BoilerDayCost:
     except Exception as err:
         _LOGGER.debug("Boiler cost of day %s unavailable: %s", day, err)
         return None, None, None
+
+
+def _boiler_day_kinds(
+    coordinator: Any, record: Any, day: date
+) -> dict[str, float] | None:
+    """Boiler kWh of one day by kind (shadow only); ``None`` without data.
+
+    Uses the quarters ``_boiler_day_cost`` counts and the legionella tracker's
+    run windows. Never raises.
+    """
+    try:
+        resolved = coordinator._prices_for_day(day, record.interval_count)
+        series = (getattr(record, "role_kwh", None) or {}).get("boiler")
+        if resolved is None or series is None:
+            return None
+        midnight = dt_util.as_utc(dt_util.start_of_local_day(day))
+        starts = [
+            midnight + timedelta(minutes=15 * i) for i in range(record.interval_count)
+        ]
+        tracker = getattr(coordinator, "legionella_tracker", None)
+        windows = window_bounds(getattr(tracker, "windows", None))
+        return boiler_kwh_by_kind(
+            series, resolved[0], record.interval_count, starts, windows
+        )
+    except Exception as err:
+        _LOGGER.debug("Boiler kinds of day %s unavailable: %s", day, err)
+        return None
 
 
 _BOILER_SETTLEMENT_WARNED: set[str] = set()
@@ -1961,6 +2051,28 @@ def _active_raise(coordinator: Any) -> ActiveRaise | None:
     )
 
 
+def _hold_between_charges_effective(config: Any) -> bool:
+    """Whether the held SoC is written between two charges (#5058, #5363).
+
+    ``financial_hold_between_charges`` and not ``financial_hold_slot_protection``:
+    slot protection (default on) keeps the remembered level through a charge
+    block, so the live handover and both shadow predictions use this one value.
+    """
+    return bool(
+        getattr(
+            config,
+            "financial_hold_between_charges",
+            DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
+        )
+    ) and not bool(
+        getattr(
+            config,
+            "financial_hold_slot_protection",
+            DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
+        )
+    )
+
+
 def write_budget_infeasible_steps(
     coordinator: Any, rows: list[dict[str, Any]], now: datetime
 ) -> frozenset[int]:
@@ -1991,13 +2103,7 @@ def write_budget_infeasible_steps(
             reasserts_used_today=reasserts,
             now_ts=now.timestamp(),
             active_raise=_active_raise(coordinator),
-            hold_between_charges=bool(
-                getattr(
-                    coordinator.config,
-                    "financial_hold_between_charges",
-                    DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
-                )
-            ),
+            hold_between_charges=_hold_between_charges_effective(coordinator.config),
         ),
         getattr(coordinator.config, "battery_capacity_kwh", None),
     )
@@ -2045,13 +2151,7 @@ def _shadow_write_feasibility(
                 reasserts_used_today=reasserts,
                 now_ts=now.timestamp(),
                 active_raise=_active_raise(self),
-                hold_between_charges=bool(
-                    getattr(
-                        self.config,
-                        "financial_hold_between_charges",
-                        DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
-                    )
-                ),
+                hold_between_charges=_hold_between_charges_effective(self.config),
             ),
         )
         self.write_feasibility_shadow = result.to_dict()
@@ -2388,6 +2488,8 @@ class SourceConfig:
     dwell_run_shift: bool
     #: #5058: hold between two charges writes the held SoC (default on).
     financial_hold_between_charges: bool
+    financial_hold_slot_protection: bool
+    financial_cap_reserve_at_soc: bool
     #: #5100: name the refusal when a published grid_charge target opens no quarter.
     named_refusal_no_open_quarter: bool
     allow_battery_export: bool
@@ -2482,8 +2584,19 @@ class SourceConfig:
     hold_value_worthy: bool = False
     #: Cumulative hold run value drives the gate and worthy test (default off).
     hold_value_cumulative: bool = False
+    financial_hold_hysteresis: bool = True
+    #: Count the grid-charge margin once in the LP (default off).
+    grid_margin_single_count: bool = False
+    #: Reserve-slot rule needs a grid-fed charge (default off; not read yet).
+    reserve_slot_requires_grid_charge: bool = False
+    #: Year-end period 24-12 to 1-1 as its own forecast day type (default off).
+    holiday_period_day_type: bool = False
+    #: Minimum battery AC kWh of a published export campaign (0 = off).
+    export_campaign_min_kwh: float = DEFAULT_EXPORT_CAMPAIGN_MIN_KWH
     #: Forbid the holds the write budget cannot carry out in the LP (default off).
     write_budget_constraint: bool = False
+    #: Cap plan rows on the learned band of the expected SoC (default on, #5234).
+    planner_cap_rows_on_achievable_power: bool = True
     #: Continue over a quarter boundary into a same-direction row (default on).
     quarter_handover_continues: bool = True
     #: Record a modelled hold as self_consume in quarter_history (#4797, default off).
@@ -2493,6 +2606,8 @@ class SourceConfig:
     quarter_start_same_tick: bool = False
     #: Skip and count overlapping control writes per entity (default on).
     serialize_control_writes: bool = True
+    #: Boiler plan draw converted with the LP's learned factor (default on).
+    boiler_draw_lp_consistent: bool = True
     #: Shadow probe of the evening hold (four extra solves per run, default off).
     evening_hold_probe: bool = False
     planner_variant_shadow: bool = False
@@ -2708,6 +2823,18 @@ class SourceConfig:
                     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
                 )
             ),
+            financial_hold_slot_protection=bool(
+                value(
+                    CONF_FINANCIAL_HOLD_SLOT_PROTECTION,
+                    DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
+                )
+            ),
+            financial_cap_reserve_at_soc=bool(
+                value(
+                    CONF_FINANCIAL_CAP_RESERVE_AT_SOC,
+                    DEFAULT_FINANCIAL_CAP_RESERVE_AT_SOC,
+                )
+            ),
             named_refusal_no_open_quarter=bool(
                 value(
                     CONF_NAMED_REFUSAL_NO_OPEN_QUARTER,
@@ -2791,8 +2918,32 @@ class SourceConfig:
             hold_value_cumulative=bool(
                 value(CONF_HOLD_VALUE_CUMULATIVE, DEFAULT_HOLD_VALUE_CUMULATIVE)
             ),
+            financial_hold_hysteresis=bool(
+                value(CONF_FINANCIAL_HOLD_HYSTERESIS, DEFAULT_FINANCIAL_HOLD_HYSTERESIS)
+            ),
+            grid_margin_single_count=bool(
+                value(CONF_GRID_MARGIN_SINGLE_COUNT, DEFAULT_GRID_MARGIN_SINGLE_COUNT)
+            ),
+            reserve_slot_requires_grid_charge=bool(
+                value(
+                    CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
+                    DEFAULT_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
+                )
+            ),
+            holiday_period_day_type=bool(
+                value(CONF_HOLIDAY_PERIOD_DAY_TYPE, DEFAULT_HOLIDAY_PERIOD_DAY_TYPE)
+            ),
+            export_campaign_min_kwh=export_campaign_min(
+                value(CONF_EXPORT_CAMPAIGN_MIN_KWH, DEFAULT_EXPORT_CAMPAIGN_MIN_KWH)
+            ),
             write_budget_constraint=bool(
                 value(CONF_WRITE_BUDGET_CONSTRAINT, DEFAULT_WRITE_BUDGET_CONSTRAINT)
+            ),
+            planner_cap_rows_on_achievable_power=bool(
+                value(
+                    CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
+                    DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
+                )
             ),
             quarter_handover_continues=bool(
                 value(
@@ -2811,6 +2962,9 @@ class SourceConfig:
             ),
             serialize_control_writes=bool(
                 value(CONF_SERIALIZE_CONTROL_WRITES, DEFAULT_SERIALIZE_CONTROL_WRITES)
+            ),
+            boiler_draw_lp_consistent=bool(
+                value(CONF_BOILER_DRAW_LP_CONSISTENT, DEFAULT_BOILER_DRAW_LP_CONSISTENT)
             ),
             evening_hold_probe=bool(
                 value(CONF_EVENING_HOLD_PROBE, DEFAULT_EVENING_HOLD_PROBE)
@@ -3785,6 +3939,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     #: Day stores attached by ``async_setup_entry``; ``None`` where a coordinator
     #: is built without it. Declared so readers (runner, diagnostics) see them.
     decision_day_store: Any = None
+    learning_journal_store: Any = None
     hold_gate_comparison_store: Any = None
     purchase_value_store: Any = None
 
@@ -3843,6 +3998,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._reserve_enforcement_tried: datetime | None = None
         #: Why the last send of the floor hold did not land (``None`` when it did).
         self._send_failure: str | None = None
+        # Set by the send site when a dispatch write did not read back after the
+        # retry; read once by the next control report (#5193).
+        self._readback_failed_last_send = False
+        #: Trigger evidence for an abort stop (#5231): the inhibit reason of the
+        #: last safety verdict, and when the dead-man was last re-armed.
+        self._last_verdict_inhibit: str | None = None
+        self._last_deadman_refresh_at: datetime | None = None
         #: The inverter time-schedule options. An options change reloads the entry,
         #: so building them here covers setup and every options update.
         self._schedule_options: dict[str, Any] = {
@@ -4008,6 +4170,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Learned EMS-NG state and its store; both are assigned at setup.
         self.ems_store: EmsLearnedStore | None = None
         self.ev_write_store: EvWriteStore | None = None
+        self.plan_execution_hold_store: PlanExecutionHoldStore | None = None
         self.ev_plan_store: EvPlanStore | None = None
         #: Manual EV "charge now" switch. Memory only: off after a restart.
         self.ev_charge_now: bool = False
@@ -4042,6 +4205,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # quarter start (UTC) as issued; they feed the daily challenger gate.
         self._ems_issued_challenger: dict[datetime, float] = {}
         self._ems_issued_champion: dict[datetime, float] = {}
+        # Process start (UTC) and the scored (champion, actual_base) quarters
+        # since then: in memory only, for load_forecast_metric.since_install.
+        self._ems_started_at: datetime = datetime.now(UTC)
+        self._ems_since_install: dict[datetime, tuple[float, float]] = {}
         # Same champion on the legacy basis (flex roles not subtracted): the
         # intraday correction keeps scaling on it so the LP series is unchanged.
         self._ems_issued_champion_legacy: dict[datetime, float] = {}
@@ -4053,6 +4220,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ems_issued_components: dict[datetime, tuple[float, float, float]] = {}
         # Shadow weather add-back kWh per local day (diagnostics only).
         self._ems_weather_addback_shadow: dict[str, float] = {}
+        self._ems_weather_addback_shadow_by_role: dict[str, dict[str, float]] = {}
         self._ems_load_fallback: str = "none"
         # Per-component bias of the composed load; neutral after a restart.
         self._ems_component_bias = ComponentBias()
@@ -4304,6 +4472,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pending_is_emergency: bool = False
         #: Why this refresh's staged write is a reset, for the teardown.
         self._pending_stop_reason: str | None = None
+        #: A start was deferred on a stale read-back: retry on the next 60 s tick.
+        self._start_readback_retry: bool = False
+        #: Last pending episode (own write time/level, read-back) for diagnostics.
+        self._reserve_readback_episode: dict[str, Any] | None = None
         #: Write authority of the pending stop, for its ``recent_stops`` entry.
         self._pending_stop_authority: str = DISPATCH_WRITE_FULL
         # **The two stages of the pending sequence, and what is checked between
@@ -4670,6 +4842,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_seal_count: int | None = None
         self._last_seal_gap_days: list[dict[str, Any]] = []
         self._last_seal_blocked_reason: str | None = None
+        #: Last runtime reconciliation of the self-consumption saving (display
+        #: only) and the day it ran on.
+        self._savings_reconciliation: dict[str, Any] | None = None
+        self._savings_reconciliation_day: str | None = None
         #: Memo for :meth:`unsealed_day_reasons`, on the same terms. beta.51.
         self._unsealed_reasons_cache: tuple[Any, dict[str, Any]] | None = None
         #: The finished campaign, latched. **Not consumed on read**: the surfaces
@@ -4802,6 +4978,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: against the pre-write reading, because the 20/25 alternation moves the
         #: timer end earlier by design.
         self._sustained_expected_end: datetime | None = None
+        #: When that duration write landed. A timer reading taken sooner than
+        #: :data:`DEADMAN_REVIEW_MIN_AGE` after it may not show the re-arm yet
+        #: (the vendor automation restarts the timer asynchronously), so it is
+        #: not judged (#5231).
+        self._sustained_written_at: datetime | None = None
         #: The short dead-man (180/150 s) is verified one renewal tick after its
         #: write (:meth:`_deadman_review`): the pending write, the start of the
         #: 5/10 minute fallback episode (``None`` = short values in use) and whether
@@ -4813,6 +4994,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Read-back diagnostics: dead-man alternation steps accepted as landed.
         self._readback_alternation_accepted_count = 0
         self._readback_alternation_accepted: deque[dict[str, Any]] = deque(maxlen=20)
+        #: #5371: window end the financial hold ``worthy`` latch belongs to.
+        self._hold_worthy_latch: datetime | None = None
+        self._hysteresis_held = False
         #: Whether ``_deadman_pending`` was chosen but its write has not landed.
         self._deadman_unlanded = False
         #: Diagnostics only: the last judged write (written/read-back minutes,
@@ -4951,6 +5135,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._read_power(self.resolved_entity("grid")),
             self.config.grid_power_sign,
         )
+        # #5361: the SoC at the moment of the dispatch, so a level decided from
+        # an earlier read (pending, restored, or before the read-back) is
+        # clamped to what the battery holds now. Option off: not passed.
+        if getattr(
+            self.config,
+            "financial_cap_reserve_at_soc",
+            DEFAULT_FINANCIAL_CAP_RESERVE_AT_SOC,
+        ):
+            financial = {
+                "dispatch_soc_pct": self._read_soc_percent(),
+                **financial,
+            }
+        else:
+            financial = {
+                k: v for k, v in financial.items() if k != "planned_charge_target"
+            }
         await writer.async_step(
             battery_power_kw=(
                 None if battery_w is None else max(0.0, -battery_w) / 1000
@@ -5058,7 +5258,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # would protect it, so an intraday hold keeps a slot back for it.
         # The financial budget resets at local midnight: only a charge before
         # the next local midnight needs a slot of today's budget.
-        ahead = charge_ahead(rows, now, _charge_protect_horizon_s(now))
+        if getattr(self.config, "reserve_slot_requires_grid_charge", False) is True:
+            ahead = grid_charge_ahead(rows, now, _charge_protect_horizon_s(now))
+        else:
+            ahead = charge_ahead(rows, now, _charge_protect_horizon_s(now))
         protects = ahead and hold_window_protects_charge(rows, now)
         flag_writer = getattr(self, "backup_reserve", None)
         if flag_writer is not None:
@@ -5120,6 +5323,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             self._financial_anchor = None
             self._financial_last = None
+            self._hold_worthy_latch = None
             return {}
         target, until = result
         # While a raise is in place and another charge row follows before the
@@ -5145,14 +5349,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
                 )
             )
+            _protect = bool(
+                getattr(
+                    self.config,
+                    "financial_hold_slot_protection",
+                    DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
+                )
+            )
             _hold_held = bool(
-                _hold_option
+                _hold_between_charges_effective(self.config)
                 and hold_window_seconds(rows, now) >= 2 * 900
                 and math.floor(soc) > remembered[0]
             )
             self._financial_hold_between_charges_view = {
                 "at": now.isoformat(),
                 "option": _hold_option,
+                "slot_protection": _protect,
                 "remembered_floor": int(remembered[0]),
                 "held_floor": int(target),
                 "written_floor": int(target) if _hold_held else int(remembered[0]),
@@ -5173,6 +5385,25 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and plan_benefit >= FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR
             and hold_window_seconds(rows, now) >= FINANCIAL_LAST_SLOT_MIN_QUARTERS * 900
         )
+        # #5371: hysteresis on the benefit branch (enter 0.10, stay >= 0.05 for
+        # the same window). Runs before the shadow and before the
+        # hold_value_worthy override, which does not latch.
+        self._hysteresis_held = False
+        if getattr(self.config, "financial_hold_hysteresis", False):
+            _was_worthy = worthy
+            worthy, self._hold_worthy_latch = worthy_with_hysteresis(
+                bool(protects),
+                plan_benefit,
+                hold_window_seconds(rows, now)
+                >= FINANCIAL_LAST_SLOT_MIN_QUARTERS * 900,
+                getattr(self, "_hold_worthy_latch", None),
+                until,
+                FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
+                FINANCIAL_LAST_SLOT_EXIT_BENEFIT_EUR,
+            )
+            self._hysteresis_held = bool(worthy and not _was_worthy)
+        else:
+            self._hold_worthy_latch = None
         _held_old, _held_corrected = _holding_values(self)
         _option_on = bool(getattr(self.config, "hold_value_cumulative", False))
         _held_value = _holding_value(self)
@@ -5198,16 +5429,54 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _held_corrected,
             _option_on,
         )
+        if getattr(self.config, "financial_hold_hysteresis", False):
+            observation["worthy"] = worthy
         if self.config.hold_value_worthy and observation["would_be_worthy"]:
             # Option on: a hold with a real hold value may take the last slot.
             # The daily cap, the spacing and the flash limits are not touched.
             worthy = True
+        # #5364: with slot protection on and a day-long hold planned, a raise
+        # that is only worthy because it protects a charge does not take the
+        # last plan slot; the day-long hold itself does.
+        _slot_protect = bool(
+            getattr(
+                self.config,
+                "financial_hold_slot_protection",
+                DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
+            )
+        )
+        _day_hold_planned = bool(
+            _slot_protect
+            and isinstance(plan_benefit, float)
+            and plan_benefit >= FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR
+            and day_hold_planned(
+                rows,
+                now,
+                _charge_protect_horizon_s(now),
+                FINANCIAL_LAST_SLOT_MIN_QUARTERS,
+            )
+        )
+        _meets_day_hold = bool(
+            (
+                isinstance(plan_benefit, float)
+                and plan_benefit >= FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR
+                and hold_window_seconds(rows, now)
+                >= FINANCIAL_LAST_SLOT_MIN_QUARTERS * 900
+            )
+            or (self.config.hold_value_worthy and observation["would_be_worthy"])
+        )
+        _demoted = _slot_protect and _day_hold_planned and not _meets_day_hold
         if writer is not None:
-            writer.last_slot_worthy = worthy
+            writer.last_slot_worthy = worthy and not _demoted
+            writer.slot_protection = _slot_protect
+            writer.day_hold_planned = _day_hold_planned
             writer.would_be_worthy_observation = observation
+        _allowed_kwargs = {"meets_day_hold_rule": False} if _demoted else {}
         gate_refused = bool(
             writer is not None
-            and not writer.financial_raise_allowed(worthy, now.timestamp())
+            and not writer.financial_raise_allowed(
+                worthy, now.timestamp(), **_allowed_kwargs
+            )
             and not writer.financial_restore_available(now.timestamp())
             and not restoration
             and writer.financial_target_needs_write(target, soc)
@@ -5247,12 +5516,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if gate_refused:
             # Only the last slot is withheld when the generic cap is not spent;
             # otherwise the budget is spent and the hold is lost.
+            _refusal = (
+                "hold_last_slot_reserved"
+                if writer.financial_hold_available
+                else "hold_budget_spent"
+            )
+            self._record_hold_gate_decision(
+                now,
+                until,
+                plan_benefit,
+                hold_window_seconds(rows, now) >= FINANCIAL_HOLD_MIN_QUARTERS * 900,
+                bool(protects),
+                False,
+                hgc.OUTCOME_REFUSED,
+                _refusal,
+            )
             writer.note_hold_skip(
-                (
-                    "hold_last_slot_reserved"
-                    if writer.financial_hold_available
-                    else "hold_budget_spent"
-                ),
+                _refusal,
                 until.isoformat(),
                 now.date().isoformat(),
                 benefit_eur=(
@@ -5260,6 +5540,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if isinstance(plan_benefit, float)
                     else _stored_hold_benefit(writer)
                 ),
+                now_iso=now.isoformat(),
             )
             self._financial_anchor = None
             self._financial_last = None
@@ -5285,6 +5566,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 hold_window_seconds(rows, now) >= FINANCIAL_HOLD_MIN_QUARTERS * 900,
                 bool(protects),
                 skip is None,
+                hgc.OUTCOME_WRITTEN if skip is None else hgc.OUTCOME_SKIPPED,
+                skip,
             )
             if skip is not None:
                 loss_eur = (
@@ -5313,6 +5596,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._financial_anchor = None
                 self._financial_last = None
                 return {}
+        elif not restoration and needs_write is not None:
+            # A hold already in place needs no new write: record it only.
+            self._record_hold_gate_decision(
+                now,
+                until,
+                plan_benefit,
+                hold_window_seconds(rows, now) >= FINANCIAL_HOLD_MIN_QUARTERS * 900,
+                bool(protects),
+                False,
+                hgc.OUTCOME_NO_WRITE_NEEDED,
+                None,
+            )
         # The 12 h cap counts from the start of the continuous raise, not from
         # every round, and a spent cap holds until the plan stops holding.
         anchor = getattr(self, "_financial_anchor", None)
@@ -5368,6 +5663,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "financial_benefit_eur": handover_benefit,
             "charge_ahead": ahead,
             "protects_charge": protects,
+            "planned_charge_target": planned_charge_target(
+                rows, now, getattr(self.config, "battery_capacity_kwh", None)
+            ),
         }
 
     async def _async_backup_reserve_step(self, now: datetime) -> None:
@@ -5384,6 +5682,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if writer is None:
             self._notify_if_hold_record_changed(before)
             return
+        # #5364: re-set every cycle, so a True never outlives a cycle without a plan.
+        writer.slot_protection = False
+        writer.day_hold_planned = False
         try:
             try:
                 financial = self._financial_reserve_handover(now)
@@ -5514,6 +5815,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception:
             _LOGGER.debug("Could not record the failed release", exc_info=True)
 
+    async def _async_load_correction_overlay(self) -> None:
+        """Read the private correction overlay file once; never raises.
+
+        Record and diagnostics only. A missing or invalid file leaves an empty
+        overlay and one reason in ``correction_overlay_reasons``.
+        """
+        try:
+            path = self.hass.config.path(OVERLAY_FILE_NAME)
+            overlay, reasons = await self.hass.async_add_executor_job(
+                load_overlay_file, path
+            )
+        except Exception:
+            overlay, reasons = {}, [REASON_FILE_INVALID]
+        self.correction_overlay = overlay
+        self.correction_overlay_reasons = reasons
+
     async def async_prepare(self) -> None:
         """Load persisted history before entities are added.
 
@@ -5523,6 +5840,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         await self.store.async_load(str(dt_util.get_default_time_zone()))
         await self.history.async_load()
+        # Read in the background: setup never waits on the private overlay file.
+        self.correction_overlay = {}
+        self.correction_overlay_reasons = []
+        self.hass.async_create_background_task(
+            self._async_load_correction_overlay(), "alpha_ems_correction_overlay"
+        )
         sessions, snapshot = await self._ev_session_store.async_load_state()
         self.ev_sessions = sessions
         self._ev_tracker = ConnectionTracker.from_snapshot(snapshot)
@@ -6085,6 +6408,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
 
+    def schedule_hold_leak_save(self) -> None:
+        """Debounced save of the flagged hold-leak quarters (record-only)."""
+        store = self.plan_execution_hold_store
+        if store is not None:
+            store.schedule_save(self.ems_shadow.plan_execution.export_leaks)
+
     async def async_shutdown_store(self) -> None:
         """Flush pending learning and forecast data to disk.
 
@@ -6115,6 +6444,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "history is written normally and is unaffected"
             )
         await self.store.async_save_now()
+        hold_store = self.plan_execution_hold_store
+        if hold_store is not None:
+            try:
+                await hold_store.async_save(
+                    self.ems_shadow.plan_execution.export_leaks()
+                )
+            except Exception:
+                _LOGGER.exception("Hold-leak evidence could not be flushed to disk")
         try:
             await self.runtime_store.async_flush()
         except Exception:
@@ -6130,6 +6467,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         finance_store = getattr(self, "finance_day_store", None)
         if finance_store is not None:
             try:
+                # Persist a loaded correction overlay under its own key.
+                overlay = getattr(self, "correction_overlay", None)
+                if overlay:
+                    finance_store.set_overlay(overlay)
                 await finance_store.async_flush()
             except Exception:
                 _LOGGER.exception("Finance day store could not be flushed to disk")
@@ -6145,6 +6486,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await decision_store.async_flush()
             except Exception:
                 _LOGGER.exception("Decision day store could not be flushed to disk")
+        journal_store = getattr(self, "learning_journal_store", None)
+        if journal_store is not None:
+            try:
+                await journal_store.async_flush()
+            except Exception:
+                _LOGGER.exception("Learning journal could not be flushed to disk")
         try:
             await self.history.async_save_now()
         except Exception:
@@ -6476,8 +6823,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._sample_balance()
         record_source_samples(self, moment.timestamp())
         self.hass.async_create_task(self._async_physical_tick(moment))
+        self._retry_pending_start()
         # Keep the restart marker fresh between quarter boundaries.
         self.hass.async_create_task(refresh_restart_marker(self, moment))
+
+    @callback
+    def _retry_pending_start(self) -> None:
+        """Re-run the start branch once when it was deferred on a stale read-back.
+
+        ``async_refresh`` (not the debounced request) for the reason in
+        ``_async_request_first_refresh``. The start branch sets the flag again
+        only while the read-back is still pending, so this stops by itself.
+        """
+        if not self._start_readback_retry:
+            return
+        self._start_readback_retry = False
+        self.hass.async_create_task(self.async_refresh())
 
     @callback
     def _recovery_exception_row(self, now: datetime) -> Any:
@@ -7099,10 +7460,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         window_ok: bool,
         protects: bool,
         actual_write: bool,
+        outcome: str | None = None,
+        reason: str | None = None,
     ) -> None:
         """Record this gate decision under the old and the new value rule.
 
         Diagnostics only, never raises, records nothing with the option off.
+        A refused or no-write row repeating the newest row of the day (same
+        window, outcome and reason) is not added again and leaves
+        ``_hold_gate_open`` alone.
         """
         try:
             store = getattr(self, "hold_gate_comparison_store", None)
@@ -7122,12 +7488,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 protects=protects,
                 actual_write=actual_write,
                 window_key=until.isoformat(),
+                outcome=outcome,
+                reason=reason,
             )
+            decision["hysteresis_held"] = bool(getattr(self, "_hysteresis_held", False))
             key = hgc.day_key(now, dt_util.get_default_time_zone())
             record = store.days.get(key) or hgc.new_day(key)
+            passive = outcome in (
+                hgc.OUTCOME_REFUSED,
+                hgc.OUTCOME_NO_WRITE_NEEDED,
+            )
+            if passive and hgc.is_repeat(record, decision):
+                return
             record = hgc.fold_decision(record, decision)
             store.days[key] = hgc.apply_settlements(record, self._runner_holds(key))
-            self._hold_gate_open = (key, until) if actual_write else None
+            if not passive:
+                self._hold_gate_open = (key, until) if actual_write else None
             store.days = hgc.prune_days(store.days)
             store.schedule_save()
         except Exception:  # a diagnostics record must never break the gate
@@ -8601,6 +8977,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "export_refusals": [dict(r) for r in self._export_refusals.values()],
             "reserve_decisions": [dict(d) for d in self._reserve_decisions],
             "stops": [self._stop_for_storage(e) for e in self._recent_stops],
+            "completed_campaign": getattr(self, "_closed_campaign", None),
         }
 
     @staticmethod
@@ -8621,7 +8998,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             restored["limited_by"] = [c for c in limited.split(",") if c]
         elif not isinstance(limited, list):
             restored["limited_by"] = []
-        for key in _STOP_PROGRESS_KEYS:
+        for key in _STOP_PROGRESS_KEYS + _STOP_TRIGGER_KEYS:
             restored.setdefault(key, None)
         return restored
 
@@ -8657,6 +9034,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._last_stop = (
                 dict(self._recent_stops[-1]) if self._recent_stops else None
             )
+            self._closed_campaign = stored["completed_campaign"]
             if stored["day"] == today.isoformat():
                 self._restored_campaign_starts = stored["campaign_starts"]
                 self._restored_starts_day = today
@@ -12745,6 +13123,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # that missed its tolerance *Canceled*, including a 4.3 % miss on a
             # charge that physically worked.
             outcome = OUTCOME_PARTIAL
+        elif stop_reason in (
+            EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION,
+            EXECUTION_STOP_UNSPECIFIED,
+        ):
+            # Reasons that only name what used to be ``None``: same outcome as
+            # the reasonless close below (record-only change).
+            outcome = OUTCOME_PARTIAL
         elif stop_reason:
             outcome = OUTCOME_CANCELED
         else:
@@ -12897,6 +13282,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             completion_reason=stop_reason,
             terminal=self._closed_campaign,
         )
+        self._schedule_counters_save()
         if instance_id is not None:
             self._closed_instances.append(instance_id)
             del self._closed_instances[:-MAX_ABORTED_CAMPAIGNS_REMEMBERED]
@@ -13841,6 +14227,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._clear_execution_record()
         self._sustained_deadline = None
         self._sustained_expected_end = None
+        self._sustained_written_at = None
         self._sustained_run_id = None
         self._carried = None
         self._quarter = None
@@ -14555,6 +14942,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "plan_id": plan_id,
                 "row_start": None if start is None else start.isoformat(),
                 "row_end": end.isoformat(),
+                **self._stop_trigger_fields(
+                    now,
+                    reason,
+                    STOP_SCOPE_ABORT
+                    if reason in EXECUTION_ABORT_STOP_REASONS
+                    else None,
+                ),
             }
         )
 
@@ -15115,6 +15509,92 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return START_REFUSAL_SIGN_MISMATCH
         return START_REFUSAL_CUTOFF_BELOW_INVERTER
 
+    def _own_reserve_write(self) -> tuple[float, int] | None:
+        """Return ``(last_at, last_level)`` of the own reserve write, read only."""
+        ledger = getattr(self._bind_backup_reserve_writer(), "_real", None)
+        at = getattr(ledger, "last_at", None)
+        level = getattr(ledger, "last_level", None)
+        if at is None or level is None:
+            return None
+        return at, level
+
+    @callback
+    def _reserve_readback_pending(self) -> bool:
+        """Return whether the cutoff read-back may still lag the own reserve write.
+
+        True for at most ``RESERVE_READBACK_PENDING_S`` after the write, and only
+        while the read-back differs from the written level. Everything else
+        (no write, a restored negative age, an unreadable read-back) is False.
+        """
+        try:
+            own = self._own_reserve_write()
+        except Exception:
+            return False
+        if own is None:
+            return False
+        at, level = own
+        age = time.monotonic() - at
+        if not 0 <= age < RESERVE_READBACK_PENDING_S:
+            return False
+        readback = self._discharge_cutoff_readback()
+        return readback is not None and readback != level
+
+    @callback
+    def _defer_start_on_readback(self, now: datetime) -> None:
+        """Record a deferred start (not a refusal) and schedule the 60 s retry."""
+        own = self._own_reserve_write()
+        at, level = own if own is not None else (None, None)
+        iso = None
+        if at is not None:
+            iso = (
+                dt_util.utcnow() - timedelta(seconds=time.monotonic() - at)
+            ).isoformat()
+        self._reserve_readback_episode = {
+            "since": iso,
+            "since_monotonic": at,
+            "written_level": level,
+            "readback": self._discharge_cutoff_readback(),
+            "delay_seconds": None,
+        }
+        self._control_events.insert(
+            0,
+            {
+                "at": now.isoformat(),
+                "state": START_PENDING_RESERVE_READBACK,
+                "inhibit_reason": None,
+                "refusal": None,
+                "branch": "start",
+            },
+        )
+        del self._control_events[MAX_CONTROL_EVENTS_REPORTED:]
+        self._start_readback_retry = True
+
+    @callback
+    def _close_readback_episode(self) -> None:
+        """Fill ``delay_seconds`` when a start proceeds after a pending episode."""
+        episode = self._reserve_readback_episode
+        if episode is None or episode.get("delay_seconds") is not None:
+            return
+        since = episode.get("since_monotonic")
+        if since is not None:
+            episode["delay_seconds"] = round(max(0.0, time.monotonic() - since), 1)
+
+    @property
+    def reserve_readback_report(self) -> dict[str, Any]:
+        """Return the bounded read-back pending report for diagnostics."""
+        episode = self._reserve_readback_episode or {}
+        try:
+            pending = self._reserve_readback_pending()
+        except Exception:
+            pending = False
+        return {
+            "pending": pending,
+            "since": episode.get("since"),
+            "written_level": episode.get("written_level"),
+            "readback": episode.get("readback"),
+            "delay_seconds": episode.get("delay_seconds"),
+        }
+
     @callback
     def _start_cutoff_below_inverter(self, command: Any) -> bool:
         """Return whether a start would write a cutoff below the inverter's own.
@@ -15433,6 +15913,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._clear_execution_record()
             self._sustained_deadline = None
             self._sustained_expected_end = None
+            self._sustained_written_at = None
             self._sustained_run_id = None
             self._carried = None
             if scope == STOP_SCOPE_CAMPAIGN:
@@ -15687,6 +16168,48 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return dict.fromkeys(_STOP_PROGRESS_KEYS)
         return fields
 
+    def _stop_trigger_fields(
+        self, now: datetime, reason: str | None, scope: str | None
+    ) -> dict[str, Any]:
+        """Return the trigger evidence of a stop (#5231). Never raises.
+
+        ``inhibit_reason`` is the last safety verdict's inhibit; an abort stop
+        without one (a dead-man or read-back stop) names its own stop reason, so
+        the field is never empty on an abort stop.
+        """
+        fields: dict[str, Any] = dict.fromkeys(_STOP_TRIGGER_KEYS)
+        try:
+            inhibit = (
+                getattr(self, "_last_verdict_inhibit", None)
+                if reason == EXECUTION_STOP_SAFETY
+                else None
+            )
+            if scope == STOP_SCOPE_ABORT:
+                inhibit = inhibit or reason or EXECUTION_STOP_UNSPECIFIED
+            fields["inhibit_reason"] = None if inhibit is None else str(inhibit)
+            refreshed = getattr(self, "_last_deadman_refresh_at", None)
+            fields["last_deadman_refresh_at"] = (
+                refreshed.isoformat() if isinstance(refreshed, datetime) else None
+            )
+            check = getattr(self, "_deadman_last_check", None) or {}
+            duration = check.get("readback_duration_min")
+            fields["last_readback_duration_min"] = (
+                round(float(duration), 3)
+                if isinstance(duration, (int, float))
+                else None
+            )
+            progress = self._quarter_progress(now)
+            if progress is not None:
+                remaining = (
+                    progress.grid_remaining_kwh
+                    if self._quarter.intent == EXECUTION_INTENT_NET_EXPORT
+                    else progress.battery_remaining_kwh
+                )
+                fields["remaining_objective_kwh"] = round(float(remaining), 4)
+        except Exception:
+            _LOGGER.debug("Stop trigger fields incomplete", exc_info=True)
+        return fields
+
     @callback
     def _note_stop(
         self, now: datetime, reason: str | None, scope: str, authority: str
@@ -15696,6 +16219,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         Written before the stop clears the quarter, the setpoint and the record,
         so the evidence survives. Evidence only: no write, no listener update.
         """
+        raw_reason = reason
+        reason = reason or EXECUTION_STOP_UNSPECIFIED
         try:
             quarter = self._quarter
             live = self._live_kw()
@@ -15714,6 +16239,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "limited_by": sorted(self._quarter_clamps),
             }
             entry.update(self._stop_progress_fields(now))
+            entry.update(self._stop_trigger_fields(now, reason, scope))
             self._last_stop = entry
             self._recent_stops.append(dict(entry))
             self._open_post_stop_peak(
@@ -15723,7 +16249,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._applied_setpoint_kw,
                 entry["house_load_kw"],
             )
-            self._note_early_own_stop(now, reason)
+            self._note_early_own_stop(now, raw_reason)
             ring = {
                 "controller_refresh_at": now.isoformat(),
                 "update_reason": reason,
@@ -17732,9 +18258,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # expensive part of the refresh -- around 90 ms at a year of history --
         # for no difference in result.
         subtract_roles = learned_base_subtract_roles(entry_options(self))
-        inputs = collect_forecast_inputs(records, today, subtract_roles)
-        baseline_today = build_forecast(records, today, today, tz, inputs)
-        forecast_tomorrow = build_forecast(records, today, tomorrow, tz, inputs)
+        holiday_period = bool(self.config.holiday_period_day_type)
+        inputs = collect_forecast_inputs(records, today, subtract_roles, holiday_period)
+        baseline_today = build_forecast(
+            records, today, today, tz, inputs, holiday_period
+        )
+        forecast_tomorrow = build_forecast(
+            records, today, tomorrow, tz, inputs, holiday_period
+        )
 
         today_record = self.store.days.get(today)
         if today_record is not None:
@@ -17847,7 +18378,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Deliberately not "yesterday": every retained past day is offered, so a day
         # that was unfinalisable for a week and then became complete is picked up
         # rather than missed forever.
-        await self.async_seal_finalizable_days(plan, today)
+        try:
+            await self.async_seal_finalizable_days(plan, today)
+        finally:
+            # A raise inside the seal pass skipped its closing ledger backfill
+            # on every refresh; the backfill is idempotent, so run it here too.
+            backfill_ledger_rows(self)
 
         # Derived from runs already solved, so this costs no extra search.
         #
@@ -18926,6 +19462,34 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.store.schedule_save()
 
     @callback
+    def _quarter_end_on_target(self, now: datetime) -> bool:
+        """Return whether ``now`` is in the last 90 s of an on-target quarter (#5231).
+
+        On target: what the objective still owes is no more than the pro-rata share
+        of the seconds left, plus a small noise margin. Never raises.
+        """
+        try:
+            quarter = self._quarter
+            if quarter is None:
+                return False
+            left = quarter.seconds_remaining(now)
+            if left > DEADMAN_QUARTER_END_GRACE_S or left <= 0.0:
+                return False
+            progress = self._quarter_progress(now)
+            if progress is None:
+                return False
+            remaining = (
+                progress.grid_remaining_kwh
+                if quarter.intent == EXECUTION_INTENT_NET_EXPORT
+                else progress.battery_remaining_kwh
+            )
+            objective = max(0.0, float(quarter.objective_kwh()))
+            share = objective * (left / (QUARTER_MINUTES * 60.0))
+            return float(remaining) <= share + DEADMAN_ON_TARGET_NOISE_KWH
+        except Exception:
+            return False
+
+    @callback
     def _deadman_is_stale(self, snapshot: Any, run_id: str | None) -> bool:
         """Return whether the last re-arm failed to move the device dead-man.
 
@@ -18965,6 +19529,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return False
         current = None if snapshot is None else snapshot.dispatch_timer_finishes_at
         if current is None:
+            return False
+        written_at = getattr(self, "_sustained_written_at", None)
+        if (
+            written_at is not None
+            and timedelta(0) <= dt_util.now() - written_at < DEADMAN_REVIEW_MIN_AGE
+        ):
+            # **Too soon after the write to judge (#5231).** The vendor automation
+            # restarts the timer only after it sees the duration helper change, so
+            # a refresh that reads the timer within seconds of the write still sees
+            # the previous end. After a 150 s write the next 180 s write moves the
+            # expected end 90 s past that reading, beyond the tolerance. This is a
+            # mechanism reproduced in tests, not a cause confirmed from field data;
+            # the stop's trigger fields make the next occurrence diagnosable. Judged
+            # on the next refresh instead; a timer that is really not refreshed
+            # still is.
             return False
         if current < expected_end - DEADMAN_EXPECTED_END_TOLERANCE:
             return True
@@ -19686,8 +20265,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ended_run=outcome.ended_run,
             # Measured, not assumed: the last re-arm either moved the device
             # dead-man forward or it did not, and the run ends deliberately if not.
-            deadman_stale=self._deadman_is_stale(
-                snapshot, None if carried is None else carried.run_id
+            # The last 90 s of an on-target quarter never count as a dead-man
+            # failure (#5231); the real timeout elsewhere in the quarter does.
+            deadman_stale=(
+                self._deadman_is_stale(
+                    snapshot, None if carried is None else carried.run_id
+                )
+                and not self._quarter_end_on_target(now)
             ),
         )
         # Held so ``_stage_b_intent`` builds from the same decision this report
@@ -22138,6 +22722,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._last_seal_count = 0
             self._last_seal_gap_days = []
             self._last_seal_blocked_reason = SEAL_PASS_BLOCKED_NO_PLAN
+            backfill_ledger_rows(self)
             return 0
         self._last_seal_blocked_reason = None
         candidates = self._seal_candidates(today, ROI_SEAL_CANDIDATE_BATCH)
@@ -22187,9 +22772,47 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._seal_finance_row(day, record, limits, pairs)
         if sealed:
             self.store.schedule_save()
+        # Ledger days that never got a sealed row: keep rows and ledger on the
+        # same days (record only; the row is labelled ``ledger_backfill``).
+        backfill_ledger_rows(self)
         self._last_seal_count = sealed
         self._last_seal_gap_days = gap_days[-7:]
+        reconcile = getattr(self, "_reconcile_savings_daily", None)
+        if reconcile is not None:  # bare test rigs have no reconciliation
+            reconcile(today)
         return sealed
+
+    def _reconcile_savings_daily(self, today: date) -> None:
+        """Once per day after the seal pass: sensor figure against day rows.
+
+        Display only; stores the result for diagnostics and the sensor
+        attributes. Never raises.
+        """
+        iso = today.isoformat()
+        if getattr(self, "_savings_reconciliation_day", None) == iso:
+            return
+        try:
+            from .ems.insight.self_consumption_saving import reconcile_savings
+            from .sensor_provider import (
+                SAVINGS_SELF_CONSUMPTION_KEY,
+                finance_day_rows,
+                realised_savings,
+                realised_savings_attributes,
+            )
+
+            rows = finance_day_rows(self)
+            if rows is None:
+                return
+            attrs = realised_savings_attributes(self, SAVINGS_SELF_CONSUMPTION_KEY)
+            value = realised_savings(self, SAVINGS_SELF_CONSUMPTION_KEY).value
+            result = reconcile_savings(value, rows, attrs.get("dates"))
+            result["checked_on"] = iso
+            self._savings_reconciliation = result
+            self._savings_reconciliation_day = iso
+            if result["status"] == "mismatch":
+                _LOGGER.warning("Savings reconciliation: %s", result["reason"])
+        except Exception as err:
+            _LOGGER.debug("Savings reconciliation skipped: %s", err)
 
     def _feed_cycle_detector(self, moment: datetime, power: float | None) -> None:
         """Feed the cycle detector with the sample ``_sample`` already took.
@@ -22410,6 +23033,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 boiler_cost_eur=boiler[1],
                 boiler_flat_cost_eur=boiler[2],
                 boiler_settlement=_boiler_day_settlement(self, record, day),
+                boiler_kwh_by_kind=_boiler_day_kinds(self, record, day),
                 surplus_export_missed=_surplus_export_missed_day(self, record, day),
                 flows=flows,
                 allocation=sum_allocation_day(
@@ -22439,11 +23063,38 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             insight_missed.apply_price_coverage(self, iso)
             insight_missed.apply_shadow_missed(self, iso)
             insight_missed.apply_missed_split(self, iso)
+            insight_missed.apply_fault_causes(self, iso)
             insight_missed.apply_planned_cost(self, iso)
             finance_regime.apply_regime(self, iso)
             AlphaEmsCoordinator._rebuild_finance_periods(store, day)
+            # Record only; after the month rebuild so it can never block it.
+            self._journal_deviations(store, iso)
         except Exception as err:
             _LOGGER.warning("Finance row of sealed day %s failed: %s", day, err)
+
+    def _journal_deviations(self, store: Any, iso: str) -> None:
+        """Record the deviations of a sealed day in the learning journal.
+
+        Record only: nothing reads the entries to steer. Idempotent by key.
+        """
+        journal = getattr(self, "learning_journal_store", None)
+        if journal is None:
+            return
+        try:
+            day_row = decode_finance_row(store.get_row(iso))
+            if day_row is None:
+                return
+            decisions = getattr(self, "decision_day_store", None)
+            drow = decisions.get_row(iso) if decisions is not None else None
+            gaps = drow.get("gap_counts") if isinstance(drow, dict) else None
+            record_deviations(
+                journal,
+                deviation_entries(
+                    day_row, gap_counts=gaps if isinstance(gaps, dict) else None
+                ),
+            )
+        except Exception as err:
+            _LOGGER.warning("Deviation journal of %s failed: %s", iso, err)
 
     @staticmethod
     def _rebuild_finance_periods(store: Any, day: date) -> None:
@@ -24783,22 +25434,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return False  # pragma: no cover - an unknown check fails closed
 
     def _is_run_alternation_step(self, want: Any, got: Any) -> bool:
-        """Return whether ``got`` is the other step this same run wrote before."""
+        """Return whether both values are steps of the dead-man alternation pair.
+
+        The pair alternates by design, so a read-back of the other step is a
+        landed write, also on the first write of a run (no previous step) and
+        when the read-back lags one step. A value outside the pair (a lapsed
+        re-arm) is still a mismatch.
+        """
         try:
-            steps = getattr(self, "_deadman_run_steps", None)
-            run_id = self._authority_run_id()
-            if steps is None or run_id is None or steps[0] != run_id:
-                return False
-            _, current, previous = steps
-            if previous is None or want is None or got is None:
+            if want is None or got is None:
                 return False
             tol = 0.05
             pair = DISPATCH_DEADMAN_MINUTES
-            if abs(want - current) >= tol or abs(got - previous) >= tol:
-                return False
-            want_idx = [i for i, v in enumerate(pair) if abs(want - v) < tol]
-            got_idx = [i for i, v in enumerate(pair) if abs(got - v) < tol]
-            return bool(want_idx) and bool(got_idx) and want_idx[0] != got_idx[0]
+            return any(abs(want - v) < tol for v in pair) and any(
+                abs(got - v) < tol for v in pair
+            )
         except Exception:  # a judgement must never break the write flow
             return False
 
@@ -24984,6 +25634,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # One refresh only. Cleared before anything can set it again, so a stale
         # true cannot make a later refresh claim a start it did not make.
         self._activation_confirmed = False
+        # Same lifetime: the report built before this send read the last one.
+        self._readback_failed_last_send = False
         authorization = report.get("authorization") or {}
         if not authorization.get("authorized"):
             return
@@ -25190,6 +25842,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # The write was sent twice and the dispatch fields still did not
                 # read back as sent: reported as not verified, never as success.
                 _mark_execution_error(report, CONTROL_REFUSE_FIELDS_NOT_VERIFIED)
+                self._readback_failed_last_send = True
                 detail = self._readback_mismatch_summary(
                     getattr(self, "_readback_mismatches", None)
                 )
@@ -25378,6 +26031,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # start of it and looked fine.
                 self._sustained_deadline = self._pending_deadline
                 self._sustained_run_id = self._pending_run_id
+                self._last_deadman_refresh_at = now
+                self._sustained_written_at = now
                 # What this write should have made the timer end. The duration
                 # alternates 20/25 min, so the end may legitimately be earlier than
                 # the pre-write reading kept above.
@@ -25841,12 +26496,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # dispatch, an out-of-range cutoff or a would-export still abort, still
         # unsuppressably.
         inhibit = verdict.inhibit_reason
+        self._last_verdict_inhibit = inhibit
         hazard = not verdict.safe and inhibit not in (
             INHIBIT_WITHDRAWAL_REASONS + INHIBIT_NO_COMMAND_REASONS
         )
         unsafe_while_owned = owned and dispatch_active and hazard
         if unsafe_while_owned and not stop_reason:
             stop_reason = EXECUTION_STOP_SAFETY
+        # **A dispatch whose fields did not read back after the retry ends the
+        # campaign under its own name (#5193).** The send site runs after this
+        # report is built, so the failure of the previous send is read here, one
+        # refresh later. A hazard verdict keeps ``safety`` (set just above).
+        readback_failed = bool(
+            owned
+            and dispatch_active
+            and getattr(self, "_readback_failed_last_send", False)
+        )
+        if readback_failed and not stop_reason:
+            stop_reason = EXECUTION_STOP_READBACK_MISMATCH
         # **Stage A publishing nothing is a statement about the future.** It is
         # therefore a withdrawal, and while a frozen admitted plan still covers this
         # instant it is withheld and published rather than obeyed -- bounded
@@ -25898,7 +26565,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             owned
             and withheld_stop_reason is None
             and bool(
-                result.get("reset_required") or unsafe_while_owned or progress_unknown
+                result.get("reset_required")
+                or unsafe_while_owned
+                or progress_unknown
+                or readback_failed
             )
         )
         # **The mode-1 floor guard on every renewal.** An owned PV-only run whose
@@ -26103,6 +26773,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._note_advisory_arm_skipped(
                     now, SKIP_LEGACY_CHARGE_ARM_NOT_EXECUTABLE
                 )
+        elif (
+            setpoint is not None
+            and setpoint.applied_kw != 0.0
+            and sign_matches_intent(live_intent, setpoint.applied_kw)
+            and self._start_cutoff_below_inverter(command)
+            and self._reserve_readback_pending()
+        ):
+            # **Stale read-back right after the EMS's own reserve write.** Deferred,
+            # not refused and not armed: no gap record, the quarter latch stays
+            # free, and the next 60 s tick re-runs this branch (at most 60 s).
+            self._defer_start_on_readback(now)
         elif not (
             setpoint is not None
             and setpoint.applied_kw != 0.0
@@ -26137,6 +26818,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._note_start_refusal(now, mode1_refusal)
             else:
                 arming = True
+                self._close_readback_episode()
                 verify_stage_two = EXECUTION_VERIFY_DISPATCH_FIELDS
                 stage_two = plan_dispatch_arm(
                     mode=dispatch_mode_for_intent(live_intent),
@@ -26607,9 +27289,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pending_is_emergency = bool(degraded)
         # Carried to the teardown so the campaign terminal names why it ended,
         # rather than being closed with an anonymous ``None``.
-        self._pending_stop_reason = (stage_b.get("write_boundary") or {}).get(
-            "stop_reason"
-        )
+        _boundary = stage_b.get("write_boundary") or {}
+        _stop_reason = _boundary.get("stop_reason") or None
+        if _stop_reason is None and _boundary.get("source") == "stale_marker_release":
+            _stop_reason = EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION
+        self._pending_stop_reason = _stop_reason
         self._pending_stop_authority = (
             DISPATCH_WRITE_STOP_ONLY if degraded else DISPATCH_WRITE_FULL
         )

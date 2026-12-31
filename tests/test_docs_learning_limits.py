@@ -104,3 +104,30 @@ def test_missing_module_or_constant_is_detected() -> None:
 
 def test_diagnostics_links_to_the_page() -> None:
     assert "(learning-limits.md)" in DIAGNOSTICS.read_text()
+
+
+SINCE_INSTALL_FIELDS = (
+    "installed_version",
+    "started_at",
+    "quarters",
+    "bias_pct",
+    "mae_kwh",
+    "mae_pct_of_mean",
+    "status",
+)
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["en/learning-limits.md", "en/diagnostics.md", "nl/diagnostics.md"],
+)
+def test_since_install_is_documented_in_every_page(path: str) -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
+        SINCE_INSTALL_MIN_QUARTERS,
+    )
+
+    text = (ROOT / "docs" / path).read_text()
+    assert "since_install" in text
+    for field in SINCE_INSTALL_FIELDS:
+        assert f"`{field}`" in text, f"{path}: {field}"
+    assert str(SINCE_INSTALL_MIN_QUARTERS) in text

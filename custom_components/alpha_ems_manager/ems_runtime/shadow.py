@@ -36,6 +36,7 @@ from ..ems_runner import (
     LP_STALE_MINUTES,
     SOURCE_LP,
     apply_strategy,
+    export_campaign_min,
     lp_suspended_now,
     plan_snapshot_columns,
 )
@@ -400,6 +401,9 @@ async def live_targets(
             reserve_ready=_reserve_ready(coord),
             hold_executable=_hold_executable(coord, now),
             dwell_run_shift=bool(getattr(coord.config, "dwell_run_shift", False)),
+            export_campaign_min_kwh=export_campaign_min(
+                getattr(coord.config, "export_campaign_min_kwh", 0.0)
+            ),
             suppress_charge_near_full=bool(
                 getattr(coord.config, "plan_rows_suppress_charge_near_full", False)
             ),

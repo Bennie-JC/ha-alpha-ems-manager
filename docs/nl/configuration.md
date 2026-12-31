@@ -543,7 +543,7 @@ technische instellingen, die nu onder **Geavanceerd** staan.
 | `supplier_terms` | Bevestig je leveranciersvoorwaarden | `confirm_profile`, `confirmed_conditions`, `confirm_*` en `override_*` per component |
 | `supplier_terms_next` | Bevestig je volgende leveranciersvoorwaarden | Dezelfde velden (`confirm_profile`, `confirmed_conditions`, `confirm_*`, `override_*`) voor het aankomende profiel, zodat het vóór de ingangsdatum bevestigd is; elke inkoopopslag- en vast-bedrag-override heeft een incl. btw-schakelaar (ook op de leveranciersvoorwaarden-stap) |
 | `supplier_advanced` | Wettelijke waarden - alleen overschrijven (menu-item: Leverancier: wettelijke waarden) | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update`, `clear_energy_tax_eur_kwh`, `clear_export_tax_refund_eur_kwh`, `clear_export_floor_eur_kwh`, `clear_feed_in_fee_eur_kwh` (aanvinken en opslaan wist de opgeslagen waarde; een leeg veld laat de waarde staan) |
-| `economics` | Handel en accu-economie (menu-item: Leverancier: handel en economie) | `max_export_kw`, `grid_connection_a_per_phase`, `grid_phase_power_entity_l1`, `grid_phase_power_entity_l2`, `grid_phase_power_entity_l3`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur`, `battery_investment_require_configured` (toon een niet ingestelde batterij-investering als onbekend in de financiële cijfers in plaats van 11.000 / 1.250 euro, standaard uit; geen invloed op het plan), `battery_residual_value_percent`, `battery_expected_life_cycles` (technische levensduur, slijtagedeler, standaard 10000; wint van de oude `battery_warranty_cycles`), `battery_warranty_cycles`, `calendar_life_years` (kalenderlevensduur, standaard 15), `marginal_wear_floor` (laagste marginale slijtagefactor, standaard 0.25), `battery_wear_basis` (slijtagebasis: current (standaard), marginal of throughput-bound), `dwell_run_shift` (laat een ingekort laadblok een kwartier eerder starten, standaard uit), `financial_hold_between_charges`, `named_refusal_no_open_quarter` (schrijf de vastgehouden SoC bij een hold van minstens twee kwartier tussen twee laadbeurten in plaats van het onthouden reserveniveau te houden, standaard aan; uit houdt het onthouden niveau), `clear_max_export_kw`, `clear_grid_connection_a_per_phase`, `clear_battery_investment_eur`, `clear_battery_subsidy_eur`, `clear_other_one_time_credit_eur`, `clear_battery_investment_date`, `clear_boiler_investment_eur`, `clear_pv_investment_eur`, `clear_heat_pump_investment_eur` (aanvinken en opslaan wist de opgeslagen waarde; een leeg veld laat de waarde staan), `clear_grid_phase_power_entity_l1`, `clear_grid_phase_power_entity_l2`, `clear_grid_phase_power_entity_l3` |
+| `economics` | Handel en accu-economie (menu-item: Leverancier: handel en economie) | `max_export_kw`, `grid_connection_a_per_phase`, `grid_phase_power_entity_l1`, `grid_phase_power_entity_l2`, `grid_phase_power_entity_l3`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur`, `battery_investment_require_configured` (toon een niet ingestelde batterij-investering als onbekend in de financiële cijfers in plaats van 11.000 / 1.250 euro, standaard uit; geen invloed op het plan), `battery_residual_value_percent`, `battery_expected_life_cycles` (technische levensduur, slijtagedeler, standaard 10000; wint van de oude `battery_warranty_cycles`), `battery_warranty_cycles`, `calendar_life_years` (kalenderlevensduur, standaard 15), `marginal_wear_floor` (laagste marginale slijtagefactor, standaard 0.25), `battery_wear_basis` (slijtagebasis: current (standaard), marginal of throughput-bound), `dwell_run_shift` (laat een ingekort laadblok een kwartier eerder starten, standaard uit), `financial_hold_between_charges`, `named_refusal_no_open_quarter` (schrijf de vastgehouden SoC bij een hold van minstens twee kwartier tussen twee laadbeurten in plaats van het onthouden reserveniveau te houden, standaard aan; uit houdt het onthouden niveau), `financial_hold_slot_protection` (standaard aan: tijdens een laadblok blijft het onthouden reserveniveau staan en wordt de reserve eenmaal na de laatste laadbeurt geschreven, zodat een planslot vrij blijft voor een daghold; uit herstelt het stapsgewijze schrijven van `financial_hold_between_charges`), `financial_cap_reserve_at_soc` (verlaag een financieel reserveniveau op het moment van schrijven naar de live SoC, standaard aan; uit schrijft het eerder bepaalde niveau), `clear_max_export_kw`, `clear_grid_connection_a_per_phase`, `clear_battery_investment_eur`, `clear_battery_subsidy_eur`, `clear_other_one_time_credit_eur`, `clear_battery_investment_date`, `clear_boiler_investment_eur`, `clear_pv_investment_eur`, `clear_heat_pump_investment_eur` (aanvinken en opslaan wist de opgeslagen waarde; een leeg veld laat de waarde staan), `clear_grid_phase_power_entity_l1`, `clear_grid_phase_power_entity_l2`, `clear_grid_phase_power_entity_l3` |
 | `advanced` | Geavanceerd: geleerde waarden (menu-item: Geavanceerd: geleerd en overrides) | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, `netting_ytd_balance_kwh`, plus de bron- en overschrijfvelden van de besturing en sensoren |
 
 **Jij bevestigt** je contractgegevens op `supplier` en `supplier_terms`. **Automatisch** zijn de
@@ -734,6 +734,17 @@ Reservevloer, de eigen 10 %-afsluiting van de omvormer en de omvormerregisters w
 
 De eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden nooit gewijzigd.
 
+### Minimale exportcampagne-energie (`export_campaign_min_kwh`)
+
+**Standaard: 0 (uit).** Geavanceerde opties, in kWh batterij-AC-energie. Een opgeslagen configuratie zonder de sleutel telt als 0. Het opslaan van het geavanceerde formulier slaat de standaard 0,0 op in de opties.
+
+| | |
+|---|---|
+| **0 (UIT)** | Zoals voorheen: de exportcampagne loopt van het eerste exportkwartier tot het laatste uitvoerbare exportkwartier, dus eigenverbruikkwartieren ertussen blijven erin. |
+| **Boven 0** | Exportkwartieren worden gesplitst in reeksen die in de tijd aaneensluiten (een kwartier met een andere actie beëindigt een reeks). De eerste reeks waarvan de batterij-AC-energie het minimum haalt wordt gepubliceerd; kleinere reeksen worden niet gepubliceerd, dus er volgt geen reservevrijgave en geen exportstart. Haalt geen enkele reeks het minimum, dan wordt geen exportcampagne gepubliceerd. |
+
+Een te hoog minimum onderdrukt ook kleine, rendabele exports. Alleen het gepubliceerde exportdoel verandert: de reservevloer, de eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden nooit gewijzigd.
+
 ### Geplande actie volgt het model (`planned_action_follows_model`)
 
 **Standaard: uit.** Geavanceerde opties. Wordt nooit door een migratie ingeschakeld.
@@ -756,6 +767,17 @@ Er wordt in beide gevallen niets naar de omvormer geschreven.
 
 De eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden nooit gewijzigd. Zie de diagnostiekpagina voor de oorzaak.
 
+### Jaarwisseling als eigen dagtype (`holiday_period_day_type`)
+
+**Standaard: uit** (`DEFAULT_HOLIDAY_PERIOD_DAY_TYPE = False`). Geavanceerde opties.
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: 25/26 december en 1 januari tellen als weekenddag, 24 en 27 tot en met 31 december als gewone werkdag. `baseline_definition` en de vingerafdruk van de voorspelling blijven ongewijzigd. |
+| **AAN** | 24, 25, 26, 27, 28, 29, 30 en 31 december en 1 januari vormen een eigen dagtype `holiday_period`, dat boven weekend en feestdag gaat. Een doeldag in die periode wordt voorspeld uit eerdere dagen van hetzelfde type, en historiedagen op die data krijgen hetzelfde type. `day_type_reason` houdt de feestdagnaam voor 25/26 december en 1 januari en meldt `holiday_period` voor de overige dagen. |
+
+Eerlijke beperking: een terugkijkvenster met minder dan `MIN_OBSERVATIONS_PER_WINDOW` (2) waarnemingen van het type valt af en valt terug op alle dagen, en met minder dan `MIN_DAYS_FOR_DAY_TYPE` (2) geleerde dagen van het type worden alle dagen gepoold. Zolang er geen jaarwisseling is geleerd, is het resultaat gelijk aan de huidige voorspelling. Het type volgt uit de datum; er wordt niets nieuws opgeslagen. Er wordt niets naar de omvormer geschreven.
+
 ### Geleerde basis zonder airco (`learned_base_subtract_airco`)
 
 **Standaard: uit** (`DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO = False`). Geavanceerde opties.
@@ -766,6 +788,28 @@ De eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden no
 | **AAN** | Met een apparaat in de rol `airco` wordt de airco-submeterenergie per kwartier ook afgetrokken, net als de EV. Een kwartier zonder airco-meting valt weg, nooit als nul geteld. De `baseline_definition` van voorspellingssnapshots krijgt het achtervoegsel `+airco`. |
 
 De kwaliteitsteller (`baseline_valid_count`, `baseline_total_kwh`) blijft in beide standen alleen-EV. Er wordt niets naar de omvormer geschreven.
+
+### Externe-installatiekwartieren overslaan (`learning_skip_external`)
+
+**Standaard: uit** (`DEFAULT_LEARNING_SKIP_EXTERNAL = False`). Geavanceerde opties.
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: elke gesloten dag is leerbewijs. Het diagnostiekblok `bias_evidence.external_quarters` telt alleen de dagen en kwartieren die overgeslagen zouden zijn. |
+| **AAN** | Een dag met minstens één kwartier met de tag `external_installation` (verstoord door een herstart, installatie, update of herlaad) wordt door de leerders en de modelfoutstatistieken overgeslagen, en de diagnostiek telt hem. |
+
+Alleen de keuze van het leerbewijs verandert. Er wordt niets naar de omvormer geschreven en het plan blijft ongewijzigd. De gemiste EUR van zulke kwartieren blijft in een eigen `external_installation`-cijfer en zit niet in het totaal van uitvoeringsfouten.
+
+### Boilertrek gelijk aan de LP (`boiler_draw_lp_consistent`)
+
+**Standaard: aan.** Geavanceerde opties. Een ontbrekende sleutel telt als aan; alleen een expliciete uit herstelt het oude gedrag.
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: de gemeten elektrische boiler-kWh per dag wordt met de referentie-COP (circa 3,7) omgerekend naar de geplande warmtetrek. Met een geleerde warmteverhouding overschat dat de elektrische trek van het plan met een factor van circa 2,7. |
+| **AAN** | Met een geleerde warmteverhouding gebruikt dezelfde omrekening de eigen kWh warmte per kWh elektriciteit van de LP, zodat de LP weer de gemeten elektrische kWh besteedt. Zonder geleerde waarde verandert er niets. Ondergrens en bovengrens van de trek blijven gelden. |
+
+`draw_basis` in de boilerdiagnostiek toont `learned_draw_kwh_el`, `planned_draw_kwh_el` en `conversion`. De afschakeling van de omvormer, de registers en de noodreserve worden nooit aangepast.
 
 ### Stuurschrijfacties serialiseren (`serialize_control_writes`)
 
@@ -792,6 +836,30 @@ De eigen ontlaadgrens van 10 % van de omvormer en de omvormerregisters worden no
 Met de optie aan krijgt ook de ontlaadlimiet van het plan dezelfde marge van 5 % die laden al heeft (de limiet wordt met 0,95 vermenigvuldigd, bovenop een eventueel geleerde limiet). Ontwerpkeuze: alleen een marge, er is geen ontlaad-SoC-bandentabel. Met de optie uit blijft de ontlaadlimiet ongewijzigd.
 
 De optie haalt alleen holds weg. De noodreservevloer, de eigen 10 %-afschakeling van de omvormer en de omvormerregisters worden nooit aangepast. De twee kosten staan in `write_feasibility.lp_constraint` van de diagnostiek.
+
+### Planrijen begrenzen op haalbaar vermogen (`planner_cap_rows_on_achievable_power`)
+
+**Standaard: aan** (sinds de #5234-replay). Geavanceerde opties.
+
+Uitkomst van de synthetische aan/uit-replay (`scripts/benchmark_cap_rows_replay.py`, verzonnen avond zoals 30-12, 24 kwartieren, ontlaadband 7 kW bij 50-70 % SoC, slijtage 0,05 EUR per DC-kWh, plan open-loop uitgevoerd tegen de ware band; 15 gevallen, alleen totalen): rijen boven de band 30 uit tegenover 0 aan (2 van 24 kwartieren per geval); opgetelde nettokosten incl. slijtage uit -26,955, aan -35,920 (verschil -8,965, lager is beter), slijtage 16,960 uit tegenover 18,120 aan, verplaatste energie 334,7 kWh uit tegenover 357,2 kWh aan. Het netto resultaat met de begrenzing aan is niet slechter, dus de standaard is aan. Beperkingen: synthetische data, één bandvorm, open-loop uitvoering.
+
+| | |
+|---|---|
+| **UIT** | Het plan is zoals voorheen: één geleerde limiet, gelezen bij de SoC aan het begin van de planning, begrenst elk kwartier. |
+| **AAN** | Elke geplande laad- en ontlaadrij wordt begrensd op de geleerde limiet (`min(ingesteld, door de bewaker goedgekeurd geleerd)`) van de band van de SoC waarmee dat kwartier naar verwachting begint, per richting (7 kW betekent hooguit 1,75 kWh per kwartier). Het plan wordt opnieuw berekend met de verlaagde grens op de rijen boven hun grens (hooguit 6 rondes); energie boven de grens gaat naar een ander kwartier of vervalt. Mislukt een nieuwe berekening, dan blijft het vorige plan. |
+
+De scalaire limiet bond niet omdat hij één keer wordt gelezen, bij de SoC aan het begin van de planning, en dan voor de hele horizon geldt: een plan dat boven een bandgrens begint houdt de hogere limiet voor kwartieren die in een lagere band vallen. De optie verlaagt alleen vermogen. De reservevloer, de eigen 10 %-afschakeling van de omvormer en de registers worden nooit aangepast.
+
+### Netlaadmarge één keer tellen (`grid_margin_single_count`)
+
+Standaard uit. Elke AC-kWh die de batterij laadt draagt de vasthouddrempel (`battery_hold_threshold_eur_per_kwh`); een van het net geladen kWh draagt daarnaast de netlaaddrempel, dus de marge telt dubbel.
+
+| | |
+|---|---|
+| **UIT** | Het plan is zoals voorheen: een van het net geladen kWh draagt de netlaaddrempel en de vasthouddrempel. Er komt niets bij in het model. |
+| **AAN** | De vasthouddrempel gaat per kWh netladen eraf, zodat een van het net geladen kWh alleen de netlaaddrempel draagt. PV-laden houdt de vasthouddrempel. Het model krijgt ook twee bovengrenzen per kwartier: netladen hooguit het batterijladen en hooguit de netimport; zonder die grenzen is de LP onbegrensd. De ingestelde vasthouddrempel zelf verandert niet, dus de hold-waardepoort blijft werken. |
+
+Een replay van 21-30 december 2026 liet voor 2027 nog geen nettovoordeel zien (meer netladen, meer slijtage), daarom staat de optie uit.
 
 ### Avondhold-meting (`evening_hold_probe`)
 
