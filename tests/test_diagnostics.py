@@ -7721,3 +7721,42 @@ async def test_weather_addback_shadow_by_role_and_deferrable_line(
     assert sum(r["2026-12-29"] for r in by_role.values()) == pytest.approx(4.8)
     line = block["deferrable_expectation"]
     assert set(line) == {"today_kwh", "tomorrow_kwh", "sample_days"}
+
+
+async def test_deferrable_expectation_line_carries_values_from_history(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, monkeypatch
+) -> None:
+    """AC-3: numeric values from real deferrable history on a fixed clock."""
+    from datetime import datetime
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager import diagnostics as diag
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    tz = dt_util.get_default_time_zone()
+    now = datetime(2026, 12, 30, 12, 0, tzinfo=tz)
+    days = [
+        DayRecord(
+            day=now.date() - timedelta(days=n),
+            tz_key="Europe/Amsterdam",
+            interval_count=96,
+            measured=[0.2] * 96,
+            ev=[None] * 96,
+            ev_expected=[False] * 96,
+            role_kwh={"deferrable": [0.1] * 96},
+        )
+        for n in (1, 2, 3)
+    ]
+    monkeypatch.setattr(diag.dt_util, "now", lambda *a, **k: now)
+    monkeypatch.setattr(
+        diag.storage_reader, "learned_days", lambda coordinator, before=None: days
+    )
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    line = payload["forecast_history"]["provenance"]["load_components"][
+        "deferrable_expectation"
+    ]
+
+    # 47 quarters left today (12:15 to midnight), 96 tomorrow, 0.1 kWh each.
+    assert line == {"today_kwh": 4.7, "tomorrow_kwh": 9.6, "sample_days": 3}

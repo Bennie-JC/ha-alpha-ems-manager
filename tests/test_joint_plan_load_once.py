@@ -205,29 +205,43 @@ def test_weather_path_deferrable_is_in_the_series_with_the_option_on():
 # --- bias factor and per-role shadow ----------------------------------------
 
 
-def test_bias_factor_scales_the_series_exactly_once(monkeypatch):
-    """AC-1: ``_bias_scaled`` multiplies each element by the factor once."""
+def test_bias_factor_scales_the_load_series_exactly_once(monkeypatch):
+    """AC-1: the LP load series carries the bias factor once, via the real callers.
+
+    Goes through ``_load_series`` and ``snapshot_from_refresh`` (the call sites
+    of ``_bias_scaled``) with a non-default factor and compares with the
+    unscaled series.
+    """
     from custom_components.alpha_ems_manager.ems_runtime import learned
 
-    calls: list[tuple[str, object]] = []
+    calls: list[str] = []
+    factor = [1.5]
 
     class _State:
         def effective(self, quantity, today):
-            calls.append((quantity, today))
-            return 1.5, "learned", None
+            calls.append(quantity)
+            return factor[-1], "learned", None
 
-    monkeypatch.setattr(learned, "restore_bias_correction", lambda c: _State())
-    coord = _coord()
-    series = ems_runner.snapshot_from_refresh(coord, NOW, _view()).load_forecast
-    picked = (series, ems_runner.LOAD_SOURCE_LEARNED)
-    scaled, source = ems_runner._bias_scaled(
-        SimpleNamespace(), "pv", picked, ems_runner.LOAD_SOURCE_LEARNED, _view()
-    )
+    coord = _wcoord(promoted=False)
+    view = _view()
+    legacy = ems_runner.snapshot_from_refresh(_coord(), NOW, view).load_forecast
+    unscaled, source = ems_runner._load_series_unscaled(coord, NOW, view, legacy)
     assert source == ems_runner.LOAD_SOURCE_LEARNED
-    assert len(calls) == 1
-    assert list(scaled.p50) == pytest.approx([v * 1.5 for v in series.p50])
-    assert list(scaled.p10) == pytest.approx([v * 1.5 for v in series.p10])
-    assert list(scaled.p90) == pytest.approx([v * 1.5 for v in series.p90])
+    monkeypatch.setattr(learned, "restore_bias_correction", lambda c: _State())
+    scaled, scaled_source = ems_runner._load_series(coord, NOW, view, legacy)
+    assert scaled_source == ems_runner.LOAD_SOURCE_LEARNED
+    assert calls == ["load"]
+    for got, raw in ((scaled.p10, unscaled.p10), (scaled.p50, unscaled.p50)):
+        assert list(got) == pytest.approx([v * 1.5 for v in raw])
+    assert list(scaled.p90) == pytest.approx([v * 1.5 for v in unscaled.p90])
+    calls.clear()
+    snapshot = ems_runner.snapshot_from_refresh(coord, NOW, view)
+    assert calls.count("load") == 1
+    factor.append(1.0)  # same coordinator, neutral factor: the unscaled series
+    flat = ems_runner.snapshot_from_refresh(coord, NOW, view).load_forecast
+    assert list(snapshot.load_forecast.p50) == pytest.approx(
+        [v * 1.5 for v in flat.p50]
+    )
 
 
 @pytest.mark.parametrize("role", ["airco", "deferrable"])
