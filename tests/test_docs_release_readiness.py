@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import re
 from pathlib import Path
 
@@ -135,3 +136,51 @@ def test_the_122_notes_have_the_install_step_and_no_placeholders():
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     unreleased = changelog.split("## [1.0.0-beta.121]")[0]
     assert not re.search(r"<[A-Za-z]+>|TODO-", unreleased)
+
+
+FULL_RELEASE_RE = re.compile(
+    r"full release \(Latest\)|prerelease`? ?(set to )?false", re.I
+)
+SUFFIX_RE = re.compile(r"-(alpha|beta|rc)\.\d+")
+
+
+def _full_release_findings(
+    version: str, changelog: str, notes: str | None
+) -> list[str]:
+    """Return the places where a suffixed version is called a full release."""
+    if not SUFFIX_RE.search(version):
+        return []
+    found: list[str] = []
+    head = f"## [{version}]"
+    start = changelog.find(head)
+    if start >= 0:
+        end = changelog.find("\n## [", start + len(head))
+        section = changelog[start : end if end >= 0 else len(changelog)]
+        found += [f"CHANGELOG: {m.group(0)}" for m in FULL_RELEASE_RE.finditer(section)]
+    if notes is not None:
+        found += [f"notes: {m.group(0)}" for m in FULL_RELEASE_RE.finditer(notes)]
+    return found
+
+
+def test_the_current_suffixed_version_is_never_described_as_a_full_release():
+    manifest = json.loads((PACKAGE / "manifest.json").read_text(encoding="utf-8"))
+    version = manifest["version"]
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    notes_path = ROOT / "docs" / "ems-ng" / f"RELEASE_NOTES_{version}.md"
+    notes = notes_path.read_text(encoding="utf-8") if notes_path.exists() else None
+    assert _full_release_findings(version, changelog, notes) == []
+
+
+def test_the_full_release_guard_flags_the_old_sentence():
+    old = (
+        "## [1.0.0-beta.200]\n\nPublish as a full release (Latest) with "
+        "`prerelease` false.\n\n## [1.0.0-beta.199]\n"
+    )
+    assert _full_release_findings("1.0.0-beta.200", old, None)
+    assert _full_release_findings("1.0.0-beta.200", "", "is `prerelease` set to false")
+    assert not _full_release_findings("1.0.0", old, old)
+    # Only the named version's section is read, not older history.
+    older = (
+        "## [1.0.0-beta.200]\n\nok\n\n## [1.0.0-beta.199]\n\nfull release (Latest)\n"
+    )
+    assert not _full_release_findings("1.0.0-beta.200", older, None)

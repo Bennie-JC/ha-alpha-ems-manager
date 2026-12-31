@@ -2,7 +2,7 @@
 
 Programme line beta.122 on top of 1.0.0-beta.121. The notes cover the two install-time options (`tolerate_role_gaps` and `financial_raise_min_benefit_floor`) and the other changes of the line. The full list with PR numbers is in `CHANGELOG.md`.
 
-1.0.0-beta.122 is published as a full release (Latest) with `prerelease` false.
+1.0.0-beta.122 is published as a pre-release (`prerelease` true, not Latest).
 
 No new inverter register is written and no cutoff or threshold is changed for this option. The 10 % inverter cutoff and the registers 0x0712 and 0x084F are untouched; 0x0850 is written only through the backup reserve writer.
 
