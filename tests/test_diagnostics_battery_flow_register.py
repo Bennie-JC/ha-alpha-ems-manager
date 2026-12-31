@@ -561,7 +561,7 @@ def test_unrecorded_quarter_list_names_gaps_with_reasons_and_raw_charge() -> Non
     }
     assert rows[1]["flows_recorded"] is True
     assert rows[1]["loss_recorded"] is False
-    assert rows[1]["reasons"] == ["legacy_record"]
+    assert rows[1]["reasons"] == ["unspecified"]  # has a loss key: current format
     assert rows[1]["raw_charge_kwh"] == 1.5
     assert rows[2]["reasons"] == ["no_record"]
     assert rows[2]["flows_recorded"] is False
@@ -605,7 +605,7 @@ def test_reader_reason_precedence_legacy_record_unspecified_stored() -> None:  #
     }
     block = _block(data)
     assert block["unrecorded_reasons"]["legacy_record"] == 3
-    assert block["unrecorded_reasons"]["unspecified"] == 2
+    assert block["unrecorded_reasons"]["unspecified"] == 1  # 11:00 has flows
     assert block["unrecorded_reasons"]["unknown_flow"] == 2
     assert block["unrecorded_reasons"]["not_fed"] == 1
     assert block["loss_unrecorded_reasons"]["legacy_record"] == 3
