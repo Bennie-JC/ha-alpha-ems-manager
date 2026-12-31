@@ -873,12 +873,14 @@ NG_CONTRACT: dict[str, dict[str, object]] = {
         "unit": "EUR",
         "device_class": "monetary",
         "state_class": "total",
+        "entity_category": "diagnostic",
     },
     "ng_net_return_year": {
         "entity_id": "sensor.alpha_ems_net_return_this_year",
         "unit": "EUR",
         "device_class": "monetary",
         "state_class": "total",
+        "entity_category": "diagnostic",
     },
     "ng_equivalent_cycles_today": {
         "entity_id": "sensor.alpha_ems_equivalent_cycles_today",
@@ -904,6 +906,9 @@ def test_ng_registry_metadata(hass: HomeAssistant, key: str) -> None:
     assert entry.unique_id == f"{entry.config_entry_id}_{key}"
     assert entry.unit_of_measurement == expected["unit"]
     assert entry.original_device_class == expected["device_class"]
+    if "entity_category" in expected:
+        assert entry.entity_category == expected["entity_category"]
+        assert entry.disabled_by is None
     state = hass.states.get(str(expected["entity_id"]))
     assert state is not None
     assert state.attributes.get("state_class") == expected["state_class"]
