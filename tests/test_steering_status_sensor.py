@@ -187,6 +187,7 @@ def test_all_gates_open_reports_steering(monkeypatch) -> None:
     monkeypatch.setattr(ss, "build_facts", lambda c: OPEN)
     report = ss.status_report(SimpleNamespace())
     assert (report["state"], report["blockers"]) == ("steering", [])
+    assert report["informational"] == []
 
 
 def test_blockers_are_listed_primary_first(monkeypatch) -> None:
@@ -197,11 +198,8 @@ def test_blockers_are_listed_primary_first(monkeypatch) -> None:
     monkeypatch.setattr(ss, "build_facts", lambda c: facts)
     report = ss.status_report(SimpleNamespace(), _load("en"))
     codes = [b["code"] for b in report["blockers"]]
-    assert codes == [
-        "battery.mode_not_active",
-        "ev.mode_not_active",
-        "ev.control_disabled",
-    ]
+    assert codes == ["battery.mode_not_active", "ev.mode_not_active"]
+    assert [b["code"] for b in report["informational"]] == ["ev.control_disabled"]
     assert report["state"] == codes[0]
     first = report["blockers"][0]
     assert "Control Mode" in first["reason"]
@@ -216,7 +214,9 @@ def test_status_reports_the_shadow_period_progress(monkeypatch, language) -> Non
     )
     monkeypatch.setattr(ss, "build_facts", lambda c: facts)
     report = ss.status_report(SimpleNamespace(), _load(language))
-    item = report["blockers"][0]
+    assert report["blockers"] == []
+    assert report["state"] == "steering"
+    item = report["informational"][0]
     assert item["code"] == "outage.shadow_period"
     assert "3" in item["reason"] and "7" in item["reason"]
     assert "{" not in item["reason"]
@@ -605,3 +605,72 @@ def test_ac4_start_refused_texts_exist_in_both_languages(language) -> None:
     states = data["entity"]["sensor"]["steering_status"]["state"]
     assert states["battery_start_refused"].strip()
     assert "battery_start_refused" in ss.STATE_OPTIONS
+
+
+_QUIET = {**OPEN.__dict__, "battery_action_executable": False}
+
+
+@pytest.mark.parametrize("language", ["en", "nl"])
+def test_quiet_plan_with_every_device_off_shows_info_only(
+    monkeypatch, language
+) -> None:
+    """AC-1/AC-4/AC-5: the false blockers of an idle plan are informational."""
+    _release_all(monkeypatch)
+    facts = SteeringFacts(
+        **{
+            **_QUIET,
+            "ev_control_enabled": False,
+            "boiler_control_enabled": False,
+            "airco_control_enabled": False,
+            "outage_shadow_export_present": False,
+            "outage_simulation_approved": False,
+            "outage_shadow_forced": True,
+            "outage_shadow_days": 1,
+            "outage_required_days": 7,
+        }
+    )
+    monkeypatch.setattr(ss, "build_facts", lambda c: facts)
+    report = ss.status_report(SimpleNamespace(), _load(language))
+    assert (report["state"], report["blockers"]) == ("steering", [])
+    codes = {b["code"] for b in report["informational"]}
+    assert {
+        "battery.action_not_executable",
+        "ev.control_disabled",
+        "boiler.control_disabled",
+        "airco.control_disabled",
+        "outage.no_shadow_export",
+        "outage.simulation_not_approved",
+        "outage.shadow_forced",
+        "outage.shadow_period",
+    } <= codes
+    for item in report["informational"]:
+        assert item["reason"].strip() and item["step"].strip()
+        assert not item["reason"].startswith("steering.")
+        assert not item["step"].startswith("steering.")
+
+
+def test_idle_plan_with_execution_disabled_has_one_blocker(monkeypatch) -> None:
+    """AC-2."""
+    _release_all(monkeypatch)
+    facts = SteeringFacts(**{**_QUIET, "execution_enabled": False})
+    monkeypatch.setattr(ss, "build_facts", lambda c: facts)
+    report = ss.status_report(SimpleNamespace())
+    assert [b["code"] for b in report["blockers"]] == ["battery.execution_not_enabled"]
+    assert report["state"] == "battery.execution_not_enabled"
+
+
+async def test_sensor_attributes_count_only_blocking_items(monkeypatch) -> None:
+    """AC-1/AC-4 through the real sensor attribute function."""
+    from custom_components.alpha_ems_manager.sensor import _steering_attributes
+
+    _release_all(monkeypatch)
+    facts = SteeringFacts(**{**_QUIET, "ev_control_enabled": False})
+    monkeypatch.setattr(ss, "build_facts", lambda c: facts)
+    attrs = _steering_attributes(SimpleNamespace())
+    assert attrs["blocker_count"] == 0
+    assert attrs["blockers"] == []
+    assert attrs["reason"] is None and attrs["next_step"] is None
+    assert {i["code"] for i in attrs["informational"]} == {
+        "battery.action_not_executable",
+        "ev.control_disabled",
+    }

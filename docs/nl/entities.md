@@ -393,8 +393,13 @@ besturing niet stuurt (bijvoorbeeld `battery_mode_not_active`), of `steering` al
 blokkeert.
 
 **Attributen:** `reason` en `next_step` (de voornaamste blokkade, in jouw taal),
-`blocker_count` en `blockers`: alle blokkades, de voornaamste eerst, elk met `code`,
-`component`, `reason` en de concrete `step` die het oplost. Dezelfde lijst staat in de
+`blocker_count` en `blockers`: alle echte blokkades, de voornaamste eerst, elk met
+`code`, `component`, `reason` en de concrete `step` die het oplost. Alleen blokkades
+die het sturen echt tegenhouden tellen mee. `informational` toont in dezelfde vorm wat
+alleen een feit is: een apparaat dat via een optie uit staat, een apparaat in shadow
+of in een goedkeuringstraject, of een planstap die geen batterijcommando vraagt. Deze
+veranderen de status en `blocker_count` nooit, dus een rustig plan toont `steering` en
+0. Dezelfde lijsten staan in de
 diagnose-download onder `steering`. Met de standaardopties is de eerste stap meestal
 "Zet de entiteit Control Mode op Live". De teksten worden bij het starten van de
 integratie geladen, dus een taalwissel zie je na een herstart van de integratie.

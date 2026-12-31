@@ -6829,6 +6829,7 @@ def _steering_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "next_step": None if first is None else first["step"],
         "blocker_count": len(blockers),
         "blockers": blockers,
+        "informational": report["informational"],
         "devices": report["devices"],
     }
 

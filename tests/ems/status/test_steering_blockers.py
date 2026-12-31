@@ -541,3 +541,89 @@ def test_deadman_refusal_gets_its_own_reason_text_key(released):
     ]
     assert blocker.reason_key.endswith("start_refused_deadman")
     assert blocker.step_key.endswith("battery.start_refused")
+
+
+INFO_CODES = {
+    "battery.action_not_executable",
+    "ev.control_disabled",
+    "ev.shadow",
+    "boiler.control_disabled",
+    "airco.control_disabled",
+    "outage.shadow_forced",
+    "outage.no_shadow_export",
+    "outage.simulation_not_approved",
+    "outage.shadow_period",
+}
+
+
+def test_quiet_idle_plan_has_no_blocking_blocker(released):
+    """AC-1; the old behaviour (every blocker counts) would fail this."""
+    quiet = replace(OPEN, battery_action_executable=False)
+    got = steering_blockers(quiet)
+    assert [b.code for b in got] == ["battery.action_not_executable"]
+    assert sb.blocking(got) == ()
+    assert primary(got) is None
+    assert [b.code for b in sb.informational(got)] == ["battery.action_not_executable"]
+
+
+def test_idle_plan_with_execution_disabled_blocks_once(released):
+    """AC-2."""
+    got = steering_blockers(
+        replace(OPEN, battery_action_executable=False, execution_enabled=False)
+    )
+    real = sb.blocking(got)
+    assert [b.code for b in real] == ["battery.execution_not_enabled"]
+    assert primary(got) is real[0]
+
+
+@pytest.mark.parametrize("refusal", ["sign_mismatch", "deadman_not_short"])
+def test_refused_start_stays_blocking(released, refusal):
+    """AC-3."""
+    got = steering_blockers(
+        replace(OPEN, battery_action_executable=False, battery_start_refusal=refusal)
+    )
+    real = sb.blocking(got)
+    assert [b.code for b in real] == ["battery.start_refused"]
+    assert primary(got).code == "battery.start_refused"
+    if refusal == "deadman_not_short":
+        assert real[0].reason_key.endswith("_deadman")
+
+
+def test_off_by_option_and_approval_items_are_informational(released):
+    """AC-4: exactly the listed codes are info, each one tested."""
+    facts = replace(
+        OPEN,
+        battery_action_executable=False,
+        ev_control_enabled=False,
+        boiler_control_enabled=False,
+        airco_control_enabled=False,
+        outage_shadow_forced=True,
+        outage_shadow_export_present=False,
+        outage_simulation_approved=False,
+        outage_shadow_days=1,
+        outage_required_days=7,
+    )
+    got = steering_blockers(facts)
+    assert {b.code for b in sb.informational(got)} == INFO_CODES - {"ev.shadow"}
+    assert sb.blocking(got) == ()
+    shadow = steering_blockers(replace(OPEN, ev_shadow_gate=True))
+    assert [(b.code, b.severity) for b in shadow] == [("ev.shadow", "info")]
+
+
+def test_real_faults_stay_blocking(released):
+    got = steering_blockers(
+        replace(
+            OPEN,
+            mode="off",
+            dry_run=True,
+            battery_owner_automatic=False,
+            lp_plan_exists=False,
+        )
+    )
+    assert all(b.severity == "blocking" for b in got if b.code not in INFO_CODES)
+    assert {
+        "battery.mode_not_active",
+        "battery.dry_run",
+        "battery.owner_not_automatic",
+        "battery.not_planned",
+    } <= {b.code for b in sb.blocking(got)}
