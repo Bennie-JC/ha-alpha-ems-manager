@@ -1465,7 +1465,7 @@ def test_diagnosis_names_only_what_is_observed() -> None:
     ev = _Evidence()
     assert missing(ev, "d") == "regret_record_absent"
     ev.days["d"] = {"regret": {"steps": {"issued": {"value": 1.0}}}}
-    assert missing(ev, "d") == "unknown"  # computed but row null: undecided
+    assert missing(ev, "d") == "row_not_completed"
     ev.days["d"] = {
         "regret": {
             "steps": {"issued": {"value": None}},
@@ -1492,8 +1492,10 @@ def test_planned_cost_diagnosis_entry_key_set_is_pinned() -> None:
         "issued_filled_quarters",
         "issued_coverage",
         "missing_input",
+        "issued_failure_reason",
     }
     assert day["missing_input"] == "regret_record_absent"
+    assert day["issued_failure_reason"] is None
 
 
 def _planned_execution_section() -> dict[str, Any]:

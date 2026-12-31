@@ -4181,9 +4181,9 @@ def _missing_planned_cost_input(store: Any, day: Any) -> str:
     ``regret_record_absent`` (no stored regret), ``issued_step_failed`` (the
     ``issued`` step has no value and a failure reason), ``split_not_computed``
     (no value, no named failure, split not computed), ``window_mismatch`` (only
-    when the stored failure reason says so) and otherwise ``unknown``. A regret
-    whose ``issued`` step holds a value is ``unknown``: the data cannot say why
-    the row stayed null. Read-only and total.
+    when the stored failure reason says so) and ``row_not_completed`` (the
+    ``issued`` step holds a value but the row stayed null). ``unknown`` only when
+    the store read raises or no rule matches. Read-only and total.
     """
     try:
         regret = (store.get_day(str(day)) or {}).get("regret")
@@ -4195,7 +4195,7 @@ def _missing_planned_cost_input(store: Any, day: Any) -> str:
     step = steps.get("issued") if isinstance(steps, dict) else None
     value = step.get("value") if isinstance(step, dict) else None
     if isinstance(value, int | float) and not isinstance(value, bool):
-        return "unknown"
+        return "row_not_completed"
     failures = regret.get("failure_reasons")
     failure = failures.get("issued") if isinstance(failures, dict) else None
     if failure == "window_mismatch":
@@ -4205,6 +4205,17 @@ def _missing_planned_cost_input(store: Any, day: Any) -> str:
     if regret.get("split") != "computed":
         return "split_not_computed"
     return "unknown"
+
+
+def _issued_failure_reason(store: Any, day: Any) -> str | None:
+    """The stored ``failure_reasons.issued`` string of a day, else ``None``. Total."""
+    try:
+        regret = (store.get_day(str(day)) or {}).get("regret")
+    except Exception:
+        return None
+    failures = regret.get("failure_reasons") if isinstance(regret, dict) else None
+    failure = failures.get("issued") if isinstance(failures, dict) else None
+    return str(failure) if failure else None
 
 
 def _planned_cost_diagnosis(
@@ -4218,8 +4229,10 @@ def _planned_cost_diagnosis(
     step reads and, with the gap-tolerant option on, ``issued_filled_quarters``
     and ``issued_coverage`` of the stored regret (``issued_coverage_below_min``
     is then a possible reason). ``missing_input`` names the missing input of a day
-    without a value (``None`` otherwise) and ``previous_reason`` the reason kept
-    by the repair pass, when present. Read-only; changes no stored figure.
+    without a value (``None`` otherwise), ``issued_failure_reason`` the stored
+    failure reason of the issued step (``None`` when none) and ``previous_reason``
+    the reason kept by the repair pass, when present.
+    Read-only; changes no stored figure.
     """
     per_day: list[dict[str, Any]] = []
     counts: dict[str, int] = {}
@@ -4247,6 +4260,11 @@ def _planned_cost_diagnosis(
                 None
                 if value is not None
                 else _missing_planned_cost_input(store, row.get("date"))
+            ),
+            "issued_failure_reason": (
+                None
+                if value is not None
+                else _issued_failure_reason(store, row.get("date"))
             ),
         }
         previous = (
