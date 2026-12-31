@@ -281,6 +281,43 @@ def charge_ahead(
     return False
 
 
+def _grid_fed_charge(row: dict[str, Any], power: float) -> bool:
+    """Whether a charge row (``power`` = battery_kw > epsilon) is grid-fed.
+
+    ``grid_kw = min(battery_kw, import_kw - max(0, house_load_kw - pv_kw))``.
+    A missing or non-finite field counts as grid-fed (the old rule).
+    """
+    imported = _number(row.get("import_kw"))
+    load = _number(row.get("house_load_kw"))
+    pv = _number(row.get("pv_kw"))
+    if imported is None or load is None or pv is None:
+        return True
+    return min(power, imported - max(0.0, load - pv)) > HOLD_EPSILON_KW
+
+
+def grid_charge_ahead(
+    rows: Sequence[dict[str, Any]], now: datetime, horizon_s: float
+) -> bool:
+    """Like :func:`charge_ahead`, but only a grid-fed charge row counts.
+
+    Same window rule as ``charge_ahead``. A PV-fed charge row does not count;
+    a row with an unknown import, house load or PV value counts as a charge.
+    """
+    if now.tzinfo is None or horizon_s <= 0:
+        return False
+    end = now + timedelta(seconds=horizon_s)
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        start = _instant(row.get("start"))
+        power = _number(row.get("battery_kw"))
+        if start is None or power is None or power <= HOLD_EPSILON_KW:
+            continue
+        if now < start <= end and _grid_fed_charge(row, power):
+            return True
+    return False
+
+
 def hold_window_protects_charge(rows: Sequence[dict[str, Any]], now: datetime) -> bool:
     """Whether the hold window covering ``now`` ends at a charge row.
 
