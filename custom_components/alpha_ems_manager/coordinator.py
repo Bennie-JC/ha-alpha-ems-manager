@@ -305,6 +305,7 @@ from .const import (
     CONF_PV_SOURCE_OVERRIDE,
     CONF_QUARTER_HANDOVER_CONTINUES,
     CONF_QUARTER_START_SAME_TICK,
+    CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
     CONF_SCHEDULE_CHARGE_START,
     CONF_SCHEDULE_CHARGE_STOP,
     CONF_SCHEDULE_DISCHARGE_START,
@@ -414,6 +415,7 @@ from .const import (
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_QUARTER_HANDOVER_CONTINUES,
     DEFAULT_QUARTER_START_SAME_TICK,
+    DEFAULT_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
     DEFAULT_SERIALIZE_CONTROL_WRITES,
     DEFAULT_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
     DEFAULT_STEERING,
@@ -2521,6 +2523,8 @@ class SourceConfig:
     hold_value_worthy: bool = False
     #: Cumulative hold run value drives the gate and worthy test (default off).
     hold_value_cumulative: bool = False
+    #: Reserve-slot rule needs a grid-fed charge (default off; not read yet).
+    reserve_slot_requires_grid_charge: bool = False
     #: Year-end period 24-12 to 1-1 as its own forecast day type (default off).
     holiday_period_day_type: bool = False
     #: Minimum battery AC kWh of a published export campaign (0 = off).
@@ -2837,6 +2841,12 @@ class SourceConfig:
             ),
             hold_value_cumulative=bool(
                 value(CONF_HOLD_VALUE_CUMULATIVE, DEFAULT_HOLD_VALUE_CUMULATIVE)
+            ),
+            reserve_slot_requires_grid_charge=bool(
+                value(
+                    CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
+                    DEFAULT_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
+                )
             ),
             holiday_period_day_type=bool(
                 value(CONF_HOLIDAY_PERIOD_DAY_TYPE, DEFAULT_HOLIDAY_PERIOD_DAY_TYPE)
