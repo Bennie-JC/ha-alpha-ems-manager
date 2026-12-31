@@ -206,7 +206,9 @@ def test_fields_are_documented() -> None:  # AC-8
             "quarter_start",
             "raw_charge_kwh",
             "no_record",
-            "legacy_no_reason",
+            "legacy_record",
+            "unspecified",
+            "reason_missing",
             "energy_reference_kwh",
             "energy_gap_kwh",
             "energy_coverage_ratio",
@@ -311,7 +313,7 @@ def test_unrecorded_reasons_split_codes_and_count_missing_quarters() -> None:  #
     assert block["unrecorded_reasons"] == {
         "unknown_flow": 2,
         "no_meter_coverage": 1,
-        "legacy_no_reason": 1,
+        "legacy_record": 1,
         "no_record": 4,
     }
     assert block["quarters_unrecorded"] == 7
@@ -320,7 +322,8 @@ def test_unrecorded_reasons_split_codes_and_count_missing_quarters() -> None:  #
     )
     # every quarter but the first has an unknown loss
     assert block["loss_unrecorded_reasons"]["no_record"] == 4
-    assert block["loss_unrecorded_reasons"]["legacy_no_reason"] == 2  # 10:00 + 10:45
+    assert block["loss_unrecorded_reasons"]["legacy_record"] == 2  # 10:00 + 10:45
+    assert "unspecified" not in block["loss_unrecorded_reasons"]
 
 
 def test_energy_coverage_with_a_gap_and_unknown_reference() -> None:  # AC-2
@@ -558,7 +561,7 @@ def test_unrecorded_quarter_list_names_gaps_with_reasons_and_raw_charge() -> Non
     }
     assert rows[1]["flows_recorded"] is True
     assert rows[1]["loss_recorded"] is False
-    assert rows[1]["reasons"] == ["legacy_no_reason"]
+    assert rows[1]["reasons"] == ["unspecified"]  # has a loss key: current format
     assert rows[1]["raw_charge_kwh"] == 1.5
     assert rows[2]["reasons"] == ["no_record"]
     assert rows[2]["flows_recorded"] is False
@@ -587,18 +590,42 @@ def test_unrecorded_quarter_list_default_without_quarters() -> None:
         assert block["unrecorded_quarter_list_truncated"] is False
 
 
-def test_missing_or_empty_reason_is_legacy_no_reason_whatever_the_figures() -> None:
+def test_reader_reason_precedence_legacy_record_unspecified_stored() -> None:  # AC-3
     empty = _entry(None, None, None, None)
     data = {
         "2027-03-12": {
-            "10:00": {**empty, "reason": ""},
-            "10:15": {**empty, "reason": " , "},
-            "10:30": {**empty},
-            "10:45": _lentry(None),
+            "10:00": {**empty, "reason": ""},  # legacy: no schema, no loss key
+            "10:15": {**empty, "reason": " , "},  # legacy
+            "10:30": {**empty},  # legacy
+            "10:45": {**empty, "schema": 1, "reason": None},  # current format
+            "11:00": {**_lentry(None), "reason": ""},  # loss key, no codes
+            "11:15": {**empty, "reason": "unknown_flow"},  # stored reason wins
+            "11:30": {**empty, "schema": 1, "reason": "not_fed,unknown_flow"},
         }
     }
     block = _block(data)
-    assert "unspecified" not in block["unrecorded_reasons"]
-    assert "unspecified" not in block["loss_unrecorded_reasons"]
-    assert block["loss_unrecorded_reasons"]["legacy_no_reason"] == 4
-    assert block["unrecorded_reasons"]["legacy_no_reason"] == 3
+    assert block["unrecorded_reasons"]["legacy_record"] == 3
+    assert block["unrecorded_reasons"]["unspecified"] == 1  # 11:00 has flows
+    assert block["unrecorded_reasons"]["unknown_flow"] == 2
+    assert block["unrecorded_reasons"]["not_fed"] == 1
+    assert block["loss_unrecorded_reasons"]["legacy_record"] == 3
+    assert block["loss_unrecorded_reasons"]["unspecified"] == 2
+    assert "legacy_no_reason" not in block["unrecorded_reasons"]
+
+
+def test_night_plan_equal_with_the_reason_guard() -> None:  # AC-5
+    from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
+        merge_allocation_quarter,
+    )
+
+    before = build_and_solve(_night_problem(0.05))
+    merge_allocation_quarter(None, "10:00", {"loss_dc_kwh": None, "reason": None})
+    after = build_and_solve(_night_problem(0.05))
+    for name in (
+        "charge_ac_kwh",
+        "discharge_ac_kwh",
+        "soc_kwh",
+        "emergency_floor_kwh",
+        "physical_floor_kwh",
+    ):
+        assert np.array_equal(getattr(before, name), getattr(after, name)), name

@@ -449,6 +449,8 @@ def write_decision_row(coord: Any, day: date | str) -> bool:
         stored = store.get_row(iso) or {}
         if isinstance(stored.get("gap_counts"), dict):
             external["gap_counts"] = stored["gap_counts"]  # stored count only
+        if isinstance(stored.get("minutes_below_reserve"), (int, float)):
+            external["minutes_below_reserve"] = stored["minutes_below_reserve"]
         cycles = finance_row.get("cycle_details") if finance_row else None
         if isinstance(cycles, list):
             external["cycle_details"] = cycles

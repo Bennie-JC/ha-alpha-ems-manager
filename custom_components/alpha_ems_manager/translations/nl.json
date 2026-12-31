@@ -854,6 +854,7 @@
           "regret_gap_tolerant_issued": "Regret: planhiaten toestaan (uit)",
           "regret_issued_min_coverage": "Regret: minimale plandekking",
           "learned_base_subtract_airco": "Basislast zonder airco (uit)",
+          "learning_skip_infeasible_plan_days": "Sla onhaalbare plandagen over (uit)",
           "daily_house_load_entity": "Dagelijks huisverbruik (validatie)",
           "grid_import_energy_entity": "Cumulatieve afnamemeter (optioneel)",
           "grid_export_energy_entity": "Cumulatieve teruglevermeter (optioneel)",
@@ -924,6 +925,7 @@
           "regret_gap_tolerant_issued": "Alleen rapportage. Speel het opgeslagen uitgegeven plan voor de dagregret af met ontbrekende kwartieren als 0 kWh zodra genoeg kwartieren zijn opgeslagen. Wijzigt het live plan nooit.",
           "regret_issued_min_coverage": "Aandeel van de 96 kwartieren dat opgeslagen moet zijn (0,5-1,0, standaard 0,8).",
           "learned_base_subtract_airco": "Trek de airco-submeterenergie af van de geleerde basislast, zoals bij de EV, zodra een airco-rol is ingesteld. Standaard uit: de geleerde basis bevat dan nog de airco. Wijzigt de basislijndefinitie.",
+          "learning_skip_infeasible_plan_days": "Indien aan slaat het leerbewijs een dag over waarvan het opgeslagen plan onhaalbaar was (planned_over_feasible). Uit: elke gesloten dag telt. Plan en omvormerschrijfacties blijven ongewijzigd.",
           "daily_house_load_entity": "Optioneel cumulatief dagtotaal in kWh, alleen als controle aan het eind van de dag.",
           "grid_import_energy_entity": "Een totaalteller voor afgenomen energie van de meter zelf, in kWh. Optioneel en alleen-lezen; wordt alleen gebruikt voor de jaarlijkse saldering. Heeft geen invloed op planning, handel of aansturing.",
           "grid_export_energy_entity": "Een totale teruggeleverde-energieteller van de meter, in kWh. Optioneel; alleen gebruikt om gerapporteerde export te controleren. Beïnvloedt planning, handel of besturing nooit.",
@@ -1910,12 +1912,6 @@
     "switch": {
       "ev_charge_now": {
         "name": "EV nu laden"
-      },
-      "climate_auto": {
-        "name": "Automatische klimaatregeling"
-      },
-      "room_auto": {
-        "name": "{room} automatisch"
       }
     },
     "select": {
@@ -2370,7 +2366,7 @@
         "name": "Batterijrendement"
       },
       "net_return_after_wear": {
-        "name": "Netto opbrengst na slijtage"
+        "name": "Nettorendement na slijtage"
       },
       "payback_total": {
         "name": "Terugverdientijd totaal"
@@ -2426,16 +2422,16 @@
         "name": "Oplostijd"
       },
       "ng_net_return_today": {
-        "name": "Netto opbrengst vandaag"
+        "name": "Nettorendement vandaag"
       },
       "ng_net_return_month": {
-        "name": "Netto opbrengst deze maand"
+        "name": "Nettorendement deze maand"
       },
       "ng_net_return_week": {
-        "name": "Netto opbrengst deze week"
+        "name": "Nettorendement deze week"
       },
       "ng_net_return_year": {
-        "name": "Netto opbrengst dit jaar"
+        "name": "Nettorendement dit jaar"
       },
       "ng_start_advice_time": {
         "name": "Startadvies"
@@ -2597,11 +2593,6 @@
             "name": "Reden"
           }
         }
-      }
-    },
-    "time": {
-      "ev_departure_time": {
-        "name": "EV vertrektijd"
       }
     }
   },
