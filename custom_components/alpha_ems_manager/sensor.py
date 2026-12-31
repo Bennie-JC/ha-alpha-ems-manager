@@ -407,6 +407,17 @@ from .storage_reader import learned_days
 
 _LOGGER = logging.getLogger(__name__)
 
+#: Duplicate sensors, disabled by default and by a one-off registry migration
+#: (#5314). Kept instead: ``actual_load_so_far``, ``net_return_after_wear`` and
+#: the EV status sensors. The outage trio stays: the dashboard reads it.
+DUPLICATE_SENSOR_KEYS: frozenset[str] = frozenset(
+    {
+        SENSOR_MEASURED_LOAD_SO_FAR,
+        SENSOR_ECONOMIC_VALUE,
+        SENSOR_NG_DESTINATION_EXPLANATION,
+    }
+)
+
 
 @dataclass(frozen=True, kw_only=True)
 class AlphaEmsSensorDescription(SensorEntityDescription):
@@ -4706,6 +4717,8 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     AlphaEmsSensorDescription(
         key=SENSOR_ECONOMIC_VALUE,
         name="Economic Value",
+        # Duplicate of ``net_return_after_wear``: disabled by default (#5314).
+        entity_registry_enabled_default=False,
         icon="mdi:cash-clock",
         # **The integration's first monetary entity.** ``MONETARY`` with no state
         # class: Home Assistant pairs that device class with ``TOTAL``, and this is
@@ -4942,6 +4955,8 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
 DESTINATION_SENSOR = AlphaEmsSensorDescription(
     key=SENSOR_NG_DESTINATION_EXPLANATION,
     name="Destination explanation",
+    # Duplicate of the EV status sensors: disabled by default (#5314).
+    entity_registry_enabled_default=False,
     icon="mdi:call-split",
     value_fn=_destination_value,
     attributes_fn=_destination_attributes,
@@ -5785,6 +5800,7 @@ def _plain_expectation_sensor(
         value_fn=value_fn,
         attributes_fn=_PLAIN_ATTRIBUTES.get(key),
         unrecorded=True,
+        entity_registry_enabled_default=key not in DUPLICATE_SENSOR_KEYS,
     )
 
 

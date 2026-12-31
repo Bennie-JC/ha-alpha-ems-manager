@@ -45,6 +45,7 @@ STORE_MODULES = {
     "ems_purchase_value_store.py",
     "ems_runtime_store.py",
     "ems_restart_marker_store.py",
+    "ems_migration_marker_store.py",
     "dashboard_sync.py",
     "storage_migration.py",
 }

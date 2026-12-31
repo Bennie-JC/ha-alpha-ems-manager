@@ -259,6 +259,9 @@ async def _assert_intact(
         "migration_backup",
         "value_origin",
         "ev_control_stage",
+        # Copied from the room switch store at setup (#5324).
+        "climate_central_on",
+        "climate_excluded_rooms",
         # Added by the 2.16 -> 2.17 step.
         "inverter_ac_max_kw",
         "inverter_model",
@@ -271,6 +274,11 @@ async def _assert_intact(
     ids = _entity_ids(hass, entry)
     assert set(BETA58_ENTITY_IDS) <= set(ids)
     for entity_id in BETA58_ENTITY_IDS:
+        if entity_id == "sensor.test_ems_economic_value":
+            # Disabled by default as a duplicate (#5314): kept in the registry
+            # (asserted above), without a state.
+            assert hass.states.get(entity_id) is None
+            continue
         assert hass.states.get(entity_id) is not None
 
     # The learned data in memory equals the planted data.

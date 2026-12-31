@@ -86,6 +86,10 @@ from .ems_finance_day_store import FinanceDayStore
 from .ems_flow_store import NetReturnStore
 from .ems_hold_gate_comparison_store import HoldGateComparisonStore
 from .ems_ledger_store import LedgerStore
+from .ems_migration_marker_store import (
+    DUPLICATE_SENSORS_MARKER,
+    MigrationMarkerStore,
+)
 from .ems_price_store import PriceStore
 from .ems_purchase_value_store import PurchaseValueStore
 from .ems_restart_marker_store import (
@@ -129,6 +133,7 @@ from .ems_store import (
     RoomControlStore,
 )
 from .entity_cleanup import (
+    disable_duplicate_sensor_entries,
     remove_retired_config_entities,
     remove_sensor_registry_entries,
 )
@@ -738,6 +743,23 @@ _MINOR_STEPS = {
 }
 
 
+async def _async_disable_duplicate_sensors(
+    hass: HomeAssistant, entry: AlphaEmsConfigEntry
+) -> None:
+    """One-off: disable the duplicate sensors' registry entries (#5314).
+
+    Runs before the sensor platform loads, once per entry; the marker keeps a
+    sensor the user re-enabled afterwards enabled.
+    """
+    from .sensor import DUPLICATE_SENSOR_KEYS
+
+    store = MigrationMarkerStore(hass, entry.entry_id)
+    if await store.async_is_done(DUPLICATE_SENSORS_MARKER):
+        return
+    disable_duplicate_sensor_entries(hass, entry, DUPLICATE_SENSOR_KEYS)
+    await store.async_mark_done(DUPLICATE_SENSORS_MARKER)
+
+
 def _migrate_climate_options(
     hass: HomeAssistant, entry: AlphaEmsConfigEntry, state: RoomBlockState
 ) -> None:
@@ -939,6 +961,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     # Also covers an options change: the update listener reloads the entry.
     run_health(coordinator)
 
+    await _async_disable_duplicate_sensors(hass, entry)
     # The climate switches and the EV departure time are options now: drop their
     # registry entries before the platforms are set up.
     remove_retired_config_entities(hass, entry)
@@ -1179,6 +1202,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await PriceStore(hass, entry.entry_id).async_remove()
     # Unload persists the unload reason here, so removal must delete it too.
     await RestartMarkerStore(hass, entry.entry_id).async_remove()
+    await MigrationMarkerStore(hass, entry.entry_id).async_remove()
     # Only our record of the dashboard; the dashboard itself stays (it is the
     # user's).
     await dashboard_store(hass, entry.entry_id).async_remove()

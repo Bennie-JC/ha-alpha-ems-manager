@@ -432,7 +432,6 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_decision_explanation",  # #1190
         "sensor.alpha_ems_decision_reason",
         "sensor.alpha_ems_economic_action",
-        "sensor.alpha_ems_economic_value",
         "sensor.alpha_ems_equivalent_cycles_today",  # #247
         "sensor.alpha_ems_ev_decision_reason",  # #1007
         "sensor.alpha_ems_ev_status",  # #3952
@@ -454,7 +453,6 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_import_price",  # #551
         "sensor.alpha_ems_load_forecast_error_trend",
         "sensor.alpha_ems_lp_plan_series",  # #530
-        "sensor.alpha_ems_measured_load_so_far",  # #1176
         "sensor.alpha_ems_minimum_soc_forecast",  # #529
         "sensor.alpha_ems_net_return_after_wear",  # #1814
         "sensor.alpha_ems_net_return_this_month",

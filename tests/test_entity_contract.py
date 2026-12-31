@@ -636,6 +636,11 @@ def test_no_binary_sensors_or_other_platforms(hass: HomeAssistant) -> None:
     }
 
 
+#: Contract rows disabled by default as duplicates (#5314): kept in the registry
+#: with ``disabled_by=INTEGRATION`` and without a state.
+DISABLED_DUPLICATES = {"sensor.alpha_ems_economic_value"}
+
+
 @pytest.mark.parametrize("entity_id", sorted(CONTRACT))
 def test_registry_metadata(hass: HomeAssistant, entity_id: str) -> None:
     """Registry metadata matches the frozen contract."""
@@ -651,13 +656,19 @@ def test_registry_metadata(hass: HomeAssistant, entity_id: str) -> None:
     assert entry.original_icon == expected["icon"]
     expected_category = expected.get("entity_category")
     assert entry.entity_category == expected_category
-    assert entry.disabled_by is None
+    if entity_id in DISABLED_DUPLICATES:
+        assert entry.disabled_by == er.RegistryEntryDisabler.INTEGRATION
+    else:
+        assert entry.disabled_by is None
     assert entry.hidden_by is None
 
 
 @pytest.mark.parametrize("entity_id", sorted(CONTRACT))
 def test_state_metadata(hass: HomeAssistant, entity_id: str) -> None:
     """The live state carries the documented name, unit and state class."""
+    if entity_id in DISABLED_DUPLICATES:
+        assert hass.states.get(entity_id) is None
+        return
     expected = CONTRACT[entity_id]
     state = hass.states.get(entity_id)
     assert state is not None
@@ -710,6 +721,8 @@ def test_no_entity_exposes_a_large_array(hass: HomeAssistant) -> None:
     profile hidden in an attribute would bloat the database indefinitely.
     """
     for entity_id in CONTRACT:
+        if entity_id in DISABLED_DUPLICATES:
+            continue
         state = hass.states.get(entity_id)
         assert state is not None
         for key, value in state.attributes.items():

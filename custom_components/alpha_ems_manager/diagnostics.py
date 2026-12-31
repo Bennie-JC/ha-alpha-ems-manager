@@ -6527,6 +6527,8 @@ def _sensor_states_block(coordinator: Any) -> dict[str, Any]:
     except Exception:
         created = None
     for description in descriptions:
+        if description.key in sensor_module.DUPLICATE_SENSOR_KEYS:
+            continue
         if created is not None and description.key not in created:
             continue
         try:
