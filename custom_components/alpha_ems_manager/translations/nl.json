@@ -61,6 +61,7 @@
           "savings_vs_comfort": "Besparen of comfort",
           "boiler_t_min_c": "Minimale boilertemperatuur (°C)",
           "boiler_t_max_c": "Maximale boilertemperatuur (°C)",
+          "boiler_comfort_c": "Comfort boilertemperatuur (°C)",
           "ev_departure_time": "Vertrektijd van de auto",
           "ev_required_energy_kwh": "Terugvalenergie (alleen zonder SoC-sensor)"
         },
@@ -68,6 +69,7 @@
           "savings_vs_comfort": "0 tot 100. Vanaf 50 stuurt de optimalisatie de batterij voor besparing; eronder houdt de omvormer zijn eigen sturing.",
           "boiler_t_min_c": "Laagste acceptabele watertemperatuur.",
           "boiler_t_max_c": "Hoogste watertemperatuur waarop de boiler mag worden verwarmd.",
+          "boiler_comfort_c": "Gewenste comforttemperatuur, tussen het minimum en het maximum.",
           "ev_departure_time": "Wanneer de auto klaar moet zijn.",
           "ev_required_energy_kwh": "Optioneel. Alleen gebruikt als er geen SoC-sensor van de auto is gekoppeld: de energie die de auto bij vertrek geladen moet hebben."
         }
@@ -103,6 +105,7 @@
       "invalid_sign": "Kies een van de genoemde tekenconventies.",
       "boiler_t_min_above_t_max": "De minimale boilertemperatuur mag niet hoger zijn dan de maximale.",
       "boiler_t_max_above_device_max": "De maximale boilertemperatuur mag niet hoger zijn dan het apparaatmaximum van 60 °C.",
+      "boiler_comfort_out_of_range": "De comfort boilertemperatuur moet tussen het minimum en het maximum liggen.",
       "supplier_unknown": "Er is vandaag geen meegeleverd tariefprofiel voor deze leverancier en dit contract.",
       "min_soc_not_below_max": "De minimale laadtoestand moet nog bruikbare energie overlaten en dus onder 100 % liggen."
     }
@@ -146,6 +149,7 @@
       "airco_cool_below_heat": "De koeltemperatuur mag niet lager zijn dan de verwarmtemperatuur.",
       "boiler_t_min_above_t_max": "De minimale boilertemperatuur mag niet hoger zijn dan de maximale.",
       "boiler_t_max_above_device_max": "De maximale boilertemperatuur mag niet hoger zijn dan het apparaatmaximum van 60 °C.",
+      "boiler_comfort_out_of_range": "De comfort boilertemperatuur moet tussen het minimum en het maximum liggen.",
       "invalid_postcode": "Vul precies vier cijfers in (PC4), of laat het leeg.",
       "invalid_emergency_targets": "Doelen moeten tussen 0 en 100 % liggen en mogen niet dalen van normaal naar winter, verhoogd, storm en aangekondigde onderbreking.",
       "auto_control_gate_closed": "Automatische regeling vraagt eerst een shadow-export, jouw goedkeuring van de privésimulatie en de vereiste schaduwdagen (dag {shadow_days} van {required_days} vastgelegd). Hij blijft uit.",
@@ -1097,6 +1101,7 @@
           "boiler_power_entity": "Boiler-vermogenssensor",
           "boiler_t_min_c": "Minimale boilertemperatuur",
           "boiler_t_max_c": "Maximale boilertemperatuur",
+          "boiler_comfort_c": "Comfort boilertemperatuur",
           "clear_boiler_temperature_entity": "Wissen: Boilertemperatuur-entiteit",
           "clear_boiler_energy_entity": "Wissen: Boiler-energiesensor",
           "clear_boiler_power_entity": "Wissen: Boiler-vermogenssensor"
@@ -1110,6 +1115,7 @@
           "boiler_power_entity": "Optionele vermogenssensor (W/kW) van de boiler. Alleen lezen; niet de huis-, net-, zonne-, batterij- of EV-sensor.",
           "boiler_t_min_c": "Laagste acceptabele vattemperatuur in °C (30 tot 85, standaard 45; een ruwe schatting).",
           "boiler_t_max_c": "Hoogste vattemperatuur in °C (30 tot 85, standaard 65; ruwe schatting). Minimaal 60 °C en niet onder het minimum.",
+          "boiler_comfort_c": "Comforttemperatuur in °C, tussen het minimum en het maximum. Standaard het midden. Nog niet gebruikt voor sturing.",
           "clear_boiler_temperature_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_boiler_energy_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_boiler_power_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."

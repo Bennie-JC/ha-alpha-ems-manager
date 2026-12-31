@@ -81,6 +81,7 @@ from .const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BATTERY_WARRANTY_CYCLES,
     CONF_BATTERY_WEAR_BASIS,
+    CONF_BOILER_COMFORT_C,
     CONF_BOILER_DEVICE,
     CONF_BOILER_DRAW_LP_CONSISTENT,
     CONF_BOILER_ENERGY_ENTITY,
@@ -463,6 +464,7 @@ from .const import (
     WEAR_BASES,
     clamp_regret_min_coverage,
 )
+from .ems.assets.boiler_comfort import resolve_boiler_comfort
 from .ems.ev.const import (
     CONF_EV_BATTERY_KWH,
     CONF_EV_CHARGE_EFFICIENCY,
@@ -740,6 +742,22 @@ _SCHEDULE_TIME_SELECTOR = selector.EntitySelector(
 )
 
 
+def _boiler_comfort_default(read: Callable[[str, Any], Any]) -> float:
+    """Form default for the comfort temperature, for display only.
+
+    The stored value when it lies inside the stored band; otherwise (absent,
+    ``None`` or stale) the derived midpoint. Nothing is written until the user
+    submits the form.
+    """
+    return resolve_boiler_comfort(
+        {
+            CONF_BOILER_T_MIN_C: read(CONF_BOILER_T_MIN_C, None),
+            CONF_BOILER_T_MAX_C: read(CONF_BOILER_T_MAX_C, None),
+            CONF_BOILER_COMFORT_C: read(CONF_BOILER_COMFORT_C, None),
+        }
+    ).comfort_c
+
+
 def _control_schema(
     current: Callable[[str, Any], Any],
 ) -> vol.Schema:
@@ -949,6 +967,12 @@ def _control_schema(
             vol.Required(
                 CONF_BOILER_T_MAX_C,
                 default=current(CONF_BOILER_T_MAX_C, DEFAULT_BOILER_T_MAX_C),
+            ): _number_selector(
+                minimum=MIN_BOILER_TEMP_C, maximum=MAX_BOILER_TEMP_C, step=1, unit="°C"
+            ),
+            vol.Required(
+                CONF_BOILER_COMFORT_C,
+                default=_boiler_comfort_default(current),
             ): _number_selector(
                 minimum=MIN_BOILER_TEMP_C, maximum=MAX_BOILER_TEMP_C, step=1, unit="°C"
             ),
@@ -3003,6 +3027,22 @@ def _preferences_schema(
             fields[vol.Required(key, default=stored(key, default))] = _number_selector(
                 minimum=MIN_BOILER_TEMP_C, maximum=MAX_BOILER_TEMP_C, step=1, unit="°C"
             )
+        fields[
+            vol.Required(
+                CONF_BOILER_COMFORT_C,
+                default=_boiler_comfort_default(
+                    lambda key, default: stored(
+                        key,
+                        {
+                            CONF_BOILER_T_MIN_C: DEFAULT_BOILER_T_MIN_C,
+                            CONF_BOILER_T_MAX_C: DEFAULT_BOILER_T_MAX_C,
+                        }.get(key, default),
+                    )
+                ),
+            )
+        ] = _number_selector(
+            minimum=MIN_BOILER_TEMP_C, maximum=MAX_BOILER_TEMP_C, step=1, unit="°C"
+        )
     if "ev" in present:
         fields[
             vol.Required(
@@ -3263,6 +3303,7 @@ _PREFERENCE_KEYS: tuple[str, ...] = (
     CONF_STEERING,
     CONF_BOILER_T_MIN_C,
     CONF_BOILER_T_MAX_C,
+    CONF_BOILER_COMFORT_C,
     CONF_EV_DEPARTURE_TIME,
     CONF_EV_REQUIRED_ENERGY_KWH,
 )
@@ -3399,6 +3440,18 @@ def _validate_preferences(
         return {"base": "boiler_t_min_above_t_max"}
     if "heating" in present and user_input[CONF_BOILER_T_MAX_C] > BOILER_SETPOINT_MAX_C:
         return {"base": "boiler_t_max_above_device_max"}
+    if (
+        "heating" in present
+        and user_input.get(CONF_BOILER_COMFORT_C) is not None
+        and resolve_boiler_comfort(
+            {
+                CONF_BOILER_T_MIN_C: user_input[CONF_BOILER_T_MIN_C],
+                CONF_BOILER_T_MAX_C: user_input[CONF_BOILER_T_MAX_C],
+                CONF_BOILER_COMFORT_C: user_input[CONF_BOILER_COMFORT_C],
+            }
+        ).error
+    ):
+        return {"base": "boiler_comfort_out_of_range"}
     return {}
 
 
