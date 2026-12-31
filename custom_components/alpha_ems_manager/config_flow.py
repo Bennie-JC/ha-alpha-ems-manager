@@ -229,6 +229,7 @@ from .const import (
     CONF_REGISTRY_REMOTE_UPDATE,
     CONF_REGRET_GAP_TOLERANT_ISSUED,
     CONF_REGRET_ISSUED_MIN_COVERAGE,
+    CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
     CONF_ROOM_OVERRIDE_MINUTES,
     CONF_ROOMS,
     CONF_SCHEDULE_CHARGE_START,
@@ -354,6 +355,7 @@ from .const import (
     DEFAULT_QUARTER_START_SAME_TICK,
     DEFAULT_REGISTRY_REMOTE_UPDATE,
     DEFAULT_REGRET_GAP_TOLERANT_ISSUED,
+    DEFAULT_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
     DEFAULT_ROOM_AWAY_C,
     DEFAULT_ROOM_COMFORT_C,
     DEFAULT_ROOM_MODE,
@@ -4828,6 +4830,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
+                    default=bool(
+                        current(
+                            CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
+                            DEFAULT_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_HOLIDAY_PERIOD_DAY_TYPE,
                     default=bool(
                         current(
@@ -5036,6 +5047,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_HOLD_VALUE_CUMULATIVE in user_input:
                     merged[CONF_HOLD_VALUE_CUMULATIVE] = bool(
                         user_input[CONF_HOLD_VALUE_CUMULATIVE]
+                    )
+                if CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE in user_input:
+                    merged[CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE] = bool(
+                        user_input[CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE]
                     )
                 if CONF_HOLIDAY_PERIOD_DAY_TYPE in user_input:
                     merged[CONF_HOLIDAY_PERIOD_DAY_TYPE] = bool(

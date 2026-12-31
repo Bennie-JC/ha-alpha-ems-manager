@@ -6758,6 +6758,10 @@ CONF_HOLIDAY_PERIOD_DAY_TYPE: Final = "holiday_period_day_type"
 DEFAULT_HOLIDAY_PERIOD_DAY_TYPE: Final = False
 CONF_HOLD_VALUE_CUMULATIVE: Final = "hold_value_cumulative"
 DEFAULT_HOLD_VALUE_CUMULATIVE: Final = False
+#: Reserved for the reserve-slot rule: release the last financial reserve-write
+#: slot when the plan has no grid-fed charge. Off by default; nothing reads it yet.
+CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE: Final = "reserve_slot_requires_grid_charge"
+DEFAULT_RESERVE_SLOT_REQUIRES_GRID_CHARGE: Final = False
 #: Smallest battery AC energy (kWh) of a run of export rows contiguous in time
 #: that is published as an export campaign. 0 = off: the leading run is
 #: published as before. Above 0 a smaller run is not published.
