@@ -74,6 +74,7 @@ EXPECTED_KEYS: tuple[str, ...] = (
     "options.step.economics.data.financial_hold_between_charges",
     "options.step.economics.data.financial_cap_reserve_at_soc",
     "options.step.economics.data.financial_hold_slot_protection",
+    "options.step.economics.data.financial_raise_min_benefit_floor",
     # #3915: optional main fuse per phase (en and nl texts exist).
     "options.step.economics.data.grid_connection_a_per_phase",
     "options.step.economics.data.grid_phase_power_entity_l1",
@@ -107,6 +108,7 @@ EXPECTED_KEYS: tuple[str, ...] = (
     "options.step.economics.data_description.financial_hold_between_charges",
     "options.step.economics.data_description.financial_cap_reserve_at_soc",
     "options.step.economics.data_description.financial_hold_slot_protection",
+    "options.step.economics.data_description.financial_raise_min_benefit_floor",
     "entity.sensor.net_return_after_wear.name",
     "entity.sensor.payback_total.name",
     "entity.sensor.payback_battery.name",

@@ -260,6 +260,7 @@ from .const import (
     CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
     CONF_FINANCIAL_HOLD_HYSTERESIS,
     CONF_FINANCIAL_HOLD_SLOT_PROTECTION,
+    CONF_FINANCIAL_RAISE_MIN_BENEFIT_FLOOR,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CONNECTION_A_PER_PHASE,
@@ -402,6 +403,7 @@ from .const import (
     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
     DEFAULT_FINANCIAL_HOLD_HYSTERESIS,
     DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
+    DEFAULT_FINANCIAL_RAISE_MIN_BENEFIT_FLOOR,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_MARGIN_SINGLE_COUNT,
     DEFAULT_GRID_POWER_SIGN,
@@ -2489,6 +2491,8 @@ class SourceConfig:
     #: #5058: hold between two charges writes the held SoC (default on).
     financial_hold_between_charges: bool
     financial_hold_slot_protection: bool
+    #: #5400: skip a non-protecting raise below EUR 0.10 benefit (default off).
+    financial_raise_min_benefit_floor: bool
     financial_cap_reserve_at_soc: bool
     #: #5100: name the refusal when a published grid_charge target opens no quarter.
     named_refusal_no_open_quarter: bool
@@ -2827,6 +2831,12 @@ class SourceConfig:
                 value(
                     CONF_FINANCIAL_HOLD_SLOT_PROTECTION,
                     DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
+                )
+            ),
+            financial_raise_min_benefit_floor=bool(
+                value(
+                    CONF_FINANCIAL_RAISE_MIN_BENEFIT_FLOOR,
+                    DEFAULT_FINANCIAL_RAISE_MIN_BENEFIT_FLOOR,
                 )
             ),
             financial_cap_reserve_at_soc=bool(
@@ -5552,7 +5562,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not restoration and needs_write is not None and needs_write(target, soc):
             benefit = _hold_gate_benefit(self, bool(self.config.hold_value_worthy))
             skip: str | None = None
-            if benefit is not None and benefit < FINANCIAL_HOLD_MIN_BENEFIT_EUR:
+            _hurdle = (
+                FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR
+                if getattr(self.config, "financial_raise_min_benefit_floor", False)
+                and not protects
+                else FINANCIAL_HOLD_MIN_BENEFIT_EUR
+            )
+            if benefit is not None and benefit < _hurdle:
                 skip = "hold_below_min_benefit"
             elif hold_window_seconds(rows, now) < FINANCIAL_HOLD_MIN_QUARTERS * 900:
                 skip = "hold_too_short"

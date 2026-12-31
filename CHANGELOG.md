@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Mode: off by default (option `financial_raise_min_benefit_floor`, economics options; #5400). With it on, a financial reserve raise that does not protect a planned charge and whose known benefit is below EUR 0.10 is skipped with `hold_below_min_benefit` and takes no plan slot; an unknown benefit is still `hold_benefit_unknown`. Default-change list: `financial_raise_min_benefit_floor` = off; no other default changes. The economics form freezes the stored value on submit, so the coordinator must set the key through the options flow.
 - Diagnostics: `backup_reserve.unprotected_valuable_hold.hold_value_eur` is now the estimated loss scaled by the remaining share of the hold window (EUR 0.10 minimum applies to that remaining value), and the block gains `valuable_windows` (distinct current window ends; values are never summed). Display only: no planning or execution path touched [shadow]
 
 ## [1.0.0-beta.120]

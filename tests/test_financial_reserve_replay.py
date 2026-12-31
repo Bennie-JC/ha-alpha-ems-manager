@@ -1307,3 +1307,107 @@ async def test_scenario_off_refuses_the_day_hold_with_hold_budget_spent(
     assert facts[9]["record"] is not None
     assert facts[9]["record"].reason == mod.HOLD_NOT_EXECUTED_NO_BENEFIT
     assert facts[9]["raised"] is None  # refused: the raise is released, not held
+
+
+# --- #5400: financial_raise_min_benefit_floor (default off) -------------------
+
+
+async def _floor_round(s, monkeypatch, *, floor, benefit, charge_quarters):
+    """One real step at the first hold quarter; return the writer."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    _wrap_options(s, financial_raise_min_benefit_floor=floor)
+    view = _replay_view(
+        charge_quarters=charge_quarters, first_discharge=60, last_discharge=66
+    )
+    _real_step_setup(s, view, [60.4], None)
+    _clean_writer(s, None)
+    s.coord.decision_explanation = SimpleNamespace(benefit_eur=benefit)
+    writer = s.coord.backup_reserve
+    writer._real.financial_today = 0
+    s.hub.writes.clear()
+    with freeze_time(_ANCHOR):
+        await s.coord._async_backup_reserve_step(_ANCHOR)
+    return writer
+
+
+@pytest.mark.parametrize("floor", [None, False])
+@pytest.mark.parametrize("benefit", [0.08, 0.02, 0.12, 0.52])
+async def test_floor_off_or_absent_night_replay_unchanged(
+    setup,  # noqa: F811
+    monkeypatch,
+    floor,
+    benefit,
+) -> None:
+    """AC-5: night fixture, option absent/OFF: every benefit above 0.02 is written."""
+    writer = await _floor_round(
+        setup, monkeypatch, floor=floor, benefit=benefit, charge_quarters=()
+    )
+    assert _levels(setup) == [60]
+    assert writer._real.financial_today == 1
+
+
+@pytest.mark.parametrize("floor", [None, False])
+async def test_floor_off_night_scenario_levels_and_counters_unchanged(
+    setup,  # noqa: F811
+    monkeypatch,
+    floor,
+) -> None:
+    """AC-5: the night scenario, option absent/OFF, keeps its levels and counters."""
+    _wrap_options(setup, financial_raise_min_benefit_floor=floor)
+    facts = await _scenario_31_12(setup, monkeypatch, None)
+    assert _levels(setup) == [50, 80]
+    assert [facts[q]["financial_today"] for q in (1, 7, 9, 12)] == [1, 1, 2, 2]
+
+
+@pytest.mark.parametrize("benefit", [0.08, 0.02, 0.0999])
+async def test_floor_on_skips_a_small_raise_without_a_slot(
+    setup,  # noqa: F811
+    monkeypatch,
+    benefit,
+) -> None:
+    """AC-2: ON and not protecting: skipped, no write, no slot used."""
+    writer = await _floor_round(
+        setup, monkeypatch, floor=True, benefit=benefit, charge_quarters=()
+    )
+    assert setup.hub.writes == []
+    assert writer._real.financial_today == 0
+    assert "hold_below_min_benefit" in writer._real.hold_skips_today
+
+
+@pytest.mark.parametrize("benefit", [0.12, 0.52])
+async def test_floor_on_writes_a_worthwhile_raise(
+    setup,  # noqa: F811
+    monkeypatch,
+    benefit,
+) -> None:
+    """AC-3: ON, benefit at or above EUR 0.10 is written as before."""
+    writer = await _floor_round(
+        setup, monkeypatch, floor=True, benefit=benefit, charge_quarters=()
+    )
+    assert _levels(setup) == [60]
+    assert writer._real.financial_today == 1
+
+
+async def test_floor_on_unknown_benefit_stays_unknown_skip(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-3: a None benefit is still skipped as hold_benefit_unknown."""
+    writer = await _floor_round(
+        setup, monkeypatch, floor=True, benefit=None, charge_quarters=()
+    )
+    assert setup.hub.writes == []
+    assert "hold_benefit_unknown" in writer._real.hold_skips_today
+
+
+async def test_floor_on_does_not_stop_a_charge_protecting_raise(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-4: a raise that protects a planned charge is written at benefit 0.05."""
+    writer = await _floor_round(
+        setup, monkeypatch, floor=True, benefit=0.05, charge_quarters=(1,)
+    )
+    assert writer.protects_charge is True
+    assert len(setup.hub.writes) == 1
+    assert "hold_below_min_benefit" not in writer._real.hold_skips_today

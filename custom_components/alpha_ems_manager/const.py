@@ -3638,6 +3638,11 @@ DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES: Final = True
 #: the behaviour of ``financial_hold_between_charges`` alone.
 CONF_FINANCIAL_HOLD_SLOT_PROTECTION: Final = "financial_hold_slot_protection"
 DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION: Final = True
+#: #5400: with this on, a financial reserve raise that does not protect a
+#: planned charge and whose known benefit is below EUR 0.10 is skipped with
+#: ``hold_below_min_benefit`` and takes no plan slot. Default off.
+CONF_FINANCIAL_RAISE_MIN_BENEFIT_FLOOR: Final = "financial_raise_min_benefit_floor"
+DEFAULT_FINANCIAL_RAISE_MIN_BENEFIT_FLOOR: Final = False
 #: Clamp a financial reserve level to the live SoC at dispatch (#5361).
 #: Default ON (coordinator P0 exception to the default-off rule). Off = the
 #: level decided earlier is written as before.
