@@ -134,6 +134,7 @@ from .ems_store import (
 )
 from .entity_cleanup import (
     disable_duplicate_sensor_entries,
+    remove_retired_config_entities,
     remove_sensor_registry_entries,
 )
 from .history_store import ForecastHistoryStore
@@ -961,6 +962,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     run_health(coordinator)
 
     await _async_disable_duplicate_sensors(hass, entry)
+    # The climate switches and the EV departure time are options now: drop their
+    # registry entries before the platforms are set up.
+    remove_retired_config_entities(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await remove_retired_sensor_entries(hass, entry.entry_id)
     sync_deprecation_issues(hass, entry.entry_id)

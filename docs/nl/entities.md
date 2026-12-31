@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **55 sensoren, twee binaire sensoren, één keuze-entiteit, één tijd en twee schakelaars** aan — samen 61 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning) en de bestemmingstoelichting-sensor (alleen met de optie EV-schaduw gezamenlijk)).
+**In één zin:** Alpha EMS maakt **55 sensoren, twee binaire sensoren, één keuze-entiteit en één schakelaar** aan — samen 59 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning) en de bestemmingstoelichting-sensor (alleen met de optie EV-schaduw gezamenlijk)).
 
-<!-- entity-count: 61 -->
+<!-- entity-count: 59 -->
 
 ## Waarom dit belangrijk is
 
@@ -27,9 +27,11 @@ namen worden niet vertaald, omdat Home Assistant de entiteit-ID uit de vertaalde
 afleidt en je anders bij elke taalwissel andere ID's zou krijgen. Wil je nette labels op
 je dashboard, dan maak je die zelf in de kaart.
 
-**3. Alles is een gewone entiteit.** Er zijn geen diagnostische entiteiten. En bij gebrek
+**3. Bijna alles is een gewone entiteit** (de uitzonderingen staan hieronder). En bij gebrek
 aan gegevens worden ze `unknown`, niet `unavailable` — `unavailable` zie je alleen als de
 integratie zelf niet geladen is.
+
+**Categorie Diagnostisch.** Deze 14 interne statussensoren staan in de categorie Diagnostisch, dus Home Assistant toont ze in het onderdeel Diagnostisch van de apparaatpagina: `battery_owner`, `campaign_starts_today`, `control_state`, `ng_plan_horizon`, `ng_plan_net_cost`, `ng_solve_time`, `ng_active_strategy`, `ng_fallback_reason`, `emergency_weather_warnings`, `emergency_interruptions`, `emergency_reserve_cost`, `emergency_sources`, `measured_load_so_far`, `expected_remaining_load`. Er wordt niets verwijderd, hernoemd of uitgezet, en standen en attributen blijven gelijk. Een categorie die je zelf in het entiteitenregister instelt, blijft behouden.
 
 ---
 
@@ -660,18 +662,6 @@ voor de bronnen en attributen.
 
 ---
 
-## EV-vertrektijd
-
-`time.alpha_ems_ev_departure_time` — de standaard EV-vertrektijd.
-
-Hij spiegelt de optie met dezelfde naam (`ev_departure_time`) en
-schrijft via de optie-update, dus het optieformulier toont de nieuwe waarde en de entry
-herlaadt eenmaal. Ze zitten niet in het aantal sensoren hierboven. Het doel wordt geweigerd
-als het de regel van het formulier breekt (minimum-SoC <= doel <= laadlimiet). Beide zijn configuratie-entiteiten (entiteitscategorie
-`config`); de EV-optiepagina bewerkt dezelfde twee waarden.
-
----
-
 ## EV nu laden (schakelaar)
 
 `switch.alpha_ems_ev_charge_now` — zet een handmatige "nu laden" aan
@@ -687,22 +677,21 @@ schrijft pas als de kabel verbonden is.
 
 ---
 
-## Klimaat-automaatschakelaars
+## Verwijderde configuratie-entiteiten
 
-`switch.alpha_ems_automatic_climate_control` is de centrale schakelaar voor automatische
-klimaatregeling; uit blokkeert elke ruimte. Elke ingestelde ruimte krijgt ook een eigen
-automaatschakelaar (`switch.alpha_ems_<ruimte>_auto_control`, uniek id
-`<entry_id>_room_auto_<room_id>`); uit sluit die ruimte uit en aan heft de uitsluiting weer op.
-Beide worden opgeslagen en blijven na een herstart bewaard, en handmatig gebruik van de airco
-blijft mogelijk. Ze hebben geen effect op het plan voor batterij, boiler of EV. Een ruimte die
-in de opties wordt verwijderd, verliest na het herladen zijn schakelaar. Alleen de centrale
-schakelaar hoort bij de vaste entiteitenset; de ruimteschakelaars hangen af van de ingestelde
-ruimtes. Alle zijn configuratie-entiteiten (entiteitscategorie `config`), geen bediening. Het
-opties-menu heeft een pagina Klimaatautomatisering met dezelfde waarden: een centrale
-schakelaar en een meerkeuzelijst van de ruimtes in automatische regeling. Opslaan werkt de
-lopende status, de opgeslagen status en de schakelaars samen bij en zet nooit live
-airco-regeling aan. Een ruimte zonder naam toont de vriendelijke naam van de airco, anders het
-ruimte-id.
+De instellingen die als configuratie-entiteit dubbel bestonden, staan nu alleen nog in de
+opties. Deze entiteiten bestaan dus niet meer en hun registervermeldingen worden bij de
+volgende start verwijderd:
+
+| Verwijderde entiteit | Uniek id | Waar de instelling nu staat |
+| --- | --- | --- |
+| `switch.alpha_ems_automatic_climate_control` | `<entry_id>_climate_auto` | Opties, pagina Klimaatautomatisering (`climate_central_on`) |
+| `switch.alpha_ems_<ruimte>_auto_control` (één per airco) | `<entry_id>_room_auto_<room_id>` | Opties, pagina Klimaatautomatisering (`climate_excluded_rooms`) |
+| `time.alpha_ems_ev_departure_time` | `<entry_id>_ev_departure_time` | Opties, EV-pagina (`ev_departure_time`) |
+
+Pas dashboards en automatiseringen aan die ze gebruikten. De pagina Klimaatautomatisering
+werkt de lopende en de opgeslagen status samen bij en zet nooit live airco-regeling aan. Een
+handmatige blokkade en de waarnemer blijven ongemoeid.
 
 ---
 
@@ -858,7 +847,7 @@ de prognosegroep hieronder. Die leest alleen de verzegelde historie en nooit de 
 |---|---|---|---|
 | `investment_eur` | gerealiseerd | Het bedrag waartegen de sensor meet; niet ingesteld is `null` | |
 | `realised_net_saving_eur` | gerealiseerd | Cumulatieve verzegelde nettobesparing na slijtage | |
-| `recovered_pct` | gerealiseerd | Terugverdiend deel van de investering | |
+| `recovered_pct` | gerealiseerd | Terugverdiend deel van de investering, afgerond op twee decimalen (de kaart toont dezelfde waarde) | |
 | `annual_return_pct_realised` | gerealiseerd | Gerealiseerde besparing per jaar als percentage van de investering, uit de getelde volledige dagen | |
 | `annual_return_reason` | gerealiseerd | Waarom het jaarrendement `null` is | `insufficient_history` (onder 30 getelde dagen), `no_realised_benefit`, `no_realised_source`, `no_investment_configured`, `battery_investment_not_configured` |
 | `forecast` | prognose | Altijd `true`; markeert de prognosegroep | |
@@ -893,8 +882,8 @@ verwijderd; er komt geen reparatiemelding.
 
 ## Bediening
 
-De bediening bestaat uit de regelmodus en de EV-nu-laden-schakelaar. De klimaatschakelaars, het
-EV-doelladingsniveau en de EV-vertrektijd horen bij de configuratie.
+De bediening bestaat uit de regelmodus en de EV-nu-laden-schakelaar. De klimaatinstellingen, het
+EV-doelladingsniveau en de EV-vertrektijd zijn opties (zie *Verwijderde configuratie-entiteiten*).
 
 ### Control Mode
 

@@ -22,7 +22,7 @@ DEFAULT_INSTANCE_NAME: Final = "Alpha EMS"
 # ``select`` joins ``sensor`` in Phase 4. It is the integration's first
 # writable entity, and it writes only to this integration's own runtime
 # state -- never to a battery.
-PLATFORMS: Final = ["sensor", "select", "binary_sensor", "switch", "number", "time"]
+PLATFORMS: Final = ["sensor", "select", "binary_sensor", "switch", "number"]
 
 # --- Learning resolution ------------------------------------------------------
 
@@ -6786,6 +6786,11 @@ REGRET_ISSUED_MIN_COVERAGE_MAX: Final = 1.0
 #: per quarter, like the EV. Off by default; with it off nothing changes.
 CONF_LEARNED_BASE_SUBTRACT_AIRCO: Final = "learned_base_subtract_airco"
 DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO: Final = False
+#: Learner entry points that read the stored regret split skip a day whose
+#: decision-day row says the stored plan was infeasible
+#: (``planned_over_feasible`` True). Off by default; with it off nothing changes.
+CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS: Final = "learning_skip_infeasible_plan_days"
+DEFAULT_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS: Final = False
 
 
 def clamp_regret_min_coverage(raw: object) -> float:

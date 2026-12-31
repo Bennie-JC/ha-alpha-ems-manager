@@ -492,6 +492,16 @@ _DISPLAY_PRECISION: dict[str, int] = {
         3,
     ),
     "battery_soc": 1,
+    **dict.fromkeys(
+        (
+            "ng_net_return_today",
+            "ng_net_return_week",
+            "ng_net_return_month",
+            "ng_net_return_year",
+            "net_return_after_wear",
+        ),
+        2,
+    ),
     "economic_value": 4,
     # Display precision is deliberately separate from the state rounding
     # (PRICE_SENSOR_PRECISION).
@@ -4498,6 +4508,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_BATTERY_OWNER,
+        entity_category=EntityCategory.DIAGNOSTIC,
         name="Battery Owner",
         icon="mdi:account-switch",
         # Enum without a state class, like the recommendation. The English name
@@ -4510,6 +4521,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_CAMPAIGN_STARTS_TODAY,
+        entity_category=EntityCategory.DIAGNOSTIC,
         name="Campaign Starts Today",
         icon="mdi:counter",
         # A day counter that resets at local midnight; no state class, because
@@ -4690,6 +4702,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_CONTROL_STATE,
+        entity_category=EntityCategory.DIAGNOSTIC,
         translation_key=SENSOR_CONTROL_STATE,
         name="Control State",
         icon="mdi:shield-check-outline",
@@ -4792,6 +4805,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_PLAN_HORIZON,
+        entity_category=EntityCategory.DIAGNOSTIC,
         name="Plan horizon",
         icon="mdi:timeline-clock-outline",
         device_class=SensorDeviceClass.DURATION,
@@ -4801,6 +4815,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_PLAN_NET_COST,
+        entity_category=EntityCategory.DIAGNOSTIC,
         name="Plan net cost",
         icon="mdi:cash-clock",
         # No state class: a forecast over a moving horizon, like Economic Value.
@@ -4818,6 +4833,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_SOLVE_TIME,
+        entity_category=EntityCategory.DIAGNOSTIC,
         name="Solve time",
         icon="mdi:timer-outline",
         native_unit_of_measurement=UnitOfTime.MILLISECONDS,
@@ -4826,6 +4842,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_ACTIVE_STRATEGY,
+        entity_category=EntityCategory.DIAGNOSTIC,
         name="Active strategy",
         icon="mdi:strategy",
         device_class=SensorDeviceClass.ENUM,
@@ -4835,6 +4852,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_FALLBACK_REASON,
+        entity_category=EntityCategory.DIAGNOSTIC,
         name="Fallback reason",
         icon="mdi:alert-outline",
         device_class=SensorDeviceClass.ENUM,
@@ -5770,9 +5788,11 @@ def _plain_expectation_sensor(
     value_fn: Callable[[AlphaEmsCoordinator], float | None],
     unit: str,
     device_class: SensorDeviceClass | None,
+    entity_category: EntityCategory | None = None,
 ) -> AlphaEmsSensorDescription:
     return AlphaEmsSensorDescription(
         key=key,
+        entity_category=entity_category,
         name=name,
         icon=icon,
         device_class=device_class,
@@ -5784,9 +5804,23 @@ def _plain_expectation_sensor(
     )
 
 
+#: Internal status totals that no dashboard card reads; they sit in the
+#: Diagnostic section of the device page.
+_DIAGNOSTIC_EXPECTATION_KEYS: frozenset[str] = frozenset(
+    {SENSOR_MEASURED_LOAD_SO_FAR, SENSOR_EXPECTED_REMAINING_LOAD}
+)
+
 #: Always registered; each reads ``plan_view.expectation`` (or the error trend).
 EXPECTATION_TOTAL_SENSORS: tuple[AlphaEmsSensorDescription, ...] = tuple(
-    _plain_expectation_sensor(key, name, icon, fn, unit, dc)
+    _plain_expectation_sensor(
+        key,
+        name,
+        icon,
+        fn,
+        unit,
+        dc,
+        EntityCategory.DIAGNOSTIC if key in _DIAGNOSTIC_EXPECTATION_KEYS else None,
+    )
     for key, name, icon, fn, unit, dc in (
         (
             SENSOR_MEASURED_LOAD_SO_FAR,
@@ -6321,13 +6355,15 @@ def _backup_hours_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]
         return {}
     kwh = getattr(decision, "outage_available_kwh", None)
     hours = getattr(decision, "outage_hours", None)
+    usable = getattr(decision, "usable_reserve_hours", None)
     if kwh is None or hours is None:
-        return {"available_during_outage": None}
+        return {"available_during_outage": None, "usable_reserve_hours": usable}
     return {
+        "usable_reserve_hours": usable,
         "available_during_outage": {
             "kwh": round(kwh, 2),
             "hours": round(hours, 2),
-        }
+        },
     }
 
 
@@ -6476,6 +6512,7 @@ EMERGENCY_RESERVE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_EMERGENCY_WEATHER_WARNINGS,
+        entity_category=EntityCategory.DIAGNOSTIC,
         translation_key=SENSOR_EMERGENCY_WEATHER_WARNINGS,
         name="Emergency weather warnings",
         icon="mdi:weather-lightning-rainy",
@@ -6488,6 +6525,7 @@ EMERGENCY_RESERVE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_EMERGENCY_INTERRUPTIONS,
+        entity_category=EntityCategory.DIAGNOSTIC,
         translation_key=SENSOR_EMERGENCY_INTERRUPTIONS,
         name="Emergency grid interruptions",
         icon="mdi:transmission-tower-off",
@@ -6500,6 +6538,7 @@ EMERGENCY_RESERVE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_EMERGENCY_RESERVE_COST,
+        entity_category=EntityCategory.DIAGNOSTIC,
         name="Emergency reserve cost",
         icon="mdi:cash-lock",
         device_class=SensorDeviceClass.MONETARY,
@@ -6510,6 +6549,7 @@ EMERGENCY_RESERVE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_EMERGENCY_SOURCES,
+        entity_category=EntityCategory.DIAGNOSTIC,
         translation_key=SENSOR_EMERGENCY_SOURCES,
         name="Emergency sources healthy",
         icon="mdi:database-check",

@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
-from .battery_flow_allocation import is_reason_only
+from .battery_flow_allocation import ensure_reason, is_reason_only
 from .meter_basis import meter_basis_eur
 from .plan_execution import (
     ACTION_HOLD,
@@ -360,7 +360,9 @@ def merge_allocation_quarter(
 
     A reason-only record (all four register fields None) never replaces an
     entry that has register figures; a real record replaces a reason-only one.
+    A record with unknown loss and no reason is stored with ``reason_missing``.
     """
+    entry = ensure_reason(entry)
     old = ((existing or {}).get("quarters") or {}).get(key)
     if old is not None and is_reason_only(entry) and not is_reason_only(old):
         return merge_quarter(existing, key, old)

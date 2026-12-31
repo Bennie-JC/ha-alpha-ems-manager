@@ -131,11 +131,10 @@ per off-to-on write cycle, also for the automatic plan in the `live` stage), see
 
 ---
 
-## Departure time entity and the target
+## Departure time option and the target
 
-`time.alpha_ems_ev_departure_time` shows and sets the same option as the EV options form
-(`ev_departure_time`). A change from the entity is written through the options update, so the
-form shows the new value and the entry reloads once to apply it. There is no number entity for
+The default departure time is the option `ev_departure_time` in the EV options form; the
+former entity `time.alpha_ems_ev_departure_time` was removed, so set it there. There is no number entity for
 the target any more: the car's own charge limit is the only limit, and `ev_target_soc` is only
 the fallback target in the options form.
 

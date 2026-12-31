@@ -389,6 +389,7 @@ from .ems.insight.hold_settlement import (
     dischargeable_cap_kwh,
     encode_settlement,
     settle_hold,
+    with_early_end,
     with_leak,
     with_missed_hold,
 )
@@ -2838,6 +2839,17 @@ def _weather_add_back(
             day = (series.start + i * _STEP).astimezone(view.tz).date().isoformat()
             per_day[day] = round(per_day.get(day, 0.0) + value, 4)
         coordinator._ems_weather_addback_shadow = per_day
+        by_role: dict[str, dict[str, float]] = {}
+        for role in sorted(_WEATHER_ADD_BACK_ROLES):
+            role_added = _add_back(
+                coordinator, series, flex & frozenset({role}), view.tz
+            )
+            role_days: dict[str, float] = {}
+            for i, (a, b) in enumerate(zip(role_added.p50, series.p50, strict=True)):
+                day = (series.start + i * _STEP).astimezone(view.tz).date().isoformat()
+                role_days[day] = round(role_days.get(day, 0.0) + (a - b), 4)
+            by_role[role] = role_days
+        coordinator._ems_weather_addback_shadow_by_role = by_role
     except Exception as err:
         _LOGGER.debug("Weather add-back shadow not computed (%s)", err)
         return series, components
@@ -3919,6 +3931,8 @@ _PENDING_KEEP = 8
 #: Closed holds kept waiting for their last window quarter, and the age (after
 #: the end quarter) at which such a record is dropped.
 HOLD_PENDING_MAX = 4
+#: Longest step (minutes) one round adds to ``minutes_below_reserve``.
+FLOOR_MINUTES_STEP_CAP_MIN = 15.0
 HOLD_PENDING_MAX_AGE = 4 * _QUARTER
 
 
@@ -5677,7 +5691,12 @@ class ShadowRunner:
     hold_cap_reason: str | None = None
 
     def _track_hold(
-        self, coordinator: Any, problem: Any, action: Any, now: datetime | None
+        self,
+        coordinator: Any,
+        problem: Any,
+        action: Any,
+        now: datetime | None,
+        planned_end: str | None = None,
     ) -> None:
         """Capture, settle and store hold periods (shadow; never raises).
 
@@ -5688,14 +5707,53 @@ class ShadowRunner:
             base = dt_util.utcnow() if now is None else now
             self._hold_resolve_pending(coordinator, base)
             if action is Action.HOLD:
-                self._hold_capture(coordinator, problem, base)
+                self._hold_capture(coordinator, problem, base, planned_end)
                 self._hold_note_load(problem, base)
             elif self._hold_open is not None:
                 self._hold_close(coordinator, base)
         except Exception:
             _LOGGER.debug("Hold capture failed", exc_info=True)
 
-    def _hold_capture(self, coordinator: Any, problem: Any, now: datetime) -> None:
+    #: Time of the previous floor-minutes round (``None`` before the first).
+    _floor_last: datetime | None = None
+
+    def _track_floor_minutes(self, coordinator: Any, now: datetime | None) -> None:
+        """Add the minutes since the previous round below the write floor.
+
+        Record only (never raises, writes nothing to the inverter). The floor is
+        ``battery_plan.reserve.write_floor_percent``, never the policy minimum.
+        The step is capped at ``FLOOR_MINUTES_STEP_CAP_MIN``, so a refresh gap
+        makes the day's total a lower bound. Without a SoC or floor read the
+        field stays unset.
+        """
+        try:
+            base = dt_util.utcnow() if now is None else now
+            previous, self._floor_last = self._floor_last, base
+            store = getattr(coordinator, "decision_day_store", None)
+            plan = (getattr(coordinator, "data", None) or {}).get("battery_plan")
+            floor = getattr(getattr(plan, "reserve", None), "write_floor_percent", None)
+            soc = getattr(coordinator, "current_soc_percent", None)
+            if store is None or isinstance(floor, bool) or isinstance(soc, bool):
+                return
+            if not isinstance(floor, (int, float)) or not isinstance(soc, (int, float)):
+                return
+            minutes = 0.0
+            if previous is not None and soc < floor:
+                step = (base - previous).total_seconds() / 60.0
+                minutes = min(max(step, 0.0), FLOOR_MINUTES_STEP_CAP_MIN)
+            store.add_minutes_below_reserve(
+                dt_util.as_local(base).date().isoformat(), minutes
+            )
+        except Exception:
+            _LOGGER.debug("Floor minutes not tracked", exc_info=True)
+
+    def _hold_capture(
+        self,
+        coordinator: Any,
+        problem: Any,
+        now: datetime,
+        planned_end: str | None = None,
+    ) -> None:
         if self._hold_open is not None:
             return
         battery = problem.battery
@@ -5708,7 +5766,42 @@ class ShadowRunner:
             "soc": read_soc() if callable(read_soc) else None,
             "kwh": max(0.0, float(problem.soc0_kwh) - floor_kwh),
             "wear": float(battery.wear_eur_per_dc_kwh),
+            "planned_end": planned_end,
         }
+
+    @staticmethod
+    def _planned_hold_end(rows: Any) -> str | None:
+        """Start of the first non-hold row after the leading HOLD run of ``rows``.
+
+        The run is the contiguous HOLD rows from the opening quarter (row 0); the
+        end of the last row when the whole horizon holds. ``None`` without rows.
+        """
+        rows = tuple(rows or ())
+        if not rows or rows[0].action != ACTION_HOLD:
+            return None
+        for row in rows[1:]:
+            if row.action != ACTION_HOLD:
+                return row.start.isoformat()
+        return rows[-1].end.isoformat()
+
+    def _hold_capture_planned_end(
+        self, coordinator: Any, plan: Any, now: datetime | None
+    ) -> str | None:
+        """Planned end of a hold about to open (``None``: rows unavailable)."""
+        if self._hold_open is not None:
+            return None
+        try:
+            config = getattr(coordinator, "config", None)
+            rows = plan_to_quarter_rows(
+                plan,
+                dt_util.utcnow() if now is None else now,
+                bool(getattr(config, "allow_grid_charging", True)),
+                dwell_run_shift=bool(getattr(config, "dwell_run_shift", False)),
+            )
+            return self._planned_hold_end(rows)
+        except Exception:
+            _LOGGER.debug("Planned hold end not read", exc_info=True)
+            return None
 
     def _hold_note_load(self, problem: Any, now: datetime) -> None:
         """Remember the house load (kWh) of the current quarter while holding.
@@ -5737,6 +5830,7 @@ class ShadowRunner:
             soc_start_pct=opened["soc"],
             soc_end_pct=read_soc() if callable(read_soc) else None,
             hold_kwh=opened["kwh"],
+            planned_end=opened.get("planned_end"),
         )
         prices = {
             start.isoformat(): exp
@@ -5758,6 +5852,12 @@ class ShadowRunner:
             opened["wear"],
             getattr(config, "battery_round_trip_efficiency_percent", None),
             max_dischargeable_kwh=cap,
+        )
+        settlement = with_early_end(
+            settlement,
+            prices,
+            opened["wear"],
+            getattr(config, "battery_round_trip_efficiency_percent", None),
         )
         export = self._hold_export_prices(coordinator, prices)
         settlement = self._hold_with_leak(
@@ -5932,7 +6032,17 @@ class ShadowRunner:
                 dwell_run_shift=bool(getattr(config, "dwell_run_shift", False)),
             )[0]
             action = Action(advice_action(head.action))
-        ShadowRunner._track_hold(self, coordinator, problem, action, now)
+        self._track_floor_minutes(coordinator, now)
+        ShadowRunner._track_hold(
+            self,
+            coordinator,
+            problem,
+            action,
+            now,
+            self._hold_capture_planned_end(coordinator, outcome.plan, now)
+            if action is Action.HOLD
+            else None,
+        )
         assessment = self.tariff_assessment or TariffAssessment(False)
         held = getattr(coordinator, "battery_held_at_floor", None)
         if action in HELD_OVERRIDE_ACTIONS and callable(held) and held() is True:

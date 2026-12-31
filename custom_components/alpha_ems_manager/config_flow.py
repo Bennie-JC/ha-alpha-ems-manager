@@ -188,6 +188,7 @@ from .const import (
     CONF_INVERTER_GUARDS_RESERVE,
     CONF_INVERTER_MODEL,
     CONF_LEARNED_BASE_SUBTRACT_AIRCO,
+    CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
     CONF_MANAGED_BACKUP_RESERVE,
     CONF_MARGINAL_WEAR_FLOOR,
     CONF_MAX_EXPORT_KW,
@@ -333,6 +334,7 @@ from .const import (
     DEFAULT_INVERTER_GUARDS_RESERVE,
     DEFAULT_INVERTER_MODEL,
     DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO,
+    DEFAULT_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
     DEFAULT_MANAGED_BACKUP_RESERVE,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
@@ -4976,6 +4978,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         )
                     ),
                 ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
+                    default=bool(
+                        current(
+                            CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
+                            DEFAULT_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
             }
         )
         schema = vol.Schema({**schema.schema, **meters.schema, **probe.schema})
@@ -5096,6 +5107,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_LEARNED_BASE_SUBTRACT_AIRCO in user_input:
                     merged[CONF_LEARNED_BASE_SUBTRACT_AIRCO] = bool(
                         user_input[CONF_LEARNED_BASE_SUBTRACT_AIRCO]
+                    )
+                if CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS in user_input:
+                    merged[CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS] = bool(
+                        user_input[CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS]
                     )
                 if CONF_PRICE_RETENTION_DAYS in user_input:
                     merged[CONF_PRICE_RETENTION_DAYS] = int(

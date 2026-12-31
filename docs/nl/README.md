@@ -23,6 +23,7 @@ Terug naar de [projectpagina](../../README.md).
 | [Veiligheid en bediening](control-and-safety.md) | Off, Shadow en Live |
 | [Zonnepanelen](solar.md) | Solcast, voorspelling en headroom |
 | [Diagnostiek](diagnostics.md) | Waarom deed Alpha EMS dit? |
+| [Leerlimieten](learning-limits.md) | De optie om onhaalbare-plandagen over te slaan |
 | [Problemen oplossen](troubleshooting.md) | Veelvoorkomende problemen |
 | [Boiler: hardwarebevestiging](boiler-hardware-confirmation.md) | Eenmalige controle van het schrijven van de boilerstreefwaarde |
 
