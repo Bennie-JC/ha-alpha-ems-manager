@@ -136,31 +136,67 @@ async def test_night_plan_identical_after_a_boiler_form_submit(
     assert before.physical_floor_kwh == after.physical_floor_kwh
 
 
-def test_night_plan_identical_with_explicit_comfort_boiler_load() -> None:
-    """Mode: shadow. The boiler comfort LP (#5455) never enters the night plan."""
-    from custom_components.alpha_ems_manager.ems.assets import BoilerBufferLoad
-
-    wear = _wear({}).eur_per_dc_kwh
-    before = build_and_solve(_night_problem(wear))
-    load = BoilerBufferLoad(
-        steps=4,
-        step_hours=0.25,
-        power_max_kw=2.0,
-        volume_l=200.0,
-        t_min_c=40.0,
-        t_max_c=60.0,
-        start_temp_c=50.0,
-        loss_per_step=0.004,
-        t_amb_c=(20.0,) * 4,
-        draw_kwh_th=(0.0,) * 4,
-        legionella_min_c=60.0,
-        legionella_by_step=None,
-        t_comfort_c=52.0,
+def _bridge_problem(options: dict):
+    """Problem built through the real runner and bridge path (boiler in the LP)."""
+    from custom_components.alpha_ems_manager import ems_runner as r
+    from custom_components.alpha_ems_manager.const import (
+        CONF_BOILER_PLANNING_ENABLED,
+        CONF_BOILER_TEMPERATURE_ENTITY,
     )
-    assert load.t_comfort_c == 52.0
-    after = build_and_solve(_night_problem(wear))
+
+    from .test_ems_bridge_boiler import TANK, _coord, _loads, _snap
+
+    opts = {
+        CONF_BOILER_PLANNING_ENABLED: True,
+        CONF_BOILER_TEMPERATURE_ENTITY: "sensor.tank",
+        **options,
+    }
+    inp = r.boiler_from_options(_coord(TANK), opts)
+    assert inp is not None
+    # Night prices: cheap first half, expensive second half.
+    prices = (0.05,) * 96 + (0.50,) * 96
+    return _loads(_snap(boiler=inp, import_prices=prices, export_prices=(0.0,) * 192))
+
+
+def test_night_plan_identical_with_derived_comfort_through_runner_and_bridge() -> None:
+    """Mode: shadow. Derived comfort == option absent: same battery rows and reserve."""
+    from custom_components.alpha_ems_manager.const import (
+        CONF_BOILER_COMFORT_C,
+        CONF_BOILER_T_MAX_C,
+        CONF_BOILER_T_MIN_C,
+    )
+
+    band = {CONF_BOILER_T_MIN_C: 40, CONF_BOILER_T_MAX_C: 60}
+    absent = _bridge_problem(band)
+    derived = _bridge_problem({**band, CONF_BOILER_COMFORT_C: 50})
+    (la,) = absent.loads
+    (ld,) = derived.loads
+    assert la.t_comfort_c is None and ld.t_comfort_c is None
+    before = build_and_solve(absent)
+    after = build_and_solve(derived)
     assert float(before.charge_ac_kwh.sum()) > 0.0
     assert np.array_equal(before.charge_ac_kwh, after.charge_ac_kwh)
     assert np.array_equal(before.discharge_ac_kwh, after.discharge_ac_kwh)
     assert np.array_equal(before.soc_kwh, after.soc_kwh)
     assert before.emergency_floor_kwh == after.emergency_floor_kwh
+    assert before.physical_floor_kwh == after.physical_floor_kwh
+
+
+def test_explicit_comfort_reaches_the_lp_load_through_runner_and_bridge() -> None:
+    """A non-default comfort changes the load the bridge puts in the problem."""
+    from custom_components.alpha_ems_manager.const import (
+        CONF_BOILER_COMFORT_C,
+        CONF_BOILER_T_MAX_C,
+        CONF_BOILER_T_MIN_C,
+    )
+
+    problem = _bridge_problem(
+        {
+            CONF_BOILER_T_MIN_C: 40,
+            CONF_BOILER_T_MAX_C: 60,
+            CONF_BOILER_COMFORT_C: 45,
+        }
+    )
+    (load,) = problem.loads
+    assert load.t_comfort_c == 45.0
+    assert build_and_solve(problem).status.lower() == "optimal"
