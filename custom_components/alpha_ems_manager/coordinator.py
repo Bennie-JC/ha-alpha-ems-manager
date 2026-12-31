@@ -865,6 +865,15 @@ from .ems.insight.day_history import (
     planned_cost_from_regret,
     sum_allocation_day,
 )
+from .ems.insight.day_history import (
+    decode_row as decode_finance_row,
+)
+from .ems.insight.deviation_journal import (
+    deviation_entries,
+)
+from .ems.insight.deviation_journal import (
+    record_entries as record_deviations,
+)
 from .ems.insight.hold_value_shadow import worthy_shadow
 from .ems.insight.meter_basis import (
     METER_BASIS_SOURCE_COUNTERS,
@@ -23057,8 +23066,34 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             insight_missed.apply_planned_cost(self, iso)
             finance_regime.apply_regime(self, iso)
             AlphaEmsCoordinator._rebuild_finance_periods(store, day)
+            # Record only; after the month rebuild so it can never block it.
+            self._journal_deviations(store, iso)
         except Exception as err:
             _LOGGER.warning("Finance row of sealed day %s failed: %s", day, err)
+
+    def _journal_deviations(self, store: Any, iso: str) -> None:
+        """Record the deviations of a sealed day in the learning journal.
+
+        Record only: nothing reads the entries to steer. Idempotent by key.
+        """
+        journal = getattr(self, "learning_journal_store", None)
+        if journal is None:
+            return
+        try:
+            day_row = decode_finance_row(store.get_row(iso))
+            if day_row is None:
+                return
+            decisions = getattr(self, "decision_day_store", None)
+            drow = decisions.get_row(iso) if decisions is not None else None
+            gaps = drow.get("gap_counts") if isinstance(drow, dict) else None
+            record_deviations(
+                journal,
+                deviation_entries(
+                    day_row, gap_counts=gaps if isinstance(gaps, dict) else None
+                ),
+            )
+        except Exception as err:
+            _LOGGER.warning("Deviation journal of %s failed: %s", iso, err)
 
     @staticmethod
     def _rebuild_finance_periods(store: Any, day: date) -> None:

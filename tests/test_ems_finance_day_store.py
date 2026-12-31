@@ -2647,3 +2647,37 @@ async def test_seal_row_boiler_kwh_by_kind_through_the_seal(
     assert store.get_row("2026-06-02")["boiler_kwh_by_kind"] is None
     block = _boiler_settlement_7d(SimpleNamespace(finance_day_store=store))
     assert block["days"][-1]["kwh_by_kind"] is None
+
+
+async def test_seal_row_records_deviation_in_learning_journal(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    """The real seal call site writes one deviation line, once per sealed day."""
+    from functools import partial
+
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    lines: list[dict[str, Any]] = []
+
+    def append_line(category: str, item: str, **kw: Any) -> bool:
+        lines.append({"category": category, "item": item, **kw})
+        return True
+
+    coord = _fake_coordinator(day, store)
+    coord.learning_journal_store = SimpleNamespace(
+        lines=lambda: list(lines), append_line=append_line
+    )
+    coord.decision_day_store = SimpleNamespace(
+        get_row=lambda d: {"gap_counts": {"early_stop": 2}}
+    )
+    coord._journal_deviations = partial(AlphaEmsCoordinator._journal_deviations, coord)
+    AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+    AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+    assert [(x["category"], x["item"]) for x in lines] == [
+        ("deviation", "2026-06-01:early_stop:not_executed")
+    ]
+    assert lines[0]["new_value"]["class"] == "execution_error"
+    assert lines[0]["status"] == "shadow"
