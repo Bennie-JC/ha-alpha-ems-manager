@@ -2457,7 +2457,12 @@ def _planned_vs_feasible_block(coordinator: Any) -> dict[str, Any]:
     try:
         writer = getattr(coordinator, "backup_reserve", None)
         if writer is not None:
-            summary = backup_reserve_block(writer).get("financial_write_summary") or {}
+            summary = (
+                backup_reserve_block(writer, dt_util.utcnow().isoformat()).get(
+                    "financial_write_summary"
+                )
+                or {}
+            )
             by_reason = {
                 str(k): int(v) for k, v in (summary.get("hold_skips") or {}).items()
             }
@@ -6170,13 +6175,13 @@ EPS_SAFE: Final = False
 EPS_SAFE_STATE: Final = "unproven"
 
 
-def backup_reserve_block(writer: Any) -> dict[str, Any]:
+def backup_reserve_block(writer: Any, now_iso: str | None = None) -> dict[str, Any]:
     """The one guard block: guard choice, reason and read-back.
 
     Intent and counters, never a register. A missing writer reports the unarmed
     shape with the reason ``option_off``.
     """
-    block = _backup_reserve_snapshot(writer)
+    block = _backup_reserve_snapshot(writer, now_iso)
     block["eps_safe"] = EPS_SAFE
     block["eps_safe_state"] = EPS_SAFE_STATE
     return block
@@ -6222,7 +6227,9 @@ def _restart_window(coordinator: Any) -> tuple[bool, datetime | None]:
 def practice_evidence_block(coordinator: Any) -> dict[str, Any]:
     """Proven practice events (observe only), derived from the current inputs."""
     now = dt_util.utcnow()
-    snapshot = _backup_reserve_snapshot(getattr(coordinator, "backup_reserve", None))
+    snapshot = _backup_reserve_snapshot(
+        getattr(coordinator, "backup_reserve", None), now.isoformat()
+    )
     traces: list[dict[str, Any]] = []
     honoured, armed_at = _restart_window(coordinator)
     window = timedelta(minutes=15 * PRACTICE_RESTART_WINDOW_QUARTERS)
@@ -6263,11 +6270,16 @@ def practice_evidence_block(coordinator: Any) -> dict[str, Any]:
     )
 
 
-def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
+def _backup_reserve_snapshot(writer: Any, now_iso: str | None = None) -> dict[str, Any]:
     snapshot = getattr(writer, "snapshot", None)
     if callable(snapshot):
         try:
-            return dict(snapshot())
+            return dict(snapshot(now_iso=now_iso))
+        except TypeError:
+            try:
+                return dict(snapshot())
+            except Exception:
+                pass
         except Exception:
             pass
     return {
@@ -6327,6 +6339,12 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
             "low_benefit_writes": 0,
             "hold_skips": {},
             "unprotected_holds": [],
+        },
+        "unprotected_valuable_hold": {
+            "active": False,
+            "hold_value_eur": None,
+            "reason": None,
+            "since": None,
         },
         "last_hold_benefit": None,
         "financial_target": None,
@@ -7137,7 +7155,8 @@ async def async_get_config_entry_diagnostics(
             getattr(coordinator, "register_probe", None)
         ),
         "backup_reserve": backup_reserve_block(
-            getattr(coordinator, "backup_reserve", None)
+            getattr(coordinator, "backup_reserve", None),
+            dt_util.utcnow().isoformat(),
         ),
         "practice_evidence": practice_evidence_block(coordinator),
         "pv": {

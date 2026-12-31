@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Diagnostics: `backup_reserve.unprotected_valuable_hold` (`active`, `hold_value_eur`, `reason`, `since`) is active when a current hold worth at least EUR 0.10 was refused for lack of a write slot (`hold_budget_spent`, `hold_last_slot_reserved`, `pending_daily_cap`). Display only: no behaviour change and no notification.
+
 ### Changed
 
 - Mode: P0 fix (default on by coordinator decision). New option `financial_hold_hysteresis` (advanced options) and constant `FINANCIAL_LAST_SLOT_EXIT_BENEFIT_EUR` = 0.05; nothing reads them for behaviour yet. `financial_hold_hysteresis` defaults to True in the `advanced` form, so submitting that form freezes it as True in the options (note it in the release default-change notes).
