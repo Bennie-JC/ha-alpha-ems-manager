@@ -236,6 +236,7 @@ EXTRA_FIELDS = (
     # Planned against measured boiler kWh and EUR of the day (dict, see
     # ``boiler_settlement``); information only, in no sum.
     "boiler_settlement",
+    "boiler_kwh_by_kind",
     # Measured surplus export a connected car or short-supplied boiler could
     # have absorbed (dict, see ``surplus_export_missed``); information only.
     "surplus_export_missed",
@@ -267,6 +268,7 @@ DICT_EXTRA_FIELDS = (
     "shadow_missed",
     "cycle_carry",
     "boiler_settlement",
+    "boiler_kwh_by_kind",
     "surplus_export_missed",
 )
 #: Extra fields that hold a flag (decoded as a bool, else ``None``).
@@ -331,6 +333,7 @@ _NO_REASON_EXTRAS = (
     "boiler_cost_eur",
     "boiler_flat_cost_eur",
     "boiler_settlement",
+    "boiler_kwh_by_kind",
     "surplus_export_missed",
     *DISCHARGE_FIELDS,
     *FLOW_FIELDS,
@@ -474,6 +477,8 @@ class FinanceDay:
     boiler_flat_cost_eur: float | None = None
     #: Planned against measured boiler kWh and EUR (``boiler_settlement``).
     boiler_settlement: dict[str, Any] | None = None
+    #: Measured boiler kWh by kind (``boiler_kwh_by_kind``); sums to ``boiler_kwh``.
+    boiler_kwh_by_kind: dict[str, Any] | None = None
     #: Surplus export a car or boiler could have used (``surplus_export_missed``).
     surplus_export_missed: dict[str, Any] | None = None
     #: Value of the DC discharge at the import prices it displaced, its wear
@@ -985,6 +990,7 @@ def build_day_row(
     boiler_cost_eur: float | None = None,
     boiler_flat_cost_eur: float | None = None,
     boiler_settlement: Mapping[str, Any] | None = None,
+    boiler_kwh_by_kind: Mapping[str, Any] | None = None,
     surplus_export_missed: Mapping[str, Any] | None = None,
     flows: Mapping[str, float | None] | None = None,
     cycle_fields: Mapping[str, Any] | None = None,
@@ -1083,6 +1089,9 @@ def build_day_row(
         "boiler_cost_eur": _finite(boiler_cost_eur),
         "boiler_flat_cost_eur": _finite(boiler_flat_cost_eur),
         "boiler_settlement": dict(boiler_settlement) if boiler_settlement else None,
+        "boiler_kwh_by_kind": (
+            dict(boiler_kwh_by_kind) if boiler_kwh_by_kind else None
+        ),
         "surplus_export_missed": (
             dict(surplus_export_missed) if surplus_export_missed else None
         ),

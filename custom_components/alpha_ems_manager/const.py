@@ -6758,6 +6758,10 @@ CONF_HOLIDAY_PERIOD_DAY_TYPE: Final = "holiday_period_day_type"
 DEFAULT_HOLIDAY_PERIOD_DAY_TYPE: Final = False
 CONF_HOLD_VALUE_CUMULATIVE: Final = "hold_value_cumulative"
 DEFAULT_HOLD_VALUE_CUMULATIVE: Final = False
+#: Reserved for the reserve-slot rule: release the last financial reserve-write
+#: slot when the plan has no grid-fed charge. Off by default; nothing reads it yet.
+CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE: Final = "reserve_slot_requires_grid_charge"
+DEFAULT_RESERVE_SLOT_REQUIRES_GRID_CHARGE: Final = False
 #: Smallest battery AC energy (kWh) of a run of export rows contiguous in time
 #: that is published as an export campaign. 0 = off: the leading run is
 #: published as before. Above 0 a smaller run is not published.
@@ -6798,11 +6802,12 @@ def clamp_regret_min_coverage(raw: object) -> float:
 CONF_WRITE_BUDGET_CONSTRAINT: Final = "write_budget_constraint"
 DEFAULT_WRITE_BUDGET_CONSTRAINT: Final = False
 #: Cap every planned battery row on the learned achievable-power band of the
-#: quarter's expected SoC (#5232). Default off: the plan is identical to before.
+#: quarter's expected SoC (#5232). Default on (#5234 benchmark); off restores
+#: the earlier plan.
 CONF_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER: Final = (
     "planner_cap_rows_on_achievable_power"
 )
-DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER: Final = False
+DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER: Final = True
 #: Quarter hand-over: an ended discharge row whose successor row continues in the
 #: same direction does not stop the dispatch with ``quarter_expired``. On by
 #: default (D-0509): an absent key reads as on, an explicit False stays off.

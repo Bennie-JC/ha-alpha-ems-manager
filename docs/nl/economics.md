@@ -494,7 +494,7 @@ gemiddelde van de laatste 30 volledige dagen. Redencodes: `insufficient_history`
 
 Een bedrag dat niet is ingesteld is onbekend, nooit nul, en er wordt geen prijs voor zonnepanelen
 aangenomen. Alleen het batterijbedrag voedt de slijtagekosten; de andere bedragen zijn alleen
-rapportage. De boiler- en warmtepompsensoren tonen `no_realised_source` totdat er een gerealiseerde bron
+rapportage. De boiler- en warmtepompsensoren tonen de vertaalde status "Niet van toepassing (… in schaduwmodus)" (`not_applicable_shadow`, met `status` en `unavailable_reason: no_realised_source` als attributen) totdat er een gerealiseerde bron
 is geregistreerd (de boiler draait in schaduwmodus); PV toont `no_realised_benefit` alleen
 totdat er gemeten dagen zijn.
 

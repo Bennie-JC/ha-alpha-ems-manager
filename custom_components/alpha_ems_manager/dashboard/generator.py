@@ -309,7 +309,8 @@ def _value_map(t: TitleLookup) -> str:
 #: publishes while the payback cannot be computed (never a bare unknown).
 _PAYBACK_ROW = (
     "{% set rt = {@REASON_MAP@} -%}"
-    "**@LABEL@:** {% if states('@E@') in ['unknown', 'unavailable', 'none', ''] -%}"
+    "**@LABEL@:** {% if states('@E@') in ['unknown', 'unavailable', 'none', ''] "
+    "or state_attr('@E@', 'status') == 'not_applicable_shadow' -%}"
     "{{ rt.get(state_attr('@E@', 'unavailable_reason')) "
     "| default(state_attr('@E@', 'unavailable_reason_text'), true) "
     "| default(state_attr('@E@', 'unavailable_reason'), true) "
@@ -601,12 +602,24 @@ def _six_cell_templates(lang: str) -> tuple[str, str, str]:
     The cause of a missing value is not in the cell: the legend under the table
     (``_six_legend``) explains it from the ``_reason_code`` attributes. The
     regime period cell (``_SIX_REGIME_SCOPES``) adds ``(<marker>)`` from
-    ``<scope>_regime`` after a value.
+    ``<scope>_regime`` after a value. A period cell (not today) whose figure covers
+    fewer days than the period (``<scope>_<figure>_days_used`` below
+    ``<scope>_days_total``) adds ``(<n> of <m> days)`` (``@DAYS@``); full coverage
+    or a missing count adds nothing.
     """
     money = _money_expr("v", lang)
+    days = (
+        "{% set du = state_attr('@E@', '@SCOPE@_@FIGURE@_days_used') %}"
+        "{% set dt = state_attr('@E@', '@SCOPE@_days_total') %}"
+    )
+    days_part = (
+        " ~ (' (' ~ '@DAYS@'.replace('{n}', du|string).replace('{m}', dt|string)"
+        " ~ ')' if (du is number and dt is number and du < dt) else '')"
+    )
     value = (
         "{% set v = state_attr('@E@', '@SCOPE@_@FIGURE@') %}"
-        f"{{{{ {money} if v is not none else '{_DASH}' }}}}"
+        + days
+        + f"{{{{ ({money}{days_part}) if v is not none else '{_DASH}' }}}}"
     )
     # last_month, last_year and lifetime may lie in an older regime than today:
     # the short regime marker follows a value (never a dash, never a sum).
@@ -614,7 +627,9 @@ def _six_cell_templates(lang: str) -> tuple[str, str, str]:
         "{% set v = state_attr('@E@', '@SCOPE@_@FIGURE@') %}"
         "{% set rg = state_attr('@E@', '@SCOPE@_regime') %}"
         "{% set rn = {@REGIMES@} %}"
-        f"{{{{ ({money} ~ (' (' ~ rn.get(rg, rg) ~ ')' if rg else ''))"
+        + days
+        + f"{{{{ ({money} ~ (' (' ~ rn.get(rg, rg) ~ ')' if rg else '')"
+        f"{days_part})"
         f" if v is not none else '{_DASH}' }}}}"
     )
     today = (
@@ -859,11 +874,25 @@ def _six_legend(
     return "".join(parts)
 
 
+def _six_head(entity: str, scope: str, title: str) -> str:
+    """Column header; the lifetime one names the first data day (``dd-mm-yyyy``)."""
+    if scope != "lifetime":
+        return title
+    return (
+        f"{{% set fd = state_attr('{entity}', 'lifetime_first_day') | string %}}"
+        f"{title}"
+        "{% if fd | length == 10 %} ({{ fd[8:10] ~ '-' ~ fd[5:7] ~ '-' ~ fd[0:4] }})"
+        "{% endif %}"
+    )
+
+
 def _six_section(
     entity: str, t: TitleLookup, heading: str, explain: str, figures: tuple[str, ...]
 ) -> str:
     """One labelled section: heading, one-line explanation, one table."""
-    head = " | ".join(["", *(t(key) for _, key in _SIX_FIGURE_SCOPES)])
+    head = " | ".join(
+        ["", *(_six_head(entity, scope, t(key)) for scope, key in _SIX_FIGURE_SCOPES)]
+    )
     lines = [
         f"**{t(heading)}**",
         f"_{t(explain)}_",
@@ -889,6 +918,7 @@ def _six_section(
                         "SCOPE": scope,
                         "FIGURE": figure,
                         "NF": t("six_not_final"),
+                        "DAYS": t("six_days_of"),
                         "REGIMES": regimes,
                     },
                 )
