@@ -143,7 +143,7 @@ de plaatsaanduiding `sensor.<device>_<key>`; zie
 |---|---|
 | `emergency_reserve_percent` | Huidige reserve, % |
 | `emergency_reserve_kwh` | Huidige reserve, kWh |
-| `emergency_backup_hours` | Hoe lang de reserve de kritieke belasting kan voeden |
+| `emergency_backup_hours` | Uren dat de energie in de reserve (`emergency_reserve_kwh`) de verwachte belasting voedt, ongeacht de huidige lading. Attribuut `usable_reserve_hours` telt alleen het deel boven de 10 % beschermingsgrens van de eigenaar |
 | `emergency_reserve_reason` | Risiconiveau en reden (attributen: niveau, redencode, venster, tijd en reden van de volgende wijziging) |
 | `emergency_weather_warnings` | Aantal actieve waarschuwingen (attributen noemen ze) |
 | `emergency_interruptions` | Aantal bekende onderbrekingen (attributen noemen ze) |

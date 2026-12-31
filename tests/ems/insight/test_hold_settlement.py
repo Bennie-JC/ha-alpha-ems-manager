@@ -354,3 +354,59 @@ def test_stored_schema_3_row_keeps_cash_and_leak_and_reads_missed_as_none():
     assert (got.settled_kwh, got.cash, got.leak_kwh) == (2.0, False, 0.2)
     assert (got.missed_hold_kwh, got.missed_hold_eur_indicative) == (None, None)
     assert got.missed_hold_reason is None
+
+
+def _early(planned_end, prices, **kw):
+    s = settle_hold(_decision(planned_end=planned_end), prices, WEAR, RT, **kw)
+    return hs.with_early_end(s, prices, WEAR, RT)
+
+
+def test_early_end_counterfactual_uses_the_settlements_own_assumptions():
+    prices = {"q1": 0.10, "q2": 0.30, "q3": 0.50}
+    s = _early("q3", prices)
+    longer = settle_hold(_decision(end_quarter="q3"), prices, WEAR, RT)
+    assert s.early_end_reason is None
+    assert s.early_end_missed_eur == pytest.approx(
+        longer.settlement_eur - s.settlement_eur
+    )
+    assert s.early_end_missed_eur > 0
+    raw = encode_settlement(s)
+    assert raw["planned_end"] == "q3" and raw["actual_end"] == "q2"
+    assert decode_settlement(raw) == s
+
+
+def test_early_end_keeps_the_settlement_cap():
+    prices = {"q1": 0.10, "q2": 0.30, "q3": 0.50}
+    capped = _early("q3", prices, max_dischargeable_kwh=1.0)
+    free = _early("q3", prices)
+    assert capped.early_end_missed_eur == pytest.approx(free.early_end_missed_eur / 2)
+
+
+@pytest.mark.parametrize("planned", ["q2", "q1"])
+def test_hold_running_to_its_planned_end_is_not_early(planned):
+    s = _early(planned, {"q1": 0.1, "q2": 0.3})
+    assert s.early_end_missed_eur == 0.0 and s.early_end_reason == "not_early"
+
+
+def test_missing_planned_end_is_none_with_a_reason():
+    s = _early(None, {"q1": 0.1, "q2": 0.3})
+    assert s.early_end_missed_eur is None and s.early_end_reason == "no_planned_end"
+
+
+def test_unknown_price_at_planned_end_is_none_with_the_existing_reason():
+    s = _early("q3", {"q1": 0.1, "q2": 0.3})
+    assert s.early_end_missed_eur is None and s.early_end_reason == "no_end_price"
+
+
+def test_older_settlement_decodes_with_the_early_end_fields_none():
+    raw = encode_settlement(_early("q3", {"q1": 0.1, "q2": 0.3, "q3": 0.5}))
+    for key in (
+        "planned_end",
+        "actual_end",
+        "early_end_missed_eur",
+        "early_end_reason",
+    ):
+        raw.pop(key)
+    old = decode_settlement(raw)
+    assert old.decision.planned_end is None
+    assert old.early_end_missed_eur is None and old.early_end_reason is None

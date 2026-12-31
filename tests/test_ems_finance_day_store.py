@@ -2601,3 +2601,49 @@ async def test_setup_loads_overlay_in_background_missing_file_one_reason(
     coordinator = setup_integration.runtime_data
     assert coordinator.correction_overlay == {}
     assert coordinator.correction_overlay_reasons == ["overlay_file_missing"]
+
+
+async def test_seal_row_boiler_kwh_by_kind_through_the_seal(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    """The seal stores the split from the tracker's windows; old days load None."""
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager import coordinator as mod
+    from custom_components.alpha_ems_manager.diagnostics import _boiler_settlement_7d
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    start = dt_util.as_utc(dt_util.start_of_local_day(day))
+    kwh = [0.0] * 96
+    kwh[0], kwh[1] = 0.125, 0.5  # heat pump, element-level power
+    kwh[8] = 0.5  # element-level power inside the legionella window
+    record = SimpleNamespace(interval_count=96, role_kwh={"boiler": kwh})
+    coord = _fake_coordinator_with_prices(day, store, [0.2] * 96)
+    coord.legionella_tracker = SimpleNamespace(
+        windows=[
+            {
+                "start": (start + timedelta(minutes=120)).isoformat(),
+                "end": (start + timedelta(minutes=135)).isoformat(),
+            }
+        ]
+    )
+    AlphaEmsCoordinator._seal_finance_row(coord, day, record, None)
+    row = store.get_row("2026-06-01")
+    kinds = row["boiler_kwh_by_kind"]
+    assert kinds["legionella"] == pytest.approx(0.5)
+    assert kinds["heat_pump"] == pytest.approx(0.125)
+    assert kinds["element"] == pytest.approx(0.5)
+    assert sum(kinds.values()) == pytest.approx(row["boiler_kwh"])
+    block = _boiler_settlement_7d(SimpleNamespace(finance_day_store=store))
+    assert block["days"][-1]["kwh_by_kind"]["legionella"] == pytest.approx(0.5)
+
+    # A day sealed without a boiler series stores None, and diagnostics shows None.
+    other = date(2026, 6, 2)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(other, store), other, None, None
+    )
+    assert store.get_row("2026-06-02")["boiler_kwh_by_kind"] is None
+    block = _boiler_settlement_7d(SimpleNamespace(finance_day_store=store))
+    assert block["days"][-1]["kwh_by_kind"] is None

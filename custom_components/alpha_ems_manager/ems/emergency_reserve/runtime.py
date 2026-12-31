@@ -57,7 +57,11 @@ from ..reserve_model import (
     rounded_cutoff_percent,
 )
 from .cost import reserve_cost
-from .duration import backup_hours, expected_backup_load_kw
+from .duration import (
+    expected_backup_load_kw,
+    reserve_hours,
+    usable_reserve_hours,
+)
 from .risk import RiskConfig, assess_risk, season_levels_per_step
 from .sizing import _target_for, size_reserve_with_basis
 from .sources.calendar import CalendarSource
@@ -878,14 +882,6 @@ class EmergencyReserveRuntime:
         load_kw = expected_backup_load_kw(
             problem.load_kwh, 60.0 * problem.step_h, critical
         )
-        hours = backup_hours(
-            soc_frac=soc_frac,
-            capacity_kwh=battery.capacity_kwh,
-            physical_floor_frac=battery.min_soc_frac,
-            backup_load_kw=load_kw,
-            discharge_efficiency=eta,
-            backup_max_kw=backup_max,
-        )
         snapshot = build_reserve_snapshot(
             manual_min_percent=None,
             emergency_state=(
@@ -904,6 +900,19 @@ class EmergencyReserveRuntime:
         if change_at is None and window_end is not None and window_end > now:
             change_at = window_end
         first = floors[0] if floors else 0.0
+        # Hours the energy held in the reserve carries the expected load
+        # (display only; same kWh as ``current_reserve_kwh``).
+        hours = reserve_hours(
+            round(first * battery.capacity_kwh, 3), load_kw, backup_max
+        )
+        usable_hours = usable_reserve_hours(
+            reserve_frac=first,
+            protection_floor_frac=OWNER_PROTECTION_FLOOR_PERCENT / 100.0,
+            capacity_kwh=battery.capacity_kwh,
+            discharge_efficiency=eta,
+            backup_load_kw=load_kw,
+            backup_max_kw=backup_max,
+        )
         shortfall = self._shortfall.update(
             now,
             soc_frac,
@@ -920,6 +929,7 @@ class EmergencyReserveRuntime:
             current_reserve_frac=first,
             current_reserve_kwh=round(first * battery.capacity_kwh, 3),
             backup_hours=hours,
+            usable_reserve_hours=usable_hours,
             next_change_at=change_at,
             next_change_frac=change_frac,
             cost_eur=None if previous is None else previous.cost_eur,
@@ -1068,6 +1078,7 @@ def emergency_reserve_diagnostics(
         ),
         "kwh": decision.current_reserve_kwh,
         "backup_hours": decision.backup_hours,
+        "usable_reserve_hours": decision.usable_reserve_hours,
         "cost_eur": decision.cost_eur,
         "next_change_at": (
             None
