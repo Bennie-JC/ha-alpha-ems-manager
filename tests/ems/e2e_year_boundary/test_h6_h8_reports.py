@@ -240,9 +240,13 @@ async def test_h11_dashboard_sensors_across_the_year_change(harness):
         assert attrs[f"last_year_{REGIME_NETTING}_{fig}"] == pytest.approx(
             want_nye[fig]
         ), fig
-        # The unprefixed last-year value belongs to the published (2027) regime,
-        # which 2026 never had: it stays empty rather than showing a 2026 sum.
-        assert attrs[f"last_year_{fig}"] is None, fig
+        # Each scope fills its unprefixed keys from its own regime (the scope
+        # regime fix of 1 January): last year is 2026 only, so its unprefixed
+        # value is the 2026 value and ``last_year_regime`` names that regime. It
+        # is never a sum over both regimes.
+        assert attrs[f"last_year_{fig}"] == pytest.approx(want_nye[fig]), fig
+    assert attrs["last_year_regime"] == REGIME_NETTING
+    assert attrs["year_regime"] == REGIME_POST_NETTING
     assert attrs["year_regimes"] == [REGIME_POST_NETTING]
     assert attrs["last_year_regimes"] == [REGIME_NETTING]
 
