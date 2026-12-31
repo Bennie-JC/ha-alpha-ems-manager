@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Hold-gate comparison (diagnostics only, option `hold_value_cumulative`): `hold_discharge_above_leak` no longer counts discharge after the financial reserve ended. The comparison window closes when a financial hold ends, discharge at a released reserve goes to the new `discharge_kwh_gap`, and the flag judges the largest single hold (`discharge_kwh_hold_peak`) instead of the day sum. New fields: `discharge_kwh_gap`, `discharge_kwh_hold_peak`, `hold_level_pct`. No register write and no change to decisions.
+
 ### Changed
 
 - Docs only: `docs/en/diagnostics.md` and `docs/nl/diagnostics.md` now list the five rollback criteria of D-0552 for the option `hold_value_cumulative`, each with its diagnostics field. The option goes off at once on any of: (1) one minute below the emergency reserve or the 10 % floor (`below_reserve`, `soc_at_or_below_protection`); (2) discharge during an executed hold attributable to the new path (`hold_discharge_above_leak`); (3) a day result more than EUR 0.10 worse than the old rule or a wrong hold decision (`new_rule_worse`, `differing`, `hold_value_shadow`); (4) a missed charge or discharge action (`dispatch_gap_records`, `missed_execution_eur`); (5) a new error or warning line from the new path (`log_summary`). A ±20 % load forecast deviation on 31-12 and 1-1 is no trigger (D-0579).

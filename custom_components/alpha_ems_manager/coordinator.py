@@ -2195,6 +2195,9 @@ def _note_financial_hold_end(
     written to the inverter and no new diagnostics key is added: the entry goes
     into the existing reserve decision log.
     """
+    # Diagnostics window of the hold-gate comparison closes with the hold, also
+    # when the log below cannot be written.
+    coordinator._hold_gate_open = None
     note = getattr(coordinator, "_note_reserve_decision", None)
     if note is None:
         return
@@ -4851,6 +4854,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Shadow hold-peak tracker (2 kW, margin <= 5 pp) and its hour/day
         #: aggregates (diagnostics only).
         self._hold_peak = HoldPeakTracker()
+        #: Open hold-gate window ``(day key, until)`` for the comparison samples.
+        self._hold_gate_open: tuple[str, datetime] | None = None
         self._hold_peak_agg = HoldPeakAggregator()
         self._hold_peaks: list[dict[str, Any]] = []
         #: Shadow gap record (``execution.stop_hold_gap``): the open one and the
@@ -5593,6 +5598,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 False,
                 hgc.OUTCOME_REFUSED,
                 _refusal,
+                hold_level_pct=float(target),
             )
             writer.note_hold_skip(
                 _refusal,
@@ -5637,6 +5643,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 skip is None,
                 hgc.OUTCOME_WRITTEN if skip is None else hgc.OUTCOME_SKIPPED,
                 skip,
+                hold_level_pct=float(target),
             )
             if skip is not None:
                 loss_eur = (
@@ -5676,6 +5683,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 False,
                 hgc.OUTCOME_NO_WRITE_NEEDED,
                 None,
+                hold_level_pct=float(target),
             )
         # The 12 h cap counts from the start of the continuous raise, not from
         # every round, and a spent cap holds until the plan stops holding.
@@ -7531,6 +7539,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         actual_write: bool,
         outcome: str | None = None,
         reason: str | None = None,
+        hold_level_pct: float | None = None,
     ) -> None:
         """Record this gate decision under the old and the new value rule.
 
@@ -7559,6 +7568,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 window_key=until.isoformat(),
                 outcome=outcome,
                 reason=reason,
+                hold_level_pct=hold_level_pct,
             )
             decision["hysteresis_held"] = bool(getattr(self, "_hysteresis_held", False))
             key = hgc.day_key(now, dt_util.get_default_time_zone())

@@ -280,3 +280,108 @@ async def test_option_off_records_no_refused_row(env) -> None:
     _fresh_writer(env, financial_today=2)
     await _step(env)
     assert store.days == {}
+
+
+# --- the window closes with the financial hold (#5409) ----------------------
+
+from custom_components.alpha_ems_manager import coordinator as coord_mod  # noqa: E402
+
+LEVEL = 60
+
+
+async def _open_window(env):
+    """Write one hold through the real gate (option on) and return its store."""
+    store = _setup(env, old=1.35, new=0.15)
+    await _step(env)
+    assert env.writes
+    assert env.coord._hold_gate_open is not None
+    return store
+
+
+async def test_window_is_initialised_closed(env) -> None:
+    assert env.coord._hold_gate_open is None
+
+
+async def test_gate_site_records_the_written_hold_level(env) -> None:
+    store = await _open_window(env)
+    d = _today(store)["recent"][-1]
+    assert d["hold_level_pct"] == float(env.coord._financial_last[0])
+    assert d["discharge_kwh"] == 0.0
+
+
+async def test_end_helper_clears_before_the_early_return() -> None:
+    # No ``_note_reserve_decision``: the helper returns early, after the clear.
+    coord = SimpleNamespace(_hold_gate_open=("2026-03-01", START))
+    coord_mod._note_financial_hold_end(coord, "plan_lost", None, START)
+    assert coord._hold_gate_open is None
+
+
+async def test_reassert_through_a_gate_site_reopens_the_window(env) -> None:
+    await _open_window(env)
+    coord_mod._note_financial_hold_end(env.coord, "plan_lost", None, START)
+    assert env.coord._hold_gate_open is None
+    env.coord._record_hold_gate_decision(
+        START, START + timedelta(hours=1), None, True, False, True, "written", None
+    )
+    assert env.coord._hold_gate_open is not None
+
+
+async def _night_fixture(env, *, clear: bool, monkeypatch):
+    """One synthetic night: a written hold, its end, then 1 s samples.
+
+    ``clear=False`` replays the run before the fix (the end leaves the window
+    open). Returns what must not change: decisions, writes and settlements.
+    """
+    if not clear:
+        real = coord_mod._note_financial_hold_end
+
+        def _keep_open(c, *a, **k):
+            opened = c._hold_gate_open
+            real(c, *a, **k)
+            c._hold_gate_open = opened
+
+        monkeypatch.setattr(coord_mod, "_note_financial_hold_end", _keep_open)
+    store = await _open_window(env)
+    coord = env.coord
+    _runner_hold(env)
+    level = float(coord._financial_last[0])
+    coord._note_reserve_decision = lambda *a, **k: None
+    until = coord._hold_gate_open[1]
+    coord_mod._note_financial_hold_end(coord, "plan_lost", None, START, level)
+    base = START + timedelta(minutes=5)
+    for i in range(11):  # hold still raised
+        coord._step_hold_gate_comparison(
+            base + timedelta(seconds=i), 900.0, 50.0, level
+        )
+    gap = base + timedelta(minutes=20)
+    assert gap < until
+    for i in range(11):  # reserve released to 40 %
+        coord._step_hold_gate_comparison(gap + timedelta(seconds=i), 900.0, 50.0, 40.0)
+    rec = _today(store)
+    return {
+        "writes": list(env.writes),
+        "decisions": rec["recent"][0]["window"],
+        "count": rec["decisions"],
+        "differing": rec["differing"],
+        "settled": (rec["settled_old_eur"], rec["settled_new_eur"]),
+        "hold": rec["discharge_kwh_hold"],
+        "gap": rec["discharge_kwh_gap"],
+        "flag": hgc.evaluate_flags(rec)["hold_discharge_above_leak"],
+    }
+
+
+async def test_hold_end_clear_changes_only_the_discharge_figures(
+    env, monkeypatch
+) -> None:
+    before = await _night_fixture(env, clear=False, monkeypatch=monkeypatch)
+    monkeypatch.undo()
+    after_env = env
+    after_env.writes.clear()
+    after_env.coord._hold_gate_open = None
+    after = await _night_fixture(after_env, clear=True, monkeypatch=monkeypatch)
+    for key in ("writes", "decisions", "count", "differing", "settled"):
+        assert before[key] == after[key], key
+    # Without the clear the open window still folds the samples; with it none.
+    assert before["hold"] > after["hold"] == 0.0
+    assert before["gap"] > after["gap"] == 0.0
+    assert after["flag"] is not True
