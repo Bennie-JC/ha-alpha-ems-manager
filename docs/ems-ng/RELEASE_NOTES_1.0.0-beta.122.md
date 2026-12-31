@@ -41,6 +41,16 @@ Saving the `advanced` options form freezes the default of every field it shows, 
 
 Before submitting the form, expect the submit to freeze these fields (those not yet stored on the installation) at their current default: `probe_hub`, `probe_unit`, `probe_interval`, `managed_backup_reserve`, `inverter_guards_reserve`, `hold_value_worthy`, `hold_value_cumulative`, `tolerate_role_gaps`, `financial_hold_hysteresis`, `grid_margin_single_count`, `reserve_slot_requires_grid_charge`, `holiday_period_day_type`, `export_campaign_min_kwh`, `write_budget_constraint`, `planner_cap_rows_on_achievable_power`, `quarter_handover_continues`, `planned_action_follows_model`, `quarter_start_same_tick`, `serialize_control_writes`, `boiler_draw_lp_consistent`, `evening_hold_probe`, `planner_variant_shadow`, `regret_gap_tolerant_issued`, `regret_issued_min_coverage`, `learned_base_subtract_airco`, `learning_skip_infeasible_plan_days`, `learning_skip_external`.
 
+## Release gates 7-11
+
+These lines are checked by the release workflow (see [`RELEASE_READINESS.md`](RELEASE_READINESS.md)). The proof is synthetic, not live proof.
+
+- Gate 7: evidence full CI run of the release PR to main (financial correctness: no price or tariff code is changed; the finance day store gains only battery standby bookkeeping fields, and the `financial_raise_min_benefit_floor` option is off by default; the targeted tests are in the CI run)
+- Gate 8: evidence full CI run of the release PR to main (reserve protection: no cutoff or threshold is changed and the reserve diagnostics in `backup_reserve.py` are display only; the 10 % inverter cutoff is never written or lowered by the EMS, the registers 0x0712 and 0x084F are untouched and 0x0850 is written only through the backup reserve writer)
+- Gate 9: evidence full CI run of the release PR to main (sensor values: no entity is added or removed; the airco expectation sensor only gains the attribute `display_reason`)
+- Gate 10: evidence full CI run of the release PR to main (regression), plus the Nightly run on main after the merge, required green before release.yml is dispatched
+- Gate 11: evidence Restart cycle run dispatched on main after the merge of the release PR, required green before release.yml is dispatched
+
 ## Install steps
 
 - Install through HACS and restart Home Assistant.
