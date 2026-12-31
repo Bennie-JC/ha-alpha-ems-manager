@@ -2558,8 +2558,8 @@ class SourceConfig:
     export_campaign_min_kwh: float = DEFAULT_EXPORT_CAMPAIGN_MIN_KWH
     #: Forbid the holds the write budget cannot carry out in the LP (default off).
     write_budget_constraint: bool = False
-    #: Cap plan rows on the learned band of the expected SoC (default off).
-    planner_cap_rows_on_achievable_power: bool = False
+    #: Cap plan rows on the learned band of the expected SoC (default on, #5234).
+    planner_cap_rows_on_achievable_power: bool = True
     #: Continue over a quarter boundary into a same-direction row (default on).
     quarter_handover_continues: bool = True
     #: Record a modelled hold as self_consume in quarter_history (#4797, default off).
