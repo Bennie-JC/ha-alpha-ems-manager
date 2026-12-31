@@ -12,7 +12,11 @@ from types import SimpleNamespace
 import numpy as np
 
 from custom_components.alpha_ems_manager.ems.forecast.load_components import (
+    driver_flags,
     error_by_driver,
+)
+from custom_components.alpha_ems_manager.ems.insight.decision_row import (
+    build_decision_row,
 )
 from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
 from custom_components.alpha_ems_manager.ems_runtime import missed
@@ -84,3 +88,31 @@ def test_no_learning_record_gives_none_with_reason(monkeypatch) -> None:
     )
     assert d["airco_kwh"] is None and d["reasons"]["airco_kwh"] == "no_record"
     assert d["absent"] is None and d["reasons"]["absent"] == "no_shadow_row"
+
+
+async def test_decision_external_fills_the_drivers_at_day_close(
+    hass, setup_integration, monkeypatch
+) -> None:
+    """#5127: the day-close call site hands the day's figures to the drivers."""
+    from custom_components.alpha_ems_manager import ems_runner
+    from custom_components.alpha_ems_manager.history_store import DayIndexRow
+
+    coord = setup_integration.runtime_data
+    summary = {"c": 4, "as": 8.0, "ps": 8.56, "ae": 4.0}
+    coord.history.days[DAY] = DayIndexRow(summary=dict(summary))
+    coord.flex_bias_shadow_rows = [{"day": DAY.isoformat(), "absence_flag": True}]
+    monkeypatch.setattr(missed, "learned_days", lambda c, before=None: [_record()])
+    monkeypatch.setattr(ems_runner, "_day_mean_temps", lambda c, recs, v: {DAY: 7.5})
+    ext = missed._decision_external(coord, DAY)
+    d = ext["load_error_drivers"]
+    assert d["actual_kwh"] == 8.0 and d["error_kwh"] == 0.56
+    assert d["airco_kwh"] == 9.6 and d["absent"] is True
+    assert d["outdoor_mean_c"] == 7.5  # a real temperature, not the fallback
+    flags = driver_flags(d)
+    assert flags["heating_day"] is True and flags["absent"] is True
+    # Counter-proof: a day without actuals records no drivers at all.
+    coord.history.days[DAY] = DayIndexRow(summary={"c": 0, "as": 0.0, "ps": 0.0})
+    assert "load_error_drivers" not in missed._decision_external(coord, DAY)
+    row = build_decision_row(DAY.isoformat(), {}, None, {})
+    assert row["load_error_drivers"] is None
+    assert row["reasons"]["load_error_drivers"] == "no_source"
