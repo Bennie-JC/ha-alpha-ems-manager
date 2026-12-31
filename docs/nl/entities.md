@@ -180,9 +180,18 @@ afrondingsstap. `rounded_write_floor_percent` is die afgeronde vloer, het niveau
 waarboven de waarde wordt gemeten; die komt overeen met `deliverable_energy_ac_kwh` in de
 diagnostics.
 
+Als de reserve-terugmelding van de omvormer vers is en hoger dan die beleidsvloer,
+worden de waarde en `coverage_hours` daarboven gemeten: de **operationele vloer**
+waarop de omvormer echt stopt. Een verouderde terugmelding wordt genegeerd en een
+terugmelding onder de beleidsvloer verlaagt de vloer nooit.
+`operational_floor_percent` is de gebruikte vloer, `operational_floor_source` is
+`readback` of `policy`, en `policy_floor_percent` is de afgeronde schrijfvloer.
+Alleen weergave: planning en uitvoering blijven ongewijzigd.
+
 **Attributen:** `battery_soc_percent`, `capacity_kwh`, `stored_energy_kwh`,
 `resolved_floor_percent` (de vloer die plan en schrijver gebruiken),
-`rounded_write_floor_percent` (de afgeronde vloer die de waarde gebruikt), `effective_min_soc_percent`, `reserve_source`,
+`rounded_write_floor_percent` (de afgeronde vloer van het beleid), `policy_floor_percent`,
+`operational_floor_percent`, `operational_floor_source`, `effective_min_soc_percent`, `reserve_source`,
 `usable_above_resolved_floor_kwh`, `coverage_hours`, `basis`.
 
 ⚠️ **Dit is een bovengrens.** Er wordt één rendementsgetal gebruikt en het eigen

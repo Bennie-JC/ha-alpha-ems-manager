@@ -2106,8 +2106,51 @@ def _planned_power_lp_attributes(
     }
 
 
+def _operational_floor(
+    coordinator: AlphaEmsCoordinator, plan: Any
+) -> tuple[float, str]:
+    """Return ``(floor_percent, source)`` the inverter really stops at.
+
+    The fresh reserve read-back when it is above the policy (rounded write)
+    floor, else the policy floor. A read-back below the policy floor never
+    lowers it and a stale read-back is never used (display only).
+    """
+    policy = float(plan.reserve.rounded_write_floor_percent)
+    readback = _reserve_readback_pct(coordinator)
+    if readback is not None and readback > policy:
+        return readback, "readback"
+    return policy, "policy"
+
+
+def _usable_above_floor_kwh(state: Any, floor_percent: float) -> float:
+    """Return the AC energy above ``floor_percent``, never negative.
+
+    Same derivation as ``BatteryState.deliverable_dischargeable_kwh`` with the
+    floor given explicitly (never below the hard floor).
+    """
+    floor_energy = max(
+        state.floor_energy_kwh, state.limits.energy_for_soc(floor_percent)
+    )
+    dc = max(0.0, state.energy_kwh - floor_energy)
+    return dc * state.limits.discharge_efficiency
+
+
+def _usable_energy_figures(
+    coordinator: AlphaEmsCoordinator, plan: Any
+) -> tuple[float | None, float | None, float, str]:
+    """Return ``(usable_kwh, coverage_hours, floor_percent, source)``."""
+    floor, source = _operational_floor(coordinator, plan)
+    if source == "policy" or plan.state is None:
+        return plan.usable_energy_kwh, plan.coverage_hours, floor, source
+    usable = _usable_above_floor_kwh(plan.state, floor)
+    return usable, plan.coverage_hours_for(usable), floor, source
+
+
 def _usable_energy_value(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Return the AC energy available above the rounded write floor, in kWh.
+    """Return the AC energy available above the operational floor, in kWh.
+
+    The operational floor is the fresh reserve read-back when above the rounded
+    write floor, else the rounded write floor.
 
     Needs no forecast, so this survives a young installation where the forecast
     is still withheld -- which is why it is published and a projected state of
@@ -2116,7 +2159,8 @@ def _usable_energy_value(coordinator: AlphaEmsCoordinator) -> float | None:
     plan = _plan(coordinator)
     if plan is None:
         return None
-    return _round(plan.usable_energy_kwh, BATTERY_KWH_PRECISION)
+    usable, _hours, _floor, _source = _usable_energy_figures(coordinator, plan)
+    return _round(usable, BATTERY_KWH_PRECISION)
 
 
 def _usable_energy_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -2125,6 +2169,7 @@ def _usable_energy_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
     if plan is None:
         return {"basis": _USABLE_ENERGY_BASIS}
     state = plan.state
+    _usable, coverage, floor, source = _usable_energy_figures(coordinator, plan)
     return {
         "battery_soc_percent": (
             None if state is None else _round(state.soc_percent, BATTERY_SOC_PRECISION)
@@ -2136,6 +2181,11 @@ def _usable_energy_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
         "resolved_floor_percent": plan.reserve.write_floor_percent,
         # The level the state is measured above (ceil + 1 of the write floor).
         "rounded_write_floor_percent": plan.reserve.rounded_write_floor_percent,
+        "policy_floor_percent": plan.reserve.rounded_write_floor_percent,
+        # The level the state is really measured above: the fresh reserve
+        # read-back when it is higher than the policy floor.
+        "operational_floor_percent": floor,
+        "operational_floor_source": source,
         "effective_min_soc_percent": plan.reserve.effective_min_soc_percent,
         "reserve_source": plan.reserve.source,
         # AC energy above the resolved floor before the ceil + 1 rounding step.
@@ -2145,7 +2195,7 @@ def _usable_energy_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
             else _round(state.deliverable_energy_kwh, BATTERY_KWH_PRECISION)
         ),
         # ``None`` without a forecast rather than taking the entity with it.
-        "coverage_hours": _round(plan.coverage_hours, 2),
+        "coverage_hours": _round(coverage, 2),
         "basis": _USABLE_ENERGY_BASIS,
     }
 
@@ -3908,9 +3958,11 @@ _SELF_CONSUME_POWER_BASIS: str = (
 )
 
 _USABLE_ENERGY_BASIS: str = (
-    "AC energy deliverable above the rounded write floor (resolved_floor_percent "
-    "rounded up one step: where the device really stops), one conversion below "
-    "the stored DC energy. The attribute usable_above_resolved_floor_kwh is the AC "
+    "AC energy deliverable above the operational floor (operational_floor_percent: "
+    "the fresh inverter reserve read-back when it is higher than the policy floor, "
+    "else the rounded write floor = resolved_floor_percent rounded up one step, "
+    "policy_floor_percent), one conversion below the stored DC energy. The "
+    "attribute usable_above_resolved_floor_kwh is the AC "
     "energy above the resolved floor itself (the larger of the minimum SoC and "
     "the emergency reserve) before that rounding step, as in the diagnostics. An "
     "upper bound: a single efficiency figure flatters a real "

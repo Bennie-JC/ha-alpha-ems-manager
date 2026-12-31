@@ -195,9 +195,18 @@ before that rounding step. `rounded_write_floor_percent` is that rounded floor,
 the level the state is measured above; it matches `deliverable_energy_ac_kwh` in the
 diagnostics.
 
+When the inverter's reserve read-back is fresh and higher than that policy floor,
+the value and `coverage_hours` are measured above the read-back instead: the
+**operational floor** the inverter really stops at. A stale read-back is ignored
+and a read-back below the policy floor never lowers the floor.
+`operational_floor_percent` is the floor in use, `operational_floor_source` is
+`readback` or `policy`, and `policy_floor_percent` is the rounded write floor.
+Display only: planning and execution are unchanged.
+
 **Attributes:** `battery_soc_percent`, `capacity_kwh`, `stored_energy_kwh`,
 `resolved_floor_percent` (the floor the plan and the writer use),
-`rounded_write_floor_percent` (the rounded floor the state uses), `effective_min_soc_percent`, `reserve_source`,
+`rounded_write_floor_percent` (the rounded floor of the policy), `policy_floor_percent`,
+`operational_floor_percent`, `operational_floor_source`, `effective_min_soc_percent`, `reserve_source`,
 `usable_above_resolved_floor_kwh`, `coverage_hours`, `basis`.
 
 ⚠️ **This is an upper bound.** It applies a single efficiency figure and does not model
