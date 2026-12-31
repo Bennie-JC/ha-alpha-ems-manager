@@ -7450,13 +7450,64 @@ def test_planned_cost_diagnosis_entry_keys_and_missing_input() -> None:
         "issued_filled_quarters",
         "issued_coverage",
         "missing_input",
+        "issued_failure_reason",
     }
     assert set(per_day[0]) == base
     assert per_day[0]["missing_input"] is None
     assert set(per_day[1]) == base | {"previous_reason"}
     assert per_day[1]["previous_reason"] == "no_issued_plan"
     assert per_day[1]["missing_input"] == "unknown"
+    assert per_day[1]["issued_failure_reason"] is None
     assert counts == {"has_value": 1, "no_input": 1}
+
+
+def _store_with(regret: dict | None) -> SimpleNamespace:
+    day = {} if regret is None else {"regret": regret}
+    return SimpleNamespace(get_day=lambda _d: day)
+
+
+def _diagnose_one(store: Any) -> dict[str, Any]:
+    rows = [
+        {
+            "date": "2026-06-02",
+            "planned_net_cost_eur": None,
+            "reasons": {"planned_net_cost_eur": "no_input"},
+        }
+    ]
+    coord = SimpleNamespace(evidence_store=store)
+    return diagnostics._planned_cost_diagnosis(coord, rows)[0][0]
+
+
+def test_planned_cost_missing_input_row_not_completed() -> None:
+    entry = _diagnose_one(_store_with({"steps": {"issued": {"value": 1.5}}}))
+    assert entry["missing_input"] == "row_not_completed"
+    assert entry["issued_failure_reason"] is None
+
+
+def test_planned_cost_missing_input_issued_step_failed_exposes_reason() -> None:
+    entry = _diagnose_one(
+        _store_with(
+            {
+                "steps": {"issued": {"value": None}},
+                "failure_reasons": {"issued": "no_issued_plan"},
+            }
+        )
+    )
+    assert entry["missing_input"] == "issued_step_failed"
+    assert entry["issued_failure_reason"] == "no_issued_plan"
+
+
+def test_planned_cost_missing_input_unknown_only_on_raise_or_no_rule() -> None:
+    def boom(_d: str) -> dict:
+        raise RuntimeError("store down")
+
+    raised = _diagnose_one(SimpleNamespace(get_day=boom))
+    assert raised["missing_input"] == "unknown"
+    assert raised["issued_failure_reason"] is None
+    no_rule = _diagnose_one(
+        _store_with({"steps": {}, "split": "computed", "failure_reasons": {}})
+    )
+    assert no_rule["missing_input"] == "unknown"
 
 
 async def test_evening_hold_probe_reaches_the_diagnostics_payload(
