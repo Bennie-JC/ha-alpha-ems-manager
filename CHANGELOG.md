@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Diagnostics: new record-only block `role_gap_report` with, per closed day (newest 30), the quarters missing an airco or boiler measurement, a deterministic reason (`role_absent`, `quarters_not_recorded`, `none`), first and last missing slot, household gaps and `base_valid`. Mode: shadow (diagnostics only; nothing in the plan or execution path reads it)
+
 ### Fixed
 
 - Diagnostics only: `unprotected_valuable_hold` no longer shows an old stored hold benefit for a hold refused for lack of a write slot. The `unprotected_holds` entry carries the plan benefit of the refused window, or `benefit_unknown` when there is none, and the block then reports inactive with the new reason `window_value_unknown`. No reserve write, decision or settlement changes.

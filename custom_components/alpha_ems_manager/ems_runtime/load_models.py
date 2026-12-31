@@ -139,6 +139,72 @@ def learned_base_airco_shadow(
     }
 
 
+ROLE_GAP_ROLES = ("airco", "boiler")
+ROLE_GAP_MAX_DAYS = 30
+
+
+def role_gap_report(
+    records: Sequence[DayRecord], flex: frozenset[str], today: date
+) -> dict[str, Any]:
+    """Per closed day: quarters lacking a role measurement (read-only diagnostics).
+
+    Today and later days are ignored; the newest 30 days are kept, newest last.
+    ``reason`` comes from the stored record alone: ``role_absent`` (no series that
+    day), ``quarters_not_recorded`` (series with a ``None`` quarter) or ``none``.
+    ``base_valid`` reuses ``_day_sums`` so it cannot disagree with the live rule.
+    Never mutates a record and nothing the planner reads depends on it.
+    """
+    days = sorted((r for r in records if r.day < today), key=lambda r: r.day)
+    per_day: list[dict[str, Any]] = []
+    for record in days[-ROLE_GAP_MAX_DAYS:]:
+        roles: dict[str, dict[str, Any]] = {}
+        for role in ROLE_GAP_ROLES:
+            missing = [
+                i
+                for i in range(record.interval_count)
+                if _sample(record, role, i) is None
+            ]
+            if role not in record.role_kwh:
+                reason = "role_absent"
+            elif missing:
+                reason = "quarters_not_recorded"
+            else:
+                reason = "none"
+            roles[role] = {
+                "missing_quarters": len(missing),
+                "reason": reason,
+                "first_missing_slot": missing[0] if missing else None,
+                "last_missing_slot": missing[-1] if missing else None,
+            }
+        household = sum(
+            1 for v in record.measured[: record.interval_count] if v is None
+        )
+        per_day.append(
+            {
+                "day": record.day.isoformat(),
+                "interval_count": record.interval_count,
+                "household_missing_quarters": household,
+                "base_valid": _day_sums(record, flex)[0] is not None,
+                "roles": roles,
+            }
+        )
+    histogram: dict[int, int] = {}
+    for entry in per_day:
+        key = max(r["missing_quarters"] for r in entry["roles"].values())
+        histogram[key] = histogram.get(key, 0) + 1
+    return {
+        "days_total": len(per_day),
+        "days_base_invalid": sum(1 for d in per_day if not d["base_valid"]),
+        "days_invalid_by_role_gaps_only": sum(
+            1
+            for d in per_day
+            if not d["base_valid"] and d["household_missing_quarters"] == 0
+        ),
+        "missing_quarters_histogram": {str(k): histogram[k] for k in sorted(histogram)},
+        "per_day": per_day,
+    }
+
+
 def _sample(record: DayRecord, role: str, index: int) -> float | None:
     series = record.role_kwh.get(role)
     if series is None or not 0 <= index < len(series):
