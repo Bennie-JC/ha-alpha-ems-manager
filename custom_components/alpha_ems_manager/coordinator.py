@@ -3930,6 +3930,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     #: Day stores attached by ``async_setup_entry``; ``None`` where a coordinator
     #: is built without it. Declared so readers (runner, diagnostics) see them.
     decision_day_store: Any = None
+    learning_journal_store: Any = None
     hold_gate_comparison_store: Any = None
     purchase_value_store: Any = None
 
@@ -6475,6 +6476,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await decision_store.async_flush()
             except Exception:
                 _LOGGER.exception("Decision day store could not be flushed to disk")
+        journal_store = getattr(self, "learning_journal_store", None)
+        if journal_store is not None:
+            try:
+                await journal_store.async_flush()
+            except Exception:
+                _LOGGER.exception("Learning journal could not be flushed to disk")
         try:
             await self.history.async_save_now()
         except Exception:

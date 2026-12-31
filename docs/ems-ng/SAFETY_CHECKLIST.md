@@ -126,6 +126,9 @@ ems_quarter_store.py::EmsQuarterStore.schedule_save::async_delay_save storage de
 ems_decision_day_store.py::DecisionDayStore.async_flush::async_save storage writes our own compact decision rows on stop and unload; no actuator effect
 ems_decision_day_store.py::DecisionDayStore.async_remove::async_remove storage deletes our own decision day document on entry removal
 ems_decision_day_store.py::DecisionDayStore.schedule_save::async_delay_save storage delayed write of our own compact decision rows; no actuator effect
+ems_learning_journal_store.py::LearningJournalStore.async_flush::async_save storage writes our own learning journal lines on stop and unload; no actuator effect
+ems_learning_journal_store.py::LearningJournalStore.async_remove::async_remove storage deletes our own learning journal document on entry removal
+ems_learning_journal_store.py::LearningJournalStore.schedule_save::async_delay_save storage delayed write of our own learning journal lines; no actuator effect
 ems_purchase_value_store.py::PurchaseValueStore.async_flush::async_save storage writes our own battery purchase-value inventory on stop and unload; sunk cost, display only, no actuator effect
 ems_purchase_value_store.py::PurchaseValueStore.async_remove::async_remove storage deletes our own purchase-value document on entry removal
 ems_purchase_value_store.py::PurchaseValueStore.schedule_save::async_delay_save storage delayed write of our own battery purchase-value inventory; no actuator effect

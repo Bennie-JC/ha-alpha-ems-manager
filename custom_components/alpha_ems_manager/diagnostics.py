@@ -72,6 +72,8 @@ from .const import (
     FORECAST_RAW_RETENTION_DAYS,
     FORECAST_STORAGE_VERSION,
     FORECAST_SUMMARY_RETENTION_DAYS,
+    LEARNING_JOURNAL_MAX_BYTES,
+    LEARNING_JOURNAL_MAX_LINES,
     MAX_BATTERY_POWER_KW,
     MAX_DECISION_RECORDS_PUBLISHED,
     MAX_HISTORY_DAYS,
@@ -5104,6 +5106,44 @@ def _performance_windows_block(coordinator: Any) -> dict[str, Any]:
     )
 
 
+LEARNING_JOURNAL_REPORTED_LINES = 20
+
+
+def _learning_journal_block(coordinator: Any) -> dict[str, Any]:
+    """The newest learning journal lines and counts (record only, never raises)."""
+    block: dict[str, Any] = {
+        "max_lines": LEARNING_JOURNAL_MAX_LINES,
+        "max_bytes": LEARNING_JOURNAL_MAX_BYTES,
+        "lines_stored": 0,
+        "read_only": False,
+        "refused_lines": 0,
+        "counts": {"by_category": {}, "by_status": {}},
+        "lines": [],
+        "reason": None,
+    }
+    store = getattr(coordinator, "learning_journal_store", None)
+    if store is None:
+        block["reason"] = "learning journal not available"
+        return block
+    try:
+        lines = store.lines()
+        block["lines_stored"] = len(lines)
+        block["read_only"] = bool(store.read_only)
+        block["refused_lines"] = int(store.refused)
+        block["counts"] = store.counts()
+        block["lines"] = lines[-LEARNING_JOURNAL_REPORTED_LINES:]
+    except Exception:
+        block["reason"] = "learning journal could not be read"
+        return block
+    if not lines:
+        block["reason"] = (
+            "learning journal is read-only"
+            if block["read_only"]
+            else "no learning journal lines yet"
+        )
+    return block
+
+
 def _decision_days_block(coordinator: Any) -> dict[str, Any]:
     """The compact decision rows of the newest closed days.
 
@@ -7352,6 +7392,7 @@ async def async_get_config_entry_diagnostics(
     )
     report["cycle_settlements"] = _cycle_settlements_block(coordinator)
     report["decision_days"] = _decision_days_block(coordinator)
+    report["learning_journal"] = _learning_journal_block(coordinator)
     report["hold_settlements"] = _hold_settlements_block(coordinator)
     report["purchase_value"] = _purchase_value_block(coordinator)
     report["battery_flow_register"] = _battery_flow_register_block(coordinator)

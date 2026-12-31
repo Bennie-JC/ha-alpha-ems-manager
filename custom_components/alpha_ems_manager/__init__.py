@@ -85,6 +85,7 @@ from .ems_decision_day_store import DecisionDayStore
 from .ems_finance_day_store import FinanceDayStore
 from .ems_flow_store import NetReturnStore
 from .ems_hold_gate_comparison_store import HoldGateComparisonStore
+from .ems_learning_journal_store import LearningJournalStore
 from .ems_ledger_store import LedgerStore
 from .ems_migration_marker_store import (
     DUPLICATE_SENSORS_MARKER,
@@ -909,6 +910,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     decision_day_store = DecisionDayStore(hass, entry.entry_id)
     await decision_day_store.async_load()
     coordinator.decision_day_store = decision_day_store
+    learning_journal_store = LearningJournalStore(hass, entry.entry_id)
+    await learning_journal_store.async_load()
+    coordinator.learning_journal_store = learning_journal_store
     hold_gate_store = HoldGateComparisonStore(hass, entry.entry_id)
     await hold_gate_store.async_load()
     coordinator.hold_gate_comparison_store = hold_gate_store
@@ -1198,6 +1202,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await FinanceDayStore(hass, entry.entry_id).async_remove()
     await ShadowLogStore(hass, entry.entry_id).async_remove()
     await DecisionDayStore(hass, entry.entry_id).async_remove()
+    await LearningJournalStore(hass, entry.entry_id).async_remove()
     await PurchaseValueStore(hass, entry.entry_id).async_remove()
     await PriceStore(hass, entry.entry_id).async_remove()
     # Unload persists the unload reason here, so removal must delete it too.
