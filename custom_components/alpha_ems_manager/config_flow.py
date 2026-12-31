@@ -253,6 +253,7 @@ from .const import (
     CONF_TARIFF_RULES_FROM,
     CONF_TAX_REDUCTION_EUR_YEAR,
     CONF_TAX_REDUCTION_FROM,
+    CONF_TOLERATE_ROLE_GAPS,
     CONF_USE_PV_FORECAST,
     CONF_USER_TERMS,
     CONF_WEATHER_ENTITY,
@@ -381,6 +382,7 @@ from .const import (
     DEFAULT_SUPPLIER_ID,
     DEFAULT_TAX_REDUCTION_EUR_YEAR,
     DEFAULT_TAX_REDUCTION_FROM,
+    DEFAULT_TOLERATE_ROLE_GAPS,
     DEFAULT_WEATHER_LOAD_ADD_BACK_FLEX,
     DEFAULT_WEATHER_LOAD_ENABLED,
     DEFAULT_WRITE_BUDGET_CONSTRAINT,
@@ -4872,6 +4874,12 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_TOLERATE_ROLE_GAPS,
+                    default=bool(
+                        current(CONF_TOLERATE_ROLE_GAPS, DEFAULT_TOLERATE_ROLE_GAPS)
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_FINANCIAL_HOLD_HYSTERESIS,
                     default=bool(
                         current(
@@ -5116,6 +5124,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_HOLD_VALUE_CUMULATIVE in user_input:
                     merged[CONF_HOLD_VALUE_CUMULATIVE] = bool(
                         user_input[CONF_HOLD_VALUE_CUMULATIVE]
+                    )
+                if CONF_TOLERATE_ROLE_GAPS in user_input:
+                    merged[CONF_TOLERATE_ROLE_GAPS] = bool(
+                        user_input[CONF_TOLERATE_ROLE_GAPS]
                     )
                 if CONF_FINANCIAL_HOLD_HYSTERESIS in user_input:
                     merged[CONF_FINANCIAL_HOLD_HYSTERESIS] = bool(

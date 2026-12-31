@@ -1064,6 +1064,8 @@ Sleutel `planner_variant_shadow` (optie "Planner-varianten", `planner_variant_sh
 
 Optie `hold_value_cumulative` (geavanceerde opties, standaard uit): de houdwaarde van een holdreeks telde de energie die de batterij kan leveren in elk vlak holdkwartier opnieuw. Met de optie aan stuurt `what_if.holding.benefit_cumulative_eur` (één budget leverbare energie `(SoC - ondergrens) x ontlaadrendement` voor de hele reeks, eerst besteed aan de grootste prijsspreiding) de schrijfpoort en de worthy-test aan, en wordt `hold_not_executed_no_benefit` alleen vastgelegd als de hold echt niet wordt geschreven. `what_if.holding.benefit_eur` blijft de oude waarde. `hold_value_eur_old`, `hold_value_eur_corrected` en `option_on` staan altijd in het `hold_value_shadow`-blok en in de would-be-worthy-observatie, in beide optiestanden.
 
+Optie `tolerate_role_gaps` (geavanceerde opties, standaard uit): gereserveerd voor het tolereren van ontbrekende airco- of boilerrolkwartieren; niets leest de optie nog, dus ze verandert geen gedrag.
+
 Optie `reserve_slot_requires_grid_charge` (geavanceerde opties, standaard uit): geeft het laatste financiële reserve-schrijfslot vrij als er geen netgevoede lading voorligt in het plan. Met de optie uit verandert er niets. Met de optie aan volgt `financial_charge_ahead` alleen netgevoede laadrijen (een rij telt als netgevoed als `min(battery_kw, import_kw - max(0, house_load_kw - pv_kw))` boven de hold-epsilon ligt; een rij met onbekende import-, last- of PV-waarde telt nog steeds mee), en `financial_plan_slots` stijgt met één als alleen PV-gevoede lading gepland is.
 
 ## Wat zou de laatste-slotregel zeggen met de houdwaarde? (`hold_value_shadow`-blok)
