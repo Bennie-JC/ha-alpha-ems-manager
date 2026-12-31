@@ -1156,6 +1156,9 @@ async def test_flex_bias_shadow_block_carries_gate_and_is_never_applied(
         assert block[key]["reason"] == "collecting_days"
         assert block[key]["criterion_met"] is False
     assert block["flagged_days"] == {"count": 0, "fast_better": 0, "days": []}
+    rule = block["outlier_rule"]
+    assert rule["days_with_rule"] == 0
+    assert rule["mean_err_7d_with_rule_kwh"] is None
     assert "promotion" not in payload.get("bias_correction", {})
 
 
@@ -6864,6 +6867,7 @@ async def test_flex_bias_shadow_indicative_eur_in_diagnostics(
         "promotion_intraday",
         "promotion_robust",
         "flagged_days",
+        "outlier_rule",
         "live_vs_shadow",
         "attribution",
         "sign_convention",
@@ -7852,3 +7856,52 @@ async def test_diagnostics_publish_the_load_error_split_by_driver(
     assert airco["false"]["bias_pct"] == -10.0
     assert block["14_days"]["days"] == 2
     assert "causal" in block["7_days"]["label"]
+
+
+async def test_flex_bias_shadow_outlier_rule_per_day_with_and_without(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Diagnostics shows outlier, would_adopt and both errors per day (#5128)."""
+    from unittest.mock import patch
+
+    coordinator = setup_integration.runtime_data
+    coordinator.flex_bias_shadow_rows = [
+        {
+            "day": f"2027-01-{d:02d}",
+            "lp_base_kwh": 10.0,
+            "actual_base_kwh": 9.0,
+            "outlier": False,
+            "change_point": False,
+            "would_adopt": True,
+            "err_24h_without_rule_kwh": 0.1,
+            "err_24h_with_rule_kwh": 0.1,
+            "err_7d_without_rule_kwh": 0.2,
+            "err_7d_with_rule_kwh": 0.2,
+        }
+        for d in range(1, 8)
+    ] + [
+        {
+            "day": "2027-01-08",
+            "outlier": True,
+            "change_point": False,
+            "would_adopt": False,
+            "err_24h_without_rule_kwh": 3.0,
+            "err_24h_with_rule_kwh": 1.0,
+            "err_7d_without_rule_kwh": 2.0,
+            "err_7d_with_rule_kwh": 0.5,
+        }
+    ]
+    with patch.object(
+        diagnostics_module,
+        "entry_options",
+        return_value={const.CONF_DEVICE_ROLES: {"sensor.synthetic_boiler": "boiler"}},
+    ):
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    rule = payload["flex_bias_shadow"]["outlier_rule"]
+    assert rule["outlier_days"] == 1
+    assert rule["evaluated_days"] == 7
+    assert rule["mean_err_7d_without_rule_kwh"] == 0.2
+    flagged = rule["days"][-1]
+    assert flagged["outlier"] is True and flagged["would_adopt"] is False
+    assert flagged["err_7d_without_rule_kwh"] == 2.0
+    assert flagged["err_7d_with_rule_kwh"] == 0.5
