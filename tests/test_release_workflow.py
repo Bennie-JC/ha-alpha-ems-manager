@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import re
@@ -540,10 +541,8 @@ def _run_guard(version: str, flag: str) -> str | None:
         "fail": fail,
         "version": version,
     }
-    try:
-        exec(code, scope)  # noqa: S102 - our own workflow text
-    except SystemExit:
-        pass
+    with contextlib.suppress(SystemExit):
+        exec(code, scope)
     return failures[0] if failures else None
 
 
@@ -573,13 +572,15 @@ def _run_release_flags(version, flag, tmp_path, monkeypatch) -> dict:
     run = _step(wf, RELEASE_STEP)["run"].split("request = urllib.request.Request(")[0]
     notes = tmp_path / "docs" / "ems-ng"
     notes.mkdir(parents=True)
-    (notes / ("RELEASE_NOTES_%s.md" % version)).write_text("notes", encoding="utf-8")
+    (notes / "RELEASE_NOTES_{}.md".format(version)).write_text(
+        "notes", encoding="utf-8"
+    )
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("RELEASE_VERSION", version)
     monkeypatch.setenv("RELEASE_PRERELEASE", flag)
     monkeypatch.setenv("REPO", "r")
     scope: dict = {}
-    exec(textwrap.dedent(run), scope)  # noqa: S102 - our own workflow text
+    exec(textwrap.dedent(run), scope)
     return scope["payload"]
 
 
