@@ -4243,3 +4243,34 @@ async def test_options_economics_raise_min_benefit_floor_stored_true_reads_back(
     result = await hass.config_entries.options.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options["financial_raise_min_benefit_floor"] is True
+
+
+@pytest.mark.parametrize("stored", [{}, {"financial_keep_adjacent_hold": False}])
+async def test_options_economics_keep_adjacent_hold_defaults_off(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """#5387: the option serialises, defaults to off (also when absent), submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    options = {**setup_integration.options}
+    options.pop("financial_keep_adjacent_hold", None)
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**options, **stored}
+    )
+    assert SourceConfig.from_entry(setup_integration).financial_keep_adjacent_hold is (
+        False
+    )
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(f for f in fields if f["name"] == "financial_keep_adjacent_hold")
+    assert field["default"] is False
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["financial_keep_adjacent_hold"] is False
