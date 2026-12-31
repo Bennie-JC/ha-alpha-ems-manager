@@ -64,6 +64,7 @@ CONTRACT: dict[str, dict[str, object]] = {
         "device_class": "enum",
         "state_class": None,
         "icon": "mdi:account-switch",
+        "entity_category": "diagnostic",
     },
     # #780: charge campaigns started today.
     "sensor.alpha_ems_campaign_starts_today": {
@@ -73,6 +74,7 @@ CONTRACT: dict[str, dict[str, object]] = {
         "device_class": None,
         "state_class": None,
         "icon": "mdi:counter",
+        "entity_category": "diagnostic",
     },
     # #1007: the EV dashboard sensors.
     "sensor.alpha_ems_ev_decision_reason": {
@@ -308,6 +310,7 @@ CONTRACT: dict[str, dict[str, object]] = {
         "device_class": "enum",
         "state_class": None,
         "icon": "mdi:shield-check-outline",
+        "entity_category": "diagnostic",
     },
     "select.alpha_ems_control_mode": {
         "unique_id_suffix": "control_mode",

@@ -27,9 +27,11 @@ namen worden niet vertaald, omdat Home Assistant de entiteit-ID uit de vertaalde
 afleidt en je anders bij elke taalwissel andere ID's zou krijgen. Wil je nette labels op
 je dashboard, dan maak je die zelf in de kaart.
 
-**3. Alles is een gewone entiteit.** Er zijn geen diagnostische entiteiten. En bij gebrek
+**3. Bijna alles is een gewone entiteit** (de uitzonderingen staan hieronder). En bij gebrek
 aan gegevens worden ze `unknown`, niet `unavailable` — `unavailable` zie je alleen als de
 integratie zelf niet geladen is.
+
+**Categorie Diagnostisch.** Deze 14 interne statussensoren staan in de categorie Diagnostisch, dus Home Assistant toont ze in het onderdeel Diagnostisch van de apparaatpagina: `battery_owner`, `campaign_starts_today`, `control_state`, `ng_plan_horizon`, `ng_plan_net_cost`, `ng_solve_time`, `ng_active_strategy`, `ng_fallback_reason`, `emergency_weather_warnings`, `emergency_interruptions`, `emergency_reserve_cost`, `emergency_sources`, `measured_load_so_far`, `expected_remaining_load`. Er wordt niets verwijderd, hernoemd of uitgezet, en standen en attributen blijven gelijk. Een categorie die je zelf in het entiteitenregister instelt, blijft behouden.
 
 ---
 
