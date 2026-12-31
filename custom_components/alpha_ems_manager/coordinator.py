@@ -6674,6 +6674,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await journal_store.async_flush()
             except Exception:
                 _LOGGER.exception("Learning journal could not be flushed to disk")
+        hold_gate_store = getattr(self, "hold_gate_comparison_store", None)
+        if hold_gate_store is not None:
+            try:
+                await hold_gate_store.async_flush()
+            except Exception:
+                _LOGGER.exception("Hold gate comparison could not be flushed to disk")
         try:
             await self.history.async_save_now()
         except Exception:
@@ -7723,6 +7729,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._hold_gate_settled_at = minute
                 record = hgc.apply_settlements(record, self._runner_holds(key))
             store.days[key] = record
+            store.schedule_save()  # coalesced by async_delay_save: one write per 60 s
         except Exception:  # a diagnostics record must never break the tick
             _LOGGER.debug("hold gate comparison sample failed", exc_info=True)
 
