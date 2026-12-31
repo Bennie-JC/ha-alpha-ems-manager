@@ -190,6 +190,11 @@ class BoilerInputs:
     element_steps: frozenset[int] = frozenset()
     # Explicit comfort target; ``None`` (also the derived default) = plain band.
     t_comfort_c: float | None = None
+    # Expected legionella cycle energy (kWh) per step, already part of
+    # ``draw_kwh_th``; empty = none. Kept for the plan diagnostics.
+    legionella_expected_kwh: tuple[float, ...] = ()
+    # Where the expected cycle energy comes from: "learned" or "default".
+    legionella_expected_source: str | None = None
 
 
 @dataclass(frozen=True)

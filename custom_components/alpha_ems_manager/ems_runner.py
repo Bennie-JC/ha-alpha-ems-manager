@@ -167,8 +167,6 @@ from .ems.assets.boiler_buffer import WATER_KWH_PER_L_K, step_temperature
 from .ems.assets.boiler_comfort import derive_comfort_c, resolve_boiler_comfort
 from .ems.assets.boiler_legionella import (
     LegionellaTracker,
-    earliest_reachable_step,
-    legionella_by_step,
     next_cycle_due,
     window_dates,
     window_planned_by_ems,
@@ -1115,7 +1113,6 @@ def _boiler_build(
         or t_min is None
         or t_max is None
         or t_min > t_max
-        or t_max < BOILER_LEGIONELLA_MIN_C
     ):
         if not _boiler_invalid_logged:
             _boiler_invalid_logged = True
@@ -1162,75 +1159,32 @@ def _boiler_build(
     due_steps = _legionella_due_steps(
         _tracker(coordinator).last_cycle, now, horizon_steps
     )
-    # The legionella energy is counted once, as the LP heat-up of the tank to
-    # 60 C on the element (efficiency 1.0). It is not added to the draw as
-    # well: that counted the same heat twice (issue #4420).
-    check_draw = (draw + full[horizon_steps:])[:BOILER_LEGIONELLA_CHECK_STEPS]
     learned_heat, learned_loss = _learned_boiler_thermal(coordinator)
     loss_per_step = BOILER_LOSS_PER_STEP if learned_loss is None else learned_loss
+
+    # The boiler runs its own legionella cycle: the EMS plans no heat-up to 60 C
+    # and no element steps. The learned (else default) extra energy of the
+    # predicted cycle is only expected load on the due day, spread over its
+    # steps, without a temperature constraint.
     configured_power = power
     power = boiler_effective_power_kw(coordinator, configured_power)
-
-    # Element steps for the reachability check: the due day, or (overdue or
-    # unknown last cycle: the rule step is 1) every step up to the deadline.
-    due = next_cycle_due(_tracker(coordinator).last_cycle)
-    overdue = len(due_steps) == 0 and (due is None or due <= now)
-    check_element: Collection[int] = (
-        due_steps if not overdue else range(BOILER_LEGIONELLA_CHECK_STEPS)
-    )
-
-    def _reachable(power_kw: float) -> int | None:
-        return earliest_reachable_step(
-            start_temp_c=start,
-            target_c=BOILER_LEGIONELLA_MIN_C,
-            step_hours=STEP_H,
-            power_max_kw=power_kw,
-            volume_l=volume,
-            loss_per_step=loss_per_step,
-            t_amb_c=(BOILER_AMBIENT_C,) * BOILER_LEGIONELLA_CHECK_STEPS,
-            draw_kwh_th=check_draw,
-            element_steps=check_element,
-        )
-
-    reachable = _reachable(power)
-    if reachable is None and power != configured_power:
-        # The measured peak must never switch planning off: fall back.
-        power = configured_power
-        reachable = _reachable(power)
-        if note:
-            _note_peak_cap_dropped(coordinator, True)
-    elif note:
+    if note:
         _note_peak_cap_dropped(coordinator, False)
-    if reachable is None:
-        return BOILER_STATE_LEGIONELLA_UNREACHABLE, None
-    by_step = legionella_by_step(
-        _tracker(coordinator).last_cycle, now, STEP_H * 60, reachable, horizon_steps
-    )
-    # Efficiency per step: the legionella heat-up steps (the due day up to the
-    # deadline step) run on the resistive element, efficiency 1.0, never the
-    # heat-pump COP; every other step keeps the learned rate or the COP.
-    element_steps = (
-        frozenset(i for i in due_steps if by_step is None or i < by_step)
-        if len(due_steps) > 0
-        else frozenset(range(by_step))
-        if overdue and by_step is not None
-        else frozenset()
-    )
-    # Legionella steps (the due day and every step up to the deadline, which
-    # the hard target needs at full power) keep the effective maximum (the
-    # configured one, or the lower measured element peak); every other step is
-    # bounded by the learned heat-pump level.
+    expected = [0.0] * horizon_steps
+    if len(due_steps) > 0:
+        # Electric kWh -> thermal draw at the planning COP, so the LP counts
+        # exactly the expected electric energy on those steps.
+        cop_ref = cop_heating(BOILER_AMBIENT_C, DEFAULT_COP_HEATING)
+        share = legionella_extra_kwh(coordinator) * cop_ref / len(due_steps)
+        for i in due_steps:
+            expected[i] = share
+    draw = [d + e for d, e in zip(draw, expected, strict=True)]
     hp_kw = _learned_heat_pump_kw(coordinator)
     by_power = (
         None
         if hp_kw is None and power == configured_power
         else tuple(
-            power
-            if i in due_steps or (by_step is not None and i < by_step)
-            else power
-            if hp_kw is None
-            else min(power, hp_kw)
-            for i in range(horizon_steps)
+            power if hp_kw is None else min(power, hp_kw) for _ in range(horizon_steps)
         )
     )
     return BOILER_STATE_ACTIVE, BoilerInputs(
@@ -1243,12 +1197,15 @@ def _boiler_build(
         t_amb_c=(BOILER_AMBIENT_C,) * horizon_steps,
         draw_kwh_th=tuple(draw),
         legionella_min_c=BOILER_LEGIONELLA_MIN_C,
-        legionella_by_step=by_step,
+        legionella_by_step=None,
         power_max_kw_by_step=by_power,
         heat_kwh_el_per_k=learned_heat,
         above_band_factor=_learned_above_band_factor(coordinator),
-        element_steps=element_steps,
         t_comfort_c=_boiler_comfort_target(options, t_min, t_max),
+        legionella_expected_kwh=tuple(expected) if len(due_steps) > 0 else (),
+        legionella_expected_source=(
+            "default" if learned_legionella_kwh(coordinator) is None else "learned"
+        ),
     )
 
 
@@ -1273,6 +1230,7 @@ def boiler_energy_decomposition(
         cap = inputs.volume_l * WATER_KWH_PER_L_K
         temp = inputs.start_temp_c
         draw_el = loss_el = extra = planned = element = 0.0
+        expected = tuple(getattr(inputs, "legionella_expected_kwh", ()) or ())
         for k in range(n):
             power = max(0.0, float(kw[k]))
             cold = step_temperature(inputs, k, temp, 0.0, step_h)
@@ -1281,7 +1239,9 @@ def boiler_energy_decomposition(
             nxt = step_temperature(inputs, k, temp, power, step_h)
             loss = inputs.loss_per_step * (temp - inputs.t_amb_c[k]) * cap
             if eff > 1e-9:
-                draw_el += inputs.draw_kwh_th[k] / eff
+                exp_k = expected[k] if k < len(expected) else 0.0
+                draw_el += (inputs.draw_kwh_th[k] - exp_k) / eff
+                extra += exp_k / eff
                 loss_el += loss / eff
                 if k in inputs.element_steps:
                     extra += (nxt - temp) * cap / eff
@@ -1300,6 +1260,9 @@ def boiler_energy_decomposition(
             "element_kwh_el": round(element, 3),
             "heat_pump_kwh_el": round(planned - element, 3),
             "legionella_efficiency": BOILER_ELEMENT_EFFICIENCY,
+            "legionella_expected_source": getattr(
+                inputs, "legionella_expected_source", None
+            ),
         }
     except Exception:
         _LOGGER.debug("Boiler energy decomposition failed", exc_info=True)

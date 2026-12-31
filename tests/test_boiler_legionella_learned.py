@@ -16,6 +16,10 @@ from custom_components.alpha_ems_manager.ems.assets.boiler_legionella import (
     LegionellaTracker,
 )
 from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+from custom_components.alpha_ems_manager.ems.forecast.thermal import (
+    DEFAULT_COP_HEATING,
+    cop_heating,
+)
 from custom_components.alpha_ems_manager.ems_runtime.load_models import (
     teach_boiler_legionella_energy,
 )
@@ -28,6 +32,7 @@ from tests.test_ems_bridge_boiler import (
 )
 
 DAY0 = date(2027, 1, 1)
+_COP = cop_heating(r.BOILER_AMBIENT_C, DEFAULT_COP_HEATING)
 
 
 def _window(day: date, hour: int, hours: int = 3) -> dict[str, str]:
@@ -123,7 +128,7 @@ def test_relearning_is_idempotent_and_keeps_value_without_windows() -> None:
     assert coord.ems_learned is first
 
 
-def test_due_day_draw_ignores_the_learned_extra_value() -> None:
+def test_due_day_draw_carries_the_learned_extra_value_as_expected_load() -> None:
     plain = _legionella_coord(_DUE_TOMORROW)
     learned = _legionella_coord(_DUE_TOMORROW)
     learned.ems_learned = LearnedState(
@@ -131,8 +136,16 @@ def test_due_day_draw_ignores_the_learned_extra_value() -> None:
     )
     base = r.boiler_from_options(plain, SIGNAL, now=T0)
     got = r.boiler_from_options(learned, SIGNAL, now=T0)
-    # The extra is no longer added to the draw (counted once, as LP heat-up).
-    assert got.draw_kwh_th == base.draw_kwh_th
+    # Expected cycle energy rides on the due-day draw: learned first, else default.
+    assert sum(got.draw_kwh_th) - sum(base.draw_kwh_th) == pytest.approx(
+        (3.0 - 1.6) * _COP
+    )
+    assert sum(got.legionella_expected_kwh) == pytest.approx(3.0 * _COP)
+    assert sum(base.legionella_expected_kwh) == pytest.approx(1.6 * _COP)
+    assert got.legionella_expected_source == "learned"
+    assert base.legionella_expected_source == "default"
+    assert got.legionella_by_step is None
+    assert not got.element_steps
 
 
 def test_report_shows_learned_and_default() -> None:
@@ -196,7 +209,7 @@ def _due_day_setpoints(t_max: float) -> tuple[float, list[float]]:
 
     coord = _legionella_coord(_DUE_TOMORROW)
     inp = r.boiler_from_options(coord, {**SIGNAL, CONF_BOILER_T_MAX_C: t_max}, now=T0)
-    assert inp.legionella_by_step is not None
+    assert inp.legionella_by_step is None  # no forced heat-up to 60 C
     intent, out = None, []
     for i, kw in enumerate(_boiler_kw(inp)):
         intent = boiler_intent(
@@ -219,17 +232,21 @@ def test_legionella_due_day_setpoint_never_exceeds_clamp(t_max) -> None:
     """
     limit, setpoints = _due_day_setpoints(t_max)
     assert limit <= min(t_max, 60.0)
-    assert max(setpoints) > min(setpoints)  # the plan does heat on the way
     assert all(sp <= limit and sp <= 60.0 for sp in setpoints)
 
 
-def test_legionella_plan_needs_t_max_of_60_so_no_setpoint_below_it() -> None:
-    """A t_max below 60 C gives no boiler plan at all, hence no setpoint."""
+def test_t_max_below_60_still_plans_and_forces_no_legionella_bound() -> None:
+    """A t_max of 55 C is valid: the boiler runs its own legionella cycle."""
     from custom_components.alpha_ems_manager.const import CONF_BOILER_T_MAX_C
 
     coord = _legionella_coord(_DUE_TOMORROW)
     options = {**SIGNAL, CONF_BOILER_T_MAX_C: 55.0}
-    assert r.boiler_from_options(coord, options, now=T0) is None
+    inp = r.boiler_from_options(coord, options, now=T0)
+    assert inp is not None
+    assert inp.t_max_c == 55.0
+    assert inp.legionella_by_step is None
+    assert not inp.element_steps
+    assert r.boiler_planning_state(coord, options) == "active"
 
 
 # --- planned_by_ems attribution (#4902) ---
