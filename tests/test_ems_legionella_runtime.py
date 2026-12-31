@@ -412,3 +412,75 @@ def test_setup_schedules_the_backfill_and_returns_while_the_read_is_pending() ->
 
     coord = asyncio.run(_go())
     assert coord.legionella_tracker.last_cycle is not None
+
+
+def test_backfill_uses_learned_peak_threshold_else_constants() -> None:
+    def row(mean, peak):
+        return {"start": NOW, "mean": mean, "max": peak}
+
+    assert windows_from_hourly_rows([row(57.0, 59.8)]) == []
+    assert windows_from_hourly_rows([row(57.0, 59.8)], None) == []
+    assert len(windows_from_hourly_rows([row(57.0, 59.8)], 59.5)) == 1
+    assert windows_from_hourly_rows([row(56.0, 59.8)], 59.5) == []  # mean <= 56.5
+    assert windows_from_hourly_rows([row(57.0, 59.0)], 59.5) == []
+
+
+def test_restore_applies_learned_thresholds_from_history() -> None:
+    from custom_components.alpha_ems_manager.ems_runtime.legionella import (
+        restore_legionella,
+    )
+
+    windows = [
+        {
+            "start": f"2026-12-0{d}T03:00:00+00:00",
+            "end": f"2026-12-0{d}T04:00:00+00:00",
+            "peak_c": 62.0,
+        }
+        for d in (1, 2, 3)
+    ]
+    store = _Store()
+    store.set_section(
+        "legionella",
+        {"last_cycle": windows[-1]["start"], "peak_c": 62.0, "windows": windows},
+    )
+    tracker = restore_legionella(SimpleNamespace(runtime_store=store))
+    assert (tracker.min_c, tracker.min_peak_c) == (59.0, 60.0)
+
+
+def _feed_run(coord, states, t0, peak, first=None):
+    """One hour at ``peak`` with power through feed_legionella, then cold."""
+    for k in range(5):
+        states["sensor.tank"] = first if (k == 0 and first) else peak
+        feed_legionella(coord, t0 + timedelta(minutes=15 * k))
+    for minute in (75, 90):
+        states["sensor.tank"] = 50.0
+        feed_legionella(coord, t0 + timedelta(minutes=minute))
+
+
+def test_feed_learns_thresholds_and_gates_attribution_at_the_learned_c() -> None:
+    states = {"sensor.boiler_w": 2000}
+    opts = {CONF_BOILER_TEMPERATURE_ENTITY: "sensor.tank"}
+    coord = _coord(states, opts, _Store())
+    asked: list[float] = []
+
+    def fake_plan(c, now):
+        asked.append(states["sensor.tank"])
+        return None
+
+    with patch(
+        "custom_components.alpha_ems_manager.ems_runtime.legionella."
+        "plan_holds_legionella",
+        fake_plan,
+    ):
+        for i in range(3):
+            _feed_run(coord, states, T0 + timedelta(days=7 * i), 62.0)
+        tracker = coord.legionella_tracker
+        assert len(tracker.windows) == 3
+        assert (tracker.min_c, tracker.min_peak_c) == (59.0, 60.0)
+        assert coord.runtime_store.data["legionella"]["min_peak_c"] == 60.0
+        asked.clear()
+        _feed_run(coord, states, T0 + timedelta(days=30), 60.4, first=59.5)
+    assert len(tracker.windows) == 4  # recognised at the learned threshold
+    assert asked == [59.5]  # opens above 59 C, not above the old 60 C
+    _feed_run(coord, states, T0 + timedelta(days=40), 58.0)  # comfort heat-up
+    assert len(tracker.windows) == 4
