@@ -121,6 +121,12 @@ class BoilerBufferLoad:
     above_band_factor: float = BOILER_ABOVE_BAND_DEFAULT_FACTOR
     efficient_band_c: float = BOILER_EFFICIENT_BAND_C
     slack_penalty_eur_per_c: float = 1000.0
+    #: Optional comfort target (degrees). ``None`` keeps the plain [min, max]
+    #: band. Set: T aims at this value through a soft lower bound (slack priced
+    #: above any energy price, far below the floor slack) and heat above it is
+    #: priced by the above-band mechanism rebased on this value.
+    t_comfort_c: float | None = None
+    comfort_penalty_eur_per_c: float = 1.0
     name: str = "boiler_buffer"
     spec: LoadSpec = field(init=False)
     cop: tuple[float, ...] = field(init=False)
@@ -170,6 +176,13 @@ class BoilerBufferLoad:
             raise ValueError("loss_per_step must be in [0, 1)")
         if self.slack_penalty_eur_per_c <= 0:
             raise ValueError("slack_penalty_eur_per_c must be > 0")
+        if self.t_comfort_c is not None:
+            _finite("t_comfort_c", self.t_comfort_c)
+            _finite("comfort_penalty_eur_per_c", self.comfort_penalty_eur_per_c)
+            if not self.t_min_c <= self.t_comfort_c <= self.t_max_c:
+                raise ValueError("t_comfort_c must be within [t_min_c, t_max_c]")
+            if not 0 < self.comfort_penalty_eur_per_c < self.slack_penalty_eur_per_c:
+                raise ValueError("comfort penalty must be > 0 and < the floor penalty")
         if self.legionella_min_c > self.t_max_c:
             raise ValueError("legionella_min_c must be <= t_max_c")
         by = self.power_max_kw_by_step
@@ -248,6 +261,13 @@ class BoilerBufferLoad:
     def _above(self, n: int, t: int) -> int:
         return 3 * n + 2 + t
 
+    def _comfort_slack(self, n: int, t: int) -> int:
+        return 4 * n + 1 + t
+
+    def _band_c(self) -> float:
+        """Temperature above which stored heat is priced as above-band."""
+        return self.efficient_band_c if self.t_comfort_c is None else self.t_comfort_c
+
     def _above_active(self, t: int) -> bool:
         """``E[t]`` exists for steps after the legionella deadline only."""
         k = self.legionella_by_step
@@ -259,6 +279,11 @@ class BoilerBufferLoad:
             + [f"{self.name}_temp_{t}" for t in range(n + 1)]
             + [f"{self.name}_slack_{t}" for t in range(n + 1)]
             + [f"{self.name}_above_{t}" for t in range(n)]
+            + (
+                []
+                if self.t_comfort_c is None
+                else [f"{self.name}_comfort_slack_{t}" for t in range(n + 1)]
+            )
         )
 
     def bounds(self, n: int) -> list[tuple[float, float]]:
@@ -276,7 +301,12 @@ class BoilerBufferLoad:
                 (0.0, by[t] if t < len(by) else self.power_max_kw) for t in range(n)
             ]
         above = [(0.0, _INF if self._above_active(t) else 0.0) for t in range(n)]
-        return power + temp + slack + above
+        comfort: list[tuple[float, float]] = []
+        if self.t_comfort_c is not None:
+            comfort = [(0.0, _INF)] * (n + 1)
+            if k is not None and k <= n:
+                comfort[k] = (0.0, 0.0)
+        return power + temp + slack + above + comfort
 
     def rows(self, n: int, offset: int) -> list[LoadRow]:
         rows: list[LoadRow] = []
@@ -317,6 +347,16 @@ class BoilerBufferLoad:
             cols = (offset + self._temp(n, t), offset + self._slack(n, t))
             rows.append(LoadRow(cols, (1.0, 1.0), self.t_min_c, _INF))
             rows.append(LoadRow(cols, (1.0, -1.0), -_INF, self.t_max_c))
+            if self.t_comfort_c is not None:
+                # Soft comfort target: T + s_comfort >= t_comfort.
+                rows.append(
+                    LoadRow(
+                        (offset + self._temp(n, t), offset + self._comfort_slack(n, t)),
+                        (1.0, 1.0),
+                        self.t_comfort_c,
+                        _INF,
+                    )
+                )
         for t in range(n):
             if self._above_active(t):
                 # E[t] - T[t+1] >= -band
@@ -324,7 +364,7 @@ class BoilerBufferLoad:
                     LoadRow(
                         (offset + self._above(n, t), offset + self._temp(n, t + 1)),
                         (1.0, -1.0),
-                        -self.efficient_band_c,
+                        -self._band_c(),
                         _INF,
                     )
                 )
@@ -332,9 +372,11 @@ class BoilerBufferLoad:
 
     def costs(self, n: int) -> list[float]:
         """EUR per unit column: only the slack is priced (far above energy)."""
-        return (
-            [0.0] * (2 * n + 1) + [self.slack_penalty_eur_per_c] * (n + 1) + [0.0] * n
-        )
+        out = [0.0] * (2 * n + 1) + [self.slack_penalty_eur_per_c] * (n + 1)
+        out += [0.0] * n
+        if self.t_comfort_c is not None:
+            out += [self.comfort_penalty_eur_per_c] * (n + 1)
+        return out
 
     def penalty_columns(self, n: int) -> list[int]:
         """Column offsets of the slack columns (reported apart from the cost)."""
@@ -342,7 +384,9 @@ class BoilerBufferLoad:
 
     def price_costs(self, n: int, import_price: Sequence[float]) -> list[float]:
         """EUR per K above the band per step: ``factor * el_kwh_per_k * price``."""
-        out = [0.0] * (3 * n + 2) + [0.0] * n
+        out = [0.0] * (4 * n + 2)
+        if self.t_comfort_c is not None:
+            out += [0.0] * (n + 1)
         for t in range(n):
             if not self._above_active(t):
                 continue

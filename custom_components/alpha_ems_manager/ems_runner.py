@@ -164,6 +164,7 @@ from .easee_write import (
     record_shadow_readback,
 )
 from .ems.assets.boiler_buffer import WATER_KWH_PER_L_K, step_temperature
+from .ems.assets.boiler_comfort import derive_comfort_c, resolve_boiler_comfort
 from .ems.assets.boiler_legionella import (
     LegionellaTracker,
     earliest_reachable_step,
@@ -987,6 +988,26 @@ def _learned_boiler_thermal(coordinator: Any) -> tuple[float | None, float | Non
     )
 
 
+def _boiler_comfort_target(
+    options: Mapping[str, Any], t_min: float, t_max: float
+) -> float | None:
+    """Explicit comfort target for the LP, or ``None`` for the plain band.
+
+    The derived default (midpoint of min and max), an invalid value or a
+    comfort outside the planned band gives ``None``: the plan is then exactly
+    the pre-comfort plan.
+    """
+    resolved = resolve_boiler_comfort(options)
+    if resolved.error is not None:
+        return None
+    comfort = resolved.comfort_c
+    if abs(comfort - derive_comfort_c(resolved.min_c, resolved.max_c)) < 1e-9:
+        return None
+    if not t_min <= comfort <= t_max:
+        return None
+    return comfort
+
+
 def _learned_above_band_factor(coordinator: Any) -> float | None:
     """Learned extra electricity share per K above the band, else ``None``.
 
@@ -1227,6 +1248,7 @@ def _boiler_build(
         heat_kwh_el_per_k=learned_heat,
         above_band_factor=_learned_above_band_factor(coordinator),
         element_steps=element_steps,
+        t_comfort_c=_boiler_comfort_target(options, t_min, t_max),
     )
 
 
