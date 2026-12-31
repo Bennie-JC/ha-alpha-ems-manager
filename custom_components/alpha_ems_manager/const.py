@@ -339,6 +339,13 @@ DECISION_DAY_RETENTION_DAYS: Final = 120
 #: the document cap keeps the minimum retention of full rows.
 DECISION_DAY_MAX_BYTES: Final = 1310720
 DECISION_DAY_MAX_ROW_BYTES: Final = 12288
+# Learning journal: bounded lines of what was learned (record only).
+LEARNING_JOURNAL_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.learning_journal"
+LEARNING_JOURNAL_STORAGE_VERSION: Final = 1
+LEARNING_JOURNAL_SAVE_DELAY: Final = 30
+LEARNING_JOURNAL_MAX_LINES: Final = 500
+LEARNING_JOURNAL_MAX_BYTES: Final = 262144
+LEARNING_JOURNAL_MAX_LINE_BYTES: Final = 2048
 # Evidence store: per-day sections of evaluation evidence, one partition per
 # month, own version. Holds no prices (PriceStore stays the only price store).
 EVIDENCE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev.{{month}}"
