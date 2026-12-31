@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -71,7 +72,9 @@ def _rig(
     if real_writer is None:
         patches += [
             patch.object(coordinator, "_async_run_backup_reserve_step", writer),
-            patch.object(coordinator, "_bind_backup_reserve_writer", lambda: object()),
+            patch.object(
+                coordinator, "_bind_backup_reserve_writer", lambda: SimpleNamespace()
+            ),
         ]
     else:
         # The real step and the real writer: only the hub is a fake.

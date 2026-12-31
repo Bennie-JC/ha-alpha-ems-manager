@@ -249,13 +249,18 @@ def test_startup_wiring_schedules_the_backfill() -> None:
             history=_A(),
             runtime_store=_RS(),
             evidence_store=_A(),
-            hass=_coord().hass,
+            hass=SimpleNamespace(
+                states=_coord().hass.states,
+                # The overlay file load runs on the hass background task.
+                async_create_background_task=lambda coro, name: coro.close(),
+            ),
             entry=SimpleNamespace(
                 entry_id="e",
                 data={},
                 options=OPTIONS,
                 async_create_background_task=lambda h, c, n: scheduled.append((c, n)),
             ),
+            _async_load_correction_overlay=lambda: asyncio.sleep(0),
             _backfill_entity_id=None,
             _backfill_blocked_reason=None,
             _seed_own_prices=lambda: None,
