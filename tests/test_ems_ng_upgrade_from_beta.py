@@ -217,6 +217,11 @@ async def test_full_setup_keeps_entities_and_learned_data(
                 "time",
             )
         )
+        if registry.async_get(entity_id).disabled_by is not None:
+            # Disabled by default (duplicate sensors #5314, technical sensors):
+            # kept in the registry (asserted above), without a state.
+            assert hass.states.get(entity_id) is None
+            continue
         assert hass.states.get(entity_id) is not None
     ours = {
         e.unique_id
