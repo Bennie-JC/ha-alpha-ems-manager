@@ -99,6 +99,7 @@ async def test_advanced_page_has_only_optional_fields(
         "regret_gap_tolerant_issued",
         "regret_issued_min_coverage",
         "learned_base_subtract_airco",
+        "learning_skip_infeasible_plan_days",
     }
     assert all(type(marker).__name__ == "Optional" for marker in schema)
 

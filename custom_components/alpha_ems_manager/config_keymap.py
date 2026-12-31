@@ -189,6 +189,8 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "regret_issued_min_coverage",
         "learned_base_subtract_airco",
         "learning_skip_infeasible_plan_days",
+        "climate_central_on",
+        "climate_excluded_rooms",
         "plan_charge_keep_min_price_advantage",
         "plan_quarter_start_soc_anchor",
         "permit_battery",
