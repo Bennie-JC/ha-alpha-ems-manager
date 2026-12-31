@@ -267,6 +267,27 @@ async def test_reserve_off_recovery_is_capped_by_max_soc():
     assert p.recovery_grid_charge_kwh <= cap * p.battery.max_soc_frac - p.soc0_kwh
 
 
+async def test_backup_hours_same_reserve_at_two_soc_values_gives_same_hours(
+    monkeypatch,
+):
+    # AC-2: the same reserve at 40.4 % and 80 % SoC reports the same hours,
+    # through the real runtime, and differs from the old energy-above-floor
+    # formula (which depends on the SoC).
+    _use(monkeypatch, _Source(_planned()))
+    decisions = []
+    for soc_kwh in (4.04, 8.0):
+        coord = _coord(ON)
+        await rt.EmergencyReserveRuntime().async_prepare(
+            coord, ON, NOW, _inputs(load_forecast=_fc(0.2), soc_kwh=soc_kwh)
+        )
+        decisions.append(coord.emergency_reserve)
+    low, high = decisions
+    assert low.current_reserve_kwh == pytest.approx(high.current_reserve_kwh)
+    assert low.backup_hours is not None and low.backup_hours > 0
+    assert low.backup_hours == high.backup_hours
+    assert low.usable_reserve_hours == high.usable_reserve_hours
+
+
 async def test_calendar_interruption_raises_the_floor_and_fills_the_decision(
     monkeypatch,
 ):

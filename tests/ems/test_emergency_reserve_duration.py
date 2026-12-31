@@ -75,11 +75,6 @@ def test_reserve_hours_ac1_holds_the_reserve_not_the_energy_above_a_floor():
     assert old != 12.3
 
 
-def test_reserve_hours_ac2_is_independent_of_soc():
-    # The function takes no SoC: the same reserve gives the same hours.
-    assert reserve_hours(0.4 * 22.8, 0.74) == reserve_hours(0.4 * 22.8, 0.74) == 12.3
-
-
 def test_reserve_hours_ac3_none_zero_and_cap():
     assert reserve_hours(9.12, None) is None
     assert reserve_hours(9.12, 0.0) is None
