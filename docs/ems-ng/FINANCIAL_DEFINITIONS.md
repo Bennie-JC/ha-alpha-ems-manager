@@ -437,6 +437,13 @@ in `saving_days_excluded` with its reasons. `cost_without_battery_eur` (a cash l
 is never subtracted from a return. Bridge between the two zero-lines:
 `cash_saving_eur = cost_without_battery_eur - realised cash cost + load_basis_offset_eur`.
 
+The `savings_reconciliation` diagnostics list per day the terms `ledger_soc_adjust_eur`,
+`load_basis_offset_eur` and `baseline_soc_value_eur` (`self_consumption_total_eur -
+self_consumption_realized_eur`, the value of the baseline's simulated SoC change).
+`explained_eur` is their sum, `None` when any is missing (never 0); the common totals sum
+only days with all three. `baseline_soc_value_eur` is a hypothesis for part of the
+unexplained remainder, awaiting confirmation on live data; it is not stated as the cause.
+
 ## Utilisation of the perfect-foresight optimum
 
 Utilisation = (`plain_self_consumption_cost_eur` - `actual_net_cost_eur`) /

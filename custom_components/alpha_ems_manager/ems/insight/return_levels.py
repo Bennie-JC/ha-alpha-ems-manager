@@ -448,13 +448,16 @@ def savings_reconciliation(
     both days (stored-value rate, SoC start/end, ``soc_adjust_eur``,
     ``stored_value_eur``, ``load_basis_offset_eur``, ``day_path_gap_eur``; ``None``
     when missing) and the two plain differences of rate and SoC end; no cause is
-    claimed. Each row also has ``terms`` (``ledger_soc_adjust_eur`` and
-    ``load_basis_offset_eur``, each as stored or ``None``), ``explained_eur`` (the
-    "stored-term sum": both terms added, ``None`` when either is missing, never 0)
+    claimed. Each row also has ``terms`` (``ledger_soc_adjust_eur``,
+    ``load_basis_offset_eur`` and ``baseline_soc_value_eur``, the last being
+    ledger ``self_consumption_total_eur`` minus ``self_consumption_realized_eur``;
+    each as stored or ``None``), ``explained_eur`` (the "stored-term sum": all
+    three terms added, ``None`` when any is missing, never 0)
     and ``unexplained_eur`` (``difference_eur`` minus ``explained_eur``, ``None``
-    when either is missing). The remainder holds everything not stored, such as
-    the baseline's own SoC-change value. ``common_total_explained_eur`` and
-    ``common_total_unexplained_eur`` sum only rows where both exist. The sum is a
+    when either is missing). The baseline SoC value is a HYPOTHESIS for part of
+    the remainder, not confirmed on live data and not stated as the cause.
+    ``common_total_explained_eur`` and ``common_total_unexplained_eur`` sum only
+    days where all three terms exist. The sum is a
     reading instrument, not a proven cause. ``ledger_headline`` and
     ``evaluation_headline`` (``value``, ``days``, ``window``) are the figures each
     path reports today. ``headline_gap_split`` divides the headline gap into
@@ -529,8 +532,15 @@ def savings_reconciliation(
         led_soc_end = _l("soc_end_kwh")
         soc_adjust = _l("soc_adjust_eur")
         offset = _f("load_basis_offset_eur")
+        plain_total = _l("self_consumption_total_eur")
+        realized = _l("self_consumption_realized_eur")
+        baseline_soc_value = (
+            None if plain_total is None or realized is None else plain_total - realized
+        )
         explained = (
-            None if soc_adjust is None or offset is None else soc_adjust + offset
+            None
+            if soc_adjust is None or offset is None or baseline_soc_value is None
+            else soc_adjust + offset + baseline_soc_value
         )
         unexplained = None if diff is None or explained is None else diff - explained
         if explained is not None and unexplained is not None:
@@ -566,6 +576,7 @@ def savings_reconciliation(
                 "terms": {
                     "ledger_soc_adjust_eur": soc_adjust,
                     "load_basis_offset_eur": offset,
+                    "baseline_soc_value_eur": baseline_soc_value,
                 },
                 "explained_eur": explained,
                 "unexplained_eur": unexplained,

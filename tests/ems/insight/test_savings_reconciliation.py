@@ -147,9 +147,10 @@ def test_one_sided_terms_give_none_diffs() -> None:
     assert row["soc_end_diff_kwh"] is None
 
 
-def _terms_pair(adjust, offset, total=5.0, plain=1.0, base=4.0, real=3.5):
+def _terms_pair(adjust, offset, total=5.0, plain=1.0, base=4.0, real=3.5, realized=1.0):
     led = _led("2026-12-01", total, plain)
     led.soc_adjust_eur = adjust
+    led.self_consumption_realized_eur = realized
     fin = FinanceDay(
         date="2026-12-01",
         plain_self_consumption_cost_eur=base,
@@ -162,7 +163,11 @@ def _terms_pair(adjust, offset, total=5.0, plain=1.0, base=4.0, real=3.5):
 def test_explained_and_unexplained_split_per_row_and_total() -> None:
     out = savings_reconciliation([_terms_pair(1.5, 0.3)[0]], [_terms_pair(1.5, 0.3)[1]])
     row = out["rows"][0]
-    assert row["terms"] == {"ledger_soc_adjust_eur": 1.5, "load_basis_offset_eur": 0.3}
+    assert row["terms"] == {
+        "ledger_soc_adjust_eur": 1.5,
+        "load_basis_offset_eur": 0.3,
+        "baseline_soc_value_eur": 0.0,
+    }
     assert row["difference_eur"] == 3.5
     assert abs(row["explained_eur"] - 1.8) < 1e-9
     assert abs(row["unexplained_eur"] - 1.7) < 1e-9
@@ -179,6 +184,7 @@ def test_explained_is_none_when_a_term_is_missing_but_present_term_shows() -> No
         assert row["terms"] == {
             "ledger_soc_adjust_eur": adjust,
             "load_basis_offset_eur": offset,
+            "baseline_soc_value_eur": 0.0,
         }
         assert row["explained_eur"] is None
         assert row["unexplained_eur"] is None
@@ -386,3 +392,31 @@ def test_components_when_a_side_has_no_fields() -> None:
     assert all(v is None for v in c["ledger"].values())
     assert all(v is None for v in c["diff"].values())
     assert len(c["missing"]) == 7
+
+
+def test_ac1_baseline_soc_value_term_shrinks_unexplained() -> None:
+    led, fin = _terms_pair(1.5, 0.3, plain=1.0, realized=0.4)
+    row = savings_reconciliation([led], [fin])["rows"][0]
+    assert abs(row["terms"]["baseline_soc_value_eur"] - 0.6) < 1e-9
+    assert abs(row["explained_eur"] - 2.4) < 1e-9
+    assert abs(row["unexplained_eur"] - 1.1) < 1e-9  # was 1.7 without the term
+
+
+def test_ac2_missing_realized_gives_none_term_and_none_explained() -> None:
+    led, fin = _terms_pair(1.5, 0.3, realized=None)
+    out = savings_reconciliation([led], [fin])
+    row = out["rows"][0]
+    assert row["terms"]["baseline_soc_value_eur"] is None
+    assert row["explained_eur"] is None
+    assert row["unexplained_eur"] is None
+    assert row["difference_eur"] == 3.5
+
+
+def test_ac3_totals_sum_only_days_with_all_terms() -> None:
+    a_led, a_fin = _terms_pair(1.0, 0.5, realized=0.5)
+    b_led, b_fin = _terms_pair(1.0, 0.5, realized=None)
+    b_led.date = b_fin.date = "2026-12-02"
+    out = savings_reconciliation([a_led, b_led], [a_fin, b_fin])
+    assert abs(out["common_total_explained_eur"] - 2.0) < 1e-9
+    assert abs(out["common_total_unexplained_eur"] - 1.5) < 1e-9
+    assert out["common_total_difference_eur"] == 7.0

@@ -365,6 +365,7 @@ diagnostics figures `return_levels_*_realised_saving` (per sealed ledger day
 latter carries the same level `realised_incl_stored_value`. `cost_without_battery_eur` is a cash level on the AC
 load and is never subtracted from a return; `load_basis_offset_eur` is the bridge
 between the house-load and AC-load zero-lines. No new formula is introduced.
+The `savings_reconciliation` diagnostics add a term `baseline_soc_value_eur` (`self_consumption_total_eur` minus `self_consumption_realized_eur`, the value of the baseline's simulated SoC change). It is a hypothesis for part of the unexplained remainder, awaiting confirmation on live data, not a stated cause.
 `load_basis_offset_eur` is not a meter difference; see `meter_basis_diff_*` for the P1 meter
 minus inverter grid register. That difference has two sources, given by `meter_basis_source`:
 `quarters` (day sum of the quarter values), `counters` (the four cumulative grid counters, used
