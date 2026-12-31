@@ -137,22 +137,20 @@ def _parse_iso_utc(value: Any) -> datetime | None:
 
 def _readback_covers_hold(
     readback_pct: float | None,
-    hold_target_pct: float | None,
     soc_pct: float | None,
 ) -> bool:
-    """Whether a fresh read-back already holds the battery (display only)."""
+    """Whether a fresh read-back already holds the battery (display only).
+
+    Only the read-back against ``floor(SoC)`` counts, never the writer's
+    ``target_pct``: with a refused hold that is the plain emergency level, so
+    a read-back at it would hide the very alarm this block exists for.
+    """
     if (
         isinstance(readback_pct, bool)
         or not isinstance(readback_pct, (int, float))
         or not math.isfinite(readback_pct)
     ):
         return False
-    if (
-        isinstance(hold_target_pct, (int, float))
-        and not isinstance(hold_target_pct, bool)
-        and round(readback_pct) >= hold_target_pct
-    ):
-        return True
     if (
         isinstance(soc_pct, (int, float))
         and not isinstance(soc_pct, bool)
@@ -169,7 +167,6 @@ def derive_unprotected_valuable_hold(
     now_iso: str | None,
     prior_since: str | None,
     readback_pct: float | None = None,
-    hold_target_pct: float | None = None,
     soc_pct: float | None = None,
 ) -> tuple[dict[str, Any], str | None]:
     """The ``unprotected_valuable_hold`` block and the ``since`` to keep.
@@ -180,9 +177,9 @@ def derive_unprotected_valuable_hold(
     value and reason. Pure: no clock of its own, display only.
 
     A fresh register read-back (``readback_pct``, None when stale or absent)
-    that already holds the battery (at or above ``hold_target_pct``, or at or
-    above ``floor(soc_pct)``) means the hold is physically protected: the block
-    is then inactive with reason ``readback_covers_hold``.
+    that already holds the battery (at or above ``floor(soc_pct)``) means the
+    hold is physically protected: the block is then inactive with reason
+    ``readback_covers_hold``.
     """
     now = _parse_iso_utc(now_iso)
     best: dict[str, Any] | None = None
@@ -207,7 +204,7 @@ def derive_unprotected_valuable_hold(
             {"active": False, "hold_value_eur": None, "reason": None, "since": None},
             None,
         )
-    if _readback_covers_hold(readback_pct, hold_target_pct, soc_pct):
+    if _readback_covers_hold(readback_pct, soc_pct):
         return (
             {
                 "active": False,
@@ -2043,7 +2040,6 @@ class BackupReserveWriter:
             now_iso if now_iso is not None else datetime.now(UTC).isoformat(),
             self._valuable_hold_since,
             self.fresh_readback_pct(),
-            self.target_pct,
             self._last_soc,
         )
         ref = now if now is not None else self._now

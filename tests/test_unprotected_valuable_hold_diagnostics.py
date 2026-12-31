@@ -227,11 +227,10 @@ def test_existing_summary_is_unchanged_by_the_new_field() -> None:
 # -- #5386: a fresh read-back that already holds the battery ----------------------
 
 
-def _spent(writer, readback, target=78, soc=78.4, fresh=True):
+def _spent(writer, readback, soc=78.4, fresh=True):
     """A writer with a spent-budget skip and a (fresh or stale) read-back."""
     _skip(writer, "hold_budget_spent", 0.65)
     writer.readback_pct = readback
-    writer.target_pct = target
     writer._last_soc = soc
     writer._now = 1000.0
     writer._readback_at = 1000.0 if fresh else 1000.0 - 10 * writer.probe_interval_s
@@ -253,24 +252,24 @@ ENTRY = [
 ]
 
 
-def test_pure_readback_at_target_covers_the_hold() -> None:
-    assert derive_unprotected_valuable_hold(ENTRY, NOW_ISO, None, 78.0, 78, 78.4) == (
+def test_pure_readback_holding_the_soc_covers_the_hold() -> None:
+    assert derive_unprotected_valuable_hold(ENTRY, NOW_ISO, None, 78.0, 78.4) == (
         COVERED,
         None,
     )
 
 
-def test_pure_readback_holding_the_soc_covers_the_hold() -> None:
-    block, _ = derive_unprotected_valuable_hold(ENTRY, NOW_ISO, None, 78.0, 90, 78.4)
-    assert block == COVERED
-
-
 def test_pure_low_or_absent_readback_stays_active() -> None:
     for readback in (40.0, None):
         block, _ = derive_unprotected_valuable_hold(
-            ENTRY, NOW_ISO, None, readback, 78, 78.4
+            ENTRY, NOW_ISO, None, readback, 78.4
         )
         assert block["active"] is True
+
+
+def test_pure_readback_without_a_soc_stays_active() -> None:
+    block, _ = derive_unprotected_valuable_hold(ENTRY, NOW_ISO, None, 78.0, None)
+    assert block["active"] is True
 
 
 def test_readback_covers_the_hold_through_the_block() -> None:
@@ -298,3 +297,16 @@ def test_covered_hold_keeps_the_summary_entry() -> None:
     assert [
         e["reason"] for e in snap["financial_write_summary"]["unprotected_holds"]
     ] == ["hold_budget_spent"]
+
+
+async def test_readback_at_the_emergency_level_keeps_the_alarm() -> None:
+    """Real resolver: a refused hold leaves ``target_pct`` at the emergency level."""
+    hub = FakeHub()
+    writer, clk = _writer(hub), _Clock()
+    await _iso_step(writer, clk, None, soc=78.4)
+    assert writer.target_pct is not None and writer.target_pct < 78
+    assert writer.fresh_readback_pct() == writer.target_pct
+    _skip(writer, "hold_budget_spent", 0.65)
+    block = _block(writer, datetime.fromtimestamp(clk.t, UTC).isoformat())
+    assert block["active"] is True
+    assert block["reason"] == "hold_budget_spent"
