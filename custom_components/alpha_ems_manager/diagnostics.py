@@ -234,6 +234,7 @@ from .ems.optimizer.wear_derivation import (
 )
 from .ems.outage.publisher import numeric_ups_counts
 from .ems.outage.report import export_summary
+from .ems.prices.quarters import quarters_in_day
 from .ems.tariffs.from_options import (
     config_rule_statuses,
     options_from_config,
@@ -4107,25 +4108,35 @@ def _unsealed_finance_days_detail(coordinator: Any) -> dict[str, Any]:
     return detail
 
 
+_NO_QUARTERS: dict[str, None] = {
+    "quarters": None,
+    "quarters_expected": None,
+    "quarters_missing": None,
+}
+
+
 def _issued_plan_state(coordinator: Any, day: Any) -> dict[str, Any]:
     """What the regret step finds in the stored ``plans`` section of ``day``.
 
     ``state`` is ``present`` (with the count of quarters holding a planned
     battery value), ``no_quarters``, ``no_plans_section``, ``no_evidence_day`` or
-    ``evidence_store_unavailable``. Read-only and total.
+    ``evidence_store_unavailable``. ``quarters_expected`` is the quarters of the
+    local day (96, 92 or 100) and ``quarters_missing`` the quarters without a
+    stored plan value; both are ``None`` when ``quarters`` is ``None``.
+    Read-only and total.
     """
     store = getattr(coordinator, "evidence_store", None)
     if store is None:
-        return {"state": "evidence_store_unavailable", "quarters": None}
+        return {"state": "evidence_store_unavailable", **_NO_QUARTERS}
     try:
         sections = store.get_day(str(day))
     except Exception:
-        return {"state": "evidence_store_unavailable", "quarters": None}
+        return {"state": "evidence_store_unavailable", **_NO_QUARTERS}
     if not isinstance(sections, dict):
-        return {"state": "no_evidence_day", "quarters": None}
+        return {"state": "no_evidence_day", **_NO_QUARTERS}
     plans = sections.get("plans")
     if not isinstance(plans, dict):
-        return {"state": "no_plans_section", "quarters": None}
+        return {"state": "no_plans_section", **_NO_QUARTERS}
     quarters = plans.get("quarters")
     count = (
         sum(
@@ -4138,7 +4149,16 @@ def _issued_plan_state(coordinator: Any, day: Any) -> dict[str, Any]:
         if isinstance(quarters, dict)
         else 0
     )
-    return {"state": "present" if count else "no_quarters", "quarters": count}
+    try:
+        expected: int | None = quarters_in_day(date.fromisoformat(str(day)))
+    except ValueError:
+        expected = None
+    return {
+        "state": "present" if count else "no_quarters",
+        "quarters": count,
+        "quarters_expected": expected,
+        "quarters_missing": None if expected is None else max(0, expected - count),
+    }
 
 
 def _issued_coverage_figures(store: Any, day: Any) -> dict[str, Any]:

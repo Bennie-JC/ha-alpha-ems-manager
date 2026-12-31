@@ -8036,3 +8036,57 @@ async def test_flex_bias_shadow_outlier_rule_per_day_with_and_without(
     assert flagged["outlier"] is True and flagged["would_adopt"] is False
     assert flagged["err_7d_without_rule_kwh"] == 2.0
     assert flagged["err_7d_with_rule_kwh"] == 0.5
+
+
+def _issued_state(days: dict[str, Any] | None, day: str, *, store: bool = True):
+    from custom_components.alpha_ems_manager.diagnostics import _issued_plan_state
+
+    class _Store:
+        def get_day(self, key: str) -> Any:
+            return days.get(key)
+
+    coordinator = SimpleNamespace(evidence_store=_Store() if store else None)
+    return _issued_plan_state(coordinator, day)
+
+
+def _plan_quarters(count: int) -> dict[str, Any]:
+    quarters = {
+        f"q{i:03d}": {"planned_battery_kwh": {"value": 0.0}} for i in range(count)
+    }
+    return {"plans": {"quarters": quarters}}
+
+
+def test_issued_plan_state_reports_expected_and_missing_quarters() -> None:
+    state = _issued_state({"2026-06-01": _plan_quarters(90)}, "2026-06-01")
+    assert state["state"] == "present"
+    assert (state["quarters"], state["quarters_expected"]) == (90, 96)
+    assert state["quarters_missing"] == 6
+
+
+def test_issued_plan_state_expected_follows_the_clock_change_days() -> None:
+    spring = _issued_state({"2026-03-29": _plan_quarters(92)}, "2026-03-29")
+    assert (spring["quarters_expected"], spring["quarters_missing"]) == (92, 0)
+    autumn = _issued_state({"2026-10-25": _plan_quarters(96)}, "2026-10-25")
+    assert (autumn["quarters_expected"], autumn["quarters_missing"]) == (100, 4)
+
+
+def test_issued_plan_state_empty_plans_miss_every_quarter() -> None:
+    state = _issued_state({"2026-06-01": {"plans": {"quarters": {}}}}, "2026-06-01")
+    assert state["state"] == "no_quarters"
+    assert (state["quarters_expected"], state["quarters_missing"]) == (96, 96)
+
+
+def test_issued_plan_state_error_states_give_none_not_zero() -> None:
+    for state in (
+        _issued_state({}, "2026-06-01", store=False),
+        _issued_state({}, "2026-06-01"),
+        _issued_state({"2026-06-01": {}}, "2026-06-01"),
+    ):
+        assert state["quarters"] is None
+        assert state["quarters_expected"] is None
+        assert state["quarters_missing"] is None
+    assert [
+        _issued_state({}, "2026-06-01", store=False)["state"],
+        _issued_state({}, "2026-06-01")["state"],
+        _issued_state({"2026-06-01": {}}, "2026-06-01")["state"],
+    ] == ["evidence_store_unavailable", "no_evidence_day", "no_plans_section"]

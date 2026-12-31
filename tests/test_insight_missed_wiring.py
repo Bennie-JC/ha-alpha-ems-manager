@@ -1232,7 +1232,12 @@ def test_planned_cost_diagnosis_issued_plan_present_shows_the_value() -> None:
     _reseal_without_plan(coord)
     day, counts = _planned_diag(coord)
     assert day["planned_cost_reason"] == "regret_not_stored"
-    assert day["issued_plan"] == {"state": "present", "quarters": 6}
+    assert day["issued_plan"] == {
+        "state": "present",
+        "quarters": 6,
+        "quarters_expected": 96,
+        "quarters_missing": 90,
+    }
     assert counts == {"regret_not_stored": 1}
     _run(coord)
     day, counts = _planned_diag(coord)
@@ -1282,6 +1287,8 @@ def test_planned_cost_diagnosis_no_issued_plan_shows_the_stored_reason() -> None
     assert day["planned_net_cost_eur"] is None
     assert day["planned_cost_reason"] == "no_issued_plan"
     assert day["issued_plan"]["state"] == "no_plans_section"
+    assert day["issued_plan"]["quarters_expected"] is None
+    assert day["issued_plan"]["quarters_missing"] is None
     assert counts == {"no_issued_plan": 1}
 
 
@@ -1493,6 +1500,12 @@ def test_planned_cost_diagnosis_entry_key_set_is_pinned() -> None:
         "issued_coverage",
         "missing_input",
         "issued_failure_reason",
+    }
+    assert set(day["issued_plan"]) == {
+        "state",
+        "quarters",
+        "quarters_expected",
+        "quarters_missing",
     }
     assert day["missing_input"] == "regret_record_absent"
     assert day["issued_failure_reason"] is None
