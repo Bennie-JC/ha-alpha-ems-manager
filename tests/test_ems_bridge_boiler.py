@@ -607,3 +607,38 @@ def test_element_peak_replaces_the_per_step_heat_pump_bound() -> None:
     kept = next(x for x in without.loads if isinstance(x, BoilerBufferLoad))
     assert got.power_max_kw_by_step is None
     assert kept.power_max_kw_by_step == (0.55,) * load.steps
+
+
+# --- Trace verdict (docs/BOILER_JOINT_PLAN_TRACE.md) ---
+
+
+def test_trace_verdict_main_plan_has_the_boiler_without_ev_or_ordering() -> None:
+    """Main plan: boiler present (battery-joint LP), EV and ordering absent."""
+    main = _loads(_snap(boiler=_boiler()))
+    assert [type(x) for x in main.loads] == [BoilerBufferLoad]
+    assert main.boiler_before_ev is False
+    assert main.all_in_import_price is None
+    assert build_and_solve(main).status == "Optimal"
+
+
+def test_trace_verdict_shadow_joint_reuses_the_main_boiler_and_adds_ev() -> None:
+    """Shadow joint: same boiler load object, plus the EV and the ordering flag."""
+    from custom_components.alpha_ems_manager.ems.assets.ev import EvCharger
+
+    main = _loads(_snap(boiler=_boiler()))
+    ev = EvCharger(
+        steps=main.steps,
+        plugged_in=True,
+        departure_step=40,
+        required_kwh=2.0,
+        power_min_kw=1.4,
+        power_max_kw=4.0,
+    )
+    shadow = b.shadow_joint_problem(main, ev, boiler_before_ev=True)
+    assert len(shadow.loads) == 2
+    assert shadow.loads[0] is main.loads[0]
+    assert shadow.boiler_before_ev is True
+    # Without a boiler in the main plan the shadow joint has none to order.
+    no_boiler = b.shadow_joint_problem(_loads(_snap()), ev, boiler_before_ev=True)
+    assert len(no_boiler.loads) == 1
+    assert no_boiler.boiler_before_ev is False
