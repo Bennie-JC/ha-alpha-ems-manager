@@ -109,6 +109,7 @@ from .ems_runtime import (
     restore_learned_battery,
     sync_deprecation_issues,
 )
+from .ems_runtime.boiler_plan_error import BoilerPlanErrorStore
 from .ems_runtime.dashboard_sync import (
     async_run_dashboard_sync,
     async_track_language_change,
@@ -931,6 +932,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     hold_gate_store = HoldGateComparisonStore(hass, entry.entry_id)
     await hold_gate_store.async_load()
     coordinator.hold_gate_comparison_store = hold_gate_store
+    plan_error_store = BoilerPlanErrorStore(hass, entry.entry_id)
+    await plan_error_store.async_load()
+    coordinator.boiler_plan_error_store = plan_error_store
     purchase_value_store = PurchaseValueStore(hass, entry.entry_id)
     await purchase_value_store.async_load()
     coordinator.purchase_value_store = purchase_value_store
@@ -1221,6 +1225,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await PurchaseValueStore(hass, entry.entry_id).async_remove()
     await PriceStore(hass, entry.entry_id).async_remove()
     await HoldGateComparisonStore(hass, entry.entry_id).async_remove()
+    await BoilerPlanErrorStore(hass, entry.entry_id).async_remove()
     # Unload persists the unload reason here, so removal must delete it too.
     await RestartMarkerStore(hass, entry.entry_id).async_remove()
     await MigrationMarkerStore(hass, entry.entry_id).async_remove()

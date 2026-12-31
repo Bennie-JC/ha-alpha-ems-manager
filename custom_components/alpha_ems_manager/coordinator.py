@@ -1011,6 +1011,7 @@ from .ems_runtime import (
 from .ems_runtime import (
     quality as insight_quality,
 )
+from .ems_runtime.boiler_plan_error import build_day_record as boiler_plan_error_day
 from .ems_runtime.device_functions import DeviceFunction
 from .ems_runtime.finance_backfill import (
     backfill_ledger_rows,
@@ -1371,6 +1372,27 @@ def _no_boiler_settlement(reason: str) -> dict[str, Any]:
     return {"coverage": None, "reason": reason}
 
 
+def _record_boiler_plan_error(
+    coordinator: Any, record: Any, day: date, planned: Any, measured: Any
+) -> None:
+    """Add the day's plan-error record (shadow, no reader). Never raises."""
+    store = getattr(coordinator, "boiler_plan_error_store", None)
+    if store is None:
+        return
+    try:
+        store.record_day(
+            boiler_plan_error_day(
+                day,
+                planned,
+                measured,
+                getattr(record, "boiler_temp_c", None),
+                record.interval_count,
+            )
+        )
+    except Exception as err:
+        _LOGGER.debug("Boiler plan error of day %s not recorded: %s", day, err)
+
+
 def _boiler_day_settlement(coordinator: Any, record: Any, day: date) -> dict[str, Any]:
     """Planned against measured boiler kWh and EUR of one day.
 
@@ -1398,6 +1420,7 @@ def _boiler_day_settlement(coordinator: Any, record: Any, day: date) -> dict[str
         summary = result.summary()
         # Diagnostics only: the plan's energy split of that day, never in a sum.
         summary["components"] = getattr(record, "boiler_components", None)
+        _record_boiler_plan_error(coordinator, record, day, planned, measured)
         return summary
     except Exception as err:
         iso = day.isoformat()
@@ -4096,6 +4119,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     decision_day_store: Any = None
     learning_journal_store: Any = None
     hold_gate_comparison_store: Any = None
+    boiler_plan_error_store: Any = None
     purchase_value_store: Any = None
 
     #: The discovery installation profile, set once by ``async_setup_entry``.
@@ -6689,6 +6713,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await hold_gate_store.async_flush()
             except Exception:
                 _LOGGER.exception("Hold gate comparison could not be flushed to disk")
+        plan_error_store = getattr(self, "boiler_plan_error_store", None)
+        if plan_error_store is not None:
+            try:
+                await plan_error_store.async_flush()
+            except Exception:
+                _LOGGER.exception("Boiler plan error could not be flushed to disk")
         try:
             await self.history.async_save_now()
         except Exception:
