@@ -1280,3 +1280,7 @@ The block compares, read only, the old hold value (per-quarter cap summed) with 
 ## Why was a small grid charge not planned near a full battery?
 
 **Why does a planned grid-charge quarter show as a hold with `grid_charge_below_headroom`?** With the option `plan_rows_suppress_charge_near_full` on (page *Control mode and permits*; Mode: off by default), the plan series (`lp_series` rows, field `reason`) and the published rows turn a grid_charge row of at most 0.5 kWh into a hold while the battery headroom is 1.0 kWh or less, and keep doing so until it is 1.25 kWh. With the option off the reason never appears.
+
+## Which inputs did the EV plan use? (`ev_plan_inputs` block)
+
+`ev_plan_inputs.days` lists, newest first, one record per planning day (the last 7 days, kept in memory): `audi_soc_pct`, `plugged_in`, `wanted_soc_pct`, `available_min` and `learned_avg_kwh`. Each has `value`, `source` and `reason`. A missing input has `value` null, `source` `none` and a named `reason` (for example `soc_unavailable`, `no_soc_entity`, `plug_state_unknown`, `no_learned_sessions` or the plan reason); it is never shown as 0. `learned_avg_kwh` (source `ev_sessions`) is the learned average daily use, recorded only for comparison: it never decides the planned EV charge (`learned_average_leads` is always false in the executed plan). `days_recorded` counts the days. Reporting only: no plan, battery or charger behaviour uses it.
