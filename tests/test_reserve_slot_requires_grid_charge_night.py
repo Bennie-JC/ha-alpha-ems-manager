@@ -74,3 +74,64 @@ async def test_night_plan_reserve_and_writes_equal_to_absent(variant: str) -> No
     assert writes == base_writes and writes
     assert log == base_log
     assert slots == base_slots
+
+
+# --- grid_charge_ahead (#5310) ------------------------------------------------
+
+from datetime import UTC, datetime, timedelta  # noqa: E402
+
+from custom_components.alpha_ems_manager.ems.execution.financial_reserve_target import (  # noqa: E402
+    charge_ahead,
+    grid_charge_ahead,
+)
+
+_NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+
+
+def _row(minutes: int, battery: float, **extra) -> dict:
+    return {
+        "start": (_NOW + timedelta(minutes=minutes)).isoformat(),
+        "battery_kw": battery,
+        **extra,
+    }
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected"),
+    [
+        ({"import_kw": 0.0, "house_load_kw": 1.0, "pv_kw": 4.0}, False),  # PV-fed
+        (
+            {"import_kw": 1.0, "house_load_kw": 2.0, "pv_kw": 1.0},
+            False,
+        ),  # import = load
+        ({"import_kw": 4.0, "house_load_kw": 1.0, "pv_kw": 0.0}, True),  # grid-fed
+        ({"import_kw": 4.0, "house_load_kw": 1.0}, True),  # missing pv: old rule
+        ({"import_kw": float("nan"), "house_load_kw": 1.0, "pv_kw": 0.0}, True),
+        ({}, True),
+    ],
+)
+def test_ac1_grid_charge_ahead_row_kinds(extra: dict, expected: bool) -> None:
+    rows = [_row(15, 3.0, **extra)]
+    assert grid_charge_ahead(rows, _NOW, 3600.0) is expected
+
+
+def test_ac1_horizon_rule_equals_charge_ahead() -> None:
+    grid = {"import_kw": 4.0, "house_load_kw": 1.0, "pv_kw": 0.0}
+    for minutes, horizon in ((60, 3600.0), (61, 3600.0), (0, 3600.0), (-15, 3600.0)):
+        rows = [_row(minutes, 3.0, **grid)]
+        assert grid_charge_ahead(rows, _NOW, horizon) is charge_ahead(
+            rows, _NOW, horizon
+        )
+    assert grid_charge_ahead([_row(60, 3.0, **grid)], _NOW, 3600.0) is True
+    assert grid_charge_ahead([_row(0, 3.0, **grid)], _NOW, 3600.0) is False
+    assert grid_charge_ahead([_row(15, 3.0, **grid)], _NOW, 0.0) is False
+
+
+def test_night_plan_rows_without_import_fields_keep_old_rule() -> None:
+    """Real solve_plan battery output: rows lacking grid fields count as grid."""
+    plan = build_and_solve(_night_problem(0.0))
+    rows = [
+        _row(15 * (k + 1), float(kwh) * 4.0) for k, kwh in enumerate(plan.charge_ac_kwh)
+    ]
+    assert any(r["battery_kw"] > 0 for r in rows)
+    assert grid_charge_ahead(rows, _NOW, 86400.0) is charge_ahead(rows, _NOW, 86400.0)

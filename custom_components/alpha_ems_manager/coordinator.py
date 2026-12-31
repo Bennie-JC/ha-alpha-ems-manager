@@ -785,6 +785,7 @@ from .ems.execution.financial_reserve_target import (
     charge_before_discharge,
     charge_row_now,
     financial_reserve_target,
+    grid_charge_ahead,
     hold_window_protects_charge,
     hold_window_seconds,
     next_hold_window,
@@ -5179,7 +5180,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # would protect it, so an intraday hold keeps a slot back for it.
         # The financial budget resets at local midnight: only a charge before
         # the next local midnight needs a slot of today's budget.
-        ahead = charge_ahead(rows, now, _charge_protect_horizon_s(now))
+        if getattr(self.config, "reserve_slot_requires_grid_charge", False) is True:
+            ahead = grid_charge_ahead(rows, now, _charge_protect_horizon_s(now))
+        else:
+            ahead = charge_ahead(rows, now, _charge_protect_horizon_s(now))
         protects = ahead and hold_window_protects_charge(rows, now)
         flag_writer = getattr(self, "backup_reserve", None)
         if flag_writer is not None:

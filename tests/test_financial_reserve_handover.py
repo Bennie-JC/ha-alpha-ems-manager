@@ -26,6 +26,7 @@ from custom_components.alpha_ems_manager.backup_reserve import (
     FINANCIAL_SMALL_DROP_PCT,
     RAISE_MAX_WRITES_PER_DAY,
     BackupReserveWriter,
+    _financial_plan_slots,
 )
 from custom_components.alpha_ems_manager.backup_reserve import (
     MIN_WRITE_INTERVAL_S as MIN_WRITE_INTERVAL_S,
@@ -2453,3 +2454,193 @@ def test_the_midnight_boundary_holds_on_a_dst_change_day(
     assert writer.charge_ahead is False
     writer, _ = _midnight_flags(monkeypatch, now, midnight_utc + timedelta(minutes=15))
     assert writer.charge_ahead is False
+
+
+# --- option reserve_slot_requires_grid_charge (#5310) ------------------------
+
+
+def _fed_rows(kind: str, protects: bool):
+    """A hold, then (a hold window ending at / a discharge before) one charge row."""
+    specs = (
+        [(0, "hold", 0.0), (15, "hold", 0.0), (30, "charge", 3.0)]
+        if protects
+        else [(0, "hold", 0.0), (15, "discharge", -3.0), (30, "charge", 3.0)]
+    )
+    rows = _rows(*specs)
+    for row in rows:
+        row["house_load_kw"] = 1.0
+        row["pv_kw"] = 0.0
+        row["import_kw"] = 0.0
+        if row["battery_kw"] > 0:
+            if kind == "grid":
+                row["import_kw"] = 4.0  # covers house 1.0 + charge 3.0
+            elif kind == "pv":
+                row["pv_kw"] = 4.0  # PV covers house and charge
+                row["import_kw"] = 0.0
+    if kind == "none":
+        for row in rows:
+            row["battery_kw"] = 0.0 if row["action"] == "charge" else row["battery_kw"]
+            row["action"] = "hold" if row["battery_kw"] == 0.0 else row["action"]
+    return rows
+
+
+def _option_run(monkeypatch, option, kind, protects):
+    h = _Handover(monkeypatch, soc=55.5, rows=_fed_rows(kind, protects))
+    h.coord.config.reserve_slot_requires_grid_charge = option
+    writer = BackupReserveWriter()
+    h.coord.backup_reserve = writer
+    h.coord.decision_explanation = SimpleNamespace(benefit_eur=1.0)
+    monkeypatch.setattr(mod, "hold_window_seconds", lambda rows, now: 3600)
+    writer._real.day = START.date().isoformat()
+    writer._real.financial_today = 2
+    out = h.run(START)
+    out.pop("financial_until", None)  # monotonic clock, differs per call
+    return writer, out
+
+
+@pytest.mark.parametrize("protects", [False, True])
+@pytest.mark.parametrize("kind", ["none", "pv", "grid"])
+def test_ac2_option_off_equals_old_rule(monkeypatch, kind, protects) -> None:
+    """AC-2: absent attribute, explicit False and the old rule agree."""
+    results = []
+    for option in ("absent", False):
+        h = _Handover(monkeypatch, soc=55.5, rows=_fed_rows(kind, protects))
+        if option is not False:
+            assert not hasattr(h.coord.config, "reserve_slot_requires_grid_charge")
+        else:
+            h.coord.config.reserve_slot_requires_grid_charge = False
+        writer = BackupReserveWriter()
+        h.coord.backup_reserve = writer
+        h.coord.decision_explanation = SimpleNamespace(benefit_eur=1.0)
+        monkeypatch.setattr(mod, "hold_window_seconds", lambda rows, now: 3600)
+        writer._real.day = START.date().isoformat()
+        writer._real.financial_today = 2
+        out = h.run(START)
+        out.pop("financial_until", None)  # monotonic clock
+        results.append(
+            (
+                writer.charge_ahead,
+                writer.protects_charge,
+                _financial_plan_slots(writer.charge_ahead, writer.protects_charge),
+                out,
+            )
+        )
+    assert results[0] == results[1]
+    old = mod.charge_ahead(_fed_rows(kind, protects), START, 86400.0)
+    assert results[0][0] is (kind != "none")
+    assert old is (kind != "none")
+
+
+def test_ac3_on_pv_fed_charge_gains_a_slot_and_hold_not_refused(monkeypatch) -> None:
+    off_w, off_out = _option_run(monkeypatch, False, "pv", False)
+    on_w, on_out = _option_run(monkeypatch, True, "pv", False)
+    assert off_w.charge_ahead is True and on_w.charge_ahead is False
+    assert (
+        _financial_plan_slots(on_w.charge_ahead, on_w.protects_charge)
+        == _financial_plan_slots(off_w.charge_ahead, off_w.protects_charge) + 1
+    )
+    assert off_out == {}  # refused: the last slot is held back
+    assert on_out["financial_target"] == 55.0
+    assert on_out["charge_ahead"] is False
+
+
+def test_ac4_on_grid_fed_charge_keeps_the_slot_held_back(monkeypatch) -> None:
+    off_w, off_out = _option_run(monkeypatch, False, "grid", False)
+    on_w, on_out = _option_run(monkeypatch, True, "grid", False)
+    assert on_w.charge_ahead is True
+    assert _financial_plan_slots(
+        on_w.charge_ahead, on_w.protects_charge
+    ) == _financial_plan_slots(off_w.charge_ahead, off_w.protects_charge)
+    assert on_out == off_out == {}
+
+
+def test_ac5_on_hold_window_ending_at_grid_charge_may_use_the_slots(
+    monkeypatch,
+) -> None:
+    off_w, off_out = _option_run(monkeypatch, False, "grid", True)
+    on_w, on_out = _option_run(monkeypatch, True, "grid", True)
+    assert on_w.protects_charge is True
+    assert _financial_plan_slots(
+        on_w.charge_ahead, on_w.protects_charge
+    ) == _financial_plan_slots(off_w.charge_ahead, off_w.protects_charge)
+    assert on_out == off_out
+    assert on_out["financial_target"] == 55.0
+
+
+def _real_view(kind: str, protects: bool) -> LpPlanView:
+    """A plan view whose single charge quarter is PV-fed or grid-fed.
+
+    The steps carry the flows the planner emits (``import_kwh``, ``pv_kwh``,
+    ``load_kwh``), so ``lp_series_rows`` derives ``import_kw``, ``house_load_kw``
+    and ``pv_kw`` itself.
+    """
+    charge = 0.75
+    load = 0.25
+    pv = 2.0 if kind == "pv" else 0.0
+    imported = max(0.0, load + charge - pv)
+    mid = _plan_step(1) if protects else _plan_step(1, discharge=1.0)
+    charge_step = _plan_step(2, charge=charge)
+    charge_step.import_kwh = imported
+    steps = (_plan_step(0), mid, charge_step, _plan_step(3, discharge=1.0))
+    return LpPlanView(
+        anchor=_NOW,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
+        import_price=(0.2,) * 4,
+        export_price=(0.05,) * 4,
+        load_kwh=(load,) * 4,
+        pv_kwh=(0.0, 0.0, pv, 0.0),
+        soc0_kwh=5.0,
+    )
+
+
+def _real_rows_run(monkeypatch, option, kind, protects):
+    rows = lp_series_rows(_real_view(kind, protects), None, True)
+    h = _Handover(monkeypatch, soc=55.5, rows=rows)
+    h.coord.config.reserve_slot_requires_grid_charge = option
+    writer = BackupReserveWriter()
+    h.coord.backup_reserve = writer
+    h.coord.decision_explanation = SimpleNamespace(benefit_eur=1.0)
+    monkeypatch.setattr(mod, "hold_window_seconds", lambda rows, now: 3600)
+    writer._real.day = _NOW.date().isoformat()
+    writer._real.financial_today = 2
+    out = h.run(_NOW)
+    out.pop("financial_until", None)  # monotonic clock
+    return rows, writer.snapshot(), out
+
+
+def test_real_lp_series_rows_carry_the_flow_fields(monkeypatch) -> None:
+    pv_rows, *_ = _real_rows_run(monkeypatch, False, "pv", False)
+    grid_rows, *_ = _real_rows_run(monkeypatch, False, "grid", False)
+    pv_row, grid_row = pv_rows[2], grid_rows[2]
+    assert pv_row["action"] == grid_row["action"] == "charge"
+    assert pv_row["battery_kw"] == pytest.approx(3.0)
+    assert pv_row["import_kw"] == pytest.approx(0.0)
+    assert pv_row["pv_kw"] == pytest.approx(8.0)
+    assert grid_row["import_kw"] == pytest.approx(4.0)  # house 1.0 + charge 3.0
+
+
+def test_real_rows_pv_fed_charge_on_vs_off_shows_in_the_diagnostics_keys(
+    monkeypatch,
+) -> None:
+    """AC-3 on real ``lp_series_rows`` output, asserted on the P-2641 keys."""
+    _, off, off_out = _real_rows_run(monkeypatch, False, "pv", False)
+    _, on, on_out = _real_rows_run(monkeypatch, True, "pv", False)
+    assert off["financial_charge_ahead"] is True
+    assert on["financial_charge_ahead"] is False
+    assert on["financial_plan_slots"] == off["financial_plan_slots"] + 1
+    assert off_out == {}  # refused: the last slot is held back
+    assert on_out["financial_target"] == 55.0
+
+
+def test_real_rows_grid_fed_charge_on_equals_off_in_the_diagnostics_keys(
+    monkeypatch,
+) -> None:
+    """AC-4 and AC-5 on real rows: a grid-fed charge keeps the OFF behaviour."""
+    for protects in (False, True):
+        _, off, off_out = _real_rows_run(monkeypatch, False, "grid", protects)
+        _, on, on_out = _real_rows_run(monkeypatch, True, "grid", protects)
+        assert on["financial_charge_ahead"] is off["financial_charge_ahead"] is True
+        assert on["financial_protects_charge"] is protects
+        assert on["financial_plan_slots"] == off["financial_plan_slots"]
+        assert on_out == off_out
