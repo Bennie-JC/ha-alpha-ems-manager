@@ -273,7 +273,7 @@ _STOPPED_REASONS: frozenset[str] = frozenset(
 #: changing its mind, and an error is something that needs looking at.
 _ERROR_REASONS: dict[str, str] = {
     EXECUTION_STOP_EXECUTION_ERROR: "Command Failed",
-    EXECUTION_STOP_READBACK_MISMATCH: "Read-back Mismatch",
+    EXECUTION_STOP_READBACK_MISMATCH: "Read-Back Mismatch",
     EXECUTION_STOP_TIMER_NOT_REFRESHED: "Timer Not Refreshed",
     EXECUTION_STOP_DEADMAN_NOT_SHORT: "Short Timer Not Confirmed",
     # **Two reasons the controller has always produced and no map ever named.**

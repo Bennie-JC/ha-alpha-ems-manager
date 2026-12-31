@@ -27290,11 +27290,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Carried to the teardown so the campaign terminal names why it ended,
         # rather than being closed with an anonymous ``None``.
         _boundary = stage_b.get("write_boundary") or {}
-        self._pending_stop_reason = _boundary.get("stop_reason") or (
-            EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION
-            if _boundary.get("source") == "stale_marker_release"
-            else None
-        )
+        _stop_reason = _boundary.get("stop_reason") or None
+        if _stop_reason is None and _boundary.get("source") == "stale_marker_release":
+            _stop_reason = EXECUTION_STOP_TIMER_EXPIRED_NO_EXTENSION
+        self._pending_stop_reason = _stop_reason
         self._pending_stop_authority = (
             DISPATCH_WRITE_STOP_ONLY if degraded else DISPATCH_WRITE_FULL
         )
