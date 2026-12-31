@@ -55,7 +55,11 @@ def test_duplicate_keys_and_descriptions() -> None:
         sensor_module.DESTINATION_SENSOR,
     )
     for d in descriptions:
-        expected = d.key not in sensor_module.DUPLICATE_SENSOR_KEYS
+        # The ten technical sensors of #5322 are disabled by default too.
+        expected = d.key not in sensor_module.DUPLICATE_SENSOR_KEYS and d.key not in {
+            "expected_remaining_load",
+            "ng_solve_time",
+        }
         assert d.entity_registry_enabled_default is expected, d.key
 
 

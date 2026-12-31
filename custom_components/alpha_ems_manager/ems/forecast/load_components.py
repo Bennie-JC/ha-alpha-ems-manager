@@ -444,3 +444,89 @@ def boiler_profile(
     if total <= 0.0:
         return zeros, BOILER_NO_ROLE
     return [max(0.0, v / total) for v in blended], BOILER_OK
+
+
+#: A closed day counts as an airco day above this measured airco energy.
+AIRCO_ACTIVE_KWH = 0.5
+#: Weekday numbers (``date.weekday()``) that count as weekend.
+WEEKEND_FIRST_WEEKDAY = 5
+DRIVER_FLAGS = ("airco_active", "absent", "holiday", "weekend", "heating_day")
+DRIVER_LABEL = (
+    "descriptive split by flag group, not a causal model: a day can sit in "
+    "several groups at once"
+)
+
+
+def driver_flags(drivers: Any) -> dict[str, bool | None]:
+    """The driver flags of one day's ``load_error_drivers`` (None = unknown)."""
+    d = drivers if isinstance(drivers, dict) else {}
+
+    def num(key: str) -> float | None:
+        v = d.get(key)
+        ok = isinstance(v, (int, float)) and not isinstance(v, bool)
+        return float(v) if ok and math.isfinite(v) else None
+
+    airco, temp, weekday = num("airco_kwh"), num("outdoor_mean_c"), num("weekday")
+    return {
+        "airco_active": None if airco is None else airco > AIRCO_ACTIVE_KWH,
+        "absent": d.get("absent") if isinstance(d.get("absent"), bool) else None,
+        "holiday": d.get("holiday") if isinstance(d.get("holiday"), bool) else None,
+        "weekend": None if weekday is None else weekday >= WEEKEND_FIRST_WEEKDAY,
+        "heating_day": None if temp is None else temp < HEATING_BALANCE_C,
+    }
+
+
+def _group(days: list[tuple[float, float]]) -> dict[str, Any]:
+    actual = math.fsum(a for _e, a in days)
+    out: dict[str, Any] = {"days": len(days), "bias_pct": None, "wape_pct": None}
+    if days and actual > 0:
+        out["bias_pct"] = round(100.0 * math.fsum(e for e, _a in days) / actual, 2)
+        out["wape_pct"] = round(100.0 * math.fsum(abs(e) for e, _a in days) / actual, 2)
+    return out
+
+
+def error_by_driver(rows: Sequence[Any], window: int) -> dict[str, Any]:
+    """Load forecast error over the latest ``window`` days, split by driver flag.
+
+    ``rows`` are decision rows (``date`` and ``load_error_drivers``). Per flag:
+    bias % (predicted - actual, relative to actual) and WAPE % of the days where
+    the flag is true and where it is false, plus an ``unknown`` count; the three
+    counts add up to ``days``. Days without ``error_kwh`` or ``actual_kwh`` are
+    not scored and counted in ``unscored_days``. Never raises.
+    """
+    picked = sorted(
+        (r for r in rows if isinstance(r, dict) and isinstance(r.get("date"), str)),
+        key=lambda r: r["date"],
+    )[-max(int(window), 0) :]
+    scored = []
+    unscored = 0
+    for r in picked:
+        d = r.get("load_error_drivers")
+        err = d.get("error_kwh") if isinstance(d, dict) else None
+        act = d.get("actual_kwh") if isinstance(d, dict) else None
+        if all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+            for v in (err, act)
+        ):
+            scored.append((float(err), float(act), driver_flags(d)))
+        else:
+            unscored += 1
+    groups: dict[str, Any] = {}
+    for flag in DRIVER_FLAGS:
+        true_d = [(e, a) for e, a, f in scored if f[flag] is True]
+        false_d = [(e, a) for e, a, f in scored if f[flag] is False]
+        groups[flag] = {
+            "true": _group(true_d),
+            "false": _group(false_d),
+            "unknown_days": len(scored) - len(true_d) - len(false_d),
+        }
+    return {
+        "window_days": int(window),
+        "days": len(scored) + unscored,
+        "unscored_days": unscored,
+        "all": _group([(e, a) for e, a, _f in scored]),
+        "by_driver": groups,
+        "airco_active_kwh": AIRCO_ACTIVE_KWH,
+        "heating_balance_c": HEATING_BALANCE_C,
+        "label": DRIVER_LABEL,
+    }

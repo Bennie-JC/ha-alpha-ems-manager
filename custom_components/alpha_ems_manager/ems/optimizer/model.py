@@ -167,6 +167,13 @@ class Problem:
     # with ``hurdle_eur_kwh`` on grid-charged kWh (the hurdle covers the buying
     # cost, this covers every stored kWh). 0.0 adds nothing.
     hold_threshold_eur_kwh: float = 0.0
+    # True: count the grid-charge margin once. The hold threshold is taken off
+    # per kWh of ``grid_charge`` again (a grid-charged kWh carries the grid
+    # hurdle only; PV charging keeps the threshold) and ``grid_charge`` gets the
+    # per-step upper bounds ``<= charge_ac`` and ``<= import`` (without them its
+    # net cost hurdle - hold is negative and the LP is unbounded). False adds
+    # no row, column or objective term.
+    grid_margin_single_count: bool = False
     # Minimum expected net benefit (EUR) of one planned grid-charge run; read by
     # the bridge's ``solve_joint_gated`` only, never by the LP. 0.0 is off.
     min_charge_net_benefit_eur: float = 0.0
@@ -806,6 +813,8 @@ def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.n
     margin[index["grid_charge"]] = problem.hurdle_eur_kwh
     hold_threshold = np.zeros(total)
     hold_threshold[index["charge_ac"]] = problem.hold_threshold_eur_kwh
+    if problem.grid_margin_single_count:
+        hold_threshold[index["grid_charge"]] -= problem.hold_threshold_eur_kwh
     terminal = np.zeros(total)
     if problem.terminal is not None:
         terminal[index["terminal"]] = -1.0
@@ -904,6 +913,21 @@ def _per_load_costs(
         + float(terms["terminal"] @ x)
     )
     return out
+
+
+def _add_single_count_bounds(h, idx: dict, t: int, ccols: list) -> None:
+    """``grid_charge <= charge_ac`` and ``grid_charge <= import`` for step t.
+
+    Only added with ``Problem.grid_margin_single_count``: the objective patch
+    gives ``grid_charge`` a negative net cost, so it needs upper bounds. The
+    import bound keeps PV-charged energy from being booked as grid charging.
+    """
+    import highspy
+
+    inf = highspy.kHighsInf
+    g = int(idx["grid_charge"][t])
+    h.addRow(-inf, 0.0, 1 + len(ccols), [g, *ccols], [1.0] + [-1.0] * len(ccols))
+    h.addRow(-inf, 0.0, 2, [g, int(idx["import"][t])], [1.0, -1.0])
 
 
 def _add_phase_rows(h, problem: Problem, idx: dict, load_coeffs: list) -> None:
@@ -1542,10 +1566,18 @@ def _solve_once(
                 dcols,
                 [1.0] * len(dcols),
             )
-        if problem.hurdle_eur_kwh > 0 or not step_grid_ok[t] or flagged[t] or recovery:
+        if (
+            problem.hurdle_eur_kwh > 0
+            or problem.grid_margin_single_count
+            or not step_grid_ok[t]
+            or flagged[t]
+            or recovery
+        ):
             # grid_charge >= charge_ac - pv_used (the part PV does not cover)
             cols = [int(idx["grid_charge"][t]), int(idx["pv_used"][t]), *ccols]
             h.addRow(0.0, inf, len(cols), cols, [1.0, 1.0] + [-1.0] * len(ccols))
+        if problem.grid_margin_single_count:
+            _add_single_count_bounds(h, idx, t, ccols)
         if _blocked(problem, t) or problem.battery_export_blocked:
             # export <= pv_used: only PV surplus leaves the house
             h.addRow(

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Mode: off by default (option `learning_skip_external`, advanced options; #5243). With it on, learners and model-error statistics skip a day holding a quarter tagged `external_installation`; off only counts the days in `bias_evidence.external_quarters`. No `DEFAULT_*` changes; the option is new and defaults to off (note it in the release default-change notes).
 - Duplicate sensors are disabled by default (`entity_registry_enabled_default=False`) and, on existing installations, once through the entity registry (`disabled_by=integration`, only when the entry is enabled; a user-disabled entry is untouched and nothing is removed): `sensor.alpha_ems_measured_load_so_far` (use `actual_load_so_far`), `sensor.alpha_ems_economic_value` (use `net_return_after_wear`; the diagnostics `economic_value` key is unchanged) and `sensor.alpha_ems_ng_destination_explanation` (use the EV status sensors). The outage trio and both EV status sensors stay enabled because the dashboard reads them. The one-off marker lives in a new store; `sensor_states` skips these keys (#5314).
 
 ### Fixed

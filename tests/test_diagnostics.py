@@ -7436,12 +7436,13 @@ def test_decision_row_key_set_pins_the_charged_total() -> None:
     from custom_components.alpha_ems_manager.ems.insight import decision_row as dr
 
     assert dr.SCHEMA == 7
-    assert dr.FIELDS[-3:] == (
+    assert dr.FIELDS[-4:] == (
         "battery_charged_total_kwh",
         "gap_counts",
         "error_register",
+        "load_error_drivers",
     )
-    assert len(dr.FIELDS) == len(set(dr.FIELDS)) == 40
+    assert len(dr.FIELDS) == len(set(dr.FIELDS)) == 41
 
 
 def test_start_refused_gap_record_key_set_and_ring_size_are_pinned() -> None:
@@ -7812,3 +7813,35 @@ def test_diagnostics_finance_days_recurring_faults_unmapped_gaps() -> None:
     )
     assert block["recurring_faults"]["unmapped_gaps"] == 3
     assert block["recurring_faults"]["fix_register"] == []
+
+
+async def test_diagnostics_publish_the_load_error_split_by_driver(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """#5127: the real report carries ``quality.error_by_driver`` with values."""
+    coordinator = setup_integration.runtime_data
+
+    def row(day: str, err: float, airco: float) -> dict:
+        return {
+            "date": day,
+            "load_error_drivers": {
+                "error_kwh": err,
+                "actual_kwh": 10.0,
+                "airco_kwh": airco,
+                "weekday": 1,
+                "holiday": False,
+                "absent": False,
+                "outdoor_mean_c": 20.0,
+            },
+        }
+
+    rows = [row("2026-03-01", 4.0, 2.0), row("2026-03-02", -1.0, 0.0)]
+    coordinator.decision_day_store = SimpleNamespace(rows=lambda: rows)
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["forecast_history"]["quality"]["error_by_driver"]
+    assert set(block) == {"7_days", "14_days"}
+    airco = block["7_days"]["by_driver"]["airco_active"]
+    assert airco["true"] == {"days": 1, "bias_pct": 40.0, "wape_pct": 40.0}
+    assert airco["false"]["bias_pct"] == -10.0
+    assert block["14_days"]["days"] == 2
+    assert "causal" in block["7_days"]["label"]

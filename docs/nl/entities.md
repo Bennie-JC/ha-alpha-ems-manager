@@ -31,7 +31,9 @@ je dashboard, dan maak je die zelf in de kaart.
 aan gegevens worden ze `unknown`, niet `unavailable` — `unavailable` zie je alleen als de
 integratie zelf niet geladen is.
 
-**Categorie Diagnostisch.** Deze 14 interne statussensoren staan in de categorie Diagnostisch, dus Home Assistant toont ze in het onderdeel Diagnostisch van de apparaatpagina: `battery_owner`, `campaign_starts_today`, `control_state`, `ng_plan_horizon`, `ng_plan_net_cost`, `ng_solve_time`, `ng_active_strategy`, `ng_fallback_reason`, `emergency_weather_warnings`, `emergency_interruptions`, `emergency_reserve_cost`, `emergency_sources`, `measured_load_so_far`, `expected_remaining_load`. Er wordt niets verwijderd, hernoemd of uitgezet, en standen en attributen blijven gelijk. Een categorie die je zelf in het entiteitenregister instelt, blijft behouden.
+**Categorie Diagnostisch.** Deze 14 interne statussensoren staan in de categorie Diagnostisch, dus Home Assistant toont ze in het onderdeel Diagnostisch van de apparaatpagina: `battery_owner`, `campaign_starts_today`, `control_state`, `ng_plan_horizon`, `ng_plan_net_cost`, `ng_solve_time`, `ng_active_strategy`, `ng_fallback_reason`, `emergency_weather_warnings`, `emergency_interruptions`, `emergency_reserve_cost`, `emergency_sources`, `measured_load_so_far`, `expected_remaining_load`. Er wordt niets verwijderd of hernoemd, en standen en attributen blijven gelijk. Een categorie die je zelf in het entiteitenregister instelt, blijft behouden.
+
+**Standaard uitgeschakeld bij nieuwe installaties (#5322).** Tien van deze technische sensoren worden bij een nieuwe installatie uitgeschakeld aangemaakt: `emergency_weather_warnings`, `emergency_interruptions`, `emergency_reserve_cost`, `emergency_sources`, `measured_load_so_far`, `expected_remaining_load`, `ng_solve_time`, `forecast_error_trend_load`, `forecast_error_trend_pv` en `outage_shadow_decision`. Bestaande installaties houden ze ingeschakeld (Home Assistant past de standaardwaarde alleen toe als een entiteit voor het eerst wordt aangemaakt), en niets leest hun standen, dus dashboard, bewaking en diagnostics merken er niets van. Om er een te zien: Instellingen > Apparaten en diensten > Alpha EMS > entiteiten, zet "uitgeschakelde entiteiten tonen" aan, kies de sensor en schakel hem in.
 
 ---
 
@@ -471,6 +473,8 @@ LP-plan en de geleerde modellen. Geen sensor of dashboardkaart rekent die opnieu
 
 **Stroominvariant.** `expected_house_load_today` (hele dag) = `measured_load_so_far`
 (gemeten, inclusief EV) + `expected_remaining_load` (plan van nu tot middernacht).
+Bij nieuwe installaties staan `measured_load_so_far` en `expected_remaining_load` standaard uitgeschakeld
+(#5322); schakel ze in het entiteitenregister in om de invariant live te zien.
 
 **Definities van het huisverbruik.** Drie sensoren beschrijven het huisverbruik en hebben
 dezelfde scope-attributen (`covers`, `includes`, `excludes`, `flexible_kwh`; de twee
@@ -540,6 +544,8 @@ installatie krijgt de entiteit-id `sensor.alpha_ems_base_load_so_far`.
 Wat het plan van nu tot middernacht nog aan verbruik verwacht; nooit negatief.
 `sensor.alpha_ems_expected_house_load_today` is gelijk aan `measured_load_so_far` plus
 `expected_remaining_load`.
+
+Bij nieuwe installaties standaard uitgeschakeld (#5322), net als `measured_load_so_far`; schakel hem in het entiteitenregister in om hem te zien.
 
 `sensor.alpha_ems_expected_net_import` en `sensor.alpha_ems_expected_net_export` — kWh
 
@@ -721,8 +727,8 @@ nooit `0`.
 | Fallback reason | `sensor.alpha_ems_fallback_reason` | — | `unknown` als er geen terugval is |
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | totaal, reset om lokale middernacht |
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | totaal, reset op de eerste van de maand om lokale middernacht; attributes `wear_basis` (`sealed_per_day+current_rate_open_days`: each sealed day keeps its stored wear, only open days use the current wear rate), `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated): the figure is the saving against a house without a battery, not a cash balance, and `soc_adjust_eur` / `soc_revaluation_eur` are a theoretical stored-energy value |
-| Net return this week | `sensor.alpha_ems_net_return_this_week` | EUR | totaal, reset op maandag om lokale middernacht; het gerealiseerde geld (zonder herwaardering van opgeslagen energie, zelfde definitie als de maandsensor) van de afgesloten dagen van de week plus vandaag; attributen `incomplete_minutes`, `soc_revaluation_eur`, `wear_basis` (`sealed_per_day+open_day_cash`), `baseline` (`house_without_battery`) en `basis` (`sealed_days+open_day`) |
-| Net return this year | `sensor.alpha_ems_net_return_this_year` | EUR | totaal, reset op 1 januari om lokale middernacht; het gerealiseerde geld van de afgesloten dagen van het jaar plus vandaag, dezelfde attributen als de weeksensor; afgesloten dagen ouder dan de bewaartermijn zijn niet beschikbaar, de waarde dekt dan minder dagen |
+| Net return this week | `sensor.alpha_ems_net_return_this_week` | EUR | totaal, reset op maandag om lokale middernacht; het gerealiseerde geld (zonder herwaardering van opgeslagen energie, zelfde definitie als de maandsensor) van de afgesloten dagen van de week plus vandaag; attributen `incomplete_minutes`, `soc_revaluation_eur`, `wear_basis` (`sealed_per_day+open_day_cash`), `baseline` (`house_without_battery`) en `basis` (`sealed_days+open_day`); categorie diagnostisch, standaard ingeschakeld |
+| Net return this year | `sensor.alpha_ems_net_return_this_year` | EUR | totaal, reset op 1 januari om lokale middernacht; het gerealiseerde geld van de afgesloten dagen van het jaar plus vandaag, dezelfde attributen als de weeksensor; afgesloten dagen ouder dan de bewaartermijn zijn niet beschikbaar, de waarde dekt dan minder dagen; categorie diagnostisch, standaard ingeschakeld |
 | Start advice | `sensor.alpha_ems_start_advice` | tijdstip | het geadviseerde starttijdstip van een flexibele last; attributen `end`, `cost_eur`, `saving_eur`; niet beschikbaar zonder advies; alleen aangemaakt als een apparaat de rol uitstelbaar heeft |
 | Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | doorvoer gedeeld door tweemaal de geconfigureerde nominale capaciteit (het plan alleen als terugval); een benadering, geen maat voor batterijgezondheid |
 | Forecastfouttrend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-daagse MAE van de actieve voorspeller; attributen bevatten MAE en bias over 24 u / 7 d / 30 d, de weektrend (max 12 weken) en aantallen; onbekend bij te weinig data. Elke dag wordt met een basislabel opgeslagen (oudere dagen zonder label tellen als `legacy`) en de vensters 24 u / 7 d / 30 d gebruiken alleen dagen op de huidige basis (het label van de nieuwste opgeslagen dag); `days_excluded_other_basis` telt de dagen die uit een venster zijn gelaten. De weeklijst wordt niet gefilterd: weekemmers hebben geen basis, dus ze bevat alle bases. De load- en COP-sensor blijven onbekend met `unavailable_reason` `no_challenger_forecast` tot er een challenger-voorspelling is uitgegeven (`comparison_disabled` als de vergelijking bewust uit staat); de PV-sensor blijft onbekend met `no_pv_forecast_issued` tot er een PV-voorspelling is uitgegeven |

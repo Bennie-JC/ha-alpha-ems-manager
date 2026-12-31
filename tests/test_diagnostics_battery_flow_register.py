@@ -211,6 +211,10 @@ def test_fields_are_documented() -> None:  # AC-8
             "reason_missing",
             "energy_reference_kwh",
             "energy_gap_kwh",
+            "energy_gap_quarters",
+            "energy_gap_other_kwh",
+            "energy_overbooked_kwh",
+            "energy_gap_unreferenced_kwh",
             "energy_coverage_ratio",
             "energy_reference_quarters_unknown",
         ):
@@ -628,4 +632,137 @@ def test_night_plan_equal_with_the_reason_guard() -> None:  # AC-5
         "emergency_floor_kwh",
         "physical_floor_kwh",
     ):
+        assert np.array_equal(getattr(before, name), getattr(after, name)), name
+
+
+GAP_KEYS = (
+    "energy_gap_quarters",
+    "energy_gap_other_kwh",
+    "energy_overbooked_kwh",
+    "energy_gap_unreferenced_kwh",
+)
+
+
+def _identity(block) -> float:
+    return (
+        sum(r["gap_kwh"] for r in block["energy_gap_quarters"])
+        + block["energy_gap_other_kwh"]
+        - block["energy_overbooked_kwh"]
+        + block["energy_gap_unreferenced_kwh"]
+        - block["energy_gap_kwh"]
+    )
+
+
+def test_gap_quarters_carry_reason_and_figures() -> None:  # AC-1
+    data = {
+        "2027-03-12": {
+            "10:00": _entry(1.0, 0.0, reason="unknown_flow,soc_missing"),
+            "10:15": _entry(0.5, 0.0),  # figures, no codes
+        }
+    }
+    history = {
+        "2027-03-12": {"10:00": _hist(2.0), "10:15": _hist(1.0), "10:30": _hist(0.5)}
+    }
+    block = _block(data, history=history)
+    rows = {r["quarter_start"]: r for r in block["energy_gap_quarters"]}
+    assert rows["2027-03-12T09:00:00+00:00"] == {
+        "quarter_start": "2027-03-12T09:00:00+00:00",
+        "reason": "unknown_flow,soc_missing",
+        "reference_kwh": 2.0,
+        "registered_kwh": 1.0,
+        "gap_kwh": 1.0,
+    }
+    assert rows["2027-03-12T09:15:00+00:00"]["reason"] == "unexplained"
+    assert rows["2027-03-12T09:30:00+00:00"]["reason"] == "no_record"
+    assert rows["2027-03-12T09:30:00+00:00"]["registered_kwh"] == 0.0
+    assert abs(_identity(block)) < 2e-4
+
+
+def _big_fixture():
+    """60 gap quarters on 11 March (gaps 0.5..) plus overbooked and unreferenced."""
+    entries = {}
+    history = {}
+    for i in range(60):
+        key = f"{i // 4 + 1:02d}:{i % 4 * 15:02d}"
+        entries[key] = _entry(0.1, 0.0, reason="unknown_flow")
+        # gaps: 0.2 + i*0.01; two ties at the cut (0.3 twice below)
+        history[key] = _hist(0.3 if i in (11, 12) else 0.1 + 0.2 + i * 0.01 + 0.0)
+    # overbooked quarter and a booked quarter without reference
+    entries["20:00"] = _entry(2.0, 0.0)
+    history["20:00"] = _hist(1.0)
+    entries["20:15"] = _entry(0.7, 0.3)
+    return {"2027-03-11": entries}, {"2027-03-11": history}
+
+
+def test_gap_list_is_capped_to_the_largest_sorted_by_time_and_identity_holds() -> None:
+    # AC-2, AC-3, AC-4
+    data, history = _big_fixture()
+    before = _block(data, history=history)
+    block = before
+    rows = block["energy_gap_quarters"]
+    assert len(rows) == 48
+    starts = [r["quarter_start"] for r in rows]
+    assert starts == sorted(starts)
+    kept = {r["gap_kwh"] for r in rows}
+    assert block["energy_gap_other_kwh"] > 0
+    smallest_kept = min(kept)
+    # every non-listed gap is not larger than the smallest listed one
+    assert block["energy_gap_other_kwh"] <= 12 * smallest_kept + 1e-3
+    assert block["energy_overbooked_kwh"] == pytest.approx(1.0)
+    assert block["energy_gap_unreferenced_kwh"] == pytest.approx(-1.0)
+    assert abs(_identity(block)) < 2e-4
+
+
+def test_gap_cap_tie_keeps_the_earliest_quarters() -> None:  # AC-2
+    data = {"2027-03-11": {}}
+    history = {"2027-03-11": {}}
+    for i in range(50):
+        key = f"{i // 4 + 1:02d}:{i % 4 * 15:02d}"
+        data["2027-03-11"][key] = _entry(0.0, 0.0)
+        history["2027-03-11"][key] = _hist(1.0)  # identical gaps
+    block = _block(data, history=history)
+    starts = [r["quarter_start"] for r in block["energy_gap_quarters"]]
+    assert len(starts) == 48
+    assert starts[0] == "2027-03-11T00:00:00+00:00"  # earliest kept on a tie
+    assert starts[-1] == "2027-03-11T11:45:00+00:00"  # keys 13:00 and 13:15 dropped
+    assert block["energy_gap_other_kwh"] == pytest.approx(2.0)
+    assert abs(_identity(block)) < 2e-4
+
+
+def test_unreferenced_and_out_of_range_booking_keeps_gap_and_identity() -> None:
+    # AC-4: booked without reference and outside the expected range
+    data = {
+        "2027-03-12": {
+            "10:00": _entry(1.0, 0.0),
+            "10:15": _entry(0.4, 0.1),  # booked, no reference
+            "13:00": _entry(0.25, 0.0),  # after the last closed quarter
+        },
+    }
+    history = {"2027-03-12": {"10:00": _hist(2.0)}}
+    block = _block(data, history=history)
+    assert block["energy_gap_kwh"] == pytest.approx(2.0 - (1.0 + 0.5 + 0.25))
+    assert block["energy_gap_unreferenced_kwh"] == pytest.approx(-0.75)
+    assert abs(_identity(block)) < 2e-4
+
+
+def test_gap_keys_none_without_reference_with_reasons() -> None:  # AC-5
+    block = _block({"2027-03-12": {"10:00": _entry()}})
+    for key in GAP_KEYS:
+        assert block[key] is None, key
+        assert block["field_reasons"][key] == "no_reference", key
+    zero = _block(
+        {"2027-03-12": {"10:00": _entry()}},
+        history={"2027-03-12": {"10:00": _hist(0.0)}},
+    )
+    for key in GAP_KEYS:
+        assert zero[key] is None
+        assert zero["field_reasons"][key] == "reference_zero"
+
+
+def test_night_plan_equal_with_the_gap_explanation_computed() -> None:  # AC-7
+    before = build_and_solve(_night_problem(0.05))
+    data, history = _big_fixture()
+    assert _block(data, history=history)["energy_gap_quarters"]
+    after = build_and_solve(_night_problem(0.05))
+    for name in ("charge_ac_kwh", "discharge_ac_kwh", "soc_kwh"):
         assert np.array_equal(getattr(before, name), getattr(after, name)), name

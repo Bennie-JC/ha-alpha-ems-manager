@@ -789,6 +789,17 @@ Eerlijke beperking: een terugkijkvenster met minder dan `MIN_OBSERVATIONS_PER_WI
 
 De kwaliteitsteller (`baseline_valid_count`, `baseline_total_kwh`) blijft in beide standen alleen-EV. Er wordt niets naar de omvormer geschreven.
 
+### Externe-installatiekwartieren overslaan (`learning_skip_external`)
+
+**Standaard: uit** (`DEFAULT_LEARNING_SKIP_EXTERNAL = False`). Geavanceerde opties.
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: elke gesloten dag is leerbewijs. Het diagnostiekblok `bias_evidence.external_quarters` telt alleen de dagen en kwartieren die overgeslagen zouden zijn. |
+| **AAN** | Een dag met minstens één kwartier met de tag `external_installation` (verstoord door een herstart, installatie, update of herlaad) wordt door de leerders en de modelfoutstatistieken overgeslagen, en de diagnostiek telt hem. |
+
+Alleen de keuze van het leerbewijs verandert. Er wordt niets naar de omvormer geschreven en het plan blijft ongewijzigd. De gemiste EUR van zulke kwartieren blijft in een eigen `external_installation`-cijfer en zit niet in het totaal van uitvoeringsfouten.
+
 ### Boilertrek gelijk aan de LP (`boiler_draw_lp_consistent`)
 
 **Standaard: aan.** Geavanceerde opties. Een ontbrekende sleutel telt als aan; alleen een expliciete uit herstelt het oude gedrag.
@@ -838,6 +849,17 @@ Uitkomst van de synthetische aan/uit-replay (`scripts/benchmark_cap_rows_replay.
 | **AAN** | Elke geplande laad- en ontlaadrij wordt begrensd op de geleerde limiet (`min(ingesteld, door de bewaker goedgekeurd geleerd)`) van de band van de SoC waarmee dat kwartier naar verwachting begint, per richting (7 kW betekent hooguit 1,75 kWh per kwartier). Het plan wordt opnieuw berekend met de verlaagde grens op de rijen boven hun grens (hooguit 6 rondes); energie boven de grens gaat naar een ander kwartier of vervalt. Mislukt een nieuwe berekening, dan blijft het vorige plan. |
 
 De scalaire limiet bond niet omdat hij één keer wordt gelezen, bij de SoC aan het begin van de planning, en dan voor de hele horizon geldt: een plan dat boven een bandgrens begint houdt de hogere limiet voor kwartieren die in een lagere band vallen. De optie verlaagt alleen vermogen. De reservevloer, de eigen 10 %-afschakeling van de omvormer en de registers worden nooit aangepast.
+
+### Netlaadmarge één keer tellen (`grid_margin_single_count`)
+
+Standaard uit. Elke AC-kWh die de batterij laadt draagt de vasthouddrempel (`battery_hold_threshold_eur_per_kwh`); een van het net geladen kWh draagt daarnaast de netlaaddrempel, dus de marge telt dubbel.
+
+| | |
+|---|---|
+| **UIT** | Het plan is zoals voorheen: een van het net geladen kWh draagt de netlaaddrempel en de vasthouddrempel. Er komt niets bij in het model. |
+| **AAN** | De vasthouddrempel gaat per kWh netladen eraf, zodat een van het net geladen kWh alleen de netlaaddrempel draagt. PV-laden houdt de vasthouddrempel. Het model krijgt ook twee bovengrenzen per kwartier: netladen hooguit het batterijladen en hooguit de netimport; zonder die grenzen is de LP onbegrensd. De ingestelde vasthouddrempel zelf verandert niet, dus de hold-waardepoort blijft werken. |
+
+Een replay van 21-30 december 2026 liet voor 2027 nog geen nettovoordeel zien (meer netladen, meer slijtage), daarom staat de optie uit.
 
 ### Avondhold-meting (`evening_hold_probe`)
 

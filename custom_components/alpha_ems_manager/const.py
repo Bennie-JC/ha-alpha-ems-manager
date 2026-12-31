@@ -6760,6 +6760,11 @@ CONF_HOLIDAY_PERIOD_DAY_TYPE: Final = "holiday_period_day_type"
 DEFAULT_HOLIDAY_PERIOD_DAY_TYPE: Final = False
 CONF_HOLD_VALUE_CUMULATIVE: Final = "hold_value_cumulative"
 DEFAULT_HOLD_VALUE_CUMULATIVE: Final = False
+#: Count the grid-charge margin once: a grid-charged kWh carries the grid-charge
+#: hurdle only, not also the hold threshold (PV charging keeps the threshold).
+#: Off by default.
+CONF_GRID_MARGIN_SINGLE_COUNT: Final = "grid_margin_single_count"
+DEFAULT_GRID_MARGIN_SINGLE_COUNT: Final = False
 #: Reserved for the reserve-slot rule: release the last financial reserve-write
 #: slot when the plan has no grid-fed charge. Off by default; nothing reads it yet.
 CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE: Final = "reserve_slot_requires_grid_charge"
@@ -6791,6 +6796,8 @@ DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO: Final = False
 #: (``planned_over_feasible`` True). Off by default; with it off nothing changes.
 CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS: Final = "learning_skip_infeasible_plan_days"
 DEFAULT_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS: Final = False
+CONF_LEARNING_SKIP_EXTERNAL: Final = "learning_skip_external"
+DEFAULT_LEARNING_SKIP_EXTERNAL: Final = False
 
 
 def clamp_regret_min_coverage(raw: object) -> float:

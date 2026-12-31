@@ -134,6 +134,7 @@ from .ems.forecast.load_components import (
     FALLBACK_NONE,
     HEATING_TOO_FEW_DAYS,
     ComponentBias,
+    error_by_driver,
 )
 from .ems.forecast.load_metric import (
     BASE_BASIS_TEXT,
@@ -1735,6 +1736,16 @@ def _base_basis_block(
     return block
 
 
+def _error_by_driver_report(coordinator: Any) -> dict[str, Any]:
+    """Load error split by driver over 7 d and 14 d (record only, never raises)."""
+    try:
+        store = getattr(coordinator, "decision_day_store", None)
+        rows = store.rows() if store is not None else []
+        return {f"{w}_days": error_by_driver(rows, w) for w in (7, 14)}
+    except Exception:
+        return {"available": False, "reason": "unreadable"}
+
+
 async def _forecast_history_report(
     coordinator: AlphaEmsCoordinator, today: date
 ) -> dict[str, Any]:
@@ -1946,6 +1957,7 @@ async def _forecast_history_report(
             # ``rolling`` keeps its keys and values; this says what it holds.
             "rolling_label": dict(INCLUDING_FLEXIBLE_TEXT),
             "base_basis": base_basis,
+            "error_by_driver": _error_by_driver_report(coordinator),
             f"detail_{deep_window}_days": detail.as_dict(),
             "by_horizon": by_horizon,
             # The two published sensors, reported beside the figures they are
@@ -5190,6 +5202,57 @@ LEGACY_RECORD = "legacy_record"
 UNSPECIFIED_REASON = "unspecified"
 
 
+BATTERY_FLOW_REGISTER_MAX_GAP_QUARTERS = 48
+_GAP_QUARTER_THRESHOLD_KWH = 0.001
+
+
+def _fill_energy_gap_explanation(
+    block: dict[str, Any],
+    ref_quarters: list[tuple[datetime, float, float, list[str], bool]],
+    registered_all: float,
+) -> None:
+    """Explain ``energy_gap_kwh`` per quarter (shadow only, no plan input).
+
+    Identity: sum(listed gap) + other - overbooked + unreferenced == gap.
+    """
+    gaps = [
+        (at, ref, reg, ref - reg, codes, has)
+        for at, ref, reg, codes, has in ref_quarters
+    ]
+    positive = [g for g in gaps if g[3] > _GAP_QUARTER_THRESHOLD_KWH]
+    # Largest gap first, ties earliest quarter; cap, then sort by time.
+    positive.sort(key=lambda g: (-g[3], g[0]))
+    listed = sorted(
+        positive[:BATTERY_FLOW_REGISTER_MAX_GAP_QUARTERS], key=lambda g: g[0]
+    )
+    rows = []
+    for at, ref, reg, gap, codes, has in listed:
+        if not has:
+            reason = "no_record"
+        elif codes:
+            reason = ",".join(dict.fromkeys(codes))
+        else:
+            reason = "unexplained"
+        rows.append(
+            {
+                "quarter_start": at.isoformat(),
+                "reason": reason,
+                "reference_kwh": round(ref, 4),
+                "registered_kwh": round(reg, 4),
+                "gap_kwh": round(gap, 4),
+            }
+        )
+    positive_total = sum(g[3] for g in gaps if g[3] > 0)
+    listed_rounded = sum(row["gap_kwh"] for row in rows)
+    registered_known = sum(g[2] for g in gaps)
+    block["energy_gap_quarters"] = rows
+    block["energy_gap_other_kwh"] = round(positive_total - listed_rounded, 4)
+    block["energy_overbooked_kwh"] = round(-sum(g[3] for g in gaps if g[3] < 0), 4)
+    block["energy_gap_unreferenced_kwh"] = round(
+        -(registered_all - registered_known), 4
+    )
+
+
 def _battery_flow_register_block(
     coordinator: Any, now: datetime | None = None
 ) -> dict[str, Any]:
@@ -5229,6 +5292,11 @@ def _battery_flow_register_block(
         # Energy-weighted coverage against the raw battery (DC) charge.
         "energy_reference_kwh": None,
         "energy_gap_kwh": None,
+        # Explains energy_gap_kwh: listed + other - overbooked + unreferenced.
+        "energy_gap_quarters": None,
+        "energy_gap_other_kwh": None,
+        "energy_overbooked_kwh": None,
+        "energy_gap_unreferenced_kwh": None,
         "energy_coverage_ratio": None,
         "energy_reference_quarters_unknown": None,
         "field_labels": {"loss_dc_kwh": "measured"},
@@ -5249,8 +5317,9 @@ def _battery_flow_register_block(
         totals: dict[str, float | None] = dict.fromkeys(BATTERY_FLOW_REGISTER_FIELDS)
         recorded = 0
         first: datetime | None = None
-        # Per quarter start (UTC): (flows known, loss known, reason codes).
-        seen: dict[datetime, tuple[bool, bool, list[str]]] = {}
+        # Per quarter start (UTC): (flows known, loss known, reason codes,
+        # registered grid + pv kWh, reason codes as stored).
+        seen: dict[datetime, tuple[bool, bool, list[str], float, list[str]]] = {}
         # Raw battery charge reference per quarter start (UTC), same day pass.
         reference: dict[datetime, float] = {}
         # Per local day with an entry: [grid, pv, recorded, loss recorded].
@@ -5294,6 +5363,7 @@ def _battery_flow_register_block(
                     first = start
                 acc = day_acc.setdefault(day, [None, None, 0, 0])
                 known = False
+                registered_q = 0.0
                 for name in BATTERY_FLOW_REGISTER_FIELDS:
                     value = entry.get(name)
                     if (
@@ -5306,6 +5376,7 @@ def _battery_flow_register_block(
                         known = True
                         if name in ("grid_charge_kwh", "pv_charge_kwh"):
                             slot = 0 if name == "grid_charge_kwh" else 1
+                            registered_q += float(value)
                             acc[slot] = (acc[slot] or 0.0) + float(value)
                 recorded += known
                 acc[2] += known
@@ -5325,10 +5396,17 @@ def _battery_flow_register_block(
                     if isinstance(raw_reason, str)
                     else []
                 )
+                stored_codes = list(codes)
                 if not codes:
                     legacy = "schema" not in entry and "loss_dc_kwh" not in entry
                     codes = [LEGACY_RECORD if legacy else UNSPECIFIED_REASON]
-                seen[start.astimezone(UTC)] = (known, bool(loss_known), codes)
+                seen[start.astimezone(UTC)] = (
+                    known,
+                    bool(loss_known),
+                    codes,
+                    registered_q,
+                    stored_codes,
+                )
             day += timedelta(days=1)
         if first is None:
             block["reason"] = "no_quarters"
@@ -5338,6 +5416,10 @@ def _battery_flow_register_block(
                     *BATTERY_FLOW_REGISTER_FIELDS,
                     "loss_dc_kwh",
                     "energy_gap_kwh",
+                    "energy_gap_quarters",
+                    "energy_gap_other_kwh",
+                    "energy_overbooked_kwh",
+                    "energy_gap_unreferenced_kwh",
                     "energy_coverage_ratio",
                 ),
                 "no_quarters",
@@ -5359,9 +5441,13 @@ def _battery_flow_register_block(
         ref_total = 0.0
         ref_known = 0
         gap_rows: list[dict[str, Any]] = []
+        # Reference-known expected quarters: (at, reference, registered, codes, stored).
+        ref_quarters: list[tuple[datetime, float, float, list[str], bool]] = []
         for index in range(expected):
             at = start_utc + index * _QUARTER
-            known, loss_known, codes = seen.get(at, (False, False, ["no_record"]))
+            known, loss_known, codes, registered_q, stored = seen.get(
+                at, (False, False, ["no_record"], 0.0, [])
+            )
             if not known:
                 unrecorded_quarters += 1
                 for code in dict.fromkeys(codes):
@@ -5372,6 +5458,9 @@ def _battery_flow_register_block(
             if at in reference:
                 ref_total += reference[at]
                 ref_known += 1
+                ref_quarters.append(
+                    (at, reference[at], registered_q, stored, at in seen)
+                )
             if not known or not loss_known:
                 gap_rows.append(
                     {
@@ -5430,9 +5519,17 @@ def _battery_flow_register_block(
             )
             block["energy_reference_kwh"] = round(ref_total, 4)
             block["energy_gap_kwh"] = round(ref_total - registered, 4)
+            _fill_energy_gap_explanation(block, ref_quarters, registered)
             block["energy_coverage_ratio"] = round(registered / ref_total, 4)
         else:
-            for name in ("energy_gap_kwh", "energy_coverage_ratio"):
+            for name in (
+                "energy_gap_kwh",
+                "energy_gap_quarters",
+                "energy_gap_other_kwh",
+                "energy_overbooked_kwh",
+                "energy_gap_unreferenced_kwh",
+                "energy_coverage_ratio",
+            ):
                 block["field_reasons"][name] = (
                     "no_reference" if not ref_known else "reference_zero"
                 )

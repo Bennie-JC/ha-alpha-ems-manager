@@ -3829,6 +3829,8 @@ def snapshot_from_refresh(
         battery_hold_threshold_eur_per_kwh=getattr(
             cfg, "battery_hold_threshold_eur_per_kwh", 0.0
         ),
+        grid_margin_single_count=getattr(cfg, "grid_margin_single_count", False)
+        is True,
         export_uncertainty_cap_eur_per_kwh=getattr(
             cfg, "export_uncertainty_cap_eur_per_kwh", 0.0
         ),
