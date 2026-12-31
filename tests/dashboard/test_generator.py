@@ -58,7 +58,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5062: reserve lines show the inverter read-back.
 #: Updated for #5192: the net-return card is markdown with window and days.
 #: Updated for #5313: the payback row also takes the reason branch on status.
-FULL_HASH = "92b1a49ce6227af42565f81d69d8af206c7c4471ed92290ad001307ad51f249a"
+FULL_HASH = "1b324fc8629a657cb6415d0285825ccee4d6c6f4fe88cbf05f7e624d1adace56"
 
 
 class _Entry:
