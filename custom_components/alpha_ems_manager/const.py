@@ -6773,6 +6773,8 @@ CONF_HOLIDAY_PERIOD_DAY_TYPE: Final = "holiday_period_day_type"
 DEFAULT_HOLIDAY_PERIOD_DAY_TYPE: Final = False
 CONF_HOLD_VALUE_CUMULATIVE: Final = "hold_value_cumulative"
 DEFAULT_HOLD_VALUE_CUMULATIVE: Final = False
+CONF_FINANCIAL_HOLD_HYSTERESIS: Final = "financial_hold_hysteresis"
+DEFAULT_FINANCIAL_HOLD_HYSTERESIS: Final = True
 #: Count the grid-charge margin once: a grid-charged kWh carries the grid-charge
 #: hurdle only, not also the hold threshold (PV charging keeps the threshold).
 #: Off by default.
