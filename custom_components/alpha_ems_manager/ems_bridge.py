@@ -351,6 +351,9 @@ class BridgeSnapshot:
     # EUR per AC kWh stored for later; reaches ``Problem.hold_threshold_eur_kwh``.
     # 0.0 here (fixtures, fakes); the live option defaults to 0.02 in const.py.
     battery_hold_threshold_eur_per_kwh: float = 0.0
+    # True: a grid-charged kWh carries the grid hurdle only, not also the hold
+    # threshold; reaches ``Problem.grid_margin_single_count``. Default off.
+    grid_margin_single_count: bool = False
     # Cap of the forecast-uncertainty export margin (EUR per exported AC kWh);
     # 0 disables it. Only ever part of ``Problem.export_margin_eur_kwh``.
     export_uncertainty_cap_eur_per_kwh: float = 0.0
@@ -1193,6 +1196,7 @@ def _make_problem(
         ),
         export_margin_eur_kwh=_step_export_margin(snap, steps, export_margin),
         hold_threshold_eur_kwh=_non_negative(snap.battery_hold_threshold_eur_per_kwh),
+        grid_margin_single_count=snap.grid_margin_single_count is True,
         allow_grid_charging=snap.allow_grid_charging,
         block_arbitrage=block_all,
         block_arbitrage_steps=block_steps,
@@ -2186,6 +2190,7 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
             DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
         ),
         battery_hold_threshold_eur_per_kwh=c("battery_hold_threshold_eur_per_kwh", 0.0),
+        grid_margin_single_count=c("grid_margin_single_count", False) is True,
         export_uncertainty_cap_eur_per_kwh=c("export_uncertainty_cap_eur_per_kwh", 0.0),
         plan_quarter_start_soc_anchor=c("plan_quarter_start_soc_anchor", False) is True,
         quarter_start_soc_kwh=_quarter_start_soc_kwh(

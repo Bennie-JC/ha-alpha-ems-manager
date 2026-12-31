@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pytest
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
-from homeassistant.const import CURRENCY_EURO
+from homeassistant.const import CURRENCY_EURO, EntityCategory
 
 from custom_components.alpha_ems_manager.ems.insight.snapshot import InsightSnapshot
 from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
@@ -194,6 +194,8 @@ def test_sensor_shape_state_and_attributes(key: str, field: str) -> None:
     assert desc.native_unit_of_measurement == CURRENCY_EURO
     assert desc.device_class == SensorDeviceClass.MONETARY
     assert desc.state_class == SensorStateClass.TOTAL
+    assert desc.entity_category == EntityCategory.DIAGNOSTIC
+    assert desc.entity_registry_enabled_default is not False
     assert sensor.native_value == 2.5
     assert sensor.last_reset == reset
     attrs = sensor.extra_state_attributes

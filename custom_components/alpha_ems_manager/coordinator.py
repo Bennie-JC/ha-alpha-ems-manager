@@ -261,6 +261,7 @@ from .const import (
     CONF_GRID_CONNECTION_A_PER_PHASE,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_GRID_IMPORT_ENERGY_ENTITY,
+    CONF_GRID_MARGIN_SINGLE_COUNT,
     CONF_GRID_POWER_ALT_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
@@ -395,6 +396,7 @@ from .const import (
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
+    DEFAULT_GRID_MARGIN_SINGLE_COUNT,
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_HOLD_VALUE_CUMULATIVE,
     DEFAULT_HOLD_VALUE_WORTHY,
@@ -2551,6 +2553,8 @@ class SourceConfig:
     hold_value_worthy: bool = False
     #: Cumulative hold run value drives the gate and worthy test (default off).
     hold_value_cumulative: bool = False
+    #: Count the grid-charge margin once in the LP (default off).
+    grid_margin_single_count: bool = False
     #: Reserve-slot rule needs a grid-fed charge (default off; not read yet).
     reserve_slot_requires_grid_charge: bool = False
     #: Year-end period 24-12 to 1-1 as its own forecast day type (default off).
@@ -2869,6 +2873,9 @@ class SourceConfig:
             ),
             hold_value_cumulative=bool(
                 value(CONF_HOLD_VALUE_CUMULATIVE, DEFAULT_HOLD_VALUE_CUMULATIVE)
+            ),
+            grid_margin_single_count=bool(
+                value(CONF_GRID_MARGIN_SINGLE_COUNT, DEFAULT_GRID_MARGIN_SINGLE_COUNT)
             ),
             reserve_slot_requires_grid_charge=bool(
                 value(

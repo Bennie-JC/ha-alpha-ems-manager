@@ -791,6 +791,17 @@ The inverter's own 10 % discharge cutoff and the inverter registers are never ch
 
 The record-quality counters (`baseline_valid_count`, `baseline_total_kwh`) stay EV-only in both states. Nothing is written to the inverter.
 
+### Skip external-installation quarters (`learning_skip_external`)
+
+**Default: off** (`DEFAULT_LEARNING_SKIP_EXTERNAL = False`). Advanced options.
+
+| | |
+|---|---|
+| **OFF** | As before: every closed day is learning evidence. The `bias_evidence.external_quarters` diagnostics block only counts the days and quarters that would have been skipped. |
+| **ON** | A day holding at least one quarter tagged `external_installation` (disrupted by a restart, install, update or reload) is skipped by the learners and by the model-error statistics, and the diagnostics count it. |
+
+Only the choice of learning evidence changes. Nothing is written to the inverter and the plan is untouched. The missed EUR of such quarters stays in its own `external_installation` figure and is not part of the execution-fault total.
+
 ### Year-end period as its own day type (`holiday_period_day_type`)
 
 **Default: off** (`DEFAULT_HOLIDAY_PERIOD_DAY_TYPE = False`). Advanced options.
@@ -851,6 +862,17 @@ Result of the synthetic on/off replay (`scripts/benchmark_cap_rows_replay.py`, i
 | **ON** | Every planned charge and discharge row is capped on the learned limit (`min(configured, guard-approved learned)`) of the band of the SoC that quarter is expected to start at, per direction (7 kW means at most 1.75 kWh per quarter). The plan is solved again with the lowered bound on the rows above their cap (6 rounds at most); energy above the cap moves to another quarter or lapses. A failed re-solve keeps the previous plan. |
 
 The scalar limit did not bind because it is read once, at the SoC at planning start, and then holds for the whole horizon: a plan that starts above a band edge keeps the higher limit for quarters that fall into a lower band. The option only lowers power. The reserve floor, the inverter's own 10 % discharge cutoff and the registers are never touched.
+
+### Count the grid-charge margin once (`grid_margin_single_count`)
+
+Default off. Every AC kWh the battery charges carries the hold threshold (`battery_hold_threshold_eur_per_kwh`); a grid-charged kWh also carries the grid-charge hurdle, so its margin is counted twice.
+
+| | |
+|---|---|
+| **OFF** | The plan is as before: a grid-charged kWh carries the hurdle and the hold threshold. Nothing is added to the model. |
+| **ON** | The hold threshold is taken off per kWh of grid charging, so a grid-charged kWh carries the hurdle only. PV charging keeps the hold threshold. The model also gets two upper bounds per quarter, grid charge at most the battery charge and at most the grid import; without them the LP would be unbounded. The configured hold threshold itself is unchanged, so the hold-value gate keeps working. |
+
+A replay of 21-30 December 2026 showed no net benefit for 2027 yet (more grid charging, more wear), which is why it stays off.
 
 ### Evening hold probe (`evening_hold_probe`)
 

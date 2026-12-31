@@ -18,7 +18,9 @@ from homeassistant.util import dt as dt_util
 from ..battery_history import samples_from_records, select_consistent_days
 from ..const import (
     CONF_EMERGENCY_CRITICAL_LOAD_KW,
+    CONF_LEARNING_SKIP_EXTERNAL,
     CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
+    DEFAULT_LEARNING_SKIP_EXTERNAL,
     DEFAULT_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
     EMS_STORE_DATA_KEY,
     MAX_BATTERY_POWER_KW,
@@ -87,6 +89,7 @@ from ..ems.insight.counter_side import (
     ac_round_trip,
     classify_counter_side,
 )
+from ..ems.insight.day_history import is_external
 from ..ems_bridge import entry_options
 from ..ems_history import (
     ALIGNMENT_BUFFER_CAP,
@@ -613,6 +616,7 @@ def bias_evidence_block(coord: Any, *, flex: bool) -> dict[str, Any]:
         "sign_convention": BIAS_SIGN_CONVENTION,
         "days": [dict(r) for r in rows],
         "applied": False,
+        "external_quarters": external_skip_block(coord),
     }
     if flex:
         block["status"] = "not_applied_by_design"
@@ -670,6 +674,76 @@ def plan_infeasible_day_skipped(coord: Any, day: date) -> bool:
         return False
 
 
+EXTERNAL_COUNT_RETENTION = 30
+
+
+def external_quarter_count(coord: Any, day: date) -> int:
+    """Number of tagged quarters in the stored execution of ``day``.
+
+    Reads ``evidence_store`` (section ``execution``); never raises, 0 when unknown.
+    """
+    try:
+        store = getattr(coord, "evidence_store", None)
+        record = None if store is None else store.get_day(day.isoformat())
+        section = record.get("execution") if isinstance(record, Mapping) else None
+        quarters = section.get("quarters") if isinstance(section, Mapping) else None
+        if not isinstance(quarters, Mapping):
+            return 0
+        return sum(1 for q in quarters.values() if is_external(q))
+    except Exception as err:
+        _LOGGER.debug("EMS external-quarter count unreadable (%s)", err)
+        return 0
+
+
+def external_day_skipped(coord: Any, day: date) -> bool:
+    """Whether the learners and error statistics must skip ``day``.
+
+    The learners work on whole days, so a day holding at least one tagged quarter
+    is the unit that is skipped. True only with ``learning_skip_external`` on
+    (default off). With the option off the day is only counted as one that would
+    have been skipped (``external_skip_block``); nothing else changes. Never raises.
+    """
+    try:
+        count = external_quarter_count(coord, day)
+        if count <= 0:
+            return False
+        on = bool(
+            entry_options(coord).get(
+                CONF_LEARNING_SKIP_EXTERNAL, DEFAULT_LEARNING_SKIP_EXTERNAL
+            )
+        )
+        days = getattr(coord, "learning_external_days", None)
+        if not isinstance(days, dict):
+            days = coord.learning_external_days = {}
+        days[day.isoformat()] = count
+        for key in sorted(days)[:-EXTERNAL_COUNT_RETENTION]:
+            del days[key]
+        return on
+    except Exception as err:
+        _LOGGER.debug("EMS external-quarter gate unreadable (%s)", err)
+        return False
+
+
+def external_skip_block(coord: Any) -> dict[str, Any]:
+    """Diagnostics: days and quarters skipped (option on) or that would be (off)."""
+    try:
+        on = bool(
+            entry_options(coord).get(
+                CONF_LEARNING_SKIP_EXTERNAL, DEFAULT_LEARNING_SKIP_EXTERNAL
+            )
+        )
+    except Exception:
+        on = False
+    days = getattr(coord, "learning_external_days", None)
+    days = days if isinstance(days, dict) else {}
+    return {
+        "enabled": on,
+        "mode": "skipped" if on else "shadow_would_skip",
+        "days": len(days),
+        "quarters": sum(int(v) for v in days.values()),
+    }
+
+
 def _collect_flex_evidence(coord: Any, day: date) -> None:
     """Record the evidence row of one closed flex-route day; never raises.
 
@@ -681,7 +755,7 @@ def _collect_flex_evidence(coord: Any, day: date) -> None:
         key = day.isoformat()
         if any(r.get("day") == key for r in rows):
             return
-        if plan_infeasible_day_skipped(coord, day):
+        if plan_infeasible_day_skipped(coord, day) or external_day_skipped(coord, day):
             return
         evidence = getattr(coord, "evidence_store", None)
         record = None if evidence is None else evidence.get_day(key)
@@ -844,9 +918,9 @@ def _advance_bias(coord: Any, completed: date, quantities: tuple[str, ...]) -> N
     try:
         evidence = getattr(coord, "evidence_store", None)
         record = None if evidence is None else evidence.get_day(day.isoformat())
-        eligible = forecast_day_eligible(
-            (record or {}).get("regret")
-        ) and not plan_infeasible_day_skipped(coord, day)
+        eligible = forecast_day_eligible((record or {}).get("regret")) and not (
+            plan_infeasible_day_skipped(coord, day) or external_day_skipped(coord, day)
+        )
     except Exception as err:
         _LOGGER.debug("EMS bias gate unreadable (%s)", err)
     update_bias_correction(coord, day, eligible, quantities)
@@ -1465,7 +1539,9 @@ def _add_trend_quarter(
         if acc is not None and acc.day < day:
             completed = True
             try:
-                if acc.split or split:
+                if external_day_skipped(coord, acc.day):
+                    recorded = False
+                elif acc.split or split:
                     recorded = record_trend_split(
                         error_trend(coord), acc, basis=CHAMPION_BASIS_TAG
                     )
@@ -1517,10 +1593,14 @@ def _score_quarter(
     completed = False
     if acc is None or acc.day != day:
         if acc is not None and acc.day < day:
-            learned = advance_gate(learned, acc)
+            skip_external = external_day_skipped(coord, acc.day)
+            if not skip_external:
+                learned = advance_gate(learned, acc)
             completed = True
             try:
-                if record_trend(error_trend(coord), acc, basis=CHAMPION_BASIS_TAG):
+                if not skip_external and record_trend(
+                    error_trend(coord), acc, basis=CHAMPION_BASIS_TAG
+                ):
                     coord.forecast_error_trend.set_active("load", LOAD_CHAMPION_ID)
                     persist_error_trend(coord)
                 _advance_bias(coord, acc.day, ("load",))
@@ -1694,6 +1774,8 @@ def _record_pv_trend(coord: Any, closed: list[tuple[Any, list[float], list[float
         trend = error_trend(coord)
         recorded = False
         for day, actual, forecast in closed:
+            if external_day_skipped(coord, day):
+                continue
             point = tuple(forecast)
             series = ForecastSeries(_EPOCH, _EPOCH, 15, point, point, point)
             recorded |= trend.record("pv", PV_CORRECTION_ID, day, score(series, actual))

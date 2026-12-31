@@ -171,6 +171,7 @@ from .const import (
     CONF_GRID_CONNECTION_A_PER_PHASE,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_GRID_IMPORT_ENERGY_ENTITY,
+    CONF_GRID_MARGIN_SINGLE_COUNT,
     CONF_GRID_POWER_ALT_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
@@ -188,6 +189,7 @@ from .const import (
     CONF_INVERTER_GUARDS_RESERVE,
     CONF_INVERTER_MODEL,
     CONF_LEARNED_BASE_SUBTRACT_AIRCO,
+    CONF_LEARNING_SKIP_EXTERNAL,
     CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
     CONF_MANAGED_BACKUP_RESERVE,
     CONF_MARGINAL_WEAR_FLOOR,
@@ -324,6 +326,7 @@ from .const import (
     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
+    DEFAULT_GRID_MARGIN_SINGLE_COUNT,
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_HOLD_VALUE_CUMULATIVE,
     DEFAULT_HOLD_VALUE_WORTHY,
@@ -334,6 +337,7 @@ from .const import (
     DEFAULT_INVERTER_GUARDS_RESERVE,
     DEFAULT_INVERTER_MODEL,
     DEFAULT_LEARNED_BASE_SUBTRACT_AIRCO,
+    DEFAULT_LEARNING_SKIP_EXTERNAL,
     DEFAULT_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
     DEFAULT_MANAGED_BACKUP_RESERVE,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
@@ -4830,6 +4834,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_GRID_MARGIN_SINGLE_COUNT,
+                    default=bool(
+                        current(
+                            CONF_GRID_MARGIN_SINGLE_COUNT,
+                            DEFAULT_GRID_MARGIN_SINGLE_COUNT,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
                     default=bool(
                         current(
@@ -4987,6 +5000,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         )
                     ),
                 ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_LEARNING_SKIP_EXTERNAL,
+                    default=bool(
+                        current(
+                            CONF_LEARNING_SKIP_EXTERNAL,
+                            DEFAULT_LEARNING_SKIP_EXTERNAL,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
             }
         )
         schema = vol.Schema({**schema.schema, **meters.schema, **probe.schema})
@@ -5047,6 +5069,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_HOLD_VALUE_CUMULATIVE in user_input:
                     merged[CONF_HOLD_VALUE_CUMULATIVE] = bool(
                         user_input[CONF_HOLD_VALUE_CUMULATIVE]
+                    )
+                if CONF_GRID_MARGIN_SINGLE_COUNT in user_input:
+                    merged[CONF_GRID_MARGIN_SINGLE_COUNT] = bool(
+                        user_input[CONF_GRID_MARGIN_SINGLE_COUNT]
                     )
                 if CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE in user_input:
                     merged[CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE] = bool(
@@ -5111,6 +5137,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS in user_input:
                     merged[CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS] = bool(
                         user_input[CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS]
+                    )
+                if CONF_LEARNING_SKIP_EXTERNAL in user_input:
+                    merged[CONF_LEARNING_SKIP_EXTERNAL] = bool(
+                        user_input[CONF_LEARNING_SKIP_EXTERNAL]
                     )
                 if CONF_PRICE_RETENTION_DAYS in user_input:
                     merged[CONF_PRICE_RETENTION_DAYS] = int(
