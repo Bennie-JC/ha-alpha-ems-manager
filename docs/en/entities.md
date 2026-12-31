@@ -32,9 +32,11 @@ where Home Assistant renders a state. You can rename any entity in the UI.
 unit is your Home Assistant currency (the same rule as the price sensors). The values
 are not converted.
 
-**3. Everything is a primary entity.** There are no diagnostic entities. And with no data
+**3. Nearly everything is a primary entity** (the exceptions are listed below). And with no data
 they read `unknown`, not `unavailable` — you only see `unavailable` when the integration
 itself is not loaded.
+
+**Diagnostic category.** These 14 internal status sensors are in the Diagnostic category, so Home Assistant lists them in the Diagnostic section of the device page: `battery_owner`, `campaign_starts_today`, `control_state`, `ng_plan_horizon`, `ng_plan_net_cost`, `ng_solve_time`, `ng_active_strategy`, `ng_fallback_reason`, `emergency_weather_warnings`, `emergency_interruptions`, `emergency_reserve_cost`, `emergency_sources`, `measured_load_so_far`, `expected_remaining_load`. Nothing is removed, renamed or disabled, and states and attributes are unchanged. A category you set yourself in the entity registry is kept.
 
 ---
 
