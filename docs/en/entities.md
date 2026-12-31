@@ -36,7 +36,9 @@ are not converted.
 they read `unknown`, not `unavailable` — you only see `unavailable` when the integration
 itself is not loaded.
 
-**Diagnostic category.** These 14 internal status sensors are in the Diagnostic category, so Home Assistant lists them in the Diagnostic section of the device page: `battery_owner`, `campaign_starts_today`, `control_state`, `ng_plan_horizon`, `ng_plan_net_cost`, `ng_solve_time`, `ng_active_strategy`, `ng_fallback_reason`, `emergency_weather_warnings`, `emergency_interruptions`, `emergency_reserve_cost`, `emergency_sources`, `measured_load_so_far`, `expected_remaining_load`. Nothing is removed, renamed or disabled, and states and attributes are unchanged. A category you set yourself in the entity registry is kept.
+**Diagnostic category.** These 14 internal status sensors are in the Diagnostic category, so Home Assistant lists them in the Diagnostic section of the device page: `battery_owner`, `campaign_starts_today`, `control_state`, `ng_plan_horizon`, `ng_plan_net_cost`, `ng_solve_time`, `ng_active_strategy`, `ng_fallback_reason`, `emergency_weather_warnings`, `emergency_interruptions`, `emergency_reserve_cost`, `emergency_sources`, `measured_load_so_far`, `expected_remaining_load`. Nothing is removed or renamed, and states and attributes are unchanged. A category you set yourself in the entity registry is kept.
+
+**Disabled by default on new installs (#5322).** Ten of these technical sensors are created disabled on a new install: `emergency_weather_warnings`, `emergency_interruptions`, `emergency_reserve_cost`, `emergency_sources`, `measured_load_so_far`, `expected_remaining_load`, `ng_solve_time`, `forecast_error_trend_load`, `forecast_error_trend_pv` and `outage_shadow_decision`. Existing installs keep them enabled (Home Assistant applies the default only when an entity is first created), and nothing reads their states, so the dashboard, monitoring and diagnostics are unaffected. To see one, open Settings > Devices & services > Alpha EMS > entities, turn on "show disabled entities", select the sensor and enable it.
 
 ---
 
@@ -479,6 +481,8 @@ LP plan and the learned models. No sensor or dashboard card recomputes it.
 
 **Load-flow invariant.** `expected_house_load_today` (whole day) = `measured_load_so_far`
 (measured, EV included) + `expected_remaining_load` (plan from now to midnight).
+On new installs `measured_load_so_far` and `expected_remaining_load` are disabled by default
+(#5322); enable them in the entity registry to see the invariant live.
 
 **House load definitions.** Three sensors describe the house load and carry the same
 scope attributes (`covers`, `includes`, `excludes`, `flexible_kwh`; the two total sensors
@@ -547,6 +551,8 @@ installation gets the entity id `sensor.alpha_ems_base_load_so_far`.
 What the plan still expects from now to midnight; never negative.
 `sensor.alpha_ems_expected_house_load_today` equals `measured_load_so_far` plus
 `expected_remaining_load`.
+
+Disabled by default on new installs (#5322), like `measured_load_so_far`; enable it in the entity registry to see it.
 
 `sensor.alpha_ems_expected_net_import` and `sensor.alpha_ems_expected_net_export` — kWh
 
@@ -740,8 +746,8 @@ latest insight snapshot and are `unknown` until one exists; an unknown value is 
 | Fallback reason | `sensor.alpha_ems_fallback_reason` | — | `unknown` when there is no fallback |
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | total, resets at local midnight |
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | total, resets on the first of the month at local midnight; attributes `wear_basis` (`sealed_per_day+current_rate_open_days`: each sealed day keeps its stored wear, only open days use the current wear rate), `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated): the figure is the saving against a house without a battery, not a cash balance, and `soc_adjust_eur` / `soc_revaluation_eur` are a theoretical stored-energy value |
-| Net return this week | `sensor.alpha_ems_net_return_this_week` | EUR | total, resets on Monday at local midnight; the realised cash (no stored-energy revaluation, same definition as the month sensor) of the sealed days of the week plus today; attributes `incomplete_minutes`, `soc_revaluation_eur`, `wear_basis` (`sealed_per_day+open_day_cash`), `baseline` (`house_without_battery`) and `basis` (`sealed_days+open_day`) |
-| Net return this year | `sensor.alpha_ems_net_return_this_year` | EUR | total, resets on 1 January at local midnight; the realised cash of the sealed days of the year plus today, same attributes as the week sensor; sealed days older than the retention limit are not available, so the figure then covers fewer days |
+| Net return this week | `sensor.alpha_ems_net_return_this_week` | EUR | total, resets on Monday at local midnight; the realised cash (no stored-energy revaluation, same definition as the month sensor) of the sealed days of the week plus today; attributes `incomplete_minutes`, `soc_revaluation_eur`, `wear_basis` (`sealed_per_day+open_day_cash`), `baseline` (`house_without_battery`) and `basis` (`sealed_days+open_day`); diagnostic category, enabled by default |
+| Net return this year | `sensor.alpha_ems_net_return_this_year` | EUR | total, resets on 1 January at local midnight; the realised cash of the sealed days of the year plus today, same attributes as the week sensor; sealed days older than the retention limit are not available, so the figure then covers fewer days; diagnostic category, enabled by default |
 | Start advice | `sensor.alpha_ems_start_advice` | timestamp | the advised start of a flexible load; attributes `end`, `cost_eur`, `saving_eur`; unavailable without advice; created only when a device has the deferrable role |
 | Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | throughput divided by twice the configured nominal capacity (the plan only as fallback); a proxy, not a battery-health measure |
 | Forecast error trend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-day MAE of the active forecaster; attributes hold 24 h / 7 d / 30 d MAE and bias, the weekly trend (max 12 weeks) and sample counts; unknown with too little data. Each day is stored with a basis tag (untagged older days count as `legacy`) and the 24 h / 7 d / 30 d windows use only days on the current basis (the tag of the newest stored day); `days_excluded_other_basis` counts the days left out of a window. The weekly list is not filtered: week buckets carry no basis, so it keeps all bases. The load and COP sensors stay unknown with `unavailable_reason` `no_challenger_forecast` until a challenger forecast is issued (`comparison_disabled` when the comparison is off by design); the PV sensor stays unknown with `no_pv_forecast_issued` until a PV forecast is issued |

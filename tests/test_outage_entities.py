@@ -8,8 +8,10 @@ from datetime import UTC, datetime
 import pytest
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from custom_components.alpha_ems_manager import sensor as sensor_module
+from custom_components.alpha_ems_manager.const import DOMAIN
 from custom_components.alpha_ems_manager.ems.outage.plan import Plan, PlannedAction
 from custom_components.alpha_ems_manager.ems_runtime.outage_shadow import (
     OutageShadow,
@@ -30,6 +32,14 @@ async def test_shadow_sensor_absent_without_outage_management(
 async def test_shadow_sensor_exists_when_configured_and_hides_ids(
     hass: HomeAssistant, setup_integration: ConfigEntry
 ) -> None:
+    # The sensor is disabled by default on new installs (#5322): enable it.
+    er.async_get(hass).async_get_or_create(
+        "sensor",
+        DOMAIN,
+        f"{setup_integration.entry_id}_outage_shadow_decision",
+        config_entry=setup_integration,
+        suggested_object_id="alpha_ems_outage_shadow_decision",
+    )
     hass.config_entries.async_update_entry(
         setup_integration,
         options={

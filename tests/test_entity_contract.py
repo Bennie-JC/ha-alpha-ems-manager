@@ -418,9 +418,9 @@ def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
         assert entry.unit_of_measurement == "kWh"
         assert entry.original_device_class is None
         assert entry.entity_category == "diagnostic"
-        state = hass.states.get(entity_id)
-        assert state is not None
-        assert state.attributes.get("state_class") == "measurement"
+        # Load and PV trend sensors are disabled by default (#5322).
+        assert entry.disabled_by == er.RegistryEntryDisabler.INTEGRATION
+        assert hass.states.get(entity_id) is None
 
 
 #: Forecast error trend sensors (#910): load and PV; COP only with airco planning.
@@ -873,12 +873,14 @@ NG_CONTRACT: dict[str, dict[str, object]] = {
         "unit": "EUR",
         "device_class": "monetary",
         "state_class": "total",
+        "entity_category": "diagnostic",
     },
     "ng_net_return_year": {
         "entity_id": "sensor.alpha_ems_net_return_this_year",
         "unit": "EUR",
         "device_class": "monetary",
         "state_class": "total",
+        "entity_category": "diagnostic",
     },
     "ng_equivalent_cycles_today": {
         "entity_id": "sensor.alpha_ems_equivalent_cycles_today",
@@ -904,7 +906,15 @@ def test_ng_registry_metadata(hass: HomeAssistant, key: str) -> None:
     assert entry.unique_id == f"{entry.config_entry_id}_{key}"
     assert entry.unit_of_measurement == expected["unit"]
     assert entry.original_device_class == expected["device_class"]
+    if "entity_category" in expected:
+        assert entry.entity_category == expected["entity_category"]
+        assert entry.disabled_by is None
     state = hass.states.get(str(expected["entity_id"]))
+    if key == "ng_solve_time":
+        # Disabled by default on new installs (#5322): registry row, no state.
+        assert entry.disabled_by == er.RegistryEntryDisabler.INTEGRATION
+        assert state is None
+        return
     assert state is not None
     assert state.attributes.get("state_class") == expected["state_class"]
 
