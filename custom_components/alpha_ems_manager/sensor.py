@@ -6301,6 +6301,19 @@ def _airco_expectation(
     return _airco_history_expectation(coordinator, day_offset)
 
 
+def _airco_display_reason(result: _AircoExpectation) -> str | None:
+    """Text for the card: the heating-fit cause instead of a false "no forecast".
+
+    ``reason`` itself stays unchanged for other consumers.
+    """
+    if result.reason == AIRCO_REASON_NO_TEMPERATURE_FORECAST and (
+        result.temperature_correction_reason
+        in (AIRCO_TEMP_REASON_TOO_FEW_DAYS, AIRCO_TEMP_REASON_NO_SLOPE)
+    ):
+        return result.temperature_correction_reason
+    return result.reason
+
+
 def _airco_expected_sensor(
     key: str, name: str, day_offset: int
 ) -> AlphaEmsSensorDescription:
@@ -6314,6 +6327,7 @@ def _airco_expected_sensor(
             "reason": result.reason,
             "sample_days": result.sample_days,
         }
+        attrs["display_reason"] = _airco_display_reason(result)
         if result.temperature_correction is not None:
             attrs["temperature_correction"] = result.temperature_correction
             attrs["temperature_correction_reason"] = (
