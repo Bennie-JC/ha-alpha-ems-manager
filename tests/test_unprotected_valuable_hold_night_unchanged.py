@@ -34,6 +34,20 @@ def test_night_rows_and_reserve_unchanged_by_valuable_hold_bookkeeping() -> None
     )
     snap = writer.snapshot(now_iso=now)
     assert snap["unprotected_valuable_hold"]["valuable_windows"] == 1
+    # A refused window without a plan benefit is bookkeeping only as well.
+    writer.note_hold_skip(
+        "hold_last_slot_reserved",
+        "2026-12-31T16:45:00+00:00",
+        "2026-12-31",
+        None,
+        now_iso="2026-12-31T12:50:00+00:00",
+    )
+    two = writer.snapshot(now_iso=now)
+    assert two["unprotected_valuable_hold"]["valuable_windows"] == 1
+    assert (
+        two["financial_write_summary"]["unprotected_holds"][-1]["estimated_loss_reason"]
+        == "benefit_unknown"
+    )
     after = build_and_solve(problem)
     assert float(before.charge_ac_kwh.sum()) > 0.0
     assert np.array_equal(before.charge_ac_kwh, after.charge_ac_kwh)

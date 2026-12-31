@@ -89,6 +89,8 @@ def test_only_no_slot_reasons_of_at_least_ten_cent_are_active(
     if active:
         assert (block["reason"], block["hold_value_eur"]) == (reason, loss)
         assert block["since"] == NOW_ISO
+    elif loss is None and reason == "hold_budget_spent":
+        assert block == {**INACTIVE, "reason": "window_value_unknown"}
     else:
         assert block == INACTIVE
 
@@ -121,11 +123,15 @@ def test_unparsable_window_is_never_active() -> None:
 def test_coordinator_refusal_reaches_the_diagnostics_output(
     used, reason, benefit, live, monkeypatch
 ) -> None:
-    # The last-slot row takes its figure from the persisted benefit (no live one).
+    # Without a live plan benefit the persisted one is never used (#5420).
     writer = _restarted_writer(used, benefit=benefit)
     _, run = _skip_coord(writer, live, monkeypatch)
     assert run(START) == {}
     block = _block(writer, START.isoformat())
+    if live is None:
+        assert block["active"] is False and block["hold_value_eur"] is None
+        assert block["reason"] == "window_value_unknown"
+        return
     assert block["active"] is True
     assert (block["reason"], block["hold_value_eur"]) == (reason, benefit)
     assert block["since"] == START.isoformat()
@@ -403,3 +409,56 @@ async def test_readback_at_the_emergency_level_keeps_the_alarm() -> None:
     block = _block(writer, datetime.fromtimestamp(clk.t, UTC).isoformat())
     assert block["active"] is True
     assert block["reason"] == "hold_budget_spent"
+
+
+def _uentry(loss, loss_reason=None, until=LATER, reason="hold_budget_spent"):
+    return {
+        "reason": reason,
+        "window_until": until,
+        "estimated_loss_eur": loss,
+        "estimated_loss_reason": loss_reason,
+    }
+
+
+UNKNOWN = _uentry(None, "benefit_unknown")
+WINDOW_UNKNOWN = {**INACTIVE, "reason": "window_value_unknown"}
+
+
+def test_sub_threshold_entry_plus_unknown_entry_is_window_value_unknown() -> None:
+    block, since = derive_unprotected_valuable_hold(
+        [_uentry(0.04), UNKNOWN], NOW_ISO, None
+    )
+    assert block == WINDOW_UNKNOWN and since is None
+
+
+def test_valuable_entry_plus_unknown_entry_stays_active() -> None:
+    block, _ = derive_unprotected_valuable_hold([_uentry(0.10), UNKNOWN], NOW_ISO, None)
+    assert block["active"] is True and block["hold_value_eur"] == 0.10
+
+
+def test_covering_readback_does_not_hide_unknown_window() -> None:
+    block, _ = derive_unprotected_valuable_hold(
+        [UNKNOWN], NOW_ISO, None, readback_pct=90.0, soc_pct=50.0
+    )
+    assert block == WINDOW_UNKNOWN
+
+
+def test_expired_unknown_entry_gives_the_empty_block() -> None:
+    block, _ = derive_unprotected_valuable_hold(
+        [_uentry(None, "benefit_unknown", until=EARLIER)], NOW_ISO, None
+    )
+    assert block == INACTIVE
+
+
+def test_not_positive_entry_is_not_unknown() -> None:
+    block, _ = derive_unprotected_valuable_hold(
+        [_uentry(None, "benefit_not_positive")], NOW_ISO, None
+    )
+    assert block == INACTIVE
+
+
+def test_active_entry_with_covering_readback_still_covered() -> None:
+    block, _ = derive_unprotected_valuable_hold(
+        [_uentry(0.5), UNKNOWN], NOW_ISO, None, readback_pct=90.0, soc_pct=50.0
+    )
+    assert block["reason"] == "readback_covers_hold" and block["active"] is False

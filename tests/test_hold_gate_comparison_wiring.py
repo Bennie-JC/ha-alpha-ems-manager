@@ -12,6 +12,8 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
+import pytest
+
 from custom_components.alpha_ems_manager import diagnostics
 from custom_components.alpha_ems_manager.ems.insight import hold_gate_comparison as hgc
 from custom_components.alpha_ems_manager.ems.insight.hold_settlement import (
@@ -385,3 +387,47 @@ async def test_hold_end_clear_changes_only_the_discharge_figures(
     assert before["hold"] > after["hold"] == 0.0
     assert before["gap"] > after["gap"] == 0.0
     assert after["flag"] is not True
+
+
+def _refused_with_stored(env, plan_benefit):
+    """The real refusal branch, with an old stored hold benefit of 0.62."""
+    _setup(env, old=1.35, new=0.15)
+    env.coord.decision_explanation = SimpleNamespace(benefit_eur=plan_benefit)
+    _fresh_writer(env, financial_today=2)
+    writer = env.coord.backup_reserve
+    writer.last_hold_benefit = {"target": 81, "benefit_eur": 0.62, "at": "t"}
+    return writer
+
+
+async def _refusal_snapshot(env, plan_benefit):
+    writer = _refused_with_stored(env, plan_benefit)
+    await _step(env)
+    snap = writer.snapshot(now_iso=START.isoformat())
+    entries = snap["financial_write_summary"]["unprotected_holds"]
+    assert len(entries) == 1
+    assert entries[0]["reason"] in ("hold_last_slot_reserved", "hold_budget_spent")
+    return snap["unprotected_valuable_hold"], entries[0]
+
+
+async def test_refused_window_shows_its_own_benefit_not_the_stored_one(env) -> None:
+    block, entry = await _refusal_snapshot(env, 0.04)
+    assert entry["estimated_loss_eur"] == 0.04
+    assert block["active"] is False
+    assert block["hold_value_eur"] is None and block["reason"] is None
+
+
+async def test_refused_window_without_plan_benefit_is_unknown(env) -> None:
+    block, entry = await _refusal_snapshot(env, None)
+    assert entry["estimated_loss_eur"] is None
+    assert entry["estimated_loss_reason"] == "benefit_unknown"
+    assert block["active"] is False and block["hold_value_eur"] is None
+    assert block["reason"] == "window_value_unknown"
+    assert "0.62" not in repr((block, entry))
+
+
+@pytest.mark.parametrize("benefit", [0.0, -0.1])
+async def test_refused_window_with_non_positive_benefit(env, benefit) -> None:
+    block, entry = await _refusal_snapshot(env, benefit)
+    assert entry["estimated_loss_reason"] == "benefit_not_positive"
+    assert entry["estimated_loss_eur"] is None
+    assert block["active"] is False and block["reason"] is None

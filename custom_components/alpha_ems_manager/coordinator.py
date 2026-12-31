@@ -5604,11 +5604,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _refusal,
                 until.isoformat(),
                 now.date().isoformat(),
-                benefit_eur=(
-                    plan_benefit
-                    if isinstance(plan_benefit, float)
-                    else _stored_hold_benefit(writer)
-                ),
+                # The refused window's own plan benefit only: an old stored
+                # hold benefit would be shown for the wrong window.
+                benefit_eur=plan_benefit if isinstance(plan_benefit, float) else None,
                 now_iso=now.isoformat(),
             )
             self._financial_anchor = None
