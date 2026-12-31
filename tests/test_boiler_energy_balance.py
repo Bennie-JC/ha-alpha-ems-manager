@@ -68,8 +68,8 @@ def _coord(days, last_cycle=NOW - timedelta(days=1), start="46.0"):
     )
 
 
-def _plan(inp):
-    load = BoilerBufferLoad(
+def _load_for(inp):
+    return BoilerBufferLoad(
         steps=N,
         step_hours=0.25,
         power_max_kw=inp.power_max_kw,
@@ -87,6 +87,10 @@ def _plan(inp):
         element_steps=inp.element_steps,
         name="boiler_buffer",
     )
+
+
+def _plan(inp):
+    load = _load_for(inp)
     bat = BatterySpec(
         capacity_kwh=10.0,
         min_soc_frac=0.0,
@@ -317,3 +321,92 @@ def test_planning_on_the_boiler_is_part_of_the_joint_plan():
     on_b = _battery_rows(_coord([]), OPTIONS)
     assert on_a[0] is not None and on_b[0] is not None
     assert on_a[2] != on_b[2]
+
+
+# --- Option boiler_draw_lp_consistent (issue #5298) ------------------------
+
+RATE = 0.1714
+
+
+def _learned(coord, rate=RATE, flag=None):
+    if rate is not None:
+        coord.ems_learned.extra[r.BOILER_THERMAL_KEY] = {"heat_kwh_el_per_k": rate}
+    if flag is not None:
+        coord.config.boiler_draw_lp_consistent = flag
+    return coord
+
+
+def _factor(volume=200, rate=RATE):
+    return volume * r.WATER_KWH_PER_L_K / rate
+
+
+def test_lp_consistent_round_trip_matches_the_measured_electric_median():
+    coord = _learned(_coord(_days(5, 2.0)))
+    detail = r._boiler_draw_detail(coord, 45.0, 60.0, 200, NOW)
+    assert detail.conversion == "lp_consistent"
+    assert detail.factor == pytest.approx(_factor())
+    assert detail.kwh_el == pytest.approx(2.0)
+    # What the LP spends on draw plus standing loss equals the measured value.
+    assert (detail.draw_th + detail.loss_th_day) / detail.factor == pytest.approx(2.0)
+    runner, inp, _ = _planned(coord)
+    block = runner.last_boiler_plan_summary()["energy_decomposition"]["draw_basis"]
+    assert block["conversion"] == "lp_consistent"
+    assert block["learned_draw_kwh_el"] == pytest.approx(2.0)
+    assert abs(block["planned_draw_kwh_el"] - 2.0) <= 0.05 * 2.0
+    assert block["daily_draw_kwh_th"] == pytest.approx(
+        sum(inp.draw_kwh_th[:96]), abs=1e-3
+    )
+
+
+def test_option_off_restores_the_reference_cop_conversion():
+    plain = r._boiler_draw_estimate(_coord(_days(5, 2.0)), 45.0, 60.0, 200, NOW)
+    off = _learned(_coord(_days(5, 2.0)), flag=False)
+    assert r._boiler_draw_estimate(off, 45.0, 60.0, 200, NOW) == plain
+    assert r._boiler_draw_detail(off, 45.0, 60.0, 200, NOW).conversion == (
+        "reference_cop"
+    )
+    on = _learned(_coord(_days(5, 2.0)), flag=True)
+    assert r._boiler_draw_estimate(on, 45.0, 60.0, 200, NOW)[0] < plain[0]
+
+
+def test_mock_coordinator_without_the_attribute_takes_the_default_on():
+    coord = _learned(_coord(_days(5, 2.0)))
+    assert not hasattr(coord.config, "boiler_draw_lp_consistent")
+    assert r._boiler_draw_detail(coord, 45.0, 60.0, 200, NOW).conversion == (
+        "lp_consistent"
+    )
+
+
+@pytest.mark.parametrize("flag", [True, False])
+def test_without_a_learned_rate_the_option_changes_nothing(flag):
+    base = r._boiler_draw_estimate(_coord(_days(5, 2.0)), 45.0, 60.0, 200, NOW)
+    coord = _coord(_days(5, 2.0))
+    coord.config.boiler_draw_lp_consistent = flag
+    assert r._boiler_draw_estimate(coord, 45.0, 60.0, 200, NOW) == base
+    detail = r._boiler_draw_detail(coord, 45.0, 60.0, 200, NOW)
+    assert detail.conversion == "reference_cop"
+    quiet = _coord(_days(2, 0.01))
+    quiet.config.boiler_draw_lp_consistent = flag
+    assert r._boiler_draw_estimate(quiet, 45.0, 60.0, 200, NOW)[0] == (
+        r.BOILER_DRAW_TH_FLOOR_KWH
+    )
+    huge = _coord(_days(2, 500.0))
+    huge.config.boiler_draw_lp_consistent = flag
+    assert r._boiler_draw_estimate(huge, 45.0, 60.0, 200, NOW)[0] == (
+        r.BOILER_DRAW_TH_CAP_KWH
+    )
+
+
+def test_default_source_carries_no_learned_electric_draw():
+    coord = _learned(_coord([]))
+    detail = r._boiler_draw_detail(coord, 45.0, 60.0, 200, NOW)
+    assert (detail.source, detail.kwh_el) == ("default", None)
+    assert detail.draw_th == r.BOILER_DAILY_DRAW_KWH_TH
+
+
+def test_override_source_uses_the_lp_factor_too():
+    coord = _learned(_coord([]))
+    coord.config.boiler_kwh_day_override = 2.5
+    detail = r._boiler_draw_detail(coord, 45.0, 60.0, 200, NOW)
+    assert detail.source == r.SOURCE_OVERRIDE
+    assert (detail.draw_th + detail.loss_th_day) / detail.factor == pytest.approx(2.5)

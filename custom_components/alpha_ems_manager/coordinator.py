@@ -214,6 +214,7 @@ from .const import (
     CONF_BATTERY_WARRANTY_CYCLES,
     CONF_BATTERY_WEAR_BASIS,
     CONF_BOILER_DEVICE,
+    CONF_BOILER_DRAW_LP_CONSISTENT,
     CONF_BOILER_FORECAST_ENABLED,
     CONF_BOILER_INVESTMENT_EUR,
     CONF_BOILER_KWH_DAY_OVERRIDE,
@@ -364,6 +365,7 @@ from .const import (
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_BATTERY_WARRANTY_CYCLES,
     DEFAULT_BATTERY_WEAR_BASIS,
+    DEFAULT_BOILER_DRAW_LP_CONSISTENT,
     DEFAULT_BOILER_POWER_MAX_KW,
     DEFAULT_BOILER_T_MIN_C,
     DEFAULT_CALENDAR_LIFE_YEARS,
@@ -2532,6 +2534,8 @@ class SourceConfig:
     quarter_start_same_tick: bool = False
     #: Skip and count overlapping control writes per entity (default on).
     serialize_control_writes: bool = True
+    #: Boiler plan draw converted with the LP's learned factor (default on).
+    boiler_draw_lp_consistent: bool = True
     #: Shadow probe of the evening hold (four extra solves per run, default off).
     evening_hold_probe: bool = False
     planner_variant_shadow: bool = False
@@ -2859,6 +2863,9 @@ class SourceConfig:
             ),
             serialize_control_writes=bool(
                 value(CONF_SERIALIZE_CONTROL_WRITES, DEFAULT_SERIALIZE_CONTROL_WRITES)
+            ),
+            boiler_draw_lp_consistent=bool(
+                value(CONF_BOILER_DRAW_LP_CONSISTENT, DEFAULT_BOILER_DRAW_LP_CONSISTENT)
             ),
             evening_hold_probe=bool(
                 value(CONF_EVENING_HOLD_PROBE, DEFAULT_EVENING_HOLD_PROBE)
