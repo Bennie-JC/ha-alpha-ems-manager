@@ -259,6 +259,9 @@ async def _assert_intact(
         "migration_backup",
         "value_origin",
         "ev_control_stage",
+        # Copied from the room switch store at setup (#5324).
+        "climate_central_on",
+        "climate_excluded_rooms",
         # Added by the 2.16 -> 2.17 step.
         "inverter_ac_max_kw",
         "inverter_model",
