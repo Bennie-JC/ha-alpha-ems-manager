@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import numpy as np
+import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
@@ -89,6 +90,44 @@ async def test_night_plan_identical_for_a_migrated_entry(hass) -> None:
     assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION
     assert CONF_BOILER_COMFORT_C in entry.options
     after = build_and_solve(_night_problem(wear))
+    assert float(before.charge_ac_kwh.sum()) > 0.0
+    assert np.array_equal(before.charge_ac_kwh, after.charge_ac_kwh)
+    assert np.array_equal(before.discharge_ac_kwh, after.discharge_ac_kwh)
+    assert np.array_equal(before.soc_kwh, after.soc_kwh)
+    assert before.emergency_floor_kwh == after.emergency_floor_kwh
+    assert before.physical_floor_kwh == after.physical_floor_kwh
+
+
+@pytest.mark.usefixtures("full_profile")
+async def test_night_plan_identical_after_a_boiler_form_submit(
+    hass, setup_integration: MockConfigEntry
+) -> None:
+    """Mode: shadow. Option absent vs the default saved by the boiler form."""
+    import voluptuous as vol
+
+    from custom_components.alpha_ems_manager.const import CONF_BOILER_COMFORT_C
+
+    entry = setup_integration
+    absent = {k: v for k, v in entry.options.items() if k != CONF_BOILER_COMFORT_C}
+    hass.config_entries.async_update_entry(entry, options=absent)
+    before = build_and_solve(_night_problem(_wear(dict(entry.options)).eur_per_dc_kwh))
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "boiler"}
+    )
+    defaults = {
+        str(k): k.default()
+        for k in result["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], defaults
+    )
+    assert result["type"] == "create_entry"
+    assert CONF_BOILER_COMFORT_C in entry.options
+    after = build_and_solve(_night_problem(_wear(dict(entry.options)).eur_per_dc_kwh))
+
     assert float(before.charge_ac_kwh.sum()) > 0.0
     assert np.array_equal(before.charge_ac_kwh, after.charge_ac_kwh)
     assert np.array_equal(before.discharge_ac_kwh, after.discharge_ac_kwh)

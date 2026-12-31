@@ -467,6 +467,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "boiler_power_entity",
         "boiler_t_min_c",
         "boiler_t_max_c",
+        "boiler_comfort_c",
         "clear_boiler_temperature_entity",
         "clear_boiler_energy_entity",
         "clear_boiler_power_entity",

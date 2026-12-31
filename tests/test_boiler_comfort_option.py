@@ -90,7 +90,12 @@ def test_no_other_module_reads_the_key() -> None:
         if "CONF_BOILER_COMFORT_C" in p.read_text()
         or '"boiler_comfort_c"' in p.read_text()
     }
+    # Shadow: only the constant, the helper, the migration and the config
+    # surfaces (forms, keymap) know the key; no runtime consumer reads it.
     assert users == {
+        "alpha_ems_manager/__init__.py",
+        "alpha_ems_manager/config_flow.py",
+        "alpha_ems_manager/config_keymap.py",
         "alpha_ems_manager/const.py",
         "alpha_ems_manager/ems/assets/boiler_comfort.py",
     }
