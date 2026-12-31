@@ -403,6 +403,9 @@ async def test_decision_row_bias_and_journal_survive_upgrade(
     from custom_components.alpha_ems_manager.ems.insight.decision_row import (
         decode_row,
     )
+    from custom_components.alpha_ems_manager.ems_runtime.learned import (
+        persist_learned,
+    )
 
     await hass.config.async_set_time_zone("Europe/Amsterdam")
     entry = uf.beta64_entry(hass, {**config_data})
@@ -417,8 +420,12 @@ async def test_decision_row_bias_and_journal_survive_upgrade(
     assert await hass.config_entries.async_setup(entry.entry_id)  # the restart
     coord = entry.runtime_data
 
-    # Bias evidence is restored into the live model, not only kept on disk.
+    # Bias evidence is restored into the live model, and the real save path
+    # (``persist_learned``) writes it back: the seeded document alone proves nothing.
     ems_key = f"{DOMAIN}.{entry.entry_id}.ems"
+    del hass_storage[ems_key]
+    persist_learned(coord)
+    await coord.ems_store.async_flush()
     assert (
         hass_storage[ems_key]["data"]["component_bias"]
         == before[ems_key]["component_bias"]
