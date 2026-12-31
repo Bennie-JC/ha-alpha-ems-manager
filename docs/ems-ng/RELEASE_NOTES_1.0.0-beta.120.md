@@ -14,6 +14,25 @@ An absent key resolves to the default named here; an explicit stored value stays
 - Migration: on the first start after the update, a missing key is filled from the stored climate switch values (the central switch and the per-room switches), in one options update. A key that is already set is never overwritten, and a second start changes nothing.
 - `ev_departure_time` stays an option; only its duplicate entity is removed.
 
+### Options that default to ON
+
+These options are on unless you set them off; each is a P0 fix or a coordinator decision, and each has a switch to turn it off. The defaults below are the constants in `const.py`.
+
+- `financial_hold_slot_protection` (#5363, #5364): the last financial plan slot is kept for a day-long hold, and a reserve raise is written once after the last charge.
+- `financial_cap_reserve_at_soc` (#5361, #5368): a financial backup reserve is never held above the live SoC.
+- `financial_hold_hysteresis` (#5369, #5371, #5373, #5375): the last-slot hold gate is entered at EUR 0.10 and left below EUR 0.05.
+- `planner_cap_rows_on_achievable_power` (#5234): planned charge and discharge rows are capped on the achievable power.
+- `boiler_draw_lp_consistent` (#5316): the boiler plan converts the learned heat rate with the LP's own factor.
+
+### Options that default to OFF
+
+- `learning_skip_external` (#5243), `learning_skip_infeasible_plan_days` (#5337), `holiday_period_day_type` (#5301), `reserve_slot_requires_grid_charge` (#5328) and `export_campaign_min_kwh` (0.0 = off, #5171): no behaviour change until you switch them on.
+
+### Other changes
+
+- 10 diagnostics-level sensors are disabled by default for new installs (#5356); the sensor registry is not changed for existing installs.
+- Record-only additions: learning journal, deviation journal, day-part solar error, load error by driver, and the `backup_reserve.unprotected_valuable_hold` diagnostics. See the changelog for the full list.
+
 ## Release gates 7-11
 
 These lines are checked by the release workflow (see [`RELEASE_READINESS.md`](RELEASE_READINESS.md)). The proof is synthetic, not live proof; 2027 items stay synthetic until proven on live data.
