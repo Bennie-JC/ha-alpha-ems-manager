@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Internal helper `tolerant_day_sums` (`ems_runtime/load_models.py`): a day's base and airco kWh tolerating up to 4 missing airco/boiler role quarters, each filled with the mean of its nearest neighbours. Mode: shadow (helper unwired; no live code calls it)
 - Diagnostics: new record-only block `role_gap_report` with, per closed day (newest 30), the quarters missing an airco or boiler measurement, a deterministic reason (`role_absent`, `quarters_not_recorded`, `none`), first and last missing slot, household gaps and `base_valid`. Mode: shadow (diagnostics only; nothing in the plan or execution path reads it)
 
 ### Fixed

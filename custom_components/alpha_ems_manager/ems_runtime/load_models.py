@@ -67,6 +67,77 @@ def _day_sums(
     return base, airco
 
 
+MAX_MISSING_ROLE_QUARTERS = 4
+
+
+@dataclasses.dataclass(frozen=True)
+class TolerantDay:
+    """Base and airco kWh of a day, with the role quarters that were filled."""
+
+    base_kwh: float
+    airco_kwh: float | None
+    filled_role_quarters: int
+
+
+def _filled_series(series: Sequence[float | None], count: int) -> list[float] | None:
+    """The role series with each gap set to the mean of its nearest neighbours."""
+    values = [series[i] if i < len(series) else None for i in range(count)]
+    if all(v is None for v in values):
+        return None
+    out: list[float] = []
+    for i, value in enumerate(values):
+        if value is not None:
+            out.append(value)
+            continue
+        before = [values[j] for j in range(i - 1, -1, -1) if values[j] is not None]
+        after = [values[j] for j in range(i + 1, count) if values[j] is not None]
+        near = before[:1] + after[:1]
+        out.append(sum(near) / len(near))  # type: ignore[arg-type]
+    return out
+
+
+def tolerant_day_sums(
+    record: DayRecord,
+    flex: frozenset[str],
+    max_missing: int = MAX_MISSING_ROLE_QUARTERS,
+) -> TolerantDay | None:
+    """Base and airco kWh of one day, tolerating up to ``max_missing`` gaps.
+
+    One role quarter is one role in one quarter, counted over all roles in
+    ``flex``. A gap takes the mean of the nearest present previous and next
+    quarter of that role (one neighbour at the day edge). ``None`` when a role
+    has no series, more role quarters are missing, or a household reading is
+    missing. Unwired: no live code calls this yet.
+    """
+    count = record.interval_count
+    series: dict[str, list[float]] = {}
+    missing = 0
+    for role in sorted(flex):
+        raw = record.role_kwh.get(role)
+        if raw is None:
+            return None
+        missing += sum(1 for i in range(count) if _sample(record, role, i) is None)
+        if missing > max_missing:
+            return None
+        filled = _filled_series(raw, count)
+        if filled is None:
+            return None
+        series[role] = filled
+    base = 0.0
+    airco: float | None = 0.0 if "airco" in flex else None
+    for i in range(count):
+        roles: dict[str, float | None] = {r: series[r][i] for r in flex}
+        value = base_quarter_kwh(
+            record.measured[i], record.ev[i], record.ev_expected[i], roles, flex
+        )
+        if value is None:
+            return None
+        base += value
+        if airco is not None:
+            airco += series["airco"][i]
+    return TolerantDay(base, airco, missing)
+
+
 def base_airco_day_sums(
     record: DayRecord,
 ) -> tuple[float, float, float] | None:
