@@ -165,6 +165,7 @@ from .ems.insight.boiler_cost import BOILER_KINDS
 from .ems.insight.boiler_exit_checks import build_boiler_shadow_exit_checks
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.climate_settlement import settle_room_window
+from .ems.insight.correction_overlay import overlaid_days
 from .ems.insight.counter_side import (
     SIDE_UNDETERMINED,
     SOURCE_COUNTERS,
@@ -4255,6 +4256,7 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
         "baseline_meter_basis_by_day": {},
         "return_levels": return_levels([]),
         "six_figures": six_figures([], regime_of),
+        "correction_overlay": correction_overlay_block(coordinator),
         "utilisation": {"7d": {}, "30d": {}},
         "recurring_faults": recurring_faults([]),
         "planned_cost_by_day": [],
@@ -4303,10 +4305,13 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     ledger_days: list[Any] = []
     with contextlib.suppress(Exception):
         ledger_days = list(coordinator.ems_shadow.net_return.sealed_days())
+    overlay = getattr(coordinator, "correction_overlay", None)
     block["return_levels"] = return_levels(
-        decoded, regime_of=regime_of, ledger_days=ledger_days
+        decoded, regime_of=regime_of, ledger_days=ledger_days, overlay=overlay
     )
-    block["six_figures"] = six_figures(decoded, regime_of, today=dt_util.now().date())
+    block["six_figures"] = six_figures(
+        decoded, regime_of, today=dt_util.now().date(), overlay=overlay
+    )
     block["utilisation"] = _utilisation_block(rows)
     gaps_by_day: dict[str, Any] = {}
     with contextlib.suppress(Exception):
@@ -4315,6 +4320,22 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
                 gaps_by_day[str(drow.get("date"))] = drow["gap_counts"]
     block["recurring_faults"] = recurring_faults(decoded, gaps_by_day=gaps_by_day)
     return block
+
+
+def correction_overlay_block(coordinator: Any) -> dict[str, Any]:
+    """Which days the correction overlay changes; record only, never raises."""
+    try:
+        overlay = getattr(coordinator, "correction_overlay", None) or {}
+        return {
+            "overlaid_days": overlaid_days(overlay),
+            "entries": len(overlay),
+            "reasons": list(getattr(coordinator, "correction_overlay_reasons", [])),
+            "learner_trace": dict(
+                getattr(coordinator, "learner_overlay_trace", None) or {}
+            ),
+        }
+    except Exception:
+        return {"overlaid_days": [], "entries": 0, "reasons": ["unreadable"]}
 
 
 IMPORT_CHECK_DAYS = 7
@@ -5057,6 +5078,7 @@ def _performance_windows_block(coordinator: Any) -> dict[str, Any]:
         prices=getattr(coordinator, "price_history", None),
         tz=dt_util.get_default_time_zone(),
         history_days=_history_summaries(coordinator),
+        overlay=getattr(coordinator, "correction_overlay", None),
     )
 
 

@@ -46,6 +46,7 @@ from ..forecast.load_metric import (
     pooled_bias_pct,
     window_stats,
 )
+from .correction_overlay import Overlay, overlay_finance_day
 from .day_history import BACKFILL_PREFIX, FinanceDay
 from .hold_settlement import decode_settlement
 from .recurring_faults import recurring_faults
@@ -649,6 +650,7 @@ def build_performance_windows(
     prices: Mapping[datetime, float] | None = None,
     tz: tzinfo | None = None,
     history_days: Mapping[date, Mapping[str, Any]] | None = None,
+    overlay: Overlay | None = None,
 ) -> dict[str, Any]:
     """Per window 7/14/30: coverage, exclusions, the ten KPIs and settled holds.
 
@@ -665,11 +667,14 @@ def build_performance_windows(
     ``history_days`` are the forecast-history summaries by day; the load KPIs
     use them with the shared definition (``LOAD_BIAS_DEFINITION_NAME``), and
     without them they are ``unknown`` with ``not_recorded``.
+
+    ``overlay`` is the correction overlay: each day is read through it (a
+    withdrawn field is unavailable and never counts); raw rows are untouched.
     """
     rows: dict[date, FinanceDay] = {}
     for d in finance_days:
         try:
-            rows[date.fromisoformat(d.date)] = d
+            rows[date.fromisoformat(d.date)] = overlay_finance_day(d, overlay)
         except (TypeError, ValueError, AttributeError):
             continue
     decision_rows = list(decision_rows or ())

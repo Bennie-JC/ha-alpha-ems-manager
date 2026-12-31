@@ -81,6 +81,7 @@ from ..ems.forecast.thermal import DEFAULT_COP_COOLING, DEFAULT_COP_HEATING
 from ..ems.forecast.types import ForecastSeries
 from ..ems.forecast.weather_errors import learn_error_table
 from ..ems.forecast.weather_obs import ObsBuffer
+from ..ems.insight.correction_overlay import effective_row
 from ..ems.insight.counter_side import (
     SOURCE_COUNTERS,
     ac_round_trip,
@@ -619,25 +620,47 @@ def bias_evidence_block(coord: Any, *, flex: bool) -> dict[str, Any]:
     return block
 
 
+def _trace_learner_overlay(coord: Any, day: date, overlay: Any) -> None:
+    """Shadow trace: the overlaid fields a learner would read for ``day``.
+
+    Used with the option off; the learners keep reading the raw rows.
+    """
+    fields = sorted(f for (d, f) in overlay or () if d == day.isoformat())
+    trace = getattr(coord, "learner_overlay_trace", None)
+    if not isinstance(trace, dict):
+        trace = {}
+        coord.learner_overlay_trace = trace
+    if fields:
+        trace[day.isoformat()] = fields
+    else:
+        trace.pop(day.isoformat(), None)
+
+
 def plan_infeasible_day_skipped(coord: Any, day: date) -> bool:
     """Whether the learners must skip ``day``: its stored plan was infeasible.
 
     Only with ``learning_skip_infeasible_plan_days`` on (default off). Reads the
-    decision-day row of ``day``; a missing row, a row of schema below 6 or a
-    flag that is not exactly True never excludes the day. Never raises.
+    decision-day row of ``day`` through the correction overlay (a withdrawn flag
+    never excludes the day); a missing row, a row of schema below 6 or a flag
+    that is not exactly True never excludes the day. With the option off the
+    learners are unchanged and ``coord.learner_overlay_trace`` lists the
+    overlaid days (what would change). Never raises.
     """
     try:
+        overlay = getattr(coord, "correction_overlay", None)
         if not bool(
             entry_options(coord).get(
                 CONF_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
                 DEFAULT_LEARNING_SKIP_INFEASIBLE_PLAN_DAYS,
             )
         ):
+            _trace_learner_overlay(coord, day, overlay)
             return False
         store = getattr(coord, "decision_day_store", None)
         row = None if store is None else store.get_row(day.isoformat())
         if not isinstance(row, Mapping):
             return False
+        row = effective_row(day.isoformat(), row, overlay)
         schema = row.get("schema")
         if isinstance(schema, bool) or not isinstance(schema, int) or schema < 6:
             return False

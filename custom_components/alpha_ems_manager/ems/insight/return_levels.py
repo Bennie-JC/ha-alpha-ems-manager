@@ -35,6 +35,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from ..tariffs.gate import regime_of as default_regime_of
+from .correction_overlay import Overlay, overlay_finance_day
 from .day_history import FinanceDay
 from .self_consumption_saving import savings_vs_self_consumption
 
@@ -221,6 +222,7 @@ def return_levels(
     reference: date | None = None,
     regime_of: Callable[[date], str] | None = None,
     ledger_days: Iterable[Any] | None = None,
+    overlay: Overlay | None = None,
 ) -> dict[str, Any]:
     """The three levels for ``day``, ``last_7_days`` and ``month``.
 
@@ -234,6 +236,8 @@ def return_levels(
     ``ems.insight.self_consumption_saving.savings_vs_self_consumption`` over the
     ledger days of the scope's dates (``saving_days_used`` / ``saving_days_excluded``
     follow it); the day-row figure stays as ``evaluation_saving_eur``.
+
+    ``overlay`` is the correction overlay: day rows are read through it.
     """
     ledger_by_date: dict[str, Any] | None = None
     if ledger_days is not None:
@@ -246,7 +250,7 @@ def return_levels(
     for d in days:
         parsed = _date(d)
         if parsed is not None and (reference is None or parsed <= reference):
-            dated[parsed] = d
+            dated[parsed] = overlay_finance_day(d, overlay)
     if not dated:
         out: dict[str, Any] = {
             s: _empty("no sealed finance days stored yet") for s in SCOPES

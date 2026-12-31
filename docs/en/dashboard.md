@@ -240,3 +240,5 @@ Before a release, check the managed dashboard against a real Home Assistant:
 
 The export for the second tool comes from a real installation and is private: keep it
 outside the repository and never commit it.
+
+The dashboard figures (the six figures cards) read each day through the correction overlay: a corrected day shows its recalculated value, a withdrawn value never counts. The raw records are not changed; the overlaid days are listed in `finance_days.correction_overlay` of the diagnostics.

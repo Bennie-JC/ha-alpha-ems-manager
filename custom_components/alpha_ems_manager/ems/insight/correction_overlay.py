@@ -37,6 +37,7 @@ Private input
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 from collections.abc import Iterable, Mapping
@@ -218,3 +219,24 @@ def effective_row(
     if notes:
         out["overlay_notes"] = notes
     return out
+
+
+def overlay_finance_day(day: Any, overlay: Mapping[tuple[str, str], Any] | None) -> Any:
+    """A ``FinanceDay`` with the day's corrections applied (via ``effective_row``).
+
+    Returns ``day`` itself when the overlay holds nothing for it, so the raw
+    record is never mutated. A withdrawn field becomes ``None`` (unavailable),
+    which every window total already excludes. Fields the row does not have
+    are ignored.
+    """
+    if not overlay or not any(k[0] == getattr(day, "date", None) for k in overlay):
+        return day
+    names = {f.name for f in dataclasses.fields(day)}
+    row = effective_row(day.date, {n: getattr(day, n) for n in names}, overlay)
+    changes = {k: v for k, v in row.items() if k in names and v != getattr(day, k)}
+    return dataclasses.replace(day, **changes) if changes else day
+
+
+def overlaid_days(overlay: Mapping[tuple[str, str], Any] | None) -> list[str]:
+    """Sorted ISO days that carry at least one correction."""
+    return sorted({k[0] for k in overlay or ()})
