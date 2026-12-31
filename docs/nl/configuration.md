@@ -839,6 +839,17 @@ Uitkomst van de synthetische aan/uit-replay (`scripts/benchmark_cap_rows_replay.
 
 De scalaire limiet bond niet omdat hij één keer wordt gelezen, bij de SoC aan het begin van de planning, en dan voor de hele horizon geldt: een plan dat boven een bandgrens begint houdt de hogere limiet voor kwartieren die in een lagere band vallen. De optie verlaagt alleen vermogen. De reservevloer, de eigen 10 %-afschakeling van de omvormer en de registers worden nooit aangepast.
 
+### Netlaadmarge één keer tellen (`grid_margin_single_count`)
+
+Standaard uit. Elke AC-kWh die de batterij laadt draagt de vasthouddrempel (`battery_hold_threshold_eur_per_kwh`); een van het net geladen kWh draagt daarnaast de netlaaddrempel, dus de marge telt dubbel.
+
+| | |
+|---|---|
+| **UIT** | Het plan is zoals voorheen: een van het net geladen kWh draagt de netlaaddrempel en de vasthouddrempel. Er komt niets bij in het model. |
+| **AAN** | De vasthouddrempel gaat per kWh netladen eraf, zodat een van het net geladen kWh alleen de netlaaddrempel draagt. PV-laden houdt de vasthouddrempel. Het model krijgt ook twee bovengrenzen per kwartier: netladen hooguit het batterijladen en hooguit de netimport; zonder die grenzen is de LP onbegrensd. De ingestelde vasthouddrempel zelf verandert niet, dus de hold-waardepoort blijft werken. |
+
+Een replay van 21-30 december 2026 liet voor 2027 nog geen nettovoordeel zien (meer netladen, meer slijtage), daarom staat de optie uit.
+
 ### Avondhold-meting (`evening_hold_probe`)
 
 **Standaard: uit.** Geavanceerde opties. Alleen schaduw: wat de meting berekent wordt nooit toegepast.

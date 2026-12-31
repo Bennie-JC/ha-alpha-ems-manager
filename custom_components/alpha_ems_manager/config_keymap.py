@@ -203,6 +203,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "inverter_guards_reserve",
         "hold_value_worthy",
         "hold_value_cumulative",
+        "grid_margin_single_count",
         "reserve_slot_requires_grid_charge",
         "holiday_period_day_type",
         "export_campaign_min_kwh",
