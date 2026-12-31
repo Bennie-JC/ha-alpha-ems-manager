@@ -25,12 +25,18 @@ from .test_backup_reserve_writer import (
 )
 from .test_financial_reserve_handover import _restarted_writer, _skip_coord
 
-KEYS = {"active", "hold_value_eur", "reason", "since"}
+KEYS = {"active", "hold_value_eur", "reason", "since", "valuable_windows"}
 NOW = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
 NOW_ISO = NOW.isoformat()
 LATER = (NOW + timedelta(hours=2)).isoformat()
 EARLIER = (NOW - timedelta(hours=1)).isoformat()
-INACTIVE = {"active": False, "hold_value_eur": None, "reason": None, "since": None}
+INACTIVE = {
+    "active": False,
+    "hold_value_eur": None,
+    "reason": None,
+    "since": None,
+    "valuable_windows": 0,
+}
 
 
 def _block(writer, now_iso=NOW_ISO):
@@ -220,5 +226,91 @@ def test_existing_summary_is_unchanged_by_the_new_field() -> None:
             "window_until": LATER,
             "estimated_loss_eur": 0.5,
             "estimated_loss_reason": None,
+            "noted_at": NOW_ISO,
         }
     ]
+
+
+# -- remaining share of the window (#5397) ------------------------------------
+
+NOTED = "2026-12-31T11:45:00+00:00"
+UNTIL = "2026-12-31T14:45:00+00:00"
+
+
+def _entry(loss=0.62, noted=NOTED, until=UNTIL, reason="hold_budget_spent"):
+    entry = {
+        "reason": reason,
+        "window_until": until,
+        "estimated_loss_eur": loss,
+        "estimated_loss_reason": None,
+    }
+    if noted is not None:
+        entry["noted_at"] = noted
+    return entry
+
+
+@pytest.mark.parametrize(
+    ("now", "value"),
+    [
+        ("2026-12-31T11:45:00+00:00", 0.62),
+        ("2026-12-31T12:45:00+00:00", 0.4133),
+        ("2026-12-31T14:15:00+00:00", 0.1033),
+    ],
+)
+def test_value_shrinks_with_the_remaining_window(now, value) -> None:
+    block, _ = derive_unprotected_valuable_hold([_entry()], now, None)
+    assert block["active"] is True
+    assert block["hold_value_eur"] == value
+    assert block["valuable_windows"] == 1
+
+
+@pytest.mark.parametrize(
+    "now", ["2026-12-31T14:30:00+00:00", "2026-12-31T14:45:00+00:00"]
+)
+def test_value_below_the_minimum_is_inactive(now) -> None:
+    block, since = derive_unprotected_valuable_hold([_entry()], now, "x")
+    assert block == INACTIVE
+    assert since is None
+
+
+def test_four_entries_report_the_largest_once() -> None:
+    entries = [
+        _entry(reason="hold_budget_spent"),
+        _entry(reason="hold_last_slot_reserved"),
+        _entry(reason="pending_daily_cap"),
+        _entry(reason="hold_budget_spent", until="2026-12-31T15:45:00+00:00"),
+    ]
+    now = "2026-12-31T12:45:00+00:00"
+    block, _ = derive_unprotected_valuable_hold(entries, now, None)
+    # Fourth entry: 180 of 240 min left -> 0.465, not summed with the rest.
+    assert block["hold_value_eur"] == 0.465
+    assert block["valuable_windows"] == 2
+    same = derive_unprotected_valuable_hold(entries[:3], now, None)[0]
+    assert same["hold_value_eur"] == 0.4133
+    assert same["valuable_windows"] == 1
+
+
+def test_entry_without_noted_at_keeps_its_full_loss() -> None:
+    now = "2026-12-31T14:30:00+00:00"
+    block, _ = derive_unprotected_valuable_hold([_entry(noted=None)], now, None)
+    assert block["hold_value_eur"] == 0.62
+    block, _ = derive_unprotected_valuable_hold([_entry(noted=UNTIL)], now, None)
+    assert block["hold_value_eur"] == 0.62
+
+
+def test_note_hold_skip_stores_noted_at_only_with_now_iso() -> None:
+    writer = BackupReserveWriter()
+    writer.note_hold_skip("hold_budget_spent", UNTIL, "2026-12-31", 0.62, now_iso=NOTED)
+    writer.note_hold_skip("hold_too_short", UNTIL, "2026-12-31", 0.62)
+    entries = writer.snapshot()["financial_write_summary"]["unprotected_holds"]
+    assert entries[0]["noted_at"] == NOTED
+    assert "noted_at" not in entries[1]
+
+
+def test_block_through_writer_snapshot_shrinks() -> None:
+    writer = BackupReserveWriter()
+    writer.note_hold_skip("hold_budget_spent", UNTIL, "2026-12-31", 0.62, now_iso=NOTED)
+    block = _block(writer, "2026-12-31T12:45:00+00:00")
+    assert block["hold_value_eur"] == 0.4133
+    assert block["valuable_windows"] == 1
+    assert _block(writer, "2026-12-31T14:30:00+00:00") == INACTIVE

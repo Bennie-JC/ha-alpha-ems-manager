@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Diagnostics: `backup_reserve.unprotected_valuable_hold.hold_value_eur` is now the estimated loss scaled by the remaining share of the hold window (EUR 0.10 minimum applies to that remaining value), and the block gains `valuable_windows` (distinct current window ends; values are never summed). Display only: no planning or execution path touched [shadow]
+
 ## [1.0.0-beta.120]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.120.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.120.md). Publish as a full release (Latest) with `prerelease` false.
