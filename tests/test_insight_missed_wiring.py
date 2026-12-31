@@ -1648,3 +1648,85 @@ def test_decision_external_without_snapshot_has_no_pv_split() -> None:
     row = coord.decision_day_store.get_row(DAY.isoformat())
     for name in ("pv_error_day_parts", "pv_error_eur"):
         assert row[name] is None and row["reasons"][name] == "no_source"
+
+
+def _planned_only_open(
+    reason: str | None, regret: dict[str, Any] | None
+) -> tuple[Any, str]:
+    """Coordinator whose sealed row is complete except for the planned cost."""
+    from custom_components.alpha_ems_manager.ems.insight.daily_evaluation import (
+        SECTION_EVALUATION,
+    )
+
+    seed = _finance_coord()
+    _run(seed)
+    days = {
+        DAY.isoformat(): {
+            SECTION_EVALUATION: seed.evidence_store.days[DAY.isoformat()][
+                SECTION_EVALUATION
+            ]
+        }
+    }
+    if regret is not None:
+        days[DAY.isoformat()]["regret"] = regret
+    coord = _finance_coord(_Evidence(days))
+    iso = DAY.isoformat()
+    missed_mod.complete_finance_row(coord, iso)  # all evaluation fields set
+    row = coord.finance_day_store._days[iso]
+    row["planned_net_cost_eur"] = None
+    row.setdefault("reasons", {}).pop("planned_net_cost_eur", None)
+    if reason is not None:
+        row["reasons"]["planned_net_cost_eur"] = reason
+    assert not any(row.get(n) is None for n, _k in missed_mod.EVALUATION_FIELDS)
+    return coord, iso
+
+
+_ISSUED = {"steps": {"issued": {"value": 1.25}}}
+
+
+def test_ac1_startup_completes_a_row_open_only_on_planned_cost() -> None:
+    for reason in (None, "no_input", "regret_not_stored"):
+        coord, iso = _planned_only_open(reason, _ISSUED)
+        assert missed_mod.complete_open_finance_rows(coord) == 1
+        row = coord.finance_day_store.get_row(iso)
+        assert row["planned_net_cost_eur"] == pytest.approx(1.25)
+        assert "planned_net_cost_eur" not in row["reasons"]
+
+
+def test_ac2_startup_without_a_regret_value_changes_nothing() -> None:
+    coord, iso = _planned_only_open("no_input", None)
+    assert missed_mod.complete_open_finance_rows(coord) == 0
+    row = coord.finance_day_store.get_row(iso)
+    assert row["planned_net_cost_eur"] is None
+    assert row["reasons"]["planned_net_cost_eur"] == "no_input"
+    step = {"steps": {"issued": {"value": None, "reason": "no_issued_plan"}}}
+    coord, iso = _planned_only_open("no_input", step)
+    missed_mod.complete_open_finance_rows(coord)
+    assert coord.finance_day_store.get_row(iso)["planned_net_cost_eur"] is None
+
+
+def test_ac3_startup_does_not_redo_an_unrecoverable_reason() -> None:
+    coord, iso = _planned_only_open("no_issued_plan", _ISSUED)
+    assert missed_mod.complete_open_finance_rows(coord) == 0
+    row = coord.finance_day_store.get_row(iso)
+    assert row["planned_net_cost_eur"] is None
+    assert row["reasons"]["planned_net_cost_eur"] == "no_issued_plan"
+    assert missed_mod.finance_row_needs_completion(row) is False
+
+
+def test_ac4_startup_never_raises_and_keeps_an_existing_value() -> None:
+    coord, iso = _planned_only_open("no_input", _ISSUED)
+    coord.finance_day_store._days[iso]["planned_net_cost_eur"] = 9.0
+    assert missed_mod.complete_open_finance_rows(coord) == 0
+    assert coord.finance_day_store.get_row(iso)["planned_net_cost_eur"] == 9.0
+
+    class _Broken:
+        def rows(self) -> list[Any]:
+            return [{"date": iso, "planned_net_cost_eur": None, "reasons": 5}]
+
+    assert (
+        missed_mod.complete_open_finance_rows(
+            SimpleNamespace(finance_day_store=_Broken(), evidence_store=None)
+        )
+        == 0
+    )
