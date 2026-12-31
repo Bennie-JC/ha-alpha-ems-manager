@@ -53,7 +53,8 @@ from custom_components.alpha_ems_manager.history_store import ForecastHistorySto
 from custom_components.alpha_ems_manager.storage import LearningStore
 
 from . import upgrade_fixtures as uf
-from .fixtures import learned_seed
+from .fixtures import downgrade_seed, learned_seed
+from .fixtures import previous_release_codec as prev
 
 #: The three emergency-reserve states (lesson 7f243f0f): off; on with a floor
 #: below the manual minimum (not raised); on with a high floor (raised).
@@ -822,3 +823,123 @@ async def test_finance_days_v3_without_backfill_loads_as_never_run(
     await store.async_flush()
     assert hass_storage[key]["version"] == 3
     assert hass_storage[key]["data"]["backfill"]["last"] == "2026-07-31"
+
+
+# -- upgrade, downgrade, upgrade (frozen beta.121 codecs) -------------------
+
+
+def _hold_known(day: dict[str, Any]) -> dict[str, Any]:
+    """The seed fields beta.121 knows (newer fields are legitimately dropped).
+
+    ``flags`` are derived and recomputed on every write, and one of them reads
+    ``discharge_kwh_hold_peak`` (new in beta.122, dropped by a downgrade), so
+    they are not learned data and are left out.
+    """
+    known = set(prev.prev_new_day("x"))
+    return {k: v for k, v in day.items() if k in known}
+
+
+def _round_trip(
+    seed: dict[str, Any],
+    *,
+    day_to_dict: Callable[[Any], dict[str, Any]] = prev.prev_day_to_dict,
+    encode: Callable[[Any], dict[str, Any]] = prev.prev_encode_day,
+    drop_heating_days: bool = False,
+) -> dict[str, Any]:
+    """Current write, previous read+write (downgrade), current read+write."""
+    from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+    from custom_components.alpha_ems_manager.ems.insight import (
+        hold_gate_comparison as hg,
+    )
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    day = downgrade_seed.DAY
+    old = prev.prev_day_from_dict(day, copy.deepcopy(seed["day"]), downgrade_seed.TZ)
+    assert old is not None
+    back = DayRecord.from_dict(day, day_to_dict(old), downgrade_seed.TZ)
+    assert back is not None
+
+    hold: dict[str, Any] = {}
+    for key, raw in seed["hold_gate"].items():
+        stored = encode(prev.prev_decode_day(copy.deepcopy(raw), key))
+        decoded = hg.decode_day(stored, key)
+        assert decoded is not None
+        hold[key] = hg.encode_day(decoded)
+
+    learned_raw = copy.deepcopy(seed["learned"])
+    if drop_heating_days:
+        learned_raw["thermal"]["heating"].pop("days")
+    learned = LearnedState.from_dict(learned_raw).to_dict()
+    return {"day": back.to_dict(), "hold_gate": hold, "learned": learned}
+
+
+def _compare(seed: dict[str, Any], result: dict[str, Any]) -> list[str]:
+    expected = {
+        "day": {k: seed["day"][k] for k in ("ra", "rb")},
+        "hold_gate": {k: _hold_known(v) for k, v in seed["hold_gate"].items()},
+        "learned": {"thermal": seed["learned"]["thermal"]},
+    }
+    return missing_or_changed(expected, result)
+
+
+def test_seed_has_role_series_hold_days_and_heating_days() -> None:
+    seed = downgrade_seed.build()
+    for key, nones in (
+        ("ra", downgrade_seed.AIRCO_NONE),
+        ("rb", downgrade_seed.BOILER_NONE),
+    ):
+        series = seed["day"][key]
+        assert len(series) == 96
+        assert [i for i, v in enumerate(series) if v is None] == list(nones)
+        assert len(nones) >= 2
+    assert len(seed["hold_gate"]) >= 3
+    assert all(d["recent"] for d in seed["hold_gate"].values())
+    assert seed["learned"]["thermal"]["heating"]["days"] == 13
+
+
+def test_upgrade_downgrade_upgrade_keeps_learned_data() -> None:
+    seed = downgrade_seed.build()
+    result = _round_trip(seed)
+    assert _compare(seed, result) == []
+    assert result["learned"]["thermal"]["heating"]["days"] == 13
+    assert all(d["recent"] for d in result["hold_gate"].values())
+
+
+def test_none_quarters_stay_none_through_both_codecs() -> None:
+    seed = downgrade_seed.build()
+    result = _round_trip(seed)
+    for key, nones in (
+        ("ra", downgrade_seed.AIRCO_NONE),
+        ("rb", downgrade_seed.BOILER_NONE),
+    ):
+        for index in range(96):
+            if index in nones:
+                assert result["day"][key][index] is None, (key, index)
+                assert seed["day"][key][index] is None, (key, index)
+            else:
+                assert result["day"][key][index] is not None, (key, index)
+                assert result["day"][key][index] == seed["day"][key][index]
+
+
+def _drop_ra(rec: Any) -> dict[str, Any]:
+    out = prev.prev_day_to_dict(rec)
+    out.pop("ra", None)
+    return out
+
+
+def _drop_recent(rec: Any) -> dict[str, Any]:
+    return {**prev.prev_encode_day(rec), "recent": []}
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"day_to_dict": _drop_ra},
+        {"encode": _drop_recent},
+        {"drop_heating_days": True},
+    ],
+    ids=["drops_ra", "drops_hold_gate_recent", "drops_heating_days"],
+)
+def test_broken_codec_is_caught_by_the_comparison(broken: dict[str, Any]) -> None:
+    seed = downgrade_seed.build()
+    assert _compare(seed, _round_trip(seed, **broken))
