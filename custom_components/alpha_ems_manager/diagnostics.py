@@ -137,6 +137,7 @@ from .ems.forecast.load_components import (
     HEATING_TOO_FEW_DAYS,
     ComponentBias,
     error_by_driver,
+    fit_heating,
 )
 from .ems.forecast.load_metric import (
     BASE_BASIS_TEXT,
@@ -155,6 +156,7 @@ from .ems.forecast.pv_site_shadow import (
     day_part_kwh as site_day_part_kwh,
 )
 from .ems.forecast.pv_site_shadow import site_rows_block, site_split_verdict
+from .ems.forecast.signature_roles import BaseDay
 from .ems.forecast.state import LearnedState
 from .ems.forecast.weather_obs import ObsBuffer, obs_summary
 from .ems.insight import hold_gate_comparison as hgc
@@ -289,7 +291,11 @@ from .ems_runtime.learned import (
     restore_since_install,
 )
 from .ems_runtime.load_challenge import LoadScoreDay
-from .ems_runtime.load_models import learned_base_airco_shadow, role_gap_report
+from .ems_runtime.load_models import (
+    learned_base_airco_shadow,
+    load_days,
+    role_gap_report,
+)
 from .ems_runtime.missed import regime_of
 from .ems_runtime.price_options import resolve_price_options
 from .ems_runtime.registry_notice import (
@@ -299,6 +305,7 @@ from .ems_runtime.registry_notice import (
     registry_health,
     resolve_timeline,
 )
+from .ems_runtime.role_backfill_overlay import merge_overlay, overlay_diagnostics
 from .forecast import REASON_NOT_BUILT, DayForecast
 from .forecast_history import (
     LIFECYCLE_PENDING,
@@ -5087,6 +5094,29 @@ def _cycle_settlements_block(coordinator: Any) -> dict[str, Any]:
     return block
 
 
+def _heating_fit_backfill_shadow(
+    coordinator: Any, overlay: dict[Any, float], today: date
+) -> dict[str, Any] | None:
+    """Second, diagnostics-only ``fit_heating`` call on overlay-merged days.
+
+    The persisted ``thermal`` fit never sees the overlay; this figure is only
+    reported next to it. ``None`` without back-filled quarters or on any error.
+    """
+    if not overlay:
+        return None
+    try:
+        tz = dt_util.get_default_time_zone()
+        flex = flex_roles(resolve_device_roles(entry_options(coordinator)))
+        records = merge_overlay(
+            storage_reader.learned_days(coordinator, before=today), overlay
+        )
+        obs = ObsBuffer.from_state(_obs_state(coordinator))
+        days = load_days(records, obs, dt_util.utcnow(), tz, flex)
+        return fit_heating([BaseDay(d.row, d.base_kwh) for d in days])
+    except Exception:  # diagnostics never fail on the shadow figure
+        return None
+
+
 def _history_summaries(coordinator: Any) -> dict[Any, Any]:
     """Forecast-history summaries by day (rows with a summary only)."""
     history_rows = getattr(getattr(coordinator, "history", None), "days", None)
@@ -7594,6 +7624,13 @@ async def async_get_config_entry_diagnostics(
         flex=bool(flex_roles(resolve_device_roles(entry_options(coordinator)))),
         forecast_load_eur=_forecast_load_eur_by_day(coordinator),
     )
+    role_overlay = getattr(coordinator, "_role_backfill_overlay", None)
+    if not isinstance(role_overlay, dict):
+        role_overlay = {}
+    report["role_backfill"] = overlay_diagnostics(role_overlay)
+    report["heating_fit_backfill_shadow"] = _heating_fit_backfill_shadow(
+        coordinator, role_overlay, today_date
+    )
     alignment_rows = load_alignment_rows(coordinator)
     report["load_forecast_alignment"] = [
         {k: v for k, v in row.items() if k != "base_quarters"}
@@ -7603,7 +7640,9 @@ async def async_get_config_entry_diagnostics(
     ]
     try:
         airco_block: dict[str, Any] | None = learned_base_airco_shadow(
-            storage_reader.learned_days(coordinator, before=today_date), today_date
+            storage_reader.learned_days(coordinator, before=today_date),
+            today_date,
+            role_overlay,
         )
     except Exception:  # diagnostics never fail on the shadow figure
         airco_block = None
