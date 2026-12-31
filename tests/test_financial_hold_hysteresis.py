@@ -28,12 +28,13 @@ pytestmark = requires_solver
 SEQUENCE = (0.12, 0.08, 0.10, 0.07, 0.11, 0.09)
 
 
-async def _run(env, benefits, *, option, hold_value_worthy=False):
+async def _run(env, benefits, *, option, hold_value_worthy=False, cumulative=False):
     coord = env.coord
     coord.config = replace(
         coord.config,
         financial_hold_hysteresis=option,
         hold_value_worthy=hold_value_worthy,
+        hold_value_cumulative=cumulative,
     )
     coord._hold_worthy_latch = None
     _fresh_writer(env, financial_today=2)  # the last slot is reserved
@@ -112,3 +113,25 @@ def test_coordinator_uses_the_helper_before_the_override() -> None:
     assert src.index("worthy_with_hysteresis(") < src.index(
         "if self.config.hold_value_worthy and observation"
     )
+
+
+async def _hysteresis_flags(env, benefits, *, option):
+    """``hysteresis_held`` of the decisions the real gate recorded."""
+    from .test_hold_gate_comparison_wiring import _store
+
+    store = _store()
+    env.coord.hold_gate_comparison_store = store
+    await _run(env, benefits, option=option, cumulative=True)
+    (record,) = store.days.values()
+    return [(d["old_value_eur"], d["hysteresis_held"]) for d in record["recent"]]
+
+
+async def test_ac6_hysteresis_held_is_recorded_by_the_real_gate(env) -> None:
+    # Round 1 is worthy on the benefit branch; round 2 only through the latch.
+    flags = await _hysteresis_flags(env, (0.12, 0.08), option=True)
+    assert flags == [(0.12, False), (0.08, True)]
+
+
+async def test_ac6_hysteresis_held_is_false_with_the_option_off(env) -> None:
+    flags = await _hysteresis_flags(env, (0.12, 0.08), option=False)
+    assert flags == [(0.12, False), (0.08, False)]
