@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.120.1]
+
+Re-release of 1.0.0-beta.120 with identical content: only the version number changes. No functional change. Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.120.1.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.120.1.md). Publish as a full release (Latest) with `prerelease` false.
+
 ## [1.0.0-beta.120]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.120.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.120.md). Publish as a full release (Latest) with `prerelease` false.
