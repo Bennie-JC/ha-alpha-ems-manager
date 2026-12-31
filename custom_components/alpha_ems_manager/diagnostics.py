@@ -461,7 +461,9 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
 def _hold_between_charges_block(coordinator: Any) -> dict[str, Any]:
     """Read-only ``execution.hold_between_charges`` (#5058).
 
-    ``option`` is the state of ``financial_hold_between_charges``; ``current``
+    ``option`` is the state of ``financial_hold_between_charges`` and
+    ``slot_protection`` that of ``financial_hold_slot_protection`` (#5363, on
+    suspends the stepwise write); ``current``
     puts the remembered floor (old behaviour) and the held floor (new behaviour)
     of the last reserve step side by side, or ``None`` when no raise was being
     kept through a later charge in that step.
@@ -470,6 +472,9 @@ def _hold_between_charges_block(coordinator: Any) -> dict[str, Any]:
     view = getattr(coordinator, "_financial_hold_between_charges_view", None)
     return {
         "option": bool(getattr(config, "financial_hold_between_charges", True)),
+        "slot_protection": bool(
+            getattr(config, "financial_hold_slot_protection", True)
+        ),
         "current": dict(view) if isinstance(view, dict) else None,
     }
 
@@ -6273,6 +6278,8 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "financial_charge_slots_reserved": FINANCIAL_CHARGE_PROTECT_WRITES,
         "financial_charge_ahead": False,
         "financial_protects_charge": False,
+        "slot_protection": False,
+        "day_hold_planned": False,
         "financial_plan_slots": FINANCIAL_MAX_WRITES_PER_DAY
         - FINANCIAL_RESTORE_RESERVED_WRITES,
         "write_log_today": [],

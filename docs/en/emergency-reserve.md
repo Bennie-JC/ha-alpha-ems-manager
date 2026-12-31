@@ -61,7 +61,11 @@ through its managed writer. Emergency and restore writes use the resolved level 
 80 or 100 %, raised to your inverter's discharge cutoff when that is higher). Financial hold
 writes use `floor(min(target, SoC))`, so values such as 72, 92, 98 or 99 % are **intended**:
 the reserve is rounded down so it never sits above the state of charge and never makes the
-inverter charge from the grid. No value below 10 % is ever written. The writer makes at most 6
+inverter charge from the grid. With the option `financial_cap_reserve_at_soc` (default on) the
+level is clamped once more to `floor(SoC)` with the SoC read at the moment of the write, so a
+pending or restored raise decided at a higher SoC never sits above the battery; a planned
+charge row that targets the level keeps its protection write, and the level never goes below
+the emergency level. No value below 10 % is ever written. The writer makes at most 6
 writes per day (the counter survives restarts), at least 15 minutes apart; financial plan
 writes and re-asserts together stay within that bound.
 

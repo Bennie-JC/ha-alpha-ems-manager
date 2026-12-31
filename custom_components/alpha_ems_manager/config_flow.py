@@ -164,7 +164,9 @@ from .const import (
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     CONF_FEED_IN_FEE_EUR_KWH,
+    CONF_FINANCIAL_CAP_RESERVE_AT_SOC,
     CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
+    CONF_FINANCIAL_HOLD_SLOT_PROTECTION,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
@@ -323,7 +325,9 @@ from .const import (
     DEFAULT_EXPORT_FLOOR_EUR_KWH,
     DEFAULT_EXPORT_RUNNING_QUARTER_ROW,
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
+    DEFAULT_FINANCIAL_CAP_RESERVE_AT_SOC,
     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
+    DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DEFAULT_GRID_MARGIN_SINGLE_COUNT,
@@ -1778,6 +1782,20 @@ def _economics_schema(
                 default=current(
                     CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
                     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_FINANCIAL_HOLD_SLOT_PROTECTION,
+                default=current(
+                    CONF_FINANCIAL_HOLD_SLOT_PROTECTION,
+                    DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_FINANCIAL_CAP_RESERVE_AT_SOC,
+                default=current(
+                    CONF_FINANCIAL_CAP_RESERVE_AT_SOC,
+                    DEFAULT_FINANCIAL_CAP_RESERVE_AT_SOC,
                 ),
             ): selector.BooleanSelector(),
             vol.Required(

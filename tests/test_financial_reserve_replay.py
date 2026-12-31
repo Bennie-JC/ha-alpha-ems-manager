@@ -826,10 +826,29 @@ class _WithHoldBetweenCharges:
         return getattr(self._inner, name)
 
 
+class _WithOptions:
+    """The real config with some option attributes overridden (#5363)."""
+
+    def __init__(self, inner, **flags) -> None:
+        self._inner = inner
+        for name, value in flags.items():
+            setattr(self, name, value)
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
 def _wrap_option(s, flag: bool | None) -> None:
     """Set the option on the step's config; ``None`` keeps the stored default."""
     if flag is not None:
         s.coord.config = _WithHoldBetweenCharges(s.coord.config, flag)
+
+
+def _wrap_options(s, **flags) -> None:
+    """Override several options on the step's config (``None`` values skipped)."""
+    flags = {k: v for k, v in flags.items() if v is not None}
+    if flags:
+        s.coord.config = _WithOptions(s.coord.config, **flags)
 
 
 def _levels(s) -> list[int]:
@@ -872,7 +891,9 @@ async def test_option_on_writes_held_soc_between_charges(
 ) -> None:
     """Option on (the default): each hold window between charges writes floor(SoC)."""
     monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
-    out = await _replay(setup, None)  # option left at its default
+    # #5363: slot protection (default on) suspends this write; opt out explicitly.
+    _wrap_options(setup, financial_hold_slot_protection=False)
+    out = await _replay(setup, None)  # hold option left at its default
     # SoC 60.4 -> 68.4 -> 76.4 -> 84.4 over the three charges
     assert _levels(setup) == [60, 68, 76, 84]
     assert [out["held"][i] for i in (2, 3, 4)] == [68, 68, 68]
@@ -886,7 +907,11 @@ async def test_option_default_equals_explicit_on(
     monkeypatch,
 ) -> None:
     monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
-    _wrap_option(setup, True)
+    _wrap_options(
+        setup,
+        financial_hold_between_charges=True,
+        financial_hold_slot_protection=False,
+    )
     await _replay(setup, None)
     assert _levels(setup) == [60, 68, 76, 84]
 
@@ -1029,8 +1054,256 @@ async def test_practice_night_hold_writes_59_not_45(
     The default (and an explicit on) hands 59 to the writer; off keeps 45.
     """
     monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    # #5363: this is the #5058 behaviour, so slot protection is off here.
+    _wrap_options(setup, financial_hold_slot_protection=False)
     await _two_charge_night(setup, flag, ((0, 45.4, _BENEFIT), (2, 59.6, _BENEFIT)))
     assert _levels(setup) == expected
     view = setup.coord._financial_hold_between_charges_view
     assert view["remembered_floor"] == 45
     assert view["held_floor"] == 59
+
+
+# --- #5363: slot protection keeps the remembered level through a charge block ---
+
+
+@pytest.mark.parametrize(
+    ("between", "protect", "expected"),
+    [
+        (True, None, [60, 84]),  # AC-2: protection defaults ON (also when absent)
+        (True, True, [60, 84]),  # AC-2: explicit ON
+        (True, False, [60, 68, 76, 84]),  # AC-3: the #5058 writes, exactly as before
+        (False, False, [60, 84]),  # AC-3: hold option off
+        (False, True, [60, 84]),
+    ],
+)
+async def test_slot_protection_night_fixture_writes(
+    setup,  # noqa: F811
+    monkeypatch,
+    between,
+    protect,
+    expected,
+) -> None:
+    """AC-2/AC-3/AC-6: night fixture (charge, hold x3, charge, hold x2, charge, holds).
+
+    With protection OFF the reserve writes equal the stored pre-change lists, so
+    this is also the OFF comparison test (the default-ON run is the first row).
+    """
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    _wrap_options(
+        setup,
+        financial_hold_between_charges=between,
+        financial_hold_slot_protection=protect,
+    )
+    out = await _replay(setup, None)
+    assert _levels(setup) == expected
+    if expected == [60, 84]:
+        assert [out["held"][i] for i in (2, 3, 4, 6, 7)] == [60] * 5  # no 68 or 76
+        # the replay crosses local midnight, so the daily counter is not a proof
+        assert len(_levels(setup)) == 2
+    view = setup.coord._financial_hold_between_charges_view
+    if between and view is not None:
+        assert view["slot_protection"] is (protect is not False)
+
+
+@pytest.mark.parametrize("between", [True, False])
+@pytest.mark.parametrize("protect", [True, False])
+def test_hold_between_charges_effective_helper(between, protect) -> None:
+    """AC-4: the helper is the option AND NOT the protection."""
+    cfg = SimpleNamespace(
+        financial_hold_between_charges=between, financial_hold_slot_protection=protect
+    )
+    assert mod._hold_between_charges_effective(cfg) is (between and not protect)
+    # absent attributes fall back to the defaults: hold on, protection on
+    assert mod._hold_between_charges_effective(SimpleNamespace()) is False
+
+
+@pytest.mark.parametrize("between", [True, False])
+@pytest.mark.parametrize("protect", [True, False])
+async def test_shadow_sites_use_the_effective_value(
+    setup,  # noqa: F811
+    monkeypatch,
+    between,
+    protect,
+) -> None:
+    """AC-4: both shadow sites pass the helper result into ``AssessConfig``."""
+    seen: list[bool] = []
+    real = mod.AssessConfig
+
+    def _spy(**kwargs):
+        seen.append(kwargs["hold_between_charges"])
+        return real(**kwargs)
+
+    monkeypatch.setattr(mod, "AssessConfig", _spy)
+    _wrap_options(
+        setup,
+        financial_hold_between_charges=between,
+        financial_hold_slot_protection=protect,
+    )
+    view = _replay_view()
+    _real_step_setup(setup, view, [60.4], None)
+    _clean_writer(setup, None)
+    now = _ANCHOR
+    rows = lp_series_rows(view, None, True)
+    with freeze_time(now):
+        mod._shadow_write_feasibility(setup.coord, rows, now)
+        mod.write_budget_infeasible_steps(setup.coord, rows, now)
+    assert seen
+    assert set(seen) == {between and not protect}
+
+
+# --- #5364: the last plan slot is kept for a day-long hold ---------------------
+
+
+async def _first_hold_quarter(s, monkeypatch, *, protect, used=2, benefit=0.5):
+    """Round at the first (one-quarter) hold before a charge; a long hold follows.
+
+    ``used`` financial plan writes are already spent today. The plan benefit is
+    ``benefit`` (known, above the last-slot hurdle).
+    """
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    _wrap_options(s, financial_hold_slot_protection=protect)
+    view = _replay_view(charge_quarters=(1,), first_discharge=60, last_discharge=66)
+    _real_step_setup(s, view, [60.4], None)
+    _clean_writer(s, None)
+    s.coord.decision_explanation = SimpleNamespace(benefit_eur=benefit)
+    writer = s.coord.backup_reserve
+    writer._real.financial_today = used
+    s.hub.writes.clear()
+    with freeze_time(_ANCHOR):
+        await s.coord._async_backup_reserve_step(_ANCHOR)
+    return writer
+
+
+@pytest.mark.parametrize(
+    ("protect", "written"), [(None, False), (True, False), (False, True)]
+)
+async def test_small_protecting_raise_does_not_take_the_last_slot(
+    setup,  # noqa: F811
+    monkeypatch,
+    protect,
+    written,
+) -> None:
+    """AC-1/AC-2/AC-4 through the real step: ON (default) refuses, OFF writes."""
+    writer = await _first_hold_quarter(setup, monkeypatch, protect=protect)
+    assert (len(setup.hub.writes) == 1) is written
+    snap = writer.snapshot()
+    assert snap["slot_protection"] is (protect is not False)
+    assert snap["day_hold_planned"] is (protect is not False)
+    if not written:
+        assert "hold_last_slot_reserved" in writer._real.hold_skips_today
+
+
+async def test_no_day_hold_planned_keeps_the_last_slot_reachable(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-3: without a day-long hold in the plan the protecting raise is written."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    # the plan benefit is known but below the day-hold hurdle: nothing planned
+    writer = await _first_hold_quarter(setup, monkeypatch, protect=True, benefit=0.05)
+    assert len(setup.hub.writes) == 1
+    assert writer.snapshot()["day_hold_planned"] is False
+
+
+async def test_slot_attributes_are_reset_every_cycle(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-5: a True from an earlier cycle never survives a cycle without a plan."""
+    writer = await _first_hold_quarter(setup, monkeypatch, protect=True)
+    assert writer.day_hold_planned is True
+    setup.coord.lp_plan_view = lambda: None  # no plan this cycle
+    with freeze_time(_ANCHOR):
+        await setup.coord._async_backup_reserve_step(_ANCHOR)
+    assert writer.day_hold_planned is False
+    assert writer.slot_protection is False
+
+
+# --- #5365: scenario of 31-12 (reserve steps 50-71-73, then a EUR 0.52 hold) ---
+
+_SCENARIO_ANCHOR = datetime(2026, 12, 30, 0, 0, tzinfo=UTC)
+#: Charge quarters 2, 5 and 8; two hold quarters between the charges, then a long
+#: hold (quarters 9 to 59) up to the afternoon discharge. Live SoC per quarter
+#: (synthetic): the reserve steps are 50, 71 and 73 %, the last charge ends at 80.
+_SCENARIO_SOC = {
+    0: 50.4,
+    1: 50.4,
+    3: 71.2,
+    4: 71.2,
+    6: 73.3,
+    7: 73.3,
+    9: 80.4,
+    10: 80.4,
+    12: 80.4,
+}
+_DAY_HOLD_BENEFIT_EUR = 0.52
+
+
+async def _scenario_31_12(s, monkeypatch, protect, hold_between=True):
+    """Run the scenario through the real coordinator step; return per-quarter facts."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    _wrap_options(
+        s,
+        financial_hold_slot_protection=protect,
+        financial_hold_between_charges=hold_between,
+    )
+    soc = [50.4]
+    view = _replay_view(_SCENARIO_ANCHOR, charge_quarters=(2, 5, 8))
+    _real_step_setup(s, view, soc, None)
+    _clean_writer(s, None)
+    s.coord._financial_anchor = None
+    s.coord._financial_last = None
+    s.hub.writes.clear()
+    s.coord.decision_explanation = SimpleNamespace(
+        action="hold", benefit_eur=_DAY_HOLD_BENEFIT_EUR
+    )
+    writer = s.coord.backup_reserve
+    facts: dict[int, dict] = {}
+    for quarter, live_soc in _SCENARIO_SOC.items():
+        soc[0] = live_soc
+        now = _SCENARIO_ANCHOR + timedelta(minutes=15 * quarter + 1)
+        with freeze_time(now):
+            await s.coord._async_backup_reserve_step(now)
+        facts[quarter] = {
+            "raised": writer.financial_raised_level,
+            "available": writer.financial_hold_available,
+            "record": s.coord._hold_not_executed_record,
+            "financial_today": writer._real.financial_today,
+            "skips": dict(writer._real.hold_skips_today),
+        }
+    return facts
+
+
+@pytest.mark.parametrize("protect", [None, True])
+async def test_scenario_on_executes_the_day_hold_in_two_writes(
+    setup,  # noqa: F811
+    monkeypatch,
+    protect,
+) -> None:
+    """AC-1/AC-2/AC-4: default (None) and explicit ON give the same outcome."""
+    facts = await _scenario_31_12(setup, monkeypatch, protect)
+    assert _levels(setup) == [50, 80]  # block start, then the final hold target
+    assert facts[7]["financial_today"] == 1 and facts[7]["available"] is True
+    assert facts[9]["financial_today"] == 2
+    assert facts[9]["available"] is True  # a plan slot is still free
+    for quarter in (9, 10, 12):  # the hold is in place and executed
+        assert facts[quarter]["raised"] == 80
+        assert facts[quarter]["record"] is None
+        assert facts[quarter]["skips"] == {}
+
+
+async def test_scenario_off_refuses_the_day_hold_with_hold_budget_spent(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-3: option explicitly OFF is the 31-12 outcome: 50-71-73 spend the slots."""
+    facts = await _scenario_31_12(setup, monkeypatch, False)
+    # The stepwise writes of the old behaviour (the later release and re-raise
+    # writes come from the restore slot and are not part of this pin).
+    assert _levels(setup)[:3] == [50, 71, 73]
+    assert facts[6]["financial_today"] == 3
+    assert facts[9]["available"] is False
+    assert facts[9]["skips"] == {"hold_budget_spent": 1}
+    assert facts[9]["record"] is not None
+    assert facts[9]["record"].reason == mod.HOLD_NOT_EXECUTED_NO_BENEFIT
+    assert facts[9]["raised"] is None  # refused: the raise is released, not held

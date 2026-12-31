@@ -255,7 +255,9 @@ from .const import (
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     CONF_FEED_IN_FEE_EUR_KWH,
+    CONF_FINANCIAL_CAP_RESERVE_AT_SOC,
     CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
+    CONF_FINANCIAL_HOLD_SLOT_PROTECTION,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CONNECTION_A_PER_PHASE,
@@ -394,7 +396,9 @@ from .const import (
     DEFAULT_EXPORT_CAMPAIGN_MIN_KWH,
     DEFAULT_EXPORT_RUNNING_QUARTER_ROW,
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
+    DEFAULT_FINANCIAL_CAP_RESERVE_AT_SOC,
     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
+    DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_MARGIN_SINGLE_COUNT,
     DEFAULT_GRID_POWER_SIGN,
@@ -786,12 +790,14 @@ from .ems.execution.financial_reserve_target import (
     charge_ahead,
     charge_before_discharge,
     charge_row_now,
+    day_hold_planned,
     financial_reserve_target,
     grid_charge_ahead,
     hold_window_protects_charge,
     hold_window_seconds,
     next_hold_window,
     next_value_discharge,
+    planned_charge_target,
 )
 from .ems.execution.hold_peak_shadow import HoldPeakAggregator, HoldPeakTracker
 from .ems.execution.mid_peak_shadow import MarginTally, MidPeakTracker, margin_pct
@@ -2032,6 +2038,28 @@ def _active_raise(coordinator: Any) -> ActiveRaise | None:
     )
 
 
+def _hold_between_charges_effective(config: Any) -> bool:
+    """Whether the held SoC is written between two charges (#5058, #5363).
+
+    ``financial_hold_between_charges`` and not ``financial_hold_slot_protection``:
+    slot protection (default on) keeps the remembered level through a charge
+    block, so the live handover and both shadow predictions use this one value.
+    """
+    return bool(
+        getattr(
+            config,
+            "financial_hold_between_charges",
+            DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
+        )
+    ) and not bool(
+        getattr(
+            config,
+            "financial_hold_slot_protection",
+            DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
+        )
+    )
+
+
 def write_budget_infeasible_steps(
     coordinator: Any, rows: list[dict[str, Any]], now: datetime
 ) -> frozenset[int]:
@@ -2062,13 +2090,7 @@ def write_budget_infeasible_steps(
             reasserts_used_today=reasserts,
             now_ts=now.timestamp(),
             active_raise=_active_raise(coordinator),
-            hold_between_charges=bool(
-                getattr(
-                    coordinator.config,
-                    "financial_hold_between_charges",
-                    DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
-                )
-            ),
+            hold_between_charges=_hold_between_charges_effective(coordinator.config),
         ),
         getattr(coordinator.config, "battery_capacity_kwh", None),
     )
@@ -2116,13 +2138,7 @@ def _shadow_write_feasibility(
                 reasserts_used_today=reasserts,
                 now_ts=now.timestamp(),
                 active_raise=_active_raise(self),
-                hold_between_charges=bool(
-                    getattr(
-                        self.config,
-                        "financial_hold_between_charges",
-                        DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
-                    )
-                ),
+                hold_between_charges=_hold_between_charges_effective(self.config),
             ),
         )
         self.write_feasibility_shadow = result.to_dict()
@@ -2459,6 +2475,8 @@ class SourceConfig:
     dwell_run_shift: bool
     #: #5058: hold between two charges writes the held SoC (default on).
     financial_hold_between_charges: bool
+    financial_hold_slot_protection: bool
+    financial_cap_reserve_at_soc: bool
     #: #5100: name the refusal when a published grid_charge target opens no quarter.
     named_refusal_no_open_quarter: bool
     allow_battery_export: bool
@@ -2789,6 +2807,18 @@ class SourceConfig:
                 value(
                     CONF_FINANCIAL_HOLD_BETWEEN_CHARGES,
                     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
+                )
+            ),
+            financial_hold_slot_protection=bool(
+                value(
+                    CONF_FINANCIAL_HOLD_SLOT_PROTECTION,
+                    DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
+                )
+            ),
+            financial_cap_reserve_at_soc=bool(
+                value(
+                    CONF_FINANCIAL_CAP_RESERVE_AT_SOC,
+                    DEFAULT_FINANCIAL_CAP_RESERVE_AT_SOC,
                 )
             ),
             named_refusal_no_open_quarter=bool(
@@ -5084,6 +5114,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._read_power(self.resolved_entity("grid")),
             self.config.grid_power_sign,
         )
+        # #5361: the SoC at the moment of the dispatch, so a level decided from
+        # an earlier read (pending, restored, or before the read-back) is
+        # clamped to what the battery holds now. Option off: not passed.
+        if getattr(
+            self.config,
+            "financial_cap_reserve_at_soc",
+            DEFAULT_FINANCIAL_CAP_RESERVE_AT_SOC,
+        ):
+            financial = {
+                "dispatch_soc_pct": self._read_soc_percent(),
+                **financial,
+            }
+        else:
+            financial = {
+                k: v for k, v in financial.items() if k != "planned_charge_target"
+            }
         await writer.async_step(
             battery_power_kw=(
                 None if battery_w is None else max(0.0, -battery_w) / 1000
@@ -5281,14 +5327,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     DEFAULT_FINANCIAL_HOLD_BETWEEN_CHARGES,
                 )
             )
+            _protect = bool(
+                getattr(
+                    self.config,
+                    "financial_hold_slot_protection",
+                    DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
+                )
+            )
             _hold_held = bool(
-                _hold_option
+                _hold_between_charges_effective(self.config)
                 and hold_window_seconds(rows, now) >= 2 * 900
                 and math.floor(soc) > remembered[0]
             )
             self._financial_hold_between_charges_view = {
                 "at": now.isoformat(),
                 "option": _hold_option,
+                "slot_protection": _protect,
                 "remembered_floor": int(remembered[0]),
                 "held_floor": int(target),
                 "written_floor": int(target) if _hold_held else int(remembered[0]),
@@ -5338,12 +5392,48 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Option on: a hold with a real hold value may take the last slot.
             # The daily cap, the spacing and the flash limits are not touched.
             worthy = True
+        # #5364: with slot protection on and a day-long hold planned, a raise
+        # that is only worthy because it protects a charge does not take the
+        # last plan slot; the day-long hold itself does.
+        _slot_protect = bool(
+            getattr(
+                self.config,
+                "financial_hold_slot_protection",
+                DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
+            )
+        )
+        _day_hold_planned = bool(
+            _slot_protect
+            and isinstance(plan_benefit, float)
+            and plan_benefit >= FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR
+            and day_hold_planned(
+                rows,
+                now,
+                _charge_protect_horizon_s(now),
+                FINANCIAL_LAST_SLOT_MIN_QUARTERS,
+            )
+        )
+        _meets_day_hold = bool(
+            (
+                isinstance(plan_benefit, float)
+                and plan_benefit >= FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR
+                and hold_window_seconds(rows, now)
+                >= FINANCIAL_LAST_SLOT_MIN_QUARTERS * 900
+            )
+            or (self.config.hold_value_worthy and observation["would_be_worthy"])
+        )
+        _demoted = _slot_protect and _day_hold_planned and not _meets_day_hold
         if writer is not None:
-            writer.last_slot_worthy = worthy
+            writer.last_slot_worthy = worthy and not _demoted
+            writer.slot_protection = _slot_protect
+            writer.day_hold_planned = _day_hold_planned
             writer.would_be_worthy_observation = observation
+        _allowed_kwargs = {"meets_day_hold_rule": False} if _demoted else {}
         gate_refused = bool(
             writer is not None
-            and not writer.financial_raise_allowed(worthy, now.timestamp())
+            and not writer.financial_raise_allowed(
+                worthy, now.timestamp(), **_allowed_kwargs
+            )
             and not writer.financial_restore_available(now.timestamp())
             and not restoration
             and writer.financial_target_needs_write(target, soc)
@@ -5529,6 +5619,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "financial_benefit_eur": handover_benefit,
             "charge_ahead": ahead,
             "protects_charge": protects,
+            "planned_charge_target": planned_charge_target(
+                rows, now, getattr(self.config, "battery_capacity_kwh", None)
+            ),
         }
 
     async def _async_backup_reserve_step(self, now: datetime) -> None:
@@ -5545,6 +5638,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if writer is None:
             self._notify_if_hold_record_changed(before)
             return
+        # #5364: re-set every cycle, so a True never outlives a cycle without a plan.
+        writer.slot_protection = False
+        writer.day_hold_planned = False
         try:
             try:
                 financial = self._financial_reserve_handover(now)

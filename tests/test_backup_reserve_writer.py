@@ -456,6 +456,8 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "financial_charge_slots_reserved",
         "financial_charge_ahead",
         "financial_protects_charge",
+        "slot_protection",
+        "day_hold_planned",
         "financial_plan_slots",
         "write_log_today",
         "financial_write_summary",
@@ -2424,6 +2426,38 @@ def test_a_protecting_raise_keeps_the_last_slot_open() -> None:
     assert writer.last_slot_worthy is True  # default: not reserved
     assert _held(writer, not writer.last_slot_worthy) is None
     assert writer.financial_raise_allowed(True, 0.0) is True
+
+
+# -- #5364: the last plan slot is kept for a day-long hold --------------------
+
+
+def test_slot_protection_refuses_small_raise_then_allows_the_day_hold() -> None:
+    """AC-1: 2 of 3 slots used, a day-long hold planned, a small raise asks."""
+    writer = _slot_writer(2, ahead=True, protects=True)
+    writer.slot_protection = True
+    writer.day_hold_planned = True
+    assert writer.financial_raise_allowed(True, 0.0, meets_day_hold_rule=False) is False
+    assert writer.financial_raise_allowed(True, 0.0, meets_day_hold_rule=True) is True
+    assert writer.financial_raise_allowed(True, 0.0) is True  # default keeps callers
+
+
+def test_slot_protection_off_keeps_the_old_result_and_snapshot() -> None:
+    """AC-2: option off (attributes False), the small raise takes the last slot."""
+    writer = _slot_writer(2, ahead=True, protects=True)
+    before = writer.snapshot()
+    assert writer.financial_raise_allowed(True, 0.0, meets_day_hold_rule=False) is True
+    assert writer.snapshot() == before
+    assert before["slot_protection"] is False
+    assert before["day_hold_planned"] is False
+    writer.slot_protection = True  # option on, but no day-long hold planned
+    assert writer.financial_raise_allowed(True, 0.0, meets_day_hold_rule=False) is True
+
+
+def test_slot_protection_does_not_touch_the_earlier_slots() -> None:
+    writer = _slot_writer(1, ahead=True, protects=True)
+    writer.slot_protection = True
+    writer.day_hold_planned = True
+    assert writer.financial_raise_allowed(False, 0.0, meets_day_hold_rule=False) is True
 
 
 def test_a_spent_generic_cap_refuses_even_a_worthy_hold() -> None:
