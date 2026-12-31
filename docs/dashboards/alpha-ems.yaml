@@ -805,7 +805,8 @@ views:
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}**Battery:** {% if
         states(''sensor.alpha_ems_payback_battery'') in [''unknown'', ''unavailable'',
-        ''none'', ''''] -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_battery'',
+        ''none'', ''''] or state_attr(''sensor.alpha_ems_payback_battery'', ''status'')
+        == ''not_applicable_shadow'' -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_battery'',
         ''unavailable_reason'')) | default(state_attr(''sensor.alpha_ems_payback_battery'',
         ''unavailable_reason_text''), true) | default(state_attr(''sensor.alpha_ems_payback_battery'',
         ''unavailable_reason''), true) | default(''Cannot be computed (no reason reported)'',
@@ -823,7 +824,8 @@ views:
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}**Boiler:** {% if
         states(''sensor.alpha_ems_payback_boiler'') in [''unknown'', ''unavailable'',
-        ''none'', ''''] -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_boiler'',
+        ''none'', ''''] or state_attr(''sensor.alpha_ems_payback_boiler'', ''status'')
+        == ''not_applicable_shadow'' -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_boiler'',
         ''unavailable_reason'')) | default(state_attr(''sensor.alpha_ems_payback_boiler'',
         ''unavailable_reason_text''), true) | default(state_attr(''sensor.alpha_ems_payback_boiler'',
         ''unavailable_reason''), true) | default(''Cannot be computed (no reason reported)'',
@@ -841,7 +843,8 @@ views:
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}**Solar panels:**
         {% if states(''sensor.alpha_ems_payback_solar_panels'') in [''unknown'', ''unavailable'',
-        ''none'', ''''] -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''none'', ''''] or state_attr(''sensor.alpha_ems_payback_solar_panels'', ''status'')
+        == ''not_applicable_shadow'' -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_solar_panels'',
         ''unavailable_reason'')) | default(state_attr(''sensor.alpha_ems_payback_solar_panels'',
         ''unavailable_reason_text''), true) | default(state_attr(''sensor.alpha_ems_payback_solar_panels'',
         ''unavailable_reason''), true) | default(''Cannot be computed (no reason reported)'',
@@ -859,7 +862,8 @@ views:
         ''insufficient_history'': ''Fewer than 30 complete days of measured return
         are available, so there is no payback to show yet.''} -%}**Heat pump:** {%
         if states(''sensor.alpha_ems_payback_heat_pump'') in [''unknown'', ''unavailable'',
-        ''none'', ''''] -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_heat_pump'',
+        ''none'', ''''] or state_attr(''sensor.alpha_ems_payback_heat_pump'', ''status'')
+        == ''not_applicable_shadow'' -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_heat_pump'',
         ''unavailable_reason'')) | default(state_attr(''sensor.alpha_ems_payback_heat_pump'',
         ''unavailable_reason_text''), true) | default(state_attr(''sensor.alpha_ems_payback_heat_pump'',
         ''unavailable_reason''), true) | default(''Cannot be computed (no reason reported)'',
@@ -2467,7 +2471,8 @@ views:
     cards:
     - type: markdown
       content: '{% set rt = {} -%}**Forecast reliability:** {% if states(''sensor.alpha_ems_forecast_reliability'')
-        in [''unknown'', ''unavailable'', ''none'', ''''] -%}{{ rt.get(state_attr(''sensor.alpha_ems_forecast_reliability'',
+        in [''unknown'', ''unavailable'', ''none'', ''''] or state_attr(''sensor.alpha_ems_forecast_reliability'',
+        ''status'') == ''not_applicable_shadow'' -%}{{ rt.get(state_attr(''sensor.alpha_ems_forecast_reliability'',
         ''unavailable_reason'')) | default(state_attr(''sensor.alpha_ems_forecast_reliability'',
         ''unavailable_reason_text''), true) | default(state_attr(''sensor.alpha_ems_forecast_reliability'',
         ''unavailable_reason''), true) | default(''No value yet (no reason reported)'',

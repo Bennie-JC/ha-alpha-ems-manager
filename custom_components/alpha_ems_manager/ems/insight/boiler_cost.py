@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from datetime import datetime, timedelta
+
+from ..forecast.boiler_power_levels import SPLIT_KW, STANDBY_KW
 
 #: Minimum share of the day's quarters that need a boiler reading and a price.
 BOILER_MIN_COVERAGE = 0.8
@@ -57,3 +60,50 @@ def boiler_day_cost(
     priced = [p for p in buy_prices[:quarters] if _ok(p)]
     mean_price = sum(priced) / len(priced)
     return kwh_total, cost_total, kwh_total * mean_price
+
+
+BOILER_KINDS = ("heat_pump", "element", "legionella", "unknown")
+
+_QUARTER = timedelta(minutes=15)
+
+
+def boiler_kwh_by_kind(
+    boiler_kwh: Sequence[float | None] | None,
+    buy_prices: Sequence[float | None] | None,
+    quarters: int,
+    quarter_starts: Sequence[datetime],
+    windows: Sequence[tuple[datetime, datetime]] | None,
+) -> dict[str, float] | None:
+    """Split the day's boiler kWh by kind over the quarters ``boiler_day_cost`` counts.
+
+    A quarter that overlaps a legionella window is ``legionella``; otherwise its
+    power (kWh / 0.25 h) at or below ``STANDBY_KW`` is ``unknown`` (standby), up
+    to ``SPLIT_KW`` ``heat_pump`` and above that ``element``. A kind is never
+    merged with another, and the four sum to ``boiler_day_cost``'s kWh. ``None``
+    (not zeros) when ``boiler_day_cost`` has no value. Shadow information only.
+    """
+    if boiler_day_cost(boiler_kwh, buy_prices, quarters)[0] is None:
+        return None
+    assert boiler_kwh is not None and buy_prices is not None
+    out = dict.fromkeys(BOILER_KINDS, 0.0)
+    for i in range(min(quarters, len(boiler_kwh), len(buy_prices))):
+        kwh, price = boiler_kwh[i], buy_prices[i]
+        if not _ok(kwh) or not _ok(price):
+            continue
+        start = quarter_starts[i] if i < len(quarter_starts) else None
+        if start is not None and any(
+            w_start < start + _QUARTER and w_end > start
+            for w_start, w_end in windows or ()
+        ):
+            kind = "legionella"
+        else:
+            kw = kwh / 0.25
+            kind = (
+                "unknown"
+                if kw <= STANDBY_KW
+                else "heat_pump"
+                if kw <= SPLIT_KW
+                else "element"
+            )
+        out[kind] += kwh
+    return out

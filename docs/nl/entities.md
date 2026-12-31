@@ -870,8 +870,8 @@ de prognosegroep hieronder. Die leest alleen de verzegelde historie en nooit de 
 Een bedrag dat niet is ingesteld is onbekend, nooit nul: de waarden blijven `null` met
 `no_investment_configured`. Er wordt geen prijs voor zonnepanelen aangenomen. Het
 batterijbedrag (`battery_investment_eur`) voedt ook de slijtagekosten; de bedragen voor
-zonnepanelen, warmtepomp en boiler zijn alleen rapportage en veranderen geen plan. Staat de optie `battery_investment_require_configured` aan (standaard uit), dan is een niet ingesteld batterijbedrag hier ook onbekend (`battery_investment_not_configured`) in plaats van de standaard 9.750 EUR netto; slijtagekosten en plan houden de standaard. De boiler- en
-warmtepompsensoren tonen `no_realised_source` totdat er een gerealiseerde bron is geregistreerd
+zonnepanelen, warmtepomp en boiler zijn alleen rapportage en veranderen geen plan. Staat de optie `battery_investment_require_configured` aan (standaard uit), dan is een niet ingesteld batterijbedrag hier ook onbekend (`battery_investment_not_configured`) in plaats van de standaard 9.750 EUR netto; slijtagekosten en plan houden de standaard. Zonder gerealiseerde bron zijn de boiler- en
+warmtepompsensoren enum-sensoren met als status de vertaalde tekst "Niet van toepassing (… in schaduwmodus)" (statussleutel `not_applicable_shadow`, in de taal van Home Assistant); ze dragen `status: not_applicable_shadow` en `unavailable_reason: no_realised_source` (met `unavailable_reason_text`) totdat er een gerealiseerde bron is geregistreerd
 (de boiler draait in schaduwmodus); PV toont `no_realised_benefit` alleen totdat er gemeten dagen zijn.
 
 Elke terugverdientijd-sensor, ook het totaal, heeft daarnaast een aparte, duidelijk gemarkeerde
