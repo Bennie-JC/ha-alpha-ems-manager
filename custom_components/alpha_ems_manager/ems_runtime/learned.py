@@ -1322,7 +1322,8 @@ def _alignment_row(
     if isinstance(quarters, dict):
         # Same-quarter comparison: a quarter seen on one side only is ignored.
         mine = {k: v for k, v in mine.items() if k in quarters}
-        if len(mine) < min_quarters_for_day(full):
+        tolerant = getattr(coord.config, "tolerate_role_gaps", False) is True
+        if len(mine) < min_quarters_for_day(full, tolerant=tolerant):
             _reject_day(state, day, "no_actual")
             return None
         actual = sum(float(quarters[k]) for k in mine)

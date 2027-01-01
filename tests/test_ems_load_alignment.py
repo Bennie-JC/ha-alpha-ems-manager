@@ -663,3 +663,99 @@ def test_champion_matches_actual_base_when_legacy_is_base_plus_role_means() -> N
     assert abs(row["champion_kwh"] - row["actual_base_kwh"]) <= (
         0.02 * row["actual_base_kwh"]
     )
+
+
+# --- tolerate_role_gaps lowers the alignment coverage bound -----------------
+
+
+def _tolerant(coord, on: bool):
+    coord.config.tolerate_role_gaps = on
+    return coord
+
+
+def _record(coord, day, count=96):
+    series = SimpleNamespace(
+        start=_midnight(day), step_minutes=15, p50=tuple([0.2] * count)
+    )
+    learned_mod.record_alignment_series(coord, series, series, "total", TZ)
+
+
+def _gap_day(on: bool, quarters: int = 96, day: date = DAY):
+    coord = _tolerant(_prepared(False), on)
+    _record(coord, day)
+    _teach_day(coord, day, skip=range(96 - quarters))
+    _close(coord, day)
+    return coord
+
+
+def _reasons(coord):
+    state = learned_mod.restore_load_alignment(coord)
+    return [r["reason"] for r in state[learned_mod.REJECTED_DAYS_KEY]]
+
+
+def test_80_quarter_day_is_rejected_with_the_option_off() -> None:
+    coord = _gap_day(False, 80)
+    assert learned_mod.load_alignment_rows(coord) == []
+    assert _reasons(coord) == ["no_actual"]
+
+
+def test_80_quarter_day_gives_a_row_with_the_option_on() -> None:
+    coord = _gap_day(True, 80)
+    (row,) = learned_mod.load_alignment_rows(coord)
+    assert row["n_quarters"] == 80
+
+
+def test_day_below_the_tolerant_threshold_is_still_rejected() -> None:
+    coord = _gap_day(True, 71)
+    assert learned_mod.load_alignment_rows(coord) == []
+    assert _reasons(coord) == ["no_actual"]
+
+
+@pytest.mark.parametrize(
+    ("day", "count"),
+    [(DAY, 96), (date(2027, 3, 28), 92), (date(2027, 10, 31), 100)],
+)
+def test_full_and_dst_days_give_the_same_row_on_and_off(day, count) -> None:
+    rows = []
+    for on in (False, True):
+        coord = _tolerant(_prepared(False), on)
+        _record(coord, day, count)
+        _teach_day(coord, day, quarters=count)
+        _close(coord, day)
+        rows.append(learned_mod.load_alignment_rows(coord))
+    assert len(rows[0]) == 1
+    assert rows[0] == rows[1]
+
+
+def test_switching_the_option_on_keeps_seeded_state() -> None:
+    import copy
+
+    coord = _gap_day(False, 80)  # one rejection, no rows
+    _teach_day(coord, DAY + timedelta(days=1), quarters=50)  # open accumulator
+    before = copy.deepcopy(coord.ems_learned.load)
+    _tolerant(coord, True)
+    assert coord.ems_learned.load == before
+    assert learned_mod.load_alignment_rows(coord) == []
+    assert coord.ems_learned.load == before
+
+
+def _three_gap_days(on: bool):
+    coord = _tolerant(_prepared(False), on)
+    for n in range(3):
+        day = DAY + timedelta(days=n)
+        _record(coord, day)
+        _teach_day(coord, day, skip=range(16))  # 80 quarters
+    _close(coord, DAY + timedelta(days=2))
+    return coord
+
+
+@pytest.mark.parametrize(("on", "valid"), [(True, 3), (False, 0)])
+def test_three_80_quarter_days_reach_the_double_count_verdict(on, valid) -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
+        double_count_verdict,
+    )
+
+    rows = learned_mod.load_alignment_rows(_three_gap_days(on))
+    out = double_count_verdict(rows)
+    assert out["days_valid"] == valid
+    assert (out["verdict"] == "unknown") is (valid == 0)
