@@ -3785,6 +3785,9 @@ SENSOR_NG_START_ADVICE_TIME: Final = "ng_start_advice_time"
 SENSOR_NG_THROUGHPUT_TODAY: Final = "ng_throughput_today"
 SENSOR_NG_EQUIVALENT_CYCLES_TODAY: Final = "ng_equivalent_cycles_today"
 SENSOR_NG_TARIFFS_UPDATED: Final = "ng_tariffs_updated"
+#: Today's battery charge split into grid and PV energy (estimated, with coverage).
+SENSOR_BATTERY_GRID_CHARGED_TODAY: Final = "battery_grid_charged_today"
+SENSOR_BATTERY_PV_CHARGED_TODAY: Final = "battery_pv_charged_today"
 
 #: The insight ``Action`` values plus ``native`` (inverter own mode, EMS not
 #: steering). Its own tuple on purpose:

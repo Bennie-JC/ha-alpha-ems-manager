@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **55 sensors, two binary sensors, one select and one switch** — 59 in total, plus up to three optional expectation sensors, the tariffs updated sensor (only when your contract can ever get an automatically confirmed period), the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning) and the destination explanation sensor (only with the EV shadow joint solve option).
+**In one sentence:** Alpha EMS creates **57 sensors, two binary sensors, one select and one switch** — 61 in total, plus up to three optional expectation sensors, the tariffs updated sensor (only when your contract can ever get an automatically confirmed period), the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning) and the destination explanation sensor (only with the EV shadow joint solve option).
 
-<!-- entity-count: 59 -->
+<!-- entity-count: 61 -->
 
 ## Why this matters
 
@@ -149,6 +149,22 @@ the forecast is withheld or unavailable), `model_days`, `day_type`, `day_type_po
 
 Who currently controls the battery: the integration, you, or another writer. See
 [Battery owner](../ems-ng/BATTERY_OWNER.md) for the kinds and the outcome mapping.
+
+### Battery Grid Charged Today
+
+`sensor.alpha_ems_battery_grid_charged_today` — kWh
+
+Today's battery charge that came from the grid, taken from the battery flow
+register (AC side). It is an estimate (attribute `label: estimated`) and
+`coverage_ratio` says which share of today's quarters is recorded. It stays
+unknown, never 0, while no quarter of today is recorded.
+
+### Battery PV Charged Today
+
+`sensor.alpha_ems_battery_pv_charged_today` — kWh
+
+Today's battery charge that came from PV, with the same `label` and
+`coverage_ratio` attributes and the same unknown-not-zero rule.
 
 ### Campaign Starts Today
 

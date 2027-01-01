@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **55 sensoren, twee binaire sensoren, één keuze-entiteit en één schakelaar** aan — samen 59 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning) en de bestemmingstoelichting-sensor (alleen met de optie EV-schaduw gezamenlijk)).
+**In één zin:** Alpha EMS maakt **57 sensoren, twee binaire sensoren, één keuze-entiteit en één schakelaar** aan — samen 61 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning) en de bestemmingstoelichting-sensor (alleen met de optie EV-schaduw gezamenlijk)).
 
-<!-- entity-count: 59 -->
+<!-- entity-count: 61 -->
 
 ## Waarom dit belangrijk is
 
@@ -133,6 +133,22 @@ werkdagen en weekenddagen nog samengenomen worden bij gebrek aan gegevens),
 
 Wie de batterij op dit moment bestuurt: de integratie, jij of een andere schrijver. Zie
 [Battery owner](../ems-ng/BATTERY_OWNER.md) voor de soorten en de uitkomsttabel.
+
+### Battery Grid Charged Today
+
+`sensor.alpha_ems_battery_grid_charged_today` — kWh
+
+De batterijlading van vandaag die van het net kwam, uit het batterijstroomregister
+(AC-zijde). Het is een schatting (attribuut `label: estimated`); `coverage_ratio` geeft
+aan welk deel van de kwartieren van vandaag is vastgelegd. De waarde blijft onbekend,
+nooit 0, zolang er nog geen kwartier van vandaag is vastgelegd.
+
+### Battery PV Charged Today
+
+`sensor.alpha_ems_battery_pv_charged_today` — kWh
+
+De batterijlading van vandaag die van PV kwam, met dezelfde attributen `label` en
+`coverage_ratio` en dezelfde regel: onbekend, niet 0.
 
 ### Campaign Starts Today
 
