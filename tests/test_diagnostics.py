@@ -169,6 +169,8 @@ async def test_diagnostics_report_every_documented_section(
         "plan_meta",
         # Why the plan may leave energy above reserve unused (#4511).
         "plan_residual_explain",
+        # Avoided price difference of a missed night charge (rule Q input).
+        "missed_night_charge",
         # Stored finance day rows and their aggregates (#2824).
         "finance_days",
         "savings_definitions",
