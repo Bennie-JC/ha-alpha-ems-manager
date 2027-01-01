@@ -254,6 +254,20 @@ def test_terminal_detail_binding_segment_and_recompute(end, lo, binding):
     assert d["x_kwh"] == end - lo
     assert d["breakpoints_kwh"] == (2.0, 6.0)
     assert d["terminal_basis"] == "horizon_tail"
+    assert list(d)[-11:] == [
+        "outlook_price_eur_kwh",
+        "outlook_p25_eur_kwh",
+        "trailing_mean_eur_kwh",
+        "clamp_eur_kwh",
+        "clamp_binding",
+        "daytype_proxy",
+        "daytype_target",
+        "shadow_slope_eur_kwh",
+        "shadow_slope_delta_eur_kwh",
+        "shadow_value_delta_eur",
+        "shadow_reason",
+    ]
+    assert all(d[k] is None for k in list(d)[-11:])
     value = min(
         a + s * d["x_kwh"]
         for a, s in zip(d["intercepts_eur"], d["slopes_eur_kwh"], strict=True)
@@ -291,3 +305,46 @@ def test_terminal_detail_none_without_terminal_or_plan():
     assert build(plan()).plan_objective_breakdown is not None
     s = build(None)
     assert s.plan_terminal_detail is None and s.plan_objective_breakdown is None
+
+
+def test_terminal_detail_carries_the_outlook_price_fields():
+    tv = _terminal((0.30, 0.20, 0.05), (2.0, 6.0))
+    outlook = (0.40, 0.20, 0.30, 0.20, "p25")
+    d = dict(snap_mod.terminal_detail(tv, 1.0, 0.5, "conservative_outlook", outlook))
+    assert d["outlook_price_eur_kwh"] == 0.40
+    assert d["outlook_p25_eur_kwh"] == 0.20
+    assert d["trailing_mean_eur_kwh"] == 0.30
+    assert d["clamp_eur_kwh"] == 0.20
+    assert d["clamp_binding"] == "p25"
+
+
+def test_terminal_detail_day_type_shadow_fields() -> None:
+    tv = _terminal((0.30, 0.20, 0.05), (2.0, 6.0))
+    d = dict(
+        snap_mod.terminal_detail(
+            tv,
+            5.0,
+            1.0,
+            "conservative_outlook",
+            None,
+            ("weekend", "weekend", 0.25, None),
+        )
+    )
+    assert (d["daytype_proxy"], d["daytype_target"]) == ("weekend", "weekend")
+    assert d["shadow_slope_eur_kwh"] == 0.25
+    assert d["shadow_slope_delta_eur_kwh"] == pytest.approx(-0.05)
+    assert d["shadow_value_delta_eur"] == pytest.approx(-0.05 * 4.0)
+    assert d["shadow_reason"] is None
+    r = dict(
+        snap_mod.terminal_detail(
+            tv,
+            5.0,
+            1.0,
+            "conservative_outlook",
+            None,
+            ("weekday", "weekend", None, "insufficient_history"),
+        )
+    )
+    assert r["shadow_slope_eur_kwh"] is None
+    assert r["shadow_value_delta_eur"] is None
+    assert r["shadow_reason"] == "insufficient_history"

@@ -203,6 +203,7 @@ from .ems.insight.practice_evidence import (
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.recurring_faults import (
     charge_while_hold_quarters,
+    execution_gap_code_counts,
     recurring_faults,
 )
 from .ems.insight.regret_attribution import SECTION_ATTRIBUTION
@@ -4389,14 +4390,22 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
             if isinstance(drow, dict) and isinstance(drow.get("gap_counts"), dict):
                 gaps_by_day[str(drow.get("date"))] = drow["gap_counts"]
     hold_charge_by_day: dict[str, int] = {}
+    gap_codes_by_day: dict[str, dict[str, int]] = {}
     with contextlib.suppress(Exception):
         evidence = coordinator.evidence_store
         for d in decoded:
-            n = charge_while_hold_quarters(evidence.get_day(d.date))
+            sections = evidence.get_day(d.date)
+            n = charge_while_hold_quarters(sections)
             if n:
                 hold_charge_by_day[d.date] = n
+            codes = execution_gap_code_counts(sections)
+            if codes:
+                gap_codes_by_day[d.date] = codes
     block["recurring_faults"] = recurring_faults(
-        decoded, gaps_by_day=gaps_by_day, hold_charge_by_day=hold_charge_by_day
+        decoded,
+        gaps_by_day=gaps_by_day,
+        hold_charge_by_day=hold_charge_by_day,
+        gap_codes_by_day=gap_codes_by_day,
     )
     return block
 
@@ -6146,6 +6155,38 @@ def _plan_residual_explain_block(coordinator: Any) -> dict[str, Any]:
     )
 
 
+def _missed_night_charge_block(coordinator: Any) -> dict[str, Any]:
+    """Avoided price difference of charging more at night (read-only).
+
+    Reads the rows the ``lp_plan_series`` sensor publishes; without a plan view,
+    without rows or on any error every value is ``None`` and ``series_basis``
+    is ``none``. Rule Q of the monitor reads ``value_eur``.
+    """
+    keys = ("missed_kwh_ac", "value_eur", "basis", "naive_top_quarter_eur")
+    empty: dict[str, Any] = {**dict.fromkeys(keys), "series_basis": "none"}
+    try:
+        from .ems.insight.missed_night_charge import missed_night_charge_value
+        from .sensor import _lp_series
+
+        rows = _lp_series(coordinator)
+        if not rows:
+            return empty
+        view = coordinator.display_plan_view()
+        config = coordinator.config
+        limits = coordinator.battery_plan.state.limits
+        out = missed_night_charge_value(
+            rows,
+            local_hour_of=lambda s: dt_util.as_local(datetime.fromisoformat(s)).hour,
+            charge_kw_limit=float(config.battery_max_charge_kw),
+            max_soc_kwh=float(limits.energy_for_soc(100.0)),
+            eta=float(config.battery_round_trip_efficiency_percent) / 100.0,
+            step_h=float(view.step_h),
+        )
+        return {**{k: out[k] for k in keys}, "series_basis": "lp_plan_series"}
+    except Exception:  # a diagnostics block never breaks the report
+        return empty
+
+
 def _payback_window_reasons(day: Any) -> dict[str, float]:
     """Minutes per cause of an incomplete day; ``{}`` for a complete day."""
     from .sensor_provider import payback_day_reasons
@@ -7359,6 +7400,9 @@ async def async_get_config_entry_diagnostics(
         # Why a tick left a running dispatch alone and why a booking skipped
         # energy (#2232). Bounded, newest first; diagnostics only.
         "dispatch_gap_records": coordinator.dispatch_gap_report,
+        # Grid-charge quarters published at a campaign boundary, per local day:
+        # started / not started (memory only; diagnostics only).
+        "campaign_boundary_quarters": coordinator.campaign_boundary_quarters_report,
         # Start deferred on a stale discharge-cutoff read-back after an own
         # reserve write (at most 60 s); diagnostics only.
         "reserve_readback_pending": coordinator.reserve_readback_report,
@@ -7625,6 +7669,7 @@ async def async_get_config_entry_diagnostics(
     report["hold_value_shadow"] = _hold_value_shadow_block(coordinator)
     report["plan_meta"] = _plan_meta_block(coordinator)
     report["plan_residual_explain"] = _plan_residual_explain_block(coordinator)
+    report["missed_night_charge"] = _missed_night_charge_block(coordinator)
     report["finance_days"] = _finance_days_block(coordinator)
     report["finance_days"]["import_energy_check"] = await _import_energy_check_block(
         coordinator, report["finance_days"]

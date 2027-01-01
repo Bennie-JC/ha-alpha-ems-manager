@@ -42,6 +42,7 @@ _OPTION_FIELDS = (
     "execution_hold_after_charge_stop",
     "execution_open_row_refresh",
     "open_row_for_published_grid_charge",
+    "open_row_after_campaign_boundary",
     "execution_carry_within_soc_step",
     "plan_rows_suppress_charge_near_full",
     "start_cooldown_after_stage_a_hold_exempt",

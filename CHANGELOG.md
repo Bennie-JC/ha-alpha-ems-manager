@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.124]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.124.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.124.md). Publish as a pre-release (`prerelease` true, not Latest).
+
+### Added
+
+- Mode: off by default (option `terminal_outlook_net_load` and `terminal_daytype_shadow`, constants `CONF_TERMINAL_OUTLOOK_NET_LOAD` and `CONF_TERMINAL_DAYTYPE_SHADOW`, advanced options). Plumbing only (#5570): both keys are new and default to False, nothing reads them yet. Submitting the advanced form stores both as False; a later change of either DEFAULT needs the stored value changed through the options flow.
+- Terminal-value outlook: with option `terminal_outlook_net_load` on, the later-price outlook uses the PV-uncovered (net) load. Off by default, no effect while off (#5601, #5599).
+- Terminal-value diagnostics: `plan_terminal_detail` shows the outlook price and the clamp (#5603). Diagnostics only.
+- Terminal-value shadow: with option `terminal_daytype_shadow` on, diagnostics record a day-type (weekend) shadow correction of the terminal slope. Shadow only, the plan is unchanged (#5604).
+- Mode: off by default (option `open_row_after_campaign_boundary`, constant `CONF_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY`, advanced options). Plumbing first (#5579); #5585 admits the open charge row when a campaign ended on the quarter boundary. Regression test for the quarter-boundary row (#5580).
+- Diagnostics: per-day count of published grid-charge rows at a campaign boundary, started and not started (#5595).
+- Diagnostics: stored gap codes are counted in the unclassified recurring fault when the regret split is unavailable (#5578).
+- Diagnostics field `missed_night_charge` with a pure helper that values a missed night charge from the LP time series (#5596, #5600). Read-only, no option.
+- Shadow variant `grid_margin_single_count` in `planner_variant_shadow` with night-charge figures (#5597), per-night figures in `planner_variant_daily` (#5602). The option `grid_margin_single_count` stays off by default. Regression test on the night fixture (#5598).
+- Regression test: `write_budget_constraint` removes a `hold_last_slot_reserved` hold from the published night plan (#5594).
+
+### Changed
+
+- Options label: `boiler_planning_enabled` is now "Plan the boiler" / "Boiler plannen" (was "(shadow)"/"(schaduw)"); with `permit_boiler` on it steers the boiler. Regression tests `tests/test_update_keeps_boiler_options.py` pin that the update path and saving one options step keep the boiler options.
+- Release acceptance accepts the agreed unknown-sensor reasons `too_few_samples` and EV `not_connected` (#5582, #5584).
+- Internal: merge-sync of main (release 1.0.0-beta.123) into the programme line (#5593).
+
+### Fixed
+
+- Price-source 5xx logging (energy-charts) is dampened per outage episode: one WARNING at the start, DEBUG while failing, one INFO on recovery (#5583).
+
 ## [1.0.0-beta.123]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.123.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.123.md). Publish as a pre-release (`prerelease` true, not Latest).
