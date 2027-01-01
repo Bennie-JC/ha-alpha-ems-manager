@@ -36,9 +36,9 @@ def _t(lang: str):
 
 def _sections(lang: str) -> tuple[str, str]:
     content = gen._six_figures_card(ENTITY, _t(lang))["content"]
-    head = "\n\n**"
+    head = f"\n\n**{_t(lang)('six_section_theoretical')}**\n"
     realised, theoretical = content.split(head)
-    return realised, "**" + theoretical
+    return realised, head.lstrip("\n") + theoretical
 
 
 def test_seven_periods_are_the_published_attribute_scopes() -> None:
@@ -74,13 +74,15 @@ def test_section_mapping_and_explanations(lang: str) -> None:
     assert theoretical.startswith(f"**{t('six_section_theoretical')}**\n")
     assert t("six_section_realised_explain") in realised
     assert t("six_section_theoretical_explain") in theoretical
-    # One table of seven period columns per section, no shared total row.
+    # One two-column table per period and section, no shared total row.
     for section in (realised, theoretical):
-        header = next(ln for ln in section.splitlines() if ln.startswith("| |"))
-        # The since-start header carries the first data day as a template; its
-        # filters ("| string", "| length") are not column separators.
-        header = re.sub(r"\{[{%].*?[}%]\}", "", header)
-        assert header.count("|") == len(SCOPES) + 2
+        rows = [ln for ln in section.splitlines() if ln.startswith("|")]
+        figures = REALISED if section is realised else THEORETICAL
+        assert len(rows) == len(SCOPES) * (2 + len(figures))
+        for row in rows:
+            # Template filters ("| string") sit inside {{ }}; drop them first.
+            plain = re.sub(r"\{[{%].*?[}%]\}", "", row)
+            assert plain.count("|") == 3
 
 
 def test_net_return_explanation() -> None:
@@ -100,8 +102,9 @@ def test_dutch_and_english_titles_exist_for_new_keys() -> None:
 
 def _cell(lang: str, today: bool = False) -> str:
     content = gen._six_figures_card(ENTITY, _t(lang))["content"]
-    row = next(ln for ln in content.splitlines() if "net_return_eur" in ln)
-    return row.split(" | ")[1 if today else 3]
+    rows = [ln for ln in content.splitlines() if "net_return_eur" in ln]
+    # Rows are in period order: today first, then yesterday, month, ...
+    return rows[0 if today else 2].split(" | ", 1)[1].removesuffix(" |")
 
 
 def _render_cell(cell: str, attrs: dict) -> str:
@@ -219,13 +222,24 @@ def test_legend_only_for_codes_in_this_table() -> None:
 
 
 @pytest.mark.parametrize("lang", ["en", "nl"])
-def test_every_row_has_one_label_plus_one_cell_per_scope(lang: str) -> None:
-    attrs = {"today_net_return_eur": 1234.5, "month_net_return_eur": -1.0}
+def test_no_table_has_more_than_two_columns(lang: str) -> None:
+    attrs = {
+        "today_net_return_eur": 1234.5,
+        "month_net_return_eur": -1.0,
+        "last_month_regime": "netting_2026",
+        "last_year_regime": "post_netting_2027",
+        "lifetime_regime": "netting_2026",
+        "lifetime_first_day": "2026-12-15",
+    }
     for index in (0, 1):
         rows = _table_rows(_render_section(lang, index, attrs))
-        assert len(rows) >= 2 + 3
+        # Per period: header row, separator row and one row per figure.
+        assert len(rows) >= len(gen._SIX_FIGURE_SCOPES) * 3
         for row in rows:
-            assert len(_cells(row)) == 1 + len(gen._SIX_FIGURE_SCOPES), row
+            assert len(_cells(row)) == 2, row
+        # Also the raw template: no row has a third column outside Jinja tags.
+        for row in _table_rows(_sections(lang)[index]):
+            assert re.sub(r"\{[{%].*?[}%]\}", "", row).count("|") == 3, row
 
 
 def test_no_nl_cell_is_longer_than_22_characters() -> None:

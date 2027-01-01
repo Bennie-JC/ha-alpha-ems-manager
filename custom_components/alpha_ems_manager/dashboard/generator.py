@@ -610,22 +610,22 @@ def _money_expr(expr: str, lang: str) -> str:
 
 #: Short cell for a missing value (en dash); the legend names the reason.
 _DASH = "\u2013"
-#: Periods whose regime can differ from today's: their cells carry a regime marker.
+#: Periods whose regime can differ from today's: their period line names it.
 _SIX_REGIME_SCOPES: frozenset[str] = frozenset({"last_month", "last_year", "lifetime"})
 #: Regime ids published in ``<scope>_regime`` (see ``sensor_provider``).
 _SIX_REGIME_IDS: tuple[str, ...] = ("netting_2026", "post_netting_2027")
 
 
-def _six_cell_templates(lang: str) -> tuple[str, str, str]:
-    """The (period, today, regime period) cell templates for one language.
+def _six_cell_templates(lang: str) -> tuple[str, str]:
+    """The (period, today) cell templates for one language.
 
     One cell: the attribute (a real 0 or 0.0 included), else an en dash. Only None
     falls back, so no ``default(.., true)``. A number is shown as euros
     (``_money_expr``). A today value is followed by a short marker (``@NF@``).
     The cause of a missing value is not in the cell: the legend under the table
     (``_six_legend``) explains it from the ``_reason_code`` attributes. The
-    regime period cell (``_SIX_REGIME_SCOPES``) adds ``(<marker>)`` from
-    ``<scope>_regime`` after a value. A period cell (not today) whose figure covers
+    regime of a period (``_SIX_REGIME_SCOPES``) is not in the cell: it sits in
+    the period line (``_six_head``). A period cell (not today) whose figure covers
     fewer days than the period (``<scope>_<figure>_days_used`` below
     ``<scope>_days_total``) adds ``(<n> of <m> days)`` (``@DAYS@``); full coverage
     or a missing count adds nothing.
@@ -644,22 +644,11 @@ def _six_cell_templates(lang: str) -> tuple[str, str, str]:
         + days
         + f"{{{{ ({money}{days_part}) if v is not none else '{_DASH}' }}}}"
     )
-    # last_month, last_year and lifetime may lie in an older regime than today:
-    # the short regime marker follows a value (never a dash, never a sum).
-    regime = (
-        "{% set v = state_attr('@E@', '@SCOPE@_@FIGURE@') %}"
-        "{% set rg = state_attr('@E@', '@SCOPE@_regime') %}"
-        "{% set rn = {@REGIMES@} %}"
-        + days
-        + f"{{{{ ({money} ~ (' (' ~ rn.get(rg, rg) ~ ')' if rg else '')"
-        f"{days_part})"
-        f" if v is not none else '{_DASH}' }}}}"
-    )
     today = (
         "{% set v = state_attr('@E@', 'today_@FIGURE@') %}"
         f"{{{{ ({money} ~ ' @NF@') if v is not none else '{_DASH}' }}}}"
     )
-    return value, today, regime
+    return value, today
 
 
 _RESERVE_STATUS_TEMPLATE = """\
@@ -897,63 +886,66 @@ def _six_legend(
     return "".join(parts)
 
 
-def _six_head(entity: str, scope: str, title: str) -> str:
-    """Column header; the lifetime one names the first data day (``dd-mm-yyyy``)."""
-    if scope != "lifetime":
-        return title
-    return (
-        f"{{% set fd = state_attr('{entity}', 'lifetime_first_day') | string %}}"
-        f"{title}"
-        "{% if fd | length == 10 %} ({{ fd[8:10] ~ '-' ~ fd[5:7] ~ '-' ~ fd[0:4] }})"
-        "{% endif %}"
-    )
+def _six_head(entity: str, scope: str, title: str, regimes: str = "") -> str:
+    """Period line text: the lifetime one names the first data day (``dd-mm-yyyy``).
+
+    A scope of ``_SIX_REGIME_SCOPES`` adds ``(<regime>)`` from ``<scope>_regime``
+    (``regimes`` is the Jinja dict body of id to title; an unknown id is shown raw).
+    """
+    out = ""
+    if scope == "lifetime":
+        out += f"{{% set fd = state_attr('{entity}', 'lifetime_first_day') | string %}}"
+    out += title
+    if scope == "lifetime":
+        out += (
+            "{% if fd | length == 10 %}"
+            " ({{ fd[8:10] ~ '-' ~ fd[5:7] ~ '-' ~ fd[0:4] }}){% endif %}"
+        )
+    if scope in _SIX_REGIME_SCOPES:
+        out += (
+            f"{{% set rg = state_attr('{entity}', '{scope}_regime') %}}"
+            f"{{% set rn = {{{regimes}}} %}}"
+            "{% if rg %} ({{ rn.get(rg, rg) }}){% endif %}"
+        )
+    return out
 
 
 def _six_section(
     entity: str, t: TitleLookup, heading: str, explain: str, figures: tuple[str, ...]
 ) -> str:
-    """One labelled section: heading, one-line explanation, one table."""
-    head = " | ".join(
-        ["", *(_six_head(entity, scope, t(key)) for scope, key in _SIX_FIGURE_SCOPES)]
-    )
-    lines = [
-        f"**{t(heading)}**",
-        f"_{t(explain)}_",
-        f"|{head} |",
-        "|" + "---|" * (len(_SIX_FIGURE_SCOPES) + 1),
-    ]
+    """One labelled section: heading, explanation, one two-column table per period.
+
+    Each period has a bold period line (with the regime for the regime periods)
+    and a small figure | value table, so nothing is wider than two columns.
+    """
+    lines = [f"**{t(heading)}**", f"_{t(explain)}_"]
     cell_templates = _six_cell_templates(t("number_locale"))
     regimes = ", ".join(f"'{r}': '{t(f'six_regime_{r}')}'" for r in _SIX_REGIME_IDS)
-    for figure in figures:
-        cells = []
-        for scope, _key in _SIX_FIGURE_SCOPES:
-            if scope == "today":
-                template = cell_templates[1]
-            elif scope in _SIX_REGIME_SCOPES:
-                template = cell_templates[2]
-            else:
-                template = cell_templates[0]
-            cells.append(
-                _fill(
-                    template,
-                    {
-                        "E": entity,
-                        "SCOPE": scope,
-                        "FIGURE": figure,
-                        "NF": t("six_not_final"),
-                        "DAYS": t("six_days_of"),
-                        "REGIMES": regimes,
-                    },
-                )
+    for scope, key in _SIX_FIGURE_SCOPES:
+        head = _six_head(entity, scope, t(key), regimes)
+        lines.append(f"\n**{head}**\n")
+        lines.append("| | |")
+        lines.append("|---|---|")
+        template = cell_templates[1] if scope == "today" else cell_templates[0]
+        for figure in figures:
+            cell = _fill(
+                template,
+                {
+                    "E": entity,
+                    "SCOPE": scope,
+                    "FIGURE": figure,
+                    "NF": t("six_not_final"),
+                    "DAYS": t("six_days_of"),
+                },
             )
-        lines.append(f"| {t(f'six_{figure}')} | " + " | ".join(cells) + " |")
+            lines.append(f"| {t(f'six_{figure}')} | {cell} |")
     lines.append(_six_legend(entity, t, figures))
     lines.append(f"\n_{t('six_regime_note')}_")
     return "\n".join(lines)
 
 
 def _six_figures_card(entity: str, t: TitleLookup) -> dict[str, Any]:
-    """One markdown card: realised and theoretical tables, seven periods each."""
+    """One markdown card: realised and theoretical sections, a table per period."""
     sections = [
         _six_section(
             entity,
