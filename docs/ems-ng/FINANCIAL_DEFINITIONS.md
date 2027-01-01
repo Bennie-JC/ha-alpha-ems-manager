@@ -289,6 +289,8 @@ unmeasured minutes; a partial sum is never stored as the day.
 | `ev_kwh` | sum of the day's EV quarters; `None` if any quarter is missing |
 | `boiler_kwh` | sum of the boiler role quarters (existing field) |
 | `conversion_loss_kwh` | modelled inverter conversion loss of the day |
+| `conversion_loss_gap_kwh` | information only: `conversion_loss_kwh` minus the measured `loss_dc_kwh_measured`; `None` when either is missing |
+| `efficiency_above_100` | information only: `true` when the measured DC-side loss is negative (energy out above energy in); `None` when it is missing |
 
 The six grid, load, PV and battery sums are sealed with the net-return day; a row
 sealed earlier is completed from it. Rows written before these fields decode
