@@ -387,7 +387,14 @@ LP_SERIES_KEYS: Final = (
     "best_alternative",
     "best_alternative_benefit_eur",
     "benefit_reason",
+    # Diagnostics evidence (#5536): what rewrote the row, and the LP step's own
+    # battery energy before the rewrite. Both None for an untouched row.
+    "clamp_reason",
+    "battery_kwh_unclamped",
 )
+
+#: Number of leading ``LP_SERIES_KEYS`` before the three benefit keys.
+_BENEFIT_KEYS_START: Final = 14
 
 
 # Labels that carry no battery power in the series (the translated row is 0 kWh).
@@ -598,6 +605,7 @@ def lp_series_rows(
         # emitted row's (unrounded) SoC.
         start_kwh = prev_soc_kwh
         hold_reason: str | None = None
+        clamp_reason: str | None = None
         start = iso_utc(view.anchor + timedelta(hours=h * k))
         action = row.action
         modelled_kw: float | None = None
@@ -652,6 +660,7 @@ def lp_series_rows(
             action = "self_consume"
         load_kw = view.load_kwh[k] / h
         pv_kw = view.pv_kwh[k] / h
+        lp_battery_kwh = float(step.charge_ac_kwh) - float(step.discharge_ac_kwh)
         battery_kw = (
             round(modelled_kw, 3) + 0.0
             if modelled_kw is not None
@@ -669,16 +678,26 @@ def lp_series_rows(
         rewritten_kw: float | None = None
         if modelled_kw is not None:
             rewritten_kw = modelled_kw
+            clamp_reason = "financial_cap" if financial_cap else "self_consume_overlay"
         elif row.gap_filled:
             # The LP held this quarter; the translation moved the energy of the
             # next (smoothed) charge quarter into it.
             rewritten_kw = float(row.battery_kwh) / h
             battery_kw = round(rewritten_kw, 3) + 0.0
+            clamp_reason = "dwell_shift"
         elif hold_reason is not None or row.not_executable in (
             DWELL_SMOOTHED,
             GRID_CHARGE_BELOW_HEADROOM,
         ):
             rewritten_kw = 0.0
+            if hold_reason == REASON_RESERVE_HOLD:
+                clamp_reason = "reserve_hold"
+            elif hold_reason == REASON_RESERVE_FLOOR_HOLD:
+                clamp_reason = "floor_hold"
+            elif row.not_executable == GRID_CHARGE_BELOW_HEADROOM:
+                clamp_reason = "grid_charge_below_headroom"
+            elif row.not_executable == DWELL_SMOOTHED:
+                clamp_reason = "dwell_shift"
         if rewritten_kw is not None:
             net = load_kw - pv_kw + rewritten_kw
             import_kw = round(max(net, 0.0), 3) + 0.0
@@ -698,6 +717,9 @@ def lp_series_rows(
                 out_of_range = not (min_kwh - 1e-6 <= soc <= max_kwh + 1e-6)
                 if abs(limited_kw - battery_kw) > 1e-6 or out_of_range:
                     discharge_cut = battery_kw < 0.0
+                    clamp_reason = (
+                        "floor_hold" if discharge_cut or soc < min_kwh else "max_soc"
+                    )
                     battery_kw = round(limited_kw, 3) + 0.0
                     net = load_kw - pv_kw + battery_kw
                     import_kw = round(max(net, 0.0), 3) + 0.0
@@ -734,10 +756,14 @@ def lp_series_rows(
                 or (DWELL_GAP_FILLED if row.gap_filled else row.not_executable),
                 **dict(
                     zip(
-                        LP_SERIES_KEYS[-3:],
+                        LP_SERIES_KEYS[_BENEFIT_KEYS_START : _BENEFIT_KEYS_START + 3],
                         _row_benefit(view, k, step, row.action, start_kwh),
                         strict=True,
                     )
+                ),
+                "clamp_reason": clamp_reason,
+                "battery_kwh_unclamped": (
+                    None if clamp_reason is None else round(lp_battery_kwh, 3) + 0.0
                 ),
             }
         )
