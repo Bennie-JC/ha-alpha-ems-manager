@@ -65,6 +65,7 @@ from .conftest import (
     set_sensor,
 )
 from .insight_entities import INSIGHT_ENTITIES, LEGACY_ENTITY_COUNT
+from .tariff_clock import pinned_2026_clock  # noqa: F401
 
 # An alternative grid meter, to prove HomeWizard is not special-cased.
 DSMR_GRID = "sensor.dsmr_power_delivered"
@@ -277,6 +278,7 @@ async def test_a_complete_detection_skips_the_missing_step(
         set_profile_provider(None)
 
 
+@pytest.mark.usefixtures("pinned_2026_clock")
 async def test_the_wizard_confirms_supplier_terms_once(hass: HomeAssistant) -> None:
     """The terms step lists the four terms; confirming stores the options keys."""
     from custom_components.alpha_ems_manager.ems.tariffs.terms import UserTerms

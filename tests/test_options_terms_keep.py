@@ -33,7 +33,10 @@ from custom_components.alpha_ems_manager.ems.tariffs.terms import (
     unconfirmed_kinds,
 )
 
+from .tariff_clock import pinned_2026_clock  # noqa: F401
 from .test_tariff_options_flow import open_economics
+
+pytestmark = pytest.mark.usefixtures("pinned_2026_clock")
 
 SUPPLIER = "frank-energie"
 CONTRACT = "dynamic"

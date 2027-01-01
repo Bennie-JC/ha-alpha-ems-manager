@@ -40,6 +40,8 @@ from custom_components.alpha_ems_manager.supplier_catalogue import (
     set_supplier_provider,
 )
 
+from .tariff_clock import pinned_2026_clock  # noqa: F401
+
 SAFETY = {
     CONF_BATTERY_CAPACITY_KWH: 10.0,
     CONF_BATTERY_MAX_CHARGE_KW: 5.0,
@@ -321,6 +323,7 @@ async def test_rejected_only_category_gets_no_preferences(hass) -> None:
     assert result["step_id"] == "summary"
 
 
+@pytest.mark.usefixtures("pinned_2026_clock")
 async def test_wizard_and_options_economics_store_the_same_keys(
     hass, setup_integration
 ) -> None:
