@@ -2805,7 +2805,9 @@ class SourceConfig:
     terminal_outlook_net_load: bool = False
     #: Day-type shadow for the terminal outlook (default off; nothing reads it yet).
     terminal_daytype_shadow: bool = False
-    #: Tolerate role gaps (default off; nothing reads it yet).
+    #: Tolerate role gaps (default off): fills up to 4 missing airco or boiler role
+    #: quarters per day for the heating-fit base load and lowers the double-count
+    #: coverage minimum (``TOLERANT_ALIGNMENT_MIN_COVERAGE_QUARTERS``).
     tolerate_role_gaps: bool = False
     financial_hold_hysteresis: bool = True
     #: Count the grid-charge margin once in the LP (default off).

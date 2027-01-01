@@ -914,7 +914,7 @@ Switch it on when you want the plan to show only real PV surplus as PV charging 
 | | |
 |---|---|
 | **OFF** | A day's base load is summed only from complete role measurements, as before. |
-| **ON** | Reserved for tolerating up to four missing airco or boiler role quarters when a day's base load is summed. In beta.122 nothing reads the option yet, so switching it on changes no behaviour; it only places the stored value. |
+| **ON** | Two effects. (1) Up to four missing airco or boiler role quarters per day are filled (mean of the neighbouring quarters) when the base load of the heating fit is summed. (2) For the load double-count check a day counts with at least 72 covered quarters of 96 (75 percent, scaled for 92 and 100 quarter days) instead of 88; plan and actual are compared over the same quarters. |
 
 Rollback. Switch it off again when the load double-count check deviates after 3 valid days.
 
