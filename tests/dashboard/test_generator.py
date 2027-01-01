@@ -58,7 +58,8 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5062: reserve lines show the inverter read-back.
 #: Updated for #5192: the net-return card is markdown with window and days.
 #: Updated for #5313: the payback row also takes the reason branch on status.
-FULL_HASH = "1b324fc8629a657cb6415d0285825ccee4d6c6f4fe88cbf05f7e624d1adace56"
+#: Updated for #5542: comparison card with three columns.
+FULL_HASH = "bfaf456d8c10fc6d69ddc58a1b16393accd80329192d39f44671d4319367dfe3"
 
 
 class _Entry:
@@ -801,11 +802,9 @@ def test_comparison_card_month_and_year_with_difference_and_bar():
     text = _render(card["content"], {CMP_ENT: "1"}, {CMP_ENT: attrs})
     month, year = _cmp_rows(text, "Net return")
     cells = _cmp_cells(month)
-    assert cells[1:4] == ["€ 14.80", "€ 10.00", "+€ 4.80"]
-    assert cells[4] == "█" * 10
+    assert cells[1:] == ["€ 14.80 / € 10.00", "+€ 4.80 " + "█" * 6]
     cells = _cmp_cells(year)
-    assert cells[1:4] == ["€ 100.00", "€ 400.00", "-€ 300.00"]
-    assert cells[4] == "█" * 3
+    assert cells[1:] == ["€ 100.00 / € 400.00", "-€ 300.00 " + "█" * 2]
     assert "This month / Last month" in text and "This year / Last year" in text
     assert "None" not in text
 
@@ -816,7 +815,7 @@ def test_comparison_card_dutch_amounts():
         "nl",
     )
     cells = _cmp_cells(_cmp_rows(text, "Nettorendement")[0])
-    assert cells[1:4] == ["€ 14,80", "€ 10,00", "+€ 4,80"]
+    assert cells[1:] == ["€ 14,80 / € 10,00", "+€ 4,80 " + "█" * 6]
 
 
 def test_comparison_card_missing_negative_and_zero_values():
@@ -833,15 +832,15 @@ def test_comparison_card_missing_negative_and_zero_values():
     }
     text = _cmp_text(attrs)
     cells = _cmp_cells(_cmp_rows(text, "Net return")[0])
-    assert cells[1:] == [DASH, "€ 5.00", DASH, DASH]
+    assert cells[1:] == [f"{DASH} / € 5.00", DASH]
     cells = _cmp_cells(_cmp_rows(text, "Feed-in revenue")[0])
-    assert cells[1:] == [DASH] * 4
+    assert cells[1:] == [f"{DASH} / {DASH}", DASH]
     cells = _cmp_cells(_cmp_rows(text, "Solar benefit")[0])
-    assert cells[1:] == ["€ 0.00", "€ 0.00", "€ 0.00", ""]
+    assert cells[1:] == ["€ 0.00 / € 0.00", "€ 0.00"]
     cells = _cmp_cells(_cmp_rows(text, "Battery benefit")[0])
-    assert cells[1:] == ["-€ 10.00", "€ 5.00", "-€ 15.00", "▒" * 10]
+    assert cells[1:] == ["-€ 10.00 / € 5.00", "-€ 15.00 " + "▒" * 6]
     cells = _cmp_cells(_cmp_rows(text, "EMS extra")[0])
-    assert cells[1:] == ["-€ 2.50", "-€ 5.00", "+€ 2.50", "▒" * 5]
+    assert cells[1:] == ["-€ 2.50 / -€ 5.00", "+€ 2.50 " + "▒" * 3]
     bare = _render(_cmp_card(_build(FULL))["content"], {CMP_ENT: "unknown"}, {})
     assert len(_cmp_rows(bare, "Net return")) == 2
 
@@ -859,10 +858,10 @@ def test_comparison_card_legend_names_reason_in_dutch():
     assert "Geen afgesloten dag" not in _cmp_text({}, "nl")
 
 
-def test_comparison_card_rows_have_five_short_cells():
+def test_comparison_card_rows_have_three_short_cells():
     attrs = {
-        "month_net_return_eur": 1234567.891,
-        "last_month_net_return_eur": -1234567.891,
+        "month_net_return_eur": 12345.67,
+        "last_month_net_return_eur": -12345.67,
         "year_net_return_eur": 0,
         "last_year_net_return_eur": 0,
     }
@@ -872,11 +871,14 @@ def test_comparison_card_rows_have_five_short_cells():
         assert len(table) >= 4 * 5
         for line in table:
             cells = _cmp_cells(line)
-            assert len(cells) == 5 == line.count("|") - 1, line
-            assert all(len(c) <= 22 for c in cells[1:]), line
+            assert len(cells) == 3 == line.count("|") - 1, line
+            assert all(len(c) <= 26 for c in cells[1:]), line
+            assert all(len(w) <= 18 for c in cells[1:] for w in c.split()), line
+    month = _cmp_cells(_cmp_rows(_cmp_text(attrs), "Net return")[0])
+    assert month[1:] == ["€ 12,345.67 / -€ 12,345.67", "+€ 24,691.34 " + "█" * 6]
     # zero maximum: empty bar, no error
     year = _cmp_cells(_cmp_rows(_cmp_text(attrs), "Net return")[1])
-    assert year[1:] == ["€ 0.00", "€ 0.00", "€ 0.00", ""]
+    assert year[1:] == ["€ 0.00 / € 0.00", "€ 0.00"]
 
 
 def test_comparison_card_absent_without_the_sensor_and_dutch():
