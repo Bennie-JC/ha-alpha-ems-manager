@@ -1097,6 +1097,7 @@ def _boiler_draw_profile(
             learned_days(coordinator, before=now.astimezone(tz).date()),
             daily_draw,
             window_dates(getattr(_tracker(coordinator), "windows", None), tz),
+            plan_day=now.astimezone(tz).date(),
         )
     except Exception:
         _LOGGER.debug("Boiler draw profile failed", exc_info=True)
@@ -1105,6 +1106,7 @@ def _boiler_draw_profile(
     _last_draw_summary.update(
         source=profile.source,
         days_used=profile.days_used,
+        day_type=profile.day_type,
         daily_draw_kwh_th=round(sum(profile.draw), 3),
         peak_quarter_kwh_th=round(max(profile.draw), 4),
     )
