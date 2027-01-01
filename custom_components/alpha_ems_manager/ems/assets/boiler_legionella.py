@@ -209,17 +209,25 @@ def learn_legionella_kwh(
 class LegionellaTracker:
     """Recognises the water heater's own legionella run from tank readings.
 
-    A run opens when the temperature is above 60 C and accumulates the time
+    A run opens when the temperature is above 60 C (``min_c``) and accumulates the time
     above 60 C between consecutive samples. It closes when readings stay at or
     below 60 C for longer than ``LEGIONELLA_CLOSE_GRACE`` (time below 60 C is
-    not counted). It counts only with a peak of at least 61 C, some sample
-    with power above zero and at least 30 min above 60 C. ``last_cycle`` is the run
-    start. Only the last cycle, its peak and the window list (each window with an
-    optional ``planned_by_ems``, absent when unknown) persist; an
-    open run is forgotten on restart. Nothing is written to a device.
+    not counted). It counts only with a peak of at least 61 C (``min_peak_c``;
+    both thresholds default to these values and may be learned lower), some
+    sample with power above zero and at least 30 min above 60 C. ``last_cycle``
+    is the run start. Only the last cycle, its peak, the window list (each
+    window with an optional ``planned_by_ems``, absent when unknown) and, when
+    set, the thresholds persist; an open run is forgotten on restart. Nothing
+    is written to a device.
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self, min_c: float | None = None, min_peak_c: float | None = None
+    ) -> None:
+        # Learned or configured run thresholds; ``None`` keeps the constants
+        # (60 C to open a run, 61 C peak to count it).
+        self.min_c: float | None = min_c
+        self.min_peak_c: float | None = min_peak_c
         self.last_cycle: datetime | None = None
         self.peak_c: float | None = None
         self.windows: list[dict[str, object]] = []
@@ -234,6 +242,14 @@ class LegionellaTracker:
         self._below_since: datetime | None = None
         self._last_seen: datetime | None = None
         self._planned: bool | None = None
+
+    @property
+    def run_min_c(self) -> float:
+        return LEGIONELLA_MIN_C if self.min_c is None else self.min_c
+
+    @property
+    def run_min_peak_c(self) -> float:
+        return LEGIONELLA_MIN_PEAK_C if self.min_peak_c is None else self.min_peak_c
 
     @property
     def run_open(self) -> bool:
@@ -262,7 +278,7 @@ class LegionellaTracker:
         if self._last_seen is not None and now - self._last_seen > LEGIONELLA_MAX_GAP:
             self._reset_run()  # sample gap: the run is unfinished
         self._last_seen = now
-        if temp_c > LEGIONELLA_MIN_C + _TOL:
+        if temp_c > self.run_min_c + _TOL:
             if self._start is None:
                 self._start = now
                 self._planned = planned_by_ems
@@ -286,7 +302,7 @@ class LegionellaTracker:
         recognised = (
             self._start is not None
             and self._end is not None
-            and self._peak >= LEGIONELLA_MIN_PEAK_C
+            and self._peak >= self.run_min_peak_c
             and self._powered
             and self._above >= LEGIONELLA_MIN_ABOVE
         )
@@ -306,11 +322,15 @@ class LegionellaTracker:
         return recognised
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        out: dict[str, object] = {
             "last_cycle": self.last_cycle.isoformat() if self.last_cycle else None,
             "peak_c": self.peak_c,
             "windows": [dict(w) for w in self.windows],
         }
+        if self.min_c is not None and self.min_peak_c is not None:
+            out["min_c"] = self.min_c  # only when set: old state stays identical
+            out["min_peak_c"] = self.min_peak_c
+        return out
 
     @classmethod
     def from_dict(cls, raw: object) -> LegionellaTracker:
@@ -339,6 +359,10 @@ class LegionellaTracker:
             tracker.windows = windows[-LEGIONELLA_MAX_WINDOWS:]
             tracker.last_cycle = _parse_time(raw.get("last_cycle"))
             tracker.peak_c = _parse_float(raw.get("peak_c"))
+            min_c = _parse_float(raw.get("min_c"))
+            min_peak = _parse_float(raw.get("min_peak_c"))
+            if min_c is not None and min_peak is not None and min_c <= min_peak:
+                tracker.min_c, tracker.min_peak_c = min_c, min_peak
         except (AttributeError, TypeError):
             return cls()
         return tracker

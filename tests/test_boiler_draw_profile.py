@@ -189,3 +189,77 @@ def test_ac5_diagnostics_show_source_learned_or_flat(monkeypatch):
     block = _boiler_plan_report(_coord())["draw_profile"]
     assert block["source"] == "flat"
     assert "entity" not in str(block)
+
+
+def _weekend_series(n_weeks: int = 6) -> list[DayRecord]:
+    """Weekend days draw in the morning (slot 40), workdays at slot 28."""
+    days = []
+    for i in range(n_weeks * 7):
+        day = date(2026, 11, 2) + timedelta(days=i)  # a Monday
+        hot = {40: 1.0} if day.weekday() >= 5 else {28: 0.5}
+        days.append(_record(day, hot))
+    return days
+
+
+def test_ac1_weekend_and_workday_use_different_profiles():
+    days = _weekend_series()
+    sat, mon = date(2026, 12, 19), date(2026, 12, 21)
+    weekend = build_draw_profile(days, 6.0, plan_day=sat)
+    workday = build_draw_profile(days, 6.0, plan_day=mon)
+    assert (weekend.day_type, workday.day_type) == ("weekend", "workday")
+    assert weekend.days_used == 12 and workday.days_used == 30
+    assert weekend.draw != workday.draw
+    assert weekend.draw[42] > workday.draw[42]
+    assert weekend.draw[30] < workday.draw[30]
+    assert sum(weekend.draw) == pytest.approx(6.0)
+    assert sum(workday.draw) == pytest.approx(6.0)
+
+
+def test_ac2_too_few_day_type_days_falls_back_to_pooled_exactly():
+    # 9 days from Monday: only 2 weekend days, below the per-type minimum.
+    days = _weekend_series()[:9]
+    sat = date(2026, 11, 7)
+    pooled = build_draw_profile(days, 6.0)
+    typed = build_draw_profile(days, 6.0, plan_day=sat)
+    assert typed.day_type == "pooled"
+    assert typed.draw == pooled.draw
+    assert typed.days_used == pooled.days_used == 9
+
+
+def test_ac2_runner_summary_reports_day_type(monkeypatch):
+    days = _weekend_series()
+    monkeypatch.setattr(ems_runner, "learned_days", lambda *a, **k: days)
+    from datetime import datetime
+
+    sat = datetime(2026, 12, 19, 10, 0, tzinfo=UTC)
+    ems_runner._boiler_draw_profile(SimpleNamespace(), 6.0, sat)
+    assert ems_runner.boiler_draw_profile_summary()["day_type"] == "weekend"
+    ems_runner._boiler_draw_profile(SimpleNamespace(), 6.0, sat + timedelta(days=2))
+    assert ems_runner.boiler_draw_profile_summary()["day_type"] == "workday"
+
+
+def test_ac1_draw_vector_picks_the_day_type_per_step_across_midnight(monkeypatch):
+    """Friday 22:00 local: the Saturday quarters use the weekend profile."""
+    from datetime import datetime
+
+    days = _weekend_series()
+    _use(monkeypatch, days)
+
+    def expected(start, first_kind, second_kind):
+        got = ems_runner.boiler_from_options(_coord(), OPTIONS, 96, start).draw_kwh_th
+        # The runner's own daily draw (learned basis), read from its summary.
+        daily = ems_runner.boiler_draw_profile_summary()["daily_draw_kwh_th"]
+        profiles = {
+            "weekend": build_draw_profile(days, daily, plan_day=date(2026, 12, 19)),
+            "workday": build_draw_profile(days, daily, plan_day=date(2026, 12, 21)),
+        }
+        assert profiles["weekend"].draw != profiles["workday"].draw
+        slot0 = 22 * 4
+        for i in range(96):
+            kind = first_kind if i < 8 else second_kind  # 8 quarters to midnight
+            assert got[i] == pytest.approx(
+                profiles[kind].draw[(slot0 + i) % 96], abs=1e-3
+            ), i
+
+    expected(datetime(2026, 12, 18, 22, 0, tzinfo=TZ), "workday", "weekend")
+    expected(datetime(2026, 12, 20, 22, 0, tzinfo=TZ), "weekend", "workday")

@@ -188,6 +188,18 @@ class BoilerInputs:
     above_band_factor: float | None = None
     # Steps heated by the resistive element (efficiency 1.0); empty = none.
     element_steps: frozenset[int] = frozenset()
+    # Effective COP per step (water-temperature dependent); ``None`` = COP of t_amb.
+    cop_by_step: tuple[float, ...] | None = None
+    # Explicit comfort target; ``None`` (also the derived default) = plain band.
+    t_comfort_c: float | None = None
+    # Expected legionella cycle energy (kWh) per step, already part of
+    # ``draw_kwh_th``; empty = none. Kept for the plan diagnostics.
+    legionella_expected_kwh: tuple[float, ...] = ()
+    # Where the expected cycle energy comes from: "learned" or "default".
+    legionella_expected_source: str | None = None
+    # A legionella run is open: the planner releases the upper band for the
+    # first ``BOILER_LEGIONELLA_RELEASE_STEPS`` steps. 0 = normal band.
+    band_release_steps: int = 0
 
 
 @dataclass(frozen=True)
@@ -354,6 +366,9 @@ class BridgeSnapshot:
     # True: a grid-charged kWh carries the grid hurdle only, not also the hold
     # threshold; reaches ``Problem.grid_margin_single_count``. Default off.
     grid_margin_single_count: bool = False
+    # Surplus-only PV charging; reaches ``Problem.pv_charge_surplus_only``.
+    # Default off; nothing reads it yet.
+    pv_charge_surplus_only: bool = False
     # Cap of the forecast-uncertainty export margin (EUR per exported AC kWh);
     # 0 disables it. Only ever part of ``Problem.export_margin_eur_kwh``.
     export_uncertainty_cap_eur_per_kwh: float = 0.0
@@ -1197,6 +1212,7 @@ def _make_problem(
         export_margin_eur_kwh=_step_export_margin(snap, steps, export_margin),
         hold_threshold_eur_kwh=_non_negative(snap.battery_hold_threshold_eur_per_kwh),
         grid_margin_single_count=snap.grid_margin_single_count is True,
+        pv_charge_surplus_only=snap.pv_charge_surplus_only is True,
         allow_grid_charging=snap.allow_grid_charging,
         block_arbitrage=block_all,
         block_arbitrage_steps=block_steps,
@@ -1321,6 +1337,12 @@ def _boiler_load(boiler: BoilerInputs | None, steps: int) -> BoilerBufferLoad | 
         if boiler.above_band_factor is None
         else {"above_band_factor": boiler.above_band_factor}
     )
+    if boiler.t_comfort_c is not None:
+        extra = {**extra, "t_comfort_c": boiler.t_comfort_c}
+    if boiler.cop_by_step is not None:
+        if len(boiler.cop_by_step) < steps:
+            return None
+        extra = {**extra, "cop_by_step": tuple(boiler.cop_by_step[:steps])}
     # A deadline beyond the problem horizon is no constraint (same rule as
     # ``legionella_by_step()``); element steps past the horizon are irrelevant.
     by = boiler.legionella_by_step
@@ -1339,7 +1361,12 @@ def _boiler_load(boiler: BoilerInputs | None, steps: int) -> BoilerBufferLoad | 
             loss_per_step=boiler.loss_per_step,
             t_amb_c=tuple(boiler.t_amb_c[:steps]),
             draw_kwh_th=tuple(boiler.draw_kwh_th[:steps]),
-            legionella_min_c=boiler.legionella_min_c,
+            # No legionella step: the bound is inert, but must stay within t_max.
+            legionella_min_c=(
+                boiler.legionella_min_c
+                if by is not None
+                else min(boiler.legionella_min_c, boiler.t_max_c)
+            ),
             legionella_by_step=by,
             power_max_kw_by_step=(
                 None
@@ -1348,6 +1375,7 @@ def _boiler_load(boiler: BoilerInputs | None, steps: int) -> BoilerBufferLoad | 
             ),
             heat_kwh_el_per_k=boiler.heat_kwh_el_per_k,
             element_steps=element_steps,
+            band_release_steps=min(max(int(boiler.band_release_steps), 0), steps),
             **extra,
         )
     except ValueError:
@@ -2204,6 +2232,7 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         ),
         battery_hold_threshold_eur_per_kwh=c("battery_hold_threshold_eur_per_kwh", 0.0),
         grid_margin_single_count=c("grid_margin_single_count", False) is True,
+        pv_charge_surplus_only=c("pv_charge_surplus_only", False) is True,
         export_uncertainty_cap_eur_per_kwh=c("export_uncertainty_cap_eur_per_kwh", 0.0),
         plan_quarter_start_soc_anchor=c("plan_quarter_start_soc_anchor", False) is True,
         quarter_start_soc_kwh=_quarter_start_soc_kwh(

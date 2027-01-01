@@ -723,6 +723,17 @@ De eigen 10 % ontlaadgrens van de omvormer en de omvormerregisters worden nooit 
 
 Reservevloer, de eigen 10 %-afsluiting van de omvormer en de omvormerregisters worden nooit gewijzigd.
 
+### Laatste slot vrijgeven zonder nachtlading (`release_last_slot_without_night_charge`)
+
+**Standaard: uit.** Geavanceerde opties. Wordt nooit door een migratie aangezet.
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: het laatste dagelijkse financiële reserve-schrijfslot blijft gereserveerd voor een hold van minstens 0,10 euro en minstens 60 minuten (of een hold die een geplande lading beschermt). Andere holds worden geweigerd en geteld onder `hold_last_slot_reserved`. |
+| **AAN** | Het laatste slot staat ook open voor een hold die op zichzelf niet de moeite waard is, als er geen netgevoede lading voorligt in het plan en geen daglange hold gepland is. Het dagelijkse schrijfbudget blijft 4. |
+
+Dit verschilt van `reserve_slot_requires_grid_charge`: die optie geeft het lading-vooruit-slot vrij (het slot dat achterblijft zolang er een lading voorligt) als alleen PV-gevoede lading gepland is, terwijl deze optie het laatste slot vrijgeeft voor een hold die niet de moeite waard is. Verandert de vrijgave het oordeel, dan is diagnostics `backup_reserve.last_slot_released_no_night_charge` waar. Het plan, de reservevloer, de eigen 10 %-afsluiting van de omvormer en de omvormerregisters worden nooit gewijzigd.
+
 ### Kwartieroverdracht (`quarter_handover_continues`)
 
 **Standaard: aan.** Geavanceerde opties. Een opgeslagen configuratie zonder de sleutel telt als aan; expliciet uit herstelt het gedrag van beta.113.
@@ -860,6 +871,17 @@ Standaard uit. Elke AC-kWh die de batterij laadt draagt de vasthouddrempel (`bat
 | **AAN** | De vasthouddrempel gaat per kWh netladen eraf, zodat een van het net geladen kWh alleen de netlaaddrempel draagt. PV-laden houdt de vasthouddrempel. Het model krijgt ook twee bovengrenzen per kwartier: netladen hooguit het batterijladen en hooguit de netimport; zonder die grenzen is de LP onbegrensd. De ingestelde vasthouddrempel zelf verandert niet, dus de hold-waardepoort blijft werken. |
 
 Een replay van 21-30 december 2026 liet voor 2027 nog geen nettovoordeel zien (meer netladen, meer slijtage), daarom staat de optie uit.
+
+### Alleen laden met PV-overschot (`pv_charge_surplus_only`)
+
+Standaard uit. Optielabel: "Alleen laden met PV-overschot". Zonder de optie kan de optimizer PV die het huis op hetzelfde moment verbruikt als PV-laden van de batterij boeken, ook terwijl het huis van het net importeert.
+
+| | |
+|---|---|
+| **UIT** | Het plan is zoals voorheen. Er komt niets bij in het model. |
+| **AAN** | Per kwartier is het laden van de batterij uit PV begrensd op het PV-overschot boven het huisverbruik. De optimizer voegt per kwartier één rij toe: netladen is minstens het AC-laden min het PV-overschot (`max(0, pv - load)`). PV die naast netimport wordt verbruikt kan niet als PV-laden van de batterij worden geboekt. PV-overschot boven het huisverbruik laadt de batterij nog steeds zonder de netlaaddrempel, en netladen gaat nog steeds naar de goedkoopste kwartieren. |
+
+Zet de optie aan als het plan alleen echt PV-overschot als PV-laden moet tonen en elke andere geladen kWh als netladen. Uit laat het plan precies zoals voorheen.
 
 ### Rolgaten tolereren (`tolerate_role_gaps`)
 

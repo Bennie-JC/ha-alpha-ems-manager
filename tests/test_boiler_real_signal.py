@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
-from itertools import pairwise
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -123,27 +122,28 @@ def _fresh_tracker(monkeypatch):
     return tracker
 
 
-def test_unknown_cycle_plans_earliest_reachable_step(monkeypatch) -> None:
+def test_unknown_cycle_plans_no_legionella_step(monkeypatch) -> None:
     _fresh_tracker(monkeypatch)
     inp = r.boiler_from_options(_coord({"sensor.tank": "48.0"}), SIGNAL, now=T0)
     assert inp is not None
-    assert inp.legionella_by_step is not None
-    assert inp.legionella_by_step > 1
+    assert inp.legionella_by_step is None
+    assert not inp.element_steps
+    assert sum(inp.legionella_expected_kwh) == 0  # no predicted due day
     problem = b.build_problem_inputs(_snap(inp)).inputs.problem
     assert any("boiler" in load.name for load in problem.loads)
 
 
-def test_recent_cycle_gives_later_due_step_and_report(monkeypatch) -> None:
+def test_recent_cycle_plans_expected_energy_and_reports_next_due(monkeypatch) -> None:
     from datetime import timedelta
 
     tracker = _fresh_tracker(monkeypatch)
     coordinator = _coord({"sensor.tank": "48.0"})
-    unknown = r.boiler_from_options(coordinator, SIGNAL, now=T0)
     tracker.last_cycle = T0 - timedelta(days=6, hours=20)
     recent = r.boiler_from_options(coordinator, SIGNAL, now=T0)
-    assert recent.legionella_by_step > unknown.legionella_by_step
+    assert recent.legionella_by_step is None
+    assert sum(recent.legionella_expected_kwh) > 0  # due in 4 h, inside the horizon
     report = r.boiler_legionella_report(coordinator, SIGNAL, now=T0)
-    assert report["by_step"] == recent.legionella_by_step
+    assert report["by_step"] is None
     assert report["last_cycle"] == tracker.last_cycle.isoformat()
     assert report["next_due"] == (tracker.last_cycle + timedelta(days=7)).isoformat()
 
@@ -169,7 +169,7 @@ def test_coordinator_tracker_wins_over_module_fallback(monkeypatch) -> None:
     assert fallback.last_cycle is None
 
 
-def test_unreachable_setup_is_a_state_not_an_error(monkeypatch) -> None:
+def test_formerly_unreachable_setup_is_now_active(monkeypatch) -> None:
     _fresh_tracker(monkeypatch)
     opts = {
         **SIGNAL,
@@ -177,8 +177,8 @@ def test_unreachable_setup_is_a_state_not_an_error(monkeypatch) -> None:
         CONF_BOILER_VOLUME_L: r.MAX_BOILER_VOLUME_L,
     }
     coordinator = _coord({"sensor.tank": "30.0"})
-    assert r._boiler_build(coordinator, opts, 1)[0] == "legionella_unreachable"
-    assert r.boiler_from_options(coordinator, opts) is None
+    assert r._boiler_build(coordinator, opts, 1)[0] == "active"
+    assert r.boiler_from_options(coordinator, opts) is not None
     assert r.boiler_legionella_report(coordinator, opts)["by_step"] is None
 
 
@@ -214,47 +214,31 @@ def _solve_boiler(inp):
     return n, raw.load_values[_boiler_name(problem)][n : 2 * n + 1]
 
 
-def test_solved_plan_reaches_60c_by_the_due_step(monkeypatch) -> None:
+def test_solved_plan_forces_no_60c_step(monkeypatch) -> None:
     _fresh_tracker(monkeypatch)
     inp = r.boiler_from_options(_coord({"sensor.tank": "48.0"}), SIGNAL, now=T0)
-    assert inp.legionella_by_step is not None
+    assert inp.legionella_by_step is None
     _, temps = _solve_boiler(inp)
-    assert temps[inp.legionella_by_step] >= 60.0 - 1e-6
+    assert max(temps) <= inp.t_max_c + 1e-6
 
 
-def test_no_cycle_is_skipped_over_a_seven_day_schedule(monkeypatch) -> None:
-    """Plan once a day for 8 days; every solved plan must meet its due step."""
+def test_every_plan_over_a_seven_day_schedule_solves_without_a_bound(
+    monkeypatch,
+) -> None:
+    """Plan once a day for 8 days with a due day inside: each plan stays feasible."""
     from datetime import timedelta
 
     tracker = _fresh_tracker(monkeypatch)
-    temp = 48.0
-    cycles: list[datetime] = []
+    tracker.last_cycle = T0 - timedelta(days=6)
+    saw_expected = False
     for day in range(8):
         now = T0 + timedelta(days=day)
-        inp = r.boiler_from_options(_coord({"sensor.tank": str(temp)}), SIGNAL, now=now)
+        inp = r.boiler_from_options(_coord({"sensor.tank": "48.0"}), SIGNAL, now=now)
         assert inp is not None
-        _, temps = _solve_boiler(inp)
-        by_step = inp.legionella_by_step
-        if by_step is not None:
-            assert temps[by_step] >= 60.0 - 1e-6
-        # Walk the planned day: the first >= 60 C step stands for a recognised
-        # run (the run recogniser itself is tested in test_boiler_legionella).
-        for k in range(1, 97):
-            if temps[k] >= 60.0 - 1e-6:
-                stamp = now + timedelta(minutes=15 * k)
-                if tracker.last_cycle is None or stamp - tracker.last_cycle > timedelta(
-                    hours=12
-                ):
-                    tracker.last_cycle = stamp
-                    cycles.append(stamp)
-        temp = round(float(temps[96]), 2)
-    assert cycles, "a cycle must happen"
-    stamps = cycles
-    # Consecutive cycles are never more than 7 days apart (first one is early).
-    assert stamps[0] <= T0 + timedelta(days=1)
-    for a, c in pairwise(stamps):
-        assert c - a <= timedelta(days=7, minutes=15)
-    assert T0 + timedelta(days=8) - stamps[-1] <= timedelta(days=7, minutes=15)
+        assert inp.legionella_by_step is None
+        saw_expected = saw_expected or sum(inp.legionella_expected_kwh) > 0
+        _solve_boiler(inp)  # asserts the solve is optimal
+    assert saw_expected
 
 
 def test_planning_makes_no_service_call_at_runtime(monkeypatch) -> None:

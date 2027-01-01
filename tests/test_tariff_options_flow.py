@@ -31,8 +31,16 @@ from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
     options_from_mapping,
     tax_at,
 )
-from custom_components.alpha_ems_manager.ems.tariffs.registry import load_bundled
+from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+    load_bundled,
+    next_profile_after,
+    profile_at,
+)
 from custom_components.alpha_ems_manager.ems.tariffs.terms import UserTerms
+
+from .tariff_clock import pinned_2026_clock  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("pinned_2026_clock")
 
 TARIFF_KEYS = {
     CONF_ENERGY_TAX_EUR_KWH,
@@ -803,3 +811,59 @@ async def test_vat_choice_is_shown_stored_and_reloaded_as_default(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     form = await open_terms()
     assert defaults(form) == flipped
+
+
+async def test_on_a_2027_date_there_is_no_next_profile_step_and_nothing_is_open(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    freezer,
+    no_real_clock_quarter_tick,
+) -> None:
+    """Year boundary: the 2027 profile is current and no profile follows it.
+
+    The flow shows the current profile only, saves right after it without the
+    upcoming-profile step, and once confirmed lists nothing open. A second pass
+    with nothing submitted keeps the confirmation (no downgrade, D-0436).
+    """
+    freezer.move_to("2027-06-15 12:00:00+00:00")
+    registry = load_bundled()
+    today = date(2027, 6, 15)
+    current = profile_at(registry, "frank-energie", "dynamic", today)
+    assert current is not None
+    assert current.valid_from == date(2027, 1, 1)
+    assert next_profile_after(registry, "frank-energie", "dynamic", today) is None
+
+    step = await submit(
+        hass,
+        setup_integration.entry_id,
+        supplier_id="frank-energie",
+        contract_id="dynamic",
+    )
+    assert step["type"] is FlowResultType.FORM
+    assert step["step_id"] == "supplier_terms"
+    result = await hass.config_entries.options.async_configure(
+        step["flow_id"],
+        {
+            "confirm_profile": True,
+            "confirm_feed_in_bonus": True,
+            "confirmed_conditions": ["frank_panel_control_daytime"],
+        },
+    )
+    # The upcoming-profile step is skipped: the flow saves straight away.
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    terms = UserTerms.from_dict(setup_integration.options[CONF_USER_TERMS])
+    assert [c.valid_from for c in terms.confirmations] == [current.valid_from]
+
+    again = await submit(
+        hass,
+        setup_integration.entry_id,
+        supplier_id="frank-energie",
+        contract_id="dynamic",
+    )
+    assert again["step_id"] == "supplier_terms"
+    assert again["description_placeholders"]["open"] == "-"
+    saved = await hass.config_entries.options.async_configure(again["flow_id"], {})
+    assert saved["type"] is FlowResultType.CREATE_ENTRY
+    kept = UserTerms.from_dict(setup_integration.options[CONF_USER_TERMS])
+    assert [c.valid_from for c in kept.confirmations] == [current.valid_from]
+    assert kept.confirmations == terms.confirmations

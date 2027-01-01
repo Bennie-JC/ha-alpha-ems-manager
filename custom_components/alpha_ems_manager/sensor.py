@@ -145,11 +145,14 @@ from .const import (
     NG_STRATEGY_OPTIONS,
     OWNERSHIP_OWNED,
     PRICE_SENSOR_PRECISION,
+    REASON_BELOW_RESERVE,
     SENSOR_ACTUAL_LOAD_SO_FAR,
     SENSOR_BATTERY_EFFICIENCY,
+    SENSOR_BATTERY_GRID_CHARGED_TODAY,
     SENSOR_BATTERY_OWNER,
     SENSOR_BATTERY_PLANNED_POWER,
     SENSOR_BATTERY_POWER,
+    SENSOR_BATTERY_PV_CHARGED_TODAY,
     SENSOR_BATTERY_ROI,
     SENSOR_BATTERY_SOC,
     SENSOR_BATTERY_THROUGHPUT,
@@ -282,6 +285,7 @@ from .ems.execution.translate import (
     ACTION_SELF_CONSUME,
     BELOW_MINIMUM,
     MIN_DELIVERY_KWH,
+    PV_CHARGE_NOT_STEERABLE,
     plan_to_quarter_rows,
 )
 from .ems.forecast.device_roles import has_deferrable_device, resolve_device_roles
@@ -295,6 +299,7 @@ from .ems.forecast.load_components import (
 )
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.accounting import equivalent_cycles
+from .ems.insight.battery_charge_split import split_day
 from .ems.insight.decision_benefit import NO_ALTERNATIVE_REASON
 from .ems.insight.decision_text import (
     HELD_OVERRIDE_ACTIONS,
@@ -310,6 +315,7 @@ from .ems.insight.destination_explainer import (
     explain_destination,
 )
 from .ems.insight.explain import REASON_KEYS
+from .ems.insight.finance_gaps import missing_days_attributes
 from .ems.insight.plan_execution import (
     RING_SIZE,
     STEERING_RECOVERY_GATE,
@@ -380,6 +386,7 @@ from .sensor_provider import (
     household_load_today,
     measured_sealed_days,
     net_return_after_wear_reading,
+    no_measured_minute_today,
     payback_attributes,
     payback_reading,
     realised_savings,
@@ -771,7 +778,9 @@ def _ng_next_action_normal(coordinator: AlphaEmsCoordinator) -> str | None:
     if _refused_charge_decision(coordinator) is not None:
         return "hold"
     modelled = _modelled_display_action(coordinator)
-    effective = modelled if modelled is not None else advice_action(row.action)
+    effective = (
+        modelled if modelled is not None else advice_action(_display_row_action(row))
+    )
     if _held_overrides(coordinator, effective):
         return "hold"
     if effective == ACTION_CHARGE and _charge_impossible_now(coordinator):
@@ -786,8 +795,10 @@ def _refused_charge_decision(
 
     Only while the LP row of the current quarter is a charge and the decision is a
     hold with the blocked purchase class or the ``below_minimum_delivery`` reason
-    (a run execution treats as target met). ``refusal`` is ``None`` for the tiny
-    top-up, so the reason is ``decision.refusal or decision.reason``. Display only.
+    (a run execution treats as target met) or the ``below_reserve`` reason (an
+    explicit allow-list: other frozen hold reasons keep their own display).
+    ``refusal`` is ``None`` for the tiny top-up, so the reason is
+    ``decision.refusal or decision.reason``. Display only.
     """
     if _lp_not_steering(coordinator):
         return None
@@ -801,7 +812,7 @@ def _refused_charge_decision(
         or decision.action != "hold"
         or (
             decision.purchase_class is not PurchaseClass.PRECAUTIONARY_BLOCKED
-            and decision.reason != BELOW_MINIMUM
+            and decision.reason not in (BELOW_MINIMUM, REASON_BELOW_RESERVE)
         )
     ):
         return None
@@ -1014,6 +1025,17 @@ def _decision_explanation(coordinator: AlphaEmsCoordinator) -> Any:
             best_alternative_benefit_eur=None,
             best_alternative_cost_eur=None,
             best_alternative_reason=None,
+        )
+    if found is not None and _pv_charge_not_steerable_now(coordinator):
+        # Display only: the stored explanation keeps its facts, the text no
+        # longer promises a charge the plan does not steer.
+        return replace(
+            found,
+            action=ACTION_HOLD,
+            text_en=_PV_CHARGE_TEXT_EN,
+            text_nl=_PV_CHARGE_TEXT_NL,
+            text_full_en=_PV_CHARGE_TEXT_EN,
+            text_full_nl=_PV_CHARGE_TEXT_NL,
         )
     refused = _refused_charge_decision(coordinator)
     if refused is not None and found is not None:
@@ -1399,10 +1421,16 @@ def _ng_tariffs_updated_attributes(coordinator: AlphaEmsCoordinator) -> dict[str
 
 
 def _ng_throughput_today(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Today's DC throughput in kWh, or ``None`` without a snapshot."""
+    """Today's DC throughput in kWh, or ``None`` when not measured.
+
+    Unknown without a snapshot or when no minute of the local day was measured
+    (every elapsed minute incomplete); a measured idle day stays 0.0.
+    """
     snapshot = _insight(coordinator)
     net = None if snapshot is None else getattr(snapshot, "net_today", None)
     if net is None or net.throughput_dc_kwh is None:
+        return None
+    if no_measured_minute_today(snapshot):
         return None
     return round(net.throughput_dc_kwh, 3)
 
@@ -1777,6 +1805,8 @@ def _today_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         return {
             "forecast_total_kwh": _today_value(coordinator),
             "baseline_forecast_total_kwh": None,
+            "adapted_forecast_total_kwh": None,
+            "unadapted_baseline_total_kwh": None,
             **source,
         }
     data = coordinator.data or {}
@@ -1795,9 +1825,21 @@ def _today_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         # Same basis as the state: whole-day house load as the planner uses it
         # (measured so far plus the plan remainder, EV included).
         "forecast_total_kwh": _today_value(coordinator),
-        # The learned baseline alone, EV excluded.
+        # Whole-day total of the learned forecast after today's adaptation
+        # (measured so far plus the adapted remainder), EV excluded.
+        "adapted_forecast_total_kwh": (
+            _round(forecast.forecast_total_kwh) if predicted else None
+        ),
+        # Deprecated alias of `adapted_forecast_total_kwh`, kept so dashboards
+        # keep working. Despite its name it is the ADAPTED total, not the
+        # unadapted baseline.
         "baseline_forecast_total_kwh": (
             _round(forecast.forecast_total_kwh) if predicted else None
+        ),
+        # The truly unadapted whole-day baseline (`baseline_total_kwh` in the
+        # plan diagnostics), EV excluded.
+        "unadapted_baseline_total_kwh": (
+            _round(baseline.total_kwh) if predicted else None
         ),
         # Measured ground truth, shown alongside so the two never get confused.
         "measured_so_far_kwh": _round(data.get("measured_so_far_kwh")),
@@ -1879,6 +1921,57 @@ def _plan(coordinator: AlphaEmsCoordinator) -> BatteryPlan | None:
 def _campaign_starts_today_value(coordinator: AlphaEmsCoordinator) -> int:
     """Return how many charge campaigns started today, so pulsing is visible."""
     return coordinator.campaign_starts_today()
+
+
+def _battery_flow_register_block(coordinator: Any) -> dict[str, Any]:
+    """Delegate to the diagnostics register block.
+
+    A module-level name so a test can patch it; imported lazily because
+    ``diagnostics`` imports this module at load time.
+    """
+    from .diagnostics import _battery_flow_register_block as block
+
+    return block(coordinator)
+
+
+def _charge_split_today(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
+    """Today's register day entry run through ``split_day``, or ``None``."""
+    try:
+        days = _battery_flow_register_block(coordinator).get("days")
+    except Exception:  # a sensor value must never raise
+        return None
+    if not isinstance(days, list) or not days:
+        return None
+    today = dt_util.now().date().isoformat()
+    entry = next(
+        (d for d in days if isinstance(d, Mapping) and d.get("date") == today), None
+    )
+    return None if entry is None else split_day(entry)
+
+
+def _battery_grid_charged_today(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Today's grid-charged battery energy in kWh, ``None`` when unknown."""
+    split = _charge_split_today(coordinator)
+    value = None if split is None else split["grid_kwh"]
+    return None if value is None else round(value, 3)
+
+
+def _battery_pv_charged_today(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Today's PV-charged battery energy in kWh, ``None`` when unknown."""
+    split = _charge_split_today(coordinator)
+    value = None if split is None else split["pv_kwh"]
+    return None if value is None else round(value, 3)
+
+
+def _charge_split_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Label the figure as an estimate and state how many quarters back it."""
+    split = _charge_split_today(coordinator)
+    return {
+        "label": "estimated",
+        "coverage_ratio": None if split is None else split["coverage_ratio"],
+        "quarters_recorded": None if split is None else split["quarters_recorded"],
+        "quarters_expected": None if split is None else split["quarters_expected"],
+    }
 
 
 def _battery_owner_value(coordinator: AlphaEmsCoordinator) -> str | None:
@@ -2533,6 +2626,40 @@ def _lp_current_row(coordinator: AlphaEmsCoordinator, view: Any) -> Any:
     return rows[k]
 
 
+def _display_row_action(row: Any) -> str:
+    """The row action as shown: non-steerable PV charge reads ``hold`` (PV surplus).
+
+    Display only. The row itself (``action``, ``not_executable``) is never
+    changed: execution still reads the stored row.
+    """
+    if row.action == ACTION_CHARGE and (
+        getattr(row, "not_executable", None) == PV_CHARGE_NOT_STEERABLE
+    ):
+        return ACTION_HOLD
+    return row.action
+
+
+_PV_CHARGE_TEXT_EN = (
+    "Now: the battery absorbs the PV surplus. The plan does not steer this "
+    "charge and buys nothing from the grid. Alternative: hold."
+)
+_PV_CHARGE_TEXT_NL = (
+    "Nu: de batterij neemt het PV-overschot op. Het plan stuurt deze lading "
+    "niet en koopt niets van het net. Alternatief: vasthouden."
+)
+
+
+def _pv_charge_not_steerable_now(coordinator: AlphaEmsCoordinator) -> bool:
+    """True when the current LP row is charge shown as hold (display only)."""
+    lp_view = getattr(coordinator, "lp_plan_view", None)
+    row = _lp_current_row(coordinator, lp_view() if callable(lp_view) else None)
+    return (
+        row is not None
+        and row.action == ACTION_CHARGE
+        and _display_row_action(row) == ACTION_HOLD
+    )
+
+
 def _lp_current_row_action(coordinator: AlphaEmsCoordinator) -> str:
     """Return the economic word for the LP step that contains now, or ``idle``."""
     row = _lp_current_row(coordinator, coordinator.lp_plan_view())
@@ -2550,7 +2677,9 @@ def _lp_current_row_action(coordinator: AlphaEmsCoordinator) -> str:
         if row.battery_kwh > MIN_DELIVERY_KWH:
             return ECONOMIC_ACTION_DISCHARGE
         return ECONOMIC_ACTION_IDLE
-    return _LP_ROW_ACTION_TO_ECONOMIC.get(row.action, ECONOMIC_ACTION_IDLE)
+    return _LP_ROW_ACTION_TO_ECONOMIC.get(
+        _display_row_action(row), ECONOMIC_ACTION_IDLE
+    )
 
 
 def _lp_current_row_flows_kw(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -2911,6 +3040,24 @@ def _action_quarters_energy(
     return (ac, value, dc) if found else None
 
 
+def _window_is_pv_charge_only(
+    coordinator: AlphaEmsCoordinator, view: LpPlanView, first: int, last: int
+) -> bool:
+    """True when every LP row of the window is non-steerable PV charge."""
+    config = getattr(coordinator, "config", None)
+    rows = plan_to_quarter_rows(
+        view.plan,
+        view.anchor,
+        bool(getattr(config, "allow_grid_charging", True)),
+        dwell_run_shift=bool(getattr(config, "dwell_run_shift", False)),
+    )
+    window = rows[max(first, 0) : min(last, len(rows))]
+    return bool(window) and all(
+        r.action == ACTION_CHARGE and _display_row_action(r) == ACTION_HOLD
+        for r in window
+    )
+
+
 def _lp_next_action(
     coordinator: AlphaEmsCoordinator, view: LpPlanView, *, held: bool = False
 ) -> tuple[str, dict[str, Any]]:
@@ -2944,6 +3091,20 @@ def _lp_next_action(
     step = timedelta(hours=view.step_h)
     first = round((start - view.anchor) / step)
     last = max(first + 1, round((end - view.anchor) / step))
+    if action == ECONOMIC_ACTION_CHARGE and _window_is_pv_charge_only(
+        coordinator, view, first, last
+    ):
+        # Display only: no steerable grid charge in the window, so it reads hold.
+        return ECONOMIC_ACTION_HOLD, {
+            "starts_at": iso_utc(start),
+            "ends_at": iso_utc(end),
+            "planned_kwh": None,
+            "price_eur_kwh": None,
+            "expected_value_eur": None,
+            "net_value_eur": None,
+            "planned_kwh_reason": "pv_surplus_charge_not_steerable",
+            "reason": coordinator.ems_live.reason,
+        }
     prices = (
         view.import_price if action == ECONOMIC_ACTION_CHARGE else view.export_price
     )
@@ -4375,6 +4536,15 @@ def _net_return_after_wear_value(coordinator: AlphaEmsCoordinator) -> float | No
     return None if result.value is None else round(result.value, 2)
 
 
+def _missing_days_attributes_of(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Interior finance-day gaps from the stored rows; empty without a store."""
+    try:
+        rows = coordinator.finance_day_store.rows()
+    except Exception:
+        rows = []
+    return missing_days_attributes(rows)
+
+
 def _net_return_after_wear_attributes(
     coordinator: AlphaEmsCoordinator,
 ) -> dict[str, Any]:
@@ -4402,6 +4572,7 @@ def _net_return_after_wear_attributes(
     attrs.update(
         {k: v for k, v in six_figures_attributes(coordinator).items() if k != "cells"}
     )
+    attrs.update(_missing_days_attributes_of(coordinator))
     return _with_value_reason(
         coordinator, SENSOR_NET_RETURN_AFTER_WEAR, attrs, _net_return_after_wear_value
     )
@@ -4606,6 +4777,29 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         translation_key=SENSOR_BATTERY_OWNER,
         value_fn=_battery_owner_value,
         attributes_fn=_battery_owner_attributes,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_BATTERY_GRID_CHARGED_TODAY,
+        name="Battery Grid Charged Today",
+        icon="mdi:transmission-tower-import",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        # No state class: an estimate that can be restated while the day runs.
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_battery_grid_charged_today,
+        attributes_fn=_charge_split_attributes,
+        unrecorded=True,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_BATTERY_PV_CHARGED_TODAY,
+        name="Battery PV Charged Today",
+        icon="mdi:solar-power",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_battery_pv_charged_today,
+        attributes_fn=_charge_split_attributes,
+        unrecorded=True,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_CAMPAIGN_STARTS_TODAY,

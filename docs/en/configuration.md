@@ -758,6 +758,17 @@ The inverter's own 10 % discharge cutoff and the inverter registers are never ch
 
 Reserve floor, the inverter's own 10 % discharge cutoff and the inverter registers are never changed.
 
+### Release the last slot without a night charge (`release_last_slot_without_night_charge`)
+
+**Default: off.** Advanced options. Never switched on by a migration.
+
+| | |
+|---|---|
+| **OFF** | As before: the last daily financial reserve-write slot is kept for a hold worth at least 0.10 euro and lasting at least 60 minutes (or one that protects a planned charge). Other holds are refused and counted under `hold_last_slot_reserved`. |
+| **ON** | The last slot is also open to a hold that is not worthy on its own when no grid-fed charge lies ahead in the plan and no day-long hold is planned. The daily write budget stays 4. |
+
+This differs from `reserve_slot_requires_grid_charge`: that option releases the charge-ahead slot (the slot kept back while a charge lies ahead) when only PV-fed charge is planned, while this one releases the last slot for a hold that is not worthy. When the release changes the verdict, diagnostics `backup_reserve.last_slot_released_no_night_charge` is true. The plan, the reserve floor, the inverter's own 10 % discharge cutoff and the inverter registers are never changed.
+
 ### Planned action follows the model (`planned_action_follows_model`)
 
 **Default: off.** Advanced options. Never switched on by a migration.
@@ -873,6 +884,17 @@ Default off. Every AC kWh the battery charges carries the hold threshold (`batte
 | **ON** | The hold threshold is taken off per kWh of grid charging, so a grid-charged kWh carries the hurdle only. PV charging keeps the hold threshold. The model also gets two upper bounds per quarter, grid charge at most the battery charge and at most the grid import; without them the LP would be unbounded. The configured hold threshold itself is unchanged, so the hold-value gate keeps working. |
 
 A replay of 21-30 December 2026 showed no net benefit for 2027 yet (more grid charging, more wear), which is why it stays off.
+
+### Charge from PV surplus only (`pv_charge_surplus_only`)
+
+Default off. Option label: "Charge from PV surplus only". Without it, the optimizer can book PV that the house consumes at the same moment as battery PV charging, even while the house imports from the grid.
+
+| | |
+|---|---|
+| **OFF** | The plan is as before. Nothing is added to the model. |
+| **ON** | Per quarter, battery charge from PV is limited to the PV surplus above the house load. The optimizer adds one row per quarter: grid charge is at least the AC charge minus the PV surplus (`max(0, pv - load)`). PV that is consumed alongside grid import cannot be booked as battery PV charge. PV surplus above the load still charges the battery without the grid-charge hurdle, and grid charging still goes to the cheapest quarters. |
+
+Switch it on when you want the plan to show only real PV surplus as PV charging and every other charged kWh as grid charging. Off keeps the plan exactly as before.
 
 ### Tolerate role gaps (`tolerate_role_gaps`)
 

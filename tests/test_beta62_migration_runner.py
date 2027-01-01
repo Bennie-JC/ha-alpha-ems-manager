@@ -20,7 +20,11 @@ from custom_components.alpha_ems_manager.const import (
 DATA = {"name": "Home", "house_load_entity": "sensor.load"}
 
 
-INVERTER = {"inverter_ac_max_kw": 10.0, "inverter_model": "SMILE-G3-T10"}
+INVERTER = {
+    "inverter_ac_max_kw": 10.0,
+    "inverter_model": "SMILE-G3-T10",
+    "boiler_comfort_c": 52.5,  # 2.18 step: derived from the default band
+}
 PERMITS_OFF = {"ev_control_stage": "shadow"} | dict.fromkeys(
     (
         "permit_battery",

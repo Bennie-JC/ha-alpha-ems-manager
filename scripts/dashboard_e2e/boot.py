@@ -63,8 +63,8 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("blocked", "confirmed", *seed.WRITE_SCENARIOS),
         default="blocked",
         help=(
-            "Seed variant: tariffs unset (blocked), confirmed, or the active-control "
-            "write scenario (simulated inverter only)."
+            "Seed variant: an unconfirmed supplier (blocked), confirmed, or the "
+            "active-control write scenario (simulated inverter only)."
         ),
     )
     parser.add_argument(

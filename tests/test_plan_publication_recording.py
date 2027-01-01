@@ -214,3 +214,23 @@ def test_new_log_is_empty_and_not_persisted() -> None:  # AC-5
     data = PlanPublicationLog().as_dict()
     assert data["window_plans"] == []
     assert data["persisted"] is False
+
+
+def _rows_with_evidence(reason, unclamped):
+    return [
+        {**row, "clamp_reason": reason, "battery_kwh_unclamped": unclamped}
+        for row in ROWS
+    ]
+
+
+def test_rows_differing_only_in_clamp_evidence_are_not_a_new_publication():
+    """#5536: the evidence keys stay out of the digest."""
+    log = PlanPublicationLog()
+    assert log.record("t1", [], _rows_with_evidence(None, None))
+    first = log.as_dict()["plan_rows_digest"]
+    assert not log.record("t2", [], _rows_with_evidence("max_soc", 1.234))
+    data = log.as_dict()
+    assert data["plan_rows_digest"] == first
+    assert len(data["publications"]) == 1
+    assert data["plan_rows"][0]["clamp_reason"] is None  # first one is kept
+    assert log.record("t3", [], [{**ROWS[0], "battery_kw": 9.0}, ROWS[1]])

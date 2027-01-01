@@ -61,6 +61,7 @@
           "savings_vs_comfort": "Besparen of comfort",
           "boiler_t_min_c": "Minimale boilertemperatuur (°C)",
           "boiler_t_max_c": "Maximale boilertemperatuur (°C)",
+          "boiler_comfort_c": "Comfort boilertemperatuur (°C)",
           "ev_departure_time": "Vertrektijd van de auto",
           "ev_required_energy_kwh": "Terugvalenergie (alleen zonder SoC-sensor)"
         },
@@ -68,6 +69,7 @@
           "savings_vs_comfort": "0 tot 100. Vanaf 50 stuurt de optimalisatie de batterij voor besparing; eronder houdt de omvormer zijn eigen sturing.",
           "boiler_t_min_c": "Laagste acceptabele watertemperatuur.",
           "boiler_t_max_c": "Hoogste watertemperatuur waarop de boiler mag worden verwarmd.",
+          "boiler_comfort_c": "Gewenste comforttemperatuur, tussen het minimum en het maximum.",
           "ev_departure_time": "Wanneer de auto klaar moet zijn.",
           "ev_required_energy_kwh": "Optioneel. Alleen gebruikt als er geen SoC-sensor van de auto is gekoppeld: de energie die de auto bij vertrek geladen moet hebben."
         }
@@ -103,6 +105,7 @@
       "invalid_sign": "Kies een van de genoemde tekenconventies.",
       "boiler_t_min_above_t_max": "De minimale boilertemperatuur mag niet hoger zijn dan de maximale.",
       "boiler_t_max_above_device_max": "De maximale boilertemperatuur mag niet hoger zijn dan het apparaatmaximum van 60 °C.",
+      "boiler_comfort_out_of_range": "De comfort boilertemperatuur moet tussen het minimum en het maximum liggen.",
       "supplier_unknown": "Er is vandaag geen meegeleverd tariefprofiel voor deze leverancier en dit contract.",
       "min_soc_not_below_max": "De minimale laadtoestand moet nog bruikbare energie overlaten en dus onder 100 % liggen."
     }
@@ -146,6 +149,7 @@
       "airco_cool_below_heat": "De koeltemperatuur mag niet lager zijn dan de verwarmtemperatuur.",
       "boiler_t_min_above_t_max": "De minimale boilertemperatuur mag niet hoger zijn dan de maximale.",
       "boiler_t_max_above_device_max": "De maximale boilertemperatuur mag niet hoger zijn dan het apparaatmaximum van 60 °C.",
+      "boiler_comfort_out_of_range": "De comfort boilertemperatuur moet tussen het minimum en het maximum liggen.",
       "invalid_postcode": "Vul precies vier cijfers in (PC4), of laat het leeg.",
       "invalid_emergency_targets": "Doelen moeten tussen 0 en 100 % liggen en mogen niet dalen van normaal naar winter, verhoogd, storm en aangekondigde onderbreking.",
       "auto_control_gate_closed": "Automatische regeling vraagt eerst een shadow-export, jouw goedkeuring van de privésimulatie en de vereiste schaduwdagen (dag {shadow_days} van {required_days} vastgelegd). Hij blijft uit.",
@@ -850,7 +854,9 @@
           "tolerate_role_gaps": "Rolgaten tolereren (standaard uit)",
           "financial_hold_hysteresis": "Hold-hysterese (standaard aan)",
           "grid_margin_single_count": "Netlaadmarge eenmalig (uit)",
+          "pv_charge_surplus_only": "Alleen laden met PV-overschot (uit)",
           "reserve_slot_requires_grid_charge": "Reserveslot vraagt netlading (uit)",
+          "release_last_slot_without_night_charge": "Laatste slot vrij, geen nachtlading",
           "holiday_period_day_type": "Jaarwisseling dagtype (standaard uit)",
           "export_campaign_min_kwh": "Min. exportcampagne kWh (0 = uit)",
           "write_budget_constraint": "Schrijfbudget in plan (standaard uit)",
@@ -925,7 +931,9 @@
           "tolerate_role_gaps": "Tolereer een paar ontbrekende airco- of boilerrolkwartieren bij het optellen van een dag. Niets leest deze optie nog, dus aanzetten verandert geen gedrag.",
           "financial_hold_hysteresis": "Gebruik een lagere uitstapdrempel voor de financiële hold van het laatste slot, zodat de hold niet heen en weer klapt rond de instapdrempel en het dagelijkse schrijfbudget niet opgaat.",
           "grid_margin_single_count": "Tel de netlaadmarge één keer: een van het net geladen kWh draagt alleen de netlaaddrempel, niet ook de vasthouddrempel. PV-laden houdt de vasthouddrempel. Uit laat het plan precies zoals voorheen.",
-          "reserve_slot_requires_grid_charge": "Gereserveerd voor de reserveslot-regel: geef het laatste financiële reserve-schrijfslot vrij als het plan geen netgevoede lading heeft. Niets leest deze optie al.",
+          "pv_charge_surplus_only": "Boek PV alleen in de batterij vanuit het PV-overschot boven het huisverbruik, niet terwijl het huis van het net importeert. Nog niet actief. Uit laat het plan precies zoals voorheen.",
+          "release_last_slot_without_night_charge": "Geef het laatste financiële reserve-schrijfslot vrij als er geen netgevoede lading voor ligt en geen daglange hold gepland is. Standaard uit.",
+          "reserve_slot_requires_grid_charge": "Geef het slot vrij dat achterblijft voor een lading vooruit als het plan geen netgevoede lading heeft (alleen PV-gevoede lading). Standaard uit.",
           "holiday_period_day_type": "Voorspel 24 dec t/m 1 jan (incl. 25/26 dec, 1 jan) uit eerdere jaarwisselingsdagen. Zonder geleerde jaarwisseling blijft de voorspelling zoals die is.",
           "export_campaign_min_kwh": "Publiceer een exportcampagne alleen voor aaneengesloten exportkwartieren die deze batterij-AC-energie halen. Kleinere reeksen vervallen; 0 behoudt het oude gedrag.",
           "evening_hold_probe": "Alleen schaduw: los na elk plan het probleem nog vier keer op (varianten) en leg de getallen vast in de diagnostiek. Past niets toe. Vier extra berekeningen per run.",
@@ -1097,6 +1105,7 @@
           "boiler_power_entity": "Boiler-vermogenssensor",
           "boiler_t_min_c": "Minimale boilertemperatuur",
           "boiler_t_max_c": "Maximale boilertemperatuur",
+          "boiler_comfort_c": "Comfort boilertemperatuur",
           "clear_boiler_temperature_entity": "Wissen: Boilertemperatuur-entiteit",
           "clear_boiler_energy_entity": "Wissen: Boiler-energiesensor",
           "clear_boiler_power_entity": "Wissen: Boiler-vermogenssensor"
@@ -1110,6 +1119,7 @@
           "boiler_power_entity": "Optionele vermogenssensor (W/kW) van de boiler. Alleen lezen; niet de huis-, net-, zonne-, batterij- of EV-sensor.",
           "boiler_t_min_c": "Laagste acceptabele vattemperatuur in °C (30 tot 85, standaard 45; een ruwe schatting).",
           "boiler_t_max_c": "Hoogste vattemperatuur in °C (30 tot 85, standaard 65; ruwe schatting). Minimaal 60 °C en niet onder het minimum.",
+          "boiler_comfort_c": "Comforttemperatuur in °C, tussen het minimum en het maximum. Standaard het midden. Nog niet gebruikt voor sturing.",
           "clear_boiler_temperature_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_boiler_energy_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_boiler_power_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
@@ -2006,6 +2016,7 @@
           "reserve_recovery_buy": "Bijkopen om de noodreserve te herstellen",
           "precautionary_buy_blocked": "Niet kopen: een kleine voorzorgsaankoop terwijl de reserve al op peil is",
           "below_minimum_delivery": "Niet laden: de geplande lading is onder de minimale levering",
+          "below_reserve": "Niet laden: de batterij zit onder de reserve",
           "purchase_without_reason": "Niet kopen: inkopen heeft geen financiële reden",
           "reserve_source_fresh": "Reservedrempel uit actuele gegevens",
           "reserve_source_last_good": "Reservedrempel uit de laatste goede gegevens",
@@ -2454,6 +2465,12 @@
       },
       "ng_tariffs_updated": {
         "name": "Tarieven bijgewerkt"
+      },
+      "battery_grid_charged_today": {
+        "name": "Batterij netgeladen vandaag"
+      },
+      "battery_pv_charged_today": {
+        "name": "Batterij zonnegeladen vandaag"
       },
       "ng_equivalent_cycles_today": {
         "name": "Equivalente cycli vandaag"

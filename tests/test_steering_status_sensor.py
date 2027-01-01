@@ -281,6 +281,9 @@ _DEVICE_KEYS = {
 _REAL_EXECUTABLE_ACTION = ss._executable_action
 
 
+_REAL_EXECUTABLE_ACTION = ss._executable_action
+
+
 @pytest.fixture(autouse=True)
 def _executable_step(monkeypatch):
     """The economic action needs a live coordinator; the facts only need a flag."""
@@ -694,3 +697,58 @@ def test_executable_action_follows_a_live_execution(monkeypatch, state):
     }
     coordinator = SimpleNamespace(data={"control": {"execution": report}})
     assert _REAL_EXECUTABLE_ACTION(coordinator) is (state != "idle")
+
+
+# -- frozen below_reserve hold (#5565) ---------------------------------------
+
+
+@pytest.fixture
+def below_reserve_env(monkeypatch):
+    """Real ``_executable_action``: LP charge row, frozen hold/below_reserve."""
+    from custom_components.alpha_ems_manager import sensor as sensor_module
+    from custom_components.alpha_ems_manager.ems.execution.decision import (
+        QuarterDecision,
+    )
+
+    row = SimpleNamespace(action="charge", battery_kwh=0.2, grid_export_caused_kwh=0.0)
+    decision = QuarterDecision(_NOW, "hold", 0.0, "below_reserve", None, 1.0, None)
+    monkeypatch.setattr(ss, "_executable_action", _REAL_EXECUTABLE_ACTION)
+    monkeypatch.setattr(ss.dt_util, "utcnow", lambda: _NOW)
+    monkeypatch.setattr(sensor_module, "_lp_current_row", lambda *_: row)
+    monkeypatch.setattr(sensor_module, "_lp_not_steering", lambda _c: False)
+    monkeypatch.setattr(sensor_module, "_blocked_reason", lambda _c: None)
+    monkeypatch.setattr(sensor_module, "_live_target", lambda _c: None)
+    monkeypatch.setattr(sensor_module, "_modelled_current_action", lambda _c: None)
+    monkeypatch.setattr(sensor_module, "_executing_view", lambda _c: {"owned": False})
+    monkeypatch.setattr(sensor_module, "_self_consume_power_kw", lambda _c: None)
+
+    def build(events):
+        coordinator = _refusal_coordinator(events, row_action="charge")
+        coordinator.lp_plan_view = lambda: object()
+        coordinator.current_quarter_decision = lambda: decision
+        coordinator.display_plan_view = lambda: None
+        coordinator.economic_blocked_reason = "execution_unavailable"
+        coordinator.battery_held_at_floor = lambda: False
+        return coordinator
+
+    return build
+
+
+def test_below_reserve_hold_suggests_no_start_command(below_reserve_env) -> None:
+    coordinator = below_reserve_env([])
+    assert ss._executable_action(coordinator) is False
+    assert ss.build_facts(coordinator).battery_start_refusal is None
+    codes = _battery_codes(coordinator)
+    assert "battery.action_not_executable" in codes
+    assert "battery.start_refused" not in codes
+
+
+def test_below_reserve_hold_with_a_refusal_event_keeps_start_refused(
+    below_reserve_env,
+) -> None:
+    coordinator = below_reserve_env([_refusal_event(_NOW.replace(minute=2))])
+    assert ss._executable_action(coordinator) is False
+    assert ss.build_facts(coordinator).battery_start_refusal == "deadman_not_short"
+    codes = _battery_codes(coordinator)
+    assert "battery.start_refused" in codes
+    assert "battery.action_not_executable" not in codes

@@ -339,3 +339,56 @@ def test_all_reason_codes_closed_and_only_where_reason_exists() -> None:
         for key, value in attrs.items():
             if key.endswith("_eur") and value is not None:
                 assert f"{key}_reason_code" not in attrs, key
+
+
+def _gap_attrs(days):
+    from custom_components.alpha_ems_manager import sensor
+    from tests.test_diagnostics import _finance_row
+
+    rows = [_finance_row(d, "v1", 1.0) for d in days]
+    return sensor._net_return_after_wear_attributes(_coord(rows))
+
+
+def test_sensor_missing_days_without_gap() -> None:
+    attrs = _gap_attrs(["2026-12-01", "2026-12-02", "2026-12-03"])
+    assert attrs["missing_days"] == []
+    assert attrs["missing_days_total"] == 0
+
+
+def test_sensor_missing_days_one_gap() -> None:
+    attrs = _gap_attrs(["2026-12-01", "2026-12-02", "2026-12-04"])
+    assert attrs["missing_days"] == ["2026-12-03"]
+    assert attrs["missing_days_total"] == 1
+
+
+def test_sensor_missing_days_ten_gaps_lists_eight_most_recent() -> None:
+    attrs = _gap_attrs(["2026-12-01", "2026-12-12"])
+    assert attrs["missing_days_total"] == 10
+    assert attrs["missing_days"] == [f"2026-12-{d:02d}" for d in range(4, 12)]
+    assert len(attrs["missing_days"]) == 8
+    assert attrs["missing_days"] == sorted(attrs["missing_days"])
+
+
+def test_sensor_missing_days_matches_diagnostics_block() -> None:
+    days = ["2026-12-01", "2026-12-03", "2026-12-07"]
+    attrs = _gap_attrs(days)
+    block = _finance_days_block(
+        _coord(
+            [
+                __import__("tests.test_diagnostics", fromlist=["x"])._finance_row(
+                    d, "v1", 1.0
+                )
+                for d in days
+            ]
+        )
+    )
+    assert attrs["missing_days"] == block["missing_days"]
+    assert attrs["missing_days_total"] == len(block["missing_days"])
+
+
+def test_sensor_missing_days_without_store_is_empty() -> None:
+    from custom_components.alpha_ems_manager import sensor
+
+    attrs = sensor._net_return_after_wear_attributes(SimpleNamespace())
+    assert attrs["missing_days"] == []
+    assert attrs["missing_days_total"] == 0

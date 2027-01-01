@@ -306,12 +306,14 @@ from .const import (
     CONF_PROBE_HUB,
     CONF_PROBE_INTERVAL,
     CONF_PROBE_UNIT,
+    CONF_PV_CHARGE_SURPLUS_ONLY,
     CONF_PV_INVESTMENT_EUR,
     CONF_PV_POWER_ALT_ENTITY,
     CONF_PV_POWER_ENTITY,
     CONF_PV_SOURCE_OVERRIDE,
     CONF_QUARTER_HANDOVER_CONTINUES,
     CONF_QUARTER_START_SAME_TICK,
+    CONF_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE,
     CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
     CONF_SCHEDULE_CHARGE_START,
     CONF_SCHEDULE_CHARGE_STOP,
@@ -427,8 +429,10 @@ from .const import (
     DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
     DEFAULT_PLANNER_VARIANT_SHADOW,
     DEFAULT_PRICE_RETENTION_DAYS,
+    DEFAULT_PV_CHARGE_SURPLUS_ONLY,
     DEFAULT_QUARTER_HANDOVER_CONTINUES,
     DEFAULT_QUARTER_START_SAME_TICK,
+    DEFAULT_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE,
     DEFAULT_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
     DEFAULT_SERIALIZE_CONTROL_WRITES,
     DEFAULT_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
@@ -823,8 +827,10 @@ from .ems.execution.write_feasibility import (
     ActiveRaise,
     AssessConfig,
     assess,
+    energy_above_reserve_kwh,
     hold_gate_benefit_choices,
     holds_from_rows,
+    reserve_energy_kwh,
 )
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.boiler_temp_filter import BoilerTempFilter
@@ -1009,6 +1015,7 @@ from .ems_runtime import (
 from .ems_runtime import (
     quality as insight_quality,
 )
+from .ems_runtime.boiler_plan_error import build_day_record as boiler_plan_error_day
 from .ems_runtime.device_functions import DeviceFunction
 from .ems_runtime.finance_backfill import (
     backfill_ledger_rows,
@@ -1369,6 +1376,27 @@ def _no_boiler_settlement(reason: str) -> dict[str, Any]:
     return {"coverage": None, "reason": reason}
 
 
+def _record_boiler_plan_error(
+    coordinator: Any, record: Any, day: date, planned: Any, measured: Any
+) -> None:
+    """Add the day's plan-error record (shadow, no reader). Never raises."""
+    store = getattr(coordinator, "boiler_plan_error_store", None)
+    if store is None:
+        return
+    try:
+        store.record_day(
+            boiler_plan_error_day(
+                day,
+                planned,
+                measured,
+                getattr(record, "boiler_temp_c", None),
+                record.interval_count,
+            )
+        )
+    except Exception as err:
+        _LOGGER.debug("Boiler plan error of day %s not recorded: %s", day, err)
+
+
 def _boiler_day_settlement(coordinator: Any, record: Any, day: date) -> dict[str, Any]:
     """Planned against measured boiler kWh and EUR of one day.
 
@@ -1396,6 +1424,7 @@ def _boiler_day_settlement(coordinator: Any, record: Any, day: date) -> dict[str
         summary = result.summary()
         # Diagnostics only: the plan's energy split of that day, never in a sum.
         summary["components"] = getattr(record, "boiler_components", None)
+        _record_boiler_plan_error(coordinator, record, day, planned, measured)
         return summary
     except Exception as err:
         iso = day.isoformat()
@@ -1636,7 +1665,8 @@ def _day_battery_standby_fields(sections: Any) -> dict[str, Any]:
 
     ``battery_standby_kwh`` is the net charge minus discharge, never negative:
     a negative net is clamped to ``0.0`` (and ``eur`` with it) and the raw value
-    is kept in ``battery_standby_negative_net_kwh``. ``None`` (never 0) when no
+    is kept in ``battery_standby_negative_net_kwh`` and its EUR in
+    ``battery_standby_negative_net_eur``. ``None`` (never 0) when no
     quarter contributes; ``eur`` is ``None`` when any contributing quarter has
     no price. Information only; never raises.
     """
@@ -1644,6 +1674,7 @@ def _day_battery_standby_fields(sections: Any) -> dict[str, Any]:
         "battery_standby_kwh": None,
         "battery_standby_eur": None,
         "battery_standby_negative_net_kwh": None,
+        "battery_standby_negative_net_eur": None,
         "battery_standby_unknown_quarters": None,
         "battery_standby_unknown_kwh": None,
         "battery_standby_unknown_reason": None,
@@ -1710,6 +1741,7 @@ def _day_battery_standby_fields(sections: Any) -> dict[str, Any]:
         return out
     if kwh < 0:
         out["battery_standby_negative_net_kwh"] = kwh
+        out["battery_standby_negative_net_eur"] = eur
         kwh = 0.0
         eur = None if eur is None else 0.0
     out["battery_standby_kwh"] = kwh
@@ -2158,6 +2190,32 @@ def _hold_between_charges_effective(config: Any) -> bool:
     )
 
 
+def _release_option(config: Any) -> bool:
+    """``release_last_slot_without_night_charge`` (default off)."""
+    return bool(getattr(config, "release_last_slot_without_night_charge", False))
+
+
+def _day_hold_for_release(
+    config: Any, rows: list[dict[str, Any]], now: datetime, plan_benefit: Any
+) -> bool:
+    """A day-long hold is planned (same rule as the live gate); only when the
+    release option is on, else False so the option-off path is untouched."""
+    if not _release_option(config):
+        return False
+    return bool(
+        getattr(
+            config,
+            "financial_hold_slot_protection",
+            DEFAULT_FINANCIAL_HOLD_SLOT_PROTECTION,
+        )
+        and isinstance(plan_benefit, float)
+        and plan_benefit >= FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR
+        and day_hold_planned(
+            rows, now, _charge_protect_horizon_s(now), FINANCIAL_LAST_SLOT_MIN_QUARTERS
+        )
+    )
+
+
 def write_budget_infeasible_steps(
     coordinator: Any, rows: list[dict[str, Any]], now: datetime
 ) -> frozenset[int]:
@@ -2189,6 +2247,10 @@ def write_budget_infeasible_steps(
             now_ts=now.timestamp(),
             active_raise=_active_raise(coordinator),
             hold_between_charges=_hold_between_charges_effective(coordinator.config),
+            release_last_slot_without_night_charge=_release_option(coordinator.config),
+            day_hold_planned=_day_hold_for_release(
+                coordinator.config, rows, now, plan_benefit
+            ),
         ),
         getattr(coordinator.config, "battery_capacity_kwh", None),
     )
@@ -2215,14 +2277,21 @@ def _shadow_write_feasibility(
         plan_benefit = getattr(
             getattr(self, "decision_explanation", None), "benefit_eur", None
         )
+        capacity_kwh = getattr(self.config, "battery_capacity_kwh", None)
+        reserve_pct = getattr(self, "_reserve_floor_percent", None)
+        reserve_kwh = reserve_energy_kwh(
+            capacity_kwh, reserve_pct() if callable(reserve_pct) else None
+        )
         holds, charges = holds_from_rows(
             rows,
             now,
             now + timedelta(seconds=horizon),
             plan_benefit if isinstance(plan_benefit, float) else None,
             _holding_value(self),
-            getattr(self.config, "battery_capacity_kwh", None),
+            capacity_kwh,
             discharge_efficiency=_shadow_discharge_efficiency(self.config),
+            grid_fed_only=_release_option(self.config),
+            reserve_kwh=reserve_kwh,
         )
         used, reasserts, age = writer.write_counters(now.date().isoformat())
         result = assess(
@@ -2237,6 +2306,11 @@ def _shadow_write_feasibility(
                 now_ts=now.timestamp(),
                 active_raise=_active_raise(self),
                 hold_between_charges=_hold_between_charges_effective(self.config),
+                release_last_slot_without_night_charge=_release_option(self.config),
+                day_hold_planned=_day_hold_for_release(
+                    self.config, rows, now, plan_benefit
+                ),
+                budget_kwh=energy_above_reserve_kwh(rows, now, reserve_kwh),
             ),
         )
         self.write_feasibility_shadow = result.to_dict()
@@ -2718,8 +2792,11 @@ class SourceConfig:
     financial_hold_hysteresis: bool = True
     #: Count the grid-charge margin once in the LP (default off).
     grid_margin_single_count: bool = False
+    #: Surplus-only PV charging in the LP (default off; not read yet).
+    pv_charge_surplus_only: bool = False
     #: Reserve-slot rule needs a grid-fed charge (default off; not read yet).
     reserve_slot_requires_grid_charge: bool = False
+    release_last_slot_without_night_charge: bool = False
     #: Year-end period 24-12 to 1-1 as its own forecast day type (default off).
     holiday_period_day_type: bool = False
     #: Minimum battery AC kWh of a published export campaign (0 = off).
@@ -3070,10 +3147,19 @@ class SourceConfig:
             grid_margin_single_count=bool(
                 value(CONF_GRID_MARGIN_SINGLE_COUNT, DEFAULT_GRID_MARGIN_SINGLE_COUNT)
             ),
+            pv_charge_surplus_only=bool(
+                value(CONF_PV_CHARGE_SURPLUS_ONLY, DEFAULT_PV_CHARGE_SURPLUS_ONLY)
+            ),
             reserve_slot_requires_grid_charge=bool(
                 value(
                     CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
                     DEFAULT_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
+                )
+            ),
+            release_last_slot_without_night_charge=bool(
+                value(
+                    CONF_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE,
+                    DEFAULT_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE,
                 )
             ),
             holiday_period_day_type=bool(
@@ -4087,6 +4173,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     decision_day_store: Any = None
     learning_journal_store: Any = None
     hold_gate_comparison_store: Any = None
+    boiler_plan_error_store: Any = None
     purchase_value_store: Any = None
 
     #: The discovery installation profile, set once by ``async_setup_entry``.
@@ -4996,6 +5083,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: only) and the day it ran on.
         self._savings_reconciliation: dict[str, Any] | None = None
         self._savings_reconciliation_day: str | None = None
+        self._savings_reconciliation_skip: str | None = None
         #: Memo for :meth:`unsealed_day_reasons`, on the same terms. beta.51.
         self._unsealed_reasons_cache: tuple[Any, dict[str, Any]] | None = None
         #: The finished campaign, latched. **Not consumed on read**: the surfaces
@@ -5620,8 +5708,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or (self.config.hold_value_worthy and observation["would_be_worthy"])
         )
         _demoted = _slot_protect and _day_hold_planned and not _meets_day_hold
+        _base_worthy = worthy and not _demoted
+        # Release the last slot when no grid-fed charge lies ahead and no day
+        # hold is planned; never when demoted.
+        _release = bool(
+            _release_option(self.config)
+            and not _demoted
+            and not _day_hold_planned
+            and not grid_charge_ahead(rows, now, _charge_protect_horizon_s(now))
+        )
         if writer is not None:
-            writer.last_slot_worthy = worthy and not _demoted
+            writer.last_slot_worthy = _base_worthy or _release
+            writer.last_slot_released_no_night_charge = _release and not _base_worthy
             writer.slot_protection = _slot_protect
             writer.day_hold_planned = _day_hold_planned
             writer.would_be_worthy_observation = observation
@@ -5629,7 +5727,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         gate_refused = bool(
             writer is not None
             and not writer.financial_raise_allowed(
-                worthy, now.timestamp(), **_allowed_kwargs
+                worthy or _release, now.timestamp(), **_allowed_kwargs
             )
             and not writer.financial_restore_available(now.timestamp())
             and not restoration
@@ -6680,6 +6778,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await hold_gate_store.async_flush()
             except Exception:
                 _LOGGER.exception("Hold gate comparison could not be flushed to disk")
+        plan_error_store = getattr(self, "boiler_plan_error_store", None)
+        if plan_error_store is not None:
+            try:
+                await plan_error_store.async_flush()
+            except Exception:
+                _LOGGER.exception("Boiler plan error could not be flushed to disk")
         try:
             await self.history.async_save_now()
         except Exception:
@@ -22993,6 +23097,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             rows = finance_day_rows(self)
             if rows is None:
+                self._savings_reconciliation_skip = "no_finance_day_rows"
                 return
             attrs = realised_savings_attributes(self, SAVINGS_SELF_CONSUMPTION_KEY)
             value = realised_savings(self, SAVINGS_SELF_CONSUMPTION_KEY).value
@@ -23000,9 +23105,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             result["checked_on"] = iso
             self._savings_reconciliation = result
             self._savings_reconciliation_day = iso
+            self._savings_reconciliation_skip = None
             if result["status"] == "mismatch":
                 _LOGGER.warning("Savings reconciliation: %s", result["reason"])
         except Exception as err:
+            self._savings_reconciliation_skip = f"check_failed:{type(err).__name__}"
             _LOGGER.debug("Savings reconciliation skipped: %s", err)
 
     def _feed_cycle_detector(self, moment: datetime, power: float | None) -> None:
@@ -23318,6 +23425,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return 0
         done = 0
         backfill: list[tuple[str | None, str]] = []
+        changed_months: set[str] = set()
         try:
             for iso in store.days():
                 row = store.get_row(iso)
@@ -23345,6 +23453,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     changed = True
                 if changed:
                     done += 1
+                    changed_months.add(iso[:7])
+            # The month (and year) record was built when the row still had
+            # null amounts: rebuild it from the rows, once per changed month.
+            for month in sorted(changed_months):
+                store.rebuild_periods(month)
         except Exception as err:
             _LOGGER.warning("Finance wear completion failed: %s", err)
         return done

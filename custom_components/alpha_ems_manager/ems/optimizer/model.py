@@ -174,6 +174,9 @@ class Problem:
     # net cost hurdle - hold is negative and the LP is unbounded). False adds
     # no row, column or objective term.
     grid_margin_single_count: bool = False
+    # Surplus-only PV charging: adds grid_charge >= charge_ac - PV surplus per
+    # step, so PV that only covers load is not booked as free charge. Default off.
+    pv_charge_surplus_only: bool = False
     # Minimum expected net benefit (EUR) of one planned grid-charge run; read by
     # the bridge's ``solve_joint_gated`` only, never by the LP. 0.0 is off.
     min_charge_net_benefit_eur: float = 0.0
@@ -320,6 +323,11 @@ class RawSolution:
     # Summed slack penalty (EUR) of the columns loads report as penalty columns;
     # kept out of ``per_load_eur`` and of the total (reporting only).
     penalty_eur: float = 0.0
+    # Band slack per load (record-only): name -> (total degC-steps, max degC,
+    # steps above 1e-6, first step index). Only loads with slack appear.
+    slack_c_by_load: dict[str, tuple[float, float, int, int]] = field(
+        default_factory=dict
+    )
     # Unmet soft comfort energy (kWh) per load name; empty without requirements.
     comfort_slack_kwh: dict[str, float] = field(default_factory=dict)
     # How the joint exclusivity rule was met: "" (no rule or met in full),
@@ -851,6 +859,28 @@ def _penalty_offsets(load: LoadModule, n_cols: int) -> list[int]:
 def _non_penalty_offsets(load: LoadModule, n_cols: int) -> np.ndarray:
     pen = set(_penalty_offsets(load, n_cols))
     return np.asarray([c for c in range(n_cols) if c not in pen], dtype=int)
+
+
+def _slack_by_load(
+    problem: Problem, idx: dict, x: np.ndarray
+) -> dict[str, tuple[float, float, int, int]]:
+    """Per load the slack columns in their own unit (degC), record-only."""
+    out: dict[str, tuple[float, float, int, int]] = {}
+    for load in problem.loads:
+        cols = idx[_load_key(load)]
+        pen = _penalty_offsets(load, len(cols))
+        if not pen:
+            continue
+        v = np.asarray(x[cols[pen]], dtype=float)
+        hit = np.flatnonzero(v > 1e-6)
+        if hit.size:
+            out[load.spec.name] = (
+                float(v.sum()),
+                float(v.max()),
+                int(hit.size),
+                int(hit[0]),
+            )
+    return out
 
 
 def _penalty_total(
@@ -1576,6 +1606,13 @@ def _solve_once(
             # grid_charge >= charge_ac - pv_used (the part PV does not cover)
             cols = [int(idx["grid_charge"][t]), int(idx["pv_used"][t]), *ccols]
             h.addRow(0.0, inf, len(cols), cols, [1.0, 1.0] + [-1.0] * len(ccols))
+        if problem.pv_charge_surplus_only:
+            # charge_ac <= grid_charge + PV surplus: PV charges only up to the
+            # surplus over the house load; anything above needs grid_charge,
+            # which step_grid_ok / pv_only_charge keep at 0 (so no charge there).
+            cols = [int(idx["grid_charge"][t]), *ccols]
+            surplus = max(0.0, float(pv[t]) - float(load[t]))
+            h.addRow(-surplus, inf, len(cols), cols, [1.0] + [-1.0] * len(ccols))
         if problem.grid_margin_single_count:
             _add_single_count_bounds(h, idx, t, ccols)
         if _blocked(problem, t) or problem.battery_export_blocked:
@@ -1822,6 +1859,7 @@ def _solve_once(
         term_values={k: float(v @ x) for k, v in terms.items()},
         per_load_eur=_per_load_costs(problem, idx, x, terms, cost),
         penalty_eur=_penalty_total(problem, idx, x, cost),
+        slack_c_by_load=_slack_by_load(problem, idx, x),
         simultaneous_steps=tuple(int(i) for i in np.flatnonzero(both)),
         soc_balance_dual=np.asarray(h.getSolution().row_dual, dtype=float)[soc_rows],
         load_kw={

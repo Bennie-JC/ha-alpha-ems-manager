@@ -84,3 +84,28 @@ def test_night_plan_equal_with_plan_rows_publication_marker() -> None:
     assert np.array_equal(before.soc_kwh, after.soc_kwh)
     assert before.emergency_floor_kwh == after.emergency_floor_kwh
     assert before.physical_floor_kwh == after.physical_floor_kwh
+
+
+def test_night_plan_and_targets_equal_with_the_clamp_evidence_fields() -> None:
+    """Mode: diagnostics-only. The evidence fields and totals change no plan."""
+    before = build_and_solve(_night_problem(0.05))
+    log = PlanPublicationLog()
+    plain = [
+        {"start": f"s{i}", "action": "charge", "battery_kw": float(c)}
+        for i, c in enumerate(before.charge_ac_kwh)
+    ]
+    marked = [
+        {**r, "clamp_reason": "max_soc", "battery_kwh_unclamped": 9.9} for r in plain
+    ]
+    target = {"quarter_schedule": [{"start": "s0", "battery_kwh": 1.0}]}
+    assert log.record("t1", [target], plain)
+    digest = log.as_dict()["plan_rows_digest"]
+    assert not log.record("t2", [target], marked)  # same plan: not a change
+    data = log.as_dict()
+    assert data["plan_rows_digest"] == digest
+    for old, new in zip(plain, data["plan_rows"], strict=True):
+        assert {k: new[k] for k in old} == old
+    after = build_and_solve(_night_problem(0.05))
+    assert np.array_equal(before.charge_ac_kwh, after.charge_ac_kwh)
+    assert np.array_equal(before.discharge_ac_kwh, after.discharge_ac_kwh)
+    assert np.array_equal(before.soc_kwh, after.soc_kwh)

@@ -376,7 +376,8 @@ CONFIG_ENTRY_VERSION: Final = 2
 #: Minor 8 fills source sensors that were never stored from discovery.
 #: Minor 12 stores ``ev_control_stage`` explicitly as shadow when absent.
 #: Minor 13 moves the unread ``control_horizon_minutes`` into ``_retired_options``.
-CONFIG_ENTRY_MINOR_VERSION: Final = 17
+#: Minor 18 stores the derived ``boiler_comfort_c`` when absent.
+CONFIG_ENTRY_MINOR_VERSION: Final = 18
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -1586,6 +1587,8 @@ CONF_BOILER_POWER_MAX_KW: Final = "boiler_power_max_kw"
 CONF_BOILER_VOLUME_L: Final = "boiler_volume_l"
 CONF_BOILER_T_MIN_C: Final = "boiler_t_min_c"
 CONF_BOILER_T_MAX_C: Final = "boiler_t_max_c"
+#: Normal boiler target between min and max; absent means derived from both.
+CONF_BOILER_COMFORT_C: Final = "boiler_comfort_c"
 CONF_BOILER_TEMPERATURE_ENTITY: Final = "boiler_temperature_entity"
 DEFAULT_BOILER_PLANNING_ENABLED: Final = False
 DEFAULT_BOILER_POWER_MAX_KW: Final = 2.0
@@ -3782,6 +3785,9 @@ SENSOR_NG_START_ADVICE_TIME: Final = "ng_start_advice_time"
 SENSOR_NG_THROUGHPUT_TODAY: Final = "ng_throughput_today"
 SENSOR_NG_EQUIVALENT_CYCLES_TODAY: Final = "ng_equivalent_cycles_today"
 SENSOR_NG_TARIFFS_UPDATED: Final = "ng_tariffs_updated"
+#: Today's battery charge split into grid and PV energy (estimated, with coverage).
+SENSOR_BATTERY_GRID_CHARGED_TODAY: Final = "battery_grid_charged_today"
+SENSOR_BATTERY_PV_CHARGED_TODAY: Final = "battery_pv_charged_today"
 
 #: The insight ``Action`` values plus ``native`` (inverter own mode, EMS not
 #: steering). Its own tuple on purpose:
@@ -6800,10 +6806,22 @@ DEFAULT_FINANCIAL_HOLD_HYSTERESIS: Final = True
 #: Off by default.
 CONF_GRID_MARGIN_SINGLE_COUNT: Final = "grid_margin_single_count"
 DEFAULT_GRID_MARGIN_SINGLE_COUNT: Final = False
+#: Surplus-only PV charging: the LP may book PV into the battery only from the
+#: PV surplus over the house load. Plumbing only for now (nothing reads it yet).
+#: Off by default.
+CONF_PV_CHARGE_SURPLUS_ONLY: Final = "pv_charge_surplus_only"
+DEFAULT_PV_CHARGE_SURPLUS_ONLY: Final = False
 #: Reserved for the reserve-slot rule: release the last financial reserve-write
 #: slot when the plan has no grid-fed charge. Off by default; nothing reads it yet.
 CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE: Final = "reserve_slot_requires_grid_charge"
 DEFAULT_RESERVE_SLOT_REQUIRES_GRID_CHARGE: Final = False
+#: Reserved for the last-slot hold rule: release the last financial reserve-write
+#: slot when no grid-fed charge lies ahead and no day-long hold is planned.
+#: Off by default.
+CONF_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE: Final = (
+    "release_last_slot_without_night_charge"
+)
+DEFAULT_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE: Final = False
 #: Smallest battery AC energy (kWh) of a run of export rows contiguous in time
 #: that is published as an export campaign. 0 = off: the leading run is
 #: published as before. Above 0 a smaller run is not published.

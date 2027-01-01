@@ -60,6 +60,11 @@ def test_bridge_fields_exist_on_finance_day(page):
         "saving_vs_baseline_eur",
         "baseline_cost_eur",
         "realised_cost_eur",
+        # Ledger and diagnostics figures the Dutch page names next to the bridge
+        # (the savings_reconciliation term), not FinanceDay fields.
+        "self_consumption_total_eur",
+        "self_consumption_realized_eur",
+        "baseline_soc_value_eur",
     }
     # every field named in the table cells exists on the row
     for field in re.findall(r"[a-z_]+_eur", table):
