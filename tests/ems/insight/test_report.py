@@ -627,6 +627,10 @@ def test_shadow_blocks_are_published_as_finite_numbers_or_none() -> None:
             ("trailing_mean_eur_kwh", 0.3),
             ("clamp_eur_kwh", 0.2),
             ("clamp_binding", "p25"),
+            ("daytype_proxy", "weekend"),
+            ("shadow_slope_eur_kwh", 0.2),
+            ("shadow_value_delta_eur", -0.5),
+            ("shadow_reason", None),
         ),
         plan_objective_breakdown=(("import_eur", 1.5), ("eta_discharge", None)),
     )
@@ -642,6 +646,10 @@ def test_shadow_blocks_are_published_as_finite_numbers_or_none() -> None:
         "trailing_mean_eur_kwh": 0.3,
         "clamp_eur_kwh": 0.2,
         "clamp_binding": "p25",
+        "daytype_proxy": "weekend",
+        "shadow_slope_eur_kwh": 0.2,
+        "shadow_value_delta_eur": -0.5,
+        "shadow_reason": None,
     }
     assert out["plan_objective_breakdown"] == {
         "import_eur": 1.5,
