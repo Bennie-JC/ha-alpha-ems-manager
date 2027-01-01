@@ -2030,6 +2030,7 @@
           "lp_not_steering": "Not steering: the battery runs in its own mode",
           "held_at_reserve": "Held at the reserve: the planned discharge is not executed",
           "hold_not_executed_no_benefit": "Not holding: holding earns nothing, the battery covers the house",
+          "hold_not_executed_write_budget": "Not holding: the daily write budget is spent, the battery covers the house",
           "holding_benefit": "Holding: keeping the energy is worth more than discharging now"
         }
       },

@@ -138,6 +138,7 @@ from .const import (
     EXPORT_BASIS_SUPPLIER_FEED_IN,
     HOLD_NOT_EXECUTABLE,
     HOLD_NOT_EXECUTED_NO_BENEFIT,
+    HOLD_NOT_EXECUTED_WRITE_BUDGET,
     LEDGER_BASIS_UNCLASSIFIED,
     LP_NO_LOAD_SHIFTING_REASON,
     NAME,
@@ -955,6 +956,16 @@ _HOLD_NOT_EXECUTED_TEXT_NL = (
     "Nu: de batterij dekt het huis. Vasthouden levert niets op, dus het plan "
     "houdt de batterij niet vast. Alternatief: de batterij dekt het huis."
 )
+_HOLD_WRITE_BUDGET_TEXT_EN = (
+    "Now: the battery covers the house. Holding would earn money, but the "
+    "daily budget for writes to the inverter is spent. Alternative: the "
+    "battery covers the house."
+)
+_HOLD_WRITE_BUDGET_TEXT_NL = (
+    "Nu: de batterij dekt het huis. Vasthouden zou geld opleveren, maar het "
+    "dagbudget voor schrijfacties naar de omvormer is op. Alternatief: de "
+    "batterij dekt het huis."
+)
 
 
 def _target_explanation(
@@ -1007,15 +1018,20 @@ def _decision_explanation(coordinator: AlphaEmsCoordinator) -> Any:
         return explain_native_mode(_reserve_held(coordinator))
     found = getattr(coordinator, "decision_explanation", None)
     found = found if isinstance(found, DecisionExplanation) else None
-    if found is not None and _hold_not_executed_now(coordinator) is not None:
+    skipped = _hold_not_executed_now(coordinator)
+    if found is not None and skipped is not None:
+        reason = getattr(skipped, "reason", HOLD_NOT_EXECUTED_NO_BENEFIT)
+        budget = reason == HOLD_NOT_EXECUTED_WRITE_BUDGET
+        text_en = _HOLD_WRITE_BUDGET_TEXT_EN if budget else _HOLD_NOT_EXECUTED_TEXT_EN
+        text_nl = _HOLD_WRITE_BUDGET_TEXT_NL if budget else _HOLD_NOT_EXECUTED_TEXT_NL
         return replace(
             found,
             action=ACTION_SELF_CONSUME,
-            text_en=_HOLD_NOT_EXECUTED_TEXT_EN,
-            text_nl=_HOLD_NOT_EXECUTED_TEXT_NL,
-            text_full_en=_HOLD_NOT_EXECUTED_TEXT_EN,
-            text_full_nl=_HOLD_NOT_EXECUTED_TEXT_NL,
-            reasons=(*found.reasons, HOLD_NOT_EXECUTED_NO_BENEFIT),
+            text_en=text_en,
+            text_nl=text_nl,
+            text_full_en=text_en,
+            text_full_nl=text_nl,
+            reasons=(*found.reasons, reason),
             # Display only: no amount, the alternative is the house cover.
             display_benefit_eur=None,
             display_alternative=SELF_CONSUME_ALTERNATIVE,
@@ -1023,7 +1039,7 @@ def _decision_explanation(coordinator: AlphaEmsCoordinator) -> Any:
             display_chosen_cost_eur=None,
             display_reasons=(
                 *(r for r in found.reasons if r != NO_ALTERNATIVE_REASON),
-                HOLD_NOT_EXECUTED_NO_BENEFIT,
+                reason,
             ),
             best_alternative=None,
             best_alternative_benefit_eur=None,

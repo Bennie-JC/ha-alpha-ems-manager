@@ -513,6 +513,7 @@ from .const import (
     GRID_PHASE_VOLTAGE_V,
     HOLD_MARGIN_MAX_PP,
     HOLD_NOT_EXECUTED_NO_BENEFIT,
+    HOLD_NOT_EXECUTED_WRITE_BUDGET,
     HOLD_REASON_LOAD_ABOVE_FORECAST,
     HOLD_REASON_QUARTER_SATISFIED,
     HOLD_REASON_RATE_BELOW_RESOLUTION,
@@ -5813,7 +5814,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._hold_not_executed_record = HoldExecutionRecord(
                 quarter_start=str(iso_utc(quarter_floor(now))),
                 decision=DECISION_MODEL_SELF_CONSUME,
-                reason=HOLD_NOT_EXECUTED_NO_BENEFIT,
+                reason=(
+                    HOLD_NOT_EXECUTED_WRITE_BUDGET
+                    if gate_refused
+                    else HOLD_NOT_EXECUTED_NO_BENEFIT
+                ),
                 window_end=str(iso_utc(until)),
             )
         if gate_refused:
@@ -11047,8 +11052,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """The current quarter decision as displayed (never read by execution).
 
         A hold that is not executed (write gate refused, or worth nothing) is
-        shown as ``self_consume`` with the reason ``hold_not_executed_no_benefit``
-        over its whole window. Every other decision is returned unchanged, and
+        shown as ``self_consume`` with the record's reason
+        (``hold_not_executed_write_budget`` for a gate refusal,
+        ``hold_not_executed_no_benefit`` for a hold worth nothing) over its
+        whole window. Every other decision is returned unchanged, and
         :meth:`current_quarter_decision` itself is never rewritten.
         """
         decision = (
@@ -11067,7 +11074,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return replace(
             decision,
             action="self_consume",
-            reason=HOLD_NOT_EXECUTED_NO_BENEFIT,
+            reason=record.reason,
         )
 
     @callback

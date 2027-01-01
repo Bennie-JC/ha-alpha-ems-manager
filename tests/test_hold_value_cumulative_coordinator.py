@@ -15,7 +15,10 @@ from types import SimpleNamespace
 import pytest
 
 from custom_components.alpha_ems_manager import coordinator as coord_mod
-from custom_components.alpha_ems_manager.const import HOLD_NOT_EXECUTED_NO_BENEFIT
+from custom_components.alpha_ems_manager.const import (
+    HOLD_NOT_EXECUTED_NO_BENEFIT,
+    HOLD_NOT_EXECUTED_WRITE_BUDGET,
+)
 from custom_components.alpha_ems_manager.coordinator import _hold_gate_benefit
 
 from .ems.integration.conftest import requires_solver
@@ -118,7 +121,7 @@ async def test_option_on_still_records_a_really_refused_hold(env) -> None:
     assert not env.writes
     record = env.coord.hold_not_executed_record
     assert record is not None
-    assert record.reason == HOLD_NOT_EXECUTED_NO_BENEFIT
+    assert record.reason == HOLD_NOT_EXECUTED_WRITE_BUDGET
 
 
 async def test_option_on_records_when_the_write_gate_skips(env) -> None:
