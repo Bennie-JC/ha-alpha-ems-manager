@@ -110,7 +110,7 @@ def tolerant_day_sums(
     ``flex``. A gap takes the mean of the nearest present previous and next
     quarter of that role (one neighbour at the day edge). ``None`` when a role
     has no series, more role quarters are missing, or a household reading is
-    missing. Unwired: no live code calls this yet.
+    missing. Live only through ``load_days`` with ``tolerate_gaps`` (option on).
     """
     count = record.interval_count
     series: dict[str, list[float]] = {}
@@ -401,8 +401,14 @@ def load_days(
     now: datetime,
     tz: tzinfo,
     flex: frozenset[str],
+    tolerate_gaps: bool = False,
 ) -> list[LoadDay]:
-    """Daily temperature rows joined with the per-day base and airco kWh."""
+    """Daily temperature rows joined with the per-day base and airco kWh.
+
+    With ``tolerate_gaps`` a day whose base is ``None`` (role gaps) takes the
+    base of ``tolerant_day_sums`` (at most 4 missing role quarters). The airco
+    kWh always stays as ``_day_sums`` gives it.
+    """
     quarters = [
         (interval_start_utc(r.day, i, tz), r.measured[i])
         for r in records
@@ -413,6 +419,10 @@ def load_days(
     out: list[LoadDay] = []
     for day, row in sorted(rows.items()):
         base, airco = _day_sums(by_day[day], flex)
+        if base is None and tolerate_gaps:
+            tolerant = tolerant_day_sums(by_day[day], flex)
+            if tolerant is not None:
+                base = tolerant.base_kwh
         out.append(LoadDay(row, base, airco))
     return out
 
@@ -742,7 +752,9 @@ def teach_load_models(coord: Any, now: datetime, tz: tzinfo) -> None:
             teach_boiler_thermal(coord, records, tz)
             return
         obs = ObsBuffer.from_state(coord.ems_learned.weather.get("obs"))
-        days = load_days(records, obs, now, tz, flex)
+        config = getattr(coord, "config", None)
+        tolerate = getattr(config, "tolerate_role_gaps", False) is True
+        days = load_days(records, obs, now, tz, flex, tolerate)
         updated = learn_load_models(days, flex, thermal)
         if updated != thermal:
             coord.ems_learned = dataclasses.replace(coord.ems_learned, thermal=updated)
