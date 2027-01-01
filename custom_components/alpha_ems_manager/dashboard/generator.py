@@ -1565,28 +1565,71 @@ def _gauge(entity: str | None, name: str, maximum: int) -> dict[str, Any] | None
     }
 
 
-def _eur_line(entity: str, attr: str, label: str) -> str:
-    """One ``label: EUR x,xx`` line; a dash while the attribute is missing."""
+def _eur_line(entity: str, attr: str, label: str, t: TitleLookup) -> str:
+    """One ``label: € x,xx (voorlopig)`` line for an open period.
+
+    A value of exactly 0 while ``incomplete_minutes`` is above 0 is not a
+    measurement yet: it shows a dash and a short reason. A missing attribute
+    shows a dash.
+    """
+    money = _money_expr("v", t("number_locale"))
+    marker = t("six_not_final")
+    reason = f"{_DASH} {t('net_return_no_figures')}"
     return (
         f"{{% set v = state_attr('{entity}', '{attr}') %}}"
-        f"{label}: {{{{ 'EUR ' ~ ('%.2f' | format(v | float(0))"
-        f" | replace('.', ',')) if v is number else '-' }}}}"
+        f"{{% set m = state_attr('{entity}', 'incomplete_minutes') %}}"
+        f"{label}: {{{{ ('{reason}' if (v == 0 and m is number and m > 0)"
+        f" else {money} ~ ' {marker}') if (v is number and v is not boolean)"
+        f" else '{_DASH}' }}}}"
     )
 
 
-def _net_return_today_card(entity: str | None, t: TitleLookup) -> dict[str, Any] | None:
-    """Cash result, stored value and total of today, with the cost sentence."""
+def _net_return_card(
+    entity: str | None,
+    t: TitleLookup,
+    title_key: str,
+    cash_key: str,
+    stored_key: str,
+    total_key: str,
+    sentence_key: str | None = None,
+) -> dict[str, Any] | None:
+    """Markdown card: cash result, stored value and total of an open period."""
     if entity is None:
         return None
-    lines = [
-        _eur_line(entity, "cash_result_eur", t("net_return_today_cash")),
-        _eur_line(entity, "soc_revaluation_eur", t("net_return_today_stored")),
-        _eur_line(entity, "net_incl_stored_value_eur", t("net_return_today_total")),
+    parts = [
+        f"**{t(title_key)}**",
+        _eur_line(entity, "cash_result_eur", t(cash_key), t),
+        _eur_line(entity, "soc_revaluation_eur", t(stored_key), t),
+        _eur_line(entity, "net_incl_stored_value_eur", t(total_key), t),
     ]
-    return {
-        "type": "markdown",
-        "content": "\n\n".join([*lines, t("net_return_today_sentence")]),
-    }
+    if sentence_key is not None:
+        parts.append(t(sentence_key))
+    return {"type": "markdown", "content": "\n\n".join(parts)}
+
+
+def _net_return_today_card(entity: str | None, t: TitleLookup) -> dict[str, Any] | None:
+    """Net return of the open day, with the cost sentence."""
+    return _net_return_card(
+        entity,
+        t,
+        "card_net_return_today",
+        "net_return_today_cash",
+        "net_return_today_stored",
+        "net_return_today_total",
+        "net_return_today_sentence",
+    )
+
+
+def _net_return_month_card(entity: str | None, t: TitleLookup) -> dict[str, Any] | None:
+    """Net return of the open month (no cost sentence: it says 'today')."""
+    return _net_return_card(
+        entity,
+        t,
+        "card_net_return_month",
+        "net_return_month_cash",
+        "net_return_month_stored",
+        "net_return_month_total",
+    )
 
 
 def _statistic(
@@ -1899,17 +1942,12 @@ def build_dashboard(
     )
 
     financial = [
-        _statistic(
-            e(const.SENSOR_NG_NET_RETURN_TODAY),
-            t("card_net_return_today"),
-            "day",
-            "change",
-        ),
         _net_return_today_card(e(const.SENSOR_NG_NET_RETURN_TODAY), t),
+        _net_return_month_card(e(const.SENSOR_NG_NET_RETURN_MONTH), t),
         _statistic(
-            e(const.SENSOR_NG_NET_RETURN_MONTH),
-            t("card_net_return_month"),
-            "month",
+            e(const.SENSOR_NG_NET_RETURN_YEAR),
+            t("card_net_return_year"),
+            "year",
             "change",
         ),
     ]

@@ -61,7 +61,8 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5542: comparison card with three columns.
 #: Updated for #5543: six figures as one two-column table per period.
 #: Updated for #5544: net-return card in plain Dutch (labels, euros, dates).
-FULL_HASH = "c99bd8ec6c60b002b17e50697d7a82aeb6b16440f9bfc495d48ecba40ccef488"
+#: Updated for #5545: day/month net-return markdown cards (open-period marker), year statistic card.
+FULL_HASH = "3ab7a6a4f5210246d399018dd79f73b64e7537e2e425108826ad56d8d06ee006"
 
 
 class _Entry:
@@ -1156,45 +1157,145 @@ def test_payback_row_dutch_reason_and_unknown_code_fallback():
     assert "English text." in other
 
 
-def _net_return_today_card(language="en"):
+DAY = "sensor.reg_ng_net_return_today"
+MONTH = "sensor.reg_ng_net_return_month"
+_ATTRS = ("cash_result_eur", "soc_revaluation_eur", "net_incl_stored_value_eur")
+
+
+def _net_return_card(language="en", period="today"):
+    from custom_components.alpha_ems_manager.dashboard.titles import TITLES
+
     config = build_dashboard(
         FULL, registry_resolver(_all_present(), ENTRY_ID), language
     )
-    cards = _view_cards(config, "financial")
-    idx = next(
-        i
-        for i, c in enumerate(cards)
-        if c.get("type") == "statistic"
-        and c["entity"] == "sensor.reg_ng_net_return_today"
+    header = "**" + TITLES[language][f"card_net_return_{period}"] + "**"
+    return next(
+        c
+        for c in _view_cards(config, "financial")
+        if c.get("type") == "markdown" and c["content"].startswith(header)
     )
-    return cards[idx + 1]
+
+
+def _net_return_today_card(language="en"):
+    return _net_return_card(language, "today")
 
 
 def test_net_return_today_card_shows_cash_stored_and_total():
     card = _net_return_today_card("nl")
-    assert card["type"] == "markdown"
-    ent = "sensor.reg_ng_net_return_today"
-    for attr in ("cash_result_eur", "soc_revaluation_eur", "net_incl_stored_value_eur"):
-        assert f"state_attr('{ent}', '{attr}')" in card["content"]
+    assert "name" not in card
+    assert card["content"].startswith("**Nettorendement vandaag**\n\n")
+    for attr in _ATTRS:
+        assert f"state_attr('{DAY}', '{attr}')" in card["content"]
     assert "Opladen voor later is een kost vandaag, geen verlies." in card["content"]
     attrs = {
-        ent: {
+        DAY: {
             "cash_result_eur": -1.749,
             "soc_revaluation_eur": 2.5425,
             "net_incl_stored_value_eur": 0.7934,
+            "incomplete_minutes": 0,
         }
     }
     text = _render(card["content"], {}, attrs)
-    assert "EUR -1,75" in text
-    assert "EUR 2,54" in text
-    assert "EUR 0,79" in text
-    assert "1.75" not in text and "2.54" not in text and "0.79" not in text
+    assert "-\u20ac 1,75 (voorlopig)" in text
+    assert "\u20ac 2,54 (voorlopig)" in text
+    assert "\u20ac 0,79 (voorlopig)" in text
+    assert "EUR" not in text and "1.75" not in text
 
 
 def test_net_return_today_card_shows_dash_when_unavailable():
     text = _render(_net_return_today_card("nl")["content"], {}, {})
-    assert text.count(": -") == 3
-    assert "EUR" not in text
+    assert text.count(": \u2013") == 3
+    assert "\u20ac" not in text
+
+
+def test_net_return_month_card_shows_cash_stored_and_total():
+    card = _net_return_card("nl", "month")
+    assert "name" not in card
+    assert card["content"].startswith("**Nettorendement deze maand**\n\n")
+    assert "vandaag" not in card["content"]
+    for attr in _ATTRS:
+        assert f"state_attr('{MONTH}', '{attr}')" in card["content"]
+    attrs = {
+        MONTH: {
+            "cash_result_eur": 1234.5,
+            "soc_revaluation_eur": -2.5,
+            "net_incl_stored_value_eur": 1232.0,
+            "incomplete_minutes": 0,
+        }
+    }
+    text = _render(card["content"], {}, attrs)
+    assert "Kasresultaat: \u20ac 1.234,50 (voorlopig)" in text
+    assert "Opgeslagen waarde: -\u20ac 2,50 (voorlopig)" in text
+    assert "Totaal incl. opgeslagen waarde: \u20ac 1.232,00 (voorlopig)" in text
+
+
+_PERIODS = pytest.param("today", id="day"), pytest.param("month", id="month")
+
+
+@pytest.mark.parametrize("period", _PERIODS)
+def test_net_return_card_real_zero_shows_provisional_zero(period):
+    ent = DAY if period == "today" else MONTH
+    attrs = {ent: {a: 0.0 for a in _ATTRS} | {"incomplete_minutes": 0}}
+    text = _render(_net_return_card("nl", period)["content"], {}, attrs)
+    assert text.count("\u20ac 0,00 (voorlopig)") == 3
+    assert "nog geen gemeten cijfers" not in text
+
+
+@pytest.mark.parametrize("period", _PERIODS)
+def test_net_return_card_zero_with_incomplete_minutes_shows_dash_and_reason(period):
+    ent = DAY if period == "today" else MONTH
+    attrs = {ent: {a: 0 for a in _ATTRS} | {"incomplete_minutes": 15}}
+    text = _render(_net_return_card("nl", period)["content"], {}, attrs)
+    assert text.count("\u2013 nog geen gemeten cijfers") == 3
+    assert "\u20ac" not in text
+
+
+@pytest.mark.parametrize("period", _PERIODS)
+def test_net_return_card_unknown_shows_dash(period):
+    text = _render(_net_return_card("nl", period)["content"], {}, {})
+    assert text.count(": \u2013") == 3
+    assert "nog geen" not in text and "\u20ac" not in text
+
+
+def test_net_return_cards_render_nl_and_en():
+    nl = {a: 1.5 for a in _ATTRS} | {"incomplete_minutes": 0}
+    for period, ent in (("today", DAY), ("month", MONTH)):
+        text = _render(_net_return_card("nl", period)["content"], {}, {ent: nl})
+        assert "\u20ac 1,50 (voorlopig)" in text
+        text = _render(_net_return_card("en", period)["content"], {}, {ent: nl})
+        assert "\u20ac 1.50 (provisional)" in text
+
+
+def test_financial_view_has_one_day_net_return_card_and_one_year_statistic_card():
+    config = build_dashboard(FULL, registry_resolver(_all_present(), ENTRY_ID), "nl")
+    cards = _view_cards(config, "financial")
+    stats = [c for c in cards if c.get("type") == "statistic"]
+    assert len(stats) == 1
+    assert stats[0]["period"]["calendar"]["period"] == "year"
+    assert stats[0]["entity"] == "sensor.reg_ng_net_return_year"
+    assert stats[0]["name"] == "Nettorendement dit jaar"
+    day = [
+        c
+        for c in cards
+        if c.get("content", "").startswith("**Nettorendement vandaag**")
+    ]
+    assert len(day) == 1
+    assert "net_return_today_sentence" not in str(day)
+
+
+def test_year_net_return_card_is_omitted_without_the_entity_and_titled_per_language():
+    from custom_components.alpha_ems_manager.dashboard.generator import _statistic
+    from custom_components.alpha_ems_manager.dashboard.titles import TITLES
+
+    assert TITLES["nl"]["card_net_return_year"] == "Nettorendement dit jaar"
+    assert TITLES["en"]["card_net_return_year"] == "Net return this year"
+    present = [
+        x for x in _all_present() if not x.unique_id.endswith("ng_net_return_year")
+    ]
+    config = build_dashboard(FULL, registry_resolver(present, ENTRY_ID), "en")
+    cards = _view_cards(config, "financial")
+    assert not [c for c in cards if c.get("type") == "statistic"]
+    assert _statistic(None, "x", "year", "change") is None
 
 
 def test_net_return_today_english_sentence_exists():

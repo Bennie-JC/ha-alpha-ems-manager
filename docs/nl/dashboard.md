@@ -77,6 +77,8 @@ De financiële weergave heeft ook een financiekaart met elk cijfer voor zeven pe
 
 ## Nettoresultaat
 
+De gegenereerde financiële weergave toont het nettorendement van vandaag en deze maand als twee markdownkaarten (kasresultaat, opgeslagen waarde, totaal), met het euroteken voorop en de markering "(voorlopig)" omdat beide perioden nog open zijn. Een waarde van precies 0 terwijl `incomplete_minutes` boven 0 ligt toont een streepje en "nog geen gemeten cijfers"; een ontbrekend attribuut toont een streepje. Het nettorendement van dit jaar is één `statistic`-kaart (periode `year`), weggelaten als de sensor ontbreekt. Handmatig voorbeeld:
+
 ```yaml
 type: horizontal-stack
 cards:
@@ -90,7 +92,7 @@ cards:
     name: Nettoresultaat deze maand
 ```
 
-De integratie heeft ook de sensoren `sensor.<device>_net_return_this_week` (vanaf maandag) en `sensor.<device>_net_return_this_year` (vanaf 1 januari). Ze gebruiken dezelfde definitie van gerealiseerd geld als de maandsensor, staan niet op het gegenereerde dashboard en zijn toe te voegen met dezelfde `statistic`-kaart. Zie `docs/ems-ng/FINANCIAL_DEFINITIONS.md` voor de opbrengst per dag, week, maand en jaar.
+De integratie heeft ook de sensoren `sensor.<device>_net_return_this_week` (vanaf maandag) en `sensor.<device>_net_return_this_year` (vanaf 1 januari). Ze gebruiken dezelfde definitie van gerealiseerd geld als de maandsensor en zijn toe te voegen met dezelfde `statistic`-kaart (de jaarsensor staat al op het gegenereerde dashboard). Zie `docs/ems-ng/FINANCIAL_DEFINITIONS.md` voor de opbrengst per dag, week, maand en jaar.
 
 De weergave "Verwacht vandaag en morgen" heeft ook een kaart "Verwacht laden van de auto". Zolang er geen auto is aangesloten of het laadpatroon nog niet betrouwbaar is, blijven de sensoren bewust onbekend en toont de kaart de reden (`unavailable_reason_text`, met `unavailable_reason` als terugval) in plaats van een kale onbekend.
 
