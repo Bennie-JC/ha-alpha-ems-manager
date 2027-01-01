@@ -21,6 +21,7 @@ from ...shadow_value import PRICING_BASIS, shadow_value_estimate
 from ..optimizer import margins
 from ..optimizer.model import Problem
 from ..optimizer.result import PlanResult
+from .plan_residual import NIGHT_END_HOUR, NIGHT_START_HOUR
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -42,6 +43,8 @@ class VariantContext:
     season_factor: float = 1.0
     # The 192-step problem the bridge builds next to a longer live one (or None).
     fallback_problem: Problem | None = None
+    # Local clock hour of each step index, precomputed by the runner (empty: unknown).
+    local_hours: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -215,12 +218,43 @@ def _horizon_48h_extras(
     }
 
 
+def _single_count(problem: Problem, ctx: VariantContext) -> Problem | VariantSkip:
+    """Count the profit threshold once: ``Problem.grid_margin_single_count``."""
+    if problem.grid_margin_single_count:
+        return VariantSkip("already_on")
+    return replace(problem, grid_margin_single_count=True)
+
+
+def _night_charge_kwh_ac(plan: PlanResult, hours: tuple[int, ...]) -> float:
+    """AC charge over the steps whose local hour is in the night window."""
+    return sum(
+        float(step.charge_ac_kwh)
+        for step, hour in zip(plan.steps, hours, strict=False)
+        if hour >= NIGHT_START_HOUR or hour < NIGHT_END_HOUR
+    )
+
+
+def _single_count_extras(
+    problem: Problem, ctx: VariantContext, baseline: PlanResult, plan: PlanResult
+) -> dict[str, Any]:
+    known = bool(ctx.local_hours)
+    return {
+        "night_charge_kwh_ac_live": (
+            _night_charge_kwh_ac(baseline, ctx.local_hours) if known else None
+        ),
+        "night_charge_kwh_ac_variant": (
+            _night_charge_kwh_ac(plan, ctx.local_hours) if known else None
+        ),
+    }
+
+
 #: Variant name -> builder.
 VARIANTS: dict[str, Builder] = {
     "margin_0_02": _margin_0_02,
     "season_margin_winter": _season_builder("winter"),
     "season_margin_summer": _season_builder("summer"),
     "horizon_48h": _horizon_48h,
+    "grid_margin_single_count": _single_count,
 }
 
 #: Variant name -> extra numbers for its record (never affects the plan).
@@ -229,6 +263,7 @@ VARIANT_EXTRAS: dict[str, Extras] = {
     "season_margin_winter": _season_extras("winter"),
     "season_margin_summer": _season_extras("summer"),
     "horizon_48h": _horizon_48h_extras,
+    "grid_margin_single_count": _single_count_extras,
 }
 
 #: Registered only by tests.
