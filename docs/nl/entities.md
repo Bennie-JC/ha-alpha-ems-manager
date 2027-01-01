@@ -333,6 +333,13 @@ Heeft het plan geen eerdere commando-campagne, dan toont de sensor de eerstvolge
 samengevoegd. Er wordt geen commando of uitvoerdoel voor aangemaakt. *Economic Action*
 blijft `idle` tonen voor zo'n kwartier.
 
+Een geplande lading die het plan alleen uit PV haalt (`pv_charge_not_steerable`: de
+import dient alleen het huis en er wordt niets van het net gekocht) toont deze sensor
+als `hold` (PV-overschot), net als *Next Action*, *Economic Action* (`idle`) en de
+beslisuitleg, dus niet als `charge`. Dit is alleen weergave: de opgeslagen planrij en de
+commando's die ervan worden afgeleid blijven ongewijzigd. Echte netlading blijft
+`charge` tonen.
+
 De reeks meldt ook `price_eur_kwh` (de kWh-gewogen gemiddelde invoerprijs over de
 kwartieren die ontladen), `expected_value_eur` (de ontladen energie tegen de invoerprijs
 die zo niet hoeft te worden ingekocht) en `net_value_eur` (die waarde min batterijslijtage
