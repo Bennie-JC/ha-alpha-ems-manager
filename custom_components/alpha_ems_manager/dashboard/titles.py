@@ -713,7 +713,7 @@ TITLES: dict[str, dict[str, str]] = {
         "payback_reason_no_realised_source": "This device has no registered realised-benefit source yet (for example a device in shadow mode, where its settlement is not a saving), so there is no payback to show.",  # noqa: E501
         "payback_reason_insufficient_history": "Fewer than 30 complete days of measured return are available, so there is no payback to show yet.",  # noqa: E501
         "payback_complete_days": "@CD@ of @ND@ days with at least 95% coverage",
-        "payback_incomplete_measurement_gap": "no measurement for a while (e.g. restart)",
+        "payback_incomplete_measurement_gap": "no measurement (e.g. restart)",
         "payback_incomplete_before_first_refresh": "before the first refresh",
         "payback_incomplete_unpriced_quarter": "quarter without a price",
         "payback_incomplete_unattributed": "reason not known",

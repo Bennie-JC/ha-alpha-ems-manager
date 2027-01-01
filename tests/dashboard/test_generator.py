@@ -65,7 +65,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5545 and #5622: day, month and year net-return cards.
 #: Updated for #5546: battery return and wear as a Dutch markdown card.
 #: Updated for #5547: missing finance days line next to the six-figure card.
-FULL_HASH = "531d7fbbdbaaefc235787acac54609722d31bf997e8eaafe0fd494c962ae50ac"
+FULL_HASH = "055f11fb836b9537a161df71e9f314699a4187bf4c2d137be08ab31cc0a2d480"
 
 
 class _Entry:

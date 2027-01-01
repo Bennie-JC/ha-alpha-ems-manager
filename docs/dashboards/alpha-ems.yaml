@@ -956,8 +956,8 @@ views:
         {% set cd = state_attr(''sensor.alpha_ems_payback_solar_panels'', ''complete_days'')
         -%}{% if cd is not none -%}{% set det = state_attr(''sensor.alpha_ems_payback_solar_panels'',
         ''incomplete_day_details'') or [] -%}{% set lab = {''measurement_gap'': ''no
-        measurement for a while (e.g. restart)'', ''before_first_refresh'': ''before
-        the first refresh'', ''unpriced_quarter'': ''quarter without a price'', ''unattributed'':
+        measurement (e.g. restart)'', ''before_first_refresh'': ''before the first
+        refresh'', ''unpriced_quarter'': ''quarter without a price'', ''unattributed'':
         ''reason not known''} -%}{% set ns = namespace(parts=[]) -%}{% for r in lab
         -%}{% set n = det | selectattr(''reason'', ''equalto'', r) | list | length
         -%}{% if n %}{% set ns.parts = ns.parts + [n ~ '' x '' ~ lab[r]] %}{% endif
@@ -1029,8 +1029,8 @@ views:
         {% set cd = state_attr(''sensor.alpha_ems_payback_battery'', ''complete_days'')
         -%}{% if cd is not none -%}{% set det = state_attr(''sensor.alpha_ems_payback_battery'',
         ''incomplete_day_details'') or [] -%}{% set lab = {''measurement_gap'': ''no
-        measurement for a while (e.g. restart)'', ''before_first_refresh'': ''before
-        the first refresh'', ''unpriced_quarter'': ''quarter without a price'', ''unattributed'':
+        measurement (e.g. restart)'', ''before_first_refresh'': ''before the first
+        refresh'', ''unpriced_quarter'': ''quarter without a price'', ''unattributed'':
         ''reason not known''} -%}{% set ns = namespace(parts=[]) -%}{% for r in lab
         -%}{% set n = det | selectattr(''reason'', ''equalto'', r) | list | length
         -%}{% if n %}{% set ns.parts = ns.parts + [n ~ '' x '' ~ lab[r]] %}{% endif
@@ -1102,8 +1102,8 @@ views:
         {% set cd = state_attr(''sensor.alpha_ems_payback_boiler'', ''complete_days'')
         -%}{% if cd is not none -%}{% set det = state_attr(''sensor.alpha_ems_payback_boiler'',
         ''incomplete_day_details'') or [] -%}{% set lab = {''measurement_gap'': ''no
-        measurement for a while (e.g. restart)'', ''before_first_refresh'': ''before
-        the first refresh'', ''unpriced_quarter'': ''quarter without a price'', ''unattributed'':
+        measurement (e.g. restart)'', ''before_first_refresh'': ''before the first
+        refresh'', ''unpriced_quarter'': ''quarter without a price'', ''unattributed'':
         ''reason not known''} -%}{% set ns = namespace(parts=[]) -%}{% for r in lab
         -%}{% set n = det | selectattr(''reason'', ''equalto'', r) | list | length
         -%}{% if n %}{% set ns.parts = ns.parts + [n ~ '' x '' ~ lab[r]] %}{% endif
