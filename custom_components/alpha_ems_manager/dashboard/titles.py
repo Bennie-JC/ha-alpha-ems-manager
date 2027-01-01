@@ -233,6 +233,11 @@ TITLES: dict[str, dict[str, str]] = {
             "Opladen voor later is een kost vandaag, geen verlies."
         ),
         "card_net_return_month": "Nettorendement deze maand",
+        "card_net_return_year": "Nettorendement dit jaar",
+        "net_return_month_cash": "Kasresultaat",
+        "net_return_month_stored": "Opgeslagen waarde",
+        "net_return_month_total": "Totaal incl. opgeslagen waarde",
+        "net_return_no_figures": "nog geen gemeten cijfers",
         "card_battery_return_wear": "Batterijrendement en slijtage",
         "card_recovery": "Herstel en reserve",
         "recovery_reserve_off": "**Noodreserve uit:** er is geen reserve gereserveerd.",
@@ -536,6 +541,11 @@ TITLES: dict[str, dict[str, str]] = {
             "Charging for later is a cost today, not a loss."
         ),
         "card_net_return_month": "Net return this month",
+        "card_net_return_year": "Net return this year",
+        "net_return_month_cash": "Cash result",
+        "net_return_month_stored": "Stored value",
+        "net_return_month_total": "Total incl. stored value",
+        "net_return_no_figures": "no measured figures yet",
         "card_battery_return_wear": "Battery return and wear",
         "card_recovery": "Recovery and reserve",
         "recovery_reserve_off": "**Emergency reserve off:** no reserve is held back.",
