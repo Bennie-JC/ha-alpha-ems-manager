@@ -275,6 +275,9 @@ TITLES: dict[str, dict[str, str]] = {
         "six_period_lifetime": "Sinds start",
         "six_not_final": "(voorlopig)",
         "six_days_of": "{n} van {m} dagen",
+        "six_col_figure": "Cijfer",
+        "six_col_amount": "Bedrag",
+        "six_col_days": "Dagen",
         "six_regime_netting_2026": "salderen 2026",
         "six_regime_post_netting_2027": "na salderen",
         "six_regime_note": (
@@ -598,6 +601,9 @@ TITLES: dict[str, dict[str, str]] = {
         "six_period_lifetime": "Since start",
         "six_not_final": "(provisional)",
         "six_days_of": "{n} of {m} days",
+        "six_col_figure": "Figure",
+        "six_col_amount": "Amount",
+        "six_col_days": "Days",
         "six_regime_netting_2026": "netting 2026",
         "six_regime_post_netting_2027": "post-netting",
         "six_regime_note": (

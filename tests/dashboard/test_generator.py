@@ -65,7 +65,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5545: day/month net-return cards, year statistic card.
 #: Updated for #5546: battery return and wear as a Dutch markdown card.
 #: Updated for #5547: missing finance days line next to the six-figure card.
-FULL_HASH = "f30daade08e8e4ecb6f76b4c395537f407d4e227e0914e1396b22f9a665383fa"
+FULL_HASH = "abc0ceacd3041f18120896db52edb6c9ccc217ec110165df87c2db1028b80bf9"
 
 
 class _Entry:
@@ -601,7 +601,7 @@ def test_six_figures_card_shows_a_zero_value_not_its_reason(zero):
     rows = [ln for ln in text.splitlines() if ln.startswith("| Net return |")]
     cells = [[c.strip() for c in r.strip("|").split("|")][1] for r in rows]
     # Period order: today, yesterday, month, last month, year, last year, start.
-    assert cells[2] == "€ 0.00"
+    assert cells[2] == "€\u00a00.00"
     assert cells[4] == "\u2013"
     assert cells[5] == "\u2013"
     assert "stale reason" not in text

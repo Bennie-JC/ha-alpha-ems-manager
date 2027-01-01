@@ -705,7 +705,7 @@ _SIX_FIGURE_SCOPES: tuple[tuple[str, str], ...] = (
 )
 
 
-def _money_expr(expr: str, lang: str) -> str:
+def _money_expr(expr: str, lang: str, *, nbsp: bool = False) -> str:
     """Jinja expression (no statements) that formats ``expr`` as euros.
 
     A number (not a boolean) becomes ``€ 14,80`` in Dutch (decimal comma, dot as
@@ -714,13 +714,16 @@ def _money_expr(expr: str, lang: str) -> str:
     shows ``€ 0,00``. Anything else (reason text, ``-``, None, a boolean) passes
     through unchanged. Display only. Jinja has no thousands filter, so
     ``str.format`` builds ``1,234.50`` and Dutch swaps the separators through a
-    ``_`` placeholder (no amount string contains ``_``).
+    ``_`` placeholder (no amount string contains ``_``). With ``nbsp`` the space
+    after the euro sign is a non-breaking space (U+00A0), so an amount never
+    wraps between ``€`` and the number (the six-figure and comparison tables).
     """
     amount = f"'{{:,.2f}}'.format({expr}|abs)"
     if lang == "nl":
         amount += ".replace(',', '_').replace('.', ',').replace('_', '.')"
     sign = f"('-' if {expr}|round(2) < 0 else '')"
-    money = f"({sign} ~ '€ ' ~ {amount})"
+    space = "\u00a0" if nbsp else " "
+    money = f"({sign} ~ '€{space}' ~ {amount})"
     return f"({money} if ({expr} is number and {expr} is not boolean) else {expr})"
 
 
@@ -732,39 +735,36 @@ _SIX_REGIME_SCOPES: frozenset[str] = frozenset({"last_month", "last_year", "life
 _SIX_REGIME_IDS: tuple[str, ...] = ("netting_2026", "post_netting_2027")
 
 
-def _six_cell_templates(lang: str) -> tuple[str, str]:
-    """The (period, today) cell templates for one language.
+def _six_cell_templates(lang: str) -> tuple[str, str, str]:
+    """The (period, today, days) cell templates for one language.
 
     One cell: the attribute (a real 0 or 0.0 included), else an en dash. Only None
-    falls back, so no ``default(.., true)``. A number is shown as euros
-    (``_money_expr``). A today value is followed by a short marker (``@NF@``).
-    The cause of a missing value is not in the cell: the legend under the table
-    (``_six_legend``) explains it from the ``_reason_code`` attributes. The
-    regime of a period (``_SIX_REGIME_SCOPES``) is not in the cell: it sits in
-    the period line (``_six_head``). A period cell (not today) whose figure covers
-    fewer days than the period (``<scope>_<figure>_days_used`` below
-    ``<scope>_days_total``) adds ``(<n> of <m> days)`` (``@DAYS@``); full coverage
-    or a missing count adds nothing.
+    falls back, so no ``default(.., true)``. A number is shown as euros on one
+    line (``_money_expr`` with a non-breaking space). A today value is followed by
+    a short marker (``@NF@``). The cause of a missing value is not in the cell:
+    the legend under the table (``_six_legend``) explains it from the
+    ``_reason_code`` attributes. The regime of a period (``_SIX_REGIME_SCOPES``)
+    is not in the cell: it sits in the period line (``_six_head``). The days
+    cell (own column, not for today) is ``<n> of <m> days`` (``@DAYS@``) when the
+    figure covers fewer days than the period (``<scope>_<figure>_days_used`` below
+    ``<scope>_days_total``); full coverage or a missing count leaves it empty.
     """
-    money = _money_expr("v", lang)
+    money = _money_expr("v", lang, nbsp=True)
+    value = (
+        "{% set v = state_attr('@E@', '@SCOPE@_@FIGURE@') %}"
+        f"{{{{ {money} if v is not none else '{_DASH}' }}}}"
+    )
     days = (
         "{% set du = state_attr('@E@', '@SCOPE@_@FIGURE@_days_used') %}"
         "{% set dt = state_attr('@E@', '@SCOPE@_days_total') %}"
-    )
-    days_part = (
-        " ~ (' (' ~ '@DAYS@'.replace('{n}', du|string).replace('{m}', dt|string)"
-        " ~ ')' if (du is number and dt is number and du < dt) else '')"
-    )
-    value = (
-        "{% set v = state_attr('@E@', '@SCOPE@_@FIGURE@') %}"
-        + days
-        + f"{{{{ ({money}{days_part}) if v is not none else '{_DASH}' }}}}"
+        "{{ ('@DAYS@'.replace('{n}', du|string).replace('{m}', dt|string)) "
+        "if (du is number and dt is number and du < dt) else '' }}"
     )
     today = (
         "{% set v = state_attr('@E@', 'today_@FIGURE@') %}"
         f"{{{{ ({money} ~ ' @NF@') if v is not none else '{_DASH}' }}}}"
     )
-    return value, today
+    return value, today, days
 
 
 _RESERVE_STATUS_TEMPLATE = """\
@@ -1029,10 +1029,13 @@ def _six_head(entity: str, scope: str, title: str, regimes: str = "") -> str:
 def _six_section(
     entity: str, t: TitleLookup, heading: str, explain: str, figures: tuple[str, ...]
 ) -> str:
-    """One labelled section: heading, explanation, one two-column table per period.
+    """One labelled section: heading, explanation, one table per period.
 
     Each period has a bold period line (with the regime for the regime periods)
-    and a small figure | value table, so nothing is wider than two columns.
+    and a small table with real headers: figure | amount (right-aligned) and,
+    except for today, a narrow days column with the coverage note. HA's markdown
+    sanitiser strips width styling, so the fixed ratio is the right alignment of
+    the amount plus a short label column.
     """
     lines = [f"**{t(heading)}**", f"_{t(explain)}_"]
     cell_templates = _six_cell_templates(t("number_locale"))
@@ -1040,21 +1043,25 @@ def _six_section(
     for scope, key in _SIX_FIGURE_SCOPES:
         head = _six_head(entity, scope, t(key), regimes)
         lines.append(f"\n**{head}**\n")
-        lines.append("| | |")
-        lines.append("|---|---|")
-        template = cell_templates[1] if scope == "today" else cell_templates[0]
+        has_days = scope != "today"
+        header = [t("six_col_figure"), t("six_col_amount")]
+        if has_days:
+            header.append(t("six_col_days"))
+        lines.append("| " + " | ".join(header) + " |")
+        lines.append("|---|---:|" + ("---|" if has_days else ""))
+        template = cell_templates[0] if has_days else cell_templates[1]
         for figure in figures:
-            cell = _fill(
-                template,
-                {
-                    "E": entity,
-                    "SCOPE": scope,
-                    "FIGURE": figure,
-                    "NF": t("six_not_final"),
-                    "DAYS": t("six_days_of"),
-                },
-            )
-            lines.append(f"| {t(f'six_{figure}')} | {cell} |")
+            fill = {
+                "E": entity,
+                "SCOPE": scope,
+                "FIGURE": figure,
+                "NF": t("six_not_final"),
+                "DAYS": t("six_days_of"),
+            }
+            row = f"| {t(f'six_{figure}')} | {_fill(template, fill)} |"
+            if has_days:
+                row += f" {_fill(cell_templates[2], fill)} |"
+            lines.append(row)
     lines.append(_six_legend(entity, t, figures))
     lines.append(f"\n_{t('six_regime_note')}_")
     return "\n".join(lines)

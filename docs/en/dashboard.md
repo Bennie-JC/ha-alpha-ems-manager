@@ -97,6 +97,8 @@ The integration also has the sensors `sensor.<device>_net_return_this_week` (fro
 
 The "Expected today and tomorrow" view also has an "Expected EV charging" card. While no car is connected or the charging pattern is not reliable yet, the sensors stay unknown on purpose and the card prints the reason (`unavailable_reason_text`, with `unavailable_reason` as fallback) instead of a bare unknown.
 
+The "Six figures separated" card shows one small table per period with real column headers (figure, amount and, except for today, days). An amount is always on one line (a non-breaking space follows the euro sign, for example `€ 0,28`) and is right-aligned. When a figure covers fewer days than its period, the note (for example `17 of 131 days`) sits in the days column, never in the amount cell. Home Assistant's markdown card strips width styling, so the ratio of the label and amount columns is not fixed by the card; the right alignment and short labels keep it steady.
+
 ## Entities that are not part of the integration
 
 This integration does not create `sensor.alpha_ems_battery_savings_today`, `sensor.alpha_ems_trade_result`, `input_number.alpha_ems_trade_result` or `automation.alpha_ems_daily_battery_accounting`. Use the net return today sensor and the `last_campaign_trade_result_eur` attribute instead. If these entities exist on your system, they most likely come from your own Home Assistant package (this is not confirmed). Such entities are stale by design and you can remove them from your dashboard by hand. The integration never writes to them.

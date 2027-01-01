@@ -74,7 +74,8 @@ def test_section_mapping_and_explanations(lang: str) -> None:
     assert theoretical.startswith(f"**{t('six_section_theoretical')}**\n")
     assert t("six_section_realised_explain") in realised
     assert t("six_section_theoretical_explain") in theoretical
-    # One two-column table per period and section, no shared total row.
+    # One table per period and section (today has two columns, the other
+    # periods a third days column), no shared total row.
     for section in (realised, theoretical):
         rows = [ln for ln in section.splitlines() if ln.startswith("|")]
         figures = REALISED if section is realised else THEORETICAL
@@ -82,7 +83,7 @@ def test_section_mapping_and_explanations(lang: str) -> None:
         for row in rows:
             # Template filters ("| string") sit inside {{ }}; drop them first.
             plain = re.sub(r"\{[{%].*?[}%]\}", "", row)
-            assert plain.count("|") == 3
+            assert plain.count("|") in (3, 4)
 
 
 def test_net_return_explanation() -> None:
@@ -104,7 +105,7 @@ def _cell(lang: str, today: bool = False) -> str:
     content = gen._six_figures_card(ENTITY, _t(lang))["content"]
     rows = [ln for ln in content.splitlines() if "net_return_eur" in ln]
     # Rows are in period order: today first, then yesterday, month, ...
-    return rows[0 if today else 2].split(" | ", 1)[1].removesuffix(" |")
+    return rows[0 if today else 2].split(" | ")[1].removesuffix(" |")
 
 
 def _render_cell(cell: str, attrs: dict) -> str:
@@ -116,13 +117,13 @@ def _render_cell(cell: str, attrs: dict) -> str:
 @pytest.mark.parametrize(
     ("value", "text"),
     [
-        (14.80478666695615, "€ 14,80"),
-        (0.166752, "€ 0,17"),
-        (0, "€ 0,00"),
-        (-3.456, "-€ 3,46"),
-        (-0.001, "€ 0,00"),
-        (1234.5, "€ 1.234,50"),
-        (-1234567.891, "-€ 1.234.567,89"),
+        (14.80478666695615, "€\u00a014,80"),
+        (0.166752, "€\u00a00,17"),
+        (0, "€\u00a00,00"),
+        (-3.456, "-€\u00a03,46"),
+        (-0.001, "€\u00a00,00"),
+        (1234.5, "€\u00a01.234,50"),
+        (-1234567.891, "-€\u00a01.234.567,89"),
     ],
 )
 def test_dutch_card_formats_euros(value: float, text: str) -> None:
@@ -131,7 +132,11 @@ def test_dutch_card_formats_euros(value: float, text: str) -> None:
 
 @pytest.mark.parametrize(
     ("value", "text"),
-    [(1234.5, "€ 1,234.50"), (14.80478666695615, "€ 14.80"), (-3.456, "-€ 3.46")],
+    [
+        (1234.5, "€\u00a01,234.50"),
+        (14.80478666695615, "€\u00a014.80"),
+        (-3.456, "-€\u00a03.46"),
+    ],
 )
 def test_english_card_formats_euros(value: float, text: str) -> None:
     assert _render_cell(_cell("en"), {"month_net_return_eur": value}) == text
@@ -139,8 +144,8 @@ def test_english_card_formats_euros(value: float, text: str) -> None:
 
 def test_today_value_carries_short_marker() -> None:
     attrs = {"today_net_return_eur": 2.444065}
-    assert _render_cell(_cell("nl", True), attrs) == "€ 2,44 (voorlopig)"
-    assert _render_cell(_cell("en", True), attrs) == "€ 2.44 (provisional)"
+    assert _render_cell(_cell("nl", True), attrs) == "€\u00a02,44 (voorlopig)"
+    assert _render_cell(_cell("en", True), attrs) == "€\u00a02.44 (provisional)"
 
 
 @pytest.mark.parametrize("lang", ["en", "nl"])
@@ -154,8 +159,8 @@ def test_non_numbers_render_as_before(lang: str) -> None:
 @pytest.mark.parametrize(
     ("lang", "value", "text"),
     [
-        ("nl", 1234.5, "€ 1.234,50"),
-        ("en", 1234.5, "€ 1,234.50"),
+        ("nl", 1234.5, "€\u00a01.234,50"),
+        ("en", 1234.5, "€\u00a01,234.50"),
         ("nl", "x", "x"),
         ("nl", False, "False"),
     ],
@@ -163,8 +168,15 @@ def test_non_numbers_render_as_before(lang: str) -> None:
 def test_money_expr_direct_render(lang: str, value: object, text: str) -> None:
     from jinja2 import Environment
 
-    expr = gen._money_expr("x", lang)
+    expr = gen._money_expr("x", lang, nbsp=True)
     assert Environment().from_string("{{ " + expr + " }}").render(x=value) == text
+
+
+def test_money_expr_default_keeps_the_plain_space() -> None:
+    from jinja2 import Environment
+
+    expr = gen._money_expr("x", "nl")
+    assert Environment().from_string("{{ " + expr + " }}").render(x=1.5) == "€ 1,50"
 
 
 # --- compact table and legend -------------------------------------------------
@@ -222,7 +234,7 @@ def test_legend_only_for_codes_in_this_table() -> None:
 
 
 @pytest.mark.parametrize("lang", ["en", "nl"])
-def test_no_table_has_more_than_two_columns(lang: str) -> None:
+def test_tables_have_two_columns_for_today_and_three_otherwise(lang: str) -> None:
     attrs = {
         "today_net_return_eur": 1234.5,
         "month_net_return_eur": -1.0,
@@ -235,18 +247,20 @@ def test_no_table_has_more_than_two_columns(lang: str) -> None:
         rows = _table_rows(_render_section(lang, index, attrs))
         # Per period: header row, separator row and one row per figure.
         assert len(rows) >= len(gen._SIX_FIGURE_SCOPES) * 3
-        for row in rows:
-            assert len(_cells(row)) == 2, row
-        # Also the raw template: no row has a third column outside Jinja tags.
+        # Today is the first table (header, separator, its figures): no days column.
+        today_rows = 2 + len((REALISED, THEORETICAL)[index])
+        for number, row in enumerate(rows):
+            assert len(_cells(row)) == (2 if number < today_rows else 3), row
+        # Also the raw template: no row has a fourth column outside Jinja tags.
         for row in _table_rows(_sections(lang)[index]):
-            assert re.sub(r"\{[{%].*?[}%]\}", "", row).count("|") == 3, row
+            assert re.sub(r"\{[{%].*?[}%]\}", "", row).count("|") in (3, 4), row
 
 
 def test_no_nl_cell_is_longer_than_22_characters() -> None:
     big = {f"{s}_{f}": 1234.5 for s in SCOPES for f in REALISED + THEORETICAL}
     for index in (0, 1):
         rows = _table_rows(_render_section("nl", index, big))
-        assert "€ 1.234,50 (voorlopig)" in rows[2]
+        assert "€\u00a01.234,50 (voorlopig)" in rows[2]
         for row in rows[2:]:
             for cell in _cells(row)[1:]:
                 assert len(cell) <= 22, cell
@@ -261,3 +275,56 @@ def test_attribute_reason_texts_and_codes_are_unchanged() -> None:
         "today is not sealed yet: finance rows hold sealed days only, "
         "no value is guessed"
     )
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_every_table_has_real_headers_and_a_right_aligned_amount(lang: str) -> None:
+    t = _t(lang)
+    for index in (0, 1):
+        rows = _table_rows(_sections(lang)[index])
+        assert "| | |" not in rows
+        heads = [r for r in rows if t("six_col_figure") in r]
+        seps = [r for r in rows if r.startswith("|---")]
+        assert len(heads) == len(seps) == len(SCOPES)
+        for head, sep in zip(heads, seps, strict=True):
+            cells = _cells(head)
+            assert all(cells), head
+            assert cells[:2] == [t("six_col_figure"), t("six_col_amount")]
+            assert _cells(sep)[1] == "---:"
+            assert len(cells) == len(_cells(sep))
+        assert sum(t("six_col_days") in h for h in heads) == len(SCOPES) - 1
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_rendered_amounts_never_hold_a_plain_space_after_the_euro(lang: str) -> None:
+    attrs = {
+        f"{s}_{f}": 1234.5 - 2000 * (f == "wear_cost_eur")
+        for s in SCOPES
+        for f in REALISED + THEORETICAL
+    }
+    attrs["month_net_return_eur_days_used"] = 17
+    attrs["month_days_total"] = 131
+    for index in (0, 1):
+        out = _render_section(lang, index, attrs)
+        assert "€\u00a0" in out
+        assert "€ " not in out
+
+
+def test_days_note_sits_in_its_own_column_only_when_partial() -> None:
+    attrs = {"month_net_return_eur": 20.7, "month_days_total": 131}
+    attrs["month_net_return_eur_days_used"] = 17
+    rows = [
+        r
+        for r in _table_rows(_render_section("nl", 0, attrs))
+        if r.startswith("| Nettorendement")
+    ]
+    # Tables in order: today, yesterday, month.
+    assert _cells(rows[2]) == ["Nettorendement", "€\u00a020,70", "17 van 131 dagen"]
+    assert _cells(rows[1])[2] == ""
+    attrs["month_net_return_eur_days_used"] = 131
+    full = [
+        r
+        for r in _table_rows(_render_section("nl", 0, attrs))
+        if r.startswith("| Nettorendement")
+    ]
+    assert _cells(full[2])[2] == ""
