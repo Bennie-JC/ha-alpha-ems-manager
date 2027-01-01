@@ -464,6 +464,7 @@ _REFUSED_PHRASE_EN = {
         "the planned top-up is too small to buy while the reserve is already met"
     ),
     "below_minimum_delivery": "the planned charge is too small to deliver",
+    "below_reserve": "the battery is below its reserve",
     "purchase_without_reason": "buying has no financial reason",
 }
 _REFUSED_PHRASE_NL = {
@@ -471,6 +472,7 @@ _REFUSED_PHRASE_NL = {
         "de geplande bijlading is te klein om in te kopen nu de reserve al op peil is"
     ),
     "below_minimum_delivery": "de geplande lading is te klein om te leveren",
+    "below_reserve": "de batterij zit onder de reserve",
     "purchase_without_reason": "inkopen heeft geen financiële reden",
 }
 

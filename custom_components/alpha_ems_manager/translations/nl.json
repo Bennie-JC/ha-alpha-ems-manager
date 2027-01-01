@@ -2016,6 +2016,7 @@
           "reserve_recovery_buy": "Bijkopen om de noodreserve te herstellen",
           "precautionary_buy_blocked": "Niet kopen: een kleine voorzorgsaankoop terwijl de reserve al op peil is",
           "below_minimum_delivery": "Niet laden: de geplande lading is onder de minimale levering",
+          "below_reserve": "Niet laden: de batterij zit onder de reserve",
           "purchase_without_reason": "Niet kopen: inkopen heeft geen financiële reden",
           "reserve_source_fresh": "Reservedrempel uit actuele gegevens",
           "reserve_source_last_good": "Reservedrempel uit de laatste goede gegevens",
