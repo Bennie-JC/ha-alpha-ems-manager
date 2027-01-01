@@ -3924,6 +3924,35 @@ async def test_execution_open_row_refresh_defaults_off_and_round_trips(
         assert cfg.execution_open_row_refresh is value
 
 
+async def test_open_row_after_campaign_boundary_defaults_off_and_round_trips(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Absent equals False; a default load writes no key; the form saves it."""
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    key = "open_row_after_campaign_boundary"
+    options = {k: v for k, v in setup_integration.options.items() if k != key}
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    absent = SourceConfig.from_entry(setup_integration)
+    assert absent.open_row_after_campaign_boundary is False
+    assert key not in setup_integration.options
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**options, key: False}
+    )
+    assert SourceConfig.from_entry(setup_integration) == absent
+
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    defaults = {
+        str(k): k.default()
+        for k in page["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert defaults[key] is False
+    result = await hass.config_entries.options.async_configure(page["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[key] is False
+
+
 async def test_plan_quarter_start_soc_anchor_defaults_off_and_round_trips(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:

@@ -714,6 +714,17 @@ A too high minimum also suppresses small, economic exports. Only the published e
 
 Reserve floor, the inverter's own 10 % discharge cutoff and the inverter registers are never changed.
 
+### Open a row after a campaign boundary (`open_row_after_campaign_boundary`)
+
+**Default: off.** Advanced options. Mode: off by default (option open_row_after_campaign_boundary).
+
+| | |
+|---|---|
+| **OFF** | As before: nothing changes after a campaign ends on a quarter boundary. |
+| **ON** | Intended behaviour: when a campaign ended on the quarter boundary and a grid charge is planned for the running quarter without a schedule row, one row is opened for it. The option is stored but not yet read: switching it on changes nothing yet. |
+
+Reserve floor, the inverter's own 10 % discharge cutoff and the inverter registers are never changed.
+
 ### Keep a run through a revision within one SoC step (`execution_carry_within_soc_step`)
 
 **Default: off.** Advanced options. Mode: off by default (option execution_carry_within_soc_step).

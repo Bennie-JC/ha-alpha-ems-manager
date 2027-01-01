@@ -293,6 +293,7 @@ from .const import (
     CONF_NETTING_PERIOD_START_DAY,
     CONF_NETTING_PERIOD_START_MONTH,
     CONF_NETTING_YTD_BALANCE_KWH,
+    CONF_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY,
     CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_OWN_PRICE_SOURCE_ORDER,
@@ -419,6 +420,7 @@ from .const import (
     DEFAULT_MARGINAL_WEAR_FLOOR,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_NAMED_REFUSAL_NO_OPEN_QUARTER,
+    DEFAULT_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY,
     DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
@@ -2767,6 +2769,7 @@ class SourceConfig:
     open_row_for_published_grid_charge: bool = (
         DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE
     )
+    open_row_after_campaign_boundary: bool = DEFAULT_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY
     #: A same-direction revision below one SoC step keeps the run (P-2530, off).
     execution_carry_within_soc_step: bool = DEFAULT_EXECUTION_CARRY_WITHIN_SOC_STEP
     #: Rows: no small grid_charge row near a full battery, with hysteresis
@@ -3144,6 +3147,13 @@ class SourceConfig:
                 value(
                     CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
                     DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
+                )
+                is True
+            ),
+            open_row_after_campaign_boundary=(
+                value(
+                    CONF_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY,
+                    DEFAULT_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY,
                 )
                 is True
             ),
