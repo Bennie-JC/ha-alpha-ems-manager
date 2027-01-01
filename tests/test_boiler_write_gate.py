@@ -416,3 +416,83 @@ def test_gate_close_release_needs_active_mode_and_a_prior_open_cycle() -> None:
     hass2.services.async_call.reset_mock()
     _ro_cycle(fresh, hass2, LATER, options=_closed())
     hass2.services.async_call.assert_not_called()
+
+
+# --- no setpoint write during a recognised legionella run (#5458) -----------
+
+
+def test_legionella_run_skips_with_reason() -> None:
+    d = boiler_write_decision(
+        50.0,
+        OPEN,
+        control_mode=CONTROL_MODE_ACTIVE,
+        ownership=Decision.WRITE,
+        legionella_run=True,
+    )
+    assert (d.status, d.reason) == (SKIPPED, "legionella_run")
+    assert decide().status == WRITE  # default (argument absent) unchanged
+    # The permit and mode reasons keep precedence.
+    closed = boiler_write_decision(
+        50.0,
+        {},
+        control_mode=CONTROL_MODE_ACTIVE,
+        ownership=Decision.WRITE,
+        legionella_run=True,
+    )
+    assert closed.reason == "gate_closed"
+
+
+def test_runner_writes_nothing_while_run_open_and_resumes_after_close() -> None:
+    import asyncio
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import ems_runner
+    from custom_components.alpha_ems_manager.ems.assets.boiler_legionella import (
+        LegionellaTracker,
+    )
+
+    from .test_boiler_write_site import NOW, OPTIONS, _hass
+
+    runner, hass = ems_runner.ShadowRunner(), _hass()
+    tracker = LegionellaTracker()
+
+    def cycle(now):
+        coord = SimpleNamespace(
+            hass=hass,
+            control_mode=CONTROL_MODE_ACTIVE,
+            entry=SimpleNamespace(data={}, options=OPTIONS),
+            boiler_write_store=None,
+            legionella_tracker=tracker,
+        )
+        inputs = SimpleNamespace(boiler=SimpleNamespace(t_min_c=45.0, t_max_c=60.0))
+        outcome = SimpleNamespace(
+            status="ok", plan=SimpleNamespace(loads={"boiler_buffer": [2.0, 2.0]})
+        )
+        asyncio.run(runner._write_boiler(coord, now, inputs, outcome))
+
+    tracker.observe(NOW, 66.0)  # above max: a run opens
+    assert tracker.run_open
+    cycle(NOW)
+    hass.services.async_call.assert_not_called()
+    assert runner.boiler_write.last_result.detail == "legionella_run"
+    # Run closes (sample back below the run threshold after the grace).
+    close = NOW + timedelta(hours=2)
+    tracker.observe(close, 40.0)
+    tracker.observe(close + timedelta(hours=1), 40.0)
+    assert not tracker.run_open
+    cycle(close + timedelta(hours=1, seconds=1))
+    hass.services.async_call.assert_awaited_once()
+
+
+def test_above_max_raises_nothing_at_audited_sites() -> None:
+    """Audit (#5458): no site reads a boiler max; above-max stays silent."""
+    import inspect
+
+    from custom_components.alpha_ems_manager.ems.insight import boiler_exit_checks
+    from custom_components.alpha_ems_manager.ems.status import steering_blockers
+
+    for mod in (boiler_exit_checks, steering_blockers):
+        src = inspect.getsource(mod).lower()
+        assert "t_max" not in src
+        assert "above_max" not in src
