@@ -76,8 +76,9 @@ def test_flag_on_defaults() -> None:
     assert inp.power_max_kw == 2.0
     assert inp.start_temp_c == 51.5
     assert len(inp.t_amb_c) == len(inp.draw_kwh_th) == b.MAX_STEPS == 192
-    # Unknown last cycle: the earliest reachable step (feasible, never step 1).
-    assert inp.legionella_by_step is not None and inp.legionella_by_step > 1
+    # The boiler runs its own legionella cycle: no forced heat-up, no element.
+    assert inp.legionella_by_step is None
+    assert not inp.element_steps
     assert math.isclose(sum(inp.draw_kwh_th[:96]), 4.0)
 
 
@@ -335,26 +336,31 @@ def _with_and_without_run(monkeypatch, options):
     return with_run, r.boiler_from_options(coord, options, now=T0)
 
 
-def test_due_day_draw_does_not_carry_the_extra_energy(monkeypatch) -> None:
-    # Issue #4420: the legionella heat is the LP heat-up to 60 C, counted once;
-    # the extra constant no longer enters the draw.
+def test_due_day_draw_carries_the_expected_extra_energy(monkeypatch) -> None:
+    # The boiler heats itself; the EMS only counts the expected energy as load
+    # on the due-day steps (learned first, default fallback), no temperature bound.
     with_run, no_run = _with_and_without_run(monkeypatch, SIGNAL)
-    assert with_run.draw_kwh_th == no_run.draw_kwh_th
-    assert with_run.legionella_by_step == no_run.legionella_by_step
+    steps = _due_steps()
+    diff = [
+        a - c for a, c in zip(with_run.draw_kwh_th, no_run.draw_kwh_th, strict=True)
+    ]
+    assert sum(diff) == pytest.approx(1.6 * COP)  # electric kWh at the COP
+    assert all(d == 0 for i, d in enumerate(diff) if i not in steps)
+    assert with_run.legionella_by_step is None
+    assert not with_run.element_steps
 
 
-def test_due_day_plan_does_not_depend_on_the_extra_energy(monkeypatch) -> None:
+def test_due_day_plan_follows_the_expected_energy(monkeypatch) -> None:
     with_run, no_run = _with_and_without_run(monkeypatch, SIGNAL)
-    assert _boiler_kw(with_run) == pytest.approx(_boiler_kw(no_run))
+    assert sum(_boiler_kw(with_run)) > sum(_boiler_kw(no_run))
 
 
-def test_due_day_still_heats_to_60_without_the_extra_draw(monkeypatch) -> None:
+def test_due_day_forces_no_temperature_at_or_above_60(monkeypatch) -> None:
+    """AC-1: no step carries a forced legionella bound."""
     with_run, _ = _with_and_without_run(monkeypatch, SIGNAL)
     problem = _loads(_cheap_snap(with_run))
     (load,) = problem.loads
-    raw = build_and_solve(problem)
-    temps = raw.load_values[load.name][load.steps : 2 * load.steps + 1]
-    assert max(temps[: with_run.legionella_by_step + 1]) >= 60.0 - 1e-6
+    assert load.legionella_by_step is None
 
 
 def test_unknown_next_due_leaves_the_plan_unchanged() -> None:
@@ -607,3 +613,38 @@ def test_element_peak_replaces_the_per_step_heat_pump_bound() -> None:
     kept = next(x for x in without.loads if isinstance(x, BoilerBufferLoad))
     assert got.power_max_kw_by_step is None
     assert kept.power_max_kw_by_step == (0.55,) * load.steps
+
+
+# --- Trace verdict (docs/BOILER_JOINT_PLAN_TRACE.md) ---
+
+
+def test_trace_verdict_main_plan_has_the_boiler_without_ev_or_ordering() -> None:
+    """Main plan: boiler present (battery-joint LP), EV and ordering absent."""
+    main = _loads(_snap(boiler=_boiler()))
+    assert [type(x) for x in main.loads] == [BoilerBufferLoad]
+    assert main.boiler_before_ev is False
+    assert main.all_in_import_price is None
+    assert build_and_solve(main).status == "Optimal"
+
+
+def test_trace_verdict_shadow_joint_reuses_the_main_boiler_and_adds_ev() -> None:
+    """Shadow joint: same boiler load object, plus the EV and the ordering flag."""
+    from custom_components.alpha_ems_manager.ems.assets.ev import EvCharger
+
+    main = _loads(_snap(boiler=_boiler()))
+    ev = EvCharger(
+        steps=main.steps,
+        plugged_in=True,
+        departure_step=40,
+        required_kwh=2.0,
+        power_min_kw=1.4,
+        power_max_kw=4.0,
+    )
+    shadow = b.shadow_joint_problem(main, ev, boiler_before_ev=True)
+    assert len(shadow.loads) == 2
+    assert shadow.loads[0] is main.loads[0]
+    assert shadow.boiler_before_ev is True
+    # Without a boiler in the main plan the shadow joint has none to order.
+    no_boiler = b.shadow_joint_problem(_loads(_snap()), ev, boiler_before_ev=True)
+    assert len(no_boiler.loads) == 1
+    assert no_boiler.boiler_before_ev is False

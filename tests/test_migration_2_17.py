@@ -21,7 +21,7 @@ def _entry(hass, options, minor=16):
 
 
 def test_step_is_registered() -> None:
-    assert CONFIG_ENTRY_MINOR_VERSION == 17
+    assert CONFIG_ENTRY_MINOR_VERSION >= 17
     assert (2, 16) in _MINOR_STEPS
 
 
@@ -32,11 +32,16 @@ async def test_missing_keys_are_added_and_nothing_else_changes(
     options = {"battery_max_discharge_kw": 5.0, "other": {"a": 1}}
     entry = _entry(hass, options)
     assert await async_migrate_entry(hass, entry) is True
-    assert (entry.version, entry.minor_version) == (2, 17)
+    assert (entry.version, entry.minor_version) == (2, CONFIG_ENTRY_MINOR_VERSION)
     assert entry.options["inverter_ac_max_kw"] == 10.0
     assert entry.options["inverter_model"] == "SMILE-G3-T10"
     assert {k: v for k, v in entry.options.items() if k in options} == options
-    assert set(entry.options) == {*options, "inverter_ac_max_kw", "inverter_model"}
+    assert set(entry.options) == {
+        *options,
+        "inverter_ac_max_kw",
+        "inverter_model",
+        "boiler_comfort_c",
+    }
     assert dict(entry.data) == {"n": 1}
 
 
@@ -49,7 +54,7 @@ async def test_existing_values_are_kept(hass: HomeAssistant) -> None:
 
 
 async def test_newer_minor_version_is_left_untouched(hass: HomeAssistant) -> None:
-    entry = _entry(hass, {"x": 1}, minor=18)
+    entry = _entry(hass, {"x": 1}, minor=19)
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 18
+    assert entry.minor_version == 19
     assert dict(entry.options) == {"x": 1}

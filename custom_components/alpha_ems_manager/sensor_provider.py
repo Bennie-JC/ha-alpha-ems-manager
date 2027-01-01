@@ -666,6 +666,22 @@ def _first_day_reason_applies(coordinator: Any) -> bool:
     )
 
 
+def no_measured_minute_today(snapshot: Any) -> bool:
+    """True when no minute of the local day so far was measured.
+
+    ``elapsed`` is the whole minutes since local midnight (the local clock the
+    insight snapshot's incomplete-minute counter is keyed on). Nothing was
+    measured when ``elapsed <= 0`` or all elapsed minutes are incomplete; the
+    day's flow sums are then 0.0 by absence of data, not a real zero.
+    """
+    incomplete = getattr(snapshot, "incomplete_minutes_today", 0.0)
+    if isinstance(incomplete, bool) or not isinstance(incomplete, (int, float)):
+        incomplete = 0.0
+    now = dt_util.now()
+    elapsed = now.hour * 60 + now.minute
+    return elapsed <= 0 or incomplete >= elapsed
+
+
 def _ledger_reason(coordinator: Any, key: str) -> str:
     """Code for a ledger-based sensor, tied to the None branch of its value."""
     snapshot = getattr(coordinator, "insight", None)
@@ -683,7 +699,11 @@ def _ledger_reason(coordinator: Any, key: str) -> str:
             return REASON_SEALING_PENDING
         return REASON_NO_DAY_DATA
     net = getattr(snapshot, "net_today", None)
-    if net is None or getattr(net, "throughput_dc_kwh", None) is None:
+    if (
+        net is None
+        or getattr(net, "throughput_dc_kwh", None) is None
+        or no_measured_minute_today(snapshot)
+    ):
         return REASON_NO_DAY_DATA
     return REASON_NO_USABLE_CAPACITY
 
@@ -786,6 +806,11 @@ EXPECTED_EMPTY_REASONS: dict[str, frozenset[str]] = {
     # Boiler plan: an empty plan (``not_planned``) or planning off
     # (``not_configured``) is normal; the other boiler reasons are faults.
     "boiler_plan": frozenset({REASON_NOT_PLANNED, REASON_NOT_CONFIGURED}),
+    # Forecast reliability: too little history or no challenger forecast yet
+    # is normal; every other reason stays a fault.
+    "forecast_reliability": frozenset(
+        {REASON_TOO_FEW_SAMPLES, REASON_NO_CHALLENGER_FORECAST}
+    ),
     "ev_expected": frozenset(
         {
             REASON_NOT_CONNECTED,
@@ -811,6 +836,8 @@ def _empty_group(key: str) -> str | None:
         return "ev_plan"
     if key == BOILER_PLAN_KEY:
         return "boiler_plan"
+    if key == "forecast_reliability":
+        return "forecast_reliability"
     if key in EV_EXPECTED_KEYS:
         return "ev_expected"
     if key in AIRCO_EXPECTED_KEYS:
@@ -1005,6 +1032,11 @@ DEFAULT_REASONS: dict[str, str] = {
     **_keys(REASON_NO_SOC_SOURCE, "battery_soc"),
     **_keys(REASON_NO_USABLE_CAPACITY, "battery_usable_energy"),
     **_keys(REASON_NOT_CONFIGURED, "battery_owner"),
+    **_keys(
+        REASON_NO_DAY_DATA,
+        "battery_grid_charged_today",
+        "battery_pv_charged_today",
+    ),
     **_keys(REASON_NO_INVESTMENT, "battery_roi"),
     **_keys(REASON_NOT_PLANNED, "campaign_starts_today"),
     **_keys(REASON_NO_DAY_DATA, "actual_load_so_far", "measured_load_so_far"),

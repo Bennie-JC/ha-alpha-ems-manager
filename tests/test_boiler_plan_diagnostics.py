@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -75,7 +76,7 @@ def _fresh_tracker(monkeypatch):
         ({}, "off", "planning_off"),
         (INVALID, "invalid_options", "invalid_options"),
         (ON, "no_temperature_signal", "no_temperature_signal"),
-        (UNREACHABLE, "legionella_unreachable", "legionella_unreachable"),
+        (UNREACHABLE, "active", "no_solve_yet"),  # never unreachable any more
         (SIGNAL, "active", "no_solve_yet"),
     ],
 )
@@ -444,8 +445,6 @@ def test_readback_capability_never_raises_on_a_bare_coordinator() -> None:
 
 def test_other_writer_seen_and_yield_windows_exported_to_the_check() -> None:
     """#4905 AC-4: the check gets a real count; the block shows other_writer_seen."""
-    from datetime import timedelta
-
     from homeassistant.util import dt as dt_util
 
     from custom_components.alpha_ems_manager.diagnostics import (
@@ -476,3 +475,33 @@ def test_other_writer_seen_and_yield_windows_exported_to_the_check() -> None:
         "yield_windows_7d": None,
         "other_writer_seen": None,
     }
+
+
+def test_expected_legionella_energy_appears_in_the_decomposition() -> None:
+    """Learned first, default fallback, on the due-day steps only (AC-3)."""
+    from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+
+    from .test_ems_bridge_boiler import (
+        _DUE_TOMORROW,
+        T0,
+        _legionella_coord,
+    )
+
+    def _parts(extra):
+        coord = _legionella_coord(_DUE_TOMORROW)
+        if extra is not None:
+            coord.ems_learned = LearnedState(
+                extra={r.BOILER_LEGIONELLA_LEARNED_KEY: {"kwh": extra, "cycles": 3}}
+            )
+        inp = r.boiler_from_options(coord, SIGNAL, now=T0)
+        return inp, r.boiler_energy_decomposition(inp, [0.0] * 192, 0.25, steps=192)
+
+    inp, default = _parts(None)
+    assert default["legionella_expected_source"] == "default"
+    assert default["legionella_extra_kwh_el"] == pytest.approx(1.6, abs=1e-3)
+    inp, learned = _parts(3.0)
+    assert learned["legionella_expected_source"] == "learned"
+    assert learned["legionella_extra_kwh_el"] == pytest.approx(3.0, abs=1e-3)
+    due = [i for i, v in enumerate(inp.legionella_expected_kwh) if v > 0]
+    assert due and due == list(range(due[0], due[-1] + 1))
+    assert inp.legionella_by_step is None and not inp.element_steps

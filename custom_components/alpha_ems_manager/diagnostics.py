@@ -186,6 +186,7 @@ from .ems.insight.day_history import decode_row as decode_finance_row
 from .ems.insight.decision_row import SCHEMA as DECISION_ROW_SCHEMA
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.evidence_sections import ev_discharge_quarters
+from .ems.insight.finance_gaps import missing_finance_days
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.hold_settlement import SCHEMA as HOLD_SETTLEMENT_SCHEMA
 from .ems.insight.meter_basis import _counter_delta as counter_delta
@@ -235,6 +236,7 @@ from .ems.optimizer.wear_derivation import (
 )
 from .ems.outage.publisher import numeric_ups_counts
 from .ems.outage.report import export_summary
+from .ems.prices.quarters import quarters_in_day
 from .ems.tariffs.from_options import (
     config_rule_statuses,
     options_from_config,
@@ -572,10 +574,8 @@ _QUARTER_HISTORY_FIELD_NOTES: Final = {
 }
 
 
-def _quarter_window_totals(
-    coordinator: Any, quarters: list[dict[str, Any]]
-) -> dict[str, Any]:
-    """Sum the stored rows and flag whether the planned sum can be one plan."""
+def _quarter_window_totals(quarters: list[dict[str, Any]]) -> dict[str, Any]:
+    """Sum the stored rows; the planned sum is never a plan (rolling first rows)."""
     planned = measured = 0.0
     counted = missing = 0
     for row in quarters:
@@ -589,26 +589,13 @@ def _quarter_window_totals(
         planned += float(p)
         measured += float(m)
         counted += 1
-    capacity = getattr(
-        getattr(coordinator, "config", None), "battery_capacity_kwh", None
-    )
-    flag: bool | None = None
-    reason: str | None = None
-    if (
-        isinstance(capacity, bool)
-        or not isinstance(capacity, (int, float))
-        or not capacity > 0
-    ):
-        reason = "battery_capacity_unknown"
-    else:
-        flag = abs(planned) > float(capacity)
     return {
         "quarters": counted,
         "planned_sum_kwh": round(planned, 3),
         "measured_sum_kwh": round(measured, 3),
         "quarters_without_value": missing,
-        "planned_sum_not_a_plan": flag,
-        "capacity_reason": reason,
+        "planned_sum_not_a_plan": True,
+        "planned_sum_basis": "rolling_first_rows",
     }
 
 
@@ -630,7 +617,7 @@ def _quarter_history_block(coordinator: Any) -> dict[str, Any]:
         "limit": QUARTER_HISTORY_LIMIT,
         "battery_discharge_during_ev_quarters": len(ev_discharge),
         "field_notes": dict(_QUARTER_HISTORY_FIELD_NOTES),
-        "window_totals": _quarter_window_totals(coordinator, quarters),
+        "window_totals": _quarter_window_totals(quarters),
     }
 
 
@@ -2115,6 +2102,19 @@ def _valuation_basis_block() -> dict[str, Any]:
     }
 
 
+def _current_reserve_kwh(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Return the current emergency reserve in kWh, or ``None`` when off/unknown."""
+    try:
+        pct = coordinator._reserve_floor_percent()
+        capacity = coordinator.config.battery_capacity_kwh
+        pct, capacity = float(pct), float(capacity)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if pct <= 0 or capacity <= 0:
+        return None
+    return capacity * pct / 100.0
+
+
 def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the insight block; every source may be absent (then ``None``)."""
     reports = getattr(coordinator, "insight_reports", None)
@@ -2138,6 +2138,7 @@ def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
             if isinstance(stored_record, dict)
             else None
         ),
+        reserve_kwh=_current_reserve_kwh(coordinator),
     )
     block["valuation_basis"] = _valuation_basis_block()
     block["weekly_ledger"] = _weekly_ledger(coordinator)
@@ -2683,6 +2684,11 @@ _LP_SHADOW_KEYS = (
     "cost_difference",
     "energy_without",
     "energy_with",
+    "cost_without_excl_penalty",
+    "cost_with_excl_penalty",
+    "cost_difference_excl_penalty",
+    "penalty_without",
+    "penalty_with",
 )
 
 
@@ -4123,25 +4129,35 @@ def _unsealed_finance_days_detail(coordinator: Any) -> dict[str, Any]:
     return detail
 
 
+_NO_QUARTERS: dict[str, None] = {
+    "quarters": None,
+    "quarters_expected": None,
+    "quarters_missing": None,
+}
+
+
 def _issued_plan_state(coordinator: Any, day: Any) -> dict[str, Any]:
     """What the regret step finds in the stored ``plans`` section of ``day``.
 
     ``state`` is ``present`` (with the count of quarters holding a planned
     battery value), ``no_quarters``, ``no_plans_section``, ``no_evidence_day`` or
-    ``evidence_store_unavailable``. Read-only and total.
+    ``evidence_store_unavailable``. ``quarters_expected`` is the quarters of the
+    local day (96, 92 or 100) and ``quarters_missing`` the quarters without a
+    stored plan value; both are ``None`` when ``quarters`` is ``None``.
+    Read-only and total.
     """
     store = getattr(coordinator, "evidence_store", None)
     if store is None:
-        return {"state": "evidence_store_unavailable", "quarters": None}
+        return {"state": "evidence_store_unavailable", **_NO_QUARTERS}
     try:
         sections = store.get_day(str(day))
     except Exception:
-        return {"state": "evidence_store_unavailable", "quarters": None}
+        return {"state": "evidence_store_unavailable", **_NO_QUARTERS}
     if not isinstance(sections, dict):
-        return {"state": "no_evidence_day", "quarters": None}
+        return {"state": "no_evidence_day", **_NO_QUARTERS}
     plans = sections.get("plans")
     if not isinstance(plans, dict):
-        return {"state": "no_plans_section", "quarters": None}
+        return {"state": "no_plans_section", **_NO_QUARTERS}
     quarters = plans.get("quarters")
     count = (
         sum(
@@ -4154,7 +4170,16 @@ def _issued_plan_state(coordinator: Any, day: Any) -> dict[str, Any]:
         if isinstance(quarters, dict)
         else 0
     )
-    return {"state": "present" if count else "no_quarters", "quarters": count}
+    try:
+        expected: int | None = quarters_in_day(date.fromisoformat(str(day)))
+    except ValueError:
+        expected = None
+    return {
+        "state": "present" if count else "no_quarters",
+        "quarters": count,
+        "quarters_expected": expected,
+        "quarters_missing": None if expected is None else max(0, expected - count),
+    }
 
 
 def _issued_coverage_figures(store: Any, day: Any) -> dict[str, Any]:
@@ -4182,9 +4207,9 @@ def _missing_planned_cost_input(store: Any, day: Any) -> str:
     ``regret_record_absent`` (no stored regret), ``issued_step_failed`` (the
     ``issued`` step has no value and a failure reason), ``split_not_computed``
     (no value, no named failure, split not computed), ``window_mismatch`` (only
-    when the stored failure reason says so) and otherwise ``unknown``. A regret
-    whose ``issued`` step holds a value is ``unknown``: the data cannot say why
-    the row stayed null. Read-only and total.
+    when the stored failure reason says so) and ``row_not_completed`` (the
+    ``issued`` step holds a value but the row stayed null). ``unknown`` only when
+    the store read raises or no rule matches. Read-only and total.
     """
     try:
         regret = (store.get_day(str(day)) or {}).get("regret")
@@ -4196,7 +4221,7 @@ def _missing_planned_cost_input(store: Any, day: Any) -> str:
     step = steps.get("issued") if isinstance(steps, dict) else None
     value = step.get("value") if isinstance(step, dict) else None
     if isinstance(value, int | float) and not isinstance(value, bool):
-        return "unknown"
+        return "row_not_completed"
     failures = regret.get("failure_reasons")
     failure = failures.get("issued") if isinstance(failures, dict) else None
     if failure == "window_mismatch":
@@ -4206,6 +4231,17 @@ def _missing_planned_cost_input(store: Any, day: Any) -> str:
     if regret.get("split") != "computed":
         return "split_not_computed"
     return "unknown"
+
+
+def _issued_failure_reason(store: Any, day: Any) -> str | None:
+    """The stored ``failure_reasons.issued`` string of a day, else ``None``. Total."""
+    try:
+        regret = (store.get_day(str(day)) or {}).get("regret")
+    except Exception:
+        return None
+    failures = regret.get("failure_reasons") if isinstance(regret, dict) else None
+    failure = failures.get("issued") if isinstance(failures, dict) else None
+    return str(failure) if failure else None
 
 
 def _planned_cost_diagnosis(
@@ -4219,8 +4255,10 @@ def _planned_cost_diagnosis(
     step reads and, with the gap-tolerant option on, ``issued_filled_quarters``
     and ``issued_coverage`` of the stored regret (``issued_coverage_below_min``
     is then a possible reason). ``missing_input`` names the missing input of a day
-    without a value (``None`` otherwise) and ``previous_reason`` the reason kept
-    by the repair pass, when present. Read-only; changes no stored figure.
+    without a value (``None`` otherwise), ``issued_failure_reason`` the stored
+    failure reason of the issued step (``None`` when none) and ``previous_reason``
+    the reason kept by the repair pass, when present.
+    Read-only; changes no stored figure.
     """
     per_day: list[dict[str, Any]] = []
     counts: dict[str, int] = {}
@@ -4249,6 +4287,11 @@ def _planned_cost_diagnosis(
                 if value is not None
                 else _missing_planned_cost_input(store, row.get("date"))
             ),
+            "issued_failure_reason": (
+                None
+                if value is not None
+                else _issued_failure_reason(store, row.get("date"))
+            ),
         }
         previous = (
             reasons.get("planned_net_cost_eur_previous")
@@ -4259,24 +4302,6 @@ def _planned_cost_diagnosis(
             entry["previous_reason"] = str(previous)
         per_day.append(entry)
     return per_day, counts
-
-
-def _missing_finance_days(rows: list[Any]) -> list[str]:
-    """ISO dates between the first and last row date that have no row."""
-    days: set[date] = set()
-    for row in rows:
-        try:
-            days.add(date.fromisoformat(str(row.get("date"))))
-        except (AttributeError, TypeError, ValueError):
-            continue
-    if len(days) < 2:
-        return []
-    first, last = min(days), max(days)
-    return [
-        (first + timedelta(days=i)).isoformat()
-        for i in range((last - first).days + 1)
-        if (first + timedelta(days=i)) not in days
-    ]
 
 
 def _utilisation_block(rows: list[Any]) -> dict[str, Any]:
@@ -4340,7 +4365,7 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     block["rows"] = rows
     with contextlib.suppress(Exception):
         block["periods"] = store.period_records()
-    block["missing_days"] = _missing_finance_days(rows)
+    block["missing_days"] = missing_finance_days(rows)
     block["planned_cost_by_day"], block["planned_cost_reason_counts"] = (
         _planned_cost_diagnosis(coordinator, rows)
     )
@@ -4592,6 +4617,31 @@ def _import_check_quarters(sections: Any) -> dict[str, Any]:
     }
 
 
+def _import_independence(entry: dict[str, Any]) -> dict[str, Any]:
+    """Whether the day's difference is an independent check of the row import.
+
+    Independent only when at least one quarter was sampled and at least one
+    quarter has a P1 integral (``grid_net_source == p1_integral``). Otherwise
+    the row import is derived from the P1 counter and the difference is no
+    cross-check. A measurement only; it names no cause.
+    """
+    total = entry.get("quarters_total")
+    sampled = entry.get("quarters_sampled")
+    below = entry.get("quarters_below_coverage")
+    if total is None or sampled is None or below is None:
+        reason: str | None = "no_quarter_history"
+    elif sampled <= 0:
+        reason = "no_sampled_quarters"
+    elif below >= total:
+        reason = "no_p1_integral"
+    else:
+        reason = None
+    return {
+        "independent_check": reason is None,
+        "independent_check_reason": reason,
+    }
+
+
 def _import_counter_delta(
     pairs: Any, name: str, read_failed: bool
 ) -> tuple[float | None, str | None]:
@@ -4665,6 +4715,11 @@ async def _import_energy_check_block(
         except Exception:
             sections = None
         entry.update(_import_check_quarters(sections))
+        entry.update(_import_independence(entry))
+        ev_kwh = entry["ev_kwh"]
+        entry["difference_minus_ev_kwh"] = (
+            None if diff is None or ev_kwh is None else diff - ev_kwh
+        )
         row_export = _import_num(getattr(row, "export_kwh", None))
         export_delta, export_counter_reason = _import_counter_delta(
             pairs, "p1_export", read_failed
@@ -4781,6 +4836,7 @@ def _quarter_history_vs_day_row_block(
 
 CASH_SAVING_QUARTERS_EXPECTED = 96
 CASH_SAVING_MIN_QUARTERS = 92  # shortest (DST) day
+CASH_SAVING_NET_SOURCES = ("p1_integral", "sample_mean", "unknown")
 
 
 def _quarter_cash_cost(quarters: Any) -> tuple[float | None, int, str | None]:
@@ -4817,6 +4873,65 @@ def _quarter_cash_cost(quarters: Any) -> tuple[float | None, int, str | None]:
     return cost, used, None
 
 
+def _quarter_cost_terms(quarters: Any) -> dict[str, Any] | None:
+    """Partial view of the quarter cash cost; None without quarter rows.
+
+    Same per-quarter formula as ``_quarter_cash_cost`` but a quarter without a
+    net or without the price its direction needs is skipped and counted, never
+    a stop. ``by_source`` and ``cost_eur`` cover only the used quarters.
+    """
+    if isinstance(quarters, dict):
+        quarters = list(quarters.values())
+    if not isinstance(quarters, list) or not quarters:
+        return None
+    cost = 0.0
+    used = missing_net = missing_price = estimated = 0
+    by_source: dict[str, dict[str, Any]] = {
+        key: {"quarters": 0, "cost_eur": 0.0} for key in CASH_SAVING_NET_SOURCES
+    }
+    for entry in quarters:
+        entry = entry if isinstance(entry, dict) else {}
+        if entry.get("price_estimated") is True:
+            estimated += 1
+        net = _import_num(entry.get("grid_net_kwh"))
+        if net is None:
+            missing_net += 1
+            continue
+        if net > 0:
+            price = _import_num(entry.get("price"))
+            q_cost = None if price is None else price * net
+        elif net < 0:
+            export_price = _import_num(entry.get("export_price_eur_kwh"))
+            q_cost = None if export_price is None else -export_price * -net
+        else:
+            q_cost = 0.0
+        if q_cost is None:
+            missing_price += 1
+            continue
+        source = entry.get("grid_net_source")
+        key = source if source in CASH_SAVING_NET_SOURCES[:-1] else "unknown"
+        cost += q_cost
+        used += 1
+        by_source[key]["quarters"] += 1
+        by_source[key]["cost_eur"] += q_cost
+    for bucket in by_source.values():
+        bucket["cost_eur"] = round(bucket["cost_eur"], 4)
+    # Per-bucket rounding must not break the sum identity with the rounded
+    # total: put the (sub-0.0002) residual on the bucket with most quarters.
+    residual = round(cost, 4) - sum(b["cost_eur"] for b in by_source.values())
+    if used and residual:
+        main = max(by_source.values(), key=lambda b: b["quarters"])
+        main["cost_eur"] = round(main["cost_eur"] + residual, 4)
+    return {
+        "used": used,
+        "missing_net": missing_net,
+        "missing_price": missing_price,
+        "cost_eur": round(cost, 4),
+        "by_source": by_source,
+        "price_estimated": estimated,
+    }
+
+
 def _cash_saving_reproduction_block(
     coordinator: Any, finance_days: dict[str, Any]
 ) -> dict[str, Any]:
@@ -4836,7 +4951,13 @@ def _cash_saving_reproduction_block(
         "note": (
             "difference_eur = stored minus reproduced; quarter nets net "
             "simultaneous import and export and may be sample means, so a "
-            "difference is reported, not explained; ev_kwh is informational"
+            "difference is reported, not explained; ev_kwh is informational; "
+            "quarters_by_net_source and price_estimated_quarters show how much "
+            "of the quarter cost rests on each candidate cause (used quarters "
+            "only); gap_quarters and netting_quarters are not measurable from "
+            "the quarter rows (null with a reason); the partial_* figures sum "
+            "the usable quarters of a day the strict figure rejects and never "
+            "fill reproduced_cash_saving_eur or difference_eur"
         ),
     }
     try:
@@ -4861,8 +4982,10 @@ def _cash_saving_reproduction_block(
             )
             quarters = history.get("quarters") if isinstance(history, dict) else None
             cost, used, reason = _quarter_cash_cost(quarters)
+            terms = _quarter_cost_terms(quarters)
         except Exception:
             cost, used, reason = None, 0, "quarter_history_unreadable"
+            terms = None
         if reason is None:
             for name, value in (
                 ("cost_without_battery_eur", cost_wo),
@@ -4894,6 +5017,27 @@ def _cash_saving_reproduction_block(
                 "quarters_used": used,
                 "quarters_expected": CASH_SAVING_QUARTERS_EXPECTED,
                 "reason": reason,
+                # Only on a day with a strict cost: the split explains that cost.
+                "quarters_by_net_source": (
+                    terms["by_source"] if terms is not None and reason is None else None
+                ),
+                "price_estimated_quarters": (
+                    terms["price_estimated"]
+                    if terms is not None and reason is None
+                    else None
+                ),
+                "gap_quarters": None,
+                "gap_quarters_reason": "no_gap_marker_in_quarter_rows",
+                "netting_quarters": None,
+                "netting_quarters_reason": "no_import_export_split_in_quarter_rows",
+                "quarters_missing_net": None if terms is None else terms["missing_net"],
+                "quarters_missing_price": (
+                    None if terms is None else terms["missing_price"]
+                ),
+                "partial_quarter_cash_cost_eur": (
+                    None if terms is None else terms["cost_eur"]
+                ),
+                "partial_quarters_used": None if terms is None else terms["used"],
             }
         )
     return block
@@ -4949,6 +5093,16 @@ def _savings_reconciliation_block(
         runtime = getattr(coordinator, "_savings_reconciliation", None)
         block["runtime"] = runtime
         block["status"] = (runtime or {}).get("status", "unavailable")
+        # Why the status is what it is: the runtime reason, else the stored
+        # skip reason, else the check has not run yet.
+        if (runtime or {}).get("status") == "ok":
+            block["status_reason"] = None
+        else:
+            block["status_reason"] = (
+                (runtime or {}).get("reason")
+                or getattr(coordinator, "_savings_reconciliation_skip", None)
+                or "runtime_check_not_run"
+            )
         return block
     except Exception as err:
         return {"rows": [], "reason": f"could not be built: {type(err).__name__}"}
@@ -6420,6 +6574,7 @@ def _backup_reserve_snapshot(writer: Any, now_iso: str | None = None) -> dict[st
         "financial_protects_charge": False,
         "slot_protection": False,
         "day_hold_planned": False,
+        "last_slot_released_no_night_charge": False,
         "financial_plan_slots": FINANCIAL_MAX_WRITES_PER_DAY
         - FINANCIAL_RESTORE_RESERVED_WRITES,
         "write_log_today": [],

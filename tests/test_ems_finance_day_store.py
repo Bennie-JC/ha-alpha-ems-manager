@@ -2696,3 +2696,118 @@ async def test_seal_row_records_deviation_in_learning_journal(
     ]
     assert lines[0]["new_value"]["class"] == "execution_error"
     assert lines[0]["status"] == "shadow"
+
+
+def _month_from_rows(store: FinanceDayStore, month: str) -> dict[str, Any]:
+    rows = [day_history.decode_row(store._days[d]) for d in store.days()]
+    return day_history.build_month_records([r for r in rows if r])[month]
+
+
+async def _late_wear_store(hass: HomeAssistant) -> tuple[FinanceDayStore, date]:
+    """Month record built at seal time from a last-day row with null wear."""
+    store = await _restart(hass)
+    _month_rows(store, 2026, 6, 29)
+    last = date(2026, 6, 30)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(last, store, with_sources=False), last, None, None
+    )
+    assert store.has_month_record("2026-06")
+    return store, last
+
+
+async def test_late_wear_completion_rebuilds_month_and_year(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    store, last = await _late_wear_store(hass)
+    stale = copy.deepcopy(store.period_records())
+    calls: list[str] = []
+    real = store.rebuild_periods
+    store.rebuild_periods = lambda m: calls.append(m) or real(m)
+    late = _fake_coordinator(last, store)
+    assert AlphaEmsCoordinator._complete_finance_wear_fields(late) == 1
+    assert calls == ["2026-06"]  # AC-5: one call, for the changed month only
+    records = store.period_records()
+    month = {k: v for k, v in records["months"]["2026-06"].items() if k != "status"}
+    assert month == _month_from_rows(store, "2026-06")
+    assert records["months"]["2026-06"] != stale["months"]["2026-06"]
+    assert records["years"]["2026"] != stale["years"]["2026"]
+    # AC-2: nothing left to complete, no rebuild
+    calls.clear()
+    assert AlphaEmsCoordinator._complete_finance_wear_fields(late) == 0
+    assert calls == []
+
+
+async def test_late_wear_rebuild_failure_is_a_warning(
+    hass: HomeAssistant, monkeypatch: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    store, last = await _late_wear_store(hass)
+
+    def boom(_m: Any) -> bool:
+        raise RuntimeError("rebuild boom")
+
+    store.rebuild_periods = boom
+    late = _fake_coordinator(last, store)
+    AlphaEmsCoordinator._complete_finance_wear_fields(late)
+    assert "Finance wear completion failed: rebuild boom" in caplog.text
+
+
+async def test_late_planned_cost_rebuilds_only_existing_month_record(
+    hass: HomeAssistant,
+) -> None:
+    store = await _restart(hass)
+    for d in range(1, 31):
+        iso = f"2026-06-{d:02d}"
+        row = _row(iso, float(d))
+        if d == 15:
+            row["planned_net_cost_eur"] = None
+        assert store.put_row(iso, row)
+    store.rebuild_periods("2026-06")
+    before = store.period_records()["months"]["2026-06"]["planned_net_cost_eur"]
+    regret = {"steps": {"issued": {"value": 2.5, "label": "model"}}}
+    coord = SimpleNamespace(
+        finance_day_store=store,
+        evidence_store=SimpleNamespace(get_day=lambda d: {"regret": regret}),
+    )
+    assert missed_mod.apply_planned_cost(coord, "2026-06-15", repair=True)
+    after = store.period_records()["months"]["2026-06"]["planned_net_cost_eur"]
+    assert after == pytest.approx(before + 2.5)
+    month = store.period_records()["months"]["2026-06"]
+    assert {k: v for k, v in month.items() if k != "status"} == _month_from_rows(
+        store, "2026-06"
+    )
+    # open month without a record: the fill happens, no record is created
+    other = await _restart(hass)
+    _month_rows(other, 2026, 7, 3)
+    other._days["2026-07-02"] = store._days["2026-06-15"]
+    assert not other.has_month_record("2026-07")
+    coord.finance_day_store = other
+    missed_mod.apply_planned_cost(coord, "2026-07-02")
+    assert not other.has_month_record("2026-07")
+
+
+async def test_failing_period_refresh_does_not_hide_planned_cost_fill(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = await _restart(hass)
+    row = _row("2026-06-15")
+    row["planned_net_cost_eur"] = None
+    assert store.put_row("2026-06-15", row)
+
+    def boom(_m: str) -> bool:
+        raise RuntimeError("no months")
+
+    store.has_month_record = boom
+    regret = {"steps": {"issued": {"value": 2.5, "label": "model"}}}
+    coord = SimpleNamespace(
+        finance_day_store=store,
+        evidence_store=SimpleNamespace(get_day=lambda d: {"regret": regret}),
+    )
+    assert missed_mod.apply_planned_cost(coord, "2026-06-15") is True
+    assert store.get_row("2026-06-15")["planned_net_cost_eur"] == 2.5
+    assert "Period refresh of 2026-06-15 failed" in caplog.text

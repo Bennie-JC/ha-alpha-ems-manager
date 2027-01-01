@@ -66,6 +66,25 @@ CONTRACT: dict[str, dict[str, object]] = {
         "icon": "mdi:account-switch",
         "entity_category": "diagnostic",
     },
+    # #5484: today's grid- and PV-charged battery energy (estimated).
+    "sensor.alpha_ems_battery_grid_charged_today": {
+        "unique_id_suffix": "battery_grid_charged_today",
+        "name": "Alpha EMS Battery Grid Charged Today",
+        "unit": "kWh",
+        "device_class": "energy",
+        "state_class": None,
+        "icon": "mdi:transmission-tower-import",
+        "entity_category": "diagnostic",
+    },
+    "sensor.alpha_ems_battery_pv_charged_today": {
+        "unique_id_suffix": "battery_pv_charged_today",
+        "name": "Alpha EMS Battery PV Charged Today",
+        "unit": "kWh",
+        "device_class": "energy",
+        "state_class": None,
+        "icon": "mdi:solar-power",
+        "entity_category": "diagnostic",
+    },
     # #780: charge campaigns started today.
     "sensor.alpha_ems_campaign_starts_today": {
         "unique_id_suffix": "campaign_starts_today",
@@ -406,7 +425,8 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # 60 -> 61 with the EV status sensor (#3952), 61 -> 60 without the EV target
     # number (#4264), 60 -> 62 with the net return week and year sensors (#4876),
     # 62 -> 60 without the climate switch and departure time config entities (#5304).
-    assert len(created) == 60
+    # 60 -> 62 with the grid- and PV-charged battery energy sensors (#5484).
+    assert len(created) == 62
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
@@ -473,6 +493,9 @@ BETA_FORTY_TWO_ENTITIES = {
     "sensor.alpha_ems_battery_return",
 }
 PHASE_EIGHT_ENTITIES = {
+    # #5484: today's grid- and PV-charged battery energy.
+    "sensor.alpha_ems_battery_grid_charged_today",
+    "sensor.alpha_ems_battery_pv_charged_today",
     "sensor.alpha_ems_economic_action",
     # #1119: why control is not steering; diagnostic, state is a blocker code.
     "sensor.alpha_ems_steering_status",

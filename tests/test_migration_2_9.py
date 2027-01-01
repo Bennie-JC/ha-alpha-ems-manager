@@ -36,13 +36,17 @@ def _entry(hass, *, minor=8, options=None):
     return entry
 
 
-INVERTER_OPTIONS = {"inverter_ac_max_kw": 10.0, "inverter_model": "SMILE-G3-T10"}
+INVERTER_OPTIONS = {
+    "inverter_ac_max_kw": 10.0,
+    "inverter_model": "SMILE-G3-T10",
+    "boiler_comfort_c": 52.5,  # minor 18: derived from the default band
+}
 
 
 async def test_minor_8_gains_empty_value_origin(hass: HomeAssistant) -> None:
     entry = _entry(hass)
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION == 17
+    assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION == 18
     assert dict(entry.options) == {
         **OPTIONS,
         "value_origin": {},

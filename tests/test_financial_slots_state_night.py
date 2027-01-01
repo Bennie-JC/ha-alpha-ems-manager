@@ -30,6 +30,7 @@ async def _replay(read_snapshot: bool):
         if read_snapshot:
             snap = driver.writer.snapshot()
             assert "financial_plan_slots" in snap
+            assert snap["last_slot_released_no_night_charge"] is False
         states.append(
             (
                 driver.writer.financial_hold_available,

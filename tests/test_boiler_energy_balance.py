@@ -174,55 +174,51 @@ def test_thin_day_is_skipped_and_a_tiny_median_is_floored():
     assert draw == r.BOILER_DRAW_TH_FLOOR_KWH
 
 
-def test_step1_legionella_extra_was_counted_twice():
-    """Result of the proof: the extra on top of the LP heat-up is a double count.
+def test_step1_legionella_extra_is_counted_once_as_expected_load():
+    """The expected cycle energy enters the plan once, as load on the due day.
 
-    The tank heat-up to 60 C is already in the LP (hard target). Adding the
-    1.6 kWh extra to the draw as well made the plan ask for that heat twice.
-    The test rebuilds the old inputs (extra in the draw, element on the whole
-    due day) and shows the plan grows by the extra.
+    There is no LP heat-up to 60 C any more, so the extra is the only carrier of
+    the legionella energy: with it the plan grows by the extra, with extra 0 it
+    equals the plain day.
     """
     last = NOW - timedelta(days=7) + timedelta(hours=8)
     coord = _coord(_days(5, 2.0), last_cycle=last)
     _, inp = r._boiler_build(coord, OPTIONS, N, NOW)
-    once = sum(_plan(inp)) * 0.25
-    due = r._legionella_due_steps(last, NOW, N)
-    old = tuple(
-        d + (r.BOILER_LEGIONELLA_EXTRA_KWH / len(due) if i in due else 0.0)
-        for i, d in enumerate(inp.draw_kwh_th)
+    with_extra = sum(_plan(inp)) * 0.25
+    plain = replace(
+        inp,
+        draw_kwh_th=tuple(
+            d - e
+            for d, e in zip(inp.draw_kwh_th, inp.legionella_expected_kwh, strict=True)
+        ),
+        legionella_expected_kwh=(),
     )
-    twice = (
-        sum(_plan(replace(inp, draw_kwh_th=old, element_steps=frozenset(due)))) * 0.25
-    )
-    assert twice - once >= r.BOILER_LEGIONELLA_EXTRA_KWH - 0.1
-    assert sum(inp.draw_kwh_th) == pytest.approx(
-        r._boiler_daily_draw_th(coord, 45.0, 60.0, 200, NOW)
-    )
+    without = sum(_plan(plain)) * 0.25
+    # Electric kWh: the expected draw is thermal at the planning COP.
+    assert with_extra - without == pytest.approx(r.BOILER_LEGIONELLA_EXTRA_KWH, abs=0.1)
+    assert sum(inp.legionella_expected_kwh) > 0
 
 
-def test_ac2_legionella_day_planned_kwh_matches_the_physical_total():
+def test_ac2_legionella_day_planned_kwh_matches_the_expected_total():
     last = NOW - timedelta(days=7) + timedelta(hours=8)
     coord = _coord(_days(5, 2.0), last_cycle=last)
     runner, inp, _ = _planned(coord)
-    cap = 200 * 4.186 / 3600.0
-    # Measured total of the synthetic day: the normal 2.0 kWh plus the heat-up
-    # from the tank temperature to 60 C on the element (efficiency 1.0).
-    measured = 2.0 + (60.0 - 46.0) * cap
+    # The plain 2.0 kWh of the synthetic day plus the expected cycle energy; no
+    # heat-up to 60 C is planned.
+    expected = 2.0 + r.BOILER_LEGIONELLA_EXTRA_KWH
     planned = runner.last_boiler_plan_summary()["planned_kwh"]
-    assert _within(planned, measured), (planned, measured)
-    assert inp.legionella_by_step is not None
-    assert inp.element_steps
-    assert max(inp.element_steps) < inp.legionella_by_step
+    assert _within(planned, expected), (planned, expected)
+    assert inp.legionella_by_step is None
+    assert not inp.element_steps
 
 
-def test_legionella_guarantee_and_limits_unchanged():
+def test_legionella_limits_unchanged_and_nothing_forced():
     last = NOW - timedelta(days=7) + timedelta(hours=8)
     coord = _coord(_days(5, 2.0), last_cycle=last)
     _, inp, _ = _planned(coord)
-    assert inp.legionella_min_c == 60.0
     assert inp.t_max_c <= 60.0
     assert inp.t_min_c == 45.0
-    assert inp.legionella_by_step is not None
+    assert inp.legionella_by_step is None  # nothing forces 60 C
 
 
 def test_ac3_decomposition_sums_to_planned_and_names_every_component():
