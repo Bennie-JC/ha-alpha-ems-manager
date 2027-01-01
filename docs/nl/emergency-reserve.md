@@ -219,7 +219,10 @@ minstens 0,10 euro en minstens 60 minuten (of een hold die een geplande lading b
 hold die daarom wordt geweigerd, telt één keer per venster mee onder de sleutel
 `hold_last_slot_reserved` van `hold_skips`. Een hold die voor een herstart liep en uit de opslag
 wordt hersteld, wordt in de eerste planronde na de herstart niet door deze regel en niet door de
-minimumvoordeel-regel geweigerd.
+minimumvoordeel-regel geweigerd. Met de geavanceerde optie `release_last_slot_without_night_charge`
+aan (standaard uit) staat het laatste slot ook open voor een hold die niet de moeite waard is als
+er geen netgevoede lading voorligt en geen daglange hold gepland is; het dagbudget blijft 4 en de
+diagnostics-sleutel `last_slot_released_no_night_charge` is dan waar.
 
 ## Privacy
 

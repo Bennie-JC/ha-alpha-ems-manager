@@ -18,6 +18,7 @@ records the covered date range, so a later run only adds dates outside it.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import math
 from datetime import UTC, date, datetime, timedelta
@@ -42,6 +43,7 @@ from ..ems.insight.day_history import (
     decode_row,
     encode_row,
 )
+from ..ems.insight.finance_gaps import missing_finance_days
 from ..ems.insight.meter_basis import _counter_delta
 from ..ems_finance_day_store import EV_REPAIR_MARKER, REPAIR_FLOW_FIELDS, REPAIR_MARKER
 from ..year_stats import _points, read_hourly_statistics
@@ -214,12 +216,34 @@ def build_reconstructed_row(
     return encode_row(row)
 
 
-def candidate_days(
-    store: Any, today: date, backfill_days: int = BACKFILL_DAYS
+def _interior_gap_days(
+    store: Any, today: date, backfill_days: int, tried: dict[str, str]
 ) -> list[date]:
-    """Dates before the first stored row, without a row, outside the marker.
+    """Gap days between the first and last stored row, inside the window.
 
-    With a marker the window starts at its first date, never earlier.
+    A day already tried (and not built) on this local day is left out.
+    """
+    oldest = today - timedelta(days=backfill_days)
+    out = []
+    for iso in missing_finance_days([{"date": d} for d in store.days()]):
+        day = date.fromisoformat(iso)
+        if oldest <= day < today and tried.get(iso) != today.isoformat():
+            out.append(day)
+    return out
+
+
+def candidate_days(
+    store: Any,
+    today: date,
+    backfill_days: int = BACKFILL_DAYS,
+    tried: dict[str, str] | None = None,
+) -> list[date]:
+    """Days without a row to rebuild, oldest first.
+
+    Dates before the first stored row and outside the marker; with a marker the
+    window starts at its first date, never earlier. Interior gap days (between
+    the first and last stored row, within ``backfill_days`` of today) follow,
+    unless ``tried`` says they were already tried on this local day.
     """
     existing = store.days()
     end = min(date.fromisoformat(existing[0]), today) if existing else today
@@ -240,6 +264,8 @@ def candidate_days(
         if covered and covered[0] <= day <= covered[1]:
             continue
         out.append(day)
+    if existing:
+        out.extend(_interior_gap_days(store, today, backfill_days, tried or {}))
     return out
 
 
@@ -392,6 +418,16 @@ def backfill_ledger_rows(coord: Any, ledger_days: Any = None) -> int:
         return 0
 
 
+def _tried_registry(store: Any) -> dict[str, str]:
+    """In-memory ``{gap day: local day of the last failed try}`` on the store."""
+    registry = getattr(store, "_interior_gap_tried", None)
+    if not isinstance(registry, dict):
+        registry = {}
+        with contextlib.suppress(AttributeError):
+            store._interior_gap_tried = registry
+    return registry
+
+
 async def _backfill_missing_rows(coord: Any, now: datetime | None = None) -> int:
     """Write reconstructed rows for days without a row; never raises."""
     try:
@@ -408,7 +444,9 @@ async def _backfill_missing_rows(coord: Any, now: datetime | None = None) -> int
             return 0
         end = now or datetime.now(UTC)
         today = dt_util.as_local(end).date()
-        days = candidate_days(store, today)
+        tried = _tried_registry(store)
+        stored = store.days()
+        days = candidate_days(store, today, tried=tried)
         if not days:
             return 0
         from homeassistant.components.recorder import get_instance
@@ -438,23 +476,37 @@ async def _backfill_missing_rows(coord: Any, now: datetime | None = None) -> int
             _hour_means((price_rows or {}).get(price_entity)) if price_entity else None
         )
         written, months = 0, set()
+        first_stored = stored[0] if stored else None
         for day in days:
-            if store.get_row(day.isoformat()) is not None:
+            iso = day.isoformat()
+            if store.get_row(iso) is not None:
                 continue
             row = build_reconstructed_row(day, series, resets, prices)
-            if row is not None and store.put_row(day.isoformat(), row):
+            if row is not None and store.put_row(iso, row):
                 written += 1
-                months.add(day.isoformat()[:7])
+                months.add(iso[:7])
+            elif first_stored is not None and iso > first_stored:
+                # An interior gap that could not be built stays missing (no
+                # guess) and is not tried again on this local day.
+                tried[iso] = today.isoformat()
         for month in sorted(months):
             store.rebuild_periods(month)
+        # The marker covers only the window before the first stored row.
+        window = [
+            d for d in days if first_stored is None or d.isoformat() < first_stored
+        ]
+        if not window:
+            return written
         marker = store.backfill
         first = (
-            min(days[0].isoformat(), marker["first"]) if marker else days[0].isoformat()
+            min(window[0].isoformat(), marker["first"])
+            if marker
+            else window[0].isoformat()
         )
         last = (
-            max(days[-1].isoformat(), marker["last"])
+            max(window[-1].isoformat(), marker["last"])
             if marker
-            else days[-1].isoformat()
+            else window[-1].isoformat()
         )
         store.set_backfill(str(first), str(last))
         return written

@@ -336,7 +336,7 @@ def test_read_back_mismatch_is_failed_and_not_recorded():
 # --- ownership read-back through the runner ---------------------------------
 
 
-def _ro_cycle(runner, hass, now, *, options=OPTIONS, mode=CONTROL_MODE_ACTIVE):
+def _ro_cycle(runner, hass, now, *, options=OPTIONS, mode=CONTROL_MODE_ACTIVE, kw=2.0):
     coord = SimpleNamespace(
         hass=hass,
         control_mode=mode,
@@ -345,7 +345,7 @@ def _ro_cycle(runner, hass, now, *, options=OPTIONS, mode=CONTROL_MODE_ACTIVE):
     )
     inputs = SimpleNamespace(boiler=SimpleNamespace(t_min_c=45.0, t_max_c=60.0))
     outcome = SimpleNamespace(
-        status="ok", plan=SimpleNamespace(loads={"boiler_buffer": [2.0, 2.0]})
+        status="ok", plan=SimpleNamespace(loads={"boiler_buffer": [kw, kw]})
     )
     asyncio.run(runner._write_boiler(coord, now, inputs, outcome))
 

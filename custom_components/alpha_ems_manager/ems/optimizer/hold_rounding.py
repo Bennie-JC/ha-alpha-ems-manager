@@ -241,6 +241,7 @@ def round_to_hold(
         terminal_eur=terminal_eur,
         spill_penalty_eur=old.spill_penalty_eur,
         penalty_eur=old.penalty_eur,
+        slack_c_by_load=old.slack_c_by_load,
     )
     if old.per_load_eur:
         # Battery share follows the rounded plan only approximately: keep the

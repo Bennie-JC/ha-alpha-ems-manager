@@ -47,9 +47,14 @@ CARD_SCHEMA: dict[str, dict] = {
 }
 
 #: Keys of a conditional-card condition: the legacy ``entity`` form and the
-#: newer ``condition: state`` form both carry ``state`` or ``state_not``.
+#: newer ``condition: state`` form both carry ``state`` or ``state_not``; a
+#: ``condition: numeric_state`` carries ``above`` and/or ``below``. Either form may
+#: read an ``attribute`` instead of the state.
 CONDITION_STATE_KEYS = {"state", "state_not"}
-CONDITION_ALLOWED_KEYS = {"condition", "entity", "state", "state_not"}
+CONDITION_NUMERIC_KEYS = {"above", "below"}
+CONDITION_ALLOWED_KEYS = (
+    {"condition", "entity", "attribute"} | CONDITION_STATE_KEYS | CONDITION_NUMERIC_KEYS
+)
 
 #: Container node types that are not cards (layout); their ``cards`` are walked.
 LAYOUT_TYPES = {"sections", "grid"}

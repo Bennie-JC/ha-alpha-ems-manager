@@ -109,6 +109,15 @@ def test_report_carries_figure_unit_and_both_texts():
     )
 
 
+def test_trading_gain_text_mentions_end_soc():
+    assert "end-of-horizon SoC" in TRADING_GAIN_TEXT_EN
+    assert "not the sum of the plan's charge and discharge rows" in (
+        TRADING_GAIN_TEXT_EN
+    )
+    assert "eind-SoC" in TRADING_GAIN_TEXT_NL
+    assert "niet de som van de laad- en ontlaadrijen" in TRADING_GAIN_TEXT_NL
+
+
 def _outcome(plan, status="ok", fallback=False):
     return SimpleNamespace(plan=plan, status=status, horizon_fallback=fallback)
 

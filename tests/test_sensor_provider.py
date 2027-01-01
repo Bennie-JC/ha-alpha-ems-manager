@@ -437,3 +437,23 @@ def test_one_day_soc_revaluation_alone_may_split_delta_and_saving():
     sensor, delta, insight, *_ = _synthetic_day_figures(0.0, 0.0, -0.3, 1.0, 0.0, 0.0)
     assert delta < 0 < sensor
     assert insight == pytest.approx(sensor)
+
+
+@pytest.mark.parametrize(
+    ("incomplete", "reason"),
+    [(59.0, "no_usable_capacity"), (60.0, "no_day_data")],
+)
+def test_ledger_reason_no_day_data_when_no_minute_was_measured(incomplete, reason):
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.sensor_provider import _ledger_reason
+
+    net = SimpleNamespace(throughput_dc_kwh=0.0)
+    insight = SimpleNamespace(net_today=net, incomplete_minutes_today=incomplete)
+    coordinator = SimpleNamespace(insight=insight)
+    fixed = datetime(2026, 6, 15, 1, 0, 30, tzinfo=UTC)  # 60 whole minutes elapsed
+    with patch(
+        "custom_components.alpha_ems_manager.sensor_provider.dt_util.now",
+        return_value=fixed,
+    ):
+        assert _ledger_reason(coordinator, "ng_equivalent_cycles_today") == reason

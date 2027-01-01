@@ -96,6 +96,7 @@ BASIS_KEYS: dict[str, tuple[str, ...]] = {
         "boiler_power_entity",
         "boiler_t_min_c",
         "boiler_t_max_c",
+        "boiler_comfort_c",
     ),
     "airco": (
         "airco_planning_enabled",

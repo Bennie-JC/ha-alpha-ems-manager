@@ -69,7 +69,10 @@ from ..ems_bridge import (
     snapshot_from_coordinator,
     wear_for_battery,
 )
-from ..ems_finance_day_store import REPAIRABLE_PLANNED_COST_REASONS
+from ..ems_finance_day_store import (
+    OPEN_PLANNED_COST_REASONS,
+    REPAIRABLE_PLANNED_COST_REASONS,
+)
 from ..ems_insight_inputs import (
     MIN_HINDSIGHT_COVERAGE_QUARTERS,
     build_day_inputs,
@@ -347,7 +350,16 @@ def apply_planned_cost(coord: Any, day: date | str, *, repair: bool = False) -> 
         if not isinstance(regret, dict):
             return False
         value, reason = planned_cost_from_regret(regret)
-        return bool(finance.complete_planned_cost(iso, value, reason, repair=repair))
+        changed = bool(finance.complete_planned_cost(iso, value, reason, repair=repair))
+        if changed:
+            try:
+                # A late fill of a closed month: refresh its month and year
+                # record. A failure here never hides the fill.
+                if finance.has_month_record(iso[:7]):
+                    finance.rebuild_periods(iso[:7])
+            except Exception:
+                _LOGGER.warning("Period refresh of %s failed", iso, exc_info=True)
+        return changed
     except Exception:
         _LOGGER.debug("Planned cost of %s not stored", day, exc_info=True)
         return False
@@ -574,6 +586,17 @@ def write_decision_row(coord: Any, day: date | str) -> bool:
         return False
 
 
+def finance_row_needs_completion(row: dict[str, Any]) -> bool:
+    """Whether a sealed row has an open evaluation field or planned cost."""
+    if any(row.get(name) is None for name, _key in EVALUATION_FIELDS):
+        return True
+    reasons = row.get("reasons")
+    reason = reasons.get("planned_net_cost_eur") if isinstance(reasons, dict) else None
+    return (
+        row.get("planned_net_cost_eur") is None and reason in OPEN_PLANNED_COST_REASONS
+    )
+
+
 def complete_open_finance_rows(coord: Any) -> int:
     """Complete every sealed finance row with open evaluation figures (never raises)."""
     done = 0
@@ -582,9 +605,9 @@ def complete_open_finance_rows(coord: Any) -> int:
         if finance is None:
             return 0
         for row in finance.rows():
-            if any(
-                row.get(name) is None for name, _key in EVALUATION_FIELDS
-            ) and complete_finance_row(coord, str(row.get("date") or "")):
+            if finance_row_needs_completion(row) and complete_finance_row(
+                coord, str(row.get("date") or "")
+            ):
                 done += 1
             write_decision_row(coord, str(row.get("date") or ""))
     except Exception:

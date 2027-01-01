@@ -423,8 +423,10 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_active_strategy",
         "sensor.alpha_ems_base_load_so_far",  # #1018, #1176
         "sensor.alpha_ems_battery_efficiency",  # #1138
+        "sensor.alpha_ems_battery_grid_charged_today",  # #5484
         "sensor.alpha_ems_battery_owner",
         "sensor.alpha_ems_battery_power",  # #553
+        "sensor.alpha_ems_battery_pv_charged_today",  # #5484
         "sensor.alpha_ems_battery_return",
         "sensor.alpha_ems_battery_soc",  # #553
         "sensor.alpha_ems_battery_throughput",  # #556

@@ -52,6 +52,7 @@ from custom_components.alpha_ems_manager.ems_runtime.registry_notice import (
 )
 from custom_components.alpha_ems_manager.option_provenance import VALUE_ORIGIN_KEY
 
+from .tariff_clock import pinned_2026_clock  # noqa: F401
 from .test_options_form_serialisation import (
     NAVIGATION_STEPS,
     REDIRECTS,
@@ -60,6 +61,8 @@ from .test_options_form_serialisation import (
     _open,
     _serialise,
 )
+
+pytestmark = pytest.mark.usefixtures("pinned_2026_clock")
 
 #: Shapes of the synthetic entry the walk runs for (both exist in ``SHAPES``).
 WALK_SHAPES = ("frank_none", "two_frank_unstored")

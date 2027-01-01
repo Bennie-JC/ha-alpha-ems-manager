@@ -34,6 +34,8 @@ def test_all_none_when_nothing_is_known() -> None:
         "saving_vs_baseline_eur",
         "realised_end_soc_kwh",
         "baseline_end_soc_kwh",
+        "baseline_reserve_respected",
+        "baseline_end_soc_below_reserve_kwh",
     ):
         assert out["comparison"][key] is None
     assert out["forecast_quality"]["n"] is None
@@ -273,6 +275,68 @@ def test_comparison_settles_the_stored_day_in_euros() -> None:
     assert out["labels"]["saving_vs_baseline_eur"] == "derived"
     assert out["reason"] is None
     json.dumps(out)
+
+
+def _baseline_record(soc: float | None) -> dict:
+    record = {**_SETTLED}
+    record["end_soc_kwh"] = (
+        {"baseline": {"value": soc, "label": "model"}} if soc is not None else {}
+    )
+    return record
+
+
+def test_comparison_baseline_below_reserve() -> None:
+    out = insight_report(
+        None,
+        None,
+        None,
+        stored_day="d",
+        stored_record=_baseline_record(2.5),
+        reserve_kwh=9.1,
+    )["comparison"]
+    assert out["baseline_reserve_respected"] is False
+    assert out["baseline_end_soc_below_reserve_kwh"] == 6.6
+    assert "baseline_reserve_is_current_reserve" in out["flags"]
+    assert out["labels"]["baseline_reserve_respected"] == "model"
+    assert out["labels"]["baseline_end_soc_below_reserve_kwh"] == "model"
+
+
+def test_comparison_baseline_at_or_above_reserve() -> None:
+    for soc in (9.1, 12.0):
+        out = insight_report(
+            None,
+            None,
+            None,
+            stored_day="d",
+            stored_record=_baseline_record(soc),
+            reserve_kwh=9.1,
+        )["comparison"]
+        assert out["baseline_reserve_respected"] is True
+        assert out["baseline_end_soc_below_reserve_kwh"] == 0.0
+
+
+def test_comparison_baseline_reserve_unknown_is_none() -> None:
+    base = insight_report(None, None, None, stored_day="d", stored_record=_SETTLED)
+    no_reserve = base["comparison"]
+    assert no_reserve["baseline_reserve_respected"] is None
+    assert no_reserve["baseline_end_soc_below_reserve_kwh"] is None
+    assert "baseline_reserve_is_current_reserve" not in no_reserve["flags"]
+    no_soc = insight_report(
+        None,
+        None,
+        None,
+        stored_day="d",
+        stored_record=_baseline_record(None),
+        reserve_kwh=9.1,
+    )["comparison"]
+    assert no_soc["baseline_reserve_respected"] is None
+    assert no_soc["baseline_end_soc_below_reserve_kwh"] is None
+    # Figures and reason are identical with and without the reserve.
+    with_reserve = insight_report(
+        None, None, None, stored_day="d", stored_record=_SETTLED, reserve_kwh=9.1
+    )["comparison"]
+    for key in ("baseline_cost_eur", "saving_vs_baseline_eur", "reason"):
+        assert with_reserve[key] == no_reserve[key]
 
 
 def test_comparison_saving_is_model_labelled_when_an_input_is() -> None:

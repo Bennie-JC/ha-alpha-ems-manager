@@ -458,6 +458,7 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "financial_protects_charge",
         "slot_protection",
         "day_hold_planned",
+        "last_slot_released_no_night_charge",
         "financial_plan_slots",
         "write_log_today",
         "financial_write_summary",

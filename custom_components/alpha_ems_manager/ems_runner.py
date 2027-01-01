@@ -50,6 +50,7 @@ from .const import (
     BOILER_DRAW_MIN_DAY_COVERAGE,
     BOILER_DRAW_TH_CAP_KWH,
     BOILER_DRAW_TH_FLOOR_KWH,
+    BOILER_EFFICIENT_BAND_C,
     BOILER_ELEMENT_EFFICIENCY,
     BOILER_HEAT_KWH_EL_PER_K_MAX,
     BOILER_HEAT_KWH_EL_PER_K_MIN,
@@ -164,10 +165,9 @@ from .easee_write import (
     record_shadow_readback,
 )
 from .ems.assets.boiler_buffer import WATER_KWH_PER_L_K, step_temperature
+from .ems.assets.boiler_comfort import derive_comfort_c, resolve_boiler_comfort
 from .ems.assets.boiler_legionella import (
     LegionellaTracker,
-    earliest_reachable_step,
-    legionella_by_step,
     next_cycle_due,
     window_dates,
     window_planned_by_ems,
@@ -284,8 +284,19 @@ from .ems.execution.translate import (
     suppress_charge_rows_near_full,
 )
 from .ems.forecast.backtest import base_error_spread, build_days
-from .ems.forecast.boiler_draw_profile import BoilerDrawProfile, build_draw_profile
+from .ems.forecast.boiler_draw_profile import (
+    BoilerDrawProfile,
+    apply_band_correction,
+    build_draw_profile,
+)
+from .ems.forecast.boiler_draw_profile import (
+    day_type_of as draw_day_type_of,
+)
+from .ems.forecast.boiler_error_feedback import (
+    compute_correction as boiler_error_correction,
+)
 from .ems.forecast.boiler_temp_filter import BoilerTempFilter
+from .ems.forecast.boiler_thermal import apply_heat_correction, band_cop
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_demand_resolve import (
     SOURCE_LEARNED,
@@ -819,7 +830,8 @@ def _boiler_draw_detail(
         boiler.get("confidence"),
     )
     kwh_el, source, days = resolved.value, resolved.source, 0
-    cop_ref = cop_heating(BOILER_AMBIENT_C, DEFAULT_COP_HEATING)
+    t_amb = boiler_ambient_c(coordinator)
+    cop_ref = cop_heating(t_amb, DEFAULT_COP_HEATING)
     if source not in (SOURCE_OVERRIDE, SOURCE_LEARNED):
         measured = _measured_boiler_day_kwh(coordinator, now or dt_util.utcnow())
         if not measured:
@@ -834,11 +846,7 @@ def _boiler_draw_detail(
             factor, conversion = lp_factor, "lp_consistent"
     t_ref = (t_min + t_max) / 2
     loss_th_day = (
-        BOILER_LOSS_PER_STEP
-        * (t_ref - BOILER_AMBIENT_C)
-        * volume
-        * WATER_KWH_PER_L_K
-        * 96
+        BOILER_LOSS_PER_STEP * (t_ref - t_amb) * volume * WATER_KWH_PER_L_K * 96
     )
     draw = max(
         BOILER_DRAW_TH_FLOOR_KWH,
@@ -987,6 +995,74 @@ def _learned_boiler_thermal(coordinator: Any) -> tuple[float | None, float | Non
     )
 
 
+def _boiler_comfort_target(
+    options: Mapping[str, Any], t_min: float, t_max: float
+) -> float | None:
+    """Explicit comfort target for the LP, or ``None`` for the plain band.
+
+    The derived default (midpoint of min and max), an invalid value or a
+    comfort outside the planned band gives ``None``: the plan is then exactly
+    the pre-comfort plan.
+    """
+    resolved = resolve_boiler_comfort(options)
+    if resolved.error is not None:
+        return None
+    comfort = resolved.comfort_c
+    if abs(comfort - derive_comfort_c(resolved.min_c, resolved.max_c)) < 1e-9:
+        return None
+    if not t_min <= comfort <= t_max:
+        return None
+    return comfort
+
+
+def boiler_ambient_c(coordinator: Any) -> float:
+    """Ambient temperature around the tank (degrees C), the one source for the runner.
+
+    A sensed or configured ``coordinator.boiler_ambient_c`` wins when it is a
+    finite number within [-30, 45]; anything else (missing, bool, NaN, out of
+    range) falls back to ``BOILER_AMBIENT_C``.
+    """
+    value = getattr(coordinator, "boiler_ambient_c", None)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return BOILER_AMBIENT_C
+    if not math.isfinite(value) or not -30.0 <= value <= 45.0:
+        return BOILER_AMBIENT_C
+    return float(value)
+
+
+def _band_cop_by_step(
+    coordinator: Any,
+    volume: float,
+    t_min: float,
+    t_max: float,
+    t_amb: float,
+    horizon_steps: int,
+) -> tuple[float, ...] | None:
+    """Effective COP per step from the learned band heat-up data, else ``None``.
+
+    The band of the planning reference water temperature (midpoint of the band)
+    is used: ``high`` at or above ``BOILER_EFFICIENT_BAND_C``, else ``low``.
+    Needs a confident value for that band; without it the plan keeps the
+    ambient COP (``None``). The COP is simulated-research based, so
+    ``band_cop`` keeps conservative bounds.
+    """
+    extra = getattr(getattr(coordinator, "ems_learned", None), "extra", None)
+    entry = extra.get(BOILER_HEATUP_BANDS_KEY) if isinstance(extra, dict) else None
+    if not isinstance(entry, dict):
+        return None
+    name = "high" if (t_min + t_max) / 2 >= BOILER_EFFICIENT_BAND_C else "low"
+    band = entry.get(name)
+    if not isinstance(band, dict):
+        return None
+    value, conf = _num(band.get("heat_kwh_el_per_k")), _num(band.get("confidence"))
+    if value is None or value <= 0 or conf is None:
+        return None
+    if conf < BOILER_ABOVE_BAND_MIN_CONFIDENCE:
+        return None
+    cop = band_cop(value, volume, cop_heating(t_amb, DEFAULT_COP_HEATING))
+    return (cop,) * horizon_steps
+
+
 def _learned_above_band_factor(coordinator: Any) -> float | None:
     """Learned extra electricity share per K above the band, else ``None``.
 
@@ -1012,6 +1088,11 @@ def _learned_above_band_factor(coordinator: Any) -> float | None:
 
 
 _last_draw_summary: dict[str, Any] = {}
+#: One sample date per day type (a Monday and a Saturday) for typed profiles.
+_DAY_TYPE_SAMPLES = {
+    "workday": date(2000, 1, 3),
+    "weekend": date(2000, 1, 1),
+}
 #: Local days of boiler energy decomposition kept in memory.
 BOILER_DECOMPOSITION_DAYS = 8
 
@@ -1023,31 +1104,98 @@ def _local_slot(now: datetime) -> int:
 
 def _boiler_draw_profile(
     coordinator: Any, daily_draw: float, now: datetime
-) -> BoilerDrawProfile:
-    """Learned per-quarter draw, flat on any failure; records a summary."""
+) -> tuple[BoilerDrawProfile, dict[str, BoilerDrawProfile]]:
+    """Learned per-quarter draw, flat on any failure; records a summary.
+
+    Returns the profile of the day ``now`` falls on and a profile per day type
+    (workday, weekend), so a horizon that crosses midnight picks the type per
+    step. Each typed profile falls back to the pooled one on thin history.
+    """
     tz = dt_util.DEFAULT_TIME_ZONE
+    today = now.astimezone(tz).date()
     try:
-        profile = build_draw_profile(
-            learned_days(coordinator, before=now.astimezone(tz).date()),
-            daily_draw,
-            window_dates(getattr(_tracker(coordinator), "windows", None), tz),
-        )
+        days = list(learned_days(coordinator, before=today))
+        skip = window_dates(getattr(_tracker(coordinator), "windows", None), tz)
+        by_type = {
+            kind: build_draw_profile(days, daily_draw, skip, plan_day=sample)
+            for kind, sample in _DAY_TYPE_SAMPLES.items()
+        }
+        profile = by_type[draw_day_type_of(today)]
     except Exception:
         _LOGGER.debug("Boiler draw profile failed", exc_info=True)
         profile = build_draw_profile((), daily_draw)
+        by_type = dict.fromkeys(_DAY_TYPE_SAMPLES, profile)
     _last_draw_summary.clear()
     _last_draw_summary.update(
         source=profile.source,
         days_used=profile.days_used,
+        day_type=profile.day_type,
         daily_draw_kwh_th=round(sum(profile.draw), 3),
         peak_quarter_kwh_th=round(max(profile.draw), 4),
     )
-    return profile
+    return profile, by_type
+
+
+def _boiler_step_draw(
+    by_type: Mapping[str, BoilerDrawProfile], now: datetime, steps: int
+) -> list[float]:
+    """Draw per quarter step, the day type taken from each step's local date."""
+    tz = dt_util.DEFAULT_TIME_ZONE
+    start = now.astimezone(tz)
+    slot0 = _local_slot(now)
+    out: list[float] = []
+    for i in range(steps):
+        kind = draw_day_type_of((start + timedelta(minutes=15 * i)).date())
+        draw = by_type[kind].draw
+        out.append(draw[(slot0 + i) % len(draw)])
+    return out
+
+
+#: Mode: shadow. The plan-error correction is computed and reported in the
+#: boiler plan diagnostics, but the planner keeps the uncorrected draw profile
+#: and heat-up rate until this is switched on.
+BOILER_ERROR_FEEDBACK_APPLY = False
+
+
+def _boiler_error_feedback(
+    coordinator: Any,
+    by_type: dict[str, BoilerDrawProfile],
+    learned_heat: float | None,
+) -> tuple[dict[str, BoilerDrawProfile], float | None]:
+    """Draw profiles and heat-up rate after the damped plan-error correction.
+
+    The correction comes from the stored plan-error days (zero with too few
+    samples) and is recorded in the draw summary. Shadow mode returns the
+    inputs unchanged. The day type stays per step: each typed profile gets the
+    correction of its own type. Never raises.
+    """
+    try:
+        store = getattr(coordinator, "boiler_plan_error_store", None)
+        corr = boiler_error_correction(getattr(store, "days", None))
+    except Exception:
+        _LOGGER.debug("Boiler error feedback failed", exc_info=True)
+        return by_type, learned_heat
+    apply = BOILER_ERROR_FEEDBACK_APPLY is True
+    _last_draw_summary["error_feedback"] = corr.summary() | {
+        "mode": "applied" if apply else "shadow",
+        "applied": apply,
+    }
+    if not apply:
+        return by_type, learned_heat
+    fixed = {
+        kind: apply_band_correction(profile, corr.draw.get(kind, ()))
+        for kind, profile in by_type.items()
+    }
+    return fixed, apply_heat_correction(learned_heat, corr.heat)
 
 
 def boiler_draw_profile_summary() -> dict[str, Any]:
     """Copy of the last draw profile summary (source learned or flat)."""
     return dict(_last_draw_summary) if _last_draw_summary else {"source": None}
+
+
+#: Plan steps (2 h) with the upper band released while a legionella run is open.
+BOILER_LEGIONELLA_RELEASE_STEPS = 8
 
 
 def _boiler_build(
@@ -1094,7 +1242,6 @@ def _boiler_build(
         or t_min is None
         or t_max is None
         or t_min > t_max
-        or t_max < BOILER_LEGIONELLA_MIN_C
     ):
         if not _boiler_invalid_logged:
             _boiler_invalid_logged = True
@@ -1121,7 +1268,7 @@ def _boiler_build(
     # due day. The reachability check sees the same draw as the LP.
     detail = _boiler_draw_detail(coordinator, t_min, t_max, volume, now)
     daily_draw = detail.draw_th
-    profile = _boiler_draw_profile(coordinator, daily_draw, now)
+    _profile, profiles_by_type = _boiler_draw_profile(coordinator, daily_draw, now)
     _last_draw_summary.update(
         basis=detail.source,
         basis_days=detail.days,
@@ -1132,83 +1279,46 @@ def _boiler_build(
         conversion_factor=detail.factor,
         conversion_loss_th_day=detail.loss_th_day,
     )
-    slot0 = _local_slot(now)
-    full = [
-        profile.draw[(slot0 + i) % len(profile.draw)]
-        for i in range(horizon_steps + BOILER_LEGIONELLA_CHECK_STEPS)
-    ]
+    learned_heat, learned_loss = _learned_boiler_thermal(coordinator)
+    profiles_by_type, learned_heat = _boiler_error_feedback(
+        coordinator, profiles_by_type, learned_heat
+    )
+    full = _boiler_step_draw(
+        profiles_by_type, now, horizon_steps + BOILER_LEGIONELLA_CHECK_STEPS
+    )
     draw = full[:horizon_steps]
     due_steps = _legionella_due_steps(
         _tracker(coordinator).last_cycle, now, horizon_steps
     )
-    # The legionella energy is counted once, as the LP heat-up of the tank to
-    # 60 C on the element (efficiency 1.0). It is not added to the draw as
-    # well: that counted the same heat twice (issue #4420).
-    check_draw = (draw + full[horizon_steps:])[:BOILER_LEGIONELLA_CHECK_STEPS]
-    learned_heat, learned_loss = _learned_boiler_thermal(coordinator)
     loss_per_step = BOILER_LOSS_PER_STEP if learned_loss is None else learned_loss
+    t_amb = boiler_ambient_c(coordinator)
+    cop_steps = _band_cop_by_step(
+        coordinator, volume, t_min, t_max, t_amb, horizon_steps
+    )
+
+    # The boiler runs its own legionella cycle: the EMS plans no heat-up to 60 C
+    # and no element steps. The learned (else default) extra energy of the
+    # predicted cycle is only expected load on the due day, spread over its
+    # steps, without a temperature constraint.
     configured_power = power
     power = boiler_effective_power_kw(coordinator, configured_power)
-
-    # Element steps for the reachability check: the due day, or (overdue or
-    # unknown last cycle: the rule step is 1) every step up to the deadline.
-    due = next_cycle_due(_tracker(coordinator).last_cycle)
-    overdue = len(due_steps) == 0 and (due is None or due <= now)
-    check_element: Collection[int] = (
-        due_steps if not overdue else range(BOILER_LEGIONELLA_CHECK_STEPS)
-    )
-
-    def _reachable(power_kw: float) -> int | None:
-        return earliest_reachable_step(
-            start_temp_c=start,
-            target_c=BOILER_LEGIONELLA_MIN_C,
-            step_hours=STEP_H,
-            power_max_kw=power_kw,
-            volume_l=volume,
-            loss_per_step=loss_per_step,
-            t_amb_c=(BOILER_AMBIENT_C,) * BOILER_LEGIONELLA_CHECK_STEPS,
-            draw_kwh_th=check_draw,
-            element_steps=check_element,
-        )
-
-    reachable = _reachable(power)
-    if reachable is None and power != configured_power:
-        # The measured peak must never switch planning off: fall back.
-        power = configured_power
-        reachable = _reachable(power)
-        if note:
-            _note_peak_cap_dropped(coordinator, True)
-    elif note:
+    if note:
         _note_peak_cap_dropped(coordinator, False)
-    if reachable is None:
-        return BOILER_STATE_LEGIONELLA_UNREACHABLE, None
-    by_step = legionella_by_step(
-        _tracker(coordinator).last_cycle, now, STEP_H * 60, reachable, horizon_steps
-    )
-    # Efficiency per step: the legionella heat-up steps (the due day up to the
-    # deadline step) run on the resistive element, efficiency 1.0, never the
-    # heat-pump COP; every other step keeps the learned rate or the COP.
-    element_steps = (
-        frozenset(i for i in due_steps if by_step is None or i < by_step)
-        if len(due_steps) > 0
-        else frozenset(range(by_step))
-        if overdue and by_step is not None
-        else frozenset()
-    )
-    # Legionella steps (the due day and every step up to the deadline, which
-    # the hard target needs at full power) keep the effective maximum (the
-    # configured one, or the lower measured element peak); every other step is
-    # bounded by the learned heat-pump level.
+    expected = [0.0] * horizon_steps
+    if len(due_steps) > 0:
+        # Electric kWh -> thermal draw at the planning COP, so the LP counts
+        # exactly the expected electric energy on those steps.
+        cop_ref = cop_heating(t_amb, DEFAULT_COP_HEATING)
+        share = legionella_extra_kwh(coordinator) * cop_ref / len(due_steps)
+        for i in due_steps:
+            expected[i] = share
+    draw = [d + e for d, e in zip(draw, expected, strict=True)]
     hp_kw = _learned_heat_pump_kw(coordinator)
     by_power = (
         None
         if hp_kw is None and power == configured_power
         else tuple(
-            power
-            if i in due_steps or (by_step is not None and i < by_step)
-            else power
-            if hp_kw is None
-            else min(power, hp_kw)
+            power if hp_kw is None or i in due_steps else min(power, hp_kw)
             for i in range(horizon_steps)
         )
     )
@@ -1219,14 +1329,24 @@ def _boiler_build(
         t_max_c=t_max,
         start_temp_c=start,
         loss_per_step=loss_per_step,
-        t_amb_c=(BOILER_AMBIENT_C,) * horizon_steps,
+        t_amb_c=(t_amb,) * horizon_steps,
+        cop_by_step=cop_steps,
         draw_kwh_th=tuple(draw),
         legionella_min_c=BOILER_LEGIONELLA_MIN_C,
-        legionella_by_step=by_step,
+        legionella_by_step=None,
         power_max_kw_by_step=by_power,
         heat_kwh_el_per_k=learned_heat,
         above_band_factor=_learned_above_band_factor(coordinator),
-        element_steps=element_steps,
+        t_comfort_c=_boiler_comfort_target(options, t_min, t_max),
+        legionella_expected_kwh=tuple(expected) if len(due_steps) > 0 else (),
+        legionella_expected_source=(
+            "default" if learned_legionella_kwh(coordinator) is None else "learned"
+        ),
+        band_release_steps=(
+            min(BOILER_LEGIONELLA_RELEASE_STEPS, horizon_steps)
+            if _tracker(coordinator).run_open is True
+            else 0
+        ),
     )
 
 
@@ -1251,6 +1371,7 @@ def boiler_energy_decomposition(
         cap = inputs.volume_l * WATER_KWH_PER_L_K
         temp = inputs.start_temp_c
         draw_el = loss_el = extra = planned = element = 0.0
+        expected = tuple(getattr(inputs, "legionella_expected_kwh", ()) or ())
         for k in range(n):
             power = max(0.0, float(kw[k]))
             cold = step_temperature(inputs, k, temp, 0.0, step_h)
@@ -1259,7 +1380,9 @@ def boiler_energy_decomposition(
             nxt = step_temperature(inputs, k, temp, power, step_h)
             loss = inputs.loss_per_step * (temp - inputs.t_amb_c[k]) * cap
             if eff > 1e-9:
-                draw_el += inputs.draw_kwh_th[k] / eff
+                exp_k = expected[k] if k < len(expected) else 0.0
+                draw_el += (inputs.draw_kwh_th[k] - exp_k) / eff
+                extra += exp_k / eff
                 loss_el += loss / eff
                 if k in inputs.element_steps:
                     extra += (nxt - temp) * cap / eff
@@ -1278,6 +1401,9 @@ def boiler_energy_decomposition(
             "element_kwh_el": round(element, 3),
             "heat_pump_kwh_el": round(planned - element, 3),
             "legionella_efficiency": BOILER_ELEMENT_EFFICIENCY,
+            "legionella_expected_source": getattr(
+                inputs, "legionella_expected_source", None
+            ),
         }
     except Exception:
         _LOGGER.debug("Boiler energy decomposition failed", exc_info=True)
@@ -3831,6 +3957,7 @@ def snapshot_from_refresh(
         ),
         grid_margin_single_count=getattr(cfg, "grid_margin_single_count", False)
         is True,
+        pv_charge_surplus_only=getattr(cfg, "pv_charge_surplus_only", False) is True,
         export_uncertainty_cap_eur_per_kwh=getattr(
             cfg, "export_uncertainty_cap_eur_per_kwh", 0.0
         ),
@@ -4264,11 +4391,32 @@ def _plan_energy(plan: Any) -> dict[str, float]:
     }
 
 
+def _plan_penalty(plan: Any) -> float | None:
+    """Comfort-slack penalty (EUR) inside a plan's objective, else ``None``."""
+    if plan is None:
+        return None
+    value = getattr(getattr(plan, "breakdown", None), "penalty_eur", None)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if math.isfinite(value) else None
+
+
+def _excl_penalty(cost: Any, penalty: float | None) -> float | None:
+    if cost is None or penalty is None:
+        return None
+    return float(cost) - penalty
+
+
 def _lp_shadow_record(shadow: Any, baseline: Any) -> dict[str, Any]:
     """The ``write_feasibility.lp_shadow`` block of one shadow pre-pass."""
     second = shadow.second_plan
     with_cost = shadow.cost_with if second is not None else None
     without = shadow.cost_without
+    penalty_without = _plan_penalty(baseline)
+    penalty_with = _plan_penalty(second) if with_cost is not None else None
+    excl_without = _excl_penalty(without, penalty_without)
+    excl_with = _excl_penalty(with_cost, penalty_with)
     return {
         "solves": shadow.solves,
         "forbidden_hold_quarters": shadow.forbidden_hold_quarters,
@@ -4281,6 +4429,15 @@ def _lp_shadow_record(shadow: Any, baseline: Any) -> dict[str, Any]:
         ),
         "energy_without": _plan_energy(baseline),
         "energy_with": _plan_energy(second) if with_cost is not None else None,
+        "cost_without_excl_penalty": excl_without,
+        "cost_with_excl_penalty": excl_with,
+        "cost_difference_excl_penalty": (
+            excl_with - excl_without
+            if excl_with is not None and excl_without is not None
+            else None
+        ),
+        "penalty_without": penalty_without,
+        "penalty_with": penalty_with,
     }
 
 
@@ -8003,7 +8160,11 @@ class ShadowRunner:
             _LOGGER.debug("EV write failed", exc_info=True)
 
     def _boiler_intent_for(
-        self, now: datetime, outcome: Any, inputs: Any
+        self,
+        now: datetime,
+        outcome: Any,
+        inputs: Any,
+        comfort_c: float | None = None,
     ) -> BoilerIntent | None:
         """Intent for this quarter from the fresh plan's boiler row, or None."""
         boiler = getattr(inputs, "boiler", None)
@@ -8023,6 +8184,7 @@ class ShadowRunner:
             now=now,
             low_c=boiler.t_min_c,
             high_c=boiler.t_max_c,
+            comfort_c=comfort_c,
         )
         self._boiler_intent = intent
         return intent
@@ -8057,7 +8219,16 @@ class ShadowRunner:
             if boiler is None:
                 return
             intent = (
-                None if fallback_only else self._boiler_intent_for(now, outcome, inputs)
+                None
+                if fallback_only
+                else self._boiler_intent_for(
+                    now,
+                    outcome,
+                    inputs,
+                    _boiler_comfort_target(
+                        ev_options(coordinator), boiler.t_min_c, boiler.t_max_c
+                    ),
+                )
             )
             self._boiler_base_c = boiler.t_min_c
             guard = self.input_guard
@@ -8115,6 +8286,7 @@ class ShadowRunner:
                 now=now,
                 base_c=boiler.t_min_c,
                 violations=(),
+                legionella_run=_tracker(coordinator).run_open,
             )
         except Exception:
             _LOGGER.debug("Boiler write failed", exc_info=True)

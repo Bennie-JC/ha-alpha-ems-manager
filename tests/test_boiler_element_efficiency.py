@@ -66,18 +66,6 @@ def _build(last_cycle, monkeypatch=None, extra=None, start="47.0"):
     return inp
 
 
-def _spy(monkeypatch):
-    calls = []
-    real = r.earliest_reachable_step
-
-    def wrapper(**kw):
-        calls.append(kw)
-        return real(**kw)
-
-    monkeypatch.setattr(r, "earliest_reachable_step", wrapper)
-    return calls
-
-
 DUE_IN_HORIZON = T0 - timedelta(days=7) + timedelta(hours=12)
 OVERDUE = T0 - timedelta(days=10)
 
@@ -125,45 +113,38 @@ def _solve(inp):
     return raw, load
 
 
-def test_due_day_element_steps_equal_due_steps_and_mask_is_passed(monkeypatch):
-    calls = _spy(monkeypatch)
+def test_due_day_plans_no_element_steps_and_no_reachability_check(monkeypatch):
+    # The boiler runs its own cycle: no element steps, no forced bound, and the
+    # reachability search is no longer part of the runner.
+    assert not hasattr(r, "earliest_reachable_step")
     inp = _build(DUE_IN_HORIZON)
-    due = r._legionella_due_steps(DUE_IN_HORIZON, T0, N)
-    assert len(due) > 0
-    by = inp.legionella_by_step
-    # Element efficiency (1.0) only on the heat-up steps up to the deadline;
-    # the rest of the due day heats at the normal factor.
-    assert inp.element_steps == frozenset(i for i in due if i < by)
-    assert all(i not in inp.element_steps for i in range(due[0]))
-    assert calls and all(set(c["element_steps"]) == set(due) for c in calls)
+    assert len(r._legionella_due_steps(DUE_IN_HORIZON, T0, N)) > 0
+    assert inp.element_steps == frozenset()
+    assert inp.legionella_by_step is None
 
 
-def test_due_day_extra_energy_is_not_added_to_the_draw(monkeypatch):
-    calls = _spy(monkeypatch)
+def test_due_day_extra_energy_is_expected_load_on_the_due_steps(monkeypatch):
     with_run = _build(DUE_IN_HORIZON, monkeypatch, extra=1.6)
     no_run = _build(DUE_IN_HORIZON, monkeypatch, extra=0.0)
-    # Issue #4420: the heat-up to 60 C is the LP's; counting the extra in the
-    # draw as well was a double count. Draw and reachability draw are equal.
-    assert with_run.draw_kwh_th == no_run.draw_kwh_th
-    assert calls[0]["draw_kwh_th"] == calls[-1]["draw_kwh_th"]
+    due = set(r._legionella_due_steps(DUE_IN_HORIZON, T0, N))
+    diff = [
+        a - b for a, b in zip(with_run.draw_kwh_th, no_run.draw_kwh_th, strict=True)
+    ]
+    assert all((d > 0) == (i in due) for i, d in enumerate(diff))
+    assert with_run.legionella_expected_source == "default"
 
 
 @pytest.mark.parametrize("last_cycle", [None, OVERDUE], ids=["unknown", "overdue"])
-def test_overdue_or_unknown_uses_element_up_to_by_step(monkeypatch, last_cycle) -> None:
-    calls = _spy(monkeypatch)
+def test_overdue_or_unknown_plans_no_heat_up_and_adds_no_load(
+    monkeypatch, last_cycle
+) -> None:
     inp = _build(last_cycle, monkeypatch, extra=3.0)
-    k = inp.legionella_by_step
-    assert k is not None and k > 1
-    assert inp.element_steps == frozenset(range(k))
-    assert all(len(c["element_steps"]) >= k for c in calls)
+    assert inp.legionella_by_step is None
+    assert inp.element_steps == frozenset()
     base = _build(last_cycle, monkeypatch, extra=0.0)
-    assert inp.draw_kwh_th == base.draw_kwh_th  # no extra energy anywhere
-    raw, _ = _solve(inp)  # constructor accepted it; the LP is feasible
-    assert raw.status.lower() == "optimal"
-    temp = raw.load_values["boiler"][N : 2 * N + 1]
-    assert temp[k] >= 60.0 - 1e-6
-    # Element heating makes the deadline later than the COP count would be.
-    assert k >= 7
+    assert inp.draw_kwh_th == base.draw_kwh_th  # no predicted due step in horizon
+    raw, _ = _solve(inp)
+    assert raw.status.lower() == "optimal"  # the LP is feasible without a bound
 
 
 def test_unreached_due_day_far_in_the_future_has_no_element_steps():

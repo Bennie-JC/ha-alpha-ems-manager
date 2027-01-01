@@ -276,7 +276,13 @@ hours and scaled so that one day sums to the learned daily draw. Days that
 overlap a legionella run window are left out. With fewer than 7 complete days,
 or without a learned or overridden daily demand, the draw stays flat. The
 diagnostics block `boiler_plan.draw_profile` shows `source` (`learned` or
-`flat`), `days_used` and the daily total. The electricity lags the draw (the tank
+`flat`), `days_used`, `day_type` (`workday`, `weekend` or `pooled`, for the day
+the plan starts on) and the daily total. The profile is learned per day type:
+once at least 10 complete days of the same type (Saturday and Sunday count as
+weekend, holidays as workdays) exist, that type uses only its own days; below
+that it uses the pooled profile of all days, unchanged. The type is taken per
+quarter step from its local date, so a plan that runs past midnight switches
+profile there. There is no season factor. The electricity lags the draw (the tank
 is heated after the use), so the profile is a proxy for when water is drawn;
 the smoothing softens that lag but does not remove it.
 
@@ -339,3 +345,19 @@ install, update or reload disturbed it) is the unit that is skipped. With the op
 error-trend recording (load and PV) skip such a day. With it off nothing changes; the days are
 only counted in `bias_evidence.external_quarters`. The predicate is `is_external` in
 `ems/insight/day_history.py`. The executed plan and all inverter writes are untouched.
+
+## Boiler ambient temperature and water-band COP
+
+The boiler model takes the ambient temperature around the tank from one helper
+(`boiler_ambient_c` in `ems_runner.py`). A finite `coordinator.boiler_ambient_c` between
+-30 and 45 °C wins; anything else falls back to the fixed 15 °C (`BOILER_AMBIENT_C`). No
+option or sensor sets it yet, so today the fixed value applies. A warmer ambient lowers
+the planned standing loss.
+
+When the learned heat-up bands (`boiler_heatup_bands`) hold a value with confidence of at
+least 0.5 for the band of the planning reference temperature (the middle of the boiler
+band), the LP uses an effective COP per step: heat capacity per K divided by the learned
+electric kWh per K, bounded to 1.0 to 4.5. A hotter band learns more kWh per K and so
+gets a lower COP. Without such data the COP of the ambient temperature is used and the
+plan is unchanged. The bounds are conservative on purpose: the COP research behind the
+defaults was simulated, not measured. Mode: shadow.
