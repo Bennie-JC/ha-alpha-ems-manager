@@ -779,7 +779,7 @@ def test_nine_holds_with_two_writes_left_flag_each_unprotected_hold() -> None:
     for entry in infeasible:
         assert isinstance(entry["lost_value_eur"], float)
         assert entry["lost_value_eur"] == pytest.approx(by_start[entry["start_ts"]])
-        assert entry["estimate_basis"] == "plan_rows_import_price_spread_v1"
+        assert entry["estimate_basis"] == wf.ESTIMATE_BASIS
     assert len({e["lost_value_eur"] for e in infeasible}) >= 2
     assert out["lost_value_eur_total"] == pytest.approx(
         sum(e["lost_value_eur"] for e in infeasible), abs=1e-4
@@ -837,3 +837,212 @@ def test_lost_value_formula_and_missing_inputs() -> None:
         rows[row][key] = None
         assert _lost(rows) is None, key
     assert _lost(plan()[:2]) is None  # no later value discharge
+
+
+def _reserve_plan():
+    # Awkward values: floor 3.1 kWh (last row), hold start 5.3 kWh.
+    return [
+        _row(0, "hold", 0.0, 5.3, load=2.0, price=0.1049),
+        _row(1, "hold", 0.0, 5.3, load=2.0, price=0.1049),
+        _row(2, "self_consume", -4.0, 5.3, price=0.3137),
+        _row(3, "self_consume", -4.0, 3.1, price=0.3137),
+    ]
+
+
+def _holds(rows, **kw):
+    return holds_from_rows(rows, START, START + timedelta(hours=24), 0.5, None, **kw)
+
+
+def test_lost_value_capped_at_reserve() -> None:
+    spread = 0.3137 - 0.1049
+    # Plan floor 3.1: headroom 2.2 exceeds the 1.0 kWh house load.
+    assert _holds(_reserve_plan())[0][0].lost_value_eur == pytest.approx(
+        round(1.0 * spread, 4), abs=1e-9
+    )
+    # Reserve 4.37 kWh lies above the plan floor: headroom 0.93 kWh.
+    capped = _holds(_reserve_plan(), reserve_kwh=4.37)[0][0].lost_value_eur
+    assert capped == pytest.approx(round(0.93 * spread, 4), abs=1e-9)
+    assert capped < _holds(_reserve_plan())[0][0].lost_value_eur
+    # A reserve below the plan floor changes nothing (max of the two).
+    assert _holds(_reserve_plan(), reserve_kwh=1.7)[0][0].lost_value_eur == (
+        _holds(_reserve_plan())[0][0].lost_value_eur
+    )
+
+
+def test_lost_value_unchanged_without_reserve() -> None:
+    assert _holds(_reserve_plan(), reserve_kwh=None) == _holds(_reserve_plan())
+    holds, charges = _holds(_reserve_plan(), reserve_kwh=None)
+    assert [h.lost_value_eur for h in holds] == [0.2088]
+    assert charges == []
+
+
+def test_lost_value_zero_at_reserve() -> None:
+    for reserve in (5.3, 5.31, 7.77):
+        holds, _ = _holds(_reserve_plan(), reserve_kwh=reserve)
+        assert holds[0].lost_value_eur == 0.0, reserve
+
+
+def test_reserve_energy_kwh() -> None:
+    assert wf.reserve_energy_kwh(13.37, 17) == pytest.approx(13.37 * 17 / 100.0)
+    assert wf.reserve_energy_kwh(10.0, 0) == 0.0
+    for cap in (None, 0, -5.0, "x", True):
+        assert wf.reserve_energy_kwh(cap, 17) is None, cap
+    assert wf.reserve_energy_kwh(13.37, None) is None
+
+
+def _shadow_coord(pct):
+    writer = br.BackupReserveWriter(read=None, write=None, settle_s=0)
+    writer._real.day = START.date().isoformat()
+    writer._real.financial_today = SPENT
+    return SimpleNamespace(
+        backup_reserve=writer,
+        config=SimpleNamespace(hold_value_worthy=False, battery_capacity_kwh=13.37),
+        decision_explanation=SimpleNamespace(benefit_eur=0.5),
+        holding_benefit=None,
+        _reserve_floor_percent=lambda: pct,
+    )
+
+
+def test_shadow_passes_the_reserve_energy_to_holds_from_rows(monkeypatch) -> None:
+    seen = []
+    real = mod.holds_from_rows
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get("reserve_kwh", "absent"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(mod, "holds_from_rows", spy)
+    rows = _reserve_plan()
+    coord = _shadow_coord(33)
+    mod._shadow_write_feasibility(coord, rows, START)
+    assert seen == [pytest.approx(13.37 * 33 / 100.0)]
+    # The floor reaches the emitted figure: 4.4121 kWh reserve, 0.8879 headroom.
+    spread = 0.3137 - 0.1049
+    entry = coord.write_feasibility_shadow["infeasible"][0]
+    assert entry["lost_value_eur"] == pytest.approx(
+        round((5.3 - 13.37 * 0.33) * spread, 4), abs=1e-9
+    )
+    # No reserve known (feature off / outage): None, the plan floor stays.
+    seen.clear()
+    coord = _shadow_coord(None)
+    mod._shadow_write_feasibility(coord, rows, START)
+    assert seen == [None]
+    assert coord.write_feasibility_shadow["infeasible"][0]["lost_value_eur"] == (0.2088)
+
+
+def test_planner_caller_does_not_pass_the_reserve() -> None:
+    src = (
+        Path(mod.__file__).parent / "ems" / "planner" / "write_budget.py"
+    ).read_text()
+    assert "holds_from_rows(" in src
+    assert "reserve_kwh" not in src
+
+
+def _at_risk_holds(*pairs):
+    return [
+        PlannedHold(
+            start_ts=T0 + 3600.0 * k,
+            window_s=2 * Q,
+            benefit_eur=0.5,
+            lost_value_eur=lost,
+            at_risk_kwh=kwh,
+        )
+        for k, (kwh, lost) in enumerate(pairs)
+    ]
+
+
+def _total(holds, budget):
+    out = assess(holds, [], SPENT, AssessConfig(now_ts=T0, budget_kwh=budget))
+    assert len(out.infeasible) == len(holds)
+    return out.to_dict()["lost_value_eur_total"]
+
+
+def test_lost_value_total_shares_budget() -> None:
+    holds = _at_risk_holds((0.2, 0.04), (0.2, 0.04), (0.2, 0.04))
+    assert _total(holds, 0.2) == 0.04
+    assert _total(holds, None) == pytest.approx(0.12)
+
+
+def test_lost_value_total_unchanged_without_budget() -> None:
+    holds = _at_risk_holds((0.2137, 0.0412), (0.2, 0.0601), (None, 0.0333))
+    holds.append(PlannedHold(T0 + 9999.0, 2 * Q, benefit_eur=0.5))  # no estimate
+    out = assess(holds, [], SPENT, AssessConfig(now_ts=T0))
+    assert out.budget_kwh is None
+    assert out.to_dict()["lost_value_eur_total"] == pytest.approx(0.1346, abs=1e-9)
+    # Per-hold figures are untouched by a budget.
+    budgeted = assess(holds, [], SPENT, AssessConfig(now_ts=T0, budget_kwh=0.01))
+    assert [e["lost_value_eur"] for e in budgeted.to_dict()["infeasible"]] == [
+        e["lost_value_eur"] for e in out.to_dict()["infeasible"]
+    ]
+
+
+def test_lost_value_total_numeric_budget() -> None:
+    holds = _at_risk_holds((0.2, 0.04), (0.2, 0.06))
+    assert _total(holds, 0.1) == pytest.approx(0.02, abs=1e-9)
+    assert _total(holds, 0.3) == pytest.approx(0.07, abs=1e-9)
+    assert _total(holds, 0.0) == 0.0
+    # Awkward values: 0.137 kWh at 0.1 EUR/kWh, rest of 0.2531 at 0.3 EUR/kWh.
+    awkward = _at_risk_holds((0.137, 0.0137), (0.4, 0.12))
+    assert _total(awkward, 0.2531) == pytest.approx(
+        round((0.137 * 0.1 + (0.2531 - 0.137) * 0.3) * 1e4) / 1e4, abs=1e-9
+    )
+    # Start order decides: the later hold is judged after the earlier one.
+    assert _total(list(reversed(holds)), 0.1) == pytest.approx(0.02, abs=1e-9)
+
+
+def test_assess_verdicts_carry_at_risk_only_when_infeasible() -> None:
+    holds = _at_risk_holds((0.2, 0.04))
+    blocked = assess(holds, [], SPENT, AssessConfig(now_ts=T0)).verdicts[0]
+    assert blocked.at_risk_kwh == 0.2
+    fits = assess(holds, [], 0, AssessConfig(now_ts=T0)).verdicts[0]
+    assert fits.feasible and fits.at_risk_kwh is None
+
+
+def test_holds_from_rows_sets_at_risk_kwh() -> None:
+    holds, _ = _holds(_reserve_plan(), reserve_kwh=4.37)
+    assert holds[0].at_risk_kwh == pytest.approx(0.93)
+    assert holds[0].lost_value_eur == pytest.approx(0.93 * (0.3137 - 0.1049), abs=1e-4)
+
+
+def test_energy_above_reserve_kwh() -> None:
+    rows = _reserve_plan()
+    assert wf.energy_above_reserve_kwh(rows, START, 4.37) == pytest.approx(0.93)
+    assert wf.energy_above_reserve_kwh(rows, START, 9.1) == 0.0
+    later = START + timedelta(minutes=45)  # covered by the row with 3.1 kWh
+    assert wf.energy_above_reserve_kwh(rows, later, 1.1) == pytest.approx(2.0)
+    assert wf.energy_above_reserve_kwh(rows, START, None) is None
+    assert wf.energy_above_reserve_kwh(rows, START - timedelta(hours=1), 1.0) is None
+    blank = _reserve_plan()
+    blank[0]["soc_start_kwh"] = None
+    assert wf.energy_above_reserve_kwh(blank, START, 1.0) is None
+    assert wf.energy_above_reserve_kwh([], START, 1.0) is None
+
+
+def test_shadow_total_uses_the_energy_above_the_reserve() -> None:
+    # Two infeasible holds, 0.5 kWh at risk each; only 0.27 kWh sits above the
+    # reserve (13.37 kWh * 33 % = 4.4121 kWh against 4.6821 kWh planned).
+    rows = [
+        _row(0, "hold", 0.0, 4.6821, load=2.0, price=0.1),
+        _row(1, "hold", 0.0, 4.6821, load=0.0, price=0.1),
+        _row(2, "self_consume", -4.0, 4.6821, price=0.3),
+        _row(3, "hold", 0.0, 4.6821, load=2.0, price=0.1),
+        _row(4, "hold", 0.0, 4.6821, load=0.0, price=0.1),
+        _row(5, "self_consume", -4.0, 2.0, price=0.3),
+    ]
+    coord = _shadow_coord(33)
+    mod._shadow_write_feasibility(coord, rows, START)
+    out = coord.write_feasibility_shadow
+    assert out["infeasible_total"] == 2
+    plain = sum(e["lost_value_eur"] for e in out["infeasible"])
+    above = 4.6821 - 13.37 * 0.33
+    assert out["lost_value_eur_total"] == pytest.approx(
+        round(above * 0.2 * 1e4) / 1e4, abs=1e-9
+    )
+    assert out["lost_value_eur_total"] < plain
+    # Reserve unknown: no budget, the plain sum stays.
+    coord = _shadow_coord(None)
+    mod._shadow_write_feasibility(coord, rows, START)
+    out = coord.write_feasibility_shadow
+    assert out["lost_value_eur_total"] == pytest.approx(
+        sum(e["lost_value_eur"] for e in out["infeasible"]), abs=1e-4
+    )

@@ -1794,6 +1794,8 @@ def _today_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         return {
             "forecast_total_kwh": _today_value(coordinator),
             "baseline_forecast_total_kwh": None,
+            "adapted_forecast_total_kwh": None,
+            "unadapted_baseline_total_kwh": None,
             **source,
         }
     data = coordinator.data or {}
@@ -1812,9 +1814,21 @@ def _today_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         # Same basis as the state: whole-day house load as the planner uses it
         # (measured so far plus the plan remainder, EV included).
         "forecast_total_kwh": _today_value(coordinator),
-        # The learned baseline alone, EV excluded.
+        # Whole-day total of the learned forecast after today's adaptation
+        # (measured so far plus the adapted remainder), EV excluded.
+        "adapted_forecast_total_kwh": (
+            _round(forecast.forecast_total_kwh) if predicted else None
+        ),
+        # Deprecated alias of `adapted_forecast_total_kwh`, kept so dashboards
+        # keep working. Despite its name it is the ADAPTED total, not the
+        # unadapted baseline.
         "baseline_forecast_total_kwh": (
             _round(forecast.forecast_total_kwh) if predicted else None
+        ),
+        # The truly unadapted whole-day baseline (`baseline_total_kwh` in the
+        # plan diagnostics), EV excluded.
+        "unadapted_baseline_total_kwh": (
+            _round(baseline.total_kwh) if predicted else None
         ),
         # Measured ground truth, shown alongside so the two never get confused.
         "measured_so_far_kwh": _round(data.get("measured_so_far_kwh")),
