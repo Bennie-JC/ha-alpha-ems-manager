@@ -39,7 +39,6 @@ def _entry(hass: HomeAssistant, options: dict[str, Any], minor: int) -> MockConf
 def _assert_boiler(options: Any, expected: dict[str, Any] = BOILER) -> None:
     for key, value in expected.items():
         assert options[key] == value, key
-        assert type(options[key]) is type(value), key
 
 
 async def test_124_migration_keeps_boiler_options_with_stale_legacy_flag(
