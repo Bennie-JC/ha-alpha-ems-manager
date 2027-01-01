@@ -15,12 +15,16 @@ The refresh at 12:30:07 (``_refresh_executing_quarter``) clears the quarter and 
 
 * Existing option ``open_row_for_published_grid_charge`` OFF: no 12:30 row, no charge
   written after the boundary, ``no_schedule_row`` for 12:30. 12:45 (0.343 kWh) opens
-  a row at 12:45:05 but writes no charge. The 13:00 quarter (2.375 kWh) is in the
-  same position as 12:30 at its boundary: no row, ``no_schedule_row`` for 13:00.
-* Existing option ON: the identical outcome. The option only opens a row from a
-  publication that covers the open quarter, and none does here.
+  a row at 12:45:05 but writes no charge.
+* Existing option ON: the identical 12:30 and 12:45 outcome. No publication covers
+  the open 12:30 quarter, because the horizon of every solve after the boundary
+  starts at ``elapsed + 1`` (12:45).
 * New option ``open_row_after_campaign_boundary`` (P-2769/P-2770): strict xfail that
   asserts the wanted result (12:30 row opened, a charge written, no refusal).
+
+**13:00 (2.375 kWh): not reproducible.** Production delivered 1.541 of 2.375 kWh at
+13:00. This replay stops the run at 12:30:10 and does not model production's
+fallback / new-campaign path that charged at 13:00, so no 13:00 outcome is asserted.
 """
 
 from __future__ import annotations
@@ -67,7 +71,7 @@ def _pub(first: str, kwh: float, plan_id: str):
 
 
 class Boundary:
-    """An armed charge run replayed across the 12:30, 12:45 and 13:00 boundaries."""
+    """An armed charge run replayed across the 12:30 and 12:45 boundaries."""
 
     def __init__(self, hass, coordinator, surface, monkeypatch) -> None:
         self.hass = hass
@@ -92,10 +96,10 @@ class Boundary:
         coordinator._async_send_locked = send
 
     def _lp_view(self, monkeypatch) -> None:
-        """The LP plan view holds a 2.375 kWh-style charge row per quarter."""
+        """The LP plan view holds a charge row for 12:30 and 12:45."""
         c = self.c
         rows = []
-        for hour, minute in ((12, 30), (12, 45), (13, 0)):
+        for hour, minute in ((12, 30), (12, 45)):
             start = _at(hour, minute)
             rows.append(
                 SimpleNamespace(
@@ -172,15 +176,6 @@ async def _sequence(hass, config_data, frank, surface, monkeypatch, option=None)
     await run.refresh("r1245", _at(12, 45, 5), _pub("12:45", 0.343, "q1245"))
     await run.tick("t1245", _at(12, 45, 20))
     run.after_1245 = run.charge_writes()
-    await run.refresh(
-        "r1250",
-        _at(12, 50),
-        _pub("12:45", 0.343, "q1245"),
-        _pub("13:00", 2.375, "q1300"),
-    )
-    await run.tick("t1300", _at(13, 0))
-    await run.refresh("r1300", _at(13, 0, 5), _pub("13:00", 2.375, "q1300"))
-    await run.tick("t1300b", _at(13, 0, 20))
     return run
 
 
@@ -198,11 +193,7 @@ def _assert_observed_today(run: Boundary) -> None:
     assert run.state["r1245"] == ("12:45", ["12:45"])
     assert run.tick_reasons["t1245"] == "within_deadband"
     assert run.after_1245 == run.before_boundary
-    # 13:00 (2.375 kWh): no row covers it at its boundary either.
-    assert run.tick_reasons["t1300"] == "awaiting_boundary_refresh"
-    assert run.state["r1300"] == (None, [])
-    assert run.tick_reasons["t1300b"] == "dispatch_not_active"
-    assert run.gap_quarters() == ["12:30", "13:00"]
+    # 13:00 is not asserted: not reproducible (see the module docstring).
 
 
 async def test_option_off_boundary_charge_row_missing_no_schedule_row(
@@ -219,8 +210,9 @@ async def test_existing_option_on_does_not_cover_this_sequence(
 ) -> None:
     """AC-2/AC-3: the existing option changes nothing here.
 
-    It opens a row only from a publication that covers the open quarter; after the
-    boundary none does (the horizon starts at 12:45), so the outcome is identical.
+    After the 12:30 boundary no publication covers the open 12:30 quarter: the
+    horizon of every solve starts at ``elapsed + 1`` (12:45). The 12:30 and 12:45
+    outcome is identical to the option-off case.
     """
     run = await _sequence(
         hass, config_data, frank, live_surface, monkeypatch, OPEN_ROW_OPTION
