@@ -1099,6 +1099,7 @@ from .execution import (
     _quarter_rows,
     action_for_intent,
     actionable_target,
+    admit_campaign_boundary_open_row,
     admit_published_open_row,
     adopt_newest_publication,
     affirms,
@@ -15352,6 +15353,48 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception:  # diagnostics must never stop the refresh
             _LOGGER.debug("No-schedule-row record failed", exc_info=True)
 
+    def _boundary_row_has_headroom(self, plan: AdmittedPlan, now: datetime) -> bool:
+        """Return whether a boundary-opened row can take its energy; else record it.
+
+        Same test as the charge-start headroom check
+        (``CHARGE_START_MIN_HEADROOM_KWH``): a full battery admits no row and is
+        named ``no_soc_headroom``. An unknown SoC or capacity counts as startable.
+        Never raises.
+        """
+        try:
+            row = plan.row_covering(now)
+            soc = self._read_soc_percent()
+            capacity = getattr(self.config, "battery_capacity_kwh", None)
+            if row is None or soc is None or not capacity or capacity <= 0:
+                return True
+            headroom_kwh = (100.0 - soc) / 100.0 * capacity
+            if headroom_kwh >= min(row.battery_kwh, CHARGE_START_MIN_HEADROOM_KWH):
+                return True
+            self._note_charge_not_started(
+                CHARGE_NOT_STARTED_NO_SOC_HEADROOM, row.start, soc
+            )
+            return False
+        except Exception:  # diagnostics must never stop the refresh
+            _LOGGER.debug("Boundary-row headroom check failed", exc_info=True)
+            return True
+
+    def _lp_charge_row_covering(self, now: datetime) -> Any:
+        """Return the LP plan view's row covering ``now``, or ``None``. Never raises."""
+        try:
+            view = self.lp_plan_view()
+            if view is None or not view.plan.steps:
+                return None
+            rows = plan_to_quarter_rows(
+                view.plan,
+                view.anchor,
+                bool(getattr(self.config, "allow_grid_charging", True)),
+                dwell_run_shift=bool(getattr(self.config, "dwell_run_shift", False)),
+            )
+            return next((r for r in rows if r.start <= now < r.end), None)
+        except Exception:  # an absent LP row only means no admission
+            _LOGGER.debug("LP row lookup failed", exc_info=True)
+            return None
+
     def _note_planned_export_without_row(self, now: datetime) -> None:
         """Record a planned export quarter that never opened as net_export (shadow).
 
@@ -20422,6 +20465,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # ``_refresh_executing_quarter`` for why a carried row could not work.
         self._admission_refusal = None
         resume = self._adopted_this_refresh and self._quarter_progress_unknown
+        previous_plan_end = None if self._plan is None else self._plan.ends_at
         self._plan, refusal = carry_plan_verbose(
             self._plan,
             self.execution_targets,
@@ -20451,6 +20495,25 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             if opened is not None:
                 self._plan = opened
+                refusal = None
+        if getattr(self.config, "open_row_after_campaign_boundary", False) and (
+            containing_quarter_start(now).isoformat() not in self._abandoned_quarters
+        ):
+            boundary_open = admit_campaign_boundary_open_row(
+                self._plan,
+                previous_plan_end,
+                getattr(self, "_last_campaign_end_at", None),
+                self._lp_charge_row_covering(now),
+                self.execution_targets,
+                now,
+                executable_intents=self._executable_dispatch_intents(),
+                frozen_remaining_kwh=self._frozen_battery_remaining_kwh(),
+                max_gap_s=CAMPAIGN_RESTART_MAX_S,
+            )
+            if boundary_open is not None and self._boundary_row_has_headroom(
+                boundary_open, now
+            ):
+                self._plan = boundary_open
                 refusal = None
         self._splice_affirmed_schedule(outcome, now)
         quarter_start = containing_quarter_start(now)

@@ -721,7 +721,7 @@ Reserve floor, the inverter's own 10 % discharge cutoff and the inverter registe
 | | |
 |---|---|
 | **OFF** | As before: nothing changes after a campaign ends on a quarter boundary. |
-| **ON** | Intended behaviour: when a campaign ended on the quarter boundary and a grid charge is planned for the running quarter without a schedule row, one row is opened for it. The option is stored but not yet read: switching it on changes nothing yet. |
+| **ON** | When a charge campaign ended within the first 75 seconds of a quarter, the previous schedule ended on that boundary and the frozen schedule has no executable row for the running quarter, one row is opened for the planned grid charge. The published grid charge target is used when there is one; otherwise the row the LP plan holds for the running quarter. Never when the quarter was aborted, when a row already covers it, or when the battery has no room (`no_soc_headroom` is recorded instead). |
 
 Reserve floor, the inverter's own 10 % discharge cutoff and the inverter registers are never changed.
 
