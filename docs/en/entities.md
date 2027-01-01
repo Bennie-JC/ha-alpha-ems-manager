@@ -893,6 +893,8 @@ the oldest day ages out. The attributes `baseline` (`house_without_battery`) and
 
 Headline savings figure per period: day `ng_net_return_today`, month `ng_net_return_month`, total `net_return_after_wear`. All other savings figures are a different level or day set. The diagnostics block `savings_definitions` lists the same mapping as `headline_per_period`; the table is in `docs/ems-ng/FINANCIAL_DEFINITIONS.md`.
 
+The attributes `missing_days` (ISO dates, ascending, at most the 8 most recent) and `missing_days_total` list the calendar days inside the stored range that have no finance day row; empty / 0 without gaps. Such a day is rebuilt once per local day from recorder statistics when possible (labelled `reconstructed`, an estimate); see [Diagnostics](diagnostics.md).
+
 `sensor.alpha_ems_payback_total` — **days**
 
 The investment minus the cumulative sealed net return, divided by the mean daily net

@@ -186,6 +186,7 @@ from .ems.insight.day_history import decode_row as decode_finance_row
 from .ems.insight.decision_row import SCHEMA as DECISION_ROW_SCHEMA
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.evidence_sections import ev_discharge_quarters
+from .ems.insight.finance_gaps import missing_finance_days
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.hold_settlement import SCHEMA as HOLD_SETTLEMENT_SCHEMA
 from .ems.insight.meter_basis import _counter_delta as counter_delta
@@ -4288,24 +4289,6 @@ def _planned_cost_diagnosis(
     return per_day, counts
 
 
-def _missing_finance_days(rows: list[Any]) -> list[str]:
-    """ISO dates between the first and last row date that have no row."""
-    days: set[date] = set()
-    for row in rows:
-        try:
-            days.add(date.fromisoformat(str(row.get("date"))))
-        except (AttributeError, TypeError, ValueError):
-            continue
-    if len(days) < 2:
-        return []
-    first, last = min(days), max(days)
-    return [
-        (first + timedelta(days=i)).isoformat()
-        for i in range((last - first).days + 1)
-        if (first + timedelta(days=i)) not in days
-    ]
-
-
 def _utilisation_block(rows: list[Any]) -> dict[str, Any]:
     """Utilisation windows (7/30 days, per regime) up to yesterday, stored rows only."""
     yesterday = dt_util.now().date() - timedelta(days=1)
@@ -4367,7 +4350,7 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     block["rows"] = rows
     with contextlib.suppress(Exception):
         block["periods"] = store.period_records()
-    block["missing_days"] = _missing_finance_days(rows)
+    block["missing_days"] = missing_finance_days(rows)
     block["planned_cost_by_day"], block["planned_cost_reason_counts"] = (
         _planned_cost_diagnosis(coordinator, rows)
     )

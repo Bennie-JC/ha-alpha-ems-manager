@@ -314,6 +314,7 @@ from .ems.insight.destination_explainer import (
     explain_destination,
 )
 from .ems.insight.explain import REASON_KEYS
+from .ems.insight.finance_gaps import missing_days_attributes
 from .ems.insight.plan_execution import (
     RING_SIZE,
     STEERING_RECOVERY_GATE,
@@ -4532,6 +4533,15 @@ def _net_return_after_wear_value(coordinator: AlphaEmsCoordinator) -> float | No
     return None if result.value is None else round(result.value, 2)
 
 
+def _missing_days_attributes_of(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Interior finance-day gaps from the stored rows; empty without a store."""
+    try:
+        rows = coordinator.finance_day_store.rows()
+    except Exception:
+        rows = []
+    return missing_days_attributes(rows)
+
+
 def _net_return_after_wear_attributes(
     coordinator: AlphaEmsCoordinator,
 ) -> dict[str, Any]:
@@ -4559,6 +4569,7 @@ def _net_return_after_wear_attributes(
     attrs.update(
         {k: v for k, v in six_figures_attributes(coordinator).items() if k != "cells"}
     )
+    attrs.update(_missing_days_attributes_of(coordinator))
     return _with_value_reason(
         coordinator, SENSOR_NET_RETURN_AFTER_WEAR, attrs, _net_return_after_wear_value
     )
