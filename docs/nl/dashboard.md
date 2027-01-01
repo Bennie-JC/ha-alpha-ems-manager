@@ -85,7 +85,7 @@ De kaart "Vergelijking maand en jaar" heeft vier kolommen: cijfer, deze periode,
 
 De gegenereerde financiële weergave toont ook een kaart voor batterijrendement en slijtage in gewone taal: "Terugverdiend" (procent van de investering), "Doorvoer vandaag" (kWh) en "Cycli vandaag" (cycli), met het decimaalteken van de dashboardtaal. Een onbekende of niet beschikbare waarde toont een streepje en een korte reden uit `unavailable_reason` (bijvoorbeeld geen investeringsbedrag ingesteld), nooit een ruwe entiteitsnaam; een echte 0 toont als 0,000. De kaart ontbreekt zonder batterij.
 
-De gegenereerde financiële weergave toont het nettorendement van vandaag en deze maand als twee markdownkaarten (kasresultaat, opgeslagen waarde, totaal), met het euroteken voorop en de markering "(voorlopig)" omdat beide perioden nog open zijn. Een waarde van precies 0 terwijl `incomplete_minutes` boven 0 ligt toont een streepje en "nog geen gemeten cijfers"; een ontbrekend attribuut toont een streepje. Het nettorendement van dit jaar is één `statistic`-kaart (periode `year`), weggelaten als de sensor ontbreekt. Handmatig voorbeeld:
+De gegenereerde financiële weergave toont het nettorendement van vandaag en deze maand als twee markdownkaarten (kasresultaat, opgeslagen waarde, totaal), met het euroteken voorop en de markering "(voorlopig)" omdat beide perioden nog open zijn. Een waarde van precies 0 terwijl `incomplete_minutes` boven 0 ligt toont een streepje en "nog geen gemeten cijfers"; een ontbrekend attribuut toont een streepje. Het nettorendement van dit jaar is een derde markdownkaart van dezelfde soort, weggelaten als de sensor ontbreekt. Handmatig voorbeeld:
 
 ```yaml
 type: horizontal-stack
