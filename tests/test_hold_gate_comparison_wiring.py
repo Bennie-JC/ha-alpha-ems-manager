@@ -201,6 +201,14 @@ async def test_restart_reads_the_same_figures_from_diagnostics(env) -> None:
     assert block["latest_decisions"][-1]["old_value_eur"] == 1.35
 
 
+def _assert_real_verdict(d, hypothetical: bool = True) -> None:
+    """The gate did not call the hold worthy; the hold value (1.35 EUR) would."""
+    assert d["worthy_real"] is False
+    for rule in ("old", "new"):
+        assert d[rule]["worthy"] is False
+        assert d[rule]["worthy_hypothetical"] is hypothetical
+
+
 async def test_refused_hold_is_recorded_once_with_its_reason(env) -> None:
     store = _setup(env, old=1.35, new=0.15)
     env.coord.decision_explanation = SimpleNamespace(benefit_eur=0.0)
@@ -216,7 +224,7 @@ async def test_refused_hold_is_recorded_once_with_its_reason(env) -> None:
     # The row shows the real gate's verdict, not the hypothetical one.
     assert d["worthy_real"] is False
     assert d["old"]["worthy"] is False and d["new"]["worthy"] is False
-    assert "worthy_hypothetical" in d["old"] and "worthy_hypothetical" in d["new"]
+    _assert_real_verdict(d, hypothetical=False)
     # The same decision again (next nudge) adds no row.
     for _ in range(3):
         env.coord._record_hold_gate_decision(
@@ -263,6 +271,7 @@ async def test_written_hold_keeps_driver_and_outcome(env) -> None:
     await _step(env)
     d = _today(store)["recent"][-1]
     assert (d["outcome"], d["reason"], d["driver"]) == ("written", None, "old")
+    _assert_real_verdict(d)
 
 
 async def test_hold_in_place_records_no_write_needed(env) -> None:
@@ -276,6 +285,7 @@ async def test_hold_in_place_records_no_write_needed(env) -> None:
     rows = _today(store)["recent"]
     assert rows[-1]["outcome"] == "no_write_needed" and rows[-1]["reason"] is None
     assert rows[-1]["driver"] == "none"
+    _assert_real_verdict(rows[-1])
     await _step(env, START + timedelta(minutes=2))
     assert len(_today(store)["recent"]) == len(rows)  # deduplicated
 

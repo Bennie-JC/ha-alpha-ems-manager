@@ -481,3 +481,43 @@ def test_differs_uses_hypothetical_worthy() -> None:
     assert d["old"]["worthy"] is d["new"]["worthy"] is False
     assert d["old"]["worthy_hypothetical"] != d["new"]["worthy_hypothetical"]
     assert d["differs"] is True
+
+
+def _replay(quarters, reserve_of):
+    """Fold quarterly (kWh, SoC) points as 900 one-second samples at kwh*4000 W."""
+    rec = _open_day(level=71.0)
+    now = T0 + timedelta(seconds=120)
+    for kwh, soc in quarters:
+        for _ in range(900):
+            rec = m.fold_sample(rec, now, kwh * 4000.0, soc, reserve_of(soc), True)
+            now += timedelta(seconds=1)
+    return rec
+
+
+def test_replay_reserve_below_rising_soc_does_not_fire_the_flag() -> None:
+    # Reserve stays at 71 % while SoC climbs to 96 %: the battery covers the
+    # house (0.163 kWh in total) without the reserve binding.
+    quarters = [(0.0274, soc) for soc in (72.5, 75.0, 80.0, 88.0, 94.0, 96.0)]
+    rec = _replay(quarters, lambda soc: 71.0)
+    assert rec["discharge_kwh_above_reserve"] == pytest.approx(0.164, abs=0.001)
+    assert rec["discharge_kwh_hold"] == 0.0
+    assert rec["discharge_kwh_gap"] == 0.0
+    flags = m.evaluate_flags(rec)
+    assert flags["hold_discharge_above_leak"] is False
+
+
+def test_replay_binding_reserve_still_fires_the_flag() -> None:
+    # Reserve 71 %, SoC 71.5 %: the reserve binds, 0.15 kWh is hold discharge.
+    rec = _replay([(0.05, 71.5)] * 3, lambda soc: 71.0)
+    assert rec["discharge_kwh_hold"] == pytest.approx(0.15, abs=0.001)
+    assert rec["discharge_kwh_hold_peak"] == pytest.approx(0.15, abs=0.001)
+    assert rec["discharge_kwh_above_reserve"] == 0.0
+    assert m.evaluate_flags(rec)["hold_discharge_above_leak"] is True
+
+
+def test_binding_boundary_at_72_and_72_point_1() -> None:
+    start = T0 + timedelta(seconds=120)
+    edge = _feed(_open_day(level=71.0), start, 10, 71.0, soc=72.0)
+    past = _feed(_open_day(level=71.0), start, 10, 71.0, soc=72.1)
+    assert edge["discharge_kwh_hold"] > 0 and edge["discharge_kwh_above_reserve"] == 0
+    assert past["discharge_kwh_hold"] == 0 and past["discharge_kwh_above_reserve"] > 0
