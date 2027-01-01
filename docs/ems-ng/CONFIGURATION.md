@@ -15,7 +15,7 @@ An installation that has not changed any of these options behaves as before:
 | Allow Alpha EMS to send commands | `control_execution_enabled` | off |
 | Plan EV charging | `ev_planning_enabled` | off |
 | Allow EV charger control | `ev_control_enabled` | off |
-| Plan the boiler (shadow) | `boiler_planning_enabled` | off |
+| Plan the boiler | `boiler_planning_enabled` | off |
 | Allow boiler control | `boiler_control_enabled` | off |
 | Plan the airco (shadow) | `airco_planning_enabled` | off |
 | Allow airco control | `airco_control_enabled` | off |
@@ -72,7 +72,7 @@ features, each on its own switch and each independent of the others:
   load, which otherwise leaves it out. Off keeps the series exactly as before. The
   per-day kWh it would add is always shown in diagnostics as
   `weather_addback_shadow_kwh_per_day`.
-- **Plan the boiler (shadow)** (`boiler_planning_enabled`), **Plan the airco
+- **Plan the boiler** (`boiler_planning_enabled`), **Plan the airco
   (shadow)** (`airco_planning_enabled`) and **Plan EV charging**
   (`ev_planning_enabled`): each needs its own entities and limits on its page.
 - **Extended planning horizon (96 h)** (`horizon_extended_enabled`).

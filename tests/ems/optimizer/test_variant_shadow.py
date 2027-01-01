@@ -77,6 +77,7 @@ def test_default_is_off_and_registry_holds_only_margin_variant() -> None:
         "season_margin_winter",
         "season_margin_summer",
         "horizon_48h",
+        "grid_margin_single_count",
     ]
 
 
@@ -331,6 +332,9 @@ async def test_async_run_fills_record_and_builds_context(monkeypatch) -> None:
     assert len(calls) == 1
     ctx = coord.ems_shadow.variant_context
     assert isinstance(ctx, VariantContext) and ctx.season_factor == 1.0
+    # one local hour per live step, each a valid clock hour
+    assert len(ctx.local_hours) > 0
+    assert all(0 <= h < 24 for h in ctx.local_hours)
     assert outcome.plan is coord.ems_shadow.last_outcome.plan
 
 
@@ -535,10 +539,38 @@ def test_roll_up_sums_per_variant_and_splits_days_ac1() -> None:
         "skipped": 1,
         "solve_s_total": 4.5,
         "solve_s_max": 3.0,
+        "euro_last": 0.25,
+        "night_charge_kwh_ac_live_last": None,
+        "night_charge_kwh_ac_variant_last": None,
     }
     b = state["2026-12-29"]["variants"]["v"]
     assert b["runs"] == 1 and b["euro_sum"] == 1.0 and b["solve_s_max"] == 2.0
     assert state["2026-12-28"]["pricing_basis"] == "flat"
+
+
+def test_roll_up_last_figures_keep_latest_value_ac1_ac2_ac3() -> None:
+    def rec(euro, live=None, var=None):
+        r = _rec(euro=euro)
+        r["variants"]["v"]["night_charge_kwh_ac_live"] = live
+        r["variants"]["v"]["night_charge_kwh_ac_variant"] = var
+        return r
+
+    first = roll_up({}, rec(None), "d1")["d1"]["variants"]["v"]
+    assert first["euro_last"] is None
+    assert first["night_charge_kwh_ac_live_last"] is None
+    state = roll_up({}, rec(0.5, 1.0, 2.0), "d1")
+    state = roll_up(state, rec(0.25, 1.5, "x"), "d1")
+    a = state["d1"]["variants"]["v"]
+    assert (a["euro_last"], a["euro_sum"]) == (0.25, 0.75)
+    assert a["night_charge_kwh_ac_live_last"] == 1.5
+    assert a["night_charge_kwh_ac_variant_last"] == 2.0  # non-numeric ignored
+    state = roll_up(state, rec(None), "d1")  # no figures: earlier values stay
+    a = state["d1"]["variants"]["v"]
+    assert a["euro_last"] == 0.25 and a["night_charge_kwh_ac_live_last"] == 1.5
+    state = roll_up(state, rec(0.1, 3.0, 4.0), "d2")
+    b = state["d2"]["variants"]["v"]
+    assert (b["euro_last"], b["night_charge_kwh_ac_live_last"]) == (0.1, 3.0)
+    assert state["d1"]["variants"]["v"]["euro_last"] == 0.25
 
 
 def test_roll_up_is_pure() -> None:
@@ -619,3 +651,69 @@ async def test_diagnostics_daily_ordered_and_json_ac4(monkeypatch) -> None:
     assert block["daily"][0]["pricing_basis"] == "flat"
     assert block["daily"][0]["variants"]["v"]["euro_sum"] == 0.5
     json.dumps(block)
+
+
+# --- grid_margin_single_count (night-charge figures) -------------------------
+
+
+def _hours(n=N, start=20):
+    """Local hour per step, one step per hour, crossing midnight."""
+    return tuple((start + i) % 24 for i in range(n))
+
+
+def test_single_count_record_fields_and_live_plan_untouched() -> None:
+    problem = _margin_problem()
+    before = replace(problem)
+    base = _solve(problem)
+    rows = [(s.charge_ac_kwh, s.discharge_ac_kwh, s.soc_kwh) for s in base.steps]
+    ctx = VariantContext(0.0, 0.0, "winter", 1.0, local_hours=_hours(problem.steps))
+    entry = run_variants(problem, base, ctx, _solve)["variants"][
+        "grid_margin_single_count"
+    ]
+    assert entry["status"] == "ok"
+    for key in (
+        "euro",
+        "quarters_differing",
+        "night_charge_kwh_ac_live",
+        "night_charge_kwh_ac_variant",
+    ):
+        assert key in entry
+    assert problem == before and problem.grid_margin_single_count is False
+    assert rows == [
+        (s.charge_ac_kwh, s.discharge_ac_kwh, s.soc_kwh) for s in base.steps
+    ]
+
+
+def test_single_count_empty_local_hours_gives_null_figures() -> None:
+    problem = _margin_problem()
+    entry = run_variants(problem, _solve(problem), CTX, _solve)["variants"][
+        "grid_margin_single_count"
+    ]
+    assert entry["status"] == "ok"
+    assert entry["night_charge_kwh_ac_live"] is None
+    assert entry["night_charge_kwh_ac_variant"] is None
+
+
+def test_single_count_skipped_when_already_on() -> None:
+    problem = replace(_margin_problem(), grid_margin_single_count=True)
+    entry = run_variants(problem, _solve(problem), CTX, _solve)["variants"][
+        "grid_margin_single_count"
+    ]
+    assert entry["status"] == "skipped"
+    assert entry["reason"] == "already_on"
+
+
+def test_single_count_night_figures_count_only_night_hours() -> None:
+    steps = [SimpleNamespace(charge_ac_kwh=1.0) for _ in range(10)]
+    plan = SimpleNamespace(steps=steps)
+    # hours 21,22,23,0,...,6,7,8 -> window edges: 22 in, 21 out, 6 in, 7 out
+    hours = (21, 22, 23, 0, 5, 6, 7, 8, 12, 3)
+    assert variant_shadow._night_charge_kwh_ac(plan, hours) == 6.0
+    # a hour tuple shorter than the plan only counts the covered steps
+    assert variant_shadow._night_charge_kwh_ac(plan, (22, 23)) == 2.0
+    ctx = VariantContext(local_hours=hours)
+    out = variant_shadow._single_count_extras(None, ctx, plan, plan)
+    assert out == {
+        "night_charge_kwh_ac_live": 6.0,
+        "night_charge_kwh_ac_variant": 6.0,
+    }

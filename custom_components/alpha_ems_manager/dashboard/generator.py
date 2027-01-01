@@ -318,6 +318,15 @@ _PAYBACK_ROW = (
     "{%- else -%}{{ @VALUE@ }} @YEARS@{%- endif %}"
 )
 
+#: Boiler control line under the boiler payback row: the attribute
+#: ``control_state`` (``active`` / ``shadow``) of the payback sensor. Empty when
+#: the attribute is missing.
+_PAYBACK_CONTROL_ROW = (
+    "{% set cs = state_attr('@E@', 'control_state') -%}"
+    "{% if cs == 'active' -%}**@LABEL@:** @ACTIVE@"
+    "{%- elif cs == 'shadow' -%}**@LABEL@:** @SHADOW@{%- endif %}"
+)
+
 #: English prefix of the sensor reason when day rows are missing; the dates follow
 #: it, comma separated (``ems/insight/self_consumption_saving.py``). Pinned by a test.
 _SAVINGS_MISSING_PREFIX = "no finance-day row figure for "
@@ -2121,21 +2130,37 @@ def build_dashboard(
         _net_return_month_card(e(const.SENSOR_NG_NET_RETURN_MONTH), t),
         _net_return_year_card(e(const.SENSOR_NG_NET_RETURN_YEAR), t),
     ]
-    payback_rows = [
-        _fill(
-            _PAYBACK_ROW,
-            {
-                "LABEL": t(label),
-                "E": entity,
-                "NO_REASON": t("payback_no_reason"),
-                "REASON_MAP": _payback_reason_map(t),
-                "YEARS": t("payback_years"),
-                "VALUE": _decimal_state_expr(entity, t("number_locale")),
-            },
+    payback_rows = []
+    for key, label, flag in _PAYBACK_ROWS:
+        if not (flag is None or getattr(profile, flag)):
+            continue
+        if (entity := e(key)) is None:
+            continue
+        payback_rows.append(
+            _fill(
+                _PAYBACK_ROW,
+                {
+                    "LABEL": t(label),
+                    "E": entity,
+                    "NO_REASON": t("payback_no_reason"),
+                    "REASON_MAP": _payback_reason_map(t),
+                    "YEARS": t("payback_years"),
+                    "VALUE": _decimal_state_expr(entity, t("number_locale")),
+                },
+            )
         )
-        for key, label, flag in _PAYBACK_ROWS
-        if (flag is None or getattr(profile, flag)) and (entity := e(key)) is not None
-    ]
+        if key == const.SENSOR_PAYBACK_BOILER:
+            payback_rows.append(
+                _fill(
+                    _PAYBACK_CONTROL_ROW,
+                    {
+                        "LABEL": t("payback_control"),
+                        "E": entity,
+                        "ACTIVE": t("payback_control_active"),
+                        "SHADOW": t("payback_control_shadow"),
+                    },
+                )
+            )
     if payback_rows:
         financial.append(
             {

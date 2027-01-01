@@ -668,6 +668,7 @@ class _Handover:
             _reserve_percent_now=lambda: 20.0,
             backup_reserve=None,
             _dispatch_gap_records=[],
+            _note_boundary_quarter=lambda *args: None,
         )
         cls = mod.AlphaEmsCoordinator
         self.coord._note_dispatch_gap = lambda r: (

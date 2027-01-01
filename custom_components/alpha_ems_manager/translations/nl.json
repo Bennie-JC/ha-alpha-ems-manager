@@ -851,6 +851,8 @@
           "inverter_guards_reserve": "Hold los als omvormer reserve bewaakt",
           "hold_value_worthy": "Houdwaarde telt mee (standaard uit)",
           "hold_value_cumulative": "Cumulatieve houdwaarde (standaard uit)",
+          "terminal_outlook_net_load": "Vooruitblik nettolast (standaard uit)",
+          "terminal_daytype_shadow": "Vooruitblik dagtype-schaduw (uit)",
           "tolerate_role_gaps": "Rolgaten tolereren (standaard uit)",
           "financial_hold_hysteresis": "Hold-hysterese (standaard aan)",
           "grid_margin_single_count": "Netlaadmarge eenmalig (uit)",
@@ -928,6 +930,8 @@
           "inverter_guards_reserve": "Laat de EMS-reserve-hold los zolang de back-upreserve van de omvormer bewaakt (actief, verse uitlezing gelijk aan doel, geen afwijking, geen schrijfactie open). Anders, of uit: hold blijft.",
           "hold_value_worthy": "Laat de waarde van het vasthouden meetellen bij de keuze of een hold het laatste verhoogslot van de dag mag nemen. Dagbudget, 15 minuten tussentijd en flashgrenzen blijven gelijk.",
           "hold_value_cumulative": "Tel de leverbare energie één keer over de hele holdreeks, niet in elk kwartier, voor schrijfpoort en worthy-test. Oude en gecorrigeerde waarde staan altijd naast elkaar.",
+          "terminal_outlook_net_load": "Gebruik de belasting die niet door PV wordt gedekt, in plaats van de totale huisbelasting, als belastinginvoer van de eindwaarde-vooruitblik.",
+          "terminal_daytype_shadow": "Bereken een voor dagtype gecorrigeerde vooruitblik als schaduw naast de huidige.",
           "tolerate_role_gaps": "Tolereer een paar ontbrekende airco- of boilerrolkwartieren bij het optellen van een dag. Niets leest deze optie nog, dus aanzetten verandert geen gedrag.",
           "financial_hold_hysteresis": "Gebruik een lagere uitstapdrempel voor de financiële hold van het laatste slot, zodat de hold niet heen en weer klapt rond de instapdrempel en het dagelijkse schrijfbudget niet opgaat.",
           "grid_margin_single_count": "Tel de netlaadmarge één keer: een van het net geladen kWh draagt alleen de netlaaddrempel, niet ook de vasthouddrempel. PV-laden houdt de vasthouddrempel. Uit laat het plan precies zoals voorheen.",
@@ -1055,6 +1059,7 @@
           "execution_hold_after_charge_stop": "Uitvoering: hold na laadstop",
           "execution_open_row_refresh": "Uitvoering: open kwartierrij vernieuwen",
           "open_row_for_published_grid_charge": "Uitvoering: gepubliceerde laadrij openen",
+          "open_row_after_campaign_boundary": "Uitvoering: rij openen na campagnegrens",
           "execution_carry_within_soc_step": "Uitvoering: run houden binnen SoC-stap",
           "plan_rows_suppress_charge_near_full": "Plan: geen kleine lading bij bijna vol",
           "start_cooldown_after_stage_a_hold_exempt": "Uitvoering: herstart na plan-hold",
@@ -1081,6 +1086,7 @@
           "execution_hold_after_charge_stop": "Standaard uit. Zet de hold direct na een laadstop voor een hold. Beter zelfverbruik is aan de planner.",
           "execution_open_row_refresh": "Standaard uit. Lopende kwartierrij volgt het LP-planbeeld zolang geen vermogen is geschreven. Vereist enkele autoriteit.",
           "open_row_for_published_grid_charge": "Standaard uit. Een gepubliceerd netlaaddoel voor het lopende kwartier opent een schemarij als er nu geen rij is.",
+          "open_row_after_campaign_boundary": "Standaard uit. Na een campagne-einde op de grens opent een geplande lading een rij als er geen is.",
           "plan_rows_suppress_charge_near_full": "Standaard uit. Netlading tot 0,5 kWh wordt hold bij 1,0 kWh ruimte of minder.",
           "execution_carry_within_soc_step": "Standaard uit. Een doelherziening in dezelfde richting onder één SoC-stap (0,4 %) houdt een laadrun.",
           "start_cooldown_after_stage_a_hold_exempt": "Standaard uit. Herstart in dezelfde richting in hetzelfde kwartier na een plan-hold slaat de start-afkoeltijd over.",
@@ -1097,7 +1103,7 @@
         "title": "Boiler",
         "description": "Planningsinvoer, temperaturen en sensoren van de boiler. De sensoren worden alleen gelezen; vanaf deze pagina wordt niets naar de boiler gestuurd.\n\n{origins}",
         "data": {
-          "boiler_planning_enabled": "Boiler plannen (schaduw)",
+          "boiler_planning_enabled": "Boiler plannen",
           "boiler_power_max_kw": "Maximaal elektrisch vermogen boiler",
           "boiler_volume_l": "Boilerinhoud",
           "boiler_temperature_entity": "Boilertemperatuur-entiteit",
@@ -1111,7 +1117,7 @@
           "clear_boiler_power_entity": "Wissen: Boiler-vermogenssensor"
         },
         "data_description": {
-          "boiler_planning_enabled": "Standaard uit. Bereidt de boilerinvoer voor het plan voor; er wordt niets gestuurd. Waarden zijn ruwe schattingen.",
+          "boiler_planning_enabled": "Standaard uit. Stuurt alleen als 'Toestemming: boiler' aan staat. Waarden zijn ruwe schattingen.",
           "boiler_power_max_kw": "Maximaal elektrisch vermogen van het boilerelement in kW (0,5 tot 10, standaard 2,0; een ruwe schatting).",
           "boiler_volume_l": "Inhoud van het vat in liter (50 tot 1000, standaard 200; een ruwe schatting).",
           "boiler_temperature_entity": "Optionele lokale vattemperatuursensor. Nodig voor boilerplanning: zonder bruikbare meting wordt de boiler niet gepland.",
@@ -1424,7 +1430,7 @@
         "battery_investment_not_configured": "Er is geen batterij-investering ingesteld en de optie om die te eisen staat aan, dus er is geen rendement of terugverdientijd om te tonen.",
         "no_investment_configured": "Er is geen investeringsbedrag ingesteld, dus er is geen rendement om te tonen.",
         "no_realised_benefit": "Er is nog geen voordeel gerealiseerd, dus er is geen terugverdientijd om te tonen.",
-        "no_realised_source": "Dit apparaat heeft nog geen geregistreerde bron voor gerealiseerd voordeel (bijvoorbeeld een apparaat in schaduwmodus, waar de afrekening geen besparing is), dus er is geen terugverdientijd om te tonen.",
+        "no_realised_source": "Nog geen gemeten besparing voor dit apparaat, dus er is nog geen terugverdientijd om te tonen.",
         "insufficient_history": "Er zijn minder dan 30 volledige dagen gemeten rendement, dus er is nog geen terugverdientijd om te tonen."
       }
     },
@@ -2404,7 +2410,7 @@
       "payback_boiler": {
         "name": "Terugverdientijd boiler",
         "state": {
-          "not_applicable_shadow": "Niet van toepassing (boiler in schaduwmodus)"
+          "not_applicable_shadow": "Niet van toepassing (nog geen gemeten besparing)"
         }
       },
       "payback_pv": {
@@ -2413,7 +2419,7 @@
       "payback_heat_pump": {
         "name": "Terugverdientijd warmtepomp",
         "state": {
-          "not_applicable_shadow": "Niet van toepassing (warmtepomp in schaduwmodus)"
+          "not_applicable_shadow": "Niet van toepassing (nog geen gemeten besparing)"
         }
       },
       "savings_vs_no_battery": {
