@@ -699,6 +699,10 @@ De energiedoorvoer van de batterij van vandaag. Hij heeft **geen device class en
 class**, dus is nooit een bron voor het Energiedashboard en wordt nooit langetermijnstatistiek.
 Hij reset met de accumulator in het geheugen. **Attributen:** `equivalent_cycles`,
 `nominal_capacity_kwh`.
+De waarde is alleen `0.000` voor een dag met gemeten minuten en zonder batterijstroom. Hij is
+**onbekend** (reden `no_day_data`) als geen enkele minuut van de lokale dag tot nu toe is
+gemeten, dus als elke verstreken minuut onvolledig is of de dag net begonnen is. Dezelfde regel
+geldt voor Equivalent cycles today.
 
 ## Probleem (binaire sensor)
 

@@ -715,6 +715,10 @@ sign convention.
 Today's battery energy throughput. It has **no device class and no state class**, so it is
 never an Energy dashboard source and never becomes long-term statistics. It resets with the
 in-memory accumulator. **Attributes:** `equivalent_cycles`, `nominal_capacity_kwh`.
+The value is `0.000` only for a day with measured minutes and no battery flow. It is
+**unknown** (reason `no_day_data`) when no minute of the local day so far was measured, that
+is, when every elapsed minute is incomplete or the day has just started. The same rule applies
+to Equivalent cycles today.
 
 ## Problem binary sensor
 

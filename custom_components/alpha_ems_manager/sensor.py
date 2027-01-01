@@ -384,6 +384,7 @@ from .sensor_provider import (
     household_load_today,
     measured_sealed_days,
     net_return_after_wear_reading,
+    no_measured_minute_today,
     payback_attributes,
     payback_reading,
     realised_savings,
@@ -1416,10 +1417,16 @@ def _ng_tariffs_updated_attributes(coordinator: AlphaEmsCoordinator) -> dict[str
 
 
 def _ng_throughput_today(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Today's DC throughput in kWh, or ``None`` without a snapshot."""
+    """Today's DC throughput in kWh, or ``None`` when not measured.
+
+    Unknown without a snapshot or when no minute of the local day was measured
+    (every elapsed minute incomplete); a measured idle day stays 0.0.
+    """
     snapshot = _insight(coordinator)
     net = None if snapshot is None else getattr(snapshot, "net_today", None)
     if net is None or net.throughput_dc_kwh is None:
+        return None
+    if no_measured_minute_today(snapshot):
         return None
     return round(net.throughput_dc_kwh, 3)
 

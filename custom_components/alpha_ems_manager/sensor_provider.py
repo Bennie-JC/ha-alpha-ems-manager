@@ -666,6 +666,22 @@ def _first_day_reason_applies(coordinator: Any) -> bool:
     )
 
 
+def no_measured_minute_today(snapshot: Any) -> bool:
+    """True when no minute of the local day so far was measured.
+
+    ``elapsed`` is the whole minutes since local midnight (the local clock the
+    insight snapshot's incomplete-minute counter is keyed on). Nothing was
+    measured when ``elapsed <= 0`` or all elapsed minutes are incomplete; the
+    day's flow sums are then 0.0 by absence of data, not a real zero.
+    """
+    incomplete = getattr(snapshot, "incomplete_minutes_today", 0.0)
+    if isinstance(incomplete, bool) or not isinstance(incomplete, (int, float)):
+        incomplete = 0.0
+    now = dt_util.now()
+    elapsed = now.hour * 60 + now.minute
+    return elapsed <= 0 or incomplete >= elapsed
+
+
 def _ledger_reason(coordinator: Any, key: str) -> str:
     """Code for a ledger-based sensor, tied to the None branch of its value."""
     snapshot = getattr(coordinator, "insight", None)
@@ -683,7 +699,11 @@ def _ledger_reason(coordinator: Any, key: str) -> str:
             return REASON_SEALING_PENDING
         return REASON_NO_DAY_DATA
     net = getattr(snapshot, "net_today", None)
-    if net is None or getattr(net, "throughput_dc_kwh", None) is None:
+    if (
+        net is None
+        or getattr(net, "throughput_dc_kwh", None) is None
+        or no_measured_minute_today(snapshot)
+    ):
         return REASON_NO_DAY_DATA
     return REASON_NO_USABLE_CAPACITY
 

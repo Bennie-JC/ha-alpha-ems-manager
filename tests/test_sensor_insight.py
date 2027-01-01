@@ -448,6 +448,62 @@ def test_wear_sensors_rounding_category_and_class() -> None:
     assert NG["ng_equivalent_cycles_today"].native_unit_of_measurement == "cycles"
 
 
+def _measured_idle(incomplete=0.0, throughput=0.0):
+    return replace(_wear_snapshot(throughput), incomplete_minutes_today=incomplete)
+
+
+def _at_local(hour, minute):
+    return freeze_time(
+        datetime(2026, 6, 15, hour, minute, 30, tzinfo=AMS).astimezone(UTC)
+    )
+
+
+def test_idle_measured_day_is_zero_not_unknown(ams_tz) -> None:
+    plan = _plan(5.0)
+    with _at_local(10, 0):
+        snap = _measured_idle()
+        assert _battery_throughput(snap, plan).native_value == 0.0
+        cycles = _sensor("ng_equivalent_cycles_today", snap, plan)
+        assert cycles.native_value == 0.0
+        assert cycles.extra_state_attributes["unavailable_reason"] is None
+
+
+@pytest.mark.parametrize(
+    ("incomplete", "measured"), [(59.0, True), (60.0, False), (75.0, False)]
+)
+def test_minute_boundary_of_no_measured_minute(ams_tz, incomplete, measured) -> None:
+    plan = _plan(5.0)
+    with _at_local(1, 0):  # 60 whole minutes elapsed
+        snap = _measured_idle(incomplete)
+        throughput = _battery_throughput(snap, plan)
+        cycles = _sensor("ng_equivalent_cycles_today", snap, plan)
+        if measured:
+            assert throughput.native_value == 0.0
+            assert cycles.native_value == 0.0
+        else:
+            assert throughput.native_value is None
+            assert cycles.native_value is None
+            assert cycles.extra_state_attributes["unavailable_reason"] == "no_day_data"
+            assert (
+                throughput.extra_state_attributes.get("unavailable_reason")
+                == "no_day_data"
+            )
+
+
+def test_unmeasured_day_at_local_midnight_is_unknown(ams_tz) -> None:
+    with _at_local(0, 0):
+        snap = _measured_idle()
+        assert _battery_throughput(snap, _plan(5.0)).native_value is None
+
+
+def test_normal_day_with_some_incomplete_minutes_keeps_its_value(ams_tz) -> None:
+    with _at_local(12, 0):
+        snap = _measured_idle(incomplete=30.0, throughput=20.0)
+        assert _battery_throughput(snap, _plan(5.0)).native_value == 20.0
+        cycles = _sensor("ng_equivalent_cycles_today", snap, _plan(5.0))
+        assert cycles.native_value == 2.0
+
+
 def _battery_throughput(snap, plan):
     coordinator = SimpleNamespace(
         insight=snap,
