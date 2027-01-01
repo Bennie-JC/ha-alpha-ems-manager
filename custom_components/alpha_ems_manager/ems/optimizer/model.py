@@ -174,7 +174,8 @@ class Problem:
     # net cost hurdle - hold is negative and the LP is unbounded). False adds
     # no row, column or objective term.
     grid_margin_single_count: bool = False
-    # Surplus-only PV charging; plumbing only, nothing reads it yet. Default off.
+    # Surplus-only PV charging: adds grid_charge >= charge_ac - PV surplus per
+    # step, so PV that only covers load is not booked as free charge. Default off.
     pv_charge_surplus_only: bool = False
     # Minimum expected net benefit (EUR) of one planned grid-charge run; read by
     # the bridge's ``solve_joint_gated`` only, never by the LP. 0.0 is off.
