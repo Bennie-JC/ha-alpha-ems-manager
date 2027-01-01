@@ -1422,6 +1422,10 @@ DEFAULT_EXECUTION_OPEN_ROW_REFRESH: Final = False
 #: (P-2528, default off).
 CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE: Final = "open_row_for_published_grid_charge"
 DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE: Final = False
+#: Open a schedule row for a planned charge after a campaign ended on the
+#: quarter boundary (default off; plumbing only, not read yet).
+CONF_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY: Final = "open_row_after_campaign_boundary"
+DEFAULT_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY: Final = False
 #: A same-direction target revision smaller than one SoC step keeps a charge run
 #: instead of ending it with stage_a_hold (P-2530, default off).
 CONF_EXECUTION_CARRY_WITHIN_SOC_STEP: Final = "execution_carry_within_soc_step"

@@ -208,6 +208,7 @@ from .const import (
     CONF_NETTING_PERIOD_START_DAY,
     CONF_NETTING_PERIOD_START_MONTH,
     CONF_NETTING_YTD_BALANCE_KWH,
+    CONF_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY,
     CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_OWN_PRICE_SOURCE_ORDER,
@@ -354,6 +355,7 @@ from .const import (
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
     DEFAULT_NAMED_REFUSAL_NO_OPEN_QUARTER,
+    DEFAULT_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY,
     DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
@@ -3146,6 +3148,16 @@ def _control_mode_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
             default=current(
                 CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
                 DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
+            CONF_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY,
+            default=current(
+                CONF_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY,
+                DEFAULT_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY,
             )
             is True,
         )
