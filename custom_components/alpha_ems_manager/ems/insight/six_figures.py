@@ -5,6 +5,10 @@ recomputed from the plan and nothing feeds back into it. Each figure is
 ``{value, unit: "EUR", basis, reason}``. A figure is summed only over days
 where all its inputs are present; when no day can give it the value is
 ``None`` (never 0) and ``reason`` names the missing input of that figure only.
+Every left-out day gets one code of ``SIX_GAP_REASONS`` (counted in
+``gap_reasons``); ``missing_first`` / ``missing_last`` are the first and last
+left-out day. ``net_result_eur`` is rebuilt read-only from its three stored
+parts when absent (``reconstructed_days``); no other value is ever invented.
 
 ===================== =============================================== ========
 figure                formula (``FinanceDay`` fields)                 basis
@@ -48,7 +52,7 @@ from datetime import date
 from typing import Any
 
 from .correction_overlay import Overlay, overlay_finance_day
-from .day_history import FinanceDay
+from .day_history import REASON_RECONSTRUCTED, FinanceDay, reconstruct_net_result
 from .return_levels import regime_for_day
 
 UNIT = "EUR"
@@ -116,15 +120,60 @@ def _num(value: Any) -> float | None:
     return float(value)
 
 
+#: Closed set of reasons a day is left out of a figure (one per left-out day).
+#: ``source_missing``: the row says the source sensor was not there;
+#: ``measurement_gap``: the source existed but the day has a hole (statistics
+#: gap, counter reset, price gap, inconsistent residual);
+#: ``field_not_recorded``: the row carries no reason, i.e. it was sealed before
+#: the field was written (or the field was withdrawn by a correction).
+SIX_GAP_REASONS: tuple[str, ...] = (
+    "field_not_recorded",
+    "measurement_gap",
+    "source_missing",
+)
+#: Stored ``reasons[field]`` text -> gap code; anything else is not recorded.
+_GAP_OF_STORED_REASON: dict[str, str] = {
+    "no_sensor": "source_missing",
+    "statistics_gap": "measurement_gap",
+    "counter_reset": "measurement_gap",
+    "price_gap": "measurement_gap",
+    "residual_inconsistent": "measurement_gap",
+}
+
+
+def gap_reason(day: FinanceDay, missing_fields: Sequence[str]) -> str:
+    """The closed gap code of a left-out day (first missing field decides)."""
+    stored = (getattr(day, "reasons", None) or {}).get(missing_fields[0])
+    return _GAP_OF_STORED_REASON.get(stored, "field_not_recorded")
+
+
 def _figure(days: Sequence[FinanceDay], fields: tuple[str, ...], fn, basis: str):
     total = 0.0
     used = 0
+    reconstructed = 0
+    left_out: list[str] = []
+    gap_counts: dict[str, int] = dict.fromkeys(SIX_GAP_REASONS, 0)
     for d in days:
         vals = [_num(getattr(d, f, None)) for f in fields]
         if any(v is None for v in vals):
+            missing = [f for f, v in zip(fields, vals, strict=True) if v is None]
+            gap_counts[gap_reason(d, missing)] += 1
+            if isinstance(d.date, str):
+                left_out.append(d.date)
             continue
         total += fn(*vals)
         used += 1
+        if any(
+            (getattr(d, "reasons", None) or {}).get(f) == REASON_RECONSTRUCTED
+            for f in fields
+        ):
+            reconstructed += 1
+    gaps = {
+        "missing_first": min(left_out) if left_out else None,
+        "missing_last": max(left_out) if left_out else None,
+        "gap_reasons": gap_counts,
+        "reconstructed_days": reconstructed,
+    }
     if not used:
         return {
             "value": None,
@@ -132,6 +181,7 @@ def _figure(days: Sequence[FinanceDay], fields: tuple[str, ...], fn, basis: str)
             "basis": basis,
             "reason": "missing input: " + ", ".join(fields),
             "days_used": 0,
+            **gaps,
         }
     return {
         "value": round(total, 6),
@@ -139,6 +189,7 @@ def _figure(days: Sequence[FinanceDay], fields: tuple[str, ...], fn, basis: str)
         "basis": basis,
         "reason": None,
         "days_used": used,
+        **gaps,
     }
 
 
@@ -250,7 +301,12 @@ def six_figures(
     dated: list[tuple[date, FinanceDay]] = []
     for d in days:
         try:
-            dated.append((date.fromisoformat(d.date), overlay_finance_day(d, overlay)))
+            dated.append(
+                (
+                    date.fromisoformat(d.date),
+                    overlay_finance_day(reconstruct_net_result(d), overlay),
+                )
+            )
         except (TypeError, ValueError):
             continue
     names = (
