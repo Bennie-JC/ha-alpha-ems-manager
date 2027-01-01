@@ -558,6 +558,8 @@ def test_shadow_blocks_are_published_as_finite_numbers_or_none() -> None:
             ("binding_segment", 1),
             ("x_kwh", float("inf")),
             ("terminal_basis", "horizon_tail"),
+            ("clamp_eur_kwh", 0.2),
+            ("clamp_binding", "tie"),
         ),
         plan_objective_breakdown=(("import_eur", 1.5), ("eta_discharge", None)),
     )
@@ -568,6 +570,8 @@ def test_shadow_blocks_are_published_as_finite_numbers_or_none() -> None:
         "binding_segment": 1.0,
         "x_kwh": None,
         "terminal_basis": "horizon_tail",
+        "clamp_eur_kwh": 0.2,
+        "clamp_binding": "tie",
     }
     assert out["plan_objective_breakdown"] == {
         "import_eur": 1.5,

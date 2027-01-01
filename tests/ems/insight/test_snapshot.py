@@ -261,6 +261,24 @@ def test_terminal_detail_binding_segment_and_recompute(end, lo, binding):
     assert value == pytest.approx(tv.value(d["x_kwh"]))
 
 
+def test_terminal_detail_appends_clamp_fields_last():
+    tv = _terminal((0.30, 0.20, 0.05), (2.0, 6.0))
+    base = snap_mod.terminal_detail(tv, 5.0, 1.0, "conservative_outlook")
+    full = snap_mod.terminal_detail(
+        tv, 5.0, 1.0, "conservative_outlook", (0.4, 0.2, 0.3, 0.2, "p25")
+    )
+    assert [k for k, _ in base[-5:]] == [
+        "outlook_price_eur_kwh",
+        "outlook_p25_eur_kwh",
+        "trailing_mean_eur_kwh",
+        "clamp_eur_kwh",
+        "clamp_binding",
+    ]
+    assert all(v is None for _, v in base[-5:])
+    assert full[:-5] == base[:-5]
+    assert [v for _, v in full[-5:]] == [0.4, 0.2, 0.3, 0.2, "p25"]
+
+
 def test_snapshot_reproduces_terminal_value_and_net_cost_from_blocks():
     tv = _terminal((0.30, 0.20, 0.05), (2.0, 6.0))
     r = plan()

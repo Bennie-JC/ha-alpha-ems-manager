@@ -100,6 +100,7 @@ from .ems.optimizer.scenarios import (
 )
 from .ems.optimizer.terminal import (
     TerminalValue,
+    conservative_clamp,
     conservative_import_price,
     terminal_from_outlook,
     terminal_from_scenarios,
@@ -1124,6 +1125,7 @@ def _make_problem(
     """``scenario_bands`` (extended horizon) selects the scenario terminal value."""
     terminal: TerminalValue | None = None
     terminal_basis = "none"
+    terminal_clamp = None
     # Unconfirmed tariffs: no terminal value (it would value energy at guessed
     # prices). This sits before every path, the outlook one included.
     if not snap.tariffs_confirmed:
@@ -1133,17 +1135,17 @@ def _make_problem(
         if outlook is not None:
             try:
                 n = round(24 / STEP_H)
+                clamp = conservative_clamp(outlook.import_prices, imports[-n:])
                 terminal = terminal_from_outlook(
                     outlook.import_prices,
                     outlook.export_prices,
                     outlook.expected_load_kwh,
                     outlook.expected_surplus_kwh,
                     battery,
-                    max_high_import_eur_kwh=conservative_import_price(
-                        outlook.import_prices, imports[-n:]
-                    ),
+                    max_high_import_eur_kwh=clamp[3],
                 )
                 terminal_basis = "conservative_outlook"
+                terminal_clamp = clamp
             except ValueError:
                 terminal = None
         elif scenario_bands is None:
@@ -1160,6 +1162,8 @@ def _make_problem(
             terminal_basis = "scenario_tail"
     if terminal is None and terminal_basis != "none_unconfirmed_tariffs":
         terminal_basis = "none"
+    if terminal is None:
+        terminal_clamp = None
     devices = snapshot_devices(snap, steps, pv, device_failed)
     cap = snap.actuator_capability
     cap_fields: dict[str, Any] = {}
@@ -1205,6 +1209,7 @@ def _make_problem(
         loads=tuple(d.load for d in devices),
         terminal=terminal,
         terminal_basis=terminal_basis,
+        terminal_clamp=terminal_clamp,
         horizon_limit_reason=horizon_limit_reason,
         day2_pv_used=snap.day2_pv_used,
         **cap_fields,

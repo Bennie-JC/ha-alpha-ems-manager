@@ -241,6 +241,9 @@ class Problem:
     # conservative_outlook, horizon_tail, horizon_tail_filled, scenario_tail,
     # none_unconfirmed_tariffs or none.
     terminal_basis: str = "none"
+    # Insight only: ``(outlook_mean, outlook_p25, trailing_mean, clamp, binding)``
+    # of the conservative outlook price; ``None`` on every other path.
+    terminal_clamp: tuple[float, float, float, float, str] | None = None
     # Insight only (ignored by the LP): why the horizon is shorter than asked
     # (none, tariff_prefix_unconfirmed, prices_short, pv_forecast_short,
     # load_forecast_short) and whether day+2 PV fed the plan.

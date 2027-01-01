@@ -92,6 +92,7 @@ def terminal_detail(
     soc_end_kwh: Any,
     soc_lo_kwh: Any,
     basis: str | None,
+    clamp: Any = None,
 ) -> tuple[tuple[str, Any], ...] | None:
     """Building blocks of the terminal value ``min_i(a_i + s_i * x)`` (shadow).
 
@@ -109,6 +110,7 @@ def terminal_detail(
     if x is not None and slopes:
         values = [a + s * x for a, s in zip(intercepts, slopes, strict=True)]
         binding = values.index(min(values))
+    c = clamp if isinstance(clamp, tuple) and len(clamp) == 5 else (None,) * 5
     return (
         ("soc_end_kwh", end),
         ("soc_lo_kwh", lo),
@@ -119,6 +121,11 @@ def terminal_detail(
         ("intercepts_eur", intercepts),
         ("binding_segment", binding),
         ("terminal_basis", basis),
+        ("outlook_price_eur_kwh", _finite(c[0])),
+        ("outlook_p25_eur_kwh", _finite(c[1])),
+        ("trailing_mean_eur_kwh", _finite(c[2])),
+        ("clamp_eur_kwh", _finite(c[3])),
+        ("clamp_binding", c[4] if isinstance(c[4], str) else None),
     )
 
 
@@ -185,6 +192,7 @@ def build_snapshot(
     wear_eur_per_dc_kwh: float = 0.0,
     terminal: Any = None,
     soc_lo_kwh: float | None = None,
+    terminal_clamp: Any = None,
 ) -> InsightSnapshot:
     """Build the snapshot; step 0 of ``result`` is the current quarter.
 
@@ -276,7 +284,11 @@ def build_snapshot(
             terminal_slope_eur_kwh, wear_eur_per_dc_kwh, eta_discharge
         ),
         plan_terminal_detail=terminal_detail(
-            terminal, result.end_soc_kwh, soc_lo_kwh, terminal_basis
+            terminal,
+            result.end_soc_kwh,
+            soc_lo_kwh,
+            terminal_basis,
+            terminal_clamp,
         ),
         plan_objective_breakdown=objective_breakdown(
             result, eta_discharge, wear_eur_per_dc_kwh

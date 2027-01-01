@@ -519,3 +519,44 @@ def test_outlook_selects_outlook_terminal_on_extended_horizon():
 def test_invalid_outlook_gives_no_terminal():
     snap = _snap(n=96, later_outlook=_outlook(import_prices=()))
     assert _problem(snap).terminal is None
+
+
+def test_outlook_clamp_recorded_and_matches_slope_inputs():
+    p = _problem(_snap(n=96, later_outlook=_low_outlook()))
+    mean, p25, trailing, clamp, binding = p.terminal_clamp
+    assert p25 == pytest.approx(0.20) and trailing == pytest.approx(0.30)
+    assert mean == pytest.approx((0.20 * 36 + 0.60 * 12) / 48)
+    assert (clamp, binding) == (pytest.approx(0.20), "p25")
+    eta_d = p.battery.nominal_efficiencies()[1]
+    w = p.battery.wear_eur_per_dc_kwh
+    assert p.terminal.slopes_eur_kwh[0] == pytest.approx(clamp * eta_d - w, abs=1e-9)
+
+
+def test_outlook_clamp_binding_mean_and_tie():
+    p = _problem(_snap(n=96, later_outlook=_outlook(import_prices=(0.50,) * 48)))
+    assert p.terminal_clamp[3] == pytest.approx(0.30) and p.terminal_clamp[4] == "mean"
+    p = _problem(_snap(n=96, later_outlook=_outlook(import_prices=(0.30,) * 48)))
+    assert p.terminal_clamp[4] == "tie"
+
+
+def test_clamp_is_none_off_the_outlook_path():
+    assert _problem(_snap(n=96)).terminal_clamp is None
+    off = _snap(n=96, later_outlook=_low_outlook(), terminal_enabled=False)
+    assert _problem(off).terminal_clamp is None
+
+
+def test_conservative_price_keeps_its_result():
+    later, trailing = [0.2] * 36 + [0.6] * 12, [0.3] * 96
+    assert (
+        b.conservative_import_price(later, trailing)
+        == b.conservative_clamp(later, trailing)[3]
+    )
+    with pytest.raises(ValueError):
+        b.conservative_clamp([], trailing)
+
+
+def test_digest_unchanged_by_outlook_clamp():
+    a = b.build_problem_inputs(_snap(n=96, later_outlook=_low_outlook())).inputs
+    c = b.build_problem_inputs(_snap(n=96, later_outlook=_low_outlook())).inputs
+    off = b.build_problem_inputs(_snap(n=96, terminal_enabled=False)).inputs
+    assert a.price_set_id == c.price_set_id == off.price_set_id

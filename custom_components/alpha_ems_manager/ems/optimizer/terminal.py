@@ -166,6 +166,22 @@ def conservative_import_price(
     price of the trailing window. Stored energy is never valued above what it
     can realistically avoid. Both inputs must be non-empty and finite.
     """
+    return conservative_clamp(later_import_eur_kwh, trailing_import_eur_kwh, quantile)[
+        3
+    ]
+
+
+def conservative_clamp(
+    later_import_eur_kwh: Sequence[float],
+    trailing_import_eur_kwh: Sequence[float],
+    quantile: float = 0.25,
+) -> tuple[float, float, float, float, str]:
+    """Inputs and result of ``conservative_import_price`` (diagnostics).
+
+    Returns ``(outlook_mean, outlook_p25, trailing_mean, clamp_eur_kwh,
+    binding)``; ``binding`` is ``p25`` or ``mean`` (the lower bound), ``tie``
+    when both are equal. Same validation as ``conservative_import_price``.
+    """
     if not (math.isfinite(quantile) and 0 < quantile <= 1):
         raise ValueError("quantile must be finite and in (0, 1]")
     if not len(later_import_eur_kwh) or not len(trailing_import_eur_kwh):
@@ -179,7 +195,14 @@ def conservative_import_price(
     rank = max(1, math.ceil(round(quantile * len(ranked), 9)))
     q_price = ranked[rank - 1]
     mean = math.fsum(trailing_import_eur_kwh) / len(trailing_import_eur_kwh)
-    return min(q_price, mean)
+    outlook_mean = math.fsum(ranked) / len(ranked)
+    if q_price < mean:
+        binding = "p25"
+    elif mean < q_price:
+        binding = "mean"
+    else:
+        binding = "tie"
+    return (outlook_mean, q_price, mean, min(q_price, mean), binding)
 
 
 def _validate(

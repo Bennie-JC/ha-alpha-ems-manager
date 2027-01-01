@@ -92,6 +92,9 @@ def _num(value: Any) -> float | None:
     return float(value) if value == value and abs(value) != float("inf") else None
 
 
+CLAMP_BINDINGS = frozenset({"p25", "mean", "tie"})
+
+
 def _detail(value: Any) -> dict[str, Any] | None:
     """Shadow block from ``(name, value)`` pairs: finite numbers, lists or None."""
     if not isinstance(value, tuple):
@@ -101,7 +104,7 @@ def _detail(value: Any) -> dict[str, Any] | None:
         if isinstance(item, tuple):
             out[name] = [_num(v) for v in item]
         elif isinstance(item, str):
-            out[name] = _enum(item, TERMINAL_BASES)
+            out[name] = _enum(item, TERMINAL_BASES | CLAMP_BINDINGS)
         else:
             out[name] = _num(item)
     return out

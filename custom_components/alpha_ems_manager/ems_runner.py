@@ -5671,6 +5671,7 @@ class ShadowRunner:
                 ),
                 wear_eur_per_dc_kwh=problem.battery.wear_eur_per_dc_kwh,
                 terminal=problem.terminal,
+                terminal_clamp=problem.terminal_clamp,
                 soc_lo_kwh=(
                     problem.battery.capacity_kwh * problem.battery.min_soc_frac
                 ),
