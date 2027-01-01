@@ -1880,9 +1880,9 @@ views:
         _Realised (metered, cash)_
 
 
-        | | This month / Last month | Difference |
+        | Figure | This month | Last month | Difference |
 
-        |---|---|---|
+        |---|---:|---:|---:|
 
         {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''month_net_return_eur'')
         %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_month_net_return_eur'')
@@ -1891,13 +1891,13 @@ views:
         0] | max %}{% set cb = (((c | abs) / m * 6) | round(0, ''ceil'') | int) if
         (cn and m > 0) else 0 %}{% set d = (c - p) if (cn and pn) else 0 %}{% set
         b = ((''█'' if c >= 0 else ''▒'') * cb) if cn else '''' %}| Net return | {{
-        (((''-'' if c|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(c|abs))
-        if (c is number and c is not boolean) else c) if cn else ''–'' }} / {{ (((''-''
-        if p|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(p|abs)) if (p is
+        (((''-'' if c|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(c|abs))
+        if (c is number and c is not boolean) else c) if cn else ''–'' }} | {{ (((''-''
+        if p|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(p|abs)) if (p is
         number and p is not boolean) else p) if pn else ''–'' }} | {{ (((''+'' if
-        d | round(2) > 0 else '''') ~ (((''-'' if d|round(2) < 0 else '''') ~ ''€
-        '' ~ ''{:,.2f}''.format(d|abs)) if (d is number and d is not boolean) else
-        d)) ~ (('' '' ~ b) if b else '''')) if (cn and pn) else ''–'' }} |
+        d | round(2) > 0 else '''') ~ (((''-'' if d|round(2) < 0 else '''') ~ ''€ ''
+        ~ ''{:,.2f}''.format(d|abs)) if (d is number and d is not boolean) else d))
+        ~ (('' '' ~ b) if b else '''')) if (cn and pn) else ''–'' }} |
 
         {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''month_feed_in_revenue_eur'')
         %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_month_feed_in_revenue_eur'')
@@ -1906,13 +1906,13 @@ views:
         0] | max %}{% set cb = (((c | abs) / m * 6) | round(0, ''ceil'') | int) if
         (cn and m > 0) else 0 %}{% set d = (c - p) if (cn and pn) else 0 %}{% set
         b = ((''█'' if c >= 0 else ''▒'') * cb) if cn else '''' %}| Feed-in revenue
-        | {{ (((''-'' if c|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(c|abs))
-        if (c is number and c is not boolean) else c) if cn else ''–'' }} / {{ (((''-''
-        if p|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(p|abs)) if (p is
+        | {{ (((''-'' if c|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(c|abs))
+        if (c is number and c is not boolean) else c) if cn else ''–'' }} | {{ (((''-''
+        if p|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(p|abs)) if (p is
         number and p is not boolean) else p) if pn else ''–'' }} | {{ (((''+'' if
-        d | round(2) > 0 else '''') ~ (((''-'' if d|round(2) < 0 else '''') ~ ''€
-        '' ~ ''{:,.2f}''.format(d|abs)) if (d is number and d is not boolean) else
-        d)) ~ (('' '' ~ b) if b else '''')) if (cn and pn) else ''–'' }} |
+        d | round(2) > 0 else '''') ~ (((''-'' if d|round(2) < 0 else '''') ~ ''€ ''
+        ~ ''{:,.2f}''.format(d|abs)) if (d is number and d is not boolean) else d))
+        ~ (('' '' ~ b) if b else '''')) if (cn and pn) else ''–'' }} |
 
         {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''month_battery_loss_eur'')
         %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_month_battery_loss_eur'')
@@ -1922,11 +1922,11 @@ views:
         (cn and m > 0) else 0 %}{% set d = (c - p) if (cn and pn) else 0 %}{% set
         b = ((''█'' if c >= 0 else ''▒'') * cb) if cn else '''' %}| Battery loss (already
         inside bill saving, except wear) | {{ (((''-'' if c|round(2) < 0 else '''')
-        ~ ''€ '' ~ ''{:,.2f}''.format(c|abs)) if (c is number and c is not boolean)
-        else c) if cn else ''–'' }} / {{ (((''-'' if p|round(2) < 0 else '''') ~ ''€
-        '' ~ ''{:,.2f}''.format(p|abs)) if (p is number and p is not boolean) else
-        p) if pn else ''–'' }} | {{ (((''+'' if d | round(2) > 0 else '''') ~ (((''-''
-        if d|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(d|abs)) if (d is
+        ~ ''€ '' ~ ''{:,.2f}''.format(c|abs)) if (c is number and c is not boolean)
+        else c) if cn else ''–'' }} | {{ (((''-'' if p|round(2) < 0 else '''') ~ ''€ ''
+        ~ ''{:,.2f}''.format(p|abs)) if (p is number and p is not boolean) else p)
+        if pn else ''–'' }} | {{ (((''+'' if d | round(2) > 0 else '''') ~ (((''-''
+        if d|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(d|abs)) if (d is
         number and d is not boolean) else d)) ~ (('' '' ~ b) if b else '''')) if (cn
         and pn) else ''–'' }} |
 
@@ -1968,9 +1968,9 @@ views:
         _Theoretical (modelled)_
 
 
-        | | This month / Last month | Difference |
+        | Figure | This month | Last month | Difference |
 
-        |---|---|---|
+        |---|---:|---:|---:|
 
         {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''month_solar_benefit_eur'')
         %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_month_solar_benefit_eur'')
@@ -1979,13 +1979,13 @@ views:
         0] | max %}{% set cb = (((c | abs) / m * 6) | round(0, ''ceil'') | int) if
         (cn and m > 0) else 0 %}{% set d = (c - p) if (cn and pn) else 0 %}{% set
         b = ((''█'' if c >= 0 else ''▒'') * cb) if cn else '''' %}| Solar benefit
-        | {{ (((''-'' if c|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(c|abs))
-        if (c is number and c is not boolean) else c) if cn else ''–'' }} / {{ (((''-''
-        if p|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(p|abs)) if (p is
+        | {{ (((''-'' if c|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(c|abs))
+        if (c is number and c is not boolean) else c) if cn else ''–'' }} | {{ (((''-''
+        if p|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(p|abs)) if (p is
         number and p is not boolean) else p) if pn else ''–'' }} | {{ (((''+'' if
-        d | round(2) > 0 else '''') ~ (((''-'' if d|round(2) < 0 else '''') ~ ''€
-        '' ~ ''{:,.2f}''.format(d|abs)) if (d is number and d is not boolean) else
-        d)) ~ (('' '' ~ b) if b else '''')) if (cn and pn) else ''–'' }} |
+        d | round(2) > 0 else '''') ~ (((''-'' if d|round(2) < 0 else '''') ~ ''€ ''
+        ~ ''{:,.2f}''.format(d|abs)) if (d is number and d is not boolean) else d))
+        ~ (('' '' ~ b) if b else '''')) if (cn and pn) else ''–'' }} |
 
         {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''month_battery_benefit_eur'')
         %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_month_battery_benefit_eur'')
@@ -1994,13 +1994,13 @@ views:
         0] | max %}{% set cb = (((c | abs) / m * 6) | round(0, ''ceil'') | int) if
         (cn and m > 0) else 0 %}{% set d = (c - p) if (cn and pn) else 0 %}{% set
         b = ((''█'' if c >= 0 else ''▒'') * cb) if cn else '''' %}| Battery benefit
-        | {{ (((''-'' if c|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(c|abs))
-        if (c is number and c is not boolean) else c) if cn else ''–'' }} / {{ (((''-''
-        if p|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(p|abs)) if (p is
+        | {{ (((''-'' if c|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(c|abs))
+        if (c is number and c is not boolean) else c) if cn else ''–'' }} | {{ (((''-''
+        if p|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(p|abs)) if (p is
         number and p is not boolean) else p) if pn else ''–'' }} | {{ (((''+'' if
-        d | round(2) > 0 else '''') ~ (((''-'' if d|round(2) < 0 else '''') ~ ''€
-        '' ~ ''{:,.2f}''.format(d|abs)) if (d is number and d is not boolean) else
-        d)) ~ (('' '' ~ b) if b else '''')) if (cn and pn) else ''–'' }} |
+        d | round(2) > 0 else '''') ~ (((''-'' if d|round(2) < 0 else '''') ~ ''€ ''
+        ~ ''{:,.2f}''.format(d|abs)) if (d is number and d is not boolean) else d))
+        ~ (('' '' ~ b) if b else '''')) if (cn and pn) else ''–'' }} |
 
         {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''month_ems_extra_eur'')
         %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_month_ems_extra_eur'')
@@ -2009,13 +2009,13 @@ views:
         0] | max %}{% set cb = (((c | abs) / m * 6) | round(0, ''ceil'') | int) if
         (cn and m > 0) else 0 %}{% set d = (c - p) if (cn and pn) else 0 %}{% set
         b = ((''█'' if c >= 0 else ''▒'') * cb) if cn else '''' %}| EMS extra | {{
-        (((''-'' if c|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(c|abs))
-        if (c is number and c is not boolean) else c) if cn else ''–'' }} / {{ (((''-''
-        if p|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(p|abs)) if (p is
+        (((''-'' if c|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(c|abs))
+        if (c is number and c is not boolean) else c) if cn else ''–'' }} | {{ (((''-''
+        if p|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(p|abs)) if (p is
         number and p is not boolean) else p) if pn else ''–'' }} | {{ (((''+'' if
-        d | round(2) > 0 else '''') ~ (((''-'' if d|round(2) < 0 else '''') ~ ''€
-        '' ~ ''{:,.2f}''.format(d|abs)) if (d is number and d is not boolean) else
-        d)) ~ (('' '' ~ b) if b else '''')) if (cn and pn) else ''–'' }} |
+        d | round(2) > 0 else '''') ~ (((''-'' if d|round(2) < 0 else '''') ~ ''€ ''
+        ~ ''{:,.2f}''.format(d|abs)) if (d is number and d is not boolean) else d))
+        ~ (('' '' ~ b) if b else '''')) if (cn and pn) else ''–'' }} |
 
         {% set ns = namespace(codes=[]) %}{% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'',
         ''month_solar_benefit_eur_reason_code'') %}{% if c and c not in ns.codes %}{%
@@ -2056,9 +2056,9 @@ views:
         _Realised (metered, cash)_
 
 
-        | | This year / Last year | Difference |
+        | Figure | This year | Last year | Difference |
 
-        |---|---|---|
+        |---|---:|---:|---:|
 
         {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''year_net_return_eur'')
         %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_year_net_return_eur'')
@@ -2067,13 +2067,13 @@ views:
         0] | max %}{% set cb = (((c | abs) / m * 6) | round(0, ''ceil'') | int) if
         (cn and m > 0) else 0 %}{% set d = (c - p) if (cn and pn) else 0 %}{% set
         b = ((''█'' if c >= 0 else ''▒'') * cb) if cn else '''' %}| Net return | {{
-        (((''-'' if c|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(c|abs))
-        if (c is number and c is not boolean) else c) if cn else ''–'' }} / {{ (((''-''
-        if p|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(p|abs)) if (p is
+        (((''-'' if c|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(c|abs))
+        if (c is number and c is not boolean) else c) if cn else ''–'' }} | {{ (((''-''
+        if p|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(p|abs)) if (p is
         number and p is not boolean) else p) if pn else ''–'' }} | {{ (((''+'' if
-        d | round(2) > 0 else '''') ~ (((''-'' if d|round(2) < 0 else '''') ~ ''€
-        '' ~ ''{:,.2f}''.format(d|abs)) if (d is number and d is not boolean) else
-        d)) ~ (('' '' ~ b) if b else '''')) if (cn and pn) else ''–'' }} |
+        d | round(2) > 0 else '''') ~ (((''-'' if d|round(2) < 0 else '''') ~ ''€ ''
+        ~ ''{:,.2f}''.format(d|abs)) if (d is number and d is not boolean) else d))
+        ~ (('' '' ~ b) if b else '''')) if (cn and pn) else ''–'' }} |
 
         {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''year_feed_in_revenue_eur'')
         %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_year_feed_in_revenue_eur'')
@@ -2082,13 +2082,13 @@ views:
         0] | max %}{% set cb = (((c | abs) / m * 6) | round(0, ''ceil'') | int) if
         (cn and m > 0) else 0 %}{% set d = (c - p) if (cn and pn) else 0 %}{% set
         b = ((''█'' if c >= 0 else ''▒'') * cb) if cn else '''' %}| Feed-in revenue
-        | {{ (((''-'' if c|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(c|abs))
-        if (c is number and c is not boolean) else c) if cn else ''–'' }} / {{ (((''-''
-        if p|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(p|abs)) if (p is
+        | {{ (((''-'' if c|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(c|abs))
+        if (c is number and c is not boolean) else c) if cn else ''–'' }} | {{ (((''-''
+        if p|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(p|abs)) if (p is
         number and p is not boolean) else p) if pn else ''–'' }} | {{ (((''+'' if
-        d | round(2) > 0 else '''') ~ (((''-'' if d|round(2) < 0 else '''') ~ ''€
-        '' ~ ''{:,.2f}''.format(d|abs)) if (d is number and d is not boolean) else
-        d)) ~ (('' '' ~ b) if b else '''')) if (cn and pn) else ''–'' }} |
+        d | round(2) > 0 else '''') ~ (((''-'' if d|round(2) < 0 else '''') ~ ''€ ''
+        ~ ''{:,.2f}''.format(d|abs)) if (d is number and d is not boolean) else d))
+        ~ (('' '' ~ b) if b else '''')) if (cn and pn) else ''–'' }} |
 
         {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''year_battery_loss_eur'')
         %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_year_battery_loss_eur'')
@@ -2098,11 +2098,11 @@ views:
         (cn and m > 0) else 0 %}{% set d = (c - p) if (cn and pn) else 0 %}{% set
         b = ((''█'' if c >= 0 else ''▒'') * cb) if cn else '''' %}| Battery loss (already
         inside bill saving, except wear) | {{ (((''-'' if c|round(2) < 0 else '''')
-        ~ ''€ '' ~ ''{:,.2f}''.format(c|abs)) if (c is number and c is not boolean)
-        else c) if cn else ''–'' }} / {{ (((''-'' if p|round(2) < 0 else '''') ~ ''€
-        '' ~ ''{:,.2f}''.format(p|abs)) if (p is number and p is not boolean) else
-        p) if pn else ''–'' }} | {{ (((''+'' if d | round(2) > 0 else '''') ~ (((''-''
-        if d|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(d|abs)) if (d is
+        ~ ''€ '' ~ ''{:,.2f}''.format(c|abs)) if (c is number and c is not boolean)
+        else c) if cn else ''–'' }} | {{ (((''-'' if p|round(2) < 0 else '''') ~ ''€ ''
+        ~ ''{:,.2f}''.format(p|abs)) if (p is number and p is not boolean) else p)
+        if pn else ''–'' }} | {{ (((''+'' if d | round(2) > 0 else '''') ~ (((''-''
+        if d|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(d|abs)) if (d is
         number and d is not boolean) else d)) ~ (('' '' ~ b) if b else '''')) if (cn
         and pn) else ''–'' }} |
 
@@ -2144,9 +2144,9 @@ views:
         _Theoretical (modelled)_
 
 
-        | | This year / Last year | Difference |
+        | Figure | This year | Last year | Difference |
 
-        |---|---|---|
+        |---|---:|---:|---:|
 
         {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''year_solar_benefit_eur'')
         %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_year_solar_benefit_eur'')
@@ -2155,13 +2155,13 @@ views:
         0] | max %}{% set cb = (((c | abs) / m * 6) | round(0, ''ceil'') | int) if
         (cn and m > 0) else 0 %}{% set d = (c - p) if (cn and pn) else 0 %}{% set
         b = ((''█'' if c >= 0 else ''▒'') * cb) if cn else '''' %}| Solar benefit
-        | {{ (((''-'' if c|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(c|abs))
-        if (c is number and c is not boolean) else c) if cn else ''–'' }} / {{ (((''-''
-        if p|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(p|abs)) if (p is
+        | {{ (((''-'' if c|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(c|abs))
+        if (c is number and c is not boolean) else c) if cn else ''–'' }} | {{ (((''-''
+        if p|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(p|abs)) if (p is
         number and p is not boolean) else p) if pn else ''–'' }} | {{ (((''+'' if
-        d | round(2) > 0 else '''') ~ (((''-'' if d|round(2) < 0 else '''') ~ ''€
-        '' ~ ''{:,.2f}''.format(d|abs)) if (d is number and d is not boolean) else
-        d)) ~ (('' '' ~ b) if b else '''')) if (cn and pn) else ''–'' }} |
+        d | round(2) > 0 else '''') ~ (((''-'' if d|round(2) < 0 else '''') ~ ''€ ''
+        ~ ''{:,.2f}''.format(d|abs)) if (d is number and d is not boolean) else d))
+        ~ (('' '' ~ b) if b else '''')) if (cn and pn) else ''–'' }} |
 
         {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''year_battery_benefit_eur'')
         %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_year_battery_benefit_eur'')
@@ -2170,13 +2170,13 @@ views:
         0] | max %}{% set cb = (((c | abs) / m * 6) | round(0, ''ceil'') | int) if
         (cn and m > 0) else 0 %}{% set d = (c - p) if (cn and pn) else 0 %}{% set
         b = ((''█'' if c >= 0 else ''▒'') * cb) if cn else '''' %}| Battery benefit
-        | {{ (((''-'' if c|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(c|abs))
-        if (c is number and c is not boolean) else c) if cn else ''–'' }} / {{ (((''-''
-        if p|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(p|abs)) if (p is
+        | {{ (((''-'' if c|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(c|abs))
+        if (c is number and c is not boolean) else c) if cn else ''–'' }} | {{ (((''-''
+        if p|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(p|abs)) if (p is
         number and p is not boolean) else p) if pn else ''–'' }} | {{ (((''+'' if
-        d | round(2) > 0 else '''') ~ (((''-'' if d|round(2) < 0 else '''') ~ ''€
-        '' ~ ''{:,.2f}''.format(d|abs)) if (d is number and d is not boolean) else
-        d)) ~ (('' '' ~ b) if b else '''')) if (cn and pn) else ''–'' }} |
+        d | round(2) > 0 else '''') ~ (((''-'' if d|round(2) < 0 else '''') ~ ''€ ''
+        ~ ''{:,.2f}''.format(d|abs)) if (d is number and d is not boolean) else d))
+        ~ (('' '' ~ b) if b else '''')) if (cn and pn) else ''–'' }} |
 
         {% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''year_ems_extra_eur'')
         %}{% set p = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''last_year_ems_extra_eur'')
@@ -2185,13 +2185,13 @@ views:
         0] | max %}{% set cb = (((c | abs) / m * 6) | round(0, ''ceil'') | int) if
         (cn and m > 0) else 0 %}{% set d = (c - p) if (cn and pn) else 0 %}{% set
         b = ((''█'' if c >= 0 else ''▒'') * cb) if cn else '''' %}| EMS extra | {{
-        (((''-'' if c|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(c|abs))
-        if (c is number and c is not boolean) else c) if cn else ''–'' }} / {{ (((''-''
-        if p|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(p|abs)) if (p is
+        (((''-'' if c|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(c|abs))
+        if (c is number and c is not boolean) else c) if cn else ''–'' }} | {{ (((''-''
+        if p|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(p|abs)) if (p is
         number and p is not boolean) else p) if pn else ''–'' }} | {{ (((''+'' if
-        d | round(2) > 0 else '''') ~ (((''-'' if d|round(2) < 0 else '''') ~ ''€
-        '' ~ ''{:,.2f}''.format(d|abs)) if (d is number and d is not boolean) else
-        d)) ~ (('' '' ~ b) if b else '''')) if (cn and pn) else ''–'' }} |
+        d | round(2) > 0 else '''') ~ (((''-'' if d|round(2) < 0 else '''') ~ ''€ ''
+        ~ ''{:,.2f}''.format(d|abs)) if (d is number and d is not boolean) else d))
+        ~ (('' '' ~ b) if b else '''')) if (cn and pn) else ''–'' }} |
 
         {% set ns = namespace(codes=[]) %}{% set c = state_attr(''sensor.alpha_ems_net_return_after_wear'',
         ''year_solar_benefit_eur_reason_code'') %}{% if c and c not in ns.codes %}{%

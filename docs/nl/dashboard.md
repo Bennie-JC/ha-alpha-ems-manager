@@ -79,6 +79,8 @@ De financiële weergave heeft ook een financiekaart met elk cijfer voor zeven pe
 
 De kaart "Zes cijfers apart" toont per periode een kleine tabel met echte kolomkoppen (cijfer, bedrag en, behalve voor vandaag, dagen). Een bedrag staat altijd op één regel (na het euroteken volgt een vaste spatie, bijvoorbeeld `€ 0,28`) en is rechts uitgelijnd. Dekt een cijfer minder dagen dan de periode, dan staat de opmerking (bijvoorbeeld `17 van 131 dagen`) in de kolom dagen, nooit in de bedragcel. De markdownkaart van Home Assistant verwijdert breedtestijlen, dus de verhouding tussen de label- en bedragkolom ligt niet vast; de rechtse uitlijning en korte labels houden haar stabiel.
 
+De kaart "Vergelijking maand en jaar" heeft vier kolommen: cijfer, deze periode, vorige periode en verschil (met de balk). Het verschil is een bedrag met teken als beide periodes een waarde hebben en anders een streepje; de legenda onder de tabel noemt de reden van de ontbrekende kant.
+
 ## Nettoresultaat
 
 De gegenereerde financiële weergave toont ook een kaart voor batterijrendement en slijtage in gewone taal: "Terugverdiend" (procent van de investering), "Doorvoer vandaag" (kWh) en "Cycli vandaag" (cycli), met het decimaalteken van de dashboardtaal. Een onbekende of niet beschikbare waarde toont een streepje en een korte reden uit `unavailable_reason` (bijvoorbeeld geen investeringsbedrag ingesteld), nooit een ruwe entiteitsnaam; een echte 0 toont als 0,000. De kaart ontbreekt zonder batterij.

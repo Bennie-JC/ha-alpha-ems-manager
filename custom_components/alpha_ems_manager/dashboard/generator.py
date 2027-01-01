@@ -1161,20 +1161,22 @@ _CMP_BAR_WIDTH = 6
 
 
 def _cmp_row(lang: str) -> str:
-    """One comparison row template for ``lang``, single line, three cells
-    (label, ``current / previous``, difference followed by the bar).
+    """One comparison row template for ``lang``, single line, four cells
+    (label, current period, previous period, difference followed by the bar).
 
-    Numbers only: a missing value shows an en dash and gets no bar or difference
-    (the legend under the table names the reason from the ``_reason_code``
-    attributes). Amounts are euros (``_money_expr``); the difference is signed
+    Numbers only: a missing value shows an en dash; the difference is a dash
+    when either side is missing and gets no bar then (the legend under the table
+    names the reason of either side from the ``_reason_code`` attributes).
+    Amounts are one-line euros (``_money_expr`` with a non-breaking space); the
+    difference is signed
     (``+€ 4,80``, ``-€ 1,20``, ``€ 0,00`` when it rounds to zero). The bar shows
     the current period only, scaled to the larger absolute value of the pair (a
     zero maximum gives an empty bar, no division); a negative value uses a
     lighter block. No ``default(.., true)``: a real 0 shows.
     """
-    cur = _money_expr("c", lang)
-    prev = _money_expr("p", lang)
-    diff = _money_expr("d", lang)
+    cur = _money_expr("c", lang, nbsp=True)
+    prev = _money_expr("p", lang, nbsp=True)
+    diff = _money_expr("d", lang, nbsp=True)
     return (
         "{% set c = state_attr('@E@', '@CUR@_@FIGURE@') %}"
         "{% set p = state_attr('@E@', '@PREV@_@FIGURE@') %}"
@@ -1185,7 +1187,7 @@ def _cmp_row(lang: str) -> str:
         "if (cn and m > 0) else 0 %}"
         "{% set d = (c - p) if (cn and pn) else 0 %}"
         "{% set b = (('█' if c >= 0 else '▒') * cb) if cn else '' %}"
-        f"| @LABEL@ | {{{{ {cur} if cn else '{_DASH}' }}}} / "
+        f"| @LABEL@ | {{{{ {cur} if cn else '{_DASH}' }}}} | "
         f"{{{{ {prev} if pn else '{_DASH}' }}}} | "
         f"{{{{ ((('+' if d | round(2) > 0 else '') ~ {diff}) "
         f"~ ((' ' ~ b) if b else '')) if (cn and pn) else '{_DASH}' }}}} |"
@@ -1199,8 +1201,10 @@ def _comparison_table(
     figures: tuple[str, ...],
 ) -> str:
     cur, prev, cur_key, prev_key = periods
-    head = " | ".join(["", f"{t(cur_key)} / {t(prev_key)}", t("cmp_difference")])
-    lines = [f"|{head} |", "|" + "---|" * 3]
+    head = " | ".join(
+        [t("six_col_figure"), t(cur_key), t(prev_key), t("cmp_difference")]
+    )
+    lines = [f"| {head} |", "|---|---:|---:|---:|"]
     row = _cmp_row(t("number_locale"))
     lines.extend(
         _fill(
