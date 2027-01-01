@@ -136,6 +136,7 @@ from .ems_store import (
     PlanExecutionHoldStore,
     RoomControlStore,
 )
+from .ems_write_budget_shadow_store import WriteBudgetShadowStore
 from .entity_cleanup import (
     disable_duplicate_sensor_entries,
     remove_retired_config_entities,
@@ -932,6 +933,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     hold_gate_store = HoldGateComparisonStore(hass, entry.entry_id)
     await hold_gate_store.async_load()
     coordinator.hold_gate_comparison_store = hold_gate_store
+    write_budget_shadow_store = WriteBudgetShadowStore(hass, entry.entry_id)
+    await write_budget_shadow_store.async_load()
+    coordinator.write_budget_shadow_store = write_budget_shadow_store
     plan_error_store = BoilerPlanErrorStore(hass, entry.entry_id)
     await plan_error_store.async_load()
     coordinator.boiler_plan_error_store = plan_error_store
@@ -1225,6 +1229,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await PurchaseValueStore(hass, entry.entry_id).async_remove()
     await PriceStore(hass, entry.entry_id).async_remove()
     await HoldGateComparisonStore(hass, entry.entry_id).async_remove()
+    await WriteBudgetShadowStore(hass, entry.entry_id).async_remove()
     await BoilerPlanErrorStore(hass, entry.entry_id).async_remove()
     # Unload persists the unload reason here, so removal must delete it too.
     await RestartMarkerStore(hass, entry.entry_id).async_remove()

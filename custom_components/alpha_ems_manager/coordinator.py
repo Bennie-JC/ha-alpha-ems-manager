@@ -4214,6 +4214,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     decision_day_store: Any = None
     learning_journal_store: Any = None
     hold_gate_comparison_store: Any = None
+    write_budget_shadow_store: Any = None
     boiler_plan_error_store: Any = None
     purchase_value_store: Any = None
 
@@ -6834,6 +6835,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await hold_gate_store.async_flush()
             except Exception:
                 _LOGGER.exception("Hold gate comparison could not be flushed to disk")
+        shadow_budget_store = getattr(self, "write_budget_shadow_store", None)
+        if shadow_budget_store is not None:
+            try:
+                await shadow_budget_store.async_flush()
+            except Exception:
+                _LOGGER.exception("Write budget shadow could not be flushed to disk")
         plan_error_store = getattr(self, "boiler_plan_error_store", None)
         if plan_error_store is not None:
             try:
@@ -7891,6 +7898,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     ) -> None:
         """Keep the day's decisions and the evaluator's latest result (shadow)."""
         key = hgc.day_key(now, dt_util.get_default_time_zone())
+        shadow_store = getattr(self, "write_budget_shadow_store", None)
+        if key not in self._write_budget_shadow_records and shadow_store is not None:
+            # Resume the day's records kept across a restart.
+            self._write_budget_shadow_records[key] = list(
+                shadow_store.days.get(key, [])
+            )
         records = self._write_budget_shadow_records.setdefault(key, [])
         records.append(
             {
@@ -7913,6 +7926,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ]:
             self._write_budget_shadow_records.pop(old, None)
             self.write_budget_shadow_days.pop(old, None)
+        if shadow_store is not None:
+            try:
+                shadow_store.days[key] = list(records)
+                shadow_store.schedule_save()
+            except Exception:  # a diagnostics record must never break the gate
+                _LOGGER.debug("write budget shadow save failed", exc_info=True)
         spent = None
         counters = getattr(writer, "write_counters", None)
         if counters is not None:
