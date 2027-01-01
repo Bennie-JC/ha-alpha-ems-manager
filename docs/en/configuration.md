@@ -758,6 +758,17 @@ The inverter's own 10 % discharge cutoff and the inverter registers are never ch
 
 Reserve floor, the inverter's own 10 % discharge cutoff and the inverter registers are never changed.
 
+### Release the last slot without a night charge (`release_last_slot_without_night_charge`)
+
+**Default: off.** Advanced options. Never switched on by a migration.
+
+| | |
+|---|---|
+| **OFF** | As before: the last daily financial reserve-write slot is kept for a hold worth at least 0.10 euro and lasting at least 60 minutes (or one that protects a planned charge). Other holds are refused and counted under `hold_last_slot_reserved`. |
+| **ON** | The last slot is also open to a hold that is not worthy on its own when no grid-fed charge lies ahead in the plan and no day-long hold is planned. The daily write budget stays 4. |
+
+This differs from `reserve_slot_requires_grid_charge`: that option releases the charge-ahead slot (the slot kept back while a charge lies ahead) when only PV-fed charge is planned, while this one releases the last slot for a hold that is not worthy. When the release changes the verdict, diagnostics `backup_reserve.last_slot_released_no_night_charge` is true. The plan, the reserve floor, the inverter's own 10 % discharge cutoff and the inverter registers are never changed.
+
 ### Planned action follows the model (`planned_action_follows_model`)
 
 **Default: off.** Advanced options. Never switched on by a migration.

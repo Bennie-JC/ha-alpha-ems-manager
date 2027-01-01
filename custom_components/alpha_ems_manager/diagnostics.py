@@ -6474,6 +6474,7 @@ def _backup_reserve_snapshot(writer: Any, now_iso: str | None = None) -> dict[st
         "financial_protects_charge": False,
         "slot_protection": False,
         "day_hold_planned": False,
+        "last_slot_released_no_night_charge": False,
         "financial_plan_slots": FINANCIAL_MAX_WRITES_PER_DAY
         - FINANCIAL_RESTORE_RESERVED_WRITES,
         "write_log_today": [],

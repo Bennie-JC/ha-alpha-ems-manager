@@ -271,3 +271,47 @@ def test_on_planned_day_hold_keeps_the_slot(charge, monkeypatch) -> None:
     assert on == off
     assert on[2] is False and on[5] is True
     assert on[3] == {_LAST_SLOT: 1}
+
+
+# --- Diagnostics field ``last_slot_released_no_night_charge`` ----------------
+
+
+def _diag_block(monkeypatch, option, rows) -> dict:
+    from custom_components.alpha_ems_manager.diagnostics import backup_reserve_block
+
+    _out, writer = _release_run(_RealGridAhead(monkeypatch, rows), option, None, False)
+    return backup_reserve_block(writer)
+
+
+@requires_solver
+@pytest.mark.parametrize("variant", ["absent", "default", "explicit_false"])
+def test_diagnostics_field_false_and_block_equal_with_option_off(
+    variant, monkeypatch
+) -> None:
+    """Option off: the field is False and every other key equals the absent block."""
+    option = {"absent": None, "default": DEFAULT_VALUE, "explicit_false": False}[
+        variant
+    ]
+    rows = _night_rows()[:2]  # no charge ahead: the case the option would release
+    block = _diag_block(monkeypatch, option, rows)
+    absent = _diag_block(monkeypatch, None, rows)
+    assert block["last_slot_released_no_night_charge"] is False
+    assert block == absent
+
+
+@requires_solver
+def test_diagnostics_field_false_with_option_on_and_grid_charge(monkeypatch) -> None:
+    rows = _night_rows(**_GRID_FED)
+    block = _diag_block(monkeypatch, True, rows)
+    off = _diag_block(monkeypatch, False, rows)
+    assert block["last_slot_released_no_night_charge"] is False
+    assert block == off
+
+
+@requires_solver
+def test_diagnostics_field_true_with_option_on_and_no_charge(monkeypatch) -> None:
+    rows = _night_rows()[:2]
+    block = _diag_block(monkeypatch, True, rows)
+    off = _diag_block(monkeypatch, False, rows)
+    assert block["last_slot_released_no_night_charge"] is True
+    assert off["last_slot_released_no_night_charge"] is False

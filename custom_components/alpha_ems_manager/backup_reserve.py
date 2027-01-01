@@ -2140,6 +2140,9 @@ class BackupReserveWriter:
             "financial_protects_charge": self.protects_charge,
             "slot_protection": self.slot_protection,
             "day_hold_planned": self.day_hold_planned,
+            "last_slot_released_no_night_charge": bool(
+                getattr(self, "last_slot_released_no_night_charge", False)
+            ),
             "financial_plan_slots": _financial_plan_slots(
                 self.charge_ahead, self.protects_charge
             ),

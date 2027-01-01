@@ -931,7 +931,7 @@
           "financial_hold_hysteresis": "Gebruik een lagere uitstapdrempel voor de financiële hold van het laatste slot, zodat de hold niet heen en weer klapt rond de instapdrempel en het dagelijkse schrijfbudget niet opgaat.",
           "grid_margin_single_count": "Tel de netlaadmarge één keer: een van het net geladen kWh draagt alleen de netlaaddrempel, niet ook de vasthouddrempel. PV-laden houdt de vasthouddrempel. Uit laat het plan precies zoals voorheen.",
           "release_last_slot_without_night_charge": "Geef het laatste financiële reserve-schrijfslot vrij als er geen netgevoede lading voor ligt en geen daglange hold gepland is. Standaard uit.",
-          "reserve_slot_requires_grid_charge": "Gereserveerd voor de reserveslot-regel: geef het laatste financiële reserve-schrijfslot vrij als het plan geen netgevoede lading heeft. Niets leest deze optie al.",
+          "reserve_slot_requires_grid_charge": "Geef het slot vrij dat achterblijft voor een lading vooruit als het plan geen netgevoede lading heeft (alleen PV-gevoede lading). Standaard uit.",
           "holiday_period_day_type": "Voorspel 24 dec t/m 1 jan (incl. 25/26 dec, 1 jan) uit eerdere jaarwisselingsdagen. Zonder geleerde jaarwisseling blijft de voorspelling zoals die is.",
           "export_campaign_min_kwh": "Publiceer een exportcampagne alleen voor aaneengesloten exportkwartieren die deze batterij-AC-energie halen. Kleinere reeksen vervallen; 0 behoudt het oude gedrag.",
           "evening_hold_probe": "Alleen schaduw: los na elk plan het probleem nog vier keer op (varianten) en leg de getallen vast in de diagnostiek. Past niets toe. Vier extra berekeningen per run.",
