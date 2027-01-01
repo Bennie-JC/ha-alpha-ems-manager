@@ -6803,6 +6803,11 @@ DEFAULT_FINANCIAL_HOLD_HYSTERESIS: Final = True
 #: Off by default.
 CONF_GRID_MARGIN_SINGLE_COUNT: Final = "grid_margin_single_count"
 DEFAULT_GRID_MARGIN_SINGLE_COUNT: Final = False
+#: Surplus-only PV charging: the LP may book PV into the battery only from the
+#: PV surplus over the house load. Plumbing only for now (nothing reads it yet).
+#: Off by default.
+CONF_PV_CHARGE_SURPLUS_ONLY: Final = "pv_charge_surplus_only"
+DEFAULT_PV_CHARGE_SURPLUS_ONLY: Final = False
 #: Reserved for the reserve-slot rule: release the last financial reserve-write
 #: slot when the plan has no grid-fed charge. Off by default; nothing reads it yet.
 CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE: Final = "reserve_slot_requires_grid_charge"

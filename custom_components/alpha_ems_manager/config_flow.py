@@ -227,6 +227,7 @@ from .const import (
     CONF_PROBE_HUB,
     CONF_PROBE_INTERVAL,
     CONF_PROBE_UNIT,
+    CONF_PV_CHARGE_SURPLUS_ONLY,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_PV_INVESTMENT_EUR,
     CONF_PV_POWER_ALT_ENTITY,
@@ -367,6 +368,7 @@ from .const import (
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_PROBE_HUB,
     DEFAULT_PROBE_UNIT,
+    DEFAULT_PV_CHARGE_SURPLUS_ONLY,
     DEFAULT_PV_CURTAIL_SUPPORTED,
     DEFAULT_QUARTER_HANDOVER_CONTINUES,
     DEFAULT_QUARTER_START_SAME_TICK,
@@ -4953,6 +4955,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_PV_CHARGE_SURPLUS_ONLY,
+                    default=bool(
+                        current(
+                            CONF_PV_CHARGE_SURPLUS_ONLY,
+                            DEFAULT_PV_CHARGE_SURPLUS_ONLY,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE,
                     default=bool(
                         current(
@@ -5200,6 +5211,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_GRID_MARGIN_SINGLE_COUNT in user_input:
                     merged[CONF_GRID_MARGIN_SINGLE_COUNT] = bool(
                         user_input[CONF_GRID_MARGIN_SINGLE_COUNT]
+                    )
+                if CONF_PV_CHARGE_SURPLUS_ONLY in user_input:
+                    merged[CONF_PV_CHARGE_SURPLUS_ONLY] = bool(
+                        user_input[CONF_PV_CHARGE_SURPLUS_ONLY]
                     )
                 if CONF_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE in user_input:
                     merged[CONF_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE] = bool(

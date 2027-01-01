@@ -306,6 +306,7 @@ from .const import (
     CONF_PROBE_HUB,
     CONF_PROBE_INTERVAL,
     CONF_PROBE_UNIT,
+    CONF_PV_CHARGE_SURPLUS_ONLY,
     CONF_PV_INVESTMENT_EUR,
     CONF_PV_POWER_ALT_ENTITY,
     CONF_PV_POWER_ENTITY,
@@ -428,6 +429,7 @@ from .const import (
     DEFAULT_PLANNER_CAP_ROWS_ON_ACHIEVABLE_POWER,
     DEFAULT_PLANNER_VARIANT_SHADOW,
     DEFAULT_PRICE_RETENTION_DAYS,
+    DEFAULT_PV_CHARGE_SURPLUS_ONLY,
     DEFAULT_QUARTER_HANDOVER_CONTINUES,
     DEFAULT_QUARTER_START_SAME_TICK,
     DEFAULT_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE,
@@ -2778,6 +2780,8 @@ class SourceConfig:
     financial_hold_hysteresis: bool = True
     #: Count the grid-charge margin once in the LP (default off).
     grid_margin_single_count: bool = False
+    #: Surplus-only PV charging in the LP (default off; not read yet).
+    pv_charge_surplus_only: bool = False
     #: Reserve-slot rule needs a grid-fed charge (default off; not read yet).
     reserve_slot_requires_grid_charge: bool = False
     release_last_slot_without_night_charge: bool = False
@@ -3130,6 +3134,9 @@ class SourceConfig:
             ),
             grid_margin_single_count=bool(
                 value(CONF_GRID_MARGIN_SINGLE_COUNT, DEFAULT_GRID_MARGIN_SINGLE_COUNT)
+            ),
+            pv_charge_surplus_only=bool(
+                value(CONF_PV_CHARGE_SURPLUS_ONLY, DEFAULT_PV_CHARGE_SURPLUS_ONLY)
             ),
             reserve_slot_requires_grid_charge=bool(
                 value(

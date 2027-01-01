@@ -3869,6 +3869,7 @@ def snapshot_from_refresh(
         ),
         grid_margin_single_count=getattr(cfg, "grid_margin_single_count", False)
         is True,
+        pv_charge_surplus_only=getattr(cfg, "pv_charge_surplus_only", False) is True,
         export_uncertainty_cap_eur_per_kwh=getattr(
             cfg, "export_uncertainty_cap_eur_per_kwh", 0.0
         ),
