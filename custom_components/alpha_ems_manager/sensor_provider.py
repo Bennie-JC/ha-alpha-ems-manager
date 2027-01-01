@@ -1302,8 +1302,11 @@ def flat_six_figures(
     only: the sensor does not publish it as a state attribute (entity contract,
     at most 8 items per array attribute; the 64 rows would bloat the recorder).
     ``provisional`` (running-day values, see ``provisional_today``) fills
-    ``today_<figure>`` with kind ``provisional`` only when it is in the
-    published regime; otherwise ``today_*`` stays empty with a reason.
+    ``today_<figure>`` with kind ``provisional`` whenever it is reliable, judged
+    by the regime of today itself (``today_regime``), not by the published
+    regime of the sealed periods (on 1-1 yesterday is sealed in 2026 while today
+    runs in 2027); without a reliable value ``today_*`` stays empty with a
+    reason. Today is never summed into a period.
     """
     regimes: dict[str, Any] = {}
     for first in ("day", "yesterday", "month", *SIX_FIGURE_SCOPES):
@@ -1382,6 +1385,7 @@ def flat_six_figures(
             attrs[f"today_{name}_reason_code"] = REASON_NOT_SEALED_YET
     if usable is not None:
         attrs["today_kind"] = "provisional"
+        attrs["today_regime"] = usable.get("regime")
         attrs["today_incomplete_minutes"] = usable.get("incomplete_minutes")
     attrs["cells"] = build_cells(
         six, regime, SIX_FIGURE_SCOPES, SIX_FIGURE_NAMES, provisional

@@ -52,9 +52,14 @@ def _blocks(lang: str, attrs: dict) -> dict[str, tuple[str, dict[str, str]]]:
         if line.startswith("**") and line.endswith("**") and line != section:
             scope = next(scope_iter)
             blocks[scope] = (line.strip("*"), {})
-        elif line.startswith("|") and not line.startswith(("| |", "|---")):
-            label, cell = (c.strip() for c in line.strip("|").split("|"))
-            blocks[scope][1][label] = cell
+        elif line.startswith("|") and not line.startswith("|---"):
+            label, amount, *days = (c.strip() for c in line.strip("|").split("|"))
+            if label == titles.TITLES[lang]["six_col_figure"]:
+                continue  # the header row
+            # The cell is the amount plus its days note (own column), if any.
+            blocks[scope][1][label] = amount + (
+                f" ({days[0]})" if days[0:1] != [""] and days else ""
+            )
     return blocks
 
 
