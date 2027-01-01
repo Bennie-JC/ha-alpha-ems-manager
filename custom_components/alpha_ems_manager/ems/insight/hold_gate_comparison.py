@@ -31,6 +31,8 @@ MAX_DECISIONS_PER_DAY: Final = 96
 HOLD_LEVEL_TOLERANCE_PP: Final = 1.0
 #: The readback may lag the write: this long after the decision it is not judged.
 HOLD_READBACK_GRACE_S: Final = 60.0
+#: The reserve is binding while it is at most this far (pp) below the SoC.
+RESERVE_BINDING_TOLERANCE_PP: Final = 1.0
 MAX_DAYS: Final = 60
 
 DRIVER_OLD: Final = "old"
@@ -91,8 +93,13 @@ def make_decision(
     outcome: str | None = None,
     reason: str | None = None,
     hold_level_pct: float | None = None,
+    worthy_real: bool | None = None,
 ) -> dict[str, Any]:
     """One hold-gate decision under both rules.
+
+    ``worthy_real`` is the verdict of the real gate. When given, ``worthy`` of
+    both rules shows it and the computed value moves to ``worthy_hypothetical``;
+    ``differs`` compares the hypothetical values so rule differences stay visible.
 
     ``outcome`` is ``written``, ``refused``, ``skipped`` or ``no_write_needed``
     (``None`` derives ``written``/``skipped`` from ``actual_write``); ``reason``
@@ -112,6 +119,10 @@ def make_decision(
         driver = DRIVER_OLD
     else:
         driver = DRIVER_NEW
+    old["worthy_hypothetical"] = old["worthy"]
+    new["worthy_hypothetical"] = new["worthy"]
+    if worthy_real is not None:
+        old["worthy"] = new["worthy"] = bool(worthy_real)
     return {
         "ts": now.isoformat(),
         "window": window_key,
@@ -120,7 +131,9 @@ def make_decision(
         "threshold_eur": float(threshold),
         "old": old,
         "new": new,
-        "differs": old["write"] != new["write"] or old["worthy"] != new["worthy"],
+        "differs": old["write"] != new["write"]
+        or old["worthy_hypothetical"] != new["worthy_hypothetical"],
+        "worthy_real": None if worthy_real is None else bool(worthy_real),
         "driver": driver,
         "outcome": outcome or (OUTCOME_WRITTEN if actual_write else OUTCOME_SKIPPED),
         "reason": reason,
@@ -145,6 +158,7 @@ def new_day(day: str) -> dict[str, Any]:
         "unsettled_holds": 0,
         "discharge_kwh_hold": 0.0,
         "discharge_kwh_gap": 0.0,
+        "discharge_kwh_above_reserve": 0.0,
         "discharge_kwh_hold_peak": 0.0,
         "min_soc_pct": None,
         "below_reserve_minutes": 0,
@@ -317,6 +331,16 @@ def fold_sample(
                 out["discharge_kwh_gap"] = round(
                     float(out.get("discharge_kwh_gap") or 0.0) + kwh, 9
                 )
+            elif not (
+                reserve is None
+                or soc is None
+                or reserve >= soc - RESERVE_BINDING_TOLERANCE_PP
+            ):
+                # The reserve lies well below the SoC: it does not bind, the
+                # house load is covered from a battery that was free to run.
+                out["discharge_kwh_above_reserve"] = round(
+                    float(out.get("discharge_kwh_above_reserve") or 0.0) + kwh, 9
+                )
             else:
                 out["discharge_kwh_hold"] = round(
                     float(out["discharge_kwh_hold"]) + kwh, 9
@@ -401,6 +425,7 @@ def decode_day(raw: Any, day: str | None = None) -> dict[str, Any] | None:
         out[name] = int(_num(out[name]) or 0)
     out["discharge_kwh_hold"] = _num(out["discharge_kwh_hold"]) or 0.0
     out["discharge_kwh_gap"] = _num(out["discharge_kwh_gap"]) or 0.0
+    out["discharge_kwh_above_reserve"] = _num(out["discharge_kwh_above_reserve"]) or 0.0
     # Old records have no peak: None keeps the day-sum fallback in the flag.
     out["discharge_kwh_hold_peak"] = (
         _num(raw.get("discharge_kwh_hold_peak"))
