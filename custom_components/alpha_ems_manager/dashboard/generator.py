@@ -318,41 +318,79 @@ _PAYBACK_ROW = (
     "{%- else -%}{{ states('@E@') }} @YEARS@{%- endif %}"
 )
 
-#: One figure line of the net-return card: friendly name, value with unit and the
-#: basis (window and day count) from the entity attributes; a missing state or
-#: attribute shows the no-value text.
+#: English prefix of the sensor reason when day rows are missing; the dates follow
+#: it, comma separated (``ems/insight/self_consumption_saving.py``). Pinned by a test.
+_SAVINGS_MISSING_PREFIX = "no finance-day row figure for "
+
+#: One figure line of the net-return card: short label, euro amount, the basis
+#: (window as dates and day count) from the entity attributes. A missing state or
+#: attribute shows the no-value text; an unreconciled figure shows a dash and a
+#: short reason in the dashboard language (never the sensor's English text).
 _SAVINGS_BASIS_ROW = (
     "{% set w = state_attr('@E@', '@WINDOW@') -%}"
     "{% set d = state_attr('@E@', '@DAYS@') -%}"
     "{% set rs = state_attr('@E@', 'reconciliation_status') -%}"
-    "**{{ state_attr('@E@', 'friendly_name') }}:** "
+    "{% set rr = (state_attr('@E@', 'reconciliation_reason') or '') | string -%}"
+    "{% set v = states('@E@') | float(none) -%}"
+    "{% set wp = (w | string).split('/') -%}"
+    "**@LABEL@:** "
     "{% if rs in ['mismatch', 'unavailable'] -%}"
-    "@NOT_RECONCILED@ {{ state_attr('@E@', 'reconciliation_reason') or '' }}"
-    "{%- elif states('@E@') in ['unknown', 'unavailable', 'none', ''] "
-    "or w in [none, ''] or d is none -%}"
+    "@DASH@ {% if rr.startswith('@PREFIX@') -%}"
+    "@MISSING_DAYS@"
+    "{%- else -%}@NOT_RECONCILED@{%- endif %}"
+    "{%- elif v is none or w in [none, ''] or d is none -%}"
     "@NO_VALUE@"
-    "{%- else -%}{{ states('@E@') }} "
-    "{{ state_attr('@E@', 'unit_of_measurement') or '' }} "
+    "{%- else -%}{{ @MONEY@ }} "
     "(@PATTERN@){%- endif %}"
 )
 
-#: Net-return card figures: sensor key, window attribute and day-count attribute.
-_SAVINGS_BASIS_FIGURES: tuple[tuple[str, str, str], ...] = (
-    (const.SENSOR_NET_RETURN_AFTER_WEAR, "period", "sealed_days"),
-    (const.SENSOR_SAVINGS_VS_NO_BATTERY, "window", "days"),
-    (const.SENSOR_SAVINGS_VS_SELF_CONSUMPTION, "window", "days"),
+#: Net-return card figures: sensor key, label title key, window attribute and
+#: day-count attribute.
+_SAVINGS_BASIS_FIGURES: tuple[tuple[str, str, str, str], ...] = (
+    (const.SENSOR_NET_RETURN_AFTER_WEAR, "savings_label_net", "period", "sealed_days"),
+    (
+        const.SENSOR_SAVINGS_VS_NO_BATTERY,
+        "savings_label_no_battery",
+        "window",
+        "days",
+    ),
+    (
+        const.SENSOR_SAVINGS_VS_SELF_CONSUMPTION,
+        "savings_label_self_consumption",
+        "window",
+        "days",
+    ),
 )
+
+
+def _savings_date_expr(expr: str, lang: str) -> str:
+    """Jinja expression: an ISO date as ``dd-mm-jjjj`` (nl); English keeps ISO."""
+    if lang != "nl":
+        return expr
+    parts = f"({expr}).split('-')"
+    return (
+        f"({parts}[2] ~ '-' ~ {parts}[1] ~ '-' ~ {parts}[0] "
+        f"if ({parts}|length) == 3 else {expr})"
+    )
 
 
 def _savings_basis_card(
     e: Callable[[str], str | None], t: TitleLookup
 ) -> dict[str, Any] | None:
     """Markdown card: every savings figure with its window and day count."""
+    lang = t("number_locale")
     pattern = (
         t("savings_window_days")
-        .replace("{window}", "{{ w }}")
+        .replace("{from}", "{{ " + _savings_date_expr("wp[0]", lang) + " }}")
+        .replace("{to}", "{{ " + _savings_date_expr("wp[-1]", lang) + " }}")
         .replace("{days}", "{{ d }}")
     )
+    # Missing days: the dates after the prefix, each shown as dd-mm.
+    day_list = (
+        f"{{% for x in rr[{len(_SAVINGS_MISSING_PREFIX)}:].split(', ') -%}}"
+        "{{ x[8:10] }}-{{ x[5:7] }}{{ ', ' if not loop.last }}{%- endfor %}"
+    )
+    missing_days = t("savings_missing_days").replace("{dates}", day_list)
     rows = [
         _fill(
             _SAVINGS_BASIS_ROW,
@@ -360,12 +398,17 @@ def _savings_basis_card(
                 "E": entity,
                 "WINDOW": window,
                 "DAYS": days,
+                "LABEL": t(label),
+                "DASH": _DASH,
+                "PREFIX": _SAVINGS_MISSING_PREFIX,
+                "MISSING_DAYS": missing_days,
+                "MONEY": _money_expr("v", lang),
                 "NO_VALUE": t("savings_no_value"),
                 "NOT_RECONCILED": t("savings_not_reconciled"),
                 "PATTERN": pattern,
             },
         )
-        for key, window, days in _SAVINGS_BASIS_FIGURES
+        for key, label, window, days in _SAVINGS_BASIS_FIGURES
         if (entity := e(key)) is not None
     ]
     if not rows:

@@ -60,7 +60,8 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5313: the payback row also takes the reason branch on status.
 #: Updated for #5542: comparison card with three columns.
 #: Updated for #5543: six figures as one two-column table per period.
-FULL_HASH = "643b2be1cb1c5093b767f5a683f8d477f082fb742d31ef88e5ece737f82905d0"
+#: Updated for #5544: net-return card in plain Dutch (labels, euros, dates).
+FULL_HASH = "c99bd8ec6c60b002b17e50697d7a82aeb6b16440f9bfc495d48ecba40ccef488"
 
 
 class _Entry:

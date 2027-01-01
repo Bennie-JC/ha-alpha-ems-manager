@@ -309,9 +309,13 @@ TITLES: dict[str, dict[str, str]] = {
         "invest_recovered": "Terugverdiend",
         "invest_annual_return": "Jaarlijks rendement",
         "invest_remaining": "Resterende terugverdientijd",
-        "savings_window_days": "{window}, {days} dagen",
+        "savings_window_days": "{from} t/m {to}, {days} dagen",
+        "savings_label_net": "Netto na slijtage",
+        "savings_label_no_battery": "Besparing t.o.v. geen batterij (bruto)",
+        "savings_label_self_consumption": "Besparing t.o.v. eigen verbruik",
+        "savings_missing_days": "Geen dagcijfers voor {dates}",
         "savings_no_value": "Geen waarde of geen venster beschikbaar",
-        "savings_not_reconciled": "Niet getoond, niet afgestemd met de dagrijen:",
+        "savings_not_reconciled": "Niet afgestemd met de dagrijen",
         "payback_no_reason": "Niet te berekenen (geen reden gemeld)",
         "payback_reason_no_investment_configured": "Er is geen investeringsbedrag ingesteld, dus er is geen rendement om te tonen.",  # noqa: E501
         "payback_reason_no_realised_benefit": "Er is nog geen voordeel gerealiseerd, dus er is geen terugverdientijd om te tonen.",  # noqa: E501
@@ -605,9 +609,13 @@ TITLES: dict[str, dict[str, str]] = {
         "invest_recovered": "Paid back",
         "invest_annual_return": "Annual return",
         "invest_remaining": "Remaining payback time",
-        "savings_window_days": "{window}, {days} days",
+        "savings_window_days": "{from} to {to}, {days} days",
+        "savings_label_net": "Net after wear",
+        "savings_label_no_battery": "Savings vs no battery (gross)",
+        "savings_label_self_consumption": "Savings vs self-consumption",
+        "savings_missing_days": "No day figures for {dates}",
         "savings_no_value": "No value or no window available",
-        "savings_not_reconciled": "Not shown, not reconciled with the day rows:",
+        "savings_not_reconciled": "Not reconciled with the day rows",
         "payback_no_reason": "Cannot be computed (no reason reported)",
         "payback_reason_no_investment_configured": "No investment amount is configured, so there is no return to show.",  # noqa: E501
         "payback_reason_no_realised_benefit": "No benefit has been realised yet, so there is no payback to show.",  # noqa: E501

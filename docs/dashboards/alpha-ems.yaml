@@ -2228,40 +2228,49 @@ views:
       content: '{% set w = state_attr(''sensor.alpha_ems_net_return_after_wear'',
         ''period'') -%}{% set d = state_attr(''sensor.alpha_ems_net_return_after_wear'',
         ''sealed_days'') -%}{% set rs = state_attr(''sensor.alpha_ems_net_return_after_wear'',
-        ''reconciliation_status'') -%}**{{ state_attr(''sensor.alpha_ems_net_return_after_wear'',
-        ''friendly_name'') }}:** {% if rs in [''mismatch'', ''unavailable''] -%}Not
-        shown, not reconciled with the day rows: {{ state_attr(''sensor.alpha_ems_net_return_after_wear'',
-        ''reconciliation_reason'') or '''' }}{%- elif states(''sensor.alpha_ems_net_return_after_wear'')
-        in [''unknown'', ''unavailable'', ''none'', ''''] or w in [none, ''''] or
-        d is none -%}No value or no window available{%- else -%}{{ states(''sensor.alpha_ems_net_return_after_wear'')
-        }} {{ state_attr(''sensor.alpha_ems_net_return_after_wear'', ''unit_of_measurement'')
-        or '''' }} ({{ w }}, {{ d }} days){%- endif %}
+        ''reconciliation_status'') -%}{% set rr = (state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''reconciliation_reason'') or '''') | string -%}{% set v = states(''sensor.alpha_ems_net_return_after_wear'')
+        | float(none) -%}{% set wp = (w | string).split(''/'') -%}**Net after wear:**
+        {% if rs in [''mismatch'', ''unavailable''] -%}– {% if rr.startswith(''no
+        finance-day row figure for '') -%}No day figures for {% for x in rr[30:].split('',
+        '') -%}{{ x[8:10] }}-{{ x[5:7] }}{{ '', '' if not loop.last }}{%- endfor %}{%-
+        else -%}Not reconciled with the day rows{%- endif %}{%- elif v is none or
+        w in [none, ''''] or d is none -%}No value or no window available{%- else
+        -%}{{ (((''-'' if v|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(v|abs))
+        if (v is number and v is not boolean) else v) }} ({{ wp[0] }} to {{ wp[-1]
+        }}, {{ d }} days){%- endif %}
 
 
         {% set w = state_attr(''sensor.alpha_ems_savings_versus_no_battery'', ''window'')
         -%}{% set d = state_attr(''sensor.alpha_ems_savings_versus_no_battery'', ''days'')
         -%}{% set rs = state_attr(''sensor.alpha_ems_savings_versus_no_battery'',
-        ''reconciliation_status'') -%}**{{ state_attr(''sensor.alpha_ems_savings_versus_no_battery'',
-        ''friendly_name'') }}:** {% if rs in [''mismatch'', ''unavailable''] -%}Not
-        shown, not reconciled with the day rows: {{ state_attr(''sensor.alpha_ems_savings_versus_no_battery'',
-        ''reconciliation_reason'') or '''' }}{%- elif states(''sensor.alpha_ems_savings_versus_no_battery'')
-        in [''unknown'', ''unavailable'', ''none'', ''''] or w in [none, ''''] or
-        d is none -%}No value or no window available{%- else -%}{{ states(''sensor.alpha_ems_savings_versus_no_battery'')
-        }} {{ state_attr(''sensor.alpha_ems_savings_versus_no_battery'', ''unit_of_measurement'')
-        or '''' }} ({{ w }}, {{ d }} days){%- endif %}
+        ''reconciliation_status'') -%}{% set rr = (state_attr(''sensor.alpha_ems_savings_versus_no_battery'',
+        ''reconciliation_reason'') or '''') | string -%}{% set v = states(''sensor.alpha_ems_savings_versus_no_battery'')
+        | float(none) -%}{% set wp = (w | string).split(''/'') -%}**Savings vs no
+        battery (gross):** {% if rs in [''mismatch'', ''unavailable''] -%}– {% if
+        rr.startswith(''no finance-day row figure for '') -%}No day figures for {%
+        for x in rr[30:].split('', '') -%}{{ x[8:10] }}-{{ x[5:7] }}{{ '', '' if not
+        loop.last }}{%- endfor %}{%- else -%}Not reconciled with the day rows{%- endif
+        %}{%- elif v is none or w in [none, ''''] or d is none -%}No value or no window
+        available{%- else -%}{{ (((''-'' if v|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(v|abs))
+        if (v is number and v is not boolean) else v) }} ({{ wp[0] }} to {{ wp[-1]
+        }}, {{ d }} days){%- endif %}
 
 
         {% set w = state_attr(''sensor.alpha_ems_savings_versus_self_consumption'',
         ''window'') -%}{% set d = state_attr(''sensor.alpha_ems_savings_versus_self_consumption'',
         ''days'') -%}{% set rs = state_attr(''sensor.alpha_ems_savings_versus_self_consumption'',
-        ''reconciliation_status'') -%}**{{ state_attr(''sensor.alpha_ems_savings_versus_self_consumption'',
-        ''friendly_name'') }}:** {% if rs in [''mismatch'', ''unavailable''] -%}Not
-        shown, not reconciled with the day rows: {{ state_attr(''sensor.alpha_ems_savings_versus_self_consumption'',
-        ''reconciliation_reason'') or '''' }}{%- elif states(''sensor.alpha_ems_savings_versus_self_consumption'')
-        in [''unknown'', ''unavailable'', ''none'', ''''] or w in [none, ''''] or
-        d is none -%}No value or no window available{%- else -%}{{ states(''sensor.alpha_ems_savings_versus_self_consumption'')
-        }} {{ state_attr(''sensor.alpha_ems_savings_versus_self_consumption'', ''unit_of_measurement'')
-        or '''' }} ({{ w }}, {{ d }} days){%- endif %}'
+        ''reconciliation_status'') -%}{% set rr = (state_attr(''sensor.alpha_ems_savings_versus_self_consumption'',
+        ''reconciliation_reason'') or '''') | string -%}{% set v = states(''sensor.alpha_ems_savings_versus_self_consumption'')
+        | float(none) -%}{% set wp = (w | string).split(''/'') -%}**Savings vs self-consumption:**
+        {% if rs in [''mismatch'', ''unavailable''] -%}– {% if rr.startswith(''no
+        finance-day row figure for '') -%}No day figures for {% for x in rr[30:].split('',
+        '') -%}{{ x[8:10] }}-{{ x[5:7] }}{{ '', '' if not loop.last }}{%- endfor %}{%-
+        else -%}Not reconciled with the day rows{%- endif %}{%- elif v is none or
+        w in [none, ''''] or d is none -%}No value or no window available{%- else
+        -%}{{ (((''-'' if v|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(v|abs))
+        if (v is number and v is not boolean) else v) }} ({{ wp[0] }} to {{ wp[-1]
+        }}, {{ d }} days){%- endif %}'
   - type: grid
     cards:
     - type: entities

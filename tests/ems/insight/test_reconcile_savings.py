@@ -127,9 +127,108 @@ def test_card_template_shows_amount_only_when_reconciled():
     content = card["content"]
     assert "reconciliation_status" in content
     assert "['mismatch', 'unavailable']" in content
-    assert "Not shown, not reconciled" in content
+    assert "Not reconciled with the day rows" in content
     # The amount branch is the elif/else after the reconciliation branch.
     assert content.index("reconciliation_reason") < content.index("states('sensor.x')")
+
+
+_BASE_ATTRS = {
+    "window": "2026-12-15/2026-12-31",
+    "days": 17,
+    "friendly_name": "Besparing ten opzichte van een hele lange naam",
+}
+
+
+def _render(lang, state, attrs, key="savings_vs_self_consumption"):
+    from jinja2 import Environment
+
+    card = _savings_basis_card(
+        lambda k: "sensor.x" if k == key else None, title_lookup(lang)
+    )
+    return (
+        Environment()
+        .from_string(card["content"])
+        .render(states=lambda _e: state, state_attr=lambda _e, n: attrs.get(n))
+    )
+
+
+def test_card_ok_nl_short_label_euro_and_dutch_dates():
+    out = _render("nl", "17.04", {**_BASE_ATTRS, "reconciliation_status": "ok"})
+    assert out == (
+        "**Besparing t.o.v. eigen verbruik:** "
+        "€ 17,04 (15-12-2026 t/m 31-12-2026, 17 dagen)"
+    )
+    assert "EUR" not in out and "friendly" not in out and "hele lange naam" not in out
+
+
+def test_card_ok_en_keeps_dot_and_iso_dates():
+    out = _render("en", "17.04", {**_BASE_ATTRS, "reconciliation_status": "ok"})
+    assert out == (
+        "**Savings vs self-consumption:** € 17.04 (2026-12-15 to 2026-12-31, 17 days)"
+    )
+
+
+def test_card_net_return_uses_period_attributes_and_label():
+    attrs = {"period": "2026-12-15/2026-12-31", "sealed_days": 17}
+    out = _render("nl", "-3.5", attrs, key="net_return_after_wear")
+    assert out == "**Netto na slijtage:** -€ 3,50 (15-12-2026 t/m 31-12-2026, 17 dagen)"
+
+
+@pytest.mark.parametrize("state", ["unknown", "unavailable", "none", ""])
+def test_card_no_value_nl(state):
+    out = _render("nl", state, _BASE_ATTRS)
+    assert out.endswith("Geen waarde of geen venster beschikbaar")
+    assert "None" not in out
+
+
+def test_card_missing_window_is_no_value():
+    out = _render("nl", "1.0", {"days": 3})
+    assert out.endswith("Geen waarde of geen venster beschikbaar")
+
+
+def test_card_mismatch_with_missing_days_reason_nl():
+    attrs = {
+        **_BASE_ATTRS,
+        "reconciliation_status": "mismatch",
+        "reconciliation_reason": "no finance-day row figure for 2026-12-20",
+    }
+    out = _render("nl", "17.04", attrs)
+    assert (
+        out == "**Besparing t.o.v. eigen verbruik:** \u2013 Geen dagcijfers voor 20-12"
+    )
+    attrs["reconciliation_reason"] = (
+        "no finance-day row figure for 2026-12-20, 2027-01-03"
+    )
+    out = _render("nl", "17.04", {**attrs, "reconciliation_status": "unavailable"})
+    assert out.endswith("\u2013 Geen dagcijfers voor 20-12, 03-01")
+    assert "finance" not in out and "17" not in out
+
+
+def test_card_mismatch_generic_reason_nl_and_en():
+    attrs = {
+        **_BASE_ATTRS,
+        "reconciliation_status": "mismatch",
+        "reconciliation_reason": "sensor 12.07 EUR differs from day rows 5.20 EUR",
+    }
+    out = _render("nl", "12.07", attrs)
+    assert out.endswith("\u2013 Niet afgestemd met de dagrijen")
+    assert "EUR" not in out and "sensor" not in out
+    assert _render("en", "12.07", attrs).endswith(
+        "\u2013 Not reconciled with the day rows"
+    )
+    attrs["reconciliation_reason"] = None
+    assert _render("nl", "12.07", attrs).endswith(
+        "\u2013 Niet afgestemd met de dagrijen"
+    )
+
+
+def test_missing_days_reason_prefix_matches_sensor_text():
+    from custom_components.alpha_ems_manager.dashboard.generator import (
+        _SAVINGS_MISSING_PREFIX,
+    )
+
+    res = reconcile_savings(1.0, [_r("d1", 5.0, 3.0)], ["d1", "d2"])
+    assert res["reason"].startswith(_SAVINGS_MISSING_PREFIX)
 
 
 def test_skip_reason_no_finance_day_rows_then_cleared_on_success(monkeypatch):
