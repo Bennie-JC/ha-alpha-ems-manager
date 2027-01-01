@@ -147,9 +147,11 @@ from .const import (
     PRICE_SENSOR_PRECISION,
     SENSOR_ACTUAL_LOAD_SO_FAR,
     SENSOR_BATTERY_EFFICIENCY,
+    SENSOR_BATTERY_GRID_CHARGED_TODAY,
     SENSOR_BATTERY_OWNER,
     SENSOR_BATTERY_PLANNED_POWER,
     SENSOR_BATTERY_POWER,
+    SENSOR_BATTERY_PV_CHARGED_TODAY,
     SENSOR_BATTERY_ROI,
     SENSOR_BATTERY_SOC,
     SENSOR_BATTERY_THROUGHPUT,
@@ -296,6 +298,7 @@ from .ems.forecast.load_components import (
 )
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.accounting import equivalent_cycles
+from .ems.insight.battery_charge_split import split_day
 from .ems.insight.decision_benefit import NO_ALTERNATIVE_REASON
 from .ems.insight.decision_text import (
     HELD_OVERRIDE_ACTIONS,
@@ -1893,6 +1896,57 @@ def _plan(coordinator: AlphaEmsCoordinator) -> BatteryPlan | None:
 def _campaign_starts_today_value(coordinator: AlphaEmsCoordinator) -> int:
     """Return how many charge campaigns started today, so pulsing is visible."""
     return coordinator.campaign_starts_today()
+
+
+def _battery_flow_register_block(coordinator: Any) -> dict[str, Any]:
+    """Delegate to the diagnostics register block.
+
+    A module-level name so a test can patch it; imported lazily because
+    ``diagnostics`` imports this module at load time.
+    """
+    from .diagnostics import _battery_flow_register_block as block
+
+    return block(coordinator)
+
+
+def _charge_split_today(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
+    """Today's register day entry run through ``split_day``, or ``None``."""
+    try:
+        days = _battery_flow_register_block(coordinator).get("days")
+    except Exception:  # a sensor value must never raise
+        return None
+    if not isinstance(days, list) or not days:
+        return None
+    today = dt_util.now().date().isoformat()
+    entry = next(
+        (d for d in days if isinstance(d, Mapping) and d.get("date") == today), None
+    )
+    return None if entry is None else split_day(entry)
+
+
+def _battery_grid_charged_today(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Today's grid-charged battery energy in kWh, ``None`` when unknown."""
+    split = _charge_split_today(coordinator)
+    value = None if split is None else split["grid_kwh"]
+    return None if value is None else round(value, 3)
+
+
+def _battery_pv_charged_today(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Today's PV-charged battery energy in kWh, ``None`` when unknown."""
+    split = _charge_split_today(coordinator)
+    value = None if split is None else split["pv_kwh"]
+    return None if value is None else round(value, 3)
+
+
+def _charge_split_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Label the figure as an estimate and state how many quarters back it."""
+    split = _charge_split_today(coordinator)
+    return {
+        "label": "estimated",
+        "coverage_ratio": None if split is None else split["coverage_ratio"],
+        "quarters_recorded": None if split is None else split["quarters_recorded"],
+        "quarters_expected": None if split is None else split["quarters_expected"],
+    }
 
 
 def _battery_owner_value(coordinator: AlphaEmsCoordinator) -> str | None:
@@ -4688,6 +4742,29 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         translation_key=SENSOR_BATTERY_OWNER,
         value_fn=_battery_owner_value,
         attributes_fn=_battery_owner_attributes,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_BATTERY_GRID_CHARGED_TODAY,
+        name="Battery Grid Charged Today",
+        icon="mdi:transmission-tower-import",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        # No state class: an estimate that can be restated while the day runs.
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_battery_grid_charged_today,
+        attributes_fn=_charge_split_attributes,
+        unrecorded=True,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_BATTERY_PV_CHARGED_TODAY,
+        name="Battery PV Charged Today",
+        icon="mdi:solar-power",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_battery_pv_charged_today,
+        attributes_fn=_charge_split_attributes,
+        unrecorded=True,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_CAMPAIGN_STARTS_TODAY,
