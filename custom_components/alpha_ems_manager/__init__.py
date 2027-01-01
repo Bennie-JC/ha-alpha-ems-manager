@@ -136,6 +136,7 @@ from .ems_store import (
     PlanExecutionHoldStore,
     RoomControlStore,
 )
+from .ems_reserve_write_lifetime_store import ReserveWriteLifetimeStore
 from .ems_write_budget_shadow_store import WriteBudgetShadowStore
 from .entity_cleanup import (
     disable_duplicate_sensor_entries,
@@ -936,6 +937,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     write_budget_shadow_store = WriteBudgetShadowStore(hass, entry.entry_id)
     await write_budget_shadow_store.async_load()
     coordinator.write_budget_shadow_store = write_budget_shadow_store
+    reserve_lifetime_store = ReserveWriteLifetimeStore(hass, entry.entry_id)
+    await reserve_lifetime_store.async_load()
+    coordinator.reserve_write_lifetime_store = reserve_lifetime_store
+    coordinator.backup_reserve.lifetime_store = reserve_lifetime_store
     plan_error_store = BoilerPlanErrorStore(hass, entry.entry_id)
     await plan_error_store.async_load()
     coordinator.boiler_plan_error_store = plan_error_store
@@ -1164,6 +1169,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         if flow_store is not None:
             await flow_store.async_flush()
         await _flush_purchase_value(coordinator)
+        lifetime_store = getattr(coordinator, "reserve_write_lifetime_store", None)
+        if lifetime_store is not None:
+            try:
+                await lifetime_store.async_flush()
+            except Exception:
+                _LOGGER.exception("Reserve write lifetime store could not be flushed")
         # In-memory only: lets the next setup of this entry tell an in-process
         # reload from a boot (a process restart loses it, so a boot stays cold).
         hass.data.setdefault(RELOAD_TOKEN_DATA_KEY, {})[entry.entry_id] = (
@@ -1230,6 +1241,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await PriceStore(hass, entry.entry_id).async_remove()
     await HoldGateComparisonStore(hass, entry.entry_id).async_remove()
     await WriteBudgetShadowStore(hass, entry.entry_id).async_remove()
+    await ReserveWriteLifetimeStore(hass, entry.entry_id).async_remove()
     await BoilerPlanErrorStore(hass, entry.entry_id).async_remove()
     # Unload persists the unload reason here, so removal must delete it too.
     await RestartMarkerStore(hass, entry.entry_id).async_remove()

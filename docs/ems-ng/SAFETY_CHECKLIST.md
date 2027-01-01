@@ -48,6 +48,9 @@ ems_hold_gate_comparison_store.py::HoldGateComparisonStore.async_remove::async_r
 ems_write_budget_shadow_store.py::WriteBudgetShadowStore.schedule_save::async_delay_save storage saves the write-budget shadow day records in our own store; diagnostics only, no actuator effect
 ems_write_budget_shadow_store.py::WriteBudgetShadowStore.async_flush::async_save storage writes the write-budget shadow day records on unload and stop; diagnostics only, no actuator effect
 ems_write_budget_shadow_store.py::WriteBudgetShadowStore.async_remove::async_remove storage deletes our own write-budget shadow day records on entry removal; no actuator effect
+ems_reserve_write_lifetime_store.py::ReserveWriteLifetimeStore.schedule_save::async_delay_save storage saves the 0x0850 lifetime write counts in our own store; diagnostics only, no actuator effect
+ems_reserve_write_lifetime_store.py::ReserveWriteLifetimeStore.async_flush::async_save storage writes the 0x0850 lifetime write counts on unload and stop; diagnostics only, no actuator effect
+ems_reserve_write_lifetime_store.py::ReserveWriteLifetimeStore.async_remove::async_remove storage deletes our own 0x0850 lifetime write counts on entry removal; no actuator effect
 ems_runtime/boiler_plan_error.py::BoilerPlanErrorStore.schedule_save::async_delay_save storage saves the bounded boiler plan-error day records in our own store; shadow, no reader, no actuator effect
 ems_runtime/boiler_plan_error.py::BoilerPlanErrorStore.async_flush::async_save storage writes the boiler plan-error day records on unload and stop; shadow, no actuator effect
 ems_runtime/boiler_plan_error.py::BoilerPlanErrorStore.async_remove::async_remove storage deletes our own boiler plan-error day records on entry removal; no actuator effect

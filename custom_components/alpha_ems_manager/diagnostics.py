@@ -36,6 +36,7 @@ from .backup_reserve import (
     FINANCIAL_HOLD_MIN_BENEFIT_EUR,
     FINANCIAL_MAX_WRITES_PER_DAY,
     FINANCIAL_RESTORE_RESERVED_WRITES,
+    LIFETIME_FIELDS_EMPTY,
 )
 from .boiler_write import read_setpoint_c, resolve_boiler_entity
 from .const import (
@@ -6513,6 +6514,11 @@ def backup_reserve_block(writer: Any, now_iso: str | None = None) -> dict[str, A
     shape with the reason ``option_off``.
     """
     block = _backup_reserve_snapshot(writer, now_iso)
+    fields = getattr(writer, "lifetime_fields", None)
+    try:
+        block.update(fields(now_iso) if callable(fields) else LIFETIME_FIELDS_EMPTY)
+    except Exception:
+        block.update(LIFETIME_FIELDS_EMPTY)
     block["eps_safe"] = EPS_SAFE
     block["eps_safe_state"] = EPS_SAFE_STATE
     return block

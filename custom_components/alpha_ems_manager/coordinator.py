@@ -4218,6 +4218,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     learning_journal_store: Any = None
     hold_gate_comparison_store: Any = None
     write_budget_shadow_store: Any = None
+    reserve_write_lifetime_store: Any = None
     boiler_plan_error_store: Any = None
     purchase_value_store: Any = None
 

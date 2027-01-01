@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Backup reserve: a lifetime write counter for register 0x0850 (persisted in a per-entry store) with a 30-day average. One WARNING is logged when the total exceeds 6000 or the 30-day average exceeds 20 writes per day; no notification. Diagnostics `backup_reserve` carries `lifetime_writes_total`, `writes_per_day_30d` and `lifetime_warning` (#5656).
+
 ### Changed
 
 - Backup reserve writer: the daily financial write budget is raised from 4 to 16 and the raise budget from 6 to 16 (D-0607), so 15 plan slots remain and one write stays reserved for the restore. The emergency path keeps 6 writes per day; the 15-minute interval and the permanent 10 % floor are unchanged (#5655).
