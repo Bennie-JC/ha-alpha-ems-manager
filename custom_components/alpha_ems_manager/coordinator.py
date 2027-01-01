@@ -330,6 +330,8 @@ from .const import (
     CONF_TARIFF_RULES_FROM,
     CONF_TAX_REDUCTION_EUR_YEAR,
     CONF_TAX_REDUCTION_FROM,
+    CONF_TERMINAL_DAYTYPE_SHADOW,
+    CONF_TERMINAL_OUTLOOK_NET_LOAD,
     CONF_TOLERATE_ROLE_GAPS,
     CONF_USE_PV_FORECAST,
     CONF_USER_TERMS,
@@ -439,6 +441,8 @@ from .const import (
     DEFAULT_SERIALIZE_CONTROL_WRITES,
     DEFAULT_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
     DEFAULT_STEERING,
+    DEFAULT_TERMINAL_DAYTYPE_SHADOW,
+    DEFAULT_TERMINAL_OUTLOOK_NET_LOAD,
     DEFAULT_TOLERATE_ROLE_GAPS,
     DEFAULT_WRITE_BUDGET_CONSTRAINT,
     DISPATCH_LIMIT_GRID_IMPORT_LIMIT,
@@ -2790,6 +2794,10 @@ class SourceConfig:
     hold_value_worthy: bool = False
     #: Cumulative hold run value drives the gate and worthy test (default off).
     hold_value_cumulative: bool = False
+    #: Terminal outlook uses the net load (default off; nothing reads it yet).
+    terminal_outlook_net_load: bool = False
+    #: Day-type shadow for the terminal outlook (default off; nothing reads it yet).
+    terminal_daytype_shadow: bool = False
     #: Tolerate role gaps (default off; nothing reads it yet).
     tolerate_role_gaps: bool = False
     financial_hold_hysteresis: bool = True
@@ -3141,6 +3149,12 @@ class SourceConfig:
             ),
             hold_value_cumulative=bool(
                 value(CONF_HOLD_VALUE_CUMULATIVE, DEFAULT_HOLD_VALUE_CUMULATIVE)
+            ),
+            terminal_outlook_net_load=bool(
+                value(CONF_TERMINAL_OUTLOOK_NET_LOAD, DEFAULT_TERMINAL_OUTLOOK_NET_LOAD)
+            ),
+            terminal_daytype_shadow=bool(
+                value(CONF_TERMINAL_DAYTYPE_SHADOW, DEFAULT_TERMINAL_DAYTYPE_SHADOW)
             ),
             tolerate_role_gaps=bool(
                 value(CONF_TOLERATE_ROLE_GAPS, DEFAULT_TOLERATE_ROLE_GAPS)

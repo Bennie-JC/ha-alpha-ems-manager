@@ -6801,6 +6801,12 @@ CONF_HOLIDAY_PERIOD_DAY_TYPE: Final = "holiday_period_day_type"
 DEFAULT_HOLIDAY_PERIOD_DAY_TYPE: Final = False
 CONF_HOLD_VALUE_CUMULATIVE: Final = "hold_value_cumulative"
 DEFAULT_HOLD_VALUE_CUMULATIVE: Final = False
+#: Terminal-value outlook options (#5570). Both off by default; plumbing only,
+#: nothing reads them yet.
+CONF_TERMINAL_OUTLOOK_NET_LOAD: Final = "terminal_outlook_net_load"
+DEFAULT_TERMINAL_OUTLOOK_NET_LOAD: Final = False
+CONF_TERMINAL_DAYTYPE_SHADOW: Final = "terminal_daytype_shadow"
+DEFAULT_TERMINAL_DAYTYPE_SHADOW: Final = False
 CONF_TOLERATE_ROLE_GAPS: Final = "tolerate_role_gaps"
 DEFAULT_TOLERATE_ROLE_GAPS: Final = False
 CONF_FINANCIAL_HOLD_HYSTERESIS: Final = "financial_hold_hysteresis"
