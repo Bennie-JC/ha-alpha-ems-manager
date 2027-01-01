@@ -72,7 +72,7 @@ async def test_every_call_site_produces_a_record(env, site) -> None:
         await _step(env)
     finally:
         coord_mod.evaluate_write_budget_shadow = real
-    assert set(_today(coord)) == KEYS
+    assert set(_today(coord)) == KEYS | {"scenarios"}
     rec = seen[-1][-1]
     _b, _s, reason, outcome = SITES[site]
     assert (rec["skip_reason"], rec["outcome"]) == (reason, outcome)
@@ -147,7 +147,7 @@ async def test_shadow_runs_with_an_option_on(env, monkeypatch, option) -> None:
     assert captured[
         "floor_option_on" if option.startswith("financial") else "release_option_on"
     ]
-    assert set(_today(env.coord)) == KEYS
+    assert set(_today(env.coord)) == KEYS | {"scenarios"}
 
 
 async def test_records_are_capped(env) -> None:
@@ -198,3 +198,10 @@ def _small_budget(monkeypatch, request) -> None:
     from tests.legacy_write_budget import pin_legacy_budget
 
     pin_legacy_budget(monkeypatch, request.module.__name__)
+
+
+async def test_scenario_is_fed_by_the_call_site(env) -> None:
+    _arm(env, "refused")
+    await _step(env)
+    scen = _today(env.coord)["scenarios"]["limit_16"]
+    assert set(scen) == KEYS

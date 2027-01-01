@@ -6149,7 +6149,14 @@ def _write_budget_shadow_block(coordinator: Any) -> dict[str, Any]:
         days = days if isinstance(days, dict) else {}
 
         def _six(day: Any) -> dict[str, Any]:
-            return {k: day.get(k) for k in WRITE_BUDGET_SHADOW_KEYS}
+            out = {k: day.get(k) for k in WRITE_BUDGET_SHADOW_KEYS}
+            scen = day.get("scenarios")
+            out["scenarios"] = {
+                str(name): {k: fig.get(k) for k in WRITE_BUDGET_SHADOW_KEYS}
+                for name, fig in (scen if isinstance(scen, dict) else {}).items()
+                if isinstance(fig, dict)
+            }
+            return out
 
         today_key = _hgc.day_key(dt_util.utcnow(), dt_util.get_default_time_zone())
         today = days.get(today_key)

@@ -918,6 +918,7 @@ from .ems.insight.surplus_export_missed import settle_surplus_export
 from .ems.insight.wear_exposure import WearExposureState
 from .ems.insight.write_budget_shadow import (
     OUTCOME_FINANCIAL_WRITE,
+    evaluate_write_budget_scenarios,
     evaluate_write_budget_shadow,
 )
 from .ems.optimizer.params import (
@@ -7944,19 +7945,30 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         counters = getattr(writer, "write_counters", None)
         if counters is not None:
             spent = counters(now.date().isoformat())[0]
-        self.write_budget_shadow_days[key] = evaluate_write_budget_shadow(
+        shadow_kwargs: dict[str, Any] = {
+            "floor_option_on": bool(
+                getattr(self.config, "financial_raise_min_benefit_floor", False)
+            ),
+            "release_option_on": _release_option(self.config),
+            "grid_charge_ahead": bool(getattr(writer, "charge_ahead", False)),
+            "day_hold_planned": bool(getattr(writer, "day_hold_planned", False)),
+        }
+        day = evaluate_write_budget_shadow(
             list(records),
             spent,
             FINANCIAL_MAX_WRITES_PER_DAY,
             FINANCIAL_RESTORE_RESERVED_WRITES,
             FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
-            floor_option_on=bool(
-                getattr(self.config, "financial_raise_min_benefit_floor", False)
-            ),
-            release_option_on=_release_option(self.config),
-            grid_charge_ahead=bool(getattr(writer, "charge_ahead", False)),
-            day_hold_planned=bool(getattr(writer, "day_hold_planned", False)),
+            **shadow_kwargs,
         )
+        day["scenarios"] = evaluate_write_budget_scenarios(
+            list(records),
+            spent,
+            FINANCIAL_RESTORE_RESERVED_WRITES,
+            FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
+            **shadow_kwargs,
+        )
+        self.write_budget_shadow_days[key] = day
 
     def _runner_holds(self, day: str) -> list[Any]:
         """The runner's stored hold settlements of the local ``day`` (read only)."""

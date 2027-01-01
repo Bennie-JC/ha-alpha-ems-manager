@@ -79,7 +79,7 @@ async def test_replay_shows_the_shadow_figures_in_diagnostics(env) -> None:
     block = _write_budget_shadow_block(env.coord)
     assert block["available"] is True and block["steers_nothing"] is True
     today = block["today"]
-    assert tuple(today) == WRITE_BUDGET_SHADOW_KEYS
+    assert tuple(today) == (*WRITE_BUDGET_SHADOW_KEYS, "scenarios")
     # AC-1
     assert today["extra_financial_writes"] == 1
     assert today["within_budget"] is True
@@ -89,6 +89,11 @@ async def test_replay_shows_the_shadow_figures_in_diagnostics(env) -> None:
     assert today["reserve_or_floor_violations"] == 0
     assert today["hold_discharge_violations"] == 0
     assert today["night_charge_or_emergency_conflicts"] == 0
+    # The live figure (limit 16 after D-0607) equals the fixed scenario here.
+    scenario = today["scenarios"]["limit_16"]
+    assert tuple(scenario) == WRITE_BUDGET_SHADOW_KEYS
+    assert scenario["extra_financial_writes"] == 1
+    assert scenario == {k: today[k] for k in WRITE_BUDGET_SHADOW_KEYS}
 
 
 async def test_replay_over_budget_is_caught(env) -> None:
