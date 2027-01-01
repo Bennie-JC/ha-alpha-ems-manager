@@ -15,6 +15,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_MAX_DISCHARGE_KW,
     CONF_BATTERY_MIN_SOC_PERCENT,
     CONF_BATTERY_POWER_SIGN,
+    CONF_BOILER_COMFORT_C,
     CONF_BOILER_T_MAX_C,
     CONF_BOILER_T_MIN_C,
     CONF_CONTRACT_ID,
@@ -155,7 +156,10 @@ async def test_default_provider_lists_registry_pairs(hass) -> None:
     [
         (("grid",), None),
         (("battery",), {"savings_vs_comfort"}),
-        (("heating",), {CONF_BOILER_T_MIN_C, CONF_BOILER_T_MAX_C}),
+        (
+            ("heating",),
+            {CONF_BOILER_T_MIN_C, CONF_BOILER_T_MAX_C, CONF_BOILER_COMFORT_C},
+        ),
         (("ev",), {CONF_EV_DEPARTURE_TIME, CONF_EV_REQUIRED_ENERGY_KWH}),
     ],
 )
@@ -174,7 +178,7 @@ async def test_preference_fields_only_for_present_equipment(
 async def test_all_categories_show_all_fields_and_store_mapped_keys(hass) -> None:
     result = await _to_supplier(hass, "battery", "ev", "heating")
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert len(result["data_schema"].schema) == 5
+    assert len(result["data_schema"].schema) == 6
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         {
