@@ -186,7 +186,10 @@ from .ems.insight.day_history import decode_row as decode_finance_row
 from .ems.insight.decision_row import SCHEMA as DECISION_ROW_SCHEMA
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.evidence_sections import ev_discharge_quarters
-from .ems.insight.finance_gaps import missing_finance_days
+from .ems.insight.finance_gaps import (
+    missing_finance_days,
+    unfigured_finance_days,
+)
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.hold_settlement import SCHEMA as HOLD_SETTLEMENT_SCHEMA
 from .ems.insight.meter_basis import _counter_delta as counter_delta
@@ -4323,6 +4326,7 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
         "reason": None,
         "seal_gap_days": [],
         "missing_days": [],
+        "unfigured_days": [],
         "baseline_meter_basis_by_day": {},
         "return_levels": return_levels([]),
         "six_figures": six_figures([], regime_of),
@@ -4365,6 +4369,7 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     with contextlib.suppress(Exception):
         block["periods"] = store.period_records()
     block["missing_days"] = missing_finance_days(rows)
+    block["unfigured_days"] = unfigured_finance_days(rows)
     block["planned_cost_by_day"], block["planned_cost_reason_counts"] = (
         _planned_cost_diagnosis(coordinator, rows)
     )
