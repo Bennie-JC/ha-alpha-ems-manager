@@ -65,7 +65,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5545 and #5622: day, month and year net-return cards.
 #: Updated for #5546: battery return and wear as a Dutch markdown card.
 #: Updated for #5547: missing finance days line next to the six-figure card.
-FULL_HASH = "055f11fb836b9537a161df71e9f314699a4187bf4c2d137be08ab31cc0a2d480"
+FULL_HASH = "3b921adb4581d9d603b62906f47178bb733b018eeef99c10f756ca4a07cf220d"
 
 
 class _Entry:
@@ -1417,6 +1417,31 @@ def test_net_return_today_english_sentence_exists():
     from custom_components.alpha_ems_manager.dashboard.titles import TITLES
 
     assert "Charging for later is a cost today, not a loss." in str(TITLES["en"])
+
+
+@pytest.mark.parametrize("language", ["en", "nl"])
+def test_payback_boiler_card_shows_the_real_control_state(language):
+    boiler = "sensor.reg_payback_boiler"
+    content = _card(
+        build_dashboard(FULL, registry_resolver(_all_present(), ENTRY_ID), language),
+        TITLES[language]["card_payback"],
+    )["content"]
+    attrs = {
+        "status": "not_applicable_shadow",
+        "unavailable_reason": "no_realised_source",
+    }
+    states = {boiler: "not_applicable_shadow"}
+    active = _render(content, states, {boiler: {**attrs, "control_state": "active"}})
+    assert TITLES[language]["payback_control_active"] in active
+    assert TITLES[language]["payback_control_shadow"] not in active
+    assert "schaduw" not in active.lower()
+    assert "shadow" not in active.lower()
+    off = _render(content, states, {boiler: {**attrs, "control_state": "shadow"}})
+    assert TITLES[language]["payback_control_shadow"] in off
+    assert TITLES[language]["payback_control_active"] not in off
+    missing = _render(content, states, {boiler: attrs})
+    assert TITLES[language]["payback_control_active"] not in missing
+    assert TITLES[language]["payback_control_shadow"] not in missing
 
 
 def test_payback_row_renders_the_shadow_state_as_the_reason_text():
