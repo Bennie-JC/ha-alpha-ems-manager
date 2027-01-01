@@ -9,7 +9,7 @@ complete days, or without a usable daily draw, the draw stays flat.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -123,4 +123,24 @@ def build_draw_profile(
         tuple(daily_draw * v / total for v in smooth),
         used,
         day_type,
+    )
+
+
+def apply_band_correction(
+    profile: BoilerDrawProfile, fractions: Sequence[float]
+) -> BoilerDrawProfile:
+    """Profile with each quarter scaled by ``1 + fraction`` of its day band.
+
+    ``fractions`` holds one value per equal band of the day (the plan-error
+    bands). All zero (or a shape that does not fit) returns ``profile`` itself.
+    """
+    bands = len(fractions)
+    if bands == 0 or SLOTS % bands != 0 or not any(fractions):
+        return profile
+    width = SLOTS // bands
+    return BoilerDrawProfile(
+        profile.source,
+        tuple(v * (1.0 + fractions[i // width]) for i, v in enumerate(profile.draw)),
+        profile.days_used,
+        profile.day_type,
     )

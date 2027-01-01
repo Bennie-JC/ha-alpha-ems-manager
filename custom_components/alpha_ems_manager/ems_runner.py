@@ -286,13 +286,17 @@ from .ems.execution.translate import (
 from .ems.forecast.backtest import base_error_spread, build_days
 from .ems.forecast.boiler_draw_profile import (
     BoilerDrawProfile,
+    apply_band_correction,
     build_draw_profile,
 )
 from .ems.forecast.boiler_draw_profile import (
     day_type_of as draw_day_type_of,
 )
+from .ems.forecast.boiler_error_feedback import (
+    compute_correction as boiler_error_correction,
+)
 from .ems.forecast.boiler_temp_filter import BoilerTempFilter
-from .ems.forecast.boiler_thermal import band_cop
+from .ems.forecast.boiler_thermal import apply_heat_correction, band_cop
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_demand_resolve import (
     SOURCE_LEARNED,
@@ -1147,6 +1151,44 @@ def _boiler_step_draw(
     return out
 
 
+#: Mode: shadow. The plan-error correction is computed and reported in the
+#: boiler plan diagnostics, but the planner keeps the uncorrected draw profile
+#: and heat-up rate until this is switched on.
+BOILER_ERROR_FEEDBACK_APPLY = False
+
+
+def _boiler_error_feedback(
+    coordinator: Any,
+    by_type: dict[str, BoilerDrawProfile],
+    learned_heat: float | None,
+) -> tuple[dict[str, BoilerDrawProfile], float | None]:
+    """Draw profiles and heat-up rate after the damped plan-error correction.
+
+    The correction comes from the stored plan-error days (zero with too few
+    samples) and is recorded in the draw summary. Shadow mode returns the
+    inputs unchanged. The day type stays per step: each typed profile gets the
+    correction of its own type. Never raises.
+    """
+    try:
+        store = getattr(coordinator, "boiler_plan_error_store", None)
+        corr = boiler_error_correction(getattr(store, "days", None))
+    except Exception:
+        _LOGGER.debug("Boiler error feedback failed", exc_info=True)
+        return by_type, learned_heat
+    apply = BOILER_ERROR_FEEDBACK_APPLY is True
+    _last_draw_summary["error_feedback"] = corr.summary() | {
+        "mode": "applied" if apply else "shadow",
+        "applied": apply,
+    }
+    if not apply:
+        return by_type, learned_heat
+    fixed = {
+        kind: apply_band_correction(profile, corr.draw.get(kind, ()))
+        for kind, profile in by_type.items()
+    }
+    return fixed, apply_heat_correction(learned_heat, corr.heat)
+
+
 def boiler_draw_profile_summary() -> dict[str, Any]:
     """Copy of the last draw profile summary (source learned or flat)."""
     return dict(_last_draw_summary) if _last_draw_summary else {"source": None}
@@ -1237,6 +1279,10 @@ def _boiler_build(
         conversion_factor=detail.factor,
         conversion_loss_th_day=detail.loss_th_day,
     )
+    learned_heat, learned_loss = _learned_boiler_thermal(coordinator)
+    profiles_by_type, learned_heat = _boiler_error_feedback(
+        coordinator, profiles_by_type, learned_heat
+    )
     full = _boiler_step_draw(
         profiles_by_type, now, horizon_steps + BOILER_LEGIONELLA_CHECK_STEPS
     )
@@ -1244,7 +1290,6 @@ def _boiler_build(
     due_steps = _legionella_due_steps(
         _tracker(coordinator).last_cycle, now, horizon_steps
     )
-    learned_heat, learned_loss = _learned_boiler_thermal(coordinator)
     loss_per_step = BOILER_LOSS_PER_STEP if learned_loss is None else learned_loss
     t_amb = boiler_ambient_c(coordinator)
     cop_steps = _band_cop_by_step(

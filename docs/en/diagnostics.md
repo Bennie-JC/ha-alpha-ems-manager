@@ -1179,6 +1179,8 @@ The expected-boiler sensor reads the `boiler_buffer` row of the plan. When it sh
 
 The `draw_basis` block of the boiler energy decomposition adds `learned_draw_kwh_el` (the measured or learned electric kWh per day the draw came from, `null` for the `default` basis), `planned_draw_kwh_el` (the electric energy the LP spends on the daily draw plus the standing loss with the factor in use) and `conversion` (`lp_consistent` or `reference_cop`, see option `boiler_draw_lp_consistent`). Without a legionella day the planned value matches the learned value within 5 %.
 
+The `draw_basis` block also carries `error_feedback`: the damped correction learned from the recorded boiler plan errors. `draw` holds a fraction per day type (`workday`, `weekend`) and per quarter band of the day (four bands), `draw_samples` the days behind each value, `heat` the fraction for the heat-up rate and `heat_samples` its days. A fraction is zero below `min_samples` days; otherwise it is the moving average of the relative error times `gain`, limited to `max_correction`. `mode` is `shadow` and `applied` is `false`: the correction is reported only and the plan uses the uncorrected draw profile and heat-up rate.
+
 `boiler_plan.readback_capability` shows, independent of any write, `service_available`, `temperature_attribute_readable`, `last_read_c` and `last_verify_status` (all `null` when unreadable). It is read only. The service is still unconfirmed on hardware: see [Boiler hardware confirmation](boiler-hardware-confirmation.md).
 
 ## What does heating the boiler cost per kelvin, by temperature? (`boiler_heatup_bands` block)

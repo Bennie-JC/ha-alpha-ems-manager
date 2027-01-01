@@ -1152,6 +1152,8 @@ De sensor voor de verwachte boiler leest de rij `boiler_buffer` van het plan. To
 
 Het blok `draw_basis` van de boiler-energieopbouw bevat ook `learned_draw_kwh_el` (de gemeten of geleerde elektrische kWh per dag waar de trek op rust, `null` bij de basis `default`), `planned_draw_kwh_el` (de elektrische energie die de LP aan de dagelijkse trek plus het standverlies besteedt met de gebruikte factor) en `conversion` (`lp_consistent` of `reference_cop`, zie optie `boiler_draw_lp_consistent`). Zonder legionelladag ligt de geplande waarde binnen 5 % van de geleerde waarde.
 
+Het blok `draw_basis` bevat ook `error_feedback`: de gedempte correctie die uit de vastgelegde boilerplanfouten is geleerd. `draw` bevat een fractie per dagtype (`workday`, `weekend`) en per kwartierband van de dag (vier banden), `draw_samples` de dagen achter elke waarde, `heat` de fractie voor de opwarmsnelheid en `heat_samples` de bijbehorende dagen. Een fractie is nul onder `min_samples` dagen; anders is het het voortschrijdend gemiddelde van de relatieve fout maal `gain`, begrensd op `max_correction`. `mode` is `shadow` en `applied` is `false`: de correctie wordt alleen gemeld en het plan gebruikt het ongecorrigeerde trekprofiel en de ongecorrigeerde opwarmsnelheid.
+
 `boiler_plan.readback_capability` toont, los van elke schrijfactie, `service_available`, `temperature_attribute_readable`, `last_read_c` en `last_verify_status` (alles `null` als het niet te lezen is). Alleen lezen. De service is nog niet op hardware bevestigd: zie [Boiler: hardwarebevestiging](boiler-hardware-confirmation.md).
 
 ## Wat kost het verwarmen van de boiler per kelvin, per temperatuur? (blok `boiler_heatup_bands`)
