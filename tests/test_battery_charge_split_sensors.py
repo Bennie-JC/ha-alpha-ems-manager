@@ -69,20 +69,67 @@ def test_only_todays_entry_is_used(monkeypatch) -> None:
     assert PV.value_fn(coordinator) == 4.0
 
 
+YESTERDAY = "2026-12-31"
+
+
+@pytest.mark.parametrize(
+    "days",
+    [
+        [_entry(7.0, 5.0, date=YESTERDAY)],  # rollover: newest entry is yesterday
+        [_entry(1.0, 1.0, date="2026-12-30"), _entry(7.0, 5.0, date=YESTERDAY)],
+        [_entry(None, None, 0, 96)],  # today's entry, no quarter recorded
+        [_entry(0.0, 0.0, 0, 96)],
+    ],
+)
+def test_rollover_and_no_recorded_quarter_is_zero(monkeypatch, days) -> None:
+    coordinator = _patch_days(monkeypatch, days)
+    assert GRID.value_fn(coordinator) == 0.0
+    assert PV.value_fn(coordinator) == 0.0
+    attrs = GRID.attributes_fn(coordinator)
+    assert attrs["label"] == "estimated"
+    assert attrs["quarters_recorded"] == 0
+    if days[-1]["date"] == YESTERDAY:  # no entry for today: no coverage figure
+        assert attrs["coverage_ratio"] is None
+
+
 @pytest.mark.parametrize(
     "days",
     [
         [],
-        [_entry(1.0, 1.0, date="2026-12-31")],
-        [_entry(None, None, 0, 96)],
-        [_entry(0.0, 0.0, 0, 96)],
+        [_entry(1.0, 1.0, date="2026-12-29")],  # stale: three days old
+        [_entry(1.0, 1.0, date="2026-12-30")],  # stale: two days old
+        [_entry(1.0, 1.0, date="not-a-date")],
+        [{"grid_charge_kwh": 1.0}, "junk"],
     ],
 )
-def test_no_recorded_quarter_is_unknown_never_zero(monkeypatch, days) -> None:
+def test_empty_or_stale_register_is_unknown(monkeypatch, days) -> None:
     coordinator = _patch_days(monkeypatch, days)
     assert GRID.value_fn(coordinator) is None
     assert PV.value_fn(coordinator) is None
     assert GRID.attributes_fn(coordinator)["label"] == "estimated"
+
+
+def test_value_steps_across_the_day_rollover(monkeypatch) -> None:
+    """23:00:00Z on 2027-01-01 is local midnight: value, then 0, then a sample."""
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo("Europe/Amsterdam")
+    clock = {"now": datetime(2027, 1, 1, 22, 59, tzinfo=UTC).astimezone(tz)}
+    monkeypatch.setattr(sensor_module.dt_util, "now", lambda *a, **k: clock["now"])
+    days = [_entry(7.0, 5.0, 96, 96, date="2027-01-01")]
+    coordinator = _patch_days(monkeypatch, days)
+
+    assert GRID.value_fn(coordinator) == 7.0  # yesterday's (still today) value
+
+    clock["now"] = datetime(2027, 1, 1, 23, 0, 0, tzinfo=UTC).astimezone(tz)
+    assert clock["now"].date().isoformat() == "2027-01-02"
+    assert GRID.value_fn(coordinator) == 0.0
+    assert PV.value_fn(coordinator) == 0.0
+
+    days.append(_entry(0.25, 0.5, 1, 96, date="2027-01-02"))
+    assert GRID.value_fn(coordinator) == 0.25
+    assert PV.value_fn(coordinator) == 0.5
 
 
 def test_a_failing_register_block_is_unknown(monkeypatch) -> None:

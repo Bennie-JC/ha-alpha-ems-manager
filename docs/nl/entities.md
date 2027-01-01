@@ -153,8 +153,12 @@ niet gelijk aan de energie die in de cellen wordt opgeslagen. Het is een schatti
 (attribuut `label: estimated`). Het attribuut `coverage_ratio` (0 tot 1) geeft aan welk
 deel van de kwartieren van vandaag is vastgelegd; `quarters_recorded` en
 `quarters_expected` geven de aantallen erachter. Een lage verhouding betekent dat de
-waarde de dag te laag inschat. De waarde blijft onbekend, nooit 0, zolang er nog geen
-kwartier van vandaag is vastgelegd.
+waarde de dag te laag inschat. Zolang er nog geen kwartier van vandaag is vastgelegd blijft de
+waarde onbekend, nooit 0, met één uitzondering: bij de dagwissel, als het nieuwste
+registeritem precies dat van gisteren is (of het item van vandaag nog geen vastgelegd
+kwartier heeft), is de waarde 0 tot het eerste kwartier van de nieuwe dag is vastgelegd.
+Een register met een ouder nieuwste item, een leeg register of een onleesbaar register
+blijft onbekend.
 
 ### Battery PV Charged Today
 
@@ -162,7 +166,7 @@ kwartier van vandaag is vastgelegd.
 
 De batterijlading van vandaag die van PV kwam, ook aan de AC-zijde gemeten. Ook dit is
 een schatting, met dezelfde attributen (`label: estimated`, `coverage_ratio` van 0 tot 1,
-`quarters_recorded`, `quarters_expected`) en dezelfde regel: onbekend, niet 0.
+`quarters_recorded`, `quarters_expected`) en dezelfde regel: onbekend, niet 0, met dezelfde dagwissel-uitzondering van 0 tot het eerste kwartier van de nieuwe dag.
 
 ### Campaign Starts Today
 
