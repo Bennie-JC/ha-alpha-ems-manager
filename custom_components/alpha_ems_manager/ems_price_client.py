@@ -12,7 +12,7 @@ import logging
 import random
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -27,6 +27,8 @@ BACKOFF_BASE_S = 2.0
 BACKOFF_CAP_S = 60.0
 JITTER_FRACTION = 0.25
 RETRY_AFTER_CAP_S = 15 * 60.0
+#: A source that keeps failing gets one more WARNING after this long.
+OUTAGE_REWARN_AFTER = timedelta(hours=6)
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +96,40 @@ class PriceHttpClient:
         self._sleep = sleep
         self._now = now
         self._rng = rng
+        # Per host: when the current outage episode started and when it last
+        # logged a WARNING. Never keyed on the query string.
+        self._episodes: dict[str, list[datetime]] = {}
+
+    def _host(self, url: str) -> str:
+        return urlsplit(url).hostname or "?"
+
+    def _log_recovered(self, host: str, target: str) -> None:
+        episode = self._episodes.pop(host, None)
+        if episode is not None:
+            _LOGGER.info(
+                "Fetch of %s recovered after an outage since %s",
+                target,
+                episode[0].isoformat(timespec="seconds"),
+            )
+
+    def _log_exhausted(self, host: str, target: str, last: FetchResult) -> None:
+        """One WARNING per outage episode, DEBUG while it repeats."""
+        now = self._now()
+        episode = self._episodes.get(host)
+        level = logging.DEBUG
+        if episode is None:
+            self._episodes[host] = [now, now]
+            level = logging.WARNING
+        elif now - episode[1] >= OUTAGE_REWARN_AFTER:
+            episode[1] = now
+            level = logging.WARNING
+        _LOGGER.log(
+            level,
+            "Fetch of %s failed after %d attempt(s): %s",
+            target,
+            self._attempts,
+            last.error,
+        )
 
     async def fetch(
         self,
@@ -118,6 +154,7 @@ class PriceHttpClient:
             except Exception as err:
                 last = FetchResult(ok=False, error=f"unexpected:{type(err).__name__}")
             if last.ok:
+                self._log_recovered(self._host(url), target)
                 return last
             retryable = last.status is None or last.status == 429 or last.status >= 500
             if not retryable:
@@ -132,12 +169,7 @@ class PriceHttpClient:
                 "Fetch of %s failed (%s); retrying in %.1f s", target, last.error, delay
             )
             await self._sleep(delay)
-        _LOGGER.warning(
-            "Fetch of %s failed after %d attempt(s): %s",
-            target,
-            self._attempts,
-            last.error,
-        )
+        self._log_exhausted(self._host(url), target, last)
         return last
 
     async def _once(
