@@ -1025,7 +1025,8 @@ async def test_the_entity_count_and_the_economic_contract_are_untouched(
     # 32 -> 34 with the EV target SoC and departure time entities (#3880).
     # 34 -> 35 with the EV status sensor (#3952, PR #3985).
     # 34 -> 32 without the climate switch and departure time entities (#5304).
-    assert len(CONTRACT) == 32
+    # 32 -> 34 with the grid- and PV-charged battery energy sensors (#5484).
+    assert len(CONTRACT) == 34
     assert "safety_limited" not in ECONOMIC_ATTRIBUTES
 
     economic = hass.states.get("sensor.alpha_ems_economic_action")

@@ -94,10 +94,10 @@ def attrs(view: LpPlanView | None) -> dict:
     return description().attributes_fn(fake_coordinator(view))
 
 
-def test_a_192_step_plan_gives_192_rows_with_exactly_the_seventeen_keys():
+def test_a_192_step_plan_gives_192_rows_with_exactly_the_nineteen_keys():
     rows = lp_series_rows(make_view(192), _Limits())
     assert len(rows) == 192
-    assert all(tuple(r) == LP_SERIES_KEYS and len(r) == 17 for r in rows)
+    assert all(tuple(r) == LP_SERIES_KEYS and len(r) == 19 for r in rows)
     assert datetime.fromisoformat(rows[0]["start"]) == ANCHOR
     assert rows[0]["start"].endswith("+00:00")
     assert rows[1]["start"] == "2030-01-10T00:15:00+00:00"
@@ -126,7 +126,7 @@ def test_the_entity_is_the_unrecorded_class_and_excludes_quarters():
     assert isinstance(entity, AlphaEmsUnrecordedSensor)
 
 
-@pytest.mark.parametrize(("count", "total_limit"), [(192, 80000), (384, 160000)])
+@pytest.mark.parametrize(("count", "total_limit"), [(192, 90000), (384, 180000)])
 def test_recorded_attributes_fit_the_recorder_and_the_total_stays_bounded(
     count, total_limit
 ):
@@ -1829,3 +1829,79 @@ def test_series_cache_holds_for_the_same_view_and_a_new_view_gives_new_rows():
     assert rows is not first
     assert rows[0]["benefit_reason"] == NO_COST_INPUT_REASON
     assert first[0]["benefit_reason"] != NO_COST_INPUT_REASON
+
+
+# --- #5536: clamp_reason and battery_kwh_unclamped (diagnostics evidence) -----
+
+
+def test_unmodified_rows_have_no_clamp_reason_and_no_unclamped_energy():
+    rows = lp_series_rows(make_view(8), _Limits())
+    assert rows
+    assert all(r["clamp_reason"] is None for r in rows)
+    assert all(r["battery_kwh_unclamped"] is None for r in rows)
+
+
+def test_max_soc_clamp_row_names_its_reason_and_keeps_the_lp_energy():
+    view = _plan_view([(0, 0, 0), (1.0, 0, 0), (1.0, 0, 0)])
+    for step, soc in zip(view.plan.steps, (1.0, 2.0, 3.0), strict=True):
+        step.soc_kwh = soc
+    view = replace(view, soc0_kwh=9.0)
+    rows = lp_series_rows(
+        view, _Limits(), hold_execution=_record(START0), max_discharge_kw=3.0
+    )
+    assert rows[2]["battery_kw"] == 2.0  # cut from 4 kW by the 10 kWh maximum
+    assert rows[2]["clamp_reason"] == "max_soc"
+    assert rows[2]["battery_kwh_unclamped"] == 1.0
+
+
+def test_dwell_shifted_row_names_dwell_shift():
+    rows = lp_series_rows(
+        _plan_view([(1, 0, 0), (0, 1, 1), (1, 0, 0), (0, 1, 1)]), _Limits()
+    )
+    assert rows[1]["reason"] == "battery_dwell_smoothed"
+    assert rows[1]["clamp_reason"] == "dwell_shift"
+    assert rows[1]["battery_kwh_unclamped"] == -1.0
+    assert rows[0]["clamp_reason"] is None
+
+
+def test_floor_hold_row_names_floor_hold():
+    rows = lp_series_rows(
+        replace(_hold_view(0.5, 0.0), soc0_kwh=1.0),
+        _Limits(),
+        hold_execution=_record(START0),
+        max_discharge_kw=3.0,
+        executed_floor_percent=10.0,
+    )
+    assert rows[0]["reason"] == "reserve_floor_hold"
+    assert rows[0]["clamp_reason"] == "floor_hold"
+    assert rows[0]["battery_kwh_unclamped"] == 0.0
+
+
+def test_reserve_hold_and_financial_cap_rows_name_their_reason():
+    view = replace(_hold_view(0.5, 0.0), soc0_kwh=5.0)
+    held = lp_series_rows(
+        view,
+        _Limits(),
+        hold_execution=_record(START0),
+        max_discharge_kw=3.0,
+        effective_reserve_percent=60.0,
+    )
+    assert held[0]["reason"] == "reserve_hold"
+    assert held[0]["clamp_reason"] == "reserve_hold"
+    capped = lp_series_rows(view, _Limits(), max_discharge_kw=3.0, financial_cap=True)
+    assert capped[0]["reason"] == "financial_cap"
+    assert capped[0]["clamp_reason"] == "financial_cap"
+
+
+def test_new_keys_change_no_existing_row_value():
+    view = _golden_view()
+    rows = lp_series_rows(view, _Limits())
+    old = [
+        {
+            k: v
+            for k, v in r.items()
+            if k not in ("clamp_reason", "battery_kwh_unclamped")
+        }
+        for r in rows
+    ]
+    assert all(tuple(r) == LP_SERIES_KEYS[:17] for r in old)

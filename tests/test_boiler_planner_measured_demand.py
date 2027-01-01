@@ -16,6 +16,7 @@ from custom_components.alpha_ems_manager.const import (
     BOILER_DAILY_DRAW_KWH_TH,
     BOILER_DRAW_TH_CAP_KWH,
     BOILER_DRAW_TH_FLOOR_KWH,
+    BOILER_LEGIONELLA_EXTRA_KWH,
     CONF_BOILER_PLANNING_ENABLED,
     CONF_BOILER_TEMPERATURE_ENTITY,
 )
@@ -113,12 +114,20 @@ def test_ac3_legionella_steps_and_extra_energy_unchanged():
     default = _build(_coord(tracker=tracker), 192)
     measured = _build(_coord(override=equal, tracker=tracker), 192)
     base = BOILER_DAILY_DRAW_KWH_TH / 96
-    # The legionella extra is no longer in the draw (counted once, #4420).
-    assert default.draw_kwh_th == (base,) * 192
-    assert default.element_steps, "the due day must lie inside the horizon"
+    # The expected cycle energy is the only legionella part: load on the due-day
+    # steps at the planning COP; no element steps and no forced bound.
+    due = [i for i, d in enumerate(default.draw_kwh_th) if d != base]
+    assert due, "the due day must lie inside the horizon"
+    assert sum(default.draw_kwh_th) - base * 192 == pytest.approx(
+        BOILER_LEGIONELLA_EXTRA_KWH * COP_REF
+    )
+    assert default.draw_kwh_th == pytest.approx(
+        tuple(base + e for e in default.legionella_expected_kwh)
+    )
+    assert not default.element_steps
     assert measured.draw_kwh_th == pytest.approx(default.draw_kwh_th)
-    assert measured.legionella_by_step == default.legionella_by_step
-    assert default.legionella_by_step is not None
+    assert measured.legionella_by_step is None
+    assert default.legionella_by_step is None
 
 
 def test_ac5_shadow_only_no_new_inputs():
@@ -140,8 +149,8 @@ def test_a_45_minute_own_legionella_run_makes_the_cycle_not_overdue():
     closed.append(tracker.observe(start + timedelta(minutes=5 * 13), 50.0, 0.0))
     assert any(closed) and tracker.last_cycle == start
     after = _build(_coord(tracker=tracker), 192)
-    assert overdue.legionella_by_step is not None
-    assert after.legionella_by_step != 1
-    assert after.legionella_by_step is None or (
-        after.legionella_by_step > overdue.legionella_by_step
-    )
+    # Nothing is forced either way; the recognised run moves the next due day
+    # out of the horizon, so no expected cycle energy is planned.
+    assert overdue.legionella_by_step is None
+    assert after.legionella_by_step is None
+    assert sum(after.legionella_expected_kwh) == 0

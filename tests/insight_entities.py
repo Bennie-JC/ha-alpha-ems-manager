@@ -53,4 +53,5 @@ INSIGHT_ENTITIES = frozenset(
 # shows ``not_configured`` while EV planning is off, like the decision reason.
 # 48 -> 47: the EV target SoC number is removed (#4264).
 # 47 -> 45 without the climate switch and departure time config entities (#5304).
-LEGACY_ENTITY_COUNT = 45
+# 45 -> 47 with the grid- and PV-charged battery energy sensors (#5484).
+LEGACY_ENTITY_COUNT = 47

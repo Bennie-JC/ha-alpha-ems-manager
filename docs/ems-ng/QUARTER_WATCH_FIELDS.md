@@ -109,7 +109,7 @@ separate and unchanged.
 | `quarters` | list | The rows below. |
 | `limit` | rows | The bound on `quarters` (96). |
 | `field_notes` | object | `planned_battery_kwh`: rolling per quarter, do not sum, basis ac. |
-| `window_totals` | object | `quarters`, `planned_sum_kwh`, `measured_sum_kwh`, `quarters_without_value`, `planned_sum_not_a_plan` (null with `capacity_reason` when the capacity is unknown). |
+| `window_totals` | object | `quarters`, `planned_sum_kwh`, `measured_sum_kwh`, `quarters_without_value`, `planned_sum_not_a_plan` (always `true`: the planned sum adds rolling first rows, never a plan total), `planned_sum_basis` (`rolling_first_rows`). |
 | `quarters[].quarter_start` | ISO UTC | Start of the quarter. |
 | `quarters[].planned_action` | text | The plan row's action; null when not supplied. |
 | `quarters[].planned_battery_kw` | kW | `planned_battery_kwh / 0.25`, charge positive. |

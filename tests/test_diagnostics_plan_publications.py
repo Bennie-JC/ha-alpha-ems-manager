@@ -96,6 +96,7 @@ def test_block_has_documented_top_level_fields() -> None:  # AC-1
         "order",
         "plan_rows_publication_index",
         "plan_rows_digest",
+        "totals",
         "window_plans",
         "window_plans_limit",
         "persisted",
@@ -187,3 +188,68 @@ def test_replay_consumer_from_block_alone() -> None:  # AC-5
 
     assert replay(payload) == [("t1", "c1", 4), ("t2", "c2", 4)]
     assert [r["battery_kw"] for r in payload["plan_rows"]] == [5.0, 6.0, 7.0, 8.0]
+
+
+def test_totals_report_charge_and_discharge_per_source_and_difference() -> None:
+    log = PlanPublicationLog()
+    target = {
+        "campaign_id": "c",
+        "quarter_schedule": [
+            {"start": "a", "battery_kwh": 2.375},
+            {"start": "b", "battery_kwh": 4.75},
+            {"start": "c", "battery_kwh": -1.0},
+        ],
+    }
+    rows = [
+        {"start": "a", "action": "charge", "battery_kw": 5.797},
+        {"start": "b", "action": "charge", "battery_kw": 19.0},
+        {"start": "c", "action": "export", "battery_kw": -2.0},
+    ]
+    assert log.record("now", [target], rows)
+    block = _plan_publications_block(_coord(log))
+    assert block["totals"] == {
+        "targets": {"charge_kwh": 7.125, "discharge_kwh": 1.0},
+        "plan_rows": {"charge_kwh": 6.199, "discharge_kwh": 0.5},
+        "difference_kwh": {"charge": 0.926, "discharge": 0.5},
+    }
+    assert block["publications"][0]["totals"] == {
+        "charge_kwh": 7.125,
+        "discharge_kwh": 1.0,
+    }
+    assert _plan_publications_block(_coord(PlanPublicationLog()))["totals"] is None
+
+
+def test_full_96_quarter_plan_with_evidence_stays_within_budget() -> None:
+    log = _full_log()
+    rows = [
+        {**r, "clamp_reason": "max_soc", "battery_kwh_unclamped": 1.234}
+        for r in _rows(salt=99)
+    ]
+    assert log.record("2026-01-02T00:00:00", [_target(1), _target(30)], rows)
+    block = _plan_publications_block(_coord(log))
+    assert len(json.dumps(block)) <= MAX_SERIALISED_CHARS
+    assert block["totals"] is not None
+
+
+def test_real_lp_series_rows_feed_the_log_and_the_block() -> None:
+    from dataclasses import replace
+
+    from custom_components.alpha_ems_manager.ems_plan_view import lp_series_rows
+
+    from .test_lp_plan_series import _Limits, _plan_view
+
+    view = replace(
+        _plan_view([(1, 0, 0), (0, 1, 1), (1, 0, 0), (0, 1, 1)]), soc0_kwh=3.0
+    )
+    series = lp_series_rows(view, _Limits())
+    log = PlanPublicationLog()
+    assert log.record("now", [], series)
+    block = _plan_publications_block(_coord(log))
+    assert [r["clamp_reason"] for r in block["plan_rows"]] == [
+        None,
+        "dwell_shift",
+        "dwell_shift",
+        None,
+    ]
+    assert block["plan_rows"][1]["battery_kwh_unclamped"] == -1.0
+    assert block["totals"]["plan_rows"] == {"charge_kwh": 1.0, "discharge_kwh": 1.0}

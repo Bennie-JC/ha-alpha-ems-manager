@@ -66,6 +66,12 @@ A missing counter or row value is `null` with a reason, never 0. It reads the
 same counters as the import side in one executor-based statistics read, and it
 is record-only (shadow).
 
+Each day also carries `independent_check`, `independent_check_reason` and
+`difference_minus_ev_kwh`. A day with no sampled quarter or no quarter with a P1
+integral has `independent_check=false`: its row import is derived from the P1
+counter, so `difference_kwh` is no cross-check. `difference_minus_ev_kwh` is
+`difference_kwh - ev_kwh` (`null` when either is missing); it implies no cause.
+
 ## Stored P1 deltas and EV handling
 
 Since row schema 3 the closed day row keeps `p1_import_delta_kwh` and

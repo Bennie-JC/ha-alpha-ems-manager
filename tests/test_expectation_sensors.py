@@ -975,14 +975,14 @@ def _entity(coordinator, key: str):
     return entity
 
 
-def _total_coordinator(view, *, available=True, baseline=True):
+def _total_coordinator(view, *, available=True, baseline=True, adapted=False):
     coordinator = _coordinator(view)
     coordinator.today_forecast = SimpleNamespace(
         actual_so_far_kwh=ACTUAL_SO_FAR,
         forecast_remaining_kwh=3.0,
         forecast_total_kwh=4.5,
-        adapted=False,
-        adaptation_ratio=1.0,
+        adapted=adapted,
+        adaptation_ratio=1.5 if adapted else 1.0,
     )
     coordinator.tomorrow_forecast = SimpleNamespace(
         available=available,
@@ -998,6 +998,7 @@ def _total_coordinator(view, *, available=True, baseline=True):
         "today_baseline": (
             SimpleNamespace(
                 available=available,
+                total_kwh=3.0,
                 source_days=5,
                 day_type="weekday",
                 interval_count=96,
@@ -1026,11 +1027,26 @@ def test_attribute_total_equals_state_under_an_lp_plan() -> None:
 
 
 @pytest.mark.usefixtures("_pin_now")
+def test_today_pins_unadapted_adapted_and_alias_totals() -> None:
+    coordinator = _total_coordinator(_view(), adapted=True)
+    entity = _entity(coordinator, "expected_house_load_today")
+    attrs = entity.extra_state_attributes
+    assert attrs["adaptation_ratio"] == 1.5
+    assert attrs["unadapted_baseline_total_kwh"] == 3.0
+    assert attrs["adapted_forecast_total_kwh"] == 4.5
+    assert attrs["baseline_forecast_total_kwh"] == 4.5
+    assert attrs["forecast_total_kwh"] == pytest.approx(entity.native_value, abs=0.01)
+
+
+@pytest.mark.usefixtures("_pin_now")
 def test_baseline_attribute_is_none_when_the_forecast_is_withheld() -> None:
     coordinator = _total_coordinator(None, available=False)
     for key in ("expected_house_load_today", "expected_house_load_tomorrow"):
         attrs = _entity(coordinator, key).extra_state_attributes
         assert attrs["baseline_forecast_total_kwh"] is None
+    today = _entity(coordinator, "expected_house_load_today").extra_state_attributes
+    assert today["adapted_forecast_total_kwh"] is None
+    assert today["unadapted_baseline_total_kwh"] is None
 
 
 @pytest.mark.usefixtures("_pin_now")
@@ -1057,6 +1073,9 @@ def test_lp_early_return_total_follows_state_and_baseline_is_none() -> None:
         assert entity.native_value is not None
         assert attrs["forecast_total_kwh"] == entity.native_value
         assert attrs["baseline_forecast_total_kwh"] is None
+        if key == "expected_house_load_today":
+            assert attrs["adapted_forecast_total_kwh"] is None
+            assert attrs["unadapted_baseline_total_kwh"] is None
         assert attrs["source"] == "lp"
 
 

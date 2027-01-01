@@ -81,6 +81,7 @@ from .const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BATTERY_WARRANTY_CYCLES,
     CONF_BATTERY_WEAR_BASIS,
+    CONF_BOILER_COMFORT_C,
     CONF_BOILER_DEVICE,
     CONF_BOILER_DRAW_LP_CONSISTENT,
     CONF_BOILER_ENERGY_ENTITY,
@@ -227,6 +228,7 @@ from .const import (
     CONF_PROBE_HUB,
     CONF_PROBE_INTERVAL,
     CONF_PROBE_UNIT,
+    CONF_PV_CHARGE_SURPLUS_ONLY,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_PV_INVESTMENT_EUR,
     CONF_PV_POWER_ALT_ENTITY,
@@ -237,6 +239,7 @@ from .const import (
     CONF_REGISTRY_REMOTE_UPDATE,
     CONF_REGRET_GAP_TOLERANT_ISSUED,
     CONF_REGRET_ISSUED_MIN_COVERAGE,
+    CONF_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE,
     CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
     CONF_ROOM_OVERRIDE_MINUTES,
     CONF_ROOMS,
@@ -367,11 +370,13 @@ from .const import (
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_PROBE_HUB,
     DEFAULT_PROBE_UNIT,
+    DEFAULT_PV_CHARGE_SURPLUS_ONLY,
     DEFAULT_PV_CURTAIL_SUPPORTED,
     DEFAULT_QUARTER_HANDOVER_CONTINUES,
     DEFAULT_QUARTER_START_SAME_TICK,
     DEFAULT_REGISTRY_REMOTE_UPDATE,
     DEFAULT_REGRET_GAP_TOLERANT_ISSUED,
+    DEFAULT_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE,
     DEFAULT_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
     DEFAULT_ROOM_AWAY_C,
     DEFAULT_ROOM_COMFORT_C,
@@ -465,6 +470,7 @@ from .const import (
     WEAR_BASES,
     clamp_regret_min_coverage,
 )
+from .ems.assets.boiler_comfort import resolve_boiler_comfort
 from .ems.ev.const import (
     CONF_EV_BATTERY_KWH,
     CONF_EV_CHARGE_EFFICIENCY,
@@ -742,6 +748,22 @@ _SCHEDULE_TIME_SELECTOR = selector.EntitySelector(
 )
 
 
+def _boiler_comfort_default(read: Callable[[str, Any], Any]) -> float:
+    """Form default for the comfort temperature, for display only.
+
+    The stored value when it lies inside the stored band; otherwise (absent,
+    ``None`` or stale) the derived midpoint. Nothing is written until the user
+    submits the form.
+    """
+    return resolve_boiler_comfort(
+        {
+            CONF_BOILER_T_MIN_C: read(CONF_BOILER_T_MIN_C, None),
+            CONF_BOILER_T_MAX_C: read(CONF_BOILER_T_MAX_C, None),
+            CONF_BOILER_COMFORT_C: read(CONF_BOILER_COMFORT_C, None),
+        }
+    ).comfort_c
+
+
 def _control_schema(
     current: Callable[[str, Any], Any],
 ) -> vol.Schema:
@@ -951,6 +973,12 @@ def _control_schema(
             vol.Required(
                 CONF_BOILER_T_MAX_C,
                 default=current(CONF_BOILER_T_MAX_C, DEFAULT_BOILER_T_MAX_C),
+            ): _number_selector(
+                minimum=MIN_BOILER_TEMP_C, maximum=MAX_BOILER_TEMP_C, step=1, unit="°C"
+            ),
+            vol.Required(
+                CONF_BOILER_COMFORT_C,
+                default=_boiler_comfort_default(current),
             ): _number_selector(
                 minimum=MIN_BOILER_TEMP_C, maximum=MAX_BOILER_TEMP_C, step=1, unit="°C"
             ),
@@ -3005,6 +3033,22 @@ def _preferences_schema(
             fields[vol.Required(key, default=stored(key, default))] = _number_selector(
                 minimum=MIN_BOILER_TEMP_C, maximum=MAX_BOILER_TEMP_C, step=1, unit="°C"
             )
+        fields[
+            vol.Required(
+                CONF_BOILER_COMFORT_C,
+                default=_boiler_comfort_default(
+                    lambda key, default: stored(
+                        key,
+                        {
+                            CONF_BOILER_T_MIN_C: DEFAULT_BOILER_T_MIN_C,
+                            CONF_BOILER_T_MAX_C: DEFAULT_BOILER_T_MAX_C,
+                        }.get(key, default),
+                    )
+                ),
+            )
+        ] = _number_selector(
+            minimum=MIN_BOILER_TEMP_C, maximum=MAX_BOILER_TEMP_C, step=1, unit="°C"
+        )
     if "ev" in present:
         fields[
             vol.Required(
@@ -3275,6 +3319,7 @@ _PREFERENCE_KEYS: tuple[str, ...] = (
     CONF_STEERING,
     CONF_BOILER_T_MIN_C,
     CONF_BOILER_T_MAX_C,
+    CONF_BOILER_COMFORT_C,
     CONF_EV_DEPARTURE_TIME,
     CONF_EV_REQUIRED_ENERGY_KWH,
 )
@@ -3411,6 +3456,18 @@ def _validate_preferences(
         return {"base": "boiler_t_min_above_t_max"}
     if "heating" in present and user_input[CONF_BOILER_T_MAX_C] > BOILER_SETPOINT_MAX_C:
         return {"base": "boiler_t_max_above_device_max"}
+    if (
+        "heating" in present
+        and user_input.get(CONF_BOILER_COMFORT_C) is not None
+        and resolve_boiler_comfort(
+            {
+                CONF_BOILER_T_MIN_C: user_input[CONF_BOILER_T_MIN_C],
+                CONF_BOILER_T_MAX_C: user_input[CONF_BOILER_T_MAX_C],
+                CONF_BOILER_COMFORT_C: user_input[CONF_BOILER_COMFORT_C],
+            }
+        ).error
+    ):
+        return {"base": "boiler_comfort_out_of_range"}
     return {}
 
 
@@ -4910,6 +4967,24 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_PV_CHARGE_SURPLUS_ONLY,
+                    default=bool(
+                        current(
+                            CONF_PV_CHARGE_SURPLUS_ONLY,
+                            DEFAULT_PV_CHARGE_SURPLUS_ONLY,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE,
+                    default=bool(
+                        current(
+                            CONF_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE,
+                            DEFAULT_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE,
                     default=bool(
                         current(
@@ -5148,6 +5223,14 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_GRID_MARGIN_SINGLE_COUNT in user_input:
                     merged[CONF_GRID_MARGIN_SINGLE_COUNT] = bool(
                         user_input[CONF_GRID_MARGIN_SINGLE_COUNT]
+                    )
+                if CONF_PV_CHARGE_SURPLUS_ONLY in user_input:
+                    merged[CONF_PV_CHARGE_SURPLUS_ONLY] = bool(
+                        user_input[CONF_PV_CHARGE_SURPLUS_ONLY]
+                    )
+                if CONF_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE in user_input:
+                    merged[CONF_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE] = bool(
+                        user_input[CONF_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE]
                     )
                 if CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE in user_input:
                     merged[CONF_RESERVE_SLOT_REQUIRES_GRID_CHARGE] = bool(

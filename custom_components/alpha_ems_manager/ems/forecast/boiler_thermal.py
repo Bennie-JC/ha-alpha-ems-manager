@@ -39,6 +39,7 @@ from ...const import (
     BOILER_LOSS_PER_STEP_MIN,
 )
 from .boiler_power_levels import QUARTER_H, SPLIT_KW, STANDBY_KW
+from .boiler_taps import WATER_KWH_PER_L_K
 
 #: A quarter-to-quarter drop larger than this (K) is a tapping, not a loss.
 TAP_DROP_C = 1.0
@@ -245,3 +246,43 @@ def learn_boiler_thermal(series: Sequence[Quarter]) -> BoilerThermal:
         heat_confidence=_confidence(episodes),
         loss_confidence=round(min(1.0, stretches / (2 * MIN_IDLE_STRETCHES)), 3),
     )
+
+
+#: Conservative bounds of the effective heating COP. The lower bound is the
+#: resistive level; the cap stays below the generic heat-pump maximum because
+#: the band data behind it is simulated research, not a measurement.
+BAND_COP_MIN = 1.0
+BAND_COP_MAX = 4.5
+
+
+def band_cop(
+    heat_kwh_el_per_k: float | None, volume_l: float, fallback: float
+) -> float:
+    """Effective COP of a water band from its learned heat-up value.
+
+    ``heat capacity (kWh/K) / learned electric kWh per K``, bounded to
+    [``BAND_COP_MIN``, ``BAND_COP_MAX``]. A missing, non-finite or non-positive
+    value, or an unusable volume, gives ``fallback`` (the ambient COP), itself
+    bounded. A hotter band learns a higher kWh per K, so a lower COP.
+    """
+    if (
+        isinstance(heat_kwh_el_per_k, bool)
+        or not isinstance(heat_kwh_el_per_k, (int, float))
+        or not math.isfinite(heat_kwh_el_per_k)
+        or heat_kwh_el_per_k <= 0
+        or not math.isfinite(volume_l)
+        or volume_l <= 0
+    ):
+        return _clamp(fallback, BAND_COP_MIN, BAND_COP_MAX)
+    return _clamp(
+        volume_l * WATER_KWH_PER_L_K / heat_kwh_el_per_k, BAND_COP_MIN, BAND_COP_MAX
+    )
+
+
+def apply_heat_correction(
+    heat_kwh_el_per_k: float | None, fraction: float
+) -> float | None:
+    """Learned heat-up value scaled by ``1 + fraction``; ``None`` stays ``None``."""
+    if heat_kwh_el_per_k is None or not fraction:
+        return heat_kwh_el_per_k
+    return heat_kwh_el_per_k * (1.0 + fraction)

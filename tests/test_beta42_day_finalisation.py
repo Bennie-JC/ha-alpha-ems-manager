@@ -1387,6 +1387,12 @@ async def test_sealed_row_net_discharging_standby_is_clamped(sealable) -> None:
     assert row["battery_standby_kwh"] == 0.0
     assert row["battery_standby_eur"] == 0.0
     assert row["battery_standby_negative_net_kwh"] == pytest.approx(-0.3)
+    # The raw EUR (-0.3 kWh at 0.30) reaches the sealed row via the call site.
+    assert row["battery_standby_negative_net_eur"] == pytest.approx(-0.09)
+    # Information only: the sums and the check are those of the positive case.
+    assert row["cash_saving_eur"] == pytest.approx(1.5)
+    assert row["net_result_eur"] == pytest.approx(1.2)
+    assert row["sum_check"] == "ok"
     assert row["battery_standby_unknown_quarters"] == 0
     assert row["battery_standby_unknown_reason"] is None
 
