@@ -362,10 +362,13 @@ TITLES: dict[str, dict[str, str]] = {
         "savings_no_value": "Geen waarde of geen venster beschikbaar",
         "savings_not_reconciled": "Niet afgestemd met de dagrijen",
         "payback_no_reason": "Niet te berekenen (geen reden gemeld)",
+        "payback_control": "Besturing boiler",
+        "payback_control_active": "Aangestuurd",
+        "payback_control_shadow": "Schaduwmodus",
         "payback_reason_no_investment_configured": "Er is geen investeringsbedrag ingesteld, dus er is geen rendement om te tonen.",  # noqa: E501
         "payback_reason_no_realised_benefit": "Er is nog geen voordeel gerealiseerd, dus er is geen terugverdientijd om te tonen.",  # noqa: E501
         "payback_reason_battery_investment_not_configured": "Er is geen batterij-investering ingesteld en de optie om die te eisen staat aan, dus er is geen rendement of terugverdientijd om te tonen.",  # noqa: E501
-        "payback_reason_no_realised_source": "Dit apparaat heeft nog geen geregistreerde bron voor gerealiseerd voordeel (bijvoorbeeld een apparaat in schaduwmodus, waar de afrekening geen besparing is), dus er is geen terugverdientijd om te tonen.",  # noqa: E501
+        "payback_reason_no_realised_source": "Nog geen gemeten besparing voor dit apparaat, dus er is nog geen terugverdientijd om te tonen.",  # noqa: E501
         "payback_reason_insufficient_history": "Er zijn minder dan 30 volledige dagen gemeten rendement, dus er is nog geen terugverdientijd om te tonen.",  # noqa: E501
         "payback_complete_days": "@CD@ van @ND@ dagen met minstens 95% dekking",
         "payback_incomplete_measurement_gap": "even geen meting (bijv. na herstart)",
@@ -707,10 +710,13 @@ TITLES: dict[str, dict[str, str]] = {
         "savings_no_value": "No value or no window available",
         "savings_not_reconciled": "Not reconciled with the day rows",
         "payback_no_reason": "Cannot be computed (no reason reported)",
+        "payback_control": "Boiler control",
+        "payback_control_active": "Controlled",
+        "payback_control_shadow": "Shadow mode",
         "payback_reason_no_investment_configured": "No investment amount is configured, so there is no return to show.",  # noqa: E501
         "payback_reason_no_realised_benefit": "No benefit has been realised yet, so there is no payback to show.",  # noqa: E501
         "payback_reason_battery_investment_not_configured": "No battery investment is set and the option to require one is on, so there is no return or payback to show.",  # noqa: E501
-        "payback_reason_no_realised_source": "This device has no registered realised-benefit source yet (for example a device in shadow mode, where its settlement is not a saving), so there is no payback to show.",  # noqa: E501
+        "payback_reason_no_realised_source": "No measured saving for this device yet, so there is no payback to show yet.",  # noqa: E501
         "payback_reason_insufficient_history": "Fewer than 30 complete days of measured return are available, so there is no payback to show yet.",  # noqa: E501
         "payback_complete_days": "@CD@ of @ND@ days with at least 95% coverage",
         "payback_incomplete_measurement_gap": "no measurement (e.g. restart)",

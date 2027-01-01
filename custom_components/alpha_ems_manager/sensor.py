@@ -109,6 +109,7 @@ from .const import (
     CONF_EV_CONTROL_STAGE,
     CONF_EV_PLANNING_ENABLED,
     CONF_HORIZON_EXTENDED_ENABLED,
+    CONF_PERMIT_BOILER,
     CONF_WEATHER_ENTITY,
     CONTROL_MODE_ACTIVE,
     CONTROL_STATE_OPTIONS,
@@ -4590,8 +4591,12 @@ def _payback_attributes(key: str) -> Callable[[AlphaEmsCoordinator], dict[str, A
     value_fn = _payback_value(key)
 
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-        return _with_value_reason(
-            coordinator, key, payback_attributes(coordinator, key), value_fn
+        return _with_control_state(
+            coordinator,
+            key,
+            _with_value_reason(
+                coordinator, key, payback_attributes(coordinator, key), value_fn
+            ),
         )
 
     return attributes
@@ -4622,6 +4627,20 @@ def _payback_shadow_value(key: str) -> Callable[[AlphaEmsCoordinator], str | Non
     return value
 
 
+def _with_control_state(
+    coordinator: AlphaEmsCoordinator, key: str, attrs: dict[str, Any]
+) -> dict[str, Any]:
+    """Boiler only: ``control_state`` is ``active`` with the boiler permit on.
+
+    Same check as ``boiler_write``. The heat pump has no permit key, so it gets
+    no control line.
+    """
+    if key == SENSOR_PAYBACK_BOILER:
+        permit = entry_options(coordinator).get(CONF_PERMIT_BOILER) is True
+        attrs["control_state"] = "active" if permit else "shadow"
+    return attrs
+
+
 def _payback_shadow_attributes(
     key: str,
 ) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
@@ -4630,7 +4649,12 @@ def _payback_shadow_attributes(
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         attrs = payback_attributes(coordinator, key)
         if value_fn(coordinator) is None:
-            return _with_value_reason(coordinator, key, attrs, value_fn)
+            return _with_control_state(
+                coordinator,
+                key,
+                _with_value_reason(coordinator, key, attrs, value_fn),
+            )
+        _with_control_state(coordinator, key, attrs)
         # The state is the translated enum, so the machine reason is written
         # explicitly (``_with_value_reason`` only writes it for a None state).
         _write_reason(attrs, unavailable_reason(coordinator, key))

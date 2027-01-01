@@ -1424,7 +1424,7 @@
         "battery_investment_not_configured": "No battery investment is set and the option to require one is on, so there is no return or payback to show.",
         "no_investment_configured": "No investment amount is configured, so there is no return to show.",
         "no_realised_benefit": "No benefit has been realised yet, so there is no payback to show.",
-        "no_realised_source": "This device has no registered realised-benefit source yet (for example a device in shadow mode, where its settlement is not a saving), so there is no payback to show.",
+        "no_realised_source": "No measured saving for this device yet, so there is no payback to show yet.",
         "insufficient_history": "Fewer than 30 complete days of measured return are available, so there is no payback to show yet."
       }
     },
@@ -2404,7 +2404,7 @@
       "payback_boiler": {
         "name": "Payback boiler",
         "state": {
-          "not_applicable_shadow": "Not applicable (boiler in shadow)"
+          "not_applicable_shadow": "Not applicable (no measured saving yet)"
         }
       },
       "payback_pv": {
@@ -2413,7 +2413,7 @@
       "payback_heat_pump": {
         "name": "Payback heat pump",
         "state": {
-          "not_applicable_shadow": "Not applicable (heat pump in shadow)"
+          "not_applicable_shadow": "Not applicable (no measured saving yet)"
         }
       },
       "savings_vs_no_battery": {

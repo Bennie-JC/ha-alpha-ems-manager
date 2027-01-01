@@ -856,14 +856,12 @@ views:
         is configured, so there is no return to show.'', ''no_realised_benefit'':
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
-        is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (for example a device in shadow
-        mode, where its settlement is not a saving), so there is no payback to show.'',
-        ''insufficient_history'': ''Fewer than 30 complete days of measured return
-        are available, so there is no payback to show yet.''} -%}**Battery:** {% if
-        states(''sensor.alpha_ems_payback_battery'') in [''unknown'', ''unavailable'',
-        ''none'', ''''] or state_attr(''sensor.alpha_ems_payback_battery'', ''status'')
-        == ''not_applicable_shadow'' -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_battery'',
+        is no return or payback to show.'', ''no_realised_source'': ''No measured
+        saving for this device yet, so there is no payback to show yet.'', ''insufficient_history'':
+        ''Fewer than 30 complete days of measured return are available, so there is
+        no payback to show yet.''} -%}**Battery:** {% if states(''sensor.alpha_ems_payback_battery'')
+        in [''unknown'', ''unavailable'', ''none'', ''''] or state_attr(''sensor.alpha_ems_payback_battery'',
+        ''status'') == ''not_applicable_shadow'' -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_battery'',
         ''unavailable_reason'')) | default(state_attr(''sensor.alpha_ems_payback_battery'',
         ''unavailable_reason_text''), true) | default(state_attr(''sensor.alpha_ems_payback_battery'',
         ''unavailable_reason''), true) | default(''Cannot be computed (no reason reported)'',
@@ -875,14 +873,12 @@ views:
         so there is no return to show.'', ''no_realised_benefit'': ''No benefit has
         been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
-        is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (for example a device in shadow
-        mode, where its settlement is not a saving), so there is no payback to show.'',
-        ''insufficient_history'': ''Fewer than 30 complete days of measured return
-        are available, so there is no payback to show yet.''} -%}**Boiler:** {% if
-        states(''sensor.alpha_ems_payback_boiler'') in [''unknown'', ''unavailable'',
-        ''none'', ''''] or state_attr(''sensor.alpha_ems_payback_boiler'', ''status'')
-        == ''not_applicable_shadow'' -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_boiler'',
+        is no return or payback to show.'', ''no_realised_source'': ''No measured
+        saving for this device yet, so there is no payback to show yet.'', ''insufficient_history'':
+        ''Fewer than 30 complete days of measured return are available, so there is
+        no payback to show yet.''} -%}**Boiler:** {% if states(''sensor.alpha_ems_payback_boiler'')
+        in [''unknown'', ''unavailable'', ''none'', ''''] or state_attr(''sensor.alpha_ems_payback_boiler'',
+        ''status'') == ''not_applicable_shadow'' -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_boiler'',
         ''unavailable_reason'')) | default(state_attr(''sensor.alpha_ems_payback_boiler'',
         ''unavailable_reason_text''), true) | default(state_attr(''sensor.alpha_ems_payback_boiler'',
         ''unavailable_reason''), true) | default(''Cannot be computed (no reason reported)'',
@@ -890,18 +886,21 @@ views:
         endif %}
 
 
+        {% set cs = state_attr(''sensor.alpha_ems_payback_boiler'', ''control_state'')
+        -%}{% if cs == ''active'' -%}**Boiler control:** Controlled{%- elif cs ==
+        ''shadow'' -%}**Boiler control:** Shadow mode{%- endif %}
+
+
         {% set rt = {''no_investment_configured'': ''No investment amount is configured,
         so there is no return to show.'', ''no_realised_benefit'': ''No benefit has
         been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
-        is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (for example a device in shadow
-        mode, where its settlement is not a saving), so there is no payback to show.'',
-        ''insufficient_history'': ''Fewer than 30 complete days of measured return
-        are available, so there is no payback to show yet.''} -%}**Solar panels:**
-        {% if states(''sensor.alpha_ems_payback_solar_panels'') in [''unknown'', ''unavailable'',
-        ''none'', ''''] or state_attr(''sensor.alpha_ems_payback_solar_panels'', ''status'')
-        == ''not_applicable_shadow'' -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        is no return or payback to show.'', ''no_realised_source'': ''No measured
+        saving for this device yet, so there is no payback to show yet.'', ''insufficient_history'':
+        ''Fewer than 30 complete days of measured return are available, so there is
+        no payback to show yet.''} -%}**Solar panels:** {% if states(''sensor.alpha_ems_payback_solar_panels'')
+        in [''unknown'', ''unavailable'', ''none'', ''''] or state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''status'') == ''not_applicable_shadow'' -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_solar_panels'',
         ''unavailable_reason'')) | default(state_attr(''sensor.alpha_ems_payback_solar_panels'',
         ''unavailable_reason_text''), true) | default(state_attr(''sensor.alpha_ems_payback_solar_panels'',
         ''unavailable_reason''), true) | default(''Cannot be computed (no reason reported)'',
@@ -913,14 +912,12 @@ views:
         so there is no return to show.'', ''no_realised_benefit'': ''No benefit has
         been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
-        is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (for example a device in shadow
-        mode, where its settlement is not a saving), so there is no payback to show.'',
-        ''insufficient_history'': ''Fewer than 30 complete days of measured return
-        are available, so there is no payback to show yet.''} -%}**Heat pump:** {%
-        if states(''sensor.alpha_ems_payback_heat_pump'') in [''unknown'', ''unavailable'',
-        ''none'', ''''] or state_attr(''sensor.alpha_ems_payback_heat_pump'', ''status'')
-        == ''not_applicable_shadow'' -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_heat_pump'',
+        is no return or payback to show.'', ''no_realised_source'': ''No measured
+        saving for this device yet, so there is no payback to show yet.'', ''insufficient_history'':
+        ''Fewer than 30 complete days of measured return are available, so there is
+        no payback to show yet.''} -%}**Heat pump:** {% if states(''sensor.alpha_ems_payback_heat_pump'')
+        in [''unknown'', ''unavailable'', ''none'', ''''] or state_attr(''sensor.alpha_ems_payback_heat_pump'',
+        ''status'') == ''not_applicable_shadow'' -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_heat_pump'',
         ''unavailable_reason'')) | default(state_attr(''sensor.alpha_ems_payback_heat_pump'',
         ''unavailable_reason_text''), true) | default(state_attr(''sensor.alpha_ems_payback_heat_pump'',
         ''unavailable_reason''), true) | default(''Cannot be computed (no reason reported)'',
@@ -989,11 +986,10 @@ views:
         is configured, so there is no return to show.'', ''no_realised_benefit'':
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
-        is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (for example a device in shadow
-        mode, where its settlement is not a saving), so there is no payback to show.'',
-        ''insufficient_history'': ''Fewer than 30 complete days of measured return
-        are available, so there is no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        is no return or payback to show.'', ''no_realised_source'': ''No measured
+        saving for this device yet, so there is no payback to show yet.'', ''insufficient_history'':
+        ''Fewer than 30 complete days of measured return are available, so there is
+        no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_solar_panels'',
         ''annual_return_reason'')) | default(rt.get(state_attr(''sensor.alpha_ems_payback_solar_panels'',
         ''forecast_reason'')), true) | default(rt.get(state_attr(''sensor.alpha_ems_payback_solar_panels'',
         ''unavailable_reason'')), true) | default(state_attr(''sensor.alpha_ems_payback_solar_panels'',
@@ -1062,11 +1058,10 @@ views:
         is configured, so there is no return to show.'', ''no_realised_benefit'':
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
-        is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (for example a device in shadow
-        mode, where its settlement is not a saving), so there is no payback to show.'',
-        ''insufficient_history'': ''Fewer than 30 complete days of measured return
-        are available, so there is no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_battery'',
+        is no return or payback to show.'', ''no_realised_source'': ''No measured
+        saving for this device yet, so there is no payback to show yet.'', ''insufficient_history'':
+        ''Fewer than 30 complete days of measured return are available, so there is
+        no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_battery'',
         ''annual_return_reason'')) | default(rt.get(state_attr(''sensor.alpha_ems_payback_battery'',
         ''forecast_reason'')), true) | default(rt.get(state_attr(''sensor.alpha_ems_payback_battery'',
         ''unavailable_reason'')), true) | default(state_attr(''sensor.alpha_ems_payback_battery'',
@@ -1135,11 +1130,10 @@ views:
         is configured, so there is no return to show.'', ''no_realised_benefit'':
         ''No benefit has been realised yet, so there is no payback to show.'', ''battery_investment_not_configured'':
         ''No battery investment is set and the option to require one is on, so there
-        is no return or payback to show.'', ''no_realised_source'': ''This device
-        has no registered realised-benefit source yet (for example a device in shadow
-        mode, where its settlement is not a saving), so there is no payback to show.'',
-        ''insufficient_history'': ''Fewer than 30 complete days of measured return
-        are available, so there is no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_boiler'',
+        is no return or payback to show.'', ''no_realised_source'': ''No measured
+        saving for this device yet, so there is no payback to show yet.'', ''insufficient_history'':
+        ''Fewer than 30 complete days of measured return are available, so there is
+        no payback to show yet.''} -%}{{ rt.get(state_attr(''sensor.alpha_ems_payback_boiler'',
         ''annual_return_reason'')) | default(rt.get(state_attr(''sensor.alpha_ems_payback_boiler'',
         ''forecast_reason'')), true) | default(rt.get(state_attr(''sensor.alpha_ems_payback_boiler'',
         ''unavailable_reason'')), true) | default(state_attr(''sensor.alpha_ems_payback_boiler'',
