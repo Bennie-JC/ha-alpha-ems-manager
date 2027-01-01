@@ -909,7 +909,10 @@ from .ems.insight.reserve_raise import ReserveRaiseState
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.surplus_export_missed import settle_surplus_export
 from .ems.insight.wear_exposure import WearExposureState
-from .ems.insight.write_budget_shadow import evaluate_write_budget_shadow
+from .ems.insight.write_budget_shadow import (
+    OUTCOME_FINANCIAL_WRITE,
+    evaluate_write_budget_shadow,
+)
 from .ems.optimizer.params import (
     PARAM_GRID_CHARGE_MARGIN,
     PARAM_MIN_TRADE_GAIN,
@@ -7866,7 +7869,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "benefit": plan_benefit,
                 "hold_value": _holding_value(self),
                 "protects": bool(protects),
-                "outcome": outcome,
+                "outcome": (
+                    OUTCOME_FINANCIAL_WRITE
+                    if outcome == hgc.OUTCOME_WRITTEN
+                    else outcome
+                ),
                 "skip_reason": reason,
             }
         )

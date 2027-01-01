@@ -38,7 +38,8 @@ KEYS = {
 SITES = {
     "refused": (0.0, 2, "hold_last_slot_reserved", "refused"),
     "skipped": (0.0, 0, "hold_below_min_benefit", "skipped"),
-    "written": (1.0, 0, None, "written"),
+    "written": (1.0, 0, None, "financial_write"),
+    "cheap_written": (0.05, 0, None, "financial_write"),
 }
 
 
@@ -158,3 +159,34 @@ async def test_records_are_capped(env) -> None:
         )
     (records,) = coord._write_budget_shadow_records.values()
     assert len(records) == coord_mod._WRITE_BUDGET_SHADOW_MAX_RECORDS
+
+
+async def _figures(env, site, **options):
+    env.coord.config = replace(env.coord.config, **options)
+    _arm(env, site)
+    await _step(env)
+    return _today(env.coord)
+
+
+async def test_cheap_financial_write_is_valued_by_the_floor_variant(env) -> None:
+    off = await _figures(env, "cheap_written")
+    assert env.writes, "the gate really wrote the raise"
+    # 0.05 EUR is below the 0.10 floor: one write skipped, 0.05 EUR lost.
+    assert off["extra_value_eur"] == -0.05
+    assert off["within_budget"] is True
+
+
+async def test_option_on_adds_nothing_and_the_other_figure_is_reported(env) -> None:
+    # Release variant: the refused last slot would be released with the option
+    # OFF and is not simulated again with it ON.
+    release_off = await _figures(env, "refused")
+    assert release_off["extra_financial_writes"] == 1
+    release_on = await _figures(
+        env, "refused", release_last_slot_without_night_charge=True
+    )
+    assert release_on["extra_financial_writes"] == 0
+    # Floor variant: ON gives no skip figure, OFF reports the lost value.
+    floor_on = await _figures(
+        env, "cheap_written", financial_raise_min_benefit_floor=True
+    )
+    assert floor_on["extra_value_eur"] == 0.0
