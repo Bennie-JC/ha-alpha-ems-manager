@@ -4825,6 +4825,7 @@ def _quarter_history_vs_day_row_block(
 
 CASH_SAVING_QUARTERS_EXPECTED = 96
 CASH_SAVING_MIN_QUARTERS = 92  # shortest (DST) day
+CASH_SAVING_NET_SOURCES = ("p1_integral", "sample_mean", "unknown")
 
 
 def _quarter_cash_cost(quarters: Any) -> tuple[float | None, int, str | None]:
@@ -4861,6 +4862,59 @@ def _quarter_cash_cost(quarters: Any) -> tuple[float | None, int, str | None]:
     return cost, used, None
 
 
+def _quarter_cost_terms(quarters: Any) -> dict[str, Any] | None:
+    """Partial view of the quarter cash cost; None without quarter rows.
+
+    Same per-quarter formula as ``_quarter_cash_cost`` but a quarter without a
+    net or without the price its direction needs is skipped and counted, never
+    a stop. ``by_source`` and ``cost_eur`` cover only the used quarters.
+    """
+    if isinstance(quarters, dict):
+        quarters = list(quarters.values())
+    if not isinstance(quarters, list) or not quarters:
+        return None
+    cost = 0.0
+    used = missing_net = missing_price = estimated = 0
+    by_source: dict[str, dict[str, Any]] = {
+        key: {"quarters": 0, "cost_eur": 0.0} for key in CASH_SAVING_NET_SOURCES
+    }
+    for entry in quarters:
+        entry = entry if isinstance(entry, dict) else {}
+        if entry.get("price_estimated") is True:
+            estimated += 1
+        net = _import_num(entry.get("grid_net_kwh"))
+        if net is None:
+            missing_net += 1
+            continue
+        if net > 0:
+            price = _import_num(entry.get("price"))
+            q_cost = None if price is None else price * net
+        elif net < 0:
+            export_price = _import_num(entry.get("export_price_eur_kwh"))
+            q_cost = None if export_price is None else -export_price * -net
+        else:
+            q_cost = 0.0
+        if q_cost is None:
+            missing_price += 1
+            continue
+        source = entry.get("grid_net_source")
+        key = source if source in CASH_SAVING_NET_SOURCES[:-1] else "unknown"
+        cost += q_cost
+        used += 1
+        by_source[key]["quarters"] += 1
+        by_source[key]["cost_eur"] += q_cost
+    for bucket in by_source.values():
+        bucket["cost_eur"] = round(bucket["cost_eur"], 4)
+    return {
+        "used": used,
+        "missing_net": missing_net,
+        "missing_price": missing_price,
+        "cost_eur": round(cost, 4),
+        "by_source": by_source,
+        "price_estimated": estimated,
+    }
+
+
 def _cash_saving_reproduction_block(
     coordinator: Any, finance_days: dict[str, Any]
 ) -> dict[str, Any]:
@@ -4880,7 +4934,13 @@ def _cash_saving_reproduction_block(
         "note": (
             "difference_eur = stored minus reproduced; quarter nets net "
             "simultaneous import and export and may be sample means, so a "
-            "difference is reported, not explained; ev_kwh is informational"
+            "difference is reported, not explained; ev_kwh is informational; "
+            "quarters_by_net_source and price_estimated_quarters show how much "
+            "of the quarter cost rests on each candidate cause (used quarters "
+            "only); gap_quarters and netting_quarters are not measurable from "
+            "the quarter rows (null with a reason); the partial_* figures sum "
+            "the usable quarters of a day the strict figure rejects and never "
+            "fill reproduced_cash_saving_eur or difference_eur"
         ),
     }
     try:
@@ -4905,8 +4965,10 @@ def _cash_saving_reproduction_block(
             )
             quarters = history.get("quarters") if isinstance(history, dict) else None
             cost, used, reason = _quarter_cash_cost(quarters)
+            terms = _quarter_cost_terms(quarters)
         except Exception:
             cost, used, reason = None, 0, "quarter_history_unreadable"
+            terms = None
         if reason is None:
             for name, value in (
                 ("cost_without_battery_eur", cost_wo),
@@ -4938,6 +5000,22 @@ def _cash_saving_reproduction_block(
                 "quarters_used": used,
                 "quarters_expected": CASH_SAVING_QUARTERS_EXPECTED,
                 "reason": reason,
+                "quarters_by_net_source": None if terms is None else terms["by_source"],
+                "price_estimated_quarters": (
+                    None if terms is None else terms["price_estimated"]
+                ),
+                "gap_quarters": None,
+                "gap_quarters_reason": "no_gap_marker_in_quarter_rows",
+                "netting_quarters": None,
+                "netting_quarters_reason": "no_import_export_split_in_quarter_rows",
+                "quarters_missing_net": None if terms is None else terms["missing_net"],
+                "quarters_missing_price": (
+                    None if terms is None else terms["missing_price"]
+                ),
+                "partial_quarter_cash_cost_eur": (
+                    None if terms is None else terms["cost_eur"]
+                ),
+                "partial_quarters_used": None if terms is None else terms["used"],
             }
         )
     return block
