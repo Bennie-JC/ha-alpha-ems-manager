@@ -342,3 +342,11 @@ def test_next_hold_window_none_when_a_discharge_comes_before_the_hold() -> None:
     assert next_hold_window(rows, START, _CAP) is None
     rows[1] = _row(1, "self_consume", -1.0)
     assert next_hold_window(rows, START, _CAP) is None
+
+
+@pytest.fixture(autouse=True)
+def _small_budget(monkeypatch, request) -> None:
+    """Scenarios here spend the pre-D-0607 budget (4 financial, 6 raise)."""
+    from tests.legacy_write_budget import pin_legacy_budget
+
+    pin_legacy_budget(monkeypatch, request.module.__name__)

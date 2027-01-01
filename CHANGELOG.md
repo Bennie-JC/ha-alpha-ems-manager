@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Backup reserve writer: the daily financial write budget is raised from 4 to 16 and the raise budget from 6 to 16 (D-0607), so 15 plan slots remain and one write stays reserved for the restore. The emergency path keeps 6 writes per day; the 15-minute interval and the permanent 10 % floor are unchanged (#5655).
+
 ## [1.0.0-beta.125]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.125.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.125.md). Publish as a pre-release (`prerelease` true, not Latest).

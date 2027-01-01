@@ -534,3 +534,11 @@ async def test_ac2_a_charge_decision_is_never_rewritten(env) -> None:
     await _step(env)
     assert coord.hold_not_executed_record is not None
     assert coord.display_quarter_decision() == raw
+
+
+@pytest.fixture(autouse=True)
+def _small_budget(monkeypatch, request) -> None:
+    """Scenarios here spend the pre-D-0607 budget (4 financial, 6 raise)."""
+    from tests.legacy_write_budget import pin_legacy_budget
+
+    pin_legacy_budget(monkeypatch, request.module.__name__)

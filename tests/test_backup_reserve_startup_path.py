@@ -1693,3 +1693,11 @@ async def test_a_restored_hold_with_a_plan_skips_the_hold_gate_sites(setup) -> N
     assert out.get("financial_target") == float(RAISED)  # the hold carries on
     assert store.days == {}
     assert s.coord._hold_gate_open is None
+
+
+@pytest.fixture(autouse=True)
+def _small_budget(monkeypatch, request) -> None:
+    """Scenarios here spend the pre-D-0607 budget (4 financial, 6 raise)."""
+    from tests.legacy_write_budget import pin_legacy_budget
+
+    pin_legacy_budget(monkeypatch, request.module.__name__)
