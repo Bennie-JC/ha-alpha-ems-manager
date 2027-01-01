@@ -287,6 +287,10 @@ record also carries the same four trigger fields as `execution.last_stop`
 (`inhibit_reason`, `last_deadman_refresh_at`, `last_readback_duration_min`,
 `remaining_objective_kwh`).
 
+## Did a grid-charge quarter start at a campaign boundary? (`campaign_boundary_quarters` block)
+
+`campaign_boundary_quarters.days` counts, per local day (the last 14 days), the grid-charge quarters published at a campaign boundary. A quarter counts as a boundary quarter when a campaign-scope stop happened within 75 seconds of the quarter start. Fields per day: `day`, `published`, `started` (the row started), `not_started` with `not_started_reasons` (the `charge_not_started` reason code, for example `no_schedule_row`), and `quarters_option_active` (counted quarters for which the option `open_row_after_campaign_boundary` was on). Each quarter counts once, so `published` equals `started` plus `not_started`; quarters away from a boundary are never counted. The record is memory only: it resets on a restart, and the first boundary quarter after a restart is not recognised. It only observes and changes no behaviour.
+
 ## Was a start refused? (`start_refused` records)
 
 **Look in:** the dispatch gap report (`kind: start_refused`)

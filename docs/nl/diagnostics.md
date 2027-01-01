@@ -292,6 +292,10 @@ voor een voorkomen of uitgevoerde `quarter_expired`-stop. Eén stop schrijft é�
 record bevat ook dezelfde vier triggervelden als `execution.last_stop` (`inhibit_reason`,
 `last_deadman_refresh_at`, `last_readback_duration_min`, `remaining_objective_kwh`).
 
+## Startte een netladen-kwartier op een campagnegrens? (blok `campaign_boundary_quarters`)
+
+`campaign_boundary_quarters.days` telt per lokale dag (de laatste 14 dagen) de netladen-kwartieren die op een campagnegrens zijn gepubliceerd. Een kwartier geldt als grenskwartier als er binnen 75 seconden van de kwartierstart een campagne-stop was. Velden per dag: `day`, `published`, `started` (de rij startte), `not_started` met `not_started_reasons` (de reden-code van `charge_not_started`, bijvoorbeeld `no_schedule_row`) en `quarters_option_active` (getelde kwartieren waarvoor de optie `open_row_after_campaign_boundary` aan stond). Elk kwartier telt eenmaal, dus `published` is gelijk aan `started` plus `not_started`; kwartieren buiten een grens worden nooit geteld. De registratie staat alleen in het geheugen: ze begint opnieuw na een herstart en het eerste grenskwartier na een herstart wordt niet herkend. Ze observeert alleen en wijzigt geen gedrag.
+
 ## Is een start geweigerd? (`start_refused`-records)
 
 **Kijk in:** het dispatch-gaprapport (`kind: start_refused`)
