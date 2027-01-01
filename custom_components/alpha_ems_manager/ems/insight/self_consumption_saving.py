@@ -111,6 +111,8 @@ def reconcile_savings(
         "days": len(dates),
         "tolerance_eur": tolerance_eur,
         "reason": None,
+        "excluded_dates": [],
+        "excluded_count": 0,
     }
     if sensor is None:
         result["reason"] = "no sensor value"

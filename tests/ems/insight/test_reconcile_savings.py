@@ -323,3 +323,13 @@ def test_no_excluded_days_result_unchanged():
     )
     assert res["status"] == "ok" and res["rows_eur"] == 3.0
     assert res["excluded_dates"] == [] and res["excluded_count"] == 0
+
+
+@pytest.mark.parametrize(
+    ("sensor", "window"),
+    [(None, ["a"]), (1.0, [])],
+)
+def test_excluded_fields_present_on_early_return_paths(sensor, window):
+    res = reconcile_savings(sensor, [], window)
+    assert res["status"] == "unavailable"
+    assert res["excluded_dates"] == [] and res["excluded_count"] == 0
