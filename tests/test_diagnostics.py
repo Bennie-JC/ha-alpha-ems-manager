@@ -1256,6 +1256,60 @@ async def test_load_components_boiler_status_names_the_cause(
     assert "sensor." not in json.dumps(block)
 
 
+def test_current_reserve_kwh_from_percent_and_capacity() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _current_reserve_kwh,
+    )
+
+    def coord(pct, capacity=20.0):
+        return SimpleNamespace(
+            _reserve_floor_percent=lambda: pct,
+            config=SimpleNamespace(battery_capacity_kwh=capacity),
+        )
+
+    assert _current_reserve_kwh(coord(40)) == pytest.approx(8.0)
+    assert _current_reserve_kwh(coord(None)) is None
+    assert _current_reserve_kwh(coord(40, 0)) is None
+    assert _current_reserve_kwh(SimpleNamespace()) is None
+
+
+async def test_insight_passes_current_reserve_to_comparison(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    import dataclasses
+    from datetime import timedelta
+    from unittest.mock import patch
+
+    from homeassistant.util import dt as dt_util
+
+    coordinator = setup_integration.runtime_data
+    yesterday = (dt_util.now().date() - timedelta(days=1)).isoformat()
+    coordinator.evidence_store.merge_section(
+        yesterday,
+        "evaluation",
+        {"end_soc_kwh": {"baseline": {"value": 2.5, "label": "model"}}},
+    )
+    with (
+        patch.object(coordinator, "_reserve_floor_percent", return_value=40),
+        patch.object(
+            coordinator,
+            "config",
+            dataclasses.replace(coordinator.config, battery_capacity_kwh=20.0),
+        ),
+    ):
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    cmp = payload["insight"]["comparison"]
+    assert cmp["baseline_reserve_respected"] is False
+    assert cmp["baseline_end_soc_below_reserve_kwh"] == 5.5
+    with patch.object(coordinator, "_reserve_floor_percent", return_value=None):
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    cmp = payload["insight"]["comparison"]
+    assert cmp["baseline_reserve_respected"] is None
+    assert cmp["baseline_end_soc_below_reserve_kwh"] is None
+
+
 async def test_insight_block_has_all_keys_and_none_without_data(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -1367,6 +1421,8 @@ async def test_insight_comparison_settles_the_stored_day(
     assert empty["realised_cost_eur"] is None
     assert empty["saving_vs_baseline_eur"] is None
     assert empty["reason"] == "no_closed_day"
+    assert empty["baseline_reserve_respected"] is None
+    assert empty["baseline_end_soc_below_reserve_kwh"] is None
 
     yesterday = (dt_util.now().date() - timedelta(days=1)).isoformat()
     coordinator.evidence_store.merge_section(

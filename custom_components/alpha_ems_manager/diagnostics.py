@@ -2101,6 +2101,19 @@ def _valuation_basis_block() -> dict[str, Any]:
     }
 
 
+def _current_reserve_kwh(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Return the current emergency reserve in kWh, or ``None`` when off/unknown."""
+    try:
+        pct = coordinator._reserve_floor_percent()
+        capacity = coordinator.config.battery_capacity_kwh
+        pct, capacity = float(pct), float(capacity)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if pct <= 0 or capacity <= 0:
+        return None
+    return capacity * pct / 100.0
+
+
 def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the insight block; every source may be absent (then ``None``)."""
     reports = getattr(coordinator, "insight_reports", None)
@@ -2124,6 +2137,7 @@ def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
             if isinstance(stored_record, dict)
             else None
         ),
+        reserve_kwh=_current_reserve_kwh(coordinator),
     )
     block["valuation_basis"] = _valuation_basis_block()
     block["weekly_ledger"] = _weekly_ledger(coordinator)

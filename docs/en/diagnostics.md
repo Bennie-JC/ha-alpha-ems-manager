@@ -485,6 +485,7 @@ A day only counts once it is closed. If there are none yet, the sensor reads `un
 `net_today_eur`, `net_month_eur`, `cash_result_today_eur`, `stored_value_today_eur`, `net_incl_stored_value_today_eur` (cash result, value of the stored energy and their sum; the sum is null without a stored-energy value), a `comparison` (settlement of the last closed day in EUR: `day`,
 `realised_cost_eur`, `baseline_cost_eur`, `hindsight_cost_eur`, `regret_eur`,
 `issued_plan_cost_eur`, `saving_vs_baseline_eur`, the end SoC of realised and baseline,
+`baseline_reserve_respected` and `baseline_end_soc_below_reserve_kwh` (the baseline has no reserve floor: it discharges to the physical floor, so it can end below the emergency reserve; these two compare its end SoC with the *current* reserve, not the reserve of the closed day, flagged `baseline_reserve_is_current_reserve`; `null` when the reserve or the baseline end SoC is unknown; no euro amount),
 `labels`, one `assumptions` block (the efficiency and wear with their sources the figures were
 computed with: `round_trip_percent`, `round_trip_source`, `wear_eur_per_dc_kwh`, `wear_source`;
 `null` when the stored day has none), `sections` (per figure an `assumptions_ref` to that block

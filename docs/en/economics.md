@@ -229,6 +229,7 @@ The daily figures of the last closed day can differ in sign and size on purpose:
 `savings_vs_self_consumption` sensor sums the sealed ledger days that carry a baseline (`total_eur` minus `self_consumption_total_eur`, the same function as `saving_vs_plain_self_consumption_eur`; its `days_used`, `date_from`, `date_to` and `excluded_count` name the days), and `saving_vs_baseline_eur` is
 baseline cost minus realised cost. They differ in the SoC revaluation, the baseline
 definition and the day boundary, so do not compare them one to one.
+The baseline ends at the physical floor, not at the emergency reserve; see `baseline_reserve_respected` in the insight `comparison`.
 
 ### From `saving_vs_baseline_eur` to `net_result_eur`
 

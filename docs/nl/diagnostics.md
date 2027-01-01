@@ -497,6 +497,7 @@ Een dag telt pas mee als hij is afgesloten. Zijn dat er nog geen, dan staat de s
 `net_today_eur`, `net_month_eur`, `cash_result_today_eur`, `stored_value_today_eur`, `net_incl_stored_value_today_eur` (kasresultaat, waarde van de opgeslagen energie en hun som; de som is null zonder waarde), een `comparison` (afrekening van de laatste gesloten dag in EUR: `day`,
 `realised_cost_eur`, `baseline_cost_eur`, `hindsight_cost_eur`, `regret_eur`,
 `issued_plan_cost_eur`, `saving_vs_baseline_eur`, de eind-SoC van gerealiseerd en baseline,
+`baseline_reserve_respected` en `baseline_end_soc_below_reserve_kwh` (de baseline heeft geen reservevloer: zij ontlaadt tot de fysieke ondergrens en kan dus onder de noodreserve eindigen; deze twee vergelijken haar eind-SoC met de *huidige* reserve, niet met de reserve van de gesloten dag, gemarkeerd met `baseline_reserve_is_current_reserve`; `null` als de reserve of de eind-SoC van de baseline onbekend is; geen eurobedrag),
 `labels`, één `assumptions`-blok (het rendement en de slijtage met hun bronnen waarmee de bedragen
 zijn berekend: `round_trip_percent`, `round_trip_source`, `wear_eur_per_dc_kwh`, `wear_source`;
 `null` als de opgeslagen dag er geen heeft), `sections` (per bedrag een `assumptions_ref` naar dat
