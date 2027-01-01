@@ -210,6 +210,11 @@ def test_min_quarters_scale_with_the_day_length() -> None:
     )
 
     assert [min_quarters_for_day(n) for n in (92, 96, 100)] == [85, 88, 92]
+    assert [min_quarters_for_day(n, tolerant=True) for n in (92, 96, 100)] == [
+        69,
+        72,
+        75,
+    ]
 
 
 def _gap_rows():
