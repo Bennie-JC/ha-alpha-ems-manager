@@ -539,10 +539,38 @@ def test_roll_up_sums_per_variant_and_splits_days_ac1() -> None:
         "skipped": 1,
         "solve_s_total": 4.5,
         "solve_s_max": 3.0,
+        "euro_last": 0.25,
+        "night_charge_kwh_ac_live_last": None,
+        "night_charge_kwh_ac_variant_last": None,
     }
     b = state["2026-12-29"]["variants"]["v"]
     assert b["runs"] == 1 and b["euro_sum"] == 1.0 and b["solve_s_max"] == 2.0
     assert state["2026-12-28"]["pricing_basis"] == "flat"
+
+
+def test_roll_up_last_figures_keep_latest_value_ac1_ac2_ac3() -> None:
+    def rec(euro, live=None, var=None):
+        r = _rec(euro=euro)
+        r["variants"]["v"]["night_charge_kwh_ac_live"] = live
+        r["variants"]["v"]["night_charge_kwh_ac_variant"] = var
+        return r
+
+    first = roll_up({}, rec(None), "d1")["d1"]["variants"]["v"]
+    assert first["euro_last"] is None
+    assert first["night_charge_kwh_ac_live_last"] is None
+    state = roll_up({}, rec(0.5, 1.0, 2.0), "d1")
+    state = roll_up(state, rec(0.25, 1.5, "x"), "d1")
+    a = state["d1"]["variants"]["v"]
+    assert (a["euro_last"], a["euro_sum"]) == (0.25, 0.75)
+    assert a["night_charge_kwh_ac_live_last"] == 1.5
+    assert a["night_charge_kwh_ac_variant_last"] == 2.0  # non-numeric ignored
+    state = roll_up(state, rec(None), "d1")  # no figures: earlier values stay
+    a = state["d1"]["variants"]["v"]
+    assert a["euro_last"] == 0.25 and a["night_charge_kwh_ac_live_last"] == 1.5
+    state = roll_up(state, rec(0.1, 3.0, 4.0), "d2")
+    b = state["d2"]["variants"]["v"]
+    assert (b["euro_last"], b["night_charge_kwh_ac_live_last"]) == (0.1, 3.0)
+    assert state["d1"]["variants"]["v"]["euro_last"] == 0.25
 
 
 def test_roll_up_is_pure() -> None:

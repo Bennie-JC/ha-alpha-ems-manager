@@ -94,6 +94,14 @@ async def test_night_rows_and_reserve_identical(monkeypatch, cfg) -> None:
         assert "euro" in single and "quarters_differing" in single
         assert single["night_charge_kwh_ac_live"] is None  # no local hours in context
         assert single["night_charge_kwh_ac_variant"] is None
+        daily = next(iter(runner.planner_variant_daily.values()))
+        day_single = daily["variants"]["grid_margin_single_count"]
+        for key in (
+            "euro_last",
+            "night_charge_kwh_ac_live_last",
+            "night_charge_kwh_ac_variant_last",
+        ):
+            assert key in day_single  # night figures are null without local hours
         for name in ("season_margin_winter", "season_margin_summer"):
             assert runner.planner_variant_shadow["variants"][name]["status"] == "ok"
 

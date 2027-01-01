@@ -395,7 +395,11 @@ def roll_up(
     ``day_state`` maps an ISO local day to ``{"pricing_basis", "variants"}``;
     per variant: ``runs``, ``euro_sum`` (only runs with a euro figure),
     ``euro_missing_runs`` (errors, skips, different horizon), ``quarters_differing``,
-    ``failures``, ``skipped``, ``solve_s_total`` and ``solve_s_max``. At most
+    ``failures``, ``skipped``, ``solve_s_total`` and ``solve_s_max``, plus the
+    latest figures of the day
+    (``euro_last``, ``night_charge_kwh_ac_live_last``,
+    ``night_charge_kwh_ac_variant_last``; ``None`` until a run had one, a run
+    without the figure keeps the earlier value). At most
     :data:`MAX_DAILY_DAYS` days are kept. Numbers only; lost at restart.
     """
     out: dict[str, Any] = {
@@ -422,6 +426,9 @@ def roll_up(
                     "skipped": 0,
                     "solve_s_total": 0.0,
                     "solve_s_max": 0.0,
+                    "euro_last": None,
+                    "night_charge_kwh_ac_live_last": None,
+                    "night_charge_kwh_ac_variant_last": None,
                 },
             )
             status = rec.get("status")
@@ -431,6 +438,14 @@ def roll_up(
                 acc["euro_missing_runs"] += 1
             else:
                 acc["euro_sum"] = round(acc["euro_sum"] + euro, 6)
+                acc["euro_last"] = euro
+            for src, dst in (
+                ("night_charge_kwh_ac_live", "night_charge_kwh_ac_live_last"),
+                ("night_charge_kwh_ac_variant", "night_charge_kwh_ac_variant_last"),
+            ):
+                figure = _euro_value(rec.get(src))
+                if figure is not None:
+                    acc[dst] = figure
             acc["failures"] += status == "error"
             acc["skipped"] += status == "skipped"
             quarters = rec.get("quarters_differing")
