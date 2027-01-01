@@ -136,7 +136,7 @@ async def test_night_plan_identical_after_a_boiler_form_submit(
     assert before.physical_floor_kwh == after.physical_floor_kwh
 
 
-def _bridge_problem(options: dict):
+def _bridge_problem(options: dict, coord_attrs: dict | None = None):
     """Problem built through the real runner and bridge path (boiler in the LP)."""
     from custom_components.alpha_ems_manager import ems_runner as r
     from custom_components.alpha_ems_manager.const import (
@@ -151,7 +151,10 @@ def _bridge_problem(options: dict):
         CONF_BOILER_TEMPERATURE_ENTITY: "sensor.tank",
         **options,
     }
-    inp = r.boiler_from_options(_coord(TANK), opts)
+    coord = _coord(TANK)
+    for name, value in (coord_attrs or {}).items():
+        setattr(coord, name, value)
+    inp = r.boiler_from_options(coord, opts)
     assert inp is not None
     # Night prices: cheap first half, expensive second half.
     prices = (0.05,) * 96 + (0.50,) * 96
@@ -200,3 +203,75 @@ def test_explicit_comfort_reaches_the_lp_load_through_runner_and_bridge() -> Non
     (load,) = problem.loads
     assert load.t_comfort_c == 45.0
     assert build_and_solve(problem).status.lower() == "optimal"
+
+
+def _assert_same_battery_plan(before, after) -> None:
+    assert float(before.charge_ac_kwh.sum()) > 0.0
+    assert np.array_equal(before.charge_ac_kwh, after.charge_ac_kwh)
+    assert np.array_equal(before.discharge_ac_kwh, after.discharge_ac_kwh)
+    assert np.array_equal(before.soc_kwh, after.soc_kwh)
+    assert before.emergency_floor_kwh == after.emergency_floor_kwh
+    assert before.physical_floor_kwh == after.physical_floor_kwh
+
+
+def _learned(bands: dict):
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.const import BOILER_HEATUP_BANDS_KEY
+
+    return SimpleNamespace(extra={BOILER_HEATUP_BANDS_KEY: bands})
+
+
+_WEAK_BANDS = {
+    name: {"heat_kwh_el_per_k": 0.05, "confidence": 0.1} for name in ("low", "high")
+}
+_BAD_BANDS = {"low": "x", "high": {"heat_kwh_el_per_k": -1.0, "confidence": 0.9}}
+
+
+@pytest.mark.parametrize(
+    "attrs",
+    [
+        {"boiler_ambient_c": float("nan")},
+        {"boiler_ambient_c": 99.0},
+        {"boiler_ambient_c": True},
+        {"ems_learned": _learned(_WEAK_BANDS)},
+        {"ems_learned": _learned(_BAD_BANDS)},
+        {"boiler_ambient_c": 99.0, "ems_learned": _learned(_WEAK_BANDS)},
+    ],
+)
+def test_night_plan_unchanged_with_ambient_cop_data_absent_or_unusable(attrs) -> None:
+    """Mode: shadow. Invalid ambient or unusable bands: today's plan, fixed values."""
+    from custom_components.alpha_ems_manager.const import BOILER_AMBIENT_C
+    from custom_components.alpha_ems_manager.ems.forecast.thermal import cop_heating
+
+    absent = _bridge_problem({})
+    (load,) = _bridge_problem({}, attrs).loads
+    (ref,) = absent.loads
+    # Fixed pre-change expectation, independent of the new code path.
+    for ld in (load, ref):
+        assert ld.cop_by_step is None
+        assert set(ld.t_amb_c) == {BOILER_AMBIENT_C}
+        assert set(ld.cop) == {cop_heating(BOILER_AMBIENT_C)}
+    _assert_same_battery_plan(
+        build_and_solve(absent), build_and_solve(_bridge_problem({}, attrs))
+    )
+
+
+def test_night_plan_reacts_to_valid_ambient_and_band_data() -> None:
+    """Positive control: valid data does reach the LP load through the runner."""
+    from custom_components.alpha_ems_manager.ems.assets.boiler_buffer import (
+        WATER_KWH_PER_L_K,
+    )
+
+    (base,) = _bridge_problem({}).loads
+    cap = base.volume_l * WATER_KWH_PER_L_K
+    good = {
+        name: {"heat_kwh_el_per_k": cap / 2.0, "confidence": 0.9}
+        for name in ("low", "high")
+    }
+    (load,) = _bridge_problem(
+        {}, {"boiler_ambient_c": 25.0, "ems_learned": _learned(good)}
+    ).loads
+    assert set(load.t_amb_c) == {25.0}
+    assert load.cop_by_step is not None and base.cop_by_step is None
+    assert load.cop != base.cop

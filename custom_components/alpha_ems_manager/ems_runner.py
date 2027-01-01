@@ -50,6 +50,7 @@ from .const import (
     BOILER_DRAW_MIN_DAY_COVERAGE,
     BOILER_DRAW_TH_CAP_KWH,
     BOILER_DRAW_TH_FLOOR_KWH,
+    BOILER_EFFICIENT_BAND_C,
     BOILER_ELEMENT_EFFICIENCY,
     BOILER_HEAT_KWH_EL_PER_K_MAX,
     BOILER_HEAT_KWH_EL_PER_K_MIN,
@@ -285,6 +286,7 @@ from .ems.execution.translate import (
 from .ems.forecast.backtest import base_error_spread, build_days
 from .ems.forecast.boiler_draw_profile import BoilerDrawProfile, build_draw_profile
 from .ems.forecast.boiler_temp_filter import BoilerTempFilter
+from .ems.forecast.boiler_thermal import band_cop
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_demand_resolve import (
     SOURCE_LEARNED,
@@ -818,7 +820,8 @@ def _boiler_draw_detail(
         boiler.get("confidence"),
     )
     kwh_el, source, days = resolved.value, resolved.source, 0
-    cop_ref = cop_heating(BOILER_AMBIENT_C, DEFAULT_COP_HEATING)
+    t_amb = boiler_ambient_c(coordinator)
+    cop_ref = cop_heating(t_amb, DEFAULT_COP_HEATING)
     if source not in (SOURCE_OVERRIDE, SOURCE_LEARNED):
         measured = _measured_boiler_day_kwh(coordinator, now or dt_util.utcnow())
         if not measured:
@@ -833,11 +836,7 @@ def _boiler_draw_detail(
             factor, conversion = lp_factor, "lp_consistent"
     t_ref = (t_min + t_max) / 2
     loss_th_day = (
-        BOILER_LOSS_PER_STEP
-        * (t_ref - BOILER_AMBIENT_C)
-        * volume
-        * WATER_KWH_PER_L_K
-        * 96
+        BOILER_LOSS_PER_STEP * (t_ref - t_amb) * volume * WATER_KWH_PER_L_K * 96
     )
     draw = max(
         BOILER_DRAW_TH_FLOOR_KWH,
@@ -1006,6 +1005,54 @@ def _boiler_comfort_target(
     return comfort
 
 
+def boiler_ambient_c(coordinator: Any) -> float:
+    """Ambient temperature around the tank (degrees C), the one source for the runner.
+
+    A sensed or configured ``coordinator.boiler_ambient_c`` wins when it is a
+    finite number within [-30, 45]; anything else (missing, bool, NaN, out of
+    range) falls back to ``BOILER_AMBIENT_C``.
+    """
+    value = getattr(coordinator, "boiler_ambient_c", None)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return BOILER_AMBIENT_C
+    if not math.isfinite(value) or not -30.0 <= value <= 45.0:
+        return BOILER_AMBIENT_C
+    return float(value)
+
+
+def _band_cop_by_step(
+    coordinator: Any,
+    volume: float,
+    t_min: float,
+    t_max: float,
+    t_amb: float,
+    horizon_steps: int,
+) -> tuple[float, ...] | None:
+    """Effective COP per step from the learned band heat-up data, else ``None``.
+
+    The band of the planning reference water temperature (midpoint of the band)
+    is used: ``high`` at or above ``BOILER_EFFICIENT_BAND_C``, else ``low``.
+    Needs a confident value for that band; without it the plan keeps the
+    ambient COP (``None``). The COP is simulated-research based, so
+    ``band_cop`` keeps conservative bounds.
+    """
+    extra = getattr(getattr(coordinator, "ems_learned", None), "extra", None)
+    entry = extra.get(BOILER_HEATUP_BANDS_KEY) if isinstance(extra, dict) else None
+    if not isinstance(entry, dict):
+        return None
+    name = "high" if (t_min + t_max) / 2 >= BOILER_EFFICIENT_BAND_C else "low"
+    band = entry.get(name)
+    if not isinstance(band, dict):
+        return None
+    value, conf = _num(band.get("heat_kwh_el_per_k")), _num(band.get("confidence"))
+    if value is None or value <= 0 or conf is None:
+        return None
+    if conf < BOILER_ABOVE_BAND_MIN_CONFIDENCE:
+        return None
+    cop = band_cop(value, volume, cop_heating(t_amb, DEFAULT_COP_HEATING))
+    return (cop,) * horizon_steps
+
+
 def _learned_above_band_factor(coordinator: Any) -> float | None:
     """Learned extra electricity share per K above the band, else ``None``.
 
@@ -1161,6 +1208,10 @@ def _boiler_build(
     )
     learned_heat, learned_loss = _learned_boiler_thermal(coordinator)
     loss_per_step = BOILER_LOSS_PER_STEP if learned_loss is None else learned_loss
+    t_amb = boiler_ambient_c(coordinator)
+    cop_steps = _band_cop_by_step(
+        coordinator, volume, t_min, t_max, t_amb, horizon_steps
+    )
 
     # The boiler runs its own legionella cycle: the EMS plans no heat-up to 60 C
     # and no element steps. The learned (else default) extra energy of the
@@ -1174,7 +1225,7 @@ def _boiler_build(
     if len(due_steps) > 0:
         # Electric kWh -> thermal draw at the planning COP, so the LP counts
         # exactly the expected electric energy on those steps.
-        cop_ref = cop_heating(BOILER_AMBIENT_C, DEFAULT_COP_HEATING)
+        cop_ref = cop_heating(t_amb, DEFAULT_COP_HEATING)
         share = legionella_extra_kwh(coordinator) * cop_ref / len(due_steps)
         for i in due_steps:
             expected[i] = share
@@ -1195,7 +1246,8 @@ def _boiler_build(
         t_max_c=t_max,
         start_temp_c=start,
         loss_per_step=loss_per_step,
-        t_amb_c=(BOILER_AMBIENT_C,) * horizon_steps,
+        t_amb_c=(t_amb,) * horizon_steps,
+        cop_by_step=cop_steps,
         draw_kwh_th=tuple(draw),
         legionella_min_c=BOILER_LEGIONELLA_MIN_C,
         legionella_by_step=None,
