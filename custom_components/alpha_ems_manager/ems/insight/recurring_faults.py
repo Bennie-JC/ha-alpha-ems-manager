@@ -61,6 +61,13 @@ UNCLASSIFIED_REASON_CODES = (
     "charge_while_plan_hold",
 )
 CHARGE_WHILE_HOLD_MIN_KWH = 0.25
+#: Codes of the stored per-quarter ``execution_gap`` (evidence_sections).
+EXECUTION_GAP_CODES = (
+    "hold_leak",
+    "discharged_instead",
+    "not_commanded",
+    "not_executed",
+)
 
 
 def _number(value: Any) -> float | None:
@@ -103,6 +110,27 @@ def charge_while_hold_quarters(sections: Any) -> int:
         return count
     except Exception:
         return 0
+
+
+def execution_gap_code_counts(sections: Any) -> dict[str, int]:
+    """Quarters per stored ``execution_gap`` code of one evidence day.
+
+    Reads ``sections["execution"]["quarters"]``; only codes of
+    ``EXECUTION_GAP_CODES`` count. Malformed or pruned input returns ``{}``
+    and never raises. Diagnostics only.
+    """
+    try:
+        quarters = sections["execution"]["quarters"]
+        if not isinstance(quarters, dict):
+            return {}
+        counts: dict[str, int] = {}
+        for entry in quarters.values():
+            code = entry.get("execution_gap") if isinstance(entry, dict) else None
+            if isinstance(code, str) and code in EXECUTION_GAP_CODES:
+                counts[code] = counts.get(code, 0) + 1
+        return counts
+    except Exception:
+        return {}
 
 
 def _unclassified_reason(day: FinanceDay, hold_charge: int = 0) -> str:
@@ -264,18 +292,23 @@ def recurring_faults(
     window_days: int = RECURRING_WINDOW_DAYS,
     gaps_by_day: dict[str, Any] | None = None,
     hold_charge_by_day: dict[str, int] | None = None,
+    gap_codes_by_day: dict[str, dict[str, int]] | None = None,
 ) -> dict[str, Any]:
     """Per cause: days with it, mean EUR per day, annualised EUR and the flag.
 
     ``gaps_by_day`` (date -> ``gap_counts``) feeds the fix register keys.
     ``hold_charge_by_day`` (date -> ``charge_while_hold_quarters``) only picks
     the reason code of an unclassified day; amounts and causes never change.
+    ``gap_codes_by_day`` (date -> ``execution_gap_code_counts``) adds quarter
+    counts ``gap_code_counts`` to the unclassified entry; counts, not EUR.
 
     ``reference`` defaults to the newest sealed day; later rows are ignored.
     ``window_days`` defaults to 7 (``RECURRING_WINDOW_DAYS``).
     """
     days = list(days)
-    block = _recurring_faults(days, reference, window_days, hold_charge_by_day)
+    block = _recurring_faults(
+        days, reference, window_days, hold_charge_by_day, gap_codes_by_day
+    )
     block.update(fix_register_report(days, gaps_by_day, reference=reference))
     return block
 
@@ -290,6 +323,7 @@ def _recurring_faults(
     reference: date | None,
     window_days: int,
     hold_charge_by_day: dict[str, int] | None = None,
+    gap_codes_by_day: dict[str, dict[str, int]] | None = None,
 ) -> dict[str, Any]:
     dated: dict[date, FinanceDay] = {}
     for d in days:
@@ -312,6 +346,18 @@ def _recurring_faults(
         and (r := d.missed_execution_eur - sum(d.fault_causes.values())) > 0
     ]
     remainders = [r for r, _ in remainder_days]
+    gap_code_counts: dict[str, int] = {}
+    if isinstance(gap_codes_by_day, dict):
+        for d in window:
+            if (
+                d.missed_execution_eur is None
+                or d.missed_execution_eur - sum(d.fault_causes.values()) <= 0
+            ):
+                continue
+            counts = gap_codes_by_day.get(d.date)
+            for c, n in counts.items() if isinstance(counts, dict) else ():
+                if c in EXECUTION_GAP_CODES and type(n) is int and n > 0:
+                    gap_code_counts[c] = gap_code_counts.get(c, 0) + n
     for code, values in [
         *(
             (
@@ -343,6 +389,8 @@ def _recurring_faults(
                 for c in UNCLASSIFIED_REASON_CODES
                 if (n := sum(1 for _, rc in remainder_days if rc == c))
             }
+            if gap_code_counts:
+                entry["gap_code_counts"] = gap_code_counts
         causes.append(entry)
     return _block(
         None if causes else "no fault cause in the window",

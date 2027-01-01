@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import aiohttp
 
 from custom_components.alpha_ems_manager.ems_price_client import (
     BACKOFF_CAP_S,
+    OUTAGE_REWARN_AFTER,
     RETRY_AFTER_CAP_S,
     PriceHttpClient,
     backoff_delay,
@@ -178,3 +179,65 @@ async def test_logs_never_contain_query_or_token(caplog):
     text = caplog.text
     assert "example.invalid/api/p" in text
     assert "SECRET123" not in text and "token" not in text and "?" not in text
+
+
+def _records(caplog, level):
+    return [r for r in caplog.records if r.levelno == level]
+
+
+async def test_5xx_outage_warns_once_then_debug_then_info_on_recovery(caplog):
+    caplog.set_level(logging.DEBUG)
+    clock = [NOW]
+
+    async def sleep(_s):
+        return None
+
+    session = _Session([_Resp(503)] * 9 + [_Resp(200, "ok")] + [_Resp(502)] * 3)
+    client = PriceHttpClient(
+        session, sleep=sleep, now=lambda: clock[0], rng=lambda: 0.0
+    )
+    url = "https://energy-charts.invalid/x?token=SECRET"
+    for _ in range(3):
+        assert not (await client.fetch(url)).ok
+        clock[0] += timedelta(minutes=15)
+    assert len(_records(caplog, logging.WARNING)) == 1
+    assert _records(caplog, logging.INFO) == []
+    assert (await client.fetch(url)).ok
+    assert len(_records(caplog, logging.INFO)) == 1
+    # A new episode after the recovery warns again.
+    await client.fetch(url)
+    assert len(_records(caplog, logging.WARNING)) == 2
+    assert "SECRET" not in caplog.text
+
+
+async def test_long_outage_warns_again_after_the_threshold(caplog):
+    caplog.set_level(logging.DEBUG)
+    clock = [NOW]
+
+    async def sleep(_s):
+        return None
+
+    client = PriceHttpClient(
+        _Session([_Resp(504)] * 12),
+        sleep=sleep,
+        now=lambda: clock[0],
+        rng=lambda: 0.0,
+    )
+    url = "https://energy-charts.invalid/x"
+    await client.fetch(url)
+    clock[0] += OUTAGE_REWARN_AFTER - timedelta(minutes=1)
+    await client.fetch(url)
+    assert len(_warnings(caplog)) == 1
+    clock[0] += timedelta(minutes=1)
+    await client.fetch(url)
+    assert len(_warnings(caplog)) == 2
+    await client.fetch(url)
+    assert len(_warnings(caplog)) == 2
+
+
+async def test_outage_episodes_are_per_host(caplog):
+    caplog.set_level(logging.DEBUG)
+    client, _, _ = _client([_Resp(503)] * 6)
+    await client.fetch("https://a.invalid/x")
+    await client.fetch("https://b.invalid/x")
+    assert len(_warnings(caplog)) == 2

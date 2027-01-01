@@ -471,3 +471,53 @@ def test_hold_charge_mapping_never_changes_causes() -> None:
     plain = recurring_faults(days)
     fed = recurring_faults(days, hold_charge_by_day={"2026-12-10": 2, "2026-12-09": 1})
     assert _strip(plain) == _strip(fed)
+
+
+def _gap_sections(*codes):
+    return {
+        "execution": {
+            "quarters": {
+                f"{i:02d}:00": {"execution_gap": c} for i, c in enumerate(codes)
+            }
+        }
+    }
+
+
+def test_gap_code_counts_on_unclassified_entry() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.recurring_faults import (
+        execution_gap_code_counts,
+    )
+
+    days = [
+        _day("2026-12-09", missed=0.3, reason="regret_not_computed"),
+        _day("2026-12-10", missed=0.9, reason="regret_not_computed"),
+    ]
+    counts = execution_gap_code_counts(
+        _gap_sections("hold_leak", "not_executed", "hold_leak", None, "bogus")
+    )
+    assert counts == {"hold_leak": 2, "not_executed": 1}
+    base = recurring_faults(days)
+    fed = recurring_faults(
+        days, gap_codes_by_day={"2026-12-09": counts, "2026-12-10": {"hold_leak": 1}}
+    )
+    assert _one(fed, "unclassified")["gap_code_counts"] == {
+        "hold_leak": 3,
+        "not_executed": 1,
+    }
+    assert "gap_code_counts" not in _one(base, "unclassified")
+    for key in ("annualised_eur", "total_eur", "flagged", "reason_codes"):
+        assert _one(fed, "unclassified")[key] == _one(base, "unclassified")[key]
+
+
+def test_gap_code_counts_malformed_or_pruned_is_empty() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.recurring_faults import (
+        execution_gap_code_counts,
+    )
+
+    for bad in (None, {}, {"execution": None}, {"execution": {"quarters": []}}, 5):
+        assert execution_gap_code_counts(bad) == {}
+    days = [_day("2026-12-10", missed=0.9, reason="x")]
+    out = recurring_faults(
+        days, gap_codes_by_day={"2026-12-10": "junk", "2026-12-11": {"hold_leak": 1}}
+    )
+    assert "gap_code_counts" not in _one(out, "unclassified")

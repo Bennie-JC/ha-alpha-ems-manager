@@ -209,6 +209,7 @@ from .const import (
     CONF_NETTING_PERIOD_START_DAY,
     CONF_NETTING_PERIOD_START_MONTH,
     CONF_NETTING_YTD_BALANCE_KWH,
+    CONF_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY,
     CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_OWN_PRICE_SOURCE_ORDER,
@@ -256,6 +257,8 @@ from .const import (
     CONF_TARIFF_RULES_FROM,
     CONF_TAX_REDUCTION_EUR_YEAR,
     CONF_TAX_REDUCTION_FROM,
+    CONF_TERMINAL_DAYTYPE_SHADOW,
+    CONF_TERMINAL_OUTLOOK_NET_LOAD,
     CONF_TOLERATE_ROLE_GAPS,
     CONF_USE_PV_FORECAST,
     CONF_USER_TERMS,
@@ -357,6 +360,7 @@ from .const import (
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
     DEFAULT_NAMED_REFUSAL_NO_OPEN_QUARTER,
+    DEFAULT_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY,
     DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PLAN_CHARGE_KEEP_MIN_PRICE_ADVANTAGE,
@@ -387,6 +391,8 @@ from .const import (
     DEFAULT_SUPPLIER_ID,
     DEFAULT_TAX_REDUCTION_EUR_YEAR,
     DEFAULT_TAX_REDUCTION_FROM,
+    DEFAULT_TERMINAL_DAYTYPE_SHADOW,
+    DEFAULT_TERMINAL_OUTLOOK_NET_LOAD,
     DEFAULT_TOLERATE_ROLE_GAPS,
     DEFAULT_WEATHER_LOAD_ADD_BACK_FLEX,
     DEFAULT_WEATHER_LOAD_ENABLED,
@@ -3196,6 +3202,16 @@ def _control_mode_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
     ] = selector.BooleanSelector()
     fields[
         vol.Required(
+            CONF_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY,
+            default=current(
+                CONF_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY,
+                DEFAULT_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY,
+            )
+            is True,
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Required(
             CONF_EXECUTION_CARRY_WITHIN_SOC_STEP,
             default=current(
                 CONF_EXECUTION_CARRY_WITHIN_SOC_STEP,
@@ -4931,6 +4947,24 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_TERMINAL_OUTLOOK_NET_LOAD,
+                    default=bool(
+                        current(
+                            CONF_TERMINAL_OUTLOOK_NET_LOAD,
+                            DEFAULT_TERMINAL_OUTLOOK_NET_LOAD,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_TERMINAL_DAYTYPE_SHADOW,
+                    default=bool(
+                        current(
+                            CONF_TERMINAL_DAYTYPE_SHADOW,
+                            DEFAULT_TERMINAL_DAYTYPE_SHADOW,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_TOLERATE_ROLE_GAPS,
                     default=bool(
                         current(CONF_TOLERATE_ROLE_GAPS, DEFAULT_TOLERATE_ROLE_GAPS)
@@ -5199,6 +5233,14 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_HOLD_VALUE_CUMULATIVE in user_input:
                     merged[CONF_HOLD_VALUE_CUMULATIVE] = bool(
                         user_input[CONF_HOLD_VALUE_CUMULATIVE]
+                    )
+                if CONF_TERMINAL_OUTLOOK_NET_LOAD in user_input:
+                    merged[CONF_TERMINAL_OUTLOOK_NET_LOAD] = bool(
+                        user_input[CONF_TERMINAL_OUTLOOK_NET_LOAD]
+                    )
+                if CONF_TERMINAL_DAYTYPE_SHADOW in user_input:
+                    merged[CONF_TERMINAL_DAYTYPE_SHADOW] = bool(
+                        user_input[CONF_TERMINAL_DAYTYPE_SHADOW]
                     )
                 if CONF_TOLERATE_ROLE_GAPS in user_input:
                     merged[CONF_TOLERATE_ROLE_GAPS] = bool(

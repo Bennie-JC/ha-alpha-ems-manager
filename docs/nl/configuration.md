@@ -679,6 +679,17 @@ niet voor nodig.
 
 Reservevloer, de eigen 10 % ontlaadgrens van de omvormer en de omvormerregisters worden nooit gewijzigd.
 
+### Rij openen na een campagnegrens (`open_row_after_campaign_boundary`)
+
+**Standaard: uit.** Geavanceerde opties. Mode: off by default (option open_row_after_campaign_boundary).
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: er verandert niets nadat een campagne op een kwartiergrens eindigt. |
+| **AAN** | Eindigde een laadcampagne binnen de eerste 75 seconden van een kwartier, eindigde het vorige schema op die grens en heeft het bevroren schema geen uitvoerbare rij voor het lopende kwartier, dan wordt één rij geopend voor de geplande netlading. Het gepubliceerde netlaaddoel wordt gebruikt als dat er is; anders de rij die het LP-plan voor het lopende kwartier heeft. Nooit als het kwartier is afgebroken, als al een rij het kwartier dekt, of als de accu geen ruimte heeft (dan wordt `no_soc_headroom` vastgelegd). |
+
+Reservevloer, de eigen 10 % ontlaadgrens van de omvormer en de omvormerregisters worden nooit gewijzigd.
+
 ### Run behouden bij een herziening binnen één SoC-stap (`execution_carry_within_soc_step`)
 
 **Standaard: uit.** Geavanceerde opties. Mode: off by default (option execution_carry_within_soc_step).
