@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Mode: off by default (option `pv_charge_surplus_only`, constant `CONF_PV_CHARGE_SURPLUS_ONLY`, advanced options). Plumbing only: the option reaches `Problem.pv_charge_surplus_only` and nothing reads it yet. Default-change list: submitting the `advanced` form now also writes `pv_charge_surplus_only` = false into the options (one more frozen default); a later change of `DEFAULT_PV_CHARGE_SURPLUS_ONLY` will not take effect on an installation that has submitted the form (#5478). [off by default]
+
 ## [1.0.0-beta.122]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.122.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.122.md). Publish as a pre-release (`prerelease` true, not Latest).

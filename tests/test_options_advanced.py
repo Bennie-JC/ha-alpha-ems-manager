@@ -88,6 +88,7 @@ async def test_advanced_page_has_only_optional_fields(
         "tolerate_role_gaps",
         "financial_hold_hysteresis",
         "grid_margin_single_count",
+        "pv_charge_surplus_only",
         "release_last_slot_without_night_charge",
         "reserve_slot_requires_grid_charge",
         "holiday_period_day_type",
