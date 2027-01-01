@@ -1578,6 +1578,13 @@ def _solve_once(
             # grid_charge >= charge_ac - pv_used (the part PV does not cover)
             cols = [int(idx["grid_charge"][t]), int(idx["pv_used"][t]), *ccols]
             h.addRow(0.0, inf, len(cols), cols, [1.0, 1.0] + [-1.0] * len(ccols))
+        if problem.pv_charge_surplus_only:
+            # charge_ac <= grid_charge + PV surplus: PV charges only up to the
+            # surplus over the house load; anything above needs grid_charge,
+            # which step_grid_ok / pv_only_charge keep at 0 (so no charge there).
+            cols = [int(idx["grid_charge"][t]), *ccols]
+            surplus = max(0.0, float(pv[t]) - float(load[t]))
+            h.addRow(-surplus, inf, len(cols), cols, [1.0] + [-1.0] * len(ccols))
         if problem.grid_margin_single_count:
             _add_single_count_bounds(h, idx, t, ccols)
         if _blocked(problem, t) or problem.battery_export_blocked:
