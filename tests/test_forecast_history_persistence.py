@@ -748,3 +748,23 @@ async def test_partitions_are_written_before_the_index(
     assert index in written
     assert written[-1] == index
     assert all(key != index for key in written[:-1])
+
+
+async def test_removing_the_entry_deletes_the_write_budget_shadow_store(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    hass_storage: dict,
+) -> None:
+    from custom_components.alpha_ems_manager import async_remove_entry
+
+    store = setup_integration.runtime_data.write_budget_shadow_store
+    store.days["2026-03-01"] = [{"outcome": "skipped"}]
+    await store.async_flush()
+    key = f"alpha_ems_manager.{setup_integration.entry_id}.write_budget_shadow"
+    assert key in hass_storage
+
+    await hass.config_entries.async_unload(setup_integration.entry_id)
+    await hass.async_block_till_done()
+    await async_remove_entry(hass, setup_integration)
+
+    assert key not in hass_storage

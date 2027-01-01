@@ -5,8 +5,9 @@ Pure: no Home Assistant import, no I/O, no clock. Diagnostics only (the stable
 plans, executes or writes.
 
 A hold the EMS deliberately does not execute (``hold_not_executable`` or
-``hold_not_executed_no_benefit``) leaves the inverter in self-consumption, so
-the battery covering the house load is expected and not a deviation.
+``hold_not_executed_no_benefit`` or ``hold_not_executed_write_budget``)
+leaves the inverter in self-consumption, so the battery covering the house
+load is expected and not a deviation.
 """
 
 from __future__ import annotations
@@ -14,7 +15,11 @@ from __future__ import annotations
 import math
 from typing import Any, Final
 
-from ...const import HOLD_NOT_EXECUTABLE, HOLD_NOT_EXECUTED_NO_BENEFIT
+from ...const import (
+    HOLD_NOT_EXECUTABLE,
+    HOLD_NOT_EXECUTED_NO_BENEFIT,
+    HOLD_NOT_EXECUTED_WRITE_BUDGET,
+)
 from .decision import QuarterDecision, is_hold_decision, readback_holds_soc
 
 #: Tolerance (W) on discharge above the house load and on grid charging; the
@@ -22,7 +27,11 @@ from .decision import QuarterDecision, is_hold_decision, readback_holds_soc
 HOLD_LOAD_TOLERANCE_W: Final = 300.0
 #: Hold reasons that mean "admitted, deliberately not executed".
 DELIBERATE_SKIP_REASONS: Final = frozenset(
-    {HOLD_NOT_EXECUTABLE, HOLD_NOT_EXECUTED_NO_BENEFIT}
+    {
+        HOLD_NOT_EXECUTABLE,
+        HOLD_NOT_EXECUTED_NO_BENEFIT,
+        HOLD_NOT_EXECUTED_WRITE_BUDGET,
+    }
 )
 
 

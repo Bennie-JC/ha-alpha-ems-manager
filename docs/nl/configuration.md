@@ -901,7 +901,7 @@ Zet de optie aan als het plan alleen echt PV-overschot als PV-laden moet tonen e
 | | |
 |---|---|
 | **UIT** | De basislast van een dag wordt alleen uit volledige rolmetingen opgeteld, zoals voorheen. |
-| **AAN** | Gereserveerd voor het tolereren van maximaal vier ontbrekende airco- of boilerrolkwartieren bij het optellen van de basislast van een dag. In beta.122 leest niets de optie nog, dus aanzetten verandert geen gedrag; het zet alleen de opgeslagen waarde klaar. |
+| **AAN** | Twee effecten. (1) Maximaal vier ontbrekende airco- of boilerrolkwartieren per dag worden aangevuld (gemiddelde van de naburige kwartieren) bij het optellen van de basislast van de verwarmingsfit. (2) Voor de controle op dubbeltelling van de belasting telt een dag mee met minstens 72 gedekte kwartieren van 96 (75 procent, geschaald voor dagen van 92 en 100 kwartieren) in plaats van 88; plan en werkelijk worden over dezelfde kwartieren vergeleken. |
 
 Terugdraaien: zet de optie weer uit wanneer de controle op dubbeltelling van de belasting na 3 geldige dagen afwijkt (Engelse zin: Switch it off again when the load double-count check deviates after 3 valid days.).
 

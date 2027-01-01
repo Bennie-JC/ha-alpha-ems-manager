@@ -226,17 +226,24 @@ TITLES: dict[str, dict[str, str]] = {
             "geen bevestigde handelsprijs."
         ),
         "card_net_return_today": "Nettorendement vandaag",
-        "net_return_today_cash": "Kasresultaat",
-        "net_return_today_stored": "Opgeslagen waarde",
+        "net_return_today_cash": "Gemeten geldstromen",
+        "net_return_today_stored": "Waarde van de batterijlading",
         "net_return_today_total": "Totaal incl. opgeslagen waarde",
         "net_return_today_sentence": (
             "Opladen voor later is een kost vandaag, geen verlies."
         ),
         "card_net_return_month": "Nettorendement deze maand",
         "card_net_return_year": "Nettorendement dit jaar",
-        "net_return_month_cash": "Kasresultaat",
-        "net_return_month_stored": "Opgeslagen waarde",
+        "net_return_month_cash": "Gemeten geldstromen",
+        "net_return_month_stored": "Waarde van de batterijlading",
         "net_return_month_total": "Totaal incl. opgeslagen waarde",
+        "net_return_year_cash": "Gemeten geldstromen",
+        "net_return_year_stored": "Waarde van de batterijlading",
+        "net_return_year_total": "Totaal incl. opgeslagen waarde",
+        "net_return_year_sentence": (
+            "Jaartotaal van de afgesloten dagen plus de lopende dag, uit "
+            "dezelfde bron als de kaart Nettorendement vandaag."
+        ),
         "net_return_no_figures": "nog geen gemeten cijfers",
         "card_battery_return_wear": "Batterijrendement en slijtage",
         "bw_recovered": "Terugverdiend",
@@ -275,11 +282,20 @@ TITLES: dict[str, dict[str, str]] = {
         "six_period_lifetime": "Sinds start",
         "six_not_final": "(voorlopig)",
         "six_days_of": "{n} van {m} dagen",
+        "six_col_figure": "Cijfer",
+        "six_col_amount": "Bedrag",
+        "six_col_days": "Dagen",
         "six_regime_netting_2026": "salderen 2026",
         "six_regime_post_netting_2027": "na salderen",
+        "six_today_definition": (
+            "Vandaag is voorlopig en is het kasresultaat na slijtage, zonder "
+            "waardering van de opgeslagen energie; de kaart Nettorendement "
+            "vandaag toont die waardering apart."
+        ),
         "six_regime_note": (
             "Vorige maand, vorig jaar en sinds start tonen de waarde van één "
-            "regime, met het regime tussen haakjes; regimes worden nooit opgeteld."
+            "regime, met het regime tussen haakjes; die perioden vallen onder één "
+            "regeling en worden niet samengeteld."
         ),
         "six_reason_not_sealed_yet": (
             "Vandaag: nog niet afgesloten, geen waarde geraden"
@@ -288,6 +304,15 @@ TITLES: dict[str, dict[str, str]] = {
         "six_reason_no_value": "Geen waarde beschikbaar",
         "six_reason_unmapped": "Reden onbekend",
         "six_reason_missing_input": "Ontbrekende invoer: {label}",
+        "six_gap_line": "{input} niet beschikbaar van {first} tot {last}",
+        "six_gap_input_bill_saving_eur": "Gegevens over de rekening",
+        "six_gap_input_wear_cost_eur": "Slijtagegegevens",
+        "six_gap_input_net_return_eur": "Gegevens over rekening en slijtage",
+        "six_gap_input_solar_benefit_eur": "Zonnegegevens",
+        "six_gap_input_battery_benefit_eur": "Batterijgegevens",
+        "six_gap_input_ems_extra_eur": "Gegevens voor de vergelijking met de EMS",
+        "six_gap_input_feed_in_revenue_eur": "Terugleveringsgegevens",
+        "six_gap_input_battery_loss_eur": "Gegevens over batterijverlies",
         "number_locale": "nl",
         "six_section_realised": "Gerealiseerd (gemeten, geld)",
         "six_section_realised_explain": (
@@ -337,16 +362,19 @@ TITLES: dict[str, dict[str, str]] = {
         "savings_no_value": "Geen waarde of geen venster beschikbaar",
         "savings_not_reconciled": "Niet afgestemd met de dagrijen",
         "payback_no_reason": "Niet te berekenen (geen reden gemeld)",
+        "payback_control": "Besturing boiler",
+        "payback_control_active": "Aangestuurd",
+        "payback_control_shadow": "Schaduwmodus",
         "payback_reason_no_investment_configured": "Er is geen investeringsbedrag ingesteld, dus er is geen rendement om te tonen.",  # noqa: E501
         "payback_reason_no_realised_benefit": "Er is nog geen voordeel gerealiseerd, dus er is geen terugverdientijd om te tonen.",  # noqa: E501
         "payback_reason_battery_investment_not_configured": "Er is geen batterij-investering ingesteld en de optie om die te eisen staat aan, dus er is geen rendement of terugverdientijd om te tonen.",  # noqa: E501
-        "payback_reason_no_realised_source": "Dit apparaat heeft nog geen geregistreerde bron voor gerealiseerd voordeel (bijvoorbeeld een apparaat in schaduwmodus, waar de afrekening geen besparing is), dus er is geen terugverdientijd om te tonen.",  # noqa: E501
+        "payback_reason_no_realised_source": "Nog geen gemeten besparing voor dit apparaat, dus er is nog geen terugverdientijd om te tonen.",  # noqa: E501
         "payback_reason_insufficient_history": "Er zijn minder dan 30 volledige dagen gemeten rendement, dus er is nog geen terugverdientijd om te tonen.",  # noqa: E501
         "payback_complete_days": "@CD@ van @ND@ dagen met minstens 95% dekking",
-        "payback_incomplete_measurement_gap": "meetgat (bijv. herstart)",
+        "payback_incomplete_measurement_gap": "even geen meting (bijv. na herstart)",
         "payback_incomplete_before_first_refresh": "vóór de eerste meting",
         "payback_incomplete_unpriced_quarter": "kwartier zonder prijs",
-        "payback_incomplete_unattributed": "oorzaak onbekend",
+        "payback_incomplete_unattributed": "reden niet bekend",
         "card_outage_management": "Storingsbeheer",
         "card_learning": "Leren",
         "learning_reliability": "Betrouwbaarheid voorspelling",
@@ -549,17 +577,24 @@ TITLES: dict[str, dict[str, str]] = {
             "confirmed trading price."
         ),
         "card_net_return_today": "Net return today",
-        "net_return_today_cash": "Cash result",
-        "net_return_today_stored": "Stored value",
+        "net_return_today_cash": "Measured cash flows",
+        "net_return_today_stored": "Value of the battery charge",
         "net_return_today_total": "Total incl. stored value",
         "net_return_today_sentence": (
             "Charging for later is a cost today, not a loss."
         ),
         "card_net_return_month": "Net return this month",
         "card_net_return_year": "Net return this year",
-        "net_return_month_cash": "Cash result",
-        "net_return_month_stored": "Stored value",
+        "net_return_month_cash": "Measured cash flows",
+        "net_return_month_stored": "Value of the battery charge",
         "net_return_month_total": "Total incl. stored value",
+        "net_return_year_cash": "Measured cash flows",
+        "net_return_year_stored": "Value of the battery charge",
+        "net_return_year_total": "Total incl. stored value",
+        "net_return_year_sentence": (
+            "Year total of the sealed days plus the running day, from the same "
+            "source as the Net return today card."
+        ),
         "net_return_no_figures": "no measured figures yet",
         "card_battery_return_wear": "Battery return and wear",
         "bw_recovered": "Recovered",
@@ -598,17 +633,35 @@ TITLES: dict[str, dict[str, str]] = {
         "six_period_lifetime": "Since start",
         "six_not_final": "(provisional)",
         "six_days_of": "{n} of {m} days",
+        "six_col_figure": "Figure",
+        "six_col_amount": "Amount",
+        "six_col_days": "Days",
         "six_regime_netting_2026": "netting 2026",
         "six_regime_post_netting_2027": "post-netting",
+        "six_today_definition": (
+            "Today is provisional and is the cash result after wear, without the "
+            "value of the stored energy; the Net return today card shows that "
+            "value separately."
+        ),
         "six_regime_note": (
             "Last month, last year and since start show the value of one regime, "
-            "with the regime in brackets; regimes are never summed."
+            "with the regime in brackets; those periods fall under one regime and "
+            "are not added together."
         ),
         "six_reason_not_sealed_yet": "Today: not sealed yet, no value guessed",
         "six_reason_no_sealed_day": "No sealed day in this period",
         "six_reason_no_value": "No value available",
         "six_reason_unmapped": "Reason unknown",
         "six_reason_missing_input": "Missing input: {label}",
+        "six_gap_line": "{input} not available from {first} to {last}",
+        "six_gap_input_bill_saving_eur": "Bill data",
+        "six_gap_input_wear_cost_eur": "Wear data",
+        "six_gap_input_net_return_eur": "Bill and wear data",
+        "six_gap_input_solar_benefit_eur": "Solar data",
+        "six_gap_input_battery_benefit_eur": "Battery data",
+        "six_gap_input_ems_extra_eur": "Data for the EMS comparison",
+        "six_gap_input_feed_in_revenue_eur": "Feed-in data",
+        "six_gap_input_battery_loss_eur": "Battery loss data",
         "number_locale": "en",
         "six_section_realised": "Realised (metered, cash)",
         "six_section_realised_explain": (
@@ -657,16 +710,19 @@ TITLES: dict[str, dict[str, str]] = {
         "savings_no_value": "No value or no window available",
         "savings_not_reconciled": "Not reconciled with the day rows",
         "payback_no_reason": "Cannot be computed (no reason reported)",
+        "payback_control": "Boiler control",
+        "payback_control_active": "Controlled",
+        "payback_control_shadow": "Shadow mode",
         "payback_reason_no_investment_configured": "No investment amount is configured, so there is no return to show.",  # noqa: E501
         "payback_reason_no_realised_benefit": "No benefit has been realised yet, so there is no payback to show.",  # noqa: E501
         "payback_reason_battery_investment_not_configured": "No battery investment is set and the option to require one is on, so there is no return or payback to show.",  # noqa: E501
-        "payback_reason_no_realised_source": "This device has no registered realised-benefit source yet (for example a device in shadow mode, where its settlement is not a saving), so there is no payback to show.",  # noqa: E501
+        "payback_reason_no_realised_source": "No measured saving for this device yet, so there is no payback to show yet.",  # noqa: E501
         "payback_reason_insufficient_history": "Fewer than 30 complete days of measured return are available, so there is no payback to show yet.",  # noqa: E501
         "payback_complete_days": "@CD@ of @ND@ days with at least 95% coverage",
-        "payback_incomplete_measurement_gap": "measurement gap (e.g. restart)",
+        "payback_incomplete_measurement_gap": "no measurement (e.g. restart)",
         "payback_incomplete_before_first_refresh": "before the first refresh",
         "payback_incomplete_unpriced_quarter": "quarter without a price",
-        "payback_incomplete_unattributed": "cause unknown",
+        "payback_incomplete_unattributed": "reason not known",
         "card_outage_management": "Outage management",
         "card_learning": "Learning",
         "learning_reliability": "Forecast reliability",

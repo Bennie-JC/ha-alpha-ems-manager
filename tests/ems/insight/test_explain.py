@@ -138,6 +138,7 @@ RUNNER_PRODUCED = {
     "held_at_reserve",
     # #3965: set by the coordinator when a planned hold is not executed.
     "hold_not_executed_no_benefit",
+    "hold_not_executed_write_budget",
 }
 
 

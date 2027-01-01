@@ -165,6 +165,7 @@ async def test_diagnostics_report_every_documented_section(
         "payback_window",
         # Shadow hold value and the last-slot worthy rule with it (display only).
         "hold_value_shadow",
+        "write_budget_shadow",
         # When the current LP plan was computed (#2823).
         "plan_meta",
         # Why the plan may leave energy above reserve unused (#4511).
@@ -4595,6 +4596,28 @@ def test_every_tariff_gate_key_is_documented(lang: str) -> None:
 
 
 @pytest.mark.parametrize("lang", ["en", "nl"])
+def test_every_write_budget_shadow_key_is_documented(lang: str) -> None:
+    from pathlib import Path
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        WRITE_BUDGET_SHADOW_KEYS,
+    )
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    start = text.index("(`write_budget_shadow`")
+    end = text.index("\n## ", start)
+    section = text[start:end]
+    assert "<" not in section and "TODO" not in section
+    at = 0
+    for key in WRITE_BUDGET_SHADOW_KEYS:
+        found = section.find(f"`{key}`", at)
+        assert found >= 0, f"{key} missing or out of order in docs/{lang}"
+        at = found + 1
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
 def test_every_import_price_breakdown_key_is_documented(lang: str) -> None:
     from pathlib import Path
 
@@ -5545,6 +5568,7 @@ def test_diagnostics_finance_days_rows() -> None:
         "reason",
         "seal_gap_days",
         "missing_days",
+        "unfigured_days",
         "baseline_meter_basis_by_day",
         "return_levels",
         "six_figures",
@@ -5993,6 +6017,7 @@ def test_diagnostics_finance_days_lists_the_new_row_fields() -> None:
         "reason",
         "seal_gap_days",
         "missing_days",
+        "unfigured_days",
         "baseline_meter_basis_by_day",
         "return_levels",
         "six_figures",
@@ -6123,6 +6148,7 @@ def test_diagnostics_finance_days_sealed_unchanged_by_unsealed_detail() -> None:
         "reason",
         "seal_gap_days",
         "missing_days",
+        "unfigured_days",
         "baseline_meter_basis_by_day",
         "return_levels",
         "six_figures",
@@ -6688,6 +6714,29 @@ def test_diagnostics_finance_days_missing_days() -> None:
     assert empty["missing_days"] == []
     assert empty["reason"] == "no sealed finance days stored yet"
     assert missing_finance_days([{"date": "bad"}, {}, {"date": "2026-12-01"}]) == []
+
+
+def test_diagnostics_finance_days_unfigured_days() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _finance_days_block,
+    )
+
+    rows = [
+        _finance_row("2026-12-19", "v1", 1.0),
+        {**_finance_row("2026-12-20", "v1", 1.0), "actual_net_cost_eur": None},
+        _finance_row("2026-12-21", "v1", 1.0),
+    ]
+    block = _finance_days_block(
+        SimpleNamespace(finance_day_store=_FakeFinanceStore(rows))
+    )
+    assert block["unfigured_days"] == ["2026-12-20"]
+    assert block["missing_days"] == []
+    empty = _finance_days_block(
+        SimpleNamespace(finance_day_store=_FakeFinanceStore([]))
+    )
+    assert empty["unfigured_days"] == []
 
 
 # --- planned_vs_feasible (#4149) ---------------------------------------------
@@ -8196,4 +8245,15 @@ async def test_diagnostics_savings_reconciliation_status_reason(
     assert b["status"] == "ok" and b["status_reason"] is None
     coordinator._savings_reconciliation = {"status": "unavailable", "reason": "no day"}
     assert (await block())["status_reason"] == "no day"
+    coordinator._savings_reconciliation = None
+    b = await block()
+    assert b["excluded_dates"] == [] and b["excluded_count"] == 0
+    coordinator._savings_reconciliation = {
+        "status": "ok",
+        "excluded_dates": ["2026-12-20", "2026-12-21"],
+        "excluded_count": 2,
+    }
+    b = await block()
+    assert b["excluded_dates"] == ["2026-12-20", "2026-12-21"]
+    assert b["excluded_count"] == 2
     coordinator._savings_reconciliation = None

@@ -446,9 +446,7 @@ UNAVAILABLE_REASONS: dict[str, str] = {
         "there is no return or payback to show."
     ),
     REASON_NO_REALISED_SOURCE: (
-        "This device has no registered realised-benefit source yet (for "
-        "example a device in shadow mode, where its settlement is not a saving), "
-        "so there is no payback to show."
+        "No measured saving for this device yet, so there is no payback to show yet."
     ),
     REASON_INSUFFICIENT_HISTORY: (
         "Fewer than 30 complete days of measured return are available, "
@@ -1295,6 +1293,8 @@ def flat_six_figures(
     ``<scope>_<figure>_days_used`` is the number of sealed days the figure
     summed, ``<scope>_days_total`` the sealed days of the scope's own regime
     block and ``lifetime_first_day`` the first sealed day with data.
+    ``<scope>_<figure>_missing_first`` and ``..._missing_last`` are the first and
+    last ISO day the figure left out (``None`` when no day is left out).
     A figure without a value gets a sibling ``<scope>_<figure>_reason`` and a
     closed ``..._reason_code`` next to it (same condition).
     ``cells`` lists one flat row per scope and figure (value, source, kind and
@@ -1302,8 +1302,11 @@ def flat_six_figures(
     only: the sensor does not publish it as a state attribute (entity contract,
     at most 8 items per array attribute; the 64 rows would bloat the recorder).
     ``provisional`` (running-day values, see ``provisional_today``) fills
-    ``today_<figure>`` with kind ``provisional`` only when it is in the
-    published regime; otherwise ``today_*`` stays empty with a reason.
+    ``today_<figure>`` with kind ``provisional`` whenever it is reliable, judged
+    by the regime of today itself (``today_regime``), not by the published
+    regime of the sealed periods (on 1-1 yesterday is sealed in 2026 while today
+    runs in 2027); without a reliable value ``today_*`` stays empty with a
+    reason. Today is never summed into a period.
     """
     regimes: dict[str, Any] = {}
     for first in ("day", "yesterday", "month", *SIX_FIGURE_SCOPES):
@@ -1326,6 +1329,10 @@ def flat_six_figures(
             attrs[f"{key}_days_used"] = (
                 figure.get("days_used") if isinstance(figure, dict) else None
             )
+            for edge in ("first", "last"):
+                attrs[f"{key}_missing_{edge}"] = (
+                    figure.get(f"missing_{edge}") if isinstance(figure, dict) else None
+                )
             if not isinstance(figure, dict):
                 attrs[key] = None
                 attrs[f"{key}_reason"] = scope_reason
@@ -1382,6 +1389,7 @@ def flat_six_figures(
             attrs[f"today_{name}_reason_code"] = REASON_NOT_SEALED_YET
     if usable is not None:
         attrs["today_kind"] = "provisional"
+        attrs["today_regime"] = usable.get("regime")
         attrs["today_incomplete_minutes"] = usable.get("incomplete_minutes")
     attrs["cells"] = build_cells(
         six, regime, SIX_FIGURE_SCOPES, SIX_FIGURE_NAMES, provisional
@@ -2251,11 +2259,16 @@ def _reconciliation_attributes(coordinator: Any) -> dict[str, Any]:
         return {
             "reconciliation_status": "unavailable",
             "reconciliation_reason": "not checked yet",
+            "reconciliation_excluded_dates": [],
+            "reconciliation_excluded_count": 0,
         }
+    excluded = [d for d in (last.get("excluded_dates") or ()) if isinstance(d, str)]
     return {
         "reconciliation_status": last.get("status"),
         "reconciliation_reason": last.get("reason"),
         "reconciliation_difference_eur": last.get("difference_eur"),
+        "reconciliation_excluded_dates": sorted(excluded)[-8:],
+        "reconciliation_excluded_count": last.get("excluded_count") or 0,
     }
 
 

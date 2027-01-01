@@ -159,6 +159,7 @@ from .ems.forecast.pv_site_shadow import site_rows_block, site_split_verdict
 from .ems.forecast.signature_roles import BaseDay
 from .ems.forecast.state import LearnedState
 from .ems.forecast.weather_obs import ObsBuffer, obs_summary
+from .ems.insight import hold_gate_comparison as _hgc
 from .ems.insight import hold_gate_comparison as hgc
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import AdviceState
@@ -186,7 +187,10 @@ from .ems.insight.day_history import decode_row as decode_finance_row
 from .ems.insight.decision_row import SCHEMA as DECISION_ROW_SCHEMA
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.evidence_sections import ev_discharge_quarters
-from .ems.insight.finance_gaps import missing_finance_days
+from .ems.insight.finance_gaps import (
+    missing_finance_days,
+    unfigured_finance_days,
+)
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.hold_settlement import SCHEMA as HOLD_SETTLEMENT_SCHEMA
 from .ems.insight.meter_basis import _counter_delta as counter_delta
@@ -4324,6 +4328,7 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
         "reason": None,
         "seal_gap_days": [],
         "missing_days": [],
+        "unfigured_days": [],
         "baseline_meter_basis_by_day": {},
         "return_levels": return_levels([]),
         "six_figures": six_figures([], regime_of),
@@ -4366,6 +4371,7 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     with contextlib.suppress(Exception):
         block["periods"] = store.period_records()
     block["missing_days"] = missing_finance_days(rows)
+    block["unfigured_days"] = unfigured_finance_days(rows)
     block["planned_cost_by_day"], block["planned_cost_reason_counts"] = (
         _planned_cost_diagnosis(coordinator, rows)
     )
@@ -5092,6 +5098,8 @@ def _savings_reconciliation_block(
         # The daily runtime check of the sensor figure against the day rows.
         runtime = getattr(coordinator, "_savings_reconciliation", None)
         block["runtime"] = runtime
+        block["excluded_dates"] = list((runtime or {}).get("excluded_dates") or [])
+        block["excluded_count"] = (runtime or {}).get("excluded_count") or 0
         block["status"] = (runtime or {}).get("status", "unavailable")
         # Why the status is what it is: the runtime reason, else the stored
         # skip reason, else the check has not run yet.
@@ -6118,6 +6126,55 @@ def _hold_value_shadow_block(coordinator: Any) -> dict[str, Any]:
     return dict(shadow)
 
 
+WRITE_BUDGET_SHADOW_KEYS: Final = (
+    "extra_financial_writes",
+    "within_budget",
+    "extra_value_eur",
+    "reserve_or_floor_violations",
+    "hold_discharge_violations",
+    "night_charge_or_emergency_conflicts",
+)
+
+
+def _write_budget_shadow_block(coordinator: Any) -> dict[str, Any]:
+    """Per-day write-budget shadow figures; display only, steers nothing.
+
+    ``{"available": False}`` without the shadow store. Never raises.
+    """
+    try:
+        if getattr(coordinator, "write_budget_shadow_store", None) is None:
+            return {"available": False}
+        days = getattr(coordinator, "write_budget_shadow_days", None)
+        days = days if isinstance(days, dict) else {}
+
+        def _six(day: Any) -> dict[str, Any]:
+            return {k: day.get(k) for k in WRITE_BUDGET_SHADOW_KEYS}
+
+        today_key = _hgc.day_key(dt_util.utcnow(), dt_util.get_default_time_zone())
+        today = days.get(today_key)
+        config = getattr(coordinator, "config", None)
+        return {
+            "available": True,
+            "today": _six(today) if isinstance(today, dict) else None,
+            "recent_days": {
+                str(k): _six(v)
+                for k, v in sorted(days.items())
+                if k != today_key and isinstance(v, dict)
+            },
+            "options": {
+                "financial_raise_min_benefit_floor": bool(
+                    getattr(config, "financial_raise_min_benefit_floor", False)
+                ),
+                "release_last_slot_without_night_charge": bool(
+                    getattr(config, "release_last_slot_without_night_charge", False)
+                ),
+            },
+            "steers_nothing": True,
+        }
+    except Exception:  # diagnostics never raise
+        return {"available": False}
+
+
 def _plan_residual_explain_block(coordinator: Any) -> dict[str, Any]:
     """Why the plan may leave energy above reserve unused overnight (#4511).
 
@@ -6610,6 +6667,7 @@ def _backup_reserve_snapshot(writer: Any, now_iso: str | None = None) -> dict[st
         "financial_plan_slots": FINANCIAL_MAX_WRITES_PER_DAY
         - FINANCIAL_RESTORE_RESERVED_WRITES,
         "write_log_today": [],
+        "write_history": [],
         "financial_write_summary": {
             "low_benefit_writes": 0,
             "hold_skips": {},
@@ -7667,6 +7725,7 @@ async def async_get_config_entry_diagnostics(
     report["wear_cost"] = _wear_cost_block(coordinator)
     report["payback_window"] = _payback_window_block(coordinator)
     report["hold_value_shadow"] = _hold_value_shadow_block(coordinator)
+    report["write_budget_shadow"] = _write_budget_shadow_block(coordinator)
     report["plan_meta"] = _plan_meta_block(coordinator)
     report["plan_residual_explain"] = _plan_residual_explain_block(coordinator)
     report["missed_night_charge"] = _missed_night_charge_block(coordinator)

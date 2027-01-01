@@ -39,7 +39,7 @@ import math
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final
 
 from . import alphaess_device as device
@@ -261,6 +261,9 @@ def derive_unprotected_valuable_hold(
 
 #: Longest per-day write log published in diagnostics (oldest dropped first).
 WRITE_LOG_MAX: Final = 12
+#: Multi-day write history (diagnostics and accounting only): days and entries kept.
+WRITE_HISTORY_DAYS: Final = 7
+WRITE_HISTORY_MAX: Final = 200
 #: A read-back older than two probe rounds is stale.
 READBACK_MAX_AGE_S: Final = 2 * PROBE_INTERVAL_SECONDS
 #: While armed, the read-back is refreshed at least this often (read only).
@@ -541,6 +544,18 @@ def effective_reserve(
     return min(device.BACKUP_RESERVE_MAX, max(device.BACKUP_RESERVE_MIN, round(level)))
 
 
+def _prune_write_history(items: list[dict[str, Any]], day: str) -> list[dict[str, Any]]:
+    """Keep the last ``WRITE_HISTORY_DAYS`` days and at most ``WRITE_HISTORY_MAX``."""
+    try:
+        first = (
+            date.fromisoformat(day) - timedelta(days=WRITE_HISTORY_DAYS - 1)
+        ).isoformat()
+    except ValueError:
+        first = ""
+    kept = [e for e in items if not first or str(e.get("day") or "") >= first]
+    return kept[-WRITE_HISTORY_MAX:]
+
+
 @dataclass
 class _Ledger:
     """Write counters: a day key, writes today, writes in total, last write."""
@@ -556,6 +571,8 @@ class _Ledger:
     last_level: int | None = None
     #: Today's writes (bounded, stored with the counters): time, value, kind, reason.
     write_log: list[dict[str, Any]] = field(default_factory=list)
+    #: Writes of the last days; not reset by ``roll``. Diagnostics only.
+    write_history: list[dict[str, Any]] = field(default_factory=list)
     #: Financial writes today whose known benefit was below the hold minimum.
     low_benefit_writes_today: int = 0
     #: Skipped hold raises today by reason.
@@ -606,6 +623,28 @@ class _Ledger:
             }
         )
         del self.write_log[:-WRITE_LOG_MAX]
+        slot_index = (
+            self.today + 1
+            if kind == KIND_EMERGENCY
+            else self.financial_end_today + 1
+            if kind == KIND_FINANCIAL_END
+            else self.financial_reassert_today + 1
+            if kind == KIND_FINANCIAL_REASSERT
+            else self.financial_today + 1
+        )
+        self.write_history.append(
+            {
+                "day": self.day,
+                "at": iso,
+                "kind": kind,
+                "level": level,
+                "benefit_eur": benefit,
+                "source": source or WRITE_SOURCE_BY_KIND.get(kind, kind),
+                "reason": reason,
+                "slot_index": slot_index,
+            }
+        )
+        self.write_history = _prune_write_history(self.write_history, self.day)
         if (
             kind in (KIND_FINANCIAL, KIND_FINANCIAL_REASSERT)
             and benefit is not None
@@ -816,6 +855,7 @@ class BackupReserveWriter:
             "released_at": self._released_at_iso(),
             "total": r.total,
             "write_log": [dict(e) for e in r.write_log],
+            "write_history": [dict(e) for e in r.write_history],
             "low_benefit_writes_today": r.low_benefit_writes_today,
             "hold_skips_today": dict(r.hold_skips_today),
             "last_at": r.last_iso,
@@ -1101,6 +1141,48 @@ class BackupReserveWriter:
                 )
         return out[-WRITE_LOG_MAX:]
 
+    @staticmethod
+    def _restore_write_history(raw: Any, day: str) -> list[dict[str, Any]]:
+        """Valid stored history items only, pruned; junk gives ``[]``."""
+        if not isinstance(raw, list):
+            return []
+        out: list[dict[str, Any]] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            e_day, at, kind = item.get("day"), item.get("at"), item.get("kind")
+            level, idx = item.get("level"), item.get("slot_index")
+            reason, source = item.get("reason"), item.get("source")
+            benefit = item.get("benefit_eur")
+            if not (
+                isinstance(e_day, str)
+                and isinstance(at, str)
+                and isinstance(kind, str)
+                and isinstance(level, int)
+                and not isinstance(level, bool)
+                and isinstance(idx, int)
+                and not isinstance(idx, bool)
+                and (reason is None or isinstance(reason, str))
+            ):
+                continue
+            out.append(
+                {
+                    "day": e_day,
+                    "at": at,
+                    "kind": kind,
+                    "level": level,
+                    "benefit_eur": benefit
+                    if isinstance(benefit, float) and math.isfinite(benefit)
+                    else None,
+                    "source": source
+                    if isinstance(source, str)
+                    else WRITE_SOURCE_BY_KIND.get(kind, kind),
+                    "reason": reason,
+                    "slot_index": idx,
+                }
+            )
+        return _prune_write_history(out, day)
+
     def restore(
         self,
         raw: Any,
@@ -1149,6 +1231,9 @@ class BackupReserveWriter:
         self._real.total = total
         self._real.write_log = (
             self._restore_write_log(raw.get("write_log")) if stored_day == day else []
+        )
+        self._real.write_history = self._restore_write_history(
+            raw.get("write_history"), day
         )
         try:
             low = int(raw.get("low_benefit_writes_today") or 0)
@@ -2147,6 +2232,7 @@ class BackupReserveWriter:
                 self.charge_ahead, self.protects_charge
             ),
             "write_log_today": [dict(e) for e in self._real.write_log],
+            "write_history": [dict(e) for e in self._real.write_history],
             "financial_write_summary": {
                 "low_benefit_writes": self._real.low_benefit_writes_today,
                 "hold_skips": dict(self._real.hold_skips_today),

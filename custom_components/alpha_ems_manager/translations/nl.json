@@ -932,7 +932,7 @@
           "hold_value_cumulative": "Tel de leverbare energie één keer over de hele holdreeks, niet in elk kwartier, voor schrijfpoort en worthy-test. Oude en gecorrigeerde waarde staan altijd naast elkaar.",
           "terminal_outlook_net_load": "Gebruik de belasting die niet door PV wordt gedekt, in plaats van de totale huisbelasting, als belastinginvoer van de eindwaarde-vooruitblik.",
           "terminal_daytype_shadow": "Bereken een voor dagtype gecorrigeerde vooruitblik als schaduw naast de huidige.",
-          "tolerate_role_gaps": "Tolereer een paar ontbrekende airco- of boilerrolkwartieren bij het optellen van een dag. Niets leest deze optie nog, dus aanzetten verandert geen gedrag.",
+          "tolerate_role_gaps": "Vult maximaal 4 ontbrekende airco- of boilerrolkwartieren per dag aan voor de basislast van de verwarmingsfit; een dag met 72+ gedekte kwartieren telt mee voor de dubbeltelling-check. Standaard uit.",
           "financial_hold_hysteresis": "Gebruik een lagere uitstapdrempel voor de financiële hold van het laatste slot, zodat de hold niet heen en weer klapt rond de instapdrempel en het dagelijkse schrijfbudget niet opgaat.",
           "grid_margin_single_count": "Tel de netlaadmarge één keer: een van het net geladen kWh draagt alleen de netlaaddrempel, niet ook de vasthouddrempel. PV-laden houdt de vasthouddrempel. Uit laat het plan precies zoals voorheen.",
           "pv_charge_surplus_only": "Boek PV alleen in de batterij vanuit het PV-overschot boven het huisverbruik, niet terwijl het huis van het net importeert. Nog niet actief. Uit laat het plan precies zoals voorheen.",
@@ -1430,7 +1430,7 @@
         "battery_investment_not_configured": "Er is geen batterij-investering ingesteld en de optie om die te eisen staat aan, dus er is geen rendement of terugverdientijd om te tonen.",
         "no_investment_configured": "Er is geen investeringsbedrag ingesteld, dus er is geen rendement om te tonen.",
         "no_realised_benefit": "Er is nog geen voordeel gerealiseerd, dus er is geen terugverdientijd om te tonen.",
-        "no_realised_source": "Dit apparaat heeft nog geen geregistreerde bron voor gerealiseerd voordeel (bijvoorbeeld een apparaat in schaduwmodus, waar de afrekening geen besparing is), dus er is geen terugverdientijd om te tonen.",
+        "no_realised_source": "Nog geen gemeten besparing voor dit apparaat, dus er is nog geen terugverdientijd om te tonen.",
         "insufficient_history": "Er zijn minder dan 30 volledige dagen gemeten rendement, dus er is nog geen terugverdientijd om te tonen."
       }
     },
@@ -2030,6 +2030,7 @@
           "lp_not_steering": "Geen sturing: de batterij draait in de eigen modus",
           "held_at_reserve": "Vastgehouden op de reserve: de geplande ontlading wordt niet uitgevoerd",
           "hold_not_executed_no_benefit": "Niet vasthouden: vasthouden levert niets op; de batterij dekt het huis",
+          "hold_not_executed_write_budget": "Niet vasthouden: het dagbudget voor schrijfacties is op; de batterij dekt het huis",
           "holding_benefit": "Vasthouden: de energie bewaren levert meer op dan nu ontladen"
         }
       },
@@ -2410,7 +2411,7 @@
       "payback_boiler": {
         "name": "Terugverdientijd boiler",
         "state": {
-          "not_applicable_shadow": "Niet van toepassing (boiler in schaduwmodus)"
+          "not_applicable_shadow": "Niet van toepassing (nog geen gemeten besparing)"
         }
       },
       "payback_pv": {
@@ -2419,7 +2420,7 @@
       "payback_heat_pump": {
         "name": "Terugverdientijd warmtepomp",
         "state": {
-          "not_applicable_shadow": "Niet van toepassing (warmtepomp in schaduwmodus)"
+          "not_applicable_shadow": "Niet van toepassing (nog geen gemeten besparing)"
         }
       },
       "savings_vs_no_battery": {

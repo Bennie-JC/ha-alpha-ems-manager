@@ -1305,7 +1305,7 @@ async def test_scenario_off_refuses_the_day_hold_with_hold_budget_spent(
     assert facts[9]["available"] is False
     assert facts[9]["skips"] == {"hold_budget_spent": 1}
     assert facts[9]["record"] is not None
-    assert facts[9]["record"].reason == mod.HOLD_NOT_EXECUTED_NO_BENEFIT
+    assert facts[9]["record"].reason == mod.HOLD_NOT_EXECUTED_WRITE_BUDGET
     assert facts[9]["raised"] is None  # refused: the raise is released, not held
 
 

@@ -109,6 +109,7 @@ from .const import (
     CONF_EV_CONTROL_STAGE,
     CONF_EV_PLANNING_ENABLED,
     CONF_HORIZON_EXTENDED_ENABLED,
+    CONF_PERMIT_BOILER,
     CONF_WEATHER_ENTITY,
     CONTROL_MODE_ACTIVE,
     CONTROL_STATE_OPTIONS,
@@ -137,6 +138,7 @@ from .const import (
     EXPORT_BASIS_SUPPLIER_FEED_IN,
     HOLD_NOT_EXECUTABLE,
     HOLD_NOT_EXECUTED_NO_BENEFIT,
+    HOLD_NOT_EXECUTED_WRITE_BUDGET,
     LEDGER_BASIS_UNCLASSIFIED,
     LP_NO_LOAD_SHIFTING_REASON,
     NAME,
@@ -315,7 +317,10 @@ from .ems.insight.destination_explainer import (
     explain_destination,
 )
 from .ems.insight.explain import REASON_KEYS
-from .ems.insight.finance_gaps import missing_days_attributes
+from .ems.insight.finance_gaps import (
+    missing_days_attributes,
+    unfigured_days_attributes,
+)
 from .ems.insight.plan_execution import (
     RING_SIZE,
     STEERING_RECOVERY_GATE,
@@ -951,6 +956,16 @@ _HOLD_NOT_EXECUTED_TEXT_NL = (
     "Nu: de batterij dekt het huis. Vasthouden levert niets op, dus het plan "
     "houdt de batterij niet vast. Alternatief: de batterij dekt het huis."
 )
+_HOLD_WRITE_BUDGET_TEXT_EN = (
+    "Now: the battery covers the house. Holding would earn money, but the "
+    "daily budget for writes to the inverter is spent. Alternative: the "
+    "battery covers the house."
+)
+_HOLD_WRITE_BUDGET_TEXT_NL = (
+    "Nu: de batterij dekt het huis. Vasthouden zou geld opleveren, maar het "
+    "dagbudget voor schrijfacties naar de omvormer is op. Alternatief: de "
+    "batterij dekt het huis."
+)
 
 
 def _target_explanation(
@@ -1003,15 +1018,20 @@ def _decision_explanation(coordinator: AlphaEmsCoordinator) -> Any:
         return explain_native_mode(_reserve_held(coordinator))
     found = getattr(coordinator, "decision_explanation", None)
     found = found if isinstance(found, DecisionExplanation) else None
-    if found is not None and _hold_not_executed_now(coordinator) is not None:
+    skipped = _hold_not_executed_now(coordinator)
+    if found is not None and skipped is not None:
+        reason = getattr(skipped, "reason", HOLD_NOT_EXECUTED_NO_BENEFIT)
+        budget = reason == HOLD_NOT_EXECUTED_WRITE_BUDGET
+        text_en = _HOLD_WRITE_BUDGET_TEXT_EN if budget else _HOLD_NOT_EXECUTED_TEXT_EN
+        text_nl = _HOLD_WRITE_BUDGET_TEXT_NL if budget else _HOLD_NOT_EXECUTED_TEXT_NL
         return replace(
             found,
             action=ACTION_SELF_CONSUME,
-            text_en=_HOLD_NOT_EXECUTED_TEXT_EN,
-            text_nl=_HOLD_NOT_EXECUTED_TEXT_NL,
-            text_full_en=_HOLD_NOT_EXECUTED_TEXT_EN,
-            text_full_nl=_HOLD_NOT_EXECUTED_TEXT_NL,
-            reasons=(*found.reasons, HOLD_NOT_EXECUTED_NO_BENEFIT),
+            text_en=text_en,
+            text_nl=text_nl,
+            text_full_en=text_en,
+            text_full_nl=text_nl,
+            reasons=(*found.reasons, reason),
             # Display only: no amount, the alternative is the house cover.
             display_benefit_eur=None,
             display_alternative=SELF_CONSUME_ALTERNATIVE,
@@ -1019,7 +1039,7 @@ def _decision_explanation(coordinator: AlphaEmsCoordinator) -> Any:
             display_chosen_cost_eur=None,
             display_reasons=(
                 *(r for r in found.reasons if r != NO_ALTERNATIVE_REASON),
-                HOLD_NOT_EXECUTED_NO_BENEFIT,
+                reason,
             ),
             best_alternative=None,
             best_alternative_benefit_eur=None,
@@ -4537,12 +4557,12 @@ def _net_return_after_wear_value(coordinator: AlphaEmsCoordinator) -> float | No
 
 
 def _missing_days_attributes_of(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Interior finance-day gaps from the stored rows; empty without a store."""
+    """Finance-day gaps and figure-less rows; empty without a store."""
     try:
         rows = coordinator.finance_day_store.rows()
     except Exception:
         rows = []
-    return missing_days_attributes(rows)
+    return {**missing_days_attributes(rows), **unfigured_days_attributes(rows)}
 
 
 def _net_return_after_wear_attributes(
@@ -4590,8 +4610,12 @@ def _payback_attributes(key: str) -> Callable[[AlphaEmsCoordinator], dict[str, A
     value_fn = _payback_value(key)
 
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-        return _with_value_reason(
-            coordinator, key, payback_attributes(coordinator, key), value_fn
+        return _with_control_state(
+            coordinator,
+            key,
+            _with_value_reason(
+                coordinator, key, payback_attributes(coordinator, key), value_fn
+            ),
         )
 
     return attributes
@@ -4622,6 +4646,20 @@ def _payback_shadow_value(key: str) -> Callable[[AlphaEmsCoordinator], str | Non
     return value
 
 
+def _with_control_state(
+    coordinator: AlphaEmsCoordinator, key: str, attrs: dict[str, Any]
+) -> dict[str, Any]:
+    """Boiler only: ``control_state`` is ``active`` with the boiler permit on.
+
+    Same check as ``boiler_write``. The heat pump has no permit key, so it gets
+    no control line.
+    """
+    if key == SENSOR_PAYBACK_BOILER:
+        permit = entry_options(coordinator).get(CONF_PERMIT_BOILER) is True
+        attrs["control_state"] = "active" if permit else "shadow"
+    return attrs
+
+
 def _payback_shadow_attributes(
     key: str,
 ) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
@@ -4630,7 +4668,12 @@ def _payback_shadow_attributes(
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         attrs = payback_attributes(coordinator, key)
         if value_fn(coordinator) is None:
-            return _with_value_reason(coordinator, key, attrs, value_fn)
+            return _with_control_state(
+                coordinator,
+                key,
+                _with_value_reason(coordinator, key, attrs, value_fn),
+            )
+        _with_control_state(coordinator, key, attrs)
         # The state is the translated enum, so the machine reason is written
         # explicitly (``_with_value_reason`` only writes it for a None state).
         _write_reason(attrs, unavailable_reason(coordinator, key))

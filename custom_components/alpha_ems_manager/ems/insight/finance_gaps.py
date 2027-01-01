@@ -38,3 +38,34 @@ def missing_days_attributes(rows: list[Any]) -> dict[str, Any]:
         "missing_days": missing[-MISSING_DAYS_ATTRIBUTE_CAP:],
         "missing_days_total": len(missing),
     }
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def unfigured_finance_days(rows: list[Any]) -> list[str]:
+    """ISO dates of rows that exist but carry no ``actual_net_cost_eur`` figure.
+
+    A missing key, None or a non-numeric value (bool included) counts; rows with
+    an invalid date are ignored. Unique, ascending.
+    """
+    days: set[date] = set()
+    for row in rows:
+        try:
+            day = date.fromisoformat(str(row.get("date")))
+            figure = row.get("actual_net_cost_eur")
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if not _is_number(figure):
+            days.add(day)
+    return [d.isoformat() for d in sorted(days)]
+
+
+def unfigured_days_attributes(rows: list[Any]) -> dict[str, Any]:
+    """``unfigured_days`` (most recent, ascending, capped) and the full count."""
+    days = unfigured_finance_days(rows)
+    return {
+        "unfigured_days": days[-MISSING_DAYS_ATTRIBUTE_CAP:],
+        "unfigured_days_total": len(days),
+    }

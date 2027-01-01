@@ -932,7 +932,7 @@
           "hold_value_cumulative": "Count the deliverable energy once over the whole hold run, not in every quarter, for the write gate and worthy test. Old and corrected values are always shown side by side.",
           "terminal_outlook_net_load": "Use the load not covered by PV, instead of the total house load, as the load input of the terminal-value outlook.",
           "terminal_daytype_shadow": "Compute a day-type corrected outlook as a shadow next to the current one.",
-          "tolerate_role_gaps": "Tolerate a few missing airco or boiler role quarters when summing a day. Nothing reads this option yet, so switching it on changes no behaviour.",
+          "tolerate_role_gaps": "Fills up to 4 missing airco or boiler role quarters per day for the heating-fit base load; a day with 72+ covered quarters counts for the double-count check. Off by default.",
           "financial_hold_hysteresis": "Use a lower exit threshold for the last-slot financial hold, so the hold does not flap around the entry threshold and burn the daily write budget.",
           "grid_margin_single_count": "Count the grid-charge margin once: a grid-charged kWh carries the grid-charge hurdle only, not also the hold threshold. PV charging keeps the hold threshold. Off keeps the plan exactly as before.",
           "pv_charge_surplus_only": "Book PV into the battery only from the PV surplus over the house load, not while the house imports from the grid. Not active yet: nothing reads this option. Off keeps the plan exactly as before.",
@@ -1430,7 +1430,7 @@
         "battery_investment_not_configured": "No battery investment is set and the option to require one is on, so there is no return or payback to show.",
         "no_investment_configured": "No investment amount is configured, so there is no return to show.",
         "no_realised_benefit": "No benefit has been realised yet, so there is no payback to show.",
-        "no_realised_source": "This device has no registered realised-benefit source yet (for example a device in shadow mode, where its settlement is not a saving), so there is no payback to show.",
+        "no_realised_source": "No measured saving for this device yet, so there is no payback to show yet.",
         "insufficient_history": "Fewer than 30 complete days of measured return are available, so there is no payback to show yet."
       }
     },
@@ -2030,6 +2030,7 @@
           "lp_not_steering": "Not steering: the battery runs in its own mode",
           "held_at_reserve": "Held at the reserve: the planned discharge is not executed",
           "hold_not_executed_no_benefit": "Not holding: holding earns nothing, the battery covers the house",
+          "hold_not_executed_write_budget": "Not holding: the daily write budget is spent, the battery covers the house",
           "holding_benefit": "Holding: keeping the energy is worth more than discharging now"
         }
       },
@@ -2410,7 +2411,7 @@
       "payback_boiler": {
         "name": "Payback boiler",
         "state": {
-          "not_applicable_shadow": "Not applicable (boiler in shadow)"
+          "not_applicable_shadow": "Not applicable (no measured saving yet)"
         }
       },
       "payback_pv": {
@@ -2419,7 +2420,7 @@
       "payback_heat_pump": {
         "name": "Payback heat pump",
         "state": {
-          "not_applicable_shadow": "Not applicable (heat pump in shadow)"
+          "not_applicable_shadow": "Not applicable (no measured saving yet)"
         }
       },
       "savings_vs_no_battery": {

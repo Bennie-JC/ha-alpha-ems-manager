@@ -121,10 +121,17 @@ def provisional_today(
 
 
 def usable_today(
-    provisional: Mapping[str, Any] | None, regime: str | None
+    provisional: Mapping[str, Any] | None, regime: str | None = None
 ) -> Mapping[str, Any] | None:
-    """The provisional mapping only when it is in the published regime."""
-    if not provisional or regime is None or provisional.get("regime") != regime:
+    """The provisional mapping when it is reliable and knows its own regime.
+
+    The running day is judged by the regime of today itself
+    (``provisional["regime"]``), never by the published regime of the sealed
+    periods: on 1-1 the sealed yesterday is ``netting_2026`` while today is
+    ``post_netting_2027``. Today is never summed into a period. ``regime`` is
+    the published regime and is no longer compared (kept for callers).
+    """
+    if not provisional or provisional.get("regime") is None:
         return None
     return provisional
 
@@ -186,8 +193,10 @@ def build_cells(
                 else reason_code(figure.get("reason"), name, names)
             )
             rows.append(_row(scope, name, value, source, kind, code))
-    source, kind = source_kind("today", regime)
     usable = usable_today(provisional, regime)
+    source, kind = source_kind(
+        "today", usable.get("regime") if usable is not None else regime
+    )
     values = (usable or {}).get("values") or {}
     minutes = (usable or {}).get("incomplete_minutes")
     for name in names:

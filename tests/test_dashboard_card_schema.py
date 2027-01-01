@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 from typing import Any
 
 import homeassistant.const as ha_const
@@ -60,6 +59,14 @@ def _validate_conditions(conditions: Any) -> list[str]:
         if not isinstance(cond, dict):
             errors.append(f"conditional: invalid condition {cond!r}")
             continue
+        if cond.get("condition") in ("or", "and"):
+            # Nested group (HA): only "condition" and a non-empty "conditions".
+            extra = set(cond) - {"condition", "conditions"}
+            errors.extend(
+                f"conditional: unknown condition key {key!r}" for key in sorted(extra)
+            )
+            errors.extend(_validate_conditions(cond.get("conditions")))
+            continue
         kind = cond.get("condition", "state")
         if kind not in ("state", "numeric_state"):
             errors.append(f"conditional: unsupported condition {cond!r}")
@@ -113,14 +120,10 @@ def validate(config: dict[str, Any]) -> list[str]:
     return errors
 
 
-def _first(config: dict[str, Any], ctype: str) -> dict[str, Any]:
-    return next(c for c in _walk(config) if c["type"] == ctype)
-
-
-def test_full_profile_validates_and_covers_statistic_cards():
-    config = _build(FULL)
-    assert validate(config) == []
-    assert any(c["type"] == "statistic" for c in _walk(config))
+def test_full_profile_validates():
+    # The generated dashboard no longer emits statistic cards (#5620); the
+    # statistic period rules are covered by the synthetic cards below.
+    assert validate(_build(FULL)) == []
 
 
 def test_every_profile_validates():
@@ -137,8 +140,15 @@ def test_every_profile_validates():
 
 
 def test_statistic_without_period_fails():
-    config = copy.deepcopy(_build(FULL))
-    del _first(config, "statistic")["period"]
+    config = {
+        "type": "sections",
+        "sections": [
+            {
+                "type": "grid",
+                "cards": [{"type": "statistic", "entity": "sensor.x"}],
+            }
+        ],
+    }
     assert "statistic: missing 'period'" in validate(config)
 
 

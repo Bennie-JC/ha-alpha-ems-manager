@@ -319,6 +319,10 @@ DECISION_DAY_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.decision_days"
 HOLD_GATE_COMPARISON_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.hold_gate_comparison"
 HOLD_GATE_COMPARISON_STORAGE_VERSION: Final = 1
 HOLD_GATE_COMPARISON_SAVE_DELAY: Final = 60
+WRITE_BUDGET_SHADOW_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.write_budget_shadow"
+WRITE_BUDGET_SHADOW_STORAGE_VERSION: Final = 1
+WRITE_BUDGET_SHADOW_SAVE_DELAY: Final = 60
+WRITE_BUDGET_SHADOW_KEEP_DAYS: Final = 7
 DECISION_DAY_STORAGE_VERSION: Final = 1
 DECISION_DAY_SAVE_DELAY: Final = 30
 
@@ -7014,9 +7018,13 @@ DECISION_MODEL_SELF_CONSUME: Final = "model_self_consume"
 # modelled as self-consumption because it cannot be executed now.
 HOLD_NOT_EXECUTABLE: Final = "hold_not_executable"
 #: Row and decision reason of a planned hold that is not executed because it is
-#: worth nothing (not worthy, nothing to protect) or the write gate refused it:
-#: holding earns nothing, the battery covers the house.
+#: worth nothing (not worthy, nothing to protect): holding earns nothing, the
+#: battery covers the house.
 HOLD_NOT_EXECUTED_NO_BENEFIT: Final = "hold_not_executed_no_benefit"
+#: Same display, but the hold is worthy and the write gate refused it because
+#: the daily write budget is spent (``hold_last_slot_reserved`` or
+#: ``hold_budget_spent``): the cause is the budget, not a missing benefit.
+HOLD_NOT_EXECUTED_WRITE_BUDGET: Final = "hold_not_executed_write_budget"
 # Display margin above the executed floor within which a hold stays a hold.
 FLOOR_HOLD_REARM_MARGIN_PERCENT: Final = 2.0
 
