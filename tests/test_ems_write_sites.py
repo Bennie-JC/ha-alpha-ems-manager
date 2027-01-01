@@ -42,6 +42,7 @@ STORE_MODULES = {
     "ems_learning_journal_store.py",
     "ems_hold_gate_comparison_store.py",
     "ems_write_budget_shadow_store.py",
+    "ems_reserve_write_lifetime_store.py",
     "boiler_plan_error.py",
     "ems_finance_day_store.py",
     "ems_shadow_log_store.py",

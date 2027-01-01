@@ -49,6 +49,13 @@ POST_WRITE_WINDOW_S: Final = 60.0
 
 _LOGGER = logging.getLogger(__name__)
 
+#: Lifetime counter fields when no counter is wired.
+LIFETIME_FIELDS_EMPTY: Final = {
+    "lifetime_writes_total": 0,
+    "writes_per_day_30d": 0.0,
+    "lifetime_warning": False,
+}
+
 MAX_WRITES_PER_DAY: Final = 6
 MIN_WRITE_INTERVAL_S: Final = 15 * 60.0
 #: Financial raises/lowers have their own daily budget; they never consume the
@@ -698,6 +705,8 @@ class BackupReserveWriter:
         self._read = read
         self._write = write
         self._settle_s = settle_s
+        #: Lifetime 0x0850 write counter (storage only); ``None`` until wired.
+        self.lifetime_store: Any = None
         #: Raw time-period flag register, read only; ``None`` when unread.
         self.time_period_flag: int | None = None
         # Real writes (persisted) and the simulated intents of an unarmed writer
@@ -1815,12 +1824,45 @@ class BackupReserveWriter:
         except Exception:
             self._set_mismatch(level)
             return
+        self._count_lifetime_write(now_iso)
         if self._settle_s > 0:
             await asyncio.sleep(self._settle_s)
         ok = await self._read_register(now)
         await self._read_flag()
         if not ok or self.readback_pct is None or round(self.readback_pct) != level:
             self._set_mismatch(level)
+
+    def _count_lifetime_write(self, now_iso: str) -> None:
+        """Count one successful write; best effort, never raises."""
+        store = self.lifetime_store
+        if store is None:
+            return
+        try:
+            store.record_write(self._lifetime_day(now_iso))
+        except Exception:
+            _LOGGER.debug("Lifetime write counter failed", exc_info=True)
+
+    @staticmethod
+    def _lifetime_day(now_iso: str | None) -> str:
+        try:
+            return date.fromisoformat(str(now_iso)[:10]).isoformat()
+        except ValueError:
+            return datetime.now(UTC).date().isoformat()
+
+    def lifetime_fields(self, now_iso: str | None = None) -> dict[str, Any]:
+        """Diagnostics fields of the lifetime counter (read only)."""
+        store = self.lifetime_store
+        if store is None:
+            return dict(LIFETIME_FIELDS_EMPTY)
+        try:
+            today = self._lifetime_day(now_iso)
+            return {
+                "lifetime_writes_total": store.total,
+                "writes_per_day_30d": round(store.average_30d(today), 2),
+                "lifetime_warning": bool(store.warning(today)),
+            }
+        except Exception:
+            return dict(LIFETIME_FIELDS_EMPTY)
 
     def _set_mismatch(self, level: int) -> None:
         self.mismatch = True
