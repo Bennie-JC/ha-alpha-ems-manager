@@ -241,3 +241,15 @@ def test_yield_windows_are_capped_and_pruned_to_seven_days() -> None:
     assert len(state.yield_windows) == 1
     assert state.yield_windows_7d(NOW + timedelta(days=8)) == 1
     assert state.yield_windows_7d(NOW + timedelta(days=16)) == 0
+
+
+async def test_comfort_level_intent_reaches_the_fake(hass: HomeAssistant):
+    """#5460: the comfort level from boiler_intent is written like any setpoint."""
+    from custom_components.alpha_ems_manager.ems.execution.boiler import boiler_intent
+
+    boiler = FakeBoiler(hass)
+    intent = boiler_intent(0.2, None, now=NOW, low_c=BASE, high_c=60.0, comfort_c=52.0)
+    assert intent.setpoint_c == 52.0
+    result = await _write(hass, boiler, intent.setpoint_c, BoilerWriteState())
+    assert result.status == WRITTEN
+    assert _setpoint(hass, boiler) == 52.0
