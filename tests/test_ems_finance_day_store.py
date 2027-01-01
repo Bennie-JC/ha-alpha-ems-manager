@@ -2789,3 +2789,25 @@ async def test_late_planned_cost_rebuilds_only_existing_month_record(
     coord.finance_day_store = other
     missed_mod.apply_planned_cost(coord, "2026-07-02")
     assert not other.has_month_record("2026-07")
+
+
+async def test_failing_period_refresh_does_not_hide_planned_cost_fill(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = await _restart(hass)
+    row = _row("2026-06-15")
+    row["planned_net_cost_eur"] = None
+    assert store.put_row("2026-06-15", row)
+
+    def boom(_m: str) -> bool:
+        raise RuntimeError("no months")
+
+    store.has_month_record = boom
+    regret = {"steps": {"issued": {"value": 2.5, "label": "model"}}}
+    coord = SimpleNamespace(
+        finance_day_store=store,
+        evidence_store=SimpleNamespace(get_day=lambda d: {"regret": regret}),
+    )
+    assert missed_mod.apply_planned_cost(coord, "2026-06-15") is True
+    assert store.get_row("2026-06-15")["planned_net_cost_eur"] == 2.5
+    assert "Period refresh of 2026-06-15 failed" in caplog.text

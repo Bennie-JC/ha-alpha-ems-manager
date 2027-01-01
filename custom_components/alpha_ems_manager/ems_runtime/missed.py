@@ -351,9 +351,14 @@ def apply_planned_cost(coord: Any, day: date | str, *, repair: bool = False) -> 
             return False
         value, reason = planned_cost_from_regret(regret)
         changed = bool(finance.complete_planned_cost(iso, value, reason, repair=repair))
-        if changed and finance.has_month_record(iso[:7]):
-            # A late fill of a closed month: refresh its month and year record.
-            finance.rebuild_periods(iso[:7])
+        if changed:
+            try:
+                # A late fill of a closed month: refresh its month and year
+                # record. A failure here never hides the fill.
+                if finance.has_month_record(iso[:7]):
+                    finance.rebuild_periods(iso[:7])
+            except Exception:
+                _LOGGER.warning("Period refresh of %s failed", iso, exc_info=True)
         return changed
     except Exception:
         _LOGGER.debug("Planned cost of %s not stored", day, exc_info=True)
