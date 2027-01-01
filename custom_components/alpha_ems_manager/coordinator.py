@@ -4688,6 +4688,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: When the last campaign-scoped stop landed (#3084); read by the start
         #: cooldown so the next campaign's row is not refused as a flap.
         self._last_campaign_end_at: datetime | None = None
+        #: Diagnostics only, memory only (no Store): the outcome of each
+        #: grid-charge quarter published at a campaign boundary, and the
+        #: per-local-day counts built from them (last 14 days).
+        self._boundary_quarter_outcomes: dict[str, str] = {}
+        self._boundary_quarter_days: dict[str, dict[str, Any]] = {}
         self._last_own_stop: tuple[str | None, datetime] | None = None
         #: The last verified owned stop and the ten before it, for diagnostics.
         self._last_stop: dict[str, Any] | None = None
@@ -10173,6 +10178,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     now,
                 )
         self._quarter = None if plan is None else plan.executing_quarter(now)
+        if (
+            self._quarter is not None
+            and self._quarter.intent == EXECUTION_INTENT_GRID_CHARGE
+        ):
+            self._note_boundary_quarter(self._quarter.quarter_start, "started", None)
         if self._quarter is None:
             self._note_planned_charge_without_row(now)
         self._note_planned_export_without_row(now)
@@ -15476,6 +15486,69 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "soc_pct": soc_pct,
             }
         )
+        self._note_boundary_quarter(quarter_start, "not_started", reason)
+
+    def _is_campaign_boundary_quarter(self, quarter_start: datetime) -> bool:
+        """Whether a campaign ended within one tick of this quarter start."""
+        ended = getattr(self, "_last_campaign_end_at", None)
+        if ended is None:
+            return False
+        gap = abs((quarter_start - ended).total_seconds())
+        return gap <= CAMPAIGN_RESTART_MAX_S
+
+    def _note_boundary_quarter(
+        self, quarter_start: datetime, outcome: str, reason: str | None
+    ) -> None:
+        """Count a grid-charge quarter at a campaign boundary. Never raises.
+
+        Diagnostics only and memory only: one outcome per quarter (the first
+        wins), counted per local day for the last 14 days.
+        """
+        try:
+            if not self._is_campaign_boundary_quarter(quarter_start):
+                return
+            key = quarter_start.isoformat()
+            outcomes = self.__dict__.setdefault("_boundary_quarter_outcomes", {})
+            if key in outcomes:
+                return
+            days = self.__dict__.setdefault("_boundary_quarter_days", {})
+            outcomes[key] = outcome
+            day = dt_util.as_local(quarter_start).date().isoformat()
+            row = days.setdefault(
+                day,
+                {
+                    "day": day,
+                    "published": 0,
+                    "started": 0,
+                    "not_started": 0,
+                    "not_started_reasons": {},
+                    "quarters_option_active": 0,
+                },
+            )
+            row["published"] += 1
+            row[outcome] += 1
+            if outcome == "not_started" and reason is not None:
+                reasons = row["not_started_reasons"]
+                reasons[reason] = reasons.get(reason, 0) + 1
+            if getattr(self.config, "open_row_after_campaign_boundary", False):
+                row["quarters_option_active"] += 1
+            for old in sorted(days)[:-14]:
+                del days[old]
+            while len(outcomes) > 200:
+                del outcomes[next(iter(outcomes))]
+        except Exception:  # diagnostics must never stop the refresh
+            _LOGGER.debug("Boundary quarter count failed", exc_info=True)
+
+    @property
+    def campaign_boundary_quarters_report(self) -> dict[str, Any]:
+        """Per-day boundary quarter counts for diagnostics (memory only)."""
+        days = getattr(self, "_boundary_quarter_days", {})
+        return {
+            "days": [
+                {**days[d], "not_started_reasons": dict(days[d]["not_started_reasons"])}
+                for d in sorted(days)
+            ]
+        }
 
     @callback
     def _note_reserve_decision(

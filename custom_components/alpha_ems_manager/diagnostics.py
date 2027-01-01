@@ -7368,6 +7368,9 @@ async def async_get_config_entry_diagnostics(
         # Why a tick left a running dispatch alone and why a booking skipped
         # energy (#2232). Bounded, newest first; diagnostics only.
         "dispatch_gap_records": coordinator.dispatch_gap_report,
+        # Grid-charge quarters published at a campaign boundary, per local day:
+        # started / not started (memory only; diagnostics only).
+        "campaign_boundary_quarters": coordinator.campaign_boundary_quarters_report,
         # Start deferred on a stale discharge-cutoff read-back after an own
         # reserve write (at most 60 s); diagnostics only.
         "reserve_readback_pending": coordinator.reserve_readback_report,
