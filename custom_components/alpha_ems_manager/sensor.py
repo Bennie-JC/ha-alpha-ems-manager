@@ -145,6 +145,7 @@ from .const import (
     NG_STRATEGY_OPTIONS,
     OWNERSHIP_OWNED,
     PRICE_SENSOR_PRECISION,
+    REASON_BELOW_RESERVE,
     SENSOR_ACTUAL_LOAD_SO_FAR,
     SENSOR_BATTERY_EFFICIENCY,
     SENSOR_BATTERY_GRID_CHARGED_TODAY,
@@ -794,8 +795,10 @@ def _refused_charge_decision(
 
     Only while the LP row of the current quarter is a charge and the decision is a
     hold with the blocked purchase class or the ``below_minimum_delivery`` reason
-    (a run execution treats as target met). ``refusal`` is ``None`` for the tiny
-    top-up, so the reason is ``decision.refusal or decision.reason``. Display only.
+    (a run execution treats as target met) or the ``below_reserve`` reason (an
+    explicit allow-list: other frozen hold reasons keep their own display).
+    ``refusal`` is ``None`` for the tiny top-up, so the reason is
+    ``decision.refusal or decision.reason``. Display only.
     """
     if _lp_not_steering(coordinator):
         return None
@@ -809,7 +812,7 @@ def _refused_charge_decision(
         or decision.action != "hold"
         or (
             decision.purchase_class is not PurchaseClass.PRECAUTIONARY_BLOCKED
-            and decision.reason != BELOW_MINIMUM
+            and decision.reason not in (BELOW_MINIMUM, REASON_BELOW_RESERVE)
         )
     ):
         return None

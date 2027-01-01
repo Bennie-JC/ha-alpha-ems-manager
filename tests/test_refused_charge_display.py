@@ -246,3 +246,102 @@ def test_explain_refused_charge_phrases() -> None:
     fin = explain_refused_charge("purchase_without_reason")
     assert "buying has no financial reason" in fin.text_en
     assert "inkopen heeft geen financiële reden" in fin.text_nl
+
+
+# -- frozen below_reserve hold (#5565) ----------------------------------------
+
+
+def _below_reserve() -> QuarterDecision:
+    """A charge row while the SoC is below the write floor: frozen hold, 0 kW."""
+    decision = _frozen_hold("below_reserve")
+    assert (decision.action, decision.reason) == ("hold", "below_reserve")
+    return decision
+
+
+def _frozen_hold(reason: str) -> QuarterDecision:
+    return _decision(action="hold", power_kw=0.0, reason=reason, purchase_class=None)
+
+
+@pytest.mark.parametrize("row_kwh", [TOP_UP_KWH, 2.0], ids=["pv_only", "grid_charge"])
+def test_below_reserve_hold_wins_on_all_surfaces(wire, row_kwh) -> None:
+    coordinator = wire(_below_reserve())
+    coordinator_row = sensor_module._lp_current_row(None, None)
+    coordinator_row.battery_kwh = row_kwh
+    assert sensor_module._economic_action_value(coordinator) == "idle"
+    assert sensor_module._ng_next_action_value(coordinator) == "hold"
+    assert sensor_module._ng_reason_value(coordinator) == "below_reserve"
+    attrs = sensor_module._ng_next_action_attributes(coordinator)
+    assert attrs["lp_row_action"] == "charge"
+    assert attrs["planned_top_up_kwh"] == row_kwh
+    text = sensor_module._ng_decision_explanation_value(coordinator)
+    assert "holding" in text
+    assert "the battery is below its reserve" in text
+    assert "below_reserve" not in text
+    assert len(text) <= MAX_STATE_CHARS
+    coordinator.hass.config.language = "nl"
+    nl = sensor_module._ng_decision_explanation_value(coordinator)
+    assert "de batterij zit onder de reserve" in nl
+    assert "below_reserve" not in nl
+    assert len(nl) <= MAX_STATE_CHARS
+    expl = sensor_module._ng_decision_explanation_attributes(coordinator)
+    assert expl["action"] == "hold"
+    assert expl["planned_top_up_kwh"] == row_kwh
+
+
+def test_below_reserve_key_is_registered() -> None:
+    assert "below_reserve" in REASON_KEYS
+
+
+def test_below_reserve_without_decision_keeps_the_row(wire) -> None:
+    coordinator = wire(None)
+    assert sensor_module._ng_next_action_value(coordinator) == "charge"
+    assert sensor_module._economic_action_value(coordinator) == "charge"
+
+
+def test_below_reserve_of_another_quarter_keeps_the_row(wire) -> None:
+    """The coordinator hands out the decision of the current quarter only."""
+    from custom_components.alpha_ems_manager.coordinator import (
+        SOURCE_LP,
+        AlphaEmsCoordinator,
+    )
+
+    other = replace(_below_reserve(), start=START + timedelta(minutes=15))
+    live = SimpleNamespace(
+        source=SOURCE_LP, blocked_reason=None, quarter_decisions=(other,)
+    )
+    holder = SimpleNamespace(ems_live=live)
+    now = START + timedelta(minutes=5)
+    assert AlphaEmsCoordinator.current_quarter_decision(holder, now) is None
+    coordinator = wire(None)
+    assert sensor_module._ng_next_action_value(coordinator) == "charge"
+    assert sensor_module._economic_action_value(coordinator) == "charge"
+    # Same decision in the current quarter is found (and then overrides the row).
+    live.quarter_decisions = (replace(other, start=START),)
+    found = AlphaEmsCoordinator.current_quarter_decision(holder, now)
+    assert found is not None
+    assert sensor_module._ng_next_action_value(wire(found)) == "hold"
+
+
+def test_frozen_charge_decision_keeps_the_row(wire) -> None:
+    """Reserve-recovery purchase: the frozen decision is a charge."""
+    decision = replace(
+        _executed_charge(), purchase_class=PurchaseClass.RESERVE_RECOVERY
+    )
+    assert decision.action == "charge"
+    coordinator = wire(decision)
+    assert sensor_module._refused_charge_decision(coordinator) is None
+    assert sensor_module._ng_next_action_value(coordinator) == "charge"
+    assert sensor_module._economic_action_value(coordinator) == "charge"
+    assert sensor_module._ng_reason_value(coordinator) != "below_reserve"
+
+
+@pytest.mark.parametrize(
+    "reason", ["pv_charge_not_steerable", "grid_charging_disabled", "other_hold"]
+)
+def test_other_frozen_hold_reasons_are_not_overridden(wire, reason) -> None:
+    coordinator = wire(_frozen_hold(reason))
+    assert sensor_module._refused_charge_decision(coordinator) is None
+    assert "lp_row_action" not in sensor_module._ng_next_action_attributes(coordinator)
+    assert sensor_module._ng_reason_value(coordinator) != reason or reason == (
+        "other_hold"
+    )
