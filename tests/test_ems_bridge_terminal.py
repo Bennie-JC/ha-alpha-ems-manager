@@ -519,3 +519,22 @@ def test_outlook_selects_outlook_terminal_on_extended_horizon():
 def test_invalid_outlook_gives_no_terminal():
     snap = _snap(n=96, later_outlook=_outlook(import_prices=()))
     assert _problem(snap).terminal is None
+
+
+def test_net_load_lowers_the_first_breakpoint_below_usable():
+    # Total load (19.2 kWh) exceeds the usable capacity: the top slope covers
+    # it all. The net load (3 kWh) is below it: the top slope ends earlier.
+    battery = _problem(_snap(n=96)).battery
+    usable = battery.usable_kwh
+
+    def term(load_kwh):
+        return b.terminal_from_outlook(
+            (0.20,) * 36 + (0.60,) * 12, (0.10,) * 48, load_kwh, 0.0, battery
+        )
+
+    total, net = term(19.2), term(3.0)
+    assert 19.2 > usable > 3.0
+    assert net.breakpoints_kwh != total.breakpoints_kwh
+    assert net.breakpoints_kwh[0] == pytest.approx(
+        3.0 / battery.nominal_efficiencies()[1]
+    )
