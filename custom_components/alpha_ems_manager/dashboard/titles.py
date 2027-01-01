@@ -237,6 +237,13 @@ TITLES: dict[str, dict[str, str]] = {
         "net_return_month_cash": "Kasresultaat",
         "net_return_month_stored": "Opgeslagen waarde",
         "net_return_month_total": "Totaal incl. opgeslagen waarde",
+        "net_return_year_cash": "Kasresultaat",
+        "net_return_year_stored": "Opgeslagen waarde",
+        "net_return_year_total": "Totaal incl. opgeslagen waarde",
+        "net_return_year_sentence": (
+            "Jaartotaal van de afgesloten dagen plus de lopende dag, uit "
+            "dezelfde bron als de kaart Nettorendement vandaag."
+        ),
         "net_return_no_figures": "nog geen gemeten cijfers",
         "card_battery_return_wear": "Batterijrendement en slijtage",
         "bw_recovered": "Terugverdiend",
@@ -568,6 +575,13 @@ TITLES: dict[str, dict[str, str]] = {
         "net_return_month_cash": "Cash result",
         "net_return_month_stored": "Stored value",
         "net_return_month_total": "Total incl. stored value",
+        "net_return_year_cash": "Cash result",
+        "net_return_year_stored": "Stored value",
+        "net_return_year_total": "Total incl. stored value",
+        "net_return_year_sentence": (
+            "Year total of the sealed days plus the running day, from the same "
+            "source as the Net return today card."
+        ),
         "net_return_no_figures": "no measured figures yet",
         "card_battery_return_wear": "Battery return and wear",
         "bw_recovered": "Recovered",

@@ -62,10 +62,10 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5542: comparison card with three columns.
 #: Updated for #5543: six figures as one two-column table per period.
 #: Updated for #5544: net-return card in plain Dutch (labels, euros, dates).
-#: Updated for #5545: day/month net-return cards, year statistic card.
+#: Updated for #5545 and #5622: day, month and year net-return cards.
 #: Updated for #5546: battery return and wear as a Dutch markdown card.
 #: Updated for #5547: missing finance days line next to the six-figure card.
-FULL_HASH = "d2a123c76d7a770d6c402d38716cfdfd1ddf804a759a79671fe0d7afbfcf2f3f"
+FULL_HASH = "03c11b11e8a98e53b4b0578b47f62a59cc612c2a10b95b3f74ccde0c93ad1c20"
 
 
 class _Entry:
@@ -181,7 +181,6 @@ def test_system_status_is_resolved_like_any_key():
 
 def test_statistic_cards_carry_a_period():
     stats = [c for c in _cards(_build(FULL)) if c["type"] == "statistic"]
-    assert stats
     assert all(c["period"] for c in stats)
 
 
@@ -1313,25 +1312,87 @@ def test_net_return_cards_render_nl_and_en():
         assert "\u20ac 1.50 (provisional)" in text
 
 
-def test_financial_view_has_one_day_net_return_card_and_one_year_statistic_card():
+YEAR = "sensor.reg_ng_net_return_year"
+
+
+def test_financial_view_has_day_and_year_markdown_cards_and_no_statistic_card():
     config = build_dashboard(FULL, registry_resolver(_all_present(), ENTRY_ID), "nl")
     cards = _view_cards(config, "financial")
-    stats = [c for c in cards if c.get("type") == "statistic"]
-    assert len(stats) == 1
-    assert stats[0]["period"]["calendar"]["period"] == "year"
-    assert stats[0]["entity"] == "sensor.reg_ng_net_return_year"
-    assert stats[0]["name"] == "Nettorendement dit jaar"
+    assert not [c for c in cards if c.get("type") == "statistic"]
     day = [
         c
         for c in cards
         if c.get("content", "").startswith("**Nettorendement vandaag**")
     ]
-    assert len(day) == 1
+    year = [
+        c
+        for c in cards
+        if c.get("content", "").startswith("**Nettorendement dit jaar**")
+    ]
+    assert len(day) == 1 and len(year) == 1
     assert "net_return_today_sentence" not in str(day)
+    for attr in _ATTRS:
+        assert f"state_attr('{YEAR}', '{attr}')" in year[0]["content"]
 
 
-def test_year_net_return_card_is_omitted_without_the_entity_and_titled_per_language():
-    from custom_components.alpha_ems_manager.dashboard.generator import _statistic
+@pytest.mark.parametrize(
+    ("language", "title", "amount"),
+    [
+        ("nl", "Nettorendement dit jaar", "-\u20ac 1,57"),
+        ("en", "Net return this year", "-\u20ac 1.57"),
+    ],
+)
+def test_year_net_return_card_shows_full_title_and_euro_notation(
+    language, title, amount
+):
+    card = _net_return_card(language, "year")
+    assert card["type"] == "markdown"
+    attrs = {
+        YEAR: {
+            "cash_result_eur": -1.57,
+            "soc_revaluation_eur": 0.0,
+            "net_incl_stored_value_eur": -1.57,
+            "incomplete_minutes": 0,
+        }
+    }
+    text = _render(card["content"], {}, attrs)
+    assert text.startswith(f"**{title}**")
+    assert amount in text
+    assert "EUR" not in text
+
+
+def test_year_and_day_cards_show_the_same_amount_for_equal_attributes():
+    values = {
+        "cash_result_eur": -1.55,
+        "soc_revaluation_eur": 0.0,
+        "net_incl_stored_value_eur": -1.55,
+        "incomplete_minutes": 0,
+    }
+    for language in ("nl", "en"):
+        day = _render(_net_return_card(language, "today")["content"], {}, {DAY: values})
+        year = _render(
+            _net_return_card(language, "year")["content"], {}, {YEAR: values}
+        )
+        day_lines = [ln.split(": ", 1)[1] for ln in day.splitlines() if ": " in ln][:3]
+        year_lines = [ln.split(": ", 1)[1] for ln in year.splitlines() if ": " in ln][
+            :3
+        ]
+        assert day_lines == year_lines
+        assert all(
+            line.startswith("-\u20ac 1.55")
+            or line.startswith("-\u20ac 1,55")
+            or line.startswith("\u20ac 0")
+            for line in year_lines
+        )
+    # the card names where the year figure comes from
+    from custom_components.alpha_ems_manager.dashboard.titles import TITLES
+
+    for language in ("nl", "en"):
+        sentence = TITLES[language]["net_return_year_sentence"]
+        assert sentence in _net_return_card(language, "year")["content"]
+
+
+def test_year_net_return_card_is_omitted_without_the_entity():
     from custom_components.alpha_ems_manager.dashboard.titles import TITLES
 
     assert TITLES["nl"]["card_net_return_year"] == "Nettorendement dit jaar"
@@ -1339,10 +1400,17 @@ def test_year_net_return_card_is_omitted_without_the_entity_and_titled_per_langu
     present = [
         x for x in _all_present() if not x.unique_id.endswith("ng_net_return_year")
     ]
+    full = _view_cards(
+        build_dashboard(FULL, registry_resolver(_all_present(), ENTRY_ID), "en"),
+        "financial",
+    )
     config = build_dashboard(FULL, registry_resolver(present, ENTRY_ID), "en")
     cards = _view_cards(config, "financial")
     assert not [c for c in cards if c.get("type") == "statistic"]
-    assert _statistic(None, "x", "year", "change") is None
+    assert not [
+        c for c in cards if c.get("content", "").startswith("**Net return this year**")
+    ]
+    assert len(cards) == len(full) - 1
 
 
 def test_net_return_today_english_sentence_exists():

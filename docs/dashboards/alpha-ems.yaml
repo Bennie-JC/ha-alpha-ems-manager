@@ -815,13 +815,36 @@ views:
         ~ '' (provisional)'') if (v is number and v is not boolean) else ''–'' }}'
   - type: grid
     cards:
-    - type: statistic
-      entity: sensor.alpha_ems_net_return_this_year
-      name: Net return this year
-      period:
-        calendar:
-          period: year
-      stat_type: change
+    - type: markdown
+      content: '**Net return this year**
+
+
+        {% set v = state_attr(''sensor.alpha_ems_net_return_this_year'', ''cash_result_eur'')
+        %}{% set m = state_attr(''sensor.alpha_ems_net_return_this_year'', ''incomplete_minutes'')
+        %}Cash result: {{ (''– no measured figures yet'' if (v == 0 and m is number
+        and m > 0) else (((''-'' if v|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(v|abs))
+        if (v is number and v is not boolean) else v) ~ '' (provisional)'') if (v
+        is number and v is not boolean) else ''–'' }}
+
+
+        {% set v = state_attr(''sensor.alpha_ems_net_return_this_year'', ''soc_revaluation_eur'')
+        %}{% set m = state_attr(''sensor.alpha_ems_net_return_this_year'', ''incomplete_minutes'')
+        %}Stored value: {{ (''– no measured figures yet'' if (v == 0 and m is number
+        and m > 0) else (((''-'' if v|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(v|abs))
+        if (v is number and v is not boolean) else v) ~ '' (provisional)'') if (v
+        is number and v is not boolean) else ''–'' }}
+
+
+        {% set v = state_attr(''sensor.alpha_ems_net_return_this_year'', ''net_incl_stored_value_eur'')
+        %}{% set m = state_attr(''sensor.alpha_ems_net_return_this_year'', ''incomplete_minutes'')
+        %}Total incl. stored value: {{ (''– no measured figures yet'' if (v == 0 and
+        m is number and m > 0) else (((''-'' if v|round(2) < 0 else '''') ~ ''€ ''
+        ~ ''{:,.2f}''.format(v|abs)) if (v is number and v is not boolean) else v)
+        ~ '' (provisional)'') if (v is number and v is not boolean) else ''–'' }}
+
+
+        Year total of the sealed days plus the running day, from the same source as
+        the Net return today card.'
   - type: grid
     cards:
     - type: markdown

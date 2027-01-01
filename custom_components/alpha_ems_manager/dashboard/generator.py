@@ -1759,6 +1759,23 @@ def _net_return_today_card(entity: str | None, t: TitleLookup) -> dict[str, Any]
     )
 
 
+def _net_return_year_card(entity: str | None, t: TitleLookup) -> dict[str, Any] | None:
+    """Net return of the open year: a markdown card, not a truncating tile.
+
+    Reads the attributes of the year sensor like the day and month cards (euro
+    notation, full title), so the amounts share one source and one format.
+    """
+    return _net_return_card(
+        entity,
+        t,
+        "card_net_return_year",
+        "net_return_year_cash",
+        "net_return_year_stored",
+        "net_return_year_total",
+        "net_return_year_sentence",
+    )
+
+
 def _net_return_month_card(entity: str | None, t: TitleLookup) -> dict[str, Any] | None:
     """Net return of the open month (no cost sentence: it says 'today')."""
     return _net_return_card(
@@ -1769,21 +1786,6 @@ def _net_return_month_card(entity: str | None, t: TitleLookup) -> dict[str, Any]
         "net_return_month_stored",
         "net_return_month_total",
     )
-
-
-def _statistic(
-    entity: str | None, name: str, period: str, stat_type: str
-) -> dict[str, Any] | None:
-    if entity is None:
-        return None
-    # ``period`` is mandatory for the frontend; never emit the card without it.
-    return {
-        "type": "statistic",
-        "entity": entity,
-        "name": name,
-        "period": {"calendar": {"period": period}},
-        "stat_type": stat_type,
-    }
 
 
 def _history(ids: list[str], title: str, hours: int = 24) -> dict[str, Any] | None:
@@ -2083,12 +2085,7 @@ def build_dashboard(
     financial = [
         _net_return_today_card(e(const.SENSOR_NG_NET_RETURN_TODAY), t),
         _net_return_month_card(e(const.SENSOR_NG_NET_RETURN_MONTH), t),
-        _statistic(
-            e(const.SENSOR_NG_NET_RETURN_YEAR),
-            t("card_net_return_year"),
-            "year",
-            "change",
-        ),
+        _net_return_year_card(e(const.SENSOR_NG_NET_RETURN_YEAR), t),
     ]
     payback_rows = [
         _fill(

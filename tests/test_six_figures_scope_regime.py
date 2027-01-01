@@ -121,7 +121,7 @@ def test_today_keeps_using_published_regime() -> None:
 
 
 def _prov(regime: str | None = POST) -> dict:
-    values = {n: -1.55 for n in ("bill_saving_eur", "net_return_eur")}
+    values = dict.fromkeys(("bill_saving_eur", "net_return_eur"), -1.55)
     return {"regime": regime, "values": values, "incomplete_minutes": 3}
 
 
