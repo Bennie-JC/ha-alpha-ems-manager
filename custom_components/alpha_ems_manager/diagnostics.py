@@ -4905,6 +4905,12 @@ def _quarter_cost_terms(quarters: Any) -> dict[str, Any] | None:
         by_source[key]["cost_eur"] += q_cost
     for bucket in by_source.values():
         bucket["cost_eur"] = round(bucket["cost_eur"], 4)
+    # Per-bucket rounding must not break the sum identity with the rounded
+    # total: put the (sub-0.0002) residual on the bucket with most quarters.
+    residual = round(cost, 4) - sum(b["cost_eur"] for b in by_source.values())
+    if used and residual:
+        main = max(by_source.values(), key=lambda b: b["quarters"])
+        main["cost_eur"] = round(main["cost_eur"] + residual, 4)
     return {
         "used": used,
         "missing_net": missing_net,
@@ -5000,9 +5006,14 @@ def _cash_saving_reproduction_block(
                 "quarters_used": used,
                 "quarters_expected": CASH_SAVING_QUARTERS_EXPECTED,
                 "reason": reason,
-                "quarters_by_net_source": None if terms is None else terms["by_source"],
+                # Only on a day with a strict cost: the split explains that cost.
+                "quarters_by_net_source": (
+                    terms["by_source"] if terms is not None and reason is None else None
+                ),
                 "price_estimated_quarters": (
-                    None if terms is None else terms["price_estimated"]
+                    terms["price_estimated"]
+                    if terms is not None and reason is None
+                    else None
                 ),
                 "gap_quarters": None,
                 "gap_quarters_reason": "no_gap_marker_in_quarter_rows",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from types import SimpleNamespace
 from typing import Any
 
@@ -202,3 +203,60 @@ def test_new_fields_null_without_quarter_history_or_store() -> None:
     rows = [encode_row(FinanceDay(date=DAY, cash_saving_eur=1.0))]
     day = diag._cash_saving_reproduction_block(coord, {"rows": rows})["days"][0]
     assert day["partial_quarters_used"] is None
+
+
+def test_bucket_costs_sum_to_quarter_cost_with_awkward_prices() -> None:
+    # Seeded awkward values: per-bucket rounding alone breaks the identity.
+    rng = random.Random(1)
+    q = [
+        {
+            "grid_net_kwh": rng.uniform(-1, 1),
+            "price": rng.uniform(0.05, 0.4),
+            "export_price_eur_kwh": rng.uniform(0, 0.15),
+            "grid_net_source": ["p1_integral", "sample_mean", None][i % 3],
+        }
+        for i in range(96)
+    ]
+    day = _block(q, **_fields(q))["days"][0]
+    total = sum(v["cost_eur"] for v in day["quarters_by_net_source"].values())
+    assert abs(total - day["quarter_cash_cost_eur"]) < 1e-9
+    assert sum(v["quarters"] for v in day["quarters_by_net_source"].values()) == 96
+
+
+def test_complete_day_partial_equals_strict() -> None:
+    q = _quarters()
+    day = _block(q, **_fields(q))["days"][0]
+    assert day["quarters_missing_net"] == 0
+    assert day["quarters_missing_price"] == 0
+    assert day["partial_quarters_used"] == day["quarters_used"] == 96
+    assert day["partial_quarter_cash_cost_eur"] == day["quarter_cash_cost_eur"]
+
+
+def test_missing_price_counted_apart_from_missing_net() -> None:
+    q = _quarters()
+    fields = _fields(q)
+    q[0]["price"] = None
+    q[1]["export_price_eur_kwh"] = None
+    q[2]["grid_net_kwh"] = None
+    day = _block(q, **fields)["days"][0]
+    assert day["quarters_missing_net"] == 1
+    assert day["quarters_missing_price"] == 2
+    assert day["partial_quarters_used"] == 93
+
+
+@pytest.mark.parametrize("breakage", ["net", "price", "few"])
+def test_split_is_null_on_day_without_strict_cost(breakage) -> None:
+    q = _quarters()
+    fields = _fields(q)
+    q[3]["price_estimated"] = True
+    if breakage == "net":
+        q[4]["grid_net_kwh"] = None
+    elif breakage == "price":
+        q[0]["price"] = None
+    else:
+        q = q[:10]
+    day = _block(q, **fields)["days"][0]
+    assert day["reason"]
+    assert day["quarters_by_net_source"] is None
+    assert day["price_estimated_quarters"] is None
+    assert day["partial_quarters_used"] is not None
