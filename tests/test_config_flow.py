@@ -277,8 +277,12 @@ async def test_a_complete_detection_skips_the_missing_step(
         set_profile_provider(None)
 
 
-async def test_the_wizard_confirms_supplier_terms_once(hass: HomeAssistant) -> None:
+async def test_the_wizard_confirms_supplier_terms_once(
+    hass: HomeAssistant, freezer
+) -> None:
     """The terms step lists the four terms; confirming stores the options keys."""
+    # Fixed clock: the bundled 2027 terms are confirmed, the 2026 ones are not.
+    freezer.move_to("2026-12-15 12:00:00+00:00")
     from custom_components.alpha_ems_manager.ems.tariffs.terms import UserTerms
     from custom_components.alpha_ems_manager.setup_profile import (
         InstallationProfile as WizardProfile,
