@@ -999,7 +999,41 @@ def _six_legend(
         + f"'.replace('{{label}}', names.get(c[{prefix_len}:], c[{prefix_len}:])) }}}}_"
         + "{% endif %}{% endfor %}"
     )
+    parts.append(_six_gap_lines(entity, t, figures, scopes))
     return "".join(parts)
+
+
+def _six_gap_lines(
+    entity: str, t: TitleLookup, figures: tuple[str, ...], scopes: tuple[str, ...]
+) -> str:
+    """One plain-language line per figure with left-out days (dd-mm range).
+
+    The range spans the scopes of the table: earliest first day to latest last
+    day, read from ``<scope>_<figure>_missing_first`` / ``_missing_last``.
+    No field name is shown: the input is named by ``six_gap_input_<figure>``.
+    """
+    template = t("six_gap_line")
+    out = []
+    for figure in figures:
+        firsts = ", ".join(
+            f"state_attr('{entity}', '{s}_{figure}_missing_first')" for s in scopes
+        )
+        lasts = ", ".join(
+            f"state_attr('{entity}', '{s}_{figure}_missing_last')" for s in scopes
+        )
+        text = (
+            template.replace("{input}", t(f"six_gap_input_{figure}"))
+            .replace("{first}", "' ~ f[8:10] ~ '-' ~ f[5:7] ~ '")
+            .replace("{last}", "' ~ l[8:10] ~ '-' ~ l[5:7] ~ '")
+        )
+        out.append(
+            "{% set f = [" + firsts + "] | select('string') | sort | first "
+            "| default('') %}"
+            "{% set l = [" + lasts + "] | select('string') | sort | last "
+            "| default('') %}"
+            "{% if f and l %}\n\n_{{ '" + text + "' }}_{% endif %}"
+        )
+    return "".join(out)
 
 
 def _six_head(entity: str, scope: str, title: str, regimes: str = "") -> str:
