@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -12,6 +12,7 @@ from custom_components.alpha_ems_manager import ems_runner as r
 from custom_components.alpha_ems_manager.const import (
     BOILER_AMBIENT_C,
     BOILER_HEATUP_BANDS_KEY,
+    BOILER_LOSS_PER_STEP,
     CONF_BOILER_PLANNING_ENABLED,
     CONF_BOILER_POWER_MAX_KW,
     CONF_BOILER_T_MAX_C,
@@ -30,6 +31,10 @@ from custom_components.alpha_ems_manager.ems.forecast.boiler_thermal import (
     BAND_COP_MAX,
     BAND_COP_MIN,
     band_cop,
+)
+from custom_components.alpha_ems_manager.ems.forecast.thermal import (
+    DEFAULT_COP_HEATING,
+    cop_heating,
 )
 
 NOW = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
@@ -100,18 +105,43 @@ def test_ambient_helper_uses_a_valid_value() -> None:
     assert r.boiler_ambient_c(_coord(ambient=21)) == 21.0
 
 
-def test_ambient_reaches_every_runner_site() -> None:
-    """t_amb_c, the standing-loss term of the draw and the legionella share."""
+def _due_coord(ambient):
+    coord = _coord(ambient=ambient)
+    coord.legionella_tracker.last_cycle = NOW - timedelta(days=7) + timedelta(hours=12)
+    coord.config = SimpleNamespace(boiler_kwh_day_override=5.0)
+    return coord
+
+
+def test_ambient_reaches_t_amb_c_in_the_inputs() -> None:
     cold, warm = _inputs(_coord(ambient=5.0)), _inputs(_coord(ambient=25.0))
     assert set(cold.t_amb_c) == {5.0} and set(warm.t_amb_c) == {25.0}
-    cold_c, warm_c = _coord(ambient=5.0), _coord(ambient=25.0)
-    for c in (cold_c, warm_c):
-        c.config = SimpleNamespace(boiler_kwh_day_override=5.0)
-    cold_d = r._boiler_draw_detail(cold_c, 40, 60, 200, NOW)
-    warm_d = r._boiler_draw_detail(warm_c, 40, 60, 200, NOW)
-    assert cold_d.source == "override"
-    assert cold_d.loss_th_day > warm_d.loss_th_day  # warmer ambient: less loss
-    assert r.boiler_ambient_c(_coord(ambient=25.0)) == 25.0
+
+
+def test_ambient_reaches_the_draw_detail_cop_and_standing_loss() -> None:
+    cold = r._boiler_draw_detail(_due_coord(5.0), 40, 60, 200, NOW)
+    warm = r._boiler_draw_detail(_due_coord(25.0), 40, 60, 200, NOW)
+    assert cold.source == "override"
+    # reference COP site (cop_heating at the ambient) and standing-loss site
+    assert cold.factor == pytest.approx(cop_heating(5.0, DEFAULT_COP_HEATING))
+    assert warm.factor == pytest.approx(cop_heating(25.0, DEFAULT_COP_HEATING))
+    assert cold.loss_th_day > warm.loss_th_day  # warmer ambient: less loss
+    mid = (40 + 60) / 2
+    assert warm.loss_th_day == pytest.approx(
+        BOILER_LOSS_PER_STEP * (mid - 25.0) * 200 * WATER_KWH_PER_L_K * 96
+    )
+
+
+def test_ambient_reaches_the_legionella_expected_share() -> None:
+    cold = r.boiler_from_options(_due_coord(5.0), OPTIONS, 48, now=NOW)
+    warm = r.boiler_from_options(_due_coord(25.0), OPTIONS, 48, now=NOW)
+    assert cold is not None and warm is not None
+    cold_kwh = sum(cold.legionella_expected_kwh)
+    warm_kwh = sum(warm.legionella_expected_kwh)
+    assert cold_kwh > 0
+    extra = r.legionella_extra_kwh(_due_coord(5.0))
+    assert cold_kwh == pytest.approx(extra * cop_heating(5.0, DEFAULT_COP_HEATING))
+    assert warm_kwh == pytest.approx(extra * cop_heating(25.0, DEFAULT_COP_HEATING))
+    assert warm_kwh > cold_kwh
 
 
 def test_warmer_ambient_lowers_the_step_standing_loss() -> None:
@@ -188,3 +218,16 @@ def test_cop_by_step_drives_the_lp_and_is_bounded() -> None:
     assert hot > cool
     with pytest.raises(ValueError, match="cop_by_step"):
         _load(inp, cop_by_step=(3.0,) * (N - 1))
+
+
+def test_hotter_tank_band_gives_a_lower_cop_through_the_runner() -> None:
+    cap = 200 * WATER_KWH_PER_L_K
+    bands = _bands(cap / 3.0, cap / 2.0)  # low band cheaper per K than high
+    cool = dict(OPTIONS, **{CONF_BOILER_T_MIN_C: 30, CONF_BOILER_T_MAX_C: 50})
+    hot = dict(OPTIONS, **{CONF_BOILER_T_MIN_C: 55, CONF_BOILER_T_MAX_C: 65})
+    a = r.boiler_from_options(_coord(bands=bands), cool, N, now=NOW)
+    b = r.boiler_from_options(_coord(bands=bands), hot, N, now=NOW)
+    assert a is not None and b is not None
+    assert a.cop_by_step[0] == pytest.approx(3.0)
+    assert b.cop_by_step[0] == pytest.approx(2.0)
+    assert b.cop_by_step[0] < a.cop_by_step[0]
