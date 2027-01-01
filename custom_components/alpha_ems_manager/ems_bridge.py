@@ -197,6 +197,9 @@ class BoilerInputs:
     legionella_expected_kwh: tuple[float, ...] = ()
     # Where the expected cycle energy comes from: "learned" or "default".
     legionella_expected_source: str | None = None
+    # A legionella run is open: the planner releases the upper band for the
+    # first ``BOILER_LEGIONELLA_RELEASE_STEPS`` steps. 0 = normal band.
+    band_release_steps: int = 0
 
 
 @dataclass(frozen=True)
@@ -1372,6 +1375,7 @@ def _boiler_load(boiler: BoilerInputs | None, steps: int) -> BoilerBufferLoad | 
             ),
             heat_kwh_el_per_k=boiler.heat_kwh_el_per_k,
             element_steps=element_steps,
+            band_release_steps=min(max(int(boiler.band_release_steps), 0), steps),
             **extra,
         )
     except ValueError:

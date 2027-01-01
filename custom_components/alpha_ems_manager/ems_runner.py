@@ -1152,6 +1152,10 @@ def boiler_draw_profile_summary() -> dict[str, Any]:
     return dict(_last_draw_summary) if _last_draw_summary else {"source": None}
 
 
+#: Plan steps (2 h) with the upper band released while a legionella run is open.
+BOILER_LEGIONELLA_RELEASE_STEPS = 8
+
+
 def _boiler_build(
     coordinator: Any,
     options: Mapping[str, Any],
@@ -1292,6 +1296,11 @@ def _boiler_build(
         legionella_expected_kwh=tuple(expected) if len(due_steps) > 0 else (),
         legionella_expected_source=(
             "default" if learned_legionella_kwh(coordinator) is None else "learned"
+        ),
+        band_release_steps=(
+            min(BOILER_LEGIONELLA_RELEASE_STEPS, horizon_steps)
+            if _tracker(coordinator).run_open is True
+            else 0
         ),
     )
 
