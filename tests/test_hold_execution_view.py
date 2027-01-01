@@ -16,6 +16,7 @@ from custom_components.alpha_ems_manager import diagnostics as diagnostics_modul
 from custom_components.alpha_ems_manager.const import (
     HOLD_NOT_EXECUTABLE,
     HOLD_NOT_EXECUTED_NO_BENEFIT,
+    HOLD_NOT_EXECUTED_WRITE_BUDGET,
 )
 from custom_components.alpha_ems_manager.diagnostics import (
     async_get_config_entry_diagnostics,
@@ -73,6 +74,10 @@ def test_skip_and_load_only_is_no_deviation() -> None:
     }
     assert _view(NO_BENEFIT, discharge=900.0)["hold_deviation"] is False
     assert _view(NO_BENEFIT)["hold_skip_reason"] == HOLD_NOT_EXECUTED_NO_BENEFIT
+    budget = _view(_decision("hold", HOLD_NOT_EXECUTED_WRITE_BUDGET), discharge=900.0)
+    assert budget["hold_deliberately_not_executed"] is True
+    assert budget["hold_deviation"] is False
+    assert budget["hold_skip_reason"] == HOLD_NOT_EXECUTED_WRITE_BUDGET
 
 
 def test_skip_with_discharge_above_load_is_a_deviation() -> None:

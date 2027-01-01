@@ -127,13 +127,14 @@ def test_net_return_after_wear_is_savings_minus_wear_without_a_plan():
     assert attrs["unavailable_reason"] is None
     # ``<scope>_regimes`` lists (at most two regime names) are intentional since
     # a0a1ff7 (#5013) and are allowed the same way as in test_six_figures_publish.
-    # ``missing_days`` (a capped list of dates, #5547) feeds the missing-days card.
+    # ``missing_days`` and ``unfigured_days`` (capped date lists, #5547) feed the
+    # missing-days card.
     assert not [
         k
         for k, v in attrs.items()
         if isinstance(v, (dict, list))
         and not k.endswith("_regimes")
-        and k != "missing_days"
+        and k not in ("missing_days", "unfigured_days")
     ]
 
 
@@ -1690,6 +1691,27 @@ def test_payback_boiler_and_heat_pump_are_enum_without_a_source():
         assert attrs["unavailable_reason"] == "no_realised_source"
         assert attrs["unavailable_reason_text"]
         assert attrs["status"] == "not_applicable_shadow"
+
+
+@pytest.mark.parametrize(
+    ("permit", "expected"),
+    [(True, "active"), (False, "shadow"), (None, "shadow")],
+)
+def test_payback_boiler_control_state_follows_the_boiler_permit(permit, expected):
+    coordinator = _shadow_coordinator()
+    options = {} if permit is None else {"permit_boiler": permit}
+    coordinator.entry = SimpleNamespace(data={}, options=options)
+    descriptions = {d.key: d for d in _payback_descriptions(coordinator)}
+    boiler = descriptions["payback_boiler"].attributes_fn(coordinator)
+    assert boiler["control_state"] == expected
+    # The state key is unchanged, whatever the permit says.
+    assert descriptions["payback_boiler"].value_fn(coordinator) == (
+        "not_applicable_shadow"
+    )
+    # The heat pump has no permit key, so no control line.
+    assert "control_state" not in descriptions["payback_heat_pump"].attributes_fn(
+        coordinator
+    )
 
 
 def test_payback_translations_carry_the_shadow_state_in_en_and_nl():

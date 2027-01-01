@@ -47,12 +47,20 @@ REJECTION_REASONS = (
 #: Fewest quarters, on a 96-quarter day, that LP and realised load must both
 #: cover before an alignment day counts (a restart gap may drop the rest).
 ALIGNMENT_MIN_COVERAGE_QUARTERS = 88
+#: The same bound with ``tolerate_role_gaps`` on: 75 percent of a 96-quarter
+#: day. Plan and actual are summed over the same quarters, so the ratio stays fair.
+TOLERANT_ALIGNMENT_MIN_COVERAGE_QUARTERS = 72
 _ALIGNMENT_REFERENCE_QUARTERS = 96
 
 
-def min_quarters_for_day(full: int) -> int:
+def min_quarters_for_day(full: int, tolerant: bool = False) -> int:
     """Fewest covered quarters for a day of ``full`` quarters (92/96/100)."""
-    needed = -(-full * ALIGNMENT_MIN_COVERAGE_QUARTERS // _ALIGNMENT_REFERENCE_QUARTERS)
+    base = (
+        TOLERANT_ALIGNMENT_MIN_COVERAGE_QUARTERS
+        if tolerant
+        else ALIGNMENT_MIN_COVERAGE_QUARTERS
+    )
+    needed = -(-full * base // _ALIGNMENT_REFERENCE_QUARTERS)
     return max(1, min(full, needed))
 
 

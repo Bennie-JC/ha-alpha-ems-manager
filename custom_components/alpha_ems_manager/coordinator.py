@@ -120,7 +120,9 @@ from .backup_reserve import (
     FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
     FINANCIAL_LAST_SLOT_MIN_QUARTERS,
     FINANCIAL_MAX_RAISE_S,
+    FINANCIAL_MAX_WRITES_PER_DAY,
     FINANCIAL_RELEASE_MIN_BENEFIT_EUR,
+    FINANCIAL_RESTORE_RESERVED_WRITES,
     GUARD_INVERTER,
     KIND_FINANCIAL,
     KIND_FINANCIAL_END,
@@ -511,6 +513,7 @@ from .const import (
     GRID_PHASE_VOLTAGE_V,
     HOLD_MARGIN_MAX_PP,
     HOLD_NOT_EXECUTED_NO_BENEFIT,
+    HOLD_NOT_EXECUTED_WRITE_BUDGET,
     HOLD_REASON_LOAD_ABOVE_FORECAST,
     HOLD_REASON_QUARTER_SATISFIED,
     HOLD_REASON_RATE_BELOW_RESOLUTION,
@@ -913,6 +916,10 @@ from .ems.insight.reserve_raise import ReserveRaiseState
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.surplus_export_missed import settle_surplus_export
 from .ems.insight.wear_exposure import WearExposureState
+from .ems.insight.write_budget_shadow import (
+    OUTCOME_FINANCIAL_WRITE,
+    evaluate_write_budget_shadow,
+)
 from .ems.optimizer.params import (
     PARAM_GRID_CHARGE_MARGIN,
     PARAM_MIN_TRADE_GAIN,
@@ -2798,7 +2805,9 @@ class SourceConfig:
     terminal_outlook_net_load: bool = False
     #: Day-type shadow for the terminal outlook (default off; nothing reads it yet).
     terminal_daytype_shadow: bool = False
-    #: Tolerate role gaps (default off; nothing reads it yet).
+    #: Tolerate role gaps (default off): fills up to 4 missing airco or boiler role
+    #: quarters per day for the heating-fit base load and lowers the double-count
+    #: coverage minimum (``TOLERANT_ALIGNMENT_MIN_COVERAGE_QUARTERS``).
     tolerate_role_gaps: bool = False
     financial_hold_hysteresis: bool = True
     #: Count the grid-charge margin once in the LP (default off).
@@ -4091,6 +4100,16 @@ def _finite_number(value: Any) -> bool:
     )
 
 
+_WRITE_BUDGET_SHADOW_MAX_RECORDS = 48
+_WRITE_BUDGET_SHADOW_DAYS = 3
+
+
+def _real_worthy(writer: Any) -> bool | None:
+    """The real gate's worthy verdict of this round, ``None`` when not a bool."""
+    value = getattr(writer, "last_slot_worthy", None)
+    return value if isinstance(value, bool) else None
+
+
 def _holding_values(coordinator: Any) -> tuple[Any, Any]:
     """The old (per-quarter cap summed) and corrected (one budget) hold values."""
     held = getattr(coordinator, "holding_benefit", None)
@@ -4198,6 +4217,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     decision_day_store: Any = None
     learning_journal_store: Any = None
     hold_gate_comparison_store: Any = None
+    write_budget_shadow_store: Any = None
     boiler_plan_error_store: Any = None
     purchase_value_store: Any = None
 
@@ -4493,6 +4513,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.holding_benefit: dict[str, Any] | None = None
         # Shadow of the last-slot worthy rule with the hold value (display only).
         self.hold_value_shadow: dict[str, Any] | None = None
+        # Latest write-budget shadow result per local day (memory only) and
+        # the capped decision records it is computed from.
+        self.write_budget_shadow_days: dict[str, dict[str, Any]] = {}
+        self._write_budget_shadow_records: dict[str, list[dict[str, Any]]] = {}
         # Write-budget feasibility of the planned holds (shadow, memory only).
         self.write_feasibility_shadow: dict[str, Any] | None = None
         self._insight_day: date | None = None
@@ -5792,7 +5816,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._hold_not_executed_record = HoldExecutionRecord(
                 quarter_start=str(iso_utc(quarter_floor(now))),
                 decision=DECISION_MODEL_SELF_CONSUME,
-                reason=HOLD_NOT_EXECUTED_NO_BENEFIT,
+                reason=(
+                    HOLD_NOT_EXECUTED_WRITE_BUDGET
+                    if gate_refused
+                    else HOLD_NOT_EXECUTED_NO_BENEFIT
+                ),
                 window_end=str(iso_utc(until)),
             )
         if gate_refused:
@@ -5813,6 +5841,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 hgc.OUTCOME_REFUSED,
                 _refusal,
                 hold_level_pct=float(target),
+                worthy_real=_real_worthy(writer),
+                writer=writer,
             )
             writer.note_hold_skip(
                 _refusal,
@@ -5856,6 +5886,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 hgc.OUTCOME_WRITTEN if skip is None else hgc.OUTCOME_SKIPPED,
                 skip,
                 hold_level_pct=float(target),
+                worthy_real=_real_worthy(writer),
+                writer=writer,
             )
             if skip is not None:
                 loss_eur = (
@@ -5896,6 +5928,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 hgc.OUTCOME_NO_WRITE_NEEDED,
                 None,
                 hold_level_pct=float(target),
+                worthy_real=_real_worthy(writer),
+                writer=writer,
             )
         # The 12 h cap counts from the start of the continuous raise, not from
         # every round, and a spent cap holds until the plan stops holding.
@@ -6808,6 +6842,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await hold_gate_store.async_flush()
             except Exception:
                 _LOGGER.exception("Hold gate comparison could not be flushed to disk")
+        shadow_budget_store = getattr(self, "write_budget_shadow_store", None)
+        if shadow_budget_store is not None:
+            try:
+                await shadow_budget_store.async_flush()
+            except Exception:
+                _LOGGER.exception("Write budget shadow could not be flushed to disk")
         plan_error_store = getattr(self, "boiler_plan_error_store", None)
         if plan_error_store is not None:
             try:
@@ -7785,6 +7825,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         outcome: str | None = None,
         reason: str | None = None,
         hold_level_pct: float | None = None,
+        worthy_real: bool | None = None,
+        writer: Any = None,
     ) -> None:
         """Record this gate decision under the old and the new value rule.
 
@@ -7792,7 +7834,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         A refused or no-write row repeating the newest row of the day (same
         window, outcome and reason) is not added again and leaves
         ``_hold_gate_open`` alone.
+
+        The write-budget shadow (memory only, read only) runs first, whether or
+        not the comparison store exists.
         """
+        try:
+            self._note_write_budget_shadow(
+                now,
+                until,
+                plan_benefit,
+                window_ok,
+                protects,
+                outcome,
+                reason,
+                writer,
+            )
+        except Exception:  # a shadow record must never break the gate
+            _LOGGER.debug("write budget shadow failed", exc_info=True)
         try:
             store = getattr(self, "hold_gate_comparison_store", None)
             if store is None or not getattr(
@@ -7814,6 +7872,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 outcome=outcome,
                 reason=reason,
                 hold_level_pct=hold_level_pct,
+                worthy_real=worthy_real,
             )
             decision["hysteresis_held"] = bool(getattr(self, "_hysteresis_held", False))
             key = hgc.day_key(now, dt_util.get_default_time_zone())
@@ -7832,6 +7891,71 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             store.schedule_save()
         except Exception:  # a diagnostics record must never break the gate
             _LOGGER.debug("hold gate comparison record failed", exc_info=True)
+
+    def _note_write_budget_shadow(
+        self,
+        now: datetime,
+        until: datetime,
+        plan_benefit: Any,
+        window_ok: bool,
+        protects: bool,
+        outcome: str | None,
+        reason: str | None,
+        writer: Any,
+    ) -> None:
+        """Keep the day's decisions and the evaluator's latest result (shadow)."""
+        key = hgc.day_key(now, dt_util.get_default_time_zone())
+        shadow_store = getattr(self, "write_budget_shadow_store", None)
+        if key not in self._write_budget_shadow_records and shadow_store is not None:
+            # Resume the day's records kept across a restart.
+            self._write_budget_shadow_records[key] = list(
+                shadow_store.days.get(key, [])
+            )
+        records = self._write_budget_shadow_records.setdefault(key, [])
+        records.append(
+            {
+                "start": until.isoformat(),
+                "window": bool(window_ok),
+                "benefit": plan_benefit,
+                "hold_value": _holding_value(self),
+                "protects": bool(protects),
+                "outcome": (
+                    OUTCOME_FINANCIAL_WRITE
+                    if outcome == hgc.OUTCOME_WRITTEN
+                    else outcome
+                ),
+                "skip_reason": reason,
+            }
+        )
+        del records[:-_WRITE_BUDGET_SHADOW_MAX_RECORDS]
+        for old in sorted(self._write_budget_shadow_records)[
+            :-_WRITE_BUDGET_SHADOW_DAYS
+        ]:
+            self._write_budget_shadow_records.pop(old, None)
+            self.write_budget_shadow_days.pop(old, None)
+        if shadow_store is not None:
+            try:
+                shadow_store.days[key] = list(records)
+                shadow_store.schedule_save()
+            except Exception:  # a diagnostics record must never break the gate
+                _LOGGER.debug("write budget shadow save failed", exc_info=True)
+        spent = None
+        counters = getattr(writer, "write_counters", None)
+        if counters is not None:
+            spent = counters(now.date().isoformat())[0]
+        self.write_budget_shadow_days[key] = evaluate_write_budget_shadow(
+            list(records),
+            spent,
+            FINANCIAL_MAX_WRITES_PER_DAY,
+            FINANCIAL_RESTORE_RESERVED_WRITES,
+            FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
+            floor_option_on=bool(
+                getattr(self.config, "financial_raise_min_benefit_floor", False)
+            ),
+            release_option_on=_release_option(self.config),
+            grid_charge_ahead=bool(getattr(writer, "charge_ahead", False)),
+            day_hold_planned=bool(getattr(writer, "day_hold_planned", False)),
+        )
 
     def _runner_holds(self, day: str) -> list[Any]:
         """The runner's stored hold settlements of the local ``day`` (read only)."""
@@ -10930,8 +11054,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """The current quarter decision as displayed (never read by execution).
 
         A hold that is not executed (write gate refused, or worth nothing) is
-        shown as ``self_consume`` with the reason ``hold_not_executed_no_benefit``
-        over its whole window. Every other decision is returned unchanged, and
+        shown as ``self_consume`` with the record's reason
+        (``hold_not_executed_write_budget`` for a gate refusal,
+        ``hold_not_executed_no_benefit`` for a hold worth nothing) over its
+        whole window. Every other decision is returned unchanged, and
         :meth:`current_quarter_decision` itself is never rewritten.
         """
         decision = (
@@ -10950,7 +11076,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return replace(
             decision,
             action="self_consume",
-            reason=HOLD_NOT_EXECUTED_NO_BENEFIT,
+            reason=record.reason,
         )
 
     @callback
@@ -15620,13 +15746,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def reserve_decision_log(self) -> list[dict[str, Any]]:
         """Return every reserve write and decision, oldest first (#3257).
 
-        Writes come from the writer's ``write_log_today`` (no second write log);
+        Writes come from the writer's ``write_history`` (all recent days, no second
+        write log);
         decisions, refusals and not-started charges from the stored list.
         """
         entries: list[dict[str, Any]] = []
         writer = getattr(self, "backup_reserve", None)
         real = getattr(writer, "_real", None)
-        for w in list(getattr(real, "write_log", None) or []):
+        for w in list(getattr(real, "write_history", None) or []):
             entries.append(
                 {
                     "at": w.get("at"),
@@ -23247,10 +23374,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if getattr(self, "_savings_reconciliation_day", None) == iso:
             return
         try:
-            from .ems.insight.self_consumption_saving import reconcile_savings
+            from .ems.insight.self_consumption_saving import (
+                day_saving,
+                reconcile_savings,
+            )
             from .sensor_provider import (
                 SAVINGS_SELF_CONSUMPTION_KEY,
                 finance_day_rows,
+                measured_sealed_days,
                 realised_savings,
                 realised_savings_attributes,
             )
@@ -23261,7 +23392,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return
             attrs = realised_savings_attributes(self, SAVINGS_SELF_CONSUMPTION_KEY)
             value = realised_savings(self, SAVINGS_SELF_CONSUMPTION_KEY).value
-            result = reconcile_savings(value, rows, attrs.get("dates"))
+            window = attrs.get("dates")
+            wanted = {d for d in (window or ()) if isinstance(d, str)}
+            day_savings: dict[str, float] = {}
+            for day in measured_sealed_days(self) or ():
+                day_date = getattr(day, "date", None)
+                if day_date not in wanted:
+                    continue
+                saving, _reason = day_saving(day)
+                if saving is not None:
+                    day_savings[day_date] = saving
+            result = reconcile_savings(value, rows, window, day_savings=day_savings)
             result["checked_on"] = iso
             self._savings_reconciliation = result
             self._savings_reconciliation_day = iso

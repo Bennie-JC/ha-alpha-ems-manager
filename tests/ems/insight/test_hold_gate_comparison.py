@@ -40,8 +40,16 @@ def test_decision_fields_and_driver() -> None:
     d = _decision()
     assert d["old_value_eur"] == 1.0 and d["new_value_eur"] == 0.01
     assert d["threshold_eur"] == 0.02
-    assert d["old"] == {"write": True, "worthy": True}
-    assert d["new"] == {"write": False, "worthy": False}
+    assert d["old"] == {
+        "write": True,
+        "worthy": True,
+        "worthy_hypothetical": True,
+    }
+    assert d["new"] == {
+        "write": False,
+        "worthy": False,
+        "worthy_hypothetical": False,
+    }
     assert d["differs"] is True
     assert d["driver"] == m.DRIVER_OLD
     assert d["reserve_readback_pct"] is None and d["discharge_w_max"] is None
@@ -128,7 +136,7 @@ def test_fold_is_bounded() -> None:
     assert len(rec["recent"]) == m.MAX_DECISIONS_PER_DAY
 
 
-def _sampled(rec, soc=50.0, reserve=40.0, w=1000.0, holding=True, n=1, start=T0):
+def _sampled(rec, soc=40.5, reserve=40.0, w=1000.0, holding=True, n=1, start=T0):
     for i in range(n):
         rec = m.fold_sample(rec, start + timedelta(seconds=i), w, soc, reserve, holding)
     return rec
@@ -140,7 +148,7 @@ def test_samples_fill_the_latest_decision_and_integrate_energy() -> None:
     assert rec["discharge_kwh_hold"] == pytest.approx(1.0, rel=1e-3)
     last = rec["recent"][-1]
     assert last["reserve_readback_pct"] == 40.0
-    assert last["discharge_w_max"] == 1000.0 and last["soc_pct_min"] == 50.0
+    assert last["discharge_w_max"] == 1000.0 and last["soc_pct_min"] == 40.5
 
 
 def test_unknown_samples_stay_none() -> None:
@@ -303,11 +311,11 @@ def _open_day(level=73.0, now=T0):
     return m.fold_decision(m.new_day("2026-03-01"), d)
 
 
-def _feed(rec, start, seconds, reserve, watts=900.0, holding=True):
+def _feed(rec, start, seconds, reserve, watts=900.0, holding=True, soc=50.0):
     """1 s samples from ``start``; the first one only sets the sample clock."""
     for i in range(seconds + 1):
         rec = m.fold_sample(
-            rec, start + timedelta(seconds=i), watts, 50.0, reserve, holding
+            rec, start + timedelta(seconds=i), watts, soc, reserve, holding
         )
     return rec
 
@@ -326,7 +334,7 @@ def test_readback_within_tolerance_unknown_or_in_grace_counts_as_hold() -> None:
     late = T0 + timedelta(seconds=120)
     near = _feed(_open_day(), late, 10, 72.5)
     unknown = _feed(_open_day(), late, 10, None)
-    early = _feed(_open_day(), T0 + timedelta(seconds=5), 10, 40.0)
+    early = _feed(_open_day(), T0 + timedelta(seconds=5), 10, 40.0, soc=40.5)
     for rec in (near, unknown, early):
         assert rec["discharge_kwh_hold"] > 0
         assert rec["discharge_kwh_gap"] == 0.0
@@ -336,7 +344,7 @@ def test_readback_within_tolerance_unknown_or_in_grace_counts_as_hold() -> None:
 
 def test_decision_without_hold_level_counts_as_hold() -> None:
     rec = m.fold_decision(m.new_day("2026-03-01"), _decision())
-    rec = _feed(rec, T0 + timedelta(seconds=300), 10, 40.0)
+    rec = _feed(rec, T0 + timedelta(seconds=300), 10, 40.0, soc=40.5)
     assert rec["discharge_kwh_hold"] > 0 and rec["discharge_kwh_gap"] == 0.0
 
 
@@ -374,12 +382,142 @@ def test_peak_survives_trimming_of_recent() -> None:
 def test_old_record_decodes_with_defaults_and_falls_back_to_day_sum() -> None:
     old = m.new_day("2026-03-01")
     del old["discharge_kwh_gap"], old["discharge_kwh_hold_peak"]
+    del old["discharge_kwh_above_reserve"]
     old["discharge_kwh_hold"] = 0.2
     old["last_sample_ts"] = T0.isoformat()
     day = m.decode_day(json.loads(json.dumps(old)))
     assert day["discharge_kwh_gap"] == 0.0
+    assert day["discharge_kwh_above_reserve"] == 0.0
     assert day["discharge_kwh_hold_peak"] is None
     assert m.evaluate_flags(day)["hold_discharge_above_leak"] is True
     assert m.SCHEMA_VERSION == 1
     again = m.decode_day(m.encode_day(m.new_day("2026-03-02")))
     assert again["discharge_kwh_hold_peak"] == 0.0
+
+
+def test_discharge_above_a_non_binding_reserve_goes_to_its_own_counter() -> None:
+    # Reserve 71 %, SoC 80 %: the reserve does not bind.
+    rec = _feed(_open_day(), T0 + timedelta(seconds=5), 10, 72.5, soc=80.0)
+    assert rec["discharge_kwh_above_reserve"] > 0
+    assert rec["discharge_kwh_hold"] == 0.0
+    assert rec["discharge_kwh_hold_peak"] == 0.0
+    assert rec["discharge_kwh_gap"] == 0.0
+    assert rec["recent"][-1]["discharge_kwh"] == 0.0
+    flags = m.evaluate_flags(rec)
+    assert flags["hold_discharge_above_leak"] is False
+
+
+def test_binding_boundary_is_one_point_below_soc() -> None:
+    start = T0 + timedelta(seconds=5)
+    edge = _feed(_open_day(), start, 10, 49.0, soc=50.0)
+    past = _feed(_open_day(), start, 10, 48.9, soc=50.0)
+    assert edge["discharge_kwh_hold"] > 0 and edge["discharge_kwh_above_reserve"] == 0
+    assert past["discharge_kwh_hold"] == 0 and past["discharge_kwh_above_reserve"] > 0
+
+
+def test_released_wins_over_non_binding_and_unknown_soc_binds() -> None:
+    late = T0 + timedelta(seconds=120)
+    released = _feed(_open_day(), late, 10, 40.0, soc=80.0)
+    assert released["discharge_kwh_gap"] > 0
+    assert released["discharge_kwh_above_reserve"] == 0.0
+    unknown = _feed(_open_day(), late, 10, 72.5, soc=None)
+    assert unknown["discharge_kwh_hold"] > 0
+    assert unknown["discharge_kwh_above_reserve"] == 0.0
+
+
+def test_above_reserve_counter_round_trips() -> None:
+    rec = _feed(_open_day(), T0 + timedelta(seconds=5), 10, 72.5, soc=80.0)
+    again = m.decode_day(json.loads(json.dumps(m.encode_day(rec))))
+    assert again["discharge_kwh_above_reserve"] == pytest.approx(
+        rec["discharge_kwh_above_reserve"]
+    )
+
+
+def _worthy_decision(**kw):
+    return m.make_decision(
+        T0,
+        plan_benefit=None,
+        value_old=0.5,
+        value_new=0.5,
+        threshold=0.02,
+        worthy_threshold=0.05,
+        window_ok=True,
+        protects=False,
+        actual_write=False,
+        window_key="w1",
+        **kw,
+    )
+
+
+def test_worthy_real_replaces_worthy_and_keeps_hypothetical() -> None:
+    d = _worthy_decision(worthy_real=False)
+    assert d["worthy_real"] is False
+    for rule in ("old", "new"):
+        assert d[rule]["worthy"] is False
+        assert d[rule]["worthy_hypothetical"] is True
+    assert d["differs"] is False
+
+
+def test_worthy_real_unknown_keeps_computed_worthy() -> None:
+    d = _worthy_decision()
+    assert d["worthy_real"] is None
+    assert d["old"]["worthy"] is True and d["old"]["worthy_hypothetical"] is True
+
+
+def test_differs_uses_hypothetical_worthy() -> None:
+    d = m.make_decision(
+        T0,
+        plan_benefit=None,
+        value_old=0.01,
+        value_new=0.5,
+        threshold=0.5,
+        worthy_threshold=0.05,
+        window_ok=True,
+        protects=False,
+        actual_write=False,
+        window_key="w1",
+        worthy_real=False,
+    )
+    assert d["old"]["worthy"] is d["new"]["worthy"] is False
+    assert d["old"]["worthy_hypothetical"] != d["new"]["worthy_hypothetical"]
+    assert d["differs"] is True
+
+
+def _replay(quarters, reserve_of):
+    """Fold quarterly (kWh, SoC) points as 900 one-second samples at kwh*4000 W."""
+    rec = _open_day(level=71.0)
+    now = T0 + timedelta(seconds=120)
+    for kwh, soc in quarters:
+        for _ in range(900):
+            rec = m.fold_sample(rec, now, kwh * 4000.0, soc, reserve_of(soc), True)
+            now += timedelta(seconds=1)
+    return rec
+
+
+def test_replay_reserve_below_rising_soc_does_not_fire_the_flag() -> None:
+    # Reserve stays at 71 % while SoC climbs to 96 %: the battery covers the
+    # house (0.163 kWh in total) without the reserve binding.
+    quarters = [(0.0274, soc) for soc in (72.5, 75.0, 80.0, 88.0, 94.0, 96.0)]
+    rec = _replay(quarters, lambda soc: 71.0)
+    assert rec["discharge_kwh_above_reserve"] == pytest.approx(0.164, abs=0.001)
+    assert rec["discharge_kwh_hold"] == 0.0
+    assert rec["discharge_kwh_gap"] == 0.0
+    flags = m.evaluate_flags(rec)
+    assert flags["hold_discharge_above_leak"] is False
+
+
+def test_replay_binding_reserve_still_fires_the_flag() -> None:
+    # Reserve 71 %, SoC 71.5 %: the reserve binds, 0.15 kWh is hold discharge.
+    rec = _replay([(0.05, 71.5)] * 3, lambda soc: 71.0)
+    assert rec["discharge_kwh_hold"] == pytest.approx(0.15, abs=0.001)
+    assert rec["discharge_kwh_hold_peak"] == pytest.approx(0.15, abs=0.001)
+    assert rec["discharge_kwh_above_reserve"] == 0.0
+    assert m.evaluate_flags(rec)["hold_discharge_above_leak"] is True
+
+
+def test_binding_boundary_at_72_and_72_point_1() -> None:
+    start = T0 + timedelta(seconds=120)
+    edge = _feed(_open_day(level=71.0), start, 10, 71.0, soc=72.0)
+    past = _feed(_open_day(level=71.0), start, 10, 71.0, soc=72.1)
+    assert edge["discharge_kwh_hold"] > 0 and edge["discharge_kwh_above_reserve"] == 0
+    assert past["discharge_kwh_hold"] == 0 and past["discharge_kwh_above_reserve"] > 0

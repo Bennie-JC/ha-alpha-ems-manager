@@ -258,3 +258,147 @@ def test_skip_reason_check_failed_stores_type_name_only(monkeypatch):
     monkeypatch.setattr(sp, "finance_day_rows", boom)
     _seal_pass(coord, date(2026, 12, 3))
     assert coord._savings_reconciliation_skip == "check_failed:ValueError"
+
+
+def _three_rows(bad_plain=False):
+    bad = _r("d2", None, 1.0) if bad_plain else _r("d2", 2.0, None)
+    return [_r("d1", 5.0, 3.0), bad, _r("d3", 4.0, 1.0)]
+
+
+_DAYS = {"d1": 2.0, "d2": 9.0, "d3": 3.0}
+
+
+def test_excluded_day_reconciled_over_included_days_ok():
+    res = reconcile_savings(14.0, _three_rows(), ["d1", "d2", "d3"], day_savings=_DAYS)
+    assert res["status"] == "ok" and res["reason"] is None
+    assert res["excluded_dates"] == ["d2"] and res["excluded_count"] == 1
+    assert res["dates"] == ["d1", "d2", "d3"] and res["days"] == 3
+    assert res["sensor_eur"] == 14.0 and res["rows_eur"] == 5.0
+    assert res["difference_eur"] == pytest.approx(0.0)
+
+
+def test_excluded_day_mismatch_names_included_count():
+    days = {"d1": 2.0, "d2": 9.0, "d3": 4.0}
+    res = reconcile_savings(15.0, _three_rows(), ["d1", "d2", "d3"], day_savings=days)
+    assert res["status"] == "mismatch"
+    assert res["excluded_dates"] == ["d2"]
+    assert res["difference_eur"] == pytest.approx(1.0)
+    assert "over 2 days" in res["reason"]
+
+
+def test_plain_none_is_excluded_like_actual_none():
+    res = reconcile_savings(
+        14.0, _three_rows(bad_plain=True), ["d1", "d2", "d3"], day_savings=_DAYS
+    )
+    assert res["status"] == "ok" and res["excluded_dates"] == ["d2"]
+
+
+def test_excluded_without_day_savings_is_unavailable_with_dates():
+    rows = [_r("d1", 5.0, 3.0), _r("d2", None, 1.0), _r("d3", 1.0, None)]
+    res = reconcile_savings(1.0, rows, ["d1", "d2", "d3"])
+    assert res["status"] == "unavailable"
+    assert res["reason"] == "no finance-day row figure for d2, d3"
+    assert res["excluded_dates"] == ["d2", "d3"] and res["excluded_count"] == 2
+
+
+def test_every_day_excluded_is_unavailable():
+    res = reconcile_savings(
+        1.0, [_r("d1", None, None)], ["d1"], day_savings={"d1": 1.0}
+    )
+    assert res["status"] == "unavailable"
+    assert res["reason"] == "no finance-day row figure for d1"
+
+
+def test_included_date_missing_from_day_savings_is_unavailable():
+    res = reconcile_savings(
+        14.0, _three_rows(), ["d1", "d2", "d3"], day_savings={"d1": 2.0}
+    )
+    assert res["status"] == "unavailable"
+    assert res["reason"] == "no finance-day row figure for d2"
+
+
+def test_no_excluded_days_result_unchanged():
+    res = reconcile_savings(
+        3.0, [_r("d1", 5.0, 3.0), _r("d2", 2.0, 1.0)], ["d1", "d2"], day_savings={}
+    )
+    assert res["status"] == "ok" and res["rows_eur"] == 3.0
+    assert res["excluded_dates"] == [] and res["excluded_count"] == 0
+
+
+@pytest.mark.parametrize(
+    ("sensor", "window"),
+    [(None, ["a"]), (1.0, [])],
+)
+def test_excluded_fields_present_on_early_return_paths(sensor, window):
+    res = reconcile_savings(sensor, [], window)
+    assert res["status"] == "unavailable"
+    assert res["excluded_dates"] == [] and res["excluded_count"] == 0
+
+
+def test_runtime_excludes_day_without_net_cost_and_stays_ok(monkeypatch):
+    import custom_components.alpha_ems_manager.sensor_provider as sp
+    from custom_components.alpha_ems_manager.ems.insight import (
+        self_consumption_saving as scs,
+    )
+
+    seen = {}
+    orig = scs.reconcile_savings
+
+    def spy(value, rows, window, **kw):
+        seen["day_savings"] = kw.get("day_savings")
+        return orig(value, rows, window, **kw)
+
+    monkeypatch.setattr(scs, "reconcile_savings", spy)
+    # Day 2 has no actual_net_cost_eur; day 1 saves 3 - 1 = 2.0 on both sides.
+    rows = [_row("2026-12-01", 3.0, 1.0), _row("2026-12-02", 3.0, None)]
+    coord = _runtime_coord(rows)
+    monkeypatch.setattr(
+        sp,
+        "realised_savings_attributes",
+        lambda c, k: {"dates": ["2026-12-01", "2026-12-02"]},
+    )
+    _seal_pass(coord, date(2026, 12, 3))
+    res = coord._savings_reconciliation
+    assert res["status"] == "ok"
+    assert res["excluded_dates"] == ["2026-12-02"] and res["excluded_count"] == 1
+    assert all(isinstance(v, float) for v in seen["day_savings"].values())
+    assert set(seen["day_savings"]) == {"2026-12-01", "2026-12-02"}
+
+
+def test_runtime_skips_days_without_saving_value(monkeypatch):
+    from custom_components.alpha_ems_manager.ems.insight import (
+        self_consumption_saving as scs,
+    )
+
+    seen = {}
+    orig = scs.reconcile_savings
+    monkeypatch.setattr(
+        scs,
+        "reconcile_savings",
+        lambda v, r, w, **kw: seen.update(ds=kw["day_savings"]) or orig(v, r, w, **kw),
+    )
+    days = [
+        _day("2026-12-01", 3.0, 0.0, 0.0, sc=1.0),
+        _day("2026-12-02", 3.0, 0.0, 0.0, sc=None),
+    ]
+    coord = _coordinator(days, rows=[_row("2026-12-01", 3.0, 1.0)])
+    coord._savings_reconciliation = None
+    coord._savings_reconciliation_day = None
+    AlphaEmsCoordinator._reconcile_savings_daily(coord, date(2026, 12, 3))
+    assert seen["ds"] == {"2026-12-01": pytest.approx(2.0)}
+
+
+def test_attributes_excluded_dates_capped_and_default():
+    coord = _runtime_coord([])
+    attrs = realised_savings_attributes(coord, SAVINGS_SELF_CONSUMPTION_KEY)
+    assert attrs["reconciliation_excluded_dates"] == []
+    assert attrs["reconciliation_excluded_count"] == 0
+    dates = [f"2026-12-{d:02d}" for d in range(1, 13)]
+    coord._savings_reconciliation = {
+        "status": "ok",
+        "excluded_dates": dates,
+        "excluded_count": 12,
+    }
+    attrs = realised_savings_attributes(coord, SAVINGS_SELF_CONSUMPTION_KEY)
+    assert attrs["reconciliation_excluded_dates"] == dates[-8:]
+    assert attrs["reconciliation_excluded_count"] == 12

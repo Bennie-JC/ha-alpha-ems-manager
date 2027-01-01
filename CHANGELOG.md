@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.125]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.125.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.125.md). Publish as a pre-release (`prerelease` true, not Latest).
+
+### Added
+
+- Docs and option text: the option `tolerate_role_gaps` is now read by the learner (default off). On, up to 4 missing airco or boiler role quarters per day are filled for the heating-fit base load and a day with at least 72 covered quarters of 96 counts for the double-count check. EN and NL option help and docs updated; no new key (#5610).
+- Reserve writer: `write_history` keeps every reserve write of the last 7 days (day, time, level, benefit, source, reason, slot index) across the daily roll and a restart; the reserve decision log reads its writes from it. Diagnostics and accounting only (#5616).
+- The option `tolerate_role_gaps` (default off, not switched on at install) is read by the heating fit (`base_kwh` per day, #5626) and lowers the alignment day coverage so the double-count check can reach 3 valid days (#5634). Regression tests pin `financial_raise_min_benefit_floor` and `release_last_slot_without_night_charge` as existing options, default off, absent equal to off (#5635). [off by default]
+- Finance reconciliation: savings are reconciled over the days that have a row figure and the excluded days are marked (#5625); the per-day savings reach the reconciliation and the excluded days are published on the sensor and in diagnostics (#5641); finance days without a figure are listed by one shared helper for the dashboard line and diagnostics (#5646); closed gap reasons and a net result rebuild (#5618, #5638).
+- Dashboard (Dutch): legend line with the plain input name and day range (#5621), today shown from its own regime (#5620), year net-return card described as markdown (#5622), six-figure tables with one-line amounts, real headers and a fixed column ratio (#5637), technical texts rewritten in plain Dutch (#5640), boiler cards show the real control state (#5642).
+- Reserve writer: hold discharge is counted only while the reserve is binding and the rest goes to a separate counter (#5614, #5627); the real gate's worthy verdict is passed to the comparison (#5615, #5627); a multi-day history of financial reserve writes is kept (#5639).
+- Write-budget shadow, read-only: a pure evaluator of the four per-day figures (#5636), fed from the hold gate (#5644), persisted in its own Store (#5647), with the `write_budget_shadow` diagnostics block (#5648) and a replay test of the new-year evening hold (#5649). Steers nothing. [shadow]
+- Diagnostics: a distinct `quarter_decision` reason `hold_not_executed_write_budget` when a worthy hold is refused because the daily write budget is spent (#5650).
+
+### Changed
+
+- Internal: merge-sync of main and the release 1.0.0-beta.124 bump into the programme line (#5645).
+- Docs: the option help and docs describe `tolerate_role_gaps` as read by the learner (#5651).
+
 ## [1.0.0-beta.124]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.124.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.124.md). Publish as a pre-release (`prerelease` true, not Latest).

@@ -2374,3 +2374,51 @@ def test_hold_value_shadow_block_shows_old_and_corrected_side_by_side() -> None:
     assert block["hold_value_eur_old"] == 1.35
     assert block["hold_value_eur_corrected"] == 0.15
     assert block["option_on"] is False
+
+
+def test_write_budget_shadow_block_unavailable_without_store() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _write_budget_shadow_block,
+    )
+
+    assert _write_budget_shadow_block(SimpleNamespace()) == {"available": False}
+    bad = SimpleNamespace(
+        write_budget_shadow_store=object(), write_budget_shadow_days=5
+    )
+    assert _write_budget_shadow_block(bad)["recent_days"] == {}
+
+
+def test_write_budget_shadow_block_carries_exactly_the_documented_keys() -> None:
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        WRITE_BUDGET_SHADOW_KEYS,
+        _write_budget_shadow_block,
+    )
+
+    today = dt_util.now().date().isoformat()
+    figures = {
+        "extra_financial_writes": 2,
+        "within_budget": False,
+        "extra_value_eur": 0.37,
+        "reserve_or_floor_violations": 0,
+        "hold_discharge_violations": 1,
+        "night_charge_or_emergency_conflicts": 0,
+        "surplus": "dropped",
+    }
+    coordinator = SimpleNamespace(
+        write_budget_shadow_store=object(),
+        write_budget_shadow_days={today: figures, "2020-01-01": figures},
+        config=SimpleNamespace(financial_raise_min_benefit_floor=True),
+    )
+    block = _write_budget_shadow_block(coordinator)
+    assert block["available"] is True
+    assert block["steers_nothing"] is True
+    assert tuple(block["today"]) == WRITE_BUDGET_SHADOW_KEYS
+    assert block["today"]["extra_value_eur"] == 0.37
+    assert set(block["recent_days"]) == {"2020-01-01"}
+    assert tuple(block["recent_days"]["2020-01-01"]) == WRITE_BUDGET_SHADOW_KEYS
+    assert block["options"] == {
+        "financial_raise_min_benefit_floor": True,
+        "release_last_slot_without_night_charge": False,
+    }

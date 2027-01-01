@@ -62,10 +62,10 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5542: comparison card with three columns.
 #: Updated for #5543: six figures as one two-column table per period.
 #: Updated for #5544: net-return card in plain Dutch (labels, euros, dates).
-#: Updated for #5545: day/month net-return cards, year statistic card.
+#: Updated for #5545 and #5622: day, month and year net-return cards.
 #: Updated for #5546: battery return and wear as a Dutch markdown card.
 #: Updated for #5547: missing finance days line next to the six-figure card.
-FULL_HASH = "f30daade08e8e4ecb6f76b4c395537f407d4e227e0914e1396b22f9a665383fa"
+FULL_HASH = "0728bcb060bc2ea5e95d2acbf645a780c4a9880bad4153ec2ba6d422c015f45b"
 
 
 class _Entry:
@@ -181,7 +181,6 @@ def test_system_status_is_resolved_like_any_key():
 
 def test_statistic_cards_carry_a_period():
     stats = [c for c in _cards(_build(FULL)) if c["type"] == "statistic"]
-    assert stats
     assert all(c["period"] for c in stats)
 
 
@@ -601,7 +600,7 @@ def test_six_figures_card_shows_a_zero_value_not_its_reason(zero):
     rows = [ln for ln in text.splitlines() if ln.startswith("| Net return |")]
     cells = [[c.strip() for c in r.strip("|").split("|")][1] for r in rows]
     # Period order: today, yesterday, month, last month, year, last year, start.
-    assert cells[2] == "€ 0.00"
+    assert cells[2] == "€\u00a00.00"
     assert cells[4] == "\u2013"
     assert cells[5] == "\u2013"
     assert "stale reason" not in text
@@ -809,10 +808,12 @@ def test_comparison_card_month_and_year_with_difference_and_bar():
     text = _render(card["content"], {CMP_ENT: "1"}, {CMP_ENT: attrs})
     month, year = _cmp_rows(text, "Net return")
     cells = _cmp_cells(month)
-    assert cells[1:] == ["€ 14.80 / € 10.00", "+€ 4.80 " + "█" * 6]
+    assert cells[1:] == ["€\u00a014.80", "€\u00a010.00", "+€\u00a04.80 " + "█" * 6]
     cells = _cmp_cells(year)
-    assert cells[1:] == ["€ 100.00 / € 400.00", "-€ 300.00 " + "█" * 2]
-    assert "This month / Last month" in text and "This year / Last year" in text
+    assert cells[1:] == ["€\u00a0100.00", "€\u00a0400.00", "-€\u00a0300.00 " + "█" * 2]
+    assert "| Figure | This month | Last month | Difference |" in text
+    assert "| Figure | This year | Last year | Difference |" in text
+    assert text.count("|---|---:|---:|---:|") == 4
     assert "None" not in text
 
 
@@ -822,7 +823,8 @@ def test_comparison_card_dutch_amounts():
         "nl",
     )
     cells = _cmp_cells(_cmp_rows(text, "Nettorendement")[0])
-    assert cells[1:] == ["€ 14,80 / € 10,00", "+€ 4,80 " + "█" * 6]
+    assert cells[1:] == ["€\u00a014,80", "€\u00a010,00", "+€\u00a04,80 " + "█" * 6]
+    assert "| Cijfer | Deze maand | Vorige maand | Verschil |" in text
 
 
 def test_comparison_card_missing_negative_and_zero_values():
@@ -839,15 +841,15 @@ def test_comparison_card_missing_negative_and_zero_values():
     }
     text = _cmp_text(attrs)
     cells = _cmp_cells(_cmp_rows(text, "Net return")[0])
-    assert cells[1:] == [f"{DASH} / € 5.00", DASH]
+    assert cells[1:] == [DASH, "€\u00a05.00", DASH]
     cells = _cmp_cells(_cmp_rows(text, "Feed-in revenue")[0])
-    assert cells[1:] == [f"{DASH} / {DASH}", DASH]
+    assert cells[1:] == [DASH, DASH, DASH]
     cells = _cmp_cells(_cmp_rows(text, "Solar benefit")[0])
-    assert cells[1:] == ["€ 0.00 / € 0.00", "€ 0.00"]
+    assert cells[1:] == ["€\u00a00.00", "€\u00a00.00", "€\u00a00.00"]
     cells = _cmp_cells(_cmp_rows(text, "Battery benefit")[0])
-    assert cells[1:] == ["-€ 10.00 / € 5.00", "-€ 15.00 " + "▒" * 6]
+    assert cells[1:] == ["-€\u00a010.00", "€\u00a05.00", "-€\u00a015.00 " + "▒" * 6]
     cells = _cmp_cells(_cmp_rows(text, "EMS extra")[0])
-    assert cells[1:] == ["-€ 2.50 / -€ 5.00", "+€ 2.50 " + "▒" * 3]
+    assert cells[1:] == ["-€\u00a02.50", "-€\u00a05.00", "+€\u00a02.50 " + "▒" * 3]
     bare = _render(_cmp_card(_build(FULL))["content"], {CMP_ENT: "unknown"}, {})
     assert len(_cmp_rows(bare, "Net return")) == 2
 
@@ -865,7 +867,44 @@ def test_comparison_card_legend_names_reason_in_dutch():
     assert "Geen afgesloten dag" not in _cmp_text({}, "nl")
 
 
-def test_comparison_card_rows_have_three_short_cells():
+@pytest.mark.parametrize(
+    ("attrs", "diff", "reason"),
+    [
+        (
+            {"month_net_return_eur": 7.5, "last_month_net_return_eur": 5},
+            "+€\u00a02.50",
+            None,
+        ),
+        (
+            {
+                "last_month_net_return_eur": 5,
+                "month_net_return_eur_reason_code": "no_sealed_day",
+            },
+            DASH,
+            "No sealed day in this period",
+        ),
+        (
+            {
+                "month_net_return_eur": 5,
+                "last_month_net_return_eur_reason_code": "no_value",
+            },
+            DASH,
+            "No value available",
+        ),
+        ({}, DASH, None),
+    ],
+)
+def test_comparison_card_difference_and_legend_per_missing_side(attrs, diff, reason):
+    text = _cmp_text(attrs)
+    cells = _cmp_cells(_cmp_rows(text, "Net return")[0])
+    assert cells[3].split(" ")[0] == diff
+    if reason:
+        assert reason in text
+    else:
+        assert "No sealed day" not in text and "No value available" not in text
+
+
+def test_comparison_card_rows_have_four_short_cells():
     attrs = {
         "month_net_return_eur": 12345.67,
         "last_month_net_return_eur": -12345.67,
@@ -878,14 +917,18 @@ def test_comparison_card_rows_have_three_short_cells():
         assert len(table) >= 4 * 5
         for line in table:
             cells = _cmp_cells(line)
-            assert len(cells) == 3 == line.count("|") - 1, line
-            assert all(len(c) <= 26 for c in cells[1:]), line
+            assert len(cells) == 4 == line.count("|") - 1, line
+            assert all(len(c) <= 20 for c in cells[1:]), line
             assert all(len(w) <= 18 for c in cells[1:] for w in c.split()), line
     month = _cmp_cells(_cmp_rows(_cmp_text(attrs), "Net return")[0])
-    assert month[1:] == ["€ 12,345.67 / -€ 12,345.67", "+€ 24,691.34 " + "█" * 6]
+    assert month[1:] == [
+        "€\u00a012,345.67",
+        "-€\u00a012,345.67",
+        "+€\u00a024,691.34 " + "█" * 6,
+    ]
     # zero maximum: empty bar, no error
     year = _cmp_cells(_cmp_rows(_cmp_text(attrs), "Net return")[1])
-    assert year[1:] == ["€ 0.00 / € 0.00", "€ 0.00"]
+    assert year[1:] == ["€\u00a00.00", "€\u00a00.00", "€\u00a00.00"]
 
 
 def test_comparison_card_absent_without_the_sensor_and_dutch():
@@ -1227,8 +1270,8 @@ def test_net_return_month_card_shows_cash_stored_and_total():
         }
     }
     text = _render(card["content"], {}, attrs)
-    assert "Kasresultaat: \u20ac 1.234,50 (voorlopig)" in text
-    assert "Opgeslagen waarde: -\u20ac 2,50 (voorlopig)" in text
+    assert "Gemeten geldstromen: \u20ac 1.234,50 (voorlopig)" in text
+    assert "Waarde van de batterijlading: -\u20ac 2,50 (voorlopig)" in text
     assert "Totaal incl. opgeslagen waarde: \u20ac 1.232,00 (voorlopig)" in text
 
 
@@ -1269,25 +1312,87 @@ def test_net_return_cards_render_nl_and_en():
         assert "\u20ac 1.50 (provisional)" in text
 
 
-def test_financial_view_has_one_day_net_return_card_and_one_year_statistic_card():
+YEAR = "sensor.reg_ng_net_return_year"
+
+
+def test_financial_view_has_day_and_year_markdown_cards_and_no_statistic_card():
     config = build_dashboard(FULL, registry_resolver(_all_present(), ENTRY_ID), "nl")
     cards = _view_cards(config, "financial")
-    stats = [c for c in cards if c.get("type") == "statistic"]
-    assert len(stats) == 1
-    assert stats[0]["period"]["calendar"]["period"] == "year"
-    assert stats[0]["entity"] == "sensor.reg_ng_net_return_year"
-    assert stats[0]["name"] == "Nettorendement dit jaar"
+    assert not [c for c in cards if c.get("type") == "statistic"]
     day = [
         c
         for c in cards
         if c.get("content", "").startswith("**Nettorendement vandaag**")
     ]
-    assert len(day) == 1
+    year = [
+        c
+        for c in cards
+        if c.get("content", "").startswith("**Nettorendement dit jaar**")
+    ]
+    assert len(day) == 1 and len(year) == 1
     assert "net_return_today_sentence" not in str(day)
+    for attr in _ATTRS:
+        assert f"state_attr('{YEAR}', '{attr}')" in year[0]["content"]
 
 
-def test_year_net_return_card_is_omitted_without_the_entity_and_titled_per_language():
-    from custom_components.alpha_ems_manager.dashboard.generator import _statistic
+@pytest.mark.parametrize(
+    ("language", "title", "amount"),
+    [
+        ("nl", "Nettorendement dit jaar", "-\u20ac 1,57"),
+        ("en", "Net return this year", "-\u20ac 1.57"),
+    ],
+)
+def test_year_net_return_card_shows_full_title_and_euro_notation(
+    language, title, amount
+):
+    card = _net_return_card(language, "year")
+    assert card["type"] == "markdown"
+    attrs = {
+        YEAR: {
+            "cash_result_eur": -1.57,
+            "soc_revaluation_eur": 0.0,
+            "net_incl_stored_value_eur": -1.57,
+            "incomplete_minutes": 0,
+        }
+    }
+    text = _render(card["content"], {}, attrs)
+    assert text.startswith(f"**{title}**")
+    assert amount in text
+    assert "EUR" not in text
+
+
+def test_year_and_day_cards_show_the_same_amount_for_equal_attributes():
+    values = {
+        "cash_result_eur": -1.55,
+        "soc_revaluation_eur": 0.0,
+        "net_incl_stored_value_eur": -1.55,
+        "incomplete_minutes": 0,
+    }
+    for language in ("nl", "en"):
+        day = _render(_net_return_card(language, "today")["content"], {}, {DAY: values})
+        year = _render(
+            _net_return_card(language, "year")["content"], {}, {YEAR: values}
+        )
+        day_lines = [ln.split(": ", 1)[1] for ln in day.splitlines() if ": " in ln][:3]
+        year_lines = [ln.split(": ", 1)[1] for ln in year.splitlines() if ": " in ln][
+            :3
+        ]
+        assert day_lines == year_lines
+        assert all(
+            line.startswith("-\u20ac 1.55")
+            or line.startswith("-\u20ac 1,55")
+            or line.startswith("\u20ac 0")
+            for line in year_lines
+        )
+    # the card names where the year figure comes from
+    from custom_components.alpha_ems_manager.dashboard.titles import TITLES
+
+    for language in ("nl", "en"):
+        sentence = TITLES[language]["net_return_year_sentence"]
+        assert sentence in _net_return_card(language, "year")["content"]
+
+
+def test_year_net_return_card_is_omitted_without_the_entity():
     from custom_components.alpha_ems_manager.dashboard.titles import TITLES
 
     assert TITLES["nl"]["card_net_return_year"] == "Nettorendement dit jaar"
@@ -1295,16 +1400,48 @@ def test_year_net_return_card_is_omitted_without_the_entity_and_titled_per_langu
     present = [
         x for x in _all_present() if not x.unique_id.endswith("ng_net_return_year")
     ]
+    full = _view_cards(
+        build_dashboard(FULL, registry_resolver(_all_present(), ENTRY_ID), "en"),
+        "financial",
+    )
     config = build_dashboard(FULL, registry_resolver(present, ENTRY_ID), "en")
     cards = _view_cards(config, "financial")
     assert not [c for c in cards if c.get("type") == "statistic"]
-    assert _statistic(None, "x", "year", "change") is None
+    assert not [
+        c for c in cards if c.get("content", "").startswith("**Net return this year**")
+    ]
+    assert len(cards) == len(full) - 1
 
 
 def test_net_return_today_english_sentence_exists():
     from custom_components.alpha_ems_manager.dashboard.titles import TITLES
 
     assert "Charging for later is a cost today, not a loss." in str(TITLES["en"])
+
+
+@pytest.mark.parametrize("language", ["en", "nl"])
+def test_payback_boiler_card_shows_the_real_control_state(language):
+    boiler = "sensor.reg_payback_boiler"
+    content = _card(
+        build_dashboard(FULL, registry_resolver(_all_present(), ENTRY_ID), language),
+        TITLES[language]["card_payback"],
+    )["content"]
+    attrs = {
+        "status": "not_applicable_shadow",
+        "unavailable_reason": "no_realised_source",
+    }
+    states = {boiler: "not_applicable_shadow"}
+    active = _render(content, states, {boiler: {**attrs, "control_state": "active"}})
+    assert TITLES[language]["payback_control_active"] in active
+    assert TITLES[language]["payback_control_shadow"] not in active
+    assert "schaduw" not in active.lower()
+    assert "shadow" not in active.lower()
+    off = _render(content, states, {boiler: {**attrs, "control_state": "shadow"}})
+    assert TITLES[language]["payback_control_shadow"] in off
+    assert TITLES[language]["payback_control_active"] not in off
+    missing = _render(content, states, {boiler: attrs})
+    assert TITLES[language]["payback_control_active"] not in missing
+    assert TITLES[language]["payback_control_shadow"] not in missing
 
 
 def test_payback_row_renders_the_shadow_state_as_the_reason_text():
@@ -1413,7 +1550,9 @@ def test_battery_return_wear_card_absent_without_battery():
     assert _wear_card("nl", InstallationProfile(has_battery=False)) is None
 
 
-def _missing_days_text(language, days, total=None, omit=False):
+def _missing_days_text(
+    language, days, total=None, omit=False, unfigured=None, unfigured_total=None
+):
     config = build_dashboard(
         FULL, registry_resolver(_all_present(), ENTRY_ID), language=language
     )
@@ -1426,6 +1565,9 @@ def _missing_days_text(language, days, total=None, omit=False):
     )
     card = outer["card"]
     attrs = {} if omit else {"missing_days": days, "missing_days_total": total}
+    if unfigured is not None:
+        attrs["unfigured_days"] = unfigured
+        attrs["unfigured_days_total"] = unfigured_total
     return card, _render(card["content"], {ent: "1"}, {ent: attrs}).strip()
 
 
@@ -1475,14 +1617,53 @@ def test_missing_days_card_is_conditional_on_the_attribute():
         if c.get("type") == "conditional"
         and "missing_days" in c["card"].get("content", "")
     )
+    entity = "sensor.reg_net_return_after_wear"
     assert outer["conditions"] == [
         {
-            "condition": "numeric_state",
-            "entity": "sensor.reg_net_return_after_wear",
-            "attribute": "missing_days_total",
-            "above": 0,
+            "condition": "or",
+            "conditions": [
+                {
+                    "condition": "numeric_state",
+                    "entity": entity,
+                    "attribute": attribute,
+                    "above": 0,
+                }
+                for attribute in ("missing_days_total", "unfigured_days_total")
+            ],
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [("nl", "Geen dagcijfers voor 20-12"), ("en", "No day figures for 20-12")],
+)
+def test_missing_days_line_names_unfigured_day_alone(language, expected):
+    text = _missing_days_text(
+        language, [], 0, unfigured=["2026-12-20"], unfigured_total=1
+    )
+    assert text[1] == expected
+
+
+def test_missing_days_line_merges_sorted_deduplicated():
+    text = _missing_days_text(
+        "nl",
+        ["2026-12-16", "2026-12-20"],
+        2,
+        unfigured=["2026-12-18", "2026-12-20"],
+        unfigured_total=2,
+    )[1]
+    # 3 distinct days listed, totals add up to 4 -> one other
+    assert text == "Geen dagcijfers voor 16-12, 18-12, 20-12 en 1 andere"
+
+
+def test_missing_days_line_others_uses_both_totals():
+    days = [f"2026-12-{d:02d}" for d in range(1, 9)]
+    text = _missing_days_text(
+        "en", days, 8, unfigured=["2026-12-20"], unfigured_total=3
+    )[1]
+    assert text.endswith("and 2 others")
+    assert "20-12" in text
 
 
 def _fin_attr(_entity, name):

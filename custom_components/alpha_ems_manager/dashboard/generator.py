@@ -318,6 +318,15 @@ _PAYBACK_ROW = (
     "{%- else -%}{{ @VALUE@ }} @YEARS@{%- endif %}"
 )
 
+#: Boiler control line under the boiler payback row: the attribute
+#: ``control_state`` (``active`` / ``shadow``) of the payback sensor. Empty when
+#: the attribute is missing.
+_PAYBACK_CONTROL_ROW = (
+    "{% set cs = state_attr('@E@', 'control_state') -%}"
+    "{% if cs == 'active' -%}**@LABEL@:** @ACTIVE@"
+    "{%- elif cs == 'shadow' -%}**@LABEL@:** @SHADOW@{%- endif %}"
+)
+
 #: English prefix of the sensor reason when day rows are missing; the dates follow
 #: it, comma separated (``ems/insight/self_consumption_saving.py``). Pinned by a test.
 _SAVINGS_MISSING_PREFIX = "no finance-day row figure for "
@@ -705,7 +714,7 @@ _SIX_FIGURE_SCOPES: tuple[tuple[str, str], ...] = (
 )
 
 
-def _money_expr(expr: str, lang: str) -> str:
+def _money_expr(expr: str, lang: str, *, nbsp: bool = False) -> str:
     """Jinja expression (no statements) that formats ``expr`` as euros.
 
     A number (not a boolean) becomes ``€ 14,80`` in Dutch (decimal comma, dot as
@@ -714,13 +723,16 @@ def _money_expr(expr: str, lang: str) -> str:
     shows ``€ 0,00``. Anything else (reason text, ``-``, None, a boolean) passes
     through unchanged. Display only. Jinja has no thousands filter, so
     ``str.format`` builds ``1,234.50`` and Dutch swaps the separators through a
-    ``_`` placeholder (no amount string contains ``_``).
+    ``_`` placeholder (no amount string contains ``_``). With ``nbsp`` the space
+    after the euro sign is a non-breaking space (U+00A0), so an amount never
+    wraps between ``€`` and the number (the six-figure and comparison tables).
     """
     amount = f"'{{:,.2f}}'.format({expr}|abs)"
     if lang == "nl":
         amount += ".replace(',', '_').replace('.', ',').replace('_', '.')"
     sign = f"('-' if {expr}|round(2) < 0 else '')"
-    money = f"({sign} ~ '€ ' ~ {amount})"
+    space = "\u00a0" if nbsp else " "
+    money = f"({sign} ~ '€{space}' ~ {amount})"
     return f"({money} if ({expr} is number and {expr} is not boolean) else {expr})"
 
 
@@ -732,39 +744,36 @@ _SIX_REGIME_SCOPES: frozenset[str] = frozenset({"last_month", "last_year", "life
 _SIX_REGIME_IDS: tuple[str, ...] = ("netting_2026", "post_netting_2027")
 
 
-def _six_cell_templates(lang: str) -> tuple[str, str]:
-    """The (period, today) cell templates for one language.
+def _six_cell_templates(lang: str) -> tuple[str, str, str]:
+    """The (period, today, days) cell templates for one language.
 
     One cell: the attribute (a real 0 or 0.0 included), else an en dash. Only None
-    falls back, so no ``default(.., true)``. A number is shown as euros
-    (``_money_expr``). A today value is followed by a short marker (``@NF@``).
-    The cause of a missing value is not in the cell: the legend under the table
-    (``_six_legend``) explains it from the ``_reason_code`` attributes. The
-    regime of a period (``_SIX_REGIME_SCOPES``) is not in the cell: it sits in
-    the period line (``_six_head``). A period cell (not today) whose figure covers
-    fewer days than the period (``<scope>_<figure>_days_used`` below
-    ``<scope>_days_total``) adds ``(<n> of <m> days)`` (``@DAYS@``); full coverage
-    or a missing count adds nothing.
+    falls back, so no ``default(.., true)``. A number is shown as euros on one
+    line (``_money_expr`` with a non-breaking space). A today value is followed by
+    a short marker (``@NF@``). The cause of a missing value is not in the cell:
+    the legend under the table (``_six_legend``) explains it from the
+    ``_reason_code`` attributes. The regime of a period (``_SIX_REGIME_SCOPES``)
+    is not in the cell: it sits in the period line (``_six_head``). The days
+    cell (own column, not for today) is ``<n> of <m> days`` (``@DAYS@``) when the
+    figure covers fewer days than the period (``<scope>_<figure>_days_used`` below
+    ``<scope>_days_total``); full coverage or a missing count leaves it empty.
     """
-    money = _money_expr("v", lang)
+    money = _money_expr("v", lang, nbsp=True)
+    value = (
+        "{% set v = state_attr('@E@', '@SCOPE@_@FIGURE@') %}"
+        f"{{{{ {money} if v is not none else '{_DASH}' }}}}"
+    )
     days = (
         "{% set du = state_attr('@E@', '@SCOPE@_@FIGURE@_days_used') %}"
         "{% set dt = state_attr('@E@', '@SCOPE@_days_total') %}"
-    )
-    days_part = (
-        " ~ (' (' ~ '@DAYS@'.replace('{n}', du|string).replace('{m}', dt|string)"
-        " ~ ')' if (du is number and dt is number and du < dt) else '')"
-    )
-    value = (
-        "{% set v = state_attr('@E@', '@SCOPE@_@FIGURE@') %}"
-        + days
-        + f"{{{{ ({money}{days_part}) if v is not none else '{_DASH}' }}}}"
+        "{{ ('@DAYS@'.replace('{n}', du|string).replace('{m}', dt|string)) "
+        "if (du is number and dt is number and du < dt) else '' }}"
     )
     today = (
         "{% set v = state_attr('@E@', 'today_@FIGURE@') %}"
         f"{{{{ ({money} ~ ' @NF@') if v is not none else '{_DASH}' }}}}"
     )
-    return value, today
+    return value, today, days
 
 
 _RESERVE_STATUS_TEMPLATE = """\
@@ -999,7 +1008,41 @@ def _six_legend(
         + f"'.replace('{{label}}', names.get(c[{prefix_len}:], c[{prefix_len}:])) }}}}_"
         + "{% endif %}{% endfor %}"
     )
+    parts.append(_six_gap_lines(entity, t, figures, scopes))
     return "".join(parts)
+
+
+def _six_gap_lines(
+    entity: str, t: TitleLookup, figures: tuple[str, ...], scopes: tuple[str, ...]
+) -> str:
+    """One plain-language line per figure with left-out days (dd-mm range).
+
+    The range spans the scopes of the table: earliest first day to latest last
+    day, read from ``<scope>_<figure>_missing_first`` / ``_missing_last``.
+    No field name is shown: the input is named by ``six_gap_input_<figure>``.
+    """
+    template = t("six_gap_line")
+    out = []
+    for figure in figures:
+        firsts = ", ".join(
+            f"state_attr('{entity}', '{s}_{figure}_missing_first')" for s in scopes
+        )
+        lasts = ", ".join(
+            f"state_attr('{entity}', '{s}_{figure}_missing_last')" for s in scopes
+        )
+        text = (
+            template.replace("{input}", t(f"six_gap_input_{figure}"))
+            .replace("{first}", "' ~ f[8:10] ~ '-' ~ f[5:7] ~ '")
+            .replace("{last}", "' ~ l[8:10] ~ '-' ~ l[5:7] ~ '")
+        )
+        out.append(
+            "{% set f = [" + firsts + "] | select('string') | sort | first "
+            "| default('') %}"
+            "{% set l = [" + lasts + "] | select('string') | sort | last "
+            "| default('') %}"
+            "{% if f and l %}\n\n_{{ '" + text + "' }}_{% endif %}"
+        )
+    return "".join(out)
 
 
 def _six_head(entity: str, scope: str, title: str, regimes: str = "") -> str:
@@ -1029,10 +1072,13 @@ def _six_head(entity: str, scope: str, title: str, regimes: str = "") -> str:
 def _six_section(
     entity: str, t: TitleLookup, heading: str, explain: str, figures: tuple[str, ...]
 ) -> str:
-    """One labelled section: heading, explanation, one two-column table per period.
+    """One labelled section: heading, explanation, one table per period.
 
     Each period has a bold period line (with the regime for the regime periods)
-    and a small figure | value table, so nothing is wider than two columns.
+    and a small table with real headers: figure | amount (right-aligned) and,
+    except for today, a narrow days column with the coverage note. HA's markdown
+    sanitiser strips width styling, so the fixed ratio is the right alignment of
+    the amount plus a short label column.
     """
     lines = [f"**{t(heading)}**", f"_{t(explain)}_"]
     cell_templates = _six_cell_templates(t("number_locale"))
@@ -1040,22 +1086,29 @@ def _six_section(
     for scope, key in _SIX_FIGURE_SCOPES:
         head = _six_head(entity, scope, t(key), regimes)
         lines.append(f"\n**{head}**\n")
-        lines.append("| | |")
-        lines.append("|---|---|")
-        template = cell_templates[1] if scope == "today" else cell_templates[0]
+        has_days = scope != "today"
+        header = [t("six_col_figure"), t("six_col_amount")]
+        if has_days:
+            header.append(t("six_col_days"))
+        lines.append("| " + " | ".join(header) + " |")
+        lines.append("|---|---:|" + ("---|" if has_days else ""))
+        template = cell_templates[0] if has_days else cell_templates[1]
         for figure in figures:
-            cell = _fill(
-                template,
-                {
-                    "E": entity,
-                    "SCOPE": scope,
-                    "FIGURE": figure,
-                    "NF": t("six_not_final"),
-                    "DAYS": t("six_days_of"),
-                },
-            )
-            lines.append(f"| {t(f'six_{figure}')} | {cell} |")
+            fill = {
+                "E": entity,
+                "SCOPE": scope,
+                "FIGURE": figure,
+                "NF": t("six_not_final"),
+                "DAYS": t("six_days_of"),
+            }
+            row = f"| {t(f'six_{figure}')} | {_fill(template, fill)} |"
+            if has_days:
+                row += f" {_fill(cell_templates[2], fill)} |"
+            lines.append(row)
     lines.append(_six_legend(entity, t, figures))
+    if "net_return_eur" in figures:
+        # The running-day figure is the cash result, not the stored-value total.
+        lines.append(f"\n_{t('six_today_definition')}_")
     lines.append(f"\n_{t('six_regime_note')}_")
     return "\n".join(lines)
 
@@ -1086,17 +1139,23 @@ def _six_figures_card(entity: str, t: TitleLookup) -> dict[str, Any]:
 
 
 #: Missing finance days line (no title, so an empty render shows no text): the
-#: ISO dates of ``missing_days`` as dd-mm, joined with commas and "and", plus
-#: "and N others" when ``missing_days_total`` exceeds the listed dates.
+#: ISO dates of ``missing_days`` (no row) and ``unfigured_days`` (row without a
+#: figure), merged, de-duplicated and sorted, as dd-mm joined with commas and
+#: "and", plus "and N others" when the two totals exceed the listed dates.
 _MISSING_DAYS_LINE = (
-    "{%- set d = state_attr('@E@', 'missing_days') -%}"
-    "{%- set n = state_attr('@E@', 'missing_days_total') -%}"
-    "{%- if d is iterable and d is not string and d | length > 0 -%}"
+    "{%- set a = state_attr('@E@', 'missing_days') -%}"
+    "{%- set b = state_attr('@E@', 'unfigured_days') -%}"
+    "{%- set a = a if a is iterable and a is not string else [] -%}"
+    "{%- set b = b if b is iterable and b is not string else [] -%}"
+    "{%- set d = (a | list + b | list) | map('string') | unique | sort | list -%}"
+    "{%- set n = (state_attr('@E@', 'missing_days_total') | int(0))"
+    " + (state_attr('@E@', 'unfigured_days_total') | int(0)) -%}"
+    "{%- if d | length > 0 -%}"
     "{%- set ns = namespace(l=[]) -%}"
     "{%- for x in d -%}"
-    "{%- set ns.l = ns.l + [(x | string)[8:10] ~ '-' ~ (x | string)[5:7]] -%}"
+    "{%- set ns.l = ns.l + [x[8:10] ~ '-' ~ x[5:7]] -%}"
     "{%- endfor -%}"
-    "{%- set extra = (n | int(0)) - (d | length) -%}"
+    "{%- set extra = n - (d | length) -%}"
     "{%- if extra > 0 -%}"
     "{%- set s = ns.l | join(', ') ~ ' @AND@ ' ~ extra ~ ' @OTHERS@' -%}"
     "{%- elif ns.l | length > 1 -%}"
@@ -1111,8 +1170,9 @@ _MISSING_DAYS_LINE = (
 def _missing_days_card(entity: str, t: TitleLookup) -> dict[str, Any]:
     """Conditional markdown line naming the days without a finance row.
 
-    The card is hidden while ``missing_days_total`` is 0; the template also
-    renders empty for an empty or missing list.
+    The card is hidden while both ``missing_days_total`` and
+    ``unfigured_days_total`` are 0; the template also renders empty for empty or
+    missing lists.
     """
     content = _fill(
         _MISSING_DAYS_LINE,
@@ -1127,10 +1187,16 @@ def _missing_days_card(entity: str, t: TitleLookup) -> dict[str, Any]:
         "type": "conditional",
         "conditions": [
             {
-                "condition": "numeric_state",
-                "entity": entity,
-                "attribute": "missing_days_total",
-                "above": 0,
+                "condition": "or",
+                "conditions": [
+                    {
+                        "condition": "numeric_state",
+                        "entity": entity,
+                        "attribute": attribute,
+                        "above": 0,
+                    }
+                    for attribute in ("missing_days_total", "unfigured_days_total")
+                ],
             }
         ],
         "card": {"type": "markdown", "content": content},
@@ -1154,20 +1220,22 @@ _CMP_BAR_WIDTH = 6
 
 
 def _cmp_row(lang: str) -> str:
-    """One comparison row template for ``lang``, single line, three cells
-    (label, ``current / previous``, difference followed by the bar).
+    """One comparison row template for ``lang``, single line, four cells
+    (label, current period, previous period, difference followed by the bar).
 
-    Numbers only: a missing value shows an en dash and gets no bar or difference
-    (the legend under the table names the reason from the ``_reason_code``
-    attributes). Amounts are euros (``_money_expr``); the difference is signed
+    Numbers only: a missing value shows an en dash; the difference is a dash
+    when either side is missing and gets no bar then (the legend under the table
+    names the reason of either side from the ``_reason_code`` attributes).
+    Amounts are one-line euros (``_money_expr`` with a non-breaking space); the
+    difference is signed
     (``+€ 4,80``, ``-€ 1,20``, ``€ 0,00`` when it rounds to zero). The bar shows
     the current period only, scaled to the larger absolute value of the pair (a
     zero maximum gives an empty bar, no division); a negative value uses a
     lighter block. No ``default(.., true)``: a real 0 shows.
     """
-    cur = _money_expr("c", lang)
-    prev = _money_expr("p", lang)
-    diff = _money_expr("d", lang)
+    cur = _money_expr("c", lang, nbsp=True)
+    prev = _money_expr("p", lang, nbsp=True)
+    diff = _money_expr("d", lang, nbsp=True)
     return (
         "{% set c = state_attr('@E@', '@CUR@_@FIGURE@') %}"
         "{% set p = state_attr('@E@', '@PREV@_@FIGURE@') %}"
@@ -1178,7 +1246,7 @@ def _cmp_row(lang: str) -> str:
         "if (cn and m > 0) else 0 %}"
         "{% set d = (c - p) if (cn and pn) else 0 %}"
         "{% set b = (('█' if c >= 0 else '▒') * cb) if cn else '' %}"
-        f"| @LABEL@ | {{{{ {cur} if cn else '{_DASH}' }}}} / "
+        f"| @LABEL@ | {{{{ {cur} if cn else '{_DASH}' }}}} | "
         f"{{{{ {prev} if pn else '{_DASH}' }}}} | "
         f"{{{{ ((('+' if d | round(2) > 0 else '') ~ {diff}) "
         f"~ ((' ' ~ b) if b else '')) if (cn and pn) else '{_DASH}' }}}} |"
@@ -1192,8 +1260,10 @@ def _comparison_table(
     figures: tuple[str, ...],
 ) -> str:
     cur, prev, cur_key, prev_key = periods
-    head = " | ".join(["", f"{t(cur_key)} / {t(prev_key)}", t("cmp_difference")])
-    lines = [f"|{head} |", "|" + "---|" * 3]
+    head = " | ".join(
+        [t("six_col_figure"), t(cur_key), t(prev_key), t("cmp_difference")]
+    )
+    lines = [f"| {head} |", "|---|---:|---:|---:|"]
     row = _cmp_row(t("number_locale"))
     lines.extend(
         _fill(
@@ -1745,6 +1815,23 @@ def _net_return_today_card(entity: str | None, t: TitleLookup) -> dict[str, Any]
     )
 
 
+def _net_return_year_card(entity: str | None, t: TitleLookup) -> dict[str, Any] | None:
+    """Net return of the open year: a markdown card, not a truncating tile.
+
+    Reads the attributes of the year sensor like the day and month cards (euro
+    notation, full title), so the amounts share one source and one format.
+    """
+    return _net_return_card(
+        entity,
+        t,
+        "card_net_return_year",
+        "net_return_year_cash",
+        "net_return_year_stored",
+        "net_return_year_total",
+        "net_return_year_sentence",
+    )
+
+
 def _net_return_month_card(entity: str | None, t: TitleLookup) -> dict[str, Any] | None:
     """Net return of the open month (no cost sentence: it says 'today')."""
     return _net_return_card(
@@ -1755,21 +1842,6 @@ def _net_return_month_card(entity: str | None, t: TitleLookup) -> dict[str, Any]
         "net_return_month_stored",
         "net_return_month_total",
     )
-
-
-def _statistic(
-    entity: str | None, name: str, period: str, stat_type: str
-) -> dict[str, Any] | None:
-    if entity is None:
-        return None
-    # ``period`` is mandatory for the frontend; never emit the card without it.
-    return {
-        "type": "statistic",
-        "entity": entity,
-        "name": name,
-        "period": {"calendar": {"period": period}},
-        "stat_type": stat_type,
-    }
 
 
 def _history(ids: list[str], title: str, hours: int = 24) -> dict[str, Any] | None:
@@ -2069,28 +2141,39 @@ def build_dashboard(
     financial = [
         _net_return_today_card(e(const.SENSOR_NG_NET_RETURN_TODAY), t),
         _net_return_month_card(e(const.SENSOR_NG_NET_RETURN_MONTH), t),
-        _statistic(
-            e(const.SENSOR_NG_NET_RETURN_YEAR),
-            t("card_net_return_year"),
-            "year",
-            "change",
-        ),
+        _net_return_year_card(e(const.SENSOR_NG_NET_RETURN_YEAR), t),
     ]
-    payback_rows = [
-        _fill(
-            _PAYBACK_ROW,
-            {
-                "LABEL": t(label),
-                "E": entity,
-                "NO_REASON": t("payback_no_reason"),
-                "REASON_MAP": _payback_reason_map(t),
-                "YEARS": t("payback_years"),
-                "VALUE": _decimal_state_expr(entity, t("number_locale")),
-            },
+    payback_rows = []
+    for key, label, flag in _PAYBACK_ROWS:
+        if not (flag is None or getattr(profile, flag)):
+            continue
+        if (entity := e(key)) is None:
+            continue
+        payback_rows.append(
+            _fill(
+                _PAYBACK_ROW,
+                {
+                    "LABEL": t(label),
+                    "E": entity,
+                    "NO_REASON": t("payback_no_reason"),
+                    "REASON_MAP": _payback_reason_map(t),
+                    "YEARS": t("payback_years"),
+                    "VALUE": _decimal_state_expr(entity, t("number_locale")),
+                },
+            )
         )
-        for key, label, flag in _PAYBACK_ROWS
-        if (flag is None or getattr(profile, flag)) and (entity := e(key)) is not None
-    ]
+        if key == const.SENSOR_PAYBACK_BOILER:
+            payback_rows.append(
+                _fill(
+                    _PAYBACK_CONTROL_ROW,
+                    {
+                        "LABEL": t("payback_control"),
+                        "E": entity,
+                        "ACTIVE": t("payback_control_active"),
+                        "SHADOW": t("payback_control_shadow"),
+                    },
+                )
+            )
     if payback_rows:
         financial.append(
             {

@@ -387,3 +387,19 @@ def test_identical_entries_with_an_anchor_are_not_repeated() -> None:
     _note_refusal(c, anchor="a1")
     (entry,) = c.reserve_decision_log
     assert entry["anchor"] == "a1"
+
+
+def test_writes_of_earlier_days_and_today_are_listed_once_in_time_order() -> None:
+    c = _shell()
+    ledger = c.backup_reserve._real
+    ledger.roll("2030-01-01")
+    ledger.record(1.0, "2030-01-01T20:00:00+00:00", 30, "emergency", "a")
+    ledger.roll("2030-01-02")
+    ledger.record(2.0, "2030-01-02T09:00:00+00:00", 60, "financial", "b")
+    log = c.reserve_decision_log
+    assert [(e["at"][:13], e["kind"], e["reason"]) for e in log] == [
+        ("2030-01-01T20", "write_emergency", "a"),
+        ("2030-01-02T09", "write_financial", "b"),
+    ]
+    assert all(set(e) == ENTRY_KEYS for e in log)
+    assert log[1]["source"] == "financial_plan"

@@ -461,6 +461,7 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "last_slot_released_no_night_charge",
         "financial_plan_slots",
         "write_log_today",
+        "write_history",
         "financial_write_summary",
         "unprotected_valuable_hold",
         "financial_target",
@@ -2595,3 +2596,66 @@ async def test_snapshot_exposes_the_effective_financial_slot_state(
     )
     assert snap["financial_charge_slots_reserved"] == FINANCIAL_CHARGE_PROTECT_WRITES
     assert snap["financial_slots_reserved"] == FINANCIAL_RESTORE_RESERVED_WRITES
+
+
+def test_write_history_lists_four_financial_writes_with_slot_index() -> None:
+    writer = BackupReserveWriter()
+    writer._real.roll("2030-01-01")
+    for i in range(4):
+        writer._real.record(
+            float(i),
+            f"2030-01-01T0{i}:00:00+00:00",
+            50 + i,
+            "financial",
+            "written",
+            "financial_plan",
+            1.5,
+        )
+    hist = writer.snapshot()["write_history"]
+    assert [h["slot_index"] for h in hist] == [1, 2, 3, 4]
+    assert hist[0] == {
+        "day": "2030-01-01",
+        "at": "2030-01-01T00:00:00+00:00",
+        "kind": "financial",
+        "level": 50,
+        "benefit_eur": 1.5,
+        "source": "financial_plan",
+        "reason": "written",
+        "slot_index": 1,
+    }
+
+
+def test_write_history_survives_the_roll_and_prunes_old_days() -> None:
+    writer = BackupReserveWriter()
+    writer._real.roll("2030-01-01")
+    writer._real.record(1.0, "2030-01-01T09:00:00+00:00", 40, "emergency", "x")
+    writer._real.roll("2030-01-02")
+    snap = writer.snapshot()
+    assert snap["write_log_today"] == []
+    assert [h["day"] for h in snap["write_history"]] == ["2030-01-01"]
+    writer._real.roll("2030-01-09")
+    writer._real.record(2.0, "2030-01-09T09:00:00+00:00", 40, "emergency", "x")
+    assert [h["day"] for h in writer.snapshot()["write_history"]] == ["2030-01-09"]
+
+
+def test_write_history_round_trips_on_a_later_day_and_drops_junk() -> None:
+    writer = BackupReserveWriter()
+    writer._real.roll("2030-01-01")
+    writer._real.record(1.0, "2030-01-01T09:00:00+00:00", 40, "emergency", "x")
+    stored = writer.to_dict()
+    stored["write_history"] = [*stored["write_history"], "junk", {"day": 3}, {}]
+    again = _restored(stored, day="2030-01-02")
+    assert again.snapshot()["write_history"] == writer.snapshot()["write_history"]
+    assert again.snapshot()["write_log_today"] == []
+    assert (
+        _restored({**stored, "write_history": "junk"}).snapshot()["write_history"] == []
+    )
+
+
+def test_a_record_without_write_history_restores_empty() -> None:
+    writer = BackupReserveWriter()
+    writer._real.roll("d0")
+    writer._real.record(1.0, "t0", 40, "emergency", "x")
+    stored = writer.to_dict()
+    del stored["write_history"]
+    assert _restored(stored).snapshot()["write_history"] == []

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date as date_type
 from datetime import timedelta
 from typing import Any
@@ -365,6 +365,9 @@ _NO_REASON_EXTRAS = (
     "coverage",
 )
 REASON_MISSING = "missing"
+#: ``reasons[field]`` of a field that a read-only view rebuilt from other stored
+#: fields of the same row (never written back to the store).
+REASON_RECONSTRUCTED = "reconstructed"
 
 
 @dataclass
@@ -572,6 +575,28 @@ class FinanceDay:
     @property
     def complete(self) -> bool:
         return all(getattr(self, name) is not None for name in REQUIRED_FIELDS)
+
+
+def reconstruct_net_result(row: FinanceDay) -> FinanceDay:
+    """Read-only copy with ``net_result_eur`` rebuilt from its own documented parts.
+
+    ``net_result_eur = cash_saving_eur - wear_eur + stored_value_eur``. Only a
+    row that lacks ``net_result_eur`` while all three parts are stored is
+    rebuilt; the copy flags it in ``reasons`` as ``reconstructed``. Any other
+    row is returned unchanged, and the stored row is never touched.
+    """
+    if row.net_result_eur is not None:
+        return row
+    cash = _finite(row.cash_saving_eur)
+    wear = _finite(row.wear_eur)
+    stored = _finite(row.stored_value_eur)
+    if cash is None or wear is None or stored is None:
+        return row
+    return replace(
+        row,
+        net_result_eur=round(cash - wear + stored, 6),
+        reasons={**row.reasons, "net_result_eur": REASON_RECONSTRUCTED},
+    )
 
 
 def _finite(value: Any) -> float | None:
