@@ -426,14 +426,26 @@ def _savings_card(language: str, resolver=lambda key: f"sensor.x_{key}"):
 
 
 @pytest.mark.parametrize(
-    ("language", "days_word", "no_value"),
+    ("language", "days_word", "no_value", "money", "window"),
     [
-        ("en", "days", "No value or no window available"),
-        ("nl", "dagen", "Geen waarde of geen venster beschikbaar"),
+        (
+            "en",
+            "days",
+            "No value or no window available",
+            "€ 14.80",
+            "2026-12-15 to 2026-12-31",
+        ),
+        (
+            "nl",
+            "dagen",
+            "Geen waarde of geen venster beschikbaar",
+            "€ 14,80",
+            "15-12-2026 t/m 31-12-2026",
+        ),
     ],
 )
 def test_net_return_card_shows_window_and_days_per_figure(
-    language, days_word, no_value
+    language, days_word, no_value, money, window
 ):
     card = _savings_card(language)
     assert card is not None
@@ -454,10 +466,10 @@ def test_net_return_card_shows_window_and_days_per_figure(
         full = _render(
             line,
             {entity: "14.8"},
-            {entity: {win: "last 15 days", days: 15, "unit_of_measurement": "EUR"}},
+            {entity: {win: "2026-12-15/2026-12-31", days: 15}},
         )
-        assert "14.8 EUR" in full
-        assert f"last 15 days, 15 {days_word}" in full
+        assert money in full
+        assert f"{window}, 15 {days_word}" in full
         # unknown state, missing window, missing days: the no-value text.
         for st, attrs in (
             ("unknown", {win: "w", days: 3}),
