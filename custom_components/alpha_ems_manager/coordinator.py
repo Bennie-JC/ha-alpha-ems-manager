@@ -4066,6 +4066,12 @@ def _finite_number(value: Any) -> bool:
     )
 
 
+def _real_worthy(writer: Any) -> bool | None:
+    """The real gate's worthy verdict of this round, ``None`` when not a bool."""
+    value = getattr(writer, "last_slot_worthy", None)
+    return value if isinstance(value, bool) else None
+
+
 def _holding_values(coordinator: Any) -> tuple[Any, Any]:
     """The old (per-quarter cap summed) and corrected (one budget) hold values."""
     held = getattr(coordinator, "holding_benefit", None)
@@ -5783,6 +5789,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 hgc.OUTCOME_REFUSED,
                 _refusal,
                 hold_level_pct=float(target),
+                worthy_real=_real_worthy(writer),
             )
             writer.note_hold_skip(
                 _refusal,
@@ -5826,6 +5833,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 hgc.OUTCOME_WRITTEN if skip is None else hgc.OUTCOME_SKIPPED,
                 skip,
                 hold_level_pct=float(target),
+                worthy_real=_real_worthy(writer),
             )
             if skip is not None:
                 loss_eur = (
@@ -5866,6 +5874,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 hgc.OUTCOME_NO_WRITE_NEEDED,
                 None,
                 hold_level_pct=float(target),
+                worthy_real=_real_worthy(writer),
             )
         # The 12 h cap counts from the start of the continuous raise, not from
         # every round, and a spent cap holds until the plan stops holding.
@@ -7755,6 +7764,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         outcome: str | None = None,
         reason: str | None = None,
         hold_level_pct: float | None = None,
+        worthy_real: bool | None = None,
     ) -> None:
         """Record this gate decision under the old and the new value rule.
 
@@ -7784,6 +7794,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 outcome=outcome,
                 reason=reason,
                 hold_level_pct=hold_level_pct,
+                worthy_real=worthy_real,
             )
             decision["hysteresis_held"] = bool(getattr(self, "_hysteresis_held", False))
             key = hgc.day_key(now, dt_util.get_default_time_zone())
