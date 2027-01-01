@@ -141,6 +141,23 @@ _GAP_OF_STORED_REASON: dict[str, str] = {
 }
 
 
+assert set(_GAP_OF_STORED_REASON.values()) <= set(SIX_GAP_REASONS)
+
+
+def field_gap_counts(days: Sequence[FinanceDay]) -> dict[str, dict[str, int]]:
+    """Per figure and input field: how many of ``days`` miss that field.
+
+    Read-only diagnostic view over the same rows ``_figure`` reads (fields read
+    through ``_num``). Used to explain a low ``days_used`` per input.
+    """
+    return {
+        name: {
+            f: sum(1 for d in days if _num(getattr(d, f, None)) is None) for f in fields
+        }
+        for name, (fields, _fn, _basis) in _FIGURES.items()
+    }
+
+
 def gap_reason(day: FinanceDay, missing_fields: Sequence[str]) -> str:
     """The closed gap code of a left-out day (first missing field decides)."""
     stored = (getattr(day, "reasons", None) or {}).get(missing_fields[0])

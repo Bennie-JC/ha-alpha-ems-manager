@@ -95,3 +95,11 @@ def test_stored_net_result_is_kept() -> None:
     raw = _row("2026-12-01", net_result_eur=9.0)
     assert reconstruct_net_result(raw) is raw
     assert _lifetime([raw])["battery_benefit_eur"]["reconstructed_days"] == 0
+
+
+def test_unrebuildable_net_result_reports_a_gap_code() -> None:
+    raw = _row("2026-12-01", net_result_eur=None, stored_value_eur=None)
+    fig = _lifetime([raw])["battery_benefit_eur"]
+    assert fig["gap_reasons"]["field_not_recorded"] == 1
+    assert sum(fig["gap_reasons"].values()) == 1
+    assert fig["missing_first"] == "2026-12-01"
