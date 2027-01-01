@@ -23413,6 +23413,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return 0
         done = 0
         backfill: list[tuple[str | None, str]] = []
+        changed_months: set[str] = set()
         try:
             for iso in store.days():
                 row = store.get_row(iso)
@@ -23440,6 +23441,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     changed = True
                 if changed:
                     done += 1
+                    changed_months.add(iso[:7])
+            # The month (and year) record was built when the row still had
+            # null amounts: rebuild it from the rows, once per changed month.
+            for month in sorted(changed_months):
+                store.rebuild_periods(month)
         except Exception as err:
             _LOGGER.warning("Finance wear completion failed: %s", err)
         return done
