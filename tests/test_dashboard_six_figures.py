@@ -328,3 +328,11 @@ def test_days_note_sits_in_its_own_column_only_when_partial() -> None:
         if r.startswith("| Nettorendement")
     ]
     assert _cells(full[2])[2] == ""
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_realised_section_names_the_definition_of_the_today_figure(lang: str) -> None:
+    realised, theoretical = _sections(lang)
+    text = _t(lang)("six_today_definition")
+    assert text and f"_{text}_" in realised
+    assert text not in theoretical

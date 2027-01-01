@@ -1552,6 +1552,10 @@ views:
         }}_{% endif %}{% endfor %}
 
 
+        _Today is provisional and is the cash result after wear, without the value
+        of the stored energy; the Net return today card shows that value separately._
+
+
         _Last month, last year and since start show the value of one regime, with
         the regime in brackets; regimes are never summed._
 

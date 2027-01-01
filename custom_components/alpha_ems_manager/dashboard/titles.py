@@ -280,6 +280,11 @@ TITLES: dict[str, dict[str, str]] = {
         "six_col_days": "Dagen",
         "six_regime_netting_2026": "salderen 2026",
         "six_regime_post_netting_2027": "na salderen",
+        "six_today_definition": (
+            "Vandaag is voorlopig en is het kasresultaat na slijtage, zonder "
+            "waardering van de opgeslagen energie; de kaart Nettorendement "
+            "vandaag toont die waardering apart."
+        ),
         "six_regime_note": (
             "Vorige maand, vorig jaar en sinds start tonen de waarde van één "
             "regime, met het regime tussen haakjes; regimes worden nooit opgeteld."
@@ -606,6 +611,11 @@ TITLES: dict[str, dict[str, str]] = {
         "six_col_days": "Days",
         "six_regime_netting_2026": "netting 2026",
         "six_regime_post_netting_2027": "post-netting",
+        "six_today_definition": (
+            "Today is provisional and is the cash result after wear, without the "
+            "value of the stored energy; the Net return today card shows that "
+            "value separately."
+        ),
         "six_regime_note": (
             "Last month, last year and since start show the value of one regime, "
             "with the regime in brackets; regimes are never summed."

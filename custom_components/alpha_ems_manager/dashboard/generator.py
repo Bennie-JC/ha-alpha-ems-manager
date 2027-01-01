@@ -1063,6 +1063,9 @@ def _six_section(
                 row += f" {_fill(cell_templates[2], fill)} |"
             lines.append(row)
     lines.append(_six_legend(entity, t, figures))
+    if "net_return_eur" in figures:
+        # The running-day figure is the cash result, not the stored-value total.
+        lines.append(f"\n_{t('six_today_definition')}_")
     lines.append(f"\n_{t('six_regime_note')}_")
     return "\n".join(lines)
 

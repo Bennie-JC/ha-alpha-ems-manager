@@ -237,16 +237,25 @@ def test_provisional_today_not_in_periods() -> None:
     ]
 
 
-def test_provisional_today_needs_same_regime(monkeypatch) -> None:
+def test_provisional_today_uses_its_own_regime(monkeypatch) -> None:
     only_2026 = [r for r in _FINANCE_ROWS if r["date"].startswith("2026")]
     attrs = six_figures_attributes(_live_coord(only_2026))
+    # sealed periods are 2026, the running day is 2027: still published
     assert attrs["six_figures_regime"] == "netting_2026"
-    assert attrs["today_bill_saving_eur"] is None
-    assert attrs["today_bill_saving_eur_reason"]
-    assert "today_kind" not in attrs
-    today_cells = [r for r in attrs["cells"] if r["scope"] == "today"]
-    assert {r["reason_code"] for r in today_cells} == {"not_sealed_yet"}
-    assert all(r["value"] is None for r in today_cells)
+    assert attrs["today_bill_saving_eur"] == pytest.approx(3.0)
+    assert attrs["today_kind"] == "provisional"
+    assert attrs["today_regime"] == "post_netting_2027"
+    today_cells = {r["figure"]: r for r in attrs["cells"] if r["scope"] == "today"}
+    assert today_cells["bill_saving_eur"]["kind"] == "provisional"
+    assert today_cells["solar_benefit_eur"]["reason_code"] == "not_sealed_yet"
+    # the same figure of the sealed scopes is not touched by today
+    assert attrs["yesterday_regime"] in (None, "netting_2026")
+
+    # an unreliable running day (no SoC source) is still a dash with its reason
+    none = six_figures_attributes(_live_coord(only_2026, net_today=None))
+    assert none["today_bill_saving_eur"] is None
+    assert none["today_bill_saving_eur_reason_code"] == "not_sealed_yet"
+    assert "today_kind" not in none
 
     monkeypatch.setattr(
         dt_util, "now", lambda tzinfo=None: datetime(2026, 12, 3, 12, 0, tzinfo=tzinfo)
