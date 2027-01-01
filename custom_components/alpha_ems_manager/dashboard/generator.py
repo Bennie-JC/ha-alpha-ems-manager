@@ -990,11 +990,12 @@ _CMP_PERIODS: tuple[tuple[str, str, str, str], ...] = (
     ("month", "last_month", "six_period_month", "six_period_last_month"),
     ("year", "last_year", "six_period_year", "six_period_last_year"),
 )
-_CMP_BAR_WIDTH = 10
+_CMP_BAR_WIDTH = 6
 
 
 def _cmp_row(lang: str) -> str:
-    """One comparison row template for ``lang``, single line, five cells.
+    """One comparison row template for ``lang``, single line, three cells
+    (label, ``current / previous``, difference followed by the bar).
 
     Numbers only: a missing value shows an en dash and gets no bar or difference
     (the legend under the table names the reason from the ``_reason_code``
@@ -1016,11 +1017,11 @@ def _cmp_row(lang: str) -> str:
         "{% set cb = (((c | abs) / m * @W@) | round(0, 'ceil') | int) "
         "if (cn and m > 0) else 0 %}"
         "{% set d = (c - p) if (cn and pn) else 0 %}"
-        f"| @LABEL@ | {{{{ {cur} if cn else '{_DASH}' }}}} | "
+        "{% set b = (('█' if c >= 0 else '▒') * cb) if cn else '' %}"
+        f"| @LABEL@ | {{{{ {cur} if cn else '{_DASH}' }}}} / "
         f"{{{{ {prev} if pn else '{_DASH}' }}}} | "
-        f"{{{{ (('+' if d | round(2) > 0 else '') ~ {diff}) "
-        f"if (cn and pn) else '{_DASH}' }}}} | "
-        f"{{{{ (('█' if c >= 0 else '▒') * cb) if cn else '{_DASH}' }}}} |"
+        f"{{{{ ((('+' if d | round(2) > 0 else '') ~ {diff}) "
+        f"~ ((' ' ~ b) if b else '')) if (cn and pn) else '{_DASH}' }}}} |"
     )
 
 
@@ -1031,8 +1032,8 @@ def _comparison_table(
     figures: tuple[str, ...],
 ) -> str:
     cur, prev, cur_key, prev_key = periods
-    head = " | ".join(["", t(cur_key), t(prev_key), t("cmp_difference"), t("cmp_bar")])
-    lines = [f"|{head} |", "|" + "---|" * 5]
+    head = " | ".join(["", f"{t(cur_key)} / {t(prev_key)}", t("cmp_difference")])
+    lines = [f"|{head} |", "|" + "---|" * 3]
     row = _cmp_row(t("number_locale"))
     lines.extend(
         _fill(
