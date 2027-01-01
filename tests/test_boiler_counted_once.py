@@ -2,7 +2,7 @@
 
 Active: the boiler is an LP asset (``_modelled_roles`` holds it), so neither the
 learned add-back nor the weather boiler part carries it. Any other state
-(``no_temperature_signal``, ``legionella_unreachable``, ``off``): the LP has no
+(``no_temperature_signal``, ``off``): the LP has no
 boiler asset and the learned boiler energy is added back exactly once. Mature
 learner phase only (two finalised days here, so the flat role mean applies).
 """
@@ -41,8 +41,9 @@ KWH = 0.37
 STATES = {
     "active": {"temp": "50"},
     "no_temperature_signal": {"temp": None},
-    # 20 C in a 1000 l tank at 0.5 kW cannot reach the legionella target.
-    "legionella_unreachable": {
+    # 20 C in a 1000 l tank at 0.5 kW used to be "legionella_unreachable"; the
+    # EMS no longer plans the heat-up, so the boiler is simply an LP asset.
+    "formerly_unreachable": {
         "temp": "20",
         "power": 0.5,
         "volume": 1000,
@@ -106,7 +107,8 @@ def _quarters(coord):
 def test_planning_state_is_the_one_under_test(state):
     coord = _coord(state, weather=False)
     options = ems_runner.entry_options(coord)
-    assert ems_runner.boiler_planning_state(coord, options) == state
+    expected = "active" if state == "formerly_unreachable" else state
+    assert ems_runner.boiler_planning_state(coord, options) == expected
 
 
 def test_active_boiler_is_the_lp_asset_and_not_added_back():
@@ -120,7 +122,7 @@ def test_active_boiler_is_the_lp_asset_and_not_added_back():
     assert _quarters(coord) is None
 
 
-@pytest.mark.parametrize("state", ["no_temperature_signal", "legionella_unreachable"])
+@pytest.mark.parametrize("state", ["no_temperature_signal"])
 def test_unplannable_boiler_is_added_back_once_without_buffer_load(state):
     coord = _coord(state, weather=False)
     options = ems_runner.entry_options(coord)
@@ -166,7 +168,7 @@ def test_learned_path_adds_back_through_load_series_unscaled(state, monkeypatch)
     assert len(seen) == 4
     assert seen[:2] == seen[2:]
     modelled, added = seen[:2]
-    if state == "active":
+    if state in ("active", "formerly_unreachable"):
         assert modelled == frozenset({"boiler"})
         assert added == frozenset()
     else:
@@ -200,7 +202,7 @@ def test_weather_path_boiler_part_is_never_summed_with_the_add_back(state, monke
     # #5039 added a weather add-back for airco/deferrable only (shadow, default off);
     # the boiler role must never be part of it.
     assert all("boiler" not in args[2] for args in add_backs)
-    if state == "active":
+    if state in ("active", "formerly_unreachable"):
         assert seen["boiler"] is None
     else:
         assert seen["boiler"] is not None
@@ -216,7 +218,7 @@ def test_exactly_one_carrier_per_state(state):
     asset = ems_runner.boiler_from_options(coord, options) is not None
     added = any(_add_back_extra(coord))
     quarters = _quarters(coord) is not None
-    assert asset == (state == "active")
+    assert asset == (state in ("active", "formerly_unreachable"))
     assert added is (not asset)
     assert quarters is (not asset)
 
