@@ -23099,10 +23099,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if getattr(self, "_savings_reconciliation_day", None) == iso:
             return
         try:
-            from .ems.insight.self_consumption_saving import reconcile_savings
+            from .ems.insight.self_consumption_saving import (
+                day_saving,
+                reconcile_savings,
+            )
             from .sensor_provider import (
                 SAVINGS_SELF_CONSUMPTION_KEY,
                 finance_day_rows,
+                measured_sealed_days,
                 realised_savings,
                 realised_savings_attributes,
             )
@@ -23113,7 +23117,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return
             attrs = realised_savings_attributes(self, SAVINGS_SELF_CONSUMPTION_KEY)
             value = realised_savings(self, SAVINGS_SELF_CONSUMPTION_KEY).value
-            result = reconcile_savings(value, rows, attrs.get("dates"))
+            window = attrs.get("dates")
+            wanted = {d for d in (window or ()) if isinstance(d, str)}
+            day_savings: dict[str, float] = {}
+            for day in measured_sealed_days(self) or ():
+                day_date = getattr(day, "date", None)
+                if day_date not in wanted:
+                    continue
+                saving, _reason = day_saving(day)
+                if saving is not None:
+                    day_savings[day_date] = saving
+            result = reconcile_savings(value, rows, window, day_savings=day_savings)
             result["checked_on"] = iso
             self._savings_reconciliation = result
             self._savings_reconciliation_day = iso

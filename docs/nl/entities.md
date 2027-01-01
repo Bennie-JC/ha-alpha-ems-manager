@@ -867,7 +867,7 @@ vóór slijtage. Gerealiseerde waarde over de bewaarde afgesloten dagen; zie
 Het totaal van het systeem (nettorendement na slijtage plus de waarde van de verandering in
 opgeslagen energie) min het totaal van gewone eigenverbruikssturing over dezelfde stromen.
 Opgeslagen dagen zonder basistotaal worden weggelaten en geteld in
-`legacy_baseline_days_excluded`. Attribuut `level` is `realised_incl_stored_value`, naast `sealed_days` en `period` (ook als `days` en `window`). De vergelijkingsbasis staat in `baseline` (`plain_self_consumption`), `wear_included` (`true`) en `stored_value_included` (`true`).
+`legacy_baseline_days_excluded`. Attribuut `level` is `realised_incl_stored_value`, naast `sealed_days` en `period` (ook als `days` en `window`). De vergelijkingsbasis staat in `baseline` (`plain_self_consumption`), `wear_included` (`true`) en `stored_value_included` (`true`). De dagelijkse afstemming met de financiële dagrijen laat dagen zonder bruikbaar rijcijfer weg en meldt ze in `reconciliation_excluded_dates` (ISO-data, oplopend, hoogstens de 8 meest recente) en `reconciliation_excluded_count` (het volledige aantal); `[]` / 0 zonder of vóór de eerste controle.
 
 `sensor.alpha_ems_net_return_after_wear` — **EUR**
 

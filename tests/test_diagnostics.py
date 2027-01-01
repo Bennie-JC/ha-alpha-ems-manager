@@ -8188,3 +8188,14 @@ async def test_diagnostics_savings_reconciliation_status_reason(
     coordinator._savings_reconciliation = {"status": "unavailable", "reason": "no day"}
     assert (await block())["status_reason"] == "no day"
     coordinator._savings_reconciliation = None
+    b = await block()
+    assert b["excluded_dates"] == [] and b["excluded_count"] == 0
+    coordinator._savings_reconciliation = {
+        "status": "ok",
+        "excluded_dates": ["2026-12-20", "2026-12-21"],
+        "excluded_count": 2,
+    }
+    b = await block()
+    assert b["excluded_dates"] == ["2026-12-20", "2026-12-21"]
+    assert b["excluded_count"] == 2
+    coordinator._savings_reconciliation = None
