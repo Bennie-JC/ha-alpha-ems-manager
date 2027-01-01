@@ -3423,6 +3423,9 @@ def _later_outlook(
     imports: list[float],
     exports: list[float],
     extended: bool,
+    *,
+    pv: ForecastSeries | None = None,
+    net_load: bool = False,
 ) -> LaterOutlook | None:
     """Outlook for the day after the horizon, ``None`` unless the data exists.
 
@@ -3431,6 +3434,12 @@ def _later_outlook(
     0 (P50 only). The expected load repeats tomorrow's last 96 quarters, like
     ``_extended_load``. No supplier prices exist beyond the horizon: the last 96
     import and export quarters stand in, as in ``terminal_for_horizon``.
+
+    With ``net_load`` (option ``terminal_outlook_net_load``) and a ``pv`` series
+    as long as ``load`` (at least 96 quarters), ``expected_load_kwh`` is the
+    PV-uncovered load: the sum of max(0, load - pv) over the last 96 quarters,
+    as in ``terminal_for_horizon``. Otherwise it is the total load. The expected
+    surplus keeps the total load as its reference.
     """
     if extended or load is None or len(load.p50) < 96:
         return None
@@ -3443,10 +3452,25 @@ def _later_outlook(
     load_kwh = float(sum(load.p50[-96:]))
     if not (math.isfinite(pv_kwh) and math.isfinite(load_kwh)):
         return None
+    outlook_load_kwh = load_kwh
+    if (
+        net_load
+        and pv is not None
+        and len(pv.p50) >= 96
+        and len(pv.p50) == len(load.p50)
+    ):
+        net_kwh = float(
+            sum(
+                max(0.0, d - p)
+                for d, p in zip(load.p50[-96:], pv.p50[-96:], strict=True)
+            )
+        )
+        if math.isfinite(net_kwh):
+            outlook_load_kwh = net_kwh
     return LaterOutlook(
         import_prices=tuple(imports[-96:]),
         export_prices=tuple(exports[-96:]),
-        expected_load_kwh=load_kwh,
+        expected_load_kwh=outlook_load_kwh,
         expected_surplus_kwh=max(0.0, pv_kwh - load_kwh),
     )
 
@@ -3820,7 +3844,15 @@ def snapshot_from_refresh(
         first,
         len(imports),
     )
-    outlook = _later_outlook(view, load, imports, exports, extended)
+    outlook = _later_outlook(
+        view,
+        load,
+        imports,
+        exports,
+        extended,
+        pv=pv,
+        net_load=getattr(cfg, "terminal_outlook_net_load", False) is True,
+    )
     return BridgeSnapshot(
         now=now,
         # The mode-1 flag the coordinator set from its last gate evaluation;
