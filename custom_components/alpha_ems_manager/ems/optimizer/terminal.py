@@ -18,8 +18,10 @@ ends emptier is not "cheaper" unless that gap exceeds the value it gave up.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta, tzinfo
 from itertools import pairwise
 
 from ..assets.battery import BatterySpec
@@ -204,6 +206,76 @@ def conservative_import_price(
     return conservative_clamp_detail(
         later_import_eur_kwh, trailing_import_eur_kwh, quantile
     )[3]
+
+
+#: Quarters of a complete local day and the minimum days per day type.
+_QUARTERS_PER_DAY = 96
+DAYTYPE_MIN_DAYS = 2
+
+
+@dataclass(frozen=True)
+class DaytypeShadowPrices:
+    """Outlook import prices scaled by day type (shadow, diagnostics only).
+
+    ``prices`` is ``None`` with a ``reason`` (``insufficient_history``,
+    ``invalid_history``). ``proxy`` / ``target`` are the day type of the quarters
+    standing in and of the day they stand in for; ``mixed`` when a window
+    crossing midnight holds both.
+    """
+
+    prices: tuple[float, ...] | None
+    proxy: str | None
+    target: str | None
+    reason: str | None
+
+
+def _merge_types(types: Sequence[str]) -> str:
+    return types[0] if len(set(types)) == 1 else "mixed"
+
+
+def daytype_shadow_prices(
+    import_prices: Sequence[float],
+    step_dates: Sequence[date],
+    history: Mapping[datetime, float],
+    tz: tzinfo,
+    day_type: Callable[[date], str],
+) -> DaytypeShadowPrices:
+    """Scale ``import_prices`` by the price ratio target day type / proxy day type.
+
+    Quarter i stands in for the quarter exactly 24 h later: its proxy local date
+    is ``step_dates[i]``, the target date the day after. The ratio is the mean
+    market price of the complete local days (96 quarters) of the target type over
+    that of the proxy type, from ``history`` (UTC quarter start -> EUR/kWh). Needs
+    ``DAYTYPE_MIN_DAYS`` complete days of every type involved. Never raises.
+    """
+    if not step_dates or len(step_dates) != len(import_prices):
+        return DaytypeShadowPrices(None, None, None, "insufficient_history")
+    proxies = [day_type(d) for d in step_dates]
+    targets = [day_type(d + timedelta(days=1)) for d in step_dates]
+    proxy, target = _merge_types(proxies), _merge_types(targets)
+    try:
+        by_day: dict[date, list[float]] = defaultdict(list)
+        for start, price in history.items():
+            by_day[start.astimezone(tz).date()].append(float(price))
+        means: dict[str, list[float]] = defaultdict(list)
+        for day, values in by_day.items():
+            if len(values) == _QUARTERS_PER_DAY and all(map(math.isfinite, values)):
+                means[day_type(day)].append(math.fsum(values) / len(values))
+    except (TypeError, ValueError, AttributeError, OverflowError):
+        return DaytypeShadowPrices(None, proxy, target, "invalid_history")
+    needed = set(proxies) | set(targets)
+    if any(len(means.get(t, ())) < DAYTYPE_MIN_DAYS for t in needed):
+        return DaytypeShadowPrices(None, proxy, target, "insufficient_history")
+    avg = {t: math.fsum(means[t]) / len(means[t]) for t in needed}
+    if any(not avg[t] > 0 for t in set(proxies)):
+        return DaytypeShadowPrices(None, proxy, target, "invalid_history")
+    scaled: list[float] = []
+    for price, p, t in zip(import_prices, proxies, targets, strict=True):
+        ratio = avg[t] / avg[p]
+        if not (math.isfinite(ratio) and ratio >= 0):
+            return DaytypeShadowPrices(None, proxy, target, "invalid_history")
+        scaled.append(price * ratio)
+    return DaytypeShadowPrices(tuple(scaled), proxy, target, None)
 
 
 def _validate(

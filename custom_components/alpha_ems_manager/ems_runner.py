@@ -458,6 +458,7 @@ from .ems.optimizer.result import (
     to_plan,
 )
 from .ems.optimizer.season import resolve_season
+from .ems.optimizer.terminal import daytype_shadow_prices
 from .ems.outage import const as outage_const
 from .ems.outage.const import CONF_OUTAGE_AUTOMATIC_CONTROL
 from .ems.outage.lp_suspend import lp_suspended
@@ -3426,6 +3427,10 @@ def _later_outlook(
     *,
     pv: ForecastSeries | None = None,
     net_load: bool = False,
+    daytype_shadow: bool = False,
+    first: datetime | None = None,
+    tz: tzinfo | None = None,
+    holiday_period: bool = False,
 ) -> LaterOutlook | None:
     """Outlook for the day after the horizon, ``None`` unless the data exists.
 
@@ -3440,6 +3445,13 @@ def _later_outlook(
     PV-uncovered load: the sum of max(0, load - pv) over the last 96 quarters,
     as in ``terminal_for_horizon``. Otherwise it is the total load. The expected
     surplus keeps the total load as its reference.
+
+    With ``daytype_shadow`` (option ``terminal_daytype_shadow``, diagnostics only)
+    the outlook also carries the import prices scaled per step by the price ratio
+    of the day type the quarter stands in for over its own day type (see
+    ``daytype_shadow_prices``). Quarter i of the outlook starts at
+    ``first + 15 min x (len(imports) - 96 + i)``; without ``first`` and ``tz`` the
+    shadow is empty with reason ``no_start``. The plan never reads it.
     """
     if extended or load is None or len(load.p50) < 96:
         return None
@@ -3467,12 +3479,52 @@ def _later_outlook(
         )
         if math.isfinite(net_kwh):
             outlook_load_kwh = net_kwh
+    shadow: dict[str, Any] = {}
+    if daytype_shadow:
+        shadow = _daytype_shadow_fields(
+            view, imports[-96:], len(imports) - 96, first, tz, holiday_period
+        )
     return LaterOutlook(
         import_prices=tuple(imports[-96:]),
         export_prices=tuple(exports[-96:]),
         expected_load_kwh=outlook_load_kwh,
         expected_surplus_kwh=max(0.0, pv_kwh - load_kwh),
+        **shadow,
     )
+
+
+def _daytype_shadow_fields(
+    view: RefreshView,
+    outlook_imports: Sequence[float],
+    offset: int,
+    first: datetime | None,
+    tz: tzinfo | None,
+    holiday_period: bool,
+) -> dict[str, Any]:
+    """``LaterOutlook`` shadow fields; never raises."""
+    if first is None or tz is None:
+        return {"shadow_reason": "no_start"}
+    try:
+        dates = [
+            (first + _STEP * (offset + i)).astimezone(tz).date()
+            for i in range(len(outlook_imports))
+        ]
+        res = daytype_shadow_prices(
+            outlook_imports,
+            dates,
+            view.price_history,
+            tz,
+            lambda day: day_type_of(day, holiday_period),
+        )
+    except Exception:
+        _LOGGER.debug("Day-type shadow not built", exc_info=True)
+        return {"shadow_reason": "invalid_history"}
+    return {
+        "shadow_import_prices": res.prices,
+        "daytype_proxy": res.proxy,
+        "daytype_target": res.target,
+        "shadow_reason": res.reason,
+    }
 
 
 def _margin_charge(charge: Any) -> Any:
@@ -3852,6 +3904,10 @@ def snapshot_from_refresh(
         extended,
         pv=pv,
         net_load=getattr(cfg, "terminal_outlook_net_load", False) is True,
+        daytype_shadow=getattr(cfg, "terminal_daytype_shadow", False) is True,
+        first=first,
+        tz=view.tz,
+        holiday_period=_holiday_period_on(coordinator),
     )
     return BridgeSnapshot(
         now=now,
@@ -5859,6 +5915,7 @@ class ShadowRunner:
                 ),
                 terminal_basis=problem.terminal_basis,
                 terminal_outlook=problem.terminal_outlook,
+                terminal_shadow=problem.terminal_shadow,
                 horizon_limit_reason=problem.horizon_limit_reason,
                 day2_pv_used=problem.day2_pv_used,
                 recovery=recovery_ctx,

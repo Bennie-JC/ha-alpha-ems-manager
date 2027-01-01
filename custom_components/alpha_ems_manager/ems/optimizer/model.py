@@ -247,6 +247,9 @@ class Problem:
     # Insight only: (outlook_mean, outlook_p25, trailing_mean, clamp, binding) of
     # the conservative outlook price; None on every other terminal path.
     terminal_outlook: tuple[float, float, float, float, str] | None = None
+    # Insight only: (daytype_proxy, daytype_target, shadow_slope, shadow_reason) of
+    # the day-type shadow (option terminal_daytype_shadow); None when off.
+    terminal_shadow: tuple[object, ...] | None = None
     # Insight only (ignored by the LP): why the horizon is shorter than asked
     # (none, tariff_prefix_unconfirmed, prices_short, pv_forecast_short,
     # load_forecast_short) and whether day+2 PV fed the plan.
