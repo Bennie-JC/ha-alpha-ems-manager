@@ -155,16 +155,21 @@ Who currently controls the battery: the integration, you, or another writer. See
 `sensor.alpha_ems_battery_grid_charged_today` — kWh
 
 Today's battery charge that came from the grid, taken from the battery flow
-register (AC side). It is an estimate (attribute `label: estimated`) and
-`coverage_ratio` says which share of today's quarters is recorded. It stays
-unknown, never 0, while no quarter of today is recorded.
+register. The energy is measured on the AC side, so it includes conversion
+losses and is not the same as the energy stored in the cells. It is an estimate
+(attribute `label: estimated`). The attribute `coverage_ratio` (0 to 1) says which
+share of today's quarters is recorded, and `quarters_recorded` and
+`quarters_expected` give the counts behind it; a low ratio means the figure
+understates the day. It stays unknown, never 0, while no quarter of today is
+recorded.
 
 ### Battery PV Charged Today
 
 `sensor.alpha_ems_battery_pv_charged_today` — kWh
 
-Today's battery charge that came from PV, with the same `label` and
-`coverage_ratio` attributes and the same unknown-not-zero rule.
+Today's battery charge that came from PV, also measured on the AC side. It is an
+estimate too, with the same attributes (`label: estimated`, `coverage_ratio` from 0
+to 1, `quarters_recorded`, `quarters_expected`) and the same unknown-not-zero rule.
 
 ### Campaign Starts Today
 

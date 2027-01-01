@@ -139,16 +139,21 @@ Wie de batterij op dit moment bestuurt: de integratie, jij of een andere schrijv
 `sensor.alpha_ems_battery_grid_charged_today` — kWh
 
 De batterijlading van vandaag die van het net kwam, uit het batterijstroomregister
-(AC-zijde). Het is een schatting (attribuut `label: estimated`); `coverage_ratio` geeft
-aan welk deel van de kwartieren van vandaag is vastgelegd. De waarde blijft onbekend,
-nooit 0, zolang er nog geen kwartier van vandaag is vastgelegd.
+(AC-zijde). De energie is aan de AC-zijde gemeten, dus inclusief omzettingsverliezen en
+niet gelijk aan de energie die in de cellen wordt opgeslagen. Het is een schatting
+(attribuut `label: estimated`). Het attribuut `coverage_ratio` (0 tot 1) geeft aan welk
+deel van de kwartieren van vandaag is vastgelegd; `quarters_recorded` en
+`quarters_expected` geven de aantallen erachter. Een lage verhouding betekent dat de
+waarde de dag te laag inschat. De waarde blijft onbekend, nooit 0, zolang er nog geen
+kwartier van vandaag is vastgelegd.
 
 ### Battery PV Charged Today
 
 `sensor.alpha_ems_battery_pv_charged_today` — kWh
 
-De batterijlading van vandaag die van PV kwam, met dezelfde attributen `label` en
-`coverage_ratio` en dezelfde regel: onbekend, niet 0.
+De batterijlading van vandaag die van PV kwam, ook aan de AC-zijde gemeten. Ook dit is
+een schatting, met dezelfde attributen (`label: estimated`, `coverage_ratio` van 0 tot 1,
+`quarters_recorded`, `quarters_expected`) en dezelfde regel: onbekend, niet 0.
 
 ### Campaign Starts Today
 
