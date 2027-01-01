@@ -64,7 +64,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5545: day/month net-return cards, year statistic card.
 #: Updated for #5546: battery return and wear as a Dutch markdown card.
 #: Updated for #5547: missing finance days line next to the six-figure card.
-FULL_HASH = "5e397781371c42538088233a72444aa578a00ba24ac96210d88d8ca9133a777c"
+FULL_HASH = "f30daade08e8e4ecb6f76b4c395537f407d4e227e0914e1396b22f9a665383fa"
 
 
 class _Entry:
@@ -1417,11 +1417,13 @@ def _missing_days_text(language, days, total=None, omit=False):
         FULL, registry_resolver(_all_present(), ENTRY_ID), language=language
     )
     ent = "sensor.reg_net_return_after_wear"
-    card = next(
+    outer = next(
         c
         for c in _cards(config)
-        if "missing_days" in c.get("content", "") and "title" not in c
+        if c.get("type") == "conditional"
+        and "missing_days" in c["card"].get("content", "")
     )
+    card = outer["card"]
     attrs = {} if omit else {"missing_days": days, "missing_days_total": total}
     return card, _render(card["content"], {ent: "1"}, {ent: attrs}).strip()
 
@@ -1462,3 +1464,21 @@ def test_missing_days_line_empty_without_attribute(language):
     card, text = _missing_days_text(language, None, omit=True)
     assert text == ""
     assert "title" not in card
+
+
+def test_missing_days_card_is_conditional_on_the_attribute():
+    config = _build(FULL)
+    outer = next(
+        c
+        for c in _cards(config)
+        if c.get("type") == "conditional"
+        and "missing_days" in c["card"].get("content", "")
+    )
+    assert outer["conditions"] == [
+        {
+            "condition": "numeric_state",
+            "entity": "sensor.reg_net_return_after_wear",
+            "attribute": "missing_days_total",
+            "above": 0,
+        }
+    ]

@@ -1900,17 +1900,24 @@ views:
         the regime in brackets; regimes are never summed._'
   - type: grid
     cards:
-    - type: markdown
-      content: '{%- set d = state_attr(''sensor.alpha_ems_net_return_after_wear'',
-        ''missing_days'') -%}{%- set n = state_attr(''sensor.alpha_ems_net_return_after_wear'',
-        ''missing_days_total'') -%}{%- if d is iterable and d is not string and d
-        | length > 0 -%}{%- set ns = namespace(l=[]) -%}{%- for x in d -%}{%- set
-        ns.l = ns.l + [(x | string)[8:10] ~ ''-'' ~ (x | string)[5:7]] -%}{%- endfor
-        -%}{%- set extra = (n | int(0)) - (d | length) -%}{%- if extra > 0 -%}{%-
-        set s = ns.l | join('', '') ~ '' and '' ~ extra ~ '' others'' -%}{%- elif
-        ns.l | length > 1 -%}{%- set s = ns.l[:-1] | join('', '') ~ '' and '' ~ ns.l[-1]
-        -%}{%- else -%}{%- set s = ns.l[0] -%}{%- endif -%}No day figures for {{ s
-        }}{%- endif -%}'
+    - type: conditional
+      conditions:
+      - condition: numeric_state
+        entity: sensor.alpha_ems_net_return_after_wear
+        attribute: missing_days_total
+        above: 0
+      card:
+        type: markdown
+        content: '{%- set d = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+          ''missing_days'') -%}{%- set n = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+          ''missing_days_total'') -%}{%- if d is iterable and d is not string and
+          d | length > 0 -%}{%- set ns = namespace(l=[]) -%}{%- for x in d -%}{%-
+          set ns.l = ns.l + [(x | string)[8:10] ~ ''-'' ~ (x | string)[5:7]] -%}{%-
+          endfor -%}{%- set extra = (n | int(0)) - (d | length) -%}{%- if extra >
+          0 -%}{%- set s = ns.l | join('', '') ~ '' and '' ~ extra ~ '' others'' -%}{%-
+          elif ns.l | length > 1 -%}{%- set s = ns.l[:-1] | join('', '') ~ '' and
+          '' ~ ns.l[-1] -%}{%- else -%}{%- set s = ns.l[0] -%}{%- endif -%}No day
+          figures for {{ s }}{%- endif -%}'
   - type: grid
     cards:
     - type: markdown

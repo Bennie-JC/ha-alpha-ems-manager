@@ -1103,7 +1103,11 @@ _MISSING_DAYS_LINE = (
 
 
 def _missing_days_card(entity: str, t: TitleLookup) -> dict[str, Any]:
-    """Markdown line naming the days without a finance row; empty when none."""
+    """Conditional markdown line naming the days without a finance row.
+
+    The card is hidden while ``missing_days_total`` is 0; the template also
+    renders empty for an empty or missing list.
+    """
     content = _fill(
         _MISSING_DAYS_LINE,
         {
@@ -1113,7 +1117,18 @@ def _missing_days_card(entity: str, t: TitleLookup) -> dict[str, Any]:
             "LINE": t("savings_missing_days").replace("{dates}", "{{ s }}"),
         },
     )
-    return {"type": "markdown", "content": content}
+    return {
+        "type": "conditional",
+        "conditions": [
+            {
+                "condition": "numeric_state",
+                "entity": entity,
+                "attribute": "missing_days_total",
+                "above": 0,
+            }
+        ],
+        "card": {"type": "markdown", "content": content},
+    }
 
 
 #: Comparison rows: this period against the previous one, in the same realised /
