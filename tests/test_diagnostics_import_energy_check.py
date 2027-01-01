@@ -278,3 +278,64 @@ async def test_night_fixture_export_fields_leave_the_plan_untouched(monkeypatch)
     for key in without["days"][0]:
         if not key.startswith(("p1_export", "row_export", "export_")):
             assert with_export["days"][0][key] == without["days"][0][key]
+
+
+async def _day(monkeypatch, quarters, row=None, pairs=(100.0, 148.29)):
+    _patch_pairs(monkeypatch, {"p1_import": pairs, "reasons": {}})
+    (day,) = (await _run([row or _row()], _coord(quarters)))["days"]
+    return day
+
+
+async def test_no_sampled_quarters_is_not_independent(monkeypatch):  # AC-1
+    day = await _day(monkeypatch, {"q00": _quarter(None, None, source=None, samples=0)})
+    assert day["quarters_sampled"] == 0
+    assert day["independent_check"] is False
+    assert day["independent_check_reason"] == "no_sampled_quarters"
+
+
+async def test_sampled_p1_integral_is_independent(monkeypatch):  # AC-2
+    day = await _day(
+        monkeypatch,
+        {"q00": _quarter(1.0, 1.0), "q01": _quarter(0.5, 0.5, source="sample_mean")},
+    )
+    assert day["independent_check"] is True
+    assert day["independent_check_reason"] is None
+
+
+async def test_no_quarter_history_is_not_independent(monkeypatch):  # AC-1
+    day = await _day(monkeypatch, None)
+    assert day["independent_check"] is False
+    assert day["independent_check_reason"] == "no_quarter_history"
+
+
+async def test_sampled_without_p1_integral_is_not_independent(monkeypatch):  # AC-1
+    day = await _day(
+        monkeypatch,
+        {
+            "q00": _quarter(0.5, 0.5, source="sample_mean"),
+            "q01": _quarter(0.2, 0.2, source="sample_mean"),
+        },
+    )
+    assert day["quarters_sampled"] == 2
+    assert day["independent_check"] is False
+    assert day["independent_check_reason"] == "no_p1_integral"
+
+
+async def test_difference_minus_ev_is_difference_less_ev(monkeypatch):  # AC-3
+    day = await _day(monkeypatch, {"q": _quarter(1.0, 1.0)})
+    assert day["difference_kwh"] == pytest.approx(-5.02)
+    assert day["difference_minus_ev_kwh"] == pytest.approx(-5.02 - 3.1)
+
+
+async def test_difference_minus_ev_none_when_ev_missing(monkeypatch):  # AC-3
+    day = await _day(monkeypatch, {"q": _quarter(1.0, 1.0)}, row=_row(ev_kwh=None))
+    assert day["difference_kwh"] is not None
+    assert day["ev_kwh"] is None
+    assert day["difference_minus_ev_kwh"] is None
+
+
+async def test_difference_minus_ev_none_when_difference_missing(monkeypatch):  # AC-3
+    day = await _day(monkeypatch, {"q": _quarter(1.0, 1.0)}, pairs=None)
+    assert day["difference_kwh"] is None
+    assert day["ev_kwh"] == 3.1
+    assert day["difference_minus_ev_kwh"] is None

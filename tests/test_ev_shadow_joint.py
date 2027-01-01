@@ -259,7 +259,7 @@ def _boiler_coord(options):
     coord.hass.services = MagicMock()
     coord.hass.async_add_executor_job = _exec
     coord.ems_shadow.recognition_ok = True
-    coord.legionella_tracker = SimpleNamespace(last_cycle=None)
+    coord.legionella_tracker = SimpleNamespace(last_cycle=None, run_open=False)
     assert TANK
     return coord
 
@@ -268,7 +268,7 @@ async def _exec(fn, *args):
     return fn(*args)
 
 
-def test_boiler_load_with_its_legionella_rows_reaches_the_shadow_problem(
+def test_boiler_load_without_legionella_rows_reaches_the_shadow_problem(
     monkeypatch,
 ):
     calls = _spy(monkeypatch)
@@ -292,9 +292,9 @@ def test_boiler_load_with_its_legionella_rows_reaches_the_shadow_problem(
     assert res.boiler_kwh > 0
     # byte-identical to the boiler the executed problem carries
     assert boilers[0] == seen[0].loads[0]
-    due = seen[0].loads[0].legionella_by_step
-    assert due is not None  # the legionella step is armed in the executed one
-    assert boilers[0].legionella_by_step == due
+    # no legionella deadline is planned any more, in either solve
+    assert seen[0].loads[0].legionella_by_step is None
+    assert boilers[0].legionella_by_step is None
 
 
 def _plan_with_ev(kw):

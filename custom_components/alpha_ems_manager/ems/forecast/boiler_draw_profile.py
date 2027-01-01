@@ -9,7 +9,7 @@ complete days, or without a usable daily draw, the draw stays flat.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -22,6 +22,16 @@ MIN_DAY_COVERAGE = 0.9
 SMOOTH_QUARTERS = 12
 SOURCE_LEARNED = "learned"
 SOURCE_FLAT = "flat"
+#: Complete days of one day type (workday or weekend) needed for its own profile.
+MIN_DAY_TYPE_DAYS = 10
+DAY_TYPE_WORKDAY = "workday"
+DAY_TYPE_WEEKEND = "weekend"
+DAY_TYPE_POOLED = "pooled"
+
+
+def day_type_of(day: date) -> str:
+    """``weekend`` for Saturday and Sunday, else ``workday``."""
+    return DAY_TYPE_WEEKEND if day.weekday() >= 5 else DAY_TYPE_WORKDAY
 
 
 @dataclass(frozen=True)
@@ -31,6 +41,7 @@ class BoilerDrawProfile:
     source: str
     draw: tuple[float, ...]
     days_used: int
+    day_type: str = DAY_TYPE_POOLED
 
 
 def _flat(daily_draw: float, days_used: int = 0) -> BoilerDrawProfile:
@@ -70,17 +81,34 @@ def build_draw_profile(
     skip_days: Collection[date] = (),
     role: str = "boiler",
     min_days: int = MIN_PROFILE_DAYS,
+    plan_day: date | None = None,
+    min_type_days: int = MIN_DAY_TYPE_DAYS,
 ) -> BoilerDrawProfile:
     """Profile summing to ``daily_draw``; flat when the history is too thin.
 
     ``skip_days`` (legionella window dates) are left out. ``daily_draw`` is the
     learned daily thermal draw; zero or negative gives a flat zero draw.
+    With ``plan_day`` the profile uses only days of the same type (workday or
+    weekend) once at least ``min_type_days`` such days qualify (and
+    ``min_days`` overall); otherwise the pooled profile is used unchanged.
     """
     if not daily_draw > 0:
         return _flat(0.0)
     kept = [r for r in days if getattr(r, "day", None) not in skip_days]
     means, used = _slot_means(kept, role)
-    if used < min_days:
+    day_type = DAY_TYPE_POOLED
+    if plan_day is not None and used >= min_days:
+        wanted = day_type_of(plan_day)
+        same = [
+            r
+            for r in kept
+            if isinstance(getattr(r, "day", None), date)
+            and day_type_of(r.day) == wanted
+        ]
+        typed_means, typed_used = _slot_means(same, role)
+        if typed_used >= min_type_days and sum(typed_means) > 0:
+            means, used, day_type = typed_means, typed_used, wanted
+    if used < min_days and day_type == DAY_TYPE_POOLED:
         return _flat(daily_draw, used)
     half = SMOOTH_QUARTERS // 2
     smooth = [
@@ -91,5 +119,28 @@ def build_draw_profile(
     if not total > 0:
         return _flat(daily_draw, used)
     return BoilerDrawProfile(
-        SOURCE_LEARNED, tuple(daily_draw * v / total for v in smooth), used
+        SOURCE_LEARNED,
+        tuple(daily_draw * v / total for v in smooth),
+        used,
+        day_type,
+    )
+
+
+def apply_band_correction(
+    profile: BoilerDrawProfile, fractions: Sequence[float]
+) -> BoilerDrawProfile:
+    """Profile with each quarter scaled by ``1 + fraction`` of its day band.
+
+    ``fractions`` holds one value per equal band of the day (the plan-error
+    bands). All zero (or a shape that does not fit) returns ``profile`` itself.
+    """
+    bands = len(fractions)
+    if bands == 0 or SLOTS % bands != 0 or not any(fractions):
+        return profile
+    width = SLOTS // bands
+    return BoilerDrawProfile(
+        profile.source,
+        tuple(v * (1.0 + fractions[i // width]) for i, v in enumerate(profile.draw)),
+        profile.days_used,
+        profile.day_type,
     )

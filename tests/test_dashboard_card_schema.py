@@ -15,6 +15,7 @@ from scripts.dashboard_e2e import RELEASE_CHECK_HA_VERSION
 from tests.fixtures.dashboard_card_schema import (
     CARD_SCHEMA,
     CONDITION_ALLOWED_KEYS,
+    CONDITION_NUMERIC_KEYS,
     CONDITION_STATE_KEYS,
     FRONTEND_VERSION,
     LAYOUT_TYPES,
@@ -59,11 +60,15 @@ def _validate_conditions(conditions: Any) -> list[str]:
         if not isinstance(cond, dict):
             errors.append(f"conditional: invalid condition {cond!r}")
             continue
-        if cond.get("condition", "state") != "state":
+        kind = cond.get("condition", "state")
+        if kind not in ("state", "numeric_state"):
             errors.append(f"conditional: unsupported condition {cond!r}")
         if "entity" not in cond:
             errors.append("conditional: condition missing 'entity'")
-        if not CONDITION_STATE_KEYS & cond.keys():
+        if kind == "numeric_state":
+            if not CONDITION_NUMERIC_KEYS & cond.keys():
+                errors.append("conditional: condition needs 'above' or 'below'")
+        elif not CONDITION_STATE_KEYS & cond.keys():
             errors.append("conditional: condition needs 'state' or 'state_not'")
         for key in cond:
             if key not in CONDITION_ALLOWED_KEYS:

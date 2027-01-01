@@ -9,6 +9,7 @@ is ``None``, never 0.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -133,6 +134,16 @@ def objective_breakdown(
     b = result.breakdown
     eta = _finite(eta_discharge)
     ac = sum(s.discharge_ac_kwh for s in result.steps)
+    slack = dict(getattr(b, "slack_c_by_load", None) or {})
+    slack_keys: list[tuple[str, Any]] = []
+    for name, (total, peak, steps, first) in slack.items():
+        key = re.sub(r"[^a-z0-9]", "_", str(name).lower())
+        slack_keys += [
+            (f"slack_{key}_total_c", _finite(total)),
+            (f"slack_{key}_max_c", _finite(peak)),
+            (f"slack_{key}_steps", int(steps)),
+            (f"slack_{key}_first_step", int(first)),
+        ]
     return (
         ("import_eur", b.import_eur),
         ("export_eur", b.export_eur),
@@ -141,6 +152,8 @@ def objective_breakdown(
         ("spill_eur", b.spill_penalty_eur),
         ("terminal_eur", b.terminal_eur),
         ("penalty_eur", b.penalty_eur),
+        ("slack_penalty_units_c", _finite(sum(v[0] for v in slack.values()))),
+        *slack_keys,
         ("discharge_dc_kwh", None if not eta else ac / eta),
         ("wear_eur_per_dc_kwh", _finite(wear_eur_per_dc_kwh)),
         ("eta_discharge", eta),

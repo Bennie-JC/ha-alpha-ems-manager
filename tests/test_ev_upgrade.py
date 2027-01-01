@@ -132,6 +132,8 @@ async def test_an_older_minor_adds_only_the_steering_key(
     # The 2.16 -> 2.17 step adds the inverter AC limit and display model.
     assert options.pop("inverter_ac_max_kw") == 10.0
     assert options.pop("inverter_model") == "SMILE-G3-T10"
+    # The 2.17 -> 2.18 step adds the derived boiler comfort value.
+    assert options.pop("boiler_comfort_c") == 52.5
     # Setup fills the two climate options from the room store (#5303).
     assert options.pop("climate_central_on") is True
     assert options.pop("climate_excluded_rooms") == []
