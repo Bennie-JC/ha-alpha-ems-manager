@@ -6,7 +6,6 @@ Mode: off by default (comfort_c None; boiler write gate off).
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 
 import pytest
 
@@ -88,7 +87,7 @@ def test_ac2_setpoints_inside_range_and_ordered(comfort):
     ],
 )
 def test_ac2_invalid_comfort_rejected(low, comfort, high):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"comfort_c|setpoints"):
         boiler_intent(0.5, None, now=T0, low_c=low, high_c=high, comfort_c=comfort)
 
 
