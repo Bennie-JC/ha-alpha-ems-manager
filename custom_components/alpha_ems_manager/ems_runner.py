@@ -5447,6 +5447,12 @@ class ShadowRunner:
             season_factor=season_margin_factor(
                 getattr(snapshot, "strategy_season", None)
             ),
+            local_hours=tuple(
+                dt_util.as_local(
+                    _quarter_floor(now) + timedelta(hours=i * inputs.problem.step_h)
+                ).hour
+                for i in range(inputs.problem.steps)
+            ),
         )
         await self._async_planner_variant_shadow(coordinator, inputs, outcome, now)
         if outcome.trigger == SEASON and outcome.status == STATUS_OK:
