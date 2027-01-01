@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Docs and option text: the option `tolerate_role_gaps` is now read by the learner (default off). On, up to 4 missing airco or boiler role quarters per day are filled for the heating-fit base load and a day with at least 72 covered quarters of 96 counts for the double-count check. EN and NL option help and docs updated; no new key (#5610).
 - Reserve writer: `write_history` keeps every reserve write of the last 7 days (day, time, level, benefit, source, reason, slot index) across the daily roll and a restart; the reserve decision log reads its writes from it. Diagnostics and accounting only (#5616).
 
 ## [1.0.0-beta.124]
