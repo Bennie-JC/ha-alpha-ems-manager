@@ -872,6 +872,17 @@ Standaard uit. Elke AC-kWh die de batterij laadt draagt de vasthouddrempel (`bat
 
 Een replay van 21-30 december 2026 liet voor 2027 nog geen nettovoordeel zien (meer netladen, meer slijtage), daarom staat de optie uit.
 
+### Alleen laden met PV-overschot (`pv_charge_surplus_only`)
+
+Standaard uit. Optielabel: "Alleen laden met PV-overschot". Zonder de optie kan de optimizer PV die het huis op hetzelfde moment verbruikt als PV-laden van de batterij boeken, ook terwijl het huis van het net importeert.
+
+| | |
+|---|---|
+| **UIT** | Het plan is zoals voorheen. Er komt niets bij in het model. |
+| **AAN** | Per kwartier is het laden van de batterij uit PV begrensd op het PV-overschot boven het huisverbruik. De optimizer voegt per kwartier één rij toe: netladen is minstens het AC-laden min het PV-overschot (`max(0, pv - load)`). PV die naast netimport wordt verbruikt kan niet als PV-laden van de batterij worden geboekt. PV-overschot boven het huisverbruik laadt de batterij nog steeds zonder de netlaaddrempel, en netladen gaat nog steeds naar de goedkoopste kwartieren. |
+
+Zet de optie aan als het plan alleen echt PV-overschot als PV-laden moet tonen en elke andere geladen kWh als netladen. Uit laat het plan precies zoals voorheen.
+
 ### Rolgaten tolereren (`tolerate_role_gaps`)
 
 **Standaard in code: uit.** Geavanceerde opties. Release 1.0.0-beta.122 vraagt de installateur de optie bij de installatie **aan** te zetten, omdat het optieformulier de opgeslagen waarde bij opslaan bevriest en een gewijzigde codestandaard een installatie die het formulier al opsloeg niet bereikt. De codestandaard (`DEFAULT_TOLERATE_ROLE_GAPS`) blijft uit.

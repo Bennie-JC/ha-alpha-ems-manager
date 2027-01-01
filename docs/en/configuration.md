@@ -885,6 +885,17 @@ Default off. Every AC kWh the battery charges carries the hold threshold (`batte
 
 A replay of 21-30 December 2026 showed no net benefit for 2027 yet (more grid charging, more wear), which is why it stays off.
 
+### Charge from PV surplus only (`pv_charge_surplus_only`)
+
+Default off. Option label: "Charge from PV surplus only". Without it, the optimizer can book PV that the house consumes at the same moment as battery PV charging, even while the house imports from the grid.
+
+| | |
+|---|---|
+| **OFF** | The plan is as before. Nothing is added to the model. |
+| **ON** | Per quarter, battery charge from PV is limited to the PV surplus above the house load. The optimizer adds one row per quarter: grid charge is at least the AC charge minus the PV surplus (`max(0, pv - load)`). PV that is consumed alongside grid import cannot be booked as battery PV charge. PV surplus above the load still charges the battery without the grid-charge hurdle, and grid charging still goes to the cheapest quarters. |
+
+Switch it on when you want the plan to show only real PV surplus as PV charging and every other charged kWh as grid charging. Off keeps the plan exactly as before.
+
 ### Tolerate role gaps (`tolerate_role_gaps`)
 
 **Default in code: off.** Advanced options. Release 1.0.0-beta.122 tells the installer to switch it **on** at install, because the options form freezes the stored value on submit and a changed code default would not reach an installation that already saved the form. The code default (`DEFAULT_TOLERATE_ROLE_GAPS`) stays off.
