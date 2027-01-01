@@ -65,7 +65,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5545 and #5622: day, month and year net-return cards.
 #: Updated for #5546: battery return and wear as a Dutch markdown card.
 #: Updated for #5547: missing finance days line next to the six-figure card.
-FULL_HASH = "3b921adb4581d9d603b62906f47178bb733b018eeef99c10f756ca4a07cf220d"
+FULL_HASH = "0728bcb060bc2ea5e95d2acbf645a780c4a9880bad4153ec2ba6d422c015f45b"
 
 
 class _Entry:
@@ -1550,7 +1550,9 @@ def test_battery_return_wear_card_absent_without_battery():
     assert _wear_card("nl", InstallationProfile(has_battery=False)) is None
 
 
-def _missing_days_text(language, days, total=None, omit=False):
+def _missing_days_text(
+    language, days, total=None, omit=False, unfigured=None, unfigured_total=None
+):
     config = build_dashboard(
         FULL, registry_resolver(_all_present(), ENTRY_ID), language=language
     )
@@ -1563,6 +1565,9 @@ def _missing_days_text(language, days, total=None, omit=False):
     )
     card = outer["card"]
     attrs = {} if omit else {"missing_days": days, "missing_days_total": total}
+    if unfigured is not None:
+        attrs["unfigured_days"] = unfigured
+        attrs["unfigured_days_total"] = unfigured_total
     return card, _render(card["content"], {ent: "1"}, {ent: attrs}).strip()
 
 
@@ -1612,14 +1617,53 @@ def test_missing_days_card_is_conditional_on_the_attribute():
         if c.get("type") == "conditional"
         and "missing_days" in c["card"].get("content", "")
     )
+    entity = "sensor.reg_net_return_after_wear"
     assert outer["conditions"] == [
         {
-            "condition": "numeric_state",
-            "entity": "sensor.reg_net_return_after_wear",
-            "attribute": "missing_days_total",
-            "above": 0,
+            "condition": "or",
+            "conditions": [
+                {
+                    "condition": "numeric_state",
+                    "entity": entity,
+                    "attribute": attribute,
+                    "above": 0,
+                }
+                for attribute in ("missing_days_total", "unfigured_days_total")
+            ],
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [("nl", "Geen dagcijfers voor 20-12"), ("en", "No day figures for 20-12")],
+)
+def test_missing_days_line_names_unfigured_day_alone(language, expected):
+    text = _missing_days_text(
+        language, [], 0, unfigured=["2026-12-20"], unfigured_total=1
+    )
+    assert text[1] == expected
+
+
+def test_missing_days_line_merges_sorted_deduplicated():
+    text = _missing_days_text(
+        "nl",
+        ["2026-12-16", "2026-12-20"],
+        2,
+        unfigured=["2026-12-18", "2026-12-20"],
+        unfigured_total=2,
+    )[1]
+    # 3 distinct days listed, totals add up to 4 -> one other
+    assert text == "Geen dagcijfers voor 16-12, 18-12, 20-12 en 1 andere"
+
+
+def test_missing_days_line_others_uses_both_totals():
+    days = [f"2026-12-{d:02d}" for d in range(1, 9)]
+    text = _missing_days_text(
+        "en", days, 8, unfigured=["2026-12-20"], unfigured_total=3
+    )[1]
+    assert text.endswith("and 2 others")
+    assert "20-12" in text
 
 
 def _fin_attr(_entity, name):

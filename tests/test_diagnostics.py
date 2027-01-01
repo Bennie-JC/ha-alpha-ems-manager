@@ -5542,6 +5542,7 @@ def test_diagnostics_finance_days_rows() -> None:
         "reason",
         "seal_gap_days",
         "missing_days",
+        "unfigured_days",
         "baseline_meter_basis_by_day",
         "return_levels",
         "six_figures",
@@ -5984,6 +5985,7 @@ def test_diagnostics_finance_days_lists_the_new_row_fields() -> None:
         "reason",
         "seal_gap_days",
         "missing_days",
+        "unfigured_days",
         "baseline_meter_basis_by_day",
         "return_levels",
         "six_figures",
@@ -6114,6 +6116,7 @@ def test_diagnostics_finance_days_sealed_unchanged_by_unsealed_detail() -> None:
         "reason",
         "seal_gap_days",
         "missing_days",
+        "unfigured_days",
         "baseline_meter_basis_by_day",
         "return_levels",
         "six_figures",
@@ -6679,6 +6682,29 @@ def test_diagnostics_finance_days_missing_days() -> None:
     assert empty["missing_days"] == []
     assert empty["reason"] == "no sealed finance days stored yet"
     assert missing_finance_days([{"date": "bad"}, {}, {"date": "2026-12-01"}]) == []
+
+
+def test_diagnostics_finance_days_unfigured_days() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _finance_days_block,
+    )
+
+    rows = [
+        _finance_row("2026-12-19", "v1", 1.0),
+        {**_finance_row("2026-12-20", "v1", 1.0), "actual_net_cost_eur": None},
+        _finance_row("2026-12-21", "v1", 1.0),
+    ]
+    block = _finance_days_block(
+        SimpleNamespace(finance_day_store=_FakeFinanceStore(rows))
+    )
+    assert block["unfigured_days"] == ["2026-12-20"]
+    assert block["missing_days"] == []
+    empty = _finance_days_block(
+        SimpleNamespace(finance_day_store=_FakeFinanceStore([]))
+    )
+    assert empty["unfigured_days"] == []
 
 
 # --- planned_vs_feasible (#4149) ---------------------------------------------
