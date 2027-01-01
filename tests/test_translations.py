@@ -201,6 +201,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "inverter_guards_reserve",
         "hold_value_worthy",
         "hold_value_cumulative",
+        "terminal_outlook_net_load",
+        "terminal_daytype_shadow",
         "tolerate_role_gaps",
         "financial_hold_hysteresis",
         "grid_margin_single_count",

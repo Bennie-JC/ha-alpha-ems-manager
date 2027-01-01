@@ -3207,6 +3207,71 @@ async def test_options_advanced_hold_value_cumulative_serialises_and_submits(
 
 
 @pytest.mark.parametrize(
+    "stored",
+    [{}, {"terminal_outlook_net_load": None}, {"terminal_outlook_net_load": True}],
+)
+async def test_options_advanced_terminal_outlook_net_load_serialises_and_submits(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The option defaults to False, serialises like the frontend and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(f for f in fields if f["name"] == "terminal_outlook_net_load")
+    expected = stored.get("terminal_outlook_net_load") is True
+    assert field["default"] is expected
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["terminal_outlook_net_load"] is expected
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"terminal_outlook_net_load": not expected}
+    )
+    assert setup_integration.options["terminal_outlook_net_load"] is (not expected)
+
+
+@pytest.mark.parametrize(
+    "stored", [{}, {"terminal_daytype_shadow": None}, {"terminal_daytype_shadow": True}]
+)
+async def test_options_advanced_terminal_daytype_shadow_serialises_and_submits(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The option defaults to False, serialises like the frontend and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(f for f in fields if f["name"] == "terminal_daytype_shadow")
+    expected = stored.get("terminal_daytype_shadow") is True
+    assert field["default"] is expected
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["terminal_daytype_shadow"] is expected
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"terminal_daytype_shadow": not expected}
+    )
+    assert setup_integration.options["terminal_daytype_shadow"] is (not expected)
+
+
+@pytest.mark.parametrize(
     "stored", [{}, {"tolerate_role_gaps": None}, {"tolerate_role_gaps": True}]
 )
 async def test_options_advanced_tolerate_role_gaps_serialises_and_submits(
